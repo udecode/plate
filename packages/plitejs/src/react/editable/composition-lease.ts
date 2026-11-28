@@ -62,6 +62,8 @@ type HeldLine = Readonly<{
 
 type CompositionLeaseState = {
   coveredBlockKeys: readonly NodeKey[];
+  deferredHosts: readonly Element[];
+  forceRebuild: boolean;
   hostBlockKey: NodeKey | null;
   leafKey: NodeKey | null;
   line: HeldLine | null;
@@ -272,28 +274,94 @@ export class CompositionLease {
     return this.state !== null;
   }
 
+  get hasSnapshot() {
+    return this.state?.snapshot != null;
+  }
+
   grant({
     coveredBlockKeys = [],
     host,
     hostBlockKey,
     leafKey,
     line = null,
+    preserveCoveredBlockKeys = false,
   }: {
     coveredBlockKeys?: readonly NodeKey[];
     host: Element | null;
     hostBlockKey: NodeKey | null;
     leafKey: NodeKey | null;
     line?: HeldLine | null;
+    preserveCoveredBlockKeys?: boolean;
   }) {
+    const previous = preserveCoveredBlockKeys ? this.state : null;
+    const mergedCoveredBlockKeys = previous
+      ? [...new Set([...previous.coveredBlockKeys, ...coveredBlockKeys])]
+      : coveredBlockKeys;
+
     this.state = {
-      coveredBlockKeys,
-      hostBlockKey,
+      coveredBlockKeys: mergedCoveredBlockKeys,
+      deferredHosts: [],
+      forceRebuild: false,
+      hostBlockKey: hostBlockKey ?? previous?.hostBlockKey ?? null,
       leafKey,
       line,
       restoredLine: null,
       snapshot: host ? snapshotCompositionHost(host) : null,
-      writes: new Map(),
+      writes: previous ? new Map(previous.writes) : new Map(),
     };
+  }
+
+  grantDeferredHosts(hosts: readonly Element[]) {
+    const previousWrites = this.state?.writes;
+
+    this.state = {
+      coveredBlockKeys: [],
+      deferredHosts: [...hosts],
+      forceRebuild: false,
+      hostBlockKey: null,
+      leafKey: null,
+      line: null,
+      restoredLine: null,
+      snapshot: null,
+      writes: previousWrites ? new Map(previousWrites) : new Map(),
+    };
+  }
+
+  protectHosts(
+    hosts: readonly Element[],
+    {
+      forceRebuild = true,
+      hostBlockKey = null,
+    }: { forceRebuild?: boolean; hostBlockKey?: NodeKey | null } = {}
+  ) {
+    if (this.state?.snapshot) return;
+
+    const previous = this.state;
+
+    this.state = {
+      coveredBlockKeys: previous?.coveredBlockKeys ?? [],
+      deferredHosts: [
+        ...new Set([...(previous?.deferredHosts ?? []), ...hosts]),
+      ],
+      forceRebuild: (previous?.forceRebuild ?? false) || forceRebuild,
+      hostBlockKey: hostBlockKey ?? previous?.hostBlockKey ?? null,
+      leafKey: previous?.leafKey ?? null,
+      line: previous?.line ?? null,
+      restoredLine: previous?.restoredLine ?? null,
+      snapshot: null,
+      writes: previous ? new Map(previous.writes) : new Map(),
+    };
+  }
+
+  releaseDeferredHosts(): Array<() => void> {
+    const { state } = this;
+
+    if (!state || state.snapshot !== null || state.deferredHosts.length === 0) {
+      return [];
+    }
+    this.state = null;
+    this.settledSinceRender = false;
+    return [...state.writes.values()];
   }
 
   keepsDrawn(nodeKey: NodeKey) {
@@ -323,6 +391,14 @@ export class CompositionLease {
   }
 
   defersWrite(node: globalThis.Node) {
+    return (
+      this.protectsNative(node) ||
+      this.protectsLineText(node) ||
+      this.protectsDeferredHost(node)
+    );
+  }
+
+  protectsDesktopHost(node: globalThis.Node) {
     return this.protectsNative(node) || this.protectsLineText(node);
   }
 
@@ -339,6 +415,12 @@ export class CompositionLease {
 
   private protectsLineText(node: globalThis.Node) {
     return !!this.state?.line?.hosts.has(node);
+  }
+
+  private protectsDeferredHost(node: globalThis.Node) {
+    return !!this.state?.deferredHosts.some(
+      (host) => node.contains(host) || host.contains(node)
+    );
   }
 
   holdsLine(editor: ReactRuntimeEditor, node: globalThis.Node) {
@@ -374,12 +456,19 @@ export class CompositionLease {
     return state;
   }
 
-  release() {
+  release({ flushDeferred = true }: { flushDeferred?: boolean } = {}) {
     const { state } = this;
 
     this.state = null;
     this.settledSinceRender = false;
     if (!state) return;
+    if (
+      !flushDeferred &&
+      state.snapshot === null &&
+      state.deferredHosts.length > 0
+    ) {
+      return;
+    }
     try {
       runWrites(writesOutsideNativeHost(state));
     } finally {
@@ -464,18 +553,25 @@ const resolveLeaseHost = (
 export const grantCompositionLease = ({
   editor,
   lease,
+  preserveCoveredBlockKeys = false,
   refresh,
   root,
   selection,
 }: {
   editor: ReactRuntimeEditor;
   lease: CompositionLease;
+  preserveCoveredBlockKeys?: boolean;
   refresh: (nodeKeys: readonly NodeKey[]) => void;
   root: HTMLElement;
   selection: Range | null;
 }) => {
   if (!selection) {
-    lease.grant({ host: null, hostBlockKey: null, leafKey: null });
+    lease.grant({
+      host: null,
+      hostBlockKey: null,
+      leafKey: null,
+      preserveCoveredBlockKeys,
+    });
     return;
   }
   if (RangeApi.isExpanded(selection)) {
@@ -488,6 +584,7 @@ export const grantCompositionLease = ({
       host: null,
       hostBlockKey: readLowestBlockKey(editor, RangeApi.start(selection)),
       leafKey: null,
+      preserveCoveredBlockKeys,
     });
     return;
   }
@@ -504,6 +601,45 @@ export const grantCompositionLease = ({
       host && hostBlockKey
         ? captureHeldLine(editor, hostBlockKey, refresh)
         : null,
+    preserveCoveredBlockKeys,
+  });
+};
+
+export const protectLateCompositionHost = ({
+  editor,
+  lease,
+  root,
+  selection,
+  target,
+}: {
+  editor: ReactRuntimeEditor;
+  lease: CompositionLease;
+  root: HTMLElement;
+  selection: Range | null;
+  target: EventTarget | null;
+}) => {
+  if (lease.hasSnapshot) return;
+
+  const targetNode = target && 'nodeType' in target ? (target as Node) : null;
+  const targetElement = targetNode
+    ? isDOMElement(targetNode)
+      ? targetNode
+      : targetNode.parentElement
+    : null;
+  const targetHost =
+    targetElement && root.contains(targetElement)
+      ? (targetElement.closest(LINE_HOST_SELECTOR) ?? targetElement)
+      : null;
+  const host = targetHost ?? readDOMFocusHost(root)?.host ?? null;
+  const hostBlockKey = selection
+    ? readLowestBlockKey(editor, RangeApi.start(selection))
+    : null;
+
+  if (!host && !hostBlockKey) return;
+
+  lease.protectHosts(host ? [host] : [], {
+    forceRebuild: true,
+    hostBlockKey,
   });
 };
 
@@ -584,14 +720,15 @@ export const settleCompositionLease = ({
   if (!state) return null;
   const { line, snapshot } = state;
   const redrawLine = !!state.restoredLine || (!!line && heldNodeRemoved(line));
-  const verdict = redrawLine
-    ? 'rebuild'
-    : snapshot
-      ? judgeCompositionLease(
-          snapshot,
-          readLeaf(editor, decorations, state.leafKey)
-        )
-      : null;
+  const verdict =
+    redrawLine || state.forceRebuild
+      ? 'rebuild'
+      : snapshot
+        ? judgeCompositionLease(
+            snapshot,
+            readLeaf(editor, decorations, state.leafKey)
+          )
+        : null;
   const rebuilt = new Set<NodeKey>();
   const rebuildBlock = (blockKey: NodeKey | null) => {
     if (!blockKey || rebuilt.has(blockKey)) return;

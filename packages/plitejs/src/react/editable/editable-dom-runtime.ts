@@ -55,7 +55,6 @@ import {
   type DOMIntegrityRepairEvidence,
   findDOMRootRuntime,
   findEditorDOMRootRuntime,
-  IS_COMPOSING,
   IS_NODE_MAP_DIRTY,
   isCanonicalDOMTextHostDisplay,
   observeDataTransferInsertion,
@@ -583,11 +582,6 @@ export class EditableDOMRuntime {
     | ((options?: DOMRootSelectionExportOptions) => boolean)
     | null = null;
   readonly compositionLease = new CompositionLease();
-
-  private readonly deferredCompositionDOMWrites = new Map<
-    globalThis.Node,
-    () => void
-  >();
 
   private providerHistoryFocus:
     | ((replay: EditableHistoryReplay) => void)
@@ -1134,20 +1128,22 @@ export class EditableDOMRuntime {
       preserveEditorComposing: !nextValue && this.hasSiblingCompositionOwner(),
       setIsComposing: this.onComposingChange,
     });
-    if (!nextValue && this.deferredCompositionDOMWrites.size > 0) {
-      this.domPhaseScheduler.schedule(
-        'dom-write',
-        'composition-deferred-dom-write',
-        () => {
-          const writes = [...this.deferredCompositionDOMWrites.values()];
-
-          this.deferredCompositionDOMWrites.clear();
-          runAllRuntimeSteps(writes);
-        },
-        { key: 'composition-deferred-dom-write' }
-      );
-    }
   };
+
+  releaseDeferredCompositionLease() {
+    const writes = this.compositionLease.releaseDeferredHosts();
+
+    if (writes.length === 0) return;
+
+    this.domPhaseScheduler.schedule(
+      'dom-write',
+      'composition-deferred-dom-write',
+      () => {
+        runAllRuntimeSteps(writes);
+      },
+      { key: 'composition-deferred-dom-write' }
+    );
+  }
 
   finishAndroidComposition(reason: AndroidCompositionEndReason) {
     finishAndroidComposition({
@@ -1174,25 +1170,7 @@ export class EditableDOMRuntime {
   }
 
   isCompositionDOMNodeProtected(node: globalThis.Node) {
-    if (this.compositionLease.defersWrite(node)) return true;
-    const epoch = this.inputController.domInputRuntime.compositionEpoch;
-    const anchors = Array.isArray(epoch?.anchor)
-      ? epoch.anchor
-      : [epoch?.anchor];
-
-    if (!this.state.isComposing || !this.rootElement) return false;
-    if (
-      !anchors.some(
-        (anchor) => isDOMNode(anchor) && this.rootElement?.contains(anchor)
-      )
-    ) {
-      return false;
-    }
-
-    return anchors.some(
-      (anchor) =>
-        isDOMNode(anchor) && (node.contains(anchor) || anchor.contains(node))
-    );
+    return this.compositionLease.defersWrite(node);
   }
 
   hasPendingInputWork() {
@@ -1202,18 +1180,13 @@ export class EditableDOMRuntime {
       this.state.isComposing ||
       (pendingCompositionEnd !== null &&
         pendingCompositionEnd.ownership !== 'settled') ||
-      this.deferredCompositionDOMWrites.size > 0 ||
       this.compositionLease.held ||
       !!this.androidInputManagerRef.current?.hasPendingAction()
     );
   }
 
   deferCompositionDOMWrite(node: globalThis.Node, write: () => void) {
-    if (this.compositionLease.queue(node, write)) return true;
-    if (!this.isCompositionDOMNodeProtected(node)) return false;
-
-    this.deferredCompositionDOMWrites.set(node, write);
-    return true;
+    return this.compositionLease.queue(node, write);
   }
 
   readonly setExplicitViewportBackedSelection = (nextValue: boolean) => {
@@ -2429,8 +2402,7 @@ export class EditableDOMRuntime {
         this.cancelUserInputFrame();
         this.externalMouseGesture = false;
         this.cancelPressTask?.();
-        this.deferredCompositionDOMWrites.clear();
-        this.compositionLease.release();
+        this.compositionLease.release({ flushDeferred: false });
       },
       () => this.renderContract.beforeRootTeardown(),
       () => {
@@ -2479,7 +2451,6 @@ export class EditableDOMRuntime {
               () => {
                 clearEditableCompositionRuntimeState(this.editorValue);
               },
-              () => IS_COMPOSING.set(this.editorValue, false),
               () => {
                 setEditorComposing(this.editorValue, false);
               },
@@ -2496,6 +2467,7 @@ export class EditableDOMRuntime {
       (runtime) =>
         runtime !== this &&
         runtime.connected &&
+        runtime.editor === this.editorValue &&
         runtime.inputController.state.isComposing
     );
   }

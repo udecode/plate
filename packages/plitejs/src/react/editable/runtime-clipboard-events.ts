@@ -19,10 +19,6 @@ import {
 } from './clipboard-input-strategy';
 import { prepareEditableClipboardKernel } from './editing-kernel';
 import {
-  useEditableClipboardHandler,
-  useEditablePasteHandler,
-} from './input-router';
-import {
   type EditableInputController,
   recordEditableInputIntent,
   takeEditablePlainPasteShortcut,
@@ -157,7 +153,6 @@ export const useRuntimeClipboardEvents = ({
       trace,
     ]
   );
-  const onRuntimePaste = useEditablePasteHandler({ handlePaste });
 
   const handleCopy = useCallback(
     (event: ReactClipboardEvent<HTMLDivElement>) => {
@@ -182,9 +177,6 @@ export const useRuntimeClipboardEvents = ({
     },
     [editor, flushPendingNativeTextInput, inputController, onCopy, trace]
   );
-  const onRuntimeCopy = useEditableClipboardHandler({
-    handleClipboard: handleCopy,
-  });
 
   const handleCut = useCallback(
     (event: ReactClipboardEvent<HTMLDivElement>) => {
@@ -227,9 +219,6 @@ export const useRuntimeClipboardEvents = ({
       trace,
     ]
   );
-  const onRuntimeCut = useEditableClipboardHandler({
-    handleClipboard: handleCut,
-  });
 
   useEffect(() => {
     const root = rootRef.current;
@@ -250,11 +239,11 @@ export const useRuntimeClipboardEvents = ({
       const routedEvent = routeClipboardEventToRoot(event, root);
 
       if (event.type === 'copy') {
-        onRuntimeCopy(routedEvent);
+        handleCopy(routedEvent);
       } else if (event.type === 'cut') {
-        onRuntimeCut(routedEvent);
+        handleCut(routedEvent);
       } else {
-        onRuntimePaste(routedEvent);
+        handlePaste(routedEvent);
       }
     };
 
@@ -279,11 +268,11 @@ export const useRuntimeClipboardEvents = ({
       detachCut();
       detachPaste();
     };
-  }, [editor, onRuntimeCopy, onRuntimeCut, onRuntimePaste, rootRef]);
+  }, [editor, handleCopy, handleCut, handlePaste, rootRef]);
 
   return {
-    onCopy: onRuntimeCopy,
-    onCut: onRuntimeCut,
-    onPaste: onRuntimePaste,
+    onCopy: handleCopy,
+    onCut: handleCut,
+    onPaste: handlePaste,
   };
 };

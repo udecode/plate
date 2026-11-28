@@ -11,10 +11,7 @@ import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableInputKernel } from './editing-kernel';
 import { isSelectionInEditorView } from './input-controller';
-import {
-  useEditableDOMInputHandler,
-  useEditableInputHandler,
-} from './input-router';
+import { useEditableDOMInputHandler } from './input-router';
 import {
   clearEditablePendingRootDOMInput,
   type RepairDOMInput,
@@ -255,7 +252,6 @@ export const useRuntimeInputEvents = ({
       syncDOMSelectionToEditor,
     ]
   );
-  const onRuntimeInput = useEditableInputHandler({ handleInput });
 
   const handleInputCapture = useCallback(
     (event: ReactInputEvent<HTMLDivElement>) => {
@@ -286,15 +282,12 @@ export const useRuntimeInputEvents = ({
     },
     [editor, inputController, trace]
   );
-  const onRuntimeInputCapture = useEditableInputHandler({
-    handleInput: handleInputCapture,
-  });
 
   return {
     flushPendingNativeTextInput: domInput.flushPendingNativeTextInput,
     onDOMInput: domInput.onDOMInput,
-    onInput: onRuntimeInput,
-    onInputCapture: onRuntimeInputCapture,
+    onInput: handleInput,
+    onInputCapture: handleInputCapture,
     queuePendingNativeTextInput: domInput.queuePendingNativeTextInput,
   };
 };

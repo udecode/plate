@@ -9,7 +9,6 @@ import {
   applyEditableDrop,
 } from './clipboard-input-strategy';
 import { prepareEditableClipboardKernel } from './editing-kernel';
-import { useEditableDragHandler } from './input-router';
 import {
   recordEditableInputIntent,
   type EditableInputController,
@@ -72,9 +71,6 @@ export const useRuntimeDragEvents = ({
     },
     [editor, inputController, onDragEnd, readOnly, state, trace]
   );
-  const onRuntimeDragEnd = useEditableDragHandler({
-    handleDrag: handleDragEnd,
-  });
 
   const handleDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
@@ -100,9 +96,6 @@ export const useRuntimeDragEvents = ({
     },
     [editor, inputController, onDragOver, state, trace, viewLines]
   );
-  const onRuntimeDragOver = useEditableDragHandler({
-    handleDrag: handleDragOver,
-  });
 
   const handleDragStart = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
@@ -128,9 +121,6 @@ export const useRuntimeDragEvents = ({
     },
     [editor, inputController, onDragStart, readOnly, state, trace]
   );
-  const onRuntimeDragStart = useEditableDragHandler({
-    handleDrag: handleDragStart,
-  });
 
   const handleDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
@@ -177,12 +167,11 @@ export const useRuntimeDragEvents = ({
       viewLines,
     ]
   );
-  const onRuntimeDrop = useEditableDragHandler({ handleDrag: handleDrop });
 
   return {
-    onDragEnd: onRuntimeDragEnd,
-    onDragOver: onRuntimeDragOver,
-    onDragStart: onRuntimeDragStart,
-    onDrop: onRuntimeDrop,
+    onDragEnd: handleDragEnd,
+    onDragOver: handleDragOver,
+    onDragStart: handleDragStart,
+    onDrop: handleDrop,
   };
 };

@@ -507,9 +507,10 @@ export const openAndroidComposition = ({
 
   const selection = readRuntimeSelectionRange(editor);
 
-  const coverage = getMountedEditableDOMRuntimes(editor).find(
-    (runtime) => runtime.inputController === inputController
-  )?.domCoverage;
+  const runtime = getMountedEditableDOMRuntimes(editor).find(
+    (candidate) => candidate.inputController === inputController
+  );
+  const coverage = runtime?.domCoverage;
   const shown =
     selection && coverage && RangeApi.isExpanded(selection)
       ? getParkedRange(coverage, selection)
@@ -542,9 +543,12 @@ export const openAndroidComposition = ({
     setComposing,
   };
 
+  const lineElements = base.lines.map(({ element }) => element);
+
   RUNS.set(inputController, run);
+  runtime?.compositionLease.grantDeferredHosts(lineElements);
   beginEditableCompositionSession(inputController, {
-    nativeAnchor: base.lines.map(({ element }) => element),
+    nativeAnchor: lineElements,
   });
   openCompositionReceipt(editor, inputController);
   inputController.state.activeIntent = 'composition';
@@ -734,7 +738,8 @@ const restoreLineElements = (
 const writeDraft = (
   editor: ReactRuntimeEditor,
   inputController: EditableInputController,
-  { inputTarget, lineKey, marks, replacement }: AndroidCompositionDraft
+  { inputTarget, lineKey, marks, replacement }: AndroidCompositionDraft,
+  historyCompositionId?: number
 ) => {
   const target = replacement?.target.release();
 
@@ -756,6 +761,7 @@ const writeDraft = (
     applyModelOwnedTextInput({
       data: replacement.text,
       editor,
+      historyCompositionId,
       inputController,
       inputType: 'insertFromComposition',
       marks,
@@ -806,6 +812,8 @@ const endOnLineEdit = (
   commit: EditorCommit
 ) => {
   const draft = readDraft(editor, run, commit);
+  const historyCompositionId =
+    inputController.domInputRuntime.compositionEpoch?.historyCompositionId;
 
   closeRun(inputController, run);
   LINE_REBUILDS.get(inputController)?.runOwnedDOMMutation(() =>
@@ -813,6 +821,10 @@ const endOnLineEdit = (
   );
 
   run.setComposing(false);
+  inputController.domInputRuntime.endComposition();
+  getMountedEditableDOMRuntimes(editor)
+    .find((candidate) => candidate.inputController === inputController)
+    ?.releaseDeferredCompositionLease();
   const registration = LINE_REBUILDS.get(inputController);
   if (!inputController.scheduleTask || !registration) {
     draft.replacement?.target.release();
@@ -824,7 +836,7 @@ const endOnLineEdit = (
 
     cancel();
     try {
-      writeDraft(editor, inputController, draft);
+      writeDraft(editor, inputController, draft, historyCompositionId);
     } finally {
       rebuildDraftLine(editor, inputController, draft);
     }
@@ -871,6 +883,10 @@ export const finishAndroidComposition = ({
     writeDraft(editor, inputController, draft);
   } finally {
     setComposing(false);
+    inputController.domInputRuntime.endComposition();
+    getMountedEditableDOMRuntimes(editor)
+      .find((candidate) => candidate.inputController === inputController)
+      ?.releaseDeferredCompositionLease();
     rebuildDraftLine(editor, inputController, draft);
   }
 };

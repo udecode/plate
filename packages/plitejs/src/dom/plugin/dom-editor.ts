@@ -99,7 +99,6 @@ import {
   EDITOR_TO_SCHEDULE_FLUSH,
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
-  IS_COMPOSING,
   IS_FOCUSED,
   IS_NODE_MAP_DIRTY,
   IS_READ_ONLY,
@@ -2173,7 +2172,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     },
   },
 
-  isComposing: (editor) => !!IS_COMPOSING.get(editor),
+  isComposing: (editor) => editor.read.view.isComposing(),
 
   isFocused: (editor) => !!IS_FOCUSED.get(editor),
 

@@ -17,7 +17,6 @@ import {
   getSnapshot,
 } from '../../interfaces/editor';
 import { type DOMElement, type DOMPoint, isDOMElement } from '../utils/dom';
-import { IS_COMPOSING } from '../utils/weak-maps';
 
 export const DOM_COVERAGE_BOUNDARY_ATTRIBUTE =
   'data-editor-dom-coverage-boundary';
@@ -802,7 +801,7 @@ export const createDOMCoverageSession = (
         return { boundaryId, reason, status: 'missing-boundary' };
       }
 
-      if (IS_COMPOSING.get(editor)) {
+      if (editor.read.view.isComposing()) {
         return { boundaryId, reason, status: 'unhandled' };
       }
 

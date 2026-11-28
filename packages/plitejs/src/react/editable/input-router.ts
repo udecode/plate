@@ -1,12 +1,7 @@
 import {
-  type ClipboardEvent,
-  type CompositionEvent,
-  type DragEvent,
   type FocusEvent,
   type ForwardedRef,
-  type KeyboardEvent,
   type MouseEvent,
-  type InputEvent as ReactInputEvent,
   type RefObject,
   useCallback,
   useEffect,
@@ -384,37 +379,11 @@ export const repairPendingNativeTextInputModelSelection = ({
   return true;
 };
 
-export type HandleEditablePaste = (
-  event: ClipboardEvent<HTMLDivElement>
-) => void;
-
-export type HandleEditableClipboard = (
-  event: ClipboardEvent<HTMLDivElement>
-) => void;
-
-export type HandleEditableDrag = (
-  event: DragEvent<HTMLDivElement>
-) => 'block' | boolean | void;
-
-export type HandleEditableComposition = (
-  event: CompositionEvent<HTMLDivElement>
-) => void;
-
-export type HandleEditableInput = (
-  event: ReactInputEvent<HTMLDivElement>
-) => void;
-
-export type HandleEditableDOMBeforeInput = (event: InputEvent) => void;
-
 export type HandleEditableReactBeforeInputFallback = (text: string) => void;
 
 export type HandleEditableFocus = (event: FocusEvent<HTMLDivElement>) => void;
 
 export type HandleEditableMouse = (event: MouseEvent<HTMLDivElement>) => void;
-
-export type HandleEditableKeyboard = (
-  event: KeyboardEvent<HTMLDivElement>
-) => void;
 
 export type EditableDragLifecycleState = {
   draggedBlock: boolean;
@@ -1593,18 +1562,6 @@ export const useEditableDOMInputHandler = ({
   };
 };
 
-export const useEditableDOMBeforeInputHandler = ({
-  handleDOMBeforeInput,
-}: {
-  handleDOMBeforeInput: HandleEditableDOMBeforeInput;
-}) =>
-  useCallback(
-    (event: InputEvent) => {
-      handleDOMBeforeInput(event);
-    },
-    [handleDOMBeforeInput]
-  );
-
 export const useEditableReactBeforeInputHandler = ({
   editor,
   handleFallbackInsertText,
@@ -1646,64 +1603,6 @@ export const useEditableReactBeforeInputHandler = ({
     [editor, handleFallbackInsertText, onBeforeInput, readOnly]
   );
 
-export const useEditablePasteHandler = ({
-  handlePaste,
-}: {
-  handlePaste: HandleEditablePaste;
-}) =>
-  useCallback(
-    (event: ClipboardEvent<HTMLDivElement>) => {
-      handlePaste(event);
-    },
-    [handlePaste]
-  );
-
-export const useEditableClipboardHandler = ({
-  handleClipboard,
-}: {
-  handleClipboard: HandleEditableClipboard;
-}) =>
-  useCallback(
-    (event: ClipboardEvent<HTMLDivElement>) => {
-      handleClipboard(event);
-    },
-    [handleClipboard]
-  );
-
-export const useEditableDragHandler = ({
-  handleDrag,
-}: {
-  handleDrag: HandleEditableDrag;
-}) =>
-  useCallback(
-    (event: DragEvent<HTMLDivElement>) => handleDrag(event),
-    [handleDrag]
-  );
-
-export const useEditableCompositionHandler = ({
-  handleComposition,
-}: {
-  handleComposition: HandleEditableComposition;
-}) =>
-  useCallback(
-    (event: CompositionEvent<HTMLDivElement>) => {
-      handleComposition(event);
-    },
-    [handleComposition]
-  );
-
-export const useEditableInputHandler = ({
-  handleInput,
-}: {
-  handleInput: HandleEditableInput;
-}) =>
-  useCallback(
-    (event: ReactInputEvent<HTMLDivElement>) => {
-      handleInput(event);
-    },
-    [handleInput]
-  );
-
 export const useEditableFocusHandler = ({
   handleFocus,
 }: {
@@ -1733,16 +1632,4 @@ export const useEditableMouseHandler = ({
       handleMouse(event);
     },
     [handleMouse]
-  );
-
-export const useEditableKeyboardHandler = ({
-  handleKeyboard,
-}: {
-  handleKeyboard: HandleEditableKeyboard;
-}) =>
-  useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      handleKeyboard(event);
-    },
-    [handleKeyboard]
   );

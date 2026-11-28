@@ -39,7 +39,6 @@ import {
   EDITOR_TO_USER_MARKS,
   isDOMSyncMutation,
   isTrackedMutation,
-  IS_COMPOSING,
   IS_NODE_MAP_DIRTY,
 } from '../../../dom/internal';
 import type { OpenedInput } from '../../../dom/utils/weak-maps';
@@ -873,7 +872,7 @@ export function createAndroidInputManager({
       typeof data === 'string' &&
       data.length > 0 &&
       hasPendingChangesBeforeInput &&
-      !IS_COMPOSING.get(editor)
+      !ReactEditor.isComposing(editor)
     ) {
       flush();
     }
@@ -1435,7 +1434,7 @@ export function createAndroidInputManager({
 
     const shouldFlushPendingDiffs =
       hasPendingDiffs() &&
-      !IS_COMPOSING.get(editor) &&
+      !ReactEditor.isComposing(editor) &&
       (getSelectionSource(inputController.state) !== 'dom-current' ||
         getSelectionChangeOrigin(inputController.state) === 'repair-induced');
 

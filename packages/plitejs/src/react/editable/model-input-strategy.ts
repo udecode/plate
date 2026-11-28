@@ -300,6 +300,7 @@ export const applyModelOwnedBeforeInputMutation = ({
   commitsComposition,
   data,
   editor,
+  historyCompositionId,
   inputController,
   inputType: type,
   mergeHistory = false,
@@ -312,6 +313,7 @@ export const applyModelOwnedBeforeInputMutation = ({
   commitsComposition?: boolean;
   data: unknown;
   editor: ReactRuntimeEditor;
+  historyCompositionId?: number;
   inputController?: import('./input-state').EditableInputController;
   inputType: string;
   mergeHistory?: boolean;
@@ -443,6 +445,7 @@ export const applyModelOwnedBeforeInputMutation = ({
           commitsComposition,
           data: textCommand.text,
           editor,
+          historyCompositionId,
           inputController,
           inputType: textCommand.inputType ?? type,
           mergeHistory,

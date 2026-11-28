@@ -7,6 +7,7 @@ import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   flushCompositionRender,
   grantCompositionLease,
+  protectLateCompositionHost,
   reenterCompositionLine,
   settleCompositionLeaseAndFlushRender,
   settleCompositionLease,
@@ -19,7 +20,6 @@ import {
 } from './composition-state';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableCompositionKernel } from './editing-kernel';
-import { useEditableCompositionHandler } from './input-router';
 import {
   type EditableInputController,
   recordEditableInputIntent,
@@ -51,6 +51,20 @@ export const useEditableCompositionLease = ({
     });
 
     return {
+      capturePostDeletionHost: (selection) => {
+        const root = runtime.rootElement;
+
+        if (root) {
+          grantCompositionLease({
+            editor,
+            lease: runtime.compositionLease,
+            preserveCoveredBlockKeys: true,
+            refresh: invalidate,
+            root,
+            selection,
+          });
+        }
+      },
       flushRender: flushCompositionRender,
       rebuildLine,
       grant: (selection) => {
@@ -63,6 +77,19 @@ export const useEditableCompositionLease = ({
             refresh: invalidate,
             root,
             selection,
+          });
+        }
+      },
+      protectLateHost: (selection, target) => {
+        const root = runtime.rootElement;
+
+        if (root) {
+          protectLateCompositionHost({
+            editor,
+            lease: runtime.compositionLease,
+            root,
+            selection,
+            target,
           });
         }
       },
@@ -146,9 +173,6 @@ export const useRuntimeCompositionEvents = ({
       trace,
     ]
   );
-  const onRuntimeCompositionEnd = useEditableCompositionHandler({
-    handleComposition: handleCompositionEnd,
-  });
 
   const handleCompositionStart = useCallback(
     (event: CompositionEvent<HTMLDivElement>) => {
@@ -189,9 +213,6 @@ export const useRuntimeCompositionEvents = ({
       trace,
     ]
   );
-  const onRuntimeCompositionStart = useEditableCompositionHandler({
-    handleComposition: handleCompositionStart,
-  });
 
   const handleCompositionUpdate = useCallback(
     (event: CompositionEvent<HTMLDivElement>) => {
@@ -232,13 +253,10 @@ export const useRuntimeCompositionEvents = ({
       trace,
     ]
   );
-  const onRuntimeCompositionUpdate = useEditableCompositionHandler({
-    handleComposition: handleCompositionUpdate,
-  });
 
   return {
-    onCompositionEnd: onRuntimeCompositionEnd,
-    onCompositionStart: onRuntimeCompositionStart,
-    onCompositionUpdate: onRuntimeCompositionUpdate,
+    onCompositionEnd: handleCompositionEnd,
+    onCompositionStart: handleCompositionStart,
+    onCompositionUpdate: handleCompositionUpdate,
   };
 };

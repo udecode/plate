@@ -5,8 +5,6 @@ import {
   type Range,
   SelectionApi,
 } from '../..';
-import { commandViewHides } from '../../core/command-frame';
-import { toInternalRoot } from '../../core/public-root';
 import {
   failInvariant,
   type Editor as RuntimeEditor,
@@ -19,34 +17,22 @@ const hasActiveMarks = (marks: Record<string, unknown> | null) =>
 export const isUnmarkedTextNode = (node: Node) =>
   NodeApi.isText(node) && Object.keys(node).length === 1;
 
-export type UserTextLanding = 'pinned' | 'selection' | 'stored';
+export type UserTextLanding = 'pinned' | 'selection';
 
 export const decideUserTextLanding = ({
   activeMarks,
-  composed,
-  hidden,
   plainLeaf,
 }: Readonly<{
   activeMarks: boolean;
-  composed: boolean;
-  hidden: boolean;
   plainLeaf: boolean;
 }>): UserTextLanding =>
-  activeMarks
-    ? 'selection'
-    : composed && hidden
-      ? 'stored'
-      : plainLeaf
-        ? 'pinned'
-        : 'selection';
+  activeMarks ? 'selection' : plainLeaf ? 'pinned' : 'selection';
 
 export const readUserTextLanding = ({
-  composed,
   editor,
   marks,
   target,
 }: {
-  composed: boolean;
   editor: RuntimeEditor;
   marks?: EditorMarks | null;
   target: Range;
@@ -59,13 +45,6 @@ export const readUserTextLanding = ({
         ? (currentSelection.marks ?? null)
         : null;
   const point = target.anchor;
-  const hidden =
-    composed &&
-    commandViewHides(
-      editor,
-      toInternalRoot(SelectionApi.root(target) ?? editor.read.view.root()),
-      point
-    );
   const plainLeaf = editor.read((state) => {
     const [node] =
       state.nodes.get(point.path) ??
@@ -78,8 +57,6 @@ export const readUserTextLanding = ({
 
   return decideUserTextLanding({
     activeMarks: hasActiveMarks(pending),
-    composed,
-    hidden,
     plainLeaf,
   });
 };

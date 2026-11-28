@@ -17,7 +17,6 @@ import {
   DOMRootRuntime,
   findDOMRootRuntime,
   getLineBoundaryKeyboardMove,
-  IS_COMPOSING,
 } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { isSelectAllHotkey } from '../viewport-commands';
@@ -415,6 +414,5 @@ export const setEditableComposingState = ({
   setIsComposing(nextValue);
   const editorIsComposing = nextValue || preserveEditorComposing;
 
-  IS_COMPOSING.set(editor, editorIsComposing);
   setEditorComposing(editor, editorIsComposing);
 };

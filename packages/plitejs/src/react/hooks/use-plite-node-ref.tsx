@@ -19,7 +19,6 @@ import {
   getOrCreateDOMNodeKey,
   findDOMRootRuntime,
   findEditorDOMRootRuntime,
-  IS_COMPOSING,
   markDOMSyncMutationTarget,
   NODE_TO_ELEMENT,
 } from '../../dom/internal';
@@ -628,14 +627,14 @@ export const syncChangedTextToDOM = <V extends Value>(
       // commit invalidates only that leaf instead of forcing a full render.
       if (
         runtime?.adapter instanceof EditableDOMRuntime &&
-        runtime.adapter.compositionLease.defersWrite(element)
+        runtime.adapter.compositionLease.protectsDesktopHost(element)
       ) {
         recordDOMTextSyncProfile('skip-composition');
         requiresRemount = true;
         didSyncEveryElement = false;
         continue;
       }
-      if (runtime ? runtime.isComposing() : IS_COMPOSING.get(editor)) {
+      if (runtime ? runtime.isComposing() : editor.read.view.isComposing()) {
         recordDOMTextSyncProfile('skip-composition');
         requiresGlobalRender = true;
         requiresRemount = true;

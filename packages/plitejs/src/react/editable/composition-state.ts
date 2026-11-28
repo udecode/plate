@@ -87,8 +87,13 @@ type EditableCompositionHandler = (
 type CompositionFinalInputType = 'insertFromComposition' | 'insertText';
 
 export type EditableCompositionLeaseBinding = Readonly<{
+  capturePostDeletionHost?: (selection: Range | null) => void;
   flushRender: () => void;
   grant: (selection: Range | null) => void;
+  protectLateHost?: (
+    selection: Range | null,
+    target: EventTarget | null
+  ) => void;
   rebuildLine?: (blockKey: NodeKey) => void;
   reenterLine: () => void;
   settleAndFlushRender: () => void;
@@ -759,6 +764,7 @@ const schedulePendingCompositionEnd = ({
 
 export const commitChromeCompositionEndFallback = ({
   editor,
+  historyCompositionId,
   inputController,
   mergeHistory = false,
   rootElement,
@@ -767,6 +773,7 @@ export const commitChromeCompositionEndFallback = ({
   text,
 }: {
   editor: Editor;
+  historyCompositionId?: number;
   inputController?: EditableInputController;
   mergeHistory?: boolean;
   rootElement?: HTMLElement | null;
@@ -843,7 +850,6 @@ export const commitChromeCompositionEndFallback = ({
       }
 
       const landing = getUserTextLanding(editor, {
-        composed: true,
         inputType: 'insertFromComposition',
         marks: placeholderMarks,
         replayed: false,
@@ -861,7 +867,11 @@ export const commitChromeCompositionEndFallback = ({
         });
 
       const input = inputController
-        ? getEditableNativeGroupingInput(inputController, true)
+        ? getEditableNativeGroupingInput(
+            inputController,
+            true,
+            historyCompositionId
+          )
         : (() => {
             const origin = createNativeGroupingId();
 
@@ -1026,6 +1036,8 @@ export const applyEditableCompositionEnd = ({
     }
 
     const mergeHistory = shouldMergeEditableCompositionHistory(inputController);
+    const historyCompositionId =
+      inputController.domInputRuntime.compositionEpoch?.historyCompositionId;
     const target = readRuntimeSelectionRange(editor);
     const targetAnchor =
       target &&
@@ -1051,6 +1063,7 @@ export const applyEditableCompositionEnd = ({
       const fallback = failures.attempt(() =>
         commitChromeCompositionEndFallback({
           editor,
+          historyCompositionId,
           inputController,
           mergeHistory,
           rootElement,
@@ -1224,6 +1237,7 @@ export const applyEditableCompositionStart = ({
       // Commit the replaced-range deletion before the browser mutates or
       // deletes the pre-composition DOM spans.
       lease?.flushRender();
+      lease?.capturePostDeletionHost?.(readRuntimeSelectionRange(editor));
     }
 
     const caretText = selection
@@ -1299,6 +1313,10 @@ export const applyEditableCompositionUpdate = ({
           openAndroidComposition({ editor, inputController, setComposing });
         }
       } else if (!ReactEditor.isComposing(editor)) {
+        lease?.protectLateHost?.(
+          readRuntimeSelectionRange(editor),
+          event.target
+        );
         if (inputController) {
           beginEditableCompositionSession(inputController);
           openCompositionReceipt(editor, inputController);
@@ -1307,12 +1325,16 @@ export const applyEditableCompositionUpdate = ({
       } else if (
         inputController?.domInputRuntime.compositionEpoch?.ownerAfterDeletion
       ) {
+        const currentSelection = readRuntimeSelectionRange(editor);
         const nativeAnchor = getNativeCompositionAnchor(
           editor,
           event,
-          readRuntimeSelectionRange(editor)
+          currentSelection
         );
 
+        if (nativeAnchor) {
+          lease?.protectLateHost?.(currentSelection, nativeAnchor);
+        }
         inputController.domInputRuntime.decideOwnerAfterDeletion(nativeAnchor);
         if (nativeAnchor) keepCaretAfterFirstPreedit(event);
       }

@@ -37,7 +37,6 @@ import {
   isNativeTextControlTarget,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
-import { useEditableKeyboardHandler } from './input-router';
 import {
   type EditableInputController,
   getModelOwnedTextInputGuard,
@@ -773,11 +772,7 @@ export const useRuntimeKeyboardEvents = ({
   );
 
   return {
-    onKeyDownCapture: useEditableKeyboardHandler({
-      handleKeyboard: handleKeyDownCapture,
-    }),
-    onKeyDown: useEditableKeyboardHandler({
-      handleKeyboard: handleKeyDown,
-    }),
+    onKeyDownCapture: handleKeyDownCapture,
+    onKeyDown: handleKeyDown,
   };
 };

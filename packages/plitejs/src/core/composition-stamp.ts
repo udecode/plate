@@ -16,7 +16,10 @@ import {
  *
  * @internal
  */
-export type CompositionStamp = Readonly<{ place: Point }>;
+export type CompositionStamp = Readonly<{
+  place: Point;
+  preferStoredAtHidden?: boolean;
+}>;
 
 type StampedFrame = {
   readonly explicit: boolean;
@@ -27,6 +30,7 @@ type StampedFrame = {
   located: Readonly<{ at: unknown }> | null;
   readonly resolvePlace?: (at: unknown) => CompositionStamp | null;
   stamp: CompositionStamp | null;
+  readonly storedPoint: Point | null;
   used: boolean;
 };
 
@@ -79,6 +83,7 @@ export const stampFrame = (
   options?: Readonly<{
     explicit?: boolean;
     resolvePlace?: (at: unknown) => CompositionStamp | null;
+    storedPoint?: Point | null;
   }>
 ) => {
   const frame: StampedFrame = {
@@ -86,6 +91,7 @@ export const stampFrame = (
     located: null,
     resolvePlace: options?.resolvePlace,
     stamp,
+    storedPoint: options?.storedPoint ?? null,
     used: false,
   };
 
@@ -93,6 +99,12 @@ export const stampFrame = (
 
   return frame;
 };
+
+/** @internal */
+export const resolveComposedTextInsertAt = <T>(
+  place: EditorCommandPlace,
+  at: T
+): Point | T => PLACES.get(place)?.storedPoint ?? at;
 
 /** @internal */
 export const setFrameStamp = (

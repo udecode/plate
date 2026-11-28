@@ -1830,7 +1830,7 @@ export const createEditorViewRuntime = <
     ...(policyTarget && !document
       ? { policySource: followOf(policyTarget, root) }
       : {
-          composing: seedsFocus && sourceEditor.read.view.isComposing(),
+          composing: false,
           focused: seedsFocus && sourceEditor.read.view.isFocused(),
           policySource:
             sourceRuntime && !document

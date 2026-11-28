@@ -41,7 +41,6 @@ import {
 } from './input-controller';
 import {
   getDOMInputRepairTarget,
-  useEditableDOMBeforeInputHandler,
   useEditableReactBeforeInputHandler,
 } from './input-router';
 import {
@@ -135,7 +134,6 @@ export const probeBeforeInputInsertTextCommand = ({
   probeCommandNativeEquivalent(editor, editorCommands.insertText, {
     ...(selection &&
     getUserTextLanding(editor, {
-      composed: false,
       inputType: 'insertText',
       replayed: false,
       target: selection,
@@ -253,6 +251,8 @@ export const queuePendingCompositionModelInput = ({
     inputType,
   });
   const mergeHistory = shouldMergeEditableCompositionHistory(inputController);
+  const historyCompositionId =
+    inputController.domInputRuntime.compositionEpoch?.historyCompositionId;
   const selectionAnchor = selection
     ? editor.anchor(selection, {
         association: 'inward',
@@ -287,6 +287,7 @@ export const queuePendingCompositionModelInput = ({
               commitsComposition: true,
               data: capturedInput.data,
               editor,
+              historyCompositionId,
               inputController,
               inputType: capturedInput.inputType,
               mergeHistory,
@@ -1310,9 +1311,6 @@ export const useRuntimeBeforeInputEvents = ({
     },
     [handleDOMBeforeInput, runtime]
   );
-  const onRuntimeDOMBeforeInput = useEditableDOMBeforeInputHandler({
-    handleDOMBeforeInput: handleViewDOMBeforeInput,
-  });
 
   const handleReactBeforeInputFallback = useCallback(
     (text: string) => {
@@ -1358,7 +1356,7 @@ export const useRuntimeBeforeInputEvents = ({
   });
 
   return {
-    onDOMBeforeInput: onRuntimeDOMBeforeInput,
+    onDOMBeforeInput: handleViewDOMBeforeInput,
     onReactBeforeInput: onRuntimeReactBeforeInput,
   };
 };

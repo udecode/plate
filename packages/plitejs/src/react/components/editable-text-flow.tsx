@@ -1802,7 +1802,7 @@ export const EditableTextFlow = ({
 
       if (!root) return;
       if (editableRuntime?.deferCompositionDOMWrite(root, () => reconcile())) {
-        if (editableRuntime.compositionLease.defersWrite(root)) {
+        if (editableRuntime.compositionLease.protectsDesktopHost(root)) {
           const { records } = stateRef.current;
 
           for (const record of records) {

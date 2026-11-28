@@ -945,6 +945,7 @@ export type UserText = Readonly<{
   composed: boolean;
   landing: UserTextLanding;
   marks?: EditorMarks | null;
+  replayed?: boolean;
   target: Range;
   text: string;
 }>;
@@ -952,13 +953,11 @@ export type UserText = Readonly<{
 export const getUserTextLanding = (
   editor: Editor,
   {
-    composed,
     inputType,
     marks,
     replayed,
     target,
   }: Readonly<{
-    composed: boolean;
     inputType: string;
     marks?: EditorMarks | null;
     replayed: boolean;
@@ -974,17 +973,26 @@ export const getUserTextLanding = (
 
   return replayed
     ? 'selection'
-    : readUserTextLanding({ composed, editor, marks, target });
+    : readUserTextLanding({ editor, marks, target });
 };
 
 export const dispatchUserText = (
   editor: Editor,
   tx: EditorUpdateTransaction<Value, any>,
-  { composed, landing, marks, target, text }: UserText
+  { composed, landing, marks, replayed = false, target, text }: UserText
 ) => {
+  let hasActiveMarks = false;
+
   if (RangeApi.isCollapsed(target)) {
     const held = holdsCaretAt(editor, target);
     const current = readRuntimeSelection(editor);
+    const activeMarks =
+      marks !== undefined
+        ? marks
+        : SelectionApi.isText(current)
+          ? (current.marks ?? null)
+          : null;
+    hasActiveMarks = !!activeMarks && Object.keys(activeMarks).length > 0;
     const pending =
       marks !== undefined
         ? marks
@@ -1000,12 +1008,7 @@ export const dispatchUserText = (
     if (pending !== undefined) tx.marks.set(pending);
   }
 
-  const at =
-    landing === 'stored'
-      ? RangeApi.start(target)
-      : landing === 'pinned'
-        ? target
-        : undefined;
+  const at = landing === 'pinned' ? target : undefined;
   const insert = () =>
     tx.command(editorCommands.insertText, {
       ...(at ? { options: { at } } : {}),
@@ -1013,7 +1016,16 @@ export const dispatchUserText = (
     });
 
   if (composed) {
-    withCompositionStamp(editor, { place: RangeApi.start(target) }, insert);
+    withCompositionStamp(
+      editor,
+      {
+        place: RangeApi.start(target),
+        ...(RangeApi.isCollapsed(target) && !replayed && !hasActiveMarks
+          ? { preferStoredAtHidden: true }
+          : {}),
+      },
+      insert
+    );
   } else {
     insert();
   }
@@ -1023,6 +1035,7 @@ export const applyModelOwnedTextInput = ({
   commitsComposition,
   data,
   editor,
+  historyCompositionId,
   inputController,
   inputType,
   marks,
@@ -1032,6 +1045,7 @@ export const applyModelOwnedTextInput = ({
   commitsComposition?: boolean;
   data: string;
   editor: Editor;
+  historyCompositionId?: number;
   inputController?: EditableInputController;
   inputType: string;
   marks?: EditorMarks | null;
@@ -1051,7 +1065,11 @@ export const applyModelOwnedTextInput = ({
           ['dom-text-input'],
           () => {
             const nativeInput = inputController
-              ? getEditableNativeGroupingInput(inputController, mergeHistory)
+              ? getEditableNativeGroupingInput(
+                  inputController,
+                  mergeHistory,
+                  historyCompositionId
+                )
               : undefined;
             if (SelectionApi.isNode(selection)) {
               editor.update(
@@ -1080,14 +1098,14 @@ export const applyModelOwnedTextInput = ({
                 : { kind: 'none' };
             }
 
+            const replayed =
+              inputType === 'insertFromComposition' &&
+              !!inputController?.state.isReplayingAndroidCommand;
             const landingOf = (target: Range) =>
               getUserTextLanding(editor, {
-                composed: composition,
                 inputType,
                 marks,
-                replayed:
-                  inputType === 'insertFromComposition' &&
-                  !!inputController?.state.isReplayingAndroidCommand,
+                replayed,
                 target,
               });
             const dispatch = (target: Range, landing: UserTextLanding) => {
@@ -1101,6 +1119,7 @@ export const applyModelOwnedTextInput = ({
                     composed: composition,
                     landing,
                     marks,
+                    replayed,
                     target,
                     text: data,
                   });

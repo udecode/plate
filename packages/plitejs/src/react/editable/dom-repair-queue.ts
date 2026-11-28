@@ -447,7 +447,6 @@ export const createDOMRepairQueue = ({
     const at = { path: target.path, offset: insert.offset };
     const insertsAtSelection =
       getUserTextLanding(editor, {
-        composed: false,
         inputType: 'insertText',
         replayed: false,
         target: selection,

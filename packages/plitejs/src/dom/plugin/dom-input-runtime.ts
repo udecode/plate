@@ -287,6 +287,7 @@ type CompositionCommitPhase = 'committing' | 'final-input-ready';
 
 type CompositionEpoch = Readonly<{
   anchor: unknown;
+  historyCompositionId: number | undefined;
   historyMerge: boolean;
   modelCommitted: boolean;
   ownerAfterDeletion: boolean;
@@ -1160,15 +1161,18 @@ export class DOMInputRuntime {
 
   beginComposition({
     anchor = null,
+    historyCompositionId,
     historyMerge = false,
     ownerAfterDeletion = false,
   }: {
     anchor?: unknown;
+    historyCompositionId?: number;
     historyMerge?: boolean;
     ownerAfterDeletion?: boolean;
   } = {}) {
     this.compositionEpochValue = Object.freeze({
       anchor,
+      historyCompositionId,
       historyMerge,
       modelCommitted: false,
       ownerAfterDeletion,

@@ -246,7 +246,6 @@ export type RepairDOMInput = (
 
 export type EditableInputController = {
   domInputRuntime: DOMInputRuntime;
-  nativeHistoryComposition: number | undefined;
   nativeHistoryOrigin: number;
   scheduleTask?: DOMPhaseScheduler['schedule'];
   state: EditableInputControllerState;
@@ -254,7 +253,7 @@ export type EditableInputController = {
 
 type EditableInputControllerInput = Omit<
   EditableInputController,
-  'domInputRuntime' | 'nativeHistoryComposition' | 'nativeHistoryOrigin'
+  'domInputRuntime' | 'nativeHistoryOrigin'
 > & {
   domInputRuntime?: DOMInputRuntime;
 };
@@ -497,9 +496,9 @@ export const beginEditableCompositionSession = (
     ownerAfterDeletion?: boolean;
   } = {}
 ) => {
-  inputController.nativeHistoryComposition = createNativeGroupingId();
   inputController.domInputRuntime.beginComposition({
     anchor: nativeAnchor,
+    historyCompositionId: createNativeGroupingId(),
     historyMerge: historyMergePending,
     ownerAfterDeletion,
   });
@@ -586,13 +585,20 @@ export const shouldMergeEditableCompositionHistory = (
 
 export const getEditableNativeGroupingInput = (
   inputController: EditableInputController,
-  composition = inputController.state.compositionSession !== null
-) => ({
-  origin: inputController.nativeHistoryOrigin,
-  ...(composition && inputController.nativeHistoryComposition !== undefined
-    ? { composition: inputController.nativeHistoryComposition }
-    : {}),
-});
+  composition = inputController.state.compositionSession !== null,
+  compositionId?: number
+) => {
+  const resolvedCompositionId =
+    compositionId ??
+    inputController.domInputRuntime.compositionEpoch?.historyCompositionId;
+
+  return {
+    origin: inputController.nativeHistoryOrigin,
+    ...(composition && resolvedCompositionId !== undefined
+      ? { composition: resolvedCompositionId }
+      : {}),
+  };
+};
 
 export const markEditableCompositionModelCommitted = (
   inputController: EditableInputController
@@ -691,14 +697,19 @@ export const getEditableInputTimestamp = () =>
 
 const USER_GESTURE_FRESHNESS_MS = 500;
 
+export type ModelStamp = Readonly<{ document: unknown; placement: number }>;
+
 /**
- * Identity token for the current document without materializing lazy root
- * arrays on hot keydown and selectionchange paths.
+ * Identity token for the current document and placement generation without
+ * materializing lazy root arrays on hot keydown and selectionchange paths.
  */
-const getSnapshotDocumentToken = (editor: AnyEditor): unknown => {
+export const readModelStamp = (editor: AnyEditor): ModelStamp => {
   const snapshot = editor.read.runtime.snapshot();
 
-  return lazyRootOf(snapshot, 'children') ?? snapshot.children;
+  return {
+    document: lazyRootOf(snapshot, 'children') ?? snapshot.children,
+    placement: getPlacementGeneration(editor),
+  };
 };
 
 export const recordEditableUserGesture = (
@@ -706,9 +717,11 @@ export const recordEditableUserGesture = (
   editor: AnyEditor,
   timestamp = getEditableInputTimestamp()
 ) => {
+  const stamp = readModelStamp(editor);
+
   inputController.state.lastUserGesture = {
-    document: getSnapshotDocumentToken(editor),
-    receipt: getPlacementGeneration(editor),
+    document: stamp.document,
+    receipt: stamp.placement,
     timestamp,
   };
 };
@@ -754,7 +767,7 @@ export const isFreshEditableUserGesture = (
   if (
     !gesture ||
     placedSince(editor, gesture.receipt) ||
-    gesture.document !== getSnapshotDocumentToken(editor)
+    gesture.document !== readModelStamp(editor).document
   ) {
     return false;
   }
@@ -856,13 +869,14 @@ export const markPendingDOMSelectionImport = (
   options?: Readonly<{ fromUserGesture?: boolean }>
 ) => {
   const seq = state.selectionChangeSeq + 1;
+  const stamp = readModelStamp(editor);
 
   state.selectionChangeSeq = seq;
   state.pendingDOMSelectionImport = {
-    document: getSnapshotDocumentToken(editor),
+    document: stamp.document,
     fromUserGesture:
       options?.fromUserGesture ?? isFreshEditableUserGesture(state, editor),
-    receipt: getPlacementGeneration(editor),
+    receipt: stamp.placement,
     seq,
   };
 };
@@ -871,12 +885,13 @@ const armNativeMoveHold = (
   inputController: EditableInputController,
   editor: AnyEditor
 ) => {
-  const receipt = getPlacementGeneration(editor);
+  const stamp = readModelStamp(editor);
+  const receipt = stamp.placement;
   const seq = inputController.state.selectionChangeSeq + 1;
 
   inputController.state.selectionChangeSeq = seq;
   inputController.state.pendingDOMSelectionImport = {
-    document: getSnapshotDocumentToken(editor),
+    document: stamp.document,
     fromUserGesture: true,
     receipt,
     seq,
@@ -953,7 +968,7 @@ export const isSelectionHeldForPendingImport = (
     (options?.holdOn === 'gesture' &&
       (!pending.fromUserGesture ||
         (pending.document !== undefined &&
-          pending.document !== getSnapshotDocumentToken(editor)))) ||
+          pending.document !== readModelStamp(editor).document))) ||
     (options?.afterSeq !== undefined && pending.seq <= options.afterSeq)
   ) {
     return false;
@@ -1385,7 +1400,6 @@ export const createEditableInputController = ({
 
   return {
     domInputRuntime: boundRuntime,
-    nativeHistoryComposition: undefined,
     nativeHistoryOrigin: createNativeGroupingId(),
     scheduleTask,
     state: bindEditableInputRuntimeState(state, boundRuntime),

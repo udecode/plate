@@ -1,5 +1,3 @@
-import { lazyRootOf } from '../../core/change/lazy-root';
-import { getPlacementGeneration } from '../../core/view-carets';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import { readEditableDOMSelectionPoints } from '../../dom/plugin/dom-root-runtime';
 import { containsShadowAware, getSelection } from '../../dom/utils/dom';
@@ -8,8 +6,7 @@ import {
   sameDOMSelectionPoints,
 } from '../../dom/utils/selection-writes';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
-
-type ModelStamp = Readonly<{ document: unknown; placement: number }>;
+import { type ModelStamp, readModelStamp } from './input-state';
 
 type Seen = ModelStamp &
   Readonly<{ page: DOMSelectionPoints | null; turn: boolean }>;
@@ -121,11 +118,6 @@ export class UnreadPress {
   }
 
   private stamp(): ModelStamp {
-    const snapshot = this.editor.read.runtime.snapshot();
-
-    return {
-      document: lazyRootOf(snapshot, 'children') ?? snapshot.children,
-      placement: getPlacementGeneration(this.editor),
-    };
+    return readModelStamp(this.editor);
   }
 }

@@ -175,27 +175,6 @@ export const evaluateInEditorCommandFrame = <
 };
 
 /** @internal */
-export const commandViewHides = (
-  editor: Editor,
-  root: string,
-  point: Point
-) => {
-  const owner = getEditorRuntimeOwner(editor);
-  const document = getEditorCommandDocument(owner);
-
-  if (!document) return false;
-
-  const stored = (getTransactionSnapshot(owner)?.builder.value ??
-    getEditorDocumentValue(owner)) as EditorDocumentValue;
-  const projected = document.project(stored);
-
-  return (
-    !!projected &&
-    projected.map.hides(root, valueRootIndex(stored, root).positionAt(point))
-  );
-};
-
-/** @internal */
 export const probeInEditorCommandFrame = <T>(
   editor: Editor,
   body: EditorFrameBody<T>
@@ -1450,6 +1429,19 @@ export const runInEditorCommandFrame = (
     stamp,
     refusesStruckTargets
   );
+  const storedPoint = explicitStamp?.preferStoredAtHidden
+    ? (() => {
+        const root = explicitStamp.place.root ?? outer.caret.root;
+
+        return projected.map.roots.includes(root) &&
+          projected.map.hides(
+            root,
+            valueRootIndex(stored, root).positionAt(explicitStamp.place)
+          )
+          ? explicitStamp.place
+          : null;
+      })()
+    : null;
   const stamped = stampFrame(stamp, placed.place, {
     explicit: explicitStamp !== null,
     resolvePlace: (at) =>
@@ -1460,6 +1452,7 @@ export const runInEditorCommandFrame = (
         at,
         getEditorUpdateRoot(editor)
       ),
+    storedPoint,
   });
   const selection = placed.held(outer.caret.selection);
   const target = outer.snapshot.implicitTarget

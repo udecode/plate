@@ -58,6 +58,7 @@ import { refusesTextStartInStruck, removesAtPlace } from './command-frame';
 import { getActiveCommandEditor } from './command-registry';
 import {
   recordLocatedDestination,
+  resolveComposedTextInsertAt,
   writeComposedText,
 } from './composition-stamp';
 import { ContentSlice as ContentSliceValue } from './content-slice';
@@ -1065,10 +1066,19 @@ export const editorCommands: EditorCommands = Object.freeze({
   }),
   insertText: defineCommand<InsertTextCommand>('text.insert', {
     locate: (input, place) => {
-      const located = locateTextOptionsAt(input, place);
+      const resolvedAt = resolveComposedTextInsertAt(place, input.options?.at);
+      const effectiveInput =
+        resolvedAt === input.options?.at
+          ? input
+          : { ...input, options: { ...input.options, at: resolvedAt } };
+      const located = locateTextOptionsAt(effectiveInput, place);
 
       if (located) {
-        recordLocatedDestination(place, located.options?.at, input.options?.at);
+        recordLocatedDestination(
+          place,
+          located.options?.at,
+          effectiveInput.options?.at
+        );
       }
 
       return located;
