@@ -14,6 +14,7 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from './compilePlateModel';
+import { getPlateRuntimeOwner } from './plateRuntime';
 import {
   createContentFormatDocument,
   createPluginFormatModelView,
@@ -69,13 +70,15 @@ const validateMapping = (
 };
 
 const compile = (editor: Editor) => {
-  const cached = CACHE.get(editor);
+  const model = getCompiledPlateModel(editor);
+  const cached = CACHE.get(model.revision);
 
   if (cached) return cached;
+  const owner = getPlateRuntimeOwner(editor);
   const formats = Object.freeze(
-    getPlateNodeMappingContributions(editor, 'plainText')
+    getPlateNodeMappingContributions(owner, 'plainText')
       .map((contribution) => {
-        const plugin = getCompiledPlatePlugin(editor, contribution.owner);
+        const plugin = getCompiledPlatePlugin(owner, contribution.owner);
 
         if (!plugin) {
           throw new Error(
@@ -118,13 +121,13 @@ const compile = (editor: Editor) => {
   const compiled = Object.freeze({
     formats,
     getContext: createPluginFormatOperationContext(
-      editor,
-      getCompiledPlateModel(editor),
-      getPlateRuntime(editor).pluginList
+      owner,
+      model,
+      getPlateRuntime(owner).pluginList
     ),
   });
 
-  CACHE.set(editor, compiled);
+  CACHE.set(model.revision, compiled);
 
   return compiled;
 };

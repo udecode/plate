@@ -8,7 +8,6 @@ import type {
 } from '../../../dom/plite-dom.internal';
 import {
   ContentSlice,
-  projectEditorView,
   EditorSchemaValidationError,
   ElementApi,
   getCompiledEditorSchemaFromApi,
@@ -45,7 +44,7 @@ import {
 } from '../../../internal/utils/mergePlugins';
 import { decideUrl } from '../../../internal/utils/urlPolicy';
 import type { Editor } from '../../editor';
-import { projectPlateFormatDocument } from '../../editor/withPlite';
+import { withProjectedFormatEditor } from '../../editor/withPlite';
 import type {
   AnyBasePlugin,
   DefinitionOf,
@@ -4306,26 +4305,20 @@ export const serializeHtmlDocumentWithState = (
 export const serializeHtmlWithEditor = (
   editor: Editor,
   options: HtmlEditorSerializeOptions = {}
-): HtmlSerializeResult => {
-  const projected = projectPlateFormatDocument(
+): HtmlSerializeResult =>
+  withProjectedFormatEditor(
     editor,
     options.document ?? editor.read.value(),
-    options.projection
+    options.projection,
+    (view, state, outputDocument, projectionDiagnostics) =>
+      serializeHtmlDocumentWithState(
+        view,
+        state,
+        outputDocument,
+        projectionDiagnostics as readonly HtmlWarningDiagnostic[],
+        options.lossPolicy ?? 'reject'
+      )
   );
-  const outputDocument = projected.document;
-  const view = projectEditorView(editor, {
-    document: outputDocument,
-  }) as unknown as Editor;
-  return view.read((state) =>
-    serializeHtmlDocumentWithState(
-      view,
-      state,
-      outputDocument,
-      projected.diagnostics as readonly HtmlWarningDiagnostic[],
-      options.lossPolicy ?? 'reject'
-    )
-  );
-};
 
 export const HtmlPlugin = definePlugin(HTML_PLUGIN_NAME, {
   api: ({ editor }): HtmlApi => ({

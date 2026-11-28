@@ -1,13 +1,13 @@
 import {
   ElementApi,
   type Descendant,
+  type Editor as RuntimeEditor,
   type EditorDocumentValue,
   type EditorCoreStateView,
   type Path,
   type RootKey,
   type Value,
 } from '../../facade';
-import type { Editor } from '../../lib/editor';
 import type {
   AnyBasePlugin,
   PluginFormatContext,
@@ -126,7 +126,7 @@ const capturedPluginStatesByEditor = new WeakMap<
 
 /** Capture one immutable plugin/registry/schema view for each format operation. */
 export const createPluginFormatOperationContext = (
-  editor: Editor,
+  editor: RuntimeEditor,
   model: CompiledPlateModel,
   plugins: readonly AnyBasePlugin[]
 ) => {

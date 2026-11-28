@@ -46,6 +46,7 @@ import {
   getCompiledEditorSchemaFromApi,
   getPluginSlotInput,
   mapSemanticUpdateMethodArguments,
+  projectEditorView,
   repairEditorValue,
   setEditorStateViewTransform,
   setEditorTransactionViewTransform,
@@ -1213,11 +1214,35 @@ export const projectPlateFormatDocument = (
         getCompiledEditorSchema(editor)
       );
 
-      schema.assertDocument(projected.document);
+      if (projected.document !== document) {
+        schema.assertDocument(projected.document);
+      }
 
       return projected;
     },
   });
+};
+
+/** @internal */
+export const withProjectedFormatEditor = <T>(
+  editor: Editor,
+  document: EditorDocumentValue,
+  projection: 'accepted' | 'proposed' | undefined,
+  read: (
+    view: Editor,
+    state: EditorCoreStateView,
+    document: EditorDocumentValue,
+    diagnostics: readonly AuthoredProjectionDiagnostic[]
+  ) => T
+): T => {
+  const projected = projectPlateFormatDocument(editor, document, projection);
+  const view = projectEditorView(editor, {
+    document: projected.document,
+  }) as unknown as Editor;
+
+  return view.read((state) =>
+    read(view, state, projected.document, projected.diagnostics)
+  );
 };
 
 /** Run one format conversion against compiled plugin/schema facts without activation. @internal */
@@ -1276,7 +1301,9 @@ export const withPlateFormatCompilation = <T>(
           const operationSchema: ReturnType<typeof createDetachedEditorSchema> =
             createDetachedEditorSchema(schema, owned);
 
-          operationSchema.assertDocument(owned);
+          if (projected.document !== document) {
+            operationSchema.assertDocument(owned);
+          }
 
           return withEditorDocumentProjection(editor, owned, () =>
             editor.read((state) => {
