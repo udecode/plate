@@ -429,6 +429,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-inline-diff-links",
+      "href": "/registry/changelog/2026-11-28-inline-diff-links.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Highlight inline link wrap, unwrap, and old-to-new URL changes in inlineDiffClassName",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["diff"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-link-toolbar-redesign",
       "href": "/registry/changelog/2026-11-28-link-toolbar-redesign.json",
       "status": "draft",

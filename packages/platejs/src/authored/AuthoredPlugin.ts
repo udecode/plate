@@ -41,7 +41,8 @@ export const AuthoredPlugin = AuthoredRuntimePlugin.extend({
         if (!nodeValue) return {};
 
         const { read } = editor.plugin(AuthoredRuntimePlugin);
-        const { marks } = read.reviewOf(element ?? text);
+        const review = read.reviewOf(element ?? text);
+        const { marks } = review;
 
         if (marks.length === 0) return {};
 
@@ -56,6 +57,24 @@ export const AuthoredPlugin = AuthoredRuntimePlugin.extend({
         const cards = [youngest, ...marks].flatMap(
           (mark) => read.groupOf(mark.change)?.id ?? []
         );
+        const urlBefore =
+          element &&
+          marks.some((mark) => mark.kind === 'format' && mark.key === 'url') &&
+          typeof review.accepted.url === 'string'
+            ? review.accepted.url
+            : undefined;
+        const urlAfter =
+          element && typeof element.url === 'string' ? element.url : undefined;
+        const urlDiff =
+          urlBefore !== undefined &&
+          urlAfter !== undefined &&
+          urlBefore !== urlAfter
+            ? {
+                'data-editor-authored-url-after': urlAfter,
+                'data-editor-authored-url-before': urlBefore,
+                title: `${urlBefore} → ${urlAfter}`,
+              }
+            : {};
 
         return {
           'data-editor-authored-color': String(
@@ -71,6 +90,7 @@ export const AuthoredPlugin = AuthoredRuntimePlugin.extend({
           'data-editor-authored-kind': joinUnique(
             marks.map((mark) => mark.kind)
           ),
+          ...urlDiff,
         };
       },
     },

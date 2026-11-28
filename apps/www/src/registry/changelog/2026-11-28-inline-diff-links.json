@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-28-inline-diff-links",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-28-inline-diff-links.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Highlight inline link wrap, unwrap, and old-to-new URL changes in inlineDiffClassName",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-28-diff-highlight-inline-link-wrap-c723be5b",
+      "kind": "fix",
+      "summary": "Highlight inline link wrap, unwrap, and old-to-new URL changes in inlineDiffClassName",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-inline-diff-links",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -34,6 +34,7 @@ import {
   stableStringify,
 } from './comparison-internal';
 import { movedWordTies } from './comparison-moves';
+import { textBlockSectionsBetween } from './comparison-text-sections';
 import type {
   ComparedChange,
   Comparison,
@@ -183,6 +184,7 @@ const sectionsBetween = (
   before: readonly JsonNode[],
   after: readonly JsonNode[]
 ): RootChangeJson =>
+  textBlockSectionsBetween(before, after) ??
   RootChange.betweenWhole(
     DocumentIndex.fromValue(before),
     DocumentIndex.fromValue(after)

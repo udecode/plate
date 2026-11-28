@@ -452,6 +452,7 @@
     ],
     "diff": [
       "2026-11-28-diff-two-way-only",
+      "2026-11-28-inline-diff-links",
       "2026-11-28-version-history-inline-diff",
       "2026-11-27-diff-and-cursor-colors",
       "2026-11-23-fix-diff-paragraph-text",

@@ -47,6 +47,7 @@ export type ComparisonIndexNode = Readonly<{
   textSegments: readonly ComparisonTextSegment[];
   to: number;
   type: string | null;
+  void: boolean;
 }>;
 
 export type ComparisonRootIndex = Readonly<{
@@ -193,6 +194,7 @@ export const createComparisonIndex = <V extends Value>(
         textSegments: Object.freeze(textSegments),
         to,
         type,
+        void: element?.behavior.void ?? false,
       });
 
       nodes[index] = record;

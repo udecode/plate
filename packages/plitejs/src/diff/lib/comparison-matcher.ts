@@ -130,27 +130,74 @@ const graphemeSegmenter =
     ? new Intl.Segmenter('und', { granularity: 'grapheme' })
     : null;
 
-const semanticTokens = (text: string) => {
+const semanticTokensFromSegments = (segments: readonly string[]) => {
   const tokens = new Set<string>();
-  const lower = text.toLocaleLowerCase('und');
 
-  for (const match of lower.matchAll(/[\p{L}\p{N}]+|[^\s]/gu)) {
-    const token = match[0];
+  for (const segment of segments) {
+    if (segment.length === 0) continue;
+    const lower = segment.toLocaleLowerCase('und');
 
-    tokens.add(`w:${token}`);
+    for (const match of lower.matchAll(/[\p{L}\p{N}]+|[^\s]/gu)) {
+      const token = match[0];
+
+      tokens.add(`w:${token}`);
+      if (tokens.size >= 96) break;
+    }
     if (tokens.size >= 96) break;
   }
-  const compact = lower.replaceAll(/\s/gu, '');
-  const characters = graphemeSegmenter
-    ? Array.from(graphemeSegmenter.segment(compact), ({ segment }) => segment)
-    : Array.from(compact);
+  for (const segment of segments) {
+    if (segment.length === 0) continue;
+    const compact = segment.toLocaleLowerCase('und').replaceAll(/\s/gu, '');
+    const characters = graphemeSegmenter
+      ? Array.from(
+          graphemeSegmenter.segment(compact),
+          ({ segment: char }) => char
+        )
+      : Array.from(compact);
 
-  for (let index = 0; index + 2 < characters.length; index += 2) {
-    tokens.add(`g:${characters.slice(index, index + 3).join('')}`);
+    for (let index = 0; index + 2 < characters.length; index += 2) {
+      tokens.add(`g:${characters.slice(index, index + 3).join('')}`);
+      if (tokens.size >= 128) break;
+    }
     if (tokens.size >= 128) break;
   }
 
   return tokens;
+};
+
+const semanticTokens = (text: string) => semanticTokensFromSegments([text]);
+
+const nodeSemanticTokens = (
+  node: ComparisonIndexNode,
+  index: ComparisonDocumentIndex
+) => semanticTokensFromSegments(wordSegments(node, index));
+
+const shortTextSimilarity = (left: string, right: string) => {
+  const a = left.trim().toLocaleLowerCase('und');
+  const b = right.trim().toLocaleLowerCase('und');
+
+  if (
+    a.length === 0 ||
+    b.length === 0 ||
+    Math.min(a.length, b.length) > 4 ||
+    Math.max(a.length, b.length) > 8
+  ) {
+    return 0;
+  }
+  const limit = Math.min(a.length, b.length);
+  let prefix = 0;
+
+  while (prefix < limit && a[prefix] === b[prefix]) prefix += 1;
+  let suffix = 0;
+
+  while (
+    suffix < limit - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  return (2 * (prefix + suffix)) / (a.length + b.length);
 };
 
 const textSimilarityFromTokens = (
@@ -220,7 +267,7 @@ const createTokenNodeIndex = (
   const result = new Map<string, number[]>();
 
   for (const nodeIndex of nodeIndexes) {
-    const tokens = semanticTokens(index.nodes[nodeIndex].text);
+    const tokens = nodeSemanticTokens(index.nodes[nodeIndex], index);
 
     for (const token of tokens) {
       const values = result.get(token) ?? [];
@@ -309,7 +356,12 @@ const candidateScore = (
   afterTokens: ReadonlySet<string>
 ) => {
   if (before.blockContainer !== after.blockContainer) return 0;
-  const text = semanticSimilarity(beforeTokens, afterTokens);
+  if (before.void !== after.void) return 0;
+  if (before.void && before.type !== after.type) return 0;
+  const text = Math.max(
+    semanticSimilarity(beforeTokens, afterTokens),
+    shortTextSimilarity(before.text, after.text)
+  );
   const length =
     before.text.length === 0 && after.text.length === 0
       ? 1
@@ -1616,7 +1668,7 @@ export const matchComparison = async (
       }
       const candidates = new Set<number>();
       const samePath = targetByPath.get(nodeKey(source));
-      const sourceTokens = semanticTokens(source.text);
+      const sourceTokens = nodeSemanticTokens(source, before);
 
       if (samePath !== undefined) candidates.add(samePath);
       for (const token of sourceTokens) {
@@ -1634,7 +1686,7 @@ export const matchComparison = async (
         }
         directWindowDisambiguations += 1;
         const target = after.nodes[index];
-        const targetTokens = semanticTokens(target.text);
+        const targetTokens = nodeSemanticTokens(target, after);
 
         if (
           !matchedAfter.has(index) &&
@@ -1660,7 +1712,7 @@ export const matchComparison = async (
       }
       const candidates = new Set<number>();
       const samePath = sourceByPath.get(nodeKey(target));
-      const targetTokens = semanticTokens(target.text);
+      const targetTokens = nodeSemanticTokens(target, after);
 
       if (samePath !== undefined) candidates.add(samePath);
       for (const token of targetTokens) {
@@ -1678,7 +1730,7 @@ export const matchComparison = async (
         }
         directWindowDisambiguations += 1;
         const source = before.nodes[index];
-        const sourceTokens = semanticTokens(source.text);
+        const sourceTokens = nodeSemanticTokens(source, before);
 
         if (
           !matchedBefore.has(index) &&
@@ -1869,9 +1921,10 @@ export const matchComparison = async (
   );
   const afterTokens = new Map<number, ReadonlySet<string>>();
   const tokenTargets = new Map<string, number[]>();
+  const emptyTargetsByType = new Map<string, number[]>();
 
   for (const node of unmatchedAfter) {
-    const tokens = semanticTokens(node.text);
+    const tokens = nodeSemanticTokens(node, after);
     const scope = afterScope(node);
 
     afterTokens.set(node.index, tokens);
@@ -1882,18 +1935,29 @@ export const matchComparison = async (
       if (values.length < CANDIDATES_PER_NODE) values.push(node.index);
       tokenTargets.set(key, values);
     }
+    if (node.text.length === 0) {
+      const typeKey = scopedKey(scope, node.type ?? '');
+      const values = emptyTargetsByType.get(typeKey) ?? [];
+
+      if (values.length < CANDIDATES_PER_NODE) values.push(node.index);
+      emptyTargetsByType.set(typeKey, values);
+    }
   }
 
   const candidates: Candidate[] = [];
   let exhausted = false;
 
   for (const source of unmatchedBefore) {
-    const sourceTokens = semanticTokens(source.text);
+    const sourceTokens = nodeSemanticTokens(source, before);
     const scope = beforeScope(source);
     const targetIndexes = new Set<number>();
     const samePath = unmatchedAfterByPath.get(nodeKey(source));
 
-    if (samePath && sameScope(source, samePath)) {
+    if (
+      samePath &&
+      sameScope(source, samePath) &&
+      (!(source.void || samePath.void) || source.type === samePath.type)
+    ) {
       targetIndexes.add(samePath.index);
     }
 
@@ -1904,11 +1968,11 @@ export const matchComparison = async (
       }
       if (targetIndexes.size >= CANDIDATES_PER_NODE) break;
     }
-    if (targetIndexes.size === 0 && source.text.length === 0) {
-      for (const target of unmatchedAfter) {
-        if (target.type === source.type && sameScope(source, target)) {
-          targetIndexes.add(target.index);
-        }
+    if (source.text.length === 0) {
+      for (const target of emptyTargetsByType.get(
+        scopedKey(scope, source.type ?? '')
+      ) ?? []) {
+        targetIndexes.add(target);
         if (targetIndexes.size >= CANDIDATES_PER_NODE) break;
       }
     }
@@ -1964,6 +2028,57 @@ export const matchComparison = async (
       matchedBefore.add(pair.before);
       matchedAfter.add(pair.after);
     });
+
+  // Inside a matched grid cell, pair unmatched same-type children at matching
+  // positions so an in-place edit to a short cell does not emit a parent text
+  // change overlapping child delete and insert changes.
+  for (const pair of [...pairs]) {
+    const sourceCell = before.nodes[pair.before];
+    const targetCell = after.nodes[pair.after];
+
+    if (
+      sourceCell.structure?.kind !== 'grid' ||
+      sourceCell.structure.role !== 'cell' ||
+      targetCell.structure?.kind !== 'grid' ||
+      targetCell.structure.role !== 'cell'
+    ) {
+      continue;
+    }
+    const sourceChildren = sourceCell.childIndexes.filter(
+      (index) => before.nodes[index].kind === 'element'
+    );
+    const targetChildren = targetCell.childIndexes.filter(
+      (index) => after.nodes[index].kind === 'element'
+    );
+
+    if (
+      sourceChildren.length === 0 ||
+      sourceChildren.length !== targetChildren.length
+    ) {
+      continue;
+    }
+    for (let childAt = 0; childAt < sourceChildren.length; childAt += 1) {
+      const sourceChild = before.nodes[sourceChildren[childAt]];
+      const targetChild = after.nodes[targetChildren[childAt]];
+
+      if (
+        matchedBefore.has(sourceChild.index) ||
+        matchedAfter.has(targetChild.index) ||
+        sourceChild.void ||
+        targetChild.void ||
+        sourceChild.type !== targetChild.type ||
+        sourceChild.blockContainer !== targetChild.blockContainer
+      ) {
+        continue;
+      }
+      recordPair(
+        sourceChild,
+        targetChild,
+        false,
+        Object.freeze({ basis: 'structure', kind: 'inferred' })
+      );
+    }
+  }
 
   const relations: PrimaryRelation[] = [
     ...pairs.map((pair) =>
