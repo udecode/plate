@@ -1,4 +1,8 @@
-import { decideUrl } from '../../../internal/utils/urlPolicy';
+import {
+  decideUrl,
+  isScriptCapableUrl,
+  isScriptUrl,
+} from '../../../internal/utils/urlPolicy';
 import { throwIfDocxAborted } from '../../internal/abort';
 import {
   DEFAULT_DOCX_IMPORT_LIMITS,
@@ -48,7 +52,10 @@ const signatureBytes = (base64: string) => {
 const resolveImage = async (
   source: string,
   allowRemoteImages: boolean
-): Promise<Readonly<{ reason: string }> | Readonly<{ src: string }>> => {
+): Promise<
+  | Readonly<{ reason: string; unsafeScript: boolean }>
+  | Readonly<{ src: string }>
+> => {
   const decision = decideUrl('image', source);
 
   if (!decision.ok) {
@@ -57,6 +64,7 @@ const resolveImage = async (
         decision.reason === 'empty'
           ? 'it has no source'
           : 'its source is unsafe or malformed',
+      unsafeScript: isScriptUrl(source),
     };
   }
   let base64: string;
@@ -67,20 +75,30 @@ const resolveImage = async (
     if (!allowRemoteImages) {
       return {
         reason: 'remote images are fetched only with allowRemoteImages',
+        unsafeScript: false,
       };
     }
     try {
       base64 = await imageToBase64(decision.url);
     } catch {
-      return { reason: 'its remote source could not be fetched' };
+      return {
+        reason: 'its remote source could not be fetched',
+        unsafeScript: false,
+      };
     }
   } else {
-    return { reason: 'a relative or blob source has no file to embed' };
+    return {
+      reason: 'a relative or blob source has no file to embed',
+      unsafeScript: false,
+    };
   }
   const type = detectRasterType(signatureBytes(base64));
 
   if (!type || !WORD_RASTER_TYPES.has(type)) {
-    return { reason: 'Word cannot display its format' };
+    return {
+      reason: 'Word cannot display its format',
+      unsafeScript: false,
+    };
   }
 
   return { src: `data:${type};base64,${base64}` };
@@ -134,7 +152,7 @@ export const prepareDocxOutput = async (
         action: 'unwrapped',
         code: 'unsupported-content',
         feature: 'link',
-        impact: 'lossy',
+        impact: isScriptCapableUrl(href) ? 'lossless' : 'lossy',
         message: decideUrl('navigation', href).ok
           ? 'A relative link has no document base in DOCX, so its text was kept without the destination.'
           : 'An unsafe link destination was removed and its text was kept.',
@@ -157,13 +175,15 @@ export const prepareDocxOutput = async (
       }
       continue;
     }
+    const alt = image.getAttribute('alt')?.trim() ?? '';
+
     diagnostics.push({
       code: 'resource-omitted',
       feature: 'image',
+      impact: resolution.unsafeScript && alt.length > 0 ? 'lossless' : 'lossy',
       message: `An image was omitted because ${resolution.reason}.`,
       severity: 'warning',
     });
-    const alt = image.getAttribute('alt')?.trim();
 
     if (alt) image.replaceWith(alt);
     else image.remove();

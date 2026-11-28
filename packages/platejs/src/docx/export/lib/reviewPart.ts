@@ -230,6 +230,7 @@ const bookmarkElements = (document: Document, id: string, name: string) => {
 const lostBinding = (index: number): DocxDiagnostic => ({
   code: 'lossy-content',
   feature: 'authored-review',
+  impact: 'lossy',
   message: `The generated document lost the bookmark of review binding ${index + 1}.`,
   severity: 'warning',
 });

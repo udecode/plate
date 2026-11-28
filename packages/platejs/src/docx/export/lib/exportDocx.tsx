@@ -28,7 +28,12 @@ import {
   type DocxSource,
   type DocxSourceLease,
 } from '../../internal/source';
-import type { DocxComment, DocxDiagnostic } from '../../internal/types';
+import type {
+  DocxComment,
+  DocxDiagnostic,
+  DocxErrorDiagnostic,
+  DocxWarningDiagnostic,
+} from '../../internal/types';
 import {
   addDocxComments,
   anchorDocxComments,
@@ -51,7 +56,12 @@ import {
 } from './reviewProjection';
 import { preserveDocxSource } from './sourcePreservation';
 
-export type { DocxComment, DocxDiagnostic };
+export type {
+  DocxComment,
+  DocxDiagnostic,
+  DocxErrorDiagnostic,
+  DocxWarningDiagnostic,
+};
 export type { Margins, PageSize } from './internal/types';
 
 /** Options for converting one captured editor document to DOCX. */
@@ -141,14 +151,16 @@ export type DocxExportOptions = Readonly<{
 
 export type DocxExportResult =
   | Readonly<{
-      diagnostics: readonly DocxDiagnostic[];
-      ok: false;
+      blob: Blob;
+      diagnostics: readonly DocxWarningDiagnostic[];
+      ok: true;
     }>
   | Readonly<{
-      blob: Blob;
-      diagnostics: readonly DocxDiagnostic[];
-      ok: true;
+      diagnostics: readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]];
+      ok: false;
     }>;
+
+type DocxExportFailure = Extract<DocxExportResult, { ok: false }>;
 
 type CapturedExportSnapshot = Readonly<{
   diagnostics: readonly AuthoredProjectionDiagnostic[];
@@ -263,6 +275,7 @@ const metadataDiagnostics = (
         {
           code: 'lossy-content',
           feature: 'document-metadata',
+          impact: 'lossy',
           message: 'Plate document metadata is omitted from DOCX output.',
           severity: 'warning',
         },
@@ -279,6 +292,7 @@ const namedRootDiagnostics = (
     .map((root) => ({
       code: 'lossy-content' as const,
       feature: 'named-root' as const,
+      impact: 'lossy' as const,
       message: `Named root ${root} is omitted from DOCX output.`,
       root,
       severity: 'warning' as const,
@@ -495,6 +509,7 @@ const listDiagnostics = (
     diagnostics.push({
       code: 'lossy-content',
       feature,
+      impact: 'lossy',
       message,
       path,
       severity: 'warning',
@@ -599,6 +614,7 @@ const quoteDiagnostics = (
     diagnostics.push({
       code: 'lossy-content',
       feature: 'quote-structure',
+      impact: 'lossy',
       message,
       path,
       severity: 'warning',
@@ -699,7 +715,10 @@ const missingDrawings = (
     renders
       .flatMap(({ diagnostics }) => diagnostics)
       .filter((diagnostic) => diagnostic.code === 'missing-static-presentation')
-      .map((diagnostic) => [diagnostic.plugin, diagnostic])
+      .map((diagnostic) => [
+        diagnostic.plugin,
+        { ...diagnostic, impact: 'lossy' as const },
+      ])
   ).values(),
 ];
 
@@ -816,9 +835,20 @@ const resolveSourceExport = (
   });
 };
 
+const failedDocxExport = (
+  diagnostic: DocxErrorDiagnostic,
+  diagnostics: readonly DocxDiagnostic[] = []
+): DocxExportFailure =>
+  Object.freeze({
+    diagnostics: Object.freeze<
+      readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]
+    >([diagnostic, ...diagnostics]),
+    ok: false,
+  });
+
 const isContentLoss = (diagnostic: DocxDiagnostic) =>
   diagnostic.code === 'missing-static-presentation' ||
-  diagnostic.code === 'resource-omitted' ||
+  (diagnostic.code === 'resource-omitted' && diagnostic.impact === 'lossy') ||
   (diagnostic.code === 'unsupported-content' &&
     diagnostic.action === 'dropped') ||
   (diagnostic.code === 'lossy-content' &&
@@ -831,23 +861,26 @@ const isContentLoss = (diagnostic: DocxDiagnostic) =>
 const rejectedLoss = (
   diagnostics: readonly DocxDiagnostic[],
   options: DocxExportOptions
-): DocxExportResult | null => {
-  if ((options.lossPolicy ?? 'reject') !== 'reject') return null;
+): DocxExportFailure | null => {
+  const reject = (options.lossPolicy ?? 'reject') === 'reject';
   const policyDiagnostics = diagnostics.map((diagnostic) =>
-    diagnostic.severity === 'warning' && isContentLoss(diagnostic)
+    reject && diagnostic.severity === 'warning' && isContentLoss(diagnostic)
       ? (Object.freeze({
           ...diagnostic,
           severity: 'error' as const,
         }) as DocxDiagnostic)
       : diagnostic
   );
+  const index = policyDiagnostics.findIndex(
+    ({ severity }) => severity === 'error'
+  );
 
-  return policyDiagnostics.some(({ severity }) => severity === 'error')
-    ? Object.freeze({
-        diagnostics: Object.freeze(policyDiagnostics),
-        ok: false,
-      })
-    : null;
+  if (index === -1) return null;
+
+  return failedDocxExport(policyDiagnostics[index] as DocxErrorDiagnostic, [
+    ...policyDiagnostics.slice(0, index),
+    ...policyDiagnostics.slice(index + 1),
+  ]);
 };
 
 const generateDocx = async (html: string, options: DocxExportOptions) => {
@@ -914,7 +947,9 @@ export async function exportDocx(
 
     return Object.freeze({
       blob: sourceResolution.lease.blob,
-      diagnostics: Object.freeze(exactDiagnostics),
+      diagnostics: Object.freeze(
+        exactDiagnostics as readonly DocxWarningDiagnostic[]
+      ),
       ok: true,
     });
   }
@@ -1028,10 +1063,7 @@ export async function exportDocx(
 
     throwIfDocxAborted(signal);
     if (outputFailure) {
-      return Object.freeze({
-        diagnostics: Object.freeze([...diagnostics, outputFailure]),
-        ok: false,
-      });
+      return failedDocxExport(outputFailure, diagnostics);
     }
 
     const rejected = rejectedLoss(diagnostics, options);
@@ -1040,21 +1072,20 @@ export async function exportDocx(
 
     return Object.freeze({
       blob,
-      diagnostics: Object.freeze(diagnostics),
+      diagnostics: Object.freeze(
+        diagnostics as readonly DocxWarningDiagnostic[]
+      ),
       ok: true,
     });
   } catch (error) {
     if (options.signal?.aborted) throwIfDocxAborted(options.signal);
     if (!(error instanceof DocxGenerationError)) throw error;
-    const diagnostic: DocxDiagnostic = {
+    const diagnostic: DocxErrorDiagnostic = {
       code: 'decode-failed',
       message: 'DOCX output could not be generated.',
       severity: 'error',
     };
 
-    return Object.freeze({
-      diagnostics: Object.freeze([...diagnostics, diagnostic]),
-      ok: false,
-    });
+    return failedDocxExport(diagnostic, diagnostics);
   }
 }

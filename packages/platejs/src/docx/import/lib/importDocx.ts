@@ -521,6 +521,7 @@ const collectDocxRevisions = (
       diagnostics.push({
         code: 'lossy-content',
         feature: 'revision-metadata',
+        impact: 'lossy',
         message: `Revision ${id} has incomplete author or date metadata.`,
         part: 'word/document.xml',
         severity: 'warning',
@@ -1188,6 +1189,7 @@ type ReviewBindings = Readonly<{
 const reviewLoss = (message: string): DocxDiagnostic => ({
   code: 'lossy-content',
   feature: 'authored-review',
+  impact: 'lossy',
   message,
   part: 'word/document.xml',
   severity: 'warning',
@@ -1705,6 +1707,7 @@ const importProjection = async (
     diagnostics.push({
       code: 'resource-omitted',
       feature: 'image',
+      impact: 'lossy',
       message: 'An embedded image was omitted during DOCX import.',
       severity: 'warning',
     });
@@ -2036,7 +2039,7 @@ const failed = (
 const isVisibleLoss = (diagnostic: DocxDiagnostic) =>
   diagnostic.code === 'lossy-content' ||
   (diagnostic.code === 'schema-repair' && diagnostic.impact === 'lossy') ||
-  diagnostic.code === 'resource-omitted' ||
+  (diagnostic.code === 'resource-omitted' && diagnostic.impact === 'lossy') ||
   (diagnostic.code === 'unsupported-content' && diagnostic.impact === 'lossy');
 
 const applyLossPolicy = (
@@ -2296,6 +2299,7 @@ const importBoundedDocx = async <V extends Value>(
       diagnostics.push({
         code: 'lossy-content',
         feature: 'tracked-revision',
+        impact: 'lossy',
         message: 'Tracked revisions were flattened into the proposed document.',
         part: 'word/document.xml',
         severity: 'warning',
@@ -2330,6 +2334,7 @@ const importBoundedDocx = async <V extends Value>(
       diagnostics.push({
         code: 'lossy-content',
         feature: 'comment-range',
+        impact: 'lossy',
         message: `Comment ${metadata.id} has no complete imported range.`,
         part: 'word/document.xml',
         severity: 'warning',

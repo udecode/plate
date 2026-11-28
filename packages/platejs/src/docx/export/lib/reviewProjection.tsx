@@ -184,6 +184,7 @@ export const createReviewProjection = (
         diagnostics.push({
           code: 'lossy-content',
           feature: 'authored-review',
+          impact: 'lossy',
           message: `The table at ${path.join('.')} holds a pending row, column or table format change that Word's revisions cannot carry, so deciding it in Word gives a different table.`,
           path,
           root,
@@ -550,6 +551,7 @@ export const applyReviewProjection = (
       diagnostics.push({
         code: 'lossy-content',
         feature: 'authored-review',
+        impact: 'lossy',
         message: `The review marks of block ${index} have no rendered host to bind them to.`,
         path: [index],
         severity: 'warning',

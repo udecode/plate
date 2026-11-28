@@ -261,6 +261,7 @@ export const anchorDocxComments = (
       diagnostics.push({
         code: 'lossy-content',
         feature: 'comment-range',
+        impact: 'lossy',
         message: `Comment ${comment.id} has no exportable range.`,
         severity: 'warning',
         sourceId: comment.id,
@@ -275,6 +276,7 @@ export const anchorDocxComments = (
       diagnostics.push({
         code: 'lossy-content',
         feature: 'comment-range',
+        impact: 'lossy',
         message: `Comment ${comment.id} addresses content outside the selected DOCX projection.`,
         severity: 'warning',
         sourceId: comment.id,
@@ -299,6 +301,7 @@ export const anchorDocxComments = (
       diagnostics.push({
         code: 'lossy-content',
         feature: 'comment-range',
+        impact: 'lossy',
         message: `Comment ${comment.id} has an invalid text offset.`,
         severity: 'warning',
         sourceId: comment.id,

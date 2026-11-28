@@ -118,6 +118,7 @@ export type DocxDiagnostic =
     }>
   | DocxPolicyDiagnostic<{
       code: 'missing-static-presentation';
+      impact: 'lossy';
       message: string;
       /**
        * Name of the plugin whose element, mark or slot drawing the
@@ -126,8 +127,19 @@ export type DocxDiagnostic =
       plugin: string;
     }>
   | DocxPolicyDiagnostic<{
-      code: 'lossy-content' | 'resource-omitted';
+      code: 'lossy-content';
       feature?: string;
+      impact: 'lossy';
+      message: string;
+      part?: string;
+      path?: Path;
+      root?: string;
+      sourceId?: string;
+    }>
+  | DocxPolicyDiagnostic<{
+      code: 'resource-omitted';
+      feature?: string;
+      impact: 'lossless' | 'lossy';
       message: string;
       part?: string;
       path?: Path;
@@ -156,11 +168,13 @@ export type DocxDiagnostic =
       sourceLocation?: DocxSourceLocation;
     }>;
 
+/** Warning-severity diagnostic reported by DOCX import or export. */
 export type DocxWarningDiagnostic = Extract<
   DocxDiagnostic,
   { severity: 'warning' }
 >;
 
+/** Error-severity diagnostic reported by DOCX import or export. */
 export type DocxErrorDiagnostic = Extract<
   DocxDiagnostic,
   { severity: 'error' }

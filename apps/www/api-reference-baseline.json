@@ -666,12 +666,10 @@
     "platejs/docx/import": [
       "DocxComment",
       "DocxDiagnostic",
-      "DocxErrorDiagnostic",
       "DocxImportLimits",
       "DocxImportOptions",
       "DocxImportResult",
-      "DocxSourceLocation",
-      "DocxWarningDiagnostic"
+      "DocxSourceLocation"
     ],
     "platejs/dom": [
       "ClipboardSliceRead",
