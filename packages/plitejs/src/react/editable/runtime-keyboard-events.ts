@@ -2,14 +2,12 @@ import { type KeyboardEvent, useCallback, useContext } from 'react';
 
 import { type NodeKey, type Point, type Selection, SelectionApi } from '../..';
 import { rootNodesOf } from '../../core/change/document-index';
-import { getSelectionRoot } from '../../core/public-state';
 import {
   createDOMGeometryKernel,
   type DOMPhaseScheduler,
   findDOMRootRuntime,
 } from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
-import { isDOMHTMLElement } from '../../dom/utils/dom';
 import { isPasteWithoutFormatting } from '../../dom/utils/hotkeys';
 import type { EditableKeyDownHandler } from '../components/editable';
 import { useOptionalPliteRuntimeContext } from '../hooks/use-plite-runtime';
@@ -21,7 +19,6 @@ import type { MountedTopLevelRange } from '../viewport-commands';
 import { getSelectableOwnerVerticalNavigationTarget } from './caret-engine';
 import {
   getContentRootVerticalMoveTarget,
-  isSetRootOfOtherView,
   readContentRootAwareSelection,
   shouldModelOwnContentRootVerticalSelection,
 } from './content-root-navigation';
@@ -31,10 +28,14 @@ import {
   shouldModelOwnPlainVerticalDOMCoveragePlugin,
   shouldModelOwnPlainVerticalLargeDocumentPlugin,
 } from './dom-coverage-vertical-selection';
-import type { EditableDOMRuntime } from './editable-dom-runtime';
+import {
+  type EditableDOMRuntime,
+  findMountedEditableDOMRuntime,
+} from './editable-dom-runtime';
 import { prepareEditableKeyDownKernel } from './editing-kernel';
 import {
   isInteractiveInternalTarget,
+  isNativeTextControlTarget,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
 import { useEditableKeyboardHandler } from './input-router';
@@ -49,17 +50,16 @@ import {
 import {
   findNestedEditable,
   getExternalTextHostOwner,
+  type NestedEditable,
 } from './interaction-owner';
 import { applyEditableKeyDown } from './keyboard-input-strategy';
 import { moveByRenderedLines } from './rendered-line-motion';
 import {
   getSnapshot as editorGetSnapshot,
-  getEditorRuntimeOwner,
   getSelectionDOMRange,
   toInternalRoot,
 } from './runtime-editor-api';
 import type { EditableEventRuntimeCore } from './runtime-event-engine';
-import { readRuntimeSelection } from './runtime-selection-state';
 import { resolveViewBoundaryDOMPoint } from './selection-projected-dom';
 import { ViewLinesContext } from './view-lines';
 
@@ -119,6 +119,13 @@ const isProjectedEditingCaptureKey = (event: KeyboardEvent<HTMLDivElement>) =>
   (event.key === 'Backspace' ||
     event.key === 'Delete' ||
     event.key === 'Enter');
+
+const isNestedViewReadOnly = (
+  nested: Extract<NestedEditable, { kind: 'view' }>
+) =>
+  nested.view.read.view.isReadOnly() ||
+  (findMountedEditableDOMRuntime(nested.element)?.readOnly ??
+    nested.element.getAttribute('aria-readonly') === 'true');
 
 export const shouldFlushPendingNativeTextInputForKeyDown = (
   decision: ReturnType<typeof prepareEditableKeyDownKernel>,
@@ -308,6 +315,8 @@ export const useRuntimeKeyboardEvents = ({
       if (
         event.nativeEvent.isComposing ||
         event.key === 'Process' ||
+        event.key === 'Escape' ||
+        MODIFIER_ONLY_KEYS.has(event.key) ||
         inputController.state.isComposing ||
         isInteractiveInternalTarget(editor, event.target)
       ) {
@@ -320,6 +329,14 @@ export const useRuntimeKeyboardEvents = ({
 
   const runKeyDownEvent = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      const nested = findNestedEditable(event.currentTarget, event.target);
+
+      if (nested) {
+        if (nested.kind === 'foreign') {
+          event.stopPropagation();
+        }
+        return;
+      }
       recordKeyboardUserGesture(event);
       if (
         shouldFlushPendingNativeTextInputBeforeKeyDown(inputController, event)
@@ -431,6 +448,7 @@ export const useRuntimeKeyboardEvents = ({
       if (
         !readOnly &&
         !onKeyDown &&
+        !readPliteViewSelection(editor) &&
         getSelectionSource(inputController.state) === 'dom-current' &&
         !event.altKey &&
         !event.ctrlKey &&
@@ -626,13 +644,23 @@ export const useRuntimeKeyboardEvents = ({
 
   const handleKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (!findNestedEditable(event.currentTarget, event.target)) {
+      const nested = findNestedEditable(event.currentTarget, event.target);
+
+      if (!nested) {
         recordKeyboardUserGesture(event);
+        recordEditablePlainPasteShortcut(
+          inputController,
+          isPasteWithoutFormatting(event.nativeEvent)
+        );
       }
-      recordEditablePlainPasteShortcut(
-        inputController,
-        isPasteWithoutFormatting(event.nativeEvent)
-      );
+
+      const nestedReadOnlyView =
+        nested?.kind === 'view' && isNestedViewReadOnly(nested);
+
+      if (nested && !nestedReadOnlyView) {
+        return;
+      }
+
       const decision = prepareEditableKeyDownKernel({
         editor,
         event,
@@ -640,31 +668,11 @@ export const useRuntimeKeyboardEvents = ({
         viewportRuntime,
       });
 
-      const findNested = () => {
-        const editorElement = editor.api.dom.resolveDOMNode(editor);
-
-        return isDOMHTMLElement(editorElement)
-          ? findNestedEditable(editorElement, event.target)
-          : null;
-      };
       const shouldCaptureProjectedSelection =
+        !nested &&
         decision.targetOwner === 'internal-control' &&
         isProjectedSelectionCaptureKey(event) &&
         (() => {
-          const nested = findNested();
-
-          if (nested?.kind === 'foreign') {
-            return false;
-          }
-          if (nested) {
-            const shared = readRuntimeSelection(getEditorRuntimeOwner(editor));
-
-            return !(
-              shared &&
-              isSetRootOfOtherView(editor, getSelectionRoot(editor, shared))
-            );
-          }
-
           const { selection } = editorGetSnapshot(editor);
 
           if (!selection) {
@@ -677,13 +685,14 @@ export const useRuntimeKeyboardEvents = ({
           return (SelectionApi.root(selection) ?? MAIN_ROOT_KEY) !== viewRoot;
         })();
       const shouldCaptureProjectedEditing =
+        !nested &&
         decision.targetOwner === 'internal-control' &&
         isProjectedEditingCaptureKey(event) &&
         readPliteViewSelection(editor) !== null;
       const shouldCaptureTextHistory =
         decision.intent === 'history' &&
-        (!!getExternalTextHostOwner(event.target) ||
-          findNested()?.kind === 'view');
+        !isNativeTextControlTarget(event.target) &&
+        (nestedReadOnlyView || !!getExternalTextHostOwner(event.target));
       const shouldCapture =
         decision.targetOwner === 'internal-control' &&
         (shouldCaptureTextHistory ||

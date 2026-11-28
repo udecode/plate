@@ -732,10 +732,12 @@ export const applyEditableKeyDown = ({
     }
 
     const projectedSelection = readPliteViewSelection(editor);
+    const hasExpandedProjectedSelection = Boolean(
+      projectedSelection && !isPliteViewSelectionCollapsed(projectedSelection)
+    );
 
     if (
-      projectedSelection &&
-      !isPliteViewSelectionCollapsed(projectedSelection) &&
+      hasExpandedProjectedSelection &&
       isPlainTextKeyboardInput(nativeEvent)
     ) {
       event.preventDefault();
@@ -746,7 +748,15 @@ export const applyEditableKeyDown = ({
         inputType: 'insertText',
       });
 
-      return keyDownHandled(repair);
+      return keyDownHandled(
+        repair,
+        getSelectionFocusEditor({
+          editor,
+          getActiveContentRootOwner,
+          getContentRootOwnerViewEditor,
+          getMountedViewEditor,
+        })
+      );
     }
 
     const selection = readContentRootAwareSelection({
@@ -1114,6 +1124,7 @@ export const applyEditableKeyDown = ({
     });
 
     if (
+      !hasExpandedProjectedSelection &&
       keyDownCommand?.kind === 'delete' &&
       keyDownCommand.direction === 'backward' &&
       shouldDeferBackspaceToNativeInput({
@@ -1125,6 +1136,7 @@ export const applyEditableKeyDown = ({
     }
 
     if (
+      !hasExpandedProjectedSelection &&
       supportsDOMBeforeInput(nativeEvent) &&
       (isBlinkDOMHost(nativeEvent) || isWebKitDOMHost(nativeEvent))
     ) {

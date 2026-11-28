@@ -113,7 +113,10 @@ const keyOf = (view: Editor): ViewKey => getEditorRuntime(view);
 // recorder and unmounts the view does not cost the record its site.
 const VIEW_STEP_VIEWS = new WeakMap<ViewKey, HistoryStepViews>();
 
-const UNDO_RANGES = new WeakMap<object, PliteViewSelection>();
+const UNDO_RANGES = new WeakMap<
+  object,
+  Readonly<{ presentation: object; range: PliteViewSelection }>
+>();
 const RANGE_WATCHED = new WeakSet<Editor>();
 
 /**
@@ -132,12 +135,22 @@ export const watchProjectedHistoryRanges = (editor: EditorRuntimeCarrier) => {
       | undefined;
     const step = range ? readEditorCommitHistoryEntry(owner, commit) : null;
 
-    if (range && step?.how === 'push') UNDO_RANGES.set(step.entry, range);
+    if (range && step?.how === 'push') {
+      UNDO_RANGES.set(step.entry, {
+        presentation: getViewPresentation(step.made),
+        range,
+      });
+    }
   });
 };
 
-export const readHistoryStepUndoRange = (entry: object) =>
-  UNDO_RANGES.get(entry) ?? null;
+export const readHistoryStepUndoRange = (entry: object, view: Editor) => {
+  const stored = UNDO_RANGES.get(entry);
+
+  return stored && stored.presentation === getViewPresentation(view)
+    ? stored.range
+    : null;
+};
 
 const paneOf = (views: HistoryStepViews, view: Editor) => {
   const panes = [...(views.panes.get(keyOf(view)) ?? [])];

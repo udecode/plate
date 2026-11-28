@@ -1332,8 +1332,11 @@ export const isEditableComposingForDOMSelection = (
     case 'before-input': {
       return (
         options.inputType !== 'insertFromComposition' &&
-        inputController?.domInputRuntime.compositionEpoch?.phase !==
-          'final-input-ready'
+        !(
+          options.inputType === 'insertText' &&
+          inputController?.domInputRuntime.compositionEpoch?.phase ===
+            'final-input-ready'
+        )
       );
     }
     default: {

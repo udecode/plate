@@ -8,10 +8,8 @@ import {
 
 import { NodeApi, PathApi, type Range, RangeApi, SelectionApi } from '../..';
 import { tripleClickedBlock } from '../../core/editor-commands';
-import { setShownSelectionAsView } from '../../core/view-carets';
 import {
   containsShadowAware,
-  type DOMPoint,
   type DOMRange,
   getDefaultView,
   getSelection,
@@ -21,17 +19,12 @@ import {
   TRIPLE_CLICK,
 } from '../../dom';
 import {
-  readAfterInsertCaret,
-  readLowerSoftLineEnd,
-} from '../../dom/dom-soft-line-end';
-import {
   type DOMPhaseScheduler,
   EDITOR_TO_ELEMENT,
   EDITOR_TO_USER_SELECTION,
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
   findEditorDOMRootRuntime,
-  hasPointPath,
   isGeckoDOMHost,
   isWebKitDOMHost,
   IS_FOCUSED,
@@ -40,7 +33,6 @@ import {
 } from '../../dom/internal';
 import {
   isSelectableDOMSelection,
-  resolveDOMRangeInRoot,
   supersedeFocusRequest,
 } from '../../dom/plugin/dom-editor';
 import { resolvePliteNodePath } from '../../dom/plugin/dom-node-path';
@@ -52,17 +44,12 @@ import {
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
-import {
-  type DOMSelectionPoints,
-  readDOMSelectionRange,
-} from '../../dom/utils/selection-writes';
+import type { DOMSelectionPoints } from '../../dom/utils/selection-writes';
 import { readOnlyInlineAt } from '../../editor/element-read-only';
 import { readTextEdge } from '../../editor/point';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
-import { recordPliteReactRender } from '../render-profiler';
 import { getPointRoot } from '../root-key';
-import { samePliteRootPoint } from '../view-boundary-graph';
 import {
   readPliteViewSelection,
   writePliteViewSelection,
@@ -73,7 +60,6 @@ import {
   type EditableDOMSelectionSyncOptions,
   type EditableInputController,
   executeEditableSelectionExport,
-  exportDOMCoverageSelection,
   isEditableOutsideFocusBoundarySettling,
   isEditableModelSelectionPreferred,
   isInteractiveInternalTarget,
@@ -85,16 +71,11 @@ import {
 } from './input-controller';
 import {
   beginEditableNativeSelectionImport,
-  endEditableSelectionUpdate,
-  exportEditableDOMSelection,
   isEditableComposingForDOMSelection,
   isEditableSelectionExportActive,
   isSelectionHeldForPendingImport,
 } from './input-state';
-import { getEditableInteractionOwner } from './interaction-owner';
-import { readModelSelectionDOMPreference } from './model-selection-dom-preference';
 import {
-  failInvariant,
   isVoid as editorIsVoid,
   above as editorAbove,
   range as editorRange,
@@ -104,10 +85,12 @@ import {
   getSelectionDOMRange,
   setEditorFocused,
   string as editorString,
-  toInternalRoot,
 } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
-import { decideWebKitProbeImport } from './selection-controller';
+import {
+  decideWebKitProbeImport,
+  getTextHostForDOMPoint,
+} from './selection-controller';
 import {
   resolvePliteRangeFromDOMSelection,
   resolvePliteRangeFromDOMTextRange,
@@ -115,7 +98,6 @@ import {
 import {
   shouldSkipDOMSelection,
   shouldSkipSelectionFocus,
-  shouldSkipSelectionScroll,
 } from './selection-side-effect-policy';
 import {
   exportTripleClickSelectionToDOM,
@@ -134,34 +116,12 @@ import {
   selectThenFocusUnlessMoved,
 } from './selection-void-target';
 import { decideSoftLineEndDelete } from './soft-line-end-delete';
-import { reachesRoot } from './view-caret-restore';
 
 export {
   selectEditableSelectableOwnerPath,
   selectEditableSelectableOwnerTarget,
   selectEditableVoidPath,
   selectEditableVoidTarget,
-};
-
-const getDOMSelectionOffsetLimit = (node: globalThis.Node) =>
-  isDOMText(node) ? (node.textContent?.length ?? 0) : node.childNodes.length;
-
-const clampDOMSelectionPoint = (
-  node: globalThis.Node,
-  offset: number
-): [globalThis.Node, number] => [
-  node,
-  Math.max(0, Math.min(offset, getDOMSelectionOffsetLimit(node))),
-];
-
-const getTextHostForDOMPoint = (node: globalThis.Node | null) => {
-  const element = isDOMText(node)
-    ? node.parentElement
-    : isDOMElement(node)
-      ? node
-      : null;
-
-  return element?.closest('[data-editor-node="text"]') ?? null;
 };
 
 const isDecoratedTextHost = (textHost: Element | null | undefined) =>
@@ -1242,27 +1202,6 @@ export const handleWebKitShadowDOMBeforeInput = ({
   return true;
 };
 
-const showsDOMSelection = (
-  editor: ReactRuntimeEditor,
-  domSelection: globalThis.Selection | null,
-  selection: Range
-) => {
-  if (!domSelection?.rangeCount || domSelection.isCollapsed) return false;
-
-  const shown = ReactEditor.resolveRange(editor, domSelection, {
-    exactMatch: false,
-  });
-
-  if (!shown) return false;
-
-  const root = toInternalRoot(editor.read((state) => state.view.root()));
-
-  return (
-    samePliteRootPoint(shown.anchor, selection.anchor, root) &&
-    samePliteRootPoint(shown.focus, selection.focus, root)
-  );
-};
-
 export const useEditableSelectionReconciler = ({
   viewportBackedSelection,
   runtime,
@@ -1275,13 +1214,7 @@ export const useEditableSelectionReconciler = ({
     domRange: DOMRange
   ) => void;
 }) => {
-  const {
-    androidInputManagerRef,
-    domPhaseScheduler: phaseScheduler,
-    editor,
-    rootRef,
-    state,
-  } = runtime;
+  const { androidInputManagerRef, editor, rootRef, state } = runtime;
   const reconciledRuntime = useRef<EditableDOMRuntime | null>(null);
   useIsomorphicLayoutEffect(() => {
     // Update element-related weak maps with the DOM element ref.
@@ -1312,11 +1245,10 @@ export const useEditableSelectionReconciler = ({
     ) {
       return undefined;
     }
-    const projectedSelection = getSelectionDOMRange(editor, selection);
+
     const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
 
     if (!root) return undefined;
-    const domSelection = getSelection(root);
 
     if (!isSelectionInEditorView(editor, selection)) {
       return undefined;
@@ -1340,6 +1272,8 @@ export const useEditableSelectionReconciler = ({
       return undefined;
     }
 
+    const domSelection = getSelection(root);
+
     if (!domSelection || androidInputManagerRef.current?.hasPendingAction()) {
       return undefined;
     }
@@ -1362,10 +1296,6 @@ export const useEditableSelectionReconciler = ({
       return undefined;
     }
 
-    const selectionHasDOMCoverage =
-      !!projectedSelection &&
-      runtime.domCoverage.getBoundariesForRange(projectedSelection).length > 0;
-
     if (
       isSelectionHeldForPendingImport(
         runtime.inputController,
@@ -1376,403 +1306,24 @@ export const useEditableSelectionReconciler = ({
       return undefined;
     }
 
-    if (
-      viewportBackedSelection &&
-      projectedSelection &&
-      selectionHasDOMCoverage
-    ) {
-      // A range the browser drew across the unmounted blocks already shows
-      // the selection, and clearing it makes Chromium put the next caret at
-      // the editable's start. When a view selection is drawing markers, clear
-      // any native range so the two highlights never stack.
-      const viewportViewSelection = readPliteViewSelection(editor);
+    let cleanup: (() => void) | undefined;
 
-      if (
-        !(
-          viewportViewSelection && reachesRoot(editor, viewportViewSelection)
-        ) &&
-        showsDOMSelection(editor, domSelection, projectedSelection)
-      ) {
-        return undefined;
-      }
-      clearEditableDOMSelection(editorElementForActiveTarget, { editor });
-      return undefined;
-    }
-
-    const ensureSelection =
-      androidInputManagerRef.current?.isFlushing() === 'action';
-    const useAndroidReapply = runtime.isAndroidHost && ensureSelection;
-    let latestReapplyVersion: number | undefined;
-    const clearUpdatingSelection = (version: number) => {
-      if (useAndroidReapply) {
-        latestReapplyVersion = version;
-        return;
-      }
-      phaseScheduler.schedule(
-        'selection-repair',
-        'clear-reconciled-selection-update',
-        () => {
-          endEditableSelectionUpdate(state, version);
+    syncEditableDOMSelectionToEditor({
+      editor,
+      editorElement: editorElementForActiveTarget,
+      options: {
+        mode: 'reconcile',
+        onCleanup: (fn) => {
+          cleanup = fn;
         },
-        { delay: 80, timing: 'timeout' }
-      );
-    };
-
-    const setDomSelection = (forceChange?: boolean) => {
-      const hasDomSelection = domSelection.type !== 'None';
-      let resolvedDOMSelection: Range | null = null;
-
-      if (!selection && !hasDomSelection) {
-        return undefined;
-      }
-
-      const { focusNode } = domSelection;
-      let anchorNode: globalThis.Node | null = null;
-
-      // COMPAT: In firefox the normal selection way does not work
-      // (https://github.com/ianstormtaylor/slate/pull/5486#issue-1820720223)
-      if (runtime.isGeckoHost && domSelection.rangeCount > 1) {
-        const firstRange = readDOMSelectionRange(domSelection);
-        const lastRange = readDOMSelectionRange(
-          domSelection,
-          domSelection.rangeCount - 1
-        );
-
-        const rightToLeft = firstRange.startContainer === focusNode;
-
-        anchorNode = rightToLeft
-          ? lastRange.endContainer
-          : firstRange.startContainer;
-      } else {
-        ({ anchorNode } = domSelection);
-      }
-
-      const editorElement =
-        rootRef.current ?? failInvariant('Expected value to be defined');
-      let hasDomSelectionInEditor = false;
-      if (
-        containsShadowAware(editorElement, anchorNode) &&
-        containsShadowAware(editorElement, focusNode)
-      ) {
-        hasDomSelectionInEditor = true;
-      }
-
-      if (
-        hasDomSelection &&
-        hasDomSelectionInEditor &&
-        selection &&
-        !forceChange
-      ) {
-        const pliteRange = ReactEditor.resolveRange(editor, domSelection, {
-          exactMatch: true,
-        });
-        resolvedDOMSelection = pliteRange;
-        const retainedTextHost = getTextHostForDOMPoint(anchorNode);
-        const isPendingRetainedNativeInsert =
-          pliteRange &&
-          projectedSelection &&
-          domSelection.isCollapsed &&
-          RangeApi.isCollapsed(pliteRange) &&
-          RangeApi.isCollapsed(projectedSelection) &&
-          retainedTextHost?.getAttribute('data-editor-text-flow-host') ===
-            'true' &&
-          (state.textInputOwnership === 'native' ||
-            state.pendingRootDOMInput?.inputType === 'insertText') &&
-          PathApi.equals(
-            pliteRange.anchor.path,
-            projectedSelection.anchor.path
-          ) &&
-          pliteRange.anchor.offset === projectedSelection.anchor.offset + 1;
-
-        if (isPendingRetainedNativeInsert) {
-          recordPliteReactRender({
-            id: 'selection-export-skip-pending-native-insert',
-            kind: 'runtime-time',
-          });
-          return undefined;
-        }
-
-        const isCollapsedElementSelection =
-          domSelection.isCollapsed && !isDOMText(anchorNode);
-
-        if (
-          pliteRange &&
-          projectedSelection &&
-          RangeApi.equals(pliteRange, projectedSelection) &&
-          !isCollapsedElementSelection &&
-          !(
-            (readLowerSoftLineEnd(
-              domSelection.anchorNode,
-              domSelection.anchorOffset
-            ) ||
-              readLowerSoftLineEnd(
-                domSelection.focusNode,
-                domSelection.focusOffset
-              )) &&
-            readAfterInsertCaret(editor)
-          )
-        ) {
-          recordPliteReactRender({
-            id: 'selection-export-skip-equal',
-            kind: 'runtime-time',
-          });
-          return undefined;
-        }
-      }
-
-      // when <Editable/> is being controlled through external value
-      // then its children might just change - DOM responds to it on its own
-      // but Plite's value is not being updated through any intent
-      // and thus it doesn't transform selection on its own
-      if (
-        projectedSelection &&
-        (!hasPointPath(editor, projectedSelection.anchor) ||
-          !hasPointPath(editor, projectedSelection.focus))
-      ) {
-        if (
-          isEditableComposingForDOMSelection(
-            runtime.inputController,
-            ReactEditor.isComposing(editor),
-            { mode: 'strict' }
-          )
-        ) {
-          return undefined;
-        }
-        const resolvedRange = ReactEditor.resolveRange(editor, domSelection, {
-          exactMatch: false,
-        });
-
-        setShownSelectionAsView(
-          editor,
-          resolvedRange ? SelectionApi.text(resolvedRange) : null
-        );
-        return undefined;
-      }
-
-      const activeViewSelection = readPliteViewSelection(editor);
-
-      if (activeViewSelection && reachesRoot(editor, activeViewSelection)) {
-        return undefined;
-      }
-
-      if (
-        selection &&
-        selectionHasDOMCoverage &&
-        exportDOMCoverageSelection({
-          coverage: runtime.domCoverage,
-          editor,
-          editorElement,
-          inputController: runtime.inputController,
-          onExport: clearUpdatingSelection,
-          policy: skipFocus ? 'focused' : 'editable',
-          selection: projectedSelection,
-          state,
-        })
-      ) {
-        return undefined;
-      }
-
-      const mismatchDetail =
-        resolvedDOMSelection && projectedSelection
-          ? `:${resolvedDOMSelection.anchor.path.join('.')}:${
-              resolvedDOMSelection.anchor.offset
-            }->${projectedSelection.anchor.path.join('.')}:${
-              projectedSelection.anchor.offset
-            }`
-          : '';
-      recordPliteReactRender({
-        id: `selection-export-write:${
-          forceChange
-            ? 'forced'
-            : !hasDomSelection
-              ? 'missing-dom-selection'
-              : !hasDomSelectionInEditor
-                ? 'outside-editor'
-                : resolvedDOMSelection
-                  ? 'range-mismatch'
-                  : 'unresolved-dom-selection'
-        }${mismatchDetail}`,
-        kind: 'runtime-time',
-      });
-      const exportSelection = (points: DOMSelectionPoints | null) =>
-        exportEditableDOMSelection(state, editorElement, points, {
-          editor,
-          onExport: clearUpdatingSelection,
-          writePolicy: skipFocus ? 'focused' : 'editable',
-        });
-      const newDomRange = projectedSelection
-        ? (readModelSelectionDOMPreference({
-            editor,
-            editorElement,
-            selection: projectedSelection,
-          }) ??
-          resolveDOMRangeInRoot(editor, projectedSelection, editorElement, {
-            exportingSelection: true,
-            rejectStaleText: true,
-          }))
-        : null;
-
-      if (newDomRange) {
-        const start = clampDOMSelectionPoint(
-          newDomRange.startContainer,
-          newDomRange.startOffset
-        );
-        const end = clampDOMSelectionPoint(
-          newDomRange.endContainer,
-          newDomRange.endOffset
-        );
-
-        if (ReactEditor.isComposing(editor) && !runtime.isAndroidHost) {
-          const range =
-            domSelection.rangeCount > 0
-              ? readDOMSelectionRange(domSelection)
-              : null;
-          const keepNativeCaret =
-            !runtime.inputController.domInputRuntime.compositionEpoch
-              ?.ownerAfterDeletion &&
-            !!range &&
-            range.collapsed &&
-            containsShadowAware(editorElement, range.endContainer);
-          const caret: DOMPoint = keepNativeCaret
-            ? [range.endContainer, range.endOffset]
-            : end;
-
-          exportSelection({ anchor: caret, focus: caret });
-        } else if (
-          RangeApi.isBackward(
-            projectedSelection ?? failInvariant('Expected value to be defined')
-          )
-        ) {
-          exportSelection({ anchor: end, focus: start });
-        } else {
-          exportSelection({ anchor: start, focus: end });
-        }
-        if (!shouldSkipSelectionScroll(editor)) {
-          scrollSelectionIntoView(editor, newDomRange);
-        }
-        const postExportViewSelection = readPliteViewSelection(editor);
-
-        if (
-          postExportViewSelection &&
-          reachesRoot(editor, postExportViewSelection) &&
-          !selectionHasDOMCoverage
-        ) {
-          writePliteViewSelection(editor, null);
-        }
-      } else if (
-        !selection ||
-        SelectionApi.isNode(selection) ||
-        !projectedSelection
-      ) {
-        exportSelection(null);
-      }
-
-      return newDomRange;
-    };
-
-    // In firefox if there is more then 1 range and we call setDomSelection we remove the ability to select more cells in a table
-    if (domSelection.rangeCount <= 1) {
-      try {
-        setDomSelection();
-      } catch {
-        if (latestReapplyVersion !== undefined) {
-          endEditableSelectionUpdate(state, latestReapplyVersion);
-        }
-        return undefined;
-      }
-    }
-
-    if (!useAndroidReapply) {
-      return undefined;
-    }
-
-    let pressed = false;
-    const editable = rootRef.current;
-    const notePress = (event: PointerEvent) => {
-      pressed ||=
-        getEditableInteractionOwner(editable, event.target) === 'editor';
-    };
-
-    editable?.addEventListener('pointerdown', notePress, true);
-
-    let cancelTimeout = () => {};
-    const cancelAnimationFrame = phaseScheduler.schedule(
-      'selection-repair',
-      'android-selection-reapply-frame',
-      () => {
-        if (ensureSelection) {
-          const ensureDomSelection = (forceChange?: boolean) => {
-            if (pressed || !ReactEditor.isFocused(editor)) return;
-
-            const caret = resolveNextKeyCaret(editor, editable);
-            const caretMoved =
-              caret?.kind === 'text' && selection?.kind === 'text'
-                ? !RangeApi.equals(caret, selection)
-                : !SelectionApi.equals(caret, selection);
-
-            if (
-              caretMoved ||
-              androidInputManagerRef.current?.hasPendingChanges()
-            ) {
-              return;
-            }
-
-            try {
-              const el = rootRef.current;
-
-              if (!el || el !== editable || !isElementFocused(el)) return;
-              if (!shouldSkipSelectionFocus(editor)) {
-                el.focus();
-              }
-
-              setDomSelection(forceChange);
-            } catch {
-              // Ignore, dom and state might be out of sync
-            }
-          };
-
-          try {
-            // Compat: Android IMEs try to force their selection by manually re-applying it even after we set it.
-            // This essentially would make setting the Plite selection during an update meaningless, so we force it
-            // again here. We can't only do it in the setTimeout after the animation frame since that would cause a
-            // visible flicker.
-            ensureDomSelection();
-
-            cancelTimeout = phaseScheduler.schedule(
-              'selection-repair',
-              'android-selection-spellcheck-refresh',
-              () => {
-                // COMPAT: While setting the selection in an animation frame visually correctly sets the selection,
-                // it doesn't update GBoards spellchecker state. We have to manually trigger a selection change after
-                // the animation frame to ensure it displays the correct state.
-                try {
-                  ensureDomSelection(true);
-                } finally {
-                  if (latestReapplyVersion !== undefined) {
-                    endEditableSelectionUpdate(state, latestReapplyVersion);
-                  }
-                }
-              },
-              { timing: 'timeout' }
-            );
-          } catch {
-            if (latestReapplyVersion !== undefined) {
-              endEditableSelectionUpdate(state, latestReapplyVersion);
-            }
-          }
-        }
       },
-      { timing: 'animation-frame' }
-    );
+      runtime,
+      scrollSelectionIntoView,
+      state,
+      viewportBackedSelection,
+    });
 
-    return () => {
-      cancelAnimationFrame();
-      cancelTimeout();
-      if (latestReapplyVersion !== undefined) {
-        endEditableSelectionUpdate(state, latestReapplyVersion);
-      }
-      editable?.removeEventListener('pointerdown', notePress, true);
-    };
+    return cleanup;
   });
 
   const syncDOMSelectionToEditor = useCallback(

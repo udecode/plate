@@ -13,6 +13,7 @@ import {
 } from './editable-dom-runtime';
 import {
   clearEditableUserGesture,
+  endNativeMoveHold,
   getDeferredSelectionWriteStatus,
 } from './input-state';
 import {
@@ -142,7 +143,10 @@ export const useRuntimeRepairEngine = ({
       }`,
       kind: 'runtime-time',
     });
+    clearEditableUserGesture(inputController);
+    endNativeMoveHold(inputController);
     forceRender();
+    const afterSeq = inputController.state.selectionChangeSeq;
     const receipt = getPlacementGeneration(editor);
 
     domPhaseScheduler.schedule(
@@ -151,6 +155,7 @@ export const useRuntimeRepairEngine = ({
       () => {
         if (
           getDeferredSelectionWriteStatus({
+            afterSeq,
             editable: runtime.rootElement,
             editor,
             holdOn: 'gesture',

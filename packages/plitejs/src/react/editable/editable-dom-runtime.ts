@@ -99,6 +99,7 @@ import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { toPublicRootOption } from '../root-key';
 import { PLITE_REACT_PRESERVE_SELECTION_TAGS } from '../update-policy';
 import {
+  type PliteViewSelection,
   readPliteViewSelection,
   writePliteViewSelection,
 } from '../view-selection';
@@ -109,6 +110,10 @@ import {
 } from './android-composition';
 import { isElementDrawn } from './caret-engine';
 import { CompositionLease } from './composition-lease';
+import {
+  getContentRootOwnerFromTarget,
+  isSameOwner,
+} from './content-root-owner-target';
 import { isRangeAcrossContentRootOwners } from './content-root-owners';
 import type { DOMRepairQueue } from './dom-repair-queue';
 import { ExternalTextRuntime } from './external-text-runtime';
@@ -165,8 +170,46 @@ import { UnreadPress } from './unread-press';
 import {
   activateViewCaret,
   clampCaretAtRegistration,
+  reachesRoot,
   readNodeSelectionFocus,
 } from './view-caret-restore';
+
+const doesUndoRangeReachView = (
+  range: PliteViewSelection,
+  view: ReactRuntimeEditor,
+  root: HTMLElement
+) => {
+  const owner = getContentRootOwnerFromTarget({
+    childRoot: toInternalRoot(view.read.view.root()),
+    target: root,
+  });
+
+  if (owner) {
+    const rangeOwners = [
+      range.anchor.owner,
+      range.focus.owner,
+      ...range.segments.parts.map((part) => part.owner),
+    ].filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+    if (rangeOwners.length === 0) {
+      return reachesRoot(view, range);
+    }
+
+    return rangeOwners.some((endpointOwner) => {
+      for (
+        let current: typeof endpointOwner | null | undefined = endpointOwner;
+        current;
+        current = current.parent
+      ) {
+        if (isSameOwner(current, owner)) return true;
+      }
+
+      return false;
+    });
+  }
+
+  return reachesRoot(view, range);
+};
 
 type MutableCell<T> = { current: T };
 
@@ -1580,7 +1623,8 @@ export class EditableDOMRuntime {
       !this.readOnly &&
       !this.editorValue.read.view.isReadOnly() &&
       !!this.rootElement &&
-      isRuntimeShown(this.rootElement)
+      isRuntimeShown(this.rootElement) &&
+      focusedElementOnPage(this.rootElement) === this.rootElement
     ) {
       return this;
     }
@@ -1871,15 +1915,21 @@ export class EditableDOMRuntime {
     const shown = this.connected && this.rootElement === root;
 
     if (shown) {
-      this.observeHistoryReplay(direction, () =>
-        writePliteViewSelection(
-          this.editorValue,
+      this.observeHistoryReplay(direction, () => {
+        const candidateUndoRange =
           direction === 'undo' && replayEditor === this.editorValue
-            ? readHistoryStepUndoRange(receipt.group)
-            : null,
-          { placedAt: watched.placedAt }
-        )
-      );
+            ? readHistoryStepUndoRange(receipt.group, replayEditor)
+            : null;
+        const undoRange =
+          candidateUndoRange &&
+          doesUndoRangeReachView(candidateUndoRange, replayEditor, root)
+            ? candidateUndoRange
+            : null;
+
+        writePliteViewSelection(this.editorValue, undoRange, {
+          placedAt: watched.placedAt,
+        });
+      });
     }
 
     const viewport = this.viewportRuntime;
