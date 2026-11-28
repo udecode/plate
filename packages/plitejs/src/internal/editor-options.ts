@@ -67,41 +67,50 @@ const keysEveryObjectInherits = new Set(
 );
 
 /** @internal */
-export const assertEditorOptions = (
-  options: object,
-  keys: Readonly<Record<string, true>>
-) => {
-  for (
-    let object: object | null = options;
-    object !== null && object !== Object.prototype;
-    object = Object.getPrototypeOf(object)
-  ) {
-    for (const key of Object.getOwnPropertyNames(object)) {
-      if (Object.hasOwn(keys, key)) continue;
-      if (object !== options && keysEveryObjectInherits.has(key)) continue;
-
-      throw new TypeError(
-        key === 'value'
-          ? 'Unknown editor option "value". Use "initialValue" to set the document.'
-          : `Unknown editor option "${key}".`
-      );
-    }
-  }
-};
+export type ReadEditorOptionsConfig = Readonly<{
+  omit?: Readonly<Record<string, true>>;
+  pick?: Readonly<Record<string, true>>;
+  validated?: boolean;
+}>;
 
 /**
- * Copies each option in `keys` that `options` holds, own or inherited, into a
- * plain object that a rest or spread copies whole.
+ * Validates that `options` holds no unknown own or inherited keys outside
+ * `keys`, then copies each selected known key into a plain object that a rest
+ * or spread copies whole.
  *
  * @internal
  */
 export const readEditorOptions = <TOptions extends object>(
   options: TOptions,
-  keys: Readonly<Record<string, true>>
+  keys: Readonly<Record<string, true>>,
+  config?: ReadEditorOptionsConfig
 ): Partial<TOptions> => {
-  const read: Partial<TOptions> = {};
+  if (!config?.validated) {
+    for (
+      let object: object | null = options;
+      object !== null && object !== Object.prototype;
+      object = Object.getPrototypeOf(object)
+    ) {
+      for (const key of Object.getOwnPropertyNames(object)) {
+        if (Object.hasOwn(keys, key)) continue;
+        if (object !== options && keysEveryObjectInherits.has(key)) continue;
 
-  for (const key of Object.keys(keys) as Array<keyof TOptions & string>) {
+        throw new TypeError(
+          key === 'value'
+            ? 'Unknown editor option "value". Use "initialValue" to set the document.'
+            : `Unknown editor option "${key}".`
+        );
+      }
+    }
+  }
+
+  const read: Partial<TOptions> = {};
+  const keysToRead = config?.pick ?? keys;
+  const omit = config?.omit;
+
+  for (const key of Object.keys(keysToRead) as Array<keyof TOptions & string>) {
+    if (omit && Object.hasOwn(omit, key)) continue;
+
     const value = options[key];
 
     if (value !== undefined || key in options) read[key] = value;

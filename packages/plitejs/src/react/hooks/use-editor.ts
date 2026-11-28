@@ -8,29 +8,20 @@ import {
 import type { PluginsFromOptions, EditorValueFromOptions, Value } from '../..';
 import { createEditorOwner, type EditorOwner } from '../../core/editor-owner';
 import {
-  assertEditorOptions,
   type CheckedEditorOptions,
+  readEditorOptions,
 } from '../../internal/editor-options';
 import {
   type CreateEditorOptions,
-  createDormantReactEditor,
+  createReactEditorFromResolved,
   type Editor,
   REACT_EDITOR_OPTION_KEYS,
 } from '../plugin/with-react';
 import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
 
-const withCapturedId = <TOptions extends Record<string, unknown>>(
-  options: TOptions,
-  id: unknown
-): TOptions => {
-  const copy: Record<string, unknown> = {};
-
-  for (const key of Object.keys(options)) {
-    copy[key] = key === 'id' ? id : options[key];
-  }
-
-  return copy as TOptions;
-};
+const HOOK_DEP_KEYS = {
+  id: true,
+} as const;
 
 /**
  * Creates one React editor instance for the component lifetime.
@@ -76,20 +67,22 @@ export function useCreateEditor<
   options: CreateEditorOptions<V, TPlugins> = {},
   deps: DependencyList = []
 ): Editor<V, TPlugins> {
-  // Later renders skip createEditor, so check each render's options here.
-  assertEditorOptions(options, REACT_EDITOR_OPTION_KEYS);
-  const hasId = Object.hasOwn(options, 'id');
-  const editorId = hasId ? options.id : undefined;
-  const owner = useMemo(
-    () =>
-      createEditorOwner(() =>
-        createDormantReactEditor(
-          hasId ? withCapturedId(options, editorId) : options
-        )
-      ),
+  // Later renders skip createEditor, so validate every render and capture id.
+  const picked = readEditorOptions(options, REACT_EDITOR_OPTION_KEYS, {
+    pick: HOOK_DEP_KEYS,
+  });
+  const editorId = picked.id;
+  const owner = useMemo(() => {
+    const rest = readEditorOptions(options, REACT_EDITOR_OPTION_KEYS, {
+      omit: HOOK_DEP_KEYS,
+      validated: true,
+    });
+
+    return createEditorOwner(() =>
+      createReactEditorFromResolved({ ...rest, ...picked }, true)
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Caller-supplied deps and options.id own the editor lifetime.
-    [editorId, ...deps]
-  );
+  }, [editorId, ...deps]);
 
   useEditorOwner(owner);
 

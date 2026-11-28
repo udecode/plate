@@ -1,6 +1,5 @@
 import {
   type CreateEditorOptions as CoreCreateEditorOptions,
-  createEditor as createCoreEditor,
   definePlugin,
   type PluginPortal,
   type PluginReference,
@@ -15,7 +14,7 @@ import {
   type TransferPlugin,
   type Value,
 } from '../..';
-import { createDormantEditor } from '../../create-editor';
+import { createEditorFromResolved } from '../../create-editor';
 import type { DOMEditorOptions, DOMPlugin, DOMPluginTypes } from '../../dom';
 import { dom } from '../../dom';
 import {
@@ -24,7 +23,6 @@ import {
   findEditorDOMRootRuntime,
 } from '../../dom/internal';
 import {
-  assertEditorOptions,
   type CheckedEditorOptions,
   EDITOR_OPTION_KEYS,
   readEditorOptions,
@@ -189,27 +187,19 @@ export function createEditor<
 }
 
 /** @internal */
-export const createDormantReactEditor = <
+export const createReactEditorFromResolved = <
   V extends Value = Value,
   const TPlugins extends readonly unknown[] = readonly [],
->(
-  options: CreateEditorOptions<V, TPlugins> = {}
-): Editor<V, TPlugins> => createReactEditor(options, true);
-
-const createReactEditor = <
-  V extends Value,
-  const TPlugins extends readonly unknown[],
 >(
   options: CreateEditorOptions<V, TPlugins>,
   dormant: boolean
 ): Editor<V, TPlugins> => {
-  assertEditorOptions(options, REACT_EDITOR_OPTION_KEYS);
   const {
     clipboardFormatKey,
     plugins: authoredPlugins,
     lifecycleErrorSink,
     ...editorOptions
-  } = readEditorOptions(options, REACT_EDITOR_OPTION_KEYS);
+  } = options;
   const exactDOMPlugin = dom({ clipboardFormatKey });
   const installedPlugins = [
     react({ dom: exactDOMPlugin }),
@@ -224,9 +214,23 @@ const createReactEditor = <
     >,
   };
 
-  return (dormant
-    ? createDormantEditor<V, typeof installedPlugins>(coreOptions)
-    : createCoreEditor<V, typeof installedPlugins>(
-        coreOptions
-      )) as unknown as Editor<V, TPlugins>;
+  return createEditorFromResolved<V, typeof installedPlugins>(
+    coreOptions,
+    dormant
+  ) as unknown as Editor<V, TPlugins>;
 };
+
+const createReactEditor = <
+  V extends Value,
+  const TPlugins extends readonly unknown[],
+>(
+  options: CreateEditorOptions<V, TPlugins>,
+  dormant: boolean
+): Editor<V, TPlugins> =>
+  createReactEditorFromResolved(
+    readEditorOptions(options, REACT_EDITOR_OPTION_KEYS) as CreateEditorOptions<
+      V,
+      TPlugins
+    >,
+    dormant
+  );

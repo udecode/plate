@@ -5,7 +5,7 @@ import {
   EDITOR_OPTION_KEYS,
   type EditorOptions as HeadlessEditorOptions,
   type PlatePluginsFromTuple,
-  readConstructorOptions,
+  readEditorOptions,
   type RuntimePluginsFromTuple,
 } from '../../lib/editor/withPlite';
 import type { Editor } from './Editor';
@@ -122,18 +122,24 @@ export function createEditor(options: unknown = {}): unknown {
 }
 
 /** @internal */
-export const createDormantPlateEditor = (options: unknown) =>
-  createPlateEditor(options, true);
+export const createDormantPlateEditor = (options: unknown, validated = false) =>
+  createPlateEditor(options, true, validated);
 
-const createPlateEditor = (options: unknown, dormant: boolean) => {
+const createPlateEditor = (
+  options: unknown,
+  dormant: boolean,
+  validated = false
+) => {
   const {
     clipboardFormatKey,
     plugins = [],
     ...rest
-  } = readConstructorOptions(
-    options as CreateEditorOptions,
-    REACT_EDITOR_OPTION_KEYS
-  );
+  } = validated
+    ? (options as CreateEditorOptions)
+    : readEditorOptions(
+        options as CreateEditorOptions,
+        REACT_EDITOR_OPTION_KEYS
+      );
   const corePlugins = getPlateCorePlugins();
   const basePlugins =
     clipboardFormatKey === undefined

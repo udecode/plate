@@ -8,9 +8,8 @@ import {
 import type { EditorApplicationSchema } from '../../lib';
 import { resolveEditorUserId } from '../../lib/editor/editorUser.internal';
 import {
-  assertEditorOptions,
   type PlatePluginsFromTuple,
-  readConstructorOptions,
+  readEditorOptions,
   type RuntimePluginsFromTuple,
 } from '../../lib/editor/withPlite';
 import { useIsomorphicLayoutEffect } from '../internal/react-helpers';
@@ -30,6 +29,12 @@ type UseCreateEditorReturn<TEnabled, TEditor> = TEnabled extends false
 type UseCreateEditorEnabledOption<TEnabled> = [TEnabled] extends [false]
   ? { enabled: false }
   : { enabled?: TEnabled };
+
+const HOOK_DEP_KEYS = {
+  enabled: true,
+  id: true,
+  userId: true,
+} as const;
 
 type UseCreateEditorResult<
   TPlugins extends readonly RuntimePluginReference[],
@@ -125,27 +130,32 @@ export function useCreateEditor(
   deps: React.DependencyList = []
 ): unknown {
   const hookOptions = options as CreateEditorOptions & { enabled?: boolean };
-
-  assertEditorOptions(hookOptions, USE_CREATE_EDITOR_OPTION_KEYS);
-  const { enabled, id, userId } = hookOptions;
+  const picked = readEditorOptions(hookOptions, USE_CREATE_EDITOR_OPTION_KEYS, {
+    pick: HOOK_DEP_KEYS,
+  });
+  const { enabled, id, userId } = picked;
   const userKey = resolveEditorUserId(userId);
 
   const owner = React.useMemo(
     () => {
       if (enabled === false) return null;
 
-      const { enabled: _enabled, ...editorOptions } = readConstructorOptions(
+      const rest = readEditorOptions(
         hookOptions,
-        USE_CREATE_EDITOR_OPTION_KEYS
+        USE_CREATE_EDITOR_OPTION_KEYS,
+        { omit: HOOK_DEP_KEYS, validated: true }
       );
 
       return createEditorOwner(() =>
-        createDormantPlateEditor({
-          ...editorOptions,
-          id,
-          plugins: editorOptions.plugins ?? [],
-          userId,
-        })
+        createDormantPlateEditor(
+          {
+            ...rest,
+            ...('id' in picked ? { id } : {}),
+            plugins: rest.plugins ?? [],
+            ...('userId' in picked ? { userId } : {}),
+          },
+          true
+        )
       );
     },
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- [P0 behavior-boundary] The editor is keyed by id, user, enabled and caller-supplied dependencies; other option changes keep the current editor.

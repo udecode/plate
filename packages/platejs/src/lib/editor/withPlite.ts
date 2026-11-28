@@ -4,7 +4,6 @@ import type {
   EditorStateField,
 } from 'plitejs';
 import {
-  assertEditorOptions,
   cloneEditorJsonValue,
   type CompiledEditorSchema,
   createDetachedEditorSchema,
@@ -931,17 +930,7 @@ const prepareInitialPlatePlugins = (
 };
 
 /** @internal */
-export { assertEditorOptions };
-
-/** @internal */
-export const readConstructorOptions = <TOptions extends object>(
-  options: TOptions,
-  keys: Readonly<Record<string, true>>
-): Partial<TOptions> => {
-  assertEditorOptions(options, keys);
-
-  return readEditorOptions(options, keys);
-};
+export { readEditorOptions };
 
 type BuildEditorOptions<TEditor extends Editor> = EditorOptions<
   readonly RuntimePluginReference[]
@@ -1482,5 +1471,5 @@ export function createEditor<
 export function createEditor(
   options: CreateEditorOptions<readonly RuntimePluginReference[]> = {}
 ): unknown {
-  return buildEditor(readConstructorOptions(options, EDITOR_OPTION_KEYS));
+  return buildEditor(readEditorOptions(options, EDITOR_OPTION_KEYS));
 }

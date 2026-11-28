@@ -86,6 +86,7 @@ import {
   subscribeFence,
   updateEditor,
   withEditorRootChildren,
+  withEditorUpdateRootScope,
 } from './core/public-state';
 import { constructLoadedDocumentChange } from './core/representation';
 import type {
@@ -126,9 +127,9 @@ import type {
 } from './interfaces';
 import { SelectionApi } from './interfaces/selection';
 import {
-  assertEditorOptions,
   type CheckedEditorOptions,
   EDITOR_OPTION_KEYS,
+  readEditorOptions,
   type UnknownEditorOptionTarget,
 } from './internal/editor-options';
 
@@ -213,7 +214,6 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
   explicitInitialDocument: boolean,
   options: Readonly<{
     allowEmptyDocument?: boolean;
-    edgeSelection?: 'end' | 'start';
     expectedSchema?: EditorSchemaIdentity;
     initialize?: (
       transaction: EditorTransactionSpecBuilder<
@@ -221,6 +221,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
         PluginsOf<TEditor>
       >
     ) => void;
+    initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
     selectionOverride?: Readonly<{ selection: PersistedSelection }>;
   }> = {},
@@ -300,11 +301,19 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
           publication.documentChange,
           publication.schemaCompilation()
         );
-        if (options.edgeSelection) {
+        if (options.initialSelection !== undefined) {
+          const selection = options.initialSelection;
+          const selectedRoot =
+            typeof selection === 'object' && selection !== null
+              ? (SelectionApi.root(selection) ?? MAIN_ROOT_KEY)
+              : MAIN_ROOT_KEY;
+
           initializeEditorSchemaSelection(
             editor,
-            resolveSnapshotSelection(editor, options.edgeSelection),
-            MAIN_ROOT_KEY
+            withEditorUpdateRootScope(editor, selectedRoot, () =>
+              resolveSnapshotSelection(editor, selection)
+            ),
+            selectedRoot
           );
         } else if (mappedSelection) {
           initializeEditorSchemaSelection(
@@ -650,6 +659,7 @@ export const initializePluginEntries = <TEditor extends AnyEditor>(
         PluginsOf<TEditor>
       >
     ) => void;
+    initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
   }> = {}
 ) => {
@@ -721,14 +731,29 @@ export const createDormantEditor = <
   options: CreateEditorOptions<V, TPlugins> = {}
 ): Editor<V, TPlugins> => createEditorImplementation(options, true);
 
+/** @internal */
+export const createEditorFromResolved = <
+  V extends Value = Value,
+  const TPlugins extends readonly unknown[] = readonly [],
+>(
+  options: CreateEditorOptions<V, TPlugins>,
+  dormant: boolean
+): Editor<V, TPlugins> => createEditorImplementation(options, dormant, true);
+
 const createEditorImplementation = <
   V extends Value,
   const TPlugins extends readonly unknown[],
 >(
   options: CreateEditorOptions<V, TPlugins>,
-  dormant: boolean
+  dormant: boolean,
+  validated = false
 ): Editor<V, TPlugins> => {
-  assertEditorOptions(options, EDITOR_OPTION_KEYS);
+  const resolved = validated
+    ? options
+    : (readEditorOptions(options, EDITOR_OPTION_KEYS) as CreateEditorOptions<
+        V,
+        TPlugins
+      >);
   let editor!: Editor<V, TPlugins>;
   const runtimeEditor = () => editor;
   const schema: InternalEditorSchemaApi<V> = createEditorSchema(runtimeEditor);
@@ -810,7 +835,7 @@ const createEditorImplementation = <
   const baseEditor: Editor<V, TPlugins> = {
     api: Object.create(null) as Editor<V, TPlugins>['api'],
     anchor: anchorApi,
-    id: options.id ?? createEditorId(),
+    id: resolved.id ?? createEditorId(),
     plugin: undefined as unknown as Editor<V, TPlugins>['plugin'],
     key,
     read,
@@ -822,7 +847,7 @@ const createEditorImplementation = <
   };
 
   editor = baseEditor;
-  setEditorLifecycleErrorSink(editor, options.lifecycleErrorSink);
+  setEditorLifecycleErrorSink(editor, resolved.lifecycleErrorSink);
 
   const readRuntime = createEditorReadRuntime(editor);
 
@@ -845,36 +870,37 @@ const createEditorImplementation = <
   );
   initializeBasePluginRegistry(editor, finalizePluginRegistry(baseRegistry));
   Object.assign(editor, createEditorViewPluginApis(editor, editor));
-  const initialEnvelope = isEnvelopeInput(options.initialValue)
-    ? options.initialValue
+  const initialEnvelope = isEnvelopeInput(resolved.initialValue)
+    ? resolved.initialValue
     : undefined;
   const initialSelectionOverride =
-    options.initialSelection !== undefined
-      ? { selection: options.initialSelection }
+    resolved.initialSelection !== undefined
+      ? { selection: resolved.initialSelection }
       : undefined;
   const deferredEdgeSelection =
     !initialEnvelope &&
-    (options.initialSelection === 'start' || options.initialSelection === 'end')
-      ? options.initialSelection
+    (resolved.initialSelection === 'start' ||
+      resolved.initialSelection === 'end')
+      ? resolved.initialSelection
       : undefined;
   const initialState = initializePublicState(
     editor,
     initialEnvelope || deferredEdgeSelection
       ? {
           initialSelection: undefined,
-          initialValue: initialEnvelope ? undefined : options.initialValue,
-          maxLength: options.maxLength,
-          readOnly: options.readOnly,
+          initialValue: initialEnvelope ? undefined : resolved.initialValue,
+          maxLength: resolved.maxLength,
+          readOnly: resolved.readOnly,
         }
-      : options
+      : resolved
   );
 
   armSchemaBootstrap(editor);
 
-  if (options.plugins) {
+  if (resolved.plugins) {
     publishInitialPlugins(
       editor as AnyEditor,
-      options.plugins as PluginInput,
+      resolved.plugins as PluginInput,
       initialState.explicit,
       {
         ...(initialEnvelope
@@ -885,7 +911,7 @@ const createEditorImplementation = <
             }
           : {}),
         ...(deferredEdgeSelection
-          ? { edgeSelection: deferredEdgeSelection }
+          ? { initialSelection: deferredEdgeSelection }
           : {}),
       }
     );
@@ -935,7 +961,7 @@ const createEditorImplementation = <
       loadElementIds(compiled, initialDocument, null)
     );
 
-    adoptInitialDocumentChange(
+    const mappedSelection = adoptInitialDocumentChange(
       editor as AnyEditor,
       repair
         ? repair.change.compose(
@@ -950,6 +976,12 @@ const createEditorImplementation = <
         editor,
         resolveSnapshotSelection(editor, deferredEdgeSelection),
         MAIN_ROOT_KEY
+      );
+    } else if (mappedSelection) {
+      initializeEditorSchemaSelection(
+        editor,
+        mappedSelection.selection,
+        mappedSelection.root
       );
     }
   }

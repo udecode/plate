@@ -20,7 +20,10 @@ export type {
   EditorUpdateTransactionProvider,
 } from '../interfaces/editor';
 
-export { assertEditorOptions, readEditorOptions } from './editor-options';
+export {
+  readEditorOptions,
+  type ReadEditorOptionsConfig,
+} from './editor-options';
 export { failInvariant } from './fail-invariant';
 
 export {
