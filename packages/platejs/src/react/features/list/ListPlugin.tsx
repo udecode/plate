@@ -6,7 +6,11 @@ import {
   PLUGINS,
   type RootKey,
 } from '../../../core';
-import { readShownPreview, reportEditorLifecycleError } from '../../../facade';
+import {
+  isDocumentView,
+  readShownPreview,
+  reportEditorLifecycleError,
+} from '../../../facade';
 import { BaseListPlugin } from '../../../features/list/lib';
 import {
   applyListCommit,
@@ -77,13 +81,21 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
   );
   const written = React.useRef<Map<RootKey, number> | undefined>(undefined);
   const writtenPreview = React.useRef(preview);
+  const writtenView = React.useRef(view);
 
   React.useLayoutEffect(() => {
+    if (writtenView.current !== view) {
+      written.current = undefined;
+      writtenPreview.current = preview;
+      writtenView.current = view;
+    }
+    if (isDocumentView(view)) return;
+
     const previewChanged = writtenPreview.current !== preview;
 
     writtenPreview.current = preview;
 
-    if (previewChanged) {
+    if (previewChanged || (!written.current && preview !== undefined)) {
       const { isContent, snapshot } = view.read((state) => ({
         isContent: state.nodes.isContent,
         snapshot: state.runtime.snapshot(),

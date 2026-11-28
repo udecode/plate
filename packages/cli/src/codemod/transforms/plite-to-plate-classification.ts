@@ -71,10 +71,6 @@ export const PLITE_TO_PLATE_SYMBOL_RENAMES: Readonly<
     targetModule: 'platejs/react',
     targetName: 'useEditor',
   },
-  'plitejs/react#useElementPath': {
-    targetModule: 'platejs/react',
-    targetName: 'usePath',
-  },
   'plitejs/react#useOptionalEditorContext': {
     targetModule: 'platejs/react',
     targetName: 'useOptionalEditor',
@@ -301,6 +297,8 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'useClaimEditableDOMCommit is Plite-only low-level DOM API.',
   'plitejs/react#useCommand':
     'useCommand is Plite-only (binds focus policy + command dispatch); migrate to editor.update / editor.tf.',
+  'plitejs/react#useElementPath':
+    'useElementPath returns undefined outside a rendered element, whereas platejs/react usePath throws; switch to usePath only inside element components.',
   'plitejs/react#useOptionalElement':
     'useOptionalElement is Plite-only; use useElement inside element components.',
 };

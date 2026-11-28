@@ -11,7 +11,7 @@ import {
   TextApi,
 } from '../../../core';
 import { getSelection } from '../../../dom/plite-dom.internal';
-import { readShownPreview } from '../../../facade';
+import { isDocumentView, readShownPreview } from '../../../facade';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
@@ -287,7 +287,7 @@ export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin, {
 
 type TableSelectionHostState = Readonly<{
   anchorKey: NodeKey | null;
-  isPreview: boolean;
+  isIsolatedView: boolean;
   ownsSelection: boolean;
   selectedKeys: readonly NodeKey[];
 }>;
@@ -310,24 +310,25 @@ const hasSameTableSelectionHostState = (
   (!!nextValue &&
     !!previousValue &&
     nextValue.anchorKey === previousValue.anchorKey &&
-    nextValue.isPreview === previousValue.isPreview &&
+    nextValue.isIsolatedView === previousValue.isIsolatedView &&
     nextValue.ownsSelection === previousValue.ownsSelection &&
     hasSameKeys(nextValue.selectedKeys, previousValue.selectedKeys));
 
 const readTableSelectionHostState = (
   editor: Editor
 ): TableSelectionHostState => {
-  const isPreview = readShownPreview(editor) !== undefined;
+  const isIsolatedView =
+    readShownPreview(editor) !== undefined || isDocumentView(editor);
   const ownsSelection = editor.read.selection() !== null;
   const view = readInternalSelection(editor);
 
   if (!view?.selectsCells) {
-    return { anchorKey: null, isPreview, ownsSelection, selectedKeys: [] };
+    return { anchorKey: null, isIsolatedView, ownsSelection, selectedKeys: [] };
   }
 
   return {
     anchorKey: view.cellKeys[view.anchors.indexOf(view.anchor)] ?? null,
-    isPreview,
+    isIsolatedView,
     ownsSelection,
     selectedKeys: view.cellKeys,
   };
@@ -355,7 +356,9 @@ function TableSelectionHostEffect() {
     }
   );
   const state =
-    viewState.ownsSelection || viewState.isPreview ? viewState : modelState;
+    viewState.ownsSelection || viewState.isIsolatedView
+      ? viewState
+      : modelState;
 
   useIsomorphicLayoutEffect(() => {
     updateTableSelectionHostState(viewEditor, state);

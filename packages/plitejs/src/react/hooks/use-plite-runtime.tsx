@@ -187,7 +187,8 @@ type PliteRuntimeContextValue = {
     options?: EditorViewOptions,
     presentation?: ViewPresentation,
     policyTarget?: ViewPolicyTarget,
-    mountedIn?: Editor
+    mountedIn?: Editor,
+    sourceEditor?: Editor
   ) => EditorView<Value, PluginsOf<ReactEditorType>>;
   mountedEditor: MountedViewEditor | null;
   presentation: ViewPresentation | null;
@@ -665,10 +666,11 @@ export function EditorRuntimeProvider({
       options: EditorViewOptions = {},
       presentation?: ViewPresentation,
       policyTarget?: ViewPolicyTarget,
-      mountedIn?: Editor
+      mountedIn?: Editor,
+      sourceEditor?: Editor
     ) =>
       createEditorViewRuntime(
-        runtime,
+        (sourceEditor ?? runtime) as typeof runtime,
         options,
         presentation,
         policyTarget,

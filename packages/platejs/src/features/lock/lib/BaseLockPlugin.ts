@@ -625,11 +625,14 @@ export const BaseLockPlugin = definePlugin('lock', {
             );
           }
 
-          const beforeLockedRoots = getLockedRoots(editor, before);
+          let beforeLockedRoots: ReadonlySet<RootKey> | undefined;
+          const isBeforeRootLocked = (root: RootKey) =>
+            root !== MAIN_ROOT_KEY &&
+            (beforeLockedRoots ??= getLockedRoots(editor, before)).has(root);
 
           for (const deletedRoot of change.deleteRoots) {
             if (
-              beforeLockedRoots.has(deletedRoot) ||
+              isBeforeRootLocked(deletedRoot) ||
               treeContainsLocked(rootChildrenOf(before, deletedRoot))
             ) {
               refuse(`Cannot delete locked content root "${deletedRoot}".`);
@@ -658,7 +661,7 @@ export const BaseLockPlugin = definePlugin('lock', {
 
             if (!beforeIndex) return;
 
-            const rootLocked = beforeLockedRoots.has(root);
+            const rootLocked = isBeforeRootLocked(root);
 
             if (section.kind === 'properties') {
               const resolved = beforeIndex.nodeStartingAt(section.fromA);

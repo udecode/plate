@@ -32,6 +32,7 @@ import {
   resetEditorCommitPublicationQueue,
   publishEditorCommitInVersionOrder,
 } from '../../core/commit-publication';
+import { isDocumentView } from '../../core/document-view-read';
 import { startOwnedEditor } from '../../core/editor-owner';
 import { runEditorObserver } from '../../core/lifecycle-error';
 import {
@@ -287,7 +288,7 @@ const EditorRootContent = <
     const initialRoot = editor.read((state) => state.view.root());
 
     return {
-      authored: readAuthoredView(editor),
+      authored: isDocumentView(editor) ? undefined : readAuthoredView(editor),
       authorId: getViewAuthor(editor),
       readOnly: editor.read((state) => state.view.isReadOnly()),
       root: initialRoot === 'main' ? undefined : initialRoot,
@@ -364,7 +365,10 @@ export const EditorRuntimeView = <
         { authored, authorId, readOnly, root },
         presentation,
         undefined,
-        mountedIn
+        mountedIn,
+        lifetime && isEditor(lifetime) && isDocumentView(lifetime)
+          ? lifetime
+          : undefined
       )
     ) as unknown as E;
     // Authored and read-only policy updates reconcile below without replacing

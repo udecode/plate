@@ -2199,41 +2199,39 @@ const DOMEditorImpl: DOMEditorInterface = {
 
       if (domNode && isMountedEditorDOMNode(editor, domNode)) return domNode;
       node = entry[0];
-    } else {
-      node = nodeOrKey;
       if (NodeApi.isEditor(node)) return null;
-      const resolved = editor.read((state) => {
-        const path = state.nodes.path(node);
 
-        if (path === undefined) return null;
-        const key = state.key(path);
-
-        return key ? { key, path } : null;
-      });
-
-      if (!resolved) return null;
-
-      const domKey = EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(resolved.key);
-      const cached = domKey
-        ? EDITOR_TO_KEY_TO_ELEMENT.get(editor)?.get(domKey)
-        : undefined;
-
-      if (cached && isMountedEditorDOMNode(editor, cached)) return cached;
-
-      const mounted = findMountedDOMNodeByPath(editor, resolved.path);
+      const mounted = findMountedDOMNodeByPath(editor, entry[1]);
 
       return mounted && isMountedEditorDOMNode(editor, mounted)
-        ? cachePliteDOMNode(editor, node, mounted, resolved.key)
+        ? cachePliteDOMNode(editor, node, mounted, nodeKey)
         : null;
     }
-
+    node = nodeOrKey;
     if (NodeApi.isEditor(node)) return null;
-    const cachedDOMNode = findCachedDOMNode(editor, node);
+    const resolved = editor.read((state) => {
+      const path = state.nodes.path(node);
 
-    if (cachedDOMNode) return cachedDOMNode;
-    const domNode = findUncachedDOMNode(editor, node);
+      if (path === undefined) return null;
+      const key = state.key(path);
 
-    return domNode ? cachePliteDOMNode(editor, node, domNode) : null;
+      return key ? { key, path } : null;
+    });
+
+    if (!resolved) return null;
+
+    const domKey = EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(resolved.key);
+    const cached = domKey
+      ? EDITOR_TO_KEY_TO_ELEMENT.get(editor)?.get(domKey)
+      : undefined;
+
+    if (cached && isMountedEditorDOMNode(editor, cached)) return cached;
+
+    const mounted = findMountedDOMNodeByPath(editor, resolved.path);
+
+    return mounted && isMountedEditorDOMNode(editor, mounted)
+      ? cachePliteDOMNode(editor, node, mounted, resolved.key)
+      : null;
   },
 
   resolveRawDOMPoint: (editor, point) => resolveDOMPointInRoot(editor, point),

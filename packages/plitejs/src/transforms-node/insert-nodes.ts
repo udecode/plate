@@ -3,6 +3,7 @@ import { getCompiledEditorSchema } from '../core/plugin-registry';
 import {
   applyBuiltDocumentChange,
   findLiveNodeKeys,
+  getReadProjectionLane,
   isBuildingTransactionSpec,
   runEditorTransaction,
 } from '../core/public-state';
@@ -57,9 +58,10 @@ const planInsertedNodes = (
   nodes: readonly Descendant[]
 ): readonly InsertedNode[] => {
   const owner = getEditorRuntimeOwner(editor);
+  const lane = getReadProjectionLane(owner);
   const nodeKeys = new Map<Descendant, NodeKey | null>();
   const collectKeys = (node: Descendant) => {
-    nodeKeys.set(node, getNodeKeyForNode(node, owner));
+    nodeKeys.set(node, getNodeKeyForNode(node, owner, lane));
     if (NodeApi.isElement(node)) node.children.forEach(collectKeys);
   };
 
@@ -98,6 +100,7 @@ const keyInsertedNodes = (
   plans: readonly InsertedNode[]
 ): readonly Descendant[] => {
   const owner = getEditorRuntimeOwner(editor);
+  const lane = getReadProjectionLane(owner);
   const fresh: Descendant[] = [];
   const collect = (inserted: InsertedNode) => {
     if (inserted.kind === 'fresh') fresh.push(inserted.source);
@@ -108,7 +111,8 @@ const keyInsertedNodes = (
   mintNodeKeys(
     fresh,
     owner,
-    isBuildingTransactionSpec(editor) ? 'prepared' : 'live'
+    isBuildingTransactionSpec(editor) ? 'prepared' : 'live',
+    lane
   );
 
   const compiled = getCompiledEditorSchema(editor);
@@ -146,7 +150,12 @@ const keyInsertedNodes = (
       : { ...source };
 
     if (keeps) {
-      setNodeKey(standIn, owner, getDefined(getNodeKeyForNode(source, owner)));
+      setNodeKey(
+        standIn,
+        owner,
+        getDefined(getNodeKeyForNode(source, owner, lane)),
+        lane
+      );
     }
 
     return standIn;

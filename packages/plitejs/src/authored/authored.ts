@@ -89,6 +89,7 @@ import {
   getCurrentSelection,
   getCurrentSelectionRoot,
   getActiveEditorUpdateTags,
+  getLastCommit,
   getTransactionSnapshot,
   isPresentationComposing,
   notifyPresentationViewState,
@@ -148,6 +149,7 @@ import {
 } from '../editor-runtime-view';
 import type {
   AnyEditor as Editor,
+  EditorCommit,
   EditorDocumentValue,
   NodeKey,
   Plugin,
@@ -2122,9 +2124,16 @@ export const createAuthoredPlugin = (
         };
       };
 
+      let carriedCommit: EditorCommit | null = null;
+      const ensureCarried = (commit: EditorCommit | null) => {
+        if (!commit || commit === carriedCommit) return;
+        carriedCommit = commit;
+        ledger.carry(commit);
+      };
+
       onCleanup(
         getEditorRuntime(owner).subscribeCommit((commit) => {
-          ledger.carry(commit);
+          ensureCarried(commit);
           if (commit.changes.createRoots.size > 0) {
             ledger.buildProjectionAccepted(storedValue(editor));
           }
@@ -2175,6 +2184,8 @@ export const createAuthoredPlugin = (
             return withEditorDocumentProjection(owner, undefined, read);
           }
 
+          ensureCarried(getLastCommit(owner));
+
           const stored = storedValue(owner);
           const root = withEditorDocumentProjection(owner, undefined, () =>
             getCurrentSelectionRoot(owner)
@@ -2221,9 +2232,10 @@ export const createAuthoredPlugin = (
         viewCommit: (view, commit) => {
           const preview = previewModeOf(view);
 
-          return preview
-            ? ledger.previewCommit(commit, preview, leansFor(preview))
-            : commit;
+          if (!preview) return commit;
+          ensureCarried(commit);
+
+          return ledger.previewCommit(commit, preview, leansFor(preview));
         },
       });
       notifyPresentationViewState(owner, 'authored');

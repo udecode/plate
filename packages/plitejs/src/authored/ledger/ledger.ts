@@ -1563,7 +1563,8 @@ export class ReviewLedger {
         after as EditorDocumentValue,
         changes,
         undefined,
-        mode
+        mode,
+        storedAfter
       );
     }
 

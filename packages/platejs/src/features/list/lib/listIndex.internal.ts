@@ -352,7 +352,11 @@ export const applyListCommit = (editor: Editor, commit: EditorCommit) => {
       !changed.has('properties', named) &&
       !changed.has('replace', named)
     ) {
-      if (index.children === before.children) index.children = after.children;
+      if (index.children === before.children) {
+        index.children = after.children;
+      } else {
+        rebuildRootIndex(editor, root, after, content());
+      }
       continue;
     }
     if (changed.has('replace', named) || index.children !== before.children) {

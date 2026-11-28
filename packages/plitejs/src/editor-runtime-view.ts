@@ -1472,11 +1472,7 @@ const notifyViewCommitListener = <V extends Value>(
     sourceChange
   );
 
-  if (listener.length >= 2) {
-    listener(projected.commit, projected.getSnapshot());
-  } else {
-    (listener as (commit: EditorCommit<V>) => void)(projected.commit);
-  }
+  listener(projected.commit, projected.getSnapshot());
 };
 
 const withViewUpdateContext = <V extends Value>(

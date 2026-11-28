@@ -38,7 +38,10 @@ export const useIsOwnLocked = (at?: Location | NodeKey): boolean =>
     {
       dependsOn:
         typeof at === 'string'
-          ? [{ kind: 'node', nodeKey: at }]
+          ? [
+              { kind: 'node', nodeKey: at },
+              { kind: 'presence', nodeKey: at },
+            ]
           : at === undefined
             ? SELECTION_LOCK_DEPENDENCIES
             : TARGET_LOCK_DEPENDENCIES,

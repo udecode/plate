@@ -308,24 +308,26 @@ export const assignFreshNodeKey = (
 export const inheritNodeKey = (
   nextNode: object,
   previousNode: object,
-  owner?: Editor
+  owner?: Editor,
+  lane: ProjectionLane = 'stored'
 ) => {
   const editor = owner ?? NODE_OWNERS.get(previousNode);
-  const nodeKey = editor ? NODE_KEYS.get(previousNode)?.get(editor) : null;
+  const nodeKey = editor ? getNodeKeyForNode(previousNode, editor, lane) : null;
 
   if (!nodeKey || !editor) {
     return;
   }
 
-  setNodeKey(nextNode, editor, nodeKey);
+  setNodeKey(nextNode, editor, nodeKey, lane);
 };
 
 export const inheritNodeKeys = (
   nextNode: Descendant,
   previousNode: Descendant,
-  editor: Editor
+  editor: Editor,
+  lane: ProjectionLane = 'stored'
 ) => {
-  inheritNodeKey(nextNode, previousNode, editor);
+  inheritNodeKey(nextNode, previousNode, editor, lane);
 
   if (
     !('children' in nextNode) ||
@@ -341,7 +343,7 @@ export const inheritNodeKeys = (
     const previousChild = previousNode.children[index];
 
     if (nextChild && previousChild) {
-      inheritNodeKeys(nextChild, previousChild, editor);
+      inheritNodeKeys(nextChild, previousChild, editor, lane);
     }
   }
 };
@@ -402,7 +404,8 @@ export const settleDeferredNodeKeys = (editor: Editor) => {
 export const mintNodeKeys = (
   nodes: readonly object[],
   editor: Editor,
-  kind: 'live' | 'prepared'
+  kind: 'live' | 'prepared',
+  lane: ProjectionLane = 'stored'
 ) => {
   const range =
     kind === 'prepared' ? reservePreparedNodeKeyRange(nodes.length) : null;
@@ -413,6 +416,6 @@ export const mintNodeKeys = (
       : allocateNodeKey(editor);
 
     if (!nodeKey) throw new Error('Missing prepared node key.');
-    setNodeKey(node, editor, nodeKey);
+    setNodeKey(node, editor, nodeKey, lane);
   });
 };

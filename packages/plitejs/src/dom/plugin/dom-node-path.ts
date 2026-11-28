@@ -1,5 +1,6 @@
 import type { Node, Path, NodeKey, Value } from '../..';
 import { readShownPreview } from '../../core/authored-runtime';
+import { isDocumentView } from '../../core/document-view-read';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import type { AnyEditor } from '../../interfaces/editor';
 import { isDOMElement } from '../utils/dom';
@@ -145,7 +146,7 @@ export const resolvePliteNodePath = <V extends Value>(
     return runtimePath;
   }
 
-  if (readShownPreview(editor) !== undefined) {
+  if (readShownPreview(editor) !== undefined || isDocumentView(editor)) {
     return null;
   }
 
@@ -156,7 +157,11 @@ export const resolvePliteNodePath = <V extends Value>(
     const parent = NODE_TO_PARENT.get(child);
 
     if (parent == null) {
-      return child === editor ? path : null;
+      if (child !== editor) return null;
+
+      return editor.read((state) => state.nodes.get(path)?.[0] === node)
+        ? path
+        : null;
     }
 
     const i = NODE_TO_INDEX.get(child);
