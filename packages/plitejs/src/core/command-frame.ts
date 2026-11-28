@@ -465,7 +465,9 @@ const frameIndexOf = (
       const key = index.keyAt(path);
       const placed = projected.map.nodePath(rootName, path);
 
-      if (key && placed) bindNodeKeyOnce(root.node(placed), editor, key);
+      if (key && placed) {
+        bindNodeKeyOnce(root.node(placed), editor, key, 'proposed');
+      }
     }
 
     return index;
@@ -480,7 +482,7 @@ const frameIndexOf = (
             projectedIndex(projected, rootName),
             carried.change,
             last.index,
-            { binding: 'inherited' }
+            { binding: 'inherited', lane: 'proposed' }
           )
         : mapSnapshotIndexThroughChange(
             valueRootIndex(stored, rootName),
@@ -492,7 +494,8 @@ const frameIndexOf = (
             editor,
             new Set(),
             undefined,
-            'inherited'
+            'inherited',
+            'proposed'
           );
 
   indexes.set(rootName, { index, root });

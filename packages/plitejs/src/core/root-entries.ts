@@ -9,6 +9,7 @@ import type {
 import { type Path, PathApi } from '../interfaces/path';
 import { getDefined } from '../internal/get-defined';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
+import type { ProjectionLane } from '../utils/node-keys';
 import { type NodeList, rootNodesOf } from './change/document-index';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { NO_ROOT_OWNERS, type OwnerPlace } from './identity-owner';
@@ -17,6 +18,7 @@ import {
   getEditorDocumentRoots,
   getEditorRootOwnerPlaces,
   getReadProjection,
+  getReadProjectionLane,
 } from './public-state';
 import { contentRootSlotsOf } from './schema-compiler';
 import { readRootOwnerPlaces, uniqueTopologyOf } from './snapshot-index';
@@ -39,7 +41,10 @@ type RootVersion = Omit<RootList, 'entries' | 'places'> &
   }>;
 
 const ROOT_LISTS = new WeakMap<Editor, RootList>();
-const PROJECTED_ROOT_LISTS = new WeakMap<Editor, RootList>();
+const PROJECTED_ROOT_LISTS = new WeakMap<
+  Editor,
+  Map<ProjectionLane, RootList>
+>();
 
 const samePlaces = (
   left: readonly OwnerPlace[],
@@ -150,8 +155,11 @@ export const readRootEntries = (
   const owner = getEditorRuntimeOwner(editor);
   const roots = getEditorDocumentRoots(owner);
   const schema = getCompiledEditorSchema(owner);
-  const lists = getReadProjection(owner) ? PROJECTED_ROOT_LISTS : ROOT_LISTS;
-  const cached = lists.get(owner);
+  const projected = Boolean(getReadProjection(owner));
+  const lane = projected ? getReadProjectionLane(owner) : 'stored';
+  const cached = projected
+    ? PROJECTED_ROOT_LISTS.get(owner)?.get(lane)
+    : ROOT_LISTS.get(owner);
 
   if (cached?.source === roots && cached.schema === schema) {
     return cached.entries;
@@ -167,7 +175,17 @@ export const readRootEntries = (
     cached
   );
 
-  lists.set(owner, list);
+  if (projected) {
+    let byLane = PROJECTED_ROOT_LISTS.get(owner);
+
+    if (!byLane) {
+      byLane = new Map();
+      PROJECTED_ROOT_LISTS.set(owner, byLane);
+    }
+    byLane.set(lane, list);
+  } else {
+    ROOT_LISTS.set(owner, list);
+  }
 
   return list.entries;
 };

@@ -1,8 +1,16 @@
 import type { Descendant, NodeKey } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
 
+export type ProjectionLane = 'stored' | 'accepted' | 'proposed' | 'document';
+
+type NonStoredProjectionLane = Exclude<ProjectionLane, 'stored'>;
+
 const NODE_OWNERS = new WeakMap<object, Editor>();
 const NODE_KEYS = new WeakMap<object, WeakMap<Editor, NodeKey>>();
+const PROJECTION_NODE_KEYS = new WeakMap<
+  object,
+  WeakMap<Editor, Map<NonStoredProjectionLane, NodeKey>>
+>();
 const NODE_KEY_SCOPES = new WeakMap<Editor, string>();
 const NEXT_NODE_KEY = new WeakMap<Editor, number>();
 let nextNodeKeyScope = 0;
@@ -77,10 +85,44 @@ const getNodeKeys = (node: object) => {
   return nodeKeys;
 };
 
+const getProjectionNodeKeys = (node: object, editor: Editor) => {
+  let byEditor = PROJECTION_NODE_KEYS.get(node);
+
+  if (!byEditor) {
+    byEditor = new WeakMap();
+    PROJECTION_NODE_KEYS.set(node, byEditor);
+  }
+
+  let byLane = byEditor.get(editor);
+
+  if (!byLane) {
+    byLane = new Map();
+    byEditor.set(editor, byLane);
+  }
+
+  return byLane;
+};
+
+export const getOwnNodeKeyForLane = (
+  node: object,
+  editor: Editor,
+  lane: ProjectionLane = 'stored'
+): NodeKey | null =>
+  lane === 'stored'
+    ? (NODE_KEYS.get(node)?.get(editor) ?? null)
+    : (PROJECTION_NODE_KEYS.get(node)?.get(editor)?.get(lane) ?? null);
+
 export const getNodeKeyForNode = (
   node: object,
-  editor: Editor
+  editor: Editor,
+  lane: ProjectionLane = 'stored'
 ): NodeKey | null => {
+  if (lane !== 'stored') {
+    const projected = PROJECTION_NODE_KEYS.get(node)?.get(editor)?.get(lane);
+
+    if (projected) return projected;
+  }
+
   const existing = NODE_KEYS.get(node)?.get(editor);
 
   if (existing) return existing;
@@ -152,11 +194,26 @@ const advanceNextNodeKey = (editor: Editor, nodeKey: NodeKey) => {
   }
 };
 
-export const getOrCreateNodeKey = (node: object, owner?: Editor): NodeKey => {
+export const getOrCreateNodeKey = (
+  node: object,
+  owner?: Editor,
+  lane: ProjectionLane = 'stored'
+): NodeKey => {
   const editor = owner ?? NODE_OWNERS.get(node);
 
   if (!editor) {
     throw new Error('Missing node-key owner for node');
+  }
+
+  if (lane !== 'stored') {
+    const existing = getNodeKeyForNode(node, editor, lane);
+
+    if (existing) return existing;
+
+    const nodeKey = allocateNodeKey(editor);
+
+    getProjectionNodeKeys(node, editor).set(lane, nodeKey);
+    return nodeKey;
   }
 
   const nodeKeys = getNodeKeys(node);
@@ -173,7 +230,12 @@ export const getOrCreateNodeKey = (node: object, owner?: Editor): NodeKey => {
   return nodeKey;
 };
 
-export const setNodeKey = (node: object, editor: Editor, nodeKey: NodeKey) => {
+export const setNodeKey = (
+  node: object,
+  editor: Editor,
+  nodeKey: NodeKey,
+  lane: ProjectionLane = 'stored'
+) => {
   if (
     nodeKey.startsWith('r') &&
     !nodeKey.startsWith(getLiveNodeKeyPrefix(editor))
@@ -181,6 +243,11 @@ export const setNodeKey = (node: object, editor: Editor, nodeKey: NodeKey) => {
     throw new Error(
       'Cannot assign a node key owned by another editor runtime.'
     );
+  }
+  if (lane !== 'stored') {
+    getProjectionNodeKeys(node, editor).set(lane, nodeKey);
+    advanceNextNodeKey(editor, nodeKey);
+    return;
   }
   NODE_OWNERS.set(node, editor);
   getNodeKeys(node).set(editor, nodeKey);
@@ -190,11 +257,12 @@ export const setNodeKey = (node: object, editor: Editor, nodeKey: NodeKey) => {
 export const bindNodeKeyOnce = (
   node: object,
   editor: Editor,
-  nodeKey: NodeKey
+  nodeKey: NodeKey,
+  lane: ProjectionLane = 'stored'
 ) => {
-  const currentNodeKey = getNodeKeyForNode(node, editor);
+  const currentNodeKey = getOwnNodeKeyForLane(node, editor, lane);
 
-  if (currentNodeKey === null) setNodeKey(node, editor, nodeKey);
+  if (currentNodeKey === null) setNodeKey(node, editor, nodeKey, lane);
 
   return currentNodeKey === null || currentNodeKey === nodeKey;
 };
@@ -219,8 +287,17 @@ export const recordStoredCopy = (
 export const getStoredCopy = (node: object, editor: Editor) =>
   STORED_COPIES.get(editor)?.get(node);
 
-export const assignFreshNodeKey = (node: object, editor: Editor): NodeKey => {
+export const assignFreshNodeKey = (
+  node: object,
+  editor: Editor,
+  lane: ProjectionLane = 'stored'
+): NodeKey => {
   const nodeKey = allocateNodeKey(editor);
+
+  if (lane !== 'stored') {
+    getProjectionNodeKeys(node, editor).set(lane, nodeKey);
+    return nodeKey;
+  }
 
   NODE_OWNERS.set(node, editor);
   getNodeKeys(node).set(editor, nodeKey);

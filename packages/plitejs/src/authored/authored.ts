@@ -2187,7 +2187,8 @@ export const createAuthoredPlugin = (
                   root,
                   leansFor(preview)
                 ),
-            }
+            },
+            preview
           );
         },
         requestView,

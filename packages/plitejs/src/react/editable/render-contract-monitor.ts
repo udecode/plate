@@ -1,4 +1,5 @@
 import { type NodeKey, type Path, PathApi, type Point } from '../..';
+import { readShownPreview } from '../../core/authored-runtime';
 import { reportEditorLifecycleError } from '../../core/lifecycle-error';
 import { findDOMPointElementInRoot } from '../../dom/plugin/dom-editor';
 import { getNodeKeyForNode } from '../../utils/node-keys';
@@ -260,8 +261,10 @@ export class RenderContractMonitor {
         const bind = ELEMENT_TO_RENDER_BIND.get(parentElement);
         const owner = getEditorRuntimeOwner(editor);
 
+        const lane = readShownPreview(editor) ?? 'stored';
+
         return bind?.node.children.some(
-          (child) => getNodeKeyForNode(child, owner) === childKey
+          (child) => getNodeKeyForNode(child, owner, lane) === childKey
         )
           ? {
               childKey,

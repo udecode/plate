@@ -164,6 +164,7 @@ import {
   getStoredCopy,
   inheritNodeKey,
   inheritNodeKeys,
+  type ProjectionLane,
   recordStoredCopy,
   setNodeKey,
 } from '../utils/node-keys';
@@ -792,7 +793,10 @@ const EDITOR_VIEW_STATE_LISTENERS: ViewStateListeners = new WeakMap();
 const VIEW_STATE_FOLLOWS: ViewStateListeners = new WeakMap();
 const LAST_COMMIT = new WeakMap<Editor, EditorCommit | null>();
 const SNAPSHOT_CACHE = new WeakMap<Editor, Map<string, EditorSnapshot>>();
-const READ_PROJECTIONS = new WeakMap<Editor, EditorDocumentValue>();
+const READ_PROJECTIONS = new WeakMap<
+  Editor,
+  Readonly<{ lane: ProjectionLane; value: EditorDocumentValue }>
+>();
 const READ_PROJECTION_ROOT = new WeakMap<Editor, string>();
 const READ_SELECTIONS = new WeakMap<
   Editor,
@@ -804,36 +808,73 @@ const PROJECTION_SNAPSHOTS = new WeakMap<
 >();
 const PREVIEW_LISTS_TO_CARRY = new WeakMap<
   Editor,
-  WeakSet<NodeList<unknown>>
+  Map<ProjectionLane, WeakSet<NodeList<unknown>>>
 >();
 
-const projectedLists = (owner: Editor) => {
-  let lists = PREVIEW_LISTS_TO_CARRY.get(owner);
+const projectedLists = (owner: Editor, lane: ProjectionLane = 'stored') => {
+  let byLane = PREVIEW_LISTS_TO_CARRY.get(owner);
+  if (!byLane) {
+    byLane = new Map();
+    PREVIEW_LISTS_TO_CARRY.set(owner, byLane);
+  }
+  let lists = byLane.get(lane);
   if (!lists) {
     lists = new WeakSet();
-    PREVIEW_LISTS_TO_CARRY.set(owner, lists);
+    byLane.set(lane, lists);
   }
   return lists;
 };
 
+const getStoredRootChildrenSource = (
+  owner: Editor,
+  root: string
+): ChildrenSource | undefined => {
+  const storedRoots = ROOTS.get(owner);
+
+  if (!storedRoots) {
+    return root === MAIN_ROOT_KEY ? getStoredChildrenSource(owner) : undefined;
+  }
+  if (!Object.hasOwn(storedRoots, root)) return undefined;
+
+  return root === (CURRENT_CHILDREN_ROOT.get(owner) ?? MAIN_ROOT_KEY)
+    ? getStoredChildrenSource(owner)
+    : rootSourceOf(storedRoots, root);
+};
+
 export const getEditorProjectionSnapshotIndex = (
   editor: Editor,
-  children: ChildrenSource | NodeList<unknown>
+  children: ChildrenSource | NodeList<unknown>,
+  lane: ProjectionLane = getReadProjectionLane(editor),
+  storedChildren?: ChildrenSource | NodeList<unknown>
 ): SnapshotIndex => {
   const owner = getEditorRuntimeOwner(editor);
 
-  projectedLists(owner).add(
+  if (
+    (lane === 'accepted' || lane === 'proposed') &&
+    !hasRegisteredSnapshotIndex(owner, children, lane)
+  ) {
+    const stored =
+      storedChildren ??
+      getStoredRootChildrenSource(owner, getCurrentChildrenRoot(owner));
+
+    if (stored && !hasRegisteredSnapshotIndex(owner, stored, 'stored')) {
+      snapshotIndexOf(owner, stored, 'stored');
+    }
+  }
+
+  projectedLists(owner, lane).add(
     children instanceof DocumentIndex
       ? children.nodes
       : DocumentIndex.nodesOf(children)
   );
-  return snapshotIndexOf(owner, children);
+  return snapshotIndexOf(owner, children, lane);
 };
 
 export const hasEditorProjectionSnapshotIndex = (
   editor: Editor,
-  nodes: NodeList<unknown>
-) => projectedLists(getEditorRuntimeOwner(editor)).has(nodes);
+  nodes: NodeList<unknown>,
+  lane: ProjectionLane = 'stored'
+) => projectedLists(getEditorRuntimeOwner(editor), lane).has(nodes);
 
 const indexedPropertyChange = (
   owner: Editor,
@@ -890,9 +931,11 @@ export const advanceSnapshotIndex = (
     binding: NodeKeyBinding;
     classification?: DocumentChangeRootClassification;
     discardedNodeKeys?: ReadonlySet<NodeKey>;
+    lane?: ProjectionLane;
   }>
 ) => {
   const discardedNodeKeys = options.discardedNodeKeys ?? new Set<NodeKey>();
+  const lane = options.lane ?? 'stored';
   const classified = classifyRootChangeWithRuntimeCandidates(
     rootChange,
     beforeDocument,
@@ -917,7 +960,8 @@ export const advanceSnapshotIndex = (
         owner,
         classified.runtimeCandidates,
         options.binding,
-        property === 'reroot'
+        property === 'reroot',
+        lane
       )
     : mapSnapshotIndexThroughChange(
         beforeDocument,
@@ -927,7 +971,8 @@ export const advanceSnapshotIndex = (
         owner,
         discardedNodeKeys,
         undefined,
-        options.binding
+        options.binding,
+        lane
       );
 };
 
@@ -936,16 +981,17 @@ export const inheritEditorProjectionIndexes = (
   before: EditorDocumentValue,
   after: EditorDocumentValue,
   change: DocumentChange,
-  discardedNodeKeys: ReadonlySet<NodeKey> = new Set()
+  discardedNodeKeys: ReadonlySet<NodeKey> = new Set(),
+  lane: ProjectionLane = getReadProjectionLane(editor)
 ) => {
   const owner = getEditorRuntimeOwner(editor);
-  const projected = projectedLists(owner);
+  const projected = projectedLists(owner, lane);
   for (const [root, rootChange] of getInternalDocumentChangeEntries(change)) {
     const previous = valueRootNodes(before, root);
     const next = valueRootNodes(after, root);
     if (previous === next || !projected.has(previous)) continue;
     projected.add(next);
-    if (hasRegisteredSnapshotIndex(owner, next)) continue;
+    if (hasRegisteredSnapshotIndex(owner, next, lane)) continue;
     const beforeIndex = valueRootIndex(before, root);
     const afterIndex = valueRootIndex(after, root);
 
@@ -957,13 +1003,15 @@ export const inheritEditorProjectionIndexes = (
         beforeIndex,
         afterIndex,
         rootChange,
-        snapshotIndexOf(owner, previous),
+        snapshotIndexOf(owner, previous, lane),
         {
-          binding: 'projection',
+          binding: 'publish',
           classification: getInternalDocumentChangeClassification(change, root),
           discardedNodeKeys,
+          lane,
         }
-      )
+      ),
+      lane
     );
   }
 };
@@ -972,13 +1020,14 @@ export const withEditorDocumentProjection = <T>(
   editor: Editor,
   value: EditorDocumentValue | undefined,
   read: () => T,
-  selection?: Readonly<{ root: string; selection: () => Selection }>
+  selection?: Readonly<{ root: string; selection: () => Selection }>,
+  lane: ProjectionLane = 'document'
 ): T => {
   const owner = getEditorRuntimeOwner(editor);
   const previous = READ_PROJECTIONS.get(owner);
   const previousRoot = READ_PROJECTION_ROOT.get(owner);
   const previousSelection = READ_SELECTIONS.get(owner);
-  if (value) READ_PROJECTIONS.set(owner, value);
+  if (value) READ_PROJECTIONS.set(owner, { lane, value });
   else READ_PROJECTIONS.delete(owner);
   READ_PROJECTION_ROOT.delete(owner);
   if (selection) READ_SELECTIONS.set(owner, selection);
@@ -1118,6 +1167,7 @@ export type TransactionSpecContext = {
   activeChildrenRoot?: string;
   activeUpdateRoot?: string;
   baseViewDocument?: EditorDocumentValue;
+  baseViewProjectionLane?: ProjectionLane;
   baseCaret: CaretState;
   baseDraftEpoch: number;
   caret: CaretState;
@@ -1345,12 +1395,23 @@ export const readEditorHistoryReplayReceipt = (result: object) =>
 export const getTransactionSpecContext = (editor: Editor) =>
   TRANSACTION_SPEC_CONTEXTS.get(getEditorRuntimeOwner(editor))?.at(-1);
 
-export const getReadProjection = (editor: Editor) => {
+const getReadProjectionFrame = (editor: Editor) => {
   const owner = getEditorRuntimeOwner(editor);
   // A finalized draft cannot be edited; reads can use its prepared view projection.
   return !getTransactionSpecContext(owner) || PREPARING_COMMIT.has(owner)
     ? READ_PROJECTIONS.get(owner)
     : undefined;
+};
+
+export const getReadProjection = (editor: Editor) =>
+  getReadProjectionFrame(editor)?.value;
+
+export const getReadProjectionLane = (editor: Editor): ProjectionLane => {
+  const frame = getReadProjectionFrame(editor);
+
+  if (frame) return frame.lane;
+
+  return isInCommandFrame(editor) ? 'proposed' : 'stored';
 };
 
 const PLACING = new WeakSet<TransactionSpecContext>();
@@ -2634,7 +2695,9 @@ const updateIncumbent = (owner: Editor, property: string, value: unknown) => {
     withEditorDocumentProjection(
       owner,
       update.baseViewDocument,
-      () => stateUniqueHolders(owner, property, value)[0]
+      () => stateUniqueHolders(owner, property, value)[0],
+      undefined,
+      update.baseViewProjectionLane
     )
   );
 
@@ -3622,8 +3685,9 @@ export const resolveNodeTargetLocation = (
   }
 
   const owner = getEditorRuntimeOwner(editor);
+  const lane = getReadProjectionLane(owner);
   const readPath = () => {
-    const nodeKey = getNodeKeyForNode(target, owner);
+    const nodeKey = getNodeKeyForNode(target, owner, lane);
 
     return nodeKey
       ? (getPathByNodeKey(editor, nodeKey) ?? undefined)
@@ -3747,7 +3811,8 @@ export const getNodeTargetRoot = (
     return getRuntimeTargetRoot(editor, target);
   }
   if (NodeApi.isDescendant(target)) {
-    const key = getNodeKeyForNode(target, getEditorRuntimeOwner(editor));
+    const owner = getEditorRuntimeOwner(editor);
+    const key = getNodeKeyForNode(target, owner, getReadProjectionLane(owner));
     const root = key && getRuntimeTargetRoot(editor, key);
 
     if (root) return root;
@@ -3766,7 +3831,12 @@ const getSelectionNodeTargetRoot = (
 ) => {
   if (typeof target === 'string') return getRuntimeTargetRoot(editor, target);
 
-  const nodeKey = getNodeKeyForNode(target, getEditorRuntimeOwner(editor));
+  const owner = getEditorRuntimeOwner(editor);
+  const nodeKey = getNodeKeyForNode(
+    target,
+    owner,
+    getReadProjectionLane(owner)
+  );
 
   return nodeKey ? getRuntimeTargetRoot(editor, nodeKey) : undefined;
 };
@@ -5379,13 +5449,14 @@ export const resolveEditorNodeKeyForNode = (
   node: Descendant
 ): NodeKey | null => {
   const owner = getEditorRuntimeOwner(editor);
-  let nodeKey = getNodeKeyForNode(node, owner);
+  const lane = getReadProjectionLane(owner);
+  let nodeKey = getNodeKeyForNode(node, owner, lane);
   const index = getCurrentRuntimeIndex(owner);
   const resolvesIn = (candidate: SnapshotIndex) => {
     if (nodeKey && candidate.pathOf(nodeKey)) return true;
 
     candidate.entries();
-    nodeKey = getNodeKeyForNode(node, owner);
+    nodeKey = getNodeKeyForNode(node, owner, lane);
 
     return Boolean(nodeKey && candidate.pathOf(nodeKey));
   };
@@ -5408,9 +5479,11 @@ const runtimeRootIndex = (owner: Editor, root: string): SnapshotIndex => {
     return getCurrentRuntimeIndex(owner);
   }
 
-  const transactionSnapshot = getReadProjection(owner)
-    ? undefined
-    : getTransactionSnapshot(owner);
+  if (getReadProjection(owner)) {
+    return shownRootIndex(owner, root);
+  }
+
+  const transactionSnapshot = getTransactionSnapshot(owner);
 
   return transactionSnapshot
     ? retainTransactionSnapshotIndex(owner, transactionSnapshot, root)
@@ -5434,15 +5507,16 @@ const nodeAtPath = (
 
 const resolveLiveCopyKey = (owner: Editor, copy: object) => {
   const roots = getEditorDocumentRoots(owner);
+  const lane = getReadProjectionLane(owner);
 
   for (const root of Object.keys(roots)) {
     const index = runtimeRootIndex(owner, root);
-    let nodeKey = getNodeKeyForNode(copy, owner);
+    let nodeKey = getNodeKeyForNode(copy, owner, lane);
     let path = nodeKey ? index.pathOf(nodeKey) : null;
 
     if (!path) {
       index.entries();
-      nodeKey = getNodeKeyForNode(copy, owner);
+      nodeKey = getNodeKeyForNode(copy, owner, lane);
       path = nodeKey ? index.pathOf(nodeKey) : null;
     }
     if (path && nodeAtPath(roots[root], path) === copy) return nodeKey;
@@ -11403,6 +11477,11 @@ export const createTransactionSpecContext = (
   const baseViewDocument = parent
     ? parent.baseViewDocument
     : getReadProjection(editor);
+  const baseViewProjectionLane = parent
+    ? parent.baseViewProjectionLane
+    : baseViewDocument
+      ? getReadProjectionLane(editor)
+      : undefined;
 
   if (!parent && baseViewDocument) {
     getEditorSchema(editor).ensureDocumentBaseline(baseViewDocument);
@@ -11504,6 +11583,7 @@ export const createTransactionSpecContext = (
     ...(activeChildrenRoot ? { activeChildrenRoot } : {}),
     ...(activeUpdateRoot ? { activeUpdateRoot } : {}),
     ...(baseViewDocument ? { baseViewDocument } : {}),
+    ...(baseViewProjectionLane ? { baseViewProjectionLane } : {}),
     baseDraftEpoch: parent?.draftEpoch ?? 0,
     baseRevision: getMutationVersion(editor),
     changed: false,
@@ -14454,6 +14534,7 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
   if (projection) {
     const root = getCurrentChildrenRoot(editor);
     const owner = getEditorRuntimeOwner(editor);
+    const lane = getReadProjectionLane(owner);
     let projections = PROJECTION_SNAPSHOTS.get(owner);
     if (!projections) {
       projections = new WeakMap();
@@ -14464,7 +14545,8 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
       snapshots = new Map();
       projections.set(projection, snapshots);
     }
-    const previous = snapshots.get(root);
+    const cacheKey = `${lane}:${root}`;
+    const previous = snapshots.get(cacheKey);
     const selection = getCurrentSelection(editor);
     const version = getVersion(editor);
     if (
@@ -14474,18 +14556,28 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
       return previous;
     }
     const children = getChildrenSource(editor);
+    const storedChildren =
+      lane === 'accepted' || lane === 'proposed'
+        ? getStoredRootChildrenSource(owner, root)
+        : undefined;
     let index: SnapshotIndex | undefined;
     const snapshot: Record<string, unknown> = { selection, version };
 
     setRoot(snapshot, 'children', children);
     Object.defineProperty(snapshot, 'index', {
       enumerable: true,
-      get: () => (index ??= getEditorProjectionSnapshotIndex(editor, children)),
+      get: () =>
+        (index ??= getEditorProjectionSnapshotIndex(
+          owner,
+          children,
+          lane,
+          storedChildren
+        )),
     });
 
     const frozen = Object.freeze(snapshot) as unknown as EditorSnapshot;
 
-    snapshots.set(root, frozen);
+    snapshots.set(cacheKey, frozen);
     return frozen;
   }
   const cached = getCachedSnapshot(editor);
@@ -15347,6 +15439,10 @@ const inheritDocumentChangeStepNodeKeys = (
         property !== 'restamp' &&
         snapshot.discardedNodeKeys.size === 0;
 
+      const lane: ProjectionLane = isInCommandFrame(owner)
+        ? 'proposed'
+        : 'stored';
+
       return profileCoreDuration('transaction-runtime-map-index', () =>
         pathStable
           ? advancePathStableSnapshotIndex(
@@ -15357,7 +15453,8 @@ const inheritDocumentChangeStepNodeKeys = (
               owner,
               step.runtimeCandidates.get(root),
               'publish',
-              property === 'reroot'
+              property === 'reroot',
+              lane
             )
           : mapSnapshotIndexThroughChange(
               before,
@@ -15367,7 +15464,8 @@ const inheritDocumentChangeStepNodeKeys = (
               owner,
               snapshot.discardedNodeKeys,
               step.runtimeCandidates.get(root),
-              publishNodeKeys ? 'publish' : 'inherited'
+              publishNodeKeys ? 'publish' : 'inherited',
+              lane
             )
       );
     };

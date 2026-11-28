@@ -13,6 +13,7 @@ import { editorReads } from './editor-reads';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
 import { getPluginContributions } from './plugin-registry';
 import { joinKeepsPrefixOccupant } from './prefix-occupant-join';
+import { getReadProjectionLane } from './public-state';
 import { executeEditorRead } from './read-registry';
 
 const holdsPendingBreak = (
@@ -50,7 +51,11 @@ export const isEditorNodeSelectable = (editor: Editor, element: Node) =>
     editorReads.nodes.isSelectable,
     {
       element,
-      nodeKey: getNodeKeyForNode(element, getEditorRuntimeOwner(editor)),
+      nodeKey: getNodeKeyForNode(
+        element,
+        getEditorRuntimeOwner(editor),
+        getReadProjectionLane(editor)
+      ),
     },
     ({ element: innerElement }) =>
       getEditorSchema(editor).isSelectable(innerElement)

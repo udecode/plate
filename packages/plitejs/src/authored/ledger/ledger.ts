@@ -65,7 +65,7 @@ import type {
 } from '../../interfaces/editor';
 import type { Selection } from '../../interfaces/selection';
 import { getDefined } from '../../internal/get-defined';
-import { getNodeKeyForNode } from '../../utils/node-keys';
+import { getNodeKeyForNode, type ProjectionLane } from '../../utils/node-keys';
 import type { createDocumentMarksValidator } from '../facts/admission';
 import { factsOf, primeInsertions } from '../facts/facts';
 import {
@@ -1125,8 +1125,10 @@ export class ReviewLedger {
   /** What decides which shown values are ready to settle. */
   readonly shown = new ShownBook(this.reads);
   private readonly book = new ChangeBook((node) => this.identity(node));
-  private readonly identity = (node: JsonNode): unknown =>
-    getNodeKeyForNode(node, this.owner) ?? node;
+  private readonly identity = (
+    node: JsonNode,
+    lane: ProjectionLane = 'stored'
+  ): unknown => getNodeKeyForNode(node, this.owner, lane) ?? node;
   // By publisher and root, what its preview showed around each change since
   // it last published, so that run still names the view blocks that showed a
   // change.
@@ -1316,10 +1318,10 @@ export class ReviewLedger {
           .join(',');
       const compared = new Set<number>();
 
-      for (const { ids, rank } of heldBlocks(
-        places.index,
-        runs,
-        this.identity
+      const previewMode = getDefined(mode);
+
+      for (const { ids, rank } of heldBlocks(places.index, runs, (node) =>
+        this.identity(node, previewMode)
       )) {
         if (compared.has(rank)) continue;
         compared.add(rank);
@@ -1539,10 +1541,12 @@ export class ReviewLedger {
     const afterRoot = toInternalRoot(commit.selectionAfterRoot);
     const beforeRoot = toInternalRoot(commit.selectionBeforeRoot);
     const schemas = getDefined(getEditorCommitSchemas(commit));
+    const storedBefore = getEditorCommitValue(commit, 'before');
+    const storedAfter = getEditorCommitValue(commit);
     const { after, before, changes, selectionAfter, selectionBefore } =
       this.modeOf(mode).step(
-        getEditorCommitValue(commit, 'before'),
-        getEditorCommitValue(commit),
+        storedBefore,
+        storedAfter,
         schemas,
         this.schemaOf(),
         {
@@ -1557,17 +1561,26 @@ export class ReviewLedger {
         this.owner,
         before as EditorDocumentValue,
         after as EditorDocumentValue,
-        changes
+        changes,
+        undefined,
+        mode
       );
     }
 
     const beforeIndexAt = (root: string) =>
       getEditorProjectionSnapshotIndex(
         this.owner,
-        valueRootNodes(before, root)
+        valueRootNodes(before, root),
+        mode,
+        valueRootNodes(storedBefore, root)
       );
     const afterIndexAt = (root: string) =>
-      getEditorProjectionSnapshotIndex(this.owner, valueRootNodes(after, root));
+      getEditorProjectionSnapshotIndex(
+        this.owner,
+        valueRootNodes(after, root),
+        mode,
+        valueRootNodes(storedAfter, root)
+      );
     const projected = createEditorCommit(
       {
         after: snapshotOf(
@@ -1615,14 +1628,33 @@ export class ReviewLedger {
 
   carry(commit: EditorCommit) {
     for (const [mode, projection] of this.modes) {
-      const indexed = projection
-        .builtValues()
-        .some((value) =>
+      const indexed = projection.builtValues().some((value) => {
+        if (
           hasEditorProjectionSnapshotIndex(
             this.owner,
-            rootNodesOf(value, 'children')
+            rootNodesOf(value, 'children'),
+            mode
           )
-        );
+        ) {
+          return true;
+        }
+        const { roots } = value;
+
+        if (!roots) return false;
+        for (const root of Object.keys(roots)) {
+          if (
+            hasEditorProjectionSnapshotIndex(
+              this.owner,
+              valueRootNodes(value, root),
+              mode
+            )
+          ) {
+            return true;
+          }
+        }
+
+        return false;
+      });
 
       if (indexed) this.previewCommit(commit, mode);
     }

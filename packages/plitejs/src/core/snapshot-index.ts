@@ -10,9 +10,11 @@ import { getDefined } from '../internal/get-defined';
 import {
   assignFreshNodeKey,
   bindNodeKeyOnce,
+  getNodeKeyForNode,
   getNodeKeyMark,
   getOrCreateNodeKey,
-  getNodeKeyForNode,
+  getOwnNodeKeyForLane,
+  type ProjectionLane,
   setNodeKey,
   wasNodeKeyMintedSince,
 } from '../utils/node-keys';
@@ -201,7 +203,8 @@ export const pathKey = (path: Path) => {
 export const buildSnapshotIndex = (
   editor: Editor,
   children: readonly Descendant[],
-  parentPath: Path = []
+  parentPath: Path = [],
+  lane: ProjectionLane = 'stored'
 ): SnapshotIndex => {
   countCoreWork('snapshotIndexes');
   const nodeKeyMark = getNodeKeyMark(editor);
@@ -291,7 +294,7 @@ export const buildSnapshotIndex = (
       const visit = (nodes: readonly Descendant[], pathPrefix: Path) => {
         nodes.forEach((node, index) => {
           const path = [...pathPrefix, index] as Path;
-          const nodeKey = getOrCreateNodeKey(node, editor);
+          const nodeKey = getOrCreateNodeKey(node, editor, lane);
           const frozenPath = cache(nodeKey, path);
 
           entries.push(Object.freeze([nodeKey, frozenPath] as const));
@@ -321,7 +324,7 @@ export const buildSnapshotIndex = (
       return null;
     }
 
-    const nodeKey = getNodeKeyForNode(node, editor);
+    const nodeKey = getNodeKeyForNode(node, editor, lane);
 
     if (!nodeKey) {
       materialize();
@@ -357,7 +360,7 @@ export const buildSnapshotIndex = (
       if (cached !== undefined || materializedEntries) return cached ?? null;
       const node = nodeAt(path);
 
-      return node ? (getNodeKeyForNode(node, editor) ?? undefined) : null;
+      return node ? (getNodeKeyForNode(node, editor, lane) ?? undefined) : null;
     },
     pathOf: (nodeKey) =>
       idToPathCache.get(nodeKey) ?? (materializedEntries ? null : undefined),
@@ -383,7 +386,10 @@ const VERSION_ENTRIES = new WeakMap<
   Topology,
   ReadonlyArray<readonly [NodeKey, Path]>
 >();
-const REGISTERED = new WeakMap<Editor, WeakMap<object, SnapshotIndex>>();
+const REGISTERED = new WeakMap<
+  Editor,
+  Map<ProjectionLane, WeakMap<object, SnapshotIndex>>
+>();
 
 const VERSION_DOCUMENTS = new WeakMap<
   SnapshotIndex,
@@ -458,12 +464,19 @@ export const readIdentityRetained = (index: SnapshotIndex) => {
   return topology ? topologyRetained(topology) : null;
 };
 
-const registryOf = (editor: Editor) => {
-  let registry = REGISTERED.get(editor);
+const registryOf = (editor: Editor, lane: ProjectionLane = 'stored') => {
+  let byLane = REGISTERED.get(editor);
+
+  if (!byLane) {
+    byLane = new Map();
+    REGISTERED.set(editor, byLane);
+  }
+
+  let registry = byLane.get(lane);
 
   if (!registry) {
     registry = new WeakMap();
-    REGISTERED.set(editor, registry);
+    byLane.set(lane, registry);
   }
 
   return registry;
@@ -488,8 +501,12 @@ const registryKeysOf = (children: ChildrenList): object[] => {
   return nodes === children ? [children] : [children, nodes];
 };
 
-const registeredVersion = (editor: Editor, children: ChildrenList) => {
-  const registry = registryOf(editor);
+const registeredOwnVersion = (
+  editor: Editor,
+  children: ChildrenList,
+  lane: ProjectionLane = 'stored'
+) => {
+  const registry = registryOf(editor, lane);
 
   for (const key of registryKeysOf(children)) {
     const known = registry.get(key);
@@ -500,12 +517,28 @@ const registeredVersion = (editor: Editor, children: ChildrenList) => {
   return undefined;
 };
 
+const registeredVersion = (
+  editor: Editor,
+  children: ChildrenList,
+  lane: ProjectionLane = 'stored'
+) => {
+  const own = registeredOwnVersion(editor, children, lane);
+
+  if (own) return own;
+  if (lane !== 'stored') {
+    return registeredOwnVersion(editor, children, 'stored');
+  }
+
+  return undefined;
+};
+
 const register = (
   editor: Editor,
   children: ChildrenList,
-  index: SnapshotIndex
+  index: SnapshotIndex,
+  lane: ProjectionLane = 'stored'
 ) => {
-  const registry = registryOf(editor);
+  const registry = registryOf(editor, lane);
 
   for (const key of registryKeysOf(children)) registry.set(key, index);
 };
@@ -513,8 +546,9 @@ const register = (
 /** @internal */
 export const hasRegisteredSnapshotIndex = (
   editor: Editor,
-  children: ChildrenList
-) => !!registeredVersion(editor, children);
+  children: ChildrenList,
+  lane: ProjectionLane = 'stored'
+) => !!registeredOwnVersion(editor, children, lane);
 
 const forEachChild = (
   children: ChildrenList,
@@ -1011,18 +1045,33 @@ export const assertRootDirectory = (
 /** @internal */
 export const snapshotIndexOf = (
   editor: Editor,
-  children: ChildrenList
+  children: ChildrenList,
+  lane: ProjectionLane = 'stored'
 ): SnapshotIndex => {
-  const known = registeredVersion(editor, children);
+  const known = registeredVersion(editor, children, lane);
 
   if (known) return known;
   countCoreWork('snapshotIndexes');
+  const used = lane === 'stored' ? null : new Set<NodeKey>();
   const index = versionOf(
-    admitList(editor, children, (node) => getOrCreateNodeKey(node, editor)),
+    admitList(editor, children, (node) => {
+      const candidate = getOrCreateNodeKey(node, editor, lane);
+
+      if (!used) return candidate;
+      if (!used.has(candidate)) {
+        used.add(candidate);
+        return candidate;
+      }
+
+      const fresh = assignFreshNodeKey(node, editor, lane);
+
+      used.add(fresh);
+      return fresh;
+    }),
     editor
   );
 
-  register(editor, children, index);
+  register(editor, children, index, lane);
   return index;
 };
 
@@ -1622,7 +1671,8 @@ const mapChangedNodeKeys = (
   preparedRuntimePlacements: readonly PreparedRuntimePlacement[],
   binding: NodeKeyBinding,
   available: KeyAvailability,
-  runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[]
+  runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
+  lane: ProjectionLane = 'stored'
 ) => {
   const publishNodeKeys = binding !== 'inherited';
   const sourcePaths = new Map<string, Path>();
@@ -1745,7 +1795,9 @@ const mapChangedNodeKeys = (
       return false;
     }
 
-    if (!bindNodeKeyOnce(segment.after.node(targetPath), editor, nodeKey)) {
+    if (
+      !bindNodeKeyOnce(segment.after.node(targetPath), editor, nodeKey, lane)
+    ) {
       return false;
     }
     usedNodeKeys.add(nodeKey);
@@ -1792,7 +1844,7 @@ const mapChangedNodeKeys = (
             survivingPath &&
             pathKey(survivingPath) !== pathKey(targetPath) &&
             survivingNode &&
-            getNodeKeyForNode(survivingNode, editor) === nodeKey
+            getNodeKeyForNode(survivingNode, editor, lane) === nodeKey
           ) {
             // A skipped edit can revive the deleted object before its inverse
             // insertion is replayed. The live continuation owns the old key;
@@ -1800,7 +1852,11 @@ const mapChangedNodeKeys = (
             claim(nodeKey, survivingPath);
             if (publishNodeKeys) {
               claim(
-                assignFreshNodeKey(segment.after.node(targetPath), editor),
+                assignFreshNodeKey(
+                  segment.after.node(targetPath),
+                  editor,
+                  lane
+                ),
                 targetPath
               );
             }
@@ -1814,11 +1870,15 @@ const mapChangedNodeKeys = (
     outputPosition += outputLength;
   }
 
-  // A live target's own key outranks relocations and positional
-  // continuation: a view that shares the node object with the editor already
-  // holds that key in the editor's slot.
+  // A live target's own key in this lane outranks relocations and positional
+  // continuation. Non-stored lanes check only their own overlay so a stored
+  // key on a shared node does not override a projection relocation.
   for (const targetPath of orderedTargets) {
-    const nodeKey = getNodeKeyForNode(segment.after.node(targetPath), editor);
+    const nodeKey = getOwnNodeKeyForLane(
+      segment.after.node(targetPath),
+      editor,
+      lane
+    );
 
     if (nodeKey) claim(nodeKey, targetPath);
   }
@@ -1859,7 +1919,7 @@ const mapChangedNodeKeys = (
     if (usedTargetPaths.has(targetKey)) continue;
     if (hasReservedKey(targetPath)) continue;
     const targetNode = segment.after.node(targetPath);
-    const currentNodeKey = getNodeKeyForNode(targetNode, editor);
+    const currentNodeKey = getNodeKeyForNode(targetNode, editor, lane);
 
     if (
       currentNodeKey &&
@@ -1872,7 +1932,7 @@ const mapChangedNodeKeys = (
 
     claim(
       publishNodeKeys
-        ? assignFreshNodeKey(targetNode, editor)
+        ? assignFreshNodeKey(targetNode, editor, lane)
         : allocateDraftNodeKey(),
       targetPath
     );
@@ -1881,7 +1941,7 @@ const mapChangedNodeKeys = (
   return { assignments, usedNodeKeys };
 };
 
-export type NodeKeyBinding = 'inherited' | 'projection' | 'publish';
+export type NodeKeyBinding = 'inherited' | 'publish';
 
 type Window = Readonly<{
   hiAfter: number;
@@ -2204,6 +2264,7 @@ const MAPPED = new WeakMap<
       Readonly<{
         before: WeakRef<DocumentIndex>;
         binding: NodeKeyBinding;
+        lane: ProjectionLane;
         result: SnapshotIndex;
       }>
     >
@@ -2218,7 +2279,8 @@ export const mapSnapshotIndexThroughChange = (
   editor: Editor,
   discardedNodeKeys: ReadonlySet<NodeKey> = new Set(),
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
-  binding: NodeKeyBinding = 'publish'
+  binding: NodeKeyBinding = 'publish',
+  lane: ProjectionLane = 'stored'
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
   const repeatable =
@@ -2227,13 +2289,21 @@ export const mapSnapshotIndexThroughChange = (
     ? MAPPED.get(index)?.get(change)?.get(after)
     : undefined;
 
-  if (known && known.before.deref() === before && known.binding === binding) {
+  if (
+    known &&
+    known.before.deref() === before &&
+    known.binding === binding &&
+    known.lane === lane
+  ) {
     return known.result;
   }
   sequenceOf(index, before);
   countCoreWork('identityTransitions');
   const publishNodeKeys = binding !== 'inherited';
-  const bindNodeKey = publishNodeKeys ? setNodeKey : bindNodeKeyOnce;
+  const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) =>
+    publishNodeKeys
+      ? setNodeKey(node, owner, nodeKey, lane)
+      : bindNodeKeyOnce(node, owner, nodeKey, lane);
   const sourceTopology = topologyOf(index, before, editor);
   const source =
     TOPOLOGIES.get(index) === sourceTopology
@@ -2343,7 +2413,8 @@ export const mapSnapshotIndexThroughChange = (
           placements,
           binding,
           available,
-          runtimeCandidates
+          runtimeCandidates,
+          lane
         )
     );
     const { usedNodeKeys } = claimed;
@@ -2372,7 +2443,7 @@ export const mapSnapshotIndexThroughChange = (
       if (claim && builder.cellOfKey(claim) === undefined) {
         nodeKey = claim;
       } else {
-        const own = getNodeKeyForNode(node, editor);
+        const own = getNodeKeyForNode(node, editor, lane);
 
         if (usable(own) && !(usedNodeKeys.has(own) && own !== claim)) {
           nodeKey = own;
@@ -2404,10 +2475,10 @@ export const mapSnapshotIndexThroughChange = (
           }
         }
         nodeKey ??= publishNodeKeys
-          ? assignFreshNodeKey(node, editor)
+          ? assignFreshNodeKey(node, editor, lane)
           : allocateDraftNodeKey();
       }
-      if (getNodeKeyForNode(node, editor) !== nodeKey) {
+      if (getNodeKeyForNode(node, editor, lane) !== nodeKey) {
         bindNodeKey(node, editor, nodeKey);
       }
 
@@ -2471,7 +2542,7 @@ export const mapSnapshotIndexThroughChange = (
         if (
           nodeKey &&
           !discardedNodeKeys.has(nodeKey) &&
-          getNodeKeyForNode(node, editor) === nodeKey &&
+          getNodeKeyForNode(node, editor, lane) === nodeKey &&
           (claim === undefined
             ? !usedNodeKeys.has(nodeKey)
             : claim === nodeKey) &&
@@ -2526,18 +2597,9 @@ export const mapSnapshotIndexThroughChange = (
   for (const path of [...ancestors.values(), ...retyped.values()]) {
     const cell = getDefined(builder.cellAt(path));
     const node = after.node(path) as unknown as Descendant;
-    const own = getNodeKeyForNode(node, editor);
+    const own = getNodeKeyForNode(node, editor, lane);
 
     builder.stamp(cell, node);
-    if (
-      binding === 'projection' &&
-      own &&
-      !discardedNodeKeys.has(own) &&
-      builder.cellOfKey(own) === undefined
-    ) {
-      countCoreWork('projectionRekeys');
-      builder.rekey(cell, own);
-    }
     const nodeKey = builder.cell(cell).key;
 
     if (nodeKey && own !== nodeKey) bindNodeKey(node, editor, nodeKey);
@@ -2561,6 +2623,7 @@ export const mapSnapshotIndexThroughChange = (
     byAfter.set(after, {
       before: new WeakRef(before),
       binding,
+      lane,
       result: mapped,
     });
   }
@@ -2572,10 +2635,11 @@ export const mapSnapshotIndexThroughChange = (
 export const publishSnapshotIndex = (
   editor: Editor,
   children: ChildrenList,
-  index: SnapshotIndex
+  index: SnapshotIndex,
+  lane: ProjectionLane = 'stored'
 ) => {
-  if (registeredVersion(editor, children) !== index) {
-    register(editor, children, index);
+  if (registeredOwnVersion(editor, children, lane) !== index) {
+    register(editor, children, index, lane);
   }
 };
 
@@ -2587,7 +2651,8 @@ export const advancePathStableSnapshotIndex = (
   editor: Editor,
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
   binding: NodeKeyBinding = 'publish',
-  rerooted = false
+  rerooted = false,
+  lane: ProjectionLane = 'stored'
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
   const forks = sequenceOf(index, before) === 'fork';
@@ -2610,7 +2675,7 @@ export const advancePathStableSnapshotIndex = (
 
   if (
     keyed.some(({ node, nodeKey }) => {
-      const currentNodeKey = getNodeKeyForNode(node, editor);
+      const currentNodeKey = getNodeKeyForNode(node, editor, lane);
 
       return currentNodeKey !== null && currentNodeKey !== nodeKey;
     })
@@ -2623,10 +2688,14 @@ export const advancePathStableSnapshotIndex = (
       editor,
       new Set(),
       runtimeCandidates,
-      binding
+      binding,
+      lane
     );
   }
-  const bindNodeKey = binding === 'inherited' ? bindNodeKeyOnce : setNodeKey;
+  const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) =>
+    binding === 'inherited'
+      ? bindNodeKeyOnce(node, owner, nodeKey, lane)
+      : setNodeKey(node, owner, nodeKey, lane);
 
   for (const { node, nodeKey } of keyed) {
     if (nodeKey) bindNodeKey(node, editor, nodeKey);
@@ -2645,7 +2714,7 @@ export const advancePathStableSnapshotIndex = (
         const node = after.node(prefix) as unknown as Descendant;
         const nodeKey = source.keyAt(prefix);
 
-        if (nodeKey && getNodeKeyForNode(node, editor) !== nodeKey) {
+        if (nodeKey && getNodeKeyForNode(node, editor, lane) !== nodeKey) {
           bindNodeKey(node, editor, nodeKey);
         }
       }

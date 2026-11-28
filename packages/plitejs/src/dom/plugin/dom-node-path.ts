@@ -1,15 +1,7 @@
 import type { Node, Path, NodeKey, Value } from '../..';
-import {
-  getEditorRuntime,
-  getEditorRuntimeOwner,
-} from '../../core/editor-runtime';
-import {
-  type AnyEditor,
-  getPathByNodeKey as editorGetPathByNodeKey,
-  getNodeKey as editorGetNodeKey,
-  hasPath as editorHasPath,
-} from '../../interfaces/editor';
-import { getNodeKeyForNode } from '../../utils/node-keys';
+import { readShownPreview } from '../../core/authored-runtime';
+import { getEditorRuntime } from '../../core/editor-runtime';
+import type { AnyEditor } from '../../interfaces/editor';
 import { isDOMElement } from '../utils/dom';
 import {
   EDITOR_TO_ELEMENT,
@@ -39,7 +31,9 @@ export const getPliteDOMRuntimePath = <V extends Value>(
     'data-editor-node-key'
   ) as NodeKey | null;
 
-  return nodeKey ? editorGetPathByNodeKey(editor, nodeKey) : null;
+  return nodeKey
+    ? editor.read((state) => state.runtime.snapshot().index.pathOf(nodeKey))
+    : null;
 };
 
 export const isSamePath = (left: Path, right: Path) =>
@@ -52,7 +46,10 @@ export const resolveMountedDOMPath = <V extends Value>(
 ): Path | null => {
   const runtimePath = getPliteDOMRuntimePath(editor, element);
 
-  if (runtimePath && editorHasPath(editor, runtimePath)) {
+  if (
+    runtimePath &&
+    editor.read((state) => state.nodes.get(runtimePath) !== undefined)
+  ) {
     return runtimePath;
   }
 
@@ -60,7 +57,10 @@ export const resolveMountedDOMPath = <V extends Value>(
     element.getAttribute('data-editor-path')
   );
 
-  if (attributePath && editorHasPath(editor, attributePath)) {
+  if (
+    attributePath &&
+    editor.read((state) => state.nodes.get(attributePath) !== undefined)
+  ) {
     return attributePath;
   }
 
@@ -83,7 +83,7 @@ export const findMountedDOMNodeByPath = (
   }
 
   const pathAttr = path.join(',');
-  const nodeKey = editorGetNodeKey(editor, path);
+  const nodeKey = editor.read((state) => state.key(path));
   const bound = nodeKey
     ? EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(getEditorRuntime(editor))?.get(
         nodeKey
@@ -135,11 +135,18 @@ export const resolvePliteNodePath = <V extends Value>(
   editor: DOMEditor<V>,
   node: Node
 ): Path | null => {
-  const nodeKey = getNodeKeyForNode(node, getEditorRuntimeOwner(editor));
-  const runtimePath = nodeKey ? editorGetPathByNodeKey(editor, nodeKey) : null;
+  if (node === editor) {
+    return null;
+  }
+
+  const runtimePath = editor.read((state) => state.nodes.path(node));
 
   if (runtimePath) {
     return runtimePath;
+  }
+
+  if (readShownPreview(editor) !== undefined) {
+    return null;
   }
 
   const path: number[] = [];

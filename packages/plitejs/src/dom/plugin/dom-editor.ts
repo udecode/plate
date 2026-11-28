@@ -2169,6 +2169,30 @@ const DOMEditorImpl: DOMEditorInterface = {
       node = entry[0];
     } else {
       node = nodeOrKey;
+      if (NodeApi.isEditor(node)) return null;
+      const resolved = editor.read((state) => {
+        const path = state.nodes.path(node);
+
+        if (path === undefined) return null;
+        const key = state.key(path);
+
+        return key ? { key, path } : null;
+      });
+
+      if (!resolved) return null;
+
+      const domKey = EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(resolved.key);
+      const cached = domKey
+        ? EDITOR_TO_KEY_TO_ELEMENT.get(editor)?.get(domKey)
+        : undefined;
+
+      if (cached && isMountedEditorDOMNode(editor, cached)) return cached;
+
+      const mounted = findMountedDOMNodeByPath(editor, resolved.path);
+
+      return mounted && isMountedEditorDOMNode(editor, mounted)
+        ? cachePliteDOMNode(editor, node, mounted, resolved.key)
+        : null;
     }
 
     if (NodeApi.isEditor(node)) return null;

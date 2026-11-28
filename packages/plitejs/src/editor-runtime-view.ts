@@ -492,10 +492,16 @@ const withRootRead = <T>(
   // A document is already a projection: the source's authored projection and
   // selection do not apply to it.
   return viewState.document
-    ? withEditorDocumentProjection(editor, viewState.document, read, {
-        root: viewState.root,
-        selection: () => null,
-      })
+    ? withEditorDocumentProjection(
+        editor,
+        viewState.document,
+        read,
+        {
+          root: viewState.root,
+          selection: () => null,
+        },
+        'document'
+      )
     : withAuthoredViewRead(editor, viewState.editor ?? editor, read);
 };
 
@@ -903,11 +909,26 @@ const withViewState = <V extends Value, T extends ViewStateTransformInput<V>>(
     ...state,
     ...(viewState.document
       ? {
-          lastCommit: () => null,
+          lastCommit: (): EditorCommit<V> | null => null,
           meta: () => viewState.document?.meta,
           value: () => viewState.document,
         }
-      : {}),
+      : typeof (state as { lastCommit?: () => EditorCommit<V> | null })
+            .lastCommit === 'function'
+        ? {
+            lastCommit: (): EditorCommit<V> | null => {
+              const commit = (
+                state as unknown as {
+                  lastCommit: () => EditorCommit<V> | null;
+                }
+              ).lastCommit();
+
+              return commit
+                ? getAuthoredViewCommit(viewState.editor ?? editor, commit)
+                : null;
+            },
+          }
+        : {}),
     children: rootMethod(editor, viewState, () =>
       viewState.root === MAIN_ROOT_KEY
         ? state.children()
