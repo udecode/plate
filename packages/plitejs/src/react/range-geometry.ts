@@ -656,8 +656,8 @@ export const resolveRangeGeometry = (
   let focusDOMRange: globalThis.Range;
 
   try {
-    const resolvedRange = DOMEditor.resolveDOMRange(editor, range);
-    const resolvedFocusRange = DOMEditor.resolveDOMRange(editor, {
+    const resolvedRange = DOMEditor.resolveRawDOMRange(editor, range);
+    const resolvedFocusRange = DOMEditor.resolveRawDOMRange(editor, {
       anchor: range.focus,
       focus: range.focus,
     });

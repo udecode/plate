@@ -413,6 +413,17 @@ const InlineComboboxContent = ({
   const { box, editableRef, match, onUserScroll, open, registerContent } =
     useInlineComboboxContext();
   const listboxRef = React.useRef<HTMLDivElement | null>(null);
+  const lastAnchorRectRef = React.useRef<DOMRect | null>(null);
+  const [prevOpen, setPrevOpen] = React.useState(open);
+  const [hasAnchorRect, setHasAnchorRect] = React.useState(false);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open) {
+      setHasAnchorRect(false);
+    }
+  }
+
   const getAnchorRect = React.useCallback(() => {
     if (!match) return null;
 
@@ -425,6 +436,12 @@ const InlineComboboxContent = ({
   React.useLayoutEffect(() => {
     getAnchorRectRef.current = getAnchorRect;
   });
+
+  React.useLayoutEffect(() => {
+    if (!open) {
+      lastAnchorRectRef.current = null;
+    }
+  }, [open]);
 
   const { context, floatingStyles, isPositioned, refs, update } =
     useFloating<VirtualElement>({
@@ -455,10 +472,22 @@ const InlineComboboxContent = ({
 
     refs.setPositionReference({
       contextElement: editable ?? undefined,
-      getBoundingClientRect: () =>
-        getAnchorRectRef.current() ??
-        editable?.getBoundingClientRect() ??
-        EMPTY_RECT,
+      getBoundingClientRect: () => {
+        const rect = getAnchorRectRef.current();
+
+        if (rect) {
+          lastAnchorRectRef.current = rect;
+          setHasAnchorRect((prev) => (prev ? prev : true));
+
+          return rect;
+        }
+
+        if (lastAnchorRectRef.current) {
+          return lastAnchorRectRef.current;
+        }
+
+        return EMPTY_RECT;
+      },
     });
   }, [editableRef, refs]);
 
@@ -548,6 +577,8 @@ const InlineComboboxContent = ({
     [registerContent]
   );
 
+  const isAnchored = isPositioned && hasAnchorRect;
+
   return (
     <FloatingPortal preserveTabOrder={false}>
       <div
@@ -557,7 +588,7 @@ const InlineComboboxContent = ({
         style={{
           ...floatingStyles,
           minWidth: 'max-content',
-          transform: isPositioned
+          transform: isAnchored
             ? floatingStyles.transform
             : 'translate(0, -200%)',
         }}

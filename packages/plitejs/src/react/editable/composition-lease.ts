@@ -551,7 +551,7 @@ const redrawRestoredLineAndCaret = (
       ? selection.focus
       : state.points.start(linePath);
   });
-  const domPoint = point && ReactEditor.resolveDOMPoint(editor, point);
+  const domPoint = point && ReactEditor.resolveRawDOMPoint(editor, point);
 
   if (domPoint) {
     writeEditableDOMSelection(

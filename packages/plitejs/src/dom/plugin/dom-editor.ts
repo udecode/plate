@@ -682,21 +682,25 @@ export interface DOMEditorInterface {
   ) => HTMLElement | null;
 
   /**
-   * Resolve a native DOM point from an editor point.
+   * Resolve a native DOM point from an editor point without checking whether
+   * painted page text still matches model text. Internal input and layout
+   * callers use this while reconciling active browser edits.
    *
    * Returns `null` when the point cannot be projected into mounted DOM.
    */
-  resolveDOMPoint: <V extends Value, TPlugins extends readonly unknown[]>(
+  resolveRawDOMPoint: <V extends Value, TPlugins extends readonly unknown[]>(
     editor: DOMEditor<V, TPlugins>,
     point: Point
   ) => DOMPoint | null;
 
   /**
-   * Resolve a native DOM range from an editor range.
+   * Resolve a native DOM range from an editor range without checking whether
+   * painted page text still matches model text. Internal input, scroll, and
+   * geometry callers use this while reconciling active browser edits.
    *
    * Returns `null` when either endpoint cannot be projected into mounted DOM.
    */
-  resolveDOMRange: <V extends Value, TPlugins extends readonly unknown[]>(
+  resolveRawDOMRange: <V extends Value, TPlugins extends readonly unknown[]>(
     editor: DOMEditor<V, TPlugins>,
     range: Range
   ) => DOMRange | null;
@@ -2176,9 +2180,9 @@ const DOMEditorImpl: DOMEditorInterface = {
     return domNode ? cachePliteDOMNode(editor, node, domNode) : null;
   },
 
-  resolveDOMPoint: (editor, point) => resolveDOMPointInRoot(editor, point),
+  resolveRawDOMPoint: (editor, point) => resolveDOMPointInRoot(editor, point),
 
-  resolveDOMRange: (editor, range) => resolveDOMRangeInRoot(editor, range),
+  resolveRawDOMRange: (editor, range) => resolveDOMRangeInRoot(editor, range),
 
   resolveRangeRect: (editor, range) => {
     const root = DOMEditor.resolveDOMNode(editor, editor);
@@ -2188,10 +2192,10 @@ const DOMEditorImpl: DOMEditorInterface = {
     const { affinity } = range as Range & { affinity?: 'backward' | 'forward' };
 
     return createDOMGeometryKernel({ root }).rangeRect(
-      DOMEditor.resolveDOMRange(editor, range),
+      DOMEditor.resolveRawDOMRange(editor, range),
       {
         association: affinity === 'forward' ? 'forward' : 'backward',
-        fallbackPoint: DOMEditor.resolveDOMPoint(editor, range.anchor),
+        fallbackPoint: DOMEditor.resolveRawDOMPoint(editor, range.anchor),
       }
     );
   },
@@ -2452,12 +2456,12 @@ const DOMEditorImpl: DOMEditorInterface = {
       }
 
       const domRange = PointApi.isPoint(target)
-        ? DOMEditor.resolveDOMRange(activeView, {
+        ? DOMEditor.resolveRawDOMRange(activeView, {
             anchor: target,
             focus: target,
           })
         : RangeApi.isRange(target)
-          ? DOMEditor.resolveDOMRange(activeView, target)
+          ? DOMEditor.resolveRawDOMRange(activeView, target)
           : target;
 
       if (!domRange) {
@@ -2550,6 +2554,17 @@ const DOMEditorImpl: DOMEditorInterface = {
   },
 
   resolveNode: (editor, domNode) => {
+    const editorEl = DOMEditorImpl.editable(editor);
+    const domTargetEl = isDOMElement(domNode) ? domNode : domNode.parentElement;
+
+    if (
+      !editorEl ||
+      !domTargetEl ||
+      closestShadowAware(domTargetEl, '[data-editor]') !== editorEl
+    ) {
+      return null;
+    }
+
     const textFlowEntry = resolveDOMTextFlowEntry(domNode, 0);
 
     if (textFlowEntry) {
@@ -2559,17 +2574,15 @@ const DOMEditorImpl: DOMEditorInterface = {
 
       if (flowNode && NodeApi.isDescendant(flowNode)) return flowNode;
     }
-    let domEl = isDOMElement(domNode) ? domNode : domNode.parentElement;
 
-    if (domEl && !domEl.hasAttribute('data-editor-node')) {
+    let domEl: DOMElement | null = domTargetEl;
+
+    if (!domEl.hasAttribute('data-editor-node')) {
       domEl = domEl.closest('[data-editor-node]');
     }
 
-    const editorEl = DOMEditor.editable(editor);
     const belongsToEditor =
-      domEl &&
-      editorEl &&
-      closestShadowAware(domEl, '[data-editor]') === editorEl;
+      domEl && closestShadowAware(domEl, '[data-editor]') === editorEl;
     const node = belongsToEditor
       ? ELEMENT_TO_NODE.get(domEl as HTMLElement)
       : null;
@@ -2629,6 +2642,19 @@ const DOMEditorImpl: DOMEditorInterface = {
       : exactMatch
         ? domPoint
         : normalizeDOMPoint(domPoint);
+    const editorEl = DOMEditorImpl.editable(editor);
+    const nearestEl = isDOMElement(nearestNode)
+      ? nearestNode
+      : nearestNode.parentElement;
+
+    if (
+      !editorEl ||
+      !nearestEl ||
+      closestShadowAware(nearestEl, '[data-editor]') !== editorEl
+    ) {
+      return null;
+    }
+
     const textFlowEntry = resolveDOMTextFlowEntry(nearestNode, nearestOffset);
 
     if (textFlowEntry) {
@@ -2648,12 +2674,6 @@ const DOMEditorImpl: DOMEditorInterface = {
     let offset = 0;
 
     if (parentNode) {
-      const editorEl = DOMEditor.resolveDOMNode(editor, editor);
-
-      if (!editorEl) {
-        return null;
-      }
-
       const potentialVoidNode = parentNode.closest('[data-editor-void="true"]');
       // Need to ensure that the closest void node is actually a void node
       // within this editor, and not a void node within some parent editor. This can happen
@@ -2671,7 +2691,12 @@ const DOMEditorImpl: DOMEditorInterface = {
         containsShadowAware(editorEl, potentialNonEditableNode)
           ? potentialNonEditableNode
           : null;
-      let leafNode = parentNode.closest('[data-editor-leaf]');
+      const potentialLeafNode = parentNode.closest('[data-editor-leaf]');
+      let leafNode =
+        potentialLeafNode &&
+        closestShadowAware(potentialLeafNode, '[data-editor]') === editorEl
+          ? potentialLeafNode
+          : null;
       let domNode: DOMElement | null = null;
 
       // Calculate how far into the text node the `nearestNode` is, so that we
@@ -2745,7 +2770,7 @@ const DOMEditorImpl: DOMEditorInterface = {
         // first one that isn't inside a nested editor.
         const leafNodes = voidNode.querySelectorAll('[data-editor-leaf]');
         for (const current of leafNodes) {
-          if (DOMEditor.hasDOMNode(editor, current)) {
+          if (DOMEditorImpl.hasDOMNode(editor, current)) {
             leafNode = current;
             break;
           }
@@ -2862,8 +2887,8 @@ const DOMEditorImpl: DOMEditorInterface = {
         ? parentNode
         : parentNode.closest('[data-editor-node]');
 
-      if (node && DOMEditor.hasDOMNode(editor, node, { editable: true })) {
-        const editorNode = DOMEditor.resolveNode(editor, node);
+      if (node && DOMEditorImpl.hasDOMNode(editor, node, { editable: true })) {
+        const editorNode = DOMEditorImpl.resolveNode(editor, node);
         const nodePath = editorNode
           ? DOMEditor.resolvePath(editor, editorNode)
           : null;
@@ -2885,7 +2910,10 @@ const DOMEditorImpl: DOMEditorInterface = {
       }
     }
 
-    if (!textNode) {
+    if (
+      !textNode ||
+      closestShadowAware(textNode, '[data-editor]') !== editorEl
+    ) {
       return null;
     }
 
@@ -2893,7 +2921,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     // the select event fires twice, once for the old editor's `element`
     // first, and then afterwards for the correct `element`. (2017/03/03)
     const mountedPath = resolveMountedDOMPath(editor, textNode as HTMLElement);
-    const editorNode = DOMEditor.resolveNode(editor, textNode);
+    const editorNode = DOMEditorImpl.resolveNode(editor, textNode);
     const resolvedPath = editorNode
       ? DOMEditor.resolvePath(editor, editorNode)
       : null;
@@ -2946,177 +2974,211 @@ const DOMEditorImpl: DOMEditorInterface = {
       exactMatch: boolean;
     }
   ): Range | null => {
-    const { exactMatch } = options;
-    const el = isDOMSelection(domRange)
-      ? domRange.anchorNode
-      : domRange.startContainer;
-    let anchorNode: globalThis.Node | null = null;
-    let anchorOffset = 0;
-    let focusNode: globalThis.Node | null = null;
-    let focusOffset = 0;
-    let isCollapsed = false;
+    const endpoints = extractDOMRangeEndpoints(domRange);
 
-    if (el) {
-      if (isDOMSelection(domRange)) {
-        // COMPAT: In firefox the normal seletion way does not work
-        // (https://github.com/ianstormtaylor/slate/pull/5486#issue-1820720223)
+    if (!endpoints) return null;
+
+    return resolveDOMRangeEndpointsInView(editor, endpoints, options);
+  },
+};
+
+const extractDOMRangeEndpoints = (
+  domRange: DOMRange | DOMStaticRange | DOMSelection
+): {
+  anchorNode: globalThis.Node;
+  anchorOffset: number;
+  focusNode: globalThis.Node;
+  focusOffset: number;
+  isCollapsed: boolean;
+} | null => {
+  const el = isDOMSelection(domRange)
+    ? domRange.anchorNode
+    : domRange.startContainer;
+  let anchorNode: globalThis.Node | null = null;
+  let anchorOffset = 0;
+  let focusNode: globalThis.Node | null = null;
+  let focusOffset = 0;
+  let isCollapsed = false;
+
+  if (el) {
+    if (isDOMSelection(domRange)) {
+      // COMPAT: In firefox the normal seletion way does not work
+      // (https://github.com/ianstormtaylor/slate/pull/5486#issue-1820720223)
+      if (
+        isGeckoDOMHost(domRange.anchorNode ?? domRange.focusNode ?? el) &&
+        domRange.rangeCount > 1
+      ) {
+        ({ focusNode } = domRange);
+        const firstRange = readDOMSelectionRange(domRange);
+        const lastRange = readDOMSelectionRange(
+          domRange,
+          domRange.rangeCount - 1
+        );
+
         if (
-          isGeckoDOMHost(domRange.anchorNode ?? domRange.focusNode ?? el) &&
-          domRange.rangeCount > 1
+          isDOMTableRowElement(focusNode) &&
+          isDOMTableRowElement(firstRange.startContainer) &&
+          isDOMTableRowElement(lastRange.startContainer)
         ) {
-          ({ focusNode } = domRange);
-          const firstRange = readDOMSelectionRange(domRange);
-          const lastRange = readDOMSelectionRange(
-            domRange,
-            domRange.rangeCount - 1
+          const firstNodeRow = firstRange.startContainer;
+          const lastNodeRow = lastRange.startContainer;
+
+          // This should never fail as "The HTMLElement interface represents any HTML element."
+          const firstNode = getLastChildren(
+            firstNodeRow.children[firstRange.startOffset] as HTMLElement
+          );
+          const lastNode = getLastChildren(
+            lastNodeRow.children[lastRange.startOffset] as HTMLElement
           );
 
-          if (
-            isDOMTableRowElement(focusNode) &&
-            isDOMTableRowElement(firstRange.startContainer) &&
-            isDOMTableRowElement(lastRange.startContainer)
-          ) {
-            const firstNodeRow = firstRange.startContainer;
-            const lastNodeRow = lastRange.startContainer;
+          // Zero, as we allways take the right one as the anchor point
+          focusOffset = 0;
 
-            // This should never fail as "The HTMLElement interface represents any HTML element."
-            const firstNode = getLastChildren(
-              firstNodeRow.children[firstRange.startOffset] as HTMLElement
-            );
-            const lastNode = getLastChildren(
-              lastNodeRow.children[lastRange.startOffset] as HTMLElement
-            );
-
-            // Zero, as we allways take the right one as the anchor point
-            focusOffset = 0;
-
-            if (lastNode.childNodes.length > 0) {
-              anchorNode = lastNode.childNodes[0];
-            } else {
-              anchorNode = lastNode;
-            }
-
-            if (firstNode.childNodes.length > 0) {
-              focusNode = firstNode.childNodes[0];
-            } else {
-              focusNode = firstNode;
-            }
-
-            if (isDOMHTMLElement(lastNode)) {
-              anchorOffset = lastNode.innerHTML.length;
-            } else {
-              // Fallback option
-              anchorOffset = 0;
-            }
-          } else if (firstRange.startContainer === focusNode) {
-            // This is the read only mode of a firefox table
-            // Right to left
-            anchorNode = lastRange.endContainer;
-            anchorOffset = lastRange.endOffset;
-            focusOffset = firstRange.startOffset;
+          if (lastNode.childNodes.length > 0) {
+            anchorNode = lastNode.childNodes[0];
           } else {
-            // Left to right
-            anchorNode = firstRange.startContainer;
-            anchorOffset = firstRange.endOffset;
-            focusOffset = lastRange.startOffset;
+            anchorNode = lastNode;
           }
+
+          if (firstNode.childNodes.length > 0) {
+            focusNode = firstNode.childNodes[0];
+          } else {
+            focusNode = firstNode;
+          }
+
+          if (isDOMHTMLElement(lastNode)) {
+            anchorOffset = lastNode.innerHTML.length;
+          } else {
+            // Fallback option
+            anchorOffset = 0;
+          }
+        } else if (firstRange.startContainer === focusNode) {
+          // This is the read only mode of a firefox table
+          // Right to left
+          anchorNode = lastRange.endContainer;
+          anchorOffset = lastRange.endOffset;
+          focusOffset = firstRange.startOffset;
         } else {
-          ({ anchorNode, anchorOffset, focusNode, focusOffset } = domRange);
+          // Left to right
+          anchorNode = firstRange.startContainer;
+          anchorOffset = firstRange.endOffset;
+          focusOffset = lastRange.startOffset;
         }
-
-        // Endpoint equality is the only collapsed signal Plite can trust across
-        // browser timing windows. Some engines expose stale `isCollapsed` while
-        // anchor/focus already describe an expanded selection.
-        isCollapsed =
-          domRange.anchorNode === domRange.focusNode &&
-          domRange.anchorOffset === domRange.focusOffset;
       } else {
-        anchorNode = domRange.startContainer;
-        anchorOffset = domRange.startOffset;
-        focusNode = domRange.endContainer;
-        focusOffset = domRange.endOffset;
-        isCollapsed = domRange.collapsed;
+        ({ anchorNode, anchorOffset, focusNode, focusOffset } = domRange);
       }
+
+      // Endpoint equality is the only collapsed signal Plite can trust across
+      // browser timing windows. Some engines expose stale `isCollapsed` while
+      // anchor/focus already describe an expanded selection.
+      isCollapsed =
+        domRange.anchorNode === domRange.focusNode &&
+        domRange.anchorOffset === domRange.focusOffset;
+    } else {
+      anchorNode = domRange.startContainer;
+      anchorOffset = domRange.startOffset;
+      focusNode = domRange.endContainer;
+      focusOffset = domRange.endOffset;
+      isCollapsed = domRange.collapsed;
     }
+  }
 
-    if (
-      anchorNode == null ||
-      focusNode == null ||
-      anchorOffset == null ||
-      focusOffset == null
-    ) {
-      return null;
-    }
+  if (
+    anchorNode == null ||
+    focusNode == null ||
+    anchorOffset == null ||
+    focusOffset == null
+  ) {
+    return null;
+  }
 
-    // COMPAT: Firefox sometimes includes an extra \n (rendered by TextString
-    // when isTrailing is true) in the focusOffset, resulting in an invalid
-    // Plite point. (2023/11/01)
-    if (
-      isGeckoDOMHost(focusNode) &&
-      focusNode.textContent?.endsWith('\n\n') &&
-      focusOffset === focusNode.textContent.length
-    ) {
-      focusOffset -= 1;
-    }
+  // COMPAT: Firefox sometimes includes an extra \n (rendered by TextString
+  // when isTrailing is true) in the focusOffset, resulting in an invalid
+  // Plite point. (2023/11/01)
+  if (
+    isGeckoDOMHost(focusNode) &&
+    focusNode.textContent?.endsWith('\n\n') &&
+    focusOffset === focusNode.textContent.length
+  ) {
+    focusOffset -= 1;
+  }
 
-    const focusBeforeAnchor = isPointBefore(
-      [focusNode, focusOffset],
-      [anchorNode, anchorOffset]
-    );
-    // An end inside non-editable markup maps to the nearest text toward the
-    // other end, so a range that starts in an inline's leading spacer starts
-    // in the inline's text, not in the text before the inline.
-    const anchor = DOMEditorImpl.resolvePoint(
-      editor,
-      [anchorNode, anchorOffset],
-      isCollapsed
-        ? { exactMatch }
-        : {
-            exactMatch,
-            searchDirection: focusBeforeAnchor ? 'backward' : 'forward',
-          }
-    );
-    if (!anchor) {
-      return null;
-    }
+  return { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed };
+};
 
-    const focus = isCollapsed
-      ? anchor
-      : DOMEditorImpl.resolvePoint(editor, [focusNode, focusOffset], {
-          exactMatch,
-          searchDirection: focusBeforeAnchor ? 'forward' : 'backward',
-        });
-    if (!focus) {
-      return null;
-    }
-
-    let range: Range = { anchor, focus };
-
-    // Ends inside non-editable markup map toward each other. With no text
-    // between them they pass each other, and the selection holds nothing this
-    // editor can select.
-    if (
-      RangeApi.isExpanded(range) &&
-      RangeApi.isBackward(range) !== focusBeforeAnchor
-    ) {
-      return null;
-    }
-
-    // if the selection is a hanging range that ends in a void
-    // and the DOM focus is an Element
-    // (meaning that the selection ends before the element)
-    // unhang the range to avoid mistakenly including the void
-    if (
-      RangeApi.isExpanded(range) &&
-      RangeApi.isForward(range) &&
-      isDOMElement(focusNode) &&
-      editorVoid(editor, { at: range.focus, mode: 'highest' })
-    ) {
-      range = editorUnhangRange(editor, range, { voids: true });
-    }
-
-    return range;
+const resolveDOMRangeEndpointsInView = (
+  editor: DOMEditor<any>,
+  endpoints: {
+    anchorNode: globalThis.Node;
+    anchorOffset: number;
+    focusNode: globalThis.Node;
+    focusOffset: number;
+    isCollapsed: boolean;
   },
+  options: {
+    exactMatch: boolean;
+  }
+): Range | null => {
+  const { exactMatch } = options;
+  const { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed } =
+    endpoints;
+  const focusBeforeAnchor = isPointBefore(
+    [focusNode, focusOffset],
+    [anchorNode, anchorOffset]
+  );
+  // An end inside non-editable markup maps to the nearest text toward the
+  // other end, so a range that starts in an inline's leading spacer starts
+  // in the inline's text, not in the text before the inline.
+  const anchor = DOMEditorImpl.resolvePoint(
+    editor,
+    [anchorNode, anchorOffset],
+    isCollapsed
+      ? { exactMatch }
+      : {
+          exactMatch,
+          searchDirection: focusBeforeAnchor ? 'backward' : 'forward',
+        }
+  );
+  if (!anchor) {
+    return null;
+  }
+
+  const focus = isCollapsed
+    ? anchor
+    : DOMEditorImpl.resolvePoint(editor, [focusNode, focusOffset], {
+        exactMatch,
+        searchDirection: focusBeforeAnchor ? 'forward' : 'backward',
+      });
+  if (!focus) {
+    return null;
+  }
+
+  let range: Range = { anchor, focus };
+
+  // Ends inside non-editable markup map toward each other. With no text
+  // between them they pass each other, and the selection holds nothing this
+  // editor can select.
+  if (
+    RangeApi.isExpanded(range) &&
+    RangeApi.isBackward(range) !== focusBeforeAnchor
+  ) {
+    return null;
+  }
+
+  // if the selection is a hanging range that ends in a void
+  // and the DOM focus is an Element
+  // (meaning that the selection ends before the element)
+  // unhang the range to avoid mistakenly including the void
+  if (
+    RangeApi.isExpanded(range) &&
+    RangeApi.isForward(range) &&
+    isDOMElement(focusNode) &&
+    editorVoid(editor, { at: range.focus, mode: 'highest' })
+  ) {
+    range = editorUnhangRange(editor, range, { voids: true });
+  }
+
+  return range;
 };
 
 const reachView = (editor: EditorType) => resolveDOMReach(editor) ?? editor;
@@ -3147,7 +3209,29 @@ const reachPointer = (editor: EditorType, x: number, y: number) => {
 
 const reachNode = (editor: EditorType, node: DOMNode | null) =>
   resolveDOMTargetView(editor, node) ??
-  (node && findDOMRootRuntime(node) ? null : editor);
+  (node && findDOMRootRuntime(node) ? null : reachView(editor));
+
+const reachRange = (
+  editor: EditorType,
+  anchorNode: DOMNode,
+  focusNode: DOMNode
+): EditorType | null => {
+  const anchorView = resolveDOMTargetView(editor, anchorNode);
+  const focusView = resolveDOMTargetView(editor, focusNode);
+
+  if (
+    (!anchorView && findDOMRootRuntime(anchorNode)) ||
+    (!focusView && findDOMRootRuntime(focusNode))
+  ) {
+    return null;
+  }
+
+  if (anchorView && focusView) {
+    return anchorView === focusView ? anchorView : null;
+  }
+
+  return anchorView ?? focusView ?? reachView(editor);
+};
 
 const reachAt = (
   editor: EditorType,
@@ -3341,15 +3425,15 @@ export const DOMEditor: DOMEditorInterface = {
 
     return view && DOMEditorImpl.resolveDOMNode(view, nodeOrKey);
   },
-  resolveDOMPoint: (editor, point) => {
+  resolveRawDOMPoint: (editor, point) => {
     const view = reachAt(editor, point);
 
-    return view && DOMEditorImpl.resolveDOMPoint(view, point);
+    return view && DOMEditorImpl.resolveRawDOMPoint(view, point);
   },
-  resolveDOMRange: (editor, range) => {
+  resolveRawDOMRange: (editor, range) => {
     const view = reachAt(editor, range);
 
-    return view && DOMEditorImpl.resolveDOMRange(view, range);
+    return view && DOMEditorImpl.resolveRawDOMRange(view, range);
   },
   resolvePath: DOMEditorImpl.resolvePath,
   resolveRangeRect: (editor, range) => {
@@ -3362,18 +3446,39 @@ export const DOMEditor: DOMEditorInterface = {
     getRegisteredScrollElement(editor) ??
     DOMEditorImpl.scroll(reachView(editor)),
   scrollIntoView: DOMEditorImpl.scrollIntoView,
-  resolveNode: (editor, domNode) =>
-    DOMEditorImpl.resolveNode(reachTarget(editor, domNode), domNode),
-  resolvePoint: (editor, domPoint, options) => {
-    const view = reachTarget(editor, domPoint[0]);
+  resolveNode: (editor, domNode) => {
+    const view = reachNode(editor, domNode);
 
-    return pointFor(
-      editor,
-      view,
-      DOMEditorImpl.resolvePoint(view, domPoint, options)
+    return view && DOMEditorImpl.resolveNode(view, domNode);
+  },
+  resolvePoint: (editor, domPoint, options) => {
+    const view = reachNode(editor, domPoint[0]);
+
+    return (
+      view &&
+      pointFor(
+        editor,
+        view,
+        DOMEditorImpl.resolvePoint(view, domPoint, options)
+      )
     );
   },
-  resolveRange: DOMEditorImpl.resolveRange,
+  resolveRange: (editor, domRange, options) => {
+    const endpoints = extractDOMRangeEndpoints(domRange);
+
+    if (!endpoints) return null;
+
+    const view = reachRange(editor, endpoints.anchorNode, endpoints.focusNode);
+
+    return (
+      view &&
+      rangeFor(
+        editor,
+        view,
+        resolveDOMRangeEndpointsInView(view, endpoints, options)
+      )
+    );
+  },
 };
 
 /** Check whether a mutation originates from an editable editor element. */
@@ -3433,7 +3538,7 @@ export const createDOMEditorCapability = <
 
     if (!view) return null;
     const root = DOMEditor.resolveDOMNode(view, view);
-    const domPoint = DOMEditor.resolveDOMPoint(view, point);
+    const domPoint = DOMEditor.resolveRawDOMPoint(view, point);
 
     if (!root || !domPoint) return null;
     const selection = root.ownerDocument.getSelection();
@@ -3487,9 +3592,13 @@ export const createDOMEditorCapability = <
       ) {
         return null;
       }
-      const next = DOMEditor.resolvePoint(editor, nextDOMPoint, {
-        exactMatch: false,
-      });
+      const next = pointFor(
+        editor,
+        view,
+        DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
+          exactMatch: false,
+        })
+      );
 
       if (!next) return null;
       const geometry = createDOMGeometryKernel({ root });
@@ -3653,7 +3762,28 @@ export const createDOMEditorCapability = <
     resolveDOMPoint: paintedPoint,
     resolveDOMRange: paintedRange,
     resolveEventRange: (event) => DOMEditor.resolveEventRange(editor, event),
-    resolveRangeRect: (range) => DOMEditor.resolveRangeRect(editor, range),
+    resolveRangeRect: (range) => {
+      const view = reachAt(editor, range);
+
+      if (!view) return null;
+
+      const root = DOMEditorImpl.editable(view);
+
+      if (!root) return null;
+
+      const domRange = resolvePaintedDOMRange(view, range);
+
+      if (!domRange) return null;
+
+      const { affinity } = range as Range & {
+        affinity?: 'backward' | 'forward';
+      };
+
+      return createDOMGeometryKernel({ root }).rangeRect(domRange, {
+        association: affinity === 'forward' ? 'forward' : 'backward',
+        fallbackPoint: resolvePaintedDOMPoint(view, range.anchor),
+      });
+    },
     resolveVisualPoint,
     root: () => DOMEditor.root(editor),
     textToCaret: (from) => {

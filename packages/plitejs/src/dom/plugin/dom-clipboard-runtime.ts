@@ -825,7 +825,7 @@ export const writeDOMRangeData = <V extends Value>(
   }
 
   // Clone the range so the encoded fragment can be recovered from HTML paste.
-  const domRange = DOMEditor.resolveDOMRange(editor, range);
+  const domRange = DOMEditor.resolveRawDOMRange(editor, range);
 
   if (!domRange || reachesSetRootCanvas(editor, range)) {
     writeModelBackedRangeData(

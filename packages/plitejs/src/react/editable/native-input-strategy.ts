@@ -72,7 +72,7 @@ export const getNativeSingleCharacterInputDecision = ({
   // Therefore we don't allow native events to insert text at the end of anchor nodes.
   const { anchor } = selection;
 
-  const domPoint = ReactEditor.resolveDOMPoint(editor, anchor);
+  const domPoint = ReactEditor.resolveRawDOMPoint(editor, anchor);
 
   if (!domPoint) {
     return blocked('missing-dom-point');

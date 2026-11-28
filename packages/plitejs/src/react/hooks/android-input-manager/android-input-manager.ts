@@ -727,7 +727,7 @@ export function createAndroidInputManager({
 
     const [start] = RangeApi.edges(range);
 
-    const domPoint = ReactEditor.resolveDOMPoint(editor, start);
+    const domPoint = ReactEditor.resolveRawDOMPoint(editor, start);
 
     if (!domPoint) {
       return false;
