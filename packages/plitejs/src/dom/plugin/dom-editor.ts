@@ -2102,22 +2102,26 @@ const DOMEditorImpl: DOMEditorInterface = {
       return false;
     }
 
-    const isInteractiveControl = closestShadowAware(
+    const interactiveControl = closestShadowAware(
       targetEl,
       'button, input, select, textarea, [role="button"]'
     );
+    const isInternalControl =
+      !!interactiveControl &&
+      interactiveControl !== editorEl &&
+      containsShadowAware(editorEl, interactiveControl);
     const isContentEditable =
       targetEl.isContentEditable ||
       (typeof targetEl.isContentEditable === 'boolean'
         ? closestShadowAware(targetEl, '[contenteditable="false"]') === editorEl
-        : !isInteractiveControl &&
-          closestShadowAware(targetEl, '[contenteditable]') === editorEl);
+        : closestShadowAware(targetEl, '[contenteditable]') === editorEl);
 
     return (
       closestShadowAware(targetEl, '[data-editor]') === editorEl &&
       (!editable ||
-        isContentEditable ||
-        !!targetEl.getAttribute('data-editor-zero-width'))
+        (!isInternalControl &&
+          (isContentEditable ||
+            !!targetEl.getAttribute('data-editor-zero-width'))))
     );
   },
 

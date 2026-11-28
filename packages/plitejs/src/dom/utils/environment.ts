@@ -23,7 +23,7 @@ export type DOMRootFactOverrides = Partial<ResolvedDOMRootFacts>;
 const APPLE_PLATFORM_RE = /Mac|iPad|iPhone|iPod/;
 const ANDROID_USER_AGENT_RE = /\bAndroid\b/i;
 const BLINK_USER_AGENT_RE =
-  /\b(?:Chrome|Chromium|CriOS|Edg|EdgA|EdgiOS|OPR|UCBrowser)\//i;
+  /\b(?:Chrome|Chromium|Edg|EdgA|HeadlessChrome|OPR|UCBrowser)\//i;
 const FIREFOX_USER_AGENT_RE = /\bFirefox\//i;
 const IOS_USER_AGENT_RE = /\b(?:iPad|iPhone|iPod)\b/i;
 const WECHAT_USER_AGENT_RE = /\bWechat\b/i;
@@ -96,15 +96,17 @@ const resolveRealmDOMRootFacts = (
       : 'other';
   const engine: DOMRootEngine = NON_BROWSER_DOM_USER_AGENT_RE.test(userAgent)
     ? 'unknown'
-    : FIREFOX_USER_AGENT_RE.test(userAgent)
-      ? 'gecko'
-      : WEBKIT_USER_AGENT_RE.test(userAgent)
-        ? BLINK_USER_AGENT_RE.test(userAgent)
-          ? 'blink'
-          : 'webkit'
-        : BLINK_USER_AGENT_RE.test(userAgent)
-          ? 'blink'
-          : 'unknown';
+    : isMobileApple
+      ? 'webkit'
+      : FIREFOX_USER_AGENT_RE.test(userAgent)
+        ? 'gecko'
+        : WEBKIT_USER_AGENT_RE.test(userAgent)
+          ? BLINK_USER_AGENT_RE.test(userAgent)
+            ? 'blink'
+            : 'webkit'
+          : BLINK_USER_AGENT_RE.test(userAgent)
+            ? 'blink'
+            : 'unknown';
   const InputEventConstructor = realm?.InputEvent;
   const beforeInput =
     !!InputEventConstructor &&
@@ -136,10 +138,8 @@ const resolveRealmDOMRootFacts = (
   }
   if (engine === 'webkit') {
     quirks.add('shadow-selection-needs-composed-range');
-    quirks.add('webkit-contextmenu-focus');
-  }
-  if (engine === 'webkit' || isMobileApple) {
     quirks.add('unrendered-caret-needs-rewrite');
+    quirks.add('webkit-contextmenu-focus');
   }
 
   const facts = freezeDOMRootFacts({
