@@ -1,6 +1,7 @@
 import {
   type EditorCommit,
   type NodeKey,
+  type Path,
   PathApi,
   type Point,
   PointApi,
@@ -429,6 +430,14 @@ export class ExternalTextRuntime {
       ) {
         throw new Error('An external text view offsetAt must be a function.');
       }
+      if (
+        entry.view.scrollIntoView !== undefined &&
+        typeof entry.view.scrollIntoView !== 'function'
+      ) {
+        throw new Error(
+          'An external text view scrollIntoView must be a function.'
+        );
+      }
     });
     if (entry.view && !entry.invalid) {
       this.focusSelection();
@@ -623,6 +632,84 @@ export class ExternalTextRuntime {
       return point;
     }
     return offset === null ? point : { ...point, offset };
+  }
+
+  resolveScrollTarget(target: Path | Point | Range) {
+    if (this.entries.size === 0) return null;
+    const viewRoot = toInternalRoot(this.runtime.editor.read.view.root());
+    if (
+      (PointApi.isPoint(target) && toInternalRoot(target.root) !== viewRoot) ||
+      (RangeApi.isRange(target) &&
+        toInternalRoot(SelectionApi.root(target)) !== viewRoot)
+    ) {
+      return null;
+    }
+    const snapshot = getSnapshot(this.runtime.editor);
+    const findEntry = (path: Path) => {
+      const key = snapshot.index.keyAt(path);
+
+      return key ? (this.byText.get(key) ?? this.entries.get(key)) : undefined;
+    };
+    const entry = PathApi.isPath(target)
+      ? findEntry(target)
+      : PointApi.isPoint(target)
+        ? findEntry(target.path)
+        : (findEntry(RangeApi.start(target).path) ??
+          findEntry(target.focus.path));
+    if (!entry?.active || entry.invalid || !entry.view) return null;
+    if (entry.sourceVersion !== snapshot.version) this.refresh(entry);
+    if (!entry.active || entry.invalid || !entry.view) return null;
+
+    let binding: Binding | null;
+    try {
+      binding = readExternalTextBinding(this.runtime.editor, entry.elementKey);
+    } catch {
+      return null;
+    }
+    if (!binding) return null;
+
+    const max = entry.state.text.length;
+    const clamp = (offset: number) =>
+      Math.max(0, Math.min(max, Math.trunc(offset)));
+    let selection: ExternalTextSelection;
+
+    if (PathApi.isPath(target)) {
+      selection = { anchor: 0, focus: 0 };
+    } else if (PointApi.isPoint(target)) {
+      const offset = clamp(target.offset);
+      selection = { anchor: offset, focus: offset };
+    } else {
+      const local: Range = {
+        anchor: { path: binding.textPath, offset: 0 },
+        focus: { path: binding.textPath, offset: max },
+      };
+      const clipped = RangeApi.intersection(target, local);
+      if (!clipped) return null;
+      const [start, end] = RangeApi.edges(clipped);
+      const backward = RangeApi.isBackward(target);
+      selection = {
+        anchor: clamp(backward ? end.offset : start.offset),
+        focus: clamp(backward ? start.offset : end.offset),
+      };
+    }
+
+    const { view } = entry;
+
+    return {
+      host: entry.host,
+      path: binding.path,
+      scroll: () => {
+        if (!view.scrollIntoView || !entry.active || entry.invalid) {
+          return null;
+        }
+        let rect: DOMRect | null = null;
+        this.call(entry, 'scrollIntoView', () => {
+          rect = view.scrollIntoView?.(selection) ?? null;
+        });
+
+        return rect;
+      },
+    };
   }
 
   holdsFocus() {
@@ -997,7 +1084,7 @@ export class ExternalTextRuntime {
 
   private call(
     entry: Entry,
-    phase: 'mount' | 'update' | 'focus' | 'destroy',
+    phase: 'mount' | 'update' | 'focus' | 'scrollIntoView' | 'destroy',
     fn: () => void
   ) {
     const previous = entry.inCallback;

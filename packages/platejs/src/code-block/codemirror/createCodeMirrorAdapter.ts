@@ -139,6 +139,31 @@ const writeSelection = (
   return true;
 };
 
+const makeDOMRect = (
+  left: number,
+  top: number,
+  width: number,
+  height: number
+): DOMRect => {
+  if (typeof DOMRect === 'function') {
+    return new DOMRect(left, top, width, height);
+  }
+
+  return {
+    bottom: top + height,
+    height,
+    left,
+    right: left + width,
+    toJSON() {
+      return this;
+    },
+    top,
+    width,
+    x: left,
+    y: top,
+  };
+};
+
 const RIGHT_TO_LEFT =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u200F\u202B\u202E\u2067\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 
@@ -864,6 +889,92 @@ export function createCodeMirrorAdapter({
           predictedEntry = { offset, x };
 
           return offset;
+        },
+        scrollIntoView({ anchor, focus }) {
+          if (destroyed) return null;
+          const { length } = view.state.doc;
+          const pos = Math.max(0, Math.min(length, focus));
+          const from = Math.max(0, Math.min(length, Math.min(anchor, focus)));
+          const to = Math.max(from, Math.min(length, Math.max(anchor, focus)));
+          const scroller = view.scrollDOM;
+          const scrollerRect = scroller.getBoundingClientRect();
+          const block = view.lineBlockAt(pos);
+          const contentOffsetTop =
+            view.documentTop - scrollerRect.top + scroller.scrollTop;
+          const lineTop = contentOffsetTop + block.top;
+          const lineBottom = contentOffsetTop + block.bottom;
+
+          if (
+            scroller.scrollHeight > scroller.clientHeight + 1 &&
+            (lineTop < scroller.scrollTop ||
+              lineBottom > scroller.scrollTop + scroller.clientHeight)
+          ) {
+            scroller.scrollTop = Math.max(
+              0,
+              lineTop - Math.max(0, (scroller.clientHeight - block.height) / 2)
+            );
+          }
+
+          let startCoords = view.coordsAtPos(from, 1);
+          let endCoords =
+            to === from
+              ? startCoords
+              : (view.coordsAtPos(to, -1) ?? startCoords);
+
+          if (
+            startCoords &&
+            endCoords &&
+            scroller.scrollWidth > scroller.clientWidth + 1
+          ) {
+            const leftEdge = Math.min(startCoords.left, endCoords.left);
+            const rightEdge = Math.max(startCoords.right, endCoords.right);
+            if (leftEdge < scrollerRect.left) {
+              scroller.scrollLeft = Math.max(
+                0,
+                scroller.scrollLeft - (scrollerRect.left - leftEdge) - 16
+              );
+              startCoords = view.coordsAtPos(from, 1);
+              endCoords =
+                to === from
+                  ? startCoords
+                  : (view.coordsAtPos(to, -1) ?? startCoords);
+            } else if (rightEdge > scrollerRect.right) {
+              scroller.scrollLeft += rightEdge - scrollerRect.right + 16;
+              startCoords = view.coordsAtPos(from, 1);
+              endCoords =
+                to === from
+                  ? startCoords
+                  : (view.coordsAtPos(to, -1) ?? startCoords);
+            }
+          }
+
+          if (startCoords && endCoords) {
+            const left = Math.min(startCoords.left, endCoords.left);
+            const top = Math.min(startCoords.top, endCoords.top);
+            const right = Math.max(startCoords.right, endCoords.right);
+            const bottom = Math.max(startCoords.bottom, endCoords.bottom);
+
+            return makeDOMRect(
+              left,
+              top,
+              Math.max(1, right - left),
+              Math.max(1, bottom - top)
+            );
+          }
+
+          if (scrollerRect.width > 0 || scrollerRect.height > 0) {
+            const top = scrollerRect.top + (lineTop - scroller.scrollTop);
+            const height = Math.max(1, block.height || view.defaultLineHeight);
+
+            return makeDOMRect(
+              scrollerRect.left,
+              top,
+              Math.max(1, scrollerRect.width),
+              height
+            );
+          }
+
+          return null;
         },
         update(input) {
           if (applyingCodeMirror) {

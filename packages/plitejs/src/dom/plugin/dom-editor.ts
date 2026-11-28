@@ -1042,6 +1042,21 @@ type EditableRootRevealRegistration = Readonly<{
   revealMounted?: EditableRootReveal;
 }>;
 
+type EditableExternalTextScrollResolution = Readonly<{
+  host: HTMLElement;
+  path: Path;
+  scroll: () => DOMRect | null;
+}>;
+
+type EditableExternalTextScrollHandler = (
+  target: Path | Point | Range
+) => EditableExternalTextScrollResolution | null;
+
+const ELEMENT_TO_EXTERNAL_TEXT_SCROLL = new WeakMap<
+  Element,
+  EditableExternalTextScrollHandler
+>();
+
 const ELEMENT_TO_ROOT_REVEAL = new WeakMap<
   Element,
   EditableRootRevealRegistration
@@ -1126,6 +1141,19 @@ const getScrollTargetRoot = (
   if (hasEditorRuntime(editor)) return getEditorRuntimeRoot(editor);
 
   return null;
+};
+
+export const setEditableExternalTextScroll = (
+  element: Element,
+  handler: EditableExternalTextScrollHandler
+) => {
+  ELEMENT_TO_EXTERNAL_TEXT_SCROLL.set(element, handler);
+
+  return () => {
+    if (ELEMENT_TO_EXTERNAL_TEXT_SCROLL.get(element) === handler) {
+      ELEMENT_TO_EXTERNAL_TEXT_SCROLL.delete(element);
+    }
+  };
 };
 
 export const setEditableRootReveal = (
@@ -2378,16 +2406,66 @@ const DOMEditorImpl: DOMEditorInterface = {
     };
 
     const retryAfterTargetReveal = (view: EditorType) => {
-      if (isStale() || retriedTarget) return;
+      if (isStale() || retriedTarget) return false;
       const paths = resolveCulledPaths(view);
 
-      if (!revealCulledOnView(view, paths) || isStale()) return;
+      if (!revealCulledOnView(view, paths) || isStale()) return false;
       retriedTarget = true;
       cancelRetry = schedulePhase(
         view,
         'dom-editor-scroll-into-view-retry',
         run
       );
+
+      return true;
+    };
+
+    const scrollExternalTextTarget = (
+      view: EditorType,
+      scrollTarget: Path | Point | Range
+    ) => {
+      const editable =
+        EDITOR_TO_ELEMENT.get(view) ??
+        (typeof view.read === 'function' ? DOMEditorImpl.editable(view) : null);
+      const resolve = editable
+        ? ELEMENT_TO_EXTERNAL_TEXT_SCROLL.get(editable)
+        : undefined;
+      const resolved = resolve?.(scrollTarget) ?? null;
+
+      if (!resolved) return false;
+
+      revealInEditableRoot(resolved.host, resolved.path);
+      const revealedRect = resolved.scroll();
+
+      if (isStale()) return true;
+
+      const baseRect =
+        revealedRect && isUsableScrollRect(revealedRect)
+          ? revealedRect
+          : resolved.host.getBoundingClientRect();
+
+      if (!isUsableScrollRect(baseRect)) return true;
+
+      const optionMargin =
+        typeof options === 'object' && options !== null
+          ? resolveScrollMargin(options.scrollMargin)
+          : null;
+
+      scrollRectIntoView({
+        options,
+        rect: toScrollRect(baseRect),
+        scrollMarginTop: PathApi.isPath(scrollTarget)
+          ? Math.max(
+              initialPathElement
+                ? initialScrollMarginTop
+                : readScrollMarginTop(resolved.host),
+              optionMargin?.top ?? 0
+            )
+          : undefined,
+        startElement: resolved.host,
+      });
+
+      return true;
     };
 
     const run = () => {
@@ -2430,6 +2508,7 @@ const DOMEditorImpl: DOMEditorInterface = {
           : null;
 
         if (!element) {
+          if (scrollExternalTextTarget(activeView, target)) return;
           retryAfterTargetReveal(activeView);
 
           return;
@@ -2507,6 +2586,12 @@ const DOMEditorImpl: DOMEditorInterface = {
           : target;
 
       if (!domRange) {
+        if (
+          (PointApi.isPoint(target) || RangeApi.isRange(target)) &&
+          scrollExternalTextTarget(activeView, target)
+        ) {
+          return;
+        }
         retryAfterTargetReveal(activeView);
 
         return;

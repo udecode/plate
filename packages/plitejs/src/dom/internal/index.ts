@@ -41,6 +41,7 @@ export {
   getOrCreateDOMNodeKey,
   hasPointPath,
   isTrackedMutation,
+  setEditableExternalTextScroll,
   setEditableRootReveal,
   setEditorDOMEditableElement,
   setEditorDOMRootElement,

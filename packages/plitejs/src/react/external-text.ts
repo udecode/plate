@@ -103,6 +103,14 @@ export type ExternalTextView<TConfig = undefined> = Readonly<{
    * offset.
    */
   offsetAt?: (input: { edge: 'end' | 'start'; x: number }) => number | null;
+  /**
+   * Reveal `selection` inside any view-owned scroll container without scrolling
+   * outer document ancestors, and return the revealed range's viewport
+   * `DOMRect` (or `null`/`void` to fall back to the host box). The owning
+   * editor performs outer scrolling from that rect so outer `scrollMargin` and
+   * `scrollMode` stay authoritative.
+   */
+  scrollIntoView?: (selection: ExternalTextSelection) => DOMRect | null | void;
   /** Apply patches and canonical state before returning without dispatching an action. */
   update: (input: {
     /** `null` resets from state.text; a list applies exact patches; [] acknowledges. */

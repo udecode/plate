@@ -3167,7 +3167,13 @@ export type EditorLifecycleError<TEditor = Editor> =
   | Readonly<{
       cause: unknown;
       editor: TEditor;
-      phase: 'mount' | 'update' | 'focus' | 'offsetAt' | 'destroy';
+      phase:
+        | 'mount'
+        | 'update'
+        | 'focus'
+        | 'offsetAt'
+        | 'scrollIntoView'
+        | 'destroy';
       source: 'external-text';
     }>
   | Readonly<{

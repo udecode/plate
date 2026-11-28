@@ -64,6 +64,7 @@ import {
   resolveDOMTargetView,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowRecordDOMText,
+  setEditableExternalTextScroll,
 } from '../../dom/internal';
 import {
   focusEditableElement,
@@ -787,6 +788,10 @@ export class EditableDOMRuntime {
 
         this.browserHandleRangeAnchors.current.clear();
         runAllRuntimeSteps([
+          () => {
+            this.disposeExternalTextScroll?.();
+            this.disposeExternalTextScroll = null;
+          },
           () => this.externalText.destroy(),
           () => {
             runAllRuntimeSteps(
@@ -1552,6 +1557,8 @@ export class EditableDOMRuntime {
     this.rootRuntime.releaseDisposable(key);
   }
 
+  private disposeExternalTextScroll: (() => void) | null = null;
+
   private readonly rootChangeListeners = new Set<
     (node: HTMLDivElement | null) => void
   >();
@@ -1569,6 +1576,12 @@ export class EditableDOMRuntime {
 
     this.rootRuntime.setRoot(node);
     if (this.rootRef.current !== previous) {
+      this.disposeExternalTextScroll?.();
+      this.disposeExternalTextScroll = this.rootRef.current
+        ? setEditableExternalTextScroll(this.rootRef.current, (target) =>
+            this.externalText.resolveScrollTarget(target)
+          )
+        : null;
       for (const listener of this.rootChangeListeners) {
         listener(this.rootRef.current);
       }
