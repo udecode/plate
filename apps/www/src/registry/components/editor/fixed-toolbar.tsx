@@ -338,8 +338,10 @@ export function FixedToolbar({
       ref={toolbarRef}
       className={cn(
         'no-scrollbar z-50 w-full shrink-0 justify-between overflow-x-auto rounded-t-lg border-b border-b-border bg-background p-1',
+        // after:self-stretch gives the empty spacer non-zero height so Gecko
+        // includes it in scrollWidth and scrolls the last control past the end stepper.
         hasOverflow &&
-          'after:block after:w-14 after:shrink-0 after:content-[""] pointer-coarse:after:hidden',
+          'after:block after:w-14 after:shrink-0 after:self-stretch after:content-[""] pointer-coarse:after:hidden',
         className
       )}
       data-slot="fixed-toolbar"
