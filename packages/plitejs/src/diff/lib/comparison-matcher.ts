@@ -349,6 +349,15 @@ const propertySimilarity = (
   return setSimilarity(beforeKeys, afterKeys);
 };
 
+const compatibleVoidKind = (
+  before: ComparisonIndexNode,
+  after: ComparisonIndexNode
+) =>
+  before.void === after.void &&
+  (!before.void ||
+    (before.inline && after.inline) ||
+    before.type === after.type);
+
 const candidateScore = (
   before: ComparisonIndexNode,
   after: ComparisonIndexNode,
@@ -356,8 +365,7 @@ const candidateScore = (
   afterTokens: ReadonlySet<string>
 ) => {
   if (before.blockContainer !== after.blockContainer) return 0;
-  if (before.void !== after.void) return 0;
-  if (before.void && before.type !== after.type) return 0;
+  if (!compatibleVoidKind(before, after)) return 0;
   const text = Math.max(
     semanticSimilarity(beforeTokens, afterTokens),
     shortTextSimilarity(before.text, after.text)
@@ -1956,7 +1964,7 @@ export const matchComparison = async (
     if (
       samePath &&
       sameScope(source, samePath) &&
-      (!(source.void || samePath.void) || source.type === samePath.type)
+      compatibleVoidKind(source, samePath)
     ) {
       targetIndexes.add(samePath.index);
     }
