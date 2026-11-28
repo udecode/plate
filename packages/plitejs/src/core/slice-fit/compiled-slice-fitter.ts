@@ -561,6 +561,7 @@ export const compileSliceFitter = <V extends Value>(
       canApplyLocalOpenBlockCandidate,
       createSeeds,
       createStructuralCandidates,
+      getInsertionContent,
       isStructurallyApplicable,
       materializeCandidate,
       preferOpenVariants,
@@ -722,6 +723,7 @@ export const compileSliceFitter = <V extends Value>(
                   if (
                     variant.slice.openStart === inputSlice.openStart &&
                     variant.slice.openStart > 1 &&
+                    !getInsertionContent(variant.slice) &&
                     sameTextPath &&
                     collapsed &&
                     targetText &&

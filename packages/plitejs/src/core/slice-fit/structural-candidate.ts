@@ -865,6 +865,7 @@ export const createStructuralHelpers = <V extends Value>(
     canApplyLocalOpenBlockCandidate,
     createSeeds,
     createStructuralCandidates,
+    getInsertionContent,
     isStructurallyApplicable,
     materializeCandidate,
     preferOpenVariants,
