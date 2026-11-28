@@ -2049,13 +2049,38 @@ function labelsCommand(repoArg, options) {
   if (!options.apply && commands.length > 0) console.log(commands.join('\n'));
 }
 
+function escapeRegExp(value) {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function mentionsOwnHandle(text, login) {
+  if (!login) return false;
+  const prose = text
+    .replaceAll(/```[\s\S]*?```/gu, ' ')
+    .replaceAll(/~~~[\s\S]*?~~~/gu, ' ')
+    .replaceAll(/https?:\/\/\S+/gu, ' ');
+  const handle = escapeRegExp(login);
+  const pattern = new RegExp(
+    `(?:^|[^A-Za-z0-9_-])@?\`?${handle}\`?(?:['\u2019]s)?(?=$|[^A-Za-z0-9_-])`,
+    'iu'
+  );
+  return pattern.test(prose);
+}
+
 function markCommand(options) {
   const [filePath, extra] = options.positional;
   if (!filePath || extra !== undefined) {
     usage('mark takes one draft file path');
   }
   if (!existsSync(filePath)) usage(`draft file not found: ${filePath}`);
-  console.log(marked(readFileSync(filePath, 'utf-8')));
+  const text = readFileSync(filePath, 'utf-8');
+  const login = ghLogin();
+  if (mentionsOwnHandle(text, login)) {
+    refuse(
+      `draft mentions the posting GitHub account (${login}) in third person; write in first person or refer to "above" instead`
+    );
+  }
+  console.log(marked(text));
 }
 
 function shippedCommand(repoArg, options) {
