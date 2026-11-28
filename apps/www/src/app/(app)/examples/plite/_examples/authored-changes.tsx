@@ -278,24 +278,19 @@ const ReviewLeaf = ({ attributes, children, leaf }: RenderLeafProps) => {
 const renderLeaf = (props: RenderLeafProps) => <ReviewLeaf {...props} />;
 
 const ReviewElement = ({
-  authoring,
   external,
   label,
   props: { attributes, element, slots },
 }: {
-  authoring: AuthoredPlugin;
   external?: 'codemirror' | 'textarea';
   label: string;
   props: RenderElementProps;
 }) => {
-  const mode = useEditorSelector((current) =>
-    current.plugin(authoring).read.view()
-  );
   switch (element.type) {
     case 'code': {
       return (
         <div {...attributes} className={splitJoinMark(element)}>
-          {external && !('intent' in mode && mode.intent === 'propose')
+          {external
             ? external === 'codemirror'
               ? slots.externalText({
                   adapter: codeMirrorAdapter,
@@ -359,24 +354,17 @@ const ReviewElement = ({
 };
 
 const ReviewEditable = ({
-  authoring,
   external,
   label,
 }: {
-  authoring: AuthoredPlugin;
   external?: 'codemirror' | 'textarea';
   label: string;
 }) => {
   const renderElement = useCallback(
     (props: RenderElementProps) => (
-      <ReviewElement
-        authoring={authoring}
-        external={external}
-        label={label}
-        props={props}
-      />
+      <ReviewElement external={external} label={label} props={props} />
     ),
-    [authoring, external, label]
+    [external, label]
   );
 
   return (
@@ -465,7 +453,7 @@ const ReviewSurface = ({
           Redo
         </Button>
       </div>
-      <ReviewEditable authoring={authoring} external={external} label={label} />
+      <ReviewEditable external={external} label={label} />
     </div>
   );
 };
@@ -730,7 +718,7 @@ const AuthoredChangesDocument = ({
                       readOnly
                       root={sample === 'named-root' ? 'notes' : undefined}
                     >
-                      <ReviewEditable authoring={authoring} label={label} />
+                      <ReviewEditable label={label} />
                     </EditorRoot>
                   </section>
                 );

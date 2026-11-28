@@ -103,6 +103,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-code-block-codemirror-fallback",
+      "href": "/registry/changelog/2026-11-28-code-block-codemirror-fallback.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Use slots.externalText fallback in CodeBlockCodeMirrorElement",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["code-block-codemirror"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-code-block-suggesting",
       "href": "/registry/changelog/2026-11-28-code-block-suggesting.json",
       "status": "draft",

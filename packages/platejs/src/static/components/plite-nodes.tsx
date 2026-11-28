@@ -20,6 +20,7 @@ import type {
 } from '../../lib';
 import type { InternalPluginDefinitionOf } from '../../lib/plugin/pluginDefinitionLookup.internal';
 import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { EditableElementSlots } from '../internal/plite-react';
 
 type NodeAttributeProps = {
   attributes: UnknownObject & {
@@ -69,9 +70,11 @@ type ElementRenderProps<
   N extends Element = Element,
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > = EditorNodeProps<C> &
-  RenderElementProps<N> & {
+  Omit<RenderElementProps<N>, 'slots'> & {
     attributes: UnknownObject;
     path: Path;
+    slots: Omit<EditableElementSlots, 'contentRoot'> &
+      Pick<RenderElementProps<N>['slots'], 'contentRoot'>;
   };
 
 /** Props for the static element component owned by a plugin descriptor. */

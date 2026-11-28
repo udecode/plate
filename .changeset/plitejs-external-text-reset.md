@@ -4,3 +4,4 @@
 
 - Remove `ExternalTextDispatchResult`; external-text `dispatch`, `select`, `navigateOut`, and `deleteOut` now return `void` and synchronously reset the view (`changes: null`) when rejected or stale.
 - Reset active external-text compositions (`changes: null`) when the editor or block becomes read-only, and reset on refused `deleteOut` without moving focus.
+- Add `ExternalTextOptions.fallback` so `slots.externalText` falls back automatically to native children in Suggesting mode, when pending authored changes touch the block, or when the block holds multiple text leaves, while preserving read-only external views in authored previews and handing focus cleanly across mode swaps.

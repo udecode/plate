@@ -2144,6 +2144,13 @@ export const createAuthoredPlugin = (
       );
 
       const stopAuthoredRuntime = registerAuthoredRuntime(owner, {
+        hasChangesAt: (view, _root, path) =>
+          placeIds(
+            view,
+            changesOf(view, storedValue(owner)),
+            path,
+            viewPlacesOf(view)
+          ).length > 0,
         mapToView: (view, root, value) => {
           const preview = previewModeOf(view);
 

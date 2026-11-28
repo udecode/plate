@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-28-code-block-codemirror-fallback",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-28-code-block-codemirror-fallback.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Use slots.externalText fallback in CodeBlockCodeMirrorElement",
+  "targets": [
+    {
+      "name": "code-block-codemirror",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-codemirror.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-28-code-block-codemirror-slots-externaltext-fallback-codeblockcodemirrorelement-1771e88f",
+      "kind": "behavior",
+      "summary": "Use slots.externalText fallback in CodeBlockCodeMirrorElement",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["code-block-codemirror"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-code-block-codemirror-fallback",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

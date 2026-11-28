@@ -313,6 +313,7 @@
       "2026-08-17-flat-editor-registry"
     ],
     "code-block-codemirror": [
+      "2026-11-28-code-block-codemirror-fallback",
       "2026-11-28-code-block-suggesting",
       "2026-11-28-code-block-ui-split",
       "2026-11-24-editor-primary-color",

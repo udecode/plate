@@ -493,6 +493,11 @@ function BaseElementStatic({
         />
       );
     },
+    externalText: ({ fallback }) => {
+      const fallbackChildren = renderChildren();
+
+      return fallback ? fallback(fallbackChildren) : fallbackChildren;
+    },
   } satisfies RenderElementSlots;
 
   if (schema.isVoid(element)) {

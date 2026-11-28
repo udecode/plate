@@ -430,6 +430,9 @@ export class ExternalTextRuntime {
         throw new Error('An external text view offsetAt must be a function.');
       }
     });
+    if (entry.view && !entry.invalid) {
+      this.focusSelection();
+    }
     return {
       destroy: () => this.remove(entry),
       update: (nextConfig: TConfig) => {
@@ -669,6 +672,25 @@ export class ExternalTextRuntime {
     this.invalidateProjections();
     this.clearBackwardExit();
     for (const entry of [...this.entries.values()]) this.remove(entry);
+  }
+
+  handOffFocusAfterUnmount(host: HTMLElement) {
+    const document = host.ownerDocument;
+    this.afterReactCommit('external-text-unmount-focus', () => {
+      if (!this.runtime.connected) return;
+      const root = this.runtime.rootElement;
+      if (!root?.isConnected) return;
+      const settled = focusedElementOnPage(root);
+      if (
+        settled &&
+        settled !== document.body &&
+        settled !== root &&
+        !containsShadowAware(root, settled)
+      ) {
+        return;
+      }
+      this.runtime.focusTarget();
+    });
   }
 
   private clearBackwardExit() {

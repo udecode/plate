@@ -57,7 +57,7 @@ import {
   findMountedEditableDOMRuntime,
   type NodeSelectionFocus,
 } from '../editable/editable-dom-runtime';
-import { assertExternalTextElement } from '../editable/external-text-binding';
+import { assertExternalTextSchema } from '../editable/external-text-binding';
 import {
   createViewHandlerBinder,
   isDOMHandler,
@@ -406,8 +406,9 @@ const createEditableElementSlots = <TElement extends ElementNode = ElementNode>(
       adapter,
       ariaLabel,
       config,
+      fallback,
     }: ExternalTextOptions<TConfig>) => {
-      assertExternalTextElement(editor, props.element);
+      assertExternalTextSchema(editor, props.element);
       if (!ariaLabel.trim()) {
         throw new Error('externalText requires a nonempty ariaLabel.');
       }
@@ -417,7 +418,20 @@ const createEditableElementSlots = <TElement extends ElementNode = ElementNode>(
           ariaLabel={ariaLabel}
           config={config as TConfig}
           elementKey={props.elementKey}
-          elementPath={props.ownerPath}
+          fallback={fallback}
+          renderFallbackChildren={(childKeys) =>
+            childKeys.map((childKey) => (
+              <EditableDescendantNode
+                key={childKey}
+                nodeKey={childKey}
+                renderElement={props.renderElement}
+                renderLeaf={props.renderLeaf}
+                renderPlaceholder={props.renderPlaceholder}
+                renderText={props.renderText}
+                renderVoid={props.renderVoid}
+              />
+            ))
+          }
         />
       );
     },

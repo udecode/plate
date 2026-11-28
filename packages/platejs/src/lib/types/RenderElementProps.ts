@@ -11,6 +11,12 @@ export type RenderElementSlots<N extends Element = Element> = {
   children: (options?: any) => any;
   contentBoundary: (props: any) => any;
   contentRoot: (slot: ElementContentRootSlot<N>, options?: any) => any;
+  externalText: (options: {
+    adapter: any;
+    ariaLabel: string;
+    config?: any;
+    fallback?: (children: any) => any;
+  }) => any;
 };
 
 export type RenderElementProps<N extends Element = Element> = {

@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type { DecorationSlice } from './decoration-source';
 
 /** An exact replacement in the observed text's UTF-16 before coordinates. */
@@ -125,6 +127,8 @@ export type ExternalTextAdapter<TConfig = undefined> = Readonly<{
 export type ExternalTextOptions<TConfig = undefined> = Readonly<{
   adapter: ExternalTextAdapter<TConfig>;
   ariaLabel: string;
+  /** Wrap native children when the block cannot mount an external view, such as in Suggesting mode, with pending authored changes, with multiple text leaves, or in static rendering. */
+  fallback?: (children: ReactNode) => ReactNode;
 }> &
   (undefined extends TConfig
     ? Readonly<{ config?: TConfig }>

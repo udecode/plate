@@ -36,7 +36,7 @@ export const failTextProjectionConflict: () => never = () => {
   );
 };
 
-export const assertExternalTextElement = (
+export const assertExternalTextSchema = (
   editor: ReactRuntimeEditor,
   element: Element
 ) => {
@@ -51,9 +51,7 @@ export const assertExternalTextElement = (
     content.min !== 1 ||
     facts.behavior.void ||
     facts.behavior.inline ||
-    facts.behavior.atom ||
-    element.children.length !== 1 ||
-    !TextApi.isText(element.children[0])
+    facts.behavior.atom
   ) {
     throw new Error(
       'externalText requires a nonvoid text-only block with min 1 holding exactly one Text. Render rich or partially marked children natively.'
@@ -74,7 +72,8 @@ export const readExternalTextBinding = (
   if (!path) return null;
   const element = editor.read.nodes.get(path)?.[0];
   if (!NodeApi.isElement(element)) return null;
-  assertExternalTextElement(editor, element);
+  assertExternalTextSchema(editor, element);
+  if (element.children.length !== 1) return null;
   const textPath = [...path, 0] as Path;
   const textKey = snapshot.index.keyAt(textPath);
   if (!textKey) return null;

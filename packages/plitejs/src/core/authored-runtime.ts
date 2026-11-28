@@ -33,6 +33,8 @@ export type StoredTarget =
   | Readonly<{ kind: 'unmapped' }>;
 
 type AuthoredRuntime = {
+  /** Whether any pending authored change touches `path` in `root` as `view` reads it. */
+  hasChangesAt: (view: Editor, root: string, path: Path) => boolean;
   /** A stored location of `root` as `view` reads it, or null when it reads none of it. */
   mapToView: <T extends AuthoredLocation>(
     view: Editor,
@@ -81,6 +83,17 @@ export const mapToAuthoredView = <T extends AuthoredLocation>(
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
 
   return installed ? installed.mapToView(view, root, value) : value;
+};
+
+export const hasAuthoredRuntime = (view: Editor) =>
+  AUTHORED_RUNTIMES.has(getEditorRuntimeOwner(view));
+
+export const hasAuthoredChangesAt = (view: Editor, path: Path): boolean => {
+  const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+  return installed
+    ? installed.hasChangesAt(view, toInternalRoot(view.read.view.root()), path)
+    : false;
 };
 
 export const readAuthoredView = (view: Editor) =>
