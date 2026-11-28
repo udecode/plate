@@ -183,6 +183,7 @@ jobs:
         if: ${{ steps.release_channel.outputs.channel == 'beta' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
           INPUT_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
@@ -244,6 +245,7 @@ jobs:
         if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_plan.outputs.action == 'version' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
           TARGET_SHA: ${{ steps.beta_plan.outputs.target_sha }}
           PUBLISHED_VERSION: ${{ steps.beta_plan.outputs.published_version }}
           ALLOW_SYNTHETIC: ${{ steps.beta_plan.outputs.allow_synthetic }}
@@ -283,9 +285,10 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
           RELEASE_PR: ${{ steps.changesets.outputs.pullRequestNumber }}
         run: |
-          HEAD_REF="$(gh pr view "$RELEASE_PR" --json headRefName --jq .headRefName)"
+          HEAD_REF="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}" --jq .head.ref)"
 
-          gh pr checkout "$RELEASE_PR"
+          git fetch origin "refs/heads/${HEAD_REF}:refs/remotes/origin/${HEAD_REF}"
+          git checkout -B "$HEAD_REF" "origin/${HEAD_REF}"
           node tooling/scripts/sync-version-package-releases.mjs --pr "$RELEASE_PR" --from v49
 
           if [[ -z "$(git status --porcelain --untracked-files=all -- apps/www/src/generated/release-index.json)" ]]; then
@@ -413,8 +416,12 @@ jobs:
             exit 1
           fi
 
-          gh pr comment "$RELEASE_PR" --body "Merging because PR #${SOURCE_PR} checked auto release."
-          gh pr merge "$RELEASE_PR" --squash --delete-branch --admin
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${RELEASE_PR}/comments" \
+            -f body="Merging because PR #${SOURCE_PR} checked auto release."
+          HEAD_REF="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}" --jq .head.ref)"
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}/merge" \
+            -f merge_method=squash
+          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" || true
 
       - name: 🤖 Merge beta Version Packages PR
         if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_plan.outputs.auto_merge == 'true' && steps.beta_version.outputs.pullRequestNumber != '' }}
@@ -430,14 +437,20 @@ jobs:
             exit 1
           fi
 
-          gh pr merge "$RELEASE_PR" \
-            --repo "$GITHUB_REPOSITORY" \
-            --merge \
-            --delete-branch \
-            --admin \
-            --match-head-commit "$HEAD_SHA" \
-            --subject "[Release] Version packages (beta)" \
-            --body "$(printf 'Beta-Release: %s\nGreen-Tip: %s\n' "$RELEASE_MODE" "$TARGET_SHA")"
+          for attempt in 1 2 3 4; do
+            if gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}/merge" \
+              -f merge_method=merge \
+              -f sha="$HEAD_SHA" \
+              -f commit_title="[Release] Version packages (beta)" \
+              -f commit_message="$(printf 'Beta-Release: %s\nGreen-Tip: %s' "$RELEASE_MODE" "$TARGET_SHA")"; then
+              break
+            fi
+            if [[ "$attempt" -eq 4 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
+          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/changeset-release/next" || true
 
   sync-release-artifacts:
     name: Sync registry and templates after publish

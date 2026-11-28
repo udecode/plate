@@ -145,23 +145,23 @@ export const published = (runner) => {
   return { version, at: facts.time[version] };
 };
 
-export const versionPr = (runner, repo = REPO) =>
-  JSON.parse(
+export const versionPr = (runner, repo = REPO) => {
+  const [owner] = repo.split('/');
+  const pulls = JSON.parse(
     runner.out('gh', [
-      'pr',
-      'list',
-      '--repo',
-      repo,
-      '--base',
-      'next',
-      '--head',
-      VERSION_BRANCH,
-      '--state',
-      'open',
-      '--json',
-      'number,url,headRefOid,body',
+      'api',
+      `repos/${repo}/pulls?state=open&base=next&head=${encodeURIComponent(`${owner}:${VERSION_BRANCH}`)}`,
     ])
-  )[0] ?? null;
+  );
+  const pr = Array.isArray(pulls) ? pulls[0] : null;
+  if (!pr) return null;
+  return {
+    body: pr.body ?? '',
+    headRefOid: pr.head?.sha ?? '',
+    number: pr.number,
+    url: pr.html_url ?? '',
+  };
+};
 
 export const findLatestAutoRelease = (releases) => {
   const auto = (Array.isArray(releases) ? releases : [])
@@ -593,20 +593,24 @@ const ship = async (args) => {
       return 0;
     }
     runner.out('gh', [
-      'pr',
-      'merge',
-      String(pr.number),
-      '--repo',
-      REPO,
-      '--merge',
-      '--delete-branch',
-      '--admin',
-      '--match-head-commit',
-      pr.headRefOid,
-      '--subject',
-      '[Release] Version packages (beta)',
-      '--body',
-      `Beta-Release: ${releaseMode}\nGreen-Tip: ${green}`,
+      'api',
+      '--method',
+      'PUT',
+      `repos/${REPO}/pulls/${pr.number}/merge`,
+      '-f',
+      'merge_method=merge',
+      '-f',
+      `sha=${pr.headRefOid}`,
+      '-f',
+      'commit_title=[Release] Version packages (beta)',
+      '-f',
+      `commit_message=Beta-Release: ${releaseMode}\nGreen-Tip: ${green}`,
+    ]);
+    runner.sh('gh', [
+      'api',
+      '--method',
+      'DELETE',
+      `repos/${REPO}/git/refs/heads/${VERSION_BRANCH}`,
     ]);
     console.info(
       `Merged ${pr.url}, which publishes ${tagOf(version)} from green tip ${green.slice(0, 10)} (${releaseMode}).`

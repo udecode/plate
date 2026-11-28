@@ -482,9 +482,11 @@ export function runBetaVersion({
   );
 
   runner.git('checkout', '-B', VERSION_BRANCH);
+  const versionEnv =
+    !env.GITHUB_TOKEN && token ? { ...env, GITHUB_TOKEN: token } : env;
   const versioned = runStreaming('pnpm', ['ci:version'], {
     cwd: runner.cwd,
-    env,
+    env: versionEnv,
   });
   if (versioned.status !== 0) return versioned.status ?? 1;
 
@@ -543,34 +545,37 @@ export function runBetaVersion({
   if (existingPr) {
     prNumber = String(existingPr.number);
     runner.out('gh', [
-      'pr',
-      'edit',
-      prNumber,
-      '--repo',
-      repo,
-      '--title',
-      prTitle,
-      '--body-file',
-      bodyFile,
+      'api',
+      '--method',
+      'PATCH',
+      `repos/${repo}/pulls/${prNumber}`,
+      '-f',
+      `title=${prTitle}`,
+      '-F',
+      `body=@${bodyFile}`,
     ]);
   } else {
-    const createdUrl = runner.out('gh', [
-      'pr',
-      'create',
-      '--repo',
-      repo,
-      '--base',
-      'next',
-      '--head',
-      VERSION_BRANCH,
-      '--title',
-      prTitle,
-      '--body-file',
-      bodyFile,
-    ]);
-    prNumber = /(\d+)\s*$/u.exec(createdUrl)?.[1] ?? '';
-    if (!prNumber) {
-      throw new Error(`Could not parse PR number from: ${createdUrl}`);
+    const created = JSON.parse(
+      runner.out('gh', [
+        'api',
+        '--method',
+        'POST',
+        `repos/${repo}/pulls`,
+        '-f',
+        'base=next',
+        '-f',
+        `head=${VERSION_BRANCH}`,
+        '-f',
+        `title=${prTitle}`,
+        '-F',
+        `body=@${bodyFile}`,
+      ])
+    );
+    prNumber = String(created?.number ?? '');
+    if (!/^\d+$/u.test(prNumber)) {
+      throw new Error(
+        `Could not parse PR number from: ${JSON.stringify(created)}`
+      );
     }
   }
 
