@@ -188,20 +188,23 @@ slice, `ContentSlice.empty` for the frozen empty slice, and
 `ContentSlice.withContent(slice, content, { open })` when a codec or plugin
 rewrites content while either preserving or closing its boundaries.
 
-For ordinary closed application content, skip the transport wrapper.
+For ordinary closed application content, wrap the nodes with
+`ContentSlice.closed(...)`.
 
 ```ts
-editor.update.fragment.replace([
-  { type: "paragraph", children: [{ text: "Closed content" }] },
-]);
+editor.update.slice.replace(
+  ContentSlice.closed([
+    { type: "paragraph", children: [{ text: "Closed content" }] },
+  ])
+);
 ```
 
 `state.slice.fit(slice, options?)` previews canonical fitting without running
 replacement command handlers or the paste landing read. Editor-level code can
 call `editor.read.slice.fit(...)`; it returns `false` or a frozen
-`TransactionSpec` without publishing. Callback `tx.slice.replace` and
-`tx.fragment.replace` also bypass command policy. Use the one-shot update
-methods when installed paste policy must run.
+`TransactionSpec` without publishing. Callback `tx.slice.replace` also bypasses
+command policy. Use the one-shot `editor.update.slice.replace` method when
+installed paste policy must run.
 
 Detached structures use the same compiled grammar without pretending to be in
 the live document.

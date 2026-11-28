@@ -1,4 +1,5 @@
 import {
+  ContentSlice,
   type Descendant,
   type EditorTransactionSpecBuilder,
   type Element,
@@ -775,8 +776,8 @@ export const BaseLinkPlugin = definePlugin('link', {
 
           if (!leaf) return undefined;
 
-          const inserted = tx.fragment.replace(
-            [
+          const inserted = tx.slice.replace(
+            ContentSlice.closed([
               {
                 children: [
                   { ...leaf[0], text: nextText?.length ? nextText : url },
@@ -787,7 +788,7 @@ export const BaseLinkPlugin = definePlugin('link', {
                 type,
                 url,
               },
-            ],
+            ]),
             at === undefined ? undefined : { at: targetLocation }
           );
 
@@ -1123,7 +1124,9 @@ const pasteAutolinkRule = (
           }
         }
 
-        return tx.fragment.replace([linkNode]) ? undefined : decline();
+        return tx.slice.replace(ContentSlice.closed([linkNode]))
+          ? undefined
+          : decline();
       }
 
       return tx.link.upsert({ text: match.label, url: match.url })
@@ -1266,7 +1269,7 @@ export const LinkRules = {
 
         tx.fragment.delete({ at: match.range });
 
-        if (!tx.fragment.replace([linkNode])) {
+        if (!tx.slice.replace(ContentSlice.closed([linkNode]))) {
           return decline();
         }
 

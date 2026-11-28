@@ -1717,11 +1717,6 @@ export type EditorTransactionFragmentApi<V extends Value = Value> =
     delete: (
       options?: WithTextTarget<EditorFragmentDeletionOptions, DescendantIn<V>>
     ) => void;
-    /** Fit and replace known-closed content as one canonical closed slice. */
-    replace: (
-      content: ReadonlyArray<DescendantIn<V>>,
-      options?: WithTextTarget<TextInsertFragmentOptions, DescendantIn<V>>
-    ) => boolean;
   };
 
 export type EditorTransactionSliceApi<V extends Value = Value> = Pick<
@@ -2203,7 +2198,7 @@ export type EditorCoreUpdateMethods<
     Pick<EditorTransactionPluginsApi, 'reconfigure'>
   >;
   fragment: EditorDirectMethods<
-    Pick<EditorTransactionFragmentApi<V>, 'delete' | 'replace'>
+    Pick<EditorTransactionFragmentApi<V>, 'delete'>
   >;
   marks: EditorDirectMethods<
     Pick<EditorTransactionMarksApi<V>, 'add' | 'remove' | 'set' | 'toggle'>
@@ -2982,6 +2977,7 @@ export type EditorCorrectionTransaction<
   | 'nodes'
   | 'schema'
   | 'selection'
+  | 'slice'
   | 'tags'
   | 'text'
 > &

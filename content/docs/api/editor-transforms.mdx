@@ -378,29 +378,6 @@ Options:
 - `at?: NodeTarget`: Location or live descendant to delete. Defaults to the transaction target.
 - `direction?: 'forward' | 'backward'`: Direction used for collapsed deletion.
 
-#### `tx.fragment.replace(content, options?)`
-
-Fit and replace known-closed content at `options.at` or the transaction target.
-The method returns `false` without mutating when the target cannot be resolved,
-is a protected void, or the content cannot fit the compiled schema.
-
-```typescript
-editor.update((tx) => {
-  tx.fragment.replace([
-    {
-      type: "paragraph",
-      children: [{ text: "Imported paragraph" }],
-    },
-  ]);
-});
-```
-
-Options:
-
-- `at?: NodeTarget`: Replacement range, point, path, or live descendant.
-- `hanging?: boolean`: Preserve hanging range edges instead of un-hanging first.
-- `voids?: boolean`: Allow replacement inside void elements.
-
 ## Slice methods
 
 Within a callback transaction, use `tx.slice` to fit parsed or imported content
@@ -425,10 +402,9 @@ Options:
 - `hanging?: boolean`: Preserve hanging range edges instead of un-hanging first.
 - `voids?: boolean`: Allow replacement inside void elements.
 
-The one-shot `editor.update.slice.replace` and `editor.update.fragment.replace`
-methods run command handlers and the
+The one-shot `editor.update.slice.replace` method runs command handlers and the
 [paste landing read](/docs/api/core/plate-plugin).
-Their callback transaction forms fit content directly and bypass that command
+Its callback transaction form fits content directly and bypasses that command
 policy, as does `editor.read.slice.fit`.
 
 ## Text methods

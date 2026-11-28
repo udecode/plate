@@ -1,4 +1,5 @@
 import {
+  ContentSlice,
   defineEditorSchema,
   definePlugin,
   type Editor,
@@ -389,7 +390,7 @@ const RichTextPlugin = definePlugin('richtext', {
       const fragment = normalizeRichTextHtmlFragment(deserialize(parsed.body));
 
       return state.transaction((tx) => {
-        tx.fragment.replace(fragment);
+        tx.slice.replace(ContentSlice.closed(fragment));
       });
     }),
     around(editorCommands.insertBreak, ({ state, next }) => {

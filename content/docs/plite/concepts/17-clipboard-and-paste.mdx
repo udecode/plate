@@ -133,19 +133,21 @@ Add a mapping or format for content the current formats cannot represent. See
 [DOM](../libraries/plite-dom#datatransfer-formats) for the format
 contract.
 
-## Fragment and slice replacement
+## Slice replacement
 
-Use `tx.fragment.replace(...)` for known-closed content. The compiled schema
-fits the content at the actual target.
+Use `tx.slice.replace(ContentSlice.closed(...))` for known-closed content. The
+compiled schema fits the content at the actual target.
 
 ```ts
 editor.update((tx) => {
-  tx.fragment.replace([
-    {
-      type: "paragraph",
-      children: [{ text: "Pasted paragraph" }],
-    },
-  ]);
+  tx.slice.replace(
+    ContentSlice.closed([
+      {
+        type: "paragraph",
+        children: [{ text: "Pasted paragraph" }],
+      },
+    ])
+  );
 });
 ```
 

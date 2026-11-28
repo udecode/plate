@@ -44,12 +44,12 @@ Use `defineEditorSchema`, `element`, `schema`, and `property` for declarative do
 
 Declared schemas reject unknown vocabulary by default. Set `unknown: 'preserve'` only when the application intentionally carries undeclared elements and properties; an unknown element must also be admitted by its parent's compiled content grammar.
 
-Closed application content uses `fragment.replace`. Parsed and clipboard content uses `ContentSlice` so structural openness survives fitting.
+Use `ContentSlice.closed(...)` with `slice.replace` for closed application content, or a parsed `ContentSlice` so structural openness survives fitting.
 
 ```ts
-editor.update.fragment.replace([
-  { type: 'paragraph', children: [{ text: 'Hello' }] },
-]);
+editor.update.slice.replace(
+  ContentSlice.closed([{ type: 'paragraph', children: [{ text: 'Hello' }] }])
+);
 ```
 
 Persist state fields and shared effects through `EditorValuePersistence`. Its `decode` and `encode` functions map live and JSON values; `version` and `legacyDecoders` own stored envelope history. Primitive mappings use `valueCodecs`. Install each standalone effect descriptor once through a plugin's `effectTypes` resource.

@@ -10342,17 +10342,6 @@ export const getUpdateView = <
               });
             }
           ),
-          replace: defineSemanticUpdateMethod<
-            EditorTransactionFragmentApi<V>['replace']
-          >(
-            (content, options) =>
-              tx.slice.replace(ContentSlice.closed<V>(content), options),
-            (command, [content, options]) =>
-              command(editorCommands.replaceSlice, {
-                options,
-                slice: ContentSlice.closed(content),
-              })
-          ),
         }
       )
     ),

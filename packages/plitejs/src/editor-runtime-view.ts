@@ -1136,13 +1136,6 @@ const withViewTransaction = <V extends Value>(
       transaction.fragment.delete(options);
     });
   };
-  const replaceViewFragment: typeof transaction.fragment.replace = (
-    content,
-    options
-  ) =>
-    runImplicitSelectionMutation(options, () =>
-      transaction.fragment.replace(content, options)
-    ) ?? false;
 
   const viewTransaction = Object.freeze<EditorUpdateTransaction<V, any>>({
     ...state,
@@ -1195,7 +1188,6 @@ const withViewTransaction = <V extends Value>(
         (...args: Parameters<typeof state.fragment>) => state.fragment(...args),
         {
           delete: deleteViewFragment,
-          replace: replaceViewFragment,
         }
       )
     ),

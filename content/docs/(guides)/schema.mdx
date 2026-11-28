@@ -128,8 +128,7 @@ Use `editor.read.schema.create(...)` to construct valid nodes and `isMarkableVoi
 | --- | --- |
 | Complete document snapshot | `tx.value.replace(...)` |
 | Targeted named-root change | `tx.roots.create`, `fork`, `replace`, or `delete` |
-| Closed decoded nodes | `tx.fragment.replace(...)` |
-| Open clipboard or transport content | `ContentSlice` and `tx.slice.replace(...)` |
+| Closed or open slice content | `ContentSlice` (`ContentSlice.closed(...)`) and `tx.slice.replace(...)` |
 | Detached fitting preview | `state.slice.fitContent(...)` |
 
 A `ContentSlice` preserves open boundaries and detached-root payloads. Generic validation checks its JSON shape and open depths; fitting checks the target grammar and may wrap or reject content according to that grammar. The preview does not commit. Publication fits at the actual transaction target.

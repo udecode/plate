@@ -415,21 +415,23 @@ Paste results do not name the format that handled a paste. When a source
 keeps losing content, add the missing mapping: an HTML rule in the owning
 plugin's `formats`, or a format for that MIME type.
 
-## Fragment and slice replacement
+## Slice replacement
 
-Use `tx.fragment.replace(...)` to fit known-closed content inside an existing
-transaction. It bypasses paste command policy. Use the one-shot
-`editor.update.fragment.replace(...)` when installed List or other paste policy
-must run.
+Use `tx.slice.replace(ContentSlice.closed(...))` to fit known-closed content
+inside an existing transaction. It bypasses paste command policy. Use the
+one-shot `editor.update.slice.replace(...)` when installed List or other paste
+policy must run.
 
 ```ts
 editor.update((tx) => {
-  tx.fragment.replace([
-    {
-      type: "paragraph",
-      children: [{ text: "Pasted paragraph" }],
-    },
-  ]);
+  tx.slice.replace(
+    ContentSlice.closed([
+      {
+        type: "paragraph",
+        children: [{ text: "Pasted paragraph" }],
+      },
+    ])
+  );
 });
 ```
 

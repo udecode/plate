@@ -334,15 +334,17 @@ Paste 结果不会指明处理 paste 的 format。某个 source 持续丢失内�
 mapping：在所属 plugin 的 `formats` 中添加 HTML rule，或为该 MIME type 添加
 format。
 
-## Fragment 与 slice replacement
+## Slice replacement
 
-在已有事务中直接适配已知闭合内容时，使用 `tx.fragment.replace`。它不运行粘贴命令策略。需要运行 List 等插件的粘贴策略时，使用单次 `editor.update.fragment.replace(...)`。
+在已有事务中直接适配已知闭合内容时，使用 `tx.slice.replace(ContentSlice.closed(...))`。它不运行粘贴命令策略。需要运行 List 等插件的粘贴策略时，使用单次 `editor.update.slice.replace(...)`。
 
 ```ts
 editor.update((tx) => {
-  tx.fragment.replace([
-    { type: 'paragraph', children: [{ text: 'Pasted paragraph' }] },
-  ]);
+  tx.slice.replace(
+    ContentSlice.closed([
+      { type: 'paragraph', children: [{ text: 'Pasted paragraph' }] },
+    ])
+  );
 });
 ```
 

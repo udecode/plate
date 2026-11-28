@@ -18,8 +18,7 @@ and unknown vocabulary by default; a raw editor without one stays permissive.
 | Validate closed children                 | `editor.read.schema.assertFragment(...)`   | compiled schema                         |
 | Import a complete document snapshot      | `tx.value.replace(...)`                    | transaction fitter                      |
 | Change one named root                    | `tx.roots.*`                               | transaction fitter                      |
-| Insert closed application content        | `tx.fragment.replace(...)`                 | transaction fitter                      |
-| Preserve open transport boundaries       | `ContentSlice` and `tx.slice.replace(...)` | slice fitter                            |
+| Fit closed or open content               | `ContentSlice` (`ContentSlice.closed(...)`) and `tx.slice.replace(...)` | slice fitter                            |
 | Fit content under a detached parent      | `state.slice.fitContent(...)`              | read-only slice service                 |
 | Replace a schema at runtime              | `tx.plugins.reconfigure(...)`           | atomic plugin transaction            |
 
@@ -356,16 +355,19 @@ atomically.
 open depths. Schema vocabulary and grammar are checked when the slice is fitted
 against an editor state. See [Clipboard And Paste](17-clipboard-and-paste).
 
-## Fragment and slice fitting
+## Slice fitting
 
-Use the smallest surface that preserves the information you have.
+Use `ContentSlice.closed(...)` for closed content and open `ContentSlice`
+values when edge context must survive fitting.
 
 ```ts
 import { ContentSlice } from "plitejs";
 
-editor.update.fragment.replace([
-  { type: "paragraph", children: [{ text: "Closed content" }] },
-]);
+editor.update.slice.replace(
+  ContentSlice.closed([
+    { type: "paragraph", children: [{ text: "Closed content" }] },
+  ])
+);
 
 const openSlice = ContentSlice.fromJSON({
   content: decodedContent,
@@ -376,9 +378,9 @@ const openSlice = ContentSlice.fromJSON({
 editor.update.slice.replace(openSlice);
 ```
 
-`fragment.replace` is the ordinary closed-content API. `slice.replace` keeps
-open edge context from HTML, clipboard, drag, or another transport. Both fit at
-the actual target and publish at most one canonical transaction.
+`slice.replace` fits closed content (`ContentSlice.closed(...)`) and open edge
+context from HTML, clipboard, drag, or another transport at the actual target
+and publishes at most one canonical transaction.
 
 Use `state.slice.fit(slice, options?)` to build a `TransactionSpec` without
 publishing. Use `state.slice.fitContent(slice, { parent, root? })` when a
@@ -407,7 +409,7 @@ endnote: {
   an empty default block. They never land above the block that receives the
   rest, or above an empty block the root's schema requires at its place, such
   as a required title. The rest lands at the target, and the caret ends after
-  it. This covers paste, `fragment.replace`, `slice.replace` and
+  it. This covers paste, `slice.replace` and
   `tx.slice.replace`, which writes the end matter at the root's end even when
   it passes `at`.
 - When that root does not accept the element as a direct child, the whole

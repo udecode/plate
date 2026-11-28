@@ -140,8 +140,7 @@ list.read.isActive({ style: 'upper-roman', type: 'numbered' });
 
 ## 粘贴列表
 
-原生粘贴与单次 `editor.update.slice.replace`、
-`editor.update.fragment.replace` 会应用 List 的深度、编号和空目标规则。
+原生粘贴与单次 `editor.update.slice.replace` 会应用 List 的深度、编号和空目标规则。
 回调事务中的替换与独立适配不运行这些命令策略。
 
 光标位于空段落或标题中，且目标能容纳完整列表项时，复制文本中 schema 允许的属性会保留。

@@ -1,4 +1,5 @@
 import {
+  ContentSlice,
   type Editor as CoreEditor,
   createEditor,
   defineEditorSchema,
@@ -964,7 +965,7 @@ const insertFragmentText = (peer: ExamplePeer, tx: PeerCommandTx) => {
     anchor: { path: entry.path, offset: entry.text.length },
     focus: { path: entry.path, offset: entry.text.length },
   });
-  tx.fragment.replace([{ text: `${peer.name} fragment` }]);
+  tx.slice.replace(ContentSlice.closed([{ text: `${peer.name} fragment` }]));
 };
 
 const moveFirstBlockAfterSecond = (tx: PeerCommandTx) => {

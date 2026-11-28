@@ -1,4 +1,4 @@
-import { type Descendant, definePlugin, schema } from 'plitejs';
+import { ContentSlice, type Descendant, definePlugin, schema } from 'plitejs';
 import { domCommands } from 'plitejs/dom';
 import { jsx } from 'plitejs/hyperscript';
 
@@ -709,7 +709,7 @@ export const html = () =>
         ).filter(isDescendant);
 
         return state.transaction((tx) => {
-          tx.fragment.replace(fragment);
+          tx.slice.replace(ContentSlice.closed(fragment));
         });
       }),
     ],

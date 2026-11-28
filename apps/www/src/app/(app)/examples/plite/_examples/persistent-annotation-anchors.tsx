@@ -1,4 +1,5 @@
 import {
+  ContentSlice,
   type Anchor,
   type createEditor,
   type Path,
@@ -361,16 +362,18 @@ const AnchoredProjectionContent = ({
                 anchor: at,
                 focus: at,
               });
-              tx.fragment.replace([
-                {
-                  type: 'paragraph',
-                  children: [{ text: 'intro-a' }],
-                },
-                {
-                  type: 'paragraph',
-                  children: [{ text: 'intro-b' }],
-                },
-              ]);
+              tx.slice.replace(
+                ContentSlice.closed([
+                  {
+                    type: 'paragraph',
+                    children: [{ text: 'intro-a' }],
+                  },
+                  {
+                    type: 'paragraph',
+                    children: [{ text: 'intro-b' }],
+                  },
+                ])
+              );
             });
           }}
           type="button"

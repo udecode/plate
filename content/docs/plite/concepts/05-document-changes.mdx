@@ -170,12 +170,15 @@ slice, `ContentSlice.empty` for the frozen empty slice, and
 `ContentSlice.withContent(slice, content, { open })` when a codec or plugin
 rewrites content while either preserving or closing its boundaries.
 
-For ordinary closed application content, skip the transport wrapper.
+For ordinary closed application content, wrap the nodes with
+`ContentSlice.closed(...)`.
 
 ```ts
-editor.update.fragment.replace([
-  { type: "paragraph", children: [{ text: "Closed content" }] },
-]);
+editor.update.slice.replace(
+  ContentSlice.closed([
+    { type: "paragraph", children: [{ text: "Closed content" }] },
+  ])
+);
 ```
 
 Pure commands preview the same atomic replacement with

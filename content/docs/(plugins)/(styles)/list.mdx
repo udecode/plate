@@ -167,10 +167,9 @@ blocks stay unchanged too.
 
 ## Pasting lists
 
-Native paste and the one-shot `editor.update.slice.replace` and
-`editor.update.fragment.replace` methods apply List's depth, numbering and
-empty-target rules. Callback transaction replacements and detached fitting
-bypass this command policy.
+Native paste and the one-shot `editor.update.slice.replace` method apply List's
+depth, numbering and empty-target rules. Callback transaction replacements and
+detached fitting bypass this command policy.
 
 At a text caret, an admitted whole-item paste into an empty paragraph or heading
 keeps the copied text properties allowed by the schema. Permitted target properties,
