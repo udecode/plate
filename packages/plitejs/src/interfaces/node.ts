@@ -524,18 +524,10 @@ const ESCAPE_REGEXP_PATTERN = /[.*+?^${}()|[\]\\]/g;
 
 const getStringMatches = (
   text: string,
-  query: string,
-  { caseSensitive = true }: NodeFindTextRangesOptions
+  query: string
 ): NodeTextRangeMatch[] => {
   if (!query) {
     return [];
-  }
-
-  if (!caseSensitive) {
-    return getRegExpMatches(
-      text,
-      new RegExp(query.replace(ESCAPE_REGEXP_PATTERN, '\\$&'), 'gi')
-    );
   }
 
   const matches: NodeTextRangeMatch[] = [];
@@ -577,7 +569,7 @@ const prepareTextRangeQuery = (
   if (typeof query === 'string') {
     if (!query || options.caseSensitive !== false) return query;
 
-    return new RegExp(query.replace(ESCAPE_REGEXP_PATTERN, '\\$&'), 'gi');
+    return new RegExp(query.replace(ESCAPE_REGEXP_PATTERN, '\\$&'), 'giu');
   }
 
   if (query instanceof RegExp) {
@@ -592,11 +584,10 @@ const prepareTextRangeQuery = (
 const getTextRangeMatches = (
   text: string,
   entry: NodeTextRangeEntry,
-  query: NodeTextRangeQuery,
-  options: NodeFindTextRangesOptions
+  query: NodeTextRangeQuery
 ): NodeTextRangeMatch[] => {
   if (typeof query === 'string') {
-    return getStringMatches(text, query, options);
+    return getStringMatches(text, query);
   }
 
   if (query instanceof RegExp) {
@@ -652,11 +643,10 @@ const getTextOffsetPoint = (
 const getTextEntryRanges = (
   entries: Array<NodeEntry<Text>>,
   entry: NodeTextRangeEntry,
-  query: NodeTextRangeQuery,
-  options: NodeFindTextRangesOptions
+  query: NodeTextRangeQuery
 ): Range[] => {
   const text = entries.map(([node]) => node.text).join('');
-  const matches = getTextRangeMatches(text, entry, query, options);
+  const matches = getTextRangeMatches(text, entry, query);
   const ranges: Range[] = [];
 
   for (const match of matches) {
@@ -884,8 +874,7 @@ export const NodeApi: Readonly<NodeInterface> = Object.freeze({
           ...getTextEntryRanges(
             [[node as Text, path]],
             [node as Text, path],
-            compiledQuery,
-            options
+            compiledQuery
           )
         );
         return;
@@ -906,7 +895,7 @@ export const NodeApi: Readonly<NodeInterface> = Object.freeze({
       if (isTextRun(schema, children, path, segments, isContent)) {
         for (const segment of segments) {
           ranges.push(
-            ...getTextEntryRanges(segment, [node, path], compiledQuery, options)
+            ...getTextEntryRanges(segment, [node, path], compiledQuery)
           );
         }
         return;

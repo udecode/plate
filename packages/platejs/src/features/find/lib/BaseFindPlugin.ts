@@ -1,5 +1,6 @@
 import {
   definePlugin,
+  defineUpdateAnnotation,
   ElementApi,
   NodeApi,
   PathApi,
@@ -110,6 +111,10 @@ const MAX_PENDING_SHIFTS = 32;
 const ESCAPE_REGEXP = /[.*+?^${}()|[\]\\]/g;
 const WORD_CHAR_RE = /[\p{L}\p{N}\p{M}_]/u;
 const WHOLE_WORD_CLASS = '[\\p{L}\\p{N}\\p{M}_]';
+const LEGACY_WORD_CLASS = '[0-9A-Za-z_\\u00C0-\\u024F\\u0300-\\u036F]';
+const findReplaceToken = defineUpdateAnnotation<number>({
+  key: 'find.replaceToken',
+});
 
 const normalizeOptions = (options?: FindOptions): NormalizedFindOptions =>
   !options
@@ -158,9 +163,10 @@ const shiftMatchTop = (match: FindMatch, delta: number): FindMatch => {
 
 const firstNotBefore = <T>(
   items: readonly T[],
-  isBefore: (item: T) => boolean
+  isBefore: (item: T) => boolean,
+  start = 0
 ) => {
-  let low = 0;
+  let low = start;
   let high = items.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
@@ -322,19 +328,13 @@ const compileFindQuery = (
 
   if (!options.regexp) {
     if (!options.wholeWord) return query;
-    const escaped = new RegExp(query.replace(ESCAPE_REGEXP, '\\$&'), baseFlags);
-    return (text: string) => {
-      escaped.lastIndex = 0;
-      const hits: Array<Readonly<{ end: number; start: number }>> = [];
-      for (const match of text.matchAll(escaped)) {
-        const start = match.index;
-        const end = start + match[0].length;
-        if (end > start && isWholeWordMatch(text, start, end)) {
-          hits.push({ end, start });
-        }
-      }
-      return hits;
-    };
+    const needLeft = WORD_CHAR_RE.test(codePointAtStart(query, 0));
+    const needRight = WORD_CHAR_RE.test(codePointBefore(query, query.length));
+    const escaped = query.replace(ESCAPE_REGEXP, '\\$&');
+    return new RegExp(
+      `${needLeft ? `(?<!${WHOLE_WORD_CLASS})` : ''}${escaped}${needRight ? `(?!${WHOLE_WORD_CLASS})` : ''}`,
+      `${baseFlags}u`
+    );
   }
 
   const raw = new RegExp(query, baseFlags);
@@ -342,18 +342,34 @@ const compileFindQuery = (
 
   try {
     return new RegExp(
-      `(?<!${WHOLE_WORD_CLASS})(?:${query})(?!${WHOLE_WORD_CLASS})`,
+      `(?:(?<!${WHOLE_WORD_CLASS})|(?!${WHOLE_WORD_CLASS}))(?:${query})(?:(?!${WHOLE_WORD_CLASS})|(?<!${WHOLE_WORD_CLASS}))`,
       `${baseFlags}u`
     );
   } catch {
+    let legacyBounded: RegExp | null = null;
+    try {
+      legacyBounded = new RegExp(
+        `(?:(?<!${LEGACY_WORD_CLASS})|(?!${LEGACY_WORD_CLASS}))(?:${query})(?:(?!${LEGACY_WORD_CLASS})|(?<!${LEGACY_WORD_CLASS}))`,
+        baseFlags
+      );
+    } catch {
+      legacyBounded = null;
+    }
+    const runner = legacyBounded ?? raw;
     return (text: string) => {
-      raw.lastIndex = 0;
+      runner.lastIndex = 0;
       const hits: Array<Readonly<{ end: number; start: number }>> = [];
-      for (const match of text.matchAll(raw)) {
+      while (runner.lastIndex <= text.length) {
+        const match = runner.exec(text);
+        if (!match) break;
         const start = match.index;
         const end = start + match[0].length;
         if (end > start && isWholeWordMatch(text, start, end)) {
           hits.push({ end, start });
+          runner.lastIndex = end;
+        } else {
+          const cp = text.codePointAt(start);
+          runner.lastIndex = start + (cp !== undefined && cp > 0xff_ff ? 2 : 1);
         }
       }
       return hits;
@@ -517,6 +533,16 @@ const isRangeContentAndNonVoid = (
   return walk(children, []) && sawLeaf;
 };
 
+const getSingleLeafRangeText = (
+  children: readonly Descendant[],
+  range: Range
+): string | null => {
+  const [start, end] = RangeApi.edges(range);
+  if (!PathApi.equals(start.path, end.path)) return null;
+  const text = getTextAtPath(children, start.path);
+  return text === null ? null : text.slice(start.offset, end.offset);
+};
+
 type RootSearchCache = Readonly<{
   anchorKeys: ReadonlyArray<NodeKey | null>;
   children: readonly Descendant[];
@@ -584,6 +610,8 @@ type ActiveAnchor = Readonly<{
 type PendingReplaceAfter = Readonly<{
   anchor: Anchor<Point>;
   root: RootKey;
+  token: number;
+  tx: object;
 }>;
 
 const addRootKey = (
@@ -827,15 +855,17 @@ const buildSegments = (
 
     for (const { childRoot, ownerPath } of childEntries) {
       if (matchCursor < rootMatches.length) {
-        const split =
-          matchCursor +
-          firstNotBefore(rootMatches.slice(matchCursor), (match) => {
+        const split = firstNotBefore(
+          rootMatches,
+          (match) => {
             const matchPath = match.range.anchor.path;
             return (
               PathApi.compare(matchPath, ownerPath) <= 0 ||
               PathApi.isAncestor(ownerPath, matchPath)
             );
-          });
+          },
+          matchCursor
+        );
         pushSegment(root, matchCursor, split);
         matchCursor = split;
       }
@@ -1007,10 +1037,36 @@ export const BaseFindPlugin = definePlugin('find', {
   let currentError: Error | null = null;
   let currentVersion = 0;
   let nextMatchSeq = 0;
+  let nextReplaceToken = 0;
   let anchored: ActiveAnchor | null = null;
   let pendingReplaceAfter: PendingReplaceAfter | null = null;
   const heldByRoot = new Map<RootKey, HeldRootRefresh>();
   let heldAllRoots = false;
+
+  const syncStoreScalars = () => {
+    const current = store.get();
+    const expectedQuery = search?.query ?? '';
+    const expectedOptions = search?.options ?? DEFAULT_OPTIONS;
+    if (
+      current.activeIndex !== currentActiveIndex ||
+      current.caseSensitive !== expectedOptions.caseSensitive ||
+      current.error !== currentError ||
+      current.query !== expectedQuery ||
+      current.regexp !== expectedOptions.regexp ||
+      current.version !== currentVersion ||
+      current.wholeWord !== expectedOptions.wholeWord
+    ) {
+      store.set({
+        activeIndex: currentActiveIndex,
+        caseSensitive: expectedOptions.caseSensitive,
+        error: currentError,
+        query: expectedQuery,
+        regexp: expectedOptions.regexp,
+        version: currentVersion,
+        wholeWord: expectedOptions.wholeWord,
+      });
+    }
+  };
 
   const allocMatchId = (key: NodeKey | null) => {
     nextMatchSeq += 1;
@@ -1569,6 +1625,7 @@ export const BaseFindPlugin = definePlugin('find', {
       error === previousError &&
       nextActiveIndex === previousActiveIndex
     ) {
+      syncStoreScalars();
       if (changedKeys.size > 0) refreshRoots(changedKeys);
       return;
     }
@@ -2094,7 +2151,11 @@ export const BaseFindPlugin = definePlugin('find', {
     ) {
       return false;
     }
-    if (index === currentActiveIndex) return true;
+    releasePendingReplaceAfter();
+    if (index === currentActiveIndex) {
+      syncStoreScalars();
+      return true;
+    }
 
     const prevEntry = getMatchEntryAt(search, currentActiveIndex);
     const nextEntry = getMatchEntryAt(search, index);
@@ -2116,14 +2177,23 @@ export const BaseFindPlugin = definePlugin('find', {
     }
     addRootKey(changedKeys, nextEntry.root, nextEntry.anchorKey);
 
-    store.set({ activeIndex: index });
+    syncStoreScalars();
     refreshRoots(changedKeys);
     return true;
   };
 
   const ensureFreshForUpdate = (rootsToCheck?: Iterable<RootKey>): boolean => {
     if (!search || !search.query || search.failed) return false;
+    const activeTx = getActiveEditorTransaction(editor);
+    let replaceAfterPoint: Point | null = null;
+    if (pendingReplaceAfter) {
+      if (activeTx && pendingReplaceAfter.tx === activeTx) {
+        replaceAfterPoint = pendingReplaceAfter.anchor.resolve();
+      }
+      releasePendingReplaceAfter();
+    }
     let stale =
+      replaceAfterPoint !== null ||
       search.fromDraft ||
       search.schema !== editor.read.schema.identity() ||
       hasDraftRootDelta(search.owners);
@@ -2141,7 +2211,7 @@ export const BaseFindPlugin = definePlugin('find', {
       }
     }
     if (stale) {
-      publish(search.query, search.options, true);
+      publish(search.query, search.options, true, replaceAfterPoint);
     }
     return Boolean(search && !search.failed && search.count > 0);
   };
@@ -2167,13 +2237,14 @@ export const BaseFindPlugin = definePlugin('find', {
         if (
           !search ||
           query !== search.query ||
-          query !== store.get('query') ||
           !sameOptions(normalized, search.options) ||
           search.failed ||
           search.fromDraft ||
           getActiveEditorTransaction(editor) !== null
         ) {
           publish(query, normalized, false);
+        } else {
+          syncStoreScalars();
         }
       },
       /** Move through current matches in reading order, wrapping at either end. */
@@ -2267,11 +2338,15 @@ export const BaseFindPlugin = definePlugin('find', {
         replacement: string
       ): boolean => {
         const beforeChildren = readDraftChildren(matchRoot);
+        if (getSingleLeafRangeText(beforeChildren, range) === replacement) {
+          return false;
+        }
+        const activeTx = getActiveEditorTransaction(editor) ?? tx;
         inRoot(matchRoot, () => {
           if (replacement.length === 0) {
-            tx.text.delete({ at: range });
+            activeTx.text.delete({ at: range });
           } else {
-            tx.text.insert(replacement, { at: range });
+            activeTx.text.insert(replacement, { at: range });
           }
         });
         return readDraftChildren(matchRoot) !== beforeChildren;
@@ -2302,8 +2377,10 @@ export const BaseFindPlugin = definePlugin('find', {
         /**
          * Replace the active match with literal `replacement` text as its own undo
          * step (when no history tag is already set) and advance past the replaced
-         * range. Returns false without mutating when no match is active, the view
-         * is read-only, or the match touches a locked, void, or non-content leaf.
+         * range. Calling this directly on a read-only view throws a read-only
+         * view error; otherwise returns false without mutating when no match is
+         * active, the match already equals `replacement`, or the match touches a
+         * locked, void, or non-content leaf.
          */
         replace: txStored((replacement: string): boolean => {
           if (view.read.view.isReadOnly()) return false;
@@ -2314,11 +2391,19 @@ export const BaseFindPlugin = definePlugin('find', {
           if (!isReplaceableRange(entry.root, entry.match.range)) {
             return false;
           }
-
-          if (!HISTORY_TAGS.some((tag) => tx.tags.has(tag))) {
-            tx.tags.add('history-push');
+          if (
+            getSingleLeafRangeText(
+              readDraftChildren(entry.root),
+              entry.match.range
+            ) === replacement
+          ) {
+            if (search && search.count > 1) {
+              setActiveIndexInternal((currentActiveIndex + 1) % search.count);
+            }
+            return false;
           }
 
+          const activeTx = getActiveEditorTransaction(editor) ?? tx;
           releasePendingReplaceAfter();
           const endPoint = RangeApi.end(entry.match.range);
           const afterAnchor = inRoot(entry.root, () =>
@@ -2327,7 +2412,6 @@ export const BaseFindPlugin = definePlugin('find', {
               deletion: 'nearest',
             })
           );
-          pendingReplaceAfter = { anchor: afterAnchor, root: entry.root };
 
           try {
             const mutated = applySingleReplacement(
@@ -2336,10 +2420,24 @@ export const BaseFindPlugin = definePlugin('find', {
               replacement
             );
             if (!mutated) {
-              releasePendingReplaceAfter();
+              afterAnchor.release();
+              return false;
             }
-            return mutated;
+            if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
+              activeTx.tags.add('history-push');
+            }
+            nextReplaceToken += 1;
+            const replaceToken = nextReplaceToken;
+            activeTx.annotations.set(findReplaceToken, replaceToken);
+            pendingReplaceAfter = {
+              anchor: afterAnchor,
+              root: entry.root,
+              token: replaceToken,
+              tx: activeTx,
+            };
+            return true;
           } catch (error) {
+            afterAnchor.release();
             releasePendingReplaceAfter();
             throw error;
           }
@@ -2347,8 +2445,9 @@ export const BaseFindPlugin = definePlugin('find', {
         /**
          * Replace every writable, content-only match in the current query with
          * literal `replacement` text in reverse document order per root as one
-         * undo step (when no history tag is already set). Returns the number of
-         * matches actually mutated.
+         * undo step (when no history tag is already set). Calling this directly
+         * on a read-only view throws a read-only view error; otherwise
+         * returns the number of matches actually mutated.
          */
         replaceAll: txStored((replacement: string): number => {
           if (view.read.view.isReadOnly()) return 0;
@@ -2360,9 +2459,16 @@ export const BaseFindPlugin = definePlugin('find', {
           for (const seg of search.segments) {
             const cache = search.byRoot.get(seg.root);
             if (!cache) continue;
+            const rootChildren = readDraftChildren(seg.root);
             for (let i = seg.localStart; i < seg.localEnd; i += 1) {
               const match = cache.matches[i];
               if (!isReplaceableRange(seg.root, match.range)) continue;
+              if (
+                getSingleLeafRangeText(rootChildren, match.range) ===
+                replacement
+              ) {
+                continue;
+              }
               let list = batchByRoot.get(seg.root);
               if (!list) {
                 list = [];
@@ -2375,8 +2481,9 @@ export const BaseFindPlugin = definePlugin('find', {
 
           if (totalEligible === 0) return 0;
 
-          if (!HISTORY_TAGS.some((tag) => tx.tags.has(tag))) {
-            tx.tags.add('history-push');
+          const activeTx = getActiveEditorTransaction(editor) ?? tx;
+          if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
+            activeTx.tags.add('history-push');
           }
 
           releasePendingReplaceAfter();
@@ -2446,9 +2553,11 @@ export const BaseFindPlugin = definePlugin('find', {
     },
     on: {
       commit: ({ commit }) => {
-        const replaceAfterPoint = pendingReplaceAfter
-          ? pendingReplaceAfter.anchor.resolve()
-          : null;
+        const replaceAfterPoint =
+          pendingReplaceAfter &&
+          commit.annotations[findReplaceToken.key] === pendingReplaceAfter.token
+            ? pendingReplaceAfter.anchor.resolve()
+            : null;
         releasePendingReplaceAfter();
 
         if (search && !search.query) {

@@ -48,6 +48,7 @@ import {
 } from './comment-toolbar-button';
 import { DetailsToolbarButton } from './details-toolbar-button';
 import { EmojiToolbarButton } from './emoji-toolbar-button';
+import { FindToolbarButton } from './find';
 import {
   DEFAULT_COLORS,
   FontColorToolbarButton,
@@ -87,12 +88,15 @@ export function FixedToolbarButtons({
 
   return (
     <div className="flex w-max min-w-full shrink-0 items-center">
-      {!viewing && (
-        <ToolbarGroup>
-          <UndoToolbarButton />
-          <RedoToolbarButton />
-        </ToolbarGroup>
-      )}
+      <ToolbarGroup>
+        {!viewing && (
+          <>
+            <UndoToolbarButton />
+            <RedoToolbarButton />
+          </>
+        )}
+        <FindToolbarButton />
+      </ToolbarGroup>
 
       {!readOnly && (
         <>

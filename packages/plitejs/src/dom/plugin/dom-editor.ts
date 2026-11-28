@@ -2409,22 +2409,36 @@ const DOMEditorImpl: DOMEditorInterface = {
 
         revealInEditableRoot(element, target);
         const scrollElement = getRegisteredScrollElement(activeView);
-        const optionMarginTop =
+        const optionMargin =
           typeof options === 'object' && options !== null
-            ? resolveScrollMargin(options.scrollMargin).top
-            : 0;
+            ? resolveScrollMargin(options.scrollMargin)
+            : null;
         const requestedScrollMarginTop = Math.max(
           initialPathElement
             ? initialScrollMarginTop
             : readScrollMarginTop(element),
-          optionMarginTop
+          optionMargin?.top ?? 0
         );
+        const scrollElementStyle = scrollElement
+          ? scrollElement.ownerDocument?.defaultView?.getComputedStyle(
+              scrollElement
+            )
+          : undefined;
+        const overflowX = `${scrollElementStyle?.overflowX ?? ''} ${scrollElementStyle?.overflow ?? ''}`;
+        const hasHorizontalScroll =
+          scrollElement !== undefined &&
+          scrollElement !== null &&
+          scrollElement.scrollWidth > scrollElement.clientWidth &&
+          /(auto|scroll|overlay)/.test(overflowX);
         const usesRegisteredStartAlignment =
           scrollElement &&
           requestedScrollMarginTop > 0 &&
           typeof options === 'object' &&
           options.block === 'start' &&
-          options.scrollMode === 'always';
+          options.scrollMode === 'always' &&
+          !hasHorizontalScroll &&
+          (optionMargin?.left ?? 0) === 0 &&
+          (optionMargin?.right ?? 0) === 0;
 
         if (usesRegisteredStartAlignment) {
           const elementRect = element.getBoundingClientRect();

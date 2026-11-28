@@ -982,6 +982,7 @@ export const createPliteDecorationManager = <E>(
       return {
         affectedOutputKeys: new Set<NodeKey>(),
         changes: [] as readonly DecorationSourceBucketChange[],
+        ok: true,
       };
     }
 
@@ -1184,6 +1185,7 @@ export const createPliteDecorationManager = <E>(
       return {
         affectedOutputKeys: new Set<NodeKey>(),
         changes: [] as readonly DecorationSourceBucketChange[],
+        ok: false,
       };
     }
 
@@ -1191,6 +1193,7 @@ export const createPliteDecorationManager = <E>(
       return {
         affectedOutputKeys: new Set<NodeKey>(),
         changes: [] as readonly DecorationSourceBucketChange[],
+        ok: false,
       };
     }
     result.value.snapshot.version = snapshot.version;
@@ -1199,6 +1202,7 @@ export const createPliteDecorationManager = <E>(
     return {
       affectedOutputKeys: result.value.affectedOutputKeys,
       changes: result.value.changes,
+      ok: true,
     };
   };
 
@@ -1363,19 +1367,36 @@ export const createPliteDecorationManager = <E>(
     state: DecorationSourceState<E>,
     input: DecorationRefresh,
     snapshot = editorGetSnapshot(runtimeEditor)
-  ) => {
+  ): boolean => {
     if (input.nodeKeys === 'all') {
-      publishMergedBuckets(refreshAll(state, snapshot));
-      recordSourceRefreshed(state, snapshot.version, 'all');
+      const previousSnapshot = state.snapshot;
+      const changedKeys = refreshAll(state, snapshot);
+      const ok = state.snapshot !== previousSnapshot;
 
-      return;
+      if (ok) {
+        recordSourceRefreshed(state, snapshot.version, 'all');
+      } else {
+        state.refreshedAtVersion = -1;
+        state.refreshedKeysAtVersion = null;
+      }
+      publishMergedBuckets(changedKeys);
+
+      return ok;
     }
 
     const result = refreshInputs(state, snapshot, input.nodeKeys);
 
-    recordSourceRefreshed(state, snapshot.version, input.nodeKeys);
-    if (result.changes.length === 0) return;
-    publishMergedBuckets(result.changes.map(({ nodeKey }) => nodeKey));
+    if (result.ok) {
+      recordSourceRefreshed(state, snapshot.version, input.nodeKeys);
+    } else {
+      state.refreshedAtVersion = -1;
+      state.refreshedKeysAtVersion = null;
+    }
+    if (result.changes.length > 0) {
+      publishMergedBuckets(result.changes.map(({ nodeKey }) => nodeKey));
+    }
+
+    return result.ok;
   };
 
   const startObservation = (state: DecorationSourceState<E>) => {
@@ -1623,13 +1644,14 @@ export const createPliteDecorationManager = <E>(
 
     if (!pending || !request) return;
     pending.sources.delete(state);
+    let ok = true;
     if (
       !destroyed &&
       mounted &&
       state.generation === request.generation &&
       pending.snapshot.version === editorGetSnapshot(runtimeEditor).version
     ) {
-      refreshState(
+      ok = refreshState(
         state,
         { nodeKeys: request.inputKeys ? [...request.inputKeys] : 'all' },
         pending.snapshot
@@ -1637,6 +1659,19 @@ export const createPliteDecorationManager = <E>(
     }
     if (pendingRefresh === pending && pending.sources.size === 0) {
       clearPendingRefresh();
+    }
+    if (
+      !ok &&
+      !destroyed &&
+      mounted &&
+      state.generation === request.generation
+    ) {
+      queueSourceRefresh(
+        pending.snapshot,
+        [state],
+        request.inputKeys ? [...request.inputKeys] : undefined
+      );
+      schedulePendingRefresh();
     }
   };
 
@@ -1794,13 +1829,10 @@ export const createPliteDecorationManager = <E>(
             lastEditorVersion = snapshot.version;
             lastEditorChildren = rootNodesOf(snapshot, 'children');
             if (pendingRefresh) pendingRefresh.snapshot = snapshot;
-            if (sourceStates.length === 0) {
-              return;
-            }
-            if (!change.changed.hasAny('document')) {
-              if (pendingRefresh && pendingRefresh.sources.size > 0) {
-                flushPendingRefresh();
-              }
+            if (
+              sourceStates.length === 0 ||
+              !change.changed.hasAny('document')
+            ) {
               return;
             }
 

@@ -1,6 +1,6 @@
 ---
 title: Find
-description: Search editable text with transient highlights and keyboard navigation.
+description: Search and replace editable text across every content root with transient highlights and keyboard navigation.
 docs:
   - route: /docs/components/find
     title: Find Component
@@ -14,23 +14,15 @@ docs:
 
 ## Features
 
-- Opens from its Find button or with `Mod+F` in the main editor or a nested
-  Editable (such as a board note), and seeds the query from the active view's
-  expanded selection.
-- Searches the main document and every named content root in document reading
-  order.
-- Highlights every match per mounted view without writing marks into the
-  document or history.
-- Finds a match that runs across text leaves and inline elements within one
-  block.
-- Moves between results with `Enter`, `Shift+Enter`, or the arrow buttons,
-  revealing culled targets such as off-camera board notes.
-- Updates the results after each document change. Typing or formatting inside a
-  block searches only that root's changed block again, and only text whose
-  highlights changed repaints.
-- Keeps the active result on its match through edits.
-- Opens independently in each mounted editor presentation, with `useFind` for
-  custom controls.
+- Opens from `<FindToolbarButton>` in `FixedToolbar`, a standalone Find button when no toolbar opener is mounted, or `Mod+F` (`Cmd+Shift+H` on macOS / `Ctrl+H` elsewhere for Replace) in the main editor or a nested Editable (such as a board note), seeding the query from the active view's expanded selection.
+- Floats top-right over desktop content with zero layout shift and sticks at the top on narrow mobile viewports so the first line stays clear above the soft keyboard.
+- Supports literal, case-sensitive (`Aa`), whole-word (`Ab`), and regular-expression (`.*`) queries across the main document and every named content root in document reading order.
+- Replaces the active match or replaces every writable, content-only match in one undo step, hiding Replace in read-only mode and skipping locked ranges, inline voids, and struck suggestions.
+- Highlights every match per mounted view without writing marks into the document or history, and activates any match when clicked in edit or read-only mode.
+- Steps between results with `Enter`, `Shift+Enter`, `Mod+G`, `Shift+Mod+G`, `F3`, `Shift+F3`, or the arrow buttons, clearing the bar with `scrollMargin` and revealing culled targets such as off-camera board notes.
+- Pressing `Escape` selects the active match (when writable) and focuses its root view so you can continue editing where you landed.
+- Updates results incrementally after each document change, rescanning only the edited root's changed block and keeping the active result on its match through edits.
+- Opens independently in each mounted editor presentation, with `useFind` and `<FindToolbarButton>` for custom controls.
 
 </PackageInfo>
 
@@ -57,15 +49,7 @@ const editor = createEditor({
 });
 ```
 
-`BaseFindPlugin` owns the current query, matches, navigation and transient
-decoration data. `FindKit` supplies the Find button, the shortcut, deferred
-input and accessible search bar. The button sits where the bar opens and lets
-a touch screen without `Mod+F` open Find. The open bar takes the button's place.
-Its configured `decorate.attributes` supplies ordinary and active match styling. Each mounted Editable owns its open bar, draft, focus and scroll
-requests. Views of the same editor share committed queries and results; opening
-one bar does not open another. Open bars follow the committed query when they
-have no pending draft. Only the focused bar scrolls its view. Detaching a view
-preserves the shared search. Search state stays outside the document and history.
+`BaseFindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Its configured `decorate.attributes` supplies ordinary and active match styling. Each mounted Editable owns its open bar, draft, focus, and scroll requests (passing the measured bar height via `scrollMargin` with `scrollMode: 'if-needed'`). Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
 
 <ComponentSource name="find" />
 
@@ -120,8 +104,7 @@ whether it did; view focus remains the caller's responsibility.
 advances the active match past the replacement end.
 `update.replaceAll(replacement)` replaces every writable, content-only match in
 reverse document order per root as one undo step and returns the number of
-matches mutated. Both commands refuse read-only views and skip locked ranges,
-inline voids, and non-content leaves (such as struck suggestions).
+matches mutated. Calling either command directly on a read-only view throws a read-only view error; both skip identical replacements, locked ranges, inline voids, and non-content leaves (such as struck suggestions).
 
 The active result follows its match through edits. It stays on that match while
 the search still finds the same text there. When an edit breaks the match, the
@@ -139,10 +122,9 @@ document marks. Custom renderers can style `data-find-match` and
 
 ## Custom controls
 
-`FindKit` already shows a Find button in each Editable. For another opening
-control, use `useFind` in a component rendered by that Editable's
-`beforeEditable` or `afterEditable` slot. `FindKit` supplies the context through `wrapRoot`, so a
-custom control addresses one mounted view without subscribing to search results:
+`FixedToolbarButtons` includes `<FindToolbarButton />`, which renders only when `FindKit` is installed and works in editing, suggesting, viewing, and read-only modes. When no `<FindToolbarButton />` is mounted in the presentation, `FindKit` shows a fallback corner button instead.
+
+For another opening control inside an Editable's `beforeEditable` or `afterEditable` slot, call `useFind()`:
 
 ```tsx
 import { useFind } from '@/components/editor/find';
@@ -151,47 +133,25 @@ export function FindButton() {
   const { open } = useFind();
 
   return (
-    <button onClick={() => open()} type="button">
-      Find
+    <button onClick={() => open({ replace: true })} type="button">
+      Find and replace
     </button>
   );
 }
 ```
 
-In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongside
-`wrapRoot: FindRoot`. A sibling of `<Editor>` outside those slots does not have
-the exact view's Find context.
+In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongside `wrapRoot: FindRoot`. A sibling of `<Editor>` outside those slots uses `<FindToolbarButton />` instead of `useFind()`.
 
-`open(query?)` opens and focuses this view's bar. An explicit query becomes its
-input; otherwise it uses the committed search query. `close()` closes this
-view's bar, clears the shared query and returns focus to this view's editor.
-Typing stays local until the bar applies its deferred query.
+`open(queryOrOptions?)` opens and focuses this view's bar (accepting a query string or `{ query?, replace? }`). `close()` selects the active match when writable, closes this view's bar, clears the shared query, and returns focus to the active match's root view (or the originating editable when no match is active). Typing stays local until the bar applies its deferred query, and Replace flushes any pending draft before mutating the document.
 
-Search controls use `editor.plugin(BaseFindPlugin)` directly. Controls that
-display results can subscribe with `usePluginStore(BaseFindPlugin, 'count')`,
-`'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
-
-To select a result and focus the current view from an Editable slot, call the
-existing selection and DOM commands:
-
-```tsx
-import { BaseFindPlugin } from 'platejs/find';
-import { useEditor } from 'platejs/react';
-
-const editor = useEditor();
-
-const selectMatch = () => {
-  if (editor.plugin(BaseFindPlugin).update.select()) {
-    editor.api.dom.focus();
-  }
-};
-```
+Search controls use `editor.plugin(BaseFindPlugin)` directly. Controls that display results can subscribe with `usePluginStore(BaseFindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
 
 ## Keyboard behavior
 
 | Key | Behavior |
 | --- | --- |
-| `Mod+F` | Open Find from the main editor or a nested Editable. The active view's expanded selection becomes the initial query. |
-| `Enter` | Move to the next result in reading order and scroll within the focused presentation. |
-| `Shift+Enter` | Move to the previous result in reading order and scroll within the focused presentation. |
-| `Escape` | Close Find and return focus to the originating editable when connected. |
+| `Mod+F` | Open Find from the main editor or a nested Editable. The active view's expanded selection seeds the query. |
+| `Cmd+Shift+H` (macOS) / `Ctrl+H` | Open Find with the Replace row expanded when the active view is writable. |
+| `Enter` / `Mod+G` / `F3` | Move to the next result in reading order and scroll clear of the Find bar within the focused presentation. |
+| `Shift+Enter` / `Shift+Mod+G` / `Shift+F3` | Move to the previous result in reading order and scroll clear of the Find bar within the focused presentation. |
+| `Escape` | Select the active match (when writable), close Find, and focus the active match's root view or originating editable. |

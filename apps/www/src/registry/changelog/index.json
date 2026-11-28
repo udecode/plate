@@ -188,6 +188,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-find-replace-floating-bar",
+      "href": "/registry/changelog/2026-11-28-find-replace-floating-bar.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign Find bar with Replace, query options, floating desktop layout, and toolbar opener",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["find", "fixed-toolbar"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-fix-link-dismiss-and-diagram-mount",
       "href": "/registry/changelog/2026-11-28-fix-link-dismiss-and-diagram-mount.json",
       "status": "draft",

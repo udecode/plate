@@ -1,5 +1,5 @@
 {
-  "generation": "f7dc005ab1702893264ac44fd15765c47c409880df75511e3d72ad1fbdadda9f",
+  "generation": "59f1069ec977241a4703944356bf43c6e6e796f1cc7eac4b964ca9eb0ff2ad36",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3493,6 +3493,7 @@
           },
           "registryDependencies": [
             "@plate/editor",
+            "@plate/toolbar",
             "button",
             "input-group",
             "tooltip"
@@ -3831,6 +3832,7 @@
             "@plate/comment-toolbar-button",
             "@plate/details-toolbar-button",
             "@plate/emoji-toolbar-button",
+            "@plate/find",
             "@plate/font-color-toolbar-button",
             "@plate/font-size-toolbar-button",
             "@plate/format-painter-toolbar-button",
@@ -11656,6 +11658,7 @@
           },
           "registryDependencies": [
             "@plate/editor",
+            "@plate/toolbar",
             "button",
             "input-group",
             "tooltip"
@@ -11994,6 +11997,7 @@
             "@plate/comment-toolbar-button",
             "@plate/details-toolbar-button",
             "@plate/emoji-toolbar-button",
+            "@plate/find",
             "@plate/font-color-toolbar-button",
             "@plate/font-size-toolbar-button",
             "@plate/format-painter-toolbar-button",

@@ -3432,6 +3432,7 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/toolbar.json",
         "button",
         "input-group",
         "tooltip"
@@ -3772,6 +3773,7 @@
         "https://platejs.org/r/comment-toolbar-button.json",
         "https://platejs.org/r/details-toolbar-button.json",
         "https://platejs.org/r/emoji-toolbar-button.json",
+        "https://platejs.org/r/find.json",
         "https://platejs.org/r/font-color-toolbar-button.json",
         "https://platejs.org/r/font-size-toolbar-button.json",
         "https://platejs.org/r/format-painter-toolbar-button.json",
