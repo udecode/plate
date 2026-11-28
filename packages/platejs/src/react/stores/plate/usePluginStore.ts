@@ -8,12 +8,12 @@ import type {
   DefinitionOf,
   InferPluginStoreState,
   InferSelectors,
+  PluginReference,
   PluginSelectorArgs,
   PluginSelectorReturn,
-  PluginReference,
 } from '../../../lib';
 import { useZustandSelector } from '../../internal/useZustandSelector';
-import { useEditor } from './useEditor';
+import { useOptionalEditor } from './useEditor';
 
 type PluginStoreDescriptor = Readonly<{ name: string }>;
 
@@ -41,13 +41,23 @@ type ErasedPluginStateSelector = {
   bivarianceHack(state: unknown): unknown;
 }['bivarianceHack'];
 
+const isRuntimeEditor = (value: unknown): value is RuntimeAnyEditor =>
+  typeof value === 'object' &&
+  value !== null &&
+  'read' in value &&
+  typeof value.read === 'function' &&
+  'plugin' in value &&
+  typeof value.plugin === 'function';
+
 /**
- * Subscribe to one plugin state field or named selector. Pass a selector
- * callback to derive directly from the plugin state. The plugin descriptor
- * carries the state and selector contract, so name-only objects are rejected.
+ * Subscribe to one plugin state field or named selector on the active context
+ * editor or an explicit editor instance. Pass a selector callback to derive
+ * directly from the plugin state. The plugin descriptor carries the state and
+ * selector contract, so name-only objects are rejected.
  *
  * @example
  *   const value = usePluginStore(plugin, 'value');
+ *   const explicitValue = usePluginStore(editor, plugin, 'value');
  *   const doubleValue = usePluginStore(plugin, 'doubleValue', 2);
  *   const label = usePluginStore(plugin, (state) => state.label);
  */
@@ -66,18 +76,7 @@ export function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(
     equalityFn?: (a: U, b: U) => boolean;
   }
 ): U;
-
-export function usePluginStore(
-  plugin: PluginStoreDescriptor,
-  keyOrSelector: PropertyKey | ErasedPluginStateSelector,
-  ...args: unknown[]
-): unknown {
-  const editor = useEditor();
-
-  return useResolvedPluginStore(editor, plugin, keyOrSelector, args);
-}
-
-export function useEditorPluginStore<
+export function usePluginStore<
   P extends PluginStoreDescriptor,
   K extends PluginStoreKey<DefinitionOf<P>> = PluginStoreKey<DefinitionOf<P>>,
 >(
@@ -86,10 +85,7 @@ export function useEditorPluginStore<
   key: K,
   ...args: PluginStoreArgs<DefinitionOf<P>, K>
 ): PluginStoreValue<DefinitionOf<P>, K>;
-export function useEditorPluginStore<
-  P extends PluginStoreDescriptor,
-  U = unknown,
->(
+export function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(
   editor: RuntimeAnyEditor,
   plugin: P,
   selector: (state: InferPluginStoreState<DefinitionOf<P>>) => U,
@@ -97,12 +93,25 @@ export function useEditorPluginStore<
     equalityFn?: (a: U, b: U) => boolean;
   }
 ): U;
-export function useEditorPluginStore(
-  editor: RuntimeAnyEditor,
-  plugin: PluginStoreDescriptor,
-  keyOrSelector: PropertyKey | ErasedPluginStateSelector,
-  ...args: unknown[]
+export function usePluginStore(
+  arg0: RuntimeAnyEditor | PluginStoreDescriptor,
+  arg1: PluginStoreDescriptor | PropertyKey | ErasedPluginStateSelector,
+  ...rest: unknown[]
 ): unknown {
+  const contextEditor = useOptionalEditor();
+  const hasExplicitEditor = isRuntimeEditor(arg0);
+  const editor = hasExplicitEditor ? arg0 : contextEditor;
+
+  if (!editor) {
+    throw new Error('useEditor() requires an active Plate editor.');
+  }
+
+  const plugin = (hasExplicitEditor ? arg1 : arg0) as PluginStoreDescriptor;
+  const keyOrSelector = (hasExplicitEditor ? rest[0] : arg1) as
+    | PropertyKey
+    | ErasedPluginStateSelector;
+  const args = hasExplicitEditor ? rest.slice(1) : rest;
+
   return useResolvedPluginStore(editor, plugin, keyOrSelector, args);
 }
 

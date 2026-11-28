@@ -67,7 +67,6 @@ export {
   useEditorRootElement,
   useEditorScrollElement,
   useEditorScrollElementRef,
-  useElementPath,
   useElementSelected,
   useChildRoot,
   useContentRoot,
@@ -162,9 +161,6 @@ export {
 } from './stores/plate/useEditor';
 export * from './stores/plate/useEditorHistory';
 export { useEditorSelector } from './stores/plate/useEditorSelector';
-export {
-  usePluginStore,
-  useEditorPluginStore,
-} from './stores/plate/usePluginStore';
+export { usePluginStore } from './stores/plate/usePluginStore';
 export { useViewStore } from './stores/plate/useViewStore';
 export * from './utils/index';

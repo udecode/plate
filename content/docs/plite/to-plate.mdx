@@ -325,6 +325,7 @@ them. Every other value keeps its binding, as
 | `useStateFieldValue(field, options)`, `useSetStateField(field)` | The same names | Rebound to Plate's `useEditor()`, including passive `EditorProvider` targets. |
 | `useEditorHistory(options)` | `useEditorHistory(options)` | The options are the same. |
 | `useElement<MyElement>()` | `useElement(MyPlugin)` | `useElement()` without arguments still returns the nearest element, and throws outside an element component. |
+| `useElementPath(selector?, options?)` | `usePath(selector?, options?)` | Plate uses `usePath()` inside element components and supports optional path selectors and `equalityFn`. |
 | `useOptionalElement()` | None | Call `useElement()` inside an element plugin's component. |
 | `useNodeSelector(selector)` | `useElementSelector(selector)` inside an element component | The selector receives the element. Plate has no hook that selects a node by key. |
 | `useTextSelector(selector)` | None | A text plugin component receives its `text` in props. |

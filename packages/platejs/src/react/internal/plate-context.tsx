@@ -443,11 +443,12 @@ export function PlateMountedView({
   }, [editableRef, editor, model.containerRef]);
   const scope = useFixedScope(target);
   React.useLayoutEffect(() => {
-    if (!element) return undefined;
+    const root = editor.api.dom.root();
+    if (!root) return undefined;
     const release = area?.hold(target);
     // A focus inside a portal from outside the Editable reaches only this
     // native listener.
-    const removeFocus = trackEditableFocus(element, () =>
+    const removeFocus = trackEditableFocus(root, () =>
       markRootViewInteraction(editor)
     );
     return () => {

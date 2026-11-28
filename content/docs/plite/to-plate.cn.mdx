@@ -309,6 +309,7 @@ const editor = useCreateEditor({
 | `useStateFieldValue(field, options)`、`useSetStateField(field)` | 同名 | 绑定到 Plate 的 `useEditor()`，支持被动 `EditorProvider` 目标。 |
 | `useEditorHistory(options)` | `useEditorHistory(options)` | 选项相同。 |
 | `useElement<MyElement>()` | `useElement(MyPlugin)` | 不带参数的 `useElement()` 仍返回最近的元素，在元素组件之外会抛出错误。 |
+| `useElementPath(selector?, options?)` | `usePath(selector?, options?)` | Plate 在元素组件中使用 `usePath()`，并支持可选的路径选择器与 `equalityFn`。 |
 | `useOptionalElement()` | 无 | 在元素插件的组件中调用 `useElement()`。 |
 | `useNodeSelector(selector)` | 在元素组件中使用 `useElementSelector(selector)` | 选择器收到元素。Plate 没有按 key 选择节点的 hook。 |
 | `useTextSelector(selector)` | 无 | 文本插件组件从属性中收到 `text`。 |

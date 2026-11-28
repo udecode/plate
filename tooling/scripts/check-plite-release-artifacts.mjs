@@ -917,6 +917,7 @@ export const PLATE_FACADE_DIFFS = {
       'useClaimEditableDOMCommit',
       'useCommand',
       'useEditorContext',
+      'useElementPath',
       'useNodeSelector',
       'useOptionalEditorContext',
       'useOptionalElement',

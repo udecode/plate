@@ -10,7 +10,7 @@ import { PlateEditorPlaceholderContext } from '../internal/plate-context';
 import type { PliteReactEditor } from '../internal/plite-types';
 import { useEditorFocused, useEditorReadOnly } from '../plite-react';
 import { definePlugin } from '../plugin/definePlugin';
-import { useEditorPluginStore } from '../stores';
+import { usePluginStore } from '../stores';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
 export type BlockPlaceholderQueryContext = {
@@ -108,11 +108,7 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
   editOnly: true,
   render: {
     useViewElementAttributes({ editor, plugin, view: viewEditor }) {
-      const pluginState = useEditorPluginStore(
-        editor,
-        plugin,
-        (state) => state
-      );
+      const pluginState = usePluginStore(editor, plugin, (state) => state);
       const view = {
         composing: useEditorSelector(
           viewEditor,

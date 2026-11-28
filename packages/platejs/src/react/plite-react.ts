@@ -78,6 +78,7 @@ export {
   useEditorScrollElementRef,
   useElementPath,
   useElementSelected,
+  useOptionalElement,
   useNodeSelector,
   useTextSelector,
   useChildRoot,
