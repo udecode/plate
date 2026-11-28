@@ -539,7 +539,7 @@
       "href": "/registry/changelog/2026-11-28-version-history-inline-diff.json",
       "status": "draft",
       "kind": "behavior",
-      "summary": "Show live side-by-side inline document diff in version history and omit empty sides in Diff",
+      "summary": "Show live side-by-side inline document diff in version history, export inlineDiffClassName from Diff, and omit empty sides",
       "change": {
         "type": "source",
         "date": "2026-11-28",

@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "behavior",
-  "summary": "Show live side-by-side inline document diff in version history and omit empty sides in Diff",
+  "summary": "Show live side-by-side inline document diff in version history, export inlineDiffClassName from Diff, and omit empty sides",
   "targets": [
     {
       "name": "diff",
@@ -34,7 +34,7 @@
     {
       "id": "2026-11-28-diff-live-side-by-inline-de3e7d16",
       "kind": "behavior",
-      "summary": "Show live side-by-side inline document diff in version history and omit empty sides in Diff",
+      "summary": "Show live side-by-side inline document diff in version history, export `inlineDiffClassName` from `diff`, and omit empty sides in `Diff`",
       "details": [],
       "migrationNotes": [],
       "targets": ["diff", "version-history-demo"],

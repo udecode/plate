@@ -18,7 +18,7 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import { Diff } from '@/registry/components/editor/diff';
+import { Diff, inlineDiffClassName } from '@/registry/components/editor/diff';
 
 type SavedRevision = Readonly<{
   id: number;
@@ -45,20 +45,6 @@ const initialValue: Value = [
     type: 'paragraph',
   },
 ];
-
-const INLINE_DIFF_CLASSES = [
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=insert]]:bg-editor-insert/22',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=insert]]:text-foreground',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=delete]]:bg-editor-delete/22',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=delete]]:text-foreground',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=delete]]:line-through',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=format]]:underline',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=format]]:decoration-dotted',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=format]]:decoration-editor-insert',
-  '[&_:is([data-editor-node=text],[data-editor-text-piece])[data-editor-authored-kind~=format]]:underline-offset-4',
-].join(' ');
 
 function RevisionPreview({ value }: { value: EditorDocumentValue }) {
   const editor = useCreateEditor({
@@ -187,7 +173,7 @@ function DocumentDiff({
               >
                 <EditorContent
                   aria-label="Document diff"
-                  className={`min-h-28 rounded-md border p-3 text-sm outline-none ${INLINE_DIFF_CLASSES}`}
+                  className={`min-h-28 rounded-md border p-3 text-sm outline-none ${inlineDiffClassName}`}
                 />
               </EditorRoot>
             </div>
