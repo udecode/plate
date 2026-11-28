@@ -409,6 +409,11 @@ export const commitMatchesSelectorDependencies = (
       if (commit.selectionChanged || commit.changed.hasAny('selection')) {
         return true;
       }
+    } else if (
+      kind === 'document' &&
+      commit.dirtyStateKeys.includes('$configuration')
+    ) {
+      return true;
     } else if (commit.changed.hasAny(kind)) {
       return true;
     }
