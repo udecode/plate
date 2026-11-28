@@ -249,26 +249,20 @@ if (change) {
 
 ### 决定全部建议
 
-要接受或拒绝全部待处理建议，请读取 change 的每一页，然后在一次调用中决定它们：
+要一次性接受或拒绝全部待处理建议，请传入 `all: true`（可选通过 `authorId` 限定单作者）：
 
 ```tsx
-import { type AuthoredChange, AuthoredPlugin } from 'platejs/authored';
+import { AuthoredPlugin } from 'platejs/authored';
 
-const authored = editor.plugin(AuthoredPlugin);
-const changes: AuthoredChange[] = [];
-
-for (let cursor: string | undefined; ; ) {
-  const page = authored.read.changes({ cursor, limit: 200 });
-
-  changes.push(...page.items);
-  if (!page.cursor) break;
-  ({ cursor } = page);
-}
-
-const result = authored.update.decide({ action: 'accept', changes });
+const result = editor.plugin(AuthoredPlugin).update.decide({
+  action: 'accept',
+  all: true,
+});
 ```
 
-一次调用会同时决定所有 change，因此不会返回 `blocked`。应用成功时，它得到的文档与按任意顺序逐个决定这些 change 相同，其中每个返回 `blocked` 的步骤都会加入其 `with` 列出的 change。有一种情况仍取决于顺序。当建议的 Enter 将链接切成多个片段，而其他建议删除或解除包裹某个片段或片段之间的节点时，拒绝该 Enter 后，逐个决定与一次调用决定可能以不同方式重新合并这些片段。一次撤销会恢复它决定的每个 change。请在同一个事件处理函数中读取并决定，因为两者之间的编辑可能使 change 变为 `stale`。当 schema 拒绝决定后的文档时，结果为 `invalid`，且不会有任何修改。复制的 `ModeToolbarButton` 在其菜单中以 **Accept all suggestions** 和 **Reject all suggestions** 提供此操作。
+当文档可能包含锁定区块时，请用 `editor.update.result(...)` 包裹调用，并使用 `platejs/lock` 导出的 `isLockRefusal(result.refusal)` 检查锁定拒绝。
+
+一次调用会同时决定所有 change，因此不会返回 `blocked`。应用成功时，它得到的文档与按任意顺序逐个决定这些 change 相同，其中每个返回 `blocked` 的步骤都会加入其 `with` 列出的 change。有一种情况仍取决于顺序。当建议的 Enter 将链接切成多个片段，而其他建议删除或解除包裹某个片段或片段之间的节点时，拒绝该 Enter 后，逐个决定与一次调用决定可能以不同方式重新合并这些片段。一次撤销会恢复它决定的每个 change。当 schema 拒绝决定后的文档时，结果为 `invalid`，且不会有任何修改。复制的 `ModeToolbarButton` 在其菜单中以 **Accept all suggestions** 和 **Reject all suggestions** 提供此操作。
 
 ### 决定表格
 
@@ -340,7 +334,7 @@ if (result.status === 'applied') {
 
 ### `AuthoredPlugin`
 
-从 `platejs/authored` 导入。它管理 change record、身份、view 的 intent，以及无 CSS 的语义 `data-editor-authored-*` 属性。`platejs/authored` 还导出用于作者颜色槽位的 `suggestionColorOf` 和 `AUTHORED_COLOR_COUNT`。
+从 `platejs/authored` 导入。它管理 change record、身份、view 的 intent，以及无 CSS 的语义 `data-editor-authored-*` 属性。`platejs/authored` 还导出 `isAuthoredRefusal`、`suggestionColorOf` 和 `AUTHORED_COLOR_COUNT`。
 
 ### `AuthoredReactPlugin`
 

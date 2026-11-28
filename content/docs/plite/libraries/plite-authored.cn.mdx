@@ -42,6 +42,8 @@ const aiView = createEditorView(editor, {
 
 通过 `aiView` 的写入以 `'ai'` 为作者记录；通过它调用 `update.authored.withdraw` 只会移除 `'ai'` 的 change。从 `aiView` 创建或投影出的视图沿用其作者，除非自己指定作者。没有 `authorId` 的视图使用插件的 `authorId` 选项；callback 收到写入所经过的视图，写入直接在 editor 上执行时收到 editor。视图的 `authorId` 在其生命周期内固定，必须是不含 NUL 字符的非空字符串，否则 `createEditorView` 会抛出错误。
 
+向 `createEditorView` 传入 `writePolicy: 'propose-only'` 可创建默认拒绝的无头视图：它强制 `{ intent: 'propose' }`，在派生视图中单调固定作者，不把写入记入人工撤销栈，并拒绝 `setView`、`decide`、React 挂载以及非 proposal 写入（例如直接修改 record、root、annotation、field 或插件）。调用 `setEditorReadOnly(editor, true)` 会让派生视图同样只读；在只读或 `propose-only` 视图上，`history.undo`、`history.redo` 和 `history.record` 返回 `{ status: 'blocked' }`。
+
 ## 视图
 
 | Policy | 内容和输入 |
@@ -80,7 +82,7 @@ if (change) {
 }
 ```
 
-向 `tx.authored.propose(...)` 传入 `{ changeId: id }`，可以为 proposal 命名，或把该 transaction 的写入加入具有该 ID 的 pending change。决定使用读取时的 change revision。`blocked` 结果在 `with` 中列出需要一起决定的 change；在一次调用中传入多个决定即可一起决定。请处理每种 `AuthoredResult` 状态。
+向 `tx.authored.propose(...)` 传入 `{ changeId: id, data }`，可以为 proposal 命名或追加写入，并附带纯 JSON 元数据对象（`EditorJsonObject`），该数据可在 `AuthoredChange.data` 上读取并在 change 离开审阅时自动清理。要原子替换作者自己的待处理 proposal，请在同一次 `editor.update.result(...)` 调用中先调用 `tx.authored.withdraw([change])`，紧接着调用 `tx.authored.propose(...)` 并执行替换编辑；替换为空或被拒绝时会回滚整个事务（包含撤回）。决定使用读取时的 change revision，也可以传入 `{ action, all: true, authorId? }` 一次性决定全部或指定作者的待处理 change。`blocked` 结果在 `with` 中列出需要一起决定的 change；在一次调用中传入多个决定即可一起决定。请处理每种 `AuthoredResult` 状态，并配合 `editor.update.result(...)` 与 `plitejs/authored` 导出的 `isAuthoredRefusal` 检查结构化拒绝而不触发 UI 拒绝监听器。需要跨重载稳定的存储文档指纹时，请读取 `editor.read.revision()` 或 `editor.read.nodes.revision(id)`（事务内使用 `tx.nodes.revision(id)`）。
 
 提议删除一个拥有 content root 的 block 时，该 block 会被划掉，root 保持无标记，直到该删除被决定。接受和拒绝它的方式见 [Authored changes](/cn/docs/authored-changes#配置-view)。
 
@@ -162,7 +164,7 @@ if (card) {
 
 | 接口 | 用途 |
 | --- | --- |
-| `tx.authored.propose(options?)` | 把当前 transaction 的写入记录为 proposal。 |
+| `tx.authored.propose(options?)` | 把当前 transaction 的写入记录为 proposal；接受 `{ changeId?, data? }`。 |
 | `read.authored.view()` | 读取当前 view policy。 |
 | `read.authored.change(id)` | 读取一个待处理 change。 |
 | `read.authored.changes(query?)` | 按文档顺序分页读取待处理 change。 |
@@ -171,8 +173,9 @@ if (card) {
 | `read.authored.groupOf(changeId)` | 读取包含某个 change 的卡片。 |
 | `read.authored.groupDetails(changeId, options?)` | 按审阅卡片的显示方式读取卡片的 change 和 part。 |
 | `read.authored.reviewOf(node)` | 读取存储 node 的待处理 mark。 |
-| `update.authored.decide(decision)` | 接受或拒绝 change 或卡片。 |
+| `update.authored.decide(decision)` | 接受或拒绝 change、卡片或 `{ action, all: true, authorId? }`。 |
 | `update.authored.withdraw(changes)` | 撤回写入视图作者自己的待定 change，不记录任何决定。 |
 | `api.authored.setView(policy)` | 设置一个 view 的 authored policy。 |
 | `api.authored.subscribeChanges(listener)` | 每次改变审阅的 commit 都会收到一个 delta。 |
 | `api.authored.subscribeRefusals(listener)` | 接收编辑器拒绝的每个 proposal 写入或 view 切换。 |
+| `isAuthoredRefusal(value)` | 识别来自 `editor.update.result()` 或 `subscribeRefusals` 的 `AuthoredRefusal` 类型守卫。 |

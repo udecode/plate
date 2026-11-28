@@ -84,6 +84,11 @@ const authoredRefusal = (refusal: AuthoredRefusal) => {
   return frozen;
 };
 
+/**
+ * Returns whether a refusal payload from `editor.update.result()` or
+ * `subscribeRefusals` is an authored refusal (`veto`, `generated-values`, or
+ * `unrepresentable`).
+ */
 export const isAuthoredRefusal = (value: unknown): value is AuthoredRefusal =>
   typeof value === 'object' && value !== null && AUTHORED_REFUSALS.has(value);
 

@@ -102,6 +102,7 @@
     ],
     "discussion": [
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
+      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
       "2026-11-28-floating-discussion-block-switch-and-width",
       "2026-11-27-add-lock-kit",
       "2026-11-27-discussion-editing-areas",
@@ -164,6 +165,7 @@
     ],
     "mode-toolbar-button": [
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
+      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
       "2026-11-27-add-lock-kit",
       "2026-11-27-merge-derived-read-hooks",
       "2026-11-23-fix-toolbar-menu-checks",
@@ -217,6 +219,7 @@
     ],
     "export-toolbar-button": [
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
+      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
       "2026-11-18-registry-icon-library",
       "2026-10-29-export-toast-names-losses",
       "2026-10-19-export-toolbar-docx-load",
@@ -274,6 +277,13 @@
       "2026-11-18-registry-icon-library",
       "2026-11-17-cn-package",
       "2026-11-12-add-board"
+    ],
+    "suggestion-view-demo": [
+      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-10-13-editor-width-padding",
+      "2026-10-13-suggestions-review-tree",
+      "2026-09-13-suggestion-examples"
     ],
     "dnd": [
       "2026-11-28-clipboard-cut-dnd-block-menu",
@@ -1200,12 +1210,6 @@
       "2026-07-24-feature-toolbar-plugin-portals",
       "2026-07-23-rich-media-caption-children",
       "2025-11-20-biome-ultracite"
-    ],
-    "suggestion-view-demo": [
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-10-13-editor-width-padding",
-      "2026-10-13-suggestions-review-tree",
-      "2026-09-13-suggestion-examples"
     ],
     "caption": [
       "2026-11-27-render-prop-type-imports",

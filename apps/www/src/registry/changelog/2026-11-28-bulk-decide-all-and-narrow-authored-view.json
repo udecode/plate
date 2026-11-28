@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-28-bulk-decide-all-and-narrow-authored-view",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-28-bulk-decide-all-and-narrow-authored-view.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Use bulk decide all in mode toolbar button and narrowed authored view checks",
+  "targets": [
+    {
+      "name": "mode-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/mode-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-view-demo",
+      "files": [
+        "apps/www/src/registry/examples/suggestion-view-demo.tsx",
+        "apps/www/src/registry/examples/values/suggestion-document.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-28-mode-toolbar-bulk-decide-all-button-d24fc32a",
+      "kind": "behavior",
+      "summary": "Use bulk decide all in mode toolbar button and narrowed authored view checks",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "mode-toolbar-button",
+        "discussion",
+        "export-toolbar-button",
+        "suggestion-view-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-bulk-decide-all-and-narrow-authored-view",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

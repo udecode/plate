@@ -36,6 +36,11 @@ import {
 import { EditorRefusalError } from './refusal';
 import { getTxMethodLocate, isTxOnlyMethod } from './tx-only';
 import { currentPlacement, withViewPlacement } from './view-carets';
+import {
+  getProposeOnlyCapability,
+  isProposeOnlyPresentation,
+  refuseWritePolicy,
+} from './view-presentation';
 import { countCoreWork } from './work';
 
 const placingPresentation = (editor: Editor) => {
@@ -173,6 +178,16 @@ export const dispatchPluginUpdate = (
                 ? at.root
                 : undefined) ??
             ownRoot;
+          const confined = getProposeOnlyCapability(
+            placingPresentation(editor)
+          );
+          if (
+            confined &&
+            confined.root !== MAIN_ROOT_KEY &&
+            root !== confined.root
+          ) {
+            refuseWritePolicy(`cross-root plugin method "${name}"`);
+          }
           if (!callback) {
             if (targetRoot !== undefined && targetRoot !== root) {
               throw new Error(`Plugin method "${name}" targets two roots.`);
@@ -193,6 +208,14 @@ export const dispatchPluginUpdate = (
       : (targetRoot ??
         inheritedRoot ??
         (isView ? ownRoot : getBaseCallRoot(editor)));
+    const confined = getProposeOnlyCapability(placingPresentation(editor));
+    if (
+      confined &&
+      confined.root !== MAIN_ROOT_KEY &&
+      decidedRoot !== confined.root
+    ) {
+      refuseWritePolicy(`cross-root plugin method "${name}"`);
+    }
   };
   const invoke = (framed: boolean) => {
     if (located === null) return undefined;
@@ -203,7 +226,14 @@ export const dispatchPluginUpdate = (
     try {
       if (callback) {
         return framed
-          ? callMember(getUpdateView(editor), group, path, [...located])
+          ? callMember(
+              isProposeOnlyPresentation(placingPresentation(editor))
+                ? getRootTransaction(editor, ownRoot)
+                : getUpdateView(editor),
+              group,
+              path,
+              [...located]
+            )
           : Reflect.apply(method, thisArg, located);
       }
       const base =

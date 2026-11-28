@@ -85,6 +85,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-bulk-decide-all-and-narrow-authored-view",
+      "href": "/registry/changelog/2026-11-28-bulk-decide-all-and-narrow-authored-view.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Use bulk decide all in mode toolbar button and narrowed authored view checks",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "mode-toolbar-button",
+        "discussion",
+        "export-toolbar-button",
+        "suggestion-view-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-clipboard-cut-dnd-block-menu",
       "href": "/registry/changelog/2026-11-28-clipboard-cut-dnd-block-menu.json",
       "status": "draft",

@@ -33,6 +33,7 @@ export type StoredTarget =
   | Readonly<{ kind: 'unmapped' }>;
 
 type AuthoredRuntime = {
+  authorOf: (view: Editor) => string | null;
   /** Whether any pending authored change touches `path` in `root` as `view` reads it. */
   hasChangesAt: (view: Editor, root: string, path: Path) => boolean;
   /** A stored location of `root` as `view` reads it, or null when it reads none of it. */
@@ -85,7 +86,7 @@ export const mapToAuthoredView = <T extends AuthoredLocation>(
   return installed ? installed.mapToView(view, root, value) : value;
 };
 
-export const hasAuthoredRuntime = (view: Editor) =>
+export const hasAuthoredRuntime = (view: Editor): boolean =>
   AUTHORED_RUNTIMES.has(getEditorRuntimeOwner(view));
 
 export const hasAuthoredChangesAt = (view: Editor, path: Path): boolean => {
@@ -96,19 +97,22 @@ export const hasAuthoredChangesAt = (view: Editor, path: Path): boolean => {
     : false;
 };
 
+export const resolveAuthoredAuthor = (view: Editor): string | null =>
+  AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.authorOf(view) ?? null;
+
 export const readAuthoredView = (view: Editor) =>
   AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.view(view);
 
 export const isAuthoredPreview = (view: Editor) => {
   const authored = readAuthoredView(view);
 
-  return authored !== undefined && 'preview' in authored;
+  return authored?.preview !== undefined;
 };
 
 export const readShownPreview = (view: Editor) => {
   const authored = isDocumentView(view) ? undefined : readAuthoredView(view);
 
-  return authored && 'preview' in authored ? authored.preview : undefined;
+  return authored?.preview;
 };
 
 export const readAuthoredViewKey = (view: Editor): string | undefined => {
@@ -116,7 +120,7 @@ export const readAuthoredViewKey = (view: Editor): string | undefined => {
 
   if (!authored) return undefined;
 
-  return 'preview' in authored
+  return authored.preview !== undefined
     ? `preview:${authored.preview}`
     : `intent:${authored.intent}`;
 };

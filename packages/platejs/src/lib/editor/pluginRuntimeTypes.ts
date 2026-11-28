@@ -22,6 +22,7 @@ import type {
   EditorUpdateContext,
   EditorUpdateMethods,
   EditorUpdatePolicy,
+  EditorUpdateResult,
   EditorValueTypeProvider,
   EditorValueFromPlugins,
   Descendant,
@@ -2120,6 +2121,7 @@ type PlateTransactionPlugin<D, S = D> = {
   name: 'installed-plugins-transaction';
 } & RuntimePluginTypeProvider<
   RuntimePluginCapabilities<{
+    read: MergeCapabilityGroups<CoreEditorRead, InstalledPluginRead<D>>;
     update: MergeCapabilityGroups<
       CoreEditorTransaction,
       InstalledPluginTransaction<D, S>
@@ -2648,17 +2650,38 @@ type PluginEditorUpdateNodes<
   >;
 };
 
-type PluginEditorUpdateMethods<
+type PluginEditorUpdateBaseMethods<
   V extends Value,
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
 > = Omit<
   EditorUpdateMethods<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>,
-  'nodes' | 'selection'
+  'nodes' | 'result' | 'selection'
 > & {
   nodes: PluginEditorUpdateNodes<V, D, S, TRuntimePlugins>;
   selection: EditorUpdateMethods<V, TRuntimePlugins>['selection'];
+};
+
+type PluginEditorUpdateMethods<
+  V extends Value,
+  D,
+  S = D,
+  TRuntimePlugins extends readonly unknown[] = readonly [],
+> = PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins> & {
+  result<R = void>(
+    fn: (
+      transaction: PluginTransactionForInstalledDefinitions<
+        D,
+        S,
+        V,
+        TRuntimePlugins
+      >,
+      context: EditorUpdateContext<
+        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+      >
+    ) => R
+  ): EditorUpdateResult<R>;
 };
 
 type PluginEditorUpdatePolicy<
@@ -2712,6 +2735,33 @@ type PluginEditorUpdateOverloads<
   (
     policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins>
   ): PluginEditorUpdateMethods<V, D, S, TRuntimePlugins>;
+  result<R = void>(
+    fn: (
+      transaction: PluginTransactionForInstalledDefinitions<
+        D,
+        S,
+        V,
+        TRuntimePlugins
+      >,
+      context: EditorUpdateContext<
+        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+      >
+    ) => R
+  ): EditorUpdateResult<R>;
+  result<R = void>(
+    policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins>,
+    fn: (
+      transaction: PluginTransactionForInstalledDefinitions<
+        D,
+        S,
+        V,
+        TRuntimePlugins
+      >,
+      context: EditorUpdateContext<
+        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+      >
+    ) => R
+  ): EditorUpdateResult<R>;
 };
 
 type PluginEditorUpdate<
@@ -2720,7 +2770,7 @@ type PluginEditorUpdate<
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
 > = PluginEditorUpdateOverloads<V, D, S, TRuntimePlugins> &
-  PluginEditorUpdateMethods<V, D, S, TRuntimePlugins>;
+  PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins>;
 
 /**
  * Exact document value compiled from an installed Plate graph.

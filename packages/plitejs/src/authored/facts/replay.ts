@@ -54,7 +54,13 @@ import {
 } from '../../core/unique-values';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { SyncJudgeView } from '../../sync/server/grant';
-import { decisionReadOf, isStructureMark, type Occurrence } from '../changes';
+import {
+  decisionReadOf,
+  isStructureMark,
+  type Occurrence,
+  type OwnedRootsReader,
+  ownedRootsReaderOf,
+} from '../changes';
 import {
   type BuiltSpans,
   type Decided,
@@ -83,6 +89,7 @@ import {
   CONTEXTS,
   incarnationOf,
   LANDED,
+  META,
   parseContext,
   parseReserve,
   parseVerdict,
@@ -103,6 +110,7 @@ export type VerdictDrops = Readonly<{ drops: readonly [string, ...string[]] }>;
 type DecidedValue = Extract<Decided, Readonly<{ status: 'decided' }>>;
 
 export type Replay = Readonly<{
+  before: JsonEditorValue;
   decided: DecidedValue;
   request: DecisionRequest;
   site: DecisionSite;
@@ -210,7 +218,13 @@ export const sameSettledStructure = (
   );
 };
 
-const AUTHORED_RECORD_SETS = new Set([CONTEXTS, LANDED, RESERVES, VERDICTS]);
+const AUTHORED_RECORD_SETS = new Set([
+  CONTEXTS,
+  LANDED,
+  META,
+  RESERVES,
+  VERDICTS,
+]);
 
 const writesMarks = (ops: RootChangeJson) =>
   ops.some(
@@ -378,7 +392,7 @@ const mappedBuiltSpans = (
         })
       );
 
-const decides = (
+export const decideForReplay = (
   value: JsonEditorValue,
   request: DecisionRequest,
   site: DecisionSite,
@@ -425,10 +439,10 @@ export const replayAt = (
   schema: CompiledEditorSchema
 ): Replay | null => {
   for (const request of requests) {
-    const decided = decides(before, request, site, schema);
+    const decided = decideForReplay(before, request, site, schema);
 
     if (decided && sameDocument(decided.value, after)) {
-      return { decided, request, site };
+      return { before, decided, request, site };
     }
   }
 
@@ -438,21 +452,34 @@ export const replayAt = (
 const incarnationsOf = (list: readonly Occurrence[]) =>
   [...new Set(list.map(({ mark }) => incarnationOf(mark)))].sort();
 
-const readsAlike = (was: readonly Occurrence[], now: readonly Occurrence[]) =>
+const readsAlike = (
+  was: readonly Occurrence[],
+  now: readonly Occurrence[],
+  wasOwned?: OwnedRootsReader,
+  nowOwned?: OwnedRootsReader
+) =>
   jsonEqual(incarnationsOf(was), incarnationsOf(now)) &&
-  (was.length === 0 || decisionReadOf(was) === decisionReadOf(now));
+  (was.length === 0 ||
+    decisionReadOf(was, wasOwned) === decisionReadOf(now, nowOwned));
 
 export const decideAtHead = (
-  { request, site }: Replay,
+  { before, request, site }: Replay,
   head: JsonEditorValue,
   schema: CompiledEditorSchema
 ): DecidedValue | null => {
   const at = storedDecisionSiteOf(schema, head);
+  const wasOwned = ownedRootsReaderOf(schema, before.roots);
+  const nowOwned = ownedRootsReaderOf(schema, head.roots);
 
   return [...request.actions.keys()].every((id) =>
-    readsAlike(site.book.occurrences(id), at.book.occurrences(id))
+    readsAlike(
+      site.book.occurrences(id),
+      at.book.occurrences(id),
+      wasOwned,
+      nowOwned
+    )
   )
-    ? decides(head, request, at, schema)
+    ? decideForReplay(head, request, at, schema)
     : null;
 };
 
@@ -531,6 +558,67 @@ export const ownChangesRemovedBy = (
       )
     ),
   ];
+};
+
+const incarnationHeldBy = (member: AuthoredMember) =>
+  'author' in member && member.kind !== 'reserve' && member.kind !== 'end'
+    ? [incarnationOf(member)]
+    : [];
+
+const incarnationsHeldIn = (document: JsonEditorValue) => {
+  const members = contentMembersOf(document);
+  const liveContexts = new Set(
+    members.flatMap((member) => ('ctx' in member ? [member.ctx] : []))
+  );
+  const store = getValueRecords(document);
+
+  return new Set([
+    ...members.flatMap(incarnationHeldBy),
+    ...[...getRecordEntries(store, CONTEXTS)].flatMap(([ctx, json]) => {
+      if (!liveContexts.has(ctx)) return [];
+      const member = parseContext(ctx, json)?.member;
+
+      return member ? [incarnationOf(member)] : [];
+    }),
+  ]);
+};
+
+export const ownIncarnationsRemovedBy = (
+  { after, before }: Pick<AuthoredStep, 'after' | 'before'>,
+  actor: string
+): readonly string[] => {
+  const kept = incarnationsHeldIn(after);
+
+  return [
+    ...new Set(
+      claimBasesIn(before).flatMap((member) =>
+        member.author === actor &&
+        !isEditingChange(member.change) &&
+        !kept.has(incarnationOf(member))
+          ? [member.change]
+          : []
+      )
+    ),
+  ];
+};
+
+export const decideWithdrawal = (
+  before: JsonEditorValue,
+  changes: readonly string[],
+  schema: CompiledEditorSchema
+) => {
+  const decided = decideForReplay(
+    before,
+    {
+      actions: new Map(changes.map((change) => [change, 'reject'] as const)),
+      token: () => '',
+      withdraws: true,
+    },
+    storedDecisionSiteOf(schema, before),
+    schema
+  );
+
+  return decided && decided.verdicts.length === 0 ? decided : null;
 };
 
 export const replaysWithdrawal = (

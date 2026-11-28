@@ -36,7 +36,7 @@ function SuggestionViewContent() {
     (current) => {
       const view = current.plugin(AuthoredPlugin).read.view();
 
-      return 'preview' in view ? view.preview : 'markup';
+      return view.preview ?? 'markup';
     },
     { dependsOn: 'authored' }
   );

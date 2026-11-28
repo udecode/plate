@@ -40,7 +40,7 @@ export const useTableResize = ({
       const authored = current.plugin(AuthoredPlugin);
       const view = authored.installed ? authored.read.view() : null;
 
-      return view && 'intent' in view ? view.intent : null;
+      return view?.intent ?? null;
     },
     { dependsOn: 'authored' }
   );

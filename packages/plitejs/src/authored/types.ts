@@ -4,7 +4,7 @@ import type {
   EditorViewOptions,
   NodeKey,
 } from '../interfaces/editor';
-import type { EditorJsonValue } from '../interfaces/json';
+import type { EditorJsonObject, EditorJsonValue } from '../interfaces/json';
 import type { Location } from '../interfaces/location';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
@@ -22,6 +22,8 @@ export type AuthoredChangeKind =
 export type AuthoredChange = Readonly<{
   authorId: string;
   createdAt: number;
+  /** Optional structured metadata attached to this change incarnation. */
+  data?: EditorJsonObject;
   id: string;
   kind: AuthoredChangeKind;
   /**
@@ -166,6 +168,11 @@ export type AuthoredChangesDelta = Readonly<{
  * change it holds now, and reads as stale once its id or revision moved.
  */
 export type AuthoredDecision =
+  | Readonly<{
+      action: 'accept' | 'reject';
+      all: true;
+      authorId?: string;
+    }>
   | Readonly<{
       action: 'accept' | 'reject';
       changes: readonly AuthoredChange[];

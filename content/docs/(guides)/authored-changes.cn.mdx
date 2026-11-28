@@ -61,7 +61,9 @@ editor.update((tx) => {
 });
 ```
 
-传入 `{ changeId }` 可以为 proposal 命名，或把该 transaction 的写入加入具有该 ID 的待处理 change。若该 ID 的 change 已被决定，则开始一个新 change。以 `~edit:` 开头的 ID 属于 Editing，会被拒绝。
+传入 `{ changeId, data }` 可以为 proposal 命名或追加写入，并附带纯 JSON 元数据对象（`EditorJsonObject`）。元数据会保存在已保存文档的 `records` 中，可在 `AuthoredChange.data` 上读取，并在 change 离开审阅时自动清除。若该 ID 的 change 已被决定，则开始一个新 change。以 `~edit:` 开头的 ID 属于 Editing，会被拒绝。
+
+要原子修改作者自己的待处理 change，请在同一次 `editor.update.result(...)` 调用中先调用 `tx.authored.withdraw([change])`，紧接着调用 `tx.authored.propose(...)` 并执行替换编辑。若替换未写入任何变更或被拒绝，整个更新会回滚并保留原 proposal。将 `editor.update.result(...)` 与 `isAuthoredRefusal`（来自 `platejs/authored`）和 `isLockRefusal`（来自 `platejs/lock`）配合使用，可以在不触发 UI 拒绝监听器的情况下处理 `committed`、`unchanged` 和 `refused` 结果。使用 `editor.read.revision()` 读取跨重载稳定的存储文档指纹，或使用 `editor.read.nodes.revision(id)`（事务内使用 `tx.nodes.revision(id)`）读取单个区块及其所属内容根的指纹。
 
 ## 以其他作者身份写入
 
@@ -83,6 +85,8 @@ ai.update((tx) => {
 通过 `ai` 记录的每个 change 的 `authorId` 都是 `'ai'`，`ai.userId` 也读取 `'ai'`。通过 `ai.plugin(CommentsPlugin)` 创建的评论记录同一作者。从 `ai` 创建或投影出的视图沿用其作者，除非自己指定作者。编辑器本身和没有 `authorId` 的视图仍使用编辑器用户。通过 `ai` 调用 `withdraw` 只能撤回作者为 `'ai'` 的 change。在同一选项中加上 `authored: { intent: "propose" }`，即可把经过该视图的每次写入都记录为 proposal。
 
 `authorId` 在视图生命周期内固定。它必须是不含 NUL 字符的非空字符串；其他值会让 `createEditorView` 抛出错误。
+
+对于不受信任的工具或无头代理，请在 `createEditorView(editor, { authorId: "ai", writePolicy: "propose-only" })` 中传入 `writePolicy: "propose-only"`。`propose-only` 视图只能无头使用（挂载到 `EditorRoot` 会抛出错误），在派生视图中单调继承策略和作者，不把写入记入人工撤销历史，并以 `{ reason: "write-policy", operation }` 拒绝 `setView`、`decide` 以及直接的非 proposal 写入（例如 record、root、annotation、field 或插件修改）。
 
 ## 导入比较得到的版本
 
@@ -392,7 +396,7 @@ Yjs binding 在一个 remote transaction 中应用 content、审阅 mark 和审�
 
 | 接口                                       | 用途                                                                   |
 | ------------------------------------------ | ---------------------------------------------------------------------- |
-| `tx.authored.propose(options?)`            | 把该 transaction 的写入记录为 proposal；`{ changeId }` 为其命名或扩展已有 change。 |
+| `tx.authored.propose(options?)`            | 把该 transaction 的写入记录为 proposal；`{ changeId?, data? }` 为其命名或扩展已有 change 并附带 JSON 元数据。 |
 | `authored.read.view()`                     | 读取该 view 的 `{ intent }` 或 `{ preview }`。                         |
 | `authored.read.change(id)`                 | 读取一个待处理 change；不存在时返回 `null`。                           |
 | `authored.read.details(id)`                | 读取一个 change 及其语义 part；不存在时返回 `null`。                   |
@@ -403,9 +407,9 @@ Yjs binding 在一个 remote transaction 中应用 content、审阅 mark 和审�
 | `authored.read.outcome(id)`                | 读取 change 是待处理、已接受、已拒绝还是 `'contested'`；没有裁决地离开审阅时返回 `null`。 |
 | `authored.read.gridLocked(node)`           | 读取表格是否作为建议删除等待，或持有待处理的行、列或格式建议。         |
 | `authored.read.reviewOf(node)`             | 读取存储 node 的待处理 mark，以及这些 mark 所格式化属性的已接受值。    |
-| `authored.update.decide(decision)`         | 接受或拒绝 change 或卡片；决定数组会一起决定。                         |
+| `authored.update.decide(decision)`         | 接受或拒绝 change、卡片或 `{ action, all: true, authorId? }`；决定数组会一起决定。 |
 | `authored.update.withdraw(changes)`        | 移除写入视图作者自己的待处理 change，不记录决定。                      |
-| `authored.api.proposeComparison(input)`    | 将通过校验的比较结果或选中的 group 发布为一个原生 proposal。           |
+| `authored.api.proposeComparison(input)`    | 将通过校验的比较结果或选中的 group 发布为一个原生 proposal；可附带可选 `data`。 |
 | `authored.api.setView(view)`               | 修改该精确 view 的 policy。                                            |
 | `authored.api.subscribeChanges(listener)`  | 每次改变审阅的 commit 都会收到一个共享 delta。                         |
 | `authored.api.subscribeRefusals(listener)` | 接收编辑器拒绝的每个 proposal 写入或 view 切换。                       |
@@ -414,6 +418,6 @@ Yjs binding 在一个 remote transaction 中应用 content、审阅 mark 和审�
 
 ### 类型和格式辅助函数
 
-`platejs/authored` 导出 `AuthoredPlugin`、`suggestionColorOf`、`AUTHORED_COLOR_COUNT`、`AuthoredPlaceError`，change、卡片、query、page、delta、decision、result、比较导入结果和 outcome 类型，以及 `projectAuthoredDocument`。
+`platejs/authored` 导出 `AuthoredPlugin`、`isAuthoredRefusal`、`suggestionColorOf`、`AUTHORED_COLOR_COUNT`、`AuthoredPlaceError`，change、卡片、query、page、delta、decision、result、比较导入结果和 outcome 类型，以及 `projectAuthoredDocument`。
 
 `projectAuthoredDocument(document, { projection })` 为 `accepted` 或 `proposed` projection 返回 `{ ok, document, diagnostics, pending }`。它是纯 document operation：不会构造、激活或订阅 editor runtime。同时传入 `editor` 时，会用该 editor 的 schema 补全结果，因此被决定清空的容器会得到默认内容。传入 `editor` 时，若 schema 的生成属性会让 `propose` view 拒绝，含有待处理 change 的 document 会改为返回代码为 `authored-generated-values` 的 `AuthoredProjectionRefusal`。若 projection 需要构建一个带生成值的元素，而 document 没有为它存储备用 block（例如由其他工具写入的 document），也会返回代码为 `authored-uncovered` 的拒绝。

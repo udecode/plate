@@ -392,7 +392,9 @@ const readAuthoredViewMode = (editor: RuntimeEditor) => {
 
   if (!current) return null;
 
-  return 'intent' in current ? current.intent : `preview:${current.preview}`;
+  return current.intent !== undefined
+    ? current.intent
+    : `preview:${current.preview}`;
 };
 
 const useDiscussionController = () => {

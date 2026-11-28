@@ -3,6 +3,8 @@ import { isAuthorId } from './core/authored-document-capability';
 import {
   configureAuthoredView,
   getAuthoredViewCommit,
+  hasAuthoredRuntime,
+  resolveAuthoredAuthor,
   withAuthoredUpdateView,
   withAuthoredViewRead,
 } from './core/authored-runtime';
@@ -77,11 +79,15 @@ import {
   getSelectionNodeEntries,
   getTargetRuntime,
   isInTransaction,
+  isModelEditorReadOnly,
   isSelectionAcrossBlocks,
   isSelectionAtBlockEnd,
   isSelectionAtBlockStart,
   isSelectionWithinBlock,
   notifyEditorViewState,
+  readEditorStored,
+  readStoredDocumentRevision,
+  readStoredElementRevision,
   replaceTransformedSnapshot,
   setEditorFocused,
   setViewChildrenSource,
@@ -104,9 +110,17 @@ import {
   isEditorJsonValue,
 } from './core/value-codec';
 import {
+  createProposeOnlyPresentation,
   createViewPresentation,
   getBaseViewPresentation,
+  getProposeOnlyCapability,
+  HISTORY_PROPOSE_ONLY_TAGS,
   isPresentationViewing,
+  isProposeOnlyPresentation,
+  PRIVILEGED_PROPOSE_ONLY_TAGS,
+  type ProposeOnlyCapability,
+  refuseWritePolicy,
+  registerProposeOnlyEditor,
   retainPresentation,
   type ViewPresentation,
 } from './core/view-presentation';
@@ -130,6 +144,7 @@ import type {
   EditorStateViewProvider,
   EditorTransactionSpecBuilder,
   EditorUpdateContext,
+  EditorUpdateTag,
   EditorUpdateTransaction,
   EditorView,
   EditorViewOptions,
@@ -177,6 +192,7 @@ type ViewState = {
   documentSchema: EditorSchemaIdentity | undefined;
   lockScope: ViewLockScope | undefined;
   mountedIn: InternalEditorRuntime | undefined;
+  owner: Editor;
   presentation: ViewPresentation;
   readOnly: boolean;
   root: RootKey;
@@ -365,6 +381,7 @@ type ViewStateTransformInput<V extends Value> = Pick<
   | 'nodes'
   | 'points'
   | 'ranges'
+  | 'revision'
   | 'root'
   | 'runtime'
   | 'selection'
@@ -414,7 +431,13 @@ const followedState = (state: ViewState) => {
 };
 
 const isViewReadOnly = (state: ViewState): boolean => {
-  if (isPresentationViewing(state.presentation) || isLocked(state)) return true;
+  if (
+    isPresentationViewing(state.presentation) ||
+    isLocked(state) ||
+    isModelEditorReadOnly(state.owner)
+  ) {
+    return true;
+  }
 
   const followed = followedState(state);
 
@@ -444,9 +467,6 @@ const viewRuntimeOf = (editor: Editor | undefined) => {
 
   return runtime && VIEW_STATES.has(runtime) ? runtime : undefined;
 };
-
-const isLockedModelEditor = (editor: Editor) =>
-  !viewRuntimeOf(editor) && editor.read.view.isReadOnly();
 
 export const getViewAuthor = (editor: object): string | undefined =>
   hasEditorRuntime(editor)
@@ -694,12 +714,11 @@ const withRootChildren = <
   viewState: ViewState,
   readScope: boolean
 ): T['nodes'] => {
-  // An entry names no root for main, which a view bound to a named root would
-  // read as its own root, so such a view finds no element main holds.
+  // A view bound to a named root finds only elements of that root.
   const namesItsRoot = <TEntry extends EditorElementEntry>(
     entry: TEntry | null
   ) =>
-    viewState.root === MAIN_ROOT_KEY || entry?.root !== undefined
+    viewState.root === MAIN_ROOT_KEY || entry?.root === viewState.root
       ? entry
       : null;
 
@@ -734,6 +753,17 @@ const withRootChildren = <
     parent: rootMethod(editor, viewState, state.nodes.parent),
     path: rootMethod(editor, viewState, state.nodes.path),
     previous: rootMethod(editor, viewState, state.nodes.previous),
+    revision: (id: string) =>
+      readScope
+        ? readStoredElementRevision(
+            editor,
+            id,
+            viewState.root,
+            viewState.document
+          )
+        : withEditorRootChildren(editor, viewState.root, () =>
+            state.nodes.revision(id)
+          ),
     some: rootMethod(editor, viewState, state.nodes.some),
     toArray: rootMethod(editor, viewState, state.nodes.toArray),
     void: rootMethod(editor, viewState, state.nodes.void),
@@ -962,6 +992,10 @@ const withViewState = <V extends Value, T extends ViewStateTransformInput<V>>(
     nodes: withRootChildren<V, T>(editor, state, viewState, readScope),
     points: withRootPoints<V, T>(editor, state, viewState, readScope),
     ranges,
+    revision: () =>
+      readScope
+        ? readStoredDocumentRevision(editor, viewState.document)
+        : state.revision(),
     root: rootMethod(editor, viewState, state.root),
     runtime: withRootRuntime<V, T>(editor, state, viewState),
     slice: Object.freeze({
@@ -1072,6 +1106,9 @@ const withViewTransaction = <V extends Value>(
     return runSelectionMutation(fn);
   };
   const replaceValue = (rawInput: SnapshotInput<V>) => {
+    if (isProposeOnlyPresentation(viewState.presentation)) {
+      refuseWritePolicy('value.replace');
+    }
     if (isEnvelopeInput(rawInput)) {
       throw new Error(
         'A persisted document envelope can replace only the complete editor, not one editor view root.'
@@ -1643,6 +1680,7 @@ const createViewRuntime = <V extends Value>(
       ),
     hasSurface: () => isShown(viewState),
     mountedIn: viewState.mountedIn,
+    ownerRuntime: viewState.document ? undefined : baseRuntime,
     policySource: viewState.policySource,
     presentation: viewState.presentation,
     registerSurface: (readOnly) => {
@@ -1723,11 +1761,45 @@ const createViewRuntime = <V extends Value>(
     update: (fn, updateOptions) => {
       assertViewWritable(viewState);
 
+      const confined = isProposeOnlyPresentation(viewState.presentation);
+      let privilegedTag: string | undefined;
+      let effectiveOptions = updateOptions;
+
+      if (confined) {
+        if (!hasAuthoredRuntime(editor)) {
+          throw new Error(
+            'A propose-only view requires the authored plugin to be installed.'
+          );
+        }
+
+        const filteredTags: EditorUpdateTag[] = [];
+
+        for (const tag of updateOptions?.tags ?? []) {
+          if (PRIVILEGED_PROPOSE_ONLY_TAGS.has(tag)) {
+            privilegedTag ??= tag;
+          } else if (
+            !HISTORY_PROPOSE_ONLY_TAGS.has(tag) &&
+            tag !== 'history-skip'
+          ) {
+            filteredTags.push(tag);
+          }
+        }
+        filteredTags.push('history-skip');
+        effectiveOptions = {
+          ...updateOptions,
+          tags: filteredTags,
+        };
+      }
+
       const runUpdate = () =>
         withEditorUpdateRoot(editor, viewState.root, () =>
           baseRuntime.update(
-            (transaction, context) =>
-              fn(
+            (transaction, context) => {
+              if (privilegedTag !== undefined) {
+                refuseWritePolicy(`tag "${privilegedTag}"`);
+              }
+
+              return fn(
                 withViewTransaction(
                   editor,
                   transaction,
@@ -1735,8 +1807,9 @@ const createViewRuntime = <V extends Value>(
                   getViewEditor
                 ),
                 withViewUpdateContext(editor, context, viewState, getViewEditor)
-              ),
-            { ...updateOptions, placement: viewState.presentation }
+              );
+            },
+            { ...effectiveOptions, placement: viewState.presentation }
           )
         );
       const targetRuntime = getViewEditor()
@@ -1776,7 +1849,8 @@ export const createEditorViewRuntime = <
   options: EditorViewOptions<TRoot> = {},
   presentation?: ViewPresentation,
   policyTarget?: ViewPolicyTarget,
-  mountedIn?: Editor
+  mountedIn?: Editor,
+  policySourceEditor?: Editor
 ): EditorView<V, TPlugins> => {
   const runtimeEditor = getEditorRuntimeOwner(sourceEditor) as Editor<
     V,
@@ -1784,6 +1858,8 @@ export const createEditorViewRuntime = <
   >;
   const sourceRuntime = viewRuntimeOf(sourceEditor);
   const sourceView = sourceRuntime && VIEW_STATES.get(sourceRuntime);
+  const policySourceRuntime =
+    (policySourceEditor && viewRuntimeOf(policySourceEditor)) || sourceRuntime;
   const viewInput =
     options.document && readViewDocument(sourceEditor, options.document);
   const document = viewInput
@@ -1798,7 +1874,25 @@ export const createEditorViewRuntime = <
       ).document
     : sourceView?.document;
 
+  if (
+    options.writePolicy !== undefined &&
+    options.writePolicy !== 'propose-only'
+  ) {
+    throw new TypeError(
+      `Unsupported writePolicy "${String(options.writePolicy)}".`
+    );
+  }
+  const inheritedConfinement =
+    getProposeOnlyCapability(presentation) ??
+    (sourceView
+      ? getProposeOnlyCapability(sourceView.presentation)
+      : undefined);
+  const requestedProposeOnly = options.writePolicy === 'propose-only';
+
   if (document) {
+    if (requestedProposeOnly) {
+      throw new Error('A document view cannot use writePolicy "propose-only".');
+    }
     if (options.authored) {
       throw new Error('A document view cannot take an authored projection.');
     }
@@ -1814,10 +1908,84 @@ export const createEditorViewRuntime = <
     );
   }
 
-  const root = toInternalRoot(options.root);
+  const confine = !document && (requestedProposeOnly || !!inheritedConfinement);
+  const root =
+    inheritedConfinement &&
+    inheritedConfinement.root !== MAIN_ROOT_KEY &&
+    options.root === undefined
+      ? inheritedConfinement.root
+      : toInternalRoot(options.root);
+
+  let effectiveAuthorId = options.authorId ?? sourceView?.authorId;
+  let resolvedPresentation: ViewPresentation;
+
+  if (inheritedConfinement) {
+    if (
+      options.authorId !== undefined &&
+      options.authorId !== inheritedConfinement.authorId
+    ) {
+      throw new Error(
+        'Cannot change authorId on a view derived from a propose-only view.'
+      );
+    }
+    if (
+      inheritedConfinement.root !== MAIN_ROOT_KEY &&
+      root !== inheritedConfinement.root
+    ) {
+      throw new Error(
+        `A propose-only view scoped to root "${inheritedConfinement.root}" cannot escape to root "${root}".`
+      );
+    }
+    effectiveAuthorId = inheritedConfinement.authorId;
+  }
+
+  if (confine) {
+    if (!hasAuthoredRuntime(runtimeEditor)) {
+      throw new Error(
+        'writePolicy "propose-only" requires the authored plugin to be installed.'
+      );
+    }
+    if (
+      options.authored !== undefined &&
+      options.authored.intent !== 'propose'
+    ) {
+      throw new Error(
+        'A propose-only view only allows authored intent "propose".'
+      );
+    }
+    if (!inheritedConfinement) {
+      const resolvedAuthor =
+        effectiveAuthorId ?? resolveAuthoredAuthor(sourceEditor) ?? undefined;
+
+      if (!resolvedAuthor || !isAuthorId(resolvedAuthor)) {
+        throw new Error(
+          'writePolicy "propose-only" requires a valid authorId.'
+        );
+      }
+      effectiveAuthorId = resolvedAuthor;
+    }
+    resolvedPresentation =
+      presentation && isProposeOnlyPresentation(presentation)
+        ? presentation
+        : createProposeOnlyPresentation({
+            authorId: getDefined(effectiveAuthorId),
+            root,
+            writePolicy: 'propose-only',
+          });
+  } else if (inheritedConfinement) {
+    resolvedPresentation = createProposeOnlyPresentation(inheritedConfinement);
+  } else {
+    resolvedPresentation =
+      presentation ??
+      (options.authored || options.document
+        ? undefined
+        : sourceView?.presentation) ??
+      createViewPresentation();
+  }
+
   const seedsFocus = !sourceView || ownsFocus(sourceView);
   const viewState: ViewState = {
-    authorId: options.authorId ?? sourceView?.authorId,
+    authorId: effectiveAuthorId,
     editor: null,
     document,
     documentSchema: document
@@ -1827,22 +1995,18 @@ export const createEditorViewRuntime = <
       : undefined,
     lockScope: undefined,
     mountedIn: mountedIn && getEditorRuntime(mountedIn),
+    owner: runtimeEditor,
     ...(policyTarget && !document
       ? { policySource: followOf(policyTarget, root) }
       : {
           composing: false,
           focused: seedsFocus && sourceEditor.read.view.isFocused(),
           policySource:
-            sourceRuntime && !document
-              ? { current: () => sourceRuntime }
+            policySourceRuntime && !document
+              ? { current: () => policySourceRuntime }
               : undefined,
         }),
-    presentation:
-      presentation ??
-      (options.authored || options.document
-        ? undefined
-        : sourceView?.presentation) ??
-      createViewPresentation(),
+    presentation: resolvedPresentation,
     readOnly: Boolean(document || options.readOnly),
     root,
     surfaces: { readOnly: 0, writable: 0 },
@@ -1878,8 +2042,24 @@ export const createEditorViewRuntime = <
   );
 
   VIEW_STATES.set(viewRuntime, viewState);
-  const viewRead = createEditorReadApi<V, TPlugins>((fn) =>
-    viewRuntime.read((state) => fn(state as EditorStateView<V, TPlugins>))
+  const viewRead = createEditorReadApi<V, TPlugins>(
+    (fn) =>
+      viewRuntime.read((state) => fn(state as EditorStateView<V, TPlugins>)),
+    {
+      readNodeRevision: (id) =>
+        readEditorStored(runtimeEditor, () =>
+          readStoredElementRevision(
+            runtimeEditor,
+            id,
+            viewState.root,
+            viewState.document
+          )
+        ),
+      readRevision: () =>
+        readEditorStored(runtimeEditor, () =>
+          readStoredDocumentRevision(runtimeEditor, viewState.document)
+        ),
+    }
   );
   // Compiled schema methods belong to the shared model, including layered
   // descriptor accessors; only canWrap scopes reads to this view's root/projection.
@@ -1896,7 +2076,7 @@ export const createEditorViewRuntime = <
     },
   });
   const viewUpdate = createEditorUpdateApi<V, TPlugins>(
-    (fn, policy) => {
+    (fn, policy, outcome) => {
       assertViewWritable(viewState);
 
       return viewRuntime.update(
@@ -1904,7 +2084,7 @@ export const createEditorViewRuntime = <
           transaction: EditorUpdateTransaction<V, any>,
           context: EditorUpdateContext<Editor<V>>
         ) => ReturnType<typeof fn>,
-        { tags: policy.tags }
+        { outcome, tags: policy.tags }
       );
     },
     {
@@ -1913,6 +2093,9 @@ export const createEditorViewRuntime = <
         getPluginRegistry(sourceEditor).txGroups.has(groupName),
       repairValue: () => {
         assertViewWritable(viewState);
+        if (confine) {
+          refuseWritePolicy('value.repair');
+        }
 
         sourceEditor.update.value.repair();
       },
@@ -1933,10 +2116,18 @@ export const createEditorViewRuntime = <
   );
   const createViewKey: EditorKeyApi = (target) =>
     viewRead((state) => state.key(target as never));
-  const installView: EditorView<V, TPlugins>['install'] = (
-    plugin,
-    innerOptions
-  ) => extendEditor(getDefined(viewEditor), plugin, innerOptions);
+  const hasConfinement = isProposeOnlyPresentation(resolvedPresentation);
+  const installView: EditorView<V, TPlugins>['install'] = hasConfinement
+    ? () => {
+        throw new Error('A propose-only view cannot install plugins.');
+      }
+    : (plugin, innerOptions) =>
+        extendEditor(getDefined(viewEditor), plugin, innerOptions);
+  const destroyView: EditorView<V, TPlugins>['destroy'] = hasConfinement
+    ? () => {
+        throw new Error('A propose-only view cannot destroy the editor.');
+      }
+    : sourceEditor.destroy;
   let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;
 
   const view = {
@@ -1960,7 +2151,7 @@ export const createEditorViewRuntime = <
           plugin: PluginReference
         ) => Readonly<{ api: unknown }>
       )(descriptor)) as unknown as Editor<V, TPlugins>['plugin'],
-    destroy: sourceEditor.destroy,
+    destroy: destroyView,
     id: sourceEditor.id,
     key: createViewKey,
     read: viewRead,
@@ -1977,13 +2168,20 @@ export const createEditorViewRuntime = <
   }
   viewEditor = view;
   viewState.editor = viewEditor;
+  if (hasConfinement) registerProposeOnlyEditor(viewEditor);
   setEditorRuntime(viewEditor, viewRuntime, runtimeEditor, viewState.root);
   setViewChildrenSource(viewEditor, runtimeEditor, (fn) =>
     viewRuntime.read(() => withRootRead(runtimeEditor, viewState, fn))
   );
   inheritPluginRegistry(viewEditor, sourceEditor);
   if (document) registerDocumentView(viewEditor);
-  else configureAuthoredView(viewEditor, options.authored);
+  else if (confine) {
+    if (!presentation || !isProposeOnlyPresentation(presentation)) {
+      configureAuthoredView(viewEditor, { intent: 'propose' });
+    }
+  } else {
+    configureAuthoredView(viewEditor, options.authored);
+  }
   pluginApis = createEditorViewPluginApis(viewEditor, sourceEditor);
   view.plugin = pluginApis.plugin;
   return Object.freeze(view);
@@ -2086,6 +2284,16 @@ export const getViewPresentation = (editor: Editor) =>
   getOwnViewPresentation(editor) ??
   getBaseViewPresentation(getEditorRuntimeOwner(editor));
 
+export const getProposeOnlyViewCapability = (
+  editor: object
+): ProposeOnlyCapability | undefined =>
+  hasEditorRuntime(editor)
+    ? getProposeOnlyCapability(getViewPresentation(editor))
+    : undefined;
+
+export const isProposeOnlyView = (editor: object): boolean =>
+  getProposeOnlyViewCapability(editor) !== undefined;
+
 export const matchesPresentationOf = (editor: object) => {
   const presentation =
     hasEditorRuntime(editor) &&
@@ -2164,13 +2372,17 @@ export const withMountedPresentation: WithMountedPresentation = <
       'A mounted presentation must come from a view of the same editor.'
     );
   }
+  if (isProposeOnlyView(editor) || isProposeOnlyView(view)) {
+    throw new Error(
+      'A propose-only view cannot be mounted in a DOM or React surface.'
+    );
+  }
 
   const presentation = getViewPresentation(view);
   const mountedIn = nested ? view : undefined;
   const mounted = createEditorViewRuntime(
     editor,
     {
-      readOnly: !nested && isLockedModelEditor(editor),
       root: editor.read.view.root(),
     },
     presentation,
@@ -2267,6 +2479,16 @@ export const getCarriedCaretEditor = <TView extends Editor>(view: TView) =>
   ROOT_EDITORS.get(view)?.(
     toPublicRoot(getBaseCallRoot(getEditorRuntimeOwner(view)))
   ) as TView | undefined;
+
+export const getPublicEditorRuntimeOwner = (
+  editor: Parameters<typeof getEditorRuntimeOwner>[0]
+): Editor => {
+  if (isProposeOnlyView(editor)) {
+    throw new Error('Cannot access the runtime owner of a propose-only view.');
+  }
+
+  return getEditorRuntimeOwner(editor);
+};
 
 export const buildPluginRootTransaction = (
   editor: Editor,

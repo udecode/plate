@@ -9,6 +9,7 @@ import type {
   EditorUpdateContext,
   EditorUpdateMethods,
   EditorUpdatePolicy,
+  EditorUpdateResult,
   EditorUpdateTransaction,
   Value,
 } from '../interfaces';
@@ -22,6 +23,7 @@ import {
   compileEditorUpdatePolicy,
   type CompiledEditorUpdatePolicy,
   EMPTY_EDITOR_UPDATE_POLICY,
+  type UpdateOutcome,
 } from './update-policy';
 
 type RunEditorRead<V extends Value, TPlugins extends readonly unknown[]> = <T>(
@@ -37,7 +39,8 @@ type RunEditorUpdate<V extends Value, TPlugins extends readonly unknown[]> = <
   R,
 >(
   fn: UpdateAuthor<V, TPlugins, R>,
-  policy: CompiledEditorUpdatePolicy
+  policy: CompiledEditorUpdatePolicy,
+  outcome?: UpdateOutcome
 ) => R | undefined;
 
 type EditorUpdateApiOptions = {
@@ -154,7 +157,11 @@ export const createEditorReadApi = <
   V extends Value,
   TPlugins extends readonly unknown[],
 >(
-  runRead: RunEditorRead<V, TPlugins>
+  runRead: RunEditorRead<V, TPlugins>,
+  options?: Readonly<{
+    readNodeRevision?: (id: string) => string | null;
+    readRevision?: () => string;
+  }>
 ): EditorRead<V, TPlugins> => {
   type RuntimeReadMethods = Omit<EditorCoreStateView<V>, 'key'>;
   const pluginPathCache = new Map<string, unknown>();
@@ -172,6 +179,13 @@ export const createEditorReadApi = <
           if (key === 'toJSON') return undefined;
           if (key in target) {
             return Reflect.get(target, key, receiver);
+          }
+          if (
+            groupName === 'nodes' &&
+            key === 'revision' &&
+            options?.readNodeRevision
+          ) {
+            return options.readNodeRevision;
           }
 
           return (...args: unknown[]) =>
@@ -247,6 +261,10 @@ export const createEditorReadApi = <
     persisted: (...args) => read((state) => state.persisted(...args)),
     points: createGroup('points'),
     ranges: createGroup('ranges'),
+    revision: (...args) =>
+      options?.readRevision
+        ? options.readRevision()
+        : read((state) => state.revision(...args)),
     root: (...args) => read((state) => state.root(...args)),
     roots: (...args) => read((state) => state.roots(...args)),
     runtime: createGroup('runtime'),
@@ -296,7 +314,7 @@ export const createEditorUpdateApi = <
     EditorUpdateMethods<V, TPlugins>
   >();
   const taggedFacades = new WeakMap<object, EditorUpdateMethods<V, TPlugins>>();
-  let defaultFacade!: EditorUpdate<V, TPlugins>;
+  let emptyPolicyFacade: EditorUpdateMethods<V, TPlugins> | undefined;
 
   const getConfiguredFacade = (
     policy: EditorUpdatePolicy
@@ -304,7 +322,9 @@ export const createEditorUpdateApi = <
     assertUpdatePolicy(policy, apiOptions);
 
     if (!policy.history && policy.tags === undefined) {
-      return defaultFacade;
+      emptyPolicyFacade ??= createFacade(EMPTY_EDITOR_UPDATE_POLICY, false);
+
+      return emptyPolicyFacade;
     }
 
     if (policy.history && policy.tags === undefined) {
@@ -441,6 +461,59 @@ export const createEditorUpdateApi = <
           break;
         }
 
+        case 'result': {
+          value = <R>(
+            policyOrFn: EditorUpdatePolicy | UpdateAuthor<V, TPlugins, R>,
+            fn?: UpdateAuthor<V, TPlugins, R>
+          ): EditorUpdateResult<R> => {
+            let callback: UpdateAuthor<V, TPlugins, R>;
+            let policy: CompiledEditorUpdatePolicy;
+
+            if (typeof policyOrFn === 'function') {
+              if (fn !== undefined) {
+                throw new Error(
+                  'editor.update.result callback options are not supported; pass policy first'
+                );
+              }
+              if (requiresHistory) {
+                assertHistoryCapability(apiOptions);
+              }
+              callback = policyOrFn;
+              policy = compiledPolicy ?? EMPTY_EDITOR_UPDATE_POLICY;
+            } else {
+              if (compiledPolicy !== undefined) {
+                throw new Error(
+                  'editor.update(policy).result cannot take a second policy.'
+                );
+              }
+              assertUpdatePolicy(policyOrFn, apiOptions);
+              if (typeof fn !== 'function') {
+                throw new TypeError(
+                  'editor.update.result requires an update callback.'
+                );
+              }
+              callback = fn;
+              policy = compileEditorUpdatePolicy(policyOrFn);
+            }
+
+            const outcome: UpdateOutcome = { committed: false };
+            const answer = runUpdate(callback, policy, outcome);
+
+            if (outcome.refused) {
+              return Object.freeze({
+                refusal: outcome.refusal,
+                status: 'refused',
+              });
+            }
+
+            return Object.freeze({
+              status: outcome.committed ? 'committed' : 'unchanged',
+              value: answer as R,
+            });
+          };
+          break;
+        }
+
         case 'blocks':
         case 'break':
         case 'fragment':
@@ -521,7 +594,7 @@ export const createEditorUpdateApi = <
     });
   };
 
-  defaultFacade = createFacade();
+  const defaultFacade: EditorUpdate<V, TPlugins> = createFacade();
 
   return defaultFacade;
 };

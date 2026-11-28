@@ -214,6 +214,7 @@ export type InternalEditorRuntime<V extends Value = Value> =
       registerSurface?: (readOnly: boolean) => () => void;
       hasSurface?: () => boolean;
       mountedIn?: InternalEditorRuntime;
+      ownerRuntime?: object;
       policySource?: ViewPolicySource;
       presentation?: ViewPresentation;
     };

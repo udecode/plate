@@ -1,4 +1,7 @@
-import { getEditorSchema } from '../../core/editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  getEditorSchema,
+} from '../../core/editor-runtime';
 import { getCompiledEditorSchemaFromApi } from '../../core/editor-schema';
 import { suspendMovePlacement } from '../../core/moved-anchors';
 import {
@@ -7,11 +10,7 @@ import {
 } from '../../core/plugin';
 import { setRootCopyScope } from '../../core/public-state';
 import { bindSharedRoom } from '../../core/shared-room';
-import {
-  definePlugin,
-  type Descendant,
-  getEditorRuntimeOwner,
-} from '../../index';
+import { definePlugin, type Descendant } from '../../index';
 import type {
   PluginDefinitionInput,
   PluginFactoryTypeLambda,

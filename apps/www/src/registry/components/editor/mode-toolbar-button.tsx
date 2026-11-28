@@ -14,7 +14,7 @@ import {
   type AuthoredView,
 } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -46,8 +46,7 @@ const MODE_ITEMS = {
   },
 } satisfies Record<string, { icon: React.ReactNode; label: string }>;
 
-const proposes = (view: AuthoredView) =>
-  'intent' in view && view.intent === 'propose';
+const proposes = (view: AuthoredView) => view.intent === 'propose';
 
 export function ModeToolbarButton() {
   const suggestionsAvailable = useEditorSelector(
@@ -168,6 +167,51 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
       current.plugin(AuthoredPlugin).read.changes({ limit: 1 }).items.length > 0
   );
   const decideAll = (action: 'accept' | 'reject') => {
+    const verb = action === 'accept' ? 'Accepting' : 'Rejecting';
+    const reportOutcome = (
+      status: 'applied' | 'blocked' | 'invalid' | 'stale' | 'unchanged',
+      skipped: number
+    ) => {
+      if (status === 'invalid') {
+        toast.error(
+          `${verb} every suggestion would leave the document invalid, so nothing changed.`
+        );
+
+        return;
+      }
+      if (status === 'blocked') {
+        toast.info(
+          skipped > 0
+            ? 'The unlocked suggestions depend on suggestions inside locked blocks, so nothing changed.'
+            : 'Some suggestions could not be decided right now, so nothing changed.'
+        );
+
+        return;
+      }
+      if (skipped > 0) {
+        toast.info(
+          `Skipped ${skipped} suggestion${skipped === 1 ? '' : 's'} inside locked blocks.`
+        );
+      }
+    };
+
+    const fast = editor.update.result((tx) =>
+      tx.plugin(AuthoredPlugin).decide({ action, all: true })
+    );
+
+    if (fast.status !== 'refused') {
+      reportOutcome(fast.value.status, 0);
+
+      return;
+    }
+    if (!isLockRefusal(fast.refusal)) {
+      toast.info(
+        'Some suggestions could not be decided right now, so nothing changed.'
+      );
+
+      return;
+    }
+
     const authored = editor.plugin(AuthoredPlugin);
     const changes: AuthoredChange[] = [];
 
@@ -186,7 +230,6 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
         )
       : changes;
     const skipped = changes.length - decidable.length;
-    const verb = action === 'accept' ? 'Accepting' : 'Rejecting';
 
     if (decidable.length === 0) {
       toast.info(
@@ -195,9 +238,11 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
 
       return;
     }
-    const result = authored.update.decide({ action, changes: decidable });
+    const fallback = editor.update.result((tx) =>
+      tx.plugin(AuthoredPlugin).decide({ action, changes: decidable })
+    );
 
-    if (!result) {
+    if (fallback.status === 'refused') {
       toast.info(
         'Some suggestions could not be decided because a locked block blocked the edit.'
       );
@@ -205,29 +250,7 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
       return;
     }
 
-    const { status } = result;
-
-    if (status === 'invalid') {
-      toast.error(
-        `${verb} every suggestion would leave the document invalid, so nothing changed.`
-      );
-
-      return;
-    }
-    if (status === 'blocked') {
-      toast.info(
-        skipped > 0
-          ? 'The unlocked suggestions depend on suggestions inside locked blocks, so nothing changed.'
-          : 'Some suggestions could not be decided right now, so nothing changed.'
-      );
-
-      return;
-    }
-    if (skipped > 0) {
-      toast.info(
-        `Skipped ${skipped} suggestion${skipped === 1 ? '' : 's'} inside locked blocks.`
-      );
-    }
+    reportOutcome(fallback.value.status, skipped);
   };
 
   return (

@@ -47,7 +47,7 @@ const authoredGroupIdAt = (event: {
 };
 
 const viewKey = (view: AuthoredView) =>
-  'intent' in view ? view.intent : `preview:${view.preview}`;
+  view.intent !== undefined ? view.intent : `preview:${view.preview}`;
 
 const getAuthoredViewStore = (editor: Editor) => {
   if (isDocumentView(editor) || !editor.plugin(AuthoredReactPlugin).installed) {

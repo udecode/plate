@@ -48,8 +48,10 @@ import {
   incarnationOfLink,
   linkOf,
   LANDED,
+  META,
   parseContext,
   parseLanded,
+  parseMeta,
   parseReserve,
   parseVerdict,
   RESERVES,
@@ -182,6 +184,7 @@ const PARSERS: ReadonlyArray<
 > = [
   [VERDICTS, 'verdict', parseVerdict],
   [LANDED, 'landed write', parseLanded],
+  [META, 'metadata', parseMeta],
   [RESERVES, 'spare block', parseReserve],
 ];
 

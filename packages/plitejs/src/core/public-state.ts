@@ -213,8 +213,10 @@ import {
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
+  getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
   getV4RegisterSteps,
+  hasV4RegisterSteps,
   DocumentChange,
   isInternalRecordsOnlyChange,
   isUnboundV4DocumentChange,
@@ -361,6 +363,7 @@ import {
   type InternalEditorSchemaApi,
 } from './editor-schema';
 import { keepElementIds, loadElementIds } from './element-id';
+import { ownedRootsOf } from './element-owned-root-index';
 import { getContentSlice } from './get-content-slice';
 import { getFragment } from './get-fragment';
 import {
@@ -377,6 +380,7 @@ import {
   limitSliceToLength,
 } from './insert-limit';
 import { getReplaceableEmptyBlock } from './is-empty-element';
+import { fingerprintEditorJson } from './json-fingerprint';
 import {
   renameSlice,
   renewCopy,
@@ -586,6 +590,7 @@ import {
   type InternalEditorUpdateOptions,
   reduceEditorUpdateTags,
   type SpeculativeUpdate,
+  type UpdateOutcome,
 } from './update-policy';
 import {
   areEditorJsonValuesEqual,
@@ -613,7 +618,11 @@ import {
 } from './view-carets';
 import {
   getBaseViewPresentation,
+  getProposeOnlyCapability,
+  HISTORY_PROPOSE_ONLY_TAGS,
   isPresentationComposing as isComposingPresentation,
+  PRIVILEGED_PROPOSE_ONLY_TAGS,
+  refuseWritePolicy,
   setPresentationComposing,
   setPresentationViewing,
   setStatePresentation,
@@ -2296,6 +2305,52 @@ export const commitRecordedDraft = (
   setTypedMarks(editor, typed);
 };
 
+export const advanceRecordingFrontier = (editor: Editor) => {
+  const context = getTransactionSpecContext(editor);
+  const snapshot = context?.snapshot;
+
+  if (!context || !snapshot) return undefined;
+
+  const checkpoint = snapshot.builder.checkpoint();
+
+  RECORDING_FRONTIERS.set(snapshot, {
+    checkpoint,
+    selection: context.caret.selection,
+    selectionRoot: context.caret.root,
+    value: snapshot.builder.value as EditorDocumentValue,
+  });
+
+  return checkpoint;
+};
+
+export const currentRecordingFrontierCheckpoint = (editor: Editor) => {
+  const snapshot = getTransactionSnapshot(editor);
+
+  return snapshot ? RECORDING_FRONTIERS.get(snapshot)?.checkpoint : undefined;
+};
+
+export const hasPriorDraftActivity = (editor: Editor): boolean => {
+  const snapshot = getTransactionSnapshot(editor);
+
+  if (!snapshot) return false;
+
+  return (
+    RECORDING_FRONTIERS.has(snapshot) ||
+    snapshot.builder.stepsSince(undefined).length > 0 ||
+    !snapshot.activeChange.change.empty
+  );
+};
+
+export const hasUnrecordedDraftSteps = (editor: Editor): boolean => {
+  const snapshot = getTransactionSnapshot(editor);
+
+  if (!snapshot) return false;
+
+  const frontier = RECORDING_FRONTIERS.get(snapshot);
+
+  return snapshot.builder.stepsSince(frontier?.checkpoint).length > 0;
+};
+
 export const recorderBookmarks = (carried: CarriedCarets | null) =>
   (carried?.moved ?? []).map(({ root, selection }) => ({ root, selection }));
 
@@ -2325,6 +2380,26 @@ const composeDraftSteps = (
     DocumentChange.empty
   );
 
+const activeProposeOnly = (editor: Editor) => {
+  const placement = currentPlacement(editor);
+
+  return placement && placement !== 'base'
+    ? getProposeOnlyCapability(placement)
+    : undefined;
+};
+
+const assertProposeOnlyStepRoot = (editor: Editor, change: DocumentChange) => {
+  const confined = activeProposeOnly(editor);
+
+  if (!confined || confined.root === MAIN_ROOT_KEY) return;
+
+  for (const root of getInternalDocumentChangeRootKeys(change)) {
+    if (root !== confined.root) {
+      refuseWritePolicy(`cross-root write to "${root}"`);
+    }
+  }
+};
+
 export const runEditorDocumentRecorder = (editor: Editor) => {
   const context = getTransactionSpecContext(editor);
   const snapshot = context?.snapshot;
@@ -2343,7 +2418,12 @@ export const runEditorDocumentRecorder = (editor: Editor) => {
 
   const recorder = getEditorDocumentRecorder(editor);
 
-  if (!recorder) return;
+  if (!recorder) {
+    if (activeProposeOnly(editor) && !snapshot.activeChange.change.empty) {
+      refuseWritePolicy('authored-recorder');
+    }
+    return;
+  }
   if (snapshot.activeChange.change.empty) {
     if (steps.length > 0) snapshot.publishesUnknownFacts = true;
     return;
@@ -5293,6 +5373,366 @@ export const didCommitChangePersistedValue = (
   const fields = getStateFieldIdentityMap(getEditorRuntimeOwner(editor));
 
   return commit.dirtyStateKeys.some((key) => savesStateKey(fields, key));
+};
+
+const DOCUMENT_REVISIONS = new WeakMap<object, string>();
+
+const fingerprintEditorDocumentValue = (
+  value: Readonly<{
+    children: readonly unknown[];
+    meta?: Readonly<Record<string, unknown>>;
+    records?: EditorDocumentRecords;
+    roots?: Readonly<Record<string, readonly unknown[]>>;
+  }>
+): string => {
+  const cached = DOCUMENT_REVISIONS.get(value);
+
+  if (cached !== undefined) return cached;
+
+  const records = recordStoreToJson(getValueRecords(value));
+  const hasRecords = Object.keys(records).length > 0;
+  const hasRoots =
+    value.roots !== undefined && Object.keys(value.roots).length > 0;
+  const hasMeta =
+    value.meta !== undefined && Object.keys(value.meta).length > 0;
+  const revision = fingerprintEditorJson({
+    children: value.children,
+    ...(hasMeta ? { meta: value.meta } : {}),
+    ...(hasRecords ? { records } : {}),
+    ...(hasRoots ? { roots: value.roots } : {}),
+  });
+
+  if (Object.isFrozen(value)) {
+    DOCUMENT_REVISIONS.set(value, revision);
+  }
+
+  return revision;
+};
+
+const getNodeAtPathInRoot = (
+  children: readonly JsonNode[] | undefined,
+  path: Path
+): JsonNode | undefined => {
+  if (!children || path.length === 0) return undefined;
+
+  let current: JsonNode | undefined = children[path[0]];
+
+  for (let index = 1; index < path.length; index += 1) {
+    if (!current || !ElementApi.isElement(current)) return undefined;
+
+    current = (current.children as readonly JsonNode[])[path[index]];
+  }
+
+  return current;
+};
+
+const fingerprintNodeSubtree = (
+  schema: CompiledEditorSchema,
+  node: JsonNode,
+  readRoot: (root: string) => readonly JsonNode[] | undefined
+): string => {
+  const visited = new Set<string>();
+  const collected = new Map<string, readonly JsonNode[]>();
+  const visit = (current: JsonNode) => {
+    if (!ElementApi.isElement(current)) return;
+
+    for (const childRoot of ownedRootsOf(schema, current)) {
+      if (visited.has(childRoot)) continue;
+      visited.add(childRoot);
+
+      const children = readRoot(childRoot);
+
+      if (children === undefined) continue;
+
+      collected.set(childRoot, children);
+      for (const child of children) visit(child);
+    }
+
+    for (const child of current.children as readonly JsonNode[]) {
+      visit(child);
+    }
+  };
+
+  visit(node);
+
+  if (collected.size === 0) {
+    return fingerprintEditorJson({ node });
+  }
+
+  const roots: Record<string, readonly JsonNode[]> = {};
+
+  for (const key of [...collected.keys()].sort()) {
+    roots[key] = getDefined(collected.get(key));
+  }
+
+  return fingerprintEditorJson({ node, roots });
+};
+
+const findUniqueIdPath = (
+  owner: Editor,
+  index: SnapshotIndex,
+  source: ChildrenSource,
+  id: string
+): Path | undefined => {
+  const topology = uniqueTopologyOf(owner, index, source);
+  const holding = topology && topologyHolding(topology, 'id', id);
+
+  return holding ? inDocumentOrder(holding.all())[0]?.path : undefined;
+};
+
+const findElementNodeById = (
+  nodes: readonly JsonNode[] | undefined,
+  id: string
+): JsonNode | undefined => {
+  if (!nodes) return undefined;
+
+  for (const node of nodes) {
+    if ('children' in node) {
+      if ((node as { id?: unknown }).id === id) return node;
+
+      const nested = findElementNodeById(node.children, id);
+
+      if (nested) return nested;
+    }
+  }
+
+  return undefined;
+};
+
+const readDocumentValueElementRevision = (
+  owner: Editor,
+  value: EditorDocumentValue,
+  id: string,
+  scopeRoot: RootKey
+): string | null => {
+  const schema = getCompiledEditorSchema(owner);
+  const readRoot = (root: string): readonly JsonNode[] | undefined =>
+    root === MAIN_ROOT_KEY ? value.children : value.roots?.[root];
+  let node: JsonNode | undefined;
+
+  if (scopeRoot !== MAIN_ROOT_KEY) {
+    if (Object.hasOwn(value.roots ?? {}, scopeRoot)) {
+      node = findElementNodeById(readRoot(scopeRoot), id);
+    }
+  } else {
+    node = findElementNodeById(value.children, id);
+    if (!node && value.roots) {
+      for (const root of Object.keys(value.roots).toSorted()) {
+        node = findElementNodeById(value.roots[root], id);
+        if (node) break;
+      }
+    }
+  }
+
+  return node
+    ? fingerprintNodeSubtree(schema, node, (root) =>
+        root === MAIN_ROOT_KEY ? undefined : value.roots?.[root]
+      )
+    : null;
+};
+
+/** @internal */
+export const readStoredDocumentRevision = (
+  editor: Editor,
+  document?: EditorDocumentValue
+): string => {
+  if (document) return fingerprintEditorDocumentValue(document);
+
+  const owner = getEditorRuntimeOwner(editor);
+  const snapshot = getTransactionSnapshot(owner);
+
+  if (snapshot) {
+    const frontier = RECORDING_FRONTIERS.get(snapshot)?.value;
+    const baseValue = createEditorDocumentValue({
+      editor: owner,
+      fields: getStateFieldIdentityMap(owner),
+      meta: snapshot.documentState,
+      records: snapshot.records,
+      roots: snapshot.roots,
+    });
+
+    if (!frontier) {
+      return fingerprintEditorDocumentValue(baseValue);
+    }
+
+    return fingerprintEditorDocumentValue(
+      withValueRecords(
+        {
+          children: frontier.children,
+          ...(baseValue.meta ? { meta: baseValue.meta } : {}),
+          ...(frontier.roots ? { roots: frontier.roots } : {}),
+        },
+        getValueRecords(frontier)
+      )
+    );
+  }
+
+  const storedRoots = ROOTS.get(owner) ?? {
+    [MAIN_ROOT_KEY]: childrenOf(getStoredChildrenSource(owner)),
+  };
+
+  return fingerprintEditorDocumentValue(
+    createEditorDocumentValue({
+      editor: owner,
+      fields: getStateFieldIdentityMap(owner),
+      meta: DOCUMENT_STATE.get(owner),
+      records: RECORDS.get(owner) ?? EMPTY_RECORD_STORE,
+      roots: storedRoots,
+    })
+  );
+};
+
+/** @internal */
+export const readStoredElementRevision = (
+  editor: Editor,
+  id: string,
+  scopeRoot: RootKey = MAIN_ROOT_KEY,
+  document?: EditorDocumentValue
+): string | null => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  if (document) {
+    return readDocumentValueElementRevision(owner, document, id, scopeRoot);
+  }
+
+  const snapshot = getTransactionSnapshot(owner);
+
+  if (snapshot) {
+    const frontier = RECORDING_FRONTIERS.get(snapshot)?.value;
+
+    if (frontier) {
+      return readDocumentValueElementRevision(owner, frontier, id, scopeRoot);
+    }
+
+    const schema = getCompiledEditorSchema(owner);
+    const { roots } = snapshot;
+    const readRoot = (root: string): readonly JsonNode[] | undefined =>
+      Object.hasOwn(roots, root)
+        ? childrenOf(rootSourceOf(roots, root))
+        : undefined;
+    const findInRoot = (root: string): Path | undefined => {
+      if (!Object.hasOwn(roots, root)) return undefined;
+
+      const source = rootSourceOf(roots, root);
+      const index =
+        snapshot.baseRuntimeIndexes.get(root)?.() ??
+        snapshotIndexOf(owner, source) ??
+        getEditorProjectionSnapshotIndex(owner, source);
+
+      return findUniqueIdPath(owner, index, source, id);
+    };
+
+    let foundRoot: string | undefined;
+    let foundPath: Path | undefined;
+
+    if (scopeRoot !== MAIN_ROOT_KEY) {
+      foundPath = findInRoot(scopeRoot);
+      if (foundPath) foundRoot = scopeRoot;
+    } else {
+      foundPath = findInRoot(MAIN_ROOT_KEY);
+      if (foundPath) {
+        foundRoot = MAIN_ROOT_KEY;
+      } else {
+        const directory = snapshot.rootDirectory.initial();
+        const candidates = directory
+          ? rootsHoldingValue(directory, 'id', id).toSorted()
+          : visitRootNames(roots)
+              .filter((root) => root !== MAIN_ROOT_KEY)
+              .toSorted();
+
+        for (const root of candidates) {
+          const path = findInRoot(root);
+
+          if (path) {
+            foundRoot = root;
+            foundPath = path;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!foundRoot || !foundPath) return null;
+
+    const node = getNodeAtPathInRoot(readRoot(foundRoot), foundPath);
+
+    return node
+      ? fingerprintNodeSubtree(schema, node, (root) =>
+          root === MAIN_ROOT_KEY ? undefined : readRoot(root)
+        )
+      : null;
+  }
+
+  const schema = getCompiledEditorSchema(owner);
+  const storedRoots = ROOTS.get(owner);
+  const getStoredSource = (root: string) => {
+    if (!storedRoots) {
+      return root === MAIN_ROOT_KEY
+        ? getStoredChildrenSource(owner)
+        : undefined;
+    }
+    if (!Object.hasOwn(storedRoots, root)) return undefined;
+
+    return root === getCurrentChildrenRoot(owner)
+      ? getStoredChildrenSource(owner)
+      : rootSourceOf(storedRoots, root);
+  };
+  const readStoredRoot = (root: string): readonly JsonNode[] | undefined => {
+    const source = getStoredSource(root);
+
+    return source ? childrenOf(source) : undefined;
+  };
+  const findInStoredRoot = (root: string): Path | undefined => {
+    const source = getStoredSource(root);
+
+    if (!source) return undefined;
+
+    return findUniqueIdPath(owner, runtimeRootIndex(owner, root), source, id);
+  };
+
+  let foundRoot: string | undefined;
+  let foundPath: Path | undefined;
+
+  if (scopeRoot !== MAIN_ROOT_KEY) {
+    foundPath = findInStoredRoot(scopeRoot);
+    if (foundPath) foundRoot = scopeRoot;
+  } else {
+    foundPath = findInStoredRoot(MAIN_ROOT_KEY);
+    if (foundPath) {
+      foundRoot = MAIN_ROOT_KEY;
+    } else {
+      if (
+        ROOT_DIRECTORIES.get(owner)?.uniqueProperties !==
+        internedUniquePropertiesOf(schema)
+      ) {
+        advanceStoredRootDirectory(owner, null);
+      }
+
+      const directory = ROOT_DIRECTORIES.get(owner);
+
+      if (directory) {
+        for (const root of rootsHoldingValue(directory, 'id', id).toSorted()) {
+          const path = findInStoredRoot(root);
+
+          if (path) {
+            foundRoot = root;
+            foundPath = path;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (!foundRoot || !foundPath) return null;
+
+  const node = getNodeAtPathInRoot(readStoredRoot(foundRoot), foundPath);
+
+  return node
+    ? fingerprintNodeSubtree(schema, node, (root) =>
+        root === MAIN_ROOT_KEY ? undefined : readStoredRoot(root)
+      )
+    : null;
 };
 
 export const getEditorDocumentValue = <V extends Value>(
@@ -8746,6 +9186,8 @@ const getStateView = <
               return !match || match(entry[0], entry[1]) ? entry : undefined;
             })
           )) as EditorStateNodesApi<V>['parent'],
+        revision: (id: string) =>
+          readStoredElementRevision(editor, id, getCurrentChildrenRoot(editor)),
         void: (options = {}) =>
           readAtOptionsTarget(editor, options, undefined, (routedOptions) => {
             const resolvedOptions = resolveNodeTargetOptions(
@@ -8875,6 +9317,7 @@ const getStateView = <
             range,
           }),
       }),
+      revision: () => readStoredDocumentRevision(editor),
       root: (root: RootKey) => {
         if (root === MAIN_ROOT_KEY) {
           throw new Error(
@@ -10345,6 +10788,10 @@ export const getUpdateView = <
         value: TValue
       ) => {
         runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('annotations.set');
+          }
+
           const snapshot = getTransactionSnapshot(editor);
 
           if (!snapshot) {
@@ -10404,6 +10851,18 @@ export const getUpdateView = <
               ? bindV4DocumentChange(change, snapshot.builder.value)
               : change;
 
+          if (activeProposeOnly(editor)) {
+            if (
+              getInternalDocumentChangeRecords(bound).size > 0 ||
+              hasV4RegisterSteps(bound) ||
+              bound.createRoots.size > 0 ||
+              bound.deleteRoots.size > 0
+            ) {
+              refuseWritePolicy('changes.apply');
+            }
+            assertProposeOnlyStepRoot(editor, bound);
+          }
+
           assertChangeDoesNotMutateElementId(editor, bound);
           applyDocumentChange(editor, bound);
         });
@@ -10424,7 +10883,12 @@ export const getUpdateView = <
             `Session effect "${type.key}" records through editor.api.history.record, not in an update.`
           );
         }
-        runActive(() => emitAnyEditorEffect(editor, type, value));
+        runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('effects.emit');
+          }
+          emitAnyEditorEffect(editor, type, value);
+        });
       },
     }),
     plugins: Object.freeze({
@@ -10437,7 +10901,10 @@ export const getUpdateView = <
             : registry.pluginsByDescriptor.has(plugin);
         }),
       reconfigure: (slot, input, options) => {
-        runActive(() =>
+        runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('plugins.reconfigure');
+          }
           stagePluginCandidate(
             editor,
             slot.key,
@@ -10445,8 +10912,8 @@ export const getUpdateView = <
             undefined,
             undefined,
             options
-          )
-        );
+          );
+        });
       },
     }),
     fragment: Object.freeze(
@@ -10515,6 +10982,10 @@ export const getUpdateView = <
     nodes: Object.freeze({
       ...state.nodes,
       byId: (id: string) => runActive(() => state.nodes.byId(id)),
+      revision: (id: string) =>
+        runActive(() =>
+          readStoredElementRevision(editor, id, getCurrentChildrenRoot(editor))
+        ),
       insert: defineSemanticUpdateMethod<
         EditorTransactionNodesApi<V>['insert']
       >(
@@ -10630,6 +11101,9 @@ export const getUpdateView = <
     records: Object.freeze({
       drop: (set: string, id: string) => {
         runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('records.drop');
+          }
           if (set === V4_REGISTER_SET) {
             throw new Error(
               `Record set "${V4_REGISTER_SET}" is reserved for shared state fields.`
@@ -10649,6 +11123,9 @@ export const getUpdateView = <
         record: Readonly<Record<string, unknown>>
       ) => {
         runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('records.put');
+          }
           if (set === V4_REGISTER_SET) {
             throw new Error(
               `Record set "${V4_REGISTER_SET}" is reserved for shared state fields.`
@@ -10671,6 +11148,9 @@ export const getUpdateView = <
     roots: Object.freeze({
       create: (root, children) => {
         runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('roots.create');
+          }
           requireMutableRoot(root);
           if (
             Object.hasOwn(getEditorDocumentRoots(editor), root) ||
@@ -10687,6 +11167,9 @@ export const getUpdateView = <
       },
       delete: (root) => {
         runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('roots.delete');
+          }
           requireMutableRoot(root);
           const roots = getEditorDocumentRoots(editor);
           const children = roots[root];
@@ -10703,6 +11186,9 @@ export const getUpdateView = <
       },
       fork: (root, options) => {
         runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('roots.fork');
+          }
           requireMutableRoot(root);
           const documentRoots = getEditorDocumentRoots(editor);
 
@@ -11063,6 +11549,9 @@ export const getUpdateView = <
       },
       replace: (root, children) => {
         runActive(() => {
+          if (activeProposeOnly(editor)) {
+            refuseWritePolicy('roots.replace');
+          }
           requireMutableRoot(root);
           const roots = getEditorDocumentRoots(editor);
           const previousChildren = roots[root];
@@ -11104,6 +11593,15 @@ export const getUpdateView = <
 
           if (!snapshot) {
             throw new Error('tx.tags.add can only run during editor.update');
+          }
+
+          if (activeProposeOnly(editor)) {
+            if (PRIVILEGED_PROPOSE_ONLY_TAGS.has(tag)) {
+              refuseWritePolicy(`tag "${tag}"`);
+            }
+            if (HISTORY_PROPOSE_ONLY_TAGS.has(tag)) {
+              return;
+            }
           }
 
           applyEditorUpdateTag(snapshot.tags, tag);
@@ -11312,7 +11810,12 @@ export const getUpdateView = <
       field: EditorStateField<TValue>,
       value: StateFieldValueInput<TValue>
     ) => {
-      runActive(() => setStateFieldValue(editor, field, value));
+      runActive(() => {
+        if (activeProposeOnly(editor)) {
+          refuseWritePolicy('setField');
+        }
+        setStateFieldValue(editor, field, value);
+      });
     },
     text: Object.freeze({
       ...state.text,
@@ -11370,10 +11873,16 @@ export const getUpdateView = <
       holder: (property: string, value: unknown) =>
         runActive(() => state.unique.holder(property, value)),
     }),
+    revision: () => runActive(() => readStoredDocumentRevision(editor)),
     value: Object.freeze(
       Object.assign(() => state.value(), {
         replace: (input: SnapshotInput<V>) => {
-          runActive(() => replaceSnapshot(editor, input));
+          runActive(() => {
+            if (activeProposeOnly(editor)) {
+              refuseWritePolicy('value.replace');
+            }
+            replaceSnapshot(editor, input);
+          });
         },
       })
     ),
@@ -12382,6 +12891,22 @@ export const getCorrectionUpdateView = <
   return view as EditorCorrectionTransaction<V, TPlugins>;
 };
 
+export const readEditorStored = <T>(editor: Editor, fn: () => T): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const exitRead = enterEditorRead(owner);
+  const restoreDraft =
+    (TRANSACTION_SPEC_DRAFT_READ_DEPTH.get(owner) ?? 0) === 0
+      ? suspendTransactionSpecDraft(owner)
+      : () => {};
+
+  try {
+    return fn();
+  } finally {
+    restoreDraft();
+    exitRead();
+  }
+};
+
 export const readEditor = <
   V extends Value,
   TPlugins extends readonly unknown[] = readonly [],
@@ -12455,6 +12980,7 @@ export const updateEditor = <
         ignoreGuardRefusals: options.ignoreGuardRefusals,
         onAdmission: options.onAdmission,
         onRefusal: options.onRefusal,
+        outcome: options.outcome,
         placement: options.placement,
         skipCorrections: options.skipCorrections,
         speculative: options.speculative,
@@ -13409,6 +13935,9 @@ export const onOwnViewReadOnlyChange = (
   OWN_READ_ONLY_LISTENERS.set(getEditorRuntime(editor), listener);
 };
 
+export const isModelEditorReadOnly = (editor: AnyPluginEditor): boolean =>
+  EDITOR_READ_ONLY.get(getEditorRuntimeOwner(editor)) ?? false;
+
 export const setEditorReadOnly = (
   editor: AnyPluginEditor,
   readOnly: boolean
@@ -13524,11 +14053,22 @@ export const flushEditorViewState = (editor: AnyPluginEditor) => {
 
   flushRootTargets();
 
-  const notices = [...(PENDING_VIEW_STATE_NOTICES.get(channel) ?? [])];
+  const channels =
+    channel.ownerRuntime && channel.ownerRuntime !== channel
+      ? [channel, channel.ownerRuntime]
+      : [channel];
+  let delivered = false;
 
-  for (const notice of notices) deliverViewStateNotice(channel, notice);
+  for (const current of channels) {
+    const notices = [...(PENDING_VIEW_STATE_NOTICES.get(current) ?? [])];
 
-  if (notices.length === 0) return;
+    for (const notice of notices) {
+      deliverViewStateNotice(current, notice);
+      delivered = true;
+    }
+  }
+
+  if (!delivered) return;
 
   for (const tell of [...PENDING_SWITCH_NOTICES]) tell();
 };
@@ -13544,10 +14084,17 @@ export const notifyPresentationViewState = (
 ) => notifyViewStateChannel(editor, presentationOf(editor), change);
 
 const policyChannels = (
-  runtime: Pick<InternalEditorRuntime, 'mountedIn' | 'presentation'>,
+  runtime: Pick<
+    InternalEditorRuntime,
+    'mountedIn' | 'ownerRuntime' | 'presentation'
+  >,
   presentation = runtime.presentation
 ) => {
   const channels = new Set<object>(presentation ? [presentation] : []);
+
+  if (runtime.ownerRuntime && runtime.ownerRuntime !== runtime) {
+    channels.add(runtime.ownerRuntime);
+  }
 
   for (let next = runtime.mountedIn; next; next = next.mountedIn) {
     channels.add(next);
@@ -15144,6 +15691,7 @@ export const applyDocumentChangeStep = (
     throw new Error('Document changes require an active transaction draft.');
   }
 
+  assertProposeOnlyStepRoot(editor, step.change);
   applyTransactionSpecDocumentChangeStep(editor, step, options);
 };
 
@@ -16307,6 +16855,7 @@ export const applyDocumentChange = (
   const bound = isUnboundV4DocumentChange(change)
     ? bindV4DocumentChange(change, snapshot.builder.value)
     : change;
+  assertProposeOnlyStepRoot(editor, bound);
   const step = snapshot.builder.applyCanonical(bound, facts);
 
   applyTransactionSpecDocumentChangeStep(editor, step, options);
@@ -16680,6 +17229,7 @@ export const runEditorTransaction = <R>(
     ignoreGuardRefusals?: boolean;
     onAdmission?: (admission: AdmittedRepair | null) => void;
     onRefusal?: (refusal: unknown) => void;
+    outcome?: UpdateOutcome;
     placement?: ViewPresentation;
     skipCorrections?: boolean;
     speculative?: SpeculativeUpdate;
@@ -17409,6 +17959,7 @@ export const runEditorTransaction = <R>(
     transactionError = { value: error };
   }
   if (options.speculative) options.speculative.committed = committed !== null;
+  if (options.outcome) options.outcome.committed = committed !== null;
   if (deferredDrainEntered) {
     const owner = getEditorRuntimeOwner(editor);
 
@@ -17442,6 +17993,9 @@ export const runEditorTransaction = <R>(
 
       if (options.speculative) {
         options.speculative.refusal = refusal;
+      } else if (options.outcome) {
+        options.outcome.refused = true;
+        options.outcome.refusal = refusal;
       } else {
         options.onRefusal?.(refusal);
         publishEditorRefusal(editor, refusal);
@@ -18104,6 +18658,7 @@ export const toEditorCoreStateView = <V extends Value>(
     persisted: state.persisted,
     points: state.points,
     ranges: state.ranges,
+    revision: state.revision,
     root: state.root,
     roots: state.roots,
     runtime: state.runtime,

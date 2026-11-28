@@ -3,7 +3,6 @@ import isEqual from 'lodash/isEqual.js';
 import {
   defineEffect,
   definePlugin,
-  getEditorRuntimeOwner,
   HistoryPlugin,
   nanoid,
   NodeApi,
@@ -22,6 +21,7 @@ import {
   type AnchorValue,
   type EditorUpdateTransaction,
   getAnchorRuntimeId,
+  getEditorRuntimeOwner,
   getViewPresentation,
   isDocumentView,
   notifyObservers,

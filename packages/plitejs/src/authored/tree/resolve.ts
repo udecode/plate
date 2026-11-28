@@ -9,6 +9,7 @@ import type {
   PrefixOccupantFate,
 } from '../../core/content-completion';
 import { elementSplitOutput } from '../../core/default-storage';
+import { ownedRootsOf } from '../../core/element-owned-root-index';
 import { readingCovered } from '../../core/property-validity';
 import {
   composeRecordOps,
@@ -631,6 +632,7 @@ export type AuthoredResolveOptions = Readonly<{
   site?: readonly JsonNode[];
   cutIndex?: CutIndex;
   deciding?: DecidingCards | 'every';
+  documentRoots?: Readonly<Record<string, readonly JsonNode[]>>;
 }>;
 
 export type DecidingCards = Readonly<{
@@ -1362,6 +1364,7 @@ const resolveIn = (
     removed,
     site = [],
     cutIndex,
+    documentRoots,
   } = options;
   const children = removed ? given.filter((node) => !removed.has(node)) : given;
   const outcomeOf = typeof outcome === 'string' ? () => outcome : outcome;
@@ -1705,18 +1708,61 @@ const resolveIn = (
     return value;
   };
   const gridPart = schema ? gridPartsOf(schema.ownership) : () => false;
-  const takesWhole = (node: Node) => ownMarkRemoves(node) && gridPart(node);
+  const pendingMarksInOwnedRoots = (node: Node): AuthoredMark[] => {
+    if (!schema || !documentRoots) return [];
+
+    const visited = new Set<string>();
+    const marks: AuthoredMark[] = [];
+    const visitNode = (current: Node) => {
+      if (isText(current)) return;
+      for (const childRoot of ownedRootsOf(schema.ownership, current)) {
+        if (
+          visited.has(childRoot) ||
+          !Object.hasOwn(documentRoots, childRoot)
+        ) {
+          continue;
+        }
+        visited.add(childRoot);
+        for (const child of documentRoots[childRoot] as readonly Node[]) {
+          marks.push(...subtreeMarks(child));
+          visitNode(child);
+        }
+      }
+      for (const child of current.children ?? []) visitNode(child);
+    };
+
+    visitNode(node);
+
+    return marks;
+  };
+  const wholeGridPart = (node: Node) => {
+    if (!gridPart(node)) return false;
+    if (!withdraws) return true;
+
+    return !(
+      pending(node).some((mark) => decisionOf(mark) === 'keep') ||
+      (node.children ?? [])
+        .flatMap(subtreeMarks)
+        .some((mark) => decisionOf(mark) === 'keep') ||
+      pendingMarksInOwnedRoots(node).some((mark) => decisionOf(mark) === 'keep')
+    );
+  };
+  const takesWhole = (node: Node) =>
+    ownMarkRemoves(node) && wholeGridPart(node);
   const decidedWholeByGridPart = (mark: AuthoredMark, above: readonly Node[]) =>
     (mark.kind === 'insert' || mark.kind === 'delete') &&
     above.some(
       (ancestor) =>
-        gridPart(ancestor) &&
+        wholeGridPart(ancestor) &&
         pending(ancestor).some(
           (outer) => outer.kind === mark.kind && outer.change === mark.change
         )
     );
   const gridHolder = schema ? gridHoldersOf(schema.ownership) : () => false;
-  const { liveContent, survives } = survivalUnder(ownMarkRemoves, gridPart);
+  const { liveContent, survives } = survivalUnder(
+    ownMarkRemoves,
+    wholeGridPart
+  );
   const reading: KeyReading = {
     accepted: (member) => isAccepted(facts, member),
     landed: facts.landed,
@@ -2193,10 +2239,13 @@ const resolveIn = (
           resultOf(mark) === 'accept' &&
           join.own.has(incarnationOf(mark))
       );
-    const { liveContent: liveNow } = survivalUnder<Node>(() => false, gridPart);
+    const { liveContent: liveNow } = survivalUnder<Node>(
+      () => false,
+      wholeGridPart
+    );
     const { liveContent: liveAfter } = survivalUnder<Node>(
       ownRemoved,
-      gridPart
+      wholeGridPart
     );
     const pieces = [target, ...(mergedBlocks.get(target) ?? [])];
     const hasLiveNow = pieces.some((block) =>
@@ -2216,7 +2265,7 @@ const resolveIn = (
           ((mark.kind === 'insert' || mark.kind === 'delete') &&
             decisionOf(mark) === 'keep')
       ),
-    gridPart
+    wholeGridPart
   );
   const joinOf = (node: Node) => {
     const source = joinsSource.get(node);
@@ -3299,7 +3348,15 @@ const resolveIn = (
       const whole = takesWhole(node);
       const inner =
         !isText(node) && !whole && (ownMarkRemoves(node) || unwrapsLine)
-          ? (node.children ?? []).flatMap(contentMarksIn)
+          ? [
+              ...(withdraws && gridPart(node) ? pending(node) : []),
+              ...(node.children ?? []).flatMap(
+                withdraws && gridPart(node) ? subtreeMarks : contentMarksIn
+              ),
+              ...(withdraws && gridPart(node)
+                ? pendingMarksInOwnedRoots(node)
+                : []),
+            ]
           : [];
 
       wait(inner);
@@ -4364,6 +4421,7 @@ const resolveValueIn = (
   const resolveOptions = {
     ...options,
     dependencies,
+    documentRoots: value.roots,
     facts,
     cutIndex: cutIndexIn(value, dependencies, schema),
   };
@@ -4531,6 +4589,7 @@ export const resolveAuthoredWindows = (
               ...options,
               cutIndex,
               dependencies,
+              documentRoots: value.roots,
               facts,
               part: windowPart(window),
             }

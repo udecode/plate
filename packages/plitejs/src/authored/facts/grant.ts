@@ -1,7 +1,9 @@
 import {
   bindV4DocumentChange,
   type DocumentChange,
+  getInternalDocumentChangeRecords,
   isUnboundV4DocumentChange,
+  withDocumentChangeRecords,
 } from '../../core/change/document-change';
 import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
 import { rootsOwnedOnlyWithin } from '../../core/element-owned-root-index';
@@ -37,10 +39,13 @@ import {
   claimBasesIn,
   contentMembersOf,
   decideAtHead,
+  decideForReplay,
   decidesStructure,
+  decideWithdrawal,
   decisionJudgeView,
   keepingGapSpares,
   ownChangesRemovedBy,
+  ownIncarnationsRemovedBy,
   replayAt,
   replaysWithdrawal,
   sameSettledStructure,
@@ -329,6 +334,20 @@ const RULES: { [K in OrdinaryKind]: Rule<K> } = {
       editingChangeOf(grant.actor),
     own: NEVER,
   },
+  meta: {
+    editing: (write) => write.op === 'drop' && !write.liveAfter,
+    own: (write, judge) =>
+      write.op === 'put'
+        ? write.id === incarnationOf(write.record) &&
+          isOwn(write.record, judge) &&
+          !isEditingChange(write.record.change) &&
+          write.liveAfter &&
+          write.liveAuthor === judge.grant.actor
+        : !write.liveAfter ||
+          (write.replacedByOwn &&
+            write.liveAfter &&
+            write.liveAuthor === judge.grant.actor),
+  },
   minted: {
     editing: ({ claim }, judge) =>
       isOwn(claim, judge) &&
@@ -406,6 +425,7 @@ const putBaseOf = (write: AuthoredWrite) => {
   if (write.kind === 'context' && write.op === 'put') {
     return write.record.member;
   }
+  if (write.kind === 'meta' && write.op === 'put') return write.record;
 
   return null;
 };
@@ -547,7 +567,66 @@ const decisionCover = (
 ): Cover => {
   const replay = decisionReplayOf(step, batch, grant, schema);
 
-  if (!replay) return { kind: 'refused', why: { kind: 'unreplayed' } };
+  if (!replay) {
+    // Verdict-bearing compound withdrawal + proposal (when a withdrawn mark
+    // stays stored with a verdict AND after adds new own pending marks).
+    const site = storedDecisionSiteOf(schema, step.before);
+    const withdrawsOnlyOwn = [...batch.actions].every(([change, verdict]) => {
+      const list = site.book.occurrences(change);
+
+      return (
+        verdict === 'reject' &&
+        list.length > 0 &&
+        list.every(({ mark }) => mark.author === grant.actor)
+      );
+    });
+
+    if (withdrawsOnlyOwn) {
+      const decided = decideForReplay(
+        step.before,
+        {
+          actions: new Map([
+            ...batch.actions,
+            ...ownIncarnationsRemovedBy(step, grant.actor).map(
+              (change) => [change, 'reject'] as const
+            ),
+          ]),
+          token: () => batch.token,
+          withdraws: true,
+        },
+        site,
+        schema
+      );
+
+      if (decided) {
+        const mid = decided.value;
+        const residualChange = stripNoopRecordOps(
+          decided.change.invert(step.before).compose(step.change, mid),
+          mid
+        );
+
+        if (
+          !residualChange.empty &&
+          validateResidualProposal(
+            mid,
+            step.after,
+            residualChange,
+            grant,
+            schema
+          ) === null
+        ) {
+          if (head !== undefined) return { kind: 'stale' };
+
+          return {
+            claims: changeClaimsOf(authoredWritesOf(step).claims),
+            kind: 'covered',
+          };
+        }
+      }
+    }
+
+    return { kind: 'refused', why: { kind: 'unreplayed' } };
+  }
 
   const covered = {
     claims: [],
@@ -684,6 +763,121 @@ const gridPartsTakenWhole = (
   };
 };
 
+const validateResidualProposal = (
+  mid: JsonEditorValue,
+  after: JsonEditorValue,
+  residualChange: DocumentChange,
+  grant: SyncGrant,
+  schema: CompiledEditorSchema
+): AuthoredWrite | null => {
+  const proposalStep: AuthoredStep = {
+    after,
+    before: mid,
+    change: residualChange,
+  };
+  const writes = authoredWritesOf(proposalStep);
+  let cutHalves: ReadonlySet<string> | undefined;
+  let headCutHalves: ReadonlySet<string> | undefined;
+  let takenGridParts: TakenGridParts | undefined;
+  const proposalGrant: SyncGrant = {
+    access: 'suggest',
+    actor: grant.actor,
+    decide: false,
+  };
+  const judge: Judge = {
+    spareEveryEditorBuilds: ({ site, spare }) =>
+      isSpareEveryEditorBuilds(
+        after,
+        schema,
+        site.kind === 'root' ? { path: [], root: site.root } : site,
+        spare
+      ),
+    unreachedSpare: ({ site, spare }) =>
+      isUnreachedSpare(
+        after,
+        schema,
+        site.kind === 'root' ? { path: [], root: site.root } : site,
+        spare.type
+      ),
+    cutHalves: () => {
+      cutHalves ??= cutHalvesIn(after);
+
+      return cutHalves;
+    },
+    grant: proposalGrant,
+    head: factsOf(mid),
+    headCutHalves: () => {
+      headCutHalves ??= cutHalvesIn(mid);
+
+      return headCutHalves;
+    },
+    takenGridParts: () => {
+      takenGridParts ??= gridPartsTakenWhole(proposalStep, judge, schema);
+
+      return takenGridParts;
+    },
+    writes,
+  };
+
+  return firstUncovered(writes, judge) ?? null;
+};
+
+const stripNoopRecordOps = (
+  change: DocumentChange,
+  base: JsonEditorValue
+): DocumentChange => {
+  const records = getInternalDocumentChangeRecords(change);
+
+  if (records.size === 0) return change;
+
+  const baseStore = getValueRecords(base);
+  const filtered = new Map<string, Map<string, string | null>>();
+  let droppedAny = false;
+
+  for (const [set, entries] of records) {
+    const kept = new Map<string, string | null>();
+
+    for (const [id, next] of entries) {
+      const current = getRecordText(baseStore, set, id) ?? null;
+
+      if (next === current) {
+        droppedAny = true;
+      } else {
+        kept.set(id, next);
+      }
+    }
+    if (kept.size > 0) filtered.set(set, kept);
+  }
+
+  return droppedAny ? withDocumentChangeRecords(change, filtered) : change;
+};
+
+const isCompoundWithdrawalProposal = (
+  step: AuthoredStep,
+  grant: SyncGrant,
+  schema: CompiledEditorSchema
+): boolean => {
+  const removed = ownIncarnationsRemovedBy(step, grant.actor);
+
+  if (removed.length === 0) return false;
+
+  const decided = decideWithdrawal(step.before, removed, schema);
+
+  if (!decided) return false;
+
+  const mid = decided.value;
+  const residualChange = stripNoopRecordOps(
+    decided.change.invert(step.before).compose(step.change, mid),
+    mid
+  );
+
+  return (
+    !residualChange.empty &&
+    validateResidualProposal(mid, step.after, residualChange, grant, schema) ===
+      null
+  );
+};
+
 const ordinaryCover = (
   step: AuthoredStep,
   grant: SyncGrant,
@@ -736,9 +930,14 @@ const ordinaryCover = (
   const decided =
     withdrawn.length > 0 && replaysWithdrawal(step, withdrawn, schema);
 
-  return decided
-    ? { claims, change: decided.change, kind: 'covered' }
-    : { kind: 'refused', why: { kind: 'uncovered', write: uncovered } };
+  if (decided) {
+    return { claims, change: decided.change, kind: 'covered' };
+  }
+  if (isCompoundWithdrawalProposal(step, grant, schema)) {
+    return { claims, kind: 'covered' };
+  }
+
+  return { kind: 'refused', why: { kind: 'uncovered', write: uncovered } };
 };
 
 // The room covers an undo only as its own take-back of the entry that put
@@ -792,9 +991,21 @@ export function grantCovers(
   const batch = verdictBatchOf(boundStep.change);
 
   if (batch === null) {
-    return head === undefined
-      ? ordinaryCover(boundStep, grant, schema)
-      : { kind: 'at-head' };
+    if (head === undefined) {
+      return ordinaryCover(boundStep, grant, schema);
+    }
+
+    const pureWithdrawn = ownChangesRemovedBy(boundStep, grant.actor);
+
+    if (
+      (pureWithdrawn.length === 0 ||
+        replaysWithdrawal(boundStep, pureWithdrawn, schema) === null) &&
+      isCompoundWithdrawalProposal(boundStep, grant, schema)
+    ) {
+      return { kind: 'stale' };
+    }
+
+    return { kind: 'at-head' };
   }
   if (typeof batch === 'string') {
     return { kind: 'refused', why: { kind: batch } };

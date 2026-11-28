@@ -24,6 +24,7 @@ import {
   mergeSchemaContributionRegistries,
   type EditorSchemaContributionRegistry,
 } from './schema-contribution-registry';
+import { isProposeOnlyEditor } from './view-presentation';
 
 type EditorStateGroupFactory<TEditor extends Editor> = (
   state: EditorStateView<ValueOf<TEditor>, PluginsOf<TEditor>>,
@@ -158,6 +159,7 @@ const builtInTransactionMembers: Record<
   plugins: true,
   points: true,
   ranges: true,
+  revision: true,
   root: true,
   records: true,
   roots: true,
@@ -174,7 +176,10 @@ const builtInTransactionMembers: Record<
   view: true,
 };
 
-const reservedGroupNames = new Set(Object.keys(builtInTransactionMembers));
+const reservedGroupNames = new Set([
+  ...Object.keys(builtInTransactionMembers),
+  'result',
+]);
 
 export const createPluginRegistry = <TEditor extends Editor = Editor>(
   options: Readonly<{
@@ -628,6 +633,9 @@ export const assertCanMutatePlugins = (
   editor: Editor,
   action: 'install' | 'reconfigure' = 'install'
 ) => {
+  if (isProposeOnlyEditor(editor)) {
+    throw new Error(`A propose-only view cannot ${action} plugins.`);
+  }
   assertEditorNotDestroyed(editor);
   const store = getPluginRegistryStore(editor);
 

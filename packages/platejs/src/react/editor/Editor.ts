@@ -1,6 +1,8 @@
 import type {
+  RuntimePluginCapabilities,
   RuntimePluginPortal,
   RuntimePluginReference,
+  RuntimePluginTypeProvider,
   Value,
 } from '../../facade';
 import type { GeneratedEditorMutations } from '../../internal/editor/generatedEditorTypes';
@@ -35,13 +37,25 @@ import type { ReactCorePlugins } from './getPlateCorePlugins.internal';
 
 export type { EditorReference };
 
+type ReactApiRuntimePlugin = Readonly<{ name: 'react' }> &
+  RuntimePluginTypeProvider<
+    RuntimePluginCapabilities<{
+      api: { react: ReactApi };
+    }>
+  >;
+
 type InternalReactEditorBase<
   V extends Value,
   D,
   S,
   TRuntimePlugins extends readonly unknown[],
 > = Omit<
-  InternalBaseEditorWithInstalledPlugins<V, D, S, TRuntimePlugins>,
+  InternalBaseEditorWithInstalledPlugins<
+    V,
+    D,
+    S,
+    readonly [...TRuntimePlugins, ReactApiRuntimePlugin]
+  >,
   'plugin'
 >;
 

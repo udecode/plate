@@ -1,3 +1,4 @@
+import { isAuthoredPreview } from '../core/authored-runtime';
 import {
   attachLazyV4Steps,
   createInternalDocumentChange,
@@ -27,7 +28,7 @@ import { ownedRootsOf } from '../core/element-owned-root-index';
 import { fingerprintEditorJson } from '../core/json-fingerprint';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { getValueRecords, withValueRecords } from '../core/record-store';
-import { publishEditorRefusal } from '../core/refusal';
+import { publishEditorRefusal, EditorRefusalError } from '../core/refusal';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
 import { alike } from '../core/stored-element-id';
 import type { SpeculativeUpdate } from '../core/update-policy';
@@ -42,8 +43,10 @@ import {
 } from '../diff/lib/comparison-plan';
 import type { Comparison } from '../diff/lib/comparison-types';
 import type { Editor, EditorStateSchemaApi, Value } from '../interfaces/editor';
+import type { EditorJsonObject } from '../interfaces/json';
 import { getDefined } from '../internal/get-defined';
 import { factsOf, membersOf, type ReviewFacts } from './facts/facts';
+import { isMetaDataObject } from './facts/records';
 import { unrepresentable } from './refusal';
 import { authoredResolveSchemaOf } from './resolve-schema';
 import { AUTHORED_MARKS_KEY, readMembers } from './tree/marks';
@@ -124,10 +127,20 @@ export const proposeAuthoredComparison = <V extends Value>(
   editor: Editor<V>,
   input: Readonly<{
     comparison: Comparison<V>;
+    data?: EditorJsonObject;
     groupIds?: readonly string[];
   }>,
   proposer: AuthoredComparisonProposer
 ): AuthoredComparisonImportResult => {
+  if (editor.read.view.isReadOnly()) {
+    throw new Error('Cannot update a read-only editor view.');
+  }
+  if (isAuthoredPreview(editor)) {
+    throw new Error('A preview view does not take this write.');
+  }
+  if (input.data !== undefined && !isMetaDataObject(input.data)) {
+    throw new Error('Authored proposal data must be a plain JSON object.');
+  }
   const { comparison } = input;
   if (!validComparison(comparison)) {
     return { reason: 'comparison', status: 'invalid' };
@@ -266,19 +279,45 @@ export const proposeAuthoredComparison = <V extends Value>(
       getEditorRuntime(editor).update(
         (tx) => {
           registerEditorDraftGuard(editor, guard, 'recorded', 'transaction');
-          tx.authored.propose({ changeId });
+          tx.authored.propose(
+            input.data !== undefined
+              ? { changeId, data: input.data }
+              : { changeId }
+          );
           tx.changes.apply(write);
         },
         { speculative: trial }
       );
     } catch (error) {
-      if (trial.committed) throw error;
+      if (
+        trial.committed ||
+        editor.read.view.isReadOnly() ||
+        isAuthoredPreview(editor)
+      ) {
+        throw error;
+      }
       continue;
     }
     if (trial.committed) {
       return { ids: [changeId], mappings, status: 'applied' };
     }
-    if ('refusal' in trial) refusal = { value: trial.refusal };
+    if ('refusal' in trial) {
+      if (
+        typeof trial.refusal === 'object' &&
+        trial.refusal !== null &&
+        (trial.refusal as { reason?: unknown }).reason === 'write-policy'
+      ) {
+        const { operation } = trial.refusal as { operation?: unknown };
+
+        throw new EditorRefusalError(
+          trial.refusal,
+          typeof operation === 'string'
+            ? `A propose-only view does not allow ${operation}.`
+            : 'A propose-only view refused this write.'
+        );
+      }
+      refusal = { value: trial.refusal };
+    }
   }
   if (refusal) publishEditorRefusal(editor, refusal.value);
 

@@ -75,6 +75,9 @@ import {
   initializePublicState,
   loadOpenedRecords,
   readEditor,
+  readEditorStored,
+  readStoredDocumentRevision,
+  readStoredElementRevision,
   repairEditorValue,
   resolveSnapshotSelection,
   saveEditorSchemaDocument,
@@ -797,11 +800,29 @@ const createEditorImplementation = <
   const anchorApi = createEditorAnchorApi(() => editor);
   const readMain = <T>(fn: (state: EditorStateView<V, TPlugins>) => T): T =>
     withEditorRootChildren(editor, 'main', () => readEditor(editor, fn));
-  const read = createEditorReadApi<V, TPlugins>((fn) => {
-    assertNoDocumentViewRead(editor);
+  const read = createEditorReadApi<V, TPlugins>(
+    (fn) => {
+      assertNoDocumentViewRead(editor);
 
-    return readMain(fn);
-  });
+      return readMain(fn);
+    },
+    {
+      readNodeRevision: (id) => {
+        assertNoDocumentViewRead(editor);
+
+        return readEditorStored(editor, () =>
+          readStoredElementRevision(editor, id, MAIN_ROOT_KEY)
+        );
+      },
+      readRevision: () => {
+        assertNoDocumentViewRead(editor);
+
+        return readEditorStored(editor, () =>
+          readStoredDocumentRevision(editor)
+        );
+      },
+    }
+  );
 
   // Schema queries read the shared model, not the document, so views reuse
   // them without the document-view guard.
@@ -814,7 +835,8 @@ const createEditorImplementation = <
     );
   }) as EditorKeyApi;
   const update = createEditorUpdateApi<V, TPlugins>(
-    (fn, policy) => updateEditor(editor, fn, { tags: policy.tags }),
+    (fn, policy, outcome) =>
+      updateEditor(editor, fn, { outcome, tags: policy.tags }),
     {
       caller: () => editor,
       hasTxGroup: (groupName) =>

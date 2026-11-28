@@ -1,11 +1,15 @@
 import { jsonEqual } from '../core/change/json';
-import type { JsonEditorValue } from '../core/change/tokens';
+import type { JsonEditorValue, JsonNode } from '../core/change/tokens';
 import { canonicalJsonKey } from '../core/change/transform';
+import { ownedRootsOf } from '../core/element-owned-root-index';
+import type { RecordStore } from '../core/record-store';
+import type { CompiledEditorSchema } from '../core/schema-compiler';
 import type { ContentSlice } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
 import { factsOf, marksOf } from './facts/facts';
+import { incarnationOf, readMeta } from './facts/records';
 import { isCut } from './tree/cuts';
 import {
   type AuthoredMark,
@@ -282,6 +286,56 @@ export const sameShape = (left: Node, right: Node) =>
 export const isStructureMark = (mark: AuthoredMark) =>
   KINDS[mark.kind] === 'structure';
 
+/** @internal */
+export type OwnedRootsReader = (
+  node: Node
+) => ReadonlyArray<readonly [string, readonly Node[]]>;
+
+const NO_OWNED_ROOTS: ReadonlyArray<readonly [string, readonly Node[]]> = [];
+
+/** @internal */
+export const ownedRootsReaderOf = (
+  schema: CompiledEditorSchema | null | undefined,
+  roots: Readonly<Record<string, readonly JsonNode[]>> | undefined
+): OwnedRootsReader | undefined => {
+  if (!schema || !roots) return undefined;
+
+  const cache = new WeakMap<
+    object,
+    ReadonlyArray<readonly [string, readonly Node[]]>
+  >();
+
+  return (node: Node) => {
+    const cached = cache.get(node);
+
+    if (cached !== undefined) return cached;
+
+    const collected = new Map<string, readonly Node[]>();
+    const visit = (current: Node) => {
+      if (isText(current)) return;
+      for (const root of ownedRootsOf(schema, current)) {
+        if (collected.has(root) || !Object.hasOwn(roots, root)) continue;
+        const children = roots[root] as readonly Node[];
+        collected.set(root, children);
+        for (const child of children) visit(child);
+      }
+      for (const child of current.children ?? []) visit(child);
+    };
+
+    visit(node);
+    const result =
+      collected.size === 0
+        ? NO_OWNED_ROOTS
+        : [...collected.entries()].sort(([left], [right]) =>
+            left < right ? -1 : left > right ? 1 : 0
+          );
+
+    cache.set(node, result);
+
+    return result;
+  };
+};
+
 /**
  * One top-level block's part of a change's revision, from the change's
  * occurrences in it, each with its path inside the block.
@@ -290,7 +344,8 @@ export const isStructureMark = (mark: AuthoredMark) =>
  */
 export const blockRevisionOf = (
   root: string,
-  list: ReadonlyArray<Pick<Occurrence, 'mark' | 'node' | 'path'>>
+  list: ReadonlyArray<Pick<Occurrence, 'mark' | 'node' | 'path'>>,
+  readOwnedRoots?: OwnedRootsReader
 ) => {
   let value = mix(FNV_OFFSET, hash(root));
 
@@ -300,10 +355,17 @@ export const blockRevisionOf = (
       for (const index of path) value = mix(value, index);
     }
     value = mix(value, markHash(mark));
-    value = mix(
-      value,
-      KINDS[mark.kind] === 'structure' ? shapeHash(node) : subtreeHash(node)
-    );
+    if (KINDS[mark.kind] === 'structure') {
+      value = mix(value, shapeHash(node));
+    } else {
+      value = mix(value, subtreeHash(node));
+      if (readOwnedRoots) {
+        for (const [childRoot, children] of readOwnedRoots(node)) {
+          value = mix(value, hash(childRoot));
+          for (const child of children) value = mix(value, subtreeHash(child));
+        }
+      }
+    }
   }
 
   return value;
@@ -340,10 +402,13 @@ const blockPartsOf = (list: readonly Occurrence[]) => {
 
 // Blocks add their parts, so a key in one block of a change that spans many
 // moves the revision by that block's part alone.
-const revisionOf = (list: readonly Occurrence[]) =>
+const revisionOf = (
+  list: readonly Occurrence[],
+  readOwnedRoots?: OwnedRootsReader
+) =>
   blockPartsOf(list).reduce(
     (revision, { list: part, root }) =>
-      (revision + blockRevisionOf(root, part)) >>> 0,
+      (revision + blockRevisionOf(root, part, readOwnedRoots)) >>> 0,
     0
   );
 
@@ -369,17 +434,31 @@ const unorderedShapeOf = (node: Node): string => {
 };
 
 /** @internal */
-export const decisionReadOf = (list: readonly Occurrence[]) =>
+export const decisionReadOf = (
+  list: readonly Occurrence[],
+  readOwnedRoots?: OwnedRootsReader
+) =>
   JSON.stringify(
     blockPartsOf(list)
       .map(({ list: part, root }) =>
         JSON.stringify([
           root,
-          part.map(({ mark, node, path }) => [
-            isLineBreak(mark) ? path : null,
-            mark,
-            KINDS[mark.kind] === 'structure' ? unorderedShapeOf(node) : node,
-          ]),
+          part.map(({ mark, node, path }) => {
+            if (KINDS[mark.kind] === 'structure') {
+              return [
+                isLineBreak(mark) ? path : null,
+                mark,
+                unorderedShapeOf(node),
+              ];
+            }
+            const owned = readOwnedRoots
+              ? readOwnedRoots(node)
+              : NO_OWNED_ROOTS;
+
+            return owned.length > 0
+              ? [isLineBreak(mark) ? path : null, mark, node, owned]
+              : [isLineBreak(mark) ? path : null, mark, node];
+          }),
         ])
       )
       .sort()
@@ -392,7 +471,9 @@ export const decisionReadOf = (list: readonly Occurrence[]) =>
  */
 export const changeOf = (
   id: string,
-  list: readonly Occurrence[]
+  list: readonly Occurrence[],
+  readOwnedRoots?: OwnedRootsReader,
+  records?: RecordStore
 ): AuthoredChange => {
   const writes = list.filter(({ mark }) => !writesNothing(mark));
   const kinds = new Set(
@@ -420,13 +501,16 @@ export const changeOf = (
     }
   });
 
+  const data = readMeta(records, incarnationOf(list[0].mark));
+
   return Object.freeze({
     authorId: list[0].mark.author,
     createdAt: Math.min(...list.map(({ mark }) => mark.at)),
+    ...(data !== undefined ? { data } : {}),
     id,
     kind: kinds.size === 1 ? [...kinds][0] : 'mixed',
     ranges: Object.freeze(ranges),
-    revision: revisionOf(list),
+    revision: revisionOf(list, readOwnedRoots),
   });
 };
 

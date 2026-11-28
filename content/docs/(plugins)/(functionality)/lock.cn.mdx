@@ -253,6 +253,10 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 
 来自 `platejs/lock` 的插件扩展点，接收 `(input: LockWriteExemptionInput) => boolean` 谓词以批准锁定区块内经过校验的元素属性写入。
 
+### `isLockRefusal(value)`
+
+来自 `platejs/lock` 的类型守卫，当 `editor.update.result()` 或 `onRefusal` 的拒绝载荷为 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
+
 ### `editor.api.markdown.parsePlaceholders(source, options)`
 
 来自 `platejs/markdown` 的 `MarkdownApi` 方法，在执行完整安全检查预处理后，将包含自闭合区块占位标签（如 `LOCKED_BLOCK_PLACEHOLDER_TAG`）的 Markdown 响应解析为扁平的 `{ kind: 'nodes'; nodes } | { kind: 'placeholder'; ref }` 分段列表。

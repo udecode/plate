@@ -35,10 +35,17 @@ export type CompiledEditorUpdatePolicy = Readonly<{
 
 export type SpeculativeUpdate = { committed: boolean; refusal?: unknown };
 
+export type UpdateOutcome = {
+  committed: boolean;
+  refusal?: unknown;
+  refused?: boolean;
+};
+
 export type InternalEditorUpdateOptions = {
   ignoreGuardRefusals?: boolean;
   onAdmission?: (admission: AdmittedRepair | null) => void;
   onRefusal?: (refusal: unknown) => void;
+  outcome?: UpdateOutcome;
   placement?: ViewPresentation;
   skipCorrections?: boolean;
   speculative?: SpeculativeUpdate;

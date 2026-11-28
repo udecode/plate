@@ -50,6 +50,7 @@ import {
   getCarriedMount,
   getViewAuthor,
   getViewPresentation,
+  isProposeOnlyView,
   joinViewLockScope,
   linkViewLockScope,
   setViewLockScopeLocked,
@@ -206,6 +207,7 @@ type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
   onSelectionChange?: (context: SelectionChangeContext<E>) => void;
   onValueChange?: (context: ValueChangeContext<E>) => void;
   mountedIn?: AnyEditor;
+  policySource?: AnyEditor;
   presentation?: ViewPresentation;
   preserveReadOnlyOverride?: boolean;
   readOnly?: boolean;
@@ -283,6 +285,12 @@ const EditorRootContent = <
     throw new Error('editor is invalid!');
   }
 
+  if (isProposeOnlyView(editor)) {
+    throw new Error(
+      'A propose-only view cannot be mounted in a DOM or React surface.'
+    );
+  }
+
   const owner = getEditorRuntimeOwner(editor);
   const defaults = useMemo(() => {
     const initialRoot = editor.read((state) => state.view.root());
@@ -290,13 +298,13 @@ const EditorRootContent = <
     return {
       authored: isDocumentView(editor) ? undefined : readAuthoredView(editor),
       authorId: getViewAuthor(editor),
-      readOnly: editor.read((state) => state.view.isReadOnly()),
       root: initialRoot === 'main' ? undefined : initialRoot,
     };
   }, [editor]);
   const enclosingLock = useContext(ViewLockScopeContext);
   const carried = getCarriedMount(editor);
   const followsEnclosingLock = carried !== undefined && !carried.mountedIn;
+  const policySource = !carried && editor !== owner ? editor : undefined;
   const content = (
     <EditorRuntimeView
       {...viewProps}
@@ -306,9 +314,10 @@ const EditorRootContent = <
       lifetime={editor}
       lockLink={followsEnclosingLock ? enclosingLock : undefined}
       mountedIn={carried?.mountedIn}
+      policySource={policySource}
       presentation={carried?.presentation}
       preserveReadOnlyOverride={preserveReadOnlyOverride}
-      readOnly={props.readOnly ?? defaults.readOnly}
+      readOnly={props.readOnly ?? false}
       root={props.root ?? defaults.root}
     />
   );
@@ -337,6 +346,7 @@ export const EditorRuntimeView = <
   lifetime,
   lockLink,
   mountedIn,
+  policySource,
   presentation,
   preserveReadOnlyOverride = false,
 }: EditorRuntimeViewProps<E>) => {
@@ -368,13 +378,22 @@ export const EditorRuntimeView = <
         mountedIn,
         lifetime && isEditor(lifetime) && isDocumentView(lifetime)
           ? lifetime
-          : undefined
+          : undefined,
+        policySource
       )
     ) as unknown as E;
     // Authored and read-only policy updates reconcile below without replacing
     // the view. Their current values seed only a new input/root lifetime.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [directEditor, getView, lifetime, mountedIn, presentation, root]);
+  }, [
+    directEditor,
+    getView,
+    lifetime,
+    mountedIn,
+    policySource,
+    presentation,
+    root,
+  ]);
   const reactEditor = editor;
   const viewPresentation = getViewPresentation(reactEditor);
   // Insertion effects survive StrictMode replays and Activity hides, so a
@@ -391,7 +410,8 @@ export const EditorRuntimeView = <
     if (authored) requestAuthoredView(reactEditor, authored);
     // Equivalent inline props must preserve a mode changed by view commands.
   }, [
-    authored && ('intent' in authored ? authored.intent : authored.preview),
+    authored &&
+      (authored.intent !== undefined ? authored.intent : authored.preview),
     reactEditor,
   ]);
   useInsertionEffect(() => {

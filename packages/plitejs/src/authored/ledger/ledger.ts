@@ -1124,7 +1124,10 @@ export class ReviewLedger {
   readonly holders = new ValueHolders(this.reads);
   /** What decides which shown values are ready to settle. */
   readonly shown = new ShownBook(this.reads);
-  private readonly book = new ChangeBook((node) => this.identity(node));
+  private readonly book = new ChangeBook(
+    (node) => this.identity(node),
+    () => this.schemaOf().ownership
+  );
   private readonly identity = (
     node: JsonNode,
     lane: ProjectionLane = 'stored'

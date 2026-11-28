@@ -278,6 +278,7 @@ export type {
   SchemaTextInNode,
 } from '../core/schema-source.internal';
 export {
+  getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   getEditorRuntime,
   hasEditorRuntime,

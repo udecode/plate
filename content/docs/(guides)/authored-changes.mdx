@@ -63,7 +63,9 @@ editor.update((tx) => {
 });
 ```
 
-Pass `{ changeId }` to name the proposal, or to add the transaction's writes to the pending change with that ID. An ID whose change was already decided starts a new change. IDs starting with `~edit:` belong to Editing and are refused.
+Pass `{ changeId, data }` to name or extend a pending proposal and attach a plain JSON metadata object (`EditorJsonObject`). Metadata reads back on `AuthoredChange.data`, persists in the saved document's `records`, and clears automatically when the change leaves review. An ID whose change was already decided starts a new change. IDs starting with `~edit:` belong to Editing and are refused.
+
+To revise an author's own pending change atomically, call `tx.authored.withdraw([change])` followed immediately by `tx.authored.propose(...)` and the replacement edits inside one `editor.update.result(...)` call. If the replacement writes nothing or is refused, the whole update rolls back and leaves the original proposal intact. Use `editor.update.result(...)` together with `isAuthoredRefusal` (from `platejs/authored`) and `isLockRefusal` (from `platejs/lock`) to inspect `committed`, `unchanged`, and `refused` outcomes without firing UI refusal listeners. Read `editor.read.revision()` for a reload-stable fingerprint of the stored document, or `editor.read.nodes.revision(id)` (`tx.nodes.revision(id)` inside updates) for a single block and its owned content roots.
 
 ## Write as another author
 
@@ -85,6 +87,8 @@ ai.update((tx) => {
 Each change recorded through `ai` has `'ai'` as its `authorId`, and `ai.userId` reads `'ai'`. Comments made through `ai.plugin(CommentsPlugin)` record the same author. A view made or projected from `ai` keeps its author unless it names its own. The editor and views without an `authorId` keep the editor's user. `withdraw` through `ai` takes back only changes whose author is `'ai'`. Add `authored: { intent: "propose" }` to the same options to record every write through the view as a proposal.
 
 `authorId` is fixed for the life of the view. It must be a nonempty string without a NUL character; `createEditorView` throws on any other value.
+
+For untrusted tools or headless agents, add `writePolicy: "propose-only"` to `createEditorView(editor, { authorId: "ai", writePolicy: "propose-only" })`. A `propose-only` view stays headless (mounting it in `EditorRoot` throws), inherits its policy and author monotonically across derived views, keeps its writes out of human undo history, and refuses `setView`, `decide`, and direct non-propose mutations (such as record, root, annotation, field, or plugin edits) with `{ reason: "write-policy", operation }`.
 
 ## Import a compared revision
 
@@ -421,7 +425,7 @@ After `const authored = editor.plugin(AuthoredPlugin)`, use these methods:
 
 | Surface                                    | Purpose                                                                                |
 | ------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `tx.authored.propose(options?)`            | Record the transaction's writes as a proposal; `{ changeId }` names it or extends one.  |
+| `tx.authored.propose(options?)`            | Record the transaction's writes as a proposal; `{ changeId?, data? }` names or extends a change and attaches JSON metadata. |
 | `authored.read.view()`                     | Read this view's `{ intent }` or `{ preview }`.                                        |
 | `authored.read.change(id)`                 | Read one pending change, or `null`.                                                    |
 | `authored.read.details(id)`                | Read one change with its semantic parts, or `null`.                                    |
@@ -432,9 +436,9 @@ After `const authored = editor.plugin(AuthoredPlugin)`, use these methods:
 | `authored.read.outcome(id)`                | Read whether a change is pending, accepted, rejected or `'contested'`, or `null` when it left with no verdict. |
 | `authored.read.gridLocked(node)`           | Read whether a table waits as a suggested deletion or holds a pending row, column, or format suggestion. |
 | `authored.read.reviewOf(node)`             | Read a stored node's pending marks and the accepted values of the properties they format. |
-| `authored.update.decide(decision)`         | Accept or reject changes or cards; an array of decisions decides together.             |
+| `authored.update.decide(decision)`         | Accept or reject changes, cards, or `{ action, all: true, authorId? }`; an array of decisions decides together. |
 | `authored.update.withdraw(changes)`        | Remove the writing view's author's own pending changes and record no decision.         |
-| `authored.api.proposeComparison(input)`    | Publish a validated comparison or selected groups as one native proposal.              |
+| `authored.api.proposeComparison(input)`    | Publish a validated comparison or selected groups as one native proposal; accepts optional `data`. |
 | `authored.api.setView(view)`               | Change the policy on this exact view.                                                  |
 | `authored.api.subscribeChanges(listener)`  | Receive one shared delta for each commit that changes the review.                      |
 | `authored.api.subscribeRefusals(listener)` | Receive each proposal write or view switch the editor refused.                         |
@@ -443,10 +447,10 @@ After `const authored = editor.plugin(AuthoredPlugin)`, use these methods:
 
 ### Types and format helper
 
-`platejs/authored` exports `AuthoredPlugin`, `suggestionColorOf`,
-`AUTHORED_COLOR_COUNT`, `AuthoredPlaceError`, the change, card, query, page,
-delta, decision, result, comparison-import result, and outcome types, and
-`projectAuthoredDocument`.
+`platejs/authored` exports `AuthoredPlugin`, `isAuthoredRefusal`,
+`suggestionColorOf`, `AUTHORED_COLOR_COUNT`, `AuthoredPlaceError`, the change,
+card, query, page, delta, decision, result, comparison-import result, and
+outcome types, and `projectAuthoredDocument`.
 
 `projectAuthoredDocument(document, { projection })` returns
 `{ ok, document, diagnostics, pending }` for an `accepted` or `proposed`

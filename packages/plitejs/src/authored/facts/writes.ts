@@ -36,7 +36,14 @@ import {
   type SplitEnd,
 } from '../tree/marks';
 import type { WrittenSpare } from '../tree/reserves';
-import { claimsOf, factsOf, holdsBase, type ReviewFacts } from './facts';
+import { isEditingChange } from './editing';
+import {
+  claimsOf,
+  factsOf,
+  holdsBase,
+  marksOf,
+  type ReviewFacts,
+} from './facts';
 import {
   CONTEXTS,
   type ContextRecord,
@@ -44,8 +51,11 @@ import {
   LANDED,
   type LandedRecord,
   memberOf,
+  META,
+  type MetaRecord,
   parseContext,
   parseLanded,
+  parseMeta,
   parseReserve,
   parseVerdict,
   RESERVES,
@@ -156,6 +166,13 @@ export type AuthoredWrite =
         minted: boolean;
       }>)
   | RecordWrite<'landed', LandedRecord>
+  | (RecordWrite<'meta', MetaRecord> &
+      Readonly<{
+        id: string;
+        liveAfter: boolean;
+        liveAuthor: string | null;
+        replacedByOwn: boolean;
+      }>)
   | RecordWrite<'verdict', VerdictRecord>;
 
 export type AuthoredWrites = Readonly<{
@@ -751,6 +768,7 @@ const endWritesOf = ({
 const AUTHORED_SETS: ReadonlySet<string> = new Set([
   CONTEXTS,
   LANDED,
+  META,
   RESERVES,
   VERDICTS,
 ]);
@@ -1567,6 +1585,34 @@ export const authoredWritesOf = ({
   const verdicts: AuthoredWrite[] = [];
   const landed: AuthoredWrite[] = [];
   const contexts: AuthoredWrite[] = [];
+  const meta: AuthoredWrite[] = [];
+  let livePendingIncarnations: Map<string, string> | undefined;
+  const getLivePendingIncarnations = () => {
+    if (livePendingIncarnations) return livePendingIncarnations;
+
+    const live = new Map<string, string>();
+    const visit = (nodes: ReadonlyArray<{ children?: readonly unknown[] }>) => {
+      for (const node of nodes) {
+        for (const mark of marksOf(node, resultFacts)) {
+          if (isEditingChange(mark.change)) continue;
+          live.set(incarnationOf(mark), mark.author);
+        }
+        if (Array.isArray(node.children)) {
+          visit(
+            node.children as ReadonlyArray<{ children?: readonly unknown[] }>
+          );
+        }
+      }
+    };
+
+    visit(after.children);
+    for (const rootNodes of Object.values(after.roots ?? {})) {
+      visit(rootNodes);
+    }
+    livePendingIncarnations = live;
+
+    return live;
+  };
 
   for (const [set, ops] of records) {
     if (!AUTHORED_SETS.has(set)) {
@@ -1584,6 +1630,26 @@ export const authoredWritesOf = ({
         );
       } else if (set === LANDED) {
         landed.push(...recordWritesOf('landed', parseLanded, id, json, stored));
+      } else if (set === META) {
+        const metaWrites = recordWritesOf('meta', parseMeta, id, json, stored);
+        const liveAuthor = getLivePendingIncarnations().get(id) ?? null;
+        const liveAfter = liveAuthor !== null;
+        const putWrite = metaWrites.find((entry) => entry.op === 'put');
+
+        for (const write of metaWrites) {
+          if (write.op === 'put') recordedBases.push(write.record);
+          meta.push({
+            ...write,
+            id,
+            liveAfter,
+            liveAuthor,
+            replacedByOwn:
+              write.op === 'drop' &&
+              putWrite !== undefined &&
+              putWrite.record.author === liveAuthor &&
+              id === incarnationOf(putWrite.record),
+          });
+        }
       } else if (set === CONTEXTS) {
         for (const write of recordWritesOf(
           'context',
@@ -1658,6 +1724,7 @@ export const authoredWritesOf = ({
         : []),
       ...verdicts,
       ...landed,
+      ...meta,
       ...contexts,
       ...reserves,
       ...exceptMoved(removed, born),

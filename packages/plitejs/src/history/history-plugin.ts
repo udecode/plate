@@ -118,7 +118,9 @@ import {
   type SpeculativeUpdate,
 } from '../core/update-policy';
 import { consumeCommitCarets, restoreHistoryCarets } from '../core/view-carets';
+import { refuseWritePolicy } from '../core/view-presentation';
 import { countCoreWork } from '../core/work';
+import { isProposeOnlyView } from '../editor-runtime-view';
 import { getSelection } from '../interfaces/editor';
 import { type Batch, History, type HistoryJSON } from './history';
 import {
@@ -1031,6 +1033,15 @@ const recordHistoryStep = (
   options: HistoryRecordOptions | undefined,
   writeRecords?: (tx: EditorUpdateTransaction) => void
 ): HistoryRecordResult => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  if (editor !== owner && editor.read.view.isReadOnly()) {
+    return Object.freeze({ reason: 'read-only', status: 'blocked' });
+  }
+  if (isProposeOnlyView(editor)) {
+    return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+  }
+
   const firstWrite = options?.firstWrite;
 
   if (
@@ -1044,7 +1055,6 @@ const recordHistoryStep = (
         answerFirstWrite(editor, observed, outcome)
       )
     : null;
-  const owner = getEditorRuntimeOwner(editor);
 
   if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
     throw new Error(
@@ -1055,9 +1065,6 @@ const recordHistoryStep = (
     throw new Error(
       `History records only session effects; "${effect.key}" has no replay owner.`
     );
-  }
-  if (editor !== owner && editor.read.view.isReadOnly()) {
-    return Object.freeze({ reason: 'read-only', status: 'blocked' });
   }
 
   const token: HistoryRecordToken = { published: false, write };
@@ -2071,6 +2078,13 @@ const createHistoryPlugin = <
       const replayHead = (direction: HistoryAction): HistoryResult => {
         const owner = getEditorRuntimeOwner(editor);
 
+        if (editor !== owner && editor.read.view.isReadOnly()) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
+        }
+        if (isProposeOnlyView(editor)) {
+          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+        }
+
         if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
           throw new Error(
             'History replay cannot run inside editor.update or a transaction spec.'
@@ -2173,6 +2187,9 @@ const createHistoryPlugin = <
         merge: createHistoryControl(tx, 'merge'),
         newBatch: createHistoryControl(tx, 'push'),
         restore: txLocate(false, (value) => {
+          if (isProposeOnlyView(getAuthoredUpdateView(editor))) {
+            refuseWritePolicy('history.restore');
+          }
           if (!History.isHistory(value)) {
             throw new Error('tx.history.restore requires decoded history.');
           }

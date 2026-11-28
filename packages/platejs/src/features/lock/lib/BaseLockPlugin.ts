@@ -79,6 +79,36 @@ export type LockTargetOptions = Readonly<{
   at?: Location | NodeKey | NodeSelection;
 }>;
 
+/**
+ * Refusal payload emitted when a transaction tries to mutate a locked block
+ * or locked root.
+ */
+export type LockRefusal = Readonly<{
+  blockingKeys?: readonly string[];
+  reason: 'block-locked';
+}>;
+
+/**
+ * Returns whether a refusal payload from `editor.update.result()` or
+ * `onRefusal` came from a locked block (`reason === 'block-locked'`).
+ */
+export const isLockRefusal = (value: unknown): value is LockRefusal => {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    (value as { reason?: unknown }).reason !== 'block-locked'
+  ) {
+    return false;
+  }
+  const { blockingKeys } = value as { blockingKeys?: unknown };
+
+  return (
+    blockingKeys === undefined ||
+    (Array.isArray(blockingKeys) &&
+      blockingKeys.every((key) => typeof key === 'string'))
+  );
+};
+
 /** Property-write context passed to a `lockWriteExemption` contributor. */
 export type LockWriteExemptionInput = Readonly<{
   /** Document value before the commit applied. */

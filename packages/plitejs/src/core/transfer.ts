@@ -150,7 +150,7 @@ const targetOf = (landing: Landing): TransferLandingTarget =>
 const authoredIdentity = (editor: AnyEditor) => {
   const view = readAuthoredView(editor);
 
-  return view && 'preview' in view ? view.preview : 'native';
+  return view?.preview ?? 'native';
 };
 
 const relationOf = (from: AnyEditor, to: AnyEditor): TransferRelation => {

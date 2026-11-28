@@ -19,9 +19,12 @@ import {
 } from '../core/editor-schema';
 import { rootsOwnedOnlyWithin } from '../core/element-owned-root-index';
 import {
+  applyRecordOps,
   deriveValue,
+  getRecordEntries,
   getValueRecords,
   recordOpsBetween,
+  withValueRecords,
 } from '../core/record-store';
 import { partOf } from '../core/representation';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
@@ -35,8 +38,10 @@ import { decisionWindowsOf, type SpareGuard } from './decision-window';
 import { factsOf, marksOf, type ReviewFacts } from './facts/facts';
 import {
   incarnationOf,
+  META,
   putVerdicts,
   reserveNodesIn,
+  sweepOrphanMetaOps,
   type Verdict,
   type VerdictRecord,
 } from './facts/records';
@@ -267,7 +272,10 @@ export const storedDecisionSiteOf = (
   );
 
   return {
-    book: new ChangeBook((node) => node).sync(value),
+    book: new ChangeBook(
+      (node) => node,
+      () => schema
+    ).sync(value),
     resolveSchema: detachedResolveSchemaOf(schema, detached),
     spares: spareGuardOver(schema, detached, value),
   };
@@ -786,10 +794,39 @@ export const decide = (
         }
       : record
   );
-  const decidedValue = withVerdicts(
+  const rawDecidedValue = withVerdicts(
     decided ? decided.value : getDefined(whole).value,
     written
   );
+  const rawDecidedRecords = getValueRecords(rawDecidedValue);
+  let decidedValue = rawDecidedValue;
+
+  if (!getRecordEntries(rawDecidedRecords, META).next().done) {
+    const decidedFacts = factsOf(rawDecidedValue);
+    const live = new Set<string>();
+    const collectLive = (nodes: readonly JsonNode[]) => {
+      for (const node of nodes) {
+        for (const mark of marksOf(node, decidedFacts)) {
+          live.add(incarnationOf(mark));
+        }
+        if (node.children) collectLive(node.children);
+      }
+    };
+
+    collectLive(rawDecidedValue.children);
+    for (const rootNodes of Object.values(rawDecidedValue.roots ?? {})) {
+      collectLive(rootNodes);
+    }
+
+    const sweep = sweepOrphanMetaOps(rawDecidedRecords, live);
+
+    if (sweep.size > 0) {
+      decidedValue = withValueRecords(
+        rawDecidedValue,
+        applyRecordOps(rawDecidedRecords, sweep)
+      );
+    }
+  }
   const { candidates, remains } = remainsAfter(
     value,
     decidedValue,

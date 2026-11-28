@@ -300,6 +300,7 @@ export type {
   EditorUpdateMethods,
   EditorUpdatePolicy,
   EditorUpdatePolicyFor,
+  EditorUpdateResult,
   EditorUpdateTag,
   EditorUpdateTagInput,
   EditorUpdateAnnotation,
@@ -354,7 +355,7 @@ export type {
 } from './core/selector-dependencies';
 export { PluginPublicationError } from './core/plugin';
 
-export { getEditorRuntimeOwner } from './core/editor-runtime';
+export { getPublicEditorRuntimeOwner as getEditorRuntimeOwner } from './editor-runtime-view';
 
 export type * from './interfaces/decoration';
 export * from './interfaces/element';

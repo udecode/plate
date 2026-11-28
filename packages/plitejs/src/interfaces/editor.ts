@@ -1283,8 +1283,8 @@ export type EditorStateNodesApi<V extends Value = Value> = {
    * key, node, path and named root. An update's draft, a command frame, a child
    * transaction, a document view and a preview each answer from their own
    * document, except that a view read while a command runs answers from the
-   * command's state. A view bound to a named root finds no element of the
-   * main root, whose entry names no root.
+   * command's state. A view bound to a named root finds only elements of that
+   * root.
    */
   byId: (id: string) => EditorElementEntry<ReadElement<ValueElement<V>>> | null;
   children: (
@@ -1466,6 +1466,13 @@ export type EditorStateNodesApi<V extends Value = Value> = {
       options?: WithNodeTarget<EditorPreviousOptions<ValueTreeNode<V>>>
     ): NodeEntry<ReadNode> | undefined;
   };
+  /**
+   * Deterministic fingerprint of the stored element with `id` and every
+   * content root reachable from its `childRoots`, or `null` if missing or
+   * outside a named-root view. Always hashes stored state even on preview
+   * views and before/after unrecorded writes inside a transaction.
+   */
+  revision: (id: string) => string | null;
   void: (
     options?: WithNodeTarget<EditorVoidOptions>
   ) => NodeEntry<ReadElement> | undefined;
@@ -2038,6 +2045,12 @@ export type EditorCoreStateView<
   points: EditorStatePointsApi;
   ranges: EditorStateRangesApi;
   /**
+   * Deterministic fingerprint of the stored document (`children`, persisted
+   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by
+   * preview projections.
+   */
+  revision: () => string;
+  /**
    * Read a named secondary root. Use `children()` for the primary document.
    */
   root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;
@@ -2193,6 +2206,12 @@ type EditorDirectMethods<T> = {
         : T[K];
 };
 
+/** Structured outcome returned by `editor.update.result(...)`. */
+export type EditorUpdateResult<R = void> =
+  | Readonly<{ status: 'committed'; value: R }>
+  | Readonly<{ status: 'unchanged'; value: R }>
+  | Readonly<{ refusal: unknown; status: 'refused' }>;
+
 export type EditorCoreUpdateMethods<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
@@ -2303,11 +2322,27 @@ type EditorAvailableUpdatePolicy<TTxGroups> = Readonly<
         : { history?: never })
 >;
 
+type EditorUpdateResultTransaction<
+  V extends Value,
+  TPlugins extends readonly unknown[],
+> = 0 extends 1 & V ? any : EditorUpdateTransaction<V, TPlugins>;
+
 export type EditorUpdateMethods<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
 > = EditorCoreUpdateMethods<V, TPlugins> &
-  DirectPluginUpdateMethods<EditorInstalledUpdateGroups<V, TPlugins>>;
+  DirectPluginUpdateMethods<EditorInstalledUpdateGroups<V, TPlugins>> & {
+    /**
+     * Run an update and return a structured `committed`, `unchanged`, or
+     * `refused` outcome without publishing refusals to UI listeners.
+     */
+    result: <R = void>(
+      fn: (
+        transaction: EditorUpdateResultTransaction<V, TPlugins>,
+        context: EditorUpdateContext<BaseEditor<V, TPlugins>>
+      ) => R
+    ) => EditorUpdateResult<R>;
+  };
 
 export type EditorUpdate<
   V extends Value = Value,
@@ -2333,7 +2368,29 @@ export type EditorUpdate<
       EditorInstalledUpdateGroups<V, TPlugins>
     >
   ): EditorUpdateMethods<V, TPlugins>;
-} & EditorUpdateMethods<V, TPlugins>;
+  /**
+   * Run an update and return a structured `committed`, `unchanged`, or
+   * `refused` outcome without publishing refusals to UI listeners.
+   */
+  result: {
+    <R = void>(
+      fn: (
+        transaction: EditorUpdateResultTransaction<V, TPlugins>,
+        context: EditorUpdateContext<BaseEditor<V, TPlugins>>
+      ) => R
+    ): EditorUpdateResult<R>;
+    <R = void>(
+      policy: EditorAvailableUpdatePolicy<
+        EditorInstalledUpdateGroups<V, TPlugins>
+      >,
+      fn: (
+        transaction: EditorUpdateResultTransaction<V, TPlugins>,
+        context: EditorUpdateContext<BaseEditor<V, TPlugins>>
+      ) => R
+    ): EditorUpdateResult<R>;
+  };
+} & EditorCoreUpdateMethods<V, TPlugins> &
+  DirectPluginUpdateMethods<EditorInstalledUpdateGroups<V, TPlugins>>;
 
 export type EditorUpdateContext<TEditor = Editor> = {
   afterCommit: (handler: EditorCommitHandler<TEditor>) => void;
@@ -2395,8 +2452,8 @@ export type EditorViewOptions<TRoot extends RootKey = RootKey> = {
    * `read.selection()` names places of that preview.
    */
   authored?:
-    | Readonly<{ intent: 'edit' | 'propose' }>
-    | Readonly<{ preview: 'accepted' | 'proposed' }>;
+    | Readonly<{ intent: 'edit' | 'propose'; preview?: never }>
+    | Readonly<{ intent?: never; preview: 'accepted' | 'proposed' }>;
   /**
    * Author of every recorded write through this view, such as an AI's
    * suggestions in a person's editor. Omit it to keep the source view's
@@ -2416,6 +2473,12 @@ export type EditorViewOptions<TRoot extends RootKey = RootKey> = {
   readOnly?: boolean;
   /** Named secondary root. Omit for the primary document. */
   root?: NamedRootKey<TRoot>;
+  /**
+   * Confine this headless view to recording suggestions for its pinned author
+   * out of human undo, blocking direct writes, history mutations, and mounting
+   * in a DOM/React surface. Inherited monotonically by derived views.
+   */
+  writePolicy?: 'propose-only';
 };
 
 export type EditorView<

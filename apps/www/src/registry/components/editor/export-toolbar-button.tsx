@@ -130,7 +130,7 @@ export function ExportToolbarButton() {
     const view = authored.read.view();
 
     return `${unresolved ? 'unresolved' : 'clean'}:${
-      'preview' in view ? view.preview : 'proposed'
+      view.preview ?? 'proposed'
     }`;
   });
   const [authoredStatus, mountedProjection] = authoredState.split(':');

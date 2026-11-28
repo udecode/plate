@@ -6,7 +6,7 @@ export {
   type AuthoredFormatProjection,
 } from './format';
 export type { AuthoredMark, GaveWrite, SplitGave } from './tree/marks';
-export type { AuthoredRefusal } from './refusal';
+export { isAuthoredRefusal, type AuthoredRefusal } from './refusal';
 export type {
   AuthoredChange,
   AuthoredChangeDetails,

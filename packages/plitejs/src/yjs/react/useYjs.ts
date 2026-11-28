@@ -5,7 +5,7 @@ import {
   type RefObject,
 } from 'react';
 
-import { getEditorRuntimeOwner } from '../../index';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import {
   createRangeGeometryOwner,
   type RangeGeometry,

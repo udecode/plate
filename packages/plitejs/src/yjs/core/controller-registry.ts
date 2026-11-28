@@ -1,6 +1,6 @@
 import type * as Y from 'yjs';
 
-import { getEditorRuntimeOwner } from '../../index';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import type { YjsBinding } from './binding';
 import type { YjsController } from './controller';
 import type { YjsEditor } from './editor-types';

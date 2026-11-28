@@ -1,8 +1,9 @@
+import { getEditorRuntimeOwner } from 'plitejs/internal';
+
 import type {
   DecorationAttributes,
   Editor as RuntimeEditor,
 } from '../../facade';
-import { getEditorRuntimeOwner } from '../../facade';
 import type { AnyBasePlugin, EditorShortcut } from '../../lib';
 import type { ResolvedInputRulesMeta } from '../../lib/plugins/input-rules/types';
 import type { CompiledPlateShortcut } from './compilePlateShortcuts';

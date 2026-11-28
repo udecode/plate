@@ -4,21 +4,28 @@ import {
   getRecordSetVersion,
   getValueRecords,
   type RecordSetVersion,
+  type RecordStore,
   recordSetChanges,
 } from '../../core/record-store';
+import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { getDefined } from '../../internal/get-defined';
+import { MAIN_ROOT_KEY } from '../../internal/root-location';
 import {
   type BlockOccurrence,
   blockOccurrencesOf,
   blockRevisionOf,
   changeOf,
   type Occurrence,
+  type OwnedRootsReader,
+  ownedRootsReaderOf,
   placeOccurrence,
 } from '../changes';
 import { factsOf, marksOf, membersOf, type ReviewFacts } from '../facts/facts';
 import {
+  changeOfLink,
   incarnationOf,
   incarnationOfLink,
+  META,
   VERDICTS,
   verdictIncarnationsOf,
 } from '../facts/records';
@@ -186,17 +193,20 @@ export class RootBook {
   readonly root: string;
   private stored: DocumentIndex;
   private readonly heldBy: (id: string, book: RootBook, held: boolean) => void;
+  private readonly getOwnedRoots: () => OwnedRootsReader | undefined;
 
   constructor(
     root: string,
     stored: DocumentIndex,
     changesOf: (block: JsonNode) => BlockChanges,
     touched: Set<string>,
-    heldBy: (id: string, book: RootBook, held: boolean) => void
+    heldBy: (id: string, book: RootBook, held: boolean) => void,
+    getOwnedRoots: () => OwnedRootsReader | undefined
   ) {
     this.root = root;
     this.stored = stored;
     this.heldBy = heldBy;
+    this.getOwnedRoots = getOwnedRoots;
     this.slots = this.build(stored, changesOf, touched);
   }
 
@@ -258,12 +268,45 @@ export class RootBook {
   ) {
     const part = {
       createdAt: Math.min(...list.map(({ mark }) => mark.at)),
-      revision: blockRevisionOf(this.root, list),
+      revision: blockRevisionOf(this.root, list, this.getOwnedRoots()),
     };
     const held = getDefined(this.held.get(id));
 
     held.parts.set(slot, part);
     held.add(part, 1);
+  }
+
+  refreshOwnedRevisions(
+    changedNamedRoots: ReadonlySet<string>,
+    touched: Set<string>
+  ) {
+    const readOwnedRoots = this.getOwnedRoots();
+
+    if (!readOwnedRoots || changedNamedRoots.size === 0) return;
+
+    for (const [id, held] of this.held) {
+      for (const [slot, part] of held.parts) {
+        const list = slot.changes.occurrences.get(id);
+
+        if (!list) continue;
+
+        const touchesChangedRoot = list.some(({ node }) =>
+          readOwnedRoots(node).some(([childRoot]) =>
+            changedNamedRoots.has(childRoot)
+          )
+        );
+
+        if (!touchesChangedRoot) continue;
+
+        const nextRevision = blockRevisionOf(this.root, list, readOwnedRoots);
+
+        if (nextRevision !== part.revision) {
+          this.dropPart(id, slot);
+          this.addPart(id, slot, list);
+          touched.add(id);
+        }
+      }
+    }
   }
 
   private dropPart(id: string, slot: BookSlot) {
@@ -678,7 +721,7 @@ export type BookView = Readonly<{
     spans: ReadonlyArray<readonly [number, number]>,
     dissolves: (position: number) => boolean
   ) => Set<string>;
-  pendingInOrder: (ids: Iterable<string>) => string[];
+  pendingInOrder: (ids?: Iterable<string>) => string[];
   members: (id: string) => readonly CardEntry[];
   occurrences: (id: string) => readonly Occurrence[];
   ranksNaming: (
@@ -728,7 +771,9 @@ export class ChangeBook {
     ended: new Set<string>(),
     entries: new Set<CardEntry>(),
     ids: new Set<string>(),
+    metaChanged: new Set<string>(),
   };
+  private metaVersion: RecordSetVersion | undefined;
   private verdicts: RecordSetVersion | undefined;
   private facts: ReviewFacts | null = null;
   // What the last sync read, which a sync to another document replaces.
@@ -738,10 +783,16 @@ export class ChangeBook {
   } = { changes: new Map() };
   private records: unknown = UNSET;
   private stored: Roots = new Map();
+  private readOwnedRoots: OwnedRootsReader | undefined;
   private readonly identity: Pairing['identity'];
+  private readonly schemaOf?: () => CompiledEditorSchema | null;
 
-  constructor(identity: Pairing['identity']) {
+  constructor(
+    identity: Pairing['identity'],
+    schemaOf?: () => CompiledEditorSchema | null
+  ) {
     this.identity = identity;
+    this.schemaOf = schemaOf;
   }
 
   private readonly verdictOf = (incarnation: string): VerdictRead => {
@@ -784,8 +835,25 @@ export class ChangeBook {
       return this.view();
     }
 
+    const metaVersion = getRecordSetVersion(records, META);
     const verdicts = getRecordSetVersion(records, VERDICTS);
     const touched = new Set<string>();
+    const changedNamedRoots = new Set<string>();
+
+    this.readOwnedRoots = ownedRootsReaderOf(this.schemaOf?.(), value.roots);
+    for (const root of this.stored.keys()) {
+      if (
+        root !== MAIN_ROOT_KEY &&
+        content.get(root) !== this.stored.get(root)
+      ) {
+        changedNamedRoots.add(root);
+      }
+    }
+    for (const [root, index] of content) {
+      if (root !== MAIN_ROOT_KEY && index !== this.stored.get(root)) {
+        changedNamedRoots.add(root);
+      }
+    }
 
     this.facts = factsOf(value);
     for (const root of this.roots.keys()) {
@@ -831,13 +899,26 @@ export class ChangeBook {
         sitesOf(root)?.push([0, index.length]);
       }
       const synced =
-        book ?? new RootBook(root, index, this.changesOf, touched, this.heldBy);
+        book ??
+        new RootBook(
+          root,
+          index,
+          this.changesOf,
+          touched,
+          this.heldBy,
+          () => this.readOwnedRoots
+        );
 
       synced.rootIndex = roots.size;
       roots.set(root, synced);
     }
     this.roots.clear();
     for (const [root, book] of roots) this.roots.set(root, book);
+    if (changedNamedRoots.size > 0 && this.readOwnedRoots) {
+      for (const book of this.roots.values()) {
+        book.refreshOwnedRevisions(changedNamedRoots, touched);
+      }
+    }
     // A verdict changes what the blocks naming its incarnation hold.
     if (this.verdicts !== undefined && verdicts !== this.verdicts) {
       const decided = verdictIncarnationsOf(
@@ -873,6 +954,24 @@ export class ChangeBook {
         }
       }
     }
+    if (this.metaVersion !== undefined && metaVersion !== this.metaVersion) {
+      for (const incarnation of recordSetChanges(
+        this.metaVersion,
+        metaVersion
+      )) {
+        try {
+          const changeId = changeOfLink(incarnation);
+
+          if (typeof changeId === 'string') {
+            touched.add(changeId);
+            if (this.published) this.unpublished.metaChanged.add(changeId);
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+    this.metaVersion = metaVersion;
     this.verdicts = verdicts;
     this.records = records;
     this.stored = content;
@@ -950,7 +1049,7 @@ export class ChangeBook {
           return ids;
         }
       ),
-      pendingInOrder: fresh((ids: Iterable<string>) =>
+      pendingInOrder: fresh((ids?: Iterable<string>) =>
         this.pendingInOrder(ids)
       ),
       members: fresh((id: string) => this.members(id)),
@@ -992,7 +1091,12 @@ export class ChangeBook {
       revisions,
       sinks: new Set([sink]),
     };
-    this.unpublished = { ended: new Set(), entries: new Set(), ids: new Set() };
+    this.unpublished = {
+      ended: new Set(),
+      entries: new Set(),
+      ids: new Set(),
+      metaChanged: new Set(),
+    };
 
     return sink;
   }
@@ -1076,17 +1180,30 @@ export class ChangeBook {
 
   private publishDelta() {
     const published = getDefined(this.published);
-    const { ended, entries, ids } = this.unpublished;
+    const { ended, entries, ids, metaChanged } = this.unpublished;
 
-    if (ids.size === 0 && entries.size === 0 && ended.size === 0) return;
+    if (
+      ids.size === 0 &&
+      entries.size === 0 &&
+      ended.size === 0 &&
+      metaChanged.size === 0
+    ) {
+      return;
+    }
 
     const changed: string[] = [];
     const removed: string[] = [];
 
     for (const id of ids) {
       const revision = this.entries.get(id)?.revision;
+      const metaUpdated = metaChanged.has(id);
 
-      if (revision === published.revisions.get(id)) continue;
+      if (
+        revision === published.revisions.get(id) &&
+        !(metaUpdated && revision !== undefined)
+      ) {
+        continue;
+      }
       if (revision === undefined) {
         published.revisions.delete(id);
         removed.push(id);
@@ -1095,6 +1212,7 @@ export class ChangeBook {
         changed.push(id);
       }
     }
+    metaChanged.clear();
 
     const groups = new Set<string>();
     const sites = new Map<string, Span[]>();
@@ -1158,7 +1276,12 @@ export class ChangeBook {
       groups: Object.freeze([...groups]),
       removed: Object.freeze(removed),
     });
-    this.unpublished = { ended: new Set(), entries: new Set(), ids: new Set() };
+    this.unpublished = {
+      ended: new Set(),
+      entries: new Set(),
+      ids: new Set(),
+      metaChanged: new Set(),
+    };
   }
 
   private sitesOf(id: string, sites: Map<string, Span[]>) {
@@ -1297,7 +1420,9 @@ export class ChangeBook {
     return ids;
   }
 
-  private pendingInOrder(ids: Iterable<string>): string[] {
+  private pendingInOrder(
+    ids: Iterable<string> = this.entries.keys()
+  ): string[] {
     const order = this.ordered();
 
     return [...ids]
@@ -1369,7 +1494,15 @@ export class ChangeBook {
     if (change === undefined) {
       const list = this.occurrences(id);
 
-      change = list.length > 0 ? changeOf(id, list) : null;
+      change =
+        list.length > 0
+          ? changeOf(
+              id,
+              list,
+              this.readOwnedRoots,
+              this.records === UNSET ? undefined : (this.records as RecordStore)
+            )
+          : null;
       this.read.changes.set(id, change);
     }
 

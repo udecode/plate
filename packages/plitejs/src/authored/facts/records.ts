@@ -1,3 +1,4 @@
+import { isRecord } from '../../core/change/json';
 import { copyFields } from '../../core/change/lazy-root';
 import { canonicalJsonKey } from '../../core/change/transform';
 import type { ConstructionSlot } from '../../core/content-completion';
@@ -5,17 +6,22 @@ import { definePlugin } from '../../core/plugin';
 import {
   canonicalRecordJson,
   getRecordEntries,
+  getRecordText,
   NO_RECORD_OPS,
   type RecordOps,
   type RecordStore,
   withValueRecords,
 } from '../../core/record-store';
 import { hashSchemaIdentityString } from '../../core/schema-compiler';
+import { isEditorJsonValue } from '../../core/value-codec';
 import type { Element } from '../../interfaces/element';
+import type { EditorJsonObject } from '../../interfaces/json';
 import { isReserveNode, isReserveSlot, type MarkBase } from '../tree/marks';
+import { isEditingChange } from './editing';
 
 export const CONTEXTS = 'authored-contexts';
 export const LANDED = 'authored-landed';
+export const META = 'authored-meta';
 export const RESERVES = 'authored-reserves';
 export const VERDICTS = 'authored-verdicts';
 
@@ -437,11 +443,126 @@ export const withStore = <V extends object>(value: V, store: RecordStore): V =>
  * such as Plate, names it. Undo carries a verdict or a landed write with the
  * commit that stored it.
  */
+export type MetaRecord = Readonly<{
+  at: number;
+  author: string;
+  change: string;
+  data: EditorJsonObject;
+  inc?: string;
+}>;
+
+export const isMetaDataObject = (value: unknown): value is EditorJsonObject => {
+  if (!isRecord(value) || Array.isArray(value)) return false;
+
+  const prototype = Object.getPrototypeOf(value);
+
+  return (
+    (prototype === Object.prototype || prototype === null) &&
+    isEditorJsonValue(value)
+  );
+};
+
+export const parseMeta = (id: string, json: string): MetaRecord | null => {
+  try {
+    const raw: unknown = JSON.parse(json);
+
+    if (!isRecord(raw)) return null;
+
+    const { at, author, change, data, inc } = raw;
+
+    if (
+      typeof at !== 'number' ||
+      !Number.isFinite(at) ||
+      typeof author !== 'string' ||
+      author.length === 0 ||
+      author.includes('\0') ||
+      typeof change !== 'string' ||
+      change.length === 0 ||
+      isEditingChange(change) ||
+      (inc !== undefined && (typeof inc !== 'string' || inc.length === 0)) ||
+      !isMetaDataObject(data)
+    ) {
+      return null;
+    }
+
+    const record: MetaRecord =
+      inc === undefined
+        ? { at, author, change, data }
+        : { at, author, change, data, inc };
+
+    return id === incarnationOf(record) ? record : null;
+  } catch {
+    return null;
+  }
+};
+
+export const putMeta = (records: readonly MetaRecord[]): RecordOps => {
+  const writes = new Map<string, string>();
+
+  for (const record of records) {
+    writes.set(incarnationOf(record), canonicalRecordJson(record));
+  }
+
+  return writes.size === 0 ? NO_RECORD_OPS : new Map([[META, writes]]);
+};
+
+export const dropMeta = (ids: Iterable<string>): RecordOps => {
+  const drops = new Map<string, null>();
+
+  for (const id of ids) drops.set(id, null);
+
+  return drops.size === 0 ? NO_RECORD_OPS : new Map([[META, drops]]);
+};
+
+const deepFreezeJson = <T>(value: T): T => {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) deepFreezeJson(item);
+  } else {
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      deepFreezeJson(item);
+    }
+  }
+
+  return Object.freeze(value);
+};
+
+export const readMeta = (
+  store: RecordStore | undefined,
+  incarnation: string
+): EditorJsonObject | undefined => {
+  if (!store) return undefined;
+
+  const json = getRecordText(store, META, incarnation);
+
+  if (json === undefined) return undefined;
+
+  const parsed = parseMeta(incarnation, json);
+
+  return parsed ? deepFreezeJson(parsed.data) : undefined;
+};
+
+export const sweepOrphanMetaOps = (
+  store: RecordStore,
+  liveIncarnations: ReadonlySet<string>
+): RecordOps => {
+  const drops = new Map<string, null>();
+
+  for (const [id] of getRecordEntries(store, META)) {
+    if (!liveIncarnations.has(id)) drops.set(id, null);
+  }
+
+  return drops.size === 0 ? NO_RECORD_OPS : new Map([[META, drops]]);
+};
+
 export const authoredRecords = definePlugin('authoredRecords', {
   schema: {
     records: {
       [CONTEXTS]: { history: 'retain' },
       [LANDED]: {},
+      [META]: {},
       [RESERVES]: {},
       [VERDICTS]: {},
     },

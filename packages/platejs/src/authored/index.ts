@@ -1,5 +1,6 @@
 export {
   AuthoredPlaceError,
+  isAuthoredRefusal,
   projectAuthoredDocument,
   type AuthoredChange,
   type AuthoredChangeDetails,

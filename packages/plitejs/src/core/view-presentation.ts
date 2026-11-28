@@ -1,6 +1,69 @@
+import type { EditorUpdateTag, RootKey } from '../interfaces/editor';
+import { EditorRefusalError } from './refusal';
+
 declare const viewPresentationBrand: unique symbol;
 
 export type ViewPresentation = { readonly [viewPresentationBrand]: true };
+
+export type ProposeOnlyCapability = Readonly<{
+  authorId: string;
+  root: RootKey;
+  writePolicy: 'propose-only';
+}>;
+
+const PROPOSE_ONLY = new WeakMap<ViewPresentation, ProposeOnlyCapability>();
+const PROPOSE_ONLY_EDITORS = new WeakSet<object>();
+
+export const registerProposeOnlyEditor = (editor: object): void => {
+  PROPOSE_ONLY_EDITORS.add(editor);
+};
+
+export const isProposeOnlyEditor = (editor: object): boolean =>
+  PROPOSE_ONLY_EDITORS.has(editor);
+
+export const PRIVILEGED_PROPOSE_ONLY_TAGS: ReadonlySet<EditorUpdateTag> =
+  new Set([
+    'collaboration',
+    'historic',
+    'history-restore',
+    'remote-yjs-import',
+    'skip-collab',
+  ]);
+
+export const HISTORY_PROPOSE_ONLY_TAGS: ReadonlySet<EditorUpdateTag> = new Set([
+  'history-boundary',
+  'history-merge',
+  'history-push',
+]);
+
+export const createProposeOnlyPresentation = (
+  capability: ProposeOnlyCapability
+): ViewPresentation => {
+  const presentation = createViewPresentation();
+
+  PROPOSE_ONLY.set(presentation, Object.freeze({ ...capability }));
+
+  return presentation;
+};
+
+export const getProposeOnlyCapability = (
+  presentation: ViewPresentation | undefined
+): ProposeOnlyCapability | undefined =>
+  presentation ? PROPOSE_ONLY.get(presentation) : undefined;
+
+export const isProposeOnlyPresentation = (
+  presentation: ViewPresentation | undefined
+): boolean => getProposeOnlyCapability(presentation) !== undefined;
+
+export const refuseWritePolicy = (
+  operation: string,
+  message = `A propose-only view does not allow ${operation}.`
+): never => {
+  throw new EditorRefusalError(
+    Object.freeze({ operation, reason: 'write-policy' as const }),
+    message
+  );
+};
 
 type PresentationLife = {
   listeners: Set<() => void>;
