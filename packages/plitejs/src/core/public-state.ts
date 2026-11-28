@@ -1193,6 +1193,7 @@ export type TransactionSpecContext = {
     changed: boolean;
     hadTypedRecord: boolean;
     mintedGeneration: number | undefined;
+    requiresDocumentChange?: boolean;
     typedRecord: TypedMarks | null;
     writtenCaret: CaretState;
   }>;
@@ -12873,6 +12874,7 @@ export const getCorrectionUpdateView = <
     nodes: tx.nodes,
     schema: tx.schema,
     selection: tx.selection,
+    slice: tx.slice,
     tags: tx.tags,
     text: tx.text,
     value: tx.value,
@@ -15023,6 +15025,109 @@ export const resolveCommandImplicitTarget = (
   snapshot.implicitTargetResolved = true;
 
   return null;
+};
+
+/** @internal */
+export const hasActiveTransactionDocumentChange = (editor: Editor): boolean =>
+  !(
+    getTransactionSnapshot(getEditorRuntimeOwner(editor))?.activeChange.change
+      .empty ?? true
+  );
+
+/** @internal */
+export const setSpeculativeTransactionSelection = (
+  editor: Editor,
+  selection: Range | SelectionValue,
+  options?: Readonly<{ requiresDocumentChange?: boolean }>
+): boolean => {
+  const owner = getEditorRuntimeOwner(editor);
+  const context = getTransactionSpecContext(owner);
+  const snapshot = context?.snapshot;
+
+  if (!context || !snapshot) return false;
+
+  const selectionValue: SelectionValue = SelectionApi.isSelection(selection)
+    ? selection
+    : SelectionApi.text(selection);
+  let explicitRoot: ReturnType<typeof SelectionApi.root>;
+
+  try {
+    explicitRoot = SelectionApi.root(selectionValue);
+  } catch {
+    return false;
+  }
+
+  const targetRoot =
+    explicitRoot === undefined
+      ? getCurrentChildrenRoot(editor)
+      : toInternalRoot(explicitRoot);
+  const normalizedTarget = withSelectionRoot(
+    cloneValue(selectionValue),
+    targetRoot
+  );
+  const documentValue = getEditorDocumentValue(owner);
+
+  if (
+    (snapshot.reservedRoots.has(targetRoot) &&
+      !Object.hasOwn(snapshot.roots, targetRoot)) ||
+    !isValidEditorSelection(owner, normalizedTarget, documentValue, targetRoot)
+  ) {
+    return false;
+  }
+
+  if (
+    sameTargetPlacement(
+      context.caret.selection,
+      context.caret.root,
+      normalizedTarget,
+      targetRoot
+    )
+  ) {
+    snapshot.implicitTarget = cloneValue(normalizedTarget);
+    snapshot.implicitTargetResolved = true;
+
+    return true;
+  }
+
+  const beforeCaret = context.caret;
+  const beforeChanged = context.changed;
+  const baseMutationVersion = context.mutationVersion;
+  const hadTypedRecord = DRAFT_TYPED_MARKS.has(context);
+  const typedRecord = DRAFT_TYPED_MARKS.get(context) ?? null;
+
+  setSelectionValue(owner, normalizedTarget, targetRoot);
+
+  const placed = placeInDraft(
+    owner,
+    beforeCaret,
+    context.caret,
+    () => documentValue
+  );
+
+  if (placed) context.caret = placed;
+
+  clearSnapshotCache(owner);
+  markTransactionChanged(owner);
+
+  if (!context.speculativeCaret) {
+    context.speculativeCaret = {
+      baseMutationVersion,
+      caret: beforeCaret,
+      changed: beforeChanged,
+      hadTypedRecord,
+      mintedGeneration: placed?.generation,
+      ...(options?.requiresDocumentChange
+        ? { requiresDocumentChange: true }
+        : {}),
+      typedRecord,
+      writtenCaret: context.caret,
+    };
+  }
+
+  snapshot.implicitTarget = cloneValue(getCurrentSelection(owner));
+  snapshot.implicitTargetResolved = true;
+
+  return true;
 };
 
 export const hasInternalEditorState = (value: unknown): value is Editor =>
@@ -17474,18 +17579,25 @@ export const runEditorTransaction = <R>(
         const { speculativeCaret } = draftContext;
 
         if (speculativeCaret) {
-          const hasRealMutation =
+          const hasSelectionOrDocumentMutation =
             !snapshot.activeChange.change.empty ||
+            draftContext.selectionWritten ||
+            draftContext.caret !== speculativeCaret.writtenCaret;
+          const hasRealMutation =
+            hasSelectionOrDocumentMutation ||
             snapshot.effects.length > 0 ||
             snapshot.annotations.size > 0 ||
             snapshot.pluginReconfigurations.size > 0 ||
-            snapshot.dirtyStateKeys.size > 0 ||
-            draftContext.selectionWritten ||
-            draftContext.caret !== speculativeCaret.writtenCaret;
+            snapshot.dirtyStateKeys.size > 0;
+          const keepSpeculativeCaret = speculativeCaret.requiresDocumentChange
+            ? hasSelectionOrDocumentMutation
+            : hasRealMutation;
 
-          if (!hasRealMutation) {
+          if (!keepSpeculativeCaret) {
             draftContext.caret = speculativeCaret.caret;
-            draftContext.changed = speculativeCaret.changed;
+            if (!hasRealMutation) {
+              draftContext.changed = speculativeCaret.changed;
+            }
             if (speculativeCaret.mintedGeneration !== undefined) {
               discardPlacement(editor, speculativeCaret.mintedGeneration);
             }

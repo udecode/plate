@@ -75,12 +75,61 @@ export const readSliceLanding = <V extends Value>(
   );
 };
 
-const getPlainTextLines = (nodes: readonly Descendant[]): string[] =>
-  nodes.some((node) => NodeApi.isText(node))
-    ? [nodes.map((node) => NodeApi.string(node)).join('')]
-    : nodes.flatMap((node) =>
-        NodeApi.isElement(node) ? getPlainTextLines(node.children) : []
-      );
+const extractInlinePlainText = (
+  schema: ReturnType<typeof getEditorSchema>,
+  node: Descendant,
+  state: { sawVoid: boolean }
+): string => {
+  if (NodeApi.isText(node)) return node.text;
+  if (!NodeApi.isElement(node)) return '';
+  if (schema.isVoid(node)) {
+    state.sawVoid = true;
+    return '';
+  }
+
+  return node.children
+    .map((child) => extractInlinePlainText(schema, child, state))
+    .join('');
+};
+
+const extractPlainText = (
+  schema: ReturnType<typeof getEditorSchema>,
+  nodes: readonly Descendant[],
+  state: { sawVoid: boolean }
+): string[] => {
+  const lines: string[] = [];
+  let inlineBuffer: string[] | null = null;
+  const flushInline = () => {
+    if (inlineBuffer !== null) {
+      lines.push(inlineBuffer.join(''));
+      inlineBuffer = null;
+    }
+  };
+
+  for (const node of nodes) {
+    if (
+      NodeApi.isText(node) ||
+      (NodeApi.isElement(node) && schema.isInline(node))
+    ) {
+      inlineBuffer ??= [];
+      inlineBuffer.push(extractInlinePlainText(schema, node, state));
+      continue;
+    }
+
+    flushInline();
+    if (NodeApi.isElement(node)) {
+      if (schema.isVoid(node)) {
+        state.sawVoid = true;
+      } else {
+        lines.push(...extractPlainText(schema, node.children, state));
+      }
+    }
+  }
+
+  flushInline();
+
+  return lines;
+};
 
 export const planPaste = (
   editor: Editor,
@@ -93,14 +142,27 @@ export const planPaste = (
 
   if (!site) return false;
 
-  const incomingSlice =
+  let incomingSlice = input.slice;
+
+  if (
     !internal.drop &&
     input.slice.content.length > 0 &&
     isPlainTextSliceFitSite(editor, site)
-      ? ContentSliceValue.closed([
-          { text: getPlainTextLines(input.slice.content).join('\n') },
-        ])
-      : input.slice;
+  ) {
+    const extracted = { sawVoid: false };
+    const lines = extractPlainText(
+      getEditorSchema(editor),
+      input.slice.content,
+      extracted
+    );
+    const plainText = lines.join('\n');
+
+    if (lines.length === 0 || (plainText.length === 0 && extracted.sawVoid)) {
+      return false;
+    }
+
+    incomingSlice = ContentSliceValue.closed([{ text: plainText }]);
+  }
   const copy = renewCopy(editor, incomingSlice);
   const dissolve = (slice: ContentSlice) =>
     internal.drop

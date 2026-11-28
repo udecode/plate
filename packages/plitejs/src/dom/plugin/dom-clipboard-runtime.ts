@@ -50,13 +50,17 @@ import {
   getEditorReadDepth,
   getNodeTargetRoot,
   getSetSite,
+  setSpeculativeTransactionSelection,
 } from '../../core/public-state';
 import { captureSliceLanding } from '../../core/slice-landing';
 import { createEditorViewRuntime } from '../../editor-runtime-view';
 import { withLandingBlock } from '../../editor/insert-default-child';
 import {
+  above as editorAbove,
   type AnyEditor,
+  before as editorBefore,
   getSelection as getEditorSelection,
+  isInline as editorIsInline,
   void as editorVoid,
 } from '../../interfaces/editor';
 import {
@@ -77,10 +81,11 @@ import {
   isDOMText,
   writeClipboardCut,
 } from '../utils/dom';
-import { resolveLastEditorWindow } from '../utils/weak-maps';
+import { IS_READ_ONLY, resolveLastEditorWindow } from '../utils/weak-maps';
 import {
   createDataTransferTransactionSpec,
   recordDataTransferOutcome,
+  REFUSED_DATA_TRANSFER_DIAGNOSTIC,
   sliceAddsContent,
   writeDataTransferFragment,
 } from './data-transfer-format';
@@ -993,6 +998,12 @@ export const createDOMDataTransactionSpec = <V extends Value>(
             ).result
         );
 
+        if (landing.result === false) {
+          return recordDataTransferOutcome(editor, false, {
+            diagnostics: Object.freeze([REFUSED_DATA_TRANSFER_DIAGNOSTIC]),
+          });
+        }
+
         return recordDataTransferOutcome(editor, landing.result, {
           leftOut: landing.lossy,
         });
@@ -1330,6 +1341,7 @@ const isCutSessionBlocked = (editor: AnyEditor) =>
   Boolean(getActiveEditorTransaction(editor)) ||
   getEditorReadDepth(getEditorRuntimeOwner(editor)) > 0 ||
   editor.read.view.isReadOnly() ||
+  Boolean(IS_READ_ONLY.get(editor)) ||
   isAuthoredPreview(editor);
 
 export const cutDOMClipboard = async <V extends Value>(
@@ -1347,6 +1359,7 @@ export const cutDOMClipboard = async <V extends Value>(
 
   if (
     view.read.view.isReadOnly() ||
+    Boolean(IS_READ_ONLY.get(view as AnyEditor)) ||
     isAuthoredPreview(view as AnyEditor) ||
     hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot) ||
     hasNonWritableAt(view as AnyEditor, source, { includeReadOnly: false })
@@ -1405,6 +1418,7 @@ export const cutDOMClipboard = async <V extends Value>(
   if (
     isCutSessionBlocked(editor as AnyEditor) ||
     view.read.view.isReadOnly() ||
+    Boolean(IS_READ_ONLY.get(view as AnyEditor)) ||
     isAuthoredPreview(view as AnyEditor) ||
     hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot) ||
     !sameDocumentRoots(
@@ -1416,6 +1430,17 @@ export const cutDOMClipboard = async <V extends Value>(
     return false;
   }
 
+  const inlineEntry =
+    RangeApi.isRange(source) && RangeApi.isExpanded(source)
+      ? editorAbove(view, {
+          at: RangeApi.start(source),
+          match: (node) =>
+            PliteNode.isElement(node) && editorIsInline(view, node),
+        })
+      : undefined;
+  const inlinePath = inlineEntry?.[1];
+  const inlineBeforePoint = inlinePath ? editorBefore(view, inlinePath) : null;
+
   const commitVersionBeforeCut = view.read(
     (state) => state.lastCommit()?.version
   );
@@ -1426,15 +1451,43 @@ export const cutDOMClipboard = async <V extends Value>(
     source,
     (tx) => {
       if (SelectionApi.isNode(source)) {
-        tx.selection.set(source);
-        tx.command(editorCommands.delete, {
+        if (
+          !setSpeculativeTransactionSelection(view as AnyEditor, source, {
+            requiresDocumentChange: true,
+          })
+        ) {
+          return false;
+        }
+
+        return tx.command(editorCommands.delete, {
           direction: 'backward',
           unit: 'character',
         });
-      } else {
-        tx.command(editorCommands.deleteFragment, {
-          at: source,
-          direction: 'backward',
+      }
+
+      const deleted = tx.command(editorCommands.deleteFragment, {
+        at: source,
+        direction: 'backward',
+      });
+
+      if (!deleted) return false;
+
+      const inlineNode = inlinePath && tx.nodes.get(inlinePath)?.[0];
+
+      if (
+        inlinePath &&
+        inlineBeforePoint &&
+        inlineNode &&
+        PliteNode.isElement(inlineNode) &&
+        editorIsInline(view, inlineNode) &&
+        PliteNode.string(inlineNode) === '' &&
+        tx.command(editorCommands.removeNodes, {
+          options: { at: inlinePath, voids: true },
+        })
+      ) {
+        tx.selection.set({
+          anchor: inlineBeforePoint,
+          focus: inlineBeforePoint,
         });
       }
 
@@ -1443,8 +1496,12 @@ export const cutDOMClipboard = async <V extends Value>(
     { id }
   );
 
+  const lastCommit = view.read((state) => state.lastCommit());
+
   return (
     committed === true &&
-    view.read((state) => state.lastCommit()?.version) !== commitVersionBeforeCut
+    lastCommit !== null &&
+    lastCommit.version !== commitVersionBeforeCut &&
+    !lastCommit.changes.empty
   );
 };

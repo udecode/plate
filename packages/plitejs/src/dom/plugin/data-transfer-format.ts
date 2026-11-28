@@ -1016,10 +1016,12 @@ const LEFT_OUT_DATA_TRANSFER_DIAGNOSTIC: DataTransferDiagnostic = Object.freeze(
   }
 );
 
-const REFUSED_DATA_TRANSFER_DIAGNOSTIC: DataTransferDiagnostic = Object.freeze({
-  impact: 'lossy',
-  message: 'The pasted content did not fit here.',
-});
+/** @internal */
+export const REFUSED_DATA_TRANSFER_DIAGNOSTIC: DataTransferDiagnostic =
+  Object.freeze({
+    impact: 'lossy',
+    message: 'The pasted content did not fit here.',
+  });
 
 const commitsNothing = (spec: TransactionSpec) =>
   spec.changes.empty &&

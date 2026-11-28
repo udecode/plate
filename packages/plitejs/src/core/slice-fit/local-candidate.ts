@@ -281,6 +281,22 @@ export const createLocalTextCandidate = <V extends Value>(
 
     if (!isDetachedContentSlice(variant)) return null;
     const lastSourceBlock = sourceBlocks.at(-1);
+    const firstSourceText = firstSourceBlock.children[0];
+    const lastSourceText = lastSourceBlock?.children[0];
+
+    if (
+      targetTextKeys.length > 0 &&
+      NodeApi.isText(firstSourceText) &&
+      NodeApi.isText(lastSourceText) &&
+      (sourceBlocks.length === 1
+        ? prefix.length === 0 &&
+          suffix.length === 0 &&
+          firstSourceText.text.length === 0
+        : (prefix.length === 0 && firstSourceText.text.length === 0) ||
+          (suffix.length === 0 && lastSourceText.text.length === 0))
+    ) {
+      return null;
+    }
     const tailWithoutId =
       hasElementIds &&
       tailLevel?.kind === 'element' &&

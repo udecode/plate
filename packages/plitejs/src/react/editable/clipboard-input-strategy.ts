@@ -9,7 +9,6 @@ import {
   SelectionApi,
   TextApi,
 } from '../..';
-import { withAuthoredUpdateView } from '../../core/authored-runtime';
 import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import { endCutSession } from '../../core/moved-anchors';
 import { hasNonWritableAt } from '../../core/non-writable';
@@ -24,6 +23,7 @@ import {
   getPliteTextHostStrings,
   isPlainTextOnlyPaste,
   isWebKitDOMHost,
+  recordDataTransferOutcome,
   scheduleEditorDOMPhase,
   supportsDOMBeforeInput,
 } from '../../dom/internal';
@@ -72,19 +72,17 @@ import { writeProjectedViewSelectionClipboardData } from './projected-clipboard'
 import { resolveProjectedSelectionTarget } from './projected-selection-target';
 import {
   above as editorAbove,
-  applyTransactionSpec,
   before as editorBefore,
-  continueTransactionSpecOrDiscardPrefix,
   editorCommands,
-  evaluateCommand,
-  getEditorRuntimeOwner,
   getSelection as getEditorSelection,
   getSelectionDOMRange,
+  hasActiveTransactionDocumentChange,
   hasPath as editorHasPath,
   isInline as editorIsInline,
   isVoid as editorIsVoid,
   point as editorPoint,
   range as editorRange,
+  setSpeculativeTransactionSelection,
   void as editorVoid,
 } from './runtime-editor-api';
 import { readRuntimeNode } from './runtime-live-state';
@@ -1104,38 +1102,33 @@ export const applyEditableDrop = ({
 
     const data = event.dataTransfer;
     const command: EditableCommand = { data, kind: 'insert-data' };
-    const runtimeEditor = getEditorRuntimeOwner(editor);
-    const committed = runDrop(() => {
-      const spec = withAuthoredUpdateView(editor, editor, () =>
-        editor.read((state) => {
-          const prefix = state.transaction((tx) => {
-            tx.selection.set(range);
-          });
+    const committed = runDrop(() =>
+      editor.update((tx) => {
+        if (
+          !setSpeculativeTransactionSelection(editor, range, {
+            requiresDocumentChange: true,
+          })
+        ) {
+          recordDataTransferOutcome(editor, false);
+          return false;
+        }
 
-          return continueTransactionSpecOrDiscardPrefix(
-            runtimeEditor,
-            prefix,
-            () => evaluateCommand(editor, domCommands.insertData, data).result
-          );
-        })
-      );
+        const handled = tx.command(domCommands.insertData, data);
 
-      if (
-        !spec ||
-        (spec.changes.empty &&
-          spec.effects.length === 0 &&
-          spec.annotations.length === 0)
-      ) {
-        return false;
-      }
+        if (!handled) {
+          recordDataTransferOutcome(editor, false);
+          return false;
+        }
 
-      return editor.update((tx) => {
-        if (!spec.changes.empty) tx.tags.add('semantic-command');
-        applyTransactionSpec(runtimeEditor, spec);
+        const changed = hasActiveTransactionDocumentChange(editor);
 
-        return !spec.changes.empty;
-      });
-    });
+        if (changed) {
+          tx.tags.add('semantic-command');
+        }
+
+        return changed;
+      })
+    );
 
     if (!committed) return clipboardResult({ command: null });
 

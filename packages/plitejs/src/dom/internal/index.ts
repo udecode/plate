@@ -1,5 +1,6 @@
 export {
   observeDataTransferInsertion,
+  recordDataTransferOutcome,
   type DataTransferInsertionListener,
 } from '../plugin/data-transfer-format';
 export {

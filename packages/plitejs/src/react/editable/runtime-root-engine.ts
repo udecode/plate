@@ -210,6 +210,10 @@ export const useEditableRootRuntime = ({
 
   useIsomorphicLayoutEffect(() => {
     IS_READ_ONLY.set(editor, readOnly);
+
+    return () => {
+      IS_READ_ONLY.delete(editor);
+    };
   }, [editor, readOnly]);
 
   useIsomorphicLayoutEffect(() => {

@@ -279,9 +279,25 @@ const hasNonWritableChildRoots = (
 
   if (!childRoots) return false;
 
+  const rootPredicates = getPluginContributions(editor, nonWritableRoot);
+  const inTransactionOrProjection =
+    getActiveEditorTransaction(editor) != null ||
+    getReadProjection(editor) != null;
+  const checkRootPredicates =
+    rootPredicates.length > 0 &&
+    (!inTransactionOrProjection ||
+      getPluginContributions(editor, nonWritableContent).length === 0);
+
   for (const childRoot of Object.values(childRoots)) {
     if (visited.has(childRoot)) continue;
     visited.add(childRoot);
+
+    if (
+      checkRootPredicates &&
+      rootPredicates.some((predicate) => predicate(childRoot, editor))
+    ) {
+      return true;
+    }
 
     const nodes = rootNodesOf(roots, childRoot);
 

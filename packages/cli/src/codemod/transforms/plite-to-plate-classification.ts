@@ -121,9 +121,8 @@ export const SAFE_DOM_EDITOR_METHODS = new Set([
  * Verified 1:1 `DOMEditor.clipboard.<method>(editor, ...args)` -> `editor.api.dom.clipboard.<method>(...args)` allowlist.
  */
 export const SAFE_DOM_EDITOR_CLIPBOARD_METHODS = new Set([
+  'cut',
   'insertData',
-  'insertFragmentData',
-  'insertTextData',
   'readSlice',
   'writeSelection',
   'writeSlice',
