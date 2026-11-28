@@ -103,6 +103,104 @@ const bareRoutes = (text) => {
 
 const startsWithTry = (text) => /^try\b/iu.test(text.trim());
 
+const ALLOWED_DOTTED = new Set([
+  'Chart.js',
+  'D3.js',
+  'Next.js',
+  'Node.js',
+  'Plate.js',
+  'React.js',
+  'Slate.js',
+  'Three.js',
+  'Vue.js',
+]);
+const ALLOWED_MIXED_CASE = new Set([
+  'AirTable',
+  'BlockNote',
+  'ChatGPT',
+  'CloudFlare',
+  'CodeMirror',
+  'CodeSandbox',
+  'DeepMind',
+  'GitHub',
+  'GoogleDocs',
+  'GraphQL',
+  'InDesign',
+  'JavaScript',
+  'KaTeX',
+  'LaTeX',
+  'LinkedIn',
+  'MacBook',
+  'NextJS',
+  'OneDrive',
+  'OpenAI',
+  'Playwright',
+  'PowerPoint',
+  'ProseMirror',
+  'SharePoint',
+  'StackBlitz',
+  'StoryBook',
+  'TypeScript',
+  'WebKit',
+  'WhatsApp',
+  'WordPress',
+  'YouTube',
+  'ePub',
+  'iOS',
+  'iPad',
+  'iPadOS',
+  'iPhone',
+  'macOS',
+  'platejs',
+  'plitejs',
+]);
+const DOTTED_CODE_IDENT =
+  /\b(?:[a-z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]{1,}(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*|[A-Z][a-zA-Z0-9_]*\.[a-z_][a-zA-Z0-9_]{1,}(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\b/gu;
+const FUNC_CALL_IDENT = /\b[a-zA-Z_][a-zA-Z0-9_]*\([^)]*\)/gu;
+const WILDCARD_CODE_IDENT = /(?<![*\w])[a-zA-Z_][a-zA-Z0-9_]*\*(?![*\w])/gu;
+const BACKTICK_SPAN = /`([^`\n]+)`/gu;
+const BACKTICK_CODE_SYMBOL =
+  /^(?:[a-z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_.]*|[A-Z][a-zA-Z0-9_]*\.[a-z_][a-zA-Z0-9_.]*|[a-zA-Z_][a-zA-Z0-9_]*\([^)]*\)|[a-zA-Z_][a-zA-Z0-9_]*\*|_[a-zA-Z]\w*|[A-Z]{2,}_[A-Z0-9_]+|[a-z]+_[a-z0-9_]+|[a-z]+[A-Z][a-zA-Z0-9]*|[A-Z][a-z0-9]+[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9]*|[A-Z][a-z0-9]+(?:Plugin|Api|Ctx|Dom|Editor|Element|Error|Event|Extension|Handler|Helper|Hook|Input|Manager|Node|Options|Props|Provider|Ref|Refs|Registry|Renderer|Runtime|Schema|Selector|Service|Session|Snapshot|State|Static|Store|Token|Transaction|Type|Types|Util|Utils|View)|[A-Z]{2,}[a-z]+[A-Z][a-zA-Z0-9]*|[A-Z]{3,}[a-z]{2,}[a-zA-Z0-9]*)$/u;
+const CAMEL_OR_PASCAL_SYMBOL =
+  /\b(?:[a-z]+[A-Z][a-zA-Z0-9]*|[A-Z][a-z0-9]+[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9]*|[A-Z][a-z0-9]+(?:Plugin|Api|Ctx|Dom|Editor|Element|Error|Event|Extension|Handler|Helper|Hook|Input|Manager|Node|Options|Props|Provider|Ref|Refs|Registry|Renderer|Runtime|Schema|Selector|Service|Session|Snapshot|State|Static|Store|Token|Transaction|Type|Types|Util|Utils|View)|[A-Z]{2,}[a-z]+[A-Z][a-zA-Z0-9]*|[A-Z]{3,}[a-z]{2,}[a-zA-Z0-9]*)\b/gu;
+const BARE_DOMAIN = /\b[\w-]+(?:\.[\w-]+)*\.(?:org|com|io|dev|net)\b/giu;
+
+const codeJargonTokens = (text) => {
+  const stripped = text
+    .replace(MARKDOWN_BETA_LINK, ' ')
+    .replace(FULL_URL, ' ')
+    .replace(BARE_DOMAIN, ' ');
+  const direct = new Set();
+  for (const [token] of stripped.matchAll(DOTTED_CODE_IDENT)) {
+    if (!ALLOWED_DOTTED.has(token)) direct.add(token);
+  }
+  for (const [token] of stripped.matchAll(FUNC_CALL_IDENT)) {
+    if (!/\((?:s|es)\)$/iu.test(token)) direct.add(token);
+  }
+  for (const [token] of stripped.matchAll(WILDCARD_CODE_IDENT)) {
+    direct.add(token);
+  }
+  for (const [, raw] of stripped.matchAll(BACKTICK_SPAN)) {
+    const span = raw.trim();
+    if (!span || /^[^a-zA-Z_]/u.test(span)) continue;
+    if (
+      BACKTICK_CODE_SYMBOL.test(span) &&
+      !ALLOWED_MIXED_CASE.has(span) &&
+      !ALLOWED_DOTTED.has(span)
+    ) {
+      direct.add(span);
+    }
+  }
+  const symbols = new Set();
+  for (const [token] of stripped.matchAll(CAMEL_OR_PASCAL_SYMBOL)) {
+    if (!ALLOWED_MIXED_CASE.has(token)) symbols.add(token);
+  }
+  if (symbols.size >= 2) {
+    for (const token of symbols) direct.add(token);
+  }
+  return [...direct];
+};
+
 const BEFORE_AFTER =
   /(?:before[-_/\s]+(?:and[-_/\s]+|vs\.?[-_/\s]+)?after|\bstacked\b|\bside[-_\s]+by[-_\s]+side\b|\bpaired\b)/iu;
 const VIDEO_MEDIA = /\.(mp4|webm)$/iu;
@@ -778,8 +876,6 @@ const TEAM_AFFECTING_PATHS = new Set([
   'package.json',
 ]);
 
-const BREAKING_SUBJECT = /^[a-z]+(?:\([^)\n]+\))?!:/u;
-const BREAKING_BODY = /^BREAKING[ -]CHANGE:/mu;
 const PACKAGE_JSON_PATH = /^(?:packages\/[^/]+|apps\/www)\/package\.json$/u;
 const DEP_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
 
@@ -793,15 +889,6 @@ const parseJsonOrEmpty = (raw) => {
   }
 };
 
-const stableJson = (value) => {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value ?? null);
-};
-
 const depKeysChanged = (before, after) =>
   DEP_FIELDS.some((field) => {
     const prev = Object.keys(before?.[field] ?? {}).sort();
@@ -812,7 +899,7 @@ const depKeysChanged = (before, after) =>
     );
   });
 
-const packageTeamReasons = (root, base, changed) => {
+const dependencyTeamReasons = (root, base, changed) => {
   const pairing = { pair: landingPair };
   const reasons = [];
   for (const path of changed) {
@@ -823,14 +910,9 @@ const packageTeamReasons = (root, base, changed) => {
     const after = parseJsonOrEmpty(
       existsSync(full) ? readFileSync(full, 'utf-8') : ''
     );
-    const changes = [];
-    if (depKeysChanged(before, after)) changes.push('dependencies');
-    if (
-      stableJson(before.exports ?? null) !== stableJson(after.exports ?? null)
-    ) {
-      changes.push('exports');
+    if (depKeysChanged(before, after)) {
+      reasons.push(`${path} (dependencies)`);
     }
-    if (changes.length > 0) reasons.push(`${path} (${changes.join(', ')})`);
   }
   return reasons;
 };
@@ -851,25 +933,17 @@ const workflowTeamProblems = (bodies) => {
   ];
 };
 
-const breakingTeamProblems = (bodies) => {
+const dependencyTeamProblems = (bodies) => {
   if (process.env[LAND_CHECK] !== '1') return [];
   if (bodies.some((body) => hasTeamTrailer(body))) return [];
-  const reasons = [];
-  if (bodies.some((body) => BREAKING_SUBJECT.test(body.split('\n')[0] ?? ''))) {
-    reasons.push('breaking commit subject (!:)');
-  }
-  if (bodies.some((body) => BREAKING_BODY.test(body))) {
-    reasons.push('BREAKING CHANGE: trailer');
-  }
   const root = process.cwd();
   const base = gitAt(root, ['merge-base', 'HEAD', UPSTREAM]).stdout.trim();
   const changed = base ? changedSince(root, base, { pair: landingPair }) : null;
-  if (changed) {
-    reasons.push(...packageTeamReasons(root, base, [...new Set(changed)]));
-  }
+  if (!changed) return [];
+  const reasons = dependencyTeamReasons(root, base, [...new Set(changed)]);
   if (reasons.length === 0) return [];
   return [
-    `this landing has breaking or package-contract changes (${reasons.join('; ')}) without a Team: or Team-Action: trailer. Add a plain-English Team: or Team-Action: line explaining what changed for teammates and apps with zero code internals (or Team: none for a truly silent internal tweak), then run land.mjs again with --message.`,
+    `this landing changes package dependencies (${reasons.join('; ')}) without a Team: or Team-Action: trailer. Add a plain-English Team: or Team-Action: line explaining what changed for teammates (or Team: none for a silent internal change), then run land.mjs again with --message.`,
   ];
 };
 
@@ -956,10 +1030,23 @@ const check = (args) => {
       `a Team line starts with "Try" without saying what changed first:\n${tryLead.map(({ kind, text }) => `  ${kind}: ${text}`).join('\n')}\nLead with what changed vs before, then say what teammates can try, then run land.mjs again with --message.`
     );
   }
+  const jargon = lines.flatMap(({ kind, text }) => {
+    if (kind !== 'Team') return [];
+    const tokens = codeJargonTokens(text);
+    return tokens.length > 0
+      ? [`${kind}: ${text} (${tokens.slice(0, 6).join(', ')})`]
+      : [];
+  });
+  if (jargon.length > 0) {
+    fail(
+      1,
+      `Team: lines are for teammates in plain English about product/UI or workflow changes - do not dump API/symbol names:\n${jargon.map((line) => `  ${line}`).join('\n')}\nFor code-only API refactors with no UI or teammate-action impact, omit Team: (or write Team: none), then run land.mjs again with --message.`
+    );
+  }
   const missing = [
     ...demoProblems([...landing]),
     ...workflowTeamProblems([...landing]),
-    ...breakingTeamProblems([...landing]),
+    ...dependencyTeamProblems([...landing]),
   ];
   if (missing.length > 0) fail(1, missing.join('\n'));
 };
