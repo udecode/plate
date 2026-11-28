@@ -206,7 +206,15 @@ const BEFORE_AFTER =
 const VIDEO_MEDIA = /\.(mp4|webm)$/iu;
 const INTERACTIVE_UI_PATH =
   /^apps\/www\/src\/registry\/(?:components|ui|examples)\/.+\.tsx?$/u;
+const FEAT_SUBJECT = /^feat(?:\([^)\n]+\))?!?:/u;
+const FEAT_INTERACTIVE_UI_PATH =
+  /^apps\/www\/src\/registry\/(?:components\/editor|ui)\/.+\.tsx$/u;
 const STATIC_ONLY_NOTE = /\b(?:static(?:[-_\s]+only)?|paired\s+image)\b/iu;
+
+const isInteractiveRegistryUiPath = (file) =>
+  FEAT_INTERACTIVE_UI_PATH.test(file) &&
+  !NON_VISUAL_PATH.test(file) &&
+  !file.endsWith('-static.tsx');
 
 const isExistingUiPath = (file) =>
   isVisualPath(file) &&
@@ -733,18 +741,13 @@ const parseSteps = (text) => {
 
 // zbot posts a landing's Team line with the files that this folder's shots.md
 // names, and posts none when one lies outside the folder or it names more than four.
-const shotsProblem = (
-  path,
-  id,
-  { bodies, demoLine, modifiedUi = [], root }
-) => {
+const shotsProblem = (demo, { bodies, demoLine, modifiedUi = [], root }) => {
   const session =
     sessionFromBodies(bodies) ||
     process.env.CLAUDE_CODE_HOST_SESSION_ID ||
     process.env.CLAUDE_CODE_SESSION_ID ||
     process.env.CODEX_SESSION_ID ||
     process.env.T3CODE_THREAD_ID;
-  const demo = `step ${id} of ${path} is the plan's Demo step`;
   if (!session) {
     return `${demo}, but no session id is set, so its demo cannot be found. Land it from the agent session that recorded the clip.`;
   }
@@ -812,16 +815,22 @@ const demoProblems = (bodies) => {
   const pairing = { pair: landingPair };
   const changed = base ? changedSince(root, base, pairing) : null;
   if (!changed) {
-    return [
-      `notify check cannot diff the plans against where HEAD meets ${UPSTREAM}`,
-    ];
+    return {
+      problems: [
+        `notify check cannot diff the plans against where HEAD meets ${UPSTREAM}`,
+      ],
+      tickedDemo: false,
+    };
   }
   const modifiedUi = modifiedExistingUiPaths(root, base);
   const committed = process.env[LAND_CHECK] === '1';
   const announced =
     bodies.some((body) => teamLines(body).length > 0) ||
     openIssuesNamed(bodies).length > 0;
-  return [...new Set([...changed, ...untrackedFiles(root, ['docs/plans'])])]
+  let tickedDemo = false;
+  const problems = [
+    ...new Set([...changed, ...untrackedFiles(root, ['docs/plans'])]),
+  ]
     .filter((path) => DATED_PLAN.test(path) && existsSync(join(root, path)))
     .flatMap((path) => {
       const after = readFileSync(join(root, path), 'utf-8');
@@ -858,13 +867,52 @@ const demoProblems = (bodies) => {
       if (!steps.get(step) || parseSteps(before ?? '').steps.get(step)) {
         return [];
       }
+      tickedDemo = true;
       return [
-        shotsProblem(path, step, { bodies, demoLine: demo, modifiedUi, root }),
+        shotsProblem(`step ${step} of ${path} is the plan's Demo step`, {
+          bodies,
+          demoLine: demo,
+          modifiedUi,
+          root,
+        }),
         committed && !announced
           ? `step ${step} of ${path} is the plan's Demo step, and the land message has no Team line. Say what teammates can now try, then run land.mjs again with --message.`
           : null,
       ].filter(Boolean);
     });
+  return { problems, tickedDemo };
+};
+
+const featUiDemoProblems = (bodies) => {
+  if (process.env[LAND_CHECK] !== '1') return [];
+  if (!bodies.some((body) => FEAT_SUBJECT.test(body.split('\n')[0] ?? ''))) {
+    return [];
+  }
+  const root = process.cwd();
+  const base = gitAt(root, ['merge-base', 'HEAD', UPSTREAM]).stdout.trim();
+  if (!base) return [];
+  const interactiveUi = modifiedExistingUiPaths(root, base).filter(
+    isInteractiveRegistryUiPath
+  );
+  if (interactiveUi.length === 0) return [];
+  if (openIssuesNamed(bodies).length > 0) return [];
+  const hasActiveTeam = bodies.some((body) => teamLines(body).length > 0);
+  const hasExplicitNone = bodies.some((body) =>
+    rawTeamLines(body).some(
+      ({ kind, text }) => kind === 'Team' && SUPPRESSED_NONE_VALUE.test(text)
+    )
+  );
+  if (!hasActiveTeam && hasExplicitNone) return [];
+  if (!hasActiveTeam) {
+    return [
+      `this feat landing modifies interactive registry UI (${interactiveUi.slice(0, 3).join(', ')}) without a Team: trailer. Add a plain-English Team: line and record one side-by-side before-and-after .mp4 clip in shots.md (or write bare Team: none if nothing visible changed), then run land.mjs again with --message.`,
+    ];
+  }
+  const shotIssue = shotsProblem(
+    'this feat landing modifies interactive registry UI',
+    { bodies, modifiedUi: interactiveUi, root }
+  );
+  return shotIssue ? [shotIssue] : [];
 };
 
 const TEAM_AFFECTING_PATHS = new Set([
@@ -1043,8 +1091,10 @@ const check = (args) => {
       `Team: lines are for teammates in plain English about product/UI or workflow changes - do not dump API/symbol names:\n${jargon.map((line) => `  ${line}`).join('\n')}\nFor code-only API refactors with no UI or teammate-action impact, omit Team: (or write Team: none), then run land.mjs again with --message.`
     );
   }
+  const { problems: demo, tickedDemo } = demoProblems([...landing]);
   const missing = [
-    ...demoProblems([...landing]),
+    ...demo,
+    ...(tickedDemo ? [] : featUiDemoProblems([...landing])),
     ...workflowTeamProblems([...landing]),
     ...dependencyTeamProblems([...landing]),
   ];
