@@ -25,20 +25,20 @@ a body and a footer holds three views. Every `editor.api.dom` call runs in one
 view, picked by the editor you call it on:
 
 - A view's own editor runs every call in that view, even one given another
-  view's DOM node or event, so pass it only its own view's DOM. A lookup of
-  the DOM of a node, point or range in a root the view does not show returns
-  `null`. Inside an `EditorContent`, `useEditor()` returns that view's editor.
-  Elsewhere inside an `EditorRoot`, it returns the editor of the view the user
-  last focused or pressed, else of the first one mounted, and the editor
-  passed to `EditorRoot` until one mounts.
+  view's DOM node, DOM range, or event, so pass it only its own view's DOM. A
+  lookup of the DOM of a node, point, or range in a root the view does not show
+  returns `null`, and `resolveNode`, `resolvePoint`, and `resolveRange` return
+  `null` for DOM owned by another view or editor. Inside an `EditorContent`,
+  `useEditor()` returns that view's editor. Elsewhere inside an `EditorRoot`, it
+  returns the editor of the view the user last focused or pressed, else of the
+  first one mounted, and the editor passed to `EditorRoot` until one mounts.
 - An editor from `useRootEditor(root)` runs in the view of `root` it follows,
   as [`useRootEditor`](/docs/api/react-hooks) describes, so its DOM calls and
   its commands reach the same view, even after focus moves to a button. While
   no `EditorContent` in its `EditorRoot` shows `root`, it finds no
   `EditorContent`, even when one in another `EditorRoot` holds the caret, so
-  `editable()` returns `null` and `hasDOMNode` returns `false`. `resolveNode`
-  and `resolvePoint` still resolve a text node of `root` that another view
-  renders with the default leaf.
+  `editable()`, `resolveNode`, `resolvePoint`, and `resolveRange` return `null`
+  and `hasDOMNode` returns `false`.
 - The editor `createEditor` returns runs in a view that shows the root the
   call is about: its target's root, else the caret's root, else the primary
   document. When the caret was placed in that root from an `EditorRoot`,
@@ -47,10 +47,10 @@ view, picked by the editor you call it on:
   returns moves the caret within the root. Of the views that count, it takes
   the only one, else the focused one, also when that view sits in an iframe or
   a shadow root.
-- The other editors run a call given a DOM node or an event in the view that
-  renders it, when that view belongs to the editor. `resolveRange` runs on the
-  editor you call instead, so resolve a DOM range in one view with that view's
-  own editor.
+- The editor `createEditor` returns and an editor from `useRootEditor` run a
+  call given a DOM node, DOM range, or event in the view that renders it when
+  that view belongs to the editor, and reject DOM owned by another view or
+  editor with `null`. A DOM range spanning two views also returns `null`.
 - On the editor `createEditor` returns and on an editor from `useRootEditor`,
   a block or files drop that `drag.resolveTarget` finds from coordinates alone,
   and `drag.autoScroll`, hit-test the pointer in the document of the view
@@ -111,6 +111,17 @@ Check if the user is currently composing inside the editor from the DOM bridge.
 
 Check if the DOM editor is focused.
 
+#### `editor.api.dom.isAutoScrolling(): boolean`
+
+Check whether the editor is currently running inside `DOMPlugin`'s `autoScroll`
+update wrapper.
+
+#### `editor.api.react.settleInput(): boolean`
+
+Commit pending native input to the model, including an active Android keyboard
+draft. Returns `false` while a non-Android composition is active or when the
+mounted `EditorContent` unmounts during the flush.
+
 ## Focus and selection
 
 #### `editor.api.dom.blur(): void`
@@ -169,8 +180,11 @@ Return the editor's scroll container. That is the element registered with
 #### `editor.api.dom.visibleRect(element: Element): { top: number; right: number; bottom: number; left: number; width: number; height: number } | null`
 
 Return the part of an element the user can see, in client coordinates: its box
-cut to the viewport and to every ancestor that clips it. A fixed box is cut only
-by the viewport, an absolute box skips static ancestors up to its positioned
+cut to the viewport and to every ancestor that clips it. A fixed box is always
+cut by the viewport, and also by any ancestor that establishes a fixed
+containing block (such as via `transform`, `perspective`, `filter`,
+`backdrop-filter`, `contain`, or `will-change`) and that ancestor's clipping
+ancestors. An absolute box skips static ancestors up to its positioned
 container, and `html` and `body` count as the viewport, measured without its
 scrollbars. Returns `null` when none of the element is visible.
 
@@ -215,7 +229,8 @@ composition, so resolve again after the page paints.
 #### `editor.api.dom.resolveRangeRect(range: Range): DOMRect | null`
 
 Resolve the bounding rect for an editor range. Returns `null` when the range is
-not currently mappable to mounted DOM.
+not currently mappable to mounted DOM or while the page's text differs from the
+editor's, such as right after an update or during IME composition.
 
 #### `editor.api.dom.textToCaret(from: Point): string | null`
 
@@ -283,13 +298,15 @@ Native block dragging for drag handles and custom drivers. A block drag moves
 inside one document and copies between editors; every drop runs
 `editor.api.transfer`.
 
-#### `editor.api.dom.drag.start(event: DragEvent, options: { node: Element }): { origin: { x: number; y: number }; previews: HTMLElement[] } | null`
+#### `editor.api.dom.drag.start(event: DragEvent, options: { node: EditorElement }): { origin: { x: number; y: number }; previews: HTMLElement[] } | null`
 
-Start a block drag from a handle's `dragstart`. It makes a block selection of
-the blocks `editor.read.transfer.nodes({ node })` returns, such as the selected blocks
-around `node` or a list item's family, marks their hosts with `data-editor-dragging`, and returns inert previews plus
-the pointer's offset for `event.dataTransfer.setDragImage`. A read-only view
-starts a copy-only drag. Returns `null` when nothing can be dragged.
+Start a block drag from a handle's `dragstart`. On a writable view, this makes
+a block selection of the blocks `editor.read.transfer.nodes({ node })` returns,
+such as the selected blocks around `node` or a list item's family, marks their
+hosts with `data-editor-dragging`, and returns inert previews plus the pointer's
+offset for `event.dataTransfer.setDragImage`. A read-only view starts a
+copy-only drag that writes range data without modifying the selection. Returns
+`null` when nothing can be dragged.
 
 #### `editor.api.dom.drag.indicate(target: DOMDropTarget | null): void`
 
@@ -350,9 +367,10 @@ another editor never resolves to a side. Pass the target to
 Write the selected blocks or range (or `options.at`) to the system clipboard
 with a cut marker, then remove the target in one transaction and arm moved
 anchors so a subsequent paste preserves tracked anchors. Returns `false`
-without mutating the document when the view is read-only, the target is
-non-writable, the clipboard write fails, or the document changes while waiting
-for the clipboard.
+without mutating the document when the view is read-only, no target resolves,
+the target is non-writable, there is nothing to write, the async Clipboard API
+is unavailable, the clipboard write fails, the document changes while waiting
+for the clipboard, or the cut transaction commits nothing.
 
 #### `editor.api.dom.clipboard.insertData(data: DataTransfer): boolean | undefined`
 
@@ -409,8 +427,12 @@ Markdown, and plain-text node mappings belong in the owning plugin's
 
 Its public types describe DOM primitives (`DOMNode`, `DOMElement`, `DOMText`,
 `DOMPoint`, `DOMRange`, `DOMStaticRange`, `DOMSelection`), mounted editor services
-(`DOMApi`, `DOMClipboardApi`), clipboard slices, DataTransfer formats,
-keyboard matching, visual caret movement, and scrolling.
+(`DOMApi`, `DOMClipboardApi`, `DOMDragApi`), drag and geometry contracts
+(`DOMDragStart`, `DOMDropEdge`, `DOMDropTarget`, `DOMDropTargetInput`,
+`DOMDropTargetOptions`, `DropIndicator`, `DOMGeometryRect`), clipboard slices
+(`ClipboardSliceRead`, `ClipboardSliceWrite`), DataTransfer formats, keyboard
+matching, visual caret movement (`DOMVisualPoint`, `DOMVisualPointOptions`), and
+scrolling (`ScrollIntoViewOptions`, `ScrollIntoViewTarget`, `ScrollMargin`).
 
 See [Selection](/docs/selection) for the interaction between model selection and
 the browser, and [Editor Components](/docs/api/core/plate-components) for mounting

@@ -2682,7 +2682,9 @@ const DOMEditorImpl: DOMEditorInterface = {
         };
       }
     }
-    const parentNode = nearestNode.parentNode as DOMElement;
+    const parentNode = isDOMElement(nearestNode.parentNode)
+      ? nearestNode.parentNode
+      : null;
     let { searchDirection } = options;
     let textNode: DOMElement | null = null;
     let offset = 0;
@@ -2896,7 +2898,12 @@ const DOMEditorImpl: DOMEditorInterface = {
       }
     }
 
-    if (isAndroidDOMHost(parentNode) && !textNode && !exactMatch) {
+    if (
+      parentNode &&
+      isAndroidDOMHost(parentNode) &&
+      !textNode &&
+      !exactMatch
+    ) {
       const node = parentNode.hasAttribute('data-editor-node')
         ? parentNode
         : parentNode.closest('[data-editor-node]');
@@ -3221,6 +3228,25 @@ const reachPointer = (editor: EditorType, x: number, y: number) => {
   return (element && resolveDOMTargetView(editor, element)) ?? view;
 };
 
+const resolveEffectiveDOMPointNode = (
+  domPoint: DOMPoint,
+  exactMatch: boolean
+): DOMNode => {
+  if (
+    findDOMRootRuntime(domPoint[0])?.domCoverage.resolvePointFromBoundary(
+      domPoint
+    )?.type === 'boundary-point'
+  ) {
+    return domPoint[0];
+  }
+
+  const softLineEnd = resolveSoftLineEndDOMPoint(domPoint);
+
+  if (softLineEnd) return softLineEnd.point[0];
+
+  return exactMatch ? domPoint[0] : normalizeDOMPoint(domPoint)[0];
+};
+
 const reachNode = (editor: EditorType, node: DOMNode | null) =>
   resolveDOMTargetView(editor, node) ??
   (node && findDOMRootRuntime(node) ? null : reachView(editor));
@@ -3466,7 +3492,14 @@ export const DOMEditor: DOMEditorInterface = {
     return view && DOMEditorImpl.resolveNode(view, domNode);
   },
   resolvePoint: (editor, domPoint, options) => {
-    const view = reachNode(editor, domPoint[0]);
+    if (hasMountedDOMRoot(editor)) {
+      return DOMEditorImpl.resolvePoint(editor, domPoint, options);
+    }
+
+    const view = reachNode(
+      editor,
+      resolveEffectiveDOMPointNode(domPoint, options.exactMatch)
+    );
 
     return (
       view &&
@@ -3481,8 +3514,19 @@ export const DOMEditor: DOMEditorInterface = {
     const endpoints = extractDOMRangeEndpoints(domRange);
 
     if (!endpoints) return null;
+    if (hasMountedDOMRoot(editor)) {
+      return resolveDOMRangeEndpointsInView(editor, endpoints, options);
+    }
 
-    const view = reachRange(editor, endpoints.anchorNode, endpoints.focusNode);
+    const anchorNode = resolveEffectiveDOMPointNode(
+      [endpoints.anchorNode, endpoints.anchorOffset],
+      options.exactMatch
+    );
+    const focusNode = resolveEffectiveDOMPointNode(
+      [endpoints.focusNode, endpoints.focusOffset],
+      options.exactMatch
+    );
+    const view = reachRange(editor, anchorNode, focusNode);
 
     return (
       view &&
@@ -3606,15 +3650,12 @@ export const createDOMEditorCapability = <
       ) {
         return null;
       }
-      const next = pointFor(
-        editor,
-        view,
-        DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
-          exactMatch: false,
-        })
-      );
+      const rawNext = DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
+        exactMatch: false,
+      });
 
-      if (!next) return null;
+      if (!rawNext) return null;
+      const next = inRoot(rawNext, otherRoot(editor, view));
       const geometry = createDOMGeometryKernel({ root });
       const rect = geometry.pointRect(nextDOMPoint, {
         association: options.affinity === 'forward' ? 'forward' : 'backward',
@@ -3625,7 +3666,8 @@ export const createDOMEditorCapability = <
           (options.direction === 'left' ? 'backward' : 'forward'));
 
       if (
-        PointApi.equals(point, next) &&
+        PathApi.equals(point.path, rawNext.path) &&
+        point.offset === rawNext.offset &&
         affinity === (options.affinity ?? 'backward')
       ) {
         return null;

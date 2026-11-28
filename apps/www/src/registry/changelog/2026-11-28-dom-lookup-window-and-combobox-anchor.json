@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-28-dom-lookup-window-and-combobox-anchor",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-28-dom-lookup-window-and-combobox-anchor.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Use nullable resolveWindow in drag and media preview portals and retain inline combobox anchor rects across unpainted frames",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-preview-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/media-preview-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-combobox",
+      "files": ["apps/www/src/registry/components/editor/inline-combobox.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-28-dnd-nullable-resolvewindow-drag-media-eeb5adf9",
+      "kind": "fix",
+      "summary": "Use nullable resolveWindow in drag and media preview portals and retain inline combobox anchor rects across unpainted frames",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd", "media-preview-dialog", "inline-combobox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-dom-lookup-window-and-combobox-anchor",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

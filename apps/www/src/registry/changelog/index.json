@@ -206,6 +206,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-dom-lookup-window-and-combobox-anchor",
+      "href": "/registry/changelog/2026-11-28-dom-lookup-window-and-combobox-anchor.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Use nullable resolveWindow in drag and media preview portals and retain inline combobox anchor rects across unpainted frames",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["dnd", "media-preview-dialog", "inline-combobox"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-find-replace-floating-bar",
       "href": "/registry/changelog/2026-11-28-find-replace-floating-bar.json",
       "status": "draft",

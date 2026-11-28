@@ -14,6 +14,7 @@ import {
 } from '@floating-ui/react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
+import { SelectionApi } from 'platejs';
 import {
   type ComboboxCompletion,
   type ComboboxMatch,
@@ -24,8 +25,15 @@ import {
 import { useComposedRef, useEditor } from 'platejs/react';
 import * as React from 'react';
 
+type AnchorRectCache = {
+  key: string;
+  rect: DOMRect;
+};
+
 type InlineComboboxContextValue = {
   activeId: string | null;
+  anchorKey: string | null;
+  anchorRectCacheRef: React.RefObject<AnchorRectCache | null>;
   box: UseComboboxReturn;
   editableRef: React.RefObject<HTMLDivElement | null>;
   itemCount: number;
@@ -297,6 +305,7 @@ const InlineCombobox = ({
     [activateOption, loading]
   );
 
+  const editor = useEditor();
   const box = useCombobox({
     editableRef,
     label,
@@ -312,6 +321,80 @@ const InlineCombobox = ({
   const active = !!match && (!hideWhenNoValue || query.length > 0);
   const open = active && (items.count > 0 || hasEmpty);
   const effectiveActiveId = open ? activeId : null;
+  const anchorKey = match
+    ? `${SelectionApi.root(match.range) ?? ''}:${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
+    : null;
+  const anchorRectCacheRef = React.useRef<AnchorRectCache | null>(null);
+  const matchAnchorRef = React.useRef(match?.range.anchor ?? null);
+
+  React.useLayoutEffect(() => {
+    matchAnchorRef.current = match?.range.anchor ?? null;
+  });
+
+  React.useLayoutEffect(() => {
+    if (!anchorKey || !matchAnchorRef.current) {
+      anchorRectCacheRef.current = null;
+
+      return;
+    }
+    if (anchorRectCacheRef.current?.key !== anchorKey) {
+      anchorRectCacheRef.current = null;
+    }
+
+    const start = matchAnchorRef.current;
+    const rect = editor.api.dom.resolveRangeRect({
+      anchor: start,
+      focus: start,
+    });
+
+    if (rect) {
+      anchorRectCacheRef.current = { key: anchorKey, rect };
+    }
+  }, [anchorKey, editor]);
+
+  React.useEffect(() => {
+    if (open || !anchorKey) return undefined;
+
+    const view = editableRef.current?.ownerDocument.defaultView;
+
+    if (!view) return undefined;
+
+    const syncCache = () => {
+      const start = matchAnchorRef.current;
+
+      if (!start) {
+        anchorRectCacheRef.current = null;
+
+        return;
+      }
+
+      const rect = editor.api.dom.resolveRangeRect({
+        anchor: start,
+        focus: start,
+      });
+
+      anchorRectCacheRef.current = rect ? { key: anchorKey, rect } : null;
+    };
+
+    view.addEventListener('resize', syncCache, { passive: true });
+    view.addEventListener('scroll', syncCache, {
+      capture: true,
+      passive: true,
+    });
+    view.visualViewport?.addEventListener('resize', syncCache, {
+      passive: true,
+    });
+    view.visualViewport?.addEventListener('scroll', syncCache, {
+      passive: true,
+    });
+
+    return () => {
+      view.removeEventListener('resize', syncCache);
+      view.removeEventListener('scroll', syncCache, { capture: true });
+      view.visualViewport?.removeEventListener('resize', syncCache);
+      view.visualViewport?.removeEventListener('scroll', syncCache);
+    };
+  }, [anchorKey, editableRef, editor, open]);
 
   React.useLayoutEffect(() => {
     syncPopup({ activeOptionId: effectiveActiveId, open });
@@ -372,6 +455,8 @@ const InlineCombobox = ({
   const contextValue = React.useMemo<InlineComboboxContextValue>(
     () => ({
       activeId: effectiveActiveId,
+      anchorKey,
+      anchorRectCacheRef,
       box,
       editableRef,
       itemCount: items.count,
@@ -384,6 +469,7 @@ const InlineCombobox = ({
       setHasEmpty,
     }),
     [
+      anchorKey,
       box,
       editableRef,
       effectiveActiveId,
@@ -410,10 +496,17 @@ const InlineComboboxContent = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => {
   const editor = useEditor();
-  const { box, editableRef, match, onUserScroll, open, registerContent } =
-    useInlineComboboxContext();
+  const {
+    anchorKey,
+    anchorRectCacheRef,
+    box,
+    editableRef,
+    match,
+    onUserScroll,
+    open,
+    registerContent,
+  } = useInlineComboboxContext();
   const listboxRef = React.useRef<HTMLDivElement | null>(null);
-  const lastAnchorRectRef = React.useRef<DOMRect | null>(null);
   const [prevOpen, setPrevOpen] = React.useState(open);
   const [hasAnchorRect, setHasAnchorRect] = React.useState(false);
 
@@ -432,16 +525,14 @@ const InlineComboboxContent = ({
     return editor.api.dom.resolveRangeRect({ anchor: start, focus: start });
   }, [editor, match]);
   const getAnchorRectRef = React.useRef(getAnchorRect);
+  const openRef = React.useRef(open);
+  const anchorKeyRef = React.useRef(anchorKey);
 
   React.useLayoutEffect(() => {
     getAnchorRectRef.current = getAnchorRect;
+    openRef.current = open;
+    anchorKeyRef.current = anchorKey;
   });
-
-  React.useLayoutEffect(() => {
-    if (!open) {
-      lastAnchorRectRef.current = null;
-    }
-  }, [open]);
 
   const { context, floatingStyles, isPositioned, refs, update } =
     useFloating<VirtualElement>({
@@ -473,27 +564,90 @@ const InlineComboboxContent = ({
     refs.setPositionReference({
       contextElement: editable ?? undefined,
       getBoundingClientRect: () => {
+        if (!openRef.current) return EMPTY_RECT;
+
         const rect = getAnchorRectRef.current();
 
         if (rect) {
-          lastAnchorRectRef.current = rect;
+          if (anchorKeyRef.current) {
+            anchorRectCacheRef.current = { key: anchorKeyRef.current, rect };
+          }
           setHasAnchorRect((prev) => (prev ? prev : true));
 
           return rect;
         }
 
-        if (lastAnchorRectRef.current) {
-          return lastAnchorRectRef.current;
+        const cached =
+          anchorKeyRef.current &&
+          anchorRectCacheRef.current?.key === anchorKeyRef.current
+            ? anchorRectCacheRef.current.rect
+            : null;
+
+        if (cached) {
+          setHasAnchorRect((prev) => (prev ? prev : true));
+
+          return cached;
         }
+
+        setHasAnchorRect((prev) => (prev ? false : prev));
 
         return EMPTY_RECT;
       },
     });
-  }, [editableRef, refs]);
+  }, [anchorRectCacheRef, editableRef, refs]);
 
   React.useLayoutEffect(() => {
     if (open) update();
   }, [match, open, update]);
+
+  React.useEffect(() => {
+    if (!open || hasAnchorRect) return undefined;
+
+    const editable = editableRef.current;
+    const view = editable?.ownerDocument.defaultView ?? window;
+    let frame = 0;
+    let attempts = 0;
+    const maxAttempts = 10;
+
+    const retry = () => {
+      if (refs.floating.current && getAnchorRectRef.current()) {
+        update();
+
+        return;
+      }
+
+      attempts += 1;
+      if (attempts < maxAttempts) {
+        frame = view.requestAnimationFrame(retry);
+      }
+    };
+
+    frame = view.requestAnimationFrame(retry);
+
+    const observer = editable
+      ? new MutationObserver(() => {
+          if (refs.floating.current && getAnchorRectRef.current()) update();
+        })
+      : null;
+
+    if (editable) {
+      observer?.observe(editable, {
+        characterData: true,
+        childList: true,
+        subtree: true,
+      });
+    }
+
+    const unsubscribe = editor.subscribeCommit(() => {
+      if (refs.floating.current && getAnchorRectRef.current()) update();
+    });
+
+    return () => {
+      view.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      unsubscribe();
+    };
+  }, [editableRef, editor, hasAnchorRect, open, refs, update]);
 
   React.useEffect(() => {
     if (!open) return undefined;

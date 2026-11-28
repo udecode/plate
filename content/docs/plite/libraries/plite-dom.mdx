@@ -63,8 +63,7 @@ Option, because Option changes the character too. To name a letter, digit or
 punctuation key, write its code, such as `mod+alt+digit1` or `mod+alt+keyi`.
 
 DOM utilities include shadow-aware traversal, active element/window/selection
-lookups, DOM type guards, DOM point normalization, plain-text paste detection,
-and DOM order checks:
+lookups, DOM type guards, DOM point normalization, and DOM order checks:
 
 ```ts
 import {
@@ -231,19 +230,29 @@ spans and inline styles stay, except the style a decoration paints on the text.
 
 ## Public type groups
 
-DOM bridge types include `DOMApi`, `DOMClipboardApi`, `DOMEditorOptions`,
-`ScrollIntoViewOptions`, and `ScrollIntoViewTarget`.
+DOM bridge types include `DOMApi`, `DOMClipboardApi`, `DOMDragApi`,
+`DOMEditorOptions`, `DOMGeometryRect`, `DOMPlugin`, `DOMPluginTypes`,
+`DOMSelectionPoints`, `DOMVisualPoint`, `DOMVisualPointOptions`,
+`ScrollIntoViewOptions`, `ScrollIntoViewTarget`, and `ScrollMargin`.
 
-DOM coverage types include `DOMCoverageBoundary`, `DOMCoverageSelectionPolicy`,
-`DOMCoverageCopyPolicy`, and `DOMCoverageReason`. Use these when a framework
-layer needs to describe hidden or virtualized same-root content.
+Drag and drop types include `DOMDragStart`, `DOMDropEdge`, `DOMDropTarget`,
+`DOMDropTargetInput`, `DOMDropTargetOptions`, and `DropIndicator`.
+
+DOM coverage types include `DOMCoverageBoundary`, `DOMCoverageBoundaryAnchor`,
+`DOMCoverageBoundaryState`, `DOMCoverageCopyPolicy`,
+`DOMCoverageMaterializeRangeRole`, `DOMCoverageMaterializeReason`,
+`DOMCoveragePathRange`, `DOMCoverageReason`, `DOMCoverageRuntimeRange`, and
+`DOMCoverageSelectionPolicy`. Use these when a framework layer needs to
+describe hidden or virtualized same-root content.
 
 DOM primitive type names include `DOMNode`, `DOMElement`, `DOMText`, `DOMPoint`,
 `DOMRange`, `DOMStaticRange`, and `DOMSelection`.
 
-DataTransfer types include `DataTransferFormat`, `DataTransferDecodeContext`,
-`DataTransferEncodeContext`, `DataTransferSnapshot`, and
-`DataTransferSchemaClaim`.
+Clipboard and DataTransfer types include `ClipboardSliceRead`,
+`ClipboardSliceWrite`, `DataTransferFormat`, `DataTransferDecodeContext`,
+`DataTransferDiagnostic`, `DataTransferEncodeContext`, `DataTransferSnapshot`,
+and `DataTransferSchemaClaim`. `domCommands` holds the built-in DOM clipboard
+command specs.
 
 Hotkey and diff helper types include `HotkeySpec`, `HotkeyPlatform`,
 `HotkeyMatchOptions`, `KeyboardEventLike`, `StringDiff`, and `TextDiff`.

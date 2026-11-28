@@ -23,9 +23,11 @@ editor.api.dom.focus();
 - [Views](react-editor#views)
 - [Checks](react-editor#checks)
 - [Focus And Selection](react-editor#focus-and-selection)
+- [Typed Text](react-editor#typed-text)
 - [DOM Scope](react-editor#dom-scope)
 - [DOM Translation](react-editor#dom-translation)
 - [DOM Environment](react-editor#dom-environment)
+- [Drag And Drop](react-editor#drag-and-drop)
 - [DataTransfer](react-editor#datatransfer)
 
 ## Views
@@ -36,17 +38,18 @@ and each `<EditorContent root>` is a view of its own. Every `editor.api.dom` cal
 runs in one view, picked by the editor you call it on:
 
 - A view's own editor, such as the one `useEditorContext()` returns inside the
-  view, runs every call in that view, even one given another view's DOM node
-  or event, so pass it only its own view's DOM. A lookup of the DOM of a node,
-  point or range in a root the view does not show returns `null`.
+  view, runs every call in that view, even one given another view's DOM node,
+  DOM range, or event, so pass it only its own view's DOM. A lookup of the DOM
+  of a node, point, or range in a root the view does not show returns `null`,
+  and `resolveNode`, `resolvePoint`, and `resolveRange` return `null` for DOM
+  owned by another view or editor.
 - An editor from `useRootEditor(root)` runs in the view of `root` it follows,
   as [`useRootEditor`](/docs/plite/libraries/plite-react/hooks) describes, so
   its DOM calls and its commands reach the same view, even after focus moves
   to a button. While no `EditorContent` in its `EditorRoot` shows `root`, it finds
   no `EditorContent`, even when one in another `EditorRoot` holds the caret, so
-  `editable()` returns `null` and `hasDOMNode` returns `false`. `resolveNode` and
-  `resolvePoint` still resolve a text node of `root` that another view
-  renders with the default leaf.
+  `editable()`, `resolveNode`, `resolvePoint`, and `resolveRange` return `null`
+  and `hasDOMNode` returns `false`.
 - The editor `createEditor` returns runs in a view that shows the root the
   call is about: its target's root, else the caret's root, else the primary
   document. When the caret was placed in that root from an `EditorRoot`,
@@ -55,11 +58,11 @@ runs in one view, picked by the editor you call it on:
   returns moves the caret within the root. Of the views that count, it takes
   the only one, else the focused one, also when that view sits in an iframe or
   a shadow root.
-- The other editors run a call given a DOM node or an event in the view that
-  renders it, and a call given pointer coordinates, such as
-  `drag.autoScroll`, in the view under the pointer, when that view belongs to
-  the editor. `resolveRange` runs on the editor you call instead, so resolve a
-  DOM range in one view with that view's own editor.
+- The editor `createEditor` returns and an editor from `useRootEditor` run a
+  call given a DOM node, DOM range, or event in the view that renders it, and a
+  call given pointer coordinates, such as `drag.autoScroll`, in the view under
+  the pointer, when that view belongs to the editor. DOM owned by another view
+  or editor, or a DOM range spanning two views, returns `null`.
 
 When no view is picked, a lookup of DOM, such as `root()`, `editable()`,
 `resolveWindow()`, or `resolveDOMNode`, returns `null`, and `focus()` does
@@ -116,6 +119,12 @@ Check if the user is currently composing inside the editor from the DOM bridge.
 
 Check if the DOM editor is focused.
 
+#### `editor.api.react.settleInput(): boolean`
+
+Commit pending native input to the model, including an active Android keyboard
+draft. Returns `false` while a non-Android composition is active or when the
+mounted `EditorContent` unmounts during the flush.
+
 ## Focus and selection
 
 #### `editor.api.dom.blur(): void`
@@ -136,6 +145,21 @@ or read, such a root's editable takes focus instead.
 
 Clear the native DOM selection and the Plite selection.
 
+## Typed text
+
+#### `editor.api.react.subscribeTypedText(listener: (typed: TypedText) => void): () => void`
+
+Call `listener` with the text each mounted editable types: an `insertText`
+input or IME composition commit whose one change is an insertion ending at a
+collapsed caret. `typed.editable` is the editable root element that received
+the input, `typed.range` is the inserted text in the model ending at the caret,
+and `typed.text` is that text. Returns the unsubscribe function.
+
+Paste, drop, yank, replacement text, history replay, remote edits, and typing
+over a selection report nothing, and so does a commit whose document an earlier
+commit listener changes before the report. Android keyboards that paste through
+`insertText` report the pasted text.
+
 ## DOM scope
 
 #### `editor.api.dom.root(): HTMLElement | null`
@@ -152,6 +176,17 @@ its view of `root` when given.
 Return the editor's scroll container. That is the element registered with
 `useEditorScrollElementRef(editor)`, else a `fallback` registration, else the
 editor root.
+
+#### `editor.api.dom.visibleRect(element: Element): DOMGeometryRect | null`
+
+Return the part of an element the user can see in client coordinates: its box
+cut to the viewport and to every ancestor that clips it. A fixed box is always
+cut by the viewport, and also by any ancestor that establishes a fixed
+containing block (such as via `transform`, `perspective`, `filter`,
+`backdrop-filter`, `contain`, or `will-change`) and that ancestor's clipping
+ancestors. An absolute box skips static ancestors up to its positioned
+container, and `html` and `body` count as the viewport measured without
+scrollbars. Returns `null` when none of the element is visible.
 
 ## DOM translation
 
@@ -194,7 +229,16 @@ composition, so resolve again after the page paints.
 #### `editor.api.dom.resolveRangeRect(range: Range): DOMRect | null`
 
 Resolve the bounding rect for a Plite range. Returns `null` when the range is
-not currently mappable to mounted DOM.
+not currently mappable to mounted DOM or while the page's text differs from the
+editor's, such as right after an update or during IME composition.
+
+#### `editor.api.dom.textToCaret(from: Point): string | null`
+
+Read the DOM text from `from` to the native caret, including IME preedit text
+the editor has not received yet. Non-editable, retained, and nested-editor DOM
+is omitted. Returns `null` when the editor root or `from` is not mounted, when
+`from` is in another root, or when the caret is outside this editor or before
+`from`.
 
 #### `editor.api.dom.resolveVisualPoint(point: Point, options: { affinity?: SelectionAssociation; direction: 'left' | 'right'; unit: 'character' | 'word' }): DOMVisualPoint | null`
 
@@ -246,7 +290,46 @@ Resolve the host window of the mounted editable of the editor's
 
 Check whether a DOM event target is inside a non-read-only void element.
 
+## Drag and drop
+
+#### `editor.api.dom.drag.start(event: DragEvent, options: { node: EditorElement }): DOMDragStart | null`
+
+Start a block drag from a drag handle's `dragstart`. On a writable view, this
+selects the blocks `editor.read.transfer.nodes({ node })` returns, marks their
+hosts with `data-editor-dragging`, and returns inert previews plus the pointer
+offset for `event.dataTransfer.setDragImage`. A read-only view starts a
+copy-only drag that writes range data without modifying the selection. Returns
+`null` when nothing can be dragged.
+
+#### `editor.api.dom.drag.indicate(target: DOMDropTarget | null): void`
+
+Publish this view's drop indicator for a target from `drag.resolveTarget`, or
+clear it. `useDropIndicator` reads it.
+
+#### `editor.api.dom.drag.autoScroll(point: { x: number; y: number }): number`
+
+Scroll one step for a pointer drag at `point` in client coordinates of the
+window holding the editor's view, and return the pixels scrolled (or `0`). Call
+it once per animation frame while a custom drag lasts.
+
+#### `editor.api.dom.drag.resolveTarget(input: DOMDropTargetInput, options?: DOMDropTargetOptions): DOMDropTarget | null`
+
+Resolve where a drop under a pointer lands: a block edge or side landing
+admitted by the schema, redirects, and vetoes, or a text point for a text drag.
+Without `target`, a text drop returns `null` and a block or files drop resolves
+in the view under the pointer. Returns `null` when no target is admitted.
+
 ## DataTransfer
+
+#### `editor.api.dom.clipboard.cut(options?: { at?: readonly NodeKey[] | NodeSelection | Range }): Promise<boolean>`
+
+Write the selected blocks or range (or `options.at`) to the system clipboard
+with a cut marker, then remove the target in one transaction and arm moved
+anchors so a subsequent paste preserves tracked anchors. Returns `false`
+without mutating the document when the view is read-only, no target resolves,
+the target is non-writable, there is nothing to write, the async Clipboard API
+is unavailable, the clipboard write fails, the document changes while waiting
+for the clipboard, or the cut transaction commits nothing.
 
 #### `editor.api.dom.clipboard.insertData(data: DataTransfer): boolean | undefined`
 
@@ -258,7 +341,8 @@ typed plugin command interceptors can claim the payload, transform it, or return
 
 The default command path tries an internal Plite slice for the editor's
 configured `clipboardFormatKey`, then registered DataTransfer formats, then
-plain text. A refused format ends the paste; no later format runs.
+plain text. A format that returns `null`, or whose slice does not fit, lets the
+next format try. An empty slice ends the paste with nothing inserted.
 
 #### `editor.api.dom.clipboard.readSlice(data: Pick<DataTransfer, 'getData' | 'types'>): ClipboardSliceRead`
 
