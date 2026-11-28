@@ -662,6 +662,7 @@ type HtmlElementRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
     >,
     HtmlNodeSpec
   > & {
+    continuation?: never;
     createsElement?: never;
   };
 
@@ -676,6 +677,7 @@ type HtmlElementPropertyPatchRule<C extends AnyBasePluginDefinition> =
       HtmlPropertyEncodeContextFor<C>,
       HtmlElementPatch
     > & {
+      continuation?: never;
       createsElement?: never;
     };
 
@@ -688,12 +690,22 @@ type HtmlElementPropertyCreateRule<C extends AnyBasePluginDefinition> =
       HtmlNodeSpec
     > & {
       /**
+       * Optional element properties to merge onto non-nested trailing blocks
+       * decoded after the created item's head block (only where admitted by
+       * each block's schema and not already present on that block).
+       */
+      continuation?: (
+        context: HtmlDecodeContext<C> &
+          Readonly<{ properties: Readonly<Record<string, unknown>> }>
+      ) => Readonly<Record<string, unknown>> | undefined;
+      /**
        * Matched content becomes the plugin's primary target, the schema's
        * default block when that is a target, carrying the decoded properties;
-       * a matched element holding exactly one block those properties apply to
-       * carries them on that block instead. Encoding writes the output in
-       * place of the primary target's element and around the HTML of every
-       * other target.
+       * a matched element holding a leading block those properties apply to
+       * carries them on that block instead, and any trailing non-nested blocks
+       * receive the properties returned by `continuation`. Encoding writes the
+       * output in place of the primary target's element and around the HTML of
+       * every other target.
        */
       createsElement: true;
     };
@@ -705,6 +717,7 @@ type HtmlTextPropertyRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
     HtmlTextEncodeContextFor<C>,
     HtmlWrapperSpec
   > & {
+    continuation?: never;
     createsElement?: never;
   };
 
@@ -716,6 +729,7 @@ type HtmlForeignElementPropertyRule<C extends AnyBasePluginDefinition> =
       HtmlPropertyEncodeContextFor<C>,
       HtmlElementPatch
     > & {
+      continuation?: never;
       createsElement?: never;
     };
 

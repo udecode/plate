@@ -16,6 +16,7 @@ import {
   txLocate,
   locateAt,
 } from '../../core';
+import { isHtmlBlockElement } from '../../lib/plugins/html/htmlDom';
 import {
   compileMatcher,
   matches,
@@ -221,8 +222,43 @@ const prepareEquationHtml = ({
       math,
     }));
 
+  const isInListItemHead = (math: Element) => {
+    const container = math.closest('li, blockquote, td, th');
+
+    if (container?.tagName !== 'LI') return false;
+
+    let current: Element | null = math;
+
+    while (current && current !== container) {
+      const currentIsBlock = current !== math && isHtmlBlockElement(current);
+
+      for (
+        let sibling = current.previousSibling;
+        sibling;
+        sibling = sibling.previousSibling
+      ) {
+        if (isHtmlBlockElement(sibling)) return false;
+        if (
+          currentIsBlock &&
+          (sibling.nodeType === 1 ||
+            (sibling.nodeType === 3 && sibling.textContent?.trim()))
+        ) {
+          return false;
+        }
+      }
+      current = current.parentElement;
+    }
+
+    return true;
+  };
+
   for (const { block, math } of formulas) {
-    if (block && (!hasBlock || math.closest('li, h1, h2, h3, h4, h5, h6'))) {
+    if (
+      block &&
+      (!hasBlock ||
+        math.closest('h1, h2, h3, h4, h5, h6') ||
+        isInListItemHead(math))
+    ) {
       math.removeAttribute('display');
     }
   }

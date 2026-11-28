@@ -425,22 +425,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
   formats: ({ defineFormats }) =>
     defineFormats({
       html: {
-        // Priority 60 runs this before List's prepareDocument, which reads an
-        // item's depth before it moves the item's later blocks one level
-        // deeper, so a depth that only a margin gives must be on data-indent.
-        prepareDocument: ({ document, pluginState }) => {
-          document.body
-            .querySelectorAll<HTMLElement>(
-              'li[style]:not([data-indent]):not([aria-level])'
-            )
-            .forEach((item) => {
-              const value = readHtmlMarginIndent(item, pluginState);
-
-              if (value) item.dataset.indent = String(value);
-            });
-        },
-        priority: 60,
-        decode: ({ element, pluginState, preserve }) => {
+        decode: ({ element, pluginState, preserve, registry }) => {
           const dataValue =
             element.dataset.indent ?? element.getAttribute('aria-level');
 
@@ -449,7 +434,29 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
             return toIndentLevel(Number(dataValue));
           }
-          return readHtmlMarginIndent(element, pluginState);
+
+          const marginIndent = readHtmlMarginIndent(element, pluginState);
+
+          if (marginIndent !== undefined) return marginIndent;
+          if (element.tagName !== 'LI' || !registry.has(PLUGINS.list)) {
+            return undefined;
+          }
+
+          let depth = 0;
+
+          // A list inside a quote or a table cell starts its own depth.
+          for (
+            let parent = element.parentElement;
+            parent &&
+            parent.tagName !== 'BLOCKQUOTE' &&
+            parent.tagName !== 'TD' &&
+            parent.tagName !== 'TH';
+            parent = parent.parentElement
+          ) {
+            if (parent.tagName === 'UL' || parent.tagName === 'OL') depth += 1;
+          }
+
+          return toIndentLevel(depth);
         },
         encode: ({ pluginState, value }) => {
           const { offset = 24, unit = 'px' } = pluginState;
@@ -467,6 +474,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           { style: { marginInlineStart: '*' } },
           { style: { marginLeft: '*' } },
           { style: { marginRight: '*' } },
+          { tag: 'li' },
         ],
       },
     }),

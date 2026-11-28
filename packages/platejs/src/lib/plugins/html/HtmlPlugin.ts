@@ -94,6 +94,7 @@ import type {
 export type { HtmlApi } from './htmlTypes';
 
 type HtmlRuleDeclaration = Readonly<{
+  continuation?: (context: Record<string, unknown>) => unknown;
   createsElement?: true;
   decode: (context: Record<string, unknown>) => unknown;
   decodeOnly?: true;
@@ -152,6 +153,7 @@ const HTML_CONTENT_TOKEN: HtmlContentToken = Object.freeze({
   __htmlContentToken: true,
 });
 const HTML_RULE_FIELDS = new Set([
+  'continuation',
   'createsElement',
   'decode',
   'decodeOnly',
@@ -608,6 +610,19 @@ const compileRule = (
     if (value.createsElement !== undefined && value.createsElement !== true) {
       throw new Error(
         `Plate HTML mapping "${ownerPlugin.name}" createsElement must be true when present.`
+      );
+    }
+    if (
+      value.continuation !== undefined &&
+      typeof value.continuation !== 'function'
+    ) {
+      throw new Error(
+        `Plate HTML mapping "${ownerPlugin.name}" continuation must be a function.`
+      );
+    }
+    if (value.continuation !== undefined && value.createsElement !== true) {
+      throw new Error(
+        `Plate HTML mapping "${ownerPlugin.name}" can use continuation only with createsElement: true.`
       );
     }
     if (value.decodeOnly !== undefined && value.decodeOnly !== true) {
@@ -1199,6 +1214,77 @@ const invokeDecode = <T>(
   return undefined;
 };
 
+const invokeContinuation = (
+  editor: Editor,
+  rule: CompiledHtmlRule,
+  element: HTMLElement,
+  properties: Readonly<Record<string, unknown>>,
+  state: EditorCoreStateView,
+  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>,
+  operationKey: object,
+  source: () => HtmlSourceLocation,
+  onLoss: ((loss: HtmlMappingLoss) => void) | undefined,
+  reportErrors: boolean,
+  claims: Set<string>
+): Readonly<Record<string, unknown>> | undefined => {
+  const { continuation } = rule.declaration;
+
+  if (!continuation) return undefined;
+  try {
+    const before = shallowElementState(element);
+    const preserved = new Set<string>();
+    const preserve = (...attributes: readonly string[]) => {
+      for (const attribute of attributes) {
+        preserved.add(normalizeAttributeName(attribute));
+      }
+    };
+    const report = (diagnostic: HtmlMappingDiagnosticInput) => {
+      if (!onLoss) {
+        throw new Error(
+          `Plate HTML format "${rule.owner}" reported unsupported content without a diagnostic collector.`
+        );
+      }
+      onLoss(
+        Object.freeze({
+          ...diagnostic,
+          owner: rule.owner,
+          source: source(),
+        })
+      );
+    };
+    const result = continuation(
+      Object.freeze({
+        ...getFormatContext(rule.plugin, state, operationKey),
+        element,
+        preserve,
+        properties: Object.freeze({ ...properties }),
+        report,
+      })
+    );
+
+    if (!sameShallowElementState(before, shallowElementState(element))) {
+      throw new Error(
+        `Plate HTML mapping "${rule.owner}" continuation must not mutate its element.`
+      );
+    }
+    if (result === undefined) return undefined;
+    if (!isRecord(result)) {
+      throw new Error(
+        `Plate HTML mapping "${rule.owner}" continuation must return an object.`
+      );
+    }
+    for (const attribute of preserved) claims.add(attribute);
+
+    return result;
+  } catch (error) {
+    if (!reportErrors) throw error;
+
+    reportDecodeError(editor, rule, element, error);
+  }
+
+  return undefined;
+};
+
 class ReportedHtmlEncodeError extends Error {
   override name = 'ReportedHtmlEncodeError';
 }
@@ -1494,7 +1580,8 @@ const applyTextProperties = (
   descendants: readonly Descendant[],
   properties: ReadonlyMap<string, DecodedHtmlProperty>,
   state: EditorCoreStateView,
-  parentType: string | null
+  parentType: string | null,
+  onClone?: (from: EditorElement, to: EditorElement) => void
 ): Descendant[] =>
   descendants.map((node) => {
     if (TextApi.isText(node)) {
@@ -1512,15 +1599,20 @@ const applyTextProperties = (
     }
     if (!ElementApi.isElement(node)) return node;
 
-    return {
+    const cloned: EditorElement = {
       ...node,
       children: applyTextProperties(
         node.children,
         properties,
         state,
-        node.type
+        node.type,
+        onClone
       ),
     };
+
+    onClone?.(node, cloned);
+
+    return cloned;
   });
 
 const isInlineDescendant = (node: Descendant, state: EditorCoreStateView) => {
@@ -1842,6 +1934,16 @@ const decodeCompiledHtml = (
   };
   // A lost element reports once; its attributes are lost with it.
   const lostElements = new Set<Element>();
+  const ownedByCreatesElement = new WeakMap<EditorElement, CompiledHtmlRule>();
+  const blockOriginElement = new WeakMap<EditorElement, HTMLElement>();
+  const propagateBlockTracking = (from: EditorElement, to: EditorElement) => {
+    const owner = ownedByCreatesElement.get(from);
+
+    if (owner) ownedByCreatesElement.set(to, owner);
+    const origin = blockOriginElement.get(from);
+
+    if (origin) blockOriginElement.set(to, origin);
+  };
   const lossAt = (element: Element) =>
     operation.onLoss &&
     ((loss: HtmlMappingLoss) => {
@@ -1922,9 +2024,20 @@ const decodeCompiledHtml = (
   ): Descendant[] =>
     contentRootContainers.has(parent)
       ? []
-      : Array.from(parent.childNodes).flatMap((child) =>
-          contentRootContainers.has(child) ? [] : decodeNode(child, parentType)
-        );
+      : Array.from(parent.childNodes).flatMap((child) => {
+          if (contentRootContainers.has(child)) return [];
+          const decoded = decodeNode(child, parentType);
+
+          if (isHtmlElement(child)) {
+            for (const item of decoded) {
+              if (ElementApi.isElement(item) && !blockOriginElement.has(item)) {
+                blockOriginElement.set(item, child as HTMLElement);
+              }
+            }
+          }
+
+          return decoded;
+        });
   const decodeContentRoots = (
     type: string,
     decoded: Readonly<Record<string, unknown>>
@@ -2067,7 +2180,9 @@ const decodeCompiledHtml = (
       : null;
     const createdType =
       structural?.rule.targetType ?? fallbackRootElement?.type ?? parentType;
-    const childParentType = structural?.rule.targetType ?? parentType;
+    const childParentType = structural?.rule.createsElement
+      ? null
+      : (structural?.rule.targetType ?? parentType);
     const hasExplicitChildren =
       structural !== undefined && Object.hasOwn(structural.result, 'children');
     const decodedChildren = hasExplicitChildren
@@ -2134,7 +2249,8 @@ const decodeCompiledHtml = (
             decodedChildren,
             markValues,
             state,
-            propertyParentType
+            propertyParentType,
+            propagateBlockTracking
           )
         : decodedChildren;
 
@@ -2227,53 +2343,196 @@ const decodeCompiledHtml = (
       return markedChildren;
     }
 
-    let content = markedChildren;
-
-    // A created element that holds one block, such as a list item holding a
-    // heading, puts its properties on that block when the block's type
-    // carries them. Otherwise a text block gives the created element its text.
-    if (structural.rule.createsElement && !hasExplicitChildren) {
-      const block = getSoleBlock(markedChildren);
-      const carried = structural.rule.properties.filter(({ key }) =>
-        Object.hasOwn(structural.result, key)
-      );
-
-      if (
-        block &&
-        carried.every((property) =>
-          propertyAppliesToType(property, state, block.type)
-        )
-      ) {
-        const blockClaims = new Set(structural.claims);
-        const blockProperties = decodeElementProperties(
-          element,
-          matched,
-          matchedFormatting,
-          block.type,
-          source,
-          Object.fromEntries(
-            carried.map(({ key }) => [key, structural.result[key]])
-          ),
-          blockClaims
-        );
-
-        claim(element, blockClaims);
-
-        return [{ ...block, ...blockProperties }];
-      }
-      if (block && isTextBlock(block)) content = [...block.children];
-    }
-    claim(element, structural.claims);
-    claim(element, propertyClaims);
     const structuralType =
       structural.rule.targetType ??
       failInvariant('Expected value to be defined');
+
+    if (structural.rule.createsElement && !hasExplicitChildren) {
+      const blocks: EditorElement[] = [];
+      let inlineRun: Descendant[] = [];
+      const flushInlineRun = () => {
+        if (inlineRun.length === 0) return;
+        const runElement = state.schema.create(structuralType);
+        const fitted = fitSchema
+          ? fitDecodedChildren(inlineRun, runElement, state)
+          : [...inlineRun];
+
+        blocks.push({ ...runElement, children: fitted });
+        inlineRun = [];
+      };
+
+      for (const child of markedChildren) {
+        if (isInlineDescendant(child, state)) {
+          inlineRun.push(child);
+        } else if (ElementApi.isElement(child)) {
+          flushInlineRun();
+          blocks.push(child);
+        }
+      }
+      flushInlineRun();
+
+      const carried = structural.rule.properties.filter(({ key }) =>
+        Object.hasOwn(structural.result, key)
+      );
+      const ownedKeys = new Set(
+        structural.rule.properties.map(({ key }) => key)
+      );
+      const childRoots = decodeContentRoots(structuralType, structural.result);
+      let head: EditorElement;
+      let tail: readonly EditorElement[];
+      let headProperties: Readonly<Record<string, unknown>> = properties;
+
+      if (
+        blocks.length === 0 ||
+        ownedByCreatesElement.get(blocks[0]) === structural.rule
+      ) {
+        const emptyHead = state.schema.create(structuralType, properties);
+
+        claim(element, structural.claims);
+        claim(element, propertyClaims);
+        head = {
+          ...emptyHead,
+          ...properties,
+          ...(childRoots ? { childRoots } : {}),
+        };
+        tail = blocks;
+      } else {
+        const firstBlock = blocks[0];
+
+        tail = blocks.slice(1);
+        if (
+          carried.every((property) =>
+            propertyAppliesToType(property, state, firstBlock.type)
+          )
+        ) {
+          const blockClaims = new Set(structural.claims);
+          const blockProperties = decodeElementProperties(
+            element,
+            matched,
+            matchedFormatting,
+            firstBlock.type,
+            source,
+            Object.fromEntries(
+              carried.map(({ key }) => [key, structural.result[key]])
+            ),
+            blockClaims
+          );
+
+          claim(element, blockClaims);
+          head = { ...firstBlock, ...blockProperties };
+          headProperties = blockProperties;
+        } else if (isTextBlock(firstBlock)) {
+          const createdElement = state.schema.create(
+            structuralType,
+            properties
+          );
+          const children = fitSchema
+            ? fitDecodedChildren(
+                [...firstBlock.children],
+                createdElement,
+                state
+              )
+            : [...firstBlock.children];
+
+          claim(element, structural.claims);
+          claim(element, propertyClaims);
+          head = {
+            ...createdElement,
+            ...properties,
+            ...(childRoots ? { childRoots } : {}),
+            children,
+          };
+        } else {
+          const extraEntries = Object.entries(properties).filter(
+            ([key, value]) =>
+              !ownedKeys.has(key) &&
+              value !== undefined &&
+              !(
+                key === 'indent' &&
+                (typeof value !== 'number' || value <= 1)
+              ) &&
+              !Object.hasOwn(firstBlock, key) &&
+              state.schema.property({
+                key,
+                placement: 'element',
+                type: firstBlock.type,
+              }) !== null
+          );
+
+          claim(element, structural.claims);
+          if (extraEntries.length > 0) claim(element, propertyClaims);
+          head =
+            extraEntries.length > 0
+              ? { ...firstBlock, ...Object.fromEntries(extraEntries) }
+              : firstBlock;
+        }
+      }
+
+      const hasContinuationBlocks = tail.some(
+        (block) => ownedByCreatesElement.get(block) !== structural.rule
+      );
+      const continuationClaims = new Set<string>();
+      const continuationProperties = hasContinuationBlocks
+        ? invokeContinuation(
+            editor,
+            structural.rule,
+            element,
+            headProperties,
+            state,
+            artifact.getFormatContext,
+            operation.operationKey,
+            source,
+            lossAt(element),
+            reportMappingErrors,
+            continuationClaims
+          )
+        : undefined;
+
+      if (continuationClaims.size > 0) claim(element, continuationClaims);
+
+      const emitted: EditorElement[] = [head];
+
+      for (const block of tail) {
+        if (
+          ownedByCreatesElement.get(block) === structural.rule ||
+          !continuationProperties
+        ) {
+          emitted.push(block);
+          continue;
+        }
+        const appliedEntries = Object.entries(continuationProperties).filter(
+          ([key, value]) =>
+            value !== undefined &&
+            !Object.hasOwn(block, key) &&
+            state.schema.property({
+              key,
+              placement: 'element',
+              type: block.type,
+            }) !== null
+        );
+
+        emitted.push(
+          appliedEntries.length > 0
+            ? { ...block, ...Object.fromEntries(appliedEntries) }
+            : block
+        );
+      }
+
+      for (const block of emitted) {
+        ownedByCreatesElement.set(block, structural.rule);
+      }
+
+      return emitted;
+    }
+
+    claim(element, structural.claims);
+    claim(element, propertyClaims);
     const createdElement = state.schema.create(structuralType, properties);
     const childRoots = decodeContentRoots(structuralType, structural.result);
     const children =
       fitSchema && hasDecodedChildren && !hasExplicitChildren
-        ? fitDecodedChildren(content, createdElement, state)
-        : content;
+        ? fitDecodedChildren(markedChildren, createdElement, state)
+        : markedChildren;
 
     return liftDisallowedBlocks({
       ...createdElement,
@@ -2283,26 +2542,6 @@ const decodeCompiledHtml = (
     });
   };
 
-  // The only block among `children` when the rest is white space.
-  const getSoleBlock = (children: readonly Descendant[]) => {
-    let block: EditorElement | undefined;
-
-    for (const child of children) {
-      if (TextApi.isText(child)) {
-        if (child.text.trim() !== '') return undefined;
-      } else if (
-        block ||
-        !ElementApi.isElement(child) ||
-        isInlineDescendant(child, state)
-      ) {
-        return undefined;
-      } else {
-        block = child;
-      }
-    }
-
-    return block;
-  };
   const isTextBlock = (block: EditorElement) => {
     const behavior = state.schema.element(block.type)?.behavior;
 

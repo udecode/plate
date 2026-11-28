@@ -27,6 +27,7 @@ import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { indentShift } from '../../../internal/plugin/indentShift';
 import { formatting } from '../../basic-styles';
 import { BaseIndentPlugin } from '../../indent';
+import { toIndentLevel } from '../../indent/lib/indentLevel.internal';
 import {
   applyListClear,
   applyListContinue,
@@ -183,6 +184,12 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
     defineFormats({
       html: [
         {
+          continuation: ({ properties }) => ({
+            indent:
+              ((typeof properties.indent === 'number'
+                ? toIndentLevel(properties.indent)
+                : undefined) ?? 1) + 1,
+          }),
           createsElement: true,
           prepareDocument: (context) => prepareListHtmlDocument(context),
           decode: (context) => decodeListHtmlProperties(context),
