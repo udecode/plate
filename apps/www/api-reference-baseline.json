@@ -1540,7 +1540,6 @@
       "UnderlinePlugin",
       "UnderlineRules",
       "useComposedRef",
-      "useEditorPluginStore",
       "useElement",
       "useIsomorphicLayoutEffect",
       "useSelectionFragmentProp",

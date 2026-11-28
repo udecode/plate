@@ -96,6 +96,6 @@ export function EditorTools() {
 
 ## 显式编辑器
 
-用 `<EditorProvider editor={editor}>` 将 UI 绑定到已有编辑器；`editor={null}` 表示没有目标。此 provider 不创建文档、历史或可编辑视图。需要保留具体编辑器类型时，使用 `useEditorSelector(editor, selector, options?)` 或 `useEditorPluginStore(editor, Plugin, selector)`。
+用 `<EditorProvider editor={editor}>` 将 UI 绑定到已有编辑器；`editor={null}` 表示没有目标。此 provider 不创建文档、历史或可编辑视图。需要保留具体编辑器类型时，使用 `useEditorSelector(editor, selector, options?)` 或 `usePluginStore(editor, Plugin, selector)`。
 
 `useEditorReadOnly()` 读取所选视图当前的只读状态；捕获的视图卸载后会拒绝写入。一个模型的多个视图共享文档、插件 store 和撤销历史。

@@ -27,9 +27,14 @@ type SavedRevision = Readonly<{
 
 const previewPlugins = [...BasicMarksKit, AuthoredPlugin] as const;
 
-type DiffPreviewEditor = ReturnType<
-  typeof createEditor<typeof previewPlugins, Value>
->;
+const createPreviewEditor = (value: EditorDocumentValue) =>
+  createEditor({
+    initialValue: value,
+    plugins: previewPlugins,
+    userId: 'diff',
+  });
+
+type DiffPreviewEditor = ReturnType<typeof createPreviewEditor>;
 
 const initialValue: Value = [
   {
@@ -84,11 +89,7 @@ function DocumentDiff({
 
   React.useEffect(() => {
     const controller = new AbortController();
-    const previewEditor = createEditor({
-      initialValue: before,
-      plugins: previewPlugins,
-      userId: 'diff',
-    });
+    const previewEditor = createPreviewEditor(before);
     const beforeSnapshot = previewEditor.read.value();
 
     void compare({
@@ -288,8 +289,8 @@ export default function VersionHistoryDemo() {
     () => [{ id: 0, value: structuredClone(editor.read.value()) }]
   );
   const [selectedRevisionId, setSelectedRevisionId] = React.useState(0);
-  const [currentValue, setCurrentValue] = React.useState(() =>
-    structuredClone(editor.read.value())
+  const [currentValue, setCurrentValue] = React.useState<EditorDocumentValue>(
+    () => structuredClone(editor.read.value())
   );
 
   const selectedIndex = Math.max(

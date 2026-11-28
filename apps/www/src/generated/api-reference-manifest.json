@@ -6875,7 +6875,7 @@
           "kind": "type",
           "name": "PlainTextEditorOptions",
           "runtime": false,
-          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has authored metadata, which every document from an\n   * editor with the authored plugin carries, even with no pending change.\n   * Omitting it or passing any other value then throws, and so does a valid\n   * value when the editor or `plugins` lacks the authored plugin. A document\n   * without authored metadata ignores it.\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
+          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; omitting it or passing any\n   * other value then throws. Ignored when the editor or `plugins` lacks the\n   * authored plugin, and optional when no authored changes are pending.\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -14922,7 +14922,7 @@
           "kind": "type",
           "name": "MarkdownSerializePolicy",
           "runtime": false,
-          "signature": "type MarkdownSerializePolicy = Readonly<{\n  lossPolicy?: 'allow' | 'reject';\n  /** Mark keys written as plain text without Markdown formatting. */\n  plainMarks?: readonly string[] | null;\n  preserveEmptyParagraphs?: boolean;\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has authored metadata, which every document from an\n   * editor with the authored plugin carries, even with no pending change.\n   * Omitting it or passing any other value then throws, and so does a valid\n   * value when the editor or `plugins` lacks the authored plugin. A document\n   * without authored metadata ignores it.\n   */\n  projection?: 'accepted' | 'proposed';\n  remarkStringifyOptions?: Readonly<Options> | null;\n  spread?: boolean;\n}>;",
+          "signature": "type MarkdownSerializePolicy = Readonly<{\n  lossPolicy?: 'allow' | 'reject';\n  /** Mark keys written as plain text without Markdown formatting. */\n  plainMarks?: readonly string[] | null;\n  preserveEmptyParagraphs?: boolean;\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; omitting it or passing any\n   * other value then throws. Ignored when the editor or `plugins` lacks the\n   * authored plugin, and optional when no authored changes are pending.\n   */\n  projection?: 'accepted' | 'proposed';\n  remarkStringifyOptions?: Readonly<Options> | null;\n  spread?: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -24584,7 +24584,7 @@
           "kind": "type",
           "name": "PlainTextEditorOptions",
           "runtime": false,
-          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has authored metadata, which every document from an\n   * editor with the authored plugin carries, even with no pending change.\n   * Omitting it or passing any other value then throws, and so does a valid\n   * value when the editor or `plugins` lacks the authored plugin. A document\n   * without authored metadata ignores it.\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
+          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; omitting it or passing any\n   * other value then throws. Ignored when the editor or `plugins` lacks the\n   * authored plugin, and optional when no authored changes are pending.\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28720,20 +28720,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:useEditorPluginStore": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "function",
-          "name": "useEditorPluginStore",
-          "runtime": true,
-          "signature": "declare function useEditorPluginStore<P extends PluginStoreDescriptor, K extends PluginStoreKey<DefinitionOf$1<P>> = PluginStoreKey<DefinitionOf$1<P>>>(editor: AnyEditor, plugin: P, key: K, ...args: PluginStoreArgs<DefinitionOf$1<P>, K>): PluginStoreValue<DefinitionOf$1<P>, K>;\ndeclare function useEditorPluginStore<P extends PluginStoreDescriptor, U = unknown>(editor: AnyEditor, plugin: P, selector: (state: InferPluginStoreState<DefinitionOf$1<P>>) => U, options?: {\n  equalityFn?: (a: U, b: U) => boolean;\n}): U;",
-          "source": null,
-          "typeParameters": [
-            "P extends PluginStoreDescriptor",
-            "K extends PluginStoreKey<DefinitionOf$1<P>> = PluginStoreKey<DefinitionOf$1<P>>"
-          ]
-        },
         "platejs/react:useEditorReadOnly": {
           "aliases": [],
           "documentation": "Whether the selected command view rejects editing, including after unmount.",
@@ -28850,17 +28836,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:useElementPath": {
-          "aliases": [],
-          "documentation": "Subscribe to the live path for the current rendered element.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "useElementPath",
-          "runtime": true,
-          "signature": "useElementPath: () => Path | null",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:useElementSelected": {
           "aliases": [],
           "documentation": "Subscribe to whether an element path matches the current view's selection,\nincluding retained content in a mounted markup view.",
@@ -28964,12 +28939,12 @@
         },
         "platejs/react:usePluginStore": {
           "aliases": [],
-          "documentation": "Subscribe to one plugin state field or named selector. Pass a selector\ncallback to derive directly from the plugin state. The plugin descriptor\ncarries the state and selector contract, so name-only objects are rejected.",
+          "documentation": "Subscribe to one plugin state field or named selector on the active context\neditor or an explicit editor instance. Pass a selector callback to derive\ndirectly from the plugin state. The plugin descriptor carries the state and\nselector contract, so name-only objects are rejected.",
           "entrypoint": "platejs/react",
           "kind": "function",
           "name": "usePluginStore",
           "runtime": true,
-          "signature": "declare function usePluginStore<P extends PluginStoreDescriptor, K extends PluginStoreKey<DefinitionOf$1<P>> = PluginStoreKey<DefinitionOf$1<P>>>(plugin: P, key: K, ...args: PluginStoreArgs<DefinitionOf$1<P>, K>): PluginStoreValue<DefinitionOf$1<P>, K>;\ndeclare function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(plugin: P, selector: (state: InferPluginStoreState<DefinitionOf$1<P>>) => U, options?: {\n  equalityFn?: (a: U, b: U) => boolean;\n}): U;",
+          "signature": "declare function usePluginStore<P extends PluginStoreDescriptor, K extends PluginStoreKey<DefinitionOf$1<P>> = PluginStoreKey<DefinitionOf$1<P>>>(plugin: P, key: K, ...args: PluginStoreArgs<DefinitionOf$1<P>, K>): PluginStoreValue<DefinitionOf$1<P>, K>;\ndeclare function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(plugin: P, selector: (state: InferPluginStoreState<DefinitionOf$1<P>>) => U, options?: {\n  equalityFn?: (a: U, b: U) => boolean;\n}): U;\ndeclare function usePluginStore<P extends PluginStoreDescriptor, K extends PluginStoreKey<DefinitionOf$1<P>> = PluginStoreKey<DefinitionOf$1<P>>>(editor: AnyEditor, plugin: P, key: K, ...args: PluginStoreArgs<DefinitionOf$1<P>, K>): PluginStoreValue<DefinitionOf$1<P>, K>;\ndeclare function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(editor: AnyEditor, plugin: P, selector: (state: InferPluginStoreState<DefinitionOf$1<P>>) => U, options?: {\n  equalityFn?: (a: U, b: U) => boolean;\n}): U;",
           "source": null,
           "typeParameters": [
             "P extends PluginStoreDescriptor",

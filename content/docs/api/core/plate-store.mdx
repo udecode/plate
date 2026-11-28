@@ -102,6 +102,6 @@ active editor.
 
 ## Explicit editors
 
-Use `<EditorProvider editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. To retain a concrete editor type in selectors, use `useEditorSelector(editor, selector, options?)` or `useEditorPluginStore(editor, Plugin, selector)`.
+Use `<EditorProvider editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. To retain a concrete editor type in selectors, use `useEditorSelector(editor, selector, options?)` or `usePluginStore(editor, Plugin, selector)`.
 
 `useEditorReadOnly()` reads the selected view's current permission. A captured view rejects writes after unmount. Views of one model share document content, plugin stores, and undo history.

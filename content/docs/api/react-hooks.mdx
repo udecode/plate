@@ -465,13 +465,6 @@ Use these inside rendered editor content or node-local UI.
 
 Get the current element object inside an element renderer.
 
-#### `useElementPath(): Path | null`
-
-Subscribe to the current path of the rendered element. Use this only for UI
-that displays or derives live path state during render. Event handlers should
-usually call `editor.read.nodes.path(element)` and return early when it is
-not mounted.
-
 #### `useElementSelected(options?: UseElementSelectedOptions): boolean`
 
 Subscribe to whether the current element, or an explicit element path,
@@ -513,7 +506,9 @@ Pass `options.equalityFn` to replace the default
 #### `usePath(selector?, options?)`
 
 Subscribe to the current element's path inside an element renderer, or to a
-value derived from it. It throws outside a rendered element.
+value derived from it. It throws outside a rendered element. Use this only for
+UI that displays or derives live path state during render; event handlers can
+call `editor.read.nodes.path(element)` and return early when it is not mounted.
 
 ```tsx
 const depth = usePath((path) => path.length);

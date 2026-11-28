@@ -10,13 +10,7 @@ import {
   Trash2Icon,
   UngroupIcon,
 } from 'lucide-react';
-import {
-  type Element,
-  ElementApi,
-  type NodeKey,
-  type Path,
-  PathApi,
-} from 'platejs';
+import { type Element, type NodeKey, type Path, PathApi } from 'platejs';
 import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
 import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column/react';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -243,22 +237,20 @@ function ColumnDivider({
 
     // React owns these variables; restore current document weights so an update
     // that landed during the drag is not overwritten with stale pointer-down weights.
-    const liveLeft = editor.read.nodes.get(current.leftKey)?.[0];
-    const liveRight = editor.read.nodes.get(current.rightKey)?.[0];
+    const liveLeft = editor.read.nodes.get(current.leftKey, {
+      type: BaseColumnItemPlugin,
+    })?.[0];
+    const liveRight = editor.read.nodes.get(current.rightKey, {
+      type: BaseColumnItemPlugin,
+    })?.[0];
 
     current.left.style.setProperty(
       '--column-weight',
-      String(
-        ElementApi.isElement(liveLeft) ? weightOf(liveLeft) : current.leftWeight
-      )
+      String(liveLeft ? weightOf(liveLeft) : current.leftWeight)
     );
     current.right.style.setProperty(
       '--column-weight',
-      String(
-        ElementApi.isElement(liveRight)
-          ? weightOf(liveRight)
-          : current.rightWeight
-      )
+      String(liveRight ? weightOf(liveRight) : current.rightWeight)
     );
 
     if (

@@ -388,13 +388,13 @@ callback 通过 `view` 获取当前 Plate root，并返回作用于整个 elemen
 `{ key, attributes }[]`。没有目标 element 时返回空数组。
 
 ```tsx
-import { definePlugin, useEditorPluginStore } from "platejs/react";
+import { definePlugin, usePluginStore } from "platejs/react";
 
 const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
   initialState: { active: false },
   render: {
     useViewElementAttributes({ editor, plugin, view }) {
-      const active = useEditorPluginStore(
+      const active = usePluginStore(
         editor,
         plugin,
         (state) => state.active

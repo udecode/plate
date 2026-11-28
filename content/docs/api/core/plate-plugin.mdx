@@ -424,13 +424,13 @@ The callback receives the exact Plate root as `view` and returns sparse
 when no element needs attributes.
 
 ```tsx
-import { definePlugin, useEditorPluginStore } from "platejs/react";
+import { definePlugin, usePluginStore } from "platejs/react";
 
 const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
   initialState: { active: false },
   render: {
     useViewElementAttributes({ editor, plugin, view }) {
-      const active = useEditorPluginStore(
+      const active = usePluginStore(
         editor,
         plugin,
         (state) => state.active
