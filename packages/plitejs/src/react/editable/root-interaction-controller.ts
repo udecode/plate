@@ -48,16 +48,16 @@ import {
   resolveDOMPointInRoot,
   watchFocusSuperseded,
 } from '../../dom/plugin/dom-editor';
-import { isElementFocused } from '../../dom/plugin/dom-root-runtime';
-import { isDOMHTMLElement } from '../../dom/utils/dom';
+import {
+  isElementFocused,
+  readEditableDOMSelectionPoints,
+} from '../../dom/plugin/dom-root-runtime';
+import { containsShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
 import {
   isGeckoDOMHost,
   usesAppleDOMHotkeys,
 } from '../../dom/utils/environment';
-import {
-  readDOMSelectionPoints,
-  sameDOMSelectionPoints,
-} from '../../dom/utils/selection-writes';
+import { sameDOMSelectionPoints } from '../../dom/utils/selection-writes';
 import { PliteContentRootOwnerContext } from '../context';
 import {
   type focusPliteEditable,
@@ -981,7 +981,7 @@ const getEditableRootChromeCoordinatePlacement = ({
 
   const editableRoot =
     targetEditableRoot &&
-    event.currentTarget.contains(targetEditableRoot) &&
+    containsShadowAware(event.currentTarget, targetEditableRoot) &&
     isControlView(targetEditableRoot)
       ? targetEditableRoot
       : (mountedEditableRoot ?? findCurrentTargetEditableRoot());
@@ -1178,7 +1178,7 @@ const resolveInteractionEditable = (
 
   if (
     isDOMHTMLElement(targetEditable) &&
-    current.contains(targetEditable) &&
+    containsShadowAware(current, targetEditable) &&
     belongsToInteractionEditor(editor, targetEditable)
   ) {
     return targetEditable;
@@ -2818,7 +2818,10 @@ export const useRootInteractionController = ({
 
             if (domSelection) {
               const domMatches = sameDOMSelectionPoints(
-                readDOMSelectionPoints(domSelection),
+                readEditableDOMSelectionPoints(
+                  nativeShiftWrite.editable,
+                  domSelection
+                ),
                 {
                   anchor: nativeShiftWrite.pivot,
                   focus: nativeShiftWrite.focus,
@@ -2931,7 +2934,7 @@ export const useRootInteractionController = ({
       if (placedDrag) {
         // A portal's events reach these handlers too; the document listener
         // owns every event outside the root.
-        if (event.currentTarget.contains(event.target as Node)) {
+        if (containsShadowAware(event.currentTarget, event.target as Node)) {
           event.preventDefault();
           movePlacedDrag(placedDrag, event.nativeEvent);
         }
@@ -3056,7 +3059,7 @@ export const useRootInteractionController = ({
       const placedDrag = placedDragRef.current;
 
       if (placedDrag) {
-        if (event.currentTarget.contains(event.target as Node)) {
+        if (containsShadowAware(event.currentTarget, event.target as Node)) {
           event.preventDefault();
           if (placedDrag.kind === 'word' || placedDrag.kind === 'block') {
             rootRuntime?.markNextClickSelected();

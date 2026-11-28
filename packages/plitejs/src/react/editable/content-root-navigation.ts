@@ -18,7 +18,10 @@ import {
   isFocusRequestedElsewhere,
   watchFocusSuperseded,
 } from '../../dom/plugin/dom-editor';
-import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
+import {
+  focusedElementOnPage,
+  isInactivePageFocus,
+} from '../../dom/plugin/dom-root-runtime';
 import { containsShadowAware } from '../../dom/utils/dom';
 import type { EditorSelectionTarget } from '../../interfaces/editor';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -2024,13 +2027,12 @@ const selectContentRootTarget = ({
       if (!focusScope) return false;
       if (isFocusRequestedElsewhere(targetEditor, focusScope)) return true;
 
-      const active = focusedElementOnPage(focusScope.getRootNode());
+      const active = focusedElementOnPage(focusScope);
 
       return (
         !!active &&
         active !== targetElement &&
-        active !== focusScope.ownerDocument.body &&
-        active !== focusScope.ownerDocument.documentElement &&
+        !isInactivePageFocus(focusScope, active) &&
         !(targetElement && containsShadowAware(targetElement, active)) &&
         !(sourceElement && containsShadowAware(sourceElement, active))
       );

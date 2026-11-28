@@ -41,9 +41,9 @@ import type {
   InputIntent,
 } from '../editable/input-controller';
 import {
-  getEditableInteractionOwner,
+  classifyEditableTarget,
   guardExternalTextEvents,
-  isOwnEditableInteractionTarget,
+  isOwnEditableTarget,
   markCopyChainUsed,
   registerEnclosingEditableRuntime,
 } from '../editable/interaction-owner';
@@ -450,9 +450,7 @@ export const EditableDOMRoot = (
   const markViewUse = (event: React.SyntheticEvent<HTMLDivElement>) => {
     if (isOwnEditableContentTarget(editor, event.currentTarget, event.target)) {
       markCopyChainUsed(editor, event.currentTarget);
-    } else if (
-      isOwnEditableInteractionTarget(event.currentTarget, event.target)
-    ) {
+    } else if (isOwnEditableTarget(event.currentTarget, event.target)) {
       markRootViewInteraction(editor);
     }
   };
@@ -551,7 +549,7 @@ export const EditableDOMRoot = (
       runtime.clearOwnedPressGesture();
       if (
         CARET_KEYS.has(event.key) &&
-        getEditableInteractionOwner(event.currentTarget, event.target) ===
+        classifyEditableTarget(event.currentTarget, event.target).kind ===
           'editor'
       ) {
         activateViewCaret(editor);

@@ -14,8 +14,10 @@ import {
   observeRootBoundaryEvent,
 } from '../../dom/internal';
 import type { DOMPhaseScheduler } from '../../dom/plugin/dom-phase-scheduler';
+import { isFocusInsideElement } from '../../dom/plugin/dom-root-runtime';
 import { watchDOMSyncTextMarks } from '../../dom/plugin/dom-sync-mutation-ownership';
 import { longestCommonPrefixLength } from '../../dom/utils/diff-text';
+import { containsShadowAware } from '../../dom/utils/dom';
 import {
   type DOMSelectionPoints,
   type DOMSelectionRecord,
@@ -227,7 +229,10 @@ export class SelectionClaims {
   }
 
   private anchoredHere(selection: TreeSelection) {
-    return isPoints(selection) && this.editable.contains(selection.anchor[0]);
+    return (
+      isPoints(selection) &&
+      containsShadowAware(this.editable, selection.anchor[0])
+    );
   }
 
   private get notesChanges() {
@@ -235,9 +240,7 @@ export class SelectionClaims {
   }
 
   private get focusedHolder() {
-    const active = this.tree.activeElement;
-
-    return !!active && this.editable.contains(active) && holdsCaret(this.view);
+    return isFocusInsideElement(this.editable) && holdsCaret(this.view);
   }
 
   private attachNote() {

@@ -29,7 +29,7 @@ import {
   setEditorDOMRootElement,
   supportsDOMBeforeInput,
 } from '../../dom/internal';
-import { isDOMHTMLElement } from '../../dom/utils/dom';
+import { containsShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
 import { clearDragSession } from '../../dom/utils/drag-session';
 import { publishDropIndicator } from '../../dom/utils/drop-indicator';
 import {
@@ -40,7 +40,6 @@ import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { profilePliteReactDuration } from '../render-profiler';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits } from './editing-kernel';
-import { isInteractiveInternalTarget } from './input-controller';
 import {
   clearEditablePendingNativeTextInputRepair,
   type DOMInputRepairTarget,
@@ -54,6 +53,7 @@ import {
   type RepairDOMInput,
   setEditablePendingNativeTextInputRepair,
 } from './input-state';
+import { isInteractiveEditableTarget } from './interaction-owner';
 import { getNativeTextInsertDelta } from './native-text-input-delta';
 import {
   failInvariant,
@@ -1353,7 +1353,7 @@ export const useEditableDOMInputHandler = ({
       profilePliteReactDuration('dom-input-total', () => {
         const nativeInput = event as InputEvent;
 
-        if (isInteractiveInternalTarget(editor, event.target)) {
+        if (isInteractiveEditableTarget(editor, event.target)) {
           return;
         }
 
@@ -1620,7 +1620,7 @@ export const useEditableReactBeforeInputHandler = ({
 }) =>
   useCallback(
     (event: React.InputEvent<HTMLDivElement>) => {
-      if (isInteractiveInternalTarget(editor, event.target)) {
+      if (isInteractiveEditableTarget(editor, event.target)) {
         event.stopPropagation();
         return;
       }
@@ -1712,7 +1712,7 @@ export const useEditableFocusHandler = ({
   useCallback(
     (event: FocusEvent<HTMLDivElement>) => {
       // React portals bubble through this view without belonging to its DOM.
-      if (!event.currentTarget.contains(event.target)) return;
+      if (!containsShadowAware(event.currentTarget, event.target)) return;
 
       handleFocus(event);
     },
@@ -1726,7 +1726,9 @@ export const useEditableMouseHandler = ({
 }) =>
   useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      if (!event.currentTarget.contains(event.target as Node)) return;
+      if (!containsShadowAware(event.currentTarget, event.target as Node)) {
+        return;
+      }
 
       handleMouse(event);
     },

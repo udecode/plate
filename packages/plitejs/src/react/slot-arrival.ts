@@ -30,7 +30,10 @@ import {
 } from '../core/view-carets';
 import type { ViewPresentation } from '../core/view-presentation';
 import { containsShadowAware } from '../dom';
-import { focusedElementOnPage } from '../dom/plugin/dom-root-runtime';
+import {
+  focusedElementOnPage,
+  isInactivePageFocus,
+} from '../dom/plugin/dom-root-runtime';
 import { getViewPresentation } from '../editor-runtime-view';
 import type { ContentRootInstanceHop } from './context';
 import { findMountedEditableDOMRuntime } from './editable/editable-dom-runtime';
@@ -768,11 +771,10 @@ export const createSlotArrivalHost = (
       if (focusView) {
         const editable = focusView.api.dom.editable();
         const active = editable ? focusedElementOnPage(editable) : null;
-        const ownerDoc = editable?.ownerDocument ?? null;
         const focusMovedOutside =
+          !!editable &&
           !!active &&
-          active !== ownerDoc?.body &&
-          active !== ownerDoc?.documentElement &&
+          !isInactivePageFocus(editable, active) &&
           !isTargetOwnedByPresentation(presentation, active);
 
         pending.focusInstanceKey = null;

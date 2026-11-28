@@ -39,7 +39,9 @@ import { resolvePliteNodePath } from '../../dom/plugin/dom-node-path';
 import {
   canWriteDOMSelection,
   clearEditableDOMSelection,
+  focusedElementOnPage,
   isElementFocused,
+  isFocusInsideElement,
   isInactivePageFocus,
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
@@ -62,7 +64,6 @@ import {
   executeEditableSelectionExport,
   isEditableOutsideFocusBoundarySettling,
   isEditableModelSelectionPreferred,
-  isInteractiveInternalTarget,
   isNativeDraggableTarget,
   isSelectionInEditorView,
   type SelectionChangeOrigin,
@@ -75,6 +76,7 @@ import {
   isEditableSelectionExportActive,
   isSelectionHeldForPendingImport,
 } from './input-state';
+import { isInteractiveEditableTarget } from './interaction-owner';
 import {
   isVoid as editorIsVoid,
   above as editorAbove,
@@ -193,14 +195,9 @@ export const applyEditableBlur = ({
     // activeSelectionExport outlives the DOM selection write on a timer, so a
     // blur in that window is the write's own only while focus stays inside.
     (isEditableSelectionExportActive(state) &&
-      [
-        event.relatedTarget,
-        (event.currentTarget.getRootNode() as Document | ShadowRoot)
-          .activeElement,
-      ].some(
-        (target) =>
-          isDOMNode(target) && containsShadowAware(event.currentTarget, target)
-      )) ||
+      ((isDOMNode(event.relatedTarget) &&
+        containsShadowAware(event.currentTarget, event.relatedTarget)) ||
+        isFocusInsideElement(event.currentTarget))) ||
     !ReactEditor.hasSelectableTarget(editor, event.target) ||
     isReactEventHandled({ event, handler: onBlur })
   ) {
@@ -214,7 +211,7 @@ export const applyEditableBlur = ({
   const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
   const el = ReactEditor.editable(editor);
 
-  if (!root || !el || state.latestElement === root.activeElement) {
+  if (!root || !el || state.latestElement === focusedElementOnPage(el)) {
     return;
   }
 
@@ -309,12 +306,12 @@ export const applyEditableFocus = ({
   // can go to them. In Firefox, this must be prevented because it
   // results in issues with keyboard navigation. (2017/03/30)
   if (isGeckoDOMHost(event) && event.target !== el) {
-    state.latestElement = root.activeElement;
+    state.latestElement = focusedElementOnPage(el);
     el.focus();
     return false;
   }
 
-  state.latestElement = root.activeElement;
+  state.latestElement = focusedElementOnPage(el);
   IS_FOCUSED.set(editor, true);
   setEditorFocused(editor, true);
   return true;
@@ -335,7 +332,7 @@ export const applyEditableClick = ({
   onClick?: EditableMouseHandler;
   readOnly: boolean;
 }) => {
-  if (isInteractiveInternalTarget(editor, event.target)) {
+  if (isInteractiveEditableTarget(editor, event.target)) {
     setEditableModelSelectionPreference({
       inputController,
       preferModelSelection: true,
@@ -508,7 +505,7 @@ export const applyEditableMouseDown = ({
     inputController.state.activeIntent = null;
   }
 
-  if (isInteractiveInternalTarget(editor, event.target)) {
+  if (isInteractiveEditableTarget(editor, event.target)) {
     setEditableModelSelectionPreference({
       inputController,
       preferModelSelection: true,
@@ -1278,16 +1275,22 @@ export const useEditableSelectionReconciler = ({
       return undefined;
     }
 
-    if (isInteractiveInternalTarget(editor, root.activeElement)) {
+    const editorElementForActiveTarget = rootRef.current;
+
+    if (
+      !editorElementForActiveTarget ||
+      isInteractiveEditableTarget(
+        editor,
+        focusedElementOnPage(editorElementForActiveTarget)
+      )
+    ) {
       return undefined;
     }
 
-    const editorElementForActiveTarget = rootRef.current;
     if (
-      !editorElementForActiveTarget ||
-      (skipFocus
+      skipFocus
         ? !isElementFocused(editorElementForActiveTarget)
-        : !canWriteDOMSelection(editorElementForActiveTarget, editor))
+        : !canWriteDOMSelection(editorElementForActiveTarget, editor)
     ) {
       return undefined;
     }

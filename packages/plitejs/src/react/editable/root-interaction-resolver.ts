@@ -1,7 +1,14 @@
 import type { Range } from '../..';
 import { resolveDOMTargetView } from '../../dom/internal';
-import { isDOMElement, isDOMHTMLElement, isDOMNode } from '../../dom/utils/dom';
+import {
+  closestShadowAware,
+  containsShadowAware,
+  isDOMElement,
+  isDOMHTMLElement,
+  isDOMNode,
+} from '../../dom/utils/dom';
 import { MAIN_ROOT_KEY } from '../root-key';
+import { getExternalTextHostOwner } from './interaction-owner';
 
 const INTERACTIVE_CHROME_TARGET = [
   'button',
@@ -82,7 +89,11 @@ const eventTargetToElement = (target: EventTarget | null): Element | null => {
     (target.nodeType === target.TEXT_NODE ||
       target.nodeType === target.CDATA_SECTION_NODE)
   ) {
-    return target.parentElement;
+    if (target.parentElement) return target.parentElement;
+
+    const parent = target.parentNode;
+
+    return parent && 'host' in parent ? (parent as ShadowRoot).host : null;
   }
 
   return null;
@@ -93,18 +104,18 @@ const hasClosestWithin = (
   target: Element,
   selector: string
 ) => {
-  const match = target.closest(selector);
+  const match = closestShadowAware(target, selector);
 
-  return isDOMElement(match) && currentTarget.contains(match);
+  return isDOMElement(match) && containsShadowAware(currentTarget, match);
 };
 
 const findEditableRootTarget = (
   currentTarget: HTMLElement,
   target: Element
 ): HTMLElement | null => {
-  const match = target.closest(EDITABLE_ROOT_TARGET);
+  const match = closestShadowAware(target, EDITABLE_ROOT_TARGET);
 
-  if (isDOMHTMLElement(match) && currentTarget.contains(match)) {
+  if (isDOMHTMLElement(match) && containsShadowAware(currentTarget, match)) {
     return match;
   }
 
@@ -147,8 +158,14 @@ export const resolveRootInteractionTarget = ({
 }): RootInteractionTarget => {
   const element = eventTargetToElement(target);
 
-  if (!element || !currentTarget.contains(element)) {
+  if (!element || !containsShadowAware(currentTarget, element)) {
     return { kind: 'external' };
+  }
+
+  const external = getExternalTextHostOwner(target);
+
+  if (external && containsShadowAware(currentTarget, external.host)) {
+    return { kind: 'interactive-descendant', target: element };
   }
 
   const editableRoot = findEditableRootTarget(currentTarget, element);
@@ -199,15 +216,15 @@ export const resolveRootInteractionTarget = ({
       return { kind: 'interactive-descendant', target: element };
     }
 
-    const nonEditableHost = element.closest('[contenteditable]');
+    const nonEditableHost = closestShadowAware(element, '[contenteditable]');
 
     if (
       nonEditableHost &&
       nonEditableHost !== currentTarget &&
-      currentTarget.contains(nonEditableHost) &&
+      containsShadowAware(currentTarget, nonEditableHost) &&
       nonEditableHost.getAttribute('contenteditable')?.toLowerCase() ===
         'false' &&
-      !element.closest('[data-editor-void="true"]') &&
+      !closestShadowAware(element, '[data-editor-void="true"]') &&
       !nonEditableHost.hasAttribute('data-editor-node')
     ) {
       return { kind: 'interactive-descendant', target: element };

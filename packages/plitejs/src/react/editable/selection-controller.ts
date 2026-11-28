@@ -123,8 +123,8 @@ import {
   setEditableSelectionOrigin,
 } from './input-state';
 import {
+  classifyEditableTarget,
   findNestedEditable,
-  getEditableInteractionOwner,
   getExternalTextHostOwner,
   isCopyChainContentCurrent,
   markCopyChainUsed,
@@ -1489,13 +1489,15 @@ export const applyEditableDOMSelectionChange = ({
     return;
   }
 
-  const { activeElement } = root;
+  const activeElement = focusedElementOnPage(editorElement);
   const domSelection = getSelection(root);
 
   if (
-    getExternalTextHostOwner(activeElement) ||
-    getExternalTextHostOwner(domSelection?.anchorNode ?? null) ||
-    getExternalTextHostOwner(domSelection?.focusNode ?? null)
+    getExternalTextHostOwner(activeElement)?.owner.root() === editorElement ||
+    getExternalTextHostOwner(domSelection?.anchorNode ?? null)?.owner.root() ===
+      editorElement ||
+    getExternalTextHostOwner(domSelection?.focusNode ?? null)?.owner.root() ===
+      editorElement
   ) {
     return;
   }
@@ -2517,7 +2519,7 @@ export const syncEditableDOMSelectionToEditor = ({
     let pressed = false;
     const notePress = (event: PointerEvent) => {
       pressed ||=
-        getEditableInteractionOwner(editorElement, event.target) === 'editor';
+        classifyEditableTarget(editorElement, event.target).kind === 'editor';
     };
 
     editorElement.addEventListener('pointerdown', notePress, true);

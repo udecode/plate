@@ -776,14 +776,20 @@ const focusedElementOf = (
 
 export const focusedElementOnPage = (node: Node) => {
   let extraShadowRoots: Map<Element, ShadowRoot> | undefined;
-  const element = asElement(node);
+  const addShadow = (shadowRoot: ShadowRoot) => {
+    if (!shadowRootOf(shadowRoot.host)) {
+      extraShadowRoots ??= new Map();
+      extraShadowRoots.set(shadowRoot.host, shadowRoot);
+    }
+  };
+  const element =
+    'host' in node && node.nodeType === node.DOCUMENT_FRAGMENT_NODE
+      ? (addShadow(node as ShadowRoot), (node as ShadowRoot).host)
+      : asElement(node);
 
   if (element) {
     for (const shadowRoot of shadowRootsAbove(element)) {
-      if (!shadowRootOf(shadowRoot.host)) {
-        extraShadowRoots ??= new Map();
-        extraShadowRoots.set(shadowRoot.host, shadowRoot);
-      }
+      addShadow(shadowRoot);
     }
   }
 
@@ -791,6 +797,22 @@ export const focusedElementOnPage = (node: Node) => {
     pageOf(node.ownerDocument ?? (node as Document)),
     extraShadowRoots
   );
+};
+
+export const isFocusInsideElement = (container: Element): boolean => {
+  let current: Element | null = focusedElementOnPage(container);
+
+  while (current) {
+    if (current === container || containsShadowAware(container, current)) {
+      return true;
+    }
+
+    const frame = current.ownerDocument.defaultView?.frameElement ?? null;
+
+    current = frame;
+  }
+
+  return false;
 };
 
 export type RootBoundaryEventInfo = Readonly<{

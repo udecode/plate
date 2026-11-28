@@ -21,15 +21,13 @@ import {
   mapSelectionSourceToKernelState,
   recordEditableKernelTrace,
 } from './editing-kernel';
-import {
-  type classifyKeyboardIntent,
-  isInteractiveInternalTarget,
-} from './input-controller';
+import type { classifyKeyboardIntent } from './input-controller';
 import {
   type EditableInputController,
   getSelectionChangeOrigin,
   getSelectionSource,
 } from './input-state';
+import { isInteractiveEditableTarget } from './interaction-owner';
 import { readRuntimeSelection } from './runtime-selection-state';
 
 type RuntimeKernelIntent = ReturnType<typeof classifyKeyboardIntent>;
@@ -50,7 +48,7 @@ export const useRuntimeKernelTraceEngine = ({
 
   const getKernelEventTargetOwner = useCallback(
     (target: EventTarget | null): EditableEventTargetOwner =>
-      isInteractiveInternalTarget(editor, target)
+      isInteractiveEditableTarget(editor, target)
         ? 'internal-control'
         : ReactEditor.hasEditableTarget(editor, target)
           ? 'editor'

@@ -8,7 +8,7 @@ import {
   focusedElementOnPage,
   isInactivePageFocus,
 } from '../../dom/plugin/dom-root-runtime';
-import { containsShadowAware } from '../../dom/utils/dom';
+import { closestShadowAware, containsShadowAware } from '../../dom/utils/dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { writePliteViewSelection } from '../view-selection';
@@ -18,7 +18,7 @@ import {
 } from './editable-dom-runtime';
 import type { EditableInputController } from './input-controller';
 import { setEditableSelectionOrigin } from './input-state';
-import { getEditableInteractionOwner } from './interaction-owner';
+import { classifyEditableTarget } from './interaction-owner';
 import { INTERACTIVE_CONTROL_TARGET_SELECTOR } from './root-interaction-resolver';
 import {
   dispatchCommand,
@@ -91,7 +91,10 @@ export const isEditableControlTarget = (
   const element = isDOMElement(target)
     ? target
     : isDOMText(target)
-      ? target.parentElement
+      ? (target.parentElement ??
+        (target.parentNode && 'host' in target.parentNode
+          ? (target.parentNode as ShadowRoot).host
+          : null))
       : null;
 
   if (!element) return false;
@@ -101,7 +104,10 @@ export const isEditableControlTarget = (
 
   if (!root) return false;
 
-  const refused = element.closest(INTERACTIVE_CONTROL_TARGET_SELECTOR);
+  const refused = closestShadowAware(
+    element,
+    INTERACTIVE_CONTROL_TARGET_SELECTOR
+  );
 
   return !!refused && refused !== root && containsShadowAware(root, refused);
 };
@@ -210,11 +216,11 @@ export const isOwnEditableContentTarget = (
   editorElement: HTMLElement,
   target: EventTarget | null
 ): boolean => {
-  const owner = getEditableInteractionOwner(editorElement, target);
+  const { kind } = classifyEditableTarget(editorElement, target);
 
-  if (!target || (owner !== 'editor' && owner !== 'chrome')) return false;
+  if (!target || (kind !== 'editor' && kind !== 'chrome')) return false;
   if (isEditableControlTarget(target, editorElement)) return false;
-  if (owner === 'editor') return true;
+  if (kind === 'editor') return true;
 
   return (
     resolveEditableVoidClickTarget(editor, target) !== null ||

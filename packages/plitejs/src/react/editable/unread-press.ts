@@ -1,10 +1,10 @@
 import { lazyRootOf } from '../../core/change/lazy-root';
 import { getPlacementGeneration } from '../../core/view-carets';
 import type { DOMPhaseScheduler } from '../../dom/internal';
-import { getSelection } from '../../dom/utils/dom';
+import { readEditableDOMSelectionPoints } from '../../dom/plugin/dom-root-runtime';
+import { containsShadowAware, getSelection } from '../../dom/utils/dom';
 import {
   type DOMSelectionPoints,
-  readDOMSelectionPoints,
   sameDOMSelectionPoints,
 } from '../../dom/utils/selection-writes';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -107,11 +107,15 @@ export class UnreadPress {
     const root = this.root();
     const selection =
       root && getSelection(root.getRootNode() as Document | ShadowRoot);
-    const points = selection && readDOMSelectionPoints(selection);
+    const points =
+      root && selection
+        ? readEditableDOMSelectionPoints(root, selection)
+        : null;
 
     return points &&
-      root.contains(points.anchor[0]) &&
-      root.contains(points.focus[0])
+      root &&
+      containsShadowAware(root, points.anchor[0]) &&
+      containsShadowAware(root, points.focus[0])
       ? points
       : null;
   }

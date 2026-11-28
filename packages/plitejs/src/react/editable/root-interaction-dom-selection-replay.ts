@@ -1,61 +1,73 @@
 import { getSelection } from '../../dom';
 import { isGeckoDOMHost } from '../../dom/internal';
-import { writeEditableDOMSelection } from '../../dom/plugin/dom-root-runtime';
+import {
+  readEditableDOMSelectionPoints,
+  writeEditableDOMSelection,
+} from '../../dom/plugin/dom-root-runtime';
+import { containsShadowAware } from '../../dom/utils/dom';
 import {
   type DOMSelectionPoints,
   readDOMSelectionRange,
 } from '../../dom/utils/selection-writes';
 
-export const hasExpandedDOMSelectionInTarget = (target: HTMLElement) => {
-  const rootNode = target.getRootNode() as Document | ShadowRoot;
-  const selection = getSelection(rootNode);
-
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-    return false;
-  }
-
-  const { anchorNode, focusNode } = selection;
-
-  return (
-    !!anchorNode &&
-    !!focusNode &&
-    target.contains(anchorNode) &&
-    target.contains(focusNode)
-  );
-};
-
-export const getExpandedDOMSelectionInTarget = (
+const readExpandedSelectionPointsInTarget = (
   target: HTMLElement
 ): DOMSelectionPoints | null => {
   const rootNode = target.getRootNode() as Document | ShadowRoot;
   const selection = getSelection(rootNode);
 
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+  if (!selection) {
     return null;
   }
 
-  const { anchorNode, focusNode } = selection;
+  const inShadowRoot = rootNode.nodeType === rootNode.DOCUMENT_FRAGMENT_NODE;
+
+  if (!inShadowRoot && (selection.rangeCount === 0 || selection.isCollapsed)) {
+    return null;
+  }
+
+  const points: DOMSelectionPoints | null = inShadowRoot
+    ? readEditableDOMSelectionPoints(target, selection)
+    : selection.anchorNode && selection.focusNode
+      ? {
+          anchor: [selection.anchorNode, selection.anchorOffset],
+          focus: [selection.focusNode, selection.focusOffset],
+        }
+      : null;
 
   if (
-    !anchorNode ||
-    !focusNode ||
-    !target.contains(anchorNode) ||
-    !target.contains(focusNode)
+    !points ||
+    (points.anchor[0] === points.focus[0] &&
+      points.anchor[1] === points.focus[1])
   ) {
     return null;
   }
 
-  return {
-    anchor: [anchorNode, selection.anchorOffset],
-    focus: [focusNode, selection.focusOffset],
-  };
+  if (
+    !containsShadowAware(target, points.anchor[0]) ||
+    !containsShadowAware(target, points.focus[0])
+  ) {
+    return null;
+  }
+
+  return points;
 };
+
+export const hasExpandedDOMSelectionInTarget = (target: HTMLElement) =>
+  readExpandedSelectionPointsInTarget(target) !== null;
+
+export const getExpandedDOMSelectionInTarget = (
+  target: HTMLElement
+): DOMSelectionPoints | null => readExpandedSelectionPointsInTarget(target);
 
 export const restoreDOMSelectionInTarget = (
   target: HTMLElement,
   points: DOMSelectionPoints
 ) => {
-  if (!target.contains(points.anchor[0]) || !target.contains(points.focus[0])) {
+  if (
+    !containsShadowAware(target, points.anchor[0]) ||
+    !containsShadowAware(target, points.focus[0])
+  ) {
     return false;
   }
 

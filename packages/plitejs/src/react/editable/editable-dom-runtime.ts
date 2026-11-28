@@ -120,7 +120,6 @@ import { ExternalTextRuntime } from './external-text-runtime';
 import {
   createEditableInputController,
   createEditableInputControllerState,
-  isInteractiveInternalTarget,
   setEditableComposingState,
 } from './input-controller';
 import {
@@ -143,7 +142,10 @@ import {
   setEditableCompositionSelectionSource,
   transitionToNativeMove,
 } from './input-state';
-import { getEditableInteractionOwner } from './interaction-owner';
+import {
+  classifyEditableTarget,
+  type EditableTarget,
+} from './interaction-owner';
 import type { DeferredMutation } from './model-input-strategy';
 import {
   type HistoryGateScope,
@@ -2163,30 +2165,25 @@ export class EditableDOMRuntime {
 
     if (!this.connected || !node || this.nativeInputListenersCleanup) return;
 
-    const takesViewCaret = (
-      owner: ReturnType<typeof getEditableInteractionOwner>
-    ) =>
-      owner !== 'nested-editor' &&
+    const takesViewCaret = (kind: EditableTarget['kind']) =>
+      (kind === 'editor' || kind === 'chrome') &&
       !this.webKitProbeActive.current &&
       activateViewCaret(this.editorValue);
     let compositionTookViewCaret = false;
     // A composition takes the view's caret before the input method writes,
     // because moving the caret after it writes reverts its text.
     const handleCompositionStart = (event: CompositionEvent) => {
-      const owner = getEditableInteractionOwner(node, event.target);
+      const { kind } = classifyEditableTarget(node, event.target);
 
       this.pressFence.cancel();
-      compositionTookViewCaret =
-        owner !== 'external-text' && takesViewCaret(owner);
+      compositionTookViewCaret = takesViewCaret(kind);
     };
     const handleBeforeInput = (event: InputEvent) => {
-      const owner = getEditableInteractionOwner(node, event.target);
+      const { kind } = classifyEditableTarget(node, event.target);
 
-      if (owner === 'external-text') return;
+      if (kind === 'external-text') return;
       if (
-        this.state.isComposing
-          ? compositionTookViewCaret
-          : takesViewCaret(owner)
+        this.state.isComposing ? compositionTookViewCaret : takesViewCaret(kind)
       ) {
         setEditableModelSelectionPreference({
           inputController: this.inputController,
@@ -2199,7 +2196,7 @@ export class EditableDOMRuntime {
       this.nativeInputHandlers.beforeInput?.(event);
     };
     const handleInput = (event: Event) => {
-      if (getEditableInteractionOwner(node, event.target) === 'external-text') {
+      if (classifyEditableTarget(node, event.target).kind === 'external-text') {
         return;
       }
       if (
@@ -2218,13 +2215,18 @@ export class EditableDOMRuntime {
       event: PointerEvent,
       { inRoot, target }: { inRoot: boolean; target: EventTarget | null }
     ) => {
+      const { kind } = classifyEditableTarget(node, target);
+      const isInteractiveTarget =
+        kind === 'external-text' ||
+        kind === 'nested-editor' ||
+        kind === 'control' ||
+        kind === 'chrome-ignore';
+
       this.unreadPress.pointerDown(
-        inRoot &&
-          this.readOnlyValue &&
-          getEditableInteractionOwner(node, target) === 'editor'
+        inRoot && this.readOnlyValue && kind === 'editor'
       );
       if (inRoot) {
-        if (!isInteractiveInternalTarget(this.editorValue, target)) {
+        if (!isInteractiveTarget) {
           recordEditableUserGesture(this.inputController, this.editorValue);
         }
         this.beginMousePress();
@@ -2233,17 +2235,14 @@ export class EditableDOMRuntime {
         this.pointerSelectionEndHandler &&
         event.pointerType === 'mouse' &&
         event.button === 0 &&
-        getEditableInteractionOwner(node, target) === 'editor' &&
-        !isInteractiveInternalTarget(this.editorValue, target)
+        kind === 'editor'
       ) {
         this.pressFence.open();
       } else {
         this.pressFence.cancel();
       }
       this.nonMousePressHeld =
-        event.pointerType !== 'mouse' &&
-        inRoot &&
-        !isInteractiveInternalTarget(this.editorValue, target);
+        event.pointerType !== 'mouse' && inRoot && !isInteractiveTarget;
       this.nonMousePressStartSelection = this.nonMousePressHeld
         ? readEditableDOMSelectionPoints(
             node,
@@ -2270,7 +2269,7 @@ export class EditableDOMRuntime {
     const clearNodeSelectionDOMRangeOnKeyUp = (event: KeyboardEvent) => {
       if (
         !isElementFocused(node) ||
-        getEditableInteractionOwner(node, event.target) !== 'editor' ||
+        classifyEditableTarget(node, event.target).kind !== 'editor' ||
         !SelectionApi.isNode(readRuntimeSelection(this.editorValue))
       ) {
         return;

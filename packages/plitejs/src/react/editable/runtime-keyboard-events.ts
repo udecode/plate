@@ -34,7 +34,6 @@ import {
 } from './editable-dom-runtime';
 import { prepareEditableKeyDownKernel } from './editing-kernel';
 import {
-  isInteractiveInternalTarget,
   isNativeTextControlTarget,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
@@ -50,6 +49,7 @@ import {
 import {
   findNestedEditable,
   getExternalTextHostOwner,
+  isInteractiveEditableTarget,
   type NestedEditable,
 } from './interaction-owner';
 import { applyEditableKeyDown } from './keyboard-input-strategy';
@@ -318,7 +318,7 @@ export const useRuntimeKeyboardEvents = ({
         event.key === 'Escape' ||
         MODIFIER_ONLY_KEYS.has(event.key) ||
         inputController.state.isComposing ||
-        isInteractiveInternalTarget(editor, event.target)
+        isInteractiveEditableTarget(editor, event.target)
       ) {
         return;
       }
@@ -459,7 +459,7 @@ export const useRuntimeKeyboardEvents = ({
         !modelOwnsContentRootVerticalMove &&
         !modelOwnsPlainVerticalDocumentBoundary &&
         isVerticalArrowKey &&
-        !isInteractiveInternalTarget(editor, event.target) &&
+        !isInteractiveEditableTarget(editor, event.target) &&
         (nativeMountedVerticalShift ||
           isNativeVerticalKeyFastPathFullyMounted({
             viewportRuntime,

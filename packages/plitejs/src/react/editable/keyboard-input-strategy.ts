@@ -78,7 +78,6 @@ import {
   type EditableInputController,
   type EditableRepairRequest,
   isImeKeyDown,
-  isInteractiveInternalTarget,
   isNamedInputMethodKey,
   isNativeTextControlTarget,
   setEditableModelSelectionPreference,
@@ -87,7 +86,11 @@ import {
   beginEditableSelectionUpdate,
   endEditableSelectionUpdate,
 } from './input-state';
-import { findNestedEditable, type NestedEditable } from './interaction-owner';
+import {
+  findNestedEditable,
+  isInteractiveEditableTarget,
+  type NestedEditable,
+} from './interaction-owner';
 import {
   applyEditableCommand,
   applyModelOwnedTextInput,
@@ -487,7 +490,7 @@ export const applyEditableKeyDown = ({
     ? findNestedEditable(editorElement, event.target)
     : null;
 
-  if (isInteractiveInternalTarget(editor, event.target)) {
+  if (isInteractiveEditableTarget(editor, event.target)) {
     const { nativeEvent } = event;
 
     if (isImeKeyDown(nativeEvent)) {

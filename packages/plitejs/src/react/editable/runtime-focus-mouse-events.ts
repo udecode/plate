@@ -22,9 +22,7 @@ import { readPliteViewSelection } from '../view-selection';
 import { findMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableFocusMouseKernel } from './editing-kernel';
 import {
-  isInteractiveInternalTarget,
   isNativeDraggableTarget,
-  isNativeInternalControlTarget,
   setEditableModelSelectionPreference,
 } from './input-controller';
 import {
@@ -38,7 +36,11 @@ import {
   isSelectionHeldForPendingImport,
   recordEditableUserGesture,
 } from './input-state';
-import { findSelectionNestedEditable } from './interaction-owner';
+import {
+  classifyEditorEditableTarget,
+  findSelectionNestedEditable,
+  isInteractiveEditableTarget,
+} from './interaction-owner';
 import type { EditableEventRuntime } from './runtime-event-engine';
 import { readRuntimeSelection } from './runtime-selection-state';
 import {
@@ -115,7 +117,7 @@ export const useRuntimeFocusMouseEvents = ({
 
   const markNativePointerFocus = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      nativePointerFocusRef.current = !isInteractiveInternalTarget(
+      nativePointerFocusRef.current = !isInteractiveEditableTarget(
         editor,
         getEditableEventTarget(event)
       );
@@ -152,8 +154,12 @@ export const useRuntimeFocusMouseEvents = ({
         isDOMNode(relatedTarget) &&
         ReactEditor.hasDOMNode(editor, relatedTarget);
 
+      const blurKind = classifyEditorEditableTarget(editor, event.target).kind;
+
       if (
-        isNativeInternalControlTarget(editor, event.target) &&
+        (blurKind === 'external-text' ||
+          blurKind === 'control' ||
+          blurKind === 'chrome-ignore') &&
         !isPointerFocus(event)
       ) {
         nativeInternalFocusRef.current = false;
@@ -162,7 +168,7 @@ export const useRuntimeFocusMouseEvents = ({
         if (
           relatedTarget == null ||
           (movingWithinEditor &&
-            !isInteractiveInternalTarget(editor, relatedTarget))
+            !isInteractiveEditableTarget(editor, relatedTarget))
         ) {
           syncDOMSelectionToEditor();
         }
@@ -221,7 +227,13 @@ export const useRuntimeFocusMouseEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
-      if (isNativeInternalControlTarget(editor, event.target)) {
+      const focusTarget = classifyEditorEditableTarget(editor, event.target);
+
+      if (
+        focusTarget.kind === 'external-text' ||
+        focusTarget.kind === 'control' ||
+        focusTarget.kind === 'chrome-ignore'
+      ) {
         setEditableModelSelectionPreference({
           inputController,
           preferModelSelection: true,
@@ -232,13 +244,8 @@ export const useRuntimeFocusMouseEvents = ({
         return;
       }
 
-      if (
-        nativeInternalFocusRef.current &&
-        !isPointerFocus(event) &&
-        isInteractiveInternalTarget(editor, event.target)
-      ) {
+      if (focusTarget.kind === 'nested-editor') {
         nativeInternalFocusRef.current = false;
-        syncDOMSelectionToEditor();
         publishFocusState();
         return;
       }
@@ -349,7 +356,6 @@ export const useRuntimeFocusMouseEvents = ({
       editor,
       domPhaseScheduler,
       inputController,
-      isPointerFocus,
       onFocus,
       publishFocusState,
       readOnly,
@@ -422,11 +428,11 @@ export const useRuntimeFocusMouseEvents = ({
       markNativePointerFocus(event);
       const target = getEditableEventTarget(event);
 
-      if (!isInteractiveInternalTarget(editor, target)) {
+      if (!isInteractiveEditableTarget(editor, target)) {
         recordEditableUserGesture(inputController, editor);
       }
 
-      if (readOnly || isInteractiveInternalTarget(editor, target)) {
+      if (readOnly || isInteractiveEditableTarget(editor, target)) {
         return;
       }
 
@@ -479,7 +485,7 @@ export const useRuntimeFocusMouseEvents = ({
         inputController,
       });
       markNativePointerFocus(event);
-      if (!isInteractiveInternalTarget(editor, getEditableEventTarget(event))) {
+      if (!isInteractiveEditableTarget(editor, getEditableEventTarget(event))) {
         recordEditableUserGesture(inputController, editor);
       }
       trace.recordKernelEventTrace({
@@ -523,7 +529,7 @@ export const useRuntimeFocusMouseEvents = ({
         return;
       }
 
-      if (isInteractiveInternalTarget(editor, getEditableEventTarget(event))) {
+      if (isInteractiveEditableTarget(editor, getEditableEventTarget(event))) {
         onMouseUp?.(event);
         return;
       }

@@ -64,10 +64,8 @@ import {
 } from '../view-selection';
 import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits, type EditableCommand } from './editing-kernel';
-import {
-  type EditableRepairRequest,
-  isInteractiveInternalTarget,
-} from './input-controller';
+import type { EditableRepairRequest } from './input-controller';
+import { isInteractiveEditableTarget } from './interaction-owner';
 import { applyEditableCommand } from './mutation-controller';
 import { resolvePlacedDropPoint } from './placed-drag';
 import { writeProjectedViewSelectionClipboardData } from './projected-clipboard';
@@ -195,7 +193,7 @@ const shouldHandleEditorDragEvent = ({
   !isDragEventHandled({ event, handler }) &&
   // A block drag over a control resolves against the block that holds it;
   // other drags yield to the control.
-  (blockDrag || !isInteractiveInternalTarget(editor, event.target));
+  (blockDrag || !isInteractiveEditableTarget(editor, event.target));
 
 const resolveDragTarget = (editor: ReactRuntimeEditor, target: EventTarget) => {
   if (!isDOMNode(target)) {

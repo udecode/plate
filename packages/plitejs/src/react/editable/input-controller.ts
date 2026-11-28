@@ -19,7 +19,6 @@ import {
   getLineBoundaryKeyboardMove,
   IS_COMPOSING,
 } from '../../dom/internal';
-import { isDOMHTMLElement } from '../../dom/utils/dom';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { isSelectAllHotkey } from '../viewport-commands';
 import {
@@ -32,8 +31,8 @@ import {
   setEditableCompositionSelectionSource,
 } from './input-state';
 import {
-  findNestedEditable,
   getExternalTextHostOwner,
+  isInteractiveEditableTarget,
 } from './interaction-owner';
 import { setEditorComposing } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
@@ -124,54 +123,6 @@ export const getDocumentBoundaryKeyboardMove = (
   return null;
 };
 
-const getEditorDOMElement = (editor: ReactRuntimeEditor) => {
-  const node = ReactEditor.editable(editor);
-
-  return isDOMHTMLElement(node) ? node : null;
-};
-
-export const isInteractiveInternalTarget = (
-  editor: ReactRuntimeEditor,
-  target: EventTarget | null
-) => {
-  const external = getExternalTextHostOwner(target);
-  if (
-    external &&
-    findDOMRootRuntime(external.host)?.editor.api === editor.api
-  ) {
-    return true;
-  }
-  const editorElement = getEditorDOMElement(editor);
-
-  if (!editorElement) {
-    return false;
-  }
-
-  if (findNestedEditable(editorElement, target)) {
-    return true;
-  }
-
-  const element = isDOMElement(target)
-    ? target
-    : isDOMText(target)
-      ? target.parentElement
-      : null;
-
-  if (!element) {
-    return false;
-  }
-
-  const control = element.closest(
-    'input, textarea, select, button, [role="button"], [data-editor="true"], [data-editor-root-chrome-ignore="true"]'
-  );
-
-  return (
-    isDOMHTMLElement(control) &&
-    control !== editorElement &&
-    ReactEditor.hasDOMNode(editor, control)
-  );
-};
-
 const TEXT_INPUT_TYPES = new Set([
   'email',
   'number',
@@ -203,40 +154,6 @@ export const isNativeDraggableTarget = (
   const draggable = element?.closest('[draggable="true"]');
 
   return Boolean(draggable && ReactEditor.hasDOMNode(editor, draggable));
-};
-
-export const isNativeInternalControlTarget = (
-  editor: ReactRuntimeEditor,
-  target: EventTarget | null
-) => {
-  const external = getExternalTextHostOwner(target);
-  if (
-    external &&
-    findDOMRootRuntime(external.host)?.editor.api === editor.api
-  ) {
-    return true;
-  }
-  const editorElement = getEditorDOMElement(editor);
-  const element = isDOMElement(target)
-    ? target
-    : isDOMText(target)
-      ? target.parentElement
-      : null;
-
-  if (!editorElement || !element) {
-    return false;
-  }
-
-  const control = element.closest(
-    'input, textarea, select, button, [role="button"], [data-editor-root-chrome-ignore="true"]'
-  );
-
-  return (
-    isDOMHTMLElement(control) &&
-    control !== editorElement &&
-    ReactEditor.hasDOMNode(editor, control) &&
-    !ReactEditor.hasEditableTarget(editor, control)
-  );
 };
 
 const isPlainTextKeyboardIntent = (event: KeyboardEvent) =>
@@ -331,7 +248,7 @@ export const classifyKeyboardIntent = ({
     return 'composition';
   }
 
-  const internalTarget = isInteractiveInternalTarget(editor, event.target);
+  const internalTarget = isInteractiveEditableTarget(editor, event.target);
 
   if (
     (Hotkeys.isUndo(nativeEvent) || Hotkeys.isRedo(nativeEvent)) &&
@@ -429,7 +346,7 @@ export const classifyKeyboardIntent = ({
 export const classifyBeforeInputIntent = ({
   editor,
   event,
-  internalTarget = isInteractiveInternalTarget(editor, event.target),
+  internalTarget = isInteractiveEditableTarget(editor, event.target),
 }: {
   editor: ReactRuntimeEditor;
   event: InputEvent;
@@ -454,7 +371,7 @@ export const classifyClipboardIntent = ({
   editor: ReactRuntimeEditor;
   event: ReactClipboardEvent<HTMLDivElement> | ReactDragEvent<HTMLDivElement>;
 }): InputIntent => {
-  if (isInteractiveInternalTarget(editor, event.target)) {
+  if (isInteractiveEditableTarget(editor, event.target)) {
     return 'internal-control';
   }
 
@@ -468,7 +385,7 @@ export const classifyCompositionIntent = ({
   editor: ReactRuntimeEditor;
   event: ReactCompositionEvent<HTMLDivElement>;
 }): InputIntent => {
-  if (isInteractiveInternalTarget(editor, event.target)) {
+  if (isInteractiveEditableTarget(editor, event.target)) {
     return 'internal-control';
   }
 
