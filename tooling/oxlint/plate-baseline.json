@@ -220,9 +220,6 @@
   "plate/no-raised-test-timeout": {},
   "plate/no-relative-plite-source": {},
   "plate/no-resolved-point-equals": {
-    "packages/plitejs/src/dom/plugin/dom-editor.ts": [
-      "PointApi.equals(point, next) &&"
-    ],
     "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
       "if (point && PointApi.equals(point, caret)) clearAfterInsertCaret(editor);"
     ],
