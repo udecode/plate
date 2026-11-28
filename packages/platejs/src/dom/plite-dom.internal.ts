@@ -11,7 +11,6 @@ export {
   isHotkey,
   readDOMSelectionRange,
   usesAppleDOMHotkeys,
-  writeDOMFragmentData,
   writeDOMSelection,
 } from 'plitejs/dom';
 

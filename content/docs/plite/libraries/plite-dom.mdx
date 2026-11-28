@@ -14,7 +14,7 @@ Framework runtimes usually call the DOM bridge through installed editor APIs.
 
 ```ts
 editor.api.dom.focus();
-editor.api.dom.clipboard.insertTextData(dataTransfer);
+editor.api.dom.clipboard.insertData(dataTransfer);
 ```
 
 Use direct public imports from `plitejs/dom` for framework integration
@@ -86,7 +86,6 @@ import {
   isDOMNode,
   isDOMSelection,
   isDOMText,
-  isPlainTextOnlyPaste,
   isTrackedMutation,
   normalizeDOMPoint,
 } from "plitejs/dom";
@@ -239,9 +238,8 @@ spans and inline styles stay, except the style a decoration paints on the text.
 
 ## Public type groups
 
-DOM bridge types include `DOMApi`, `DOMClipboardApi`,
-`DOMClipboardInsertDataHandler`, `DOMEditorOptions`, `ScrollIntoViewOptions`,
-and `ScrollIntoViewTarget`.
+DOM bridge types include `DOMApi`, `DOMClipboardApi`, `DOMEditorOptions`,
+`ScrollIntoViewOptions`, and `ScrollIntoViewTarget`.
 
 DOM coverage types include `DOMCoverageSession`, `DOMCoverageBoundary`,
 `DOMCoverageSelectionPolicy`, and `DOMCoveragePointResult`. Use these when a
@@ -251,8 +249,8 @@ DOM primitive type names include `DOMNode`, `DOMElement`, `DOMText`, `DOMPoint`,
 `DOMRange`, `DOMStaticRange`, and `DOMSelection`.
 
 DataTransfer types include `DataTransferFormat`, `DataTransferDecodeContext`,
-`DataTransferEncodeContext`, `DataTransferSnapshot`,
-`DataTransferSchemaClaim`, and `DataTransferFormatPhase`.
+`DataTransferEncodeContext`, `DataTransferSnapshot`, and
+`DataTransferSchemaClaim`.
 
 Hotkey and diff helper types include `HotkeySpec`, `HotkeyPlatform`,
 `HotkeyMatchOptions`, `KeyboardEventLike`, `StringDiff`, and `TextDiff`.

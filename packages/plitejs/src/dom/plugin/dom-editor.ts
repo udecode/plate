@@ -113,8 +113,6 @@ import {
   type ClipboardSliceWrite,
   cutDOMClipboard,
   insertDOMData,
-  insertDOMFragmentData,
-  insertDOMTextData,
   readDOMClipboardSlice,
   writeDOMClipboardSlice,
   writeDOMSelectionData,
@@ -509,16 +507,6 @@ export interface DOMClipboardApi<V extends Value = Value> {
    */
   insertData: (data: DataTransfer) => boolean | undefined;
 
-  /**
-   * Insert fragment data from a `DataTransfer` into the editor.
-   */
-  insertFragmentData: (data: DataTransfer) => boolean | undefined;
-
-  /**
-   * Insert text data from a `DataTransfer` into the editor.
-   */
-  insertTextData: (data: DataTransfer) => boolean | undefined;
-
   /** Read an exact editor slice and distinguish absence from invalid data. */
   readSlice: (
     data: Pick<DataTransfer, 'getData' | 'types'>
@@ -562,32 +550,11 @@ export class DOMResolutionError extends Error {
   }
 }
 
-export type DOMClipboardInsertDataHandler<
-  V extends Value = Value,
-  TPlugins extends readonly unknown[] = readonly [],
-> = (editor: DOMEditor<V, TPlugins>, data: DataTransfer) => boolean;
-
 export interface DOMEditorClipboardInterface {
   /**
    * Insert data from a `DataTransfer` into the editor.
    */
   insertData: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    data: DataTransfer
-  ) => boolean | undefined;
-
-  /**
-   * Insert fragment data from a `DataTransfer` into the editor.
-   */
-  insertFragmentData: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    data: DataTransfer
-  ) => boolean | undefined;
-
-  /**
-   * Insert text data from a `DataTransfer` into the editor.
-   */
-  insertTextData: <V extends Value, TPlugins extends readonly unknown[]>(
     editor: DOMEditor<V, TPlugins>,
     data: DataTransfer
   ) => boolean | undefined;
@@ -2361,10 +2328,6 @@ const DOMEditorImpl: DOMEditorInterface = {
   clipboard: {
     insertData: (editor, data) => insertDOMData(editor, data),
 
-    insertFragmentData: (editor, data) => insertDOMFragmentData(editor, data),
-
-    insertTextData: (editor, data) => insertDOMTextData(editor, data),
-
     writeSelection: (editor, data) => {
       writeDOMSelectionData(editor, data);
     },
@@ -3934,14 +3897,6 @@ export const createDOMEditorCapability = <
       insertData: (data: DataTransfer) =>
         runClipboardInsert(data, (nextData) =>
           DOMEditor.clipboard.insertData(editor, nextData)
-        ),
-      insertFragmentData: (data: DataTransfer) =>
-        runClipboardInsert(data, (nextData) =>
-          DOMEditor.clipboard.insertFragmentData(editor, nextData)
-        ),
-      insertTextData: (data: DataTransfer) =>
-        runClipboardInsert(data, (nextData) =>
-          DOMEditor.clipboard.insertTextData(editor, nextData)
         ),
       readSlice: (data: Pick<DataTransfer, 'getData' | 'types'>) =>
         readDOMClipboardSlice(editor, data),

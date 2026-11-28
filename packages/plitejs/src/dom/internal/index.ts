@@ -8,7 +8,12 @@ export {
   readDOMFragmentData,
   setDOMClipboardFormatKey,
   writeDOMDataTransferFragment,
+  writeDOMFragmentData,
+  writeDOMRangeData,
+  type DOMFragmentDataHtml,
+  type DOMFragmentDataPayload,
 } from '../plugin/dom-clipboard-runtime';
+export { isPlainTextOnlyPaste } from '../utils/dom';
 export type {
   DOMCoverageBoundary,
   DOMCoverageBoundaryAnchor,

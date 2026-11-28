@@ -13,12 +13,7 @@ import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import { endCutSession } from '../../core/moved-anchors';
 import { hasNonWritableAt } from '../../core/non-writable';
 import { checkTransfer } from '../../core/transfer';
-import {
-  isDOMElement,
-  isDOMNode,
-  isDOMText,
-  isPlainTextOnlyPaste,
-} from '../../dom';
+import { isDOMElement, isDOMNode, isDOMText } from '../../dom';
 import {
   type DOMCoverageSession,
   domCommands,
@@ -26,6 +21,7 @@ import {
   getPliteStringDocumentOffset,
   getPliteStringEdgeOffset,
   getPliteTextHostStrings,
+  isPlainTextOnlyPaste,
   isWebKitDOMHost,
   scheduleEditorDOMPhase,
   supportsDOMBeforeInput,

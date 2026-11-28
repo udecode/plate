@@ -8896,7 +8896,6 @@
       "dependsOn": [
         "plitejs#source-hash:partition:authored",
         "plitejs#source-hash:partition:core",
-        "plitejs#source-hash:partition:dom",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:authored",
         "source-hash:partition:column",

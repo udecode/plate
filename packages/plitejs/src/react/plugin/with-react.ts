@@ -37,12 +37,8 @@ import {
 } from '../editable/typed-text';
 import type { ReactRuntimeEditor } from './react-editor';
 
-type AnyDOMPlugin = DOMPlugin | DOMPlugin<false> | DOMPlugin<boolean>;
-
 /** Options for installing React over one exact DOM plugin descriptor. */
-export interface ReactPluginOptions<
-  TDOMPlugin extends AnyDOMPlugin = AnyDOMPlugin,
-> {
+export interface ReactPluginOptions<TDOMPlugin extends DOMPlugin = DOMPlugin> {
   /** DOM plugin owned by this React bridge. */
   dom: TDOMPlugin;
 }
@@ -83,7 +79,7 @@ const createReactApi = (editor: AnyEditor): ReactApi =>
       subscribeTypedText(editor as ReactRuntimeEditor, listener),
   });
 
-const createReactPlugin = <const TDOMPlugin extends AnyDOMPlugin>(
+const createReactPlugin = <const TDOMPlugin extends DOMPlugin>(
   domPlugin: TDOMPlugin
 ) =>
   definePlugin('react', {
@@ -102,14 +98,15 @@ const createReactPlugin = <const TDOMPlugin extends AnyDOMPlugin>(
   });
 
 /** React plugin backed by one exact DOM dependency. */
-export type ReactPlugin<TDOMPlugin extends AnyDOMPlugin = DOMPlugin> =
-  ReturnType<typeof createReactPlugin<TDOMPlugin>>;
+export type ReactPlugin<TDOMPlugin extends DOMPlugin = DOMPlugin> = ReturnType<
+  typeof createReactPlugin<TDOMPlugin>
+>;
 
 /**
  * Installs the DOM bridge and exposes React focus, read-only, and composition
  * APIs through the editor plugin system.
  */
-export const react = <const TDOMPlugin extends AnyDOMPlugin>({
+export const react = <const TDOMPlugin extends DOMPlugin>({
   dom: domPlugin,
 }: ReactPluginOptions<TDOMPlugin>): ReactPlugin<TDOMPlugin> =>
   createReactPlugin(domPlugin);
@@ -128,10 +125,9 @@ type EditorBase<
 export type Editor<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
-> = Omit<EditorBase<V, TPlugins>, 'api' | 'update'> & {
+> = Omit<EditorBase<V, TPlugins>, 'api'> & {
   readonly api: EditorBase<V, TPlugins>['api'] &
     DOMPluginTypes['api'] & { react: ReactApi; transfer: TransferApi };
-  update: EditorBase<V, TPlugins>['update'] & DOMPluginTypes['update'];
 };
 
 /** React-only editor context value used by lower-level provider internals. */

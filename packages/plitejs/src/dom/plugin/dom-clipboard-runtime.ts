@@ -70,7 +70,6 @@ import {
 import { resolveLastEditorWindow } from '../utils/weak-maps';
 import {
   createDataTransferTransactionSpec,
-  insertDataTransfer,
   recordDataTransferOutcome,
   sliceAddsContent,
   writeDataTransferFragment,
@@ -1030,30 +1029,6 @@ export const writeDOMClipboardSlice = <V extends Value>(
     data.setData(format, value);
   });
 };
-
-export const insertDOMFragmentData = <V extends Value>(
-  editor: DOMEditor<V>,
-  data: DataTransfer
-): boolean | undefined => {
-  const slice = readDOMFragmentData(editor, data);
-
-  return dispatchPaste(
-    editor,
-    () => readClipboardCut(data),
-    () =>
-      slice
-        ? landPaste(editor, () =>
-            dispatchCommand(editor, editorCommands.replaceSlice, { slice })
-          )
-        : false
-  );
-};
-
-export const insertDOMTextData = <V extends Value>(
-  editor: DOMEditor<V>,
-  data: DataTransfer
-): boolean | undefined =>
-  insertDataTransfer(editor, data, { mimeType: 'text/plain' });
 
 const generateClipboardCutId = () =>
   // randomUUID exists only on secure origins; getRandomValues everywhere.

@@ -81,7 +81,6 @@ export {
   fragment,
   getCollabEffects,
   getPluginRegistry,
-  getFragment,
   getLastCommit,
   getPathByNodeKey,
   getNodeKey,
@@ -148,7 +147,6 @@ export type {
 } from '../core/command-registry';
 export { createDetachedContentSlice } from '../core/content-slice';
 export {
-  containsEndMatter,
   findEndMatterLandingIndex,
   splitTopLevelEndMatter,
 } from '../core/slice-end-matter';
@@ -325,7 +323,6 @@ export {
   getEditorStateView,
   getEditorUpdateRoot,
   getEditorNodeKeyForNode,
-  fitSliceChildren,
   fitSlicePlacements,
   getLiveNode as getEditorLiveNode,
   getLiveText as getEditorLiveText,
@@ -363,8 +360,6 @@ export {
 export type {
   EditorViewStateFacts,
   ElementPropertyWrite,
-  InternalSliceChildrenTarget,
-  InternalSlicePlacement,
   SharedViewStateSubscription,
 } from '../core/public-state';
 export { projectRangeInSnapshot } from '../range-projection';

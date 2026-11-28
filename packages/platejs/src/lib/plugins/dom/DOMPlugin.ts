@@ -57,14 +57,11 @@ export type AutoScrollUpdate<TTx extends object = {}> = (
   tx: EditorUpdateTransaction & TTx
 ) => void;
 
-type AutoScrollPluginUpdate = {
+export type DomPluginUpdate = {
   autoScroll: TxDeclaredMethod<
     (fn: AutoScrollUpdate, options?: AutoScrollOptions) => void
   >;
 };
-
-export type DomPluginUpdate = AutoScrollPluginUpdate &
-  Pick<DOMClipboardApi, 'insertData'>;
 
 export type DomApi = AutoScrollApi &
   RuntimeDomApi & {
@@ -173,7 +170,7 @@ export const DOMPlugin = definePlugin('dom', {
       editor.api.dom.scrollIntoView(target, scrollOptions);
     },
   },
-  update: ({ editor, store, tx }): AutoScrollPluginUpdate => ({
+  update: ({ editor, store, tx }): DomPluginUpdate => ({
     autoScroll: txLocate(false, (fn, options) => {
       const previousState = store.get();
       const prevAutoScroll = AUTO_SCROLL.get(editor) ?? false;

@@ -33,7 +33,6 @@ export type {
   DOMVisualPoint,
   DOMVisualPointOptions,
   DOMClipboardApi,
-  DOMClipboardInsertDataHandler,
   ScrollIntoViewOptions,
   ScrollIntoViewTarget,
   ScrollMargin,
@@ -45,15 +44,10 @@ export { dom } from './plugin/with-dom';
 export type {
   ClipboardSliceRead,
   ClipboardSliceWrite,
-  DOMFragmentDataHtml,
-  DOMFragmentDataPayload,
 } from './plugin/dom-clipboard-runtime';
 export {
   cleanDOMClipboardContents,
   domCommands,
-  getDOMClipboardFormatKey,
-  writeDOMFragmentData,
-  writeDOMRangeData,
 } from './plugin/dom-clipboard-runtime';
 export {
   dataTransferFormats,
@@ -65,7 +59,6 @@ export type {
   DataTransferFormat,
   DataTransferDecodeContext,
   DataTransferDiagnostic,
-  DataTransferFormatPhase,
   DataTransferSchemaClaim,
   DataTransferEncodeContext,
 } from './plugin/data-transfer-format';
@@ -104,7 +97,6 @@ export {
   isDOMNode,
   isDOMSelection,
   isDOMText,
-  isPlainTextOnlyPaste,
   normalizeDOMPoint,
 } from './utils/dom';
 

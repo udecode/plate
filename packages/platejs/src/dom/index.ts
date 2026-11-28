@@ -32,7 +32,6 @@ export type {
   DataTransferFormat,
   DataTransferDecodeContext,
   DataTransferDiagnostic,
-  DataTransferFormatPhase,
   DataTransferSchemaClaim,
   DataTransferEncodeContext,
   DataTransferSnapshot,

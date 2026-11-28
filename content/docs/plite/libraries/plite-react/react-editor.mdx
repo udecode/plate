@@ -317,16 +317,6 @@ The default command path tries an internal Plite slice for the editor's
 configured `clipboardFormatKey`, then registered DataTransfer formats, then
 plain text. A refused format ends the paste; no later format runs.
 
-#### `editor.api.dom.clipboard.insertFragmentData(data: DataTransfer): boolean | undefined`
-
-Insert Plite fragment data from a `DataTransfer`. Returns `true` when fragment
-content was inserted and `undefined` when the editor refuses the update.
-
-#### `editor.api.dom.clipboard.insertTextData(data: DataTransfer): boolean | undefined`
-
-Insert plain text data from a `DataTransfer`. Returns `true` when text content
-was inserted and `undefined` when the editor refuses the update.
-
 #### `editor.api.dom.clipboard.readSlice(data: Pick<DataTransfer, 'getData' | 'types'>): ClipboardSliceRead`
 
 Read one exact Plite slice. The result distinguishes absent data, invalid MIME

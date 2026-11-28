@@ -1769,7 +1769,7 @@
           "kind": "type",
           "name": "DomPluginUpdate",
           "runtime": false,
-          "signature": "type DomPluginUpdate = AutoScrollPluginUpdate & Pick<DOMClipboardApi, 'insertData'>;",
+          "signature": "type DomPluginUpdate = {\n  autoScroll: TxDeclaredMethod<(fn: AutoScrollUpdate, options?: AutoScrollOptions) => void>;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -12896,17 +12896,6 @@
             "V extends Value = Value"
           ]
         },
-        "platejs/dom:DataTransferFormatPhase": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/dom",
-          "kind": "type",
-          "name": "DataTransferFormatPhase",
-          "runtime": false,
-          "signature": "type DataTransferFormatPhase = 'accept' | 'decode' | 'encode';",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/dom:dataTransferFormats": {
           "aliases": [],
           "documentation": "Install one or more DataTransfer formats as a named editor plugin.",
@@ -12958,7 +12947,7 @@
           "kind": "interface",
           "name": "DOMClipboardApi",
           "runtime": false,
-          "signature": "interface DOMClipboardApi<V extends Value = Value> {\n  /**\n   * Write the current selection (or `options.at`) to the system clipboard with\n   * a cut marker, then remove the target in one transaction and arm moved\n   * anchors so a subsequent paste preserves tracked anchors. Returns `false`\n   * without mutating when the view is read-only, the target is non-writable,\n   * the clipboard write fails, or the document changes while waiting.\n   */\n  cut: (options?: Readonly<{\n    at?: readonly NodeKey[] | NodeSelection | Range$1;\n  }>) => Promise<boolean>;\n  /**\n   * Insert data from a `DataTransfer` into the editor.\n   */\n  insertData: (data: DataTransfer) => boolean | undefined;\n  /**\n   * Insert fragment data from a `DataTransfer` into the editor.\n   */\n  insertFragmentData: (data: DataTransfer) => boolean | undefined;\n  /**\n   * Insert text data from a `DataTransfer` into the editor.\n   */\n  insertTextData: (data: DataTransfer) => boolean | undefined;\n  /** Read an exact editor slice and distinguish absence from invalid data. */\n  readSlice: (data: Pick<DataTransfer, 'getData' | 'types'>) => ClipboardSliceRead<V>;\n  /**\n   * Write the current selection to a `DataTransfer`.\n   */\n  writeSelection: (data: Pick<DataTransfer, 'getData' | 'setData'>) => void;\n  /** Write one exact editor slice plus optional DataTransfer formats. */\n  writeSlice: (data: Pick<DataTransfer, 'getData' | 'setData'>, payload: ClipboardSliceWrite<V>) => void;\n}",
+          "signature": "interface DOMClipboardApi<V extends Value = Value> {\n  /**\n   * Write the current selection (or `options.at`) to the system clipboard with\n   * a cut marker, then remove the target in one transaction and arm moved\n   * anchors so a subsequent paste preserves tracked anchors. Returns `false`\n   * without mutating when the view is read-only, the target is non-writable,\n   * the clipboard write fails, or the document changes while waiting.\n   */\n  cut: (options?: Readonly<{\n    at?: readonly NodeKey[] | NodeSelection | Range$1;\n  }>) => Promise<boolean>;\n  /**\n   * Insert data from a `DataTransfer` into the editor.\n   */\n  insertData: (data: DataTransfer) => boolean | undefined;\n  /** Read an exact editor slice and distinguish absence from invalid data. */\n  readSlice: (data: Pick<DataTransfer, 'getData' | 'types'>) => ClipboardSliceRead<V>;\n  /**\n   * Write the current selection to a `DataTransfer`.\n   */\n  writeSelection: (data: Pick<DataTransfer, 'getData' | 'setData'>) => void;\n  /** Write one exact editor slice plus optional DataTransfer formats. */\n  writeSlice: (data: Pick<DataTransfer, 'getData' | 'setData'>, payload: ClipboardSliceWrite<V>) => void;\n}",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -18588,7 +18577,7 @@
           "kind": "type",
           "name": "DomPluginUpdate",
           "runtime": false,
-          "signature": "type DomPluginUpdate = AutoScrollPluginUpdate & Pick<DOMClipboardApi, 'insertData'>;",
+          "signature": "type DomPluginUpdate = {\n  autoScroll: TxDeclaredMethod<(fn: AutoScrollUpdate, options?: AutoScrollOptions) => void>;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -23673,7 +23662,7 @@
           "kind": "const",
           "name": "NavigationFeedbackPlugin",
           "runtime": true,
-          "signature": "NavigationFeedbackPlugin: Plugin<Readonly<{\n  readonly name: \"navigation\";\n  readonly initialState: {\n    readonly duration: number;\n  };\n  readonly api: {\n    /** Flash one live element in this mounted view without changing the document or selection. */\n    flashTarget: ({ key, attributes, duration }: NavigationFlashTargetOptions) => boolean;\n    /** Clear this mounted view's feedback, returning whether a target was active. */\n    clear: () => boolean;\n  };\n  readonly dependencies: readonly [PluginReference$1<\"dom\"> & PluginDependency<Readonly<{\n    name: \"dom\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", AutoScrollApi & DOMApi & {\n    clipboard: DOMClipboardApi;\n  }>> & Readonly<Record<\"update\", {\n    autoScroll: TxDeclaredMethod<(fn: AutoScrollUpdate, options?: AutoScrollOptions) => void>;\n  } & Pick<DOMClipboardApi<Value>, \"insertData\">>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly activate: true;\n    readonly on: true;\n    readonly initialState: {\n      readonly clipboardFormatKey: string | null;\n      readonly scrollMode: ScrollMode;\n      readonly scrollChanges: {\n        readonly properties?: boolean | undefined;\n        readonly structure?: boolean | undefined;\n        readonly text?: boolean | undefined;\n      };\n      readonly scrollOptions: boolean | {\n        readonly behavior?: ScrollBehavior;\n        readonly block?: ScrollLogicalPosition;\n        readonly boundary?: Element | ((parent: Element) => boolean) | null;\n        readonly inline?: ScrollLogicalPosition;\n        readonly scrollMargin?: ScrollMargin;\n        readonly scrollMode?: 'always' | 'if-needed';\n        readonly skipOverflowHiddenElements?: boolean;\n      };\n    };\n    readonly name: \"dom\";\n    readonly api: AutoScrollApi & DOMApi & {\n      clipboard: DOMClipboardApi;\n    };\n    readonly update: {\n      autoScroll: TxDeclaredMethod<(fn: AutoScrollUpdate, options?: AutoScrollOptions) => void>;\n    } & Pick<DOMClipboardApi<Value>, \"insertData\">;\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly render: true;\n}>>",
+          "signature": "NavigationFeedbackPlugin: Plugin<Readonly<{\n  readonly name: \"navigation\";\n  readonly initialState: {\n    readonly duration: number;\n  };\n  readonly api: {\n    /** Flash one live element in this mounted view without changing the document or selection. */\n    flashTarget: ({ key, attributes, duration }: NavigationFlashTargetOptions) => boolean;\n    /** Clear this mounted view's feedback, returning whether a target was active. */\n    clear: () => boolean;\n  };\n  readonly dependencies: readonly [PluginReference$1<\"dom\"> & PluginDependency<Readonly<{\n    name: \"dom\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", AutoScrollApi & DOMApi & {\n    clipboard: DOMClipboardApi;\n  }>> & Readonly<Record<\"update\", DomPluginUpdate>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly activate: true;\n    readonly on: true;\n    readonly initialState: {\n      readonly clipboardFormatKey: string | null;\n      readonly scrollMode: ScrollMode;\n      readonly scrollChanges: {\n        readonly properties?: boolean | undefined;\n        readonly structure?: boolean | undefined;\n        readonly text?: boolean | undefined;\n      };\n      readonly scrollOptions: boolean | {\n        readonly behavior?: ScrollBehavior;\n        readonly block?: ScrollLogicalPosition;\n        readonly boundary?: Element | ((parent: Element) => boolean) | null;\n        readonly inline?: ScrollLogicalPosition;\n        readonly scrollMargin?: ScrollMargin;\n        readonly scrollMode?: 'always' | 'if-needed';\n        readonly skipOverflowHiddenElements?: boolean;\n      };\n    };\n    readonly update: DomPluginUpdate;\n    readonly name: \"dom\";\n    readonly api: AutoScrollApi & DOMApi & {\n      clipboard: DOMClipboardApi;\n    };\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly render: true;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -25827,7 +25816,7 @@
           "kind": "const",
           "name": "react",
           "runtime": true,
-          "signature": "react: <const TDOMPlugin extends AnyDOMPlugin>({ dom: domPlugin }: ReactPluginOptions<TDOMPlugin>) => ReactPlugin$1<TDOMPlugin>",
+          "signature": "react: <const TDOMPlugin extends DOMPlugin>({ dom: domPlugin }: ReactPluginOptions<TDOMPlugin>) => ReactPlugin$1<TDOMPlugin>",
           "source": null,
           "typeParameters": []
         },
@@ -25849,10 +25838,10 @@
           "kind": "interface",
           "name": "ReactPluginOptions",
           "runtime": false,
-          "signature": "interface ReactPluginOptions<TDOMPlugin extends AnyDOMPlugin = AnyDOMPlugin> {\n  /** DOM plugin owned by this React bridge. */\n  dom: TDOMPlugin;\n}",
+          "signature": "interface ReactPluginOptions<TDOMPlugin extends DOMPlugin = DOMPlugin> {\n  /** DOM plugin owned by this React bridge. */\n  dom: TDOMPlugin;\n}",
           "source": null,
           "typeParameters": [
-            "TDOMPlugin extends AnyDOMPlugin = AnyDOMPlugin"
+            "TDOMPlugin extends DOMPlugin = DOMPlugin"
           ]
         },
         "platejs/react:ReactUpdatePolicy": {
@@ -26225,10 +26214,10 @@
           "kind": "type",
           "name": "RuntimeReactPlugin",
           "runtime": false,
-          "signature": "type ReactPlugin$1<TDOMPlugin extends AnyDOMPlugin = DOMPlugin> = ReturnType<typeof createReactPlugin<TDOMPlugin>>;",
+          "signature": "type ReactPlugin$1<TDOMPlugin extends DOMPlugin = DOMPlugin> = ReturnType<typeof createReactPlugin<TDOMPlugin>>;",
           "source": null,
           "typeParameters": [
-            "TDOMPlugin extends AnyDOMPlugin = DOMPlugin"
+            "TDOMPlugin extends DOMPlugin = DOMPlugin"
           ]
         },
         "platejs/react:schema": {

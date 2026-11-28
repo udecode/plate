@@ -174,8 +174,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'AuthoredPlugin in platejs/authored is a runtime plugin value; use typeof AuthoredPlugin for its type.',
   'plitejs/dom#CAN_USE_DOM':
     'Check typeof window !== "undefined" directly instead of importing CAN_USE_DOM from plitejs/dom.',
-  'plitejs/dom#DOMClipboardInsertDataHandler':
-    'DOMClipboardInsertDataHandler is a Plite DOM clipboard type not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverage':
     'DOMCoverage is a Plite low-level DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageBoundary':
@@ -210,10 +208,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMEditorOptions':
     'Pass clipboardFormatKey directly on platejs/react createEditor/useCreateEditor options.',
-  'plitejs/dom#DOMFragmentDataHtml':
-    'DOMFragmentDataHtml is a Plite DOM clipboard type not re-exported by platejs/dom.',
-  'plitejs/dom#DOMFragmentDataPayload':
-    'DOMFragmentDataPayload is a Plite DOM clipboard type not re-exported by platejs/dom.',
   'plitejs/dom#DOMPlugin':
     'Plate installs DOM support automatically in platejs/react; remove DOMPlugin references.',
   'plitejs/dom#DOMPluginTypes':
@@ -242,8 +236,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'Use isHotkey from platejs/dom or plugin shortcuts instead of createCompiledHotkeyMatcher.',
   'plitejs/dom#getActiveElement':
     'getActiveElement is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#getDOMClipboardFormatKey':
-    'getDOMClipboardFormatKey is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#getDefaultView':
     'getDefaultView is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#getEditorDOMRoot':
@@ -278,8 +270,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'isLeaf from plitejs/dom checks a DOM marker attribute; not re-exported by platejs/dom.',
   'plitejs/dom#isNode':
     'isNode from plitejs/dom checks a DOM marker attribute (not NodeApi.isNode); not re-exported by platejs/dom.',
-  'plitejs/dom#isPlainTextOnlyPaste':
-    'isPlainTextOnlyPaste is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#isString':
     'isString from plitejs/dom checks a DOM marker attribute; not re-exported by platejs/dom.',
   'plitejs/dom#isText':
@@ -306,10 +296,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'targetRange is a Plite DOM text-diff helper not re-exported by platejs/dom.',
   'plitejs/dom#verifyDiffState':
     'verifyDiffState is a Plite DOM text-diff helper not re-exported by platejs/dom.',
-  'plitejs/dom#writeDOMFragmentData':
-    'writeDOMFragmentData is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#writeDOMRangeData':
-    'writeDOMRangeData is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#writeDOMSelection':
     'writeDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/history#HistoryPlugin':

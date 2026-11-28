@@ -424,16 +424,6 @@ DataTransfer formats, then plain text. A format that returns `null`, or whose
 slice does not fit, lets the next format try. An empty slice ends the paste
 with nothing inserted.
 
-#### `editor.api.dom.clipboard.insertFragmentData(data: DataTransfer): boolean | undefined`
-
-Insert editor fragment data from a `DataTransfer`. Returns `true` when fragment
-content was inserted and `undefined` when the editor refuses the update.
-
-#### `editor.api.dom.clipboard.insertTextData(data: DataTransfer): boolean | undefined`
-
-Insert plain text data from a `DataTransfer`. Returns `true` when text content
-was inserted and `undefined` when the editor refuses the update.
-
 #### `editor.api.dom.clipboard.readSlice(data: Pick<DataTransfer, 'getData' | 'types'>): ClipboardSliceRead`
 
 Read one exact editor slice. The result distinguishes absent data, invalid MIME

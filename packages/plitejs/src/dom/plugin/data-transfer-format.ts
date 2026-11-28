@@ -46,7 +46,6 @@ import {
 import { MAIN_ROOT_KEY, toPublicRoot } from '../../core/public-root';
 import {
   afterActiveTransactionEnds,
-  applyTransactionSpec,
   attachTransactionSpecAfterCommit,
   getActiveEditorTransaction,
   getEditorStateView,
@@ -1257,29 +1256,6 @@ export const createDataTransferTransactionSpec = <V extends Value>(
   return recordDataTransferOutcome(editor, false, {
     diagnostics: selectDataTransferDiagnostics(attempts, null),
   });
-};
-
-export const insertDataTransfer = <V extends Value>(
-  editor: Editor<V, any>,
-  dataTransfer: DataTransfer,
-  options?: Readonly<{ mimeType?: string }>
-) => {
-  const spec = createDataTransferTransactionSpec(editor, dataTransfer, options);
-
-  if (spec === false) return false;
-  const transaction = getActiveEditorTransaction(editor);
-
-  if (!transaction) {
-    return editor.update({ tags: 'paste' }, () => {
-      applyTransactionSpec(editor, spec);
-
-      return true;
-    });
-  }
-
-  applyTransactionSpec(editor, spec);
-
-  return true;
 };
 
 /** Serialize a model fragment through configuration-ordered formats. */

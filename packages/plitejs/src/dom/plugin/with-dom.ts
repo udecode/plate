@@ -5,7 +5,6 @@ import {
   type PluginApiFactoryContext,
   type EditorTransactionChangeContext,
   LocationApi,
-  txLocate,
   type Editor as EditorType,
 } from '../..';
 import {
@@ -109,14 +108,6 @@ const handleDOMTransactionChange = (
 
 export interface DOMEditorOptions {
   /**
-   * Expose DOM clipboard insertion through
-   * `editor.api.dom.clipboard.insertData`.
-   *
-   * Set to `false` when a host package owns clipboard parsing and fallback
-   * insertion.
-   */
-  clipboard?: false;
-  /**
    * Bare `DataTransfer` subtype for Plite's internal fragment payload.
    *
    * Plite writes and reads `application/${clipboardFormatKey}`.
@@ -124,53 +115,30 @@ export interface DOMEditorOptions {
   clipboardFormatKey?: string;
 }
 
-export type DOMPluginTypes<TClipboard extends boolean = true> = {
+export type DOMPluginTypes = {
   api: {
-    dom: DOMApi &
-      ([TClipboard] extends [true]
-        ? { clipboard: DOMClipboardApi }
-        : { clipboard?: never });
+    dom: DOMApi & { clipboard: DOMClipboardApi };
   };
-} & ([TClipboard] extends [true]
-  ? { update: { dom: Pick<DOMClipboardApi, 'insertData'> } }
-  : Record<never, never>);
-
-type DOMPluginApi = DOMApi & {
-  clipboard?: DOMClipboardApi;
 };
 
-type DOMPluginDefinition<TClipboard extends boolean> = {
+type DOMPluginApi = DOMApi & {
+  clipboard: DOMClipboardApi;
+};
+
+type DOMPluginDefinition = {
   activate: true;
-  api: DOMPluginTypes<TClipboard>['api']['dom'];
+  api: DOMPluginTypes['api']['dom'];
   name: 'dom';
   on: true;
-} & ([TClipboard] extends [true]
-  ? { update: Pick<DOMClipboardApi, 'insertData'> }
-  : Record<never, never>);
+};
 
 /** Editor plugin installed by `dom()`. */
-export type DOMPlugin<TClipboard extends boolean = true> = Plugin<
-  DOMPluginDefinition<TClipboard>
->;
+export type DOMPlugin = Plugin<DOMPluginDefinition>;
 
 /** Install DOM clipboard, selection, focus, and node-resolution behavior. */
-export function dom(
-  options: DOMEditorOptions & { clipboard: false }
-): DOMPlugin<false>;
-export function dom(
-  options?: Omit<DOMEditorOptions, 'clipboard'> & { clipboard?: never }
-): DOMPlugin;
-export function dom(options: DOMEditorOptions): DOMPlugin<boolean>;
-export function dom(
-  options: DOMEditorOptions = {}
-): DOMPlugin | DOMPlugin<false> | DOMPlugin<boolean> {
-  const createApi = ({ editor }: PluginApiFactoryContext) => {
-    const { clipboard, ...domApi } = createDOMEditorCapability(editor);
-    return Object.freeze({
-      ...domApi,
-      ...(options.clipboard === false ? {} : { clipboard }),
-    }) as DOMPluginApi;
-  };
+export function dom(options: DOMEditorOptions = {}): DOMPlugin {
+  const createApi = ({ editor }: PluginApiFactoryContext): DOMPluginApi =>
+    Object.freeze(createDOMEditorCapability(editor));
 
   const plugin = definePlugin('dom', {
     activate(context) {
@@ -213,21 +181,17 @@ export function dom(
       }
     },
     api: createApi,
-    ...(options.clipboard === false
-      ? {}
-      : {
-          commands: ({ around }) => [
-            around(domCommands.insertData, ({ next, state }) => {
-              const result = next();
+    commands: ({ around }) => [
+      around(domCommands.insertData, ({ next, state }) => {
+        const result = next();
 
-              return result === false
-                ? false
-                : state.transaction.extend(result, (tx) => {
-                    tx.tags.add('paste');
-                  });
-            }),
-          ],
-        }),
+        return result === false
+          ? false
+          : state.transaction.extend(result, (tx) => {
+              tx.tags.add('paste');
+            });
+      }),
+    ],
     on: {
       commit({ commit, editor }) {
         handleDOMCommit(editor, commit);
@@ -236,16 +200,7 @@ export function dom(
         handleDOMTransactionChange(context.editor, context);
       },
     },
-    ...(options.clipboard === false
-      ? {}
-      : {
-          update: ({ tx }) => ({
-            insertData: txLocate(false, (data: DataTransfer) =>
-              tx.command(domCommands.insertData, data)
-            ),
-          }),
-        }),
   });
 
-  return plugin as unknown as DOMPlugin<boolean>;
+  return plugin as unknown as DOMPlugin;
 }
