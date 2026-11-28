@@ -6,6 +6,7 @@ import {
   type Element,
   type RootKey,
 } from '../../../core';
+import { isTextBlockElement } from '../../../internal/plugin/pluginFormatOperation';
 import type {
   MarkdownMappingDiagnosticInput,
   MarkdownOmittedPropertyInput,
@@ -152,14 +153,7 @@ export const decodeListMarkdown = <TChild extends MdastListChild>({
       return withAllowedProperties(block, properties);
     }
 
-    const behavior = schemaView.element(block.type)?.behavior;
-    const textBlock =
-      behavior !== undefined &&
-      !behavior.object &&
-      !behavior.void &&
-      block.children.every((child) => TextApi.isText(child) || isInline(child));
-
-    if (textBlock) {
+    if (isTextBlockElement(block, schemaView)) {
       reportOnce(`item:${block.type}`, {
         action: 'replaced',
         kind: 'element',

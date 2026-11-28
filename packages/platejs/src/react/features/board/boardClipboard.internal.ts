@@ -72,7 +72,9 @@ export const attachBoardClipboard = (
     if (link) return [link];
 
     const html = data.getData('text/html');
-    const parsed = html ? editor.api.html.parseSlice(html) : undefined;
+    const parsed = html
+      ? editor.api.html.parseSlice(html, { lossPolicy: 'allow' })
+      : undefined;
 
     if (!parsed?.ok) return undefined;
 

@@ -1,9 +1,11 @@
 import {
   ElementApi,
+  TextApi,
   type Descendant,
   type Editor as RuntimeEditor,
   type EditorDocumentValue,
   type EditorCoreStateView,
+  type Element,
   type Path,
   type RootKey,
   type Value,
@@ -37,6 +39,34 @@ const nodeAt = (
   }
 
   return current;
+};
+
+/** Whether a non-void, non-object block element holds only inline descendants. */
+export const isTextBlockElement = (
+  block: Element,
+  schema: Readonly<{
+    element: (type: string) => Readonly<{
+      behavior?: Readonly<{
+        inline?: boolean;
+        object?: boolean;
+        void?: boolean;
+      }>;
+    }> | null;
+  }>
+): boolean => {
+  const behavior = schema.element(block.type)?.behavior;
+
+  return (
+    behavior !== undefined &&
+    !behavior.object &&
+    !behavior.void &&
+    block.children.every(
+      (child) =>
+        TextApi.isText(child) ||
+        (ElementApi.isElement(child) &&
+          schema.element(child.type)?.behavior?.inline === true)
+    )
+  );
 };
 
 /**

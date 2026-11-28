@@ -36,6 +36,7 @@ import {
   createContentFormatDocument,
   createPluginFormatModelView,
   createPluginFormatOperationContext,
+  isTextBlockElement,
 } from '../../../internal/plugin/pluginFormatOperation';
 import {
   getHtmlMappingSchemaFamilies,
@@ -2421,7 +2422,7 @@ const decodeCompiledHtml = (
           claim(element, blockClaims);
           head = { ...firstBlock, ...blockProperties };
           headProperties = blockProperties;
-        } else if (isTextBlock(firstBlock)) {
+        } else if (isTextBlockElement(firstBlock, state.schema)) {
           const createdElement = state.schema.create(
             structuralType,
             properties
@@ -2433,7 +2434,17 @@ const decodeCompiledHtml = (
                 state
               )
             : [...firstBlock.children];
+          const replacedElement = blockOriginElement.get(firstBlock) ?? element;
 
+          lossAt(replacedElement)?.(
+            Object.freeze({
+              action: 'replaced' as const,
+              kind: 'element' as const,
+              message: `Plate HTML mapping "${structural.rule.owner}" replaced "${firstBlock.type}" with "${structuralType}": the target cannot hold it.`,
+              owner: structural.rule.owner,
+              source: htmlTreeLocation(root, replacedElement),
+            })
+          );
           claim(element, structural.claims);
           claim(element, propertyClaims);
           head = {
@@ -2459,7 +2470,15 @@ const decodeCompiledHtml = (
               }) !== null
           );
 
-          claim(element, structural.claims);
+          lossAt(element)?.(
+            Object.freeze({
+              action: 'unwrapped' as const,
+              kind: 'element' as const,
+              message: `Plate HTML mapping "${structural.rule.owner}" unwrapped "${firstBlock.type}" from <${element.tagName.toLowerCase()}>: the target cannot hold it.`,
+              owner: structural.rule.owner,
+              source: source(),
+            })
+          );
           if (extraEntries.length > 0) claim(element, propertyClaims);
           head =
             extraEntries.length > 0
@@ -2540,17 +2559,6 @@ const decodeCompiledHtml = (
       ...(childRoots ? { childRoots } : {}),
       children: hasDecodedChildren ? children : createdElement.children,
     });
-  };
-
-  const isTextBlock = (block: EditorElement) => {
-    const behavior = state.schema.element(block.type)?.behavior;
-
-    return (
-      behavior !== undefined &&
-      !behavior.object &&
-      !behavior.void &&
-      block.children.every((child) => isInlineDescendant(child, state))
-    );
   };
 
   // HTML permits block content such as images inside text blocks; the editor
