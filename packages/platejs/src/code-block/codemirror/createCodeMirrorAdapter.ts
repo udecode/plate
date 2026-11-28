@@ -109,30 +109,38 @@ const getIntent = (
 const writeSelection = (
   view: EditorView,
   selection: ExternalTextSelection,
-  goalX?: number
+  goalX?: number,
+  assoc?: -1 | 1
 ) => {
   const current = view.state.selection.main;
 
   if (
     goalX === undefined &&
+    assoc === undefined &&
     current.anchor === selection.anchor &&
     current.head === selection.focus
   ) {
     return false;
   }
+  // CodeMirror keeps the goal column relative to the content's left edge.
+  const goalColumn =
+    goalX === undefined
+      ? undefined
+      : goalX - view.contentDOM.getBoundingClientRect().left;
   view.dispatch({
     annotations: appliedByAdapter.of(true),
     filter: false,
     scrollIntoView: goalX !== undefined,
     selection: EditorSelection.create([
-      EditorSelection.range(
-        selection.anchor,
-        selection.focus,
-        // CodeMirror keeps the goal column relative to the content's left edge.
-        goalX === undefined
-          ? undefined
-          : goalX - view.contentDOM.getBoundingClientRect().left
-      ),
+      selection.anchor === selection.focus && assoc !== undefined
+        ? EditorSelection.cursor(selection.focus, assoc, undefined, goalColumn)
+        : EditorSelection.range(
+            selection.anchor,
+            selection.focus,
+            goalColumn,
+            undefined,
+            assoc
+          ),
     ]),
   });
 
@@ -167,10 +175,60 @@ const makeDOMRect = (
 const RIGHT_TO_LEFT =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u200F\u202B\u202E\u2067\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 
-const textCaretOnSide = (view: EditorView, offset: number, side: -1 | 1) => {
+type CaretGeometry = {
+  bottom: number;
+  left: number;
+  top: number;
+};
+
+type EdgeLineResult = {
+  assoc?: -1 | 1;
+  offset: number;
+};
+
+const sameVisualRow = (a: CaretGeometry, b: CaretGeometry) => {
+  const tolerance = Math.max(
+    2,
+    Math.min(a.bottom - a.top, b.bottom - b.top) * 0.5
+  );
+
+  return Math.abs(a.top - b.top) <= tolerance;
+};
+
+const selectionSide = (selection: SelectionRange, forward: boolean): -1 | 1 =>
+  selection.assoc
+    ? selection.assoc > 0
+      ? 1
+      : -1
+    : (selection.empty ? forward : selection.head === selection.from)
+      ? 1
+      : -1;
+
+const textCaretOnSide = (
+  view: EditorView,
+  offset: number,
+  side: -1 | 1,
+  trailingEdge = false
+): CaretGeometry | null => {
   let { node, offset: domOffset } = view.domAtPos(offset, side);
 
   while (node.nodeType === 1) {
+    if (side < 0) {
+      const before = node.childNodes[domOffset - 1];
+      if (before) {
+        node = before;
+        domOffset =
+          before.nodeType === 3
+            ? (before as Text).length
+            : before.childNodes.length;
+        continue;
+      }
+      const after = node.childNodes[domOffset];
+      if (!after) return null;
+      node = after;
+      domOffset = 0;
+      continue;
+    }
     const after = node.childNodes[domOffset];
     if (after) {
       node = after;
@@ -197,19 +255,32 @@ const textCaretOnSide = (view: EditorView, offset: number, side: -1 | 1) => {
     return null;
   }
   const range = view.dom.ownerDocument.createRange();
+  if (trailingEdge && domOffset > 0) {
+    range.setStart(node, domOffset - 1);
+    range.setEnd(node, domOffset);
+    const rects = range.getClientRects();
+    const trailing = [...rects].at(-1);
+    if (trailing) {
+      return {
+        bottom: trailing.bottom,
+        left: trailing.right,
+        top: trailing.top,
+      };
+    }
+  }
   range.setStart(node, domOffset);
   range.setEnd(node, domOffset);
   const rect = range.getClientRects()[0];
 
-  return rect ? rect.left : null;
+  return rect ? { bottom: rect.bottom, left: rect.left, top: rect.top } : null;
 };
 
 const drawnCaret = (view: EditorView, offset: number) =>
   textCaretOnSide(view, offset, 1) ?? textCaretOnSide(view, offset, -1);
 
 const textInsetLeft = (view: EditorView, lineFrom: number) => {
-  const drawnLeft = drawnCaret(view, lineFrom);
-  if (drawnLeft !== null) return drawnLeft;
+  const drawn = drawnCaret(view, lineFrom);
+  if (drawn !== null) return drawn.left;
   const { node, offset } = view.domAtPos(lineFrom);
   const at = node === view.contentDOM ? node.childNodes[offset] : node;
   const line = (
@@ -256,12 +327,11 @@ const readEdgeLineOffset = (
   view: EditorView,
   edge: 'end' | 'start',
   x: number
-) => {
+): EdgeLineResult => {
   const { doc } = view.state;
   const line = edge === 'start' ? doc.line(1) : doc.line(doc.lines);
   const edgeOffset = edge === 'start' ? line.from : line.to;
-  if (view.lineWrapping) return edgeOffset;
-  if (line.length === 0) return edgeOffset;
+  if (line.length === 0) return { offset: edgeOffset };
   const boundaries: number[] = [];
 
   for (const range of view.visibleRanges) {
@@ -273,14 +343,18 @@ const readEdgeLineOffset = (
       index = findClusterBreak(line.text, index);
     }
   }
-  type Candidate = { index: number; left: number; offset: number };
+  type Candidate = CaretGeometry & {
+    assoc?: -1 | 1;
+    index: number;
+    offset: number;
+  };
   const candidates = new Map<number, Candidate | null>();
   const read = (index: number) => {
     let candidate = candidates.get(index);
     if (candidate === undefined) {
-      const left = drawnCaret(view, boundaries[index]);
+      const caret = drawnCaret(view, boundaries[index]);
       candidate =
-        left === null ? null : { index, left, offset: boundaries[index] };
+        caret === null ? null : { ...caret, index, offset: boundaries[index] };
       candidates.set(index, candidate);
     }
     return candidate;
@@ -295,23 +369,38 @@ const readEdgeLineOffset = (
     return null;
   };
   const lastBoundary = boundaries.at(-1);
+  const undrawnFallback = (): EdgeLineResult => ({
+    offset: view.lineWrapping
+      ? edgeOffset
+      : estimateOffset(view, line.from, line.text, x),
+  });
 
-  if (lastBoundary === undefined) {
-    return estimateOffset(view, line.from, line.text, x);
+  if (lastBoundary === undefined) return undrawnFallback();
+  if (
+    view.lineWrapping &&
+    ((edge === 'start' && boundaries[0] > line.from) ||
+      (edge === 'end' && lastBoundary < line.to))
+  ) {
+    return { offset: edgeOffset };
   }
-  const first = nearestDrawnCandidate(0, -1, boundaries.length);
 
-  if (!first) return estimateOffset(view, line.from, line.text, x);
+  const first = nearestDrawnCandidate(0, -1, boundaries.length);
+  if (!first) return undrawnFallback();
   const last =
     nearestDrawnCandidate(boundaries.length - 1, -1, boundaries.length) ??
     first;
-  let found: Array<Candidate | null>;
 
-  if (RIGHT_TO_LEFT.test(line.text)) {
-    found = boundaries.map((_, index) => read(index));
-  } else {
-    let low = first;
-    let high = last;
+  const isRtl = RIGHT_TO_LEFT.test(line.text);
+  const searchRowByX = (rowStart: Candidate, rowEnd: Candidate) => {
+    if (isRtl) {
+      const list: Array<Candidate | null> = [];
+      for (let { index } = rowStart; index <= rowEnd.index; index++) {
+        list.push(read(index));
+      }
+      return list;
+    }
+    let low = rowStart;
+    let high = rowEnd;
     if (low.left >= x) high = low;
     else if (high.left < x) low = high;
     while (high.index - low.index > 1) {
@@ -324,8 +413,72 @@ const readEdgeLineOffset = (
       if (middle.left < x) low = middle;
       else high = middle;
     }
-    found = [low, high];
+    return [low, high];
+  };
+
+  if (view.lineWrapping) {
+    let rowStart = first;
+    let rowEnd = last;
+    let trailingWrap: Candidate | null = null;
+    let wrappedRowStart = false;
+
+    if (edge === 'start') {
+      if (!sameVisualRow(last, first)) {
+        let low = first;
+        let high = last;
+        while (high.index - low.index > 1) {
+          const middle = nearestDrawnCandidate(
+            (low.index + high.index) >> 1,
+            low.index,
+            high.index
+          );
+          if (!middle) break;
+          if (sameVisualRow(middle, first)) low = middle;
+          else high = middle;
+        }
+        rowEnd = low;
+        const trailing = textCaretOnSide(view, high.offset, -1, true);
+        if (trailing && sameVisualRow(trailing, first)) {
+          trailingWrap = {
+            ...trailing,
+            assoc: -1,
+            index: high.index,
+            offset: high.offset,
+          };
+        }
+      }
+    } else if (!sameVisualRow(first, last)) {
+      let low = first;
+      let high = last;
+      while (high.index - low.index > 1) {
+        const middle = nearestDrawnCandidate(
+          (low.index + high.index) >> 1,
+          low.index,
+          high.index
+        );
+        if (!middle) break;
+        if (sameVisualRow(middle, last)) high = middle;
+        else low = middle;
+      }
+      rowStart = high;
+      wrappedRowStart = true;
+    }
+
+    const found = searchRowByX(rowStart, rowEnd);
+    if (trailingWrap) found.push(trailingWrap);
+    const nearest = found
+      .filter((candidate): candidate is Candidate => !!candidate)
+      .reduce((a, b) => (Math.abs(b.left - x) < Math.abs(a.left - x) ? b : a));
+
+    return {
+      assoc:
+        nearest.assoc ??
+        (wrappedRowStart && nearest.index === rowStart.index ? 1 : undefined),
+      offset: nearest.offset,
+    };
   }
+
+  const found = searchRowByX(first, last);
   const nearest = found
     .filter((candidate): candidate is Candidate => !!candidate)
     .reduce((a, b) => (Math.abs(b.left - x) < Math.abs(a.left - x) ? b : a));
@@ -333,9 +486,11 @@ const readEdgeLineOffset = (
     (x < first.left && boundaries[0] > line.from) ||
     (x > last.left && lastBoundary < line.to);
 
-  return beyond
-    ? estimateOffset(view, line.from, line.text, x)
-    : nearest.offset;
+  return {
+    offset: beyond
+      ? estimateOffset(view, line.from, line.text, x)
+      : nearest.offset,
+  };
 };
 
 const decorationAttributes = (
@@ -416,7 +571,11 @@ export function createCodeMirrorAdapter({
       const attributes = new Compartment();
       const language = new Compartment();
       let current = state;
-      let predictedEntry: { offset: number; x: number } | null = null;
+      let predictedEntry: {
+        assoc?: -1 | 1;
+        offset: number;
+        x: number;
+      } | null = null;
       const keepPredictedEntry = (
         changes: readonly ExternalTextChange[] | null,
         next: CodeMirrorExternalTextUpdate['state']
@@ -523,10 +682,50 @@ export function createCodeMirrorAdapter({
           selection: { anchor: selection.anchor, focus: selection.head },
         });
       };
-      const exitX = (selection: SelectionRange) =>
+      const exitX = (selection: SelectionRange, forward: boolean) =>
         selection.goalColumn === undefined
-          ? view.coordsAtPos(selection.head)?.left
+          ? view.coordsAtPos(selection.head, selectionSide(selection, forward))
+              ?.left
           : view.contentDOM.getBoundingClientRect().left + selection.goalColumn;
+      const isAtVerticalBoundary = (
+        selection: SelectionRange,
+        direction: 'down' | 'up'
+      ) => {
+        const line = view.state.doc.lineAt(selection.head);
+        const onEdgeLine =
+          direction === 'up'
+            ? line.number === 1
+            : line.number === view.state.doc.lines;
+
+        if (!onEdgeLine) return false;
+        if (!view.lineWrapping) return true;
+
+        const headCoords = view.coordsAtPos(
+          selection.head,
+          selectionSide(selection, direction === 'down')
+        );
+
+        if (!headCoords) return true;
+
+        const edgeCoords =
+          direction === 'up'
+            ? view.coordsAtPos(line.from, 1)
+            : view.coordsAtPos(line.to, -1);
+
+        if (!edgeCoords) return false;
+
+        const tolerance = Math.max(
+          2,
+          Math.min(
+            headCoords.bottom - headCoords.top,
+            edgeCoords.bottom - edgeCoords.top
+          ) * 0.5
+        );
+
+        return direction === 'up'
+          ? Math.abs(headCoords.top - edgeCoords.top) <= tolerance
+          : Math.abs(headCoords.bottom - edgeCoords.bottom) <= tolerance;
+      };
       const handleBoundaryKey = (event: KeyboardEvent) => {
         if (
           composing ||
@@ -548,12 +747,11 @@ export function createCodeMirrorAdapter({
           event.key === 'Delete';
 
         if (!backward && !forward) return false;
-        const line = view.state.doc.lineAt(selection.head);
         const atBoundary =
           event.key === 'ArrowUp'
-            ? line.number === 1
+            ? isAtVerticalBoundary(selection, 'up')
             : event.key === 'ArrowDown'
-              ? line.number === view.state.doc.lines
+              ? isAtVerticalBoundary(selection, 'down')
               : backward
                 ? selection.head === 0
                 : selection.head === view.state.doc.length;
@@ -580,7 +778,7 @@ export function createCodeMirrorAdapter({
           baseVersion: current.version,
           direction,
           extend: event.shiftKey,
-          x: vertical ? exitX(selection) : undefined,
+          x: vertical ? exitX(selection, forward) : undefined,
         });
 
         return true;
@@ -874,21 +1072,21 @@ export function createCodeMirrorAdapter({
           const entered = predictedEntry;
           predictedEntry = null;
           if (current.selection) {
+            const matched = entered?.offset === current.selection.focus;
             writeSelection(
               view,
               current.selection,
-              entered?.offset === current.selection.focus
-                ? entered.x
-                : undefined
+              matched ? entered.x : undefined,
+              matched ? entered.assoc : undefined
             );
           }
           view.focus();
         },
         offsetAt({ edge, x }) {
-          const offset = readEdgeLineOffset(view, edge, x);
-          predictedEntry = { offset, x };
+          const result = readEdgeLineOffset(view, edge, x);
+          predictedEntry = { assoc: result.assoc, offset: result.offset, x };
 
-          return offset;
+          return result.offset;
         },
         scrollIntoView({ anchor, focus }) {
           if (destroyed) return null;
