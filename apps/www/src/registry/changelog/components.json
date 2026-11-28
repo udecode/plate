@@ -795,6 +795,81 @@
       "2026-08-17-flat-editor-registry"
     ],
     "list-focused-demo": ["2026-11-28-list-indent-api-and-task-ui"],
+    "comment-toolbar-button": [
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-11-20-drop-editor-selection-view",
+      "2026-11-19-all-comments-from-note",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-comment-suggestion-outcome",
+      "2026-11-18-comments-on-board-note-text",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-27-fix-all-comments-target-status",
+      "2026-10-12-toolbar-button-names",
+      "2026-09-18-comment-discovery",
+      "2026-09-02-comments-ownership",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-13-fix-registry-install-dependencies"
+    ],
+    "font-color-toolbar-button": [
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-17-toolbar-project-toggle-tooltip",
+      "2026-08-27-self-contained-editor-utilities",
+      "2026-08-25-base-first-registry",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-03-use-schema-handles",
+      "2026-07-24-configurable-color-controls",
+      "2026-07-24-feature-toolbar-plugin-portals",
+      "2026-03-22-table-improve-selection-bug-fixed-insert-issue",
+      "2026-03-19-improve-non-react-test-coverage-ci-workflow-hygiene",
+      "2025-11-20-biome-ultracite"
+    ],
+    "media-video": [
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-ink-always-visible",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-17-cn-package",
+      "2026-10-18-layout-style-values",
+      "2026-10-14-block-void-selection",
+      "2026-10-13-media-caption-preview",
+      "2026-10-01-native-block-drag",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-finalize-v54-ast-profile",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "document-migration-demo": [
+      "2026-11-28-reads-selector-hooks",
+      "2026-08-18-separate-document-migrations",
+      "2026-08-17-automatic-document-migrations"
+    ],
+    "field-demo": [
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-field-condition-lists-ui",
+      "2026-11-27-field-multiple-choice-ui",
+      "2026-11-27-selector-depends-on",
+      "2026-11-26-field-demo-app-data",
+      "2026-11-25-field-demo-answer-conflict",
+      "2026-11-25-field-name-input",
+      "2026-11-24-field-static-answers",
+      "2026-11-23-field-fill-view",
+      "2026-11-21-add-field"
+    ],
+    "field-serialization-demo": [
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-field-focused-demos"
+    ],
+    "field-submit-demo": [
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-field-focused-demos"
+    ],
     "markdown": [
       "2026-11-28-remove-raw-html-plugin",
       "2026-11-23-markdown-raw-html",
@@ -926,21 +1001,8 @@
       "2026-07-24-collaboration-runtime",
       "2025-11-20-biome-ultracite"
     ],
-    "field-demo": [
-      "2026-11-27-field-condition-lists-ui",
-      "2026-11-27-field-multiple-choice-ui",
-      "2026-11-27-selector-depends-on",
-      "2026-11-26-field-demo-app-data",
-      "2026-11-25-field-demo-answer-conflict",
-      "2026-11-25-field-name-input",
-      "2026-11-24-field-static-answers",
-      "2026-11-23-field-fill-view",
-      "2026-11-21-add-field"
-    ],
     "field-authoring-demo": ["2026-11-27-field-focused-demos"],
     "field-fill-demo": ["2026-11-27-field-focused-demos"],
-    "field-submit-demo": ["2026-11-27-field-focused-demos"],
-    "field-serialization-demo": ["2026-11-27-field-focused-demos"],
     "field-toolbar-button": [
       "2026-11-27-field-multiple-choice-ui",
       "2026-11-23-field-fill-view",
@@ -964,23 +1026,6 @@
       "2026-11-19-board-images",
       "2026-11-18-ai-menu-acts-on-board-note-text",
       "2026-11-18-comments-on-board-note-text"
-    ],
-    "comment-toolbar-button": [
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-11-20-drop-editor-selection-view",
-      "2026-11-19-all-comments-from-note",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-comment-suggestion-outcome",
-      "2026-11-18-comments-on-board-note-text",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-27-fix-all-comments-target-status",
-      "2026-10-12-toolbar-button-names",
-      "2026-09-18-comment-discovery",
-      "2026-09-02-comments-ownership",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-13-fix-registry-install-dependencies"
     ],
     "date": [
       "2026-11-27-fix-base-and-phosphor-installs",
@@ -1058,18 +1103,6 @@
       "2026-10-14-block-void-selection",
       "2026-10-13-media-caption-preview",
       "2026-10-01-native-block-drag",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "media-video": [
-      "2026-11-27-ink-always-visible",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-17-cn-package",
-      "2026-10-18-layout-style-values",
-      "2026-10-14-block-void-selection",
-      "2026-10-13-media-caption-preview",
-      "2026-10-01-native-block-drag",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
     ],
     "ink-digitize-api": [
@@ -1412,24 +1445,6 @@
       "2026-08-24-react-compiler-owned-editor-state",
       "2026-08-18-inline-registry-hooks",
       "2026-08-17-colocate-editor-component-families"
-    ],
-    "font-color-toolbar-button": [
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-17-toolbar-project-toggle-tooltip",
-      "2026-08-27-self-contained-editor-utilities",
-      "2026-08-25-base-first-registry",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-03-use-schema-handles",
-      "2026-07-24-configurable-color-controls",
-      "2026-07-24-feature-toolbar-plugin-portals",
-      "2026-03-22-table-improve-selection-bug-fixed-insert-issue",
-      "2026-03-19-improve-non-react-test-coverage-ci-workflow-hygiene",
-      "2025-11-20-biome-ultracite"
     ],
     "media-toolbar": [
       "2026-11-19-rtl-editor-ui",
@@ -2010,10 +2025,6 @@
     ],
     "uploadthing": ["2026-08-18-inline-registry-hooks"],
     "editor-default": [
-      "2026-08-18-separate-document-migrations",
-      "2026-08-17-automatic-document-migrations"
-    ],
-    "document-migration-demo": [
       "2026-08-18-separate-document-migrations",
       "2026-08-17-automatic-document-migrations"
     ],

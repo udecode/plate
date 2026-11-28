@@ -17,7 +17,7 @@ import {
   EditorRoot,
   useCreateEditor,
   useEditor,
-  useEditorValue,
+  useEditorSelector,
   useModelEditor,
   usePluginStore,
 } from 'platejs/react';
@@ -366,7 +366,10 @@ function FieldSubmitContent() {
   const editor = useEditor();
   const modelEditor = useModelEditor();
   const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
-  const value = useEditorValue();
+  const value = useEditorSelector((current) => current.read.children(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
   const [accepted, setAccepted] = React.useState<Accepted>({
     submissions: [],
     templateJson: '',

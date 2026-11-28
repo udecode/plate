@@ -481,6 +481,32 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-reads-selector-hooks",
+      "href": "/registry/changelog/2026-11-28-reads-selector-hooks.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Replace removed Plate read helper hooks with useEditorSelector, useEditorRootElement, and editor.read.selection.value()",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "comment-toolbar-button",
+        "font-color-toolbar-button",
+        "media-video",
+        "document-migration-demo",
+        "field-demo",
+        "field-serialization-demo",
+        "field-submit-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-remove-raw-html-plugin",
       "href": "/registry/changelog/2026-11-28-remove-raw-html-plugin.json",
       "status": "draft",

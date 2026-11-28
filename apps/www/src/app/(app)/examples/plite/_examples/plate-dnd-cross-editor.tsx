@@ -9,7 +9,7 @@ import {
   type RenderNodeWrapperProps,
   useCreateEditor,
   useDropIndicator,
-  useEditorValue,
+  useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -80,7 +80,10 @@ const FixtureDndPlugin = definePlugin('fixtureDnd', {
 });
 
 const EditorModel = ({ id }: { id: string }) => {
-  const value = useEditorValue();
+  const value = useEditorSelector((editor) => editor.read.children(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
 
   return (
     <output className="sr-only" data-test-id={`${id}-model`}>

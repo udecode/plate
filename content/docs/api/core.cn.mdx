@@ -260,18 +260,6 @@ return (
 
 `useEditorReadOnly(): boolean` 读取所选视图当前的只读状态。捕获的视图卸载后为只读；空控制器也为只读。
 
-### `useEditorMounted`
-
-`useEditorMounted(): boolean` 表示所选视图是否拥有已挂载的可编辑 DOM。
-
-### `useEditorHasSelection`
-
-`useEditorHasSelection(): boolean` 表示所选根是否存在文本选区，包括折叠光标。只在选区存在状态变化时重新渲染，不表示 DOM 焦点。
-
-### `useEditorSelection`
-
-`useEditorSelection(): Range | null` 返回所选根的文本选区。范围相同时不重新渲染。
-
 ### `EditorProvider`
 
 `<EditorProvider editor={editor}>` 将后代控件绑定到已有编辑器；`editor={null}` 表示无目标。它不创建可编辑视图。

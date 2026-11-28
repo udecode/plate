@@ -12,7 +12,6 @@ import {
   PathApi,
   type Point,
   getSelectionDOMRange,
-  readEditorSelection,
   setDOMClipboardFormatKey,
   type TxDeclaredMethod,
   txLocate,
@@ -93,7 +92,7 @@ export const DOMPlugin = definePlugin('dom', {
   }),
   initialState,
   on: {
-    transactionChange({ changed, editor, selectionAfterRoot, store }) {
+    transactionChange({ changed, editor, selectionAfterRoot, store, tx }) {
       if (AUTO_SCROLL.get(editor) !== true) return;
 
       const { scrollMode, scrollChanges = {}, scrollOptions } = store.get();
@@ -130,7 +129,7 @@ export const DOMPlugin = definePlugin('dom', {
         scrollMode === 'first' ? shallowPaths[0] : shallowPaths.at(-1);
       const selectionTarget = getSelectionDOMRange(
         editor,
-        readEditorSelection(editor)
+        tx.selection.value()
       )?.focus;
       const selectionTouchesChange =
         selectionTarget &&

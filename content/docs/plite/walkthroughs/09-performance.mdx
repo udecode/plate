@@ -50,10 +50,10 @@ If unmodified elements are being re-rendered, check to see if they are subscribi
 Hot editor UI should subscribe to the narrowest source it needs. Use
 `useEditor()` to access the active editor without subscribing to document
 commits (outside an `EditorContent`, it re-renders only when the caret moves to
-another root), `useEditorSelection()` for
-selection-aware toolbar UI, and `useEditorSelector()` for derived editor-level
-toolbar state. Inside rendered editor content, prefer target-scoped hooks such
-as `useElementSelected()`, `useNodeSelector()`, and `useTextSelector()`. For
+another root), and `useEditorSelector()` with `dependsOn` for derived
+editor-level or selection-aware toolbar state. Inside rendered editor content,
+prefer target-scoped hooks such as `useElementSelected()`, `useElementPath()`,
+and `useEditorSelector()` scoped with `{ nodeKey }`. For
 durable anchored ranges, filter `editor.subscribeCommit` updates through
 `commit.changed.anchors()`.
 

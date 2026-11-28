@@ -18,7 +18,9 @@ Plate 将选择保存在编辑器模型中，并由已挂载的编辑器把文�
 
 ## 快速开始
 
-`editor.read.selection()` 返回当前代表性 `Range` 或 `null`。对于精确节点
+`editor.read.selection()` 返回当前代表性 `Range` 或 `null`。
+需要完整的可序列化 `Selection`（`TextSelection | NodeSelection | null`，保留具名根）时，
+请使用 `editor.read.selection.value()`。对于精确节点
 选择，应使用 `selection.nodes()` 或 `selection.ranges()`，不要把代表范围
 当成精确成员列表。
 

@@ -8,7 +8,6 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import {
   type Editor,
   useEditor,
-  useEditorHasSelection,
   useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
@@ -89,7 +88,10 @@ export function CommentToolbarButton() {
   const editor = useEditor();
   const comments = editor.plugin(CommentsPlugin);
   const readOnly = useEditorReadOnly();
-  const hasSelection = useEditorHasSelection();
+  const hasSelection = useEditorSelector(
+    (innerEditor) => innerEditor.read.selection() !== null,
+    { dependsOn: 'selection' }
+  );
 
   if (!comments.installed) return null;
 

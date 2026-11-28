@@ -1,4 +1,4 @@
-import { defineEditorSchema, NodeApi, schema } from 'plitejs';
+import { defineEditorSchema, schema } from 'plitejs';
 import { history } from 'plitejs/history';
 import {
   EditorContent,
@@ -6,8 +6,8 @@ import {
   EditorRoot,
   useCreateEditor,
   useEditorComposing,
+  useEditorSelector,
   useElementSelected,
-  useNodeSelector,
 } from 'plitejs/react';
 
 import type {
@@ -74,8 +74,9 @@ const ForcedLayoutExample = () => {
 const Title = ({ attributes, children }: RenderElementProps<TitleElement>) => {
   const composing = useEditorComposing();
   const selected = useElementSelected();
-  const empty = useNodeSelector(
-    ({ node }) => !!node && NodeApi.string(node) === ''
+  const empty = useEditorSelector(
+    (editor) => editor.read.text.string([0]) === '',
+    { dependsOn: ['text', 'structure'] }
   );
 
   return (

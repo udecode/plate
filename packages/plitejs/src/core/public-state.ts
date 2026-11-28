@@ -8207,6 +8207,7 @@ const getStateView = <
             getCurrentSelection(editor),
             getEditorDocumentValue(editor)
           ),
+        value: () => getCurrentSelection(editor),
       }) satisfies EditorStateSelectionApi<SelectionValue, V>
     );
     const findNode = (
@@ -10998,6 +10999,7 @@ export const getUpdateView = <
         nodeMode: () => state.selection.nodeMode(),
         nodes: state.selection.nodes,
         ranges: () => state.selection.ranges(),
+        value: () => state.selection.value(),
         collapse: defineSemanticUpdateMethod<
           EditorTransactionSelectionApi['collapse']
         >(

@@ -63,12 +63,6 @@ it.
 Get whether the active editor (from `useEditor()`) is read-only. Respects
 explicit `EditorReadOnlyProvider` overrides.
 
-#### `useEditorSelection(): Range | null`
-
-Get the current selection of the active editor (from `useEditor()`). This hook
-re-renders when the selection changes, so keep it out of large rendered node
-trees.
-
 #### `useEditorSelector<T>(selector, options?): T`
 
 #### `useEditorSelector<T, TEditor>(editor, selector, options?): T`
@@ -491,44 +485,42 @@ Get the current element object inside an element renderer.
 
 #### `useElementPath(): Path | null`
 
-Subscribe to the current path of the rendered element. Use this only for UI
-that displays or derives live path state during render. Event handlers should
-usually call `editor.read.nodes.path(element)` and return early when it is
-not mounted.
+#### `useElementPath<T>(selector, options?): T`
+
+Subscribe to the current path of the rendered element, or to a value derived
+from it. Use this only for UI that displays or derives live path state during
+render. Event handlers should usually call `editor.read.nodes.path(element)`
+and return early when it is not mounted.
+
+Without a selector, the hook compares paths with `PathApi.equals`. With one, it
+compares results by value, as [Selector results](hooks#selector-results)
+describes, or uses `options.equalityFn`.
 
 #### `useElementSelected(options?: UseElementSelectedOptions): boolean`
 
-Subscribe to whether the current element, or an explicit element path,
-matches the current selection. The default `intersects` mode includes text
-selection inside the element. Use `{ mode: 'collapsed' }` for a collapsed
-selection and `{ mode: 'node' }` only when the selection is a `NodeSelection`
-whose path exactly matches the element. Node-focused asset rings and toolbars
-should use `node`; caption or descendant editing UI should use `intersects`.
-Pass `{ at: path }` to watch an explicit path.
+Subscribe to whether the current element, or an explicit element target,
+matches the current selection. Pass `{ at: path }` or `{ at: nodeKey }` to
+watch an explicit element.
+
+| Mode | True when |
+| --- | --- |
+| `intersects` (default) | Any selection reaches the element, including text inside it and a node selection of it or its ancestor |
+| `collapsed` | A collapsed selection reaches the element |
+| `text` | A text selection reaches the element; any node selection is `false` |
+| `node` | A node selection, block or object, holds the element's exact path |
+| `object` | An object selection holds the element itself |
+
+Asset rings and toolbars use `object`, so a block selection of the same
+element paints only the shared block highlight. Caret-entry rings on voids and
+inline elements use `text`, so they stay off under a selected parent block.
+Caption or descendant editing UI uses `intersects`.
 
 ```ts
 type UseElementSelectedOptions = {
-  at?: Path | null;
-  mode?: "intersects" | "collapsed" | "node";
+  at?: NodeKey | Path | null;
+  mode?: "intersects" | "collapsed" | "node" | "object" | "text";
 };
 ```
-
-#### `useNodeSelector<T>(selector, equalityFn?, options?): T`
-
-Subscribe to a value derived from one mounted node.
-
-Pass `options.nodeKey` to target a specific node, or call it inside an editor
-node renderer to use that renderer's runtime target. Pass `equalityFn` as the
-second argument to replace the default
-[result comparison](hooks#selector-results).
-
-#### `useTextSelector<T>(selector, equalityFn?, options?): T`
-
-Subscribe to a value derived from one mounted text node.
-
-Pass `options.nodeKey` to target a specific text node, or call it inside an
-editor text renderer to use that renderer's runtime target. Its second
-argument, `equalityFn`, works as it does on `useNodeSelector`.
 
 ## Widget hooks
 
@@ -566,8 +558,8 @@ A selector hook runs its selector again after each commit it listens to. When
 the call passes no `equalityFn`, the hook compares the new result with the
 earlier one. When both hold the same contents, it returns the earlier result
 and the component does not render again. So a selector may return an object
-or a list. This applies to `useEditorSelector`, `useStateFieldValue`,
-`useNodeSelector` and `useTextSelector`.
+or a list. This applies to `useEditorSelector`, `useElementPath` with a
+selector, and `useStateFieldValue`.
 
 - Lists and plain objects compare by their contents, with `Object.is` for
   each value, at every depth.
@@ -583,9 +575,8 @@ or a list. This applies to `useEditorSelector`, `useStateFieldValue`,
   it is the same object. Select the fact the component shows instead of the
   object that holds it.
 
-`equalityFn` replaces this comparison. `useNodeSelector` and `useTextSelector`
-take it as their second argument, and the other hooks above take it in their
-options. Pass `Object.is` to compare one call's results by reference. Use it
+`options.equalityFn` replaces this comparison. Pass `Object.is` to compare one
+call's results by reference. Use it
 when the selector returns a new object exactly when the contents change, such
 as the document's children, so the hook checks one reference instead of every
 value. Use it too when the component must render each time the selector builds

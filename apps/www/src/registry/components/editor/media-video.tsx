@@ -12,8 +12,8 @@ import {
   EditorElement,
   useEditor,
   useEditorFocused,
-  useEditorMounted,
   useEditorReadOnly,
+  useEditorRootElement,
   useElementSelected,
   usePath,
   type EditorElementProps,
@@ -48,7 +48,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const isYoutube = embed?.provider === 'youtube';
   const youtubeId = isYoutube ? embed.id : undefined;
   const editor = useEditor();
-  const isEditorMounted = useEditorMounted();
+  const isEditorMounted = useEditorRootElement(editor) !== null;
   const shouldRenderEmbedPlayer =
     isEditorMounted && provider !== 'file' && !isYoutube && isVideo;
   const shouldRenderFileVideo =

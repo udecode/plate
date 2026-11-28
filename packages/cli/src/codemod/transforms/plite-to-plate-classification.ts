@@ -71,6 +71,10 @@ export const PLITE_TO_PLATE_SYMBOL_RENAMES: Readonly<
     targetModule: 'platejs/react',
     targetName: 'useEditor',
   },
+  'plitejs/react#useElementPath': {
+    targetModule: 'platejs/react',
+    targetName: 'usePath',
+  },
   'plitejs/react#useOptionalEditorContext': {
     targetModule: 'platejs/react',
     targetName: 'useOptionalEditor',
@@ -279,8 +283,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'CommandFocusPolicy is Plite-only; manage focus explicitly with editor.api.dom.focus() in Plate.',
   'plitejs/react#DOMTextSyncRendererCapabilityContext':
     'Low-level Plite renderer capability API is not exported by platejs/react.',
-  'plitejs/react#EditorNodeSelectorContext':
-    'EditorNodeSelectorContext is Plite-only; use useElementSelector or useEditorSelector in platejs/react.',
   'plitejs/react#EditorPlaceholder':
     'EditorPlaceholder is Plite-only; pass placeholder prop to EditorContent or render custom placeholder JSX.',
   'plitejs/react#EditorReadOnlyProvider':
@@ -289,8 +291,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'EditorReadOnlyProviderProps is Plite-only; pass readOnly to EditorRoot or EditorContent.',
   'plitejs/react#EditorRuntimeSelectorOptions':
     'EditorRuntimeSelectorOptions is Plite-only; use UseEditorSelectorOptions from platejs/react.',
-  'plitejs/react#EditorTextSelectorContext':
-    'EditorTextSelectorContext is Plite-only; use useEditorSelector in platejs/react.',
   'plitejs/react#UseCommandOptions':
     'UseCommandOptions is Plite-only; call editor.update or editor.tf directly in Plate.',
   'plitejs/react#setDOMTextSyncRendererCapability':
@@ -301,12 +301,8 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'useClaimEditableDOMCommit is Plite-only low-level DOM API.',
   'plitejs/react#useCommand':
     'useCommand is Plite-only (binds focus policy + command dispatch); migrate to editor.update / editor.tf.',
-  'plitejs/react#useNodeSelector':
-    'useNodeSelector takes a Plite node selector context; migrate to useElementSelector or useEditorSelector in platejs/react.',
   'plitejs/react#useOptionalElement':
     'useOptionalElement is Plite-only; use useElement inside element components.',
-  'plitejs/react#useTextSelector':
-    'useTextSelector is Plite-only; migrate to useEditorSelector in platejs/react.',
 };
 
 /**
@@ -353,14 +349,24 @@ export const REMOVED_PLITE_REACT_DIAGNOSTICS: Readonly<Record<string, string>> =
       'ViewSourcePhase was removed from plitejs/react and platejs/react as unused.',
     ViewSourceStatus:
       'ViewSourceStatus was removed from plitejs/react and platejs/react as unused.',
+    EditorNodeSelectorContext:
+      'EditorNodeSelectorContext was removed from plitejs/react; use useElementSelector or useEditorSelector with { nodeKey } in platejs/react.',
+    EditorTextSelectorContext:
+      'EditorTextSelectorContext was removed from plitejs/react; use useEditorSelector with { nodeKey } in platejs/react.',
     useAnnotation:
       'useAnnotation was removed from plitejs/react and platejs/react; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.',
     useAnnotations:
       'useAnnotations was removed from plitejs/react and platejs/react; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.',
     useAnnotationStore:
       'useAnnotationStore was removed from plitejs/react and platejs/react; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.',
+    useEditorSelection:
+      'useEditorSelection was removed from plitejs/react and platejs/react; use useEditorSelector((editor) => editor.read.selection(), { dependsOn: "selection" }).',
+    useNodeSelector:
+      'useNodeSelector was removed from plitejs/react; migrate to useElementSelector or useEditorSelector with { nodeKey } in platejs/react.',
     useOptionalEditorReadOnly:
       'useOptionalEditorReadOnly was removed from plitejs/react; use useEditorReadOnly from platejs/react (returns false outside providers, or true under an empty controller).',
+    useTextSelector:
+      'useTextSelector was removed from plitejs/react; migrate to useEditorSelector with { nodeKey } in platejs/react.',
   };
 
 export const PLITE_TO_PLATE_CLASSIFICATION = Object.freeze({

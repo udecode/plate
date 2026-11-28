@@ -900,7 +900,6 @@ export const PLATE_FACADE_DIFFS = {
       'useEditorFocused',
       'useEditorHistory',
       'useEditorReadOnly',
-      'useEditorSelection',
       'useEditorSelector',
       'useElement',
       'useModelEditor',
@@ -918,10 +917,8 @@ export const PLATE_FACADE_DIFFS = {
       'useCommand',
       'useEditorContext',
       'useElementPath',
-      'useNodeSelector',
       'useOptionalEditorContext',
       'useOptionalElement',
-      'useTextSelector',
     ],
   },
   'platejs/react/virtualized': {

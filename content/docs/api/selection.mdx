@@ -47,6 +47,14 @@ Range predicates such as `selection.isExpanded()`, `isWithinBlock()`, and
 exact node-selection membership instead of treating those predicates as a
 selection-kind test.
 
+#### `editor.read.selection.value() => Selection`
+
+Read the complete serializable selection (`TextSelection | NodeSelection | null`).
+On a model editor, this returns the active selection in any root, preserving
+named roots and exact `NodeSelection` fields. On a root-scoped view editor, it
+returns the selection for that view's root or `null`. Use `state.selection.value()`
+or `tx.selection.value()` inside a read or update callback.
+
 #### `editor.read.selection.nodeMode() => NodeSelectionMode | null`
 
 Read how the current node selection was made: `'block'` for block gestures or

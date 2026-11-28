@@ -204,7 +204,7 @@ const Toolbar = () => {
 };
 ```
 
-Because the toolbar draws editor-level state, `useEditorSelector` is the right level of subscription. It runs the selector inside `editor.read` and re-renders only when the selected result changes. Element renderers should prefer target-scoped hooks such as `useElementSelected()`, `useElementSelected({ mode: 'collapsed' })`, `useNodeSelector`, and `useTextSelector`.
+Because the toolbar draws editor-level state, `useEditorSelector` is the right level of subscription. It runs the selector inside `editor.read` and re-renders only when the selected result changes. Element renderers should prefer target-scoped hooks such as `useElementSelected()`, `useElementSelected({ mode: 'collapsed' })`, `useElementPath()`, or `useEditorSelector` scoped with `{ nodeKey }`.
 
 ## Editor styling
 

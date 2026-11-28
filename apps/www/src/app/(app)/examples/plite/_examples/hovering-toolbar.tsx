@@ -6,7 +6,6 @@ import {
   EditorRoot,
   useEditor,
   useEditorFocused,
-  useEditorSelection,
   useEditorSelector,
   useCreateEditor,
 } from 'plitejs/react';
@@ -101,7 +100,9 @@ const HoveringToolbar = () => {
   const ref = useRef<HTMLDivElement | null>(null);
   const editor = useEditor();
   const inFocus = useEditorFocused();
-  const selection = useEditorSelection();
+  const selection = useEditorSelector((current) => current.read.selection(), {
+    dependsOn: ['selection', 'document'],
+  });
 
   useEffect(() => {
     const el = ref.current;

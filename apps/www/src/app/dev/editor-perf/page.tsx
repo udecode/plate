@@ -32,7 +32,6 @@ import {
   createEditor,
   useEditor,
   useEditorSelector,
-  useEditorValue,
   useElement,
   useElementSelector,
   usePath,
@@ -561,9 +560,9 @@ const FANOUT_CASES: FanoutCase[] = [
   },
   {
     description:
-      'Many components reading tracked editor value through useEditorValue().',
+      'Many components reading tracked editor children through useEditorSelector().',
     id: 'editor-value',
-    label: 'useEditorValue',
+    label: 'useEditorSelector (children)',
   },
   {
     description:
@@ -2092,7 +2091,10 @@ function EditorStateSubscriber() {
 }
 
 function EditorValueSubscriber() {
-  const value = useEditorValue();
+  const value = useEditorSelector((current) => current.read.children(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
 
   consume(value.length);
 
@@ -2124,7 +2126,10 @@ function MixedSubscriber() {
   const stateBlockCount = useEditorSelector(
     (nextEditor) => nextEditor.read.children().length
   );
-  const value = useEditorValue();
+  const value = useEditorSelector((current) => current.read.children(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
   const blockCount = useEditorSelector(
     (nextEditor) => nextEditor.read.children().length,
     { equalityFn: (a, b) => a === b }

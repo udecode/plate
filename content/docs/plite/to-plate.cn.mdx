@@ -305,15 +305,13 @@ const editor = useCreateEditor({
 | --- | --- | --- |
 | `useEditorSelector(selector, options)` / `useEditorSelector(editor, selector, options)` | 同名重载 | 两个包都接受 `dependsOn` 和 `equalityFn`。上下文模式跟随光标所在根的编辑器。 |
 | `useModelEditor()` | `useModelEditor()` | 返回最近 `EditorRoot` 拥有的完整文档 Plate React `Editor`。 |
-| `useEditorSelection`、`useEditorFocused`、`useEditorComposing`、`useEditorReadOnly` | 同名 | 调用方式相同。Plate 读取当前选中的编辑区域。 |
+| `useEditorFocused`、`useEditorComposing`、`useEditorReadOnly` | 同名 | 调用方式相同。Plate 读取当前选中的编辑区域。 |
 | `useStateFieldValue(field, options)`、`useSetStateField(field)` | 同名 | 绑定到 Plate 的 `useEditor()`，支持被动 `EditorProvider` 目标。 |
 | `useEditorHistory(options)` | `useEditorHistory(options)` | 选项相同。 |
 | `useElement<MyElement>()` | `useElement(MyPlugin)` | 不带参数的 `useElement()` 仍返回最近的元素，在元素组件之外会抛出错误。 |
 | `useElementPath(selector?, options?)` | `usePath(selector?, options?)` | Plate 在元素组件中使用 `usePath()`，并支持可选的路径选择器与 `equalityFn`。 |
 | `useOptionalElement()` | 无 | 在元素插件的组件中调用 `useElement()`。 |
-| `useNodeSelector(selector)` | 在元素组件中使用 `useElementSelector(selector)` | 选择器收到元素。Plate 没有按 key 选择节点的 hook。 |
-| `useTextSelector(selector)` | 无 | 文本插件组件从属性中收到 `text`。 |
-| `useEditorEditableElement(editor)` | `useEditorEditableElement(editor)` | 由 `platejs/react` 原样重新导出。Plate 还提供 `useEditableRef()`（挂载时不重新渲染）和 `useEditorMounted()`。 |
+| `useEditorEditableElement(editor)` | `useEditorEditableElement(editor)` | 由 `platejs/react` 原样重新导出。Plate 还提供 `useEditableRef()`（挂载时不重新渲染）。 |
 | `useRootEditor(root, options)` | `useRootEditor(root, options)` | 返回该根对应的 Plate React `Editor`。 |
 
 ### 类型
@@ -328,7 +326,7 @@ const editor = useCreateEditor({
 | `Editor`、`Plugin`、`DefinitionOf`、`PluginPortal`、`PluginReference`、`BlockInsertOptions` | 同名 | Plate 的版本使用 Plate 的插件和编辑器类型参数；Plite 的状态字段或原生 Plite 插件可传入 `createEditor({ plugins })`，但不满足 Plate 自身的 `PluginReference` 或 `PluginPortal`。 |
 | `TransferPlugin` 类型 | `typeof TransferPlugin` | Plate 的 `TransferPlugin` 是核心插件值。 |
 | `ReactPlugin` | `RuntimeReactPlugin` | |
-| `CommandDispatcher`、`CommandFocusPolicy`、`UseCommandOptions`、`EditorNodeSelectorContext`、`EditorTextSelectorContext`、`EditorRuntimeSelectorOptions`、`EditorReadOnlyProviderProps`、`DOMTextSyncRendererCapabilityContext` | 无 | 已移除的 `useCommand`、`useNodeSelector`、`useTextSelector`、`EditorReadOnlyProvider` 和 `setDOMTextSyncRendererCapability` 的配套类型。 |
+| `CommandDispatcher`、`CommandFocusPolicy`、`UseCommandOptions`、`EditorReadOnlyProviderProps`、`DOMTextSyncRendererCapabilityContext` | 无 | `useCommand`、`EditorReadOnlyProvider` 和 `setDOMTextSyncRendererCapability` 的配套类型。 |
 
 ### DOM
 

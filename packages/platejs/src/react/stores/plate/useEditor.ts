@@ -3,16 +3,12 @@ import React from 'react';
 import {
   type EditorStateField,
   type NamedRootKey,
-  type Range,
-  RangeApi,
   type RootKey,
   withPliteReactPreservedSelection,
 } from '../../../facade';
 import type { Editor } from '../../editor';
 import {
   outsideEveryProvider,
-  readBoolean,
-  subscribeNothing,
   PlateModelContext,
   usePickedRoot,
   usePlateScope,
@@ -24,7 +20,6 @@ import {
   type StateFieldSetter,
   type UseRootEditorOptions,
   type UseStateFieldValueOptions,
-  useEditorRootElement,
   useRootEditor as usePliteRootEditor,
 } from '../../plite-react';
 import { useEditorSelector } from './useEditorSelector';
@@ -69,25 +64,6 @@ export function useRootEditor<const TRoot extends RootKey = RootKey>(
   return usePliteRootEditor(root, options) as unknown as Editor;
 }
 
-/** Get the selected editor's application ID. */
-export const useEditorId = (): string => useEditor().id;
-
-const noEditorDOM = {
-  api: { dom: { editable: () => null, root: () => null, scroll: () => null } },
-};
-
-/** Whether the selected command view has a mounted editable. */
-export const useEditorMounted = (): boolean => {
-  const { server } = usePlateScope();
-  const mounted =
-    useEditorRootElement(useOptionalEditor() ?? noEditorDOM) != null;
-  return React.useSyncExternalStore(
-    subscribeNothing,
-    readBoolean(mounted),
-    readBoolean(server?.mounted ?? false)
-  );
-};
-
 /** Whether the selected command view is currently focused. */
 export const useEditorFocused = (): boolean =>
   useTargetViewState(usePlateTarget(), 'focused', false);
@@ -117,26 +93,6 @@ export function useEditableRef(): React.RefObject<HTMLElement | null> {
   const emptyRef = React.useRef<HTMLElement>(null);
   return target?.editableRef ?? emptyRef;
 }
-
-/** Get the selected root's text selection. */
-export const useEditorSelection = (): Range | null =>
-  useEditorSelector((editor) => editor.read.selection(), {
-    dependsOn: ['selection', 'document'],
-    equalityFn: RangeApi.equals,
-  });
-
-/** Whether the selected root has a text selection, including a caret. */
-export const useEditorHasSelection = (): boolean =>
-  useEditorSelector((editor) => editor.read.selection() !== null, {
-    dependsOn: 'selection',
-  });
-
-/** Get the selected root's children. */
-export const useEditorValue = () =>
-  useEditorSelector((editor) => editor.read.children(), {
-    dependsOn: 'document',
-    equalityFn: Object.is,
-  });
 
 /** Subscribe to one `defineStateField` value on the selected Plate editor. */
 export function useStateFieldValue<TValue>(

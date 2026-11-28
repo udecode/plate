@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-28-reads-selector-hooks",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-28-reads-selector-hooks.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Replace removed Plate read helper hooks with useEditorSelector, useEditorRootElement, and editor.read.selection.value()",
+  "targets": [
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-video",
+      "files": ["apps/www/src/registry/components/editor/media-video.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-migration-demo",
+      "files": ["apps/www/src/registry/examples/document-migration-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-demo",
+      "files": [
+        "apps/www/src/registry/examples/field-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-value.tsx",
+        "apps/www/src/registry/examples/values/field-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-serialization-demo",
+      "files": ["apps/www/src/registry/examples/field-serialization-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-submit-demo",
+      "files": ["apps/www/src/registry/examples/field-submit-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-28-comment-toolbar-replace-removed-plate-helper-8541d8ff",
+      "kind": "behavior",
+      "summary": "Replace removed Plate read helper hooks with useEditorSelector, useEditorRootElement, and editor.read.selection.value()",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "comment-toolbar-button",
+        "font-color-toolbar-button",
+        "media-video",
+        "document-migration-demo",
+        "field-demo",
+        "field-serialization-demo",
+        "field-submit-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-reads-selector-hooks",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

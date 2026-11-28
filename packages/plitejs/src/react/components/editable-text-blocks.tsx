@@ -89,7 +89,7 @@ import {
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useEditorFocused } from '../hooks/use-editor-focused';
 import { useInheritedReadOnly } from '../hooks/use-editor-read-only';
-import { useEditorSelection } from '../hooks/use-editor-selection';
+import { useEditorSelector } from '../hooks/use-editor-selector';
 import { useOptionalEditorViewState } from '../hooks/use-editor-view-state';
 import { useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
@@ -1977,7 +1977,9 @@ const InactiveSelectionCaretSelection = ({
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
 }) => {
-  const selection = useEditorSelection();
+  const selection = useEditorSelector((editor) => editor.read.selection(), {
+    dependsOn: ['selection', 'document'],
+  });
 
   if (!selection || !RangeApi.isCollapsed(selection)) return null;
 

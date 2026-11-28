@@ -1,6 +1,6 @@
 'use client';
 
-import { readEditorSelection, type PersistedDocumentInput } from 'platejs';
+import type { PersistedDocumentInput } from 'platejs';
 import {
   defineDocumentMigrations,
   migrateDocument,
@@ -140,7 +140,7 @@ export default function DocumentMigrationDemo() {
               JSON.stringify({
                 document: editor.read.value(),
                 schema: editor.read.schema.identity(),
-                selection: readEditorSelection(editor),
+                selection: editor.read.selection.value(),
               })
             );
             setStatus('Saved the complete current document as JSON.');

@@ -15,23 +15,20 @@ that connects shared UI to its editors.
 | --- | --- |
 | `useEditor()` | The matching editor; throws when no editor is active. |
 | `useOptionalEditor()` | The matching editor, or `null` while its controller has no matching editor. |
-| `useEditorId()` | The resolved editor's ID. |
-| `useEditorMounted()` | Whether the editor's editable surface is mounted. |
-| `useEditorSelection()` | The current selected-root range, or `null`. |
-| `useEditorHasSelection()` | Whether a selected-root text selection exists, including a caret. Rerenders only when presence changes. |
-| `useEditorValue()` | The current selected-root children. |
 | `useEditorSelector(selector, options?)` | A subscribed value derived from the selected editor. |
 
 Hooks use the editor selected by the nearest `EditorContent`, `EditorRoot`, `EditorController`, or `EditorProvider`. `useOptionalEditor()` returns `null` without a provider or selected editor. Application IDs do not route mounted views.
 
 ```tsx
-import { useEditorMounted, useEditorValue } from 'platejs/react';
+import { useEditorSelector } from 'platejs/react';
 
 export function EditorStatus() {
-  const mounted = useEditorMounted();
-  const value = useEditorValue();
+  const count = useEditorSelector(
+    (editor) => editor.read.children().length,
+    { dependsOn: 'document' }
+  );
 
-  return <p>{mounted ? `${value.length} top-level nodes` : 'Loading editor…'}</p>;
+  return <p>{count} top-level nodes</p>;
 }
 ```
 

@@ -21,7 +21,6 @@ export {
   PointApi,
   property,
   RangeApi,
-  readEditorSelection,
   schema,
   SelectionApi,
   setEditorReadOnly,

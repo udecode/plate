@@ -357,7 +357,7 @@ Use editor hooks for editor-wide UI and element hooks for rendered nodes.
 | ----------------------- | --------------------------------------------------------------------------------------------- |
 | `useSlate()`            | `useEditor()` for the active editor, or `useEditorContext()` for the nearest mounted view     |
 | `useSlateSelector(...)` | `useEditorSelector(...)`                                                                      |
-| `useSlateSelection()`   | `useEditorSelection()`                                                                        |
+| `useSlateSelection()`   | `useEditorSelector((editor) => editor.read.selection(), { dependsOn: 'selection' })`          |
 | `useFocused()`          | `useEditorFocused()`                                                                          |
 | `useReadOnly()`         | `useEditorReadOnly()`                                                                         |
 | `useSelected()`         | `useElementSelected(...)`                                                                     |

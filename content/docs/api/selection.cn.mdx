@@ -17,6 +17,13 @@ description: 活动范围、精确节点成员和语义选区写入。
 节点选区的单一范围连接其 anchor 和 focus 节点。用
 `selection.nodes()` 读取精确成员，避免把这个代表范围当作连续选择。
 
+#### `editor.read.selection.value()`
+
+读取完整的可序列化选区（`TextSelection | NodeSelection | null`）。在模型编辑器上，
+返回任意根中的活动选区，保留具名根和完整的 `NodeSelection` 字段；在单根视图编辑器上，
+返回该视图根的选区或 `null`。回调中同样可以使用 `state.selection.value()` 和
+`tx.selection.value()`。
+
 #### `editor.read.selection.ranges()`
 
 文本选区返回一个范围，节点选区为每个成员返回一个范围。没有选区时返回

@@ -42,7 +42,6 @@ export {
   nodeWriteVeto,
   property,
   readEditorSchemaContract,
-  readEditorSelection,
   restoreEditorSchemaContract,
   schema,
   screenReaderAnnouncementEffect,

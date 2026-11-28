@@ -19,7 +19,6 @@ import {
   useCreateEditor,
   useEditor,
   useEditorSelector,
-  useEditorValue,
   useModelEditor,
   usePluginStore,
 } from 'platejs/react';
@@ -266,7 +265,10 @@ function FieldSubmit({
   const editor = useEditor();
   const modelEditor = useModelEditor();
   const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
-  const value = useEditorValue();
+  const value = useEditorSelector((current) => current.read.children(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
   const [accepted, setAccepted] = React.useState<Accepted>({
     submissions: [],
     templateJson: '',
@@ -417,7 +419,10 @@ function FieldSubmit({
 
 function FieldOutputs() {
   const editor = useModelEditor();
-  const value = useEditorValue();
+  const value = useEditorSelector((current) => current.read.children(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
   const [word, setWord] = React.useState<readonly DocxDiagnostic[]>([]);
   const outputs = useEditorSelector(
     (current) => ({

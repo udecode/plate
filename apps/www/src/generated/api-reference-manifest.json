@@ -3487,7 +3487,7 @@
           "kind": "type",
           "name": "EditorStateSelectionApi",
           "runtime": false,
-          "signature": "type EditorStateSelectionApi<TSelection extends SelectionValue = SelectionValue, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n};",
+          "signature": "type EditorStateSelectionApi<TSelection extends SelectionValue = SelectionValue, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n  /** Return the raw semantic selection (`Range`, `NodeSelection`, or `null`), preserving root metadata. */\n  value: () => Selection<TSelection>;\n};",
           "source": null,
           "typeParameters": [
             "TSelection extends SelectionValue = SelectionValue",
@@ -8065,19 +8065,6 @@
           "name": "readEditorSchemaContract",
           "runtime": true,
           "signature": "readEditorSchemaContract: (value: unknown) => EditorSchemaContract | undefined",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:readEditorSelection": {
-          "aliases": [
-            "getSelection"
-          ],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "readEditorSelection",
-          "runtime": true,
-          "signature": "getSelection: (editor: AnyEditor) => Selection",
           "source": null,
           "typeParameters": []
         },
@@ -20725,7 +20712,7 @@
           "kind": "type",
           "name": "EditorStateSelectionApi",
           "runtime": false,
-          "signature": "type EditorStateSelectionApi<TSelection extends SelectionValue = SelectionValue, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n};",
+          "signature": "type EditorStateSelectionApi<TSelection extends SelectionValue = SelectionValue, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n  /** Return the raw semantic selection (`Range`, `NodeSelection`, or `null`), preserving root metadata. */\n  value: () => Selection<TSelection>;\n};",
           "source": null,
           "typeParameters": [
             "TSelection extends SelectionValue = SelectionValue",
@@ -25903,19 +25890,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:readEditorSelection": {
-          "aliases": [
-            "getSelection"
-          ],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "readEditorSelection",
-          "runtime": true,
-          "signature": "getSelection: (editor: AnyEditor) => Selection",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:ReadElement": {
           "aliases": [],
           "documentation": "Stored element returned by editor readers, always carrying its reserved string `id`.",
@@ -28661,17 +28635,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:useEditorHasSelection": {
-          "aliases": [],
-          "documentation": "Whether the selected root has a text selection, including a caret.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "useEditorHasSelection",
-          "runtime": true,
-          "signature": "useEditorHasSelection: () => boolean",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:useEditorHistory": {
           "aliases": [],
           "documentation": "Create undo/redo commands and keyboard handling.\n\nWithout `editor` or `root`, while the editor `useEditor()` returns belongs to\nthe `EditorRoot` around the hook, they run through that `EditorRoot`'s shown\nwritable view used last, and are on only while a shown writable `Editable`\nreaches every root the next undo or redo changes. When no provider gives an\neditor, they do the same and need an `EditorRoot` around the hook.\nOtherwise, such as under `EditorController` or under an `EditorProvider`\ngiven another editor, they bind to that editor, as with `editor`. With\n`editor` or `root`, they replay the next batch whatever roots it changes.\nWith `root`, they are off while no view of it is shown. With `editor`, they\ncan stay on while no `Editable` runs that editor, and a click then does\nnothing. They are off while their view is read-only or composes text.",
@@ -28697,28 +28660,6 @@
           "typeParameters": [
             "TRoot extends RootKey = RootKey"
           ]
-        },
-        "platejs/react:useEditorId": {
-          "aliases": [],
-          "documentation": "Get the selected editor's application ID.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "useEditorId",
-          "runtime": true,
-          "signature": "useEditorId: () => string",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:useEditorMounted": {
-          "aliases": [],
-          "documentation": "Whether the selected command view has a mounted editable.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "useEditorMounted",
-          "runtime": true,
-          "signature": "useEditorMounted: () => boolean",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:useEditorReadOnly": {
           "aliases": [],
@@ -28777,17 +28718,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:useEditorSelection": {
-          "aliases": [],
-          "documentation": "Get the selected root's text selection.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "useEditorSelection",
-          "runtime": true,
-          "signature": "useEditorSelection: () => Range | null",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:useEditorSelector": {
           "aliases": [],
           "documentation": "Subscribe to a value derived from the active Plate editor or an explicit\neditor instance. Scope updates with `dependsOn` using commit kinds, state\nfields, node keys, or view-state tokens (`'authored'`, `'composing'`,\n`'focused'`, `'readOnly'`, `'view'`). Omitting `dependsOn` subscribes to\ncommits and all view-state changes (including focus and composition). A\nchange that leaves the value equal renders nothing.",
@@ -28813,17 +28743,6 @@
           "typeParameters": [
             "T = unknown"
           ]
-        },
-        "platejs/react:useEditorValue": {
-          "aliases": [],
-          "documentation": "Get the selected root's children.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "useEditorValue",
-          "runtime": true,
-          "signature": "useEditorValue: () => ReadValue<Value>",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:useElement": {
           "aliases": [],

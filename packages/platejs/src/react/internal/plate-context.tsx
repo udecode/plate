@@ -27,7 +27,7 @@ export type PlateTarget = {
 
 export type ViewFact = 'composing' | 'focused' | 'readOnly';
 
-type ServerFacts = Readonly<Record<ViewFact | 'mounted', boolean>>;
+type ServerFacts = Readonly<Record<ViewFact, boolean>>;
 
 export type PlateScope = Readonly<{
   getServerSnapshot: () => PlateTarget | null;
@@ -55,7 +55,6 @@ const readViewFact: Record<ViewFact, (editor: Editor) => boolean> = {
 const readServerFacts = ({ editor }: PlateTarget): ServerFacts => ({
   composing: readViewFact.composing(editor),
   focused: readViewFact.focused(editor),
-  mounted: editor.api.dom.root() != null,
   readOnly: readViewFact.readOnly(editor),
 });
 

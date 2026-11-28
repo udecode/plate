@@ -92,8 +92,8 @@ DOM mounting, and painting before changing the editor's rendering mode.
 Keep [corrections](/docs/editing-behavior#correction-timing) local to affected
 entries. Whole-document maintenance belongs in explicit repair, not every
 keystroke. Keep plugin component definitions stable and subscribe UI to the
-smallest state it needs: `useEditorSelection` for selection, `useEditorSelector`
-for derived editor state, and node-scoped hooks for rendered content.
+smallest state it needs: `useEditorSelector` with `dependsOn` for editor and
+selection state, and node-scoped hooks for rendered content.
 
 `EditorContent` mounts the complete document. Use
 [`VirtualizedEditorContent`](/docs/virtualized-rendering) only when the measured

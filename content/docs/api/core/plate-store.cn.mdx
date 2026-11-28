@@ -15,23 +15,20 @@ description: 通过 Plate React hook 读取编辑器、插件和焦点状态。
 | --- | --- |
 | `useEditor()` | 匹配的编辑器；没有活动编辑器时抛出错误。 |
 | `useOptionalEditor()` | 匹配的编辑器；控制器中没有匹配编辑器时返回 `null`。 |
-| `useEditorId()` | 解析到的编辑器 ID。 |
-| `useEditorMounted()` | 编辑器的可编辑区域是否已挂载。 |
-| `useEditorSelection()` | 当前所选根的范围选区，或 `null`。 |
-| `useEditorHasSelection()` | 所选根是否有文本选区，包括折叠的光标。仅在选区存在状态变化时重新渲染。 |
-| `useEditorValue()` | 当前所选根的子节点。 |
 | `useEditorSelector(selector, options?)` | 从所选编辑器派生并订阅的值。 |
 
 hook 使用最近的 `EditorContent`、`EditorRoot`、`EditorController` 或 `EditorProvider` 所选的编辑器。`useOptionalEditor()` 在没有 provider 或没有所选编辑器时返回 `null`。应用 ID 不参与挂载视图的查找。
 
 ```tsx
-import { useEditorMounted, useEditorValue } from 'platejs/react';
+import { useEditorSelector } from 'platejs/react';
 
 export function EditorStatus() {
-  const mounted = useEditorMounted();
-  const value = useEditorValue();
+  const count = useEditorSelector(
+    (editor) => editor.read.children().length,
+    { dependsOn: 'document' }
+  );
 
-  return <p>{mounted ? `${value.length} 个顶层节点` : '正在加载编辑器…'}</p>;
+  return <p>{count} 个顶层节点</p>;
 }
 ```
 

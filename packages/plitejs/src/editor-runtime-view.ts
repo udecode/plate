@@ -980,6 +980,7 @@ const withViewState = <V extends Value, T extends ViewStateTransformInput<V>>(
         },
         nodes: selectionNodes,
         ranges: selectionRanges,
+        value: semanticSelection,
       })
     ),
     text: Object.freeze({
@@ -1303,6 +1304,7 @@ const withViewTransaction = <V extends Value>(
         nodeMode: () => state.selection.nodeMode(),
         nodes: state.selection.nodes,
         ranges: () => state.selection.ranges(),
+        value: () => state.selection.value(),
         collapse: (options = {}) =>
           runSelectionMutation(() => {
             transaction.selection.collapse(options);

@@ -136,10 +136,7 @@ export {
   type EditorValueFromOptions,
 } from './create-editor';
 export { createEditorView } from './editor-runtime-view';
-export {
-  getSelection as readEditorSelection,
-  isEditor,
-} from './interfaces/editor';
+export { isEditor } from './interfaces/editor';
 export type {
   BlockInsertOptions,
   CompatibleEditorCommand,

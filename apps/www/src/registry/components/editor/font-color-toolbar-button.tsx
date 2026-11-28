@@ -8,7 +8,6 @@ import {
   FontColorPlugin,
   type Editor,
   useEditor,
-  useEditorHasSelection,
   useEditorSelector,
   useComposedRef,
 } from 'platejs/react';
@@ -150,7 +149,10 @@ export function FontColorToolbarButton({
 }) {
   const editor = useEditor();
 
-  const selectionDefined = useEditorHasSelection();
+  const selectionDefined = useEditorSelector(
+    (innerEditor) => innerEditor.read.selection() !== null,
+    { dependsOn: 'selection' }
+  );
 
   const color = useEditorSelector((innerEditor2) =>
     getColor(innerEditor2, plugin)

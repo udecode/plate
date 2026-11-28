@@ -20,6 +20,8 @@ its presentation from that state.
 ## Quick start
 
 `editor.read.selection()` returns the active representative `Range` or `null`.
+Use `editor.read.selection.value()` to read the complete serializable
+`Selection` (`TextSelection | NodeSelection | null`, preserving named roots).
 For an exact node selection, use `selection.nodes()` or `selection.ranges()`
 instead of treating that representative range as exact membership.
 

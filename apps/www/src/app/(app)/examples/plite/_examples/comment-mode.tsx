@@ -17,7 +17,7 @@ import {
   useCreateEditor,
   useEditor,
   useEditorFocused,
-  useEditorSelection,
+  useEditorSelector,
 } from 'plitejs/react';
 import {
   type Dispatch,
@@ -363,7 +363,10 @@ const WriterPane = ({
   editor: CommentEditor;
   store: CommentViewStore;
 }) => {
-  const modelSelection = useEditorSelection();
+  const modelSelection = useEditorSelector(
+    (current) => current.read.selection(),
+    { dependsOn: ['selection', 'document'] }
+  );
   const selection = useEditorFocused() ? modelSelection : null;
   const resolvedComments = useSyncExternalStore(
     store.subscribe,
@@ -466,7 +469,10 @@ const CommentModePane = ({
   const nextCommentId = useRef(1);
   const paneRef = useRef<HTMLDivElement>(null);
   const [ownsSelection, setOwnsSelection] = useState(false);
-  const modelSelection = useEditorSelection();
+  const modelSelection = useEditorSelector(
+    (current) => current.read.selection(),
+    { dependsOn: ['selection', 'document'] }
+  );
   const selection = ownsSelection ? modelSelection : null;
   const resolvedComments = useSyncExternalStore(
     store.subscribe,

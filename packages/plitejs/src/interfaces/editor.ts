@@ -1008,6 +1008,8 @@ export type EditorStateSelectionApi<
   /** Exact live entries in the current node selection. */
   nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;
   ranges: () => readonly Range[];
+  /** Return the raw semantic selection (`Range`, `NodeSelection`, or `null`), preserving root metadata. */
+  value: () => Selection<TSelection>;
 };
 
 export type EditorStateViewApi = {

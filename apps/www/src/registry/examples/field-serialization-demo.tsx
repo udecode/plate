@@ -8,7 +8,6 @@ import {
   EditorRoot,
   useCreateEditor,
   useEditorSelector,
-  useEditorValue,
   useModelEditor,
 } from 'platejs/react';
 import * as React from 'react';
@@ -179,7 +178,10 @@ export default function FieldSerializationDemo() {
 
 function FieldOutputs() {
   const editor = useModelEditor();
-  const value = useEditorValue();
+  const value = useEditorSelector((current) => current.read.children(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
   const [word, setWord] = React.useState<readonly DocxDiagnostic[]>([]);
   const outputs = useEditorSelector(
     (current) => ({

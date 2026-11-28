@@ -327,18 +327,6 @@ return (
 
 `useEditorReadOnly(): boolean` reads the selected view's current permission. Captured views become read-only after unmount; an empty controller is also read-only.
 
-### `useEditorMounted`
-
-`useEditorMounted(): boolean` reports whether the selected view has mounted editable DOM.
-
-### `useEditorHasSelection`
-
-`useEditorHasSelection(): boolean` reports a text selection in the selected root, including a caret. It rerenders only when presence changes and does not report DOM focus.
-
-### `useEditorSelection`
-
-`useEditorSelection(): Range | null` returns the selected root's text selection. Equal ranges do not trigger a rerender.
-
 ### `EditorProvider`
 
 `<EditorProvider editor={editor}>` binds descendant controls to an existing editor; `editor={null}` represents no target. It creates no editable view.

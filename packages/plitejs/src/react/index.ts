@@ -80,7 +80,6 @@ export {
   type EditorReadOnlyProviderProps,
   useEditorReadOnly,
 } from './hooks/use-editor-read-only';
-export { useEditorSelection } from './hooks/use-editor-selection';
 export {
   type EditorSelectorDependencies,
   type EditorSelectorDependency,
@@ -101,13 +100,6 @@ export {
   type UseElementSelectedOptions,
   useElementSelected,
 } from './hooks/use-element-selected';
-export {
-  type EditorNodeSelectorContext,
-  type EditorRuntimeSelectorOptions,
-  type EditorTextSelectorContext,
-  useNodeSelector,
-  useTextSelector,
-} from './hooks/use-node-selector';
 export { useChildRoot } from './hooks/use-plite-child-root';
 export {
   type ContentRootController,
