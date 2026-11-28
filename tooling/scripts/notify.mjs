@@ -105,6 +105,10 @@ const startsWithTry = (text) => /^try\b/iu.test(text.trim());
 
 const BEFORE_AFTER =
   /(?:before[-_/\s]+(?:and[-_/\s]+|vs\.?[-_/\s]+)?after|\bstacked\b|\bside[-_\s]+by[-_\s]+side\b|\bpaired\b)/iu;
+const VIDEO_MEDIA = /\.(mp4|webm)$/iu;
+const INTERACTIVE_UI_PATH =
+  /^apps\/www\/src\/registry\/(?:components|ui|examples)\/.+\.tsx?$/u;
+const STATIC_ONLY_NOTE = /\b(?:static(?:[-_\s]+only)?|paired\s+image)\b/iu;
 
 const isExistingUiPath = (file) =>
   isVisualPath(file) &&
@@ -217,6 +221,7 @@ const TEAM_START = /^(?<kind>Team|Team-Action):[ \t]*(?<text>\S.*?)[ \t]*$/u;
 const TRAILER =
   /^(?:(?:[A-Z][\w-]*|Beyond the ask|Not checked):[ \t]|Refs[ \t])/u;
 const NONE_VALUE = /^none\.?$/iu;
+const SUPPRESSED_NONE_VALUE = /^none(?:\s*$|[.\s(:—-])/iu;
 
 const rawTeamLines = (message) => {
   const lines = [];
@@ -226,7 +231,7 @@ const rawTeamLines = (message) => {
     if (start) {
       const entry = { ...start.groups };
       lines.push(entry);
-      open = NONE_VALUE.test(entry.text) ? null : entry;
+      open = SUPPRESSED_NONE_VALUE.test(entry.text) ? null : entry;
     } else if (open && line.trim() && !TRAILER.test(line)) {
       open.text += ` ${line.trim()}`;
     } else {
@@ -237,11 +242,11 @@ const rawTeamLines = (message) => {
 };
 
 export const teamLines = (message) =>
-  rawTeamLines(message).filter(({ text }) => !NONE_VALUE.test(text));
+  rawTeamLines(message).filter(({ text }) => !SUPPRESSED_NONE_VALUE.test(text));
 
 const hasTeamTrailer = (message) =>
   rawTeamLines(message).some(
-    ({ kind, text }) => kind === 'Team' || !NONE_VALUE.test(text)
+    ({ kind, text }) => kind === 'Team' || !SUPPRESSED_NONE_VALUE.test(text)
   );
 
 const PRIVATE_ISSUE = /\bplate-private#(\d+)\b/gu;
@@ -657,7 +662,10 @@ const shotsProblem = (
     shot.startsWith(`${dir}/`) &&
     existsSync(shot);
   if (shots.length === 0 || shots.length > 4 || !shots.every(posts)) {
-    return `${demo}, and ${file} must name one to four clips or stills that exist in that folder, or zbot posts none. Record the demo with the clip skill, copy its files into ${dir} and write one [[shot: <absolute path> | <a few words>]] line per file in shots.md, as AGENTS.md's Team section says.`;
+    if (modifiedUi.length > 0) {
+      return `${demo}, and this landing modifies existing UI (${modifiedUi.slice(0, 3).join(', ')}). Record one side-by-side before-and-after .mp4 clip via clip.ts render --before for interactive UI changes (or one paired .png via clip.ts pair for static-only visual tweaks), never separate screenshots, copy it into ${dir} and write its single [[shot: <absolute path> | <a few words>]] line in ${file}, as docs/development/plate-workflow.md's Team section says.`;
+    }
+    return `${demo}, and ${file} must name one to four clips or stills that exist in that folder, or zbot posts none. Record the demo with the clip skill, copy its files into ${dir} and write one [[shot: <absolute path> | <a few words>]] line per file in shots.md, as docs/development/plate-workflow.md's Team section says.`;
   }
   const now = Date.now();
   const files = [file, ...shots].map((target) => ({
@@ -668,19 +676,34 @@ const shotsProblem = (
   if (previous) {
     const older = files.find(({ mtimeMs }) => mtimeMs < previous.at);
     if (older) {
-      return `${demo}, but ${older.path} was last modified at ${new Date(older.mtimeMs).toISOString()}, which is older than this session's previous landed commit (${previous.sha.slice(0, 7)} at ${new Date(previous.at).toISOString()}). Record a fresh clip for this landing and overwrite ${file}, as AGENTS.md's Team section says.`;
+      return `${demo}, but ${older.path} was last modified at ${new Date(older.mtimeMs).toISOString()}, which is older than this session's previous landed commit (${previous.sha.slice(0, 7)} at ${new Date(previous.at).toISOString()}). Record a fresh clip for this landing and overwrite ${file}, as docs/development/plate-workflow.md's Team section says.`;
     }
   }
   const expired = files.find(({ mtimeMs }) => now - mtimeMs > MAX_SHOT_AGE);
   if (expired) {
-    return `${demo}, but ${expired.path} was last modified at ${new Date(expired.mtimeMs).toISOString()}, which is more than 2 hours old. Record a fresh clip for this landing and overwrite ${file}, as AGENTS.md's Team section says.`;
+    return `${demo}, but ${expired.path} was last modified at ${new Date(expired.mtimeMs).toISOString()}, which is more than 2 hours old. Record a fresh clip for this landing and overwrite ${file}, as docs/development/plate-workflow.md's Team section says.`;
+  }
+  if (modifiedUi.length > 0 && shots.length > 1) {
+    return `${demo}, and this landing modifies existing UI (${modifiedUi.slice(0, 3).join(', ')}), so ${file} must name one side-by-side before-and-after .mp4 clip via clip.ts render --before for interactive UI changes (or one paired .png via clip.ts pair for static-only visual tweaks), never ${shots.length} separate screenshots.`;
+  }
+  const interactiveUi = modifiedUi.filter((item) =>
+    INTERACTIVE_UI_PATH.test(item)
+  );
+  const hasStaticOnlyNote =
+    STATIC_ONLY_NOTE.test(shotsRaw) || STATIC_ONLY_NOTE.test(demoLine ?? '');
+  if (
+    interactiveUi.length > 0 &&
+    !shots.every((shot) => VIDEO_MEDIA.test(shot)) &&
+    !hasStaticOnlyNote
+  ) {
+    return `${demo}, and this landing modifies interactive UI (${interactiveUi.slice(0, 3).join(', ')}). Record one side-by-side before-and-after .mp4 clip via clip.ts render --before (or, only for a non-interactive static visual tweak, one paired .png via clip.ts pair noting "static" or "paired image" in ${file} or the plan's Demo line), never separate screenshots.`;
   }
   if (
     modifiedUi.length > 0 &&
     !BEFORE_AFTER.test(shotsRaw) &&
     !BEFORE_AFTER.test(demoLine ?? '')
   ) {
-    return `${demo}, and this landing modifies existing UI (${modifiedUi.slice(0, 3).join(', ')}). Record a stacked before-and-after clip or paired image via the clip skill and note before-and-after in ${file} (filename or caption) or the plan's Demo line.`;
+    return `${demo}, and this landing modifies existing UI (${modifiedUi.slice(0, 3).join(', ')}). Record one side-by-side before-and-after .mp4 clip via clip.ts render --before for interactive UI changes (or one paired .png via clip.ts pair for static-only visual tweaks), never separate screenshots, and note before-and-after in ${file} (filename or caption) or the plan's Demo line.`;
   }
   return null;
 };
@@ -874,6 +897,17 @@ const check = (args) => {
         .filter(Boolean);
     })
   );
+  const noisyNone = [...landing]
+    .flatMap((body) => rawTeamLines(body))
+    .filter(
+      ({ text }) => SUPPRESSED_NONE_VALUE.test(text) && !NONE_VALUE.test(text)
+    );
+  if (noisyNone.length > 0) {
+    fail(
+      1,
+      `a Team line adds extra text after "none":\n${noisyNone.map(({ kind, text }) => `  ${kind}: ${text}`).join('\n')}\nWrite bare "Team: none" when nothing is user-facing, or replace it with a real plain-English summary, then run land.mjs again with --message.`
+    );
+  }
   const lines = [...landing].flatMap((body) => teamLines(body));
   const refused = lines.flatMap(({ kind, text }) =>
     commandSpans(text).map((span) => `${kind}: ... \`${span}\``)
