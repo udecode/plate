@@ -736,7 +736,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         );
       }
     };
-    const unsubscribe = getEditorRuntime(editor).subscribe((snapshot, commit) =>
+    const unsubscribe = getEditorRuntime(editor).subscribe((commit, snapshot) =>
       publishEditorCommitInVersionOrder(
         commitPublicationQueue,
         commit,

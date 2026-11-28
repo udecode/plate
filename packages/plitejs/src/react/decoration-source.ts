@@ -16,14 +16,13 @@ import { NodeApi } from '..';
 import { valueRootIndex } from '../core/change/document-change';
 import { childAtPathIndex, rootNodesOf } from '../core/change/document-index';
 import { getEditorCommitSnapshot, getEditorCommitValue } from '../core/commit';
-import { getEditorRuntimeRoot } from '../core/editor-runtime';
+import { getEditorRuntime, getEditorRuntimeRoot } from '../core/editor-runtime';
 import { toPublicRoot } from '../core/public-root';
 import { getReaderRange } from '../internal/root-location';
 import {
   getSnapshot as editorGetSnapshot,
   projectRangeInSnapshot,
   subscribeEditorViewState,
-  subscribeSource as editorSubscribeSource,
 } from './editable/runtime-editor-api';
 
 export type {
@@ -1790,10 +1789,8 @@ export const createPliteDecorationManager = <E>(
       if (destroyed) return () => {};
       if (!mounted) {
         mounted = true;
-        unsubscribeEditor = editorSubscribeSource(
-          runtimeEditor,
-          'commit',
-          (snapshot, change) => {
+        unsubscribeEditor = getEditorRuntime(runtimeEditor).subscribe(
+          (change, snapshot) => {
             lastEditorVersion = snapshot.version;
             lastEditorChildren = rootNodesOf(snapshot, 'children');
             if (pendingRefresh) pendingRefresh.snapshot = snapshot;

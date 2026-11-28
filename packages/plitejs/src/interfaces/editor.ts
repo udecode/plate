@@ -2564,24 +2564,6 @@ export type SnapshotInput<V extends Value = Value> =
       selection?: SnapshotSelectionInput;
     }>;
 
-export type SnapshotListener<V extends Value = Value> = (
-  snapshot: EditorSnapshot<V>,
-  change: EditorCommit<V>
-) => void;
-
-export type EditorCommitSource =
-  | 'commit'
-  | 'selection'
-  | 'text'
-  | 'node'
-  | 'decoration'
-  | 'annotation'
-  | 'root'
-  | 'state'
-  | 'focus'
-  | 'composition'
-  | 'external';
-
 export type EditorTransaction<V extends Value = Value> = {
   readonly children: ReadValue<V>;
   getModelSelection: () => Selection;
@@ -5020,12 +5002,6 @@ export interface EditorStaticApi {
     options?: EditorStringOptions
   ) => string;
 
-  subscribeSource: <V extends Value>(
-    editor: AnyEditor<V>,
-    source: EditorCommitSource,
-    listener: SnapshotListener<V>
-  ) => () => void;
-
   update: <V extends Value, TPlugins extends readonly unknown[]>(
     editor: Editor<V, TPlugins>,
     fn: (
@@ -5600,14 +5576,6 @@ const editorInternalApi: EditorInternalApiTable = {
     return getEditorRuntime(editor).string(at, options);
   },
 
-  subscribeSource<V extends Value>(
-    editor: Editor<V>,
-    source: EditorCommitSource,
-    listener: SnapshotListener<V>
-  ) {
-    return getEditorRuntime<V>(editor).subscribeSource(source, listener);
-  },
-
   update(editor, fn) {
     editor.update(fn);
   },
@@ -5703,7 +5671,6 @@ const {
   unsetNodes,
   wrapNodes,
   string,
-  subscribeSource,
   update,
   unhangRange,
   shouldMergeNodesRemovePrevNode,
@@ -5785,7 +5752,6 @@ export {
   shouldMergeNodesRemovePrevNode,
   splitNodes,
   string,
-  subscribeSource,
   toggleBlock,
   toggleMark,
   unhangRange,

@@ -391,9 +391,8 @@ import {
 } from './lifecycle-error';
 import {
   getCommitListeners,
-  getSnapshotListeners,
-  getSourceListeners,
-  getSourcesForChange,
+  getFenceListeners,
+  getRuntimeListeners,
   initializeListenerState,
 } from './listener-state';
 import { recordedDeleteGroupingInput } from './native-grouping-input';
@@ -621,13 +620,7 @@ import {
 } from './view-presentation';
 import { countCoreWork } from './work';
 
-export {
-  hasListeners,
-  hasSnapshotListeners,
-  subscribe,
-  subscribeCommit,
-  subscribeSource,
-} from './listener-state';
+export { subscribe, subscribeCommit, subscribeFence } from './listener-state';
 export { profileCoreDuration } from './profiling';
 export {
   getTargetRuntime,
@@ -16188,25 +16181,9 @@ export const notifyListeners = (editor: Editor, change: EditorCommit) => {
   );
 
   try {
-    const listeners = getSnapshotListeners(editor);
-    const sourceListeners = getSourceListeners(editor);
+    const runtimeListeners = getRuntimeListeners(editor);
+    const fenceListeners = getFenceListeners(editor);
     const pluginCommitListeners = getPluginRegistry(editor).commitListeners;
-    const hasAnySourceListeners =
-      sourceListeners !== undefined &&
-      [...sourceListeners.values()].some(
-        (innerListeners) => innerListeners.size > 0
-      );
-    const sourcesForChange = hasAnySourceListeners
-      ? getSourcesForChange(change)
-      : [];
-    const hasSourceListenersForChange = sourcesForChange.some(
-      (source) => (sourceListeners?.get(source)?.size ?? 0) > 0
-    );
-    const hasSnapshotListeners =
-      (listeners && listeners.size > 0) || hasSourceListenersForChange;
-    const pluginCommitListenersNeedSnapshot = [...pluginCommitListeners].some(
-      (listener) => listener.length >= 2
-    );
 
     let snapshot: EditorSnapshot | null = null;
     const getSnapshotForListeners = () => {
@@ -16224,11 +16201,7 @@ export const notifyListeners = (editor: Editor, change: EditorCommit) => {
     profileCoreDuration('notify-plugin-commit-listeners', () => {
       for (const listener of pluginCommitListeners) {
         countCoreWork('subscriberVisits');
-        if (listener.length >= 2) {
-          listener(change, getSnapshotForListeners());
-        } else {
-          (listener as (commit: EditorCommit) => void)(change);
-        }
+        (listener as (commit: EditorCommit) => void)(change);
       }
     });
 
@@ -16244,42 +16217,34 @@ export const notifyListeners = (editor: Editor, change: EditorCommit) => {
       );
     });
 
-    if (hasSnapshotListeners || pluginCommitListenersNeedSnapshot) {
-      if ((listeners?.size ?? 0) > 0 || pluginCommitListenersNeedSnapshot) {
-        getSnapshotForListeners();
-      }
-
-      profileCoreDuration('notify-snapshot-listeners', () => {
-        notifyObservers(editor, listeners, 'snapshot-listener', (listener) => {
-          countCoreWork('subscriberVisits');
-          listener(getSnapshotForListeners(), change);
-        });
-      });
-
-      if (sourceListeners) {
-        profileCoreDuration('notify-source-listeners', () => {
-          for (const source of sourcesForChange) {
-            const listenersForSource = sourceListeners.get(source);
-
-            if (!listenersForSource || listenersForSource.size === 0) {
-              continue;
-            }
-
-            profileCoreDuration(`notify-source-listeners:${source}`, () => {
-              notifyObservers(
-                editor,
-                listenersForSource,
-                'source-listener',
-                (listener) => {
-                  countCoreWork('subscriberVisits');
-                  listener(getSnapshotForListeners(), change);
-                }
-              );
-            });
+    if (runtimeListeners && runtimeListeners.size > 0) {
+      profileCoreDuration('notify-runtime-listeners', () => {
+        notifyObservers(
+          editor,
+          runtimeListeners,
+          'snapshot-listener',
+          (listener) => {
+            countCoreWork('subscriberVisits');
+            listener(change, getSnapshotForListeners());
           }
-        });
-      }
+        );
+      });
     }
+
+    if (fenceListeners && fenceListeners.size > 0) {
+      profileCoreDuration('notify-fence-listeners', () => {
+        notifyObservers(
+          editor,
+          fenceListeners,
+          'snapshot-listener',
+          (listener) => {
+            countCoreWork('subscriberVisits');
+            listener(change, getSnapshotForListeners());
+          }
+        );
+      });
+    }
+
     publishCaretTarget(editor);
     publishActiveCaretRoot(editor);
   } finally {

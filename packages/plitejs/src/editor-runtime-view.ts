@@ -49,7 +49,6 @@ import {
   setEditorRuntime,
 } from './core/editor-runtime';
 import { loadElementIds } from './core/element-id';
-import { getSourcesForChange } from './core/listener-state';
 import { createEditorViewPluginApis, extendEditor } from './core/plugin';
 import {
   getCompiledEditorSchema,
@@ -124,6 +123,7 @@ import type {
   EditorSelectionBlockOptions,
   EditorSnapshot,
   EditorCommit,
+  EditorCommitListener,
   EditorStateSchemaApi,
   EditorStateSliceApi,
   EditorStateView,
@@ -1391,6 +1391,69 @@ const withViewTransaction = <V extends Value>(
   );
 };
 
+type ProjectedViewCommit<V extends Value = Value> = Readonly<{
+  commit: EditorCommit<V>;
+  getSnapshot: () => EditorSnapshot<V>;
+}>;
+
+const PROJECTED_VIEW_COMMITS = new WeakMap<
+  EditorCommit,
+  WeakMap<ViewState, ProjectedViewCommit>
+>();
+
+const projectViewCommit = <V extends Value>(
+  editor: Editor<V>,
+  viewState: ViewState,
+  getViewEditor: () => Editor<V> | null,
+  sourceChange: EditorCommit<V>
+): ProjectedViewCommit<V> => {
+  let byView = PROJECTED_VIEW_COMMITS.get(sourceChange);
+  const cached = byView?.get(viewState);
+
+  if (cached) return cached as ProjectedViewCommit<V>;
+
+  const commit = getAuthoredViewCommit(getViewEditor() ?? editor, sourceChange);
+  let snapshot: EditorSnapshot<V> | undefined;
+  const projected: ProjectedViewCommit<V> = {
+    commit,
+    getSnapshot: () =>
+      (snapshot ??= withViewSnapshot(
+        getEditorCommitSnapshot(commit, viewState.root),
+        viewState,
+        viewState.root
+      )),
+  };
+
+  if (!byView) {
+    byView = new WeakMap();
+    PROJECTED_VIEW_COMMITS.set(sourceChange, byView);
+  }
+  byView.set(viewState, projected);
+
+  return projected;
+};
+
+const notifyViewCommitListener = <V extends Value>(
+  editor: Editor<V>,
+  viewState: ViewState,
+  getViewEditor: () => Editor<V> | null,
+  sourceChange: EditorCommit<V>,
+  listener: EditorCommitListener<V>
+) => {
+  const projected = projectViewCommit(
+    editor,
+    viewState,
+    getViewEditor,
+    sourceChange
+  );
+
+  if (listener.length >= 2) {
+    listener(projected.commit, projected.getSnapshot());
+  } else {
+    (listener as (commit: EditorCommit<V>) => void)(projected.commit);
+  }
+};
+
 const withViewUpdateContext = <V extends Value>(
   editor: Editor<V>,
   baseContext: EditorUpdateContext<Editor<V>>,
@@ -1400,18 +1463,16 @@ const withViewUpdateContext = <V extends Value>(
   Object.freeze({
     afterCommit(handler) {
       baseContext.afterCommit((context) => {
-        const projected = getAuthoredViewCommit(
-          getViewEditor() ?? editor,
+        const projected = projectViewCommit<V>(
+          editor,
+          viewState,
+          getViewEditor,
           context.commit
         );
         const viewContext = {
-          commit: projected,
+          commit: projected.commit,
           editor: getViewEditor() ?? editor,
-          snapshot: withViewSnapshot(
-            getEditorCommitSnapshot(projected, viewState.root),
-            viewState,
-            viewState.root
-          ),
+          snapshot: projected.getSnapshot(),
         } as EditorCommitContext<Editor<V>>;
 
         handler(viewContext);
@@ -1600,69 +1661,40 @@ const createViewRuntime = <V extends Value>(
     subscribe: (listener) => {
       if (viewState.document) return () => {};
 
-      const notify: (sourceChange: EditorCommit<V>) => void = (
-        sourceChange
-      ) => {
-        const change = getAuthoredViewCommit(
-          getViewEditor() ?? editor,
-          sourceChange
-        );
-        listener(
-          withViewSnapshot(
-            getEditorCommitSnapshot(change, viewState.root),
-            viewState,
-            viewState.root
-          ),
-          change
-        );
-      };
-      return baseRuntime.subscribe((_snapshot, sourceChange) =>
-        notify(sourceChange)
+      return baseRuntime.subscribe((sourceChange) =>
+        notifyViewCommitListener(
+          editor,
+          viewState,
+          getViewEditor,
+          sourceChange,
+          listener
+        )
       );
     },
     subscribeCommit: (listener) => {
       if (viewState.document) return () => {};
 
-      const notify: (sourceChange: EditorCommit<V>) => void = (
-        sourceChange
-      ) => {
-        const change = getAuthoredViewCommit(
-          getViewEditor() ?? editor,
-          sourceChange
-        );
-        listener(
-          change,
-          withViewSnapshot(
-            getEditorCommitSnapshot(change, viewState.root),
-            viewState,
-            viewState.root
-          )
-        );
-      };
-      return baseRuntime.subscribeCommit(notify);
+      return baseRuntime.subscribeCommit((sourceChange) =>
+        notifyViewCommitListener(
+          editor,
+          viewState,
+          getViewEditor,
+          sourceChange,
+          listener
+        )
+      );
     },
-    subscribeSource: (source, listener) => {
+    subscribeFence: (listener) => {
       if (viewState.document) return () => {};
 
-      const notify: (sourceChange: EditorCommit<V>) => void = (
-        sourceChange
-      ) => {
-        const change = getAuthoredViewCommit(
-          getViewEditor() ?? editor,
-          sourceChange
-        );
-        if (!getSourcesForChange(change).includes(source)) return;
-        listener(
-          withViewSnapshot(
-            getEditorCommitSnapshot(change, viewState.root),
-            viewState,
-            viewState.root
-          ),
-          change
-        );
-      };
-      return baseRuntime.subscribe((_snapshot, sourceChange) =>
-        notify(sourceChange)
+      return baseRuntime.subscribeFence((sourceChange) =>
+        notifyViewCommitListener(
+          editor,
+          viewState,
+          getViewEditor,
+          sourceChange,
+          listener
+        )
       );
     },
     string: (...args) =>

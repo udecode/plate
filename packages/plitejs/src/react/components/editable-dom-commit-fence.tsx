@@ -7,12 +7,11 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
+import type { EditorCommit } from '../..';
+import { getEditorRuntime } from '../../core/editor-runtime';
 import { DecorationContext } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
-import {
-  subscribeEditorViewState,
-  subscribeSource,
-} from '../editable/runtime-editor-api';
+import { subscribeEditorViewState } from '../editable/runtime-editor-api';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { recordPliteReactRender } from '../render-profiler';
 
@@ -87,25 +86,42 @@ export const EditableDOMCommitFence = ({
         id: 'commit-fence-subscribe',
         kind: 'runtime-time',
       });
-      // The provider's decoration source runs before this view's source fence.
-      // Deliver text and its derived ranges as one canonical adapter update.
-      const unsubscribe = subscribeSource(
-        runtime.editor,
-        'commit',
-        (_snapshot, commit) => {
-          runtime.externalText.commit(commit);
-          const requiresReactCommit = runtime.requiresReactCommit(commit);
+      let lastDeliveredVersion = runtime.editor.read(
+        (state) => state.lastCommit()?.version ?? 0
+      );
+      const pendingCommits = new Map<number, EditorCommit>();
+      const deliverCommit = (commit: EditorCommit) => {
+        runtime.externalText.commit(commit);
+        const requiresReactCommit = runtime.requiresReactCommit(commit);
 
-          recordPliteReactRender({
-            id: requiresReactCommit
-              ? 'commit-fence-render'
-              : 'commit-fence-skip',
-            kind: 'runtime-time',
-          });
-          if (!requiresReactCommit) return;
+        recordPliteReactRender({
+          id: requiresReactCommit ? 'commit-fence-render' : 'commit-fence-skip',
+          kind: 'runtime-time',
+        });
+        if (!requiresReactCommit) return;
 
-          commitVersionStore.setVersion(commit.version);
-          listener();
+        commitVersionStore.setVersion(commit.version);
+        listener();
+      };
+      // The provider's decoration source and runtime listeners run before this
+      // view's fence. Buffer out-of-order re-entrant commits until earlier
+      // versions arrive so fence delivery stays behind provider publication.
+      const unsubscribe = getEditorRuntime(runtime.editor).subscribeFence(
+        (commit) => {
+          if (commit.version <= lastDeliveredVersion) return;
+          if (commit.version > lastDeliveredVersion + 1) {
+            pendingCommits.set(commit.version, commit);
+            return;
+          }
+
+          let next: EditorCommit | undefined = commit;
+
+          while (next) {
+            lastDeliveredVersion = next.version;
+            deliverCommit(next);
+            next = pendingCommits.get(lastDeliveredVersion + 1);
+            if (next) pendingCommits.delete(next.version);
+          }
         }
       );
       const unsubscribeView = subscribeEditorViewState(
@@ -115,6 +131,7 @@ export const EditableDOMCommitFence = ({
         }
       );
       return () => {
+        pendingCommits.clear();
         unsubscribeView();
         unsubscribe();
         recordPliteReactRender({

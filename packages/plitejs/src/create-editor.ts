@@ -80,7 +80,7 @@ import {
   snapshotInitialDocumentState,
   subscribe,
   subscribeCommit,
-  subscribeSource,
+  subscribeFence,
   transformEditorSnapshotInput,
   updateEditor,
   withEditorRootChildren,
@@ -737,8 +737,7 @@ const createEditorImplementation = <
     runCommand: createCommandDispatch(() => editor),
     subscribe: (listener) => subscribe(editor, listener),
     subscribeCommit: (listener) => subscribeCommit(editor, listener),
-    subscribeSource: (source, listener) =>
-      subscribeSource(editor, source, listener),
+    subscribeFence: (listener) => subscribeFence(editor, listener),
     update: <R = void>(
       fn: (
         transaction: EditorUpdateTransaction<V, any>,

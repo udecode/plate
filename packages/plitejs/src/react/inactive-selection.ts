@@ -1,11 +1,9 @@
 import { type NodeKey, PathApi, RangeApi } from '..';
+import { getEditorRuntime } from '../core/editor-runtime';
 import { isDOMNode } from '../dom';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
 import type { DecorationSource } from './decoration-source';
-import {
-  getSnapshot as editorGetSnapshot,
-  subscribeSource as editorSubscribeSource,
-} from './editable/runtime-editor-api';
+import { getSnapshot as editorGetSnapshot } from './editable/runtime-editor-api';
 import { readRuntimeSelectionRange } from './editable/runtime-selection-state';
 import type { ReactRuntimeEditor } from './plugin/react-editor';
 
@@ -292,10 +290,13 @@ export const createPliteInactiveSelectionDecorationSource = (
         previousInputKey = nextInputKey;
       };
       const unsubscribeStore = store.subscribe(refreshAffectedInputs);
-      const unsubscribeSelection = editorSubscribeSource(
-        editor,
-        'selection',
-        refreshAffectedInputs
+      const unsubscribeSelection = getEditorRuntime(editor).subscribe(
+        (commit) => {
+          if (!commit.selectionChanged && !commit.changed.hasAny('selection')) {
+            return;
+          }
+          refreshAffectedInputs();
+        }
       );
 
       return () => {

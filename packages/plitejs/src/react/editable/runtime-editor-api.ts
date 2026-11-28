@@ -81,7 +81,6 @@ import {
   projectRange,
   range,
   string,
-  subscribeSource,
   type AnyEditor as EditorType,
   void as editorVoid,
 } from '../../interfaces/editor';
@@ -176,7 +175,6 @@ export {
   projectRange,
   range,
   string,
-  subscribeSource,
   editorVoid as void,
 };
 

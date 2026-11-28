@@ -15,7 +15,6 @@ import type {
   EditorAboveOptions,
   EditorCommit,
   EditorCommitListener,
-  EditorCommitSource,
   EditorDirectCommandDispatch,
   PluginReference,
   PluginDefinitionInput,
@@ -36,7 +35,6 @@ import type {
   RootKey,
   NodeKey,
   Selection,
-  SnapshotListener,
   Value,
 } from '../interfaces/editor';
 import type { DocumentChange } from './change/document-change';
@@ -125,12 +123,9 @@ export type InternalEditorSnapshotRuntime<V extends Value = Value> = {
 export type InternalEditorTransactionRuntime<V extends Value = Value> = {
   read: <T>(fn: (state: EditorStateView<V, any>) => T) => T;
   runCommand: EditorDirectCommandDispatch<Editor<V>>;
-  subscribe: (listener: SnapshotListener<V>) => () => void;
+  subscribe: (listener: EditorCommitListener<V>) => () => void;
   subscribeCommit: (listener: EditorCommitListener<V>) => () => void;
-  subscribeSource: (
-    source: EditorCommitSource,
-    listener: SnapshotListener<V>
-  ) => () => void;
+  subscribeFence: (listener: EditorCommitListener<V>) => () => void;
   update: <R = void>(
     fn: (
       transaction: EditorUpdateTransaction<V, any>,

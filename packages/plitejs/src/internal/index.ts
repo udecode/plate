@@ -123,7 +123,6 @@ export {
   setSelection,
   shouldMergeNodesRemovePrevNode,
   splitNodes,
-  subscribeSource,
   toggleBlock,
   toggleMark,
   unsetNodes,
