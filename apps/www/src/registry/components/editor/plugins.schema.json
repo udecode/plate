@@ -849,7 +849,8 @@
         ],
         "slice": {
           "preserveContext": true,
-          "replaceWhenCovered": false
+          "replaceWhenCovered": false,
+          "plainText": true
         },
         "type": "codeBlock"
       },
@@ -3861,10 +3862,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:2b71c2acb9a236a7",
+  "fingerprint": "fnv1a64:1c8aa51511a56c86",
   "formatVersion": 1,
   "identity": {
-    "fingerprint": "fnv1a64:2b71c2acb9a236a7",
+    "fingerprint": "fnv1a64:1c8aa51511a56c86",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -7971,7 +7972,7 @@
     ]
   },
   "revision": 1,
-  "storageRevision": 3,
+  "storageRevision": 4,
   "roots": [],
   "unknown": "reject",
   "vocabulary": {

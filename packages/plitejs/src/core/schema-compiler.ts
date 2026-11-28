@@ -321,6 +321,11 @@ type CompiledSchemaRecordSet = Readonly<{
   namedBy?: SchemaRecordSet['namedBy'];
 }>;
 
+type StructuralCompiledSchemaRecordSet = Readonly<{
+  history: 'retain' | 'undo';
+  namedBy?: Readonly<{ set: string }>;
+}>;
+
 export type CompiledSchemaPropertyMergeStrategy = 'replace' | 'set';
 
 type DeclaredPropertyReferences = NonNullable<
@@ -432,16 +437,17 @@ export type StructuralCompiledSchemaProperty = Omit<
     references?: Readonly<{ key: string }>;
   }>;
 
-/** Structural cache payload with no live validator closure. */
+/** Structural cache payload with no live validator or record-set closure. */
 export type StructuralCompiledEditorSchema = Omit<
   CompiledEditorSchema,
-  'elementIdMint' | 'properties' | 'reservedElementId'
+  'elementIdMint' | 'properties' | 'recordSets' | 'reservedElementId'
 > &
   Readonly<{
     properties: Omit<CompiledEditorSchema['properties'], 'byId'> &
       Readonly<{
         byId: ReadonlyMap<string, StructuralCompiledSchemaProperty>;
       }>;
+    recordSets: ReadonlyMap<string, StructuralCompiledSchemaRecordSet>;
   }>;
 
 export type CompiledSchemaTargetContext = Readonly<{
@@ -4551,13 +4557,6 @@ const compileEditorSchemaInternal = (
   const memberships = getMemberships();
   const mutableGroups = toGroupMembers(memberships);
   const rootsByName = new Map<string, Source<SchemaContent>>();
-  const recordSets = new Map<
-    string,
-    CompiledSchemaRecordSet &
-      Readonly<{
-        pluginName: string;
-      }>
-  >();
   const primaryRoot: Source<SchemaContent> = {
     pluginName: completeRecord.pluginName,
     path: 'root',
@@ -4603,82 +4602,8 @@ const compileEditorSchemaInternal = (
       }
       rootsByName.set(name, source);
     }
-    for (const [name, set] of Object.entries(
-      record.contribution.records ?? {}
-    ).sort(([left], [right]) => left.localeCompare(right))) {
-      const source = {
-        pluginName: record.pluginName,
-        path: `records.${name}`,
-        value: set,
-      };
-
-      assertName(name, 'Schema record set name', source);
-      if (set.history !== undefined && set.history !== 'retain') {
-        compileFailure(
-          'invalid-record-set-history',
-          `Schema record set "${name}" history must be "retain" when set.`,
-          [source],
-          `records.${name}.history`
-        );
-      }
-      const { namedBy } = set;
-
-      if (
-        namedBy !== undefined &&
-        (typeof namedBy !== 'object' ||
-          namedBy === null ||
-          Reflect.ownKeys(namedBy).some(
-            (key) => key !== 'keep' && key !== 'names' && key !== 'set'
-          ) ||
-          typeof namedBy.names !== 'function' ||
-          (namedBy.keep !== undefined && typeof namedBy.keep !== 'function') ||
-          typeof namedBy.set !== 'string')
-      ) {
-        compileFailure(
-          'invalid-record-set-names',
-          `Schema record set "${name}" namedBy takes a set name, a names function and an optional keep function.`,
-          [source],
-          `records.${name}.namedBy`
-        );
-      }
-      const known = recordSets.get(name);
-
-      if (known) {
-        compileFailure(
-          'duplicate-record-set',
-          `Schema record set "${name}" is declared by both "${known.pluginName}" and "${record.pluginName}".`,
-          [known.pluginName, record.pluginName],
-          source.path
-        );
-      }
-      recordSets.set(name, {
-        history: set.history ?? 'undo',
-        ...(namedBy
-          ? {
-              namedBy: Object.freeze({
-                ...(namedBy.keep ? { keep: namedBy.keep } : {}),
-                names: namedBy.names,
-                set: namedBy.set,
-              }),
-            }
-          : {}),
-        pluginName: record.pluginName,
-      });
-    }
   }
-  for (const [name, { namedBy, pluginName }] of recordSets) {
-    if (!namedBy) continue;
-    const naming = recordSets.get(namedBy.set);
-
-    if (!naming || naming.namedBy) {
-      compileFailure(
-        'invalid-record-set-names',
-        `Schema record set "${name}" is named by "${namedBy.set}", which must be another declared record set that no set names.`,
-        [pluginName],
-        `records.${name}.namedBy.set`
-      );
-    }
-  }
+  const compiledRecordSets = compileSchemaRecordSets(records);
 
   const rootNames = new Set(rootsByName.keys());
   const targetSchema = {
@@ -6020,6 +5945,7 @@ const compileEditorSchemaInternal = (
         content: canonicalContentProgram(root.content),
         ownership: root.ownership,
         slot,
+        ...(root.structure ? { structure: root.structure } : {}),
       })),
       construction: {
         materializedPropertyIds: sortedStrings(
@@ -6060,7 +5986,7 @@ const compileEditorSchemaInternal = (
       ...canonicalContentProgram(root.content),
       name,
     })),
-    storageRevision: 3,
+    storageRevision: 4,
     unknown: unknownPolicy,
   };
   const fingerprint = `fnv1a64:${hashSchemaIdentityString(
@@ -6134,14 +6060,7 @@ const compileEditorSchemaInternal = (
       membersByExclusiveGroup: freezeSetMap(membersByExclusiveGroup),
       textAllowedByParentType: freezeSetMap(textIdsByParent),
     }),
-    recordSets: freezeMap(
-      new Map(
-        [...recordSets].map(
-          ([name, { pluginName: _plugin, ...set }]) =>
-            [name, Object.freeze(set)] as const
-        )
-      )
-    ),
+    recordSets: compiledRecordSets,
     reservedElementId,
     revision,
     roots: freezeMap(roots),
@@ -6277,9 +6196,161 @@ const haveEquivalentRuntimeValidationBindings = (
   );
 };
 
+const compileSchemaRecordSets = (
+  records: readonly EditorSchemaContributionRecord[]
+): ReadonlyMap<string, CompiledSchemaRecordSet> => {
+  const recordSets = new Map<
+    string,
+    CompiledSchemaRecordSet &
+      Readonly<{
+        pluginName: string;
+      }>
+  >();
+
+  for (const record of records) {
+    for (const [name, set] of Object.entries(
+      record.contribution.records ?? {}
+    ).sort(([left], [right]) => left.localeCompare(right))) {
+      const source = {
+        pluginName: record.pluginName,
+        path: `records.${name}`,
+        value: set,
+      };
+
+      assertName(name, 'Schema record set name', source);
+      if (set.history !== undefined && set.history !== 'retain') {
+        compileFailure(
+          'invalid-record-set-history',
+          `Schema record set "${name}" history must be "retain" when set.`,
+          [source],
+          `records.${name}.history`
+        );
+      }
+      const { namedBy } = set;
+
+      if (
+        namedBy !== undefined &&
+        (typeof namedBy !== 'object' ||
+          namedBy === null ||
+          Reflect.ownKeys(namedBy).some(
+            (key) => key !== 'keep' && key !== 'names' && key !== 'set'
+          ) ||
+          typeof namedBy.names !== 'function' ||
+          (namedBy.keep !== undefined && typeof namedBy.keep !== 'function') ||
+          typeof namedBy.set !== 'string')
+      ) {
+        compileFailure(
+          'invalid-record-set-names',
+          `Schema record set "${name}" namedBy takes a set name, a names function and an optional keep function.`,
+          [source],
+          `records.${name}.namedBy`
+        );
+      }
+      const known = recordSets.get(name);
+
+      if (known) {
+        compileFailure(
+          'duplicate-record-set',
+          `Schema record set "${name}" is declared by both "${known.pluginName}" and "${record.pluginName}".`,
+          [known.pluginName, record.pluginName],
+          source.path
+        );
+      }
+      recordSets.set(name, {
+        history: set.history ?? 'undo',
+        ...(namedBy
+          ? {
+              namedBy: Object.freeze({
+                ...(namedBy.keep ? { keep: namedBy.keep } : {}),
+                names: namedBy.names,
+                set: namedBy.set,
+              }),
+            }
+          : {}),
+        pluginName: record.pluginName,
+      });
+    }
+  }
+  for (const [name, { namedBy, pluginName }] of recordSets) {
+    if (!namedBy) continue;
+    const naming = recordSets.get(namedBy.set);
+
+    if (!naming || naming.namedBy) {
+      compileFailure(
+        'invalid-record-set-names',
+        `Schema record set "${name}" is named by "${namedBy.set}", which must be another declared record set that no set names.`,
+        [pluginName],
+        `records.${name}.namedBy.set`
+      );
+    }
+  }
+
+  return freezeMap(
+    new Map(
+      [...recordSets]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(
+          ([name, { pluginName: _plugin, ...set }]) =>
+            [name, Object.freeze(set)] as const
+        )
+    )
+  );
+};
+
+const toStructuralRecordSets = (
+  recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>
+): ReadonlyMap<string, StructuralCompiledSchemaRecordSet> =>
+  freezeMap(
+    new Map(
+      [...recordSets].map(([name, set]) => [
+        name,
+        Object.freeze({
+          history: set.history,
+          ...(set.namedBy
+            ? { namedBy: Object.freeze({ set: set.namedBy.set }) }
+            : {}),
+        }),
+      ])
+    )
+  );
+
+const haveEquivalentRecordSetBindings = (
+  existing: ReadonlyMap<
+    string,
+    CompiledSchemaRecordSet | StructuralCompiledSchemaRecordSet
+  >,
+  current: ReadonlyMap<string, CompiledSchemaRecordSet>
+): boolean => {
+  if (existing.size !== current.size) return false;
+
+  for (const [name, currentSet] of current) {
+    const existingSet = existing.get(name);
+
+    if (!existingSet || existingSet.history !== currentSet.history) {
+      return false;
+    }
+    if (currentSet.namedBy === undefined) {
+      if (existingSet.namedBy !== undefined) return false;
+      continue;
+    }
+    if (
+      !existingSet.namedBy ||
+      !('names' in existingSet.namedBy) ||
+      existingSet.namedBy.set !== currentSet.namedBy.set ||
+      existingSet.namedBy.names !== currentSet.namedBy.names ||
+      existingSet.namedBy.keep !== currentSet.namedBy.keep
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 const replaceCompiledPropertyDescriptors = (
   schema: CompiledEditorSchema | StructuralCompiledEditorSchema,
   descriptors: ReadonlyMap<string, RuntimePropertyDescriptor>,
+  recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>,
   revision: number,
   elementIdMint?: ElementIdMint
 ): CompiledEditorSchema => {
@@ -6313,6 +6384,7 @@ const replaceCompiledPropertyDescriptors = (
       ...schema.properties,
       byId: freezeMap(byId),
     }),
+    recordSets,
     reservedElementId,
     revision,
   });
@@ -6358,7 +6430,7 @@ const toStructuralPropertyDescriptor = (
 };
 
 /**
- * Cache only structural schema data, never live validator closures.
+ * Cache only structural schema data, never live validator or record-set closures.
  *
  * @internal
  */
@@ -6367,6 +6439,7 @@ export const stripCompiledEditorSchemaRuntimeValidations = (
 ): StructuralCompiledEditorSchema => {
   const {
     elementIdMint: _elementIdMint,
+    recordSets,
     reservedElementId: _reservedElementId,
     ...rest
   } = schema;
@@ -6391,18 +6464,21 @@ export const stripCompiledEditorSchemaRuntimeValidations = (
       ...rest.properties,
       byId: freezeMap(byId),
     }),
+    recordSets: toStructuralRecordSets(recordSets),
   });
 };
 
 const isBoundTo = (
   schema: CompiledEditorSchema | StructuralCompiledEditorSchema,
   current: ReadonlyMap<string, RuntimePropertyDescriptor>,
+  recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>,
   revision: number,
   elementIdMint?: ElementIdMint
 ): schema is CompiledEditorSchema =>
   'elementIdMint' in schema &&
   (elementIdMint === undefined || schema.elementIdMint === elementIdMint) &&
   schema.revision === revision &&
+  haveEquivalentRecordSetBindings(schema.recordSets, recordSets) &&
   schema.properties.byId.size === current.size &&
   [...schema.properties.byId].every(([id, property]) => {
     const runtime = current.get(id);
@@ -6432,8 +6508,11 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
   elementIdMint?: ElementIdMint
 ): CompiledEditorSchema => {
   const current = collectRuntimePropertyDescriptors(records);
+  const recordSets = compileSchemaRecordSets(records);
 
-  if (isBoundTo(schema, current, revision, elementIdMint)) return schema;
+  if (isBoundTo(schema, current, recordSets, revision, elementIdMint)) {
+    return schema;
+  }
 
   const descriptors = new Map<string, RuntimePropertyDescriptor>();
 
@@ -6452,6 +6531,7 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
   return replaceCompiledPropertyDescriptors(
     schema,
     descriptors,
+    recordSets,
     revision,
     elementIdMint
   );
@@ -6592,9 +6672,10 @@ export type EditorSchemaContract = Readonly<{
    * written value, even one equal to its default, so a contract without it
    * describes an editor that dropped such writes. Revision 2 also stores spare
    * blocks, which an older editor would build with values of its own making.
-   * Revision 3 stores a reserved element id on every element.
+   * Revision 3 stores a reserved element id on every element. Revision 4
+   * includes set-structured content roots in the schema fingerprint.
    */
-  storageRevision?: 1 | 2 | 3;
+  storageRevision?: 1 | 2 | 3 | 4;
   unknown: EditorSchemaUnknownPolicy;
   vocabulary: CompiledSchemaVocabulary;
 }>;
@@ -7154,7 +7235,7 @@ export const createEditorSchemaContract = (
       ),
     }),
     revision: structural.revision,
-    storageRevision: 3,
+    storageRevision: 4,
     roots: Object.freeze(
       [...structural.roots.values()]
         .sort((left, right) =>
@@ -7520,7 +7601,8 @@ const isEditorSchemaContractShape = (value: Record<string, unknown>) => {
     (value.storageRevision === undefined ||
       value.storageRevision === 1 ||
       value.storageRevision === 2 ||
-      value.storageRevision === 3) &&
+      value.storageRevision === 3 ||
+      value.storageRevision === 4) &&
     isContractVocabulary(value.vocabulary)
   );
 };
@@ -7528,6 +7610,7 @@ const isEditorSchemaContractShape = (value: Record<string, unknown>) => {
 const editorSchemaContractFingerprint = (contract: EditorSchemaContract) => {
   const content = canonicalContentProgram;
   const rootContent = canonicalContentProgram;
+  const includeContentRootStructure = (contract.storageRevision ?? 0) >= 4;
   const canonicalModel = {
     elements: [...contract.elements.byType]
       .sort((left, right) => left.type.localeCompare(right.type))
@@ -7540,6 +7623,9 @@ const editorSchemaContractFingerprint = (contract: EditorSchemaContract) => {
             content: content(root.content),
             ownership: root.ownership,
             slot,
+            ...(includeContentRootStructure && root.structure
+              ? { structure: root.structure }
+              : {}),
           })),
         construction: {
           materializedPropertyIds: sortedStrings(
@@ -7991,18 +8077,26 @@ export const diffEditorSchemaContracts = (
   }
 
   if (previous.storageRevision !== next.storageRevision) {
-    const leftNothingOut =
-      previous.storageRevision === undefined &&
-      next.storageRevision === 1 &&
-      !previous.properties.byId.some(
-        ({ descriptor }) => descriptor.omitDefault
+    const hasStructuredContentRoot = (contract: EditorSchemaContract) =>
+      contract.elements.byType.some((element) =>
+        element.contentRoots.some(([, root]) => root.structure !== undefined)
       );
+    const compatibleRevision =
+      (previous.storageRevision === undefined &&
+        next.storageRevision === 1 &&
+        !previous.properties.byId.some(
+          ({ descriptor }) => descriptor.omitDefault
+        )) ||
+      (previous.storageRevision === 3 &&
+        next.storageRevision === 4 &&
+        !hasStructuredContentRoot(previous) &&
+        !hasStructuredContentRoot(next));
 
     changes.push(
       contractChange(
         'storage-revision-changed',
         'storageRevision',
-        leftNothingOut ? 'compatible' : 'migration-required',
+        compatibleRevision ? 'compatible' : 'migration-required',
         {
           from: String(previous.storageRevision ?? 0),
           to: String(next.storageRevision ?? 0),
@@ -8205,7 +8299,7 @@ export const restoreEditorSchemaContract = (
         contract.properties.textAllowedByParentType
       ),
     }),
-    recordSets: compiled.recordSets,
+    recordSets: toStructuralRecordSets(compiled.recordSets),
     revision: contract.revision,
     roots: freezeMap(
       new Map(
@@ -8236,6 +8330,7 @@ const canonicalCompiledElement = (element: CompiledSchemaElement | null) =>
           content: canonicalCompiledContent(root.content),
           ownership: root.ownership,
           slot,
+          ...(root.structure ? { structure: root.structure } : {}),
         })),
         groups: sortedStrings(element.groups),
         propertyIds: sortedStrings(element.propertyIds),
@@ -8254,6 +8349,7 @@ const canonicalCompiledConstruction = (
           content: canonicalCompiledContent(root.content),
           ownership: root.ownership,
           slot,
+          ...(root.structure ? { structure: root.structure } : {}),
         })),
         materializedPropertyIds: sortedStrings(
           element.construction.materializedPropertyIds
