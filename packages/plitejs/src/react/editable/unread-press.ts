@@ -1,3 +1,4 @@
+import { lazyRootOf } from '../../core/change/lazy-root';
 import { getPlacementGeneration } from '../../core/view-carets';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import { getSelection } from '../../dom/utils/dom';
@@ -116,8 +117,10 @@ export class UnreadPress {
   }
 
   private stamp(): ModelStamp {
+    const snapshot = this.editor.read.runtime.snapshot();
+
     return {
-      document: this.editor.read.runtime.snapshot().children,
+      document: lazyRootOf(snapshot, 'children') ?? snapshot.children,
       placement: getPlacementGeneration(this.editor),
     };
   }

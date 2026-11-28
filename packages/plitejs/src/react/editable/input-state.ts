@@ -1,4 +1,5 @@
 import { type Path, type Range, RangeApi } from '../..';
+import { lazyRootOf } from '../../core/change/lazy-root';
 import { setEditorCompositionPending } from '../../core/public-state';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
 import { type DOMElement, getSelection } from '../../dom';
@@ -690,13 +691,23 @@ export const getEditableInputTimestamp = () =>
 
 const USER_GESTURE_FRESHNESS_MS = 500;
 
+/**
+ * Identity token for the current document without materializing lazy root
+ * arrays on hot keydown and selectionchange paths.
+ */
+const getSnapshotDocumentToken = (editor: AnyEditor): unknown => {
+  const snapshot = editor.read.runtime.snapshot();
+
+  return lazyRootOf(snapshot, 'children') ?? snapshot.children;
+};
+
 export const recordEditableUserGesture = (
   inputController: EditableInputController,
   editor: AnyEditor,
   timestamp = getEditableInputTimestamp()
 ) => {
   inputController.state.lastUserGesture = {
-    document: editor.read.runtime.snapshot().children,
+    document: getSnapshotDocumentToken(editor),
     receipt: getPlacementGeneration(editor),
     timestamp,
   };
@@ -743,7 +754,7 @@ export const isFreshEditableUserGesture = (
   if (
     !gesture ||
     placedSince(editor, gesture.receipt) ||
-    gesture.document !== editor.read.runtime.snapshot().children
+    gesture.document !== getSnapshotDocumentToken(editor)
   ) {
     return false;
   }
@@ -848,7 +859,7 @@ export const markPendingDOMSelectionImport = (
 
   state.selectionChangeSeq = seq;
   state.pendingDOMSelectionImport = {
-    document: editor.read.runtime.snapshot().children,
+    document: getSnapshotDocumentToken(editor),
     fromUserGesture:
       options?.fromUserGesture ?? isFreshEditableUserGesture(state, editor),
     receipt: getPlacementGeneration(editor),
@@ -865,7 +876,7 @@ const armNativeMoveHold = (
 
   inputController.state.selectionChangeSeq = seq;
   inputController.state.pendingDOMSelectionImport = {
-    document: editor.read.runtime.snapshot().children,
+    document: getSnapshotDocumentToken(editor),
     fromUserGesture: true,
     receipt,
     seq,
@@ -942,7 +953,7 @@ export const isSelectionHeldForPendingImport = (
     (options?.holdOn === 'gesture' &&
       (!pending.fromUserGesture ||
         (pending.document !== undefined &&
-          pending.document !== editor.read.runtime.snapshot().children))) ||
+          pending.document !== getSnapshotDocumentToken(editor)))) ||
     (options?.afterSeq !== undefined && pending.seq <= options.afterSeq)
   ) {
     return false;
