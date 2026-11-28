@@ -634,12 +634,13 @@ const createMapContext = (
 export const getSelectionRanges = (
   editor: Editor,
   selection: Selection,
-  documentValue: EditorDocumentValue = editor.read.value()
+  documentValue: EditorDocumentValue = editor.read.value(),
+  fallbackRoot = 'main'
 ): readonly Range[] => {
   if (!selection) return [];
 
   if (SelectionApi.isNode(selection)) {
-    const root = SelectionApi.root(selection) ?? 'main';
+    const root = SelectionApi.root(selection) ?? fallbackRoot;
     const includeRoot = selection.root !== undefined;
     const document = valueRootIndex(documentValue, root);
 
@@ -792,6 +793,11 @@ export const assertSelectionSupported = (
     if (isRecord(selection) && typeof selection.kind === 'string') {
       throw new Error(`Unsupported editor selection kind "${selection.kind}".`);
     }
+    if (RangeApi.isRange(selection) && !Object.hasOwn(selection, 'kind')) {
+      throw new Error(
+        'Invalid editor selection (missing kind). Use editor.read.persisted({ selection: true }) to save selections.'
+      );
+    }
     throw new Error('Invalid editor selection.');
   }
   assertBuiltInSelection(selection);
@@ -812,7 +818,7 @@ export const assertSelectionSupported = (
       'An object node selection must target one selectable object or atom that is not void.'
     );
   }
-  const ranges = getSelectionRanges(editor, selection, documentValue);
+  const ranges = getSelectionRanges(editor, selection, documentValue, root);
 
   for (const range of ranges) {
     if (!RangeApi.isRange(range)) {

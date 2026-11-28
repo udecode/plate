@@ -15,6 +15,7 @@ import {
 } from '../facade';
 import { getDocumentMigrationAuthoredCapability } from './documentMigrationAuthored.internal';
 import type {
+  DocumentMigration,
   DocumentMigrationContext,
   DocumentMigrationStepResult,
 } from './documentMigrations';
@@ -26,6 +27,7 @@ import {
 import { migratePlateV54Ast } from './migratePlateV54Ast.internal';
 import { migratePlateV54CodeBlocks } from './migratePlateV54CodeBlocks.internal';
 import { migratePlateV54Inputs } from './migratePlateV54Inputs.internal';
+import { assignPlateV54ListIdentity } from './migratePlateV54ListIdentity.internal';
 import { migratePlateV54Profile } from './migratePlateV54Profile.internal';
 import {
   migratePlateV54RetiredMarks,
@@ -152,16 +154,12 @@ const shapeDocument = (
   });
 };
 
-export type PlateV54Migration = (
-  context: DocumentMigrationContext
-) => DocumentMigrationStepResult;
-
 /**
  * Upgrade the frozen first-party Plate v53 document profile to v54. Links and
  * media whose stored URL the current schema rejects keep their label, caption,
  * alt text or file name as ordinary content.
  */
-export const migrateV54: PlateV54Migration = (context) => {
+export const migrateV54: DocumentMigration = (context) => {
   const schema = context.target.schema as InternalEditorSchemaApi;
   const source = migratePlateV54RetiredMarks(context);
   const legacy = migratePlateV54Suggestions(source);
@@ -219,9 +217,14 @@ export const migrateV54: PlateV54Migration = (context) => {
   });
 
   if (!legacy) {
+    const document = assignPlateV54ListIdentity(
+      context.target,
+      shapedSource.document
+    );
+
     return Object.freeze({
-      document: shapedSource.document,
-      ...mapThroughStages(shapedSource.document),
+      document,
+      ...mapThroughStages(document),
     });
   }
 
@@ -229,7 +232,10 @@ export const migrateV54: PlateV54Migration = (context) => {
   const authored = getDocumentMigrationAuthoredCapability(context.target);
   const document = authored.repair(
     context.target.schema.fitDocument(
-      shapeDocument(context, legacy.review).document
+      assignPlateV54ListIdentity(
+        context.target,
+        shapeDocument(context, legacy.review).document
+      )
     )
   );
 

@@ -440,12 +440,8 @@ export type EditorSchemaDocumentValue<V extends Value = Value> = Readonly<{
 
 export type InitialValue<V extends Value = Value> =
   | V
-  | Readonly<{
-      children: V;
-      meta?: Readonly<Record<string, unknown>>;
-      records?: EditorDocumentRecords;
-      roots?: Readonly<Record<RootKey, V>>;
-    }>;
+  | EditorDocumentValue<V>
+  | PersistedDocument<V>;
 
 /**
  * An element's stored `id` as a target. An object is one only when `id` is
@@ -925,15 +921,16 @@ export type EditorGenericMethod<TMethod extends (...args: any[]) => any> =
 export type EditorStateValueApi<V extends Value = Value> =
   () => EditorDocumentValue<ReadValue<V>>;
 
-export type SnapshotSelectionInput<
+/** Canonical selection or document-edge keyword accepted in persisted documents and editor options. */
+export type PersistedSelection<
   TSelection extends SelectionValue = SelectionValue,
 > = Selection<TSelection> | 'end' | 'start';
 
 /** Application persistence envelope for one complete external document. */
-export type PersistedDocumentInput<V extends Value = Value> = Readonly<{
+export type PersistedDocument<V extends Value = Value> = Readonly<{
   document: EditorDocumentValue<V>;
   schema: EditorSchemaIdentity;
-  selection?: SnapshotSelectionInput;
+  selection?: PersistedSelection;
 }>;
 
 export type EditorTransactionValueApi<V extends Value = Value> =
@@ -2034,6 +2031,10 @@ export type EditorCoreStateView<
    */
   meta: () => Readonly<Record<string, unknown>> | undefined;
   nodes: EditorStateNodesApi<V>;
+  /** Read the complete persisted envelope `{ document, schema, selection? }`. */
+  persisted: (
+    options?: Readonly<{ selection?: boolean }>
+  ) => PersistedDocument<ReadValue<V>>;
   points: EditorStatePointsApi;
   ranges: EditorStateRangesApi;
   /**
@@ -2084,7 +2085,14 @@ export type EditorCoreUpdateTransaction<
   TSelection extends SelectionValue = SelectionValue,
 > = Omit<
   EditorCoreStateView<V, TSelection>,
-  'marks' | 'nodes' | 'roots' | 'selection' | 'slice' | 'text' | 'value'
+  | 'marks'
+  | 'nodes'
+  | 'persisted'
+  | 'roots'
+  | 'selection'
+  | 'slice'
+  | 'text'
+  | 'value'
 > & {
   /** Track a location from the current draft until this transaction ends. */
   anchor: EditorTransactionAnchorApi;
@@ -2442,7 +2450,7 @@ export type CreateEditorOptions<
   plugins?: TPlugins;
   /** Stable logical identity for this editor instance. */
   id?: string;
-  initialSelection?: Selection<EditorSelection>;
+  initialSelection?: PersistedSelection<EditorSelection>;
   initialValue?: InitialValue<V>;
   /**
    * Receives errors the editor catches so they cannot stop it: throws from
@@ -2557,14 +2565,14 @@ export type EditorSnapshot<V extends Value = Value> = Readonly<{
 }>;
 
 export type SnapshotInput<V extends Value = Value> =
-  | PersistedDocumentInput<V>
+  | PersistedDocument<V>
   | Readonly<{
       children: V | readonly Descendant[];
       meta?: Readonly<Record<string, unknown>>;
       /** Omitted, the editor's records stay as they are. */
       records?: EditorDocumentRecords;
       roots?: Readonly<Record<RootKey, V | readonly Descendant[]>>;
-      selection?: SnapshotSelectionInput;
+      selection?: PersistedSelection;
     }>;
 
 export type EditorTransaction<V extends Value = Value> = {

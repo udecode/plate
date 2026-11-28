@@ -29,6 +29,7 @@ import type {
 import type {
   EditorSchemaDeclaration,
   EditorSchemaDefinition,
+  EditorSchemaIdentity,
 } from '../interfaces/schema';
 import { getDefined } from '../internal/get-defined';
 import { ChangeDraft } from './change/builder';
@@ -2256,6 +2257,7 @@ const samePluginRecords = (
 
 type PluginPublicationOptions = PluginReconfigureOptions &
   Readonly<{
+    expectedSchema?: EditorSchemaIdentity;
     /** Initial construction publishes the fitted candidate document. */
     initializeDocument?: boolean;
     initialPublication?: boolean;
@@ -2389,6 +2391,16 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     () => editor,
     () => mergedCandidate
   );
+  if (
+    options.expectedSchema &&
+    !areEditorSchemaIdentitiesEqual(options.expectedSchema, schema.identity())
+  ) {
+    throw new Error(
+      `Persisted document schema ${JSON.stringify(
+        options.expectedSchema
+      )} does not match current schema ${JSON.stringify(schema.identity())}.`
+    );
+  }
   let documentChange = DocumentChange.empty;
 
   if (options.validateDocument !== false) {
@@ -2587,7 +2599,7 @@ export type PreparedPluginPublication = Readonly<{
   schemaCompilation: () => PreparedEditorSchemaCompilation;
   schemaContract: () => EditorSchemaContract;
   schemas: SchemaSides;
-  stage: () => void;
+  stage: (beforeActivate?: () => void) => void;
   validateDocument: (value: EditorDocumentValue) => void;
 }>;
 
@@ -2606,6 +2618,18 @@ const createNoopPublication = (
 ): PreparedPluginPublication => {
   let phase: 'cancelled' | 'finalized' | 'prepared' | 'published' = 'prepared';
   let documentChange = DocumentChange.empty;
+
+  if (options.expectedSchema) {
+    const current = getEditorSchema(editor).identity();
+
+    if (!areEditorSchemaIdentitiesEqual(options.expectedSchema, current)) {
+      throw new Error(
+        `Persisted document schema ${JSON.stringify(
+          options.expectedSchema
+        )} does not match current schema ${JSON.stringify(current)}.`
+      );
+    }
+  }
 
   if (loadsInitialValue(options) && options.validateDocument !== false) {
     loadOpenedRecords(editor, schema);
@@ -2654,7 +2678,9 @@ const createNoopPublication = (
         ),
         schema,
       }),
-    stage() {},
+    stage(beforeActivate?: () => void) {
+      beforeActivate?.();
+    },
     schemaContract: () => createEditorSchemaContract(schema),
     schemas: Object.freeze({ after: schema, before: schema }),
     validateDocument() {},
@@ -2902,7 +2928,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
   };
   let ownsDraftFields = false;
   let staged = false;
-  const stageFields = () => {
+  const stageFields = (beforeActivate?: () => void) => {
     if (staged) return;
     if (phase !== 'prepared') {
       throw new Error('Editor plugin fields must stage before publication.');
@@ -2925,6 +2951,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
           editor,
           { configured: candidate, current: mergedCandidate },
           () => {
+            beforeActivate?.();
             withTransactionSpecDraftRead(editor, () => {
               for (const record of activatedRecords) {
                 try {
@@ -3168,8 +3195,8 @@ const prepareRecordPublication = <TEditor extends Editor>(
         schema: mergedCandidate.schemaContributions.compiled,
       });
     },
-    stage() {
-      stageFields();
+    stage(beforeActivate?: () => void) {
+      stageFields(beforeActivate);
     },
     schemaContract() {
       if (phase !== 'prepared') {
@@ -3481,7 +3508,8 @@ export const preparePluginPublication = (
 export const prepareInitialPluginPublication = (
   editor: Editor,
   input: PluginInput,
-  initializeDocument: boolean | 'schema-contract'
+  initializeDocument: boolean | 'schema-contract',
+  expectedSchema?: EditorSchemaIdentity
 ): PreparedPluginPublication =>
   prepareScopedPluginPublication(
     editor,
@@ -3490,7 +3518,11 @@ export const prepareInitialPluginPublication = (
     ),
     initializeDocument === 'schema-contract'
       ? { initialPublication: true, validateDocument: false }
-      : { initialPublication: true, initializeDocument }
+      : {
+          ...(expectedSchema ? { expectedSchema } : {}),
+          initialPublication: true,
+          initializeDocument,
+        }
   );
 
 const INSTALL_REFUSAL =

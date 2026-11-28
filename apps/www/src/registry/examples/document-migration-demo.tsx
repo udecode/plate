@@ -1,6 +1,6 @@
 'use client';
 
-import type { PersistedDocumentInput } from 'platejs';
+import type { PersistedDocument } from 'platejs';
 import {
   defineDocumentMigrations,
   migrateDocument,
@@ -10,8 +10,14 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { AlignKit } from '@/registry/components/editor/align';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { CodeBlockKit } from '@/registry/components/editor/code-block';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
-import { EditorKit } from '@/registry/components/editor/plugins';
+import { ListKit } from '@/registry/components/editor/list';
+import { MediaKit } from '@/registry/components/editor/media';
+import { TableKit } from '@/registry/components/editor/table';
 
 const v53Document = {
   children: [
@@ -93,10 +99,15 @@ const v53Document = {
   ],
 } as const;
 
-const MigrationDemoKit = EditorKit.filter(
-  (plugin) =>
-    plugin.name !== 'fixedToolbar' && plugin.name !== 'floatingToolbar'
-);
+const MigrationDemoKit = [
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  ...AlignKit,
+  ...CodeBlockKit,
+  ...ListKit,
+  ...MediaKit,
+  ...TableKit,
+] as const;
 
 const MigrationDemoSchema = {
   id: 'document-migration-demo',
@@ -116,7 +127,7 @@ const migratedDocument = migrateDocument(v53Document, {
 
 export default function DocumentMigrationDemo() {
   const [loaded, setLoaded] =
-    React.useState<PersistedDocumentInput>(migratedDocument);
+    React.useState<PersistedDocument>(migratedDocument);
   const [savedJson, setSavedJson] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState(
     'The v53 source is converted before the editor is created.'
@@ -137,11 +148,7 @@ export default function DocumentMigrationDemo() {
         <Button
           onClick={() => {
             setSavedJson(
-              JSON.stringify({
-                document: editor.read.value(),
-                schema: editor.read.schema.identity(),
-                selection: editor.read.selection.value(),
-              })
+              JSON.stringify(editor.read.persisted({ selection: true }))
             );
             setStatus('Saved the complete current document as JSON.');
           }}

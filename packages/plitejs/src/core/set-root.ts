@@ -15,7 +15,7 @@ import type { DocumentIndex } from './change/document-index';
 import { isElementNode, isTextNode } from './change/tokens';
 import type { DocumentRead, InternalEditorSchemaApi } from './editor-schema';
 import { EditorRefusalError } from './refusal';
-import { cloneFrozenEditorJsonValue } from './value-codec';
+import { snapshotEditorJsonValue } from './value-codec';
 
 declare const settled: unique symbol;
 
@@ -446,14 +446,17 @@ export const storedCaret = (
     };
 
     nextSelection = brand(
-      cloneFrozenEditorJsonValue({
-        ...raw,
-        anchor: rooted(raw.anchor),
-        focus: rooted(raw.focus),
-      })
+      snapshotEditorJsonValue(
+        {
+          ...raw,
+          anchor: rooted(raw.anchor),
+          focus: rooted(raw.focus),
+        },
+        'Editor value'
+      )
     );
   } else {
-    nextSelection = cloneFrozenEditorJsonValue(raw);
+    nextSelection = snapshotEditorJsonValue(raw, 'Editor value');
   }
 
   if (

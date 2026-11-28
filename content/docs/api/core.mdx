@@ -40,7 +40,7 @@ Creates a new `Editor` with the supplied plugins and configuration. To render an
   <APIItem name="plugins" type="P[]" optional>
     An array of editor plugins.
   </APIItem>
-  <APIItem name="initialValue" type="EditorValueInput | ((context: { editor: Editor }) => EditorValueInput)" optional>
+  <APIItem name="initialValue" type="InitialValue | ((context: { editor: Editor }) => InitialValue)" optional>
     Synchronous initial document, persisted
     `{ document, schema, selection? }` envelope, or primary-root array. A
     document holds only `children`, `roots`, `meta` and `records`; pass a
@@ -175,17 +175,21 @@ const imported = migrateDocument(legacyDocument, {
 });
 ```
 
-`output` contains exactly `{ document, schema, selection? }` and can be saved or
+`output` contains `{ document, schema, selection? }` (`PersistedDocument`) and can be saved or
 passed to `createEditor`. `applied` lists the destination versions that ran, and
 `source` is the validated source version. Pass `ranges` (keyed by thread id) to
 map saved comment or annotation ranges through every step and the final fit;
 when supplied, the result also includes `ranges`, mapping removed or collapsed
-ranges to `null`. Raw documents require `source: number`
-or `source: 'current'`; persisted envelopes carry their own source identity.
-With an explicit `source`, the runner reads any input as a raw document. The runner rejects a
-different lineage, a future source, fingerprint drift, non-JSON data, invalid
-step results, a stored top-level field no step lifted, and malformed final
-output.
+ranges to `null`. A persisted envelope always migrates from its verified schema
+identity; `source: number | 'current'` supplies the fallback version for raw
+documents without an envelope. The runner rejects a different lineage, a future
+source, fingerprint drift, non-JSON data, invalid step results, a stored
+top-level field no step lifted, and malformed final output.
+
+`platejs/migrations` also exports `migrateV54` (the Plate v53.3.6 to v54 step,
+including deterministic `listId` assignment when `ListPlugin` is installed) and
+`extractLegacyCommentRanges` (the offline extractor for legacy `comment_*`
+marks).
 
 ### `definePlugin`
 

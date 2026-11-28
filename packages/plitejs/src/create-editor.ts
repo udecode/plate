@@ -14,6 +14,7 @@ import {
   onlyDocumentAdmission,
   repairLoadedDocument,
 } from './core/document-admission';
+import { isEnvelopeInput } from './core/document-shape';
 import { assertNoDocumentViewRead } from './core/document-view-read';
 import {
   createEditorReadApi,
@@ -75,13 +76,14 @@ import {
   loadOpenedRecords,
   readEditor,
   repairEditorValue,
+  resolveSnapshotSelection,
   saveEditorSchemaDocument,
+  saveEditorSchemaSelection,
   seedUniqueMaps,
   snapshotInitialDocumentState,
   subscribe,
   subscribeCommit,
   subscribeFence,
-  transformEditorSnapshotInput,
   updateEditor,
   withEditorRootChildren,
 } from './core/public-state';
@@ -105,6 +107,7 @@ import type {
   Editor,
   EditorKeyApi,
   EditorCommit,
+  EditorSchemaIdentity,
   PluginInput,
   EditorSnapshot,
   EditorStateField,
@@ -113,6 +116,7 @@ import type {
   EditorUpdateContext,
   EditorUpdateTransaction,
   EditorValueFromPlugins,
+  PersistedSelection,
   PluginsOf,
   SchemaPluginsOf,
   Location,
@@ -178,9 +182,11 @@ type InitialValueFromOptions<TOptions> = TOptions extends {
   initialValue: infer TInitialValue;
 }
   ? (
-      TInitialValue extends { children: infer TChildren }
+      TInitialValue extends { document: { children: infer TChildren } }
         ? TChildren
-        : TInitialValue
+        : TInitialValue extends { children: infer TChildren }
+          ? TChildren
+          : TInitialValue
     ) extends infer TChildren
     ? TChildren extends unknown[]
       ? TChildren extends Value
@@ -206,6 +212,9 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
   input: PluginInput | readonly InternalPluginPublicationEntry[],
   explicitInitialDocument: boolean,
   options: Readonly<{
+    allowEmptyDocument?: boolean;
+    edgeSelection?: 'end' | 'start';
+    expectedSchema?: EditorSchemaIdentity;
     initialize?: (
       transaction: EditorTransactionSpecBuilder<
         ValueOf<TEditor>,
@@ -213,6 +222,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
       >
     ) => void;
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
+    selectionOverride?: Readonly<{ selection: PersistedSelection }>;
   }> = {},
   compiledEntries = false
 ) => {
@@ -233,70 +243,86 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     : prepareInitialPluginPublication(
         editor,
         input as PluginInput,
-        !explicitInitialDocument
+        !explicitInitialDocument,
+        options.expectedSchema
       );
   const restoreDocument = saveEditorSchemaDocument(editor);
-  const initialSelection = getLiveSelection(editor);
-  const initialSelectionRoot = getCurrentSelectionRoot(editor);
+  const restoreSelection = saveEditorSchemaSelection(editor);
   const preparedDocumentValidated =
     publication.configurationChanged &&
     explicitInitialDocument &&
     publication.documentChange.empty;
+  const validatePublishedDocument = (
+    requireExplicitDocument = explicitInitialDocument,
+    validateDocument = true
+  ) => {
+    const publishedDocument = getEditorDocumentValue(editor);
+
+    if (
+      requireExplicitDocument &&
+      !options.allowEmptyDocument &&
+      publishedDocument.children.length === 0
+    ) {
+      throw new Error(
+        'initialValue is invalid! Expected at least one element.'
+      );
+    }
+
+    assertSelectionSupported(
+      editor,
+      getLiveSelection(editor),
+      publishedDocument,
+      getCurrentSelectionRoot(editor)
+    );
+    if (validateDocument && publication.configurationChanged) {
+      publication.validateDocument(publishedDocument);
+    } else if (validateDocument) {
+      const schema: InternalEditorSchemaApi = getEditorSchema(editor);
+
+      schema.assertDocument(publishedDocument);
+    }
+  };
 
   try {
-    // Plugins activate on the document they publish.
-    const mappedSelection = adoptInitialDocumentChange(
-      editor,
-      publication.documentChange,
-      publication.schemaCompilation()
-    );
-    publication.stage();
-    publication.commit();
-    if (mappedSelection) {
-      initializeEditorSchemaSelection(
-        editor,
-        mappedSelection.selection,
-        mappedSelection.root
-      );
-    }
-    const validatePublishedDocument = (
-      requireExplicitDocument = explicitInitialDocument,
-      validateDocument = true
-    ) => {
-      const publishedDocument = getEditorDocumentValue(editor);
-
-      if (requireExplicitDocument && publishedDocument.children.length === 0) {
-        throw new Error(
-          'initialValue is invalid! Expected at least one element.'
+    publication.stage(() => {
+      // Load and validate the initial document and selection under the
+      // candidate schema before any plugin activates.
+      if (options.initialValue) {
+        initializeEditorSchemaSnapshot(
+          editor,
+          options.initialValue(),
+          options.selectionOverride
+        );
+        validatePublishedDocument(true, true);
+      } else {
+        const mappedSelection = adoptInitialDocumentChange(
+          editor,
+          publication.documentChange,
+          publication.schemaCompilation()
+        );
+        if (options.edgeSelection) {
+          initializeEditorSchemaSelection(
+            editor,
+            resolveSnapshotSelection(editor, options.edgeSelection),
+            MAIN_ROOT_KEY
+          );
+        } else if (mappedSelection) {
+          initializeEditorSchemaSelection(
+            editor,
+            mappedSelection.selection,
+            mappedSelection.root
+          );
+        }
+        validatePublishedDocument(
+          explicitInitialDocument,
+          !preparedDocumentValidated
         );
       }
-
-      assertSelectionSupported(
-        editor,
-        getLiveSelection(editor),
-        publishedDocument
-      );
-      if (validateDocument && publication.configurationChanged) {
-        publication.validateDocument(publishedDocument);
-      } else if (validateDocument) {
-        const schema: InternalEditorSchemaApi = getEditorSchema(editor);
-
-        schema.assertDocument(publishedDocument);
-      }
-    };
-
-    validatePublishedDocument(
-      explicitInitialDocument,
-      !preparedDocumentValidated
+    });
+    publication.commit();
+    getEditorSchema(editor).adoptDocumentBaseline(
+      getEditorDocumentValue(editor)
     );
-
-    if (options.initialValue) {
-      initializeEditorSchemaSnapshot(
-        editor,
-        transformEditorSnapshotInput(editor, options.initialValue())
-      );
-      validatePublishedDocument(true);
-    }
 
     if (options.initialize) {
       const spec = createTransactionSpec(editor, options.initialize);
@@ -349,11 +375,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
   } catch (error) {
     publication.rollback();
     restoreDocument();
-    initializeEditorSchemaSelection(
-      editor,
-      initialSelection,
-      initialSelectionRoot
-    );
+    restoreSelection();
     throw error;
   }
   publication.afterPublish();
@@ -823,7 +845,29 @@ const createEditorImplementation = <
   );
   initializeBasePluginRegistry(editor, finalizePluginRegistry(baseRegistry));
   Object.assign(editor, createEditorViewPluginApis(editor, editor));
-  const initialState = initializePublicState(editor, options);
+  const initialEnvelope = isEnvelopeInput(options.initialValue)
+    ? options.initialValue
+    : undefined;
+  const initialSelectionOverride =
+    options.initialSelection !== undefined
+      ? { selection: options.initialSelection }
+      : undefined;
+  const deferredEdgeSelection =
+    !initialEnvelope &&
+    (options.initialSelection === 'start' || options.initialSelection === 'end')
+      ? options.initialSelection
+      : undefined;
+  const initialState = initializePublicState(
+    editor,
+    initialEnvelope || deferredEdgeSelection
+      ? {
+          initialSelection: undefined,
+          initialValue: initialEnvelope ? undefined : options.initialValue,
+          maxLength: options.maxLength,
+          readOnly: options.readOnly,
+        }
+      : options
+  );
 
   armSchemaBootstrap(editor);
 
@@ -831,8 +875,39 @@ const createEditorImplementation = <
     publishInitialPlugins(
       editor as AnyEditor,
       options.plugins as PluginInput,
-      initialState.explicit
+      initialState.explicit,
+      {
+        ...(initialEnvelope
+          ? {
+              allowEmptyDocument: true,
+              initialValue: () => initialEnvelope,
+              selectionOverride: initialSelectionOverride,
+            }
+          : {}),
+        ...(deferredEdgeSelection
+          ? { edgeSelection: deferredEdgeSelection }
+          : {}),
+      }
     );
+  } else if (initialEnvelope) {
+    snapshotInitialDocumentState(editor);
+    initializeEditorSchemaSnapshot(
+      editor,
+      initialEnvelope,
+      initialSelectionOverride
+    );
+    const publishedDocument = getEditorDocumentValue(editor);
+
+    assertSelectionSupported(
+      editor,
+      getLiveSelection(editor),
+      publishedDocument,
+      getCurrentSelectionRoot(editor)
+    );
+    const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
+
+    editorSchema.assertDocument(publishedDocument);
+    seedUniqueMaps(editor);
   } else {
     snapshotInitialDocumentState(editor);
     loadOpenedRecords(editor, undefined);
@@ -843,7 +918,12 @@ const createEditorImplementation = <
         'initialValue is invalid! Expected at least one element.'
       );
     }
-    assertSelectionSupported(editor, getLiveSelection(editor), initialDocument);
+    assertSelectionSupported(
+      editor,
+      getLiveSelection(editor),
+      initialDocument,
+      getCurrentSelectionRoot(editor)
+    );
     const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
 
     editorSchema.assertDocument(initialDocument);
@@ -865,6 +945,13 @@ const createEditorImplementation = <
       null
     );
     seedUniqueMaps(editor);
+    if (deferredEdgeSelection) {
+      initializeEditorSchemaSelection(
+        editor,
+        resolveSnapshotSelection(editor, deferredEdgeSelection),
+        MAIN_ROOT_KEY
+      );
+    }
   }
 
   snapshotInitialDocumentState(editor);

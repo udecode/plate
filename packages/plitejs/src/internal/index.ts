@@ -338,7 +338,6 @@ export {
   setChildren as setEditorChildren,
   setEditorComposing,
   setEditorMaxLength,
-  setEditorSnapshotInputTransform,
   setEditorTransactionViewTransform,
   setEditorStateViewTransform,
   setCurrentMarks as setEditorMarks,
@@ -388,8 +387,6 @@ export {
 export { mapSemanticUpdateMethodArguments } from '../core/semantic-update-method';
 export {
   assertSelectionSupported,
-  decodeEditorSelection,
-  encodeEditorSelection,
   getSelectionDOMRange,
 } from '../core/selection-protocol';
 export { createEditorEffect } from '../core/transaction-values';
@@ -407,12 +404,8 @@ export {
   rejectEditorRecord,
 } from '../core/document-shape';
 export {
-  areEditorJsonValuesEqual,
-  assertEditorJsonValue,
   cloneEditorJsonValue,
   snapshotEditorJsonValue,
-  decodeVersionedValue,
-  encodeVersionedValue,
 } from '../core/value-codec';
 export {
   authoredDirectProperties,

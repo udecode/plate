@@ -2,7 +2,7 @@ import type {
   EditorDocumentRecords,
   EditorDocumentValue,
   EditorSchemaDocumentValue,
-  PersistedDocumentInput,
+  PersistedDocument,
   SnapshotInput,
 } from '../interfaces/editor';
 import type {
@@ -58,7 +58,7 @@ type PersistedEnvelopeRecord = Readonly<{
   selection?: unknown;
 }>;
 
-type DirectSnapshotInput = Exclude<SnapshotInput, PersistedDocumentInput>;
+type DirectSnapshotInput = Exclude<SnapshotInput, PersistedDocument>;
 
 export const EDITOR_DOCUMENT_FIELDS = Object.freeze({
   children: 'required',
@@ -92,7 +92,7 @@ const PERSISTED_DOCUMENT_FIELDS = Object.freeze({
   document: 'required',
   schema: 'required',
   selection: 'optional',
-} satisfies Record<keyof PersistedDocumentInput, 'optional' | 'required'>);
+} satisfies Record<keyof PersistedDocument, 'optional' | 'required'>);
 
 const DERIVED_SCHEMA_IDENTITY_FIELDS = Object.freeze({
   fingerprint: 'required',
@@ -289,14 +289,17 @@ const holds = (value: Record<string, unknown>, field: string) => {
 };
 
 /**
- * A raw document may keep a legacy `document` beside its children, and a field
- * holding `undefined` is absent, as `readDocumentRecord` reads it.
+ * A persisted envelope holds both `document` and `schema` without top-level
+ * `children`, treating fields holding `undefined` as absent.
  */
 export const isEnvelopeInput = (
   value: unknown
 ): value is Readonly<Record<string, unknown>> &
-  Readonly<{ document: unknown }> =>
-  isRecord(value) && holds(value, 'document') && !holds(value, 'children');
+  Readonly<{ document: unknown; schema: unknown }> =>
+  isRecord(value) &&
+  holds(value, 'document') &&
+  holds(value, 'schema') &&
+  !holds(value, 'children');
 
 const isFilledString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0;

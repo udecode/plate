@@ -53,7 +53,7 @@ import {
 import { schemaSetValuedResolver, type SchemaSides } from './schema-compiler';
 import { pathKey, snapshotIndexOf } from './snapshot-index';
 import { defineUpdateAnnotation } from './transaction-values';
-import { cloneFrozenEditorJsonValue } from './value-codec';
+import { snapshotEditorJsonValue } from './value-codec';
 import { countCoreWork } from './work';
 
 type RootChangeDetails = {
@@ -1486,9 +1486,15 @@ export const createEditorCommit = <V extends Value>(
     dirtyStateKeys: Object.freeze([...body.dirtyStateKeys]),
     effects: Object.freeze([...body.effects]),
     previousVersion: versions.previousVersion,
-    selectionAfter: cloneFrozenEditorJsonValue(body.selectionAfter),
+    selectionAfter: snapshotEditorJsonValue(
+      body.selectionAfter,
+      'Editor value'
+    ),
     selectionAfterRoot: toPublicRoot(body.selectionAfterRoot),
-    selectionBefore: cloneFrozenEditorJsonValue(body.selectionBefore),
+    selectionBefore: snapshotEditorJsonValue(
+      body.selectionBefore,
+      'Editor value'
+    ),
     selectionBeforeRoot: toPublicRoot(body.selectionBeforeRoot),
     tags: Object.freeze([...body.tags]),
     version: versions.version,

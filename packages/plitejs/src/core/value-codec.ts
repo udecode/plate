@@ -376,9 +376,6 @@ export const snapshotEditorJsonValue = <T>(value: T, label: string): T => {
   return clone(value, new WeakSet()) as T;
 };
 
-export const cloneFrozenEditorJsonValue = <T>(value: T): T =>
-  snapshotEditorJsonValue(value, 'Editor value');
-
 const assertPersistenceVersion = (version: number) => {
   if (!Number.isSafeInteger(version) || version < 1) {
     throw new Error(
@@ -395,25 +392,6 @@ const assertJsonValue = (value: unknown, label: string) => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const PERSISTENCE_OWNED_CURRENT_INPUTS = new WeakSet<object>();
-
-/**
- * Mark persistence whose current-version decoder validates and detaches its
- * own input before returning an owned editor JSON value.
- *
- * @internal
- */
-export const ownCurrentEditorValuePersistenceInput = <
-  TValue,
-  TEncoded extends EditorJsonValue,
->(
-  persistence: EditorValuePersistence<TValue, TEncoded>
-): EditorValuePersistence<TValue, TEncoded> => {
-  PERSISTENCE_OWNED_CURRENT_INPUTS.add(persistence);
-
-  return persistence;
-};
 
 /** @internal */
 export const normalizeEditorValuePersistence = <
@@ -451,17 +429,12 @@ export const normalizeEditorValuePersistence = <
     }
   }
 
-  const defined = Object.freeze({
+  return Object.freeze({
     decode: persistence.decode,
     encode: persistence.encode,
     ...(legacyDecoders ? { legacyDecoders } : {}),
     version: persistence.version,
   });
-  if (PERSISTENCE_OWNED_CURRENT_INPUTS.has(persistence)) {
-    PERSISTENCE_OWNED_CURRENT_INPUTS.add(defined);
-  }
-
-  return defined;
 };
 
 /** @internal */
@@ -489,13 +462,17 @@ export const valueCodecs = Object.freeze({
   }),
   number: Object.freeze({
     decode(value: unknown) {
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
+      if (
+        typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        Object.is(value, -0)
+      ) {
         throw new Error('Expected a finite numeric editor value.');
       }
 
       return value;
     },
-    encode: (value: number) => value,
+    encode: (value: number) => (Object.is(value, -0) ? 0 : value),
   }),
   string: Object.freeze({
     decode(value: unknown) {
@@ -553,23 +530,7 @@ export const decodeVersionedValue = <TValue, TEncoded extends EditorJsonValue>(
       : persistence.legacyDecoders?.[version];
   if (!decode) throw new Error(`Unsupported ${label} version.`);
 
-  if (
-    version === persistence.version &&
-    PERSISTENCE_OWNED_CURRENT_INPUTS.has(persistence)
-  ) {
-    const decoded = decode(input.value);
-    if (
-      decoded !== null &&
-      typeof decoded === 'object' &&
-      !isOwnedJsonValue(decoded)
-    ) {
-      throw new Error(`${label} decoder must return owned JSON data.`);
-    }
-
-    return decoded;
-  }
-
-  return decode(cloneFrozenEditorJsonValue(input.value));
+  return decode(snapshotEditorJsonValue(input.value, 'Editor value'));
 };
 
 export const encodeEditorEffect = <TValue, TEncoded extends EditorJsonValue>(

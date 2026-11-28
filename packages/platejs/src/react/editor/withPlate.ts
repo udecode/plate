@@ -1,5 +1,5 @@
-import type { RuntimePluginReference, Value } from '../../facade';
-import type { EditorApplicationSchema, EditorValueInput } from '../../lib';
+import type { InitialValue, RuntimePluginReference, Value } from '../../facade';
+import type { EditorApplicationSchema } from '../../lib';
 import {
   buildEditor,
   EDITOR_OPTION_KEYS,
@@ -42,8 +42,8 @@ export type CreateEditorOptions<
           PlatePluginsFromTuple<TPlugins>,
           TSchema
         >;
-      }) => EditorValueInput<Value>)
-    | EditorValueInput<Value>;
+      }) => InitialValue)
+    | InitialValue;
   plugins?: TPlugins;
   schema?: TSchema;
 };

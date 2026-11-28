@@ -16,7 +16,8 @@ import {
   getEditorDocumentShapeIssueMessage,
   isEnvelopeInput,
   type NativeAuthoredDocumentCapability,
-  type PersistedDocumentInput,
+  type PersistedDocument,
+  type PersistedSelection,
   type Range,
   readDocumentRecord,
   readPersistedEnvelope,
@@ -42,7 +43,6 @@ import {
   readCoveringRange,
   resolveSelection,
   savedRangeOrNull,
-  type SnapshotSelectionInput,
   uncrossedRange,
 } from './documentMigrationSelection.internal';
 import { registerMigrationBindings } from './documentMigrationTarget.internal';
@@ -176,7 +176,7 @@ export type DocumentMigrationResult<
   TRanges extends DocumentMigrationRanges | undefined = undefined,
 > = Readonly<{
   applied: readonly number[];
-  output: PersistedDocumentInput;
+  output: PersistedDocument;
   source: number;
 }> &
   (undefined extends TRanges
@@ -406,7 +406,7 @@ const assertUniqueElementIds = (value: EditorDocumentValue): void => {
 const completeDocument = (
   authority: MigrationAuthority,
   document: EditorDocumentValue,
-  selection: SnapshotSelectionInput | undefined,
+  selection: PersistedSelection | undefined,
   hasSelection: boolean,
   ranges: ReadonlyArray<Range | null> | undefined
 ) => {
@@ -429,10 +429,6 @@ const completeDocument = (
   const fittedSelection = isConcreteSelection(selection)
     ? fitted.selection
     : selection;
-  const assertTarget = (value: EditorDocumentValue) => {
-    authority.schema.assertDocument(value);
-    assertUniqueElementIds(value);
-  };
   // A migrated document loads, so its pending changes get the spares a load
   // stores.
   const repaired =
@@ -442,7 +438,9 @@ const completeDocument = (
   const completed = completePersistedDocumentFields(repaired, authority.fields);
   const resolved = resolveSelection(fittedSelection, completed);
 
-  assertTarget(completed);
+  if (repaired !== fitted.document || completed !== repaired) {
+    authority.schema.assertDocument(completed);
+  }
   if (resolved !== undefined) {
     assertDetachedSelectionSupported(authority.schema, resolved, completed);
   }
@@ -615,38 +613,22 @@ const readEnvelopeSource = (
   return source;
 };
 
-type IsAny<T> = 0 extends 1 & T ? true : false;
-
-type IsEnvelopeInput<TInput> =
-  TInput extends Readonly<{ document: unknown; schema: unknown }>
-    ? 'children' extends keyof TInput
-      ? false
-      : true
-    : false;
-
-type MigrationOptions<
-  TInput,
-  TRanges extends DocumentMigrationRanges | undefined = undefined,
-> = Readonly<{
-  migrations: DocumentMigrations;
-  ranges?: TRanges;
-}> &
-  (IsAny<TInput> extends true
-    ? Readonly<{ source?: number | 'current' }>
-    : IsEnvelopeInput<TInput> extends true
-      ? Readonly<{ source?: never }>
-      : Readonly<{ source: number | 'current' }>);
-
 /**
  * Convert one external document into the definition's exact current envelope,
  * mapping `ranges`, keyed by thread id, through every step and the final fit.
+ *
+ * A persisted envelope always migrates from its verified schema identity;
+ * `source` supplies the version for raw legacy documents without an envelope.
  */
 export const migrateDocument = <
-  const TInput,
   TRanges extends DocumentMigrationRanges | undefined = undefined,
 >(
-  input: TInput,
-  options: MigrationOptions<NoInfer<TInput>, TRanges>
+  input: unknown,
+  options: Readonly<{
+    migrations: DocumentMigrations;
+    ranges?: TRanges;
+    source?: number | 'current';
+  }>
 ): DocumentMigrationResult<TRanges> => {
   const authority = readDefinition(options.migrations);
   const { migrations } = options;
@@ -654,44 +636,43 @@ export const migrateDocument = <
   if (current.kind !== 'named') {
     throw new Error('Document migrations require a named current schema.');
   }
+  let fallbackSource: number | undefined;
+
+  if (options.source !== undefined) {
+    fallbackSource =
+      options.source === 'current' ? current.version : options.source;
+    assertVersion(fallbackSource, 'Raw document source version');
+    if (fallbackSource > current.version) {
+      throw new Error(
+        `Document schema version ${fallbackSource} is newer than current version ${current.version}.`
+      );
+    }
+  }
   const owned = snapshotEditorJsonValue(input, 'Document migration input');
-  // A legacy raw value can hold a top-level "document" without children; only
-  // a record that also names its schema reads as an envelope.
-  const envelope = isEnvelopeInput(owned) && owned.schema !== undefined;
+  const envelope = isEnvelopeInput(owned);
   let historical: unknown;
-  let selection: SnapshotSelectionInput | undefined;
+  let selection: PersistedSelection | undefined;
   let hasSelection = false;
   let source: number;
 
-  if (options.source === undefined) {
-    if (!envelope) {
-      throw new Error('Raw document input requires explicit source intent.');
-    }
+  if (envelope) {
     const persisted = readPersistedEnvelope(owned);
 
     source = readEnvelopeSource(persisted.schema, migrations, current);
     historical = persisted.document;
     hasSelection = Object.hasOwn(persisted, 'selection');
-    selection = persisted.selection as SnapshotSelectionInput | undefined;
+    selection = persisted.selection as PersistedSelection | undefined;
   } else {
-    if (envelope) {
-      throw new Error(
-        'A persisted document envelope carries its own source version; migrate it without source.'
-      );
+    if (fallbackSource === undefined) {
+      throw new Error('Raw document input requires explicit source intent.');
     }
-    source = options.source === 'current' ? current.version : options.source;
-    assertVersion(source, 'Raw document source version');
-    if (source > current.version) {
-      throw new Error(
-        `Document schema version ${source} is newer than current version ${current.version}.`
-      );
-    }
+    source = fallbackSource;
     historical = Array.isArray(owned) ? { children: owned } : owned;
   }
 
   let { document, legacy } = splitHistoricalDocument(
     historical,
-    options.source === undefined ? 'Persisted document' : 'Raw document'
+    envelope ? 'Persisted document' : 'Raw document'
   );
 
   const chain: Array<readonly [number, DocumentMigration]> = [];
@@ -839,7 +820,7 @@ export const migrateDocument = <
       ...(hasSelection ? { selection: completed.selection } : {}),
     },
     'Migrated document output'
-  ) as PersistedDocumentInput;
+  ) as PersistedDocument;
 
   // A null prototype keeps a thread id such as "__proto__" as its own key.
   const migratedRanges: Record<string, Range | null> = Object.create(null);

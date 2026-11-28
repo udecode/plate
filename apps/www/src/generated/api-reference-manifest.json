@@ -1123,7 +1123,7 @@
           "kind": "const",
           "name": "compileEditorSchemaContract",
           "runtime": true,
-          "signature": "compileEditorSchemaContract: (editor: AnyEditor, input: PluginInput) => Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<readonly [string, readonly string[]]>;\n    allowedParents: ReadonlyArray<readonly [string, readonly string[]]>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<readonly [string, Readonly<{\n      allowedElementTypes: readonly string[];\n      allowsText: boolean;\n      allowsUnknownElements: boolean;\n      defaultPlan: CompiledSchemaConstructionPlan | null;\n      max: number | null;\n      min: number;\n      prefix?: readonly CompiledSchemaContentPrefixSlot[];\n      remainder?: EditorSchemaContractContentProgram;\n    }>]>;\n    defaultPlans: ReadonlyArray<readonly [string, CompiledSchemaConstructionPlan]>;\n    groups: ReadonlyArray<readonly [string, readonly string[]]>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  fingerprint: string;\n  formatVersion: 1;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<readonly [string, readonly string[]]>;\n    elementAllowedByType: ReadonlyArray<readonly [string, readonly string[]]>;\n    lifecycle: ReadonlyArray<readonly [string, Readonly<{\n      copy: 'drop' | 'preserve';\n      inclusive: boolean | null;\n      landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;\n      split: 'drop' | 'preserve';\n      typeChange: 'drop' | 'preserve-if-allowed';\n      unique?: true;\n    }>]>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<readonly [string, CompiledSchemaPropertyMergeStrategy]>;\n    membersByExclusiveGroup: ReadonlyArray<readonly [string, readonly string[]]>;\n    textAllowedByParentType: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  storageRevision?: 1 | 2 | 3;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>",
+          "signature": "compileEditorSchemaContract: (editor: AnyEditor, input: PluginInput) => Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<readonly [string, readonly string[]]>;\n    allowedParents: ReadonlyArray<readonly [string, readonly string[]]>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<readonly [string, Readonly<{\n      allowedElementTypes: readonly string[];\n      allowsText: boolean;\n      allowsUnknownElements: boolean;\n      defaultPlan: CompiledSchemaConstructionPlan | null;\n      max: number | null;\n      min: number;\n      prefix?: readonly CompiledSchemaContentPrefixSlot[];\n      remainder?: EditorSchemaContractContentProgram;\n    }>]>;\n    defaultPlans: ReadonlyArray<readonly [string, CompiledSchemaConstructionPlan]>;\n    groups: ReadonlyArray<readonly [string, readonly string[]]>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  fingerprint: string;\n  formatVersion: 1;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<readonly [string, readonly string[]]>;\n    elementAllowedByType: ReadonlyArray<readonly [string, readonly string[]]>;\n    lifecycle: ReadonlyArray<readonly [string, Readonly<{\n      copy: 'drop' | 'preserve';\n      inclusive: boolean | null;\n      landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;\n      split: 'drop' | 'preserve';\n      typeChange: 'drop' | 'preserve-if-allowed';\n      unique?: true;\n    }>]>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<readonly [string, CompiledSchemaPropertyMergeStrategy]>;\n    membersByExclusiveGroup: ReadonlyArray<readonly [string, readonly string[]]>;\n    textAllowedByParentType: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>",
           "source": null,
           "typeParameters": []
         },
@@ -1199,7 +1199,7 @@
           "kind": "type",
           "name": "CreateEditorOptions",
           "runtime": false,
-          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference$1[] = readonly [], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  /**\n   * Complete editor document, persisted document envelope, or primary-root\n   * array shorthand. Persisted envelopes must match the compiled current\n   * schema identity.\n   *\n   * Omit this option to start from the schema's default primary-root child.\n   */\n  initialValue?: ((context: {\n    editor: InternalBaseEditorWithInstalledPlugins<Value, InferBaseEditorPlugins$1<BasePluginInput[]>, InferBaseEditorSchemaPlugins<BasePluginInput[]>>;\n  }) => EditorValueInput<Value>) | EditorValueInput<Value>;\n  /**\n   * Array of plugins to be loaded into the editor. Plugins extend the editor's\n   * functionality and define custom behavior.\n   */\n  plugins?: TPlugins;\n  schema?: TSchema;\n};",
+          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference$1[] = readonly [], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  /**\n   * Complete editor document, persisted document envelope, or primary-root\n   * array shorthand. Persisted envelopes must match the compiled current\n   * schema identity.\n   *\n   * Omit this option to start from the schema's default primary-root child.\n   */\n  initialValue?: ((context: {\n    editor: InternalBaseEditorWithInstalledPlugins<Value, InferBaseEditorPlugins$1<BasePluginInput[]>, InferBaseEditorSchemaPlugins<BasePluginInput[]>>;\n  }) => InitialValue) | InitialValue;\n  /**\n   * Array of plugins to be loaded into the editor. Plugins extend the editor's\n   * functionality and define custom behavior.\n   */\n  plugins?: TPlugins;\n  schema?: TSchema;\n};",
           "source": null,
           "typeParameters": [
             "TPlugins extends readonly PluginReference$1[] = readonly []",
@@ -2100,7 +2100,7 @@
           "kind": "type",
           "name": "EditorCoreStateView",
           "runtime": false,
-          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  /**\n   * Read persisted document metadata. Use state fields for typed access.\n   */\n  meta: () => Readonly<Record<string, unknown>> | undefined;\n  nodes: EditorStateNodesApi<V>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
+          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  /**\n   * Read persisted document metadata. Use state fields for typed access.\n   */\n  meta: () => Readonly<Record<string, unknown>> | undefined;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -2128,7 +2128,7 @@
           "kind": "type",
           "name": "EditorCoreUpdateTransaction",
           "runtime": false,
-          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorTransactionFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<TValue>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
+          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'persisted' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorTransactionFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<TValue>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -2846,7 +2846,7 @@
           "kind": "type",
           "name": "EditorSchemaContract",
           "runtime": false,
-          "signature": "type EditorSchemaContract = Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    allowedParents: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentProgram>>;\n    defaultPlans: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaConstructionPlan>>;\n    groups: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  fingerprint: string;\n  formatVersion: typeof EDITOR_SCHEMA_CONTRACT_FORMAT;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    elementAllowedByType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    lifecycle: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaProperty['lifecycle']>>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaPropertyMergeStrategy>>;\n    membersByExclusiveGroup: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textAllowedByParentType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  /**\n   * Storage wire revision of the compiled schema. Revision 1 stores every\n   * written value, even one equal to its default, so a contract without it\n   * describes an editor that dropped such writes. Revision 2 also stores spare\n   * blocks, which an older editor would build with values of its own making.\n   * Revision 3 stores a reserved element id on every element.\n   */\n  storageRevision?: 1 | 2 | 3;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>;",
+          "signature": "type EditorSchemaContract = Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    allowedParents: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentProgram>>;\n    defaultPlans: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaConstructionPlan>>;\n    groups: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  fingerprint: string;\n  formatVersion: typeof EDITOR_SCHEMA_CONTRACT_FORMAT;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    elementAllowedByType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    lifecycle: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaProperty['lifecycle']>>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaPropertyMergeStrategy>>;\n    membersByExclusiveGroup: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textAllowedByParentType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  /**\n   * Storage wire revision of the compiled schema. Revision 1 stores every\n   * written value, even one equal to its default, so a contract without it\n   * describes an editor that dropped such writes. Revision 2 also stores spare\n   * blocks, which an older editor would build with values of its own making.\n   * Revision 3 stores a reserved element id on every element. Revision 4\n   * includes set-structured content roots in the schema fingerprint.\n   */\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -4092,19 +4092,6 @@
             "TPlugins extends readonly unknown[]"
           ]
         },
-        "platejs:EditorValueInput": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorValueInput",
-          "runtime": false,
-          "signature": "type EditorValueInput<V extends Value> = EditorDocumentValue<V> | PersistedDocumentInput<V> | Readonly<V> | V;",
-          "source": null,
-          "typeParameters": [
-            "V extends Value"
-          ]
-        },
         "platejs:EditorValuePersistence": {
           "aliases": [],
           "documentation": "Versioned persistence for one live editor value.",
@@ -5042,7 +5029,7 @@
           "kind": "type",
           "name": "InitialValue",
           "runtime": false,
-          "signature": "type InitialValue<V extends Value = Value> = V | Readonly<{\n  children: V;\n  meta?: Readonly<Record<string, unknown>>;\n  records?: EditorDocumentRecords;\n  roots?: Readonly<Record<RootKey, V>>;\n}>;",
+          "signature": "type InitialValue<V extends Value = Value> = V | EditorDocumentValue<V> | PersistedDocument<V>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -6820,17 +6807,30 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:PersistedDocumentInput": {
+        "platejs:PersistedDocument": {
           "aliases": [],
           "documentation": "Application persistence envelope for one complete external document.",
           "entrypoint": "platejs",
           "kind": "type",
-          "name": "PersistedDocumentInput",
+          "name": "PersistedDocument",
           "runtime": false,
-          "signature": "type PersistedDocumentInput<V extends Value = Value> = Readonly<{\n  document: EditorDocumentValue<V>;\n  schema: EditorSchemaIdentity;\n  selection?: SnapshotSelectionInput;\n}>;",
+          "signature": "type PersistedDocument<V extends Value = Value> = Readonly<{\n  document: EditorDocumentValue<V>;\n  schema: EditorSchemaIdentity;\n  selection?: PersistedSelection;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
+          ]
+        },
+        "platejs:PersistedSelection": {
+          "aliases": [],
+          "documentation": "Canonical selection or document-edge keyword accepted in persisted documents and editor options.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "PersistedSelection",
+          "runtime": false,
+          "signature": "type PersistedSelection<TSelection extends SelectionValue = SelectionValue> = Selection<TSelection> | 'end' | 'start';",
+          "source": null,
+          "typeParameters": [
+            "TSelection extends SelectionValue = SelectionValue"
           ]
         },
         "platejs:PlacedTarget": {
@@ -9225,19 +9225,6 @@
             "TEncoded extends EditorJsonValue = EditorJsonValue"
           ]
         },
-        "platejs:SerializedEditorSelection": {
-          "aliases": [],
-          "documentation": "JSON envelope for one installed editor selection kind.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "SerializedEditorSelection",
-          "runtime": false,
-          "signature": "type SerializedEditorSelection<TEncoded extends EditorJsonValue = EditorJsonValue> = SerializedEditorValue<TEncoded> & Readonly<{\n  kind: string;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TEncoded extends EditorJsonValue = EditorJsonValue"
-          ]
-        },
         "platejs:SerializedEditorValue": {
           "aliases": [],
           "documentation": "JSON envelope produced by versioned editor value persistence.",
@@ -9390,7 +9377,7 @@
           "kind": "type",
           "name": "SnapshotInput",
           "runtime": false,
-          "signature": "type SnapshotInput<V extends Value = Value> = PersistedDocumentInput<V> | Readonly<{\n  children: V | readonly Descendant[];\n  meta?: Readonly<Record<string, unknown>>;\n  /** Omitted, the editor's records stay as they are. */\n  records?: EditorDocumentRecords;\n  roots?: Readonly<Record<RootKey, V | readonly Descendant[]>>;\n  selection?: SnapshotSelectionInput;\n}>;",
+          "signature": "type SnapshotInput<V extends Value = Value> = PersistedDocument<V> | Readonly<{\n  children: V | readonly Descendant[];\n  meta?: Readonly<Record<string, unknown>>;\n  /** Omitted, the editor's records stay as they are. */\n  records?: EditorDocumentRecords;\n  roots?: Readonly<Record<RootKey, V | readonly Descendant[]>>;\n  selection?: PersistedSelection;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -13812,6 +13799,19 @@
             "V extends Value = Value"
           ]
         },
+        "platejs/history:SerializedEditorSelection": {
+          "aliases": [],
+          "documentation": "JSON envelope for one installed editor selection kind.",
+          "entrypoint": "platejs/history",
+          "kind": "type",
+          "name": "SerializedEditorSelection",
+          "runtime": false,
+          "signature": "type SerializedEditorSelection<TEncoded extends EditorJsonValue = EditorJsonValue> = SerializedEditorValue<TEncoded> & Readonly<{\n  kind: string;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
+        },
         "platejs/html:decodeHtmlDataTransfer": {
           "aliases": [],
           "documentation": "Decode an HTML clipboard payload with the HTML format compiled for\n`context.state`, for a format that prepares HTML first.\nReports what the payload leaves out through `context.report` and returns the\ndecoded slice, which is empty when nothing is insertable. Return an empty\nslice to claim the paste, or null to let the next format try. HTML that\nfails to parse returns null without reports. So does HTML that only repeats\nthe plain text, unless `context.data` differs from the snapshot's\n`text/html`.",
@@ -14599,7 +14599,7 @@
           "kind": "const",
           "name": "BaseLockPlugin",
           "runtime": true,
-          "signature": "BaseLockPlugin: BasePlugin<Readonly<{\n  readonly read: {\n    /**\n     * Return `true` when `at` (a location, node key, node key list, or the\n     * current selection) is locked or contains any locked descendant or owned\n     * content root.\n     */\n    readonly containsLocked: (at?: Location | NodeKey | readonly NodeKey[]) => boolean;\n    /**\n     * Return `true` when the block at `at` (or the current selection) is\n     * effectively locked, either via its own `locked` flag, a locked ancestor,\n     * or a locked `childRoots` owner.\n     */\n    readonly isLocked: (at?: Location | NodeKey) => boolean;\n    /**\n     * Return `true` only when the target block itself owns `locked: true`\n     * (ignoring ancestor or parent-root locks). Use this for lock toggle\n     * controls and own-lock badges.\n     */\n    readonly isOwnLocked: (at?: Location | NodeKey) => boolean;\n  };\n  readonly update: {\n    /** Lock the target block (or current selection). */\n    readonly lock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    /** Toggle the lock state on the target block (or current selection). */\n    readonly toggle: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    /** Unlock the target block (or current selection). */\n    readonly unlock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n  };\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n    key: \"locked\";\n    localId: \"locked\";\n    ownerName: \"lock\";\n    placement: \"element\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly properties: {\n      locked: SchemaElementPropertyDefinition<PropertyBooleanDescriptor<PropertyValueOptions<boolean>>, {\n        kind: 'not';\n        target: Readonly<{\n          group: \"inline\";\n          kind: \"group\";\n        }>;\n      }, Readonly<{\n        key: string;\n        map: (value: boolean, renamed: (name: string) => string | undefined) => boolean;\n      }>>;\n    };\n  };\n  readonly name: \"lock\";\n  readonly activate: true;\n  readonly commands: true;\n  readonly contributions: true;\n  readonly formats: true;\n  readonly on: true;\n}>> & Readonly<Record<never, never>>",
+          "signature": "BaseLockPlugin: BasePlugin<Readonly<{\n  readonly read: {\n    /**\n     * Return `true` when `at` (a location, node key, node key list, or the\n     * current selection) is locked or contains any locked descendant or owned\n     * content root.\n     */\n    readonly containsLocked: (at?: Location | NodeKey | NodeSelection | readonly NodeKey[]) => boolean;\n    /**\n     * Return `true` when the block at `at` (or the current selection) is\n     * effectively locked, either via its own `locked` flag, a locked ancestor,\n     * or a locked `childRoots` owner.\n     */\n    readonly isLocked: (at?: Location | NodeKey | NodeSelection) => boolean;\n    /**\n     * Return `true` only when the target block itself owns `locked: true`\n     * (ignoring ancestor or parent-root locks). Use this for lock toggle\n     * controls and own-lock badges.\n     */\n    readonly isOwnLocked: (at?: Location | NodeKey | NodeSelection) => boolean;\n  };\n  readonly update: {\n    /** Lock the target block (or current selection). */\n    readonly lock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    /** Toggle the lock state on the target block (or current selection). */\n    readonly toggle: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    /** Unlock the target block (or current selection). */\n    readonly unlock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n  };\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n    key: \"locked\";\n    localId: \"locked\";\n    ownerName: \"lock\";\n    placement: \"element\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly properties: {\n      locked: SchemaElementPropertyDefinition<PropertyBooleanDescriptor<PropertyValueOptions<boolean>>, {\n        kind: 'not';\n        target: Readonly<{\n          group: \"inline\";\n          kind: \"group\";\n        }>;\n      }, Readonly<{\n        key: string;\n        map: (value: boolean, renamed: (name: string) => string | undefined) => boolean;\n      }>>;\n    };\n  };\n  readonly name: \"lock\";\n  readonly activate: true;\n  readonly commands: true;\n  readonly contributions: true;\n  readonly formats: true;\n  readonly on: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -14610,7 +14610,7 @@
           "kind": "type",
           "name": "LockTargetOptions",
           "runtime": false,
-          "signature": "type LockTargetOptions = Readonly<{\n  /** Target location or node key. Defaults to the current selection. */\n  at?: Location | NodeKey;\n}>;",
+          "signature": "type LockTargetOptions = Readonly<{\n  /** Target location, node selection, or node key. Defaults to the current selection. */\n  at?: Location | NodeKey | NodeSelection;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -14654,7 +14654,7 @@
           "kind": "const",
           "name": "LockPlugin",
           "runtime": true,
-          "signature": "LockPlugin: Plugin<Readonly<{\n  readonly read: {\n    readonly containsLocked: (at?: Location | NodeKey | readonly NodeKey[]) => boolean;\n    readonly isLocked: (at?: Location | NodeKey) => boolean;\n    readonly isOwnLocked: (at?: Location | NodeKey) => boolean;\n  };\n  readonly update: {\n    readonly lock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    readonly toggle: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    readonly unlock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n  };\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n    key: \"locked\";\n    localId: \"locked\";\n    ownerName: \"lock\";\n    placement: \"element\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly properties: {\n      locked: SchemaElementPropertyDefinition<PropertyBooleanDescriptor<PropertyValueOptions<boolean>>, {\n        kind: 'not';\n        target: Readonly<{\n          group: \"inline\";\n          kind: \"group\";\n        }>;\n      }, Readonly<{\n        key: string;\n        map: (value: boolean, renamed: (name: string) => string | undefined) => boolean;\n      }>>;\n    };\n  };\n  readonly name: \"lock\";\n  readonly activate: true;\n  readonly commands: true;\n  readonly contributions: true;\n  readonly formats: true;\n  readonly on: true;\n}>>",
+          "signature": "LockPlugin: Plugin<Readonly<{\n  readonly read: {\n    readonly containsLocked: (at?: Location | NodeKey | NodeSelection | readonly NodeKey[]) => boolean;\n    readonly isLocked: (at?: Location | NodeKey | NodeSelection) => boolean;\n    readonly isOwnLocked: (at?: Location | NodeKey | NodeSelection) => boolean;\n  };\n  readonly update: {\n    readonly lock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    readonly toggle: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n    readonly unlock: TxDeclaredMethod<(options?: LockTargetOptions) => boolean>;\n  };\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<PropertyValueOptions<boolean>>;\n    key: \"locked\";\n    localId: \"locked\";\n    ownerName: \"lock\";\n    placement: \"element\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly properties: {\n      locked: SchemaElementPropertyDefinition<PropertyBooleanDescriptor<PropertyValueOptions<boolean>>, {\n        kind: 'not';\n        target: Readonly<{\n          group: \"inline\";\n          kind: \"group\";\n        }>;\n      }, Readonly<{\n        key: string;\n        map: (value: boolean, renamed: (name: string) => string | undefined) => boolean;\n      }>>;\n    };\n  };\n  readonly name: \"lock\";\n  readonly activate: true;\n  readonly commands: true;\n  readonly contributions: true;\n  readonly formats: true;\n  readonly on: true;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -15779,7 +15779,7 @@
           "kind": "type",
           "name": "DocumentMigrationResult",
           "runtime": false,
-          "signature": "type DocumentMigrationResult<TRanges extends DocumentMigrationRanges | undefined = undefined> = Readonly<{\n  applied: readonly number[];\n  output: PersistedDocumentInput;\n  source: number;\n}> & (undefined extends TRanges ? unknown : Readonly<{\n  ranges: MigratedDocumentRanges;\n}>);",
+          "signature": "type DocumentMigrationResult<TRanges extends DocumentMigrationRanges | undefined = undefined> = Readonly<{\n  applied: readonly number[];\n  output: PersistedDocument;\n  source: number;\n}> & (undefined extends TRanges ? unknown : Readonly<{\n  ranges: MigratedDocumentRanges;\n}>);",
           "source": null,
           "typeParameters": [
             "TRanges extends DocumentMigrationRanges | undefined = undefined"
@@ -15903,23 +15903,12 @@
         },
         "platejs/migrations:migrateDocument": {
           "aliases": [],
-          "documentation": "Convert one external document into the definition's exact current envelope,\nmapping `ranges`, keyed by thread id, through every step and the final fit.",
+          "documentation": "Convert one external document into the definition's exact current envelope,\nmapping `ranges`, keyed by thread id, through every step and the final fit.\n\nA persisted envelope always migrates from its verified schema identity;\n`source` supplies the version for raw legacy documents without an envelope.",
           "entrypoint": "platejs/migrations",
           "kind": "const",
           "name": "migrateDocument",
           "runtime": true,
-          "signature": "migrateDocument: <const TInput, TRanges extends DocumentMigrationRanges | undefined = undefined>(input: TInput, options: MigrationOptions<NoInfer<TInput>, TRanges>) => DocumentMigrationResult<TRanges>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/migrations:migrateListIdentity": {
-          "aliases": [],
-          "documentation": "Give every list item a stored `listId`, so a document saved before list\nidentity keeps its numbers once numbering follows ids. A list there was a\nrun of sibling items of one kind, style and heading role at one indent,\nwalking past deeper blocks and ending at any other block at that indent or\nabove. An item without an id takes the nearest id held before it in its run,\nelse the run's first held id, else one fresh id for the run. Running the\nstep again changes nothing.",
-          "entrypoint": "platejs/migrations",
-          "kind": "const",
-          "name": "migrateListIdentity",
-          "runtime": true,
-          "signature": "migrateListIdentity: DocumentMigration",
+          "signature": "migrateDocument: <TRanges extends DocumentMigrationRanges | undefined = undefined>(input: unknown, options: Readonly<{\n  migrations: DocumentMigrations;\n  ranges?: TRanges;\n  source?: number | 'current';\n}>) => DocumentMigrationResult<TRanges>",
           "source": null,
           "typeParameters": []
         },
@@ -15930,18 +15919,7 @@
           "kind": "const",
           "name": "migrateV54",
           "runtime": true,
-          "signature": "migrateV54: PlateV54Migration",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/migrations:PlateV54Migration": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/migrations",
-          "kind": "type",
-          "name": "PlateV54Migration",
-          "runtime": false,
-          "signature": "type PlateV54Migration = (context: DocumentMigrationContext) => DocumentMigrationStepResult;",
+          "signature": "migrateV54: DocumentMigration",
           "source": null,
           "typeParameters": []
         },
@@ -17868,7 +17846,7 @@
           "kind": "const",
           "name": "compileEditorSchemaContract",
           "runtime": true,
-          "signature": "compileEditorSchemaContract: (editor: AnyEditor, input: PluginInput) => Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<readonly [string, readonly string[]]>;\n    allowedParents: ReadonlyArray<readonly [string, readonly string[]]>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<readonly [string, Readonly<{\n      allowedElementTypes: readonly string[];\n      allowsText: boolean;\n      allowsUnknownElements: boolean;\n      defaultPlan: CompiledSchemaConstructionPlan | null;\n      max: number | null;\n      min: number;\n      prefix?: readonly CompiledSchemaContentPrefixSlot[];\n      remainder?: EditorSchemaContractContentProgram;\n    }>]>;\n    defaultPlans: ReadonlyArray<readonly [string, CompiledSchemaConstructionPlan]>;\n    groups: ReadonlyArray<readonly [string, readonly string[]]>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  fingerprint: string;\n  formatVersion: 1;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<readonly [string, readonly string[]]>;\n    elementAllowedByType: ReadonlyArray<readonly [string, readonly string[]]>;\n    lifecycle: ReadonlyArray<readonly [string, Readonly<{\n      copy: 'drop' | 'preserve';\n      inclusive: boolean | null;\n      landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;\n      split: 'drop' | 'preserve';\n      typeChange: 'drop' | 'preserve-if-allowed';\n      unique?: true;\n    }>]>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<readonly [string, CompiledSchemaPropertyMergeStrategy]>;\n    membersByExclusiveGroup: ReadonlyArray<readonly [string, readonly string[]]>;\n    textAllowedByParentType: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  storageRevision?: 1 | 2 | 3;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>",
+          "signature": "compileEditorSchemaContract: (editor: AnyEditor, input: PluginInput) => Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<readonly [string, readonly string[]]>;\n    allowedParents: ReadonlyArray<readonly [string, readonly string[]]>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<readonly [string, Readonly<{\n      allowedElementTypes: readonly string[];\n      allowsText: boolean;\n      allowsUnknownElements: boolean;\n      defaultPlan: CompiledSchemaConstructionPlan | null;\n      max: number | null;\n      min: number;\n      prefix?: readonly CompiledSchemaContentPrefixSlot[];\n      remainder?: EditorSchemaContractContentProgram;\n    }>]>;\n    defaultPlans: ReadonlyArray<readonly [string, CompiledSchemaConstructionPlan]>;\n    groups: ReadonlyArray<readonly [string, readonly string[]]>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  fingerprint: string;\n  formatVersion: 1;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<readonly [string, readonly string[]]>;\n    elementAllowedByType: ReadonlyArray<readonly [string, readonly string[]]>;\n    lifecycle: ReadonlyArray<readonly [string, Readonly<{\n      copy: 'drop' | 'preserve';\n      inclusive: boolean | null;\n      landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;\n      split: 'drop' | 'preserve';\n      typeChange: 'drop' | 'preserve-if-allowed';\n      unique?: true;\n    }>]>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<readonly [string, CompiledSchemaPropertyMergeStrategy]>;\n    membersByExclusiveGroup: ReadonlyArray<readonly [string, readonly string[]]>;\n    textAllowedByParentType: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>",
           "source": null,
           "typeParameters": []
         },
@@ -17979,7 +17957,7 @@
           "kind": "type",
           "name": "CreateEditorOptions",
           "runtime": false,
-          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference[] = readonly PluginInput[], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /**\n   * Bare `DataTransfer` subtype for Plate's internal fragment payload.\n   *\n   * Plate writes and reads `application/${clipboardFormatKey}`.\n   */\n  clipboardFormatKey?: string;\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  initialValue?: ((context: {\n    editor: Editor<Value, TPlugins, PlatePluginsFromTuple<TPlugins>, TSchema>;\n  }) => EditorValueInput<Value>) | EditorValueInput<Value>;\n  plugins?: TPlugins;\n  schema?: TSchema;\n};",
+          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference[] = readonly PluginInput[], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /**\n   * Bare `DataTransfer` subtype for Plate's internal fragment payload.\n   *\n   * Plate writes and reads `application/${clipboardFormatKey}`.\n   */\n  clipboardFormatKey?: string;\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  initialValue?: ((context: {\n    editor: Editor<Value, TPlugins, PlatePluginsFromTuple<TPlugins>, TSchema>;\n  }) => InitialValue) | InitialValue;\n  plugins?: TPlugins;\n  schema?: TSchema;\n};",
           "source": null,
           "typeParameters": [
             "TPlugins extends readonly PluginReference[] = readonly PluginInput[]",
@@ -19154,7 +19132,7 @@
           "kind": "type",
           "name": "EditorCoreStateView",
           "runtime": false,
-          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  /**\n   * Read persisted document metadata. Use state fields for typed access.\n   */\n  meta: () => Readonly<Record<string, unknown>> | undefined;\n  nodes: EditorStateNodesApi<V>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
+          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  /**\n   * Read persisted document metadata. Use state fields for typed access.\n   */\n  meta: () => Readonly<Record<string, unknown>> | undefined;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -19182,7 +19160,7 @@
           "kind": "type",
           "name": "EditorCoreUpdateTransaction",
           "runtime": false,
-          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorTransactionFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<TValue>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
+          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'persisted' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorTransactionFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<TValue>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -20071,7 +20049,7 @@
           "kind": "type",
           "name": "EditorSchemaContract",
           "runtime": false,
-          "signature": "type EditorSchemaContract = Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    allowedParents: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentProgram>>;\n    defaultPlans: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaConstructionPlan>>;\n    groups: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  fingerprint: string;\n  formatVersion: typeof EDITOR_SCHEMA_CONTRACT_FORMAT;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    elementAllowedByType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    lifecycle: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaProperty['lifecycle']>>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaPropertyMergeStrategy>>;\n    membersByExclusiveGroup: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textAllowedByParentType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  /**\n   * Storage wire revision of the compiled schema. Revision 1 stores every\n   * written value, even one equal to its default, so a contract without it\n   * describes an editor that dropped such writes. Revision 2 also stores spare\n   * blocks, which an older editor would build with values of its own making.\n   * Revision 3 stores a reserved element id on every element.\n   */\n  storageRevision?: 1 | 2 | 3;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>;",
+          "signature": "type EditorSchemaContract = Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    allowedParents: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentProgram>>;\n    defaultPlans: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaConstructionPlan>>;\n    groups: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  fingerprint: string;\n  formatVersion: typeof EDITOR_SCHEMA_CONTRACT_FORMAT;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    elementAllowedByType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    lifecycle: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaProperty['lifecycle']>>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaPropertyMergeStrategy>>;\n    membersByExclusiveGroup: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textAllowedByParentType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  /**\n   * Storage wire revision of the compiled schema. Revision 1 stores every\n   * written value, even one equal to its default, so a contract without it\n   * describes an editor that dropped such writes. Revision 2 also stores spare\n   * blocks, which an older editor would build with values of its own making.\n   * Revision 3 stores a reserved element id on every element. Revision 4\n   * includes set-structured content roots in the schema fingerprint.\n   */\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -21341,19 +21319,6 @@
             "TPlugins extends readonly unknown[]"
           ]
         },
-        "platejs/react:EditorValueInput": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorValueInput",
-          "runtime": false,
-          "signature": "type EditorValueInput<V extends Value> = EditorDocumentValue<V> | PersistedDocumentInput<V> | Readonly<V> | V;",
-          "source": null,
-          "typeParameters": [
-            "V extends Value"
-          ]
-        },
         "platejs/react:EditorValuePersistence": {
           "aliases": [],
           "documentation": "Versioned persistence for one live editor value.",
@@ -22532,7 +22497,7 @@
           "kind": "type",
           "name": "InitialValue",
           "runtime": false,
-          "signature": "type InitialValue<V extends Value = Value> = V | Readonly<{\n  children: V;\n  meta?: Readonly<Record<string, unknown>>;\n  records?: EditorDocumentRecords;\n  roots?: Readonly<Record<RootKey, V>>;\n}>;",
+          "signature": "type InitialValue<V extends Value = Value> = V | EditorDocumentValue<V> | PersistedDocument<V>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -24516,17 +24481,30 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:PersistedDocumentInput": {
+        "platejs/react:PersistedDocument": {
           "aliases": [],
           "documentation": "Application persistence envelope for one complete external document.",
           "entrypoint": "platejs/react",
           "kind": "type",
-          "name": "PersistedDocumentInput",
+          "name": "PersistedDocument",
           "runtime": false,
-          "signature": "type PersistedDocumentInput<V extends Value = Value> = Readonly<{\n  document: EditorDocumentValue<V>;\n  schema: EditorSchemaIdentity;\n  selection?: SnapshotSelectionInput;\n}>;",
+          "signature": "type PersistedDocument<V extends Value = Value> = Readonly<{\n  document: EditorDocumentValue<V>;\n  schema: EditorSchemaIdentity;\n  selection?: PersistedSelection;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
+          ]
+        },
+        "platejs/react:PersistedSelection": {
+          "aliases": [],
+          "documentation": "Canonical selection or document-edge keyword accepted in persisted documents and editor options.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "PersistedSelection",
+          "runtime": false,
+          "signature": "type PersistedSelection<TSelection extends SelectionValue = SelectionValue> = Selection<TSelection> | 'end' | 'start';",
+          "source": null,
+          "typeParameters": [
+            "TSelection extends SelectionValue = SelectionValue"
           ]
         },
         "platejs/react:PlacedTarget": {
@@ -27243,19 +27221,6 @@
             "TEncoded extends EditorJsonValue = EditorJsonValue"
           ]
         },
-        "platejs/react:SerializedEditorSelection": {
-          "aliases": [],
-          "documentation": "JSON envelope for one installed editor selection kind.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "SerializedEditorSelection",
-          "runtime": false,
-          "signature": "type SerializedEditorSelection<TEncoded extends EditorJsonValue = EditorJsonValue> = SerializedEditorValue<TEncoded> & Readonly<{\n  kind: string;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TEncoded extends EditorJsonValue = EditorJsonValue"
-          ]
-        },
         "platejs/react:SerializedEditorValue": {
           "aliases": [],
           "documentation": "JSON envelope produced by versioned editor value persistence.",
@@ -27430,7 +27395,7 @@
           "kind": "type",
           "name": "SnapshotInput",
           "runtime": false,
-          "signature": "type SnapshotInput<V extends Value = Value> = PersistedDocumentInput<V> | Readonly<{\n  children: V | readonly Descendant[];\n  meta?: Readonly<Record<string, unknown>>;\n  /** Omitted, the editor's records stay as they are. */\n  records?: EditorDocumentRecords;\n  roots?: Readonly<Record<RootKey, V | readonly Descendant[]>>;\n  selection?: SnapshotSelectionInput;\n}>;",
+          "signature": "type SnapshotInput<V extends Value = Value> = PersistedDocument<V> | Readonly<{\n  children: V | readonly Descendant[];\n  meta?: Readonly<Record<string, unknown>>;\n  /** Omitted, the editor's records stay as they are. */\n  records?: EditorDocumentRecords;\n  roots?: Readonly<Record<RootKey, V | readonly Descendant[]>>;\n  selection?: PersistedSelection;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"

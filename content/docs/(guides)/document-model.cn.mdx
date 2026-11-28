@@ -17,6 +17,7 @@ type EditorDocumentValue = {
   children: Element[];
   roots?: Record<string, Element[]>;
   meta?: Record<string, unknown>;
+  records?: Record<string, Record<string, Record<string, unknown>>>;
 };
 ~~~
 
@@ -26,11 +27,15 @@ type EditorDocumentValue = {
 
 ## 应用 Schema
 
+持久化通过 `editor.read.persisted()` 读取命名信封：
+
 ~~~ts
-type PersistedDocumentInput = {
+type PersistedDocument = {
   document: EditorDocumentValue;
-  schema: { id: string; version: number; fingerprint: string };
-  selection?: Selection | 'start' | 'end';
+  schema:
+    | { kind: 'derived'; fingerprint: string }
+    | { kind: 'named'; id: string; version: number; fingerprint: string };
+  selection?: PersistedSelection;
 };
 ~~~
 
@@ -52,7 +57,7 @@ const EditorSchema = {
 已存储文档。迁移步骤的文档只包含 `children`、`roots`、`meta` 和 `records`；其他已存储的顶层字段
 会进入该步骤的 `legacy` 记录，由步骤提升到 `meta`，没有任何步骤提升的字段会被
 `migrateDocument` 拒绝。`migrateV54` 将冻结的 v53.3.6 结构迁移到 v54，包括最终 AST
-约束，并把每个旧代码块的行元素序列合并为一个带换行符的文本子节点。如果链接或媒体存储的
+约束、在目标安装 `ListPlugin` 时为每段相邻列表项分配确定性 `listId`，并把每个旧代码块的行元素序列合并为一个带换行符的文本子节点。如果链接或媒体存储的
 URL 被当前 Schema 拒绝，迁移会将其链接文本、标题、`alt` 文本或文件名保留为普通内容。已存储的
 提及、表情、斜杠命令和脚注输入节点会变为普通文本形式的触发符与已输入的查询。以文本保存的行高
 会转换为数字，例如 `"107%"` 变为 `1.07`，`"150%"` 或 `"1.5em"` 变为 `1.5`。迁移会丢弃已保存的
@@ -60,8 +65,6 @@ URL 被当前 Schema 拒绝，迁移会将其链接文本、标题、`alt` 文�
 待处理的 v53 建议会转换为审阅修改。当目标 Schema 会重塑被建议的节点，或文档在拒绝所有待处理
 修改后无法适配目标 Schema 时，迁移会拒绝该文档，例如一条删除了目标未声明属性的建议。升级前请在
 Plate v53 中接受或拒绝这些建议。
-
-`migrateListIdentity` 为每个列表项保存 `listId`，每段相邻项一个 id，使不带列表 id 保存的文档保持原有编号。把它注册在首次包含列表插件 `listId` 和 `listLevels` 的 Schema 版本下。
 
 ### 已保存的字重
 
@@ -193,7 +196,7 @@ const stripEnvelope = (stored: Json): Json => {
   };
 };
 
-migrateDocument(stripEnvelope(stored) as PersistedDocumentInput, {
+migrateDocument(stripEnvelope(stored), {
   migrations,
 });
 ~~~

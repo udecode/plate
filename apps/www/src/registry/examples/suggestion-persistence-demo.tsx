@@ -1,6 +1,6 @@
 'use client';
 
-import type { EditorValueInput, Value } from 'platejs';
+import type { InitialValue } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
@@ -24,7 +24,7 @@ import { createSuggestionDocument } from '@/registry/examples/values/suggestion-
 const USERS = { alice: { id: 'alice', name: 'Alice' } };
 
 type SuggestionSnapshot = {
-  document: EditorValueInput<Value>;
+  document: InitialValue;
   comments: SavedComments | null;
 };
 
@@ -62,7 +62,7 @@ export default function SuggestionPersistenceDemo() {
           onClick={() => {
             setSaved(
               structuredClone({
-                document: editor.read.value(),
+                document: editor.read.persisted(),
                 comments: {
                   ranges: editor.plugin(CommentsPlugin).api.ranges(),
                   threads: editor

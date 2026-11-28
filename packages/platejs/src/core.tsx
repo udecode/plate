@@ -70,11 +70,7 @@ export type {
   PluginTransaction,
   PluginUpdate,
 } from './lib/editor/pluginRuntimeTypes';
-export {
-  createEditor,
-  type CreateEditorOptions,
-  type EditorValueInput,
-} from './lib/editor/withPlite';
+export { createEditor, type CreateEditorOptions } from './lib/editor/withPlite';
 export * from './lib/libs/nanoid';
 export type {
   BasePlugin,

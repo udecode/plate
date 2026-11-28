@@ -1,6 +1,6 @@
 'use client';
 
-import type { EditorValueInput, Value } from 'platejs';
+import type { InitialValue } from 'platejs';
 import type {
   CommentRanges,
   CommentsPluginState,
@@ -33,7 +33,7 @@ import {
 
 type Revision = {
   commentRanges: CommentRanges;
-  document: EditorValueInput<Value>;
+  document: InitialValue;
 };
 
 const initial = createCommentSnapshot();
@@ -46,7 +46,7 @@ export default function CommentPersistenceDemo() {
   });
   const [preview, setPreview] = React.useState<{
     comments: SavedComments;
-    document: EditorValueInput<Value>;
+    document: InitialValue;
   } | null>(null);
   const [failNext, setFailNext] = React.useState(true);
   const [status, setStatus] = React.useState(
@@ -231,7 +231,7 @@ function SimulatedFailureReply({
 function HistoricalComments({
   snapshot,
 }: {
-  snapshot: { comments: SavedComments; document: EditorValueInput<Value> };
+  snapshot: { comments: SavedComments; document: InitialValue };
 }) {
   const editor = useCreateEditor(
     {

@@ -8,6 +8,7 @@ import {
   mapDetachedSelectionThroughChange,
   type Path,
   PathApi,
+  type PersistedSelection,
   type Point,
   type Range,
   RangeApi,
@@ -18,8 +19,6 @@ import {
   TextApi,
 } from '../facade';
 import type { DocumentMigrationStepResult } from './documentMigrations';
-
-export type SnapshotSelectionInput = Selection | 'end' | 'start';
 
 export const textAt = (children: readonly Descendant[], path: Path) => {
   let node: Descendant | undefined;
@@ -63,7 +62,7 @@ export const landSelectionMarks = (
       });
 
 export const isConcreteSelection = (
-  selection: SnapshotSelectionInput | undefined
+  selection: PersistedSelection | undefined
 ): selection is Exclude<Selection, null> =>
   selection !== undefined &&
   selection !== null &&
@@ -72,7 +71,7 @@ export const isConcreteSelection = (
 
 export const assertHistoricalSelection = (
   schema: InternalEditorSchemaApi,
-  selection: SnapshotSelectionInput | undefined,
+  selection: PersistedSelection | undefined,
   document: EditorDocumentValue
 ) => {
   if (selection === undefined || selection === null) return;
@@ -307,7 +306,7 @@ const edgePoint = (
 };
 
 export const resolveSelection = (
-  selection: SnapshotSelectionInput | undefined,
+  selection: PersistedSelection | undefined,
   document: EditorDocumentValue
 ): Selection | undefined => {
   if (selection !== 'start' && selection !== 'end') return selection;

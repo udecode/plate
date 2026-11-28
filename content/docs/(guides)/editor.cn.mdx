@@ -120,29 +120,25 @@ const editor = createEditor({
 
 ### 文档迁移
 
-将 schema 身份与文档一起持久化，并声明一条由应用拥有的迁移链。在创建编辑器或替换
+通过 `editor.read.persisted()`（传入 `{ selection: true }` 可一并保存光标）持久化完整的
+`{ document, schema, selection? }` 信封，并声明一条由应用拥有的迁移链。在创建编辑器或替换
 编辑器值之前转换存储输入。目标版本步骤按升序运行，converter 返回完整的当前
 envelope。
 
 ```ts title="src/editor.ts" showLineNumbers
 import { ListPlugin, ParagraphPlugin } from "platejs/react";
-import {
-  defineDocumentMigrations,
-  migrateListIdentity,
-  migrateV54,
-} from "platejs/migrations";
+import { defineDocumentMigrations, migrateV54 } from "platejs/migrations";
 
 import { fingerprint as v53Fingerprint } from "./migrations/v54-upgrade-plate/from";
-import { fingerprint as v54Fingerprint } from "./migrations/v55-list-identity/from";
 
 export const EditorKit = [ParagraphPlugin, ListPlugin] as const;
-export const EditorSchema = { id: "acme-document", version: 55 } as const;
+export const EditorSchema = { id: "acme-document", version: 54 } as const;
 
 export const EditorMigrations = defineDocumentMigrations({
   plugins: EditorKit,
   schema: EditorSchema,
-  sourceFingerprints: { 53: v53Fingerprint, 54: v54Fingerprint },
-  steps: { 54: migrateV54, 55: migrateListIdentity },
+  sourceFingerprints: { 53: v53Fingerprint },
+  steps: { 54: migrateV54 },
 });
 ```
 
@@ -183,17 +179,12 @@ export function DocumentEditor({ initialValue }) {
 }
 ```
 
-这个版本 55 的 definition 转换版本 53 的
-envelope 时会运行步骤 54 和 55。缺失步骤、错误 schema ID、未来版本或指纹不匹配都会直接
-报错。每个受支持的历史 envelope 版本都要在 `sourceFingerprints` 中绑定生成的精确
-指纹。
+这个版本 54 的 definition 转换版本 53 的
+envelope 时会运行步骤 54，并在安装 `ListPlugin` 时为每段相邻列表项分配确定性 `listId`。
+缺失步骤、错误 schema ID、未来版本或指纹不匹配都会直接报错。每个受支持的历史 envelope 版本都要在
+`sourceFingerprints` 中绑定生成的精确指纹。
 
-`migrateListIdentity` 为每个列表项分配 `listId`。列表插件按 `listId` 编号，因此该步骤
-为每段相邻列表项分配自己的 id，或使用这些项已经共有的那个 id，每个编号都保持不变。列表插件的 `listId` 和
-`listLevels` 属性属于编译指纹，因此把该步骤注册在 schema 首次包含它们的版本下。再次
-运行不会产生任何变化。
-
-原始历史文档没有源身份。在对应的导入边界显式提供它：
+原始历史文档没有源身份。在对应的导入边界提供 `source` 作为回退版本：
 
 ```ts
 const current = migrateDocument(legacyDocument, {
@@ -202,8 +193,8 @@ const current = migrateDocument(legacyDocument, {
 }).output;
 ```
 
-只有当原始文档已使用当前 schema 时，才使用 `source: 'current'`。显式 `source` 会把输入
-当作原始文档读取，所以 persisted envelope 不要传入它。
+只有当原始文档已使用当前 schema 时，才使用 `source: 'current'`。persisted envelope 始终按自身经验证的
+schema 身份迁移，即使同时传入 `source` 也是如此，因此混合存放原始记录与持久化信封的存储可以用同一次调用迁移。
 
 步骤的 `document` 只包含 `children`、`meta`、`roots` 和 `records`。文档顶层存储的其他字段会进入
 `legacy`。把字段提升到 `meta`，再把剩余字段作为 `legacy` 返回；省略 `legacy` 的步骤会原样
@@ -252,7 +243,7 @@ const { output, ranges } = migrateDocument(await readDocument(id), {
 改动了文档的步骤，只通过它返回的 `mapRanges` 携带范围。`mapRanges` 按顺序接收仍在映射
 中的范围，并为每个范围返回一个范围或 `null`。步骤移到别的根中的范围，结果为 `null`。改动了文档却没有返回 `mapRanges` 的步骤，
 即使返回了 `mapSelection`，每个范围也都返回 `null`，因此范围不会落到别的块的文字上。原样
-返回文档的步骤保留全部范围。`migrateV54` 和 `migrateListIdentity` 会精确映射范围。只改动
+返回文档的步骤保留全部范围。`migrateV54` 会精确映射范围。只改动
 元素属性、每个块和文字都留在原处的步骤，用 `mapRanges: ({ ranges }) => ranges` 保留范围。
 
 ### 导入评论标注
@@ -622,6 +613,7 @@ const current = migrateDocument(rawCurrentDocument, {
 
 const editor = createEditor({
   plugins: EditorKit,
+  schema: EditorSchema,
   initialValue: current,
 });
 ```

@@ -154,6 +154,7 @@ const builtInTransactionMembers: Record<
   marks: true,
   meta: true,
   nodes: true,
+  persisted: true,
   plugins: true,
   points: true,
   ranges: true,

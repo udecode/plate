@@ -39,7 +39,9 @@ import {
   type RuntimePluginReference,
   type EditorLifecycleErrorSink,
   EditorSchemaValidationError,
-  type PersistedDocumentInput,
+  type InitialValue,
+  type PersistedDocument,
+  type PersistedSelection,
   type SnapshotInput,
   type EditorTransactionSpecBuilder,
   type Value,
@@ -304,18 +306,12 @@ const SELECTION_OPTION_INDEXES = Object.freeze({
   isWithinBlock: 0,
 });
 
-export type EditorValueInput<V extends Value> =
-  | EditorDocumentValue<V>
-  | PersistedDocumentInput<V>
-  | Readonly<V>
-  | V;
-
 const EMPTY_INITIAL_VALUE =
   'Plate initialValue must contain at least one primary-root element.';
 
 const readPlateInitialValue = (
   value: unknown
-): EditorDocumentValue | PersistedDocumentInput => {
+): EditorDocumentValue | PersistedDocument => {
   const reject = (issue: EditorRecordIssue): never => {
     throw new Error(
       issue.kind === 'json'
@@ -336,7 +332,7 @@ const readPlateInitialValue = (
       throw new Error(EMPTY_INITIAL_VALUE);
     }
 
-    return envelope as PersistedDocumentInput;
+    return envelope as PersistedDocument;
   }
 
   const document = Array.isArray(value)
@@ -353,7 +349,7 @@ const readPlateInitialValue = (
 const normalizeBaseInitialValue = (
   editor: Editor,
   value: unknown
-): EditorDocumentValue | PersistedDocumentInput => {
+): EditorDocumentValue | PersistedDocument => {
   if (value !== undefined) {
     return readPlateInitialValue(value);
   }
@@ -375,10 +371,10 @@ const resolveBaseInitialValue = (
     initialSelection,
     initialValue,
   }: {
-    initialSelection?: PersistedDocumentInput['selection'];
+    initialSelection?: PersistedSelection;
     initialValue?:
-      | ((context: { editor: Editor }) => EditorValueInput<Value>)
-      | EditorValueInput<Value>;
+      | ((context: { editor: Editor }) => InitialValue)
+      | InitialValue;
   }
 ) => {
   const nextValue = normalizeBaseInitialValue(
@@ -744,7 +740,7 @@ export type EditorOptions<
    * or `null` for no caret. When omitted, the editor starts at the caret a
    * persisted `initialValue` saved, or with no caret.
    */
-  initialSelection?: PersistedDocumentInput['selection'];
+  initialSelection?: PersistedSelection;
   /**
    * When `true`, normalizes the `initialValue` passed to the editor. This is
    * useful when adding normalization rules to already existing content or when
@@ -951,8 +947,8 @@ type BuildEditorOptions<TEditor extends Editor> = EditorOptions<
   readonly RuntimePluginReference[]
 > & {
   initialValue?:
-    | ((context: { editor: TEditor }) => EditorValueInput<Value>)
-    | EditorValueInput<Value>;
+    | ((context: { editor: TEditor }) => InitialValue)
+    | InitialValue;
 };
 
 /** @internal */
@@ -1285,6 +1281,14 @@ export const withPlateFormatCompilation = <T>(
             read(
               Object.freeze({
                 ...state,
+                persisted: (
+                  persistedOptions?: Readonly<{ selection?: boolean }>
+                ) =>
+                  Object.freeze({
+                    document: emptyDocument,
+                    schema: detachedSchema.identity(),
+                    ...(persistedOptions?.selection ? { selection: null } : {}),
+                  }) as ReturnType<EditorCoreStateView['persisted']>,
                 schema: detachedSchema,
               }) satisfies EditorCoreStateView
             )
@@ -1309,6 +1313,14 @@ export const withPlateFormatCompilation = <T>(
             editor.read((state) => {
               const detachedState = Object.freeze({
                 ...state,
+                persisted: (
+                  persistedOptions?: Readonly<{ selection?: boolean }>
+                ) =>
+                  Object.freeze({
+                    document: owned,
+                    schema: operationSchema.identity(),
+                    ...(persistedOptions?.selection ? { selection: null } : {}),
+                  }) as ReturnType<EditorCoreStateView['persisted']>,
                 schema: operationSchema,
                 value: () => owned as ReturnType<EditorCoreStateView['value']>,
               }) satisfies EditorCoreStateView;
@@ -1352,8 +1364,8 @@ export type CreateEditorOptions<
           InferBaseEditorPlugins<BasePluginInput[]>,
           InferBaseEditorSchemaPlugins<BasePluginInput[]>
         >;
-      }) => EditorValueInput<Value>)
-    | EditorValueInput<Value>;
+      }) => InitialValue)
+    | InitialValue;
   /**
    * Array of plugins to be loaded into the editor. Plugins extend the editor's
    * functionality and define custom behavior.

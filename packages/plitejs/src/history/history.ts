@@ -22,6 +22,7 @@ import {
 import { readHistory } from './history-first-write';
 
 export type { CarriedRun } from '../core/change/carried-run';
+export type { SerializedEditorSelection } from '../interfaces/editor';
 
 export interface Batch<_V extends Value = Value> {
   /** Canonical change to apply when this batch is consumed. */

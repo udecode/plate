@@ -225,7 +225,6 @@
       "EditorUpdateTagInput",
       "EditorUpdateTransaction",
       "EditorUpdateValueFromPlugin",
-      "EditorValueInput",
       "EditorView",
       "EditorViewOptions",
       "Element",
@@ -826,8 +825,7 @@
       "DocumentMigrationContext",
       "DocumentMigrationSchema",
       "DocumentMigrationSelectionContext",
-      "DocumentMigrationStepResult",
-      "PlateV54Migration"
+      "DocumentMigrationStepResult"
     ],
     "platejs/pagination": [
       "createEstimatedPageLayoutEngine",
@@ -1145,7 +1143,6 @@
       "EditorUpdateTagInput",
       "EditorUpdateTransaction",
       "EditorUpdateValueFromPlugin",
-      "EditorValueInput",
       "EditorView",
       "EditorViewOptions",
       "Element",

@@ -85,7 +85,6 @@ import {
   replaceTransformedSnapshot,
   setEditorFocused,
   setViewChildrenSource,
-  transformEditorSnapshotInput,
   withActiveReadViewScope,
   withEditorDocumentProjection,
   withEditorRootChildren,
@@ -136,17 +135,22 @@ import type {
   EditorViewOptions,
   NamedRootKey,
   NodeTarget,
+  PersistedDocument,
+  PersistedSelection,
+  ReadValue,
   RootKey,
   Selection,
   SnapshotInput,
-  SnapshotSelectionInput,
   Value,
 } from './interfaces/editor';
 import type { ElementIn, ElementOrTextIn } from './interfaces/element';
 import type { Location } from './interfaces/location';
 import type { Ancestor, Descendant, NodeEntry } from './interfaces/node';
 import { type Range, RangeApi } from './interfaces/range';
-import type { SchemaPropertyHandle } from './interfaces/schema';
+import type {
+  EditorSchemaIdentity,
+  SchemaPropertyHandle,
+} from './interfaces/schema';
 import type { NodeSelection } from './interfaces/selection';
 import { SelectionApi } from './interfaces/selection';
 import type { NodeUnsetNodesOptions } from './interfaces/transforms/node';
@@ -170,6 +174,7 @@ type ViewState = {
   authorId: string | undefined;
   editor: Editor | null;
   document: AdmittedDocument | undefined;
+  documentSchema: EditorSchemaIdentity | undefined;
   lockScope: ViewLockScope | undefined;
   mountedIn: InternalEditorRuntime | undefined;
   presentation: ViewPresentation;
@@ -905,13 +910,20 @@ const withViewState = <V extends Value, T extends ViewStateTransformInput<V>>(
       semanticSelection()
     )) as T['selection']['nodes'];
 
+  const viewDocument = viewState.document;
   const scopedState: T & { view: EditorStateViewApi } = Object.freeze({
     ...state,
-    ...(viewState.document
+    ...(viewDocument
       ? {
           lastCommit: (): EditorCommit<V> | null => null,
-          meta: () => viewState.document?.meta,
-          value: () => viewState.document,
+          meta: () => viewDocument.meta,
+          persisted: (options?: Readonly<{ selection?: boolean }>) =>
+            Object.freeze({
+              document: viewDocument,
+              schema: viewState.documentSchema ?? editor.read.schema.identity(),
+              ...(options?.selection ? { selection: null } : {}),
+            }) as unknown as PersistedDocument<ReadValue<V>>,
+          value: () => viewDocument,
         }
       : typeof (state as { lastCommit?: () => EditorCommit<V> | null })
             .lastCommit === 'function'
@@ -1071,7 +1083,7 @@ const withViewTransaction = <V extends Value>(
       rejectRootSnapshot
     ) as Readonly<{
       children: V | readonly Descendant[];
-      selection?: SnapshotSelectionInput;
+      selection?: PersistedSelection;
     }>;
 
     runRootTransform(editor, viewState, () => {
@@ -1115,18 +1127,7 @@ const withViewTransaction = <V extends Value>(
             ? null
             : selection,
       };
-      const transformedInput = transformEditorSnapshotInput(
-        editor,
-        scopedInput
-      );
-
-      if (isEnvelopeInput(transformedInput)) {
-        throw new Error(
-          'A persisted document envelope can replace only the complete editor, not one editor view root.'
-        );
-      }
-
-      replaceTransformedSnapshot(editor, transformedInput, viewState.root);
+      replaceTransformedSnapshot(editor, scopedInput, viewState.root);
 
       if (input.selection === 'start' || input.selection === 'end') {
         const point =
@@ -1159,8 +1160,9 @@ const withViewTransaction = <V extends Value>(
     });
   };
 
+  const { persisted: _persisted, ...transactionState } = state;
   const viewTransaction = Object.freeze<EditorUpdateTransaction<V, any>>({
-    ...state,
+    ...transactionState,
     ...(getViewEditor
       ? {
           command: ((definition, input) => {
@@ -1822,6 +1824,11 @@ export const createEditorViewRuntime = <
     authorId: options.authorId ?? sourceView?.authorId,
     editor: null,
     document,
+    documentSchema: document
+      ? options.document
+        ? sourceEditor.read.schema.identity()
+        : sourceView?.documentSchema
+      : undefined,
     lockScope: undefined,
     mountedIn: mountedIn && getEditorRuntime(mountedIn),
     ...(policyTarget && !document

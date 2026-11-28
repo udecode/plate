@@ -7,4 +7,5 @@ export {
   type HistoryJSON,
   type HistoryStateApi,
   type HistoryTxApi,
+  type SerializedEditorSelection,
 } from 'plitejs/history';

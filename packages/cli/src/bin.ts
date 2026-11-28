@@ -94,10 +94,15 @@ migrateCommand
   )
   .argument('[files...]', 'JSON document files', [])
   .option('--entry <path>', 'editor module file', DEFAULT_ENTRY)
+  .option(
+    '--export <name>',
+    'named export holding defineDocumentMigrations(...)',
+    'EditorMigrations'
+  )
   .option('--check', 'exit nonzero when files require migration')
   .option(
     '--from <version>',
-    'read every input as a raw document from this version, or "current"',
+    'source schema version for raw documents without an envelope, or "current"',
     parseMigrationSource
   )
   .option('--stdin', 'read one JSON document from standard input')
@@ -108,11 +113,18 @@ migrateCommand
       options: Readonly<{
         check?: boolean;
         entry: string;
+        export: string;
         from?: number | 'current';
         stdin?: boolean;
         write?: boolean;
       }>
     ) => {
+      const runOptions = {
+        check: options.check,
+        exportName: options.export,
+        from: options.from,
+        write: options.write,
+      };
       if (options.stdin) {
         if (files.length > 0) {
           throw new Error(
@@ -125,7 +137,7 @@ migrateCommand
         const result = await runEditorMigrationInput(
           options.entry,
           readFileSync(0, 'utf-8'),
-          options
+          runOptions
         );
 
         if (options.check) {
@@ -139,7 +151,11 @@ migrateCommand
 
         return;
       }
-      const result = await runEditorMigrations(options.entry, files, options);
+      const result = await runEditorMigrations(
+        options.entry,
+        files,
+        runOptions
+      );
       const verb = options.write
         ? 'Migrated'
         : options.check

@@ -1,6 +1,6 @@
 'use client';
 
-import type { EditorValueInput, Value } from 'platejs';
+import type { InitialValue, Value } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
@@ -41,7 +41,7 @@ const INK_USERS: Readonly<Record<string, UserProfile>> = {
 
 type SavedInkDemoState = Readonly<{
   comments: SavedComments;
-  document: EditorValueInput<Value>;
+  document: InitialValue;
 }>;
 
 const EMPTY_COMMENTS: SavedComments = {
@@ -84,9 +84,7 @@ const initialValue = [
   },
 ] as Value;
 
-const stripLegacyInkGone = (
-  document: EditorValueInput<Value>
-): EditorValueInput<Value> => {
+const stripLegacyInkGone = (document: InitialValue): InitialValue => {
   if (
     !document ||
     typeof document !== 'object' ||
@@ -102,7 +100,7 @@ const stripLegacyInkGone = (
 
   const { 'ink-gone': _dropped, ...rest } = records;
 
-  return { ...document, records: rest } as EditorValueInput<Value>;
+  return { ...document, records: rest } as InitialValue;
 };
 
 const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
@@ -121,7 +119,7 @@ const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
     ) {
       const state = parsed as {
         comments?: SavedComments;
-        document: EditorValueInput<Value>;
+        document: InitialValue;
       };
 
       return {
@@ -132,7 +130,7 @@ const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
 
     return {
       comments: EMPTY_COMMENTS,
-      document: stripLegacyInkGone(parsed as EditorValueInput<Value>),
+      document: stripLegacyInkGone(parsed as InitialValue),
     };
   } catch {
     return { comments: EMPTY_COMMENTS, document: initialValue };

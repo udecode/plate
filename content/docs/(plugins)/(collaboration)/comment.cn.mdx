@@ -52,7 +52,7 @@ npx shadcn@latest add https://platejs.org/r/basic-blocks.json https://platejs.or
 ```tsx title="components/editor/comments-editor.tsx" showLineNumbers
 "use client";
 
-import type { EditorValueInput } from "platejs";
+import type { InitialValue } from "platejs";
 import type { CommentRanges, CommentThread } from "platejs/comments";
 import { CommentsPlugin } from "platejs/comments/react";
 import { EditorRoot, useCreateEditor } from "platejs/react";
@@ -69,7 +69,7 @@ import {
 } from "@/components/editor/user-directory";
 
 export function CommentsEditor({ value, ranges, threads, users, userId }: {
-  value: EditorValueInput;
+  value: InitialValue;
   ranges: CommentRanges;
   threads: readonly CommentThread[];
   users: Record<string, UserProfile>;

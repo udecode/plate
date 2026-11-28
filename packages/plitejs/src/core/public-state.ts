@@ -72,13 +72,13 @@ import type {
   EditorUpdateAnnotation,
   NodeTarget,
   TextTarget,
-  PersistedDocumentInput,
+  PersistedDocument,
+  PersistedSelection,
   RootKey,
   NodeKey,
   Selection,
   SnapshotIndex,
   SnapshotInput,
-  SnapshotSelectionInput,
   StateFieldHistoryPolicy,
   StateFieldTransition,
   StateFieldValueInput,
@@ -404,6 +404,7 @@ import {
   getNodeSelectionReplacement,
   replaceSelectedBlocks,
 } from './node-selection';
+import { decodeMetaEntries } from './persisted-document';
 import {
   dispatchPluginUpdate,
   PLUGIN_UPDATE_METHOD,
@@ -588,7 +589,6 @@ import {
 } from './update-policy';
 import {
   areEditorJsonValuesEqual,
-  cloneFrozenEditorJsonValue,
   snapshotEditorJsonValue,
 } from './value-codec';
 import {
@@ -1043,10 +1043,6 @@ export const withEditorDocumentProjection = <T>(
     else READ_SELECTIONS.delete(owner);
   }
 };
-const SNAPSHOT_INPUT_TRANSFORMS = new WeakMap<
-  Editor,
-  (input: SnapshotInput) => SnapshotInput
->();
 const TRANSACTION_VIEW_TRANSFORMS = new WeakMap<
   Editor,
   (transaction: Record<string, unknown>) => void
@@ -1072,35 +1068,6 @@ const incrementStateViewTransformGeneration = (editor: Editor) => {
     editor,
     (STATE_VIEW_TRANSFORM_GENERATIONS.get(editor) ?? 0) + 1
   );
-};
-
-/**
- * Install one host-owned transform before external snapshot fitting.
- *
- * @internal
- */
-export const setEditorSnapshotInputTransform = (
-  editor: Editor,
-  transform: ((input: SnapshotInput) => SnapshotInput) | undefined
-) => {
-  const owner = getEditorRuntimeOwner(editor);
-  const previous = SNAPSHOT_INPUT_TRANSFORMS.get(owner);
-
-  if (transform) {
-    SNAPSHOT_INPUT_TRANSFORMS.set(owner, transform);
-  } else {
-    SNAPSHOT_INPUT_TRANSFORMS.delete(owner);
-  }
-
-  return () => {
-    if (SNAPSHOT_INPUT_TRANSFORMS.get(owner) !== transform) return;
-
-    if (previous) {
-      SNAPSHOT_INPUT_TRANSFORMS.set(owner, previous);
-    } else {
-      SNAPSHOT_INPUT_TRANSFORMS.delete(owner);
-    }
-  };
 };
 
 /**
@@ -8938,6 +8905,44 @@ const getStateView = <
         holder: (property: string, value: unknown) =>
           readUniqueHolder(editor, property, value),
       }),
+      persisted: (options?: Readonly<{ selection?: boolean }>) => {
+        const document = withEditorDocumentProjection(editor, undefined, () =>
+          getEditorDocumentValue(editor)
+        ) as unknown as ReturnType<EditorCoreStateView<V>['value']>;
+        const schema = getEditorSchema(editor).identity();
+
+        if (!options?.selection) {
+          return Object.freeze({ document, schema });
+        }
+
+        const selection = withEditorDocumentProjection(editor, undefined, () =>
+          withEditorViewSelectionRead(editor, undefined, () => {
+            const current = getCurrentSelection(editor);
+
+            if (!current) return null;
+
+            const root = getCurrentSelectionRoot(editor);
+
+            if (root === MAIN_ROOT_KEY) return current;
+            if (SelectionApi.isNode(current)) {
+              return SelectionApi.nodes(current.paths, {
+                anchorPath: current.anchorPath,
+                focusPath: current.focusPath,
+                mode: current.mode,
+                root,
+              });
+            }
+
+            return {
+              ...current,
+              anchor: { ...current.anchor, root },
+              focus: { ...current.focus, root },
+            };
+          })
+        );
+
+        return Object.freeze({ document, schema, selection });
+      },
       value: () =>
         withEditorDocumentProjection(editor, undefined, () =>
           getEditorDocumentValue(editor)
@@ -10287,8 +10292,9 @@ export const getUpdateView = <
       });
     };
 
+  const { persisted: _persisted, ...transactionState } = state;
   const tx: EditorCoreUpdateTransaction<V> = {
-    ...state,
+    ...transactionState,
     anchor: (value, options) =>
       runActive(() => {
         assertPublicLocationRoot(value);
@@ -11884,7 +11890,7 @@ const finalizeTransactionSpecContext = (
             ...(toPublicRoot(selectionAfterRoot)
               ? { root: toPublicRoot(selectionAfterRoot) }
               : {}),
-            value: cloneFrozenEditorJsonValue(selectionAfter),
+            value: snapshotEditorJsonValue(selectionAfter, 'Editor value'),
           }),
         }
       : {}),
@@ -13945,7 +13951,7 @@ export const getPublicSelection = (editor: Editor): Range | null => {
   const owner = getEditorRuntimeOwner(editor);
   const selection = readCurrentSelection(owner);
 
-  if (!selection) return null;
+  if (selection === undefined || selection === null) return null;
   if (SelectionApi.isNode(selection)) {
     return getSelectionRange(owner, selection, getEditorDocumentValue(owner));
   }
@@ -14725,7 +14731,9 @@ const getRootScopedSelection = (
   selectionRoot: string,
   root: string
 ): Selection =>
-  selectionRoot === root ? cloneFrozenEditorJsonValue(selection) : null;
+  selectionRoot === root
+    ? snapshotEditorJsonValue(selection, 'Editor value')
+    : null;
 
 const getKnownTransactionIndex = (
   transactionSnapshot: TransactionSnapshot,
@@ -17487,7 +17495,7 @@ const createRootFitTransactionSpec = (
   return spec;
 };
 
-type DirectSnapshotInput = Exclude<SnapshotInput, PersistedDocumentInput>;
+type DirectSnapshotInput = Exclude<SnapshotInput, PersistedDocument>;
 
 const rejectSnapshotShape = (issue: EditorDocumentShapeIssue): never => {
   throw new TypeError(getEditorDocumentShapeIssueMessage(issue));
@@ -17518,21 +17526,6 @@ const readSnapshotRecord = (input: unknown) => {
   };
 };
 
-export const transformEditorSnapshotInput = (
-  editor: Editor,
-  input: SnapshotInput
-): SnapshotInput => {
-  const transform = SNAPSHOT_INPUT_TRANSFORMS.get(
-    getEditorRuntimeOwner(editor)
-  );
-
-  if (!transform) return input;
-  // A host transform may rewrite a snapshot, but never hide a caller's field.
-  readSnapshotRecord(input);
-
-  return transform(input) ?? input;
-};
-
 const readDirectSnapshotInput = (
   editor: Editor,
   transformedInput: SnapshotInput
@@ -17555,7 +17548,7 @@ const readDirectSnapshotInput = (
   const selection =
     envelope.selection === undefined
       ? {}
-      : { selection: envelope.selection as SnapshotSelectionInput };
+      : { selection: envelope.selection as PersistedSelection };
 
   if (!Object.hasOwn(document, 'records')) {
     return deriveValue(document as DirectSnapshotInput, selection);
@@ -17571,20 +17564,10 @@ const deserializeSnapshotMeta = (
   editor: Editor,
   meta: Readonly<Record<string, unknown>> | undefined
 ) => {
-  const fields = getStateFieldIdentityMap(editor);
-  const nextMeta = Object.fromEntries(
-    Object.entries(meta ?? {}).map(([key, value]) => {
-      const field = fields.get(key);
-
-      if (!field) return [key, cloneFrozen(value)];
-      if (!field.persist) {
-        throw new Error(
-          `State field "${key}" cannot load persisted metadata without persistence.`
-        );
-      }
-
-      return [key, cloneFrozen(field.deserialize(value))];
-    })
+  const nextMeta = decodeMetaEntries(
+    meta,
+    getStateFieldIdentityMap(editor),
+    (_key, value) => cloneFrozen(value)
   );
 
   for (const [key, field] of getStateFieldMap(editor)) {
@@ -17650,14 +17633,21 @@ export const replaceTransformedSnapshot = (
     const { children, roots } = keepSnapshotIds(editor, snapshotInput);
     const transaction = getTransactionSnapshot(editor);
     const explicitSelection =
-      snapshotInput.selection &&
+      snapshotInput.selection !== undefined &&
+      snapshotInput.selection !== null &&
       snapshotInput.selection !== 'start' &&
       snapshotInput.selection !== 'end'
         ? snapshotInput.selection
         : null;
+    if (
+      explicitSelection !== null &&
+      !SelectionApi.isSelection(explicitSelection)
+    ) {
+      assertSelectionSupported(editor, explicitSelection);
+    }
     const selectedRoot =
       replacedRoot ??
-      (explicitSelection
+      (explicitSelection !== null
         ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
         : MAIN_ROOT_KEY);
     const fitted = getEditorSchema(editor).fitDocumentRaw({
@@ -17668,19 +17658,17 @@ export const replaceTransformedSnapshot = (
         : { roots: roots as Record<RootKey, Value> }),
     });
     const representationSelection =
-      snapshotInput.selection &&
-      snapshotInput.selection !== 'start' &&
-      snapshotInput.selection !== 'end'
-        ? SelectionApi.isNode(snapshotInput.selection)
-          ? SelectionApi.nodes(snapshotInput.selection.paths, {
-              anchorPath: snapshotInput.selection.anchorPath,
-              focusPath: snapshotInput.selection.focusPath,
-              mode: snapshotInput.selection.mode,
+      explicitSelection !== null
+        ? SelectionApi.isNode(explicitSelection)
+          ? SelectionApi.nodes(explicitSelection.paths, {
+              anchorPath: explicitSelection.anchorPath,
+              focusPath: explicitSelection.focusPath,
+              mode: explicitSelection.mode,
             })
           : {
-              ...snapshotInput.selection,
-              anchor: stripLocationRoots(snapshotInput.selection.anchor),
-              focus: stripLocationRoots(snapshotInput.selection.focus),
+              ...explicitSelection,
+              anchor: stripLocationRoots(explicitSelection.anchor),
+              focus: stripLocationRoots(explicitSelection.focus),
             }
         : null;
     const selectedInputChildren =
@@ -17875,15 +17863,12 @@ export const replaceTransformedSnapshot = (
 };
 
 export const replaceSnapshot = (editor: Editor, input: SnapshotInput) => {
-  replaceTransformedSnapshot(
-    editor,
-    transformEditorSnapshotInput(editor, input)
-  );
+  replaceTransformedSnapshot(editor, input);
 };
 
-const resolveSnapshotSelection = (
+export const resolveSnapshotSelection = (
   editor: Editor,
-  selection: SnapshotSelectionInput | undefined
+  selection: PersistedSelection | undefined
 ): Selection => {
   if (selection === 'start' || selection === 'end') {
     const point = readPointEdge(editor, [], selection);
@@ -17891,7 +17876,7 @@ const resolveSnapshotSelection = (
     return point ? SelectionApi.text({ anchor: point, focus: point }) : null;
   }
 
-  if (!selection) return null;
+  if (selection === undefined || selection === null) return null;
 
   if (SelectionApi.isNode(selection)) {
     return selection.paths.every((path) => NodeApi.has(editor, path))
@@ -17953,35 +17938,45 @@ const resolveSnapshotPoint = (editor: Editor, point: Point): Point | null => {
   return null;
 };
 
-/** Adopt one transformed initial snapshot without live mutation authority. */
+/** Adopt one initial snapshot without live mutation authority. */
 export const initializeEditorSchemaSnapshot = (
   editor: Editor,
-  transformedInput: SnapshotInput
+  input: SnapshotInput,
+  selectionOverride?: Readonly<{ selection: PersistedSelection }>
 ) => {
-  const snapshotInput = readDirectSnapshotInput(editor, transformedInput);
+  const snapshotInput = readDirectSnapshotInput(editor, input);
+  const effectiveSelection = selectionOverride
+    ? selectionOverride.selection
+    : snapshotInput.selection;
   const explicitSelection =
-    snapshotInput.selection &&
-    snapshotInput.selection !== 'start' &&
-    snapshotInput.selection !== 'end'
-      ? snapshotInput.selection
+    effectiveSelection !== undefined &&
+    effectiveSelection !== null &&
+    effectiveSelection !== 'start' &&
+    effectiveSelection !== 'end'
+      ? effectiveSelection
       : null;
-  const selectedRoot = explicitSelection
-    ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
-    : MAIN_ROOT_KEY;
+  if (
+    explicitSelection !== null &&
+    !SelectionApi.isSelection(explicitSelection)
+  ) {
+    assertSelectionSupported(editor, explicitSelection);
+  }
+  const selectedRoot =
+    explicitSelection !== null
+      ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
+      : MAIN_ROOT_KEY;
   const representationSelection =
-    snapshotInput.selection &&
-    snapshotInput.selection !== 'start' &&
-    snapshotInput.selection !== 'end'
-      ? SelectionApi.isNode(snapshotInput.selection)
-        ? SelectionApi.nodes(snapshotInput.selection.paths, {
-            anchorPath: snapshotInput.selection.anchorPath,
-            focusPath: snapshotInput.selection.focusPath,
-            mode: snapshotInput.selection.mode,
+    explicitSelection !== null
+      ? SelectionApi.isNode(explicitSelection)
+        ? SelectionApi.nodes(explicitSelection.paths, {
+            anchorPath: explicitSelection.anchorPath,
+            focusPath: explicitSelection.focusPath,
+            mode: explicitSelection.mode,
           })
         : {
-            ...snapshotInput.selection,
-            anchor: stripLocationRoots(snapshotInput.selection.anchor),
-            focus: stripLocationRoots(snapshotInput.selection.focus),
+            ...explicitSelection,
+            anchor: stripLocationRoots(explicitSelection.anchor),
+            focus: stripLocationRoots(explicitSelection.focus),
           }
       : null;
   const inputDocument = {
@@ -18031,7 +18026,7 @@ export const initializeEditorSchemaSnapshot = (
   );
   const fittedSelection = representationSelection
     ? fitted.selection
-    : snapshotInput.selection;
+    : effectiveSelection;
   const selectionInput =
     fittedSelection === 'start' || fittedSelection === 'end'
       ? fittedSelection
@@ -18076,6 +18071,7 @@ export const toEditorCoreStateView = <V extends Value>(
     marks: state.marks,
     meta: state.meta,
     nodes: state.nodes,
+    persisted: state.persisted,
     points: state.points,
     ranges: state.ranges,
     root: state.root,
@@ -18132,12 +18128,26 @@ export const initializePublicState = <
   EDITOR_FOCUSED.set(editor, false);
   setEditorMaxLength(editor, options.maxLength);
   EDITOR_READ_ONLY.set(editor, options.readOnly ?? false);
-  const initialSelectionRoot = options.initialSelection
-    ? (SelectionApi.root(options.initialSelection) ?? MAIN_ROOT_KEY)
-    : MAIN_ROOT_KEY;
+  const initialSelectionValue =
+    options.initialSelection !== undefined &&
+    options.initialSelection !== null &&
+    options.initialSelection !== 'start' &&
+    options.initialSelection !== 'end'
+      ? options.initialSelection
+      : null;
+  if (
+    initialSelectionValue !== null &&
+    !SelectionApi.isSelection(initialSelectionValue)
+  ) {
+    assertSelectionSupported(editor, initialSelectionValue);
+  }
+  const initialSelectionRoot =
+    initialSelectionValue !== null
+      ? (SelectionApi.root(initialSelectionValue) ?? MAIN_ROOT_KEY)
+      : MAIN_ROOT_KEY;
   setSelectionStateCaret(
     editor,
-    bootstrapCaret(initialSelectionRoot, options.initialSelection ?? null)
+    bootstrapCaret(initialSelectionRoot, initialSelectionValue)
   );
   initializeListenerState(editor);
   LAST_COMMIT.set(editor, null);
@@ -18197,6 +18207,16 @@ export const saveEditorSchemaDocument = (editor: Editor) => {
   };
 };
 
+export const saveEditorSchemaSelection = (editor: Editor) => {
+  const owner = getEditorRuntimeOwner(editor);
+  const caret = getSelectionStateCaret(owner);
+
+  return () => {
+    storeCaret(owner, caret);
+    clearSnapshotCache(owner);
+  };
+};
+
 const adoptEditorSchemaDocument = (
   editor: Editor,
   value: EditorDocumentValue,
@@ -18204,7 +18224,10 @@ const adoptEditorSchemaDocument = (
   preserveState = false
 ) => {
   const records = getValueRecords(value);
-  const document = withValueRecords(cloneFrozenEditorJsonValue(value), records);
+  const document = withValueRecords(
+    snapshotEditorJsonValue(value, 'Editor value'),
+    records
+  );
 
   getEditorSchema(editor).adoptDocumentBaseline(document);
 

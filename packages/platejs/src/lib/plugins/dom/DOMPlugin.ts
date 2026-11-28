@@ -7,11 +7,12 @@ import type {
   ScrollIntoViewOptions,
 } from '../../../dom/plite-dom.internal';
 import {
+  createEditorView,
   type EditorUpdateTransaction,
   type Path,
   PathApi,
   type Point,
-  getSelectionDOMRange,
+  SelectionApi,
   setDOMClipboardFormatKey,
   type TxDeclaredMethod,
   txLocate,
@@ -92,7 +93,13 @@ export const DOMPlugin = definePlugin('dom', {
   }),
   initialState,
   on: {
-    transactionChange({ changed, editor, selectionAfterRoot, store, tx }) {
+    transactionChange({
+      changed,
+      editor,
+      selectionAfter,
+      selectionAfterRoot,
+      store,
+    }) {
       if (AUTO_SCROLL.get(editor) !== true) return;
 
       const { scrollMode, scrollChanges = {}, scrollOptions } = store.get();
@@ -127,10 +134,9 @@ export const DOMPlugin = definePlugin('dom', {
         : [];
       const changedPath =
         scrollMode === 'first' ? shallowPaths[0] : shallowPaths.at(-1);
-      const selectionTarget = getSelectionDOMRange(
-        editor,
-        tx.selection.value()
-      )?.focus;
+      const selectionTarget = SelectionApi.isText(selectionAfter)
+        ? selectionAfter.focus
+        : undefined;
       const selectionTouchesChange =
         selectionTarget &&
         changedPaths.some((path) => PathApi.equals(path, selectionTarget.path));
@@ -147,12 +153,31 @@ export const DOMPlugin = definePlugin('dom', {
         : [];
       const changedTextPath =
         scrollMode === 'first' ? deepestPaths[0] : deepestPaths.at(-1);
+      const rootPathTarget = (
+        path: readonly number[],
+        isTextLeaf: boolean
+      ): ScrollIntoViewTarget => {
+        if (!selectionAfterRoot || selectionAfterRoot === 'main') {
+          return [...path];
+        }
+        if (isTextLeaf) {
+          return { offset: 0, path: [...path], root: selectionAfterRoot };
+        }
+
+        const rootPoint = createEditorView(editor, {
+          root: selectionAfterRoot,
+        }).read.points.start([...path]);
+
+        return rootPoint
+          ? { ...rootPoint, root: selectionAfterRoot }
+          : [...path];
+      };
       const changeTarget: ScrollIntoViewTarget | undefined = changedPath
-        ? [...changedPath]
+        ? rootPathTarget(changedPath, false)
         : selectionTouchesChange
           ? selectionTarget
           : changedTextPath
-            ? [...changedTextPath]
+            ? rootPathTarget(changedTextPath, true)
             : selectionTarget;
 
       if (!changeTarget) return;

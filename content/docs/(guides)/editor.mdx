@@ -129,34 +129,30 @@ root variant; `min` and `max` remain runtime validation rules.
 
 ### Document migrations
 
-Persist schema identity beside the document, then declare one application-owned
-migration chain. Convert stored input before creating or replacing an editor
-value. Target-version steps run in ascending order and the converter returns a
-complete current envelope.
+Persist the complete `{ document, schema, selection? }` envelope with
+`editor.read.persisted()` (pass `{ selection: true }` to keep the caret), then
+declare one application-owned migration chain. Convert stored input before
+creating or replacing an editor value. Target-version steps run in ascending
+order and the converter returns a complete current envelope.
 
 ```ts title="src/editor.ts" showLineNumbers
 import { ListPlugin, ParagraphPlugin } from "platejs/react";
-import {
-  defineDocumentMigrations,
-  migrateListIdentity,
-  migrateV54,
-} from "platejs/migrations";
+import { defineDocumentMigrations, migrateV54 } from "platejs/migrations";
 
 import { fingerprint as v53Fingerprint } from "./migrations/v54-upgrade-plate/from";
-import { fingerprint as v54Fingerprint } from "./migrations/v55-list-identity/from";
 
 export const EditorKit = [ParagraphPlugin, ListPlugin] as const;
 
 export const EditorSchema = {
   id: "acme-document",
-  version: 55,
+  version: 54,
 } as const;
 
 export const EditorMigrations = defineDocumentMigrations({
   plugins: EditorKit,
   schema: EditorSchema,
-  sourceFingerprints: { 53: v53Fingerprint, 54: v54Fingerprint },
-  steps: { 54: migrateV54, 55: migrateListIdentity },
+  sourceFingerprints: { 53: v53Fingerprint },
+  steps: { 54: migrateV54 },
 });
 ```
 
@@ -201,21 +197,14 @@ export function DocumentEditor({ initialValue }) {
 }
 ```
 
-A version 53 envelope converted by this version 55 definition runs steps 54
-and 55. Plate
-rejects a missing step, a different schema ID, a future version, or a fingerprint
-mismatch. Register every supported historical envelope fingerprint in
-`sourceFingerprints`.
+A version 53 envelope converted by this version 54 definition runs step 54,
+including deterministic `listId` assignment for adjacent list runs when
+`ListPlugin` is installed. Plate rejects a missing step, a different schema ID,
+a future version, or a fingerprint mismatch. Register every supported historical
+envelope fingerprint in `sourceFingerprints`.
 
-`migrateListIdentity` gives each list item a `listId`. The list plugin numbers
-items by `listId`, so the step gives each run of adjacent list items its own id,
-or the one id its items already hold, and every number stays the same. The list
-plugin's `listId` and `listLevels` properties are part of the compiled
-fingerprint, so register the step under the first version whose schema has
-them. Running it again changes nothing.
-
-Raw historical documents have no source identity. Supply it at that import
-boundary:
+Raw historical documents have no source identity. Supply `source` as a fallback
+at that import boundary:
 
 ```ts
 const current = migrateDocument(legacyDocument, {
@@ -224,9 +213,10 @@ const current = migrateDocument(legacyDocument, {
 }).output;
 ```
 
-Use `source: 'current'` only when the raw document already uses the current
-schema. With an explicit `source`, `migrateDocument` reads its input as a raw
-document, so pass a persisted envelope without it.
+Use `source: 'current'` only when a raw document already uses the current
+schema. A persisted envelope always migrates from its verified schema identity,
+even when `source` is passed, so a mixed store holding both raw rows and
+persisted envelopes converts with one call.
 
 A step's `document` holds only `children`, `meta`, `roots` and `records`. Any other field
 stored at the document's top level arrives in `legacy`. Lift it into `meta` and
@@ -283,7 +273,7 @@ range or `null` for each. A range the step moves to another root comes back
 `null`. A step that changes the document without `mapRanges`
 returns `null` for every range, even when it returns `mapSelection`, so no
 range lands on another block's words. A step that returns the document
-unchanged keeps every range. `migrateV54` and `migrateListIdentity` map ranges
+unchanged keeps every range. `migrateV54` maps ranges
 exactly. A step that changes only element properties, and leaves every block
 and text in place, keeps its ranges with `mapRanges: ({ ranges }) => ranges`.
 
@@ -663,6 +653,7 @@ const current = migrateDocument(rawCurrentDocument, {
 
 const editor = createEditor({
   plugins: EditorKit,
+  schema: EditorSchema,
   initialValue: current,
 });
 ```

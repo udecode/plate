@@ -244,6 +244,7 @@ export const createEditorReadApi = <
     marks: createCallableGroup('marks'),
     meta: (...args) => read((state) => state.meta(...args)),
     nodes: createGroup('nodes'),
+    persisted: (...args) => read((state) => state.persisted(...args)),
     points: createGroup('points'),
     ranges: createGroup('ranges'),
     root: (...args) => read((state) => state.root(...args)),

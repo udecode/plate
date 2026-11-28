@@ -306,7 +306,11 @@ roots, persistent meta fields and records. Loading refuses any other top-level f
 
 ```javascript
 const documentValue = editor.read.value();
+const envelope = editor.read.persisted();
+const envelopeWithSelection = editor.read.persisted({ selection: true });
 ```
+
+Use `editor.read.persisted()` when saving `{ document, schema, selection? }` envelopes for versioned storage or `migrateDocument`. Pass `{ selection: true }` to include the canonical stored selection (including named roots, `NodeSelection`, and pending marks).
 
 State fields are registered with `defineStateField` and read through
 `state.getField(field)`.

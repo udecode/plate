@@ -9,6 +9,8 @@ import { replaceArtifacts } from './generate';
 const CSS_FILE_PATTERN = /\.css$/;
 const ANY_FILE_PATTERN = /.*/;
 const MIGRATION_ENTRY_PATTERN = /^plate-migration:entry$/;
+const JS_IDENTIFIER_PATTERN =
+  /^(?:[\p{ID_Start}$_])(?:[\p{ID_Continue}$_\u200C\u200D])*$/u;
 
 const JSON_EQUAL_SOURCE = `
 const jsonEqual = (left, right) => {
@@ -30,6 +32,8 @@ const jsonEqual = (left, right) => {
 export type RunEditorMigrationsOptions = Readonly<{
   check?: boolean;
   cwd?: string;
+  /** Named export holding `defineDocumentMigrations(...)`. Defaults to `EditorMigrations`. */
+  exportName?: string;
   from?: number | 'current';
   write?: boolean;
 }>;
@@ -92,6 +96,13 @@ const migrateDocuments = async (
 ) => {
   const cwd = resolve(options.cwd ?? process.cwd());
   const entryPath = resolve(cwd, entry);
+  const exportName = options.exportName ?? 'EditorMigrations';
+
+  if (!JS_IDENTIFIER_PATTERN.test(exportName)) {
+    throw new TypeError(
+      `Invalid migration export name "${exportName}". Pass a valid JavaScript identifier.`
+    );
+  }
   const outputDirectory = mkdtempSync(join(tmpdir(), 'plate-migrate-run-'));
   const bundlePath = join(outputDirectory, 'runner.mjs');
   const resultPath = join(outputDirectory, 'result.json');
@@ -105,7 +116,7 @@ const migrateDocuments = async (
       platform: 'node',
       plugins: [
         // esbuild keeps every export of a dynamically imported module, so the
-        // runner imports a module that re-exports only EditorMigrations.
+        // runner imports a module that re-exports only the chosen export.
         {
           name: 'plate-migration-entry',
           setup(context) {
@@ -116,7 +127,7 @@ const migrateDocuments = async (
             context.onLoad(
               { filter: ANY_FILE_PATTERN, namespace: 'plate-migration-entry' },
               () => ({
-                contents: `export { EditorMigrations } from ${JSON.stringify(entryPath)};`,
+                contents: `export { ${exportName} as EditorMigrations } from ${JSON.stringify(entryPath)};`,
                 loader: 'js',
                 resolveDir: dirname(entryPath),
               })
@@ -149,8 +160,6 @@ const readRequest = async () => {
 const request = await readRequest();
 const { EditorMigrations: migrations } = await import('plate-migration:entry');
 const { migrateDocument } = await import('platejs/migrations');
-const ENVELOPE_WITH_SOURCE_ERROR =
-  'A persisted document envelope carries its own source version; migrate it without source.';
 const outputs = request.documents.map(({ label, path, text }) => {
   let source;
   let migration;
@@ -163,11 +172,7 @@ const outputs = request.documents.map(({ label, path, text }) => {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const cliMessage =
-      request.source !== undefined && message === ENVELOPE_WITH_SOURCE_ERROR
-        ? 'A persisted document envelope carries its own schema version; run it without --from.'
-        : message;
-    throw new Error(label + ': ' + cliMessage, { cause: error });
+    throw new Error(label + ': ' + message, { cause: error });
   }
   const output = migration.output;
   const outputText = JSON.stringify(output, null, 2) + '\\n';
