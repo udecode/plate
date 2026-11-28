@@ -18,7 +18,8 @@ docs:
 - Clicking or right-clicking a handle block-selects its blocks, including a clicked image, so the block highlight replaces the image's ring and toolbar.
 - Each view paints one drop indicator at the edge where the drop lands.
 - A drag moves blocks within one document and copies them into another editor. Hold Option on macOS, or Ctrl elsewhere, to copy instead.
-- Click a handle for Move up, Move down and Cut. `Mod+Shift+ArrowUp` and `Mod+Shift+ArrowDown` move the blocks around the caret.
+- Click a handle to open the block actions menu (Move up, Move down, Move beside, Cut, Duplicate, Delete, and Lock/Unlock, plus Turn into, Ask AI, Indent, and Align when `BlockMenuKit` is installed). Inaccessible edge moves stay disabled, and `Mod+Shift+ArrowUp` / `Mod+Shift+ArrowDown` move the blocks around the caret.
+- Click the `+` button beside a top-level block's handle on desktop to insert an empty block below (and open `/` when `SlashKit` is installed).
 - With columns installed, drop a block beside another block to place both side by side in a new column group, or to add a column beside a block that already sits in one. Beside a top-level block, the editor's side padding works too. The handle menu offers the same as Move beside previous and Move beside next.
 - A block drops wherever its schema allows, such as inside a blockquote, a details body, a column or a table cell. Table rows, columns, lists, the details summary and uploads keep their own rules, so the indicator only shows edges the drop can use.
 - With the React `UploadPlugin` installed, dropped files become uploads at the edge under the pointer.
@@ -142,7 +143,7 @@ The indicator moves on every `dragover`, so position it with `transform`, which 
 
 ### Drag image
 
-`drag.start` also returns inert clones of the dragged blocks and the pointer's offset from the first one. The kit's `startBlockDrag` places them over the dragged block at half opacity, with no background, and hands them to the browser as the drag image:
+`drag.start` also returns inert clones of the dragged blocks (stripping `iframe`, `embed`, and `object` descendants so embeds never stall drag start) and the pointer's offset from the first one. The kit's `startBlockDrag` places up to three blocks over the dragged block at half opacity (appending a `+N more` pill when more blocks are selected), with no background, and hands them to the browser as the drag image:
 
 ```tsx
 onDragStart={(event) => {
@@ -328,7 +329,7 @@ Takes the same input as `move` and keeps the source.
 
 ### `editor.read.transfer.check`
 
-`editor.read.transfer.check(input: TransferInput): TransferCheck` admits a move without running it, through the same schema, redirects and vetoes the drop indicator paints from. It returns `{ admitted: true, to }` or `{ admitted: false, reason }`. A refusal found only at commit, such as a lossy landing, is not predicted.
+`editor.read.transfer.check(input: TransferInput, options?: { intent?: 'copy' | 'move' }): TransferCheck` admits a move (or a copy when `intent: 'copy'` is passed) without running it, through the same schema, non-writable checks, redirects and vetoes the drop indicator paints from. It returns `{ admitted: true, to }` or `{ admitted: false, reason }`. A refusal found only at commit, such as a lossy landing, is not predicted.
 
 ### `editor.read.transfer.nodes`
 

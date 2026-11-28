@@ -1,5 +1,5 @@
 {
-  "generation": "5daf463705ed31be7aadf294b5a84b58922d726fd21452e7c6d061337a9891e8",
+  "generation": "3d625ab6259f844d1af15bbab22a85f9d059c604ba5662b0f60e23bc709c8e87",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2877,7 +2877,9 @@
             ]
           },
           "registryDependencies": [
-            "@plate/editor-context-menu"
+            "@plate/dnd",
+            "@plate/editor-context-menu",
+            "@plate/editor-dropdown-menu"
           ]
         },
         {
@@ -11040,7 +11042,9 @@
             ]
           },
           "registryDependencies": [
-            "@plate/editor-context-menu"
+            "@plate/dnd",
+            "@plate/editor-context-menu",
+            "@plate/editor-dropdown-menu"
           ]
         },
         {

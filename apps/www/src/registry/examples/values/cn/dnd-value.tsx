@@ -24,8 +24,8 @@ export const dndValue: Value = (
     </hp>
     <hp indent={1} listType="bulleted">
       <htext>
-        点击手柄可使用上移、下移和剪切，也可以按 Mod+Shift+Up 和
-        Mod+Shift+Down。
+        点击手柄可使用上移、下移、剪切、复刻和删除，点击 + 可在下方插入区块，
+        也可以按 Mod+Shift+Up 和 Mod+Shift+Down。
       </htext>
     </hp>
     <hp>在这些项目上试试：</hp>

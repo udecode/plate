@@ -206,6 +206,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-dnd-unified-handle-ui",
+      "href": "/registry/changelog/2026-11-28-dnd-unified-handle-ui.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Unify drag handle actions, add top-level insert trigger, align handles without hover jump, and enable locked block copy-drag",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "dnd",
+        "block-menu",
+        "column",
+        "table",
+        "media-image",
+        "media-video"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-dom-lookup-window-and-combobox-anchor",
       "href": "/registry/changelog/2026-11-28-dom-lookup-window-and-combobox-anchor.json",
       "status": "draft",

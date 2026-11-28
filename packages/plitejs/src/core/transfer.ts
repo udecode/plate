@@ -56,6 +56,7 @@ import {
   applyTransactionSpec,
   finalizeTransactionRepresentation,
   getAppliedSpecLanding,
+  getEditorDocumentRoots,
   getEditorStateView,
   getTransactionSnapshot,
   replaceSliceAtBlockBoundary,
@@ -953,6 +954,10 @@ const runTransfer = (
         checkEndMatterPoint(editor, state, plan.emptyBlockReplacement, at);
         if (!copy && (plan.inputCut || plan.landingCut)) refuse('lossy');
 
+        const targetRootsBefore =
+          relation !== 'independent'
+            ? getEditorDocumentRoots(editor)
+            : undefined;
         const written = writePaste(editor, plan, {
           fitLanding: copy
             ? { kind: 'paste' }
@@ -975,6 +980,12 @@ const runTransfer = (
             landsAs,
           ])
         );
+        const baseRoots =
+          relation !== 'independent' ? targetRootsBefore : copied.roots;
+        const expectedRoots: JsonValue['roots'] =
+          baseRoots || written.renewed.slice.roots
+            ? { ...baseRoots, ...written.renewed.slice.roots }
+            : undefined;
         const expected: LandingExpectation = copy
           ? {
               aliased: aliasedRoots(written.renewed),
@@ -984,7 +995,7 @@ const runTransfer = (
               kind: 'range-copy',
               landedKind,
               landedNameBySource,
-              roots: written.renewed.slice.roots,
+              roots: expectedRoots,
               sourceRoots: copied.roots,
             }
           : {
@@ -1004,7 +1015,7 @@ const runTransfer = (
                   sources: sources?.nodes,
                   written: written.written,
                 }) ?? refuse('lossy'),
-              roots: written.renewed.slice.roots,
+              roots: expectedRoots,
             };
 
         return { expected, spec: written.spec };

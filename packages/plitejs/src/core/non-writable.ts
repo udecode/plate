@@ -266,13 +266,47 @@ export const hasReadOnlyOwnerRoot = (
   );
 };
 
+const hasNonWritableChildRoots = (
+  editor: AnyEditor,
+  node: Element,
+  includeReadOnly: boolean,
+  roots: DocumentRoots,
+  visited: Set<RootKey>
+): boolean => {
+  const { childRoots } = node as Element & {
+    childRoots?: Readonly<Record<string, RootKey>>;
+  };
+
+  if (!childRoots) return false;
+
+  for (const childRoot of Object.values(childRoots)) {
+    if (visited.has(childRoot)) continue;
+    visited.add(childRoot);
+
+    const nodes = rootNodesOf(roots, childRoot);
+
+    for (let index = 0; index < nodes.length; index += 1) {
+      const child = nodes.at(index);
+
+      if (
+        ElementApi.isElement(child) &&
+        hasNonWritableDescendant(editor, child, includeReadOnly, roots, visited)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
 /** @internal */
 export const hasNonWritableDescendant = (
   editor: AnyEditor,
   node: Element,
   includeReadOnly: boolean,
-  roots?: DocumentRoots,
-  visited?: Set<RootKey>
+  roots: DocumentRoots = getEditorDocumentRoots(editor),
+  visited = new Set<RootKey>()
 ): boolean => {
   if (isElementNonWritable(editor, node, { includeReadOnly })) return true;
 
@@ -285,39 +319,13 @@ export const hasNonWritableDescendant = (
     }
   }
 
-  const { childRoots } = node as Element & {
-    childRoots?: Readonly<Record<string, RootKey>>;
-  };
-
-  if (childRoots) {
-    const documentRoots = roots ?? getEditorDocumentRoots(editor);
-    const seen = visited ?? new Set<RootKey>();
-    const rootPredicates = getPluginContributions(editor, nonWritableRoot);
-
-    for (const childRoot of Object.values(childRoots)) {
-      if (seen.has(childRoot)) continue;
-      seen.add(childRoot);
-
-      if (
-        rootPredicates.some((predicate) => predicate(childRoot, editor)) ||
-        (documentRoots[childRoot] ?? []).some(
-          (child) =>
-            ElementApi.isElement(child) &&
-            hasNonWritableDescendant(
-              editor,
-              child,
-              includeReadOnly,
-              documentRoots,
-              seen
-            )
-        )
-      ) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return hasNonWritableChildRoots(
+    editor,
+    node,
+    includeReadOnly,
+    roots,
+    visited
+  );
 };
 
 const getNodeInRoot = (
@@ -386,17 +394,60 @@ export const hasNonWritableAt = (
         return true;
       }
 
-      if (
-        anchorRoot === focusRoot &&
-        RangeApi.isExpanded(at) &&
-        hasNonWritableContributors(editor)
-      ) {
+      if (anchorRoot === focusRoot && hasNonWritableContributors(editor)) {
+        const visited = new Set<RootKey>();
+        const [start] = RangeApi.edges(at);
+        const schema = getEditorSchema(editor);
+
+        if (RangeApi.isCollapsed(at)) {
+          for (let depth = start.path.length; depth >= 1; depth -= 1) {
+            const candidate = getNodeInRoot(
+              roots,
+              anchorRoot,
+              start.path.slice(0, depth)
+            );
+
+            if (
+              candidate &&
+              schema.isVoid(candidate) &&
+              hasNonWritableChildRoots(editor, candidate, false, roots, visited)
+            ) {
+              return true;
+            }
+          }
+
+          return false;
+        }
+
         const scan = () =>
           state.nodes.some({
             at,
-            match: (node) =>
-              NodeApi.isElement(node) &&
-              hasNonWritableDescendant(editor, node, false, roots),
+            match: (node, path) => {
+              if (!NodeApi.isElement(node)) return false;
+              if (
+                isElementNonWritable(editor, node, { includeReadOnly: false })
+              ) {
+                return true;
+              }
+
+              // A range edit keeps non-void ancestors of its start edge intact,
+              // whereas any void ancestor or later block may be removed with
+              // its owned childRoots.
+              if (
+                !schema.isVoid(node) &&
+                PathApi.isAncestor(path, start.path)
+              ) {
+                return false;
+              }
+
+              return hasNonWritableChildRoots(
+                editor,
+                node,
+                false,
+                roots,
+                visited
+              );
+            },
             voids: true,
           });
 

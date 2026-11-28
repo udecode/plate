@@ -17,6 +17,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { AuthoredPlugin } from 'platejs/authored';
+import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditorElementProps,
   EditorElement,
@@ -852,6 +853,20 @@ function RowDragHandle() {
   const selected = useElementSelected();
   const [open, setOpen] = React.useState(false);
   const [rtl, setRtl] = React.useState(false);
+  const [admitted, setAdmitted] = React.useState({
+    next: false,
+    previous: false,
+  });
+  // A lock on the row, around it or inside one of its cells keeps it in place.
+  const admits = (to: 'next' | 'previous') => {
+    const key = editor.key(element);
+    const lock = editor.plugin(BaseLockPlugin);
+
+    return (
+      !(lock.installed && lock.read.containsLocked(key)) &&
+      editor.read.transfer.check({ nodes: [key], to }).admitted
+    );
+  };
   const move = (to: 'next' | 'previous', announce: string) => {
     editor.api.transfer.move({
       announce,
@@ -878,6 +893,7 @@ function RowDragHandle() {
         )}
         onClick={(event) => {
           setRtl(getComputedStyle(event.currentTarget).direction === 'rtl');
+          setAdmitted({ next: admits('next'), previous: admits('previous') });
           setOpen(true);
         }}
         onDragStart={(event) => startBlockDrag(editor, event, element)}
@@ -896,11 +912,13 @@ function RowDragHandle() {
             },
           },
           {
+            disabled: !admitted.previous,
             icon: <ArrowUp />,
             label: 'Move up',
             run: () => move('previous', 'Moved up'),
           },
           {
+            disabled: !admitted.next,
             icon: <ArrowDown />,
             label: 'Move down',
             run: () => move('next', 'Moved down'),

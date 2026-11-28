@@ -358,14 +358,22 @@ function ColumnDragHandle({ element }: { element: Element }) {
   const editor = useEditor();
   const [open, setOpen] = React.useState(false);
   const [rtl, setRtl] = React.useState(false);
+  const [admitted, setAdmitted] = React.useState({
+    next: false,
+    previous: false,
+  });
   const columnCount = useEditorSelector(
     (current) => readGroupColumns(current, element)?.columns.length ?? 0
   );
+  // A lock on the column, around it or inside it keeps it in place.
   const locked = useEditorSelector((current) => {
     const lock = current.plugin(BaseLockPlugin);
 
-    return lock.installed && lock.read.isLocked(current.key(element));
+    return lock.installed && lock.read.containsLocked(current.key(element));
   });
+  const admits = (to: 'next' | 'previous') =>
+    !locked &&
+    editor.read.transfer.check({ nodes: [editor.key(element)], to }).admitted;
   const columns = editor.plugin(BaseColumnGroupPlugin);
   const move = (to: 'next' | 'previous', announce: string) => {
     editor.api.transfer.move({
@@ -390,6 +398,10 @@ function ColumnDragHandle({ element }: { element: Element }) {
             onClick={(event) => {
               event.preventDefault();
               setRtl(getComputedStyle(event.currentTarget).direction === 'rtl');
+              setAdmitted({
+                next: admits('next'),
+                previous: admits('previous'),
+              });
               setOpen(true);
             }}
             onDragStart={(event) => startBlockDrag(editor, event, element)}
@@ -405,11 +417,13 @@ function ColumnDragHandle({ element }: { element: Element }) {
       <HandleActionsMenu
         actions={[
           {
+            disabled: !admitted[rtl ? 'next' : 'previous'],
             icon: <ArrowLeftIcon />,
             label: 'Move left',
             run: () => move(rtl ? 'next' : 'previous', 'Moved left'),
           },
           {
+            disabled: !admitted[rtl ? 'previous' : 'next'],
             icon: <ArrowRightIcon />,
             label: 'Move right',
             run: () => move(rtl ? 'previous' : 'next', 'Moved right'),

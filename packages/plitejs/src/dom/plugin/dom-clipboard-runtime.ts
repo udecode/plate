@@ -38,7 +38,10 @@ import {
   dispatchPaste,
   landPaste,
 } from '../../core/moved-anchors';
-import { hasNonWritableAt } from '../../core/non-writable';
+import {
+  hasNonWritableAt,
+  hasReadOnlyOwnerRoot,
+} from '../../core/non-writable';
 import { getInstalledPlugin } from '../../core/plugin';
 import { toInternalRoot, toPublicRoot } from '../../core/public-root';
 import {
@@ -84,7 +87,10 @@ import {
 import type { DOMCoverageBoundary, DOMCoverageSession } from './dom-coverage';
 import { DOMEditor } from './dom-editor';
 import { PLITE_STRING_SELECTOR } from './dom-geometry';
-import { findEditorDOMRootRuntime } from './dom-root-runtime';
+import {
+  findEditorDOMRootRuntime,
+  resolveMountedViewForRoot,
+} from './dom-root-runtime';
 import { isEditorRoot, isFlowHost, TEXT_HOST } from './dom-text-freshness';
 
 export {
@@ -1140,6 +1146,35 @@ const pruneNestedPaths = (paths: readonly Path[]): Path[] => {
   return pruned;
 };
 
+const hasExcludedCopyBoundary = <V extends Value>(
+  view: DOMEditor<V>,
+  source: NodeSelection | Range
+): boolean => {
+  const coverage = findEditorDOMRootRuntime(view)?.domCoverage;
+
+  if (!coverage) return false;
+  if (RangeApi.isRange(source)) {
+    return coverage
+      .getBoundariesForRange(source)
+      .some((boundary) => boundary.copyPolicy === 'exclude');
+  }
+
+  for (const path of source.paths) {
+    const range = view.read.ranges.get(path);
+
+    if (
+      range &&
+      coverage
+        .getBoundariesForRange(range)
+        .some((boundary) => boundary.copyPolicy === 'exclude')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const resolveCutTarget = <V extends Value>(
   editor: DOMEditor<V>,
   at?: readonly NodeKey[] | NodeSelection | Range
@@ -1151,10 +1186,17 @@ const resolveCutTarget = <V extends Value>(
   const viewForRoot = (root: string): DOMEditor<V> =>
     root === editorRoot
       ? editor
-      : (createEditorViewRuntime(
+      : ((resolveMountedViewForRoot(editor, root) as DOMEditor<V> | null) ??
+        (createEditorViewRuntime(
           editor,
           toPublicRoot(root) === undefined ? {} : { root: toPublicRoot(root) }
-        ) as DOMEditor<V>);
+        ) as DOMEditor<V>));
+
+  const finalize = (
+    view: DOMEditor<V>,
+    source: NodeSelection | Range
+  ): Readonly<{ source: NodeSelection | Range; view: DOMEditor<V> }> | null =>
+    hasExcludedCopyBoundary(view, source) ? null : { source, view };
 
   if (Array.isArray(at)) {
     if (at.length === 0) return null;
@@ -1165,7 +1207,7 @@ const resolveCutTarget = <V extends Value>(
     for (const key of at) {
       const entry = editor.read.nodes.get(key);
 
-      if (!entry) return null;
+      if (!entry || entry[1].length === 0) return null;
 
       const root = getNodeTargetRoot(editor, key) ?? editorRoot;
 
@@ -1180,14 +1222,15 @@ const resolveCutTarget = <V extends Value>(
     if (pruned.length === 0 || targetRoot === null) return null;
 
     const publicRoot = toPublicRoot(targetRoot);
+    const view = viewForRoot(targetRoot);
 
-    return {
-      source: SelectionApi.nodes(pruned as [Path, ...Path[]], {
+    return finalize(
+      view,
+      SelectionApi.nodes(pruned as [Path, ...Path[]], {
         mode: 'block',
         ...(publicRoot ? { root: publicRoot } : {}),
-      }),
-      view: viewForRoot(targetRoot),
-    };
+      })
+    );
   }
 
   if (at === undefined) {
@@ -1196,21 +1239,25 @@ const resolveCutTarget = <V extends Value>(
     if (selectedNodes.length > 0) {
       const pruned = pruneNestedPaths(selectedNodes.map(([, path]) => path));
 
-      if (pruned.length === 0) return null;
+      if (pruned.length === 0 || pruned.some((path) => path.length === 0)) {
+        return null;
+      }
 
       const selection = editor.read.selection();
       const targetRoot = toInternalRoot(
         (selection && SelectionApi.root(selection)) ?? editor.read.view.root()
       );
       const publicRoot = toPublicRoot(targetRoot);
+      const view = viewForRoot(targetRoot);
+      const mode = editor.read.selection.nodeMode() ?? 'block';
 
-      return {
-        source: SelectionApi.nodes(pruned as [Path, ...Path[]], {
-          mode: 'block',
+      return finalize(
+        view,
+        SelectionApi.nodes(pruned as [Path, ...Path[]], {
+          mode,
           ...(publicRoot ? { root: publicRoot } : {}),
-        }),
-        view: viewForRoot(targetRoot),
-      };
+        })
+      );
     }
   }
 
@@ -1224,15 +1271,23 @@ const resolveCutTarget = <V extends Value>(
     if (pruned.length === 0) return null;
 
     const targetRoot = toInternalRoot(raw.root ?? editor.read.view.root());
+    const view = viewForRoot(targetRoot);
+
+    if (
+      pruned.some((path) => path.length === 0 || !view.read.nodes.get(path))
+    ) {
+      return null;
+    }
+
     const publicRoot = toPublicRoot(targetRoot);
 
-    return {
-      source: SelectionApi.nodes(pruned as [Path, ...Path[]], {
+    return finalize(
+      view,
+      SelectionApi.nodes(pruned as [Path, ...Path[]], {
         mode: raw.mode,
         ...(publicRoot ? { root: publicRoot } : {}),
-      }),
-      view: viewForRoot(targetRoot),
-    };
+      })
+    );
   }
 
   if (RangeApi.isRange(raw)) {
@@ -1253,16 +1308,7 @@ const resolveCutTarget = <V extends Value>(
 
     if (!resolved) return null;
 
-    if (RangeApi.isRange(resolved)) {
-      const coverage = findEditorDOMRootRuntime(view)?.domCoverage;
-      const boundaries = coverage?.getBoundariesForRange(resolved) ?? [];
-
-      if (boundaries.some((boundary) => boundary.copyPolicy === 'exclude')) {
-        return null;
-      }
-    }
-
-    return { source: resolved, view };
+    return finalize(view, resolved);
   }
 
   return null;
@@ -1297,10 +1343,12 @@ export const cutDOMClipboard = async <V extends Value>(
   if (!target) return false;
 
   const { source, view } = target;
+  const targetRoot = getEditorRuntimeRoot(view);
 
   if (
     view.read.view.isReadOnly() ||
     isAuthoredPreview(view as AnyEditor) ||
+    hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot) ||
     hasNonWritableAt(view as AnyEditor, source, { includeReadOnly: false })
   ) {
     return false;
@@ -1358,6 +1406,7 @@ export const cutDOMClipboard = async <V extends Value>(
     isCutSessionBlocked(editor as AnyEditor) ||
     view.read.view.isReadOnly() ||
     isAuthoredPreview(view as AnyEditor) ||
+    hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot) ||
     !sameDocumentRoots(
       rootsBefore,
       getEditorDocumentRoots(view as AnyEditor)
@@ -1371,7 +1420,7 @@ export const cutDOMClipboard = async <V extends Value>(
     (state) => state.lastCommit()?.version
   );
 
-  cutWithAnchors(
+  const committed = cutWithAnchors(
     view as AnyEditor,
     data,
     source,
@@ -1388,11 +1437,14 @@ export const cutDOMClipboard = async <V extends Value>(
           direction: 'backward',
         });
       }
+
+      return true;
     },
     { id }
   );
 
   return (
+    committed === true &&
     view.read((state) => state.lastCommit()?.version) !== commitVersionBeforeCut
   );
 };

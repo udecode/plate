@@ -38,6 +38,18 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/registry/components/editor/context-menu';
+import { BlockHandleMenuContext } from '@/registry/components/editor/dnd';
+import {
+  DropdownMenuCheckboxItem,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 
 type LeafFormat = `heading-${1 | 2 | 3 | 4 | 5 | 6}` | ListType | 'text';
 type Value = 'askAI' | null;
@@ -119,11 +131,9 @@ const turnIntoList = defineCommand<Readonly<{ type: ListType }>, Editor>(
   }
 );
 
-export function BlockContextMenu({ children }: WrapContentProps) {
+/** The selection's block state both block menus render from. */
+function useBlockMenuState() {
   const editor = useEditor();
-  const valueRef = React.useRef<Value>(null);
-  const [isTouch, setIsTouch] = React.useState(false);
-  const readOnly = useEditorReadOnly();
   const hasSelection = useEditorSelector(
     (current) => readBlocks(current).length > 0
   );
@@ -162,44 +172,16 @@ export function BlockContextMenu({ children }: WrapContentProps) {
       list.read.isActive({ type: 'numbered' })
     );
   });
-  const lockInstalled = editor.plugin(BaseLockPlugin).installed;
-  const selectionLock = useEditorSelector(
-    (current) => {
-      const lock = current.plugin(BaseLockPlugin);
-      const blocks = readBlocks(current);
+  // A lock on the blocks, an ancestor or a descendant blocks editing them.
+  const locked = useEditorSelector((current) => {
+    const lock = current.plugin(BaseLockPlugin);
 
-      if (!lock.installed || blocks.length === 0) {
-        return {
-          isSelectionAllLocked: false,
-          isSelectionLocked: false,
-          isSelectionOwnLocked: false,
-        };
-      }
-
-      return {
-        isSelectionAllLocked: blocks.every(([, path]) =>
-          lock.read.isLocked(path)
-        ),
-        isSelectionLocked: lock.read.isLocked(),
-        isSelectionOwnLocked: lock.read.isOwnLocked(),
-      };
-    },
-    {
-      equalityFn: (a, b) =>
-        a.isSelectionAllLocked === b.isSelectionAllLocked &&
-        a.isSelectionLocked === b.isSelectionLocked &&
-        a.isSelectionOwnLocked === b.isSelectionOwnLocked,
-    }
-  );
-  const { isSelectionAllLocked, isSelectionLocked, isSelectionOwnLocked } =
-    selectionLock;
-  const editable = hasSelection && !isSelectionLocked;
-  const aiInstalled = editor.plugin(AIChatPlugin).installed;
-  const headingInstalled = editor.plugin(BaseHeadingPlugin).installed;
-  const quoteInstalled = editor.plugin(BaseBlockquotePlugin).installed;
-  const indentInstalled = editor.plugin(BaseIndentPlugin).installed;
-  const alignInstalled = editor.plugin(BaseTextAlignPlugin).installed;
-  const listInstalled = editor.plugin(BaseListPlugin).installed;
+    return (
+      lock.installed &&
+      readBlocks(current).length > 0 &&
+      lock.read.containsLocked()
+    );
+  });
   const leafItems = [
     {
       label: 'Text',
@@ -215,7 +197,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
         });
       },
     },
-    ...(headingInstalled
+    ...(editor.plugin(BaseHeadingPlugin).installed
       ? (
           [
             ['heading-1', 'Heading 1', 1],
@@ -239,7 +221,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
           },
         }))
       : []),
-    ...(listInstalled
+    ...(editor.plugin(BaseListPlugin).installed
       ? (
           [
             ['bulleted', 'Bulleted list'],
@@ -262,6 +244,375 @@ export function BlockContextMenu({ children }: WrapContentProps) {
         }))
       : []),
   ];
+
+  return {
+    alignInstalled: editor.plugin(BaseTextAlignPlugin).installed,
+    alignValue,
+    editable: hasSelection && !locked,
+    hasSelection,
+    indentInstalled: editor.plugin(BaseIndentPlugin).installed,
+    leafItems,
+    leafValue,
+    numberedActive,
+    quoteActive,
+    quoteInstalled: editor.plugin(BaseBlockquotePlugin).installed,
+  };
+}
+
+type BlockMenuState = ReturnType<typeof useBlockMenuState>;
+
+/** The menu primitives a block menu renders with: context menu or dropdown. */
+type MenuParts = {
+  CheckboxItem: React.ComponentType<{
+    checked: boolean;
+    children: React.ReactNode;
+    onSelect: () => void;
+  }>;
+  Group: React.ComponentType<{ children: React.ReactNode }>;
+  Item: React.ComponentType<{
+    children: React.ReactNode;
+    disabled?: boolean;
+    onSelect: () => void;
+  }>;
+  RadioGroup: React.ComponentType<{
+    children: React.ReactNode;
+    value: string;
+    onValueChange: (value: string) => void;
+  }>;
+  RadioItem: React.ComponentType<{ children: React.ReactNode; value: string }>;
+  Sub: React.ComponentType<{ children: React.ReactNode }>;
+  SubContent: React.ComponentType<{
+    children: React.ReactNode;
+    className?: string;
+  }>;
+  SubTrigger: React.ComponentType<{
+    children: React.ReactNode;
+    disabled?: boolean;
+  }>;
+};
+
+const contextMenuParts: MenuParts = {
+  CheckboxItem: ContextMenuCheckboxItem,
+  Group: ContextMenuGroup,
+  Item: ContextMenuItem,
+  RadioGroup: ContextMenuRadioGroup,
+  RadioItem: ContextMenuRadioItem,
+  Sub: ContextMenuSub,
+  SubContent: ContextMenuSubContent,
+  SubTrigger: ContextMenuSubTrigger,
+};
+
+const dropdownMenuParts: MenuParts = {
+  CheckboxItem: DropdownMenuCheckboxItem,
+  Group: DropdownMenuGroup,
+  Item: DropdownMenuItem,
+  RadioGroup: DropdownMenuRadioGroup,
+  RadioItem: DropdownMenuRadioItem,
+  Sub: DropdownMenuSub,
+  SubContent: DropdownMenuSubContent,
+  SubTrigger: DropdownMenuSubTrigger,
+};
+
+function TurnIntoItems({
+  parts: { CheckboxItem, RadioGroup, RadioItem, Sub, SubContent, SubTrigger },
+  state,
+}: {
+  parts: MenuParts;
+  state: BlockMenuState;
+}) {
+  const editor = useEditor();
+
+  return (
+    <Sub>
+      <SubTrigger disabled={!state.editable}>Turn into</SubTrigger>
+      <SubContent className="w-48">
+        <RadioGroup
+          value={state.leafValue ?? ''}
+          onValueChange={(value) => {
+            state.leafItems
+              .find((candidate) => candidate.value === value)
+              ?.onSelect();
+          }}
+        >
+          {state.leafItems.map((item) => (
+            <RadioItem key={item.value} value={item.value}>
+              {item.label}
+            </RadioItem>
+          ))}
+        </RadioGroup>
+
+        {state.quoteInstalled && (
+          <CheckboxItem
+            checked={state.quoteActive}
+            onSelect={() => {
+              const quote = editor.plugin(BaseBlockquotePlugin);
+
+              if (
+                !quote.installed ||
+                !readBlocks(editor).length ||
+                editor.read.view.isReadOnly()
+              ) {
+                return;
+              }
+
+              editor.update((tx) => {
+                if (
+                  tx.plugin(BaseBlockquotePlugin).toggle() &&
+                  editor.plugin(BaseListPlugin).installed
+                ) {
+                  tx.plugin(BaseListPlugin).clear();
+                }
+              });
+            }}
+          >
+            Blockquote
+          </CheckboxItem>
+        )}
+      </SubContent>
+    </Sub>
+  );
+}
+
+function FormatItems({
+  parts: { Group, Item, RadioGroup, RadioItem, Sub, SubContent, SubTrigger },
+  state,
+}: {
+  parts: MenuParts;
+  state: BlockMenuState;
+}) {
+  const editor = useEditor();
+
+  if (
+    !state.indentInstalled &&
+    !state.alignInstalled &&
+    !state.numberedActive
+  ) {
+    return null;
+  }
+
+  return (
+    <Group>
+      {state.indentInstalled && (
+        <>
+          <Item
+            disabled={!state.editable}
+            onSelect={() => {
+              const indent = editor.plugin(BaseIndentPlugin);
+
+              if (
+                !indent.installed ||
+                !readBlocks(editor).length ||
+                editor.read.view.isReadOnly()
+              ) {
+                return;
+              }
+
+              indent.update.increase();
+            }}
+          >
+            Indent
+          </Item>
+          <Item
+            disabled={!state.editable}
+            onSelect={() => {
+              const indent = editor.plugin(BaseIndentPlugin);
+
+              if (
+                !indent.installed ||
+                !readBlocks(editor).length ||
+                editor.read.view.isReadOnly()
+              ) {
+                return;
+              }
+
+              indent.update.decrease();
+            }}
+          >
+            Outdent
+          </Item>
+        </>
+      )}
+
+      {state.numberedActive && (
+        <>
+          <Item
+            disabled={!state.editable}
+            onSelect={() => {
+              const list = editor.plugin(BaseListPlugin);
+
+              if (!list.installed || editor.read.view.isReadOnly()) return;
+
+              list.update.restart();
+            }}
+          >
+            Restart numbering
+          </Item>
+          <Item
+            disabled={!state.editable}
+            onSelect={() => {
+              const list = editor.plugin(BaseListPlugin);
+
+              if (!list.installed || editor.read.view.isReadOnly()) return;
+
+              list.update.continue();
+            }}
+          >
+            Continue numbering
+          </Item>
+        </>
+      )}
+
+      {state.alignInstalled && (
+        <Sub>
+          <SubTrigger disabled={!state.editable}>Align</SubTrigger>
+          <SubContent className="w-48">
+            <RadioGroup
+              value={
+                alignItems.find((item) => item.value === state.alignValue)
+                  ?.value ?? ''
+              }
+              onValueChange={(value) => {
+                const textAlign = editor.plugin(BaseTextAlignPlugin);
+                const item = alignItems.find(
+                  (candidate) => candidate.value === value
+                );
+
+                if (
+                  !item ||
+                  !textAlign.installed ||
+                  !readBlocks(editor).length ||
+                  editor.read.view.isReadOnly()
+                ) {
+                  return;
+                }
+
+                if (item.value === 'default') textAlign.update.clear();
+                else textAlign.update.set(item.value);
+              }}
+            >
+              {alignItems.map((item) => (
+                <RadioItem key={item.value} value={item.value}>
+                  {item.label}
+                </RadioItem>
+              ))}
+            </RadioGroup>
+          </SubContent>
+        </Sub>
+      )}
+    </Group>
+  );
+}
+
+// Rendered only while the context menu is open, so the dry runs cost nothing
+// on each edit.
+function MoveItems({ editable }: { editable: boolean }) {
+  const editor = useEditor();
+  const admits = (to: 'next' | 'previous') =>
+    editable && editor.read.transfer.check({ to }).admitted;
+
+  return (
+    <>
+      <ContextMenuItem
+        disabled={!admits('previous')}
+        onSelect={() => {
+          editor.api.transfer.move({ announce: 'Moved up', to: 'previous' });
+        }}
+      >
+        Move up
+      </ContextMenuItem>
+      <ContextMenuItem
+        disabled={!admits('next')}
+        onSelect={() => {
+          editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
+        }}
+      >
+        Move down
+      </ContextMenuItem>
+    </>
+  );
+}
+
+/**
+ * The block handle menu's extra items. The handle has already selected its
+ * blocks, so they act on the selection like the context menu.
+ */
+function BlockHandleMenuItems() {
+  const editor = useEditor();
+  const state = useBlockMenuState();
+  const ai = editor.plugin(AIChatPlugin);
+
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        {ai.installed && (
+          <DropdownMenuItem
+            disabled={!state.hasSelection}
+            finalFocus={() => {
+              editor.api.dom.focus();
+
+              if (!editor.read.view.isReadOnly()) ai.api.show();
+            }}
+          >
+            Ask AI
+          </DropdownMenuItem>
+        )}
+        <TurnIntoItems parts={dropdownMenuParts} state={state} />
+      </DropdownMenuGroup>
+      {(state.indentInstalled ||
+        state.alignInstalled ||
+        state.numberedActive) && <DropdownMenuSeparator />}
+      <FormatItems parts={dropdownMenuParts} state={state} />
+    </>
+  );
+}
+
+// One element for every render, so providing it re-renders no block handle.
+const blockHandleMenuItems = <BlockHandleMenuItems />;
+
+export function BlockContextMenu({ children }: WrapContentProps) {
+  const editor = useEditor();
+  const valueRef = React.useRef<Value>(null);
+  const [isTouch, setIsTouch] = React.useState(false);
+  const readOnly = useEditorReadOnly();
+  const state = useBlockMenuState();
+  const { editable, hasSelection } = state;
+  const lockInstalled = editor.plugin(BaseLockPlugin).installed;
+  const selectionLock = useEditorSelector(
+    (current) => {
+      const lock = current.plugin(BaseLockPlugin);
+      const blocks = readBlocks(current);
+
+      if (!lock.installed || blocks.length === 0) {
+        return {
+          canDuplicate: blocks.length > 0,
+          isSelectionAllLocked: false,
+          isSelectionOwnLocked: false,
+        };
+      }
+
+      return {
+        canDuplicate: !blocks.some(([, path]) =>
+          path.length > 1
+            ? lock.read.isLocked(path.slice(0, -1))
+            : lock.read.isLocked(path) && !lock.read.isOwnLocked(path)
+        ),
+        isSelectionAllLocked: blocks.every(([, path]) =>
+          lock.read.isLocked(path)
+        ),
+        isSelectionOwnLocked: lock.read.isOwnLocked(),
+      };
+    },
+    {
+      equalityFn: (a, b) =>
+        a.canDuplicate === b.canDuplicate &&
+        a.isSelectionAllLocked === b.isSelectionAllLocked &&
+        a.isSelectionOwnLocked === b.isSelectionOwnLocked,
+    }
+  );
+  const { canDuplicate, isSelectionAllLocked, isSelectionOwnLocked } =
+    selectionLock;
+  const aiInstalled = editor.plugin(AIChatPlugin).installed;
 
   React.useEffect(() => {
     const update = () => {
@@ -329,7 +680,9 @@ export function BlockContextMenu({ children }: WrapContentProps) {
               }
             }}
           >
-            {children}
+            <BlockHandleMenuContext value={blockHandleMenuItems}>
+              {children}
+            </BlockHandleMenuContext>
           </div>
         </div>
       </ContextMenuTrigger>
@@ -353,7 +706,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
         <ContextMenuGroup>
           {aiInstalled && (
             <ContextMenuItem
-              onClick={() => {
+              onSelect={() => {
                 if (!editor.read.view.isReadOnly()) valueRef.current = 'askAI';
               }}
             >
@@ -362,7 +715,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
           )}
           <ContextMenuItem
             disabled={!editable}
-            onClick={() => {
+            onSelect={() => {
               if (editor.read.view.isReadOnly()) return;
 
               editor.update.nodes.remove();
@@ -371,8 +724,8 @@ export function BlockContextMenu({ children }: WrapContentProps) {
             Delete
           </ContextMenuItem>
           <ContextMenuItem
-            disabled={!hasSelection}
-            onClick={() => {
+            disabled={!hasSelection || !canDuplicate}
+            onSelect={() => {
               if (editor.read.view.isReadOnly()) return;
 
               editor.update((tx) => {
@@ -382,28 +735,10 @@ export function BlockContextMenu({ children }: WrapContentProps) {
           >
             Duplicate
           </ContextMenuItem>
+          <MoveItems editable={editable} />
           <ContextMenuItem
             disabled={!editable}
-            onClick={() => {
-              editor.api.transfer.move({
-                announce: 'Moved up',
-                to: 'previous',
-              });
-            }}
-          >
-            Move up
-          </ContextMenuItem>
-          <ContextMenuItem
-            disabled={!editable}
-            onClick={() => {
-              editor.api.transfer.move({ announce: 'Moved down', to: 'next' });
-            }}
-          >
-            Move down
-          </ContextMenuItem>
-          <ContextMenuItem
-            disabled={!editable}
-            onClick={() => {
+            onSelect={() => {
               if (editor.read.view.isReadOnly()) return;
 
               void editor.api.dom.clipboard.cut({
@@ -413,63 +748,13 @@ export function BlockContextMenu({ children }: WrapContentProps) {
           >
             Cut
           </ContextMenuItem>
-          <ContextMenuSub>
-            <ContextMenuSubTrigger disabled={!editable}>
-              Turn into
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="w-48">
-              <ContextMenuRadioGroup
-                value={leafValue ?? ''}
-                onValueChange={(value) => {
-                  const item = leafItems.find(
-                    (candidate) => candidate.value === value
-                  );
-
-                  item?.onSelect();
-                }}
-              >
-                {leafItems.map((item) => (
-                  <ContextMenuRadioItem key={item.value} value={item.value}>
-                    {item.label}
-                  </ContextMenuRadioItem>
-                ))}
-              </ContextMenuRadioGroup>
-
-              {quoteInstalled && (
-                <ContextMenuCheckboxItem
-                  checked={quoteActive}
-                  onSelect={() => {
-                    const quote = editor.plugin(BaseBlockquotePlugin);
-
-                    if (
-                      !quote.installed ||
-                      !readBlocks(editor).length ||
-                      editor.read.view.isReadOnly()
-                    ) {
-                      return;
-                    }
-
-                    editor.update((tx) => {
-                      if (
-                        tx.plugin(BaseBlockquotePlugin).toggle() &&
-                        editor.plugin(BaseListPlugin).installed
-                      ) {
-                        tx.plugin(BaseListPlugin).clear();
-                      }
-                    });
-                  }}
-                >
-                  Blockquote
-                </ContextMenuCheckboxItem>
-              )}
-            </ContextMenuSubContent>
-          </ContextMenuSub>
+          <TurnIntoItems parts={contextMenuParts} state={state} />
           {lockInstalled && (
             <ContextMenuItem
               disabled={
                 !hasSelection || (isSelectionAllLocked && !isSelectionOwnLocked)
               }
-              onClick={() => {
+              onSelect={() => {
                 if (editor.read.view.isReadOnly()) return;
 
                 editor.update((tx) => {
@@ -489,123 +774,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
           )}
         </ContextMenuGroup>
 
-        {(indentInstalled || alignInstalled || numberedActive) && (
-          <ContextMenuGroup>
-            {indentInstalled && (
-              <>
-                <ContextMenuItem
-                  disabled={!editable}
-                  onClick={() => {
-                    const indent = editor.plugin(BaseIndentPlugin);
-
-                    if (
-                      !indent.installed ||
-                      !readBlocks(editor).length ||
-                      editor.read.view.isReadOnly()
-                    ) {
-                      return;
-                    }
-
-                    indent.update.increase();
-                  }}
-                >
-                  Indent
-                </ContextMenuItem>
-                <ContextMenuItem
-                  disabled={!editable}
-                  onClick={() => {
-                    const indent = editor.plugin(BaseIndentPlugin);
-
-                    if (
-                      !indent.installed ||
-                      !readBlocks(editor).length ||
-                      editor.read.view.isReadOnly()
-                    ) {
-                      return;
-                    }
-
-                    indent.update.decrease();
-                  }}
-                >
-                  Outdent
-                </ContextMenuItem>
-              </>
-            )}
-
-            {numberedActive && (
-              <>
-                <ContextMenuItem
-                  disabled={!editable}
-                  onClick={() => {
-                    const list = editor.plugin(BaseListPlugin);
-
-                    if (!list.installed || editor.read.view.isReadOnly()) {
-                      return;
-                    }
-
-                    list.update.restart();
-                  }}
-                >
-                  Restart numbering
-                </ContextMenuItem>
-                <ContextMenuItem
-                  disabled={!editable}
-                  onClick={() => {
-                    const list = editor.plugin(BaseListPlugin);
-
-                    if (!list.installed || editor.read.view.isReadOnly()) {
-                      return;
-                    }
-
-                    list.update.continue();
-                  }}
-                >
-                  Continue numbering
-                </ContextMenuItem>
-              </>
-            )}
-
-            {alignInstalled && (
-              <ContextMenuSub>
-                <ContextMenuSubTrigger disabled={!editable}>
-                  Align
-                </ContextMenuSubTrigger>
-                <ContextMenuSubContent className="w-48">
-                  <ContextMenuRadioGroup
-                    value={
-                      alignItems.find((item) => item.value === alignValue)
-                        ?.value ?? ''
-                    }
-                    onValueChange={(value) => {
-                      const textAlign = editor.plugin(BaseTextAlignPlugin);
-                      const item = alignItems.find(
-                        (candidate) => candidate.value === value
-                      );
-
-                      if (
-                        !item ||
-                        !textAlign.installed ||
-                        !readBlocks(editor).length ||
-                        editor.read.view.isReadOnly()
-                      ) {
-                        return;
-                      }
-
-                      if (item.value === 'default') textAlign.update.clear();
-                      else textAlign.update.set(item.value);
-                    }}
-                  >
-                    {alignItems.map((item) => (
-                      <ContextMenuRadioItem key={item.value} value={item.value}>
-                        {item.label}
-                      </ContextMenuRadioItem>
-                    ))}
-                  </ContextMenuRadioGroup>
-                </ContextMenuSubContent>
-              </ContextMenuSub>
-            )}
-          </ContextMenuGroup>
-        )}
+        <FormatItems parts={contextMenuParts} state={state} />
       </ContextMenuContent>
     </ContextMenu>
   );

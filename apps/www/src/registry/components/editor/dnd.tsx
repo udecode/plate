@@ -5,12 +5,21 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   Columns2Icon,
+  CopyIcon,
   GripVertical,
   LockIcon,
-  ScissorsIcon,
   LockOpenIcon,
+  PlusIcon,
+  ScissorsIcon,
+  Trash2Icon,
 } from 'lucide-react';
-import { type Element, ElementApi, type NodeKey, PathApi } from 'platejs';
+import {
+  type Element,
+  ElementApi,
+  type NodeKey,
+  PathApi,
+  SelectionApi,
+} from 'platejs';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   definePlugin,
@@ -39,44 +48,17 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 
+const MAX_DRAG_PREVIEWS = 3;
+
 /**
  * Start a native block drag from a handle and use the dragged blocks as the
  * drag image, held at the pointer's offset from the first block.
  */
-const containsLocked = (node: Element): boolean => {
-  if (node.locked === true) return true;
-
-  for (const child of node.children) {
-    if (ElementApi.isElement(child) && containsLocked(child)) return true;
-  }
-
-  return false;
-};
-
-const blocksLockRemoval = (editor: Editor, key: NodeKey): boolean => {
-  const lock = editor.plugin(BaseLockPlugin);
-
-  if (!lock.installed) return false;
-  if (lock.read.isLocked(key)) return true;
-
-  const node = editor.read.nodes.get(key)?.[0];
-
-  return ElementApi.isElement(node) && containsLocked(node);
-};
-
 export const startBlockDrag = (
   editor: Editor,
   event: React.DragEvent,
   element: Element
 ) => {
-  const key = editor.key(element);
-
-  if (key && blocksLockRemoval(editor, key)) {
-    event.preventDefault();
-
-    return;
-  }
-
   const drag = editor.api.dom.drag.start(event.nativeEvent, { node: element });
 
   if (!drag) {
@@ -91,7 +73,17 @@ export const startBlockDrag = (
 
   image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
   image.className = 'flow-root opacity-50';
-  image.append(...drag.previews);
+  image.append(...drag.previews.slice(0, MAX_DRAG_PREVIEWS));
+
+  if (drag.previews.length > MAX_DRAG_PREVIEWS) {
+    const more = document.createElement('div');
+
+    more.className =
+      'mt-1 inline-flex rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground text-xs';
+    more.textContent = `+${drag.previews.length - MAX_DRAG_PREVIEWS} more`;
+    image.append(more);
+  }
+
   document.body.append(image);
   event.dataTransfer.setDragImage(image, drag.origin.x, drag.origin.y);
   // The browser snapshots the image during dragstart.
@@ -106,11 +98,20 @@ type HandleAction = {
 };
 
 /**
+ * Extra items for the block handle menu, rendered below its core actions.
+ * `BlockMenuKit` provides them when installed, so `DndKit` alone still opens a
+ * complete menu.
+ */
+export const BlockHandleMenuContext =
+  React.createContext<React.ReactNode>(null);
+
+/**
  * A drag handle's actions. The handle opens it on click, which a drag never
  * fires, so the anchor stays out of pointer events.
  */
 export function HandleActionsMenu({
   actions,
+  children,
   className,
   onOpenChange,
   open,
@@ -118,6 +119,7 @@ export function HandleActionsMenu({
   style,
 }: {
   actions: readonly HandleAction[];
+  children?: React.ReactNode;
   className?: string;
   onOpenChange: (open: boolean) => void;
   open: boolean;
@@ -154,25 +156,174 @@ export function HandleActionsMenu({
             {label}
           </DropdownMenuItem>
         ))}
+        {children}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
+const HANDLE_HEIGHT = 24;
+
+// The middle of the first editable character, so the handle sits on the first
+// line whatever margin, padding or line height the block has.
+const firstLineMiddle = (block: HTMLElement): number | null => {
+  const document = block.ownerDocument;
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.nodeValue || node.parentElement?.isContentEditable === false) {
+      continue;
+    }
+
+    range.setStart(node, 0);
+    range.setEnd(node, 1);
+
+    const rect = range.getClientRects()[0];
+
+    if (rect && rect.height > 0) return rect.top + rect.height / 2;
+  }
+
+  return null;
+};
+
+/**
+ * The handle's top inside its `.editor-draggable`, in that element's own CSS
+ * pixels: on the first line of text, on a table's top border, or at the
+ * content top of a void block such as media.
+ */
+const readGutterTop = (
+  editor: Editor,
+  element: Element,
+  draggable: HTMLElement
+): number | null => {
+  const block = editor.api.dom.resolveDOMNode(element);
+
+  if (!block) return null;
+
+  const box = draggable.getBoundingClientRect();
+  // A scaled page, such as a paged editor's zoom, reports screen pixels.
+  const scale =
+    draggable.offsetHeight > 0 ? box.height / draggable.offsetHeight : 1;
+  const local = (y: number) => (y - box.top) / (scale || 1);
+  const tablePlugin = editor.plugin(BaseTablePlugin);
+  const table =
+    tablePlugin.installed && element.type === tablePlugin.schema.type
+      ? block.querySelector('table')
+      : null;
+
+  if (table) return local(table.getBoundingClientRect().top);
+  if (!editor.read.schema.isVoid(element)) {
+    const middle = firstLineMiddle(block);
+
+    if (middle !== null) return local(middle) - HANDLE_HEIGHT / 2;
+  }
+
+  const style = getComputedStyle(block);
+
+  return (
+    local(block.getBoundingClientRect().top) +
+    (Number.parseFloat(style.borderTopWidth) || 0) +
+    (Number.parseFloat(style.paddingTop) || 0)
+  );
+};
+
+const writeGutterTop = (draggable: HTMLElement, top: number | null) => {
+  if (top !== null) {
+    draggable.style.setProperty('--editor-gutter-top', `${Math.round(top)}px`);
+  }
+};
+
+// Handles mounting in one commit measure together: every read runs before any
+// write, so a long document lays out once instead of once per block.
+const pendingGutters = new Map<HTMLElement, () => number | null>();
+
+const queueGutterTop = (draggable: HTMLElement, read: () => number | null) => {
+  if (pendingGutters.size === 0) {
+    queueMicrotask(() => {
+      const entries = [...pendingGutters];
+
+      pendingGutters.clear();
+
+      const tops = entries.map(([node, readTop]) => [node, readTop()] as const);
+
+      for (const [node, top] of tops) writeGutterTop(node, top);
+    });
+  }
+
+  pendingGutters.set(draggable, read);
+};
+
+// A slash plugin opens on typed input only, so the new block gets a real
+// beforeinput once the editor holds focus.
+const typeSlash = (editor: Editor) => {
+  const editorRoot = editor.api.dom.root();
+  const active = editor.api.dom.resolveWindow()?.document.activeElement;
+
+  if (
+    !editorRoot ||
+    !(active instanceof HTMLElement) ||
+    !active.isContentEditable ||
+    active.closest('[data-editor-root]') !== editorRoot
+  ) {
+    return;
+  }
+
+  active.dispatchEvent(
+    new InputEvent('beforeinput', {
+      bubbles: true,
+      cancelable: true,
+      data: '/',
+      inputType: 'insertText',
+    })
+  );
+};
+
+const addBlockBelow = (editor: Editor, element: Element) => {
+  const key = editor.key(element);
+  let inserted = false;
+  let slash = false;
+
+  if (!key || editor.read.view.isReadOnly()) return;
+
+  editor.update((tx) => {
+    const path = tx.nodes.get(key)?.[1];
+    const block =
+      path && tx.schema.createDefaultChild({ at: PathApi.next(path) });
+
+    if (!ElementApi.isElement(block)) return;
+
+    inserted = !!tx.blocks.insert(block, { after: key, select: true });
+    slash = tx.plugins.has('slashCommand');
+  });
+
+  if (!inserted) return;
+
+  editor.api.dom.focus();
+
+  if (slash) requestAnimationFrame(() => typeSlash(editor));
+};
+
+type HandleMenu = {
+  beside: HandleAction[];
+  canDuplicate: boolean;
+  canMoveDown: boolean;
+  canMoveUp: boolean;
+  lockState: 'inherited' | 'none' | 'own';
+  locked: boolean;
+  rtl: boolean;
+};
+
 const hiddenWhenClosed = 'data-closed:hidden data-[state=closed]:hidden';
 
 function Draggable(props: RenderNodeWrapperProps) {
   const { children, editor, element, renderPath } = props;
-  const [buttonTop, setButtonTop] = React.useState(0);
-  const [actionsOpen, setActionsOpen] = React.useState(false);
-  const [actionsRtl, setActionsRtl] = React.useState(false);
+  const draggableRef = React.useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = React.useState<HandleMenu | null>(null);
   const [tooltipOpen, setTooltipOpen] = React.useState(false);
-  const [besideActions, setBesideActions] = React.useState<HandleAction[]>([]);
-  const [lockState, setLockState] = React.useState<
-    'inherited' | 'none' | 'own'
-  >('none');
-  const [blocksMutation, setBlocksMutation] = React.useState(false);
+  const menuExtension = React.useContext(BlockHandleMenuContext);
   const ownLocked = element.locked === true;
+  const topLevel = renderPath.length === 1;
   const selected = useElementSelected();
   // A drag node-selects the handle's blocks, so their gutter stays laid out.
   // Mode 'node' matches those blocks only, so with hover the blocks nested
@@ -181,7 +332,19 @@ function Draggable(props: RenderNodeWrapperProps) {
   const hasTableCellSelection = React.useContext(TableCellSelectionContext);
   const table = editor.plugin(BaseTablePlugin);
   const isTable = table.installed && element.type === table.schema.type;
+  const actionsOpen = menu !== null;
   const nodes = () => editor.read.transfer.nodes({ node: element });
+  const blockSelection = () => {
+    const [first, ...rest] = nodes().flatMap((key) => {
+      const path = editor.read.nodes.path(key);
+
+      return path ? [path] : [];
+    });
+
+    return first
+      ? SelectionApi.nodes([first, ...rest], { mode: 'block' })
+      : null;
+  };
   const move = (to: 'next' | 'previous', announce: string) => {
     editor.api.transfer.move({ announce, nodes: nodes(), to });
   };
@@ -237,11 +400,15 @@ function Draggable(props: RenderNodeWrapperProps) {
   };
   const selectBlocks = () => {
     const keys = nodes();
+    const selectedEntries = editor.read.selection.nodes();
+    const sameBlockSelection =
+      editor.read.selection.nodeMode() === 'block' &&
+      selectedEntries.length === keys.length &&
+      keys.every((key) =>
+        selectedEntries.some(([node]) => editor.key(node) === key)
+      );
 
-    if (
-      editor.read.selection.nodeMode() === 'object' ||
-      !keys.every((key) => editor.read.selection.contains(key))
-    ) {
+    if (!sameBlockSelection) {
       editor.update.selection.setNodes(keys);
     }
     return keys;
@@ -249,22 +416,37 @@ function Draggable(props: RenderNodeWrapperProps) {
   const openActions = (event: React.MouseEvent<HTMLElement>) => {
     const keys = selectBlocks();
     const lock = editor.plugin(BaseLockPlugin);
-    const nextBlocksMutation = keys.some((key) =>
-      blocksLockRemoval(editor, key)
-    );
-    const nextLockState = !lock.installed
-      ? 'none'
-      : keys.every((key) => lock.read.isOwnLocked(key))
-        ? 'own'
-        : keys.every((key) => lock.read.isLocked(key))
-          ? 'inherited'
-          : 'none';
+    const locked = lock.installed && lock.read.containsLocked(keys);
+    const admits = (to: 'next' | 'previous') =>
+      !locked && editor.read.transfer.check({ nodes: keys, to }).admitted;
 
-    setActionsRtl(getComputedStyle(event.currentTarget).direction === 'rtl');
-    setLockState(nextLockState);
-    setBlocksMutation(nextBlocksMutation);
-    setBesideActions(nextBlocksMutation ? [] : besideOf(keys));
-    setActionsOpen(true);
+    const parentLocked =
+      lock.installed &&
+      keys.some((key) => {
+        const path = editor.read.nodes.path(key);
+
+        if (!path) return false;
+
+        return path.length > 1
+          ? lock.read.isLocked(path.slice(0, -1))
+          : lock.read.isLocked(key) && !lock.read.isOwnLocked(key);
+      });
+
+    setMenu({
+      beside: locked ? [] : besideOf(keys),
+      canDuplicate: !parentLocked,
+      canMoveDown: admits('next'),
+      canMoveUp: admits('previous'),
+      lockState: !lock.installed
+        ? 'none'
+        : keys.every((key) => lock.read.isOwnLocked(key))
+          ? 'own'
+          : keys.every((key) => lock.read.isLocked(key))
+            ? 'inherited'
+            : 'none',
+      locked,
+      rtl: getComputedStyle(event.currentTarget).direction === 'rtl',
+    });
   };
   const setLocked = (locked: boolean) => {
     const keys = nodes();
@@ -278,34 +460,55 @@ function Draggable(props: RenderNodeWrapperProps) {
       }
     });
   };
-  const locked = blocksMutation || lockState !== 'none';
-  const lockAction: HandleAction[] = editor.plugin(BaseLockPlugin).installed
-    ? [
-        lockState === 'own'
-          ? {
-              icon: <LockOpenIcon />,
-              label: 'Unlock block',
-              run: () => setLocked(false),
-            }
-          : lockState === 'inherited'
+  const lockAction: HandleAction[] =
+    menu && editor.plugin(BaseLockPlugin).installed
+      ? [
+          menu.lockState === 'own'
             ? {
-                disabled: true,
-                icon: <LockIcon />,
-                label: 'Locked by parent',
-                run: () => {},
+                icon: <LockOpenIcon />,
+                label: 'Unlock block',
+                run: () => setLocked(false),
               }
-            : {
-                icon: <LockIcon />,
-                label: 'Lock block',
-                run: () => setLocked(true),
-              },
-      ]
-    : [];
+            : menu.lockState === 'inherited'
+              ? {
+                  disabled: true,
+                  icon: <LockIcon />,
+                  label: 'Locked by parent',
+                  run: () => {},
+                }
+              : {
+                  icon: <LockIcon />,
+                  label: 'Lock block',
+                  run: () => setLocked(true),
+                },
+        ]
+      : [];
   const setHovered = (draggable: HTMLElement, hovered: boolean) => {
+    if (hovered && !draggable.hasAttribute('data-hovered')) {
+      writeGutterTop(draggable, readGutterTop(editor, element, draggable));
+    }
+
     draggable.toggleAttribute('data-hovered', hovered);
 
     if (!hovered) setTooltipOpen(false);
   };
+
+  // Measured before paint and again on hover, never from React state, so the
+  // handle shows where it rests. Nested unlocked blocks stay display: none
+  // until hovered, so skip their mount read to keep large tables cheap.
+  React.useLayoutEffect(() => {
+    const draggable = draggableRef.current;
+
+    if (!draggable || (!topLevel && !ownLocked && !nodeSelected && !selected)) {
+      return undefined;
+    }
+
+    queueGutterTop(draggable, () => readGutterTop(editor, element, draggable));
+
+    return () => {
+      pendingGutters.delete(draggable);
+    };
+  }, [editor, element, nodeSelected, ownLocked, selected, topLevel]);
 
   return (
     // Only the innermost hovered block shows its handle. The hovered flag is a
@@ -313,6 +516,7 @@ function Draggable(props: RenderNodeWrapperProps) {
     // nested gutter is display: none until hovered, so a large table lays out
     // no gutter per cell block.
     <div
+      ref={draggableRef}
       className={cn(
         'editor-draggable relative data-hovered:[&>.editor-gutterLeft]:opacity-100 [&>.editor-blockWrapper>[data-editor-dragging]]:opacity-50',
         // A table keeps its handle while the pointer is anywhere inside it, so
@@ -328,7 +532,6 @@ function Draggable(props: RenderNodeWrapperProps) {
           'not-data-hovered:[&>.editor-gutterLeft]:hidden'
       )}
       data-locked={ownLocked ? 'true' : undefined}
-      onMouseEnter={() => setButtonTop(calcDragButtonTop(editor, element))}
       onPointerLeave={(event) => setHovered(event.currentTarget, false)}
       onPointerOver={(event) =>
         setHovered(
@@ -341,6 +544,8 @@ function Draggable(props: RenderNodeWrapperProps) {
       {!hasTableCellSelection && (
         <Gutter
           className={cn(
+            // Sit clear of a table's -ms-4 (16px) row-control column.
+            isTable && 'end-[calc(100%+1rem)]',
             actionsOpen && 'opacity-100',
             // Without hover, a tap's pointerleave clears data-hovered, so
             // every block the selection touches keeps its gutter.
@@ -350,6 +555,23 @@ function Draggable(props: RenderNodeWrapperProps) {
             ownLocked && 'flex! opacity-100'
           )}
         >
+          {topLevel && (
+            <button
+              aria-label="Add block below"
+              className={cn(
+                // Hidden on phones and touch, where the gutter has no room.
+                'pointer-events-auto absolute end-full top-(--editor-gutter-top) hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground hover:bg-accent sm:flex [@media(hover:none)]:hidden',
+                ownLocked &&
+                  'opacity-0 focus-visible:opacity-100 in-data-hovered:opacity-100'
+              )}
+              data-editor-prevent-deselect
+              data-editor-selectable
+              type="button"
+              onClick={() => addBlockBelow(editor, element)}
+            >
+              <PlusIcon className="size-4" />
+            </button>
+          )}
           <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
             <TooltipTrigger asChild>
               <button
@@ -357,14 +579,12 @@ function Draggable(props: RenderNodeWrapperProps) {
                 aria-haspopup="menu"
                 aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
                 className={cn(
-                  'pointer-events-auto absolute start-0 flex h-6 w-4.5 cursor-grab items-center justify-center p-0 text-muted-foreground [:is(td,th)_&]:w-3',
-                  ownLocked &&
-                    'cursor-pointer text-muted-foreground/70 [&_svg]:size-3.5'
+                  'pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 w-4.5 cursor-grab items-center justify-center p-0 text-muted-foreground [:is(td,th)_&]:w-3',
+                  ownLocked && 'text-muted-foreground/70 [&_svg]:size-3.5'
                 )}
                 data-editor-prevent-deselect
                 data-editor-selectable
-                draggable={!ownLocked}
-                style={{ top: `${buttonTop + 3}px` }}
+                draggable
                 type="button"
                 onClick={openActions}
                 onContextMenu={selectBlocks}
@@ -375,42 +595,69 @@ function Draggable(props: RenderNodeWrapperProps) {
             </TooltipTrigger>
             <TooltipContent className={hiddenWhenClosed}>
               {ownLocked
-                ? 'Locked block, click for actions'
+                ? 'Locked block, Option/Alt-drag to copy, click for actions'
                 : 'Drag to move, click for actions'}
             </TooltipContent>
           </Tooltip>
-          {actionsOpen && (
+          {menu && (
             <HandleActionsMenu
               actions={[
                 {
-                  disabled: locked,
+                  disabled: !menu.canMoveUp,
                   icon: <ArrowUpIcon />,
                   label: 'Move up',
                   run: () => move('previous', 'Moved up'),
                 },
                 {
-                  disabled: locked,
+                  disabled: !menu.canMoveDown,
                   icon: <ArrowDownIcon />,
                   label: 'Move down',
                   run: () => move('next', 'Moved down'),
                 },
-                ...besideActions,
+                ...menu.beside,
                 {
-                  disabled: locked,
+                  disabled: menu.locked,
                   icon: <ScissorsIcon />,
                   label: 'Cut',
                   run: () => {
                     void editor.api.dom.clipboard.cut({ at: nodes() });
                   },
                 },
+                {
+                  disabled: !menu.canDuplicate,
+                  icon: <CopyIcon />,
+                  label: 'Duplicate',
+                  run: () => {
+                    const at = blockSelection();
+
+                    if (at) {
+                      editor.update((tx) => {
+                        tx.blocks.duplicate({ at });
+                      });
+                    }
+                  },
+                },
+                {
+                  disabled: menu.locked,
+                  icon: <Trash2Icon />,
+                  label: 'Delete',
+                  run: () => {
+                    const at = blockSelection();
+
+                    if (at) editor.update.nodes.remove({ at });
+                  },
+                },
                 ...lockAction,
               ]}
-              className="start-0 h-6 w-4.5"
+              className="start-0 top-(--editor-gutter-top) h-6 w-4.5"
               open
-              rtl={actionsRtl}
-              style={{ top: `${buttonTop + 3}px` }}
-              onOpenChange={setActionsOpen}
-            />
+              rtl={menu.rtl}
+              onOpenChange={(open) => {
+                if (!open) setMenu(null);
+              }}
+            >
+              {menuExtension}
+            </HandleActionsMenu>
           )}
         </Gutter>
       )}
@@ -442,15 +689,6 @@ function Gutter({
   );
 }
 
-const calcDragButtonTop = (editor: Editor, element: Element): number => {
-  const child = editor.api.dom.resolveDOMNode(element);
-  const window = child?.ownerDocument.defaultView;
-
-  if (!child || !window) return 0;
-
-  return Number(window.getComputedStyle(child).marginTop.replace('px', ''));
-};
-
 function DropIndicator() {
   const editor = useEditor();
   const indicator = useDropIndicator();
@@ -481,7 +719,17 @@ function DropIndicator() {
               width: 2,
             }
       }
-    />,
+    >
+      <div
+        className={cn(
+          'absolute size-2 rounded-full border-2 border-editor-primary bg-background',
+          axis === 'y'
+            ? '-left-1 -translate-y-1/2 top-1/2'
+            : '-top-1 -translate-x-1/2 left-1/2'
+        )}
+        data-drop-indicator-terminal
+      />
+    </div>,
     win.document.body
   );
 }

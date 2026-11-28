@@ -10,7 +10,7 @@ description: Lock chosen blocks against edits, deletion, and drag while keeping 
 ## Features
 
 - Lock or unlock any block element via `locked: true` without disabling the rest of the document.
-- Keep text inside locked blocks selectable, copyable, and searchable, while refusing typing, deletion, native Cut, IME commits, wrapping, unwrapping, merging, and drag moves.
+- Keep text inside locked blocks selectable, copyable, and searchable, while refusing typing, deletion, native Cut, IME commits, wrapping, unwrapping, merging, and in-document drag moves. Option/Alt-drag or dragging into another editor copies locked blocks as unlocked copies.
 - Inherit locks down through nested child blocks and owned content roots.
 - Allow unlocked blocks to edit and drag around locked blocks normally, and insert a new sibling paragraph when pressing `Enter` at the very start or end of a locked block.
 - Keep inline [Field](/docs/field) values fillable inside locked blocks in Author, Suggesting, and `fillRole` modes via `lockWriteExemption`.
@@ -108,7 +108,7 @@ Direct property writes such as `tx.nodes.set({ locked: true })` or `tx.nodes.uns
 
 ### Read effective vs own lock state
 
-Use `isLocked` when deciding whether an action can mutate a block (it includes ancestor and parent-root locks). Use `isOwnLocked` for toggle buttons and own-lock badges so a child inside a locked container shows **Locked by parent** instead of offering an unlock toggle that cannot clear the parent's flag.
+Use `isLocked` when deciding whether an action can mutate a block (it includes ancestor and parent-root locks). Use `containsLocked` when checking whether removing, moving, or cutting a container or multi-block selection would touch any locked self, ancestor, descendant, or owned content root. Use `isOwnLocked` for toggle buttons and own-lock badges so a child inside a locked container shows **Locked by parent** instead of offering an unlock toggle that cannot clear the parent's flag.
 
 ```tsx
 import { BaseLockPlugin } from 'platejs/lock';
@@ -116,6 +116,7 @@ import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
 // Imperative reads
 const effective = editor.plugin(BaseLockPlugin).read.isLocked();
+const subtreeLocked = editor.plugin(BaseLockPlugin).read.containsLocked([0]);
 const own = editor.plugin(BaseLockPlugin).read.isOwnLocked([0]);
 
 // React hooks (pass a NodeKey to scope re-renders to that block)
@@ -231,6 +232,10 @@ Toggle `locked` on the targeted block or current selection.
 ### `editor.plugin(BaseLockPlugin).read.isLocked(at?)`
 
 Return `true` when the block at `at` (or the current selection) owns `locked: true`, sits inside a locked ancestor, or belongs to a locked content root.
+
+### `editor.plugin(BaseLockPlugin).read.containsLocked(at?)`
+
+Return `true` when the targeted location, `NodeKey`, `NodeKey[]`, or current selection is locked itself, sits inside a locked ancestor, or contains any locked descendant or owned content root.
 
 ### `editor.plugin(BaseLockPlugin).read.isOwnLocked(at?)`
 

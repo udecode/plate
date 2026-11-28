@@ -384,7 +384,7 @@ export const isPlainTextPaste = (data: object) => plainTextPastes.has(data);
 
 const CUT_MIME_TYPE = 'application/x-editor-cut';
 const catchTagName = /^<[A-Za-z][^\s/>]*/;
-const catchEditorCut = /\bdata-editor-cut\s*=\s*(["'])(.*?)\1/;
+const catchEditorCut = /\bdata-editor-cut\s*=\s*(["'])(.*?)\1/i;
 
 export const readClipboardCut = (
   data: Pick<DataTransfer, 'getData'>

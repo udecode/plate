@@ -1007,9 +1007,9 @@ export const landingHolds = (
       landed,
       expected.moved,
       dropped,
-      { ...roots, ...expected.roots },
+      expected.roots,
       roots,
-      expected.independent ? NO_KEYS : expected.aliased
+      NO_KEYS
     );
   }
 
@@ -1022,11 +1022,7 @@ export const landingHolds = (
     sourceRoots,
   } = expected;
   const got = asCopied(landed, roots, { aliased, closed });
-  const want = asCopied(
-    expected.content,
-    { ...roots, ...expected.roots },
-    { aliased, closed }
-  );
+  const want = asCopied(expected.content, expected.roots, { aliased, closed });
 
   if (
     textTokens(got.nodes, closed, landedKind) !==
@@ -1037,12 +1033,31 @@ export const landingHolds = (
       got.roots,
       closed,
       landedKind,
-      independent ? NO_KEYS : aliased
+      aliased
     )
   ) {
     return false;
   }
-  if (!independent) return true;
+
+  const named = rootsNamedBy(landed, roots);
+
+  if (!independent) {
+    const livePairs = rootPairs();
+
+    return [...aliased].every(
+      (name) =>
+        !named.has(name) ||
+        sameContents(
+          expected.roots?.[name] ?? [],
+          expected.roots,
+          roots?.[name] ?? [],
+          roots,
+          noDroppedKeys,
+          NO_KEYS,
+          livePairs
+        )
+    );
+  }
 
   const pairs = rootPairs();
   const keepsSource = (name: string) => {
@@ -1063,7 +1078,6 @@ export const landingHolds = (
   for (const [source, name] of landedNameBySource) {
     pairRoots(pairs, source, name);
   }
-  const named = rootsNamedBy(landed, roots);
 
   return [...aliased].every((name) => !named.has(name) || keepsSource(name));
 };

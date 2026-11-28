@@ -22,6 +22,7 @@ import {
   type Element,
   type Location,
   type NodeKey,
+  type NodeSelection,
   type Path,
   type RootKey,
 } from '../../../core';
@@ -74,8 +75,8 @@ const lockAuthority = defineUpdateAnnotation<readonly LockAuthorityEntry[]>({
 
 /** Options selecting the target block for a lock, unlock, or toggle command. */
 export type LockTargetOptions = Readonly<{
-  /** Target location or node key. Defaults to the current selection. */
-  at?: Location | NodeKey;
+  /** Target location, node selection, or node key. Defaults to the current selection. */
+  at?: Location | NodeKey | NodeSelection;
 }>;
 
 /** Property-write context passed to a `lockWriteExemption` contributor. */
@@ -159,6 +160,39 @@ const rootChildrenOf = (
   root: RootKey
 ): readonly Descendant[] =>
   root === MAIN_ROOT_KEY ? value.children : (value.roots?.[root] ?? []);
+
+const getElementInRoot = (
+  value: EditorDocumentValue,
+  root: RootKey,
+  path: Path
+): Element | undefined => {
+  if (path.length === 0) return undefined;
+
+  let current: unknown = rootChildrenOf(value, root)[path[0]];
+
+  if (!ElementApi.isElement(current)) return undefined;
+
+  for (let index = 1; index < path.length; index += 1) {
+    current = current.children[path[index]];
+    if (!ElementApi.isElement(current)) return undefined;
+  }
+
+  return current;
+};
+
+const resolveTargetRoot = (
+  editor: AnyEditor,
+  at?: Location | NodeKey | NodeSelection
+): RootKey => {
+  if (at === undefined) {
+    const selection = editor.read.selection();
+    const selectionRoot = selection && SelectionApi.root(selection);
+
+    if (selectionRoot) return selectionRoot;
+  }
+
+  return resolveLocationRoot(editor, at);
+};
 
 const hasLockedElementAtOrAbovePath = (
   value: EditorDocumentValue,
@@ -330,10 +364,30 @@ const isRootLocked = (
 ): boolean =>
   root !== MAIN_ROOT_KEY && getLockedRoots(editor, committedValue).has(root);
 
+const findBlockInRoot = (
+  value: EditorDocumentValue,
+  root: RootKey,
+  path: Path,
+  isBlock: (node: Element) => boolean
+): readonly [Element, Path] | undefined => {
+  for (let depth = path.length; depth >= 1; depth -= 1) {
+    const candidatePath = depth === path.length ? path : path.slice(0, depth);
+    const candidate = getElementInRoot(value, root, candidatePath);
+
+    if (candidate && isBlock(candidate)) {
+      return [candidate, candidatePath];
+    }
+  }
+
+  return undefined;
+};
+
 const resolveBlockEntries = (
   editor: AnyEditor,
-  at?: Location | NodeKey
+  at?: Location | NodeKey | NodeSelection
 ): ReadonlyArray<readonly [Element, Path]> => {
+  const isBlock = (node: Element) => editor.read.schema.isBlock(node);
+
   if (typeof at === 'string') {
     const entry = editor.read.nodes.get(at);
 
@@ -341,30 +395,35 @@ const resolveBlockEntries = (
 
     const [node, path] = entry;
 
-    if (ElementApi.isElement(node) && editor.read.schema.isBlock(node)) {
+    if (ElementApi.isElement(node) && isBlock(node)) {
       return [[node, path]];
     }
 
-    const above = editor.read.nodes.above({
-      at: path,
-      match: (candidate): candidate is Element =>
-        ElementApi.isElement(candidate) &&
-        editor.read.schema.isBlock(candidate),
-      mode: 'lowest',
-    });
+    const found = findBlockInRoot(
+      editor.read.value(),
+      resolveLocationRoot(editor, at),
+      path,
+      isBlock
+    );
 
-    return above ? [above] : [];
+    return found ? [found] : [];
   }
 
   if (at === undefined) {
     const selectedNodes = editor.read.selection.nodes();
 
     if (selectedNodes.length > 0) {
+      const value = editor.read.value();
+      const root = resolveTargetRoot(editor, undefined);
       const results: Array<readonly [Element, Path]> = [];
 
       for (const [node, path] of selectedNodes) {
-        if (ElementApi.isElement(node) && editor.read.schema.isBlock(node)) {
+        if (ElementApi.isElement(node) && isBlock(node)) {
           results.push([node, path]);
+        } else {
+          const found = findBlockInRoot(value, root, path, isBlock);
+
+          if (found) results.push(found);
         }
       }
 
@@ -377,14 +436,14 @@ const resolveBlockEntries = (
   if (!targetLocation) return [];
 
   if (SelectionApi.isNode(targetLocation)) {
+    const value = editor.read.value();
+    const root = resolveTargetRoot(editor, targetLocation);
     const results: Array<readonly [Element, Path]> = [];
 
     for (const path of targetLocation.paths) {
-      const node = editor.read.nodes.get(path)?.[0];
+      const found = findBlockInRoot(value, root, path, isBlock);
 
-      if (ElementApi.isElement(node) && editor.read.schema.isBlock(node)) {
-        results.push([node, path]);
-      }
+      if (found) results.push(found);
     }
 
     return results;
@@ -848,7 +907,9 @@ export const BaseLockPlugin = definePlugin('lock', {
      * current selection) is locked or contains any locked descendant or owned
      * content root.
      */
-    containsLocked: (at?: Location | NodeKey | readonly NodeKey[]): boolean => {
+    containsLocked: (
+      at?: Location | NodeKey | NodeSelection | readonly NodeKey[]
+    ): boolean => {
       const value = editor.read.value();
 
       if (Array.isArray(at)) {
@@ -877,8 +938,8 @@ export const BaseLockPlugin = definePlugin('lock', {
         }
       }
 
-      const targetAt = at as Location | NodeKey | undefined;
-      const root = resolveLocationRoot(editor, targetAt);
+      const targetAt = at as Location | NodeKey | NodeSelection | undefined;
+      const root = resolveTargetRoot(editor, targetAt);
 
       if (isRootLocked(editor, root, value)) return true;
 
@@ -898,9 +959,9 @@ export const BaseLockPlugin = definePlugin('lock', {
      * effectively locked, either via its own `locked` flag, a locked ancestor,
      * or a locked `childRoots` owner.
      */
-    isLocked: (at?: Location | NodeKey): boolean => {
+    isLocked: (at?: Location | NodeKey | NodeSelection): boolean => {
       const value = editor.read.value();
-      const root = resolveLocationRoot(editor, at);
+      const root = resolveTargetRoot(editor, at);
 
       if (isRootLocked(editor, root, value)) return true;
 
@@ -919,7 +980,7 @@ export const BaseLockPlugin = definePlugin('lock', {
      * (ignoring ancestor or parent-root locks). Use this for lock toggle
      * controls and own-lock badges.
      */
-    isOwnLocked: (at?: Location | NodeKey): boolean => {
+    isOwnLocked: (at?: Location | NodeKey | NodeSelection): boolean => {
       const entries = resolveBlockEntries(editor, at);
 
       return (
@@ -939,8 +1000,10 @@ export const BaseLockPlugin = definePlugin('lock', {
   }),
   update: ({ editor, tx }) => {
     const resolveDraftBlockEntries = (
-      at?: Location | NodeKey
+      at?: Location | NodeKey | NodeSelection
     ): ReadonlyArray<readonly [Element, Path]> => {
+      const isBlock = (node: Element) => tx.schema.isBlock(node);
+
       if (typeof at === 'string') {
         const entry = tx.nodes.get(at);
 
@@ -948,29 +1011,35 @@ export const BaseLockPlugin = definePlugin('lock', {
 
         const [node, path] = entry;
 
-        if (ElementApi.isElement(node) && tx.schema.isBlock(node)) {
+        if (ElementApi.isElement(node) && isBlock(node)) {
           return [[node, path]];
         }
 
-        const above = tx.nodes.above({
-          at: path,
-          match: (candidate): candidate is Element =>
-            ElementApi.isElement(candidate) && tx.schema.isBlock(candidate),
-          mode: 'lowest',
-        });
+        const found = findBlockInRoot(
+          tx.value(),
+          resolveLocationRoot(editor, at),
+          path,
+          isBlock
+        );
 
-        return above ? [above] : [];
+        return found ? [found] : [];
       }
 
       if (at === undefined) {
         const selectedNodes = tx.selection.nodes();
 
         if (selectedNodes.length > 0) {
+          const value = tx.value();
+          const root = resolveTargetRoot(editor, undefined);
           const results: Array<readonly [Element, Path]> = [];
 
           for (const [node, path] of selectedNodes) {
-            if (ElementApi.isElement(node) && tx.schema.isBlock(node)) {
+            if (ElementApi.isElement(node) && isBlock(node)) {
               results.push([node, path]);
+            } else {
+              const found = findBlockInRoot(value, root, path, isBlock);
+
+              if (found) results.push(found);
             }
           }
 
@@ -983,14 +1052,14 @@ export const BaseLockPlugin = definePlugin('lock', {
       if (!targetLocation) return [];
 
       if (SelectionApi.isNode(targetLocation)) {
+        const value = tx.value();
+        const root = resolveTargetRoot(editor, targetLocation);
         const results: Array<readonly [Element, Path]> = [];
 
         for (const path of targetLocation.paths) {
-          const node = tx.nodes.get(path)?.[0];
+          const found = findBlockInRoot(value, root, path, isBlock);
 
-          if (ElementApi.isElement(node) && tx.schema.isBlock(node)) {
-            results.push([node, path]);
-          }
+          if (found) results.push(found);
         }
 
         return results;

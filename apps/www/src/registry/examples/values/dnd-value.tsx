@@ -29,8 +29,8 @@ export const dndValue: Value = (
     </hp>
     <hp indent={1} listType="bulleted">
       <htext>
-        Click a handle for Move up, Move down and Cut, or press Mod+Shift+Up and
-        Mod+Shift+Down.
+        Click a handle for Move up, Move down, Cut, Duplicate, and Delete, click
+        + to add a block below, or press Mod+Shift+Up and Mod+Shift+Down.
       </htext>
     </hp>
     <hp>Try it on these items:</hp>

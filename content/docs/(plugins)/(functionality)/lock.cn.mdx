@@ -10,7 +10,7 @@ description: 锁定选定区块以防止编辑、删除和拖拽，同时保持�
 ## 功能特性
 
 - 通过 `locked: true` 锁定或解锁任意区块元素，不影响文档中其他区块的正常编辑。
-- 锁定区块内的文本保持可选中、可复制和可搜索，同时拒绝输入、删除、原生剪切、输入法提交、包裹、解包、合并和拖拽移动。
+- 锁定区块内的文本保持可选中、可复制和可搜索，同时拒绝输入、删除、原生剪切、输入法提交、包裹、解包、合并以及同文档拖拽移动；按住 Option/Alt 拖拽或拖到另一个编辑器会以未锁定副本复制。
 - 锁定状态会沿嵌套子区块和所属内容根向下继承。
 - 未锁定区块可以正常编辑并在锁定区块之间拖拽；在锁定区块的开头或结尾按 `Enter` 会在其前后插入新的未锁定段落。
 - 通过 `lockWriteExemption`，锁定区块内的行内[字段](/docs/field)在作者模式、建议模式和 `fillRole` 模式下仍可填写。
@@ -108,7 +108,7 @@ editor.update((tx) => {
 
 ### 读取生效锁定与自身锁定
 
-判断某个操作是否允许修改区块时使用 `isLocked`（包含祖先和父级内容根的锁定）。渲染切换按钮和自身锁定徽章时使用 `isOwnLocked`，以便锁定容器内的子区块显示**已被父级锁定**，而不是提供无效的解锁按钮。
+判断某个操作是否允许修改区块时使用 `isLocked`（包含祖先和父级内容根的锁定）。判断移除、移动或剪切容器或多区块选区是否会触及自身、祖先、后代或所属内容根中的任何锁定节点时使用 `containsLocked`。渲染切换按钮和自身锁定徽章时使用 `isOwnLocked`，以便锁定容器内的子区块显示**已被父级锁定**，而不是提供无效的解锁按钮。
 
 ```tsx
 import { BaseLockPlugin } from 'platejs/lock';
@@ -116,6 +116,7 @@ import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
 // 命令式读取
 const effective = editor.plugin(BaseLockPlugin).read.isLocked();
+const subtreeLocked = editor.plugin(BaseLockPlugin).read.containsLocked([0]);
 const own = editor.plugin(BaseLockPlugin).read.isOwnLocked([0]);
 
 // React Hook（传入 NodeKey 可将重渲染限定在单个节点）
@@ -231,6 +232,10 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 ### `editor.plugin(BaseLockPlugin).read.isLocked(at?)`
 
 当 `at`（或当前选区）自身带有 `locked: true`、位于锁定祖先内或属于锁定的内容根时返回 `true`。
+
+### `editor.plugin(BaseLockPlugin).read.containsLocked(at?)`
+
+当目标位置、`NodeKey`、`NodeKey[]` 或当前选区自身被锁定、位于锁定祖先内，或包含任何被锁定的后代或所属内容根时返回 `true`。
 
 ### `editor.plugin(BaseLockPlugin).read.isOwnLocked(at?)`
 
