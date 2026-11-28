@@ -69,6 +69,8 @@ const ALL_DEPENDENCIES: NormalizedSelectorDependencies = Object.freeze({
   viewKinds: Object.freeze([]),
 });
 
+const EMPTY_FROZEN_ARRAY = Object.freeze([]);
+
 const VALID_COMMIT_CHANGE_KINDS = new Set<EditorCommitChangeKind>([
   'document',
   'marks',
@@ -89,6 +91,51 @@ const VALID_VIEW_STATE_KINDS = new Set<EditorViewStateDependency>([
   'readOnly',
   'view',
 ]);
+
+const SINGLE_STRING_DEPENDENCIES = new Map<
+  string,
+  NormalizedSelectorDependencies
+>();
+
+for (const kind of VALID_COMMIT_CHANGE_KINDS) {
+  SINGLE_STRING_DEPENDENCIES.set(
+    kind,
+    Object.freeze({
+      all: false,
+      allCommits: false,
+      allViewKinds: false,
+      changeKinds: Object.freeze([kind]),
+      nodeEntries: EMPTY_FROZEN_ARRAY,
+      stateFieldKeys: EMPTY_FROZEN_ARRAY,
+      viewKinds: EMPTY_FROZEN_ARRAY,
+    })
+  );
+}
+
+for (const kind of VALID_VIEW_STATE_KINDS) {
+  SINGLE_STRING_DEPENDENCIES.set(
+    kind,
+    Object.freeze({
+      all: false,
+      allCommits: false,
+      allViewKinds: kind === 'view',
+      changeKinds: EMPTY_FROZEN_ARRAY,
+      nodeEntries: EMPTY_FROZEN_ARRAY,
+      stateFieldKeys: EMPTY_FROZEN_ARRAY,
+      viewKinds: kind === 'view' ? EMPTY_FROZEN_ARRAY : Object.freeze([kind]),
+    })
+  );
+}
+
+const STATE_FIELD_DEPENDENCIES = new WeakMap<
+  object,
+  NormalizedSelectorDependencies
+>();
+
+const FROZEN_ARRAY_DEPENDENCIES = new WeakMap<
+  readonly unknown[],
+  NormalizedSelectorDependencies
+>();
 
 const VALID_RUNTIME_CHANGE_KINDS = new Set<EditorCommitRuntimeChangeKind>([
   'decoration',
@@ -133,6 +180,43 @@ export const normalizeSelectorDependencies = (
   dependsOn: EditorSelectorDependencies | undefined
 ): NormalizedSelectorDependencies => {
   if (dependsOn === undefined) return ALL_DEPENDENCIES;
+
+  if (typeof dependsOn === 'string') {
+    const cached = SINGLE_STRING_DEPENDENCIES.get(dependsOn);
+
+    if (cached) return cached;
+    throw new TypeError(
+      `Invalid selector dependency change kind "${dependsOn}".`
+    );
+  }
+
+  if (!Array.isArray(dependsOn) && isDefinedStateField(dependsOn)) {
+    const cached = STATE_FIELD_DEPENDENCIES.get(dependsOn);
+
+    if (cached) return cached;
+
+    const normalized: NormalizedSelectorDependencies = Object.freeze({
+      all: false,
+      allCommits: false,
+      allViewKinds: false,
+      changeKinds: EMPTY_FROZEN_ARRAY,
+      nodeEntries: EMPTY_FROZEN_ARRAY,
+      stateFieldKeys: Object.freeze([dependsOn.key]),
+      viewKinds: EMPTY_FROZEN_ARRAY,
+    });
+
+    STATE_FIELD_DEPENDENCIES.set(dependsOn, normalized);
+
+    return normalized;
+  }
+
+  const isFrozenArray = Array.isArray(dependsOn) && Object.isFrozen(dependsOn);
+
+  if (isFrozenArray) {
+    const cached = FROZEN_ARRAY_DEPENDENCIES.get(dependsOn);
+
+    if (cached) return cached;
+  }
 
   const entries = Array.isArray(dependsOn) ? dependsOn : [dependsOn];
 
@@ -268,7 +352,7 @@ export const normalizeSelectorDependencies = (
     ? Object.freeze([])
     : Object.freeze([...viewKinds].sort());
 
-  return Object.freeze({
+  const normalized = Object.freeze({
     all: false,
     allCommits,
     allViewKinds,
@@ -277,6 +361,17 @@ export const normalizeSelectorDependencies = (
     stateFieldKeys: sortedStateFieldKeys,
     viewKinds: sortedViewKinds,
   });
+
+  if (
+    isFrozenArray &&
+    entries.every(
+      (entry) => typeof entry === 'string' || isDefinedStateField(entry)
+    )
+  ) {
+    FROZEN_ARRAY_DEPENDENCIES.set(dependsOn, normalized);
+  }
+
+  return normalized;
 };
 
 export const sameSelectorDependencies = (

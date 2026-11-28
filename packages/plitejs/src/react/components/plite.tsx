@@ -761,9 +761,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
           syncChangedTextToDOM(editor, []);
         }
         lastSnapshotRef.current = snapshot;
-        onChange(undefined, [], editor.read.view.root(), {
-          skipPublicSelectors: true,
-        });
+        onChange(undefined, [], editor.read.view.root());
       }
     );
     const latestCommit = editorGetLastCommit(editor);

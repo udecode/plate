@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useMemo, useRef } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { EditorCommit, NamedRootKey, NodeKey } from '../..';
 import { keyMovedAt } from '../../core/commit';
@@ -11,23 +19,13 @@ import {
 } from '../../core/public-state';
 import { sameResult } from '../../core/same-result';
 import {
-  commitMatchesSelectorDependencies,
   type EditorSelectorDependencies,
-  type NormalizedSelectorDependencies,
   normalizeSelectorDependencies,
-  sameSelectorDependencies,
   selectorDependenciesSubscriptionKey,
-  selectorDependenciesViewSubscription,
-  selectorDependenciesWantCommits,
 } from '../../core/selector-dependencies';
+import { createEditorSelectorStore } from '../../core/selector-store';
 import type { AnyEditor, BaseEditor } from '../../interfaces/editor';
 import { PliteEditingAreaContext } from '../context';
-import {
-  type EditorViewStateFacts,
-  readEditorViewStateFacts,
-  subscribeSharedEditorViewState,
-  viewStateFactsChanged,
-} from '../editable/runtime-editor-api';
 import type { EditorContextValue } from '../plugin/with-react';
 import { recordPliteReactRender } from '../render-profiler';
 import {
@@ -63,7 +61,6 @@ type ContextEditor = EditorContextValue<any>;
 export interface InternalEditorSelectorOptions<T = unknown> {
   deferred?: boolean;
   equalityFn?: (a: T, b: T) => boolean;
-  handlesViewState?: boolean;
   includeRootOrderChanges?: boolean;
   profileId?: string;
   runtimeEventSource?: 'node' | 'path' | 'render' | 'selection';
@@ -198,6 +195,9 @@ export function useInternalEditorSelector<T>(
   return selectedState;
 }
 
+const MISSING_SELECTOR_CONTEXT_ERROR =
+  'The `useEditorSelector` hook must be used inside <EditorRoot>.';
+
 /**
  * Subscribe to editor commits and view-state changes and derive a render value
  * from the active context editor or an explicit editor instance.
@@ -222,12 +222,13 @@ export function useEditorSelector<T>(
   arg2?: UseEditorSelectorOptions<T>
 ): T {
   const hasExplicitEditor = typeof arg0 !== 'function';
-  const explicitEditor = hasExplicitEditor ? arg0 : null;
+  const explicitEditor = hasExplicitEditor ? arg0 : undefined;
   const selector = (hasExplicitEditor ? arg1 : arg0) as (
     editor: AnyEditor
   ) => T;
-  const { dependsOn, equalityFn } = ((hasExplicitEditor ? arg2 : arg1) ??
-    {}) as UseEditorSelectorOptions<T>;
+  const { dependsOn, equalityFn = sameResult } = ((hasExplicitEditor
+    ? arg2
+    : arg1) ?? {}) as UseEditorSelectorOptions<T>;
   const normalizedDeps = normalizeSelectorDependencies(dependsOn);
   const subscriptionKey = selectorDependenciesSubscriptionKey(normalizedDeps);
   const selectorContext = useContext(EditorSelectorContext);
@@ -236,9 +237,7 @@ export function useEditorSelector<T>(
   const runtimeContext = useOptionalPliteRuntimeContext();
 
   if (!hasExplicitEditor && (!selectorContext || !contextEditor)) {
-    throw new Error(
-      `The \`useEditorSelector\` hook must be used inside <EditorRoot>.`
-    );
+    throw new Error(MISSING_SELECTOR_CONTEXT_ERROR);
   }
 
   const usesProviderContext =
@@ -269,267 +268,52 @@ export function useEditorSelector<T>(
     runtimeContext,
     usesProviderContext,
   ]);
-  const depsRef = useRef(normalizedDeps);
-  const committedSnapshotRef = useRef<{
-    deps: NormalizedSelectorDependencies;
-    facts: EditorViewStateFacts;
-    target: AnyEditor;
-    version: number | undefined;
-  } | null>(null);
-  const updatingRef = useRef(false);
-  const genericSelector = useCallback(() => {
-    const target = resolveTarget();
-    const deps = depsRef.current;
-    const snapshot = {
-      deps,
-      facts: readEditorViewStateFacts(target, deps),
-      target,
-      version: target.read.lastCommit()?.version,
-    };
-    const value = target.read(() => selector(target));
 
-    if (updatingRef.current) {
-      committedSnapshotRef.current = snapshot;
-    }
+  const [store] = useState(() => createEditorSelectorStore<T>(normalizedDeps));
 
-    return { snapshot, value };
-  }, [resolveTarget, selector]);
-  const compareEntry = useCallback(
-    (
-      previous: Readonly<{
-        snapshot: {
-          deps: NormalizedSelectorDependencies;
-          facts: EditorViewStateFacts;
-          target: AnyEditor;
-          version: number | undefined;
-        };
-        value: T;
-      }>,
-      next: Readonly<{
-        snapshot: {
-          deps: NormalizedSelectorDependencies;
-          facts: EditorViewStateFacts;
-          target: AnyEditor;
-          version: number | undefined;
-        };
-        value: T;
-      }>
-    ) => (equalityFn ?? sameResult)(previous.value, next.value),
-    [equalityFn]
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      store.subscribe(listener, normalizedDeps, {
+        hasExplicitEditor,
+        resolve: resolveTarget,
+        subscribeTarget:
+          !hasExplicitEditor && owner
+            ? (onTargetChange) =>
+                subscribeActiveCaretRoot(owner, onTargetChange)
+            : undefined,
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- subscriptionKey encodes wantsCommits + viewSub; store.commit updates committedDeps in layout effect
+    [hasExplicitEditor, owner, resolveTarget, store, subscriptionKey]
   );
-  const [selectedEntry, update] = useGenericSelector(
-    genericSelector,
-    compareEntry
-  );
-  const selectedState = selectedEntry.value;
-  const runUpdate = useCallback(() => {
-    updatingRef.current = true;
-    try {
-      update();
-    } finally {
-      updatingRef.current = false;
-    }
-  }, [update]);
+
+  const readSnapshot = () =>
+    store.read(
+      resolveTarget(),
+      selector,
+      equalityFn,
+      normalizedDeps,
+      MISSING_SELECTOR_CONTEXT_ERROR
+    );
+
+  const value = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
+  const renderedRevision = store.getRevision();
 
   useIsomorphicLayoutEffect(() => {
-    committedSnapshotRef.current = selectedEntry.snapshot;
-
-    const changed = !sameSelectorDependencies(depsRef.current, normalizedDeps);
-
-    depsRef.current = normalizedDeps;
-
-    if (changed) runUpdate();
+    store.commit(
+      resolveTarget(),
+      selector,
+      equalityFn,
+      value,
+      renderedRevision,
+      normalizedDeps
+    );
   });
 
-  const matchesProviderCommit = useCallback(
-    (change?: EditorCommit) =>
-      contextEditor
-        ? commitMatchesSelectorDependencies(
-            contextEditor,
-            change,
-            depsRef.current
-          )
-        : false,
-    [contextEditor]
-  );
-
-  useIsomorphicLayoutEffect(() => {
-    let cancelled = false;
-    const scheduleUpdate = () => {
-      if (cancelled) return;
-      runUpdate();
-    };
-    const activeDeps = depsRef.current;
-    const wantsCommits = selectorDependenciesWantCommits(activeDeps);
-    const viewSub = selectorDependenciesViewSubscription(activeDeps);
-    const needsSync = () => {
-      const committed = committedSnapshotRef.current;
-
-      if (!committed) return true;
-
-      const liveTarget = resolveTarget();
-
-      if (liveTarget !== committed.target) return true;
-      if (!sameSelectorDependencies(committed.deps, depsRef.current)) {
-        return true;
-      }
-      if (
-        wantsCommits &&
-        liveTarget.read.lastCommit()?.version !== committed.version
-      ) {
-        return true;
-      }
-
-      return viewStateFactsChanged(
-        committed.facts,
-        readEditorViewStateFacts(liveTarget, depsRef.current),
-        depsRef.current
-      );
-    };
-
-    let unsubscribeCommit: (() => void) | null = null;
-    let unsubscribeView: (() => void) | null = null;
-    let unsubscribeCaretRoot: (() => void) | null = null;
-
-    if (usesProviderContext && selectorContext && contextEditor) {
-      const addProviderListener = selectorContext.addEventListener;
-      let lastFacts =
-        committedSnapshotRef.current?.target === contextEditor &&
-        sameSelectorDependencies(committedSnapshotRef.current.deps, activeDeps)
-          ? committedSnapshotRef.current.facts
-          : readEditorViewStateFacts(contextEditor, activeDeps);
-      if (wantsCommits) {
-        unsubscribeCommit = addProviderListener(runUpdate, {
-          handlesViewState: true,
-          shouldUpdate: matchesProviderCommit,
-        });
-      }
-      if (viewSub !== null) {
-        unsubscribeView = subscribeSharedEditorViewState(
-          contextEditor,
-          viewSub,
-          () => {
-            const currentDeps = depsRef.current;
-            const committed = committedSnapshotRef.current;
-            const baseline =
-              committed?.target === contextEditor &&
-              sameSelectorDependencies(committed.deps, currentDeps)
-                ? committed.facts
-                : lastFacts;
-            const nextFacts = readEditorViewStateFacts(
-              contextEditor,
-              currentDeps
-            );
-            const changed = viewStateFactsChanged(
-              baseline,
-              nextFacts,
-              currentDeps
-            );
-
-            lastFacts = nextFacts;
-            if (changed) scheduleUpdate();
-          }
-        );
-      }
-    } else {
-      let currentTarget: AnyEditor | null = null;
-      let lastFacts: EditorViewStateFacts | null = null;
-      const follow = (notifyOnSwitch: boolean) => {
-        const next = resolveTarget();
-
-        if (next === currentTarget) return;
-        unsubscribeCommit?.();
-        unsubscribeView?.();
-        unsubscribeCommit = null;
-        unsubscribeView = null;
-        currentTarget = next;
-        const currentDeps = depsRef.current;
-        const initialCommitted = committedSnapshotRef.current;
-        lastFacts =
-          initialCommitted &&
-          initialCommitted.target === next &&
-          sameSelectorDependencies(initialCommitted.deps, currentDeps)
-            ? initialCommitted.facts
-            : readEditorViewStateFacts(next, currentDeps);
-        if (wantsCommits) {
-          unsubscribeCommit = next.subscribeCommit((change) => {
-            if (!hasExplicitEditor && resolveTarget() !== next) {
-              follow(true);
-              return;
-            }
-            if (
-              commitMatchesSelectorDependencies(next, change, depsRef.current)
-            ) {
-              scheduleUpdate();
-            }
-          });
-        }
-        if (viewSub !== null) {
-          unsubscribeView = subscribeSharedEditorViewState(
-            next,
-            viewSub,
-            () => {
-              if (!hasExplicitEditor && resolveTarget() !== next) {
-                follow(true);
-                return;
-              }
-              const depsNow = depsRef.current;
-              const committed = committedSnapshotRef.current;
-              const baseline =
-                committed &&
-                committed.target === next &&
-                sameSelectorDependencies(committed.deps, depsNow)
-                  ? committed.facts
-                  : (lastFacts ?? readEditorViewStateFacts(next, depsNow));
-              const nextFacts = readEditorViewStateFacts(next, depsNow);
-              const changed = viewStateFactsChanged(
-                baseline,
-                nextFacts,
-                depsNow
-              );
-
-              lastFacts = nextFacts;
-              if (changed) scheduleUpdate();
-            }
-          );
-        }
-        if (notifyOnSwitch) scheduleUpdate();
-      };
-
-      follow(false);
-      if (!hasExplicitEditor && owner) {
-        unsubscribeCaretRoot = subscribeActiveCaretRoot(owner, () =>
-          follow(true)
-        );
-      }
-    }
-
-    if (needsSync()) runUpdate();
-
-    return () => {
-      cancelled = true;
-      unsubscribeCaretRoot?.();
-      unsubscribeCommit?.();
-      unsubscribeView?.();
-    };
-  }, [
-    contextEditor,
-    hasExplicitEditor,
-    matchesProviderCommit,
-    owner,
-    resolveTarget,
-    runUpdate,
-    selectorContext,
-    subscriptionKey,
-    usesProviderContext,
-  ]);
-
-  return selectedState;
+  return value;
 }
 
 export function useEditorSelectorContext() {
   const eventListeners = useRef(new Set<Callback>());
-  const viewAwareEventListeners = useRef(new Set<Callback>());
   const runtimeEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
   const runtimePathEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
   const runtimeRenderEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
@@ -591,16 +375,9 @@ export function useEditorSelectorContext() {
     (
       change?: EditorCommit,
       invalidatedNodeKeys: readonly NodeKey[] = [],
-      root?: NamedRootKey,
-      options?: Readonly<{ skipPublicSelectors?: boolean }>
+      root?: NamedRootKey
     ) => {
       eventListeners.current.forEach((listener) => {
-        if (
-          options?.skipPublicSelectors &&
-          viewAwareEventListeners.current.has(listener)
-        ) {
-          return;
-        }
         listener(change);
       });
 
@@ -695,7 +472,6 @@ export function useEditorSelectorContext() {
       callbackProp: Callback,
       {
         deferred = false,
-        handlesViewState = false,
         includeRootOrderChanges = false,
         profileId,
         runtimeEventSource = 'node',
@@ -807,16 +583,12 @@ export function useEditorSelectorContext() {
       }
 
       eventListeners.current.add(callback);
-      if (handlesViewState) {
-        viewAwareEventListeners.current.add(callback);
-      }
 
       return () => {
         if (!isSubscribed) return;
         isSubscribed = false;
         deferredEventListeners.current.delete(queuedCallback);
         eventListeners.current.delete(callback);
-        viewAwareEventListeners.current.delete(callback);
       };
     },
     []

@@ -26,6 +26,10 @@ export default defineDirectPackageConfig(
         forbiddenPackages: ['react', 'react-dom'],
       },
       {
+        entry: 'dist/internal/index.js',
+        forbiddenPackages: ['react', 'react-dom'],
+      },
+      {
         entry: 'dist/pagination/index.js',
         forbiddenPackages: ['react', 'react-dom'],
       },

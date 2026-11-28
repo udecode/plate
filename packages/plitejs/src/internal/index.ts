@@ -449,4 +449,9 @@ export {
   type EditorViewStateBucket,
   type NormalizedSelectorDependencies,
 } from '../core/selector-dependencies';
+export {
+  createEditorSelectorStore,
+  type EditorSelectorStore,
+  type EditorSelectorSubscribeOptions,
+} from '../core/selector-store';
 export { withPliteReactPreservedSelection } from './update-policy';
