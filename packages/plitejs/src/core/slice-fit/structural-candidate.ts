@@ -683,9 +683,18 @@ export const createStructuralHelpers = <V extends Value>(
   const createSeeds = () =>
     profileCoreDuration('slice-fit-candidate-scoring', () => {
       const result: SliceFitSeed[] = [];
+      const skipHalfClosedLocal =
+        (inputSlice.openStart === 0) !== (inputSlice.openEnd === 0) &&
+        start.path.length <= 2 &&
+        sameTextPath &&
+        !targetHasInlineAncestor;
 
       for (const family of getTargetVariantFamilies()) {
-        if (!exactBounds && inputSlice.content.length > 0) {
+        if (
+          !exactBounds &&
+          !skipHalfClosedLocal &&
+          inputSlice.content.length > 0
+        ) {
           result.push({
             boundary: null,
             boundaryIndex: -1,

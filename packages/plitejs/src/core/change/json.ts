@@ -1,4 +1,4 @@
-import { freezeFresh, isImmutable } from '../clone';
+import { freezeFresh, isImmutable, isOwnedJsonValue } from '../clone';
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -49,7 +49,8 @@ export const deepFreeze = <T>(value: T): T => {
   if (
     typeof value !== 'object' ||
     value === null ||
-    DEEP_IMMUTABLE_VALUES.has(value)
+    DEEP_IMMUTABLE_VALUES.has(value) ||
+    isOwnedJsonValue(value)
   ) {
     return value;
   }

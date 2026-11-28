@@ -364,22 +364,6 @@ export const createVariantFamilyBuilder = <V extends Value>(
       }
     }
 
-    for (const [content, { options }] of contentPrograms) {
-      if (content.prefix) continue;
-
-      const fitted = declarative
-        ? fitClosedContent(declarative, content, slice.content, options)
-        : null;
-
-      if (
-        fitted &&
-        (fitted.length !== slice.content.length ||
-          fitted.some((child, index) => child !== slice.content[index]))
-      ) {
-        contents.push({ content: fitted, cost: 2, priority: 0 });
-      }
-    }
-
     if (
       (slice.openStart === 0 && slice.openEnd === 0) ||
       (slice.openStart === 1 && slice.openEnd === 1)
@@ -401,6 +385,22 @@ export const createVariantFamilyBuilder = <V extends Value>(
           openStart: slice.openStart,
           priority: 0,
         });
+      }
+    }
+
+    for (const [content, { options }] of contentPrograms) {
+      if (content.prefix) continue;
+
+      const fitted = declarative
+        ? fitClosedContent(declarative, content, slice.content, options)
+        : null;
+
+      if (
+        fitted &&
+        (fitted.length !== slice.content.length ||
+          fitted.some((child, index) => child !== slice.content[index]))
+      ) {
+        contents.push({ content: fitted, cost: 2, priority: 0 });
       }
     }
 

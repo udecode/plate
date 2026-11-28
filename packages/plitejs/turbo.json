@@ -434,7 +434,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -461,7 +464,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -474,7 +480,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -487,7 +496,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -500,7 +512,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -517,7 +532,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -532,7 +550,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -549,7 +570,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -566,7 +590,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -583,7 +610,10 @@
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []

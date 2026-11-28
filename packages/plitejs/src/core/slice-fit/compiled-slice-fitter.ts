@@ -721,6 +721,9 @@ export const compileSliceFitter = <V extends Value>(
             : selectSliceFitCandidate({
                 candidates: ({ state, variant }) => {
                   if (
+                    (state.kind === 'local' ||
+                      (variant.slice.content.length > 1 &&
+                        start.path.length > 2)) &&
                     variant.slice.openStart === inputSlice.openStart &&
                     variant.slice.openStart > 1 &&
                     !getInsertionContent(variant.slice) &&

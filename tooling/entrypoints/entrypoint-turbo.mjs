@@ -875,7 +875,12 @@ export const createPackageTurboConfig = (packageName) => {
       inputs: [
         ...partitionSourceOwnerGlobs(definition, partitionName),
         ...sourceTestInputNegations,
-        ...new Set(effectInputs(sourceFiles)),
+        ...[
+          ...new Set([
+            ...effectInputs(sourceFiles),
+            ...sourceFiles.flatMap(tsconfigChain).map(rootInput),
+          ]),
+        ].sort(compareStrings),
       ],
       outputLogs: 'errors-only',
       outputs: [],

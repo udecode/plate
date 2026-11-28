@@ -152,10 +152,10 @@ const createSliceFitFrontier = (
       return left.family.priority - right.family.priority;
     }
     if (left.cost !== right.cost) return left.cost - right.cost;
+    if (left.kind !== right.kind) return left.kind === 'local' ? -1 : 1;
     if (left.family.index !== right.family.index) {
       return left.family.index - right.family.index;
     }
-    if (left.kind !== right.kind) return left.kind === 'local' ? -1 : 1;
     if (left.boundaryIndex !== right.boundaryIndex) {
       return left.boundaryIndex - right.boundaryIndex;
     }
