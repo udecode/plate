@@ -4358,10 +4358,7 @@
     },
     "source-hash:partition:standard-code-block": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:core",
-        "source-hash:partition:proxies"
-      ],
+      "dependsOn": ["source-hash:partition:core"],
       "inputs": [
         "src/features/code-block/**",
         "!src/**/*.spec.*",
@@ -8369,7 +8366,6 @@
         "source-hash:partition:details",
         "source-hash:partition:markdown",
         "source-hash:partition:math",
-        "source-hash:partition:proxies",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-link",

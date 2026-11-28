@@ -303,6 +303,7 @@ export type CompiledSchemaElement = Readonly<{
   propertyIds: ReadonlySet<string>;
   slice: Readonly<{
     endMatter: boolean;
+    plainText: boolean;
     preserveContext: boolean;
     replaceWhenCovered: boolean;
   }>;
@@ -1386,7 +1387,7 @@ const collectSchemaKeyDiagnostics = (
       if (element.slice !== undefined) {
         check(
           element.slice,
-          ['endMatter', 'preserveContext', 'replaceWhenCovered'],
+          ['endMatter', 'plainText', 'preserveContext', 'replaceWhenCovered'],
           pluginName,
           `${path}.slice`
         );
@@ -5898,6 +5899,8 @@ const compileEditorSchemaInternal = (
     }
     const preserveContext = element.input.slice?.preserveContext ?? false;
     const endMatter = element.input.slice?.endMatter ?? false;
+    const plainText = element.input.slice?.plainText ?? false;
+    const elementContent = getDefined(frozenPrograms.get(`element:${type}`));
 
     if (
       Object.hasOwn(element.input.slice ?? {}, 'endMatter') &&
@@ -5913,17 +5916,35 @@ const compileEditorSchemaInternal = (
       );
     }
 
+    if (
+      Object.hasOwn(element.input.slice ?? {}, 'plainText') &&
+      (typeof element.input.slice?.plainText !== 'boolean' ||
+        element.behavior.inline ||
+        element.behavior.void ||
+        element.behavior.atom ||
+        element.behavior.object ||
+        !elementContent?.allowsText)
+    ) {
+      compileFailure(
+        'invalid-slice-policy',
+        `Schema element "${type}" can only declare slice.plainText as a boolean on a block text element.`,
+        [element.source],
+        `${element.source.path}.slice.plainText`
+      );
+    }
+
     compiledElements.set(
       type,
       Object.freeze({
         behavior: element.behavior,
-        content: getDefined(frozenPrograms.get(`element:${type}`)),
+        content: elementContent,
         contentRoots,
         construction: Object.freeze({ materializedPropertyIds, propertyIds }),
         groups: freezeSet(memberships.get(type) ?? new Set<string>()),
         propertyIds,
         slice: Object.freeze({
           endMatter,
+          plainText,
           preserveContext,
           replaceWhenCovered:
             element.input.slice?.replaceWhenCovered ?? !preserveContext,
@@ -6007,7 +6028,7 @@ const compileEditorSchemaInternal = (
         propertyIds: sortedStrings(element.construction.propertyIds),
       },
       groups: sortedStrings(element.groups),
-      slice: contractSlicePolicy(element.slice),
+      slice: canonicalSlicePolicy(element.slice),
       ...(element.structure ? { structure: element.structure } : {}),
       type,
     })),
@@ -6497,7 +6518,10 @@ export type EditorSchemaContractElement = Readonly<{
   groups: readonly string[];
   propertyIds: readonly string[];
   slice: Readonly<
-    Omit<CompiledSchemaElement['slice'], 'endMatter'> & { endMatter?: boolean }
+    Omit<CompiledSchemaElement['slice'], 'endMatter' | 'plainText'> & {
+      endMatter?: boolean;
+      plainText?: boolean;
+    }
   >;
   structure?: EditorSchemaElementStructure;
   type: string;
@@ -7008,11 +7032,24 @@ const contractContentRoot = (
     ...(root.structure ? { structure: root.structure } : {}),
   });
 
+// Paste flattening does not change valid document trees, so omit it from the persisted canonical fingerprint.
+const canonicalSlicePolicy = ({
+  endMatter,
+  plainText: _plainText,
+  ...policy
+}: CompiledSchemaElement['slice'] | EditorSchemaContractElement['slice']) =>
+  Object.freeze({ ...policy, ...(endMatter ? { endMatter: true } : {}) });
+
 const contractSlicePolicy = ({
   endMatter,
+  plainText,
   ...policy
 }: CompiledSchemaElement['slice']) =>
-  Object.freeze({ ...policy, ...(endMatter ? { endMatter: true } : {}) });
+  Object.freeze({
+    ...policy,
+    ...(endMatter ? { endMatter: true } : {}),
+    ...(plainText ? { plainText: true } : {}),
+  });
 
 const contractElement = (
   element: CompiledSchemaElement
@@ -7254,6 +7291,8 @@ const isContractElement = (value: unknown) =>
   isRecord(value.slice) &&
   (value.slice.endMatter === undefined ||
     typeof value.slice.endMatter === 'boolean') &&
+  (value.slice.plainText === undefined ||
+    typeof value.slice.plainText === 'boolean') &&
   typeof value.slice.preserveContext === 'boolean' &&
   typeof value.slice.replaceWhenCovered === 'boolean' &&
   (value.structure === undefined ||
@@ -7509,7 +7548,7 @@ const editorSchemaContractFingerprint = (contract: EditorSchemaContract) => {
           propertyIds: sortedStrings(element.construction.propertyIds),
         },
         groups: sortedStrings(element.groups),
-        slice: element.slice,
+        slice: canonicalSlicePolicy(element.slice),
         ...(element.structure ? { structure: element.structure } : {}),
         type: element.type,
       })),
@@ -8062,6 +8101,7 @@ const restoreElement = (
     slice: Object.freeze({
       ...element.slice,
       endMatter: element.slice.endMatter ?? false,
+      plainText: element.slice.plainText ?? false,
     }),
     structure: element.structure ?? null,
   });

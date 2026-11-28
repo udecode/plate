@@ -507,6 +507,8 @@ export type SchemaElementProperties = Readonly<
 
 export type SchemaElementSlicePolicy = Readonly<{
   endMatter?: boolean;
+  /** Flatten semantic pastes inside this block to plain text. Valid only on block text elements. */
+  plainText?: boolean;
   preserveContext?: boolean;
   replaceWhenCovered?: boolean;
 }>;
@@ -656,6 +658,7 @@ export type EditorSchemaElement = Readonly<{
   propertyIds: readonly string[];
   slice: Readonly<{
     endMatter: boolean;
+    plainText: boolean;
     preserveContext: boolean;
     replaceWhenCovered: boolean;
   }>;

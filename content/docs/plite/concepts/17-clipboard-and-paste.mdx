@@ -128,7 +128,10 @@ Callback exceptions are reported to the editor's `lifecycleErrorSink` as
 `data-transfer-format` errors with the format `key`, `mimeType`, and `phase`,
 and cannot block a later format. During `accept` or `decode`, call
 `context.report({ impact: "lossy", message })` to describe conversion loss.
-Mounted paste delivers conversion diagnostics through `EditorContent.onPasteResult`.
+Mounted paste delivers conversion diagnostics through `EditorContent.onPasteResult`,
+and mounted drops report `{ kind: "data", diagnostics, inserted }` or
+`{ kind: "transfer", outcome }` through `EditorContent.onDropResult`
+(`EditableDropResult`).
 Add a mapping or format for content the current formats cannot represent. See
 [DOM](../libraries/plite-dom#datatransfer-formats) for the format
 contract.

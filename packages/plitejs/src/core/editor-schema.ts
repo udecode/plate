@@ -2093,6 +2093,7 @@ export const createEditorSchema = <V extends Value = Value>(
     getCompiledElement(element)?.slice ??
     Object.freeze({
       endMatter: false,
+      plainText: false,
       preserveContext: false,
       replaceWhenCovered: true,
     });

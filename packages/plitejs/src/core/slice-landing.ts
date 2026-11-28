@@ -6,6 +6,7 @@ import type {
   TransactionSpec,
   Value,
 } from '../interfaces/editor';
+import type { Descendant } from '../interfaces/node';
 import { NodeApi } from '../interfaces/node';
 import { getDefined } from '../internal/get-defined';
 import { ContentSlice as ContentSliceValue } from './content-slice';
@@ -24,6 +25,7 @@ import { renewCopy, type RenewedCopy } from './landed-names';
 import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
 import {
   fitSliceAtSite,
+  isPlainTextSliceFitSite,
   readAtSliceFitSite,
   resolveSliceFitSite,
   type SliceFitSite,
@@ -73,6 +75,13 @@ export const readSliceLanding = <V extends Value>(
   );
 };
 
+const getPlainTextLines = (nodes: readonly Descendant[]): string[] =>
+  nodes.some((node) => NodeApi.isText(node))
+    ? [nodes.map((node) => NodeApi.string(node)).join('')]
+    : nodes.flatMap((node) =>
+        NodeApi.isElement(node) ? getPlainTextLines(node.children) : []
+      );
+
 export const planPaste = (
   editor: Editor,
   state: EditorStateView,
@@ -83,7 +92,16 @@ export const planPaste = (
   const site = resolveSliceFitSite(editor, state, input.options);
 
   if (!site) return false;
-  const copy = renewCopy(editor, input.slice);
+
+  const incomingSlice =
+    !internal.drop &&
+    input.slice.content.length > 0 &&
+    isPlainTextSliceFitSite(editor, site)
+      ? ContentSliceValue.closed([
+          { text: getPlainTextLines(input.slice.content).join('\n') },
+        ])
+      : input.slice;
+  const copy = renewCopy(editor, incomingSlice);
   const dissolve = (slice: ContentSlice) =>
     internal.drop
       ? slice
@@ -91,10 +109,10 @@ export const planPaste = (
           slice,
           getCompiledEditorSchemaFromApi(getEditorSchema(editor))
         );
-  const source = dissolve(copy?.slice ?? input.slice);
+  const source = dissolve(copy?.slice ?? incomingSlice);
   const limited = limitSliceToLength(source, site.remainingLength);
 
-  if (limited.content.length === 0 && input.slice.content.length > 0) {
+  if (limited.content.length === 0 && incomingSlice.content.length > 0) {
     return {
       copy,
       emptyBlockReplacement: null,
@@ -109,7 +127,7 @@ export const planPaste = (
   const landed = readSliceLanding(editor, {
     intent,
     slice: limited,
-    source: copy?.slice ?? input.slice,
+    source: copy?.slice ?? incomingSlice,
     target,
   });
   const { replaceEmpty } = landed;

@@ -27,7 +27,6 @@ import {
   txLocate,
   locateAt,
 } from '../../../core';
-import { domCommands } from '../../../dom/plite-dom.internal';
 import { canPlaceBlocksAtPath, isDocumentView } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
@@ -37,12 +36,7 @@ import {
   readBlockReleases,
 } from '../../../internal/plugin/blockRelease';
 import { readVSCodeLanguage } from '../../../internal/utils/vscodeClipboard';
-import {
-  createBrowserHtmlDocument,
-  MATHML_FIRST_CHILD_DRAWN,
-  materializeHtmlAst,
-  parseHtmlAst,
-} from '../../../lib/plugins/html/htmlAst';
+import { MATHML_FIRST_CHILD_DRAWN } from '../../../lib/plugins/html/htmlAst';
 
 const CODE_LANGUAGE_CLASS_RE = /(?:^|\s)language-([^\s]+)/;
 const NON_WHITESPACE = /\S/;
@@ -220,7 +214,7 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
       contentMarks: false,
       ownsExit: true,
       properties: { language: property.string(), meta: property.string() },
-      slice: { preserveContext: true },
+      slice: { plainText: true, preserveContext: true },
     },
   },
 
@@ -798,29 +792,13 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
           const selection = state.selection();
 
           return (
-            !!selection &&
-            !!state.nodes.block({
+            !selection ||
+            !state.nodes.block({
               at: selection,
               type: context.schema.type,
             })
           );
         },
-        decode: ({ data, snapshot }) => {
-          const plainText = snapshot.getData('text/plain');
-          const parsed = parseHtmlAst(data, 'slice');
-
-          if (!parsed.ok) return null;
-          const htmlText =
-            materializeHtmlAst(parsed.ast, createBrowserHtmlDocument())
-              .textContent || '';
-          const text = plainText && plainText !== data ? plainText : htmlText;
-
-          return ContentSlice.closed([{ text }]);
-        },
-        mimeType: 'text/html',
-        priority: 200,
-      },
-      {
         decode: ({ data, snapshot }) => {
           const language = readVSCodeLanguage(snapshot);
 
@@ -838,21 +816,7 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
         priority: 200,
       },
     ],
-    commands: ({ around, handle }) => [
-      around(domCommands.insertData, ({ input, next, state }) => {
-        const text = input.getData('text/plain');
-        const isInCodeBlock =
-          state.nodes.block()?.[0].type === context.schema.type;
-        const textIsHtmlMarkup = text === input.getData('text/html');
-
-        if (isInCodeBlock && text && !textIsHtmlMarkup) {
-          return state.transaction((tx) => {
-            tx.text.insert(text);
-          });
-        }
-
-        return next();
-      }),
+    commands: ({ handle }) => [
       handle(editorCommands.delete, ({ input, state }) => {
         const selection = state.selection();
 
@@ -976,45 +940,6 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
 
         return state.transaction((tx) => {
           tx.text.insert(`\n${indent}`, { at: selection });
-        });
-      }),
-      around(editorCommands.replaceSlice, ({ input, state, next }) => {
-        const { options, slice } = input;
-        const fragment = [...slice.content];
-        const target = options?.at;
-        const currentSelection = state.selection();
-
-        if (target === undefined && !currentSelection) {
-          return next();
-        }
-
-        const at =
-          target === undefined
-            ? (currentSelection ?? undefined)
-            : NodeApi.isNode(target)
-              ? state.nodes.path(target)
-              : target;
-
-        if (target !== undefined && at === undefined) {
-          return next();
-        }
-
-        if (!state.nodes.block({ at, type: context.schema.type })) {
-          return next();
-        }
-
-        const separator = fragment.every((node) => !ElementApi.isElement(node))
-          ? ''
-          : '\n';
-        const text = fragment
-          .map((node) => NodeApi.string(node))
-          .join(separator);
-
-        return next({
-          ...input,
-          slice: ContentSlice.withContent(slice, [{ text }], {
-            open: 'closed',
-          }),
         });
       }),
     ],

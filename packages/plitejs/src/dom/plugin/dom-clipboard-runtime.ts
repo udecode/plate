@@ -939,6 +939,30 @@ export const insertDOMData = <V extends Value>(
       )
   );
 
+const isPlainTextPasteTarget = <V extends Value>(
+  state: EditorStateView<V, any>
+) => {
+  const selection = state.selection();
+
+  if (!selection || state.selection.nodes().length > 0) {
+    return false;
+  }
+
+  const startBlock = state.nodes.block({ at: RangeApi.start(selection) });
+
+  if (!startBlock) return false;
+
+  const endBlock = RangeApi.isCollapsed(selection)
+    ? startBlock
+    : state.nodes.block({ at: RangeApi.end(selection) });
+
+  return (
+    !!endBlock &&
+    PathApi.equals(startBlock[1], endBlock[1]) &&
+    state.schema.getElementSlicePolicy(startBlock[0]).plainText
+  );
+};
+
 export const createDOMDataTransactionSpec = <V extends Value>(
   editor: Editor<V, any>,
   data: DataTransfer,
@@ -946,7 +970,31 @@ export const createDOMDataTransactionSpec = <V extends Value>(
 ) => {
   const slice = readDOMFragmentData(editor as DOMEditor<V>, data);
 
-  if (!slice) return createDataTransferTransactionSpec(editor, data, { state });
+  if (!slice) {
+    if (isPlainTextPasteTarget(state)) {
+      const plainText = data.getData('text/plain');
+      const html = data.getData('text/html');
+
+      if (plainText && plainText !== html) {
+        const landing = captureSliceLanding(
+          editor,
+          () =>
+            evaluateCommandWithState(
+              editor,
+              editorCommands.replaceSlice,
+              state,
+              { slice: ContentSlice.closed([{ text: plainText }]) }
+            ).result
+        );
+
+        return recordDataTransferOutcome(editor, landing.result, {
+          leftOut: landing.lossy,
+        });
+      }
+    }
+
+    return createDataTransferTransactionSpec(editor, data, { state });
+  }
   if (slice.content.length === 0) {
     return recordDataTransferOutcome(editor, false);
   }

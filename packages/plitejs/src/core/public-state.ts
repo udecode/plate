@@ -6404,6 +6404,35 @@ export const readAtSliceFitSite = <T>(
   );
 };
 
+export const isPlainTextSliceFitSite = (
+  editor: Editor,
+  site: SliceFitSite
+): boolean => {
+  const place = readSliceFitPlace(site);
+
+  if (place.kind !== 'range' || place.bounds !== undefined) {
+    return false;
+  }
+
+  return readAtSliceFitSite(editor, site, (rootState) => {
+    const startBlock = rootState.nodes.block({
+      at: RangeApi.start(place.range),
+    });
+
+    if (!startBlock) return false;
+
+    const endBlock = RangeApi.isCollapsed(place.range)
+      ? startBlock
+      : rootState.nodes.block({ at: RangeApi.end(place.range) });
+
+    return (
+      !!endBlock &&
+      PathApi.equals(startBlock[1], endBlock[1]) &&
+      rootState.schema.getElementSlicePolicy(startBlock[0]).plainText
+    );
+  });
+};
+
 const prepareGridSliceRemoval = (
   editor: Editor,
   place: Extract<SliceFitPlace, { kind: 'range' }>

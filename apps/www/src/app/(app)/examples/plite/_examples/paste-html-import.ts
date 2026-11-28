@@ -1,5 +1,5 @@
 import { ContentSlice, type Descendant, definePlugin, schema } from 'plitejs';
-import { domCommands } from 'plitejs/dom';
+import { dataTransferFormats } from 'plitejs/dom';
 import { jsx } from 'plitejs/hyperscript';
 
 import type {
@@ -684,34 +684,36 @@ export const deserialize = (
 
 export const html = () =>
   definePlugin('pasteHtml', {
-    commands: ({ around }) => [
-      around(domCommands.insertData, ({ input, next, state }) => {
-        const innerHtml = input.getData('text/html');
+    dependencies: [
+      dataTransferFormats('pasteHtmlFormats', [
+        {
+          accept: ({ data, snapshot }) => {
+            const text = snapshot.types.includes('text/plain')
+              ? snapshot.getData('text/plain')
+              : '';
 
-        if (!innerHtml) return next();
+            // Prediction/autocorrect paste can carry plain text as identical or wrapper-only HTML.
+            return !isPlainTextClipboardHtml(data, text);
+          },
+          decode: ({ data }) => {
+            const parsed = parseExampleHtml(data);
+            const deserialized = deserialize(
+              getCommentBoundedFragmentRoot(parsed.body)
+            );
+            const fragment = (
+              Array.isArray(deserialized)
+                ? deserialized
+                : deserialized == null
+                  ? []
+                  : [deserialized]
+            ).filter(isDescendant);
 
-        const hasPlainText = Array.from(input.types).includes('text/plain');
-        const text = hasPlainText ? input.getData('text/plain') : '';
-
-        // Prediction/autocorrect paste can carry plain text as identical or wrapper-only HTML.
-        if (isPlainTextClipboardHtml(innerHtml, text)) return next();
-
-        const parsed = parseExampleHtml(innerHtml);
-        const deserialized = deserialize(
-          getCommentBoundedFragmentRoot(parsed.body)
-        );
-        const fragment = (
-          Array.isArray(deserialized)
-            ? deserialized
-            : deserialized == null
-              ? []
-              : [deserialized]
-        ).filter(isDescendant);
-
-        return state.transaction((tx) => {
-          tx.slice.replace(ContentSlice.closed(fragment));
-        });
-      }),
+            return ContentSlice.closed(fragment);
+          },
+          key: 'paste-html-example',
+          mimeType: 'text/html',
+        },
+      ]),
     ],
     schema: {
       elements: {

@@ -490,6 +490,12 @@ Editable surface for an `EditorRoot` editor.
       `impact: 'lossy'` means pasted content was left out, including content
       that did not fit where it lands when a simpler format inserted instead.
     </APIItem>
+    <APIItem name="onDropResult" type="(result: EditableDropResult) => void" optional>
+      Called once for each settled drop on the editable surface:
+      `{ kind: 'data', diagnostics, inserted }` for external drops handled by
+      the built-in formats, or `{ kind: 'transfer', outcome }` for same-editor
+      drag moves and copies.
+    </APIItem>
     <APIItem
       name="onPointerSelectionEnd"
       type="(selection: Range, context: EditableHandlerContext) => void"

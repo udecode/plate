@@ -1995,6 +1995,7 @@ export type EditorElementBehavior = Readonly<{
 
 export type EditorElementSlicePolicy = Readonly<{
   endMatter: boolean;
+  plainText: boolean;
   preserveContext: boolean;
   replaceWhenCovered: boolean;
 }>;

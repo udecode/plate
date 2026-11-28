@@ -17,6 +17,7 @@ import {
 import { getPlateRuntime } from '../../../internal/plugin/compilePlateModel';
 import { definePlugin } from '../../plugin';
 import { createPlatePluginPortal } from '../../plugin/createPluginContext.internal';
+import { DOMPlugin } from '../dom/DOMPlugin';
 import {
   createInputRuleDecline,
   createInputRuleContinuation,
@@ -312,7 +313,15 @@ export const InputRulesPlugin = definePlugin('inputRules', {
 
         const firstRule = rules[0];
 
-        if (!firstRule || isInputRuleVetoed(editor, state)) return next();
+        if (
+          !firstRule ||
+          isInputRuleVetoed(editor, state) ||
+          (editor.plugin(DOMPlugin).installed &&
+            editor.plugin(DOMPlugin).api.clipboard.readSlice(input).kind ===
+              'slice')
+        ) {
+          return next();
+        }
 
         const dataTypes = new Set(input.types);
         const selectionContext = createSelectionContext({ state });

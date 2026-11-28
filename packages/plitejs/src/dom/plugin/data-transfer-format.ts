@@ -135,7 +135,8 @@ export type DataTransferDecodeContext<V extends Value = Value> = Readonly<{
   /**
    * Report a conversion diagnostic while `accept` or `decode` runs. A mounted
    * paste delivers the inserted payload's reports, plus loss from earlier
-   * payloads that it cannot account for, through `Editable.onPasteResult`.
+   * payloads that it cannot account for, through `EditorContent.onPasteResult`
+   * (or `EditorContent.onDropResult` for external drops).
    */
   report: (diagnostic: DataTransferDiagnostic) => void;
   /** Immutable snapshot of every incoming host MIME type and file. */

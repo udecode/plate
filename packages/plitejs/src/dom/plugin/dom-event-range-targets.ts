@@ -1,4 +1,11 @@
-import { type Node, NodeApi, type Path, type Range, type Value } from '../..';
+import {
+  type Descendant,
+  type Node,
+  NodeApi,
+  type Path,
+  type Range,
+  type Value,
+} from '../..';
 import {
   above as editorAbove,
   after as editorAfter,
@@ -26,10 +33,29 @@ export const eventCarriesBlockFragment = <V extends Value>(
 
   const slice = readDOMFragmentData(editor, data);
 
-  return (
-    slice?.content.some(
-      (node) => NodeApi.isElement(node) && !editorIsInline(editor, node)
-    ) ?? false
+  if (!slice || slice.content.length === 0) {
+    return false;
+  }
+
+  let nodes: readonly Descendant[] = slice.content;
+  const sharedOpen = Math.min(slice.openStart, slice.openEnd);
+
+  for (let depth = 0; depth < sharedOpen; depth += 1) {
+    if (nodes.length !== 1) {
+      break;
+    }
+
+    const only = nodes[0];
+
+    if (!NodeApi.isElement(only) || editorIsInline(editor, only)) {
+      break;
+    }
+
+    nodes = only.children;
+  }
+
+  return nodes.some(
+    (node) => NodeApi.isElement(node) && !editorIsInline(editor, node)
   );
 };
 

@@ -9,6 +9,7 @@ import {
   SelectionApi,
   TextApi,
 } from '../..';
+import { withAuthoredUpdateView } from '../../core/authored-runtime';
 import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import { endCutSession } from '../../core/moved-anchors';
 import { hasNonWritableAt } from '../../core/non-writable';
@@ -72,17 +73,21 @@ import { resolvePlacedDropPoint } from './placed-drag';
 import { writeProjectedViewSelectionClipboardData } from './projected-clipboard';
 import { resolveProjectedSelectionTarget } from './projected-selection-target';
 import {
-  hasPath as editorHasPath,
-  void as editorVoid,
-  isInline as editorIsInline,
   above as editorAbove,
-  isVoid as editorIsVoid,
-  point as editorPoint,
+  applyTransactionSpec,
   before as editorBefore,
-  range as editorRange,
+  continueTransactionSpecOrDiscardPrefix,
   editorCommands,
+  evaluateCommand,
+  getEditorRuntimeOwner,
   getSelection as getEditorSelection,
   getSelectionDOMRange,
+  hasPath as editorHasPath,
+  isInline as editorIsInline,
+  isVoid as editorIsVoid,
+  point as editorPoint,
+  range as editorRange,
+  void as editorVoid,
 } from './runtime-editor-api';
 import { readRuntimeNode } from './runtime-live-state';
 import {
@@ -1095,16 +1100,46 @@ export const applyEditableDrop = ({
       : ReactEditor.resolveEventRange(editor, event);
 
     if (!range) return clipboardResult({ command: null });
+    if (hasNonWritableAt(editor, range, { includeReadOnly: false })) {
+      return clipboardResult({ command: null });
+    }
 
     const data = event.dataTransfer;
     const command: EditableCommand = { data, kind: 'insert-data' };
+    const runtimeEditor = getEditorRuntimeOwner(editor);
+    const committed = runDrop(() => {
+      const spec = withAuthoredUpdateView(editor, editor, () =>
+        editor.read((state) => {
+          const prefix = state.transaction((tx) => {
+            tx.selection.set(range);
+          });
 
-    runDrop(() => {
-      editor.update((tx) => {
-        tx.selection.set(range);
-        tx.command(domCommands.insertData, data);
+          return continueTransactionSpecOrDiscardPrefix(
+            runtimeEditor,
+            prefix,
+            () => evaluateCommand(editor, domCommands.insertData, data).result
+          );
+        })
+      );
+
+      if (
+        !spec ||
+        (spec.changes.empty &&
+          spec.effects.length === 0 &&
+          spec.annotations.length === 0)
+      ) {
+        return false;
+      }
+
+      return editor.update((tx) => {
+        if (!spec.changes.empty) tx.tags.add('semantic-command');
+        applyTransactionSpec(runtimeEditor, spec);
+
+        return !spec.changes.empty;
       });
     });
+
+    if (!committed) return clipboardResult({ command: null });
 
     return clipboardResult({
       command,

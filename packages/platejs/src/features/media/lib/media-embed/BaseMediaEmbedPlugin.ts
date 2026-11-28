@@ -22,7 +22,6 @@ import {
   encodeUrlInput,
   isStoredUrl,
 } from '../../../../internal/utils/urlPolicy';
-import { DOMPlugin } from '../../../../lib/plugins/dom/DOMPlugin';
 import {
   defineMediaPlugin,
   mediaElementProperties,
@@ -480,7 +479,7 @@ const pasteAutoEmbedRule = (
   defineInputRule(BaseMediaEmbedPlugin, {
     ...options,
     target: 'insertData',
-    resolve: ({ data, editor, text }) => {
+    resolve: ({ editor, text }) => {
       const link = text ? readPastedLink(text) : undefined;
       const selection = editor.read.selection();
       const view = getActiveCommandEditor();
@@ -510,8 +509,7 @@ const pasteAutoEmbedRule = (
       if (
         !block ||
         !isBareBlock(block[0], paragraphType) ||
-        bareLineText(block[0].children, linkType) !== '' ||
-        editor.plugin(DOMPlugin).api.clipboard.readSlice(data).kind === 'slice'
+        bareLineText(block[0].children, linkType) !== ''
       ) {
         return undefined;
       }

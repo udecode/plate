@@ -324,13 +324,18 @@ media 只保留 fallback content。没有可插入内容时，HTML format 仍会
 plain text 并不能恢复 HTML 丢失的内容。
 
 只会调用接收 paste 的 editor surface，且仅在其仍挂载时调用。`onPaste` 或
-`domCommands.insertData` handler 不经内置 format 处理 paste 时、drop 时，以及单独
+`domCommands.insertData` handler 不经内置 format 处理 paste 时、drop 时（drop 通过 `onDropResult` 报告），以及单独
 调用 `editor.api.dom.clipboard.insertData`（内容插入时返回 `true`，没有插入内容时返回 `false`，编辑器拒绝 update 时返回 `undefined`）时都不会调用
 `onPasteResult`。在 paste 期间通过 `insertData` 插入的 `onPaste` handler 会收到该次
 插入的结果。
 
-Plate 和 Registry `Editor` 默认不显示 paste 结果 UI。仅当应用能够解释损失或提供有用
-的恢复操作时，才添加 `onPasteResult`。
+对于 drop，`EditorContent` 会用 `EditableDropResult` 调用 `onDropResult`：
+
+- `{ kind: 'data', diagnostics, inserted }`：由内置数据 format 处理的外部 drop（形状与 `onPasteResult` 一致）。当目标可写但 drop 被拒绝或未插入任何内容时，选区保持不变且 `inserted` 为 `false`。
+- `{ kind: 'transfer', outcome }`：通过 Plate transfer 结算的同编辑器拖拽移动或复制。
+
+Plate 和 Registry `Editor` 默认不显示 paste 或 drop 结果 UI。仅当应用能够解释损失或提供有用
+的恢复操作时，才添加 `onPasteResult` 或 `onDropResult`。
 
 Paste 结果不会指明处理 paste 的 format。某个 source 持续丢失内容时，添加缺失的
 mapping：在所属 plugin 的 `formats` 中添加 HTML rule，或为该 MIME type 添加

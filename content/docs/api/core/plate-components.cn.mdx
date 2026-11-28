@@ -349,6 +349,11 @@ export function FigureElement({
       `{ impact, message }` 报告；`impact: 'lossy'` 表示粘贴内容被遗漏，
       包括因放不下而由更简单的 format 插入时遗漏的内容。
     </APIItem>
+    <APIItem name="onDropResult" type="(result: EditableDropResult) => void" optional>
+      可编辑区域上每次 drop 结算后调用一次：内置 format 处理的外部 drop 收到
+      `{ kind: 'data', diagnostics, inserted }`，同编辑器拖拽移动或复制收到
+      `{ kind: 'transfer', outcome }`。
+    </APIItem>
     <APIItem
       name="onPointerSelectionEnd"
       type="(selection: Range, context: EditableHandlerContext) => void"
