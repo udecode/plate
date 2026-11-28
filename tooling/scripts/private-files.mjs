@@ -387,6 +387,64 @@ export const showAt = (root, rev, file, { pair = pairedCommit } = {}) => {
   return privateGit(root, ['show', `${paired}:${file}`]);
 };
 
+const BATCH_OBJECT = /^[0-9a-f]{40,64} (\S+) (\d+)$/u;
+
+const batchBlobs = (root, rev, files, { side = false } = {}) => {
+  const contents = new Map();
+  if (files.length === 0) return contents;
+  const args = side
+    ? [
+        `--git-dir=${path.join(root, PRIVATE_DIR)}`,
+        `--work-tree=${root}`,
+        'cat-file',
+        '--batch',
+      ]
+    : ['cat-file', '--batch'];
+  const result = spawnSync('git', args, {
+    cwd: root,
+    env: inherited,
+    input: `${files.map((file) => `${rev}:${file}`).join('\n')}\n`,
+    maxBuffer: 1024 * 1024 * 256,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `git cat-file --batch failed: ${result.stderr.toString('utf-8').trim()}`
+    );
+  }
+  const buf = result.stdout;
+  let offset = 0;
+  for (const file of files) {
+    const nl = buf.indexOf(0x0a, offset);
+    if (nl === -1) break;
+    const header = buf.subarray(offset, nl).toString('utf-8');
+    offset = nl + 1;
+    const match = BATCH_OBJECT.exec(header);
+    if (!match) continue;
+    const size = Number(match[2]);
+    if (match[1] === 'blob') {
+      contents.set(file, buf.subarray(offset, offset + size).toString('utf-8'));
+    }
+    offset += size + 1;
+  }
+  return contents;
+};
+
+/** UTF-8 contents of each file that exists as a blob at `rev`, read from whichever repository tracks it. */
+export const readFilesAt = (root, rev, files, { pair = pairedCommit } = {}) => {
+  const unique = [...new Set(files)];
+  if (unique.length === 0) return new Map();
+  const paired = isSplit(root) ? pair(root, rev) : null;
+  if (!paired) return batchBlobs(root, rev, unique);
+  const hidden = privatePaths(root, unique);
+  const own = unique.filter((file) => !hidden.has(file));
+  const side = unique.filter((file) => hidden.has(file));
+  return new Map([
+    ...batchBlobs(root, rev, own),
+    ...batchBlobs(root, paired, side, { side: true }),
+  ]);
+};
+
 /**
  * The `{ rev, file }` pairs whose file exists at rev, each read from
  * whichever repository tracks the file, as `${rev}:${file}` keys.

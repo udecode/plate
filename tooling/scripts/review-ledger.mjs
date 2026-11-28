@@ -6,9 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 import { landed, stateOf, waitsOnOwner } from '../../.agents/pstack/status.mjs';
 import {
+  filesAt,
   grepFiles,
   isSplit,
+  pairedCommit,
   privateGit,
+  readFilesAt,
+  showAt,
   trackedFiles,
   UPSTREAM,
 } from './private-files.mjs';
@@ -105,14 +109,19 @@ function visibleTree(root) {
 const entryOf = (tree, path) =>
   path.endsWith('/') || !tree.isListedDirectory(path) ? path : `${path}/`;
 
-function readJson(root, path, warnings, fallback = null) {
-  if (!existsSync(join(root, path))) return fallback;
+function parseJson(path, text, warnings, fallback = null) {
+  if (text === undefined) return fallback;
   try {
-    return JSON.parse(read(root, path));
+    return JSON.parse(text);
   } catch (error) {
     warnings?.push(`${path}: ${error.message.split('\n')[0]}`);
     return fallback;
   }
+}
+
+function readJson(root, path, warnings, fallback = null) {
+  if (!existsSync(join(root, path))) return fallback;
+  return parseJson(path, read(root, path), warnings, fallback);
 }
 
 function jsonFiles(root, directory) {
@@ -121,6 +130,19 @@ function jsonFiles(root, directory) {
     .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
     .sort()
     .map((name) => `${directory}/${name}`);
+}
+
+function directJsonFiles(paths, directory) {
+  const prefix = `${directory}/`;
+  return paths
+    .filter((file) => {
+      if (!file.startsWith(prefix)) return false;
+      const name = file.slice(prefix.length);
+      return (
+        !name.includes('/') && name.endsWith('.json') && !name.startsWith('.')
+      );
+    })
+    .sort();
 }
 
 const scopeArrayKeys = [
@@ -143,13 +165,46 @@ function scopeShape(scope) {
 /**
  * Reads scopes, groups, review pages and legacy review records. Malformed scope
  * or group files become warnings so readers keep working while `check` reports
- * them.
+ * them. Pass `{ rev }` to read committed state at a udecode/plate ref (and its
+ * paired plate-private commit when split) instead of the working tree.
  */
-export function loadLedger(root) {
+export function loadLedger(root, { rev } = {}) {
   const warnings = [];
+  const listedAt = rev ? filesAt(root, rev, [scopesDir, recordsDir]) : null;
+  const scopePaths = rev
+    ? directJsonFiles(listedAt, scopesDir)
+    : jsonFiles(root, scopesDir);
+  const recordPaths = rev
+    ? directJsonFiles(listedAt, recordsDir)
+    : jsonFiles(root, recordsDir);
+  const pagePaths = [
+    ...new Set(
+      grepFiles(
+        root,
+        ['-l', '-E', '^verdict:'],
+        ['docs/plans/*.md'],
+        rev ? { rev } : undefined
+      )
+        .split('\n')
+        .filter(Boolean)
+    ),
+  ];
+  const blobs = rev
+    ? readFilesAt(root, rev, [
+        ...scopePaths,
+        groupsPath,
+        ...recordPaths,
+        ...pagePaths,
+      ])
+    : null;
+  const getJson = (path, target, fallback = null) =>
+    rev
+      ? parseJson(path, blobs.get(path), target, fallback)
+      : readJson(root, path, target, fallback);
+  const getText = (path) => (rev ? blobs.get(path) : read(root, path));
   const scopes = new Map();
-  for (const path of jsonFiles(root, scopesDir)) {
-    const scope = readJson(root, path, warnings);
+  for (const path of scopePaths) {
+    const scope = getJson(path, warnings);
     if (!scope) continue;
     const problem = scopeShape(scope);
     if (problem) {
@@ -162,7 +217,7 @@ export function loadLedger(root) {
     }
     scopes.set(scope.id, scope);
   }
-  const groupFile = readJson(root, groupsPath, warnings, {});
+  const groupFile = getJson(groupsPath, warnings, {});
   const groups = new Map();
   if (isObject(groupFile)) {
     for (const [id, group] of Object.entries(groupFile)) {
@@ -177,8 +232,8 @@ export function loadLedger(root) {
     if (!reviews.has(scopeId)) reviews.set(scopeId, []);
     reviews.get(scopeId).push(entry);
   };
-  for (const path of jsonFiles(root, recordsDir)) {
-    const raw = readJson(root, path);
+  for (const path of recordPaths) {
+    const raw = getJson(path);
     if (
       !isObject(raw) ||
       !['review', 'historical'].includes(raw.kind) ||
@@ -204,14 +259,10 @@ export function loadLedger(root) {
     });
   }
   const pages = new Map();
-  for (const path of grepFiles(
-    root,
-    ['-l', '-E', '^verdict:'],
-    ['docs/plans/*.md']
-  )
-    .split('\n')
-    .filter(Boolean)) {
-    const page = pageOf(path, read(root, path));
+  for (const path of pagePaths) {
+    const text = getText(path);
+    if (text === undefined) continue;
+    const page = pageOf(path, text);
     if (page) pages.set(page.id, page);
   }
   for (const page of pages.values()) {
@@ -315,8 +366,7 @@ export function adoptionOf(_ledger, review, plans) {
     : null;
 }
 
-export function associationOf(root, _ledger, path) {
-  const text = read(root, path);
+function associationFromText(path, text) {
   const meta = documentMetadata(text);
   if (
     !['review_scopes', 'review_basis', 'work_kind'].some((key) =>
@@ -335,11 +385,35 @@ export function associationOf(root, _ledger, path) {
   };
 }
 
+export function associationOf(root, _ledger, path) {
+  return associationFromText(path, read(root, path));
+}
+
 /** Plans under `docs/plans/*.md` that declare `review_scopes` front matter. */
-export function plansOf(root, ledger) {
-  return grepFiles(root, ['-l', '-E', '^review_scopes:'], ['docs/plans/*.md'])
-    .split('\n')
-    .filter((path) => path && existsSync(join(root, path)))
+export function plansOf(root, ledger, { rev } = {}) {
+  const paths = [
+    ...new Set(
+      grepFiles(
+        root,
+        ['-l', '-E', '^review_scopes:'],
+        ['docs/plans/*.md'],
+        rev ? { rev } : undefined
+      )
+        .split('\n')
+        .filter(Boolean)
+    ),
+  ];
+  if (rev) {
+    const blobs = readFilesAt(root, rev, paths);
+    return paths
+      .map((path) =>
+        blobs.has(path) ? associationFromText(path, blobs.get(path)) : null
+      )
+      .filter(Boolean)
+      .sort((a, b) => b.path.localeCompare(a.path));
+  }
+  return paths
+    .filter((path) => existsSync(join(root, path)))
     .map((path) => associationOf(root, ledger, path))
     .filter(Boolean)
     .sort((a, b) => b.path.localeCompare(a.path));
@@ -894,31 +968,37 @@ const DEFAULT_TIERS = [
 ];
 
 /** Returns the newest commit or decision-log timestamp (ms) for a plan path, or null. */
-export function planActiveAt(root, given) {
+export function planActiveAt(root, given, { rev } = {}) {
   const plan = isAbsolute(given) ? relative(root, given) : given;
   const log = plan.replace(/\.md$/u, '.decisions.tsv');
   const paths = [plan, log];
   const ref =
-    readJson(root, '.agents/pstack.json', null, {})?.delivery === 'trunk'
+    rev ??
+    (readJson(root, '.agents/pstack.json', null, {})?.delivery === 'trunk'
       ? UPSTREAM
-      : 'HEAD';
+      : 'HEAD');
   const commitMs = (out) => Number(out?.trim() || 0) * 1000 || 0;
   const pub = commitMs(
     git(root, ['log', '-1', '--format=%ct', ref, '--', ...paths])
   );
-  const priv = isSplit(root)
+  const privRef = isSplit(root) ? (rev ? pairedCommit(root, rev) : ref) : null;
+  const priv = privRef
     ? commitMs(
-        privateGit(root, ['log', '-1', '--format=%ct', ref, '--', ...paths])
+        privateGit(root, ['log', '-1', '--format=%ct', privRef, '--', ...paths])
           .stdout
       )
     : 0;
-  const logPath = join(root, log);
-  const rowAt = existsSync(logPath)
-    ? Date.parse(
-        (
-          readFileSync(logPath, 'utf-8').trimEnd().split('\n').at(-1) ?? ''
-        ).split('\t')[0]
-      ) || 0
+  let logText = null;
+  if (rev) {
+    const shown = showAt(root, rev, log);
+    if (shown.status === 0) logText = shown.stdout;
+  } else {
+    const logPath = join(root, log);
+    if (existsSync(logPath)) logText = readFileSync(logPath, 'utf-8');
+  }
+  const rowAt = logText
+    ? Date.parse((logText.trimEnd().split('\n').at(-1) ?? '').split('\t')[0]) ||
+      0
     : 0;
   return Math.max(0, pub, priv, rowAt) || null;
 }

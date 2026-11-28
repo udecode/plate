@@ -331,9 +331,10 @@ async function reworkOf(fix) {
   return { product, reworked: new Map(Object.entries(reworked)) };
 }
 
-const ledger = loadLedger(root);
-const plans = plansOf(root, ledger);
-const activeAt = (planPath) => planActiveAt(root, planPath);
+const ledger = loadLedger(root, { rev: values.ref });
+const plans = plansOf(root, ledger, { rev: values.ref });
+const activeAt = (planPath) =>
+  planActiveAt(root, planPath, { rev: values.ref });
 const closestScopes = (file) => {
   const parts = file.split('/');
   for (let depth = parts.length; depth > 0; depth--) {
