@@ -3,7 +3,7 @@ title: Version History
 description: Save document revisions, compare them, and restore one.
 ---
 
-This example saves snapshots of the editor's document as revisions. Edit the text, save a revision to compare it with the previous one, or restore any saved revision.
+This example saves snapshots of the editor's document as revisions. Edit the document to compare it live against any saved revision side by side, or restore a saved revision in one undoable step.
 
 For application revision previews and restores with comments, see [Comments and versions](/docs/comment#document-history-and-versions).
 
@@ -19,13 +19,14 @@ For application revision previews and restores with comments, see [Comments and 
 
 - `editor.read.value()` captures the complete document as one revision.
 - `tx.value.replace(revision)` restores a saved revision as one undoable update.
-- `compare(...)` from `platejs/diff` compares two immutable saved revisions without changing the editor.
-- The copied `Diff` component shows comparison groups, effects, filters, and navigation.
-- The copied `BasicMarksKit` provides rich-text marks for the editable document.
+- `compare(...)` from `platejs/diff` compares the selected revision against the current document without changing the editor.
+- `AuthoredPlugin.api.proposeComparison(...)` renders the comparison as an inline rich-text diff in a read-only preview editor.
+- The copied `Diff` component inspects comparison groups, effects, filters, and navigation.
+- The copied `BasicMarksKit` provides rich-text marks for the editable document and previews.
 
 ## Compare saved revisions
 
-The demo captures an initial snapshot. Edit the document and select **Save revision** to compare the two latest snapshots. Saving another revision starts a new comparison and cancels the obsolete one. The comparison is read-only. To turn a validated comparison into a pending proposal, call [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision).
+The demo captures an initial snapshot as Revision 1. Edit the document or select **Save revision** to add another snapshot, then pick any saved revision from **Revision to compare**. The left pane shows the selected revision and the right pane renders the inline diff against the current document through [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision). Expand **Inspect structured diff** to browse each comparison group and effect in `Diff`.
 
 ## Restore a revision
 

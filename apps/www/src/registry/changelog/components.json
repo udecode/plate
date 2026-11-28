@@ -412,6 +412,7 @@
     ],
     "diff": [
       "2026-11-28-diff-two-way-only",
+      "2026-11-28-version-history-inline-diff",
       "2026-11-27-diff-and-cursor-colors",
       "2026-11-23-fix-diff-paragraph-text",
       "2026-11-20-fix-reduced-motion-scroll",
@@ -420,6 +421,7 @@
     ],
     "version-history-demo": [
       "2026-11-28-diff-two-way-only",
+      "2026-11-28-version-history-inline-diff",
       "2026-11-27-diff-and-cursor-colors",
       "2026-11-27-fix-base-and-phosphor-installs",
       "2026-10-13-suggestions-review-tree",

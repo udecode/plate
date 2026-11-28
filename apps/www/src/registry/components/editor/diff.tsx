@@ -137,6 +137,27 @@ function EffectDetails({
   locale?: string;
 }) {
   if (effect.kind === 'text') {
+    if (effect.beforeText.length === 0) {
+      return (
+        <TextSide
+          granularity={granularity}
+          locale={locale}
+          side="after"
+          text={effect.afterText}
+        />
+      );
+    }
+    if (effect.afterText.length === 0) {
+      return (
+        <TextSide
+          granularity={granularity}
+          locale={locale}
+          side="before"
+          text={effect.beforeText}
+        />
+      );
+    }
+
     return (
       <div className="grid gap-2 sm:grid-cols-2">
         <TextSide
@@ -332,6 +353,8 @@ export function Diff({
     });
   };
 
+  const selectable = onSelectionChange !== undefined;
+
   return (
     <section
       aria-label="Document comparison"
@@ -398,28 +421,32 @@ export function Diff({
           >
             Next
           </Button>
-          <Button
-            aria-label="Select filtered comparison groups"
-            disabled={visibleChanges.length === 0}
-            onClick={() =>
-              publishPicks(
-                new Set([...picks, ...visibleChanges.map(({ id }) => id)])
-              )
-            }
-            size="sm"
-            variant="outline"
-          >
-            Select filtered
-          </Button>
-          <Button
-            aria-label="Clear comparison group selection"
-            disabled={selectedChangeIds.size === 0}
-            onClick={() => publishPicks(new Set())}
-            size="sm"
-            variant="outline"
-          >
-            Clear
-          </Button>
+          {selectable && (
+            <>
+              <Button
+                aria-label="Select filtered comparison groups"
+                disabled={visibleChanges.length === 0}
+                onClick={() =>
+                  publishPicks(
+                    new Set([...picks, ...visibleChanges.map(({ id }) => id)])
+                  )
+                }
+                size="sm"
+                variant="outline"
+              >
+                Select filtered
+              </Button>
+              <Button
+                aria-label="Clear comparison group selection"
+                disabled={selectedChangeIds.size === 0}
+                onClick={() => publishPicks(new Set())}
+                size="sm"
+                variant="outline"
+              >
+                Clear
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
@@ -470,16 +497,18 @@ export function Diff({
               >
                 <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-medium">
-                    <input
-                      aria-label={`Select change ${index + 1}`}
-                      checked={selectedChangeIds.has(change.id)}
-                      onChange={(event) =>
-                        event.target.checked
-                          ? publishPicks(new Set([...picks, change.id]))
-                          : uncheck(change.id)
-                      }
-                      type="checkbox"
-                    />
+                    {selectable && (
+                      <input
+                        aria-label={`Select change ${index + 1}`}
+                        checked={selectedChangeIds.has(change.id)}
+                        onChange={(event) =>
+                          event.target.checked
+                            ? publishPicks(new Set([...picks, change.id]))
+                            : uncheck(change.id)
+                        }
+                        type="checkbox"
+                      />
+                    )}
                     <button
                       onClick={() => setSelectedChangeId(change.id)}
                       type="button"

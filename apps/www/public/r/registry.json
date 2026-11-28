@@ -5750,7 +5750,9 @@
       "registryDependencies": [
         "https://platejs.org/r/basic-marks.json",
         "https://platejs.org/r/diff.json",
-        "button"
+        "https://platejs.org/r/diff-colors.json",
+        "button",
+        "native-select"
       ],
       "files": [
         {

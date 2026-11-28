@@ -1,5 +1,5 @@
 {
-  "generation": "e23e55a684d1c0d464b4359c6aed40651435bb7e957e294436ce0734637a692f",
+  "generation": "bdc9a3b66420053b7b59f8453332fcf6288d9cc458ed6dc8951af2988908976a",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5813,7 +5813,9 @@
           "registryDependencies": [
             "@plate/basic-marks",
             "@plate/diff",
-            "button"
+            "@plate/diff-colors",
+            "button",
+            "native-select"
           ]
         },
         {
@@ -13974,7 +13976,9 @@
           "registryDependencies": [
             "@plate/basic-marks",
             "@plate/diff",
-            "button"
+            "@plate/diff-colors",
+            "button",
+            "native-select"
           ]
         },
         {
