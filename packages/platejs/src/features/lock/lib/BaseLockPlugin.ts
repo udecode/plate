@@ -33,13 +33,13 @@ import {
   claimsHistoryReplay,
   EditorRefusalError,
   getEditorCommitSnapshot,
-  getEditorRuntimeOwner,
   getPluginContributions,
   MAIN_ROOT_KEY,
   nonWritableContent,
   nonWritableRoot,
   publishEditorRefusal,
   readCommitRootIndex,
+  readShownDocument,
   registerEditorTransactionGuard,
   resolveLocationRoot,
   skipHistoryIfOnlyProperties,
@@ -113,7 +113,10 @@ export const lockWriteExemption = definePluginPoint<LockWriteExemption>(
 
 const EMPTY_ROOT_SET: ReadonlySet<RootKey> = new Set();
 
-const LOCK_ROOT_CACHE = new WeakMap<object, ReadonlySet<RootKey>>();
+const LOCK_ROOT_CACHE = new WeakMap<
+  EditorDocumentValue,
+  ReadonlySet<RootKey>
+>();
 
 const isOwnLockedElement = (node: unknown): boolean =>
   ElementApi.isElement(node) && node.locked === true;
@@ -335,24 +338,26 @@ const computeLockedRootsFromValue = (
   return lockedRoots;
 };
 
+const readLockDocumentValue = (editor: AnyEditor): EditorDocumentValue =>
+  readShownDocument(editor) ?? editor.read.value();
+
 const getLockedRoots = (
   editor: AnyEditor,
   committedValue?: EditorDocumentValue
 ): ReadonlySet<RootKey> => {
-  const value = committedValue ?? editor.read.value();
+  const value = committedValue ?? readLockDocumentValue(editor);
 
   if (!value.roots || Object.keys(value.roots).length === 0) {
     return EMPTY_ROOT_SET;
   }
 
-  const owner = getEditorRuntimeOwner(editor);
-  const cached = LOCK_ROOT_CACHE.get(owner);
+  const cached = LOCK_ROOT_CACHE.get(value);
 
   if (cached) return cached;
 
   const lockedRoots = computeLockedRootsFromValue(value);
 
-  LOCK_ROOT_CACHE.set(owner, lockedRoots);
+  LOCK_ROOT_CACHE.set(value, lockedRoots);
 
   return lockedRoots;
 };
@@ -400,7 +405,7 @@ const resolveBlockEntries = (
     }
 
     const found = findBlockInRoot(
-      editor.read.value(),
+      readLockDocumentValue(editor),
       resolveLocationRoot(editor, at),
       path,
       isBlock
@@ -413,7 +418,7 @@ const resolveBlockEntries = (
     const selectedNodes = editor.read.selection.nodes();
 
     if (selectedNodes.length > 0) {
-      const value = editor.read.value();
+      const value = readLockDocumentValue(editor);
       const root = resolveTargetRoot(editor, undefined);
       const results: Array<readonly [Element, Path]> = [];
 
@@ -436,7 +441,7 @@ const resolveBlockEntries = (
   if (!targetLocation) return [];
 
   if (SelectionApi.isNode(targetLocation)) {
-    const value = editor.read.value();
+    const value = readLockDocumentValue(editor);
     const root = resolveTargetRoot(editor, targetLocation);
     const results: Array<readonly [Element, Path]> = [];
 
@@ -490,7 +495,7 @@ const isTransferRefusalFromLock = (
   editor: AnyEditor,
   refusal: Readonly<{ path: Path; root: RootKey }>
 ): boolean => {
-  const value = editor.read.value();
+  const value = readLockDocumentValue(editor);
 
   if (isRootLocked(editor, refusal.root, value)) return true;
   if (hasLockedElementAtOrAbovePath(value, refusal.root, refusal.path)) {
@@ -807,13 +812,13 @@ export const BaseLockPlugin = definePlugin('lock', {
       return false;
     }),
     transferVeto.of((input, editor) => {
-      const value = editor.read.value();
+      const value = readLockDocumentValue(editor);
       const targetRoot = editor.read.view.root() ?? MAIN_ROOT_KEY;
 
       if (isRootLocked(editor, targetRoot, value)) return true;
 
       if (input.intent === 'move' && input.payload.kind === 'nodes') {
-        const sourceValue = input.from.read.value();
+        const sourceValue = readLockDocumentValue(input.from);
         const sourceRoot = input.from.read.view.root() ?? MAIN_ROOT_KEY;
 
         if (isRootLocked(input.from, sourceRoot, sourceValue)) return true;
@@ -883,24 +888,6 @@ export const BaseLockPlugin = definePlugin('lock', {
         match: [{ attributes: { 'data-locked': 'true' } }],
       },
     }),
-  on: {
-    commit: ({ commit, editor }) => {
-      const owner = getEditorRuntimeOwner(editor);
-
-      if (!LOCK_ROOT_CACHE.has(owner)) return;
-
-      if (
-        commit.changed.hasAny('replace') ||
-        commit.changed.hasAny('root-order') ||
-        commit.changes.createRoots.size > 0 ||
-        commit.changes.deleteRoots.size > 0 ||
-        commit.changed.hasAny('properties') ||
-        commit.changed.hasAny('structure')
-      ) {
-        LOCK_ROOT_CACHE.delete(owner);
-      }
-    },
-  },
   read: ({ editor }) => ({
     /**
      * Return `true` when `at` (a location, node key, node key list, or the
@@ -910,7 +897,7 @@ export const BaseLockPlugin = definePlugin('lock', {
     containsLocked: (
       at?: Location | NodeKey | NodeSelection | readonly NodeKey[]
     ): boolean => {
-      const value = editor.read.value();
+      const value = readLockDocumentValue(editor);
 
       if (Array.isArray(at)) {
         if (at.length === 0) return false;
@@ -960,7 +947,7 @@ export const BaseLockPlugin = definePlugin('lock', {
      * or a locked `childRoots` owner.
      */
     isLocked: (at?: Location | NodeKey | NodeSelection): boolean => {
-      const value = editor.read.value();
+      const value = readLockDocumentValue(editor);
       const root = resolveTargetRoot(editor, at);
 
       if (isRootLocked(editor, root, value)) return true;
