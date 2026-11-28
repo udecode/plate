@@ -230,7 +230,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         applyListCommit(editor, commit);
       },
     },
-    read: ({ state }) => ({
+    read: ({ editor: readEditor, state }) => ({
       /**
        * Number shown for a numbered list item: its `listRestart`, or its count in
        * its list at its level, opened at its `listStart`, its level's `listLevels`
@@ -244,7 +244,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
 
         if (!entry) return undefined;
 
-        return readListOrdinal(editor, state, entry[0], entry[1]);
+        return readListOrdinal(readEditor, state, entry[0], entry[1]);
       },
       isActive: ({
         style,

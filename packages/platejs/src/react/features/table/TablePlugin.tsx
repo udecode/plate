@@ -11,6 +11,7 @@ import {
   TextApi,
 } from '../../../core';
 import { getSelection } from '../../../dom/plite-dom.internal';
+import { readShownPreview } from '../../../facade';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
@@ -29,7 +30,6 @@ import { failInvariant } from '../../../internal/failInvariant';
 import {
   type Editor,
   toReactPlugin,
-  useEditor,
   useIsomorphicLayoutEffect,
   useModelEditor,
 } from '../../core';
@@ -287,6 +287,7 @@ export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin, {
 
 type TableSelectionHostState = Readonly<{
   anchorKey: NodeKey | null;
+  isPreview: boolean;
   ownsSelection: boolean;
   selectedKeys: readonly NodeKey[];
 }>;
@@ -309,21 +310,24 @@ const hasSameTableSelectionHostState = (
   (!!nextValue &&
     !!previousValue &&
     nextValue.anchorKey === previousValue.anchorKey &&
+    nextValue.isPreview === previousValue.isPreview &&
     nextValue.ownsSelection === previousValue.ownsSelection &&
     hasSameKeys(nextValue.selectedKeys, previousValue.selectedKeys));
 
 const readTableSelectionHostState = (
   editor: Editor
 ): TableSelectionHostState => {
+  const isPreview = readShownPreview(editor) !== undefined;
   const ownsSelection = editor.read.selection() !== null;
   const view = readInternalSelection(editor);
 
   if (!view?.selectsCells) {
-    return { anchorKey: null, ownsSelection, selectedKeys: [] };
+    return { anchorKey: null, isPreview, ownsSelection, selectedKeys: [] };
   }
 
   return {
     anchorKey: view.cellKeys[view.anchors.indexOf(view.anchor)] ?? null,
+    isPreview,
     ownsSelection,
     selectedKeys: view.cellKeys,
   };
@@ -332,7 +336,6 @@ const readTableSelectionHostState = (
 function TableSelectionHostEffect() {
   useClaimEditableDOMCommit();
 
-  const editor = useEditor();
   const modelEditor = useModelEditor();
   const viewEditor = useEditorContext();
   const modelState = useEditorSelector(
@@ -343,15 +346,16 @@ function TableSelectionHostEffect() {
       equalityFn: hasSameTableSelectionHostState,
     }
   );
-  const editorState = useEditorSelector(
-    editor,
-    () => readTableSelectionHostState(editor),
+  const viewState = useEditorSelector(
+    viewEditor,
+    () => readTableSelectionHostState(viewEditor),
     {
-      dependsOn: ['document', 'selection'],
+      dependsOn: ['document', 'selection', 'authored'],
       equalityFn: hasSameTableSelectionHostState,
     }
   );
-  const state = editorState.ownsSelection ? editorState : modelState;
+  const state =
+    viewState.ownsSelection || viewState.isPreview ? viewState : modelState;
 
   useIsomorphicLayoutEffect(() => {
     updateTableSelectionHostState(viewEditor, state);

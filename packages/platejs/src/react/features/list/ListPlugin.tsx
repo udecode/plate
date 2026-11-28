@@ -6,13 +6,14 @@ import {
   PLUGINS,
   type RootKey,
 } from '../../../core';
-import { reportEditorLifecycleError } from '../../../facade';
+import { readShownPreview, reportEditorLifecycleError } from '../../../facade';
 import { BaseListPlugin } from '../../../features/list/lib';
 import {
   applyListCommit,
   readListOrdinalByKey,
   readListOrdinalChanges,
   readListRevisions,
+  syncListRootIndex,
 } from '../../../features/list/lib/listIndex.internal';
 import { toReactPlugin } from '../../core';
 import { useEditorContext } from '../../internal/plite-components';
@@ -22,6 +23,7 @@ const LIST_RENUMBER_DEPENDENCIES = [
   'structure',
   'properties',
   'replace',
+  'authored',
 ] as const;
 
 // Resolving a key that is not mounted queries the DOM, so a large renumber,
@@ -62,18 +64,36 @@ const rewriteMountedLists = (editor: Editor, content: HTMLElement) => {
 function ListNumberWriter({ editor }: { editor: Editor }) {
   const view = useEditorContext();
   const root = view.read.view.root() ?? 'main';
-  const lastCommit = useEditorSelector(
+  const { commit: lastCommit, preview } = useEditorSelector(
     view,
-    (current) => current.read.lastCommit(),
-    { dependsOn: LIST_RENUMBER_DEPENDENCIES }
+    (current) => ({
+      commit: current.read.lastCommit(),
+      preview: readShownPreview(current),
+    }),
+    {
+      dependsOn: LIST_RENUMBER_DEPENDENCIES,
+      equalityFn: (a, b) => a.commit === b.commit && a.preview === b.preview,
+    }
   );
   const written = React.useRef<Map<RootKey, number> | undefined>(undefined);
+  const writtenPreview = React.useRef(preview);
 
   React.useLayoutEffect(() => {
-    // The view's commit can reach React before the plugin's commit handler.
-    if (lastCommit) {
+    const previewChanged = writtenPreview.current !== preview;
+
+    writtenPreview.current = preview;
+
+    if (previewChanged) {
+      const { isContent, snapshot } = view.read((state) => ({
+        isContent: state.nodes.isContent,
+        snapshot: state.runtime.snapshot(),
+      }));
+
+      syncListRootIndex(view, root, snapshot, isContent);
+    } else if (lastCommit) {
+      // The view's commit can reach React before the plugin's commit handler.
       try {
-        applyListCommit(editor, lastCommit);
+        applyListCommit(view, lastCommit);
       } catch (error) {
         reportEditorLifecycleError(
           Object.freeze({
@@ -89,11 +109,16 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
     const { dom } = view.api;
     const content = dom.root();
     const previous = written.current;
-    const revisions = readListRevisions(editor);
+    const revisions = readListRevisions(view);
 
     if (!content) return;
 
     written.current = revisions;
+    if (previewChanged) {
+      rewriteMountedLists(view, content);
+
+      return;
+    }
     // The first render seeded every mounted number.
     if (!previous) return;
 
@@ -108,24 +133,24 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
       const keys =
         from === undefined
           ? undefined
-          : readListOrdinalChanges(editor, indexRoot, from)?.keys;
+          : readListOrdinalChanges(view, indexRoot, from)?.keys;
 
       if (!keys) {
-        rewriteMountedLists(editor, content);
+        rewriteMountedLists(view, content);
 
         return;
       }
       (indexRoot === root ? own : other).push(...keys);
     }
     if (own.length + other.length > KEYED_WRITE_LIMIT) {
-      rewriteMountedLists(editor, content);
+      rewriteMountedLists(view, content);
 
       return;
     }
     for (const key of own) {
       setStart(
         dom.resolveDOMNode(key)?.querySelector('ol'),
-        readListOrdinalByKey(editor, root, key)
+        readListOrdinalByKey(view, root, key)
       );
     }
     if (other.length === 0) return;
@@ -134,9 +159,9 @@ function ListNumberWriter({ editor }: { editor: Editor }) {
         .map((key) => `[data-editor-node-key="${CSS.escape(key)}"]`)
         .join(',')
     )) {
-      writeHost(editor, host);
+      writeHost(view, host);
     }
-  }, [editor, lastCommit, root, view]);
+  }, [editor, lastCommit, preview, root, view]);
 
   return null;
 }

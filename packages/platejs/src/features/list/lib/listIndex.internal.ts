@@ -13,7 +13,12 @@ import {
   type Path,
   type RootKey,
 } from '../../../core';
-import { getEditorCommitSnapshot } from '../../../facade';
+import {
+  getEditorCommitSnapshot,
+  getEditorRuntimeOwner,
+  isDocumentView,
+  readShownPreview,
+} from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import { BaseHeadingPlugin } from '../../basic-nodes';
 import type { ListStyle, ListType } from './BaseListPlugin';
@@ -196,7 +201,38 @@ const compareDocumentOrder = (left: Path, right: Path) =>
 
 export const getListIndexMetrics = () => Object.freeze({ ...numberingMetrics });
 
-const indexes = new WeakMap<Editor, Map<RootKey, RootIndex>>();
+type ListIndexLane = 'stored' | 'accepted' | 'proposed';
+
+const indexes = new WeakMap<
+  object,
+  Map<ListIndexLane, Map<RootKey, RootIndex>>
+>();
+
+const laneOf = (editor: Editor): ListIndexLane =>
+  readShownPreview(editor) ?? 'stored';
+
+const getLaneRoots = (editor: Editor): Map<RootKey, RootIndex> | undefined =>
+  indexes.get(getEditorRuntimeOwner(editor))?.get(laneOf(editor));
+
+const ensureLaneRoots = (editor: Editor): Map<RootKey, RootIndex> => {
+  const owner = getEditorRuntimeOwner(editor);
+  const lane = laneOf(editor);
+  let byLane = indexes.get(owner);
+
+  if (!byLane) {
+    byLane = new Map();
+    indexes.set(owner, byLane);
+  }
+
+  let roots = byLane.get(lane);
+
+  if (!roots) {
+    roots = new Map();
+    byLane.set(lane, roots);
+  }
+
+  return roots;
+};
 
 type FactsReader = (element: Element) => ListFacts | undefined;
 
@@ -258,12 +294,7 @@ const rebuildRootIndex = (
   snapshot: EditorSnapshot,
   factsOf: FactsReader
 ) => {
-  let roots = indexes.get(editor);
-
-  if (!roots) {
-    roots = new Map();
-    indexes.set(editor, roots);
-  }
+  const roots = ensureLaneRoots(editor);
 
   const previous = roots.get(root);
   const index = buildRootIndex(
@@ -283,12 +314,25 @@ const rebuildRootIndex = (
   return index;
 };
 
+export const syncListRootIndex = (
+  editor: Editor,
+  root: RootKey,
+  snapshot: EditorSnapshot,
+  isContent: ContentCheck
+) => {
+  const existing = getLaneRoots(editor)?.get(root);
+
+  if (existing?.children === snapshot.children) return existing;
+
+  return rebuildRootIndex(editor, root, snapshot, contentFacts(isContent));
+};
+
 /**
  * Apply one commit to every root this editor has numbered. A key whose list
  * facts and path are unchanged costs nothing, so typing and marks do no work.
  */
 export const applyListCommit = (editor: Editor, commit: EditorCommit) => {
-  const roots = indexes.get(editor);
+  const roots = getLaneRoots(editor);
 
   if (!roots) return;
 
@@ -511,8 +555,14 @@ export const readListOrdinal = (
 
   const snapshot = state.runtime.snapshot();
   const root = state.view.root() ?? 'main';
-  const index = indexes.get(editor)?.get(root);
   const factsOf = contentFacts(state.nodes.isContent);
+
+  if (isDocumentView(editor)) {
+    return countDetached(snapshot.children, factsOf).get(element);
+  }
+
+  const roots = getLaneRoots(editor);
+  const index = roots?.get(root);
 
   if (index && index.children !== snapshot.children) {
     return countDetached(snapshot.children, factsOf).get(element);
@@ -524,7 +574,7 @@ export const readListOrdinal = (
   if (snapshot.index.pathOf(key) === null) {
     if (state.view.root() !== undefined) return undefined;
 
-    for (const [candidateRoot, candidateIndex] of indexes.get(editor) ?? []) {
+    for (const [candidateRoot, candidateIndex] of roots ?? []) {
       const item = candidateIndex.byKey.get(key);
 
       if (item && candidateIndex.children === state.root(candidateRoot)) {
@@ -552,7 +602,7 @@ export const readListOrdinalChanges = (
 ):
   | Readonly<{ keys: readonly NodeKey[] | undefined; revision: number }>
   | undefined => {
-  const index = indexes.get(editor)?.get(root);
+  const index = getLaneRoots(editor)?.get(root);
 
   if (!index) return undefined;
   if (revision === index.revision) return { keys: [], revision };
@@ -576,7 +626,7 @@ export const readListOrdinalChanges = (
 
 export const readListRevisions = (editor: Editor) =>
   new Map(
-    [...(indexes.get(editor) ?? [])].map(([root, index]) => [
+    [...(getLaneRoots(editor) ?? [])].map(([root, index]) => [
       root,
       index.revision,
     ])
@@ -588,7 +638,7 @@ export const readListOrdinalByKey = (
   root: RootKey | undefined,
   key: NodeKey
 ) => {
-  const roots = indexes.get(editor);
+  const roots = getLaneRoots(editor);
 
   if (root !== undefined) return roots?.get(root)?.byKey.get(key)?.ordinal;
   for (const index of roots?.values() ?? []) {

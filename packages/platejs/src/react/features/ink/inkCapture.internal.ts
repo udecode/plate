@@ -1,7 +1,9 @@
 import {
   type NodeKey,
   PathApi,
+  readShownPreview,
   scheduleAfterCommitNotification,
+  subscribeSharedEditorViewState,
 } from '../../../facade';
 import {
   BaseInkPlugin,
@@ -607,17 +609,17 @@ export const attachInkCapture = ({
     if (event.pointerId === contact?.pointerId) cancel();
   };
 
-  const unsubscribe = editor.subscribeCommit(({ changed }) => {
+  const unsubscribe = view.subscribeCommit(({ changed }) => {
     blocks = null;
     voidTargets = null;
     if (!contact) return;
-    if (tool() !== contact.tool) {
+    if (tool() !== contact.tool || readShownPreview(view) !== undefined) {
       cancel();
 
       return;
     }
 
-    const paths = changed.paths();
+    const paths = changed.paths(view.read.view.root());
 
     if (paths.length === 0) return;
     const heldBlocks: ReadonlyArray<Readonly<{ key: NodeKey }>> =
@@ -649,6 +651,15 @@ export const attachInkCapture = ({
       }
     }
   });
+  const unsubscribeView = subscribeSharedEditorViewState(
+    view,
+    'authored',
+    () => {
+      blocks = null;
+      voidTargets = null;
+      if (contact && readShownPreview(view) !== undefined) cancel();
+    }
+  );
   layer.addEventListener('pointerdown', onPointerDown);
   layer.addEventListener('pointermove', onPointerMove);
   layer.addEventListener('pointerup', onPointerUp);
@@ -660,6 +671,7 @@ export const attachInkCapture = ({
     detach: () => {
       cancel();
       unsubscribe();
+      unsubscribeView();
       layer.removeEventListener('pointerdown', onPointerDown);
       layer.removeEventListener('pointermove', onPointerMove);
       layer.removeEventListener('pointerup', onPointerUp);
