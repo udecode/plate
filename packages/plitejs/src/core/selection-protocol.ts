@@ -666,18 +666,21 @@ export const getSelectionRanges = (
   return Object.freeze([projectSelectionRange(selection)]);
 };
 
-/** @internal */
-export const getSelectionRange = (
+const FROZEN_RANGE_SELECTION_RANGES = new WeakMap<object, Range>();
+
+const FROZEN_NODE_SELECTION_RANGES = new WeakMap<
+  object,
+  Readonly<{
+    range: Range | null;
+    rootChildren: readonly unknown[] | null;
+  }>
+>();
+
+const computeNodeSelectionRange = (
   editor: Editor,
-  selection: Selection,
-  documentValue: EditorDocumentValue = editor.read.value()
+  selection: Extract<SelectionValue, { kind: 'node' }>,
+  documentValue: EditorDocumentValue
 ): Range | null => {
-  if (!selection) return null;
-
-  if (RangeApi.isRange(selection)) {
-    return projectSelectionRange(selection);
-  }
-
   const ranges = getSelectionRanges(editor, selection, documentValue);
   const anchorIndex = selection.paths.findIndex((path) =>
     PathApi.equals(path, selection.anchorPath)
@@ -697,6 +700,58 @@ export const getSelectionRange = (
     anchor: backward ? anchorRange.focus : anchorRange.anchor,
     focus: backward ? focusRange.anchor : focusRange.focus,
   });
+};
+
+/** @internal */
+export const getSelectionRange = (
+  editor: Editor,
+  selection: Selection,
+  documentValue?: EditorDocumentValue
+): Range | null => {
+  if (!selection) return null;
+
+  if (RangeApi.isRange(selection)) {
+    if (!Object.isFrozen(selection)) {
+      return projectSelectionRange(selection);
+    }
+    const cached = FROZEN_RANGE_SELECTION_RANGES.get(selection);
+    if (cached) return cached;
+    const projected = projectSelectionRange(selection);
+    FROZEN_RANGE_SELECTION_RANGES.set(selection, projected);
+
+    return projected;
+  }
+
+  const resolvedDocumentValue = documentValue ?? editor.read.value();
+
+  if (!Object.isFrozen(selection)) {
+    return computeNodeSelectionRange(editor, selection, resolvedDocumentValue);
+  }
+
+  const root = SelectionApi.root(selection) ?? 'main';
+  const rootChildren =
+    root === 'main'
+      ? resolvedDocumentValue.children
+      : (resolvedDocumentValue.roots?.[root] ?? null);
+  const cached = FROZEN_NODE_SELECTION_RANGES.get(selection);
+
+  if (cached && cached.rootChildren === rootChildren) {
+    return cached.range;
+  }
+
+  const nextRange = computeNodeSelectionRange(
+    editor,
+    selection,
+    resolvedDocumentValue
+  );
+  const range =
+    cached?.range && nextRange && RangeApi.equals(cached.range, nextRange)
+      ? cached.range
+      : nextRange;
+
+  FROZEN_NODE_SELECTION_RANGES.set(selection, { range, rootChildren });
+
+  return range;
 };
 
 /** @internal */

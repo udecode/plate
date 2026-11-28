@@ -13850,12 +13850,14 @@ export const viewStateFactsChanged = (
 
 export const getPublicSelection = (editor: Editor): Range | null => {
   const owner = getEditorRuntimeOwner(editor);
+  const selection = readCurrentSelection(owner);
 
-  return getSelectionRange(
-    owner,
-    getCurrentSelection(owner),
-    getEditorDocumentValue(owner)
-  );
+  if (!selection) return null;
+  if (SelectionApi.isNode(selection)) {
+    return getSelectionRange(owner, selection, getEditorDocumentValue(owner));
+  }
+
+  return getSelectionRange(owner, selection);
 };
 
 export const setCurrentSelection = (
@@ -16503,7 +16505,6 @@ const publishTransactionDraft = (
   context: TransactionSpecContext,
   roots: Readonly<Record<string, readonly Descendant[]>>
 ) => {
-  const selection = cloneValue(context.caret.selection);
   const documentState = copyDocumentState(context.documentState);
 
   const currentRoot = Object.hasOwn(roots, context.currentChildrenRoot)
@@ -16516,7 +16517,7 @@ const publishTransactionDraft = (
   CHILDREN.set(editor, rootSourceOf(roots, currentRoot));
   setSelectionStateCaret(
     editor,
-    selection === null
+    context.caret.selection === null
       ? { ...context.caret, root: MAIN_ROOT_KEY, selection: null }
       : context.caret
   );

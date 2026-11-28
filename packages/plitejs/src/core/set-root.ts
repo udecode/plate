@@ -15,7 +15,7 @@ import type { DocumentIndex } from './change/document-index';
 import { isElementNode, isTextNode } from './change/tokens';
 import type { DocumentRead, InternalEditorSchemaApi } from './editor-schema';
 import { EditorRefusalError } from './refusal';
-import { cloneEditorJsonValue } from './value-codec';
+import { cloneFrozenEditorJsonValue } from './value-codec';
 
 declare const settled: unique symbol;
 
@@ -390,45 +390,93 @@ export const sealsText = (
   return false;
 };
 
-export const storedCaret = (caret: SettledCaret): SettledCaret => {
-  const selection = cloneEditorJsonValue(caret.selection);
+export const storedCaret = (
+  caret: SettledCaret,
+  previous?: SettledCaret
+): SettledCaret => {
   const { root, session, inSetRoot } = caret;
 
-  if (!selection) {
+  if (!caret.selection) {
+    if (
+      previous &&
+      previous.selection === null &&
+      previous.root === root &&
+      previous.session === session &&
+      previous.inSetRoot === inSetRoot
+    ) {
+      return previous;
+    }
+
     return Object.freeze({ root, selection: null, session, inSetRoot });
   }
-  if (SelectionApi.isNode(selection)) {
-    return Object.freeze({
-      root,
-      session,
-      inSetRoot,
-      selection: brand(
-        SelectionApi.nodes(selection.paths, {
-          anchorPath: selection.anchorPath,
-          focusPath: selection.focusPath,
-          mode: selection.mode,
-          ...(root === MAIN_ROOT_KEY ? {} : { root }),
-        })
-      ),
-    });
-  }
-  if (!RangeApi.isRange(selection)) {
-    return Object.freeze({ root, selection, session, inSetRoot });
-  }
-  const rooted = <TPoint extends { root?: string }>(point: TPoint) => {
-    const { root: _root, ...rest } = point;
 
-    return root === MAIN_ROOT_KEY ? rest : { ...rest, root };
-  };
+  if (
+    previous &&
+    previous.root === root &&
+    previous.selection === caret.selection &&
+    Object.isFrozen(previous.selection)
+  ) {
+    return previous.session === session && previous.inSetRoot === inSetRoot
+      ? previous
+      : Object.freeze({
+          root,
+          session,
+          inSetRoot,
+          selection: previous.selection,
+        });
+  }
+
+  const raw = caret.selection;
+  let nextSelection: SettledSelection;
+
+  if (SelectionApi.isNode(raw)) {
+    nextSelection = brand(
+      SelectionApi.nodes(raw.paths, {
+        anchorPath: raw.anchorPath,
+        focusPath: raw.focusPath,
+        mode: raw.mode,
+        ...(root === MAIN_ROOT_KEY ? {} : { root }),
+      })
+    );
+  } else if (RangeApi.isRange(raw)) {
+    const rooted = <TPoint extends { root?: string }>(point: TPoint) => {
+      const { root: _root, ...rest } = point;
+
+      return root === MAIN_ROOT_KEY ? rest : { ...rest, root };
+    };
+
+    nextSelection = brand(
+      cloneFrozenEditorJsonValue({
+        ...raw,
+        anchor: rooted(raw.anchor),
+        focus: rooted(raw.focus),
+      })
+    );
+  } else {
+    nextSelection = cloneFrozenEditorJsonValue(raw);
+  }
+
+  if (
+    previous &&
+    previous.root === root &&
+    previous.selection !== null &&
+    Object.isFrozen(previous.selection) &&
+    SelectionApi.equals(previous.selection, nextSelection)
+  ) {
+    return previous.session === session && previous.inSetRoot === inSetRoot
+      ? previous
+      : Object.freeze({
+          root,
+          session,
+          inSetRoot,
+          selection: previous.selection,
+        });
+  }
 
   return Object.freeze({
     root,
     session,
     inSetRoot,
-    selection: brand({
-      ...selection,
-      anchor: rooted(selection.anchor),
-      focus: rooted(selection.focus),
-    }),
+    selection: nextSelection,
   });
 };

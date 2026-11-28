@@ -592,16 +592,47 @@ const withViewSelection = (
   };
 };
 
+const FROZEN_VIEW_RANGES = new WeakMap<Range, Map<RootKey, Range>>();
+
+const freezeViewRange = (range: Range): Range =>
+  Object.freeze({
+    anchor: Object.freeze({
+      ...range.anchor,
+      path: Object.freeze([...range.anchor.path]),
+    }),
+    focus: Object.freeze({
+      ...range.focus,
+      path: Object.freeze([...range.focus.path]),
+    }),
+  });
+
 const withViewRange = (
   range: Range | null,
   viewState: ViewState,
   selectionRoot: RootKey
 ): Range | null => {
   if (selectionRoot !== viewState.root || !range) return null;
+  if (viewState.root === MAIN_ROOT_KEY) return range;
+  if (!Object.isFrozen(range)) {
+    return withImplicitRangeRoot(range, viewState.root);
+  }
 
-  return viewState.root === MAIN_ROOT_KEY
-    ? range
-    : withImplicitRangeRoot(range, viewState.root);
+  let perRoot = FROZEN_VIEW_RANGES.get(range);
+  const cached = perRoot?.get(viewState.root);
+
+  if (cached) return cached;
+
+  const projected = freezeViewRange(
+    withImplicitRangeRoot(range, viewState.root)
+  );
+
+  if (!perRoot) {
+    perRoot = new Map();
+    FROZEN_VIEW_RANGES.set(range, perRoot);
+  }
+  perRoot.set(viewState.root, projected);
+
+  return projected;
 };
 
 const hasViewSelection = (editor: Editor, viewState: ViewState) =>
