@@ -301,6 +301,43 @@ const EDITOR_TO_GEOMETRY_COORDINATORS = new WeakMap<
   WeakMap<Document, GeometryCoordinator>
 >();
 
+const hasElementNode = (nodes: NodeList) => {
+  for (const node of nodes) {
+    if (node.nodeType === 1) return true;
+  }
+
+  return false;
+};
+
+const hasGeometryMutation = (records: readonly MutationRecord[]) =>
+  records.some(
+    (record) =>
+      record.type !== 'childList' ||
+      hasElementNode(record.addedNodes) ||
+      hasElementNode(record.removedNodes)
+  );
+
+const addPrecedingSiblings = (element: Element, targets: Set<Element>) => {
+  for (
+    let sibling = element.previousElementSibling;
+    sibling;
+    sibling = sibling.previousElementSibling
+  ) {
+    targets.add(sibling);
+  }
+  const slot = element.assignedSlot;
+
+  if (slot) {
+    for (
+      let sibling = slot.previousElementSibling;
+      sibling;
+      sibling = sibling.previousElementSibling
+    ) {
+      targets.add(sibling);
+    }
+  }
+};
+
 const createGeometryCoordinator = (
   document: Document,
   onEmpty: () => void
@@ -312,8 +349,10 @@ const createGeometryCoordinator = (
   const resizeObserver = window?.ResizeObserver
     ? new window.ResizeObserver(rewalk)
     : null;
-  const attributeObserver = window?.MutationObserver
-    ? new window.MutationObserver(rewalk)
+  const mutationObserver = window?.MutationObserver
+    ? new window.MutationObserver((records) => {
+        if (hasGeometryMutation(records)) rewalk();
+      })
     : null;
   const resized = new Set<Element>();
   const shadowRoots = new Set<ShadowRoot>();
@@ -340,17 +379,20 @@ const createGeometryCoordinator = (
     const roots = new Set<ShadowRoot>();
     // disconnect() drops the records still queued, which can belong to a box
     // of another Editable.
-    const missed = attributeObserver?.takeRecords().length ?? 0;
+    const missed = hasGeometryMutation(mutationObserver?.takeRecords() ?? []);
 
-    attributeObserver?.disconnect();
+    mutationObserver?.disconnect();
     rootLeases.forEach((lease, editable) => {
       resizeTargets.add(editable);
       lease.chain?.boxes.forEach(({ element }) => resizeTargets.add(element));
       lease.chain?.visited.forEach(({ element }) => {
         const root = element.getRootNode();
 
-        attributeObserver?.observe(element, {
+        resizeTargets.add(element);
+        addPrecedingSiblings(element, resizeTargets);
+        mutationObserver?.observe(element, {
           attributeFilter: ['class', 'style'],
+          childList: element !== editable,
         });
         if (window && root instanceof window.ShadowRoot) roots.add(root);
       });
@@ -383,7 +425,7 @@ const createGeometryCoordinator = (
       });
       shadowRoots.add(root);
     });
-    if (missed > 0) rewalk();
+    if (missed) rewalk();
   }
 
   function readArea(editable: HTMLElement) {
@@ -604,7 +646,7 @@ const createGeometryCoordinator = (
         cancelScheduled = null;
         scheduledEditable = null;
         resizeObserver?.disconnect();
-        attributeObserver?.disconnect();
+        mutationObserver?.disconnect();
         document.removeEventListener('scroll', onScroll, true);
         window?.removeEventListener('resize', rewalk);
         window?.visualViewport?.removeEventListener('resize', rewalk);
