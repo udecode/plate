@@ -549,6 +549,7 @@ const enterFrameDraft = (
   copyRoot(roots, MAIN_ROOT_KEY, projected.value, 'children');
   copyRoots(roots, projected.value.roots ?? {});
   snapshot.roots = roots;
+  snapshot.contentSliceRoots = new Set();
   snapshot.reservedRoots = new Set(visitRootNames(stored.roots));
   countCoreWork('snapshotRoots', visitRootNames(snapshot.roots).length);
   snapshot.rootIndexes = new Map();

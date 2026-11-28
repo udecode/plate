@@ -156,7 +156,9 @@ const judgeOwnedRoots = ({
       childRoot
     );
 
-    if (tracked.has(childRoot)) return ownersAfter === 0;
+    if (tracked.has(childRoot)) {
+      return ownersAfter === 0 && totalOwners(childRoot) === 0;
+    }
     if (ownersBefore === 0) return false;
     if (exclusive) return ownersAfter === 0;
 
