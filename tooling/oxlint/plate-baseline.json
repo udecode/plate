@@ -47,9 +47,6 @@
     "packages/plitejs/src/react/editable/editable-dom-runtime.ts": [
       ": findEditorDOMRootRuntime(editor);"
     ],
-    "packages/plitejs/src/react/editable/input-controller.ts": [
-      "const node = ReactEditor.editable(editor);"
-    ],
     "packages/plitejs/src/react/editable/input-router.ts": [
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
     ],
