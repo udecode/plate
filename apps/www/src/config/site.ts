@@ -18,8 +18,8 @@ export const siteConfig = {
   navItems: [
     {
       href: '/docs',
-      label: 'Plate',
-      labelCn: 'Plate',
+      label: 'Docs',
+      labelCn: '文档',
     },
     {
       href: '/editors',

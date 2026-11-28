@@ -17,7 +17,7 @@ import { HomeShowcase } from './_components/home-showcase';
 
 const title = 'Build your rich-text editor';
 const description =
-  'A set of beautifully designed rich-text plugins and components you can customize, extend, and build on. Start here, then make it your own. Open Source. Open Code.';
+  'Open-source React plugins and UI components you own and extend.';
 
 export const metadata: Metadata = {
   description,

@@ -16,8 +16,7 @@ import { AnnouncementButton } from '../(app)/_components/announcement-button';
 import { HomeShowcase } from '../(app)/_components/home-showcase';
 
 const title = '构建你的富文本编辑器';
-const description =
-  '一套精心设计的富文本插件和组件，支持自由定制与扩展。从这里开始，打造属于你的编辑器。开源免费。';
+const description = '开源 React 插件与 UI 组件，完全由你掌控和扩展。';
 
 export const metadata: Metadata = {
   description,
