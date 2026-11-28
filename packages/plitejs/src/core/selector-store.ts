@@ -14,7 +14,6 @@ import {
   viewStateFactsChanged,
 } from './public-state';
 import {
-  commitMatchesSelectorDependencies,
   type EditorViewStateBucket,
   type NormalizedSelectorDependencies,
   sameSelectorDependencies,
@@ -31,18 +30,20 @@ type CommitSubscriptionEntry = {
   notify: (commit: EditorCommit<any>) => void;
 };
 
-type NodeKeyBucket = Map<NodeKey, Set<CommitSubscriptionEntry>>;
+type KeyedBucket<K> = Map<K, Set<CommitSubscriptionEntry>>;
 
 type EditorSelectorCommitDispatcher = {
   activeEntries: Set<CommitSubscriptionEntry>;
-  decorationBuckets: NodeKeyBucket;
-  globalEntries: Set<CommitSubscriptionEntry>;
+  allCommitEntries: Set<CommitSubscriptionEntry>;
+  changeKindBuckets: KeyedBucket<EditorCommitChangeKind>;
+  decorationBuckets: KeyedBucket<NodeKey>;
   lastDispatchedVersion: number | undefined;
-  nodeBuckets: NodeKeyBucket;
-  pathBuckets: NodeKeyBucket;
-  presenceBuckets: NodeKeyBucket;
-  selectionBuckets: NodeKeyBucket;
-  textBuckets: NodeKeyBucket;
+  nodeBuckets: KeyedBucket<NodeKey>;
+  pathBuckets: KeyedBucket<NodeKey>;
+  presenceBuckets: KeyedBucket<NodeKey>;
+  selectionBuckets: KeyedBucket<NodeKey>;
+  stateFieldBuckets: KeyedBucket<string>;
+  textBuckets: KeyedBucket<NodeKey>;
   unsubscribe: (() => void) | null;
 };
 
@@ -56,37 +57,31 @@ type CommitSubscriptionHandle = {
 const DISPATCHERS = new WeakMap<AnyEditor, EditorSelectorCommitDispatcher>();
 const SMALL_PATH_BUCKET_THRESHOLD = 32;
 
-const isPureNodeKeyDeps = (deps: NormalizedSelectorDependencies): boolean =>
-  !deps.allCommits &&
-  deps.changeKinds.length === 0 &&
-  deps.stateFieldKeys.length === 0 &&
-  deps.nodeEntries.length > 0;
-
-const addToNodeBucket = (
-  bucket: NodeKeyBucket,
-  nodeKey: NodeKey,
+const addToBucket = <K>(
+  bucket: KeyedBucket<K>,
+  key: K,
   entry: CommitSubscriptionEntry
 ) => {
-  let set = bucket.get(nodeKey);
+  let set = bucket.get(key);
 
   if (!set) {
     set = new Set();
-    bucket.set(nodeKey, set);
+    bucket.set(key, set);
   }
   set.add(entry);
 };
 
-const removeFromNodeBucket = (
-  bucket: NodeKeyBucket,
-  nodeKey: NodeKey,
+const removeFromBucket = <K>(
+  bucket: KeyedBucket<K>,
+  key: K,
   entry: CommitSubscriptionEntry
 ) => {
-  const set = bucket.get(nodeKey);
+  const set = bucket.get(key);
 
   if (!set) return;
   set.delete(entry);
   if (set.size === 0) {
-    bucket.delete(nodeKey);
+    bucket.delete(key);
   }
 };
 
@@ -97,41 +92,47 @@ const registerCommitEntry = (
   const { deps } = entry;
 
   if (!selectorDependenciesWantCommits(deps)) return;
-  if (!isPureNodeKeyDeps(deps)) {
-    dispatcher.globalEntries.add(entry);
+  if (deps.allCommits) {
+    dispatcher.allCommitEntries.add(entry);
     return;
   }
 
+  for (const kind of deps.changeKinds) {
+    addToBucket(dispatcher.changeKindBuckets, kind, entry);
+  }
+  for (const fieldKey of deps.stateFieldKeys) {
+    addToBucket(dispatcher.stateFieldBuckets, fieldKey, entry);
+  }
   for (const { kind, nodeKey } of deps.nodeEntries) {
     switch (kind) {
       case null: {
-        addToNodeBucket(dispatcher.nodeBuckets, nodeKey, entry);
-        addToNodeBucket(dispatcher.pathBuckets, nodeKey, entry);
-        addToNodeBucket(dispatcher.presenceBuckets, nodeKey, entry);
+        addToBucket(dispatcher.nodeBuckets, nodeKey, entry);
+        addToBucket(dispatcher.pathBuckets, nodeKey, entry);
+        addToBucket(dispatcher.presenceBuckets, nodeKey, entry);
         break;
       }
       case 'decoration': {
-        addToNodeBucket(dispatcher.decorationBuckets, nodeKey, entry);
+        addToBucket(dispatcher.decorationBuckets, nodeKey, entry);
         break;
       }
       case 'node': {
-        addToNodeBucket(dispatcher.nodeBuckets, nodeKey, entry);
+        addToBucket(dispatcher.nodeBuckets, nodeKey, entry);
         break;
       }
       case 'path': {
-        addToNodeBucket(dispatcher.pathBuckets, nodeKey, entry);
+        addToBucket(dispatcher.pathBuckets, nodeKey, entry);
         break;
       }
       case 'presence': {
-        addToNodeBucket(dispatcher.presenceBuckets, nodeKey, entry);
+        addToBucket(dispatcher.presenceBuckets, nodeKey, entry);
         break;
       }
       case 'selection': {
-        addToNodeBucket(dispatcher.selectionBuckets, nodeKey, entry);
+        addToBucket(dispatcher.selectionBuckets, nodeKey, entry);
         break;
       }
       case 'text': {
-        addToNodeBucket(dispatcher.textBuckets, nodeKey, entry);
+        addToBucket(dispatcher.textBuckets, nodeKey, entry);
         break;
       }
     }
@@ -145,41 +146,47 @@ const unregisterCommitEntry = (
   const { deps } = entry;
 
   if (!selectorDependenciesWantCommits(deps)) return;
-  if (!isPureNodeKeyDeps(deps)) {
-    dispatcher.globalEntries.delete(entry);
+  if (deps.allCommits) {
+    dispatcher.allCommitEntries.delete(entry);
     return;
   }
 
+  for (const kind of deps.changeKinds) {
+    removeFromBucket(dispatcher.changeKindBuckets, kind, entry);
+  }
+  for (const fieldKey of deps.stateFieldKeys) {
+    removeFromBucket(dispatcher.stateFieldBuckets, fieldKey, entry);
+  }
   for (const { kind, nodeKey } of deps.nodeEntries) {
     switch (kind) {
       case null: {
-        removeFromNodeBucket(dispatcher.nodeBuckets, nodeKey, entry);
-        removeFromNodeBucket(dispatcher.pathBuckets, nodeKey, entry);
-        removeFromNodeBucket(dispatcher.presenceBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.nodeBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.pathBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.presenceBuckets, nodeKey, entry);
         break;
       }
       case 'decoration': {
-        removeFromNodeBucket(dispatcher.decorationBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.decorationBuckets, nodeKey, entry);
         break;
       }
       case 'node': {
-        removeFromNodeBucket(dispatcher.nodeBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.nodeBuckets, nodeKey, entry);
         break;
       }
       case 'path': {
-        removeFromNodeBucket(dispatcher.pathBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.pathBuckets, nodeKey, entry);
         break;
       }
       case 'presence': {
-        removeFromNodeBucket(dispatcher.presenceBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.presenceBuckets, nodeKey, entry);
         break;
       }
       case 'selection': {
-        removeFromNodeBucket(dispatcher.selectionBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.selectionBuckets, nodeKey, entry);
         break;
       }
       case 'text': {
-        removeFromNodeBucket(dispatcher.textBuckets, nodeKey, entry);
+        removeFromBucket(dispatcher.textBuckets, nodeKey, entry);
         break;
       }
     }
@@ -195,13 +202,15 @@ const getOrCreateDispatcher = (
 
   const created: EditorSelectorCommitDispatcher = {
     activeEntries: new Set(),
+    allCommitEntries: new Set(),
+    changeKindBuckets: new Map(),
     decorationBuckets: new Map(),
-    globalEntries: new Set(),
     lastDispatchedVersion: editor.read.lastCommit()?.version,
     nodeBuckets: new Map(),
     pathBuckets: new Map(),
     presenceBuckets: new Map(),
     selectionBuckets: new Map(),
+    stateFieldBuckets: new Map(),
     textBuckets: new Map(),
     unsubscribe: null,
   };
@@ -218,15 +227,53 @@ const getOrCreateDispatcher = (
     const fire = (entry: CommitSubscriptionEntry) => {
       if (notified.has(entry) || !created.activeEntries.has(entry)) return;
       notified.add(entry);
+      countCoreWork('subscriberVisits');
       entry.notify(commit);
     };
-
-    for (const entry of [...created.globalEntries]) {
-      if (
-        created.activeEntries.has(entry) &&
-        commitMatchesSelectorDependencies(editor, commit, entry.deps)
-      ) {
+    const fireSet = (set: Set<CommitSubscriptionEntry>) => {
+      for (const entry of [...set]) {
+        if (!set.has(entry)) continue;
         fire(entry);
+      }
+    };
+
+    if (created.allCommitEntries.size > 0) {
+      fireSet(created.allCommitEntries);
+    }
+
+    let hasConfigDirty: boolean | undefined;
+    const isConfigDirty = () =>
+      (hasConfigDirty ??= commit.dirtyStateKeys.includes('$configuration'));
+
+    if (created.changeKindBuckets.size > 0) {
+      for (const [kind, set] of [...created.changeKindBuckets.entries()]) {
+        const matched =
+          kind === 'selection'
+            ? commit.selectionChanged || commit.changed.hasAny('selection')
+            : kind === 'document'
+              ? isConfigDirty() || commit.changed.hasAny('document')
+              : commit.changed.hasAny(kind);
+
+        if (!matched) continue;
+        fireSet(set);
+      }
+    }
+
+    if (
+      created.stateFieldBuckets.size > 0 &&
+      commit.dirtyStateKeys.length > 0
+    ) {
+      if (isConfigDirty()) {
+        for (const set of [...created.stateFieldBuckets.values()]) {
+          fireSet(set);
+        }
+      } else {
+        for (const fieldKey of commit.dirtyStateKeys) {
+          const set = created.stateFieldBuckets.get(fieldKey);
+
+          if (!set) continue;
+          fireSet(set);
+        }
       }
     }
 
@@ -255,16 +302,14 @@ const getOrCreateDispatcher = (
         ? commit.changed.hasNodeKey(key, kind, root)
         : hasCommitNodeKeyAny(commit, key, kind);
     const fireBucketKeys = (
-      bucket: NodeKeyBucket,
+      bucket: KeyedBucket<NodeKey>,
       keys: readonly NodeKey[]
     ) => {
       for (const key of keys) {
         const set = bucket.get(key);
 
         if (!set) continue;
-        for (const entry of [...set]) {
-          fire(entry);
-        }
+        fireSet(set);
       }
     };
 
@@ -286,9 +331,7 @@ const getOrCreateDispatcher = (
 
           if (!set) continue;
           if (hasKey(key, 'path') || hasKey(key, 'presence')) {
-            for (const entry of [...set]) {
-              fire(entry);
-            }
+            fireSet(set);
           }
         }
       }
@@ -303,9 +346,7 @@ const getOrCreateDispatcher = (
       if (created.pathBuckets.size <= SMALL_PATH_BUCKET_THRESHOLD) {
         for (const [key, set] of [...created.pathBuckets.entries()]) {
           if (!hasKey(key, 'path')) continue;
-          for (const entry of [...set]) {
-            fire(entry);
-          }
+          fireSet(set);
         }
       } else {
         fireBucketKeys(created.pathBuckets, keysFor('path'));
