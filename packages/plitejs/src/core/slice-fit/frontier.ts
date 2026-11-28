@@ -84,6 +84,7 @@ type SliceFitFrontierState = Readonly<{
   boundary: SliceBoundaryCandidate | null;
   boundaryIndex: number;
   cost: number;
+  costOffset: number;
   family: SliceVariantFamily;
   kind: 'local' | 'structural';
   openEnd: number;
@@ -94,6 +95,7 @@ type SliceFitFrontierState = Readonly<{
 export type SliceFitSeed = Readonly<{
   boundary: SliceBoundaryCandidate | null;
   boundaryIndex: number;
+  costOffset?: number;
   family: SliceVariantFamily;
   kind: SliceFitFrontierState['kind'];
   openEnd: number;
@@ -114,6 +116,28 @@ const getSliceVariantCost = (
   Math.abs(openStart - family.baseOpenStart) * 2 +
   Math.abs(openEnd - family.baseOpenEnd) * 2;
 
+const getFrontierVariantCost = (
+  kind: SliceFitFrontierState['kind'],
+  family: SliceVariantFamily,
+  openStart: number,
+  openEnd: number,
+  preferOpenVariants: boolean
+) => {
+  if (kind === 'local' && preferOpenVariants) {
+    const maxDistance = family.maxOpenStart + family.maxOpenEnd;
+
+    return (
+      family.contentCost +
+      (maxDistance === 0
+        ? 0
+        : (family.maxOpenStart - openStart + (family.maxOpenEnd - openEnd)) /
+          (maxDistance + 1))
+    );
+  }
+
+  return getSliceVariantCost(family, openStart, openEnd);
+};
+
 /** One deterministic candidate-order owner shared by document and detached fits. */
 const createSliceFitFrontier = (
   inputSlice: ContentSlice,
@@ -124,16 +148,16 @@ const createSliceFitFrontier = (
     left: SliceFitFrontierState,
     right: SliceFitFrontierState
   ) => {
-    if (left.kind !== right.kind) return left.kind === 'local' ? -1 : 1;
     if (left.family.priority !== right.family.priority) {
       return left.family.priority - right.family.priority;
     }
     if (left.cost !== right.cost) return left.cost - right.cost;
-    if (left.boundaryIndex !== right.boundaryIndex) {
-      return left.boundaryIndex - right.boundaryIndex;
-    }
     if (left.family.index !== right.family.index) {
       return left.family.index - right.family.index;
+    }
+    if (left.kind !== right.kind) return left.kind === 'local' ? -1 : 1;
+    if (left.boundaryIndex !== right.boundaryIndex) {
+      return left.boundaryIndex - right.boundaryIndex;
     }
 
     const leftOpen = left.openStart + left.openEnd;
@@ -167,7 +191,8 @@ const createSliceFitFrontier = (
     boundary: SliceBoundaryCandidate | null,
     boundaryIndex: number,
     openStart: number,
-    openEnd: number
+    openEnd: number,
+    costOffset = 0
   ) => {
     if (
       openStart < 0 ||
@@ -183,10 +208,17 @@ const createSliceFitFrontier = (
     if (visited.has(key)) return;
     visited.add(key);
 
-    const variantCost = getSliceVariantCost(family, openStart, openEnd);
+    const variantCost = getFrontierVariantCost(
+      kind,
+      family,
+      openStart,
+      openEnd,
+      preferOpenVariants
+    );
     const cost =
-      kind === 'local'
-        ? variantCost - (preferOpenVariants ? (openStart + openEnd) * 4 : 0)
+      costOffset +
+      (kind === 'local'
+        ? variantCost
         : variantCost +
           (boundary?.cost ?? 0) -
           (inputSlice.content.length === 0 &&
@@ -194,7 +226,7 @@ const createSliceFitFrontier = (
           exactFrom !== undefined &&
           boundary.from < exactFrom
             ? 4
-            : 0);
+            : 0));
     const stateSerial = serial;
 
     serial += 1;
@@ -202,6 +234,7 @@ const createSliceFitFrontier = (
       boundary,
       boundaryIndex,
       cost,
+      costOffset,
       family,
       kind,
       openEnd,
@@ -277,7 +310,8 @@ export const selectSliceFitCandidate = (
       seed.boundary,
       seed.boundaryIndex,
       seed.openStart,
-      seed.openEnd
+      seed.openEnd,
+      seed.costOffset
     );
   }
 
@@ -305,7 +339,8 @@ export const selectSliceFitCandidate = (
         state.boundary,
         state.boundaryIndex,
         state.openStart + startDelta,
-        state.openEnd + endDelta
+        state.openEnd + endDelta,
+        state.costOffset
       );
     }
 

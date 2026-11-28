@@ -1456,6 +1456,126 @@ export const compileSliceFitter = <V extends Value>(
     }
   };
 
+  const fitBlocksToLandingIndexes = (
+    variant: ContentSlice,
+    at: Range,
+    root: string,
+    rootChildren: readonly Descendant[],
+    targetRootProgram: CompiledSchemaContentProgram | null
+  ): readonly Descendant[] | null => {
+    const targetSchema = getDeclarativeSchema();
+    const [start, end] = RangeApi.edges(at);
+    const blockPathOf = (path: readonly number[]) => {
+      let blockPath = path.slice(0, -1);
+
+      while (blockPath.length > 1) {
+        const node = getDescendant(rootChildren, blockPath);
+
+        if (!ElementApi.isElement(node) || !getElementBehavior(node).inline) {
+          break;
+        }
+        blockPath = blockPath.slice(0, -1);
+      }
+
+      return blockPath;
+    };
+    const startBlockPath = blockPathOf(start.path);
+    const endBlockPath = blockPathOf(end.path);
+    const parentPath = startBlockPath.slice(0, -1);
+    const endParentPath = endBlockPath.slice(0, -1);
+    const startIndex = startBlockPath.at(-1);
+    const parent = parentPath.length
+      ? getDescendant(rootChildren, parentPath)
+      : null;
+    const content =
+      targetSchema && parent && ElementApi.isElement(parent)
+        ? targetSchema.elements.byType.get(getElementType(parent) ?? '')
+            ?.content
+        : targetSchema
+          ? targetRootProgram
+          : null;
+
+    if (
+      !targetSchema ||
+      !content?.prefix ||
+      startIndex === undefined ||
+      parentPath.length !== endParentPath.length ||
+      parentPath.some((part, index) => part !== endParentPath[index]) ||
+      variant.content.length === 0 ||
+      variant.content.some((child) => !ElementApi.isElement(child))
+    ) {
+      return null;
+    }
+
+    const targetOptions: RuntimeTargetOptions = {
+      ancestors:
+        parent && ElementApi.isElement(parent)
+          ? [parent, ...getElementAncestors(rootChildren, parentPath)]
+          : [],
+      root,
+    };
+    const slotPastPrefix = ((content.prefix && content.remainder) || content)
+      .defaultPlan;
+    const fitted: Descendant[] = [];
+    let changed = false;
+
+    for (const [offset, descendant] of variant.content.entries()) {
+      const sourceBlock = descendant as Element;
+      const index = startIndex + offset;
+
+      if (
+        contentAllowsAt(
+          targetSchema,
+          content,
+          sourceBlock,
+          index,
+          targetOptions
+        )
+      ) {
+        fitted.push(sourceBlock);
+        continue;
+      }
+
+      const slot =
+        content.prefix?.[index] ??
+        (slotPastPrefix?.kind === 'element' ? slotPastPrefix : null);
+      if (!slot) return null;
+      const shell = createDeclarativeAndFill(
+        targetSchema,
+        slot.type,
+        slot.properties,
+        new Set(),
+        targetOptions
+      );
+
+      if (!contextsShareContent(shell, sourceBlock)) return null;
+      const shellContent = targetSchema.elements.byType.get(slot.type)?.content;
+      const children = shellContent
+        ? fitClosedContent(
+            targetSchema,
+            shellContent,
+            sourceBlock.children,
+            {
+              ancestors: [shell, ...(targetOptions.ancestors ?? [])],
+              root,
+            },
+            true
+          )
+        : sourceBlock.children;
+
+      if (!children) return null;
+      fitted.push(
+        Object.freeze({
+          ...shell,
+          children: Object.freeze([...children]),
+        })
+      );
+      changed = true;
+    }
+
+    return changed ? fitted : null;
+  };
+
   const getSliceVariantFamilies = (
     slice: ContentSlice,
     at: Range,
@@ -1464,6 +1584,7 @@ export const compileSliceFitter = <V extends Value>(
     targetRootProgram: CompiledSchemaContentProgram | null
   ) => {
     const contents: Array<{
+      allowOpen?: boolean;
       content: readonly Descendant[];
       cost: number;
       openEnd?: number;
@@ -1673,9 +1794,33 @@ export const compileSliceFitter = <V extends Value>(
       }
     }
 
+    if (
+      (slice.openStart === 0 && slice.openEnd === 0) ||
+      (slice.openStart === 1 && slice.openEnd === 1)
+    ) {
+      const landingBlocks = fitBlocksToLandingIndexes(
+        slice,
+        at,
+        root,
+        rootChildren,
+        targetRootProgram
+      );
+
+      if (landingBlocks) {
+        contents.push({
+          allowOpen: true,
+          content: landingBlocks,
+          cost: 2,
+          openEnd: slice.openEnd,
+          openStart: slice.openStart,
+          priority: 0,
+        });
+      }
+    }
+
     return contents.map(
       (
-        { content, cost: contentCost, openEnd, openStart, priority },
+        { allowOpen, content, cost: contentCost, openEnd, openStart, priority },
         contentIndex
       ): SliceVariantFamily => {
         const preparedContent =
@@ -1718,7 +1863,7 @@ export const compileSliceFitter = <V extends Value>(
                 )
             );
         const canOpenContent =
-          contentIndex === 0 &&
+          (contentIndex === 0 || allowOpen === true) &&
           (slice.openStart > 0 ||
             slice.openEnd > 0 ||
             contents.length === 1 ||
@@ -1952,7 +2097,8 @@ export const compileSliceFitter = <V extends Value>(
     source: ContentSlice,
     targetRootProgram: CompiledSchemaContentProgram | null,
     contentBounds?: Readonly<{ from: number; to: number }>,
-    exactBounds?: Readonly<{ from: number; to: number }>
+    exactBounds?: Readonly<{ from: number; to: number }>,
+    emptyCaretBlockPath?: readonly number[] | null
   ) => {
     const [start, end] = RangeApi.edges(at);
     const from = exactBounds?.from ?? document.positionAt(start);
@@ -2058,7 +2204,6 @@ export const compileSliceFitter = <V extends Value>(
       const node = getDescendant(rootChildren, path);
 
       if (!node || !ElementApi.isElement(node)) continue;
-      if (getElementBehavior(node).isolating) break;
 
       const range = document.nodeRange(path);
       const startEdge = getTextEdge(node, path, 'start');
@@ -2067,6 +2212,8 @@ export const compileSliceFitter = <V extends Value>(
       const { preserveContext, replaceWhenCovered } =
         getElementSlicePolicy(node);
       const endOutsideNode = !collapsed && !pathCoversPoint(path, end);
+
+      if (getElementBehavior(node).isolating && !endOutsideNode) break;
 
       if (startEdge && pointsEqual(start, startEdge)) {
         // At the exact start of a selected container, replace that container
@@ -2087,7 +2234,17 @@ export const compileSliceFitter = <V extends Value>(
         add({ cost, from: range.to, to: range.to });
       }
       if (collapsed && holdsNoContent(node, contentSchema)) {
-        add({ cost: cost - 2, from: range.from, to: range.to });
+        const isReplaceableEmpty =
+          emptyCaretBlockPath !== null &&
+          emptyCaretBlockPath !== undefined &&
+          emptyCaretBlockPath.length === path.length &&
+          emptyCaretBlockPath.every((part, index) => part === path[index]);
+
+        add({
+          cost: isReplaceableEmpty ? -1 + 1 / (depth + 1) : cost - 2,
+          from: range.from,
+          to: range.to,
+        });
       }
       if (preserveContext && !endOutsideNode) break;
     }
@@ -2098,7 +2255,6 @@ export const compileSliceFitter = <V extends Value>(
         const node = getDescendant(rootChildren, path);
 
         if (!node || !ElementApi.isElement(node)) continue;
-        if (getElementBehavior(node).isolating) break;
 
         const range = document.nodeRange(path);
         const endEdge = getTextEdge(node, path, 'end');
@@ -2106,6 +2262,8 @@ export const compileSliceFitter = <V extends Value>(
         const { preserveContext, replaceWhenCovered } =
           getElementSlicePolicy(node);
         const startOutsideNode = !pathCoversPoint(path, start);
+
+        if (getElementBehavior(node).isolating && !startOutsideNode) break;
 
         if (
           (replaceWhenCovered || startOutsideNode) &&
@@ -2181,29 +2339,6 @@ export const compileSliceFitter = <V extends Value>(
     }
 
     return false;
-  };
-
-  const opensIntoInline = (slice: ContentSlice) => {
-    const edgeOpensIntoInline = (
-      edge: Descendant | undefined,
-      depth: number,
-      side: 0 | -1
-    ) => {
-      let node = edge;
-
-      for (let level = 0; level < depth; level++) {
-        if (!node || !ElementApi.isElement(node)) return false;
-        if (getElementBehavior(node).inline) return true;
-        node = node.children.at(side);
-      }
-
-      return false;
-    };
-
-    return (
-      edgeOpensIntoInline(slice.content[0], slice.openStart, 0) ||
-      edgeOpensIntoInline(slice.content.at(-1), slice.openEnd, -1)
-    );
   };
 
   const restorePartiallyDeletedContext = (
@@ -2791,16 +2926,6 @@ export const compileSliceFitter = <V extends Value>(
           (options.target.replaceEmptyBlock && emptyCaretBlockPath
             ? document.nodeRange(emptyCaretBlockPath)
             : undefined));
-    const prefixInsertionBoundary =
-      options.target.kind === 'root' || exactBounds
-        ? null
-        : getPrefixInsertionBoundary(
-            at,
-            rootChildren,
-            document,
-            inputSlice,
-            targetRootProgram
-          );
     const exactFrom = exactBounds?.from ?? document.positionAt(start);
     const exactTo = exactBounds?.to ?? document.positionAt(end);
     const collapsed = exactFrom === exactTo;
@@ -2856,11 +2981,6 @@ export const compileSliceFitter = <V extends Value>(
         !pointsEqual(end, endEdge)
       );
     })();
-    const endText = sameTextPath
-      ? targetText
-      : end.path.length > 0
-        ? document.node(end.path)
-        : null;
     const boundaries =
       options.target.kind === 'root'
         ? []
@@ -2872,7 +2992,8 @@ export const compileSliceFitter = <V extends Value>(
               inputSlice,
               targetRootProgram,
               rangeTarget?.contentBounds,
-              exactBounds
+              exactBounds,
+              emptyCaretBlockPath
             )
           );
     let variantFamilies: readonly SliceVariantFamily[] | undefined;
@@ -3025,12 +3146,43 @@ export const compileSliceFitter = <V extends Value>(
         return null;
       }
       if (
-        variant.openStart === inputSlice.openStart &&
-        variant.openStart > 1 &&
+        !sameTextPath &&
+        start.offset === 0 &&
+        end.path.length > 0 &&
+        variant.content.some(
+          (node) =>
+            ElementApi.isElement(node) && !getElementBehavior(node).inline
+        )
+      ) {
+        const endLeaf = document.node(end.path);
+
+        if (NodeApi.isText(endLeaf) && end.offset === endLeaf.text.length) {
+          return null;
+        }
+      }
+
+      if (
+        collapsed &&
+        emptyCaretBlockPath &&
+        variant.openStart > start.path.length - 1 &&
+        variant.openStart !== variant.openEnd
+      ) {
+        return null;
+      }
+
+      if (
+        !collapsed &&
         sameTextPath &&
-        start.offset === end.offset &&
-        start.offset === targetText.text.length &&
-        targetText.text.length > 0
+        variant.openStart === 0 &&
+        variant.openEnd === 0 &&
+        start.offset === 0 &&
+        end.offset === targetText.text.length &&
+        ElementApi.isElement(targetParent) &&
+        targetParent.children.length === 1 &&
+        variant.content.some(
+          (node) =>
+            ElementApi.isElement(node) && !getElementBehavior(node).inline
+        )
       ) {
         return null;
       }
@@ -3230,6 +3382,18 @@ export const compileSliceFitter = <V extends Value>(
             encoded.length - getSliceEdgeOpenDepth(variant.content, 'end') - 1,
           to: targetRange.to,
         });
+      }
+
+      if (
+        collapsed &&
+        emptyCaretBlockPath &&
+        variant.openStart === 0 &&
+        variant.content.some(
+          (node) =>
+            ElementApi.isElement(node) && !getElementBehavior(node).inline
+        )
+      ) {
+        return null;
       }
 
       if (
@@ -3481,7 +3645,10 @@ export const compileSliceFitter = <V extends Value>(
       if (
         variant.openStart === 0 &&
         variant.openEnd === 0 &&
-        targetHasInlineAncestor
+        targetHasInlineAncestor &&
+        (!collapsed ||
+          targetText.text.length > 0 ||
+          variant.content.some((node) => ElementApi.isElement(node)))
       ) {
         while (stack.length > 0) {
           const top = openTokenNode(stack.at(-1) as FitOpenToken);
@@ -3606,6 +3773,24 @@ export const compileSliceFitter = <V extends Value>(
 
       const closedEnd = inputSlice.openEnd === 0 && tailOnlyCloses;
 
+      if (!tailOnlyCloses && variant.openEnd > 0) {
+        const isBlockOpenToken = (token: FitOpenToken) => {
+          if (token.nodeKind !== 'element') return false;
+          const node = openTokenNode(token);
+
+          return ElementApi.isElement(node) && !getElementBehavior(node).inline;
+        };
+        const stackBlocks = stack.filter(isBlockOpenToken);
+        const endBlocks = localEndContext.filter(isBlockOpenToken);
+
+        if (
+          stackBlocks.length > endBlocks.length &&
+          variant.openEnd > endBlocks.length
+        ) {
+          return null;
+        }
+      }
+
       if (
         !sourceAlreadyAtSync &&
         !closedEnd &&
@@ -3716,8 +3901,6 @@ export const compileSliceFitter = <V extends Value>(
           contextsShareContent(targetParent, edge)
         );
       });
-    const hasContextualStructuralVariant = () =>
-      getTargetVariantFamilies().some((family) => family.priority < 0);
     const preserveClosedInlineBoundary =
       inputSlice.openStart === 0 &&
       inputSlice.openEnd === 0 &&
@@ -3727,61 +3910,6 @@ export const compileSliceFitter = <V extends Value>(
       sourceSlice.openEnd === 0 &&
       inputSlice.content.every(rootCanContain) &&
       !sourceSharesTargetContent;
-    const shouldGenerateLocalCandidate = () =>
-      prefixInsertionBoundary === null &&
-      !exactBounds &&
-      inputSlice.content.length > 0 &&
-      ((!sameTextPath &&
-        NodeApi.isText(targetText) &&
-        NodeApi.isText(endText) &&
-        (start.offset > 0 || end.offset < endText.text.length)) ||
-        (hasContextualStructuralVariant() &&
-          start.path.length > 2 &&
-          Boolean(
-            targetText && NodeApi.isText(targetText) && targetText.text
-          )) ||
-        (inputSlice.openStart !== inputSlice.openEnd &&
-          start.path.length > 2) ||
-        (inputSlice.openStart === 1 &&
-          inputSlice.openEnd === 1 &&
-          start.path.length === 2) ||
-        (collapsed &&
-          inputSlice.openStart === 1 &&
-          inputSlice.openEnd > 0 &&
-          !opensIntoInline(inputSlice) &&
-          start.path.length === 2 &&
-          sameTextPath &&
-          NodeApi.isText(targetText) &&
-          ElementApi.isElement(targetParent) &&
-          ElementApi.isElement(inputSlice.content[0]) &&
-          getElementType(targetParent) ===
-            getElementType(inputSlice.content[0]) &&
-          end.offset === targetText.text.length &&
-          start.path.at(-1) === targetParent.children.length - 1) ||
-        (inputSlice.openStart > 0 &&
-          inputSlice.openEnd > 0 &&
-          !opensIntoInline(inputSlice) &&
-          sameTextPath &&
-          NodeApi.isText(targetText) &&
-          start.offset > 0 &&
-          end.offset < targetText.text.length) ||
-        (inputSlice.content.length > 1 && start.path.length > 2) ||
-        (inputSlice.openStart > 0 && targetHasInlineAncestor) ||
-        (!collapsed && targetHasInlineAncestor) ||
-        (inputSlice.openStart === 0 &&
-          inputSlice.openEnd === 0 &&
-          caretSplitsBlockContent) ||
-        (inputSlice.openStart === 0 &&
-          inputSlice.openEnd === 0 &&
-          Boolean(
-            targetText &&
-            NodeApi.isText(targetText) &&
-            (targetText.text
-              ? sourceSharesTargetContent
-                ? start.offset > 0 || end.offset < targetText.text.length
-                : start.offset > 0 && end.offset < targetText.text.length
-              : sourceSharesTargetContent && start.path.length > 2)
-          )));
     const preferOpenVariants =
       !preserveClosedInlineBoundary &&
       !preserveClosedStructuralBoundary &&
@@ -3922,131 +4050,6 @@ export const compileSliceFitter = <V extends Value>(
         },
         [targetBlock, ...sourceBlocks.slice(1)]
       );
-    };
-    const fitOpenBlocksToLandingIndexes = (
-      variant: ContentSlice
-    ): ContentSlice | null => {
-      if (variant.openStart !== 1 || variant.openEnd !== 1) {
-        return null;
-      }
-
-      const targetSchema = getDeclarativeSchema();
-      const blockPathOf = (path: readonly number[]) => {
-        let blockPath = path.slice(0, -1);
-
-        while (blockPath.length > 1) {
-          const node = getDescendant(rootChildren, blockPath);
-
-          if (!ElementApi.isElement(node) || !getElementBehavior(node).inline) {
-            break;
-          }
-          blockPath = blockPath.slice(0, -1);
-        }
-
-        return blockPath;
-      };
-      const startBlockPath = blockPathOf(start.path);
-      const endBlockPath = blockPathOf(end.path);
-      const parentPath = startBlockPath.slice(0, -1);
-      const endParentPath = endBlockPath.slice(0, -1);
-      const startIndex = startBlockPath.at(-1);
-      const parent = parentPath.length
-        ? getDescendant(rootChildren, parentPath)
-        : null;
-      const content =
-        targetSchema && parent && ElementApi.isElement(parent)
-          ? targetSchema.elements.byType.get(getElementType(parent) ?? '')
-              ?.content
-          : targetSchema
-            ? targetRootProgram
-            : null;
-
-      if (
-        !targetSchema ||
-        !content ||
-        startIndex === undefined ||
-        parentPath.length !== endParentPath.length ||
-        parentPath.some((part, index) => part !== endParentPath[index]) ||
-        variant.content.some((child) => !ElementApi.isElement(child))
-      ) {
-        return null;
-      }
-
-      const targetOptions: RuntimeTargetOptions = {
-        ancestors:
-          parent && ElementApi.isElement(parent)
-            ? [parent, ...getElementAncestors(rootChildren, parentPath)]
-            : [],
-        root,
-      };
-      const slotPastPrefix = ((content.prefix && content.remainder) || content)
-        .defaultPlan;
-      const fitted: Descendant[] = [];
-      let changed = false;
-
-      for (const [offset, descendant] of variant.content.entries()) {
-        const sourceBlock = descendant as Element;
-        const index = startIndex + offset;
-
-        if (
-          contentAllowsAt(
-            targetSchema,
-            content,
-            sourceBlock,
-            index,
-            targetOptions
-          )
-        ) {
-          fitted.push(sourceBlock);
-          continue;
-        }
-
-        const slot =
-          content.prefix?.[index] ??
-          (slotPastPrefix?.kind === 'element' ? slotPastPrefix : null);
-        if (!slot) return null;
-        const shell = createDeclarativeAndFill(
-          targetSchema,
-          slot.type,
-          slot.properties,
-          new Set(),
-          targetOptions
-        );
-
-        if (!contextsShareContent(shell, sourceBlock)) return null;
-        const shellContent = targetSchema.elements.byType.get(
-          slot.type
-        )?.content;
-        const children = shellContent
-          ? fitClosedContent(
-              targetSchema,
-              shellContent,
-              sourceBlock.children,
-              {
-                ancestors: [shell, ...(targetOptions.ancestors ?? [])],
-                root,
-              },
-              true
-            )
-          : sourceBlock.children;
-
-        if (!children) return null;
-        fitted.push(
-          Object.freeze({
-            ...shell,
-            children: Object.freeze([...children]),
-          })
-        );
-        changed = true;
-      }
-
-      return changed
-        ? ContentSliceValue.fromJSON({
-            content: fitted,
-            openEnd: variant.openEnd,
-            openStart: variant.openStart,
-          })
-        : null;
     };
     const materializeCandidate = (
       candidate: SliceFitCandidate
@@ -4330,11 +4333,52 @@ export const compileSliceFitter = <V extends Value>(
         program.max !== null &&
         count > program.max;
 
+      const declarativeSchema = getDeclarativeSchema();
+      const checkPrefixBlockTypes =
+        declarativeSchema !== null &&
+        getTargetVariantFamilies().length > 1 &&
+        getTargetVariantFamilies().some(
+          (family) => family.index > 0 && family.priority === 0
+        );
+      const ancestors: Element[] = checkPrefixBlockTypes
+        ? fromContext
+            .map(({ path }) => getDescendant(rootChildren, path))
+            .filter((node): node is Element => ElementApi.isElement(node))
+            .reverse()
+        : [];
+
       for (const token of candidate.insert.tokens) {
         if (token.kind === 'open') {
           if (stack.at(-1) === 'text') return false;
+          const parentProgram = programs[stack.length];
           counts[stack.length] += 1;
+          if (
+            checkPrefixBlockTypes &&
+            parentProgram?.prefix &&
+            !parentProgram.allowsText &&
+            token.nodeKind === 'element'
+          ) {
+            const opened = openTokenNode(token);
+
+            if (
+              ElementApi.isElement(opened) &&
+              !contentAllowsAt(
+                declarativeSchema,
+                parentProgram,
+                opened,
+                counts[stack.length] - 1,
+                { ancestors, root }
+              )
+            ) {
+              return false;
+            }
+          }
           stack.push(token.nodeKind);
+          if (checkPrefixBlockTypes && token.nodeKind === 'element') {
+            const opened = openTokenNode(token);
+
+            if (ElementApi.isElement(opened)) ancestors.unshift(opened);
+          }
           programs.push(getCompiledElement(token.props)?.content ?? null);
           counts.push(0);
           continue;
@@ -4345,6 +4389,9 @@ export const compileSliceFitter = <V extends Value>(
         }
         if (stack.length === textCell?.depth) return false;
         if (stack.pop() !== token.nodeKind) return false;
+        if (checkPrefixBlockTypes && token.nodeKind === 'element') {
+          ancestors.shift();
+        }
         if (exceedsBlockMax(programs.pop(), getDefined(counts.pop()))) {
           return false;
         }
@@ -4385,10 +4432,14 @@ export const compileSliceFitter = <V extends Value>(
         const result: SliceFitSeed[] = [];
 
         for (const family of getTargetVariantFamilies()) {
-          if (shouldGenerateLocalCandidate()) {
+          if (!exactBounds && inputSlice.content.length > 0) {
             result.push({
               boundary: null,
               boundaryIndex: -1,
+              costOffset:
+                preserveClosedStructuralBoundary && family.priority === 0
+                  ? 4
+                  : 0,
               family,
               kind: 'local',
               openEnd: preferOpenVariants
@@ -4564,15 +4615,9 @@ export const compileSliceFitter = <V extends Value>(
     };
 
     const directLocalCandidate =
-      prefixInsertionBoundary === null &&
-      inputSlice.openStart === 1 &&
-      inputSlice.openEnd === 1
+      inputSlice.openStart === 1 && inputSlice.openEnd === 1
         ? createLocalTextCandidate(inputSlice, 0)
         : null;
-    const landingTypedSlice = fitOpenBlocksToLandingIndexes(inputSlice);
-    const landingTypedCandidate = landingTypedSlice
-      ? createLocalTextCandidate(landingTypedSlice, -1)
-      : null;
     const selectedPrefixCandidate = ((): SliceFitCandidate | null => {
       if (
         options.target.kind !== 'range' ||
@@ -4677,10 +4722,6 @@ export const compileSliceFitter = <V extends Value>(
           })()
         : (closedBoundaryCandidate ??
           selectedPrefixCandidate ??
-          (landingTypedCandidate &&
-          isStructurallyApplicable(landingTypedCandidate)
-            ? landingTypedCandidate
-            : null) ??
           (directLocalCandidate &&
           'preparedOpenBlock' in directLocalCandidate &&
           isStructurallyApplicable(directLocalCandidate)
@@ -4692,6 +4733,18 @@ export const compileSliceFitter = <V extends Value>(
               }
             : selectSliceFitCandidate({
                 candidates: ({ state, variant }) => {
+                  if (
+                    variant.slice.openStart === inputSlice.openStart &&
+                    variant.slice.openStart > 1 &&
+                    sameTextPath &&
+                    collapsed &&
+                    targetText &&
+                    NodeApi.isText(targetText) &&
+                    start.offset === targetText.text.length &&
+                    targetText.text.length > 0
+                  ) {
+                    return [];
+                  }
                   if (state.kind === 'local') {
                     const candidate = profileCoreDuration(
                       'slice-fit-local-candidates',
