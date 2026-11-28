@@ -296,7 +296,7 @@ const LockPlugin = definePlugin('lock', {
 
 ### Content loss
 
-`exportDocx` rejects content loss by default. When an image cannot be embedded, a supplied comment has no representable range, or a node has no drawing in `presentation`, the result is `ok: false` with the loss as an error diagnostic. Set `lossPolicy: "allow"` to download the file and receive the same loss as warnings:
+`exportDocx` rejects lossy content drops by default. Every policy-judged diagnostic (`missing-static-presentation`, `lossy-content`, `resource-omitted`, `unsupported-content`, and `schema-repair`) declares `impact: "lossy" | "lossless"`. When an image cannot be embedded with `impact: "lossy"`, a supplied comment has no representable range, or a node has no drawing in `presentation`, the result is `ok: false` with the loss as an error diagnostic. Set `lossPolicy: "allow"` to download the file and receive the same loss as warnings:
 
 ```tsx
 const result = await exportDocx(editor, {
@@ -320,14 +320,14 @@ A block the list plugin targets, such as a heading, blockquote, image, toggle or
 
 ### Links and images
 
-Export writes a link destination only when it is absolute and meets the navigation floor, such as `https:` or `mailto:`. It writes bookmark links such as `#introduction` as Word anchors. An unsafe destination, or a relative link that has no document base in a Word file, keeps its text without the destination.
+Export writes a link destination only when it is absolute and meets the navigation floor, such as `https:` or `mailto:`. It writes bookmark links such as `#introduction` as Word anchors. An unsafe destination, or a relative link that has no document base in a Word file, keeps its text without the destination and warns under both policies; removing a script-capable destination such as `javascript:` reports `impact: "lossless"`, while a relative or non-script disallowed destination reports `impact: "lossy"`.
 
-Images are embedded as PNG, JPEG, GIF, or BMP. Set `allowRemoteImages: true` to fetch HTTP(S) images during export. These images are omitted and leave their alt text:
+Images are embedded as PNG, JPEG, GIF, or BMP. Set `allowRemoteImages: true` to fetch HTTP(S) images during export. These images are omitted with `resource-omitted` and leave their alt text:
 
-- an image with an unsafe, relative, or blob source;
-- a remote image when `allowRemoteImages` is off;
-- an image that cannot be fetched;
-- an image in any other format.
+- an image with an unsafe, relative, or blob source (a script URL such as `javascript:` or `vbscript:` whose alt text or `<figcaption>` survives reports `impact: "lossless"` and warns under both policies; a script URL with no surviving alt text or caption, or any relative, blob, or other disallowed scheme, reports `impact: "lossy"`);
+- a remote image when `allowRemoteImages` is off (`impact: "lossy"`);
+- an image that cannot be fetched (`impact: "lossy"`);
+- an image in any other format (`impact: "lossy"`).
 
 Before returning a generated file, export checks the written package against the same passive vocabulary that retained sources use. Output outside it is withheld with an `invalid-package` error. An unchanged source-aware export returns the retained file, which passed the same check when it was imported.
 
@@ -515,6 +515,6 @@ exportDocx(
 | `stylesheet`            | `string`                                 | CSS that sets the Word look; rebuilds an unchanged `source` |
 | `title`                 | `string`                                 | Document metadata title                            |
 
-A successful result contains `blob` and structured `diagnostics`. A failed result contains only `diagnostics`.
+A successful result (`ok: true`) contains `blob` and `readonly DocxWarningDiagnostic[]` (warnings only). A failed result (`ok: false`) contains a nonempty error-first diagnostic tuple (`readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]`) and no `blob`. `platejs/docx/export` exports `DocxDiagnostic`, `DocxErrorDiagnostic`, and `DocxWarningDiagnostic`.
 
 See [Authored Changes](/docs/authored-changes) for the editor's accepted, proposed, and review projections.

@@ -70,6 +70,7 @@ import {
   HTML_ATTRIBUTE_RE,
   matches,
   normalizeStyleName,
+  withHtmlDocumentQuery,
 } from './htmlMatcher.internal';
 import {
   decideHtmlAttribute,
@@ -1147,11 +1148,7 @@ const sameShallowElementState = (
   a.children.length === b.children.length &&
   a.children.every((child, index) => child === b.children[index]);
 
-/**
- * Run one decoder. The attributes it claims with `preserve` join `claims` only
- * when it returns a result.
- */
-const invokeDecode = <T>(
+const runHtmlDecodeCallback = <T>(
   editor: Editor,
   rule: CompiledHtmlRule,
   element: HTMLElement,
@@ -1160,9 +1157,12 @@ const invokeDecode = <T>(
   operationKey: object,
   source: () => HtmlSourceLocation,
   onLoss: ((loss: HtmlMappingLoss) => void) | undefined,
-  normalize: (value: unknown) => T,
   reportErrors: boolean,
-  claims: Set<string>
+  claims: Set<string>,
+  phase: 'continuation' | 'decode',
+  invoke: (context: Readonly<Record<string, unknown>>) => unknown,
+  normalize: (value: unknown) => T,
+  extraContext?: Readonly<Record<string, unknown>>
 ): T | undefined => {
   try {
     const before = shallowElementState(element);
@@ -1186,9 +1186,10 @@ const invokeDecode = <T>(
         })
       );
     };
-    const result = rule.declaration.decode(
+    const result = invoke(
       Object.freeze({
         ...getFormatContext(rule.plugin, state, operationKey),
+        ...extraContext,
         element,
         preserve,
         report,
@@ -1197,7 +1198,7 @@ const invokeDecode = <T>(
 
     if (!sameShallowElementState(before, shallowElementState(element))) {
       throw new Error(
-        `Plate HTML mapping "${rule.owner}" decode must not mutate its element.`
+        `Plate HTML mapping "${rule.owner}" ${phase} must not mutate its element.`
       );
     }
     if (result === undefined) return undefined;
@@ -1215,10 +1216,44 @@ const invokeDecode = <T>(
   return undefined;
 };
 
+/**
+ * Run one decoder. The attributes it claims with `preserve` join `claims` only
+ * when it returns a result.
+ */
+const invokeDecode = <T>(
+  editor: Editor,
+  rule: CompiledHtmlRule,
+  element: HTMLElement,
+  state: EditorCoreStateView,
+  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>,
+  operationKey: object,
+  source: () => HtmlSourceLocation,
+  onLoss: ((loss: HtmlMappingLoss) => void) | undefined,
+  normalize: (value: unknown) => T,
+  reportErrors: boolean,
+  claims: Set<string>
+): T | undefined =>
+  runHtmlDecodeCallback(
+    editor,
+    rule,
+    element,
+    state,
+    getFormatContext,
+    operationKey,
+    source,
+    onLoss,
+    reportErrors,
+    claims,
+    'decode',
+    (context) => rule.declaration.decode(context),
+    normalize
+  );
+
 const invokeContinuation = (
   editor: Editor,
   rule: CompiledHtmlRule,
   element: HTMLElement,
+  block: Readonly<EditorElement>,
   properties: Readonly<Record<string, unknown>>,
   state: EditorCoreStateView,
   getFormatContext: ReturnType<typeof createPluginFormatOperationContext>,
@@ -1231,59 +1266,34 @@ const invokeContinuation = (
   const { continuation } = rule.declaration;
 
   if (!continuation) return undefined;
-  try {
-    const before = shallowElementState(element);
-    const preserved = new Set<string>();
-    const preserve = (...attributes: readonly string[]) => {
-      for (const attribute of attributes) {
-        preserved.add(normalizeAttributeName(attribute));
-      }
-    };
-    const report = (diagnostic: HtmlMappingDiagnosticInput) => {
-      if (!onLoss) {
+
+  return runHtmlDecodeCallback(
+    editor,
+    rule,
+    element,
+    state,
+    getFormatContext,
+    operationKey,
+    source,
+    onLoss,
+    reportErrors,
+    claims,
+    'continuation',
+    (context) => continuation(context),
+    (value) => {
+      if (!isRecord(value)) {
         throw new Error(
-          `Plate HTML format "${rule.owner}" reported unsupported content without a diagnostic collector.`
+          `Plate HTML mapping "${rule.owner}" continuation must return an object.`
         );
       }
-      onLoss(
-        Object.freeze({
-          ...diagnostic,
-          owner: rule.owner,
-          source: source(),
-        })
-      );
-    };
-    const result = continuation(
-      Object.freeze({
-        ...getFormatContext(rule.plugin, state, operationKey),
-        element,
-        preserve,
-        properties: Object.freeze({ ...properties }),
-        report,
-      })
-    );
 
-    if (!sameShallowElementState(before, shallowElementState(element))) {
-      throw new Error(
-        `Plate HTML mapping "${rule.owner}" continuation must not mutate its element.`
-      );
+      return value;
+    },
+    {
+      block: Object.freeze({ ...block }),
+      properties: Object.freeze({ ...properties }),
     }
-    if (result === undefined) return undefined;
-    if (!isRecord(result)) {
-      throw new Error(
-        `Plate HTML mapping "${rule.owner}" continuation must return an object.`
-      );
-    }
-    for (const attribute of preserved) claims.add(attribute);
-
-    return result;
-  } catch (error) {
-    if (!reportErrors) throw error;
-
-    reportDecodeError(editor, rule, element, error);
-  }
-
-  return undefined;
+  );
 };
 
 class ReportedHtmlEncodeError extends Error {
@@ -1582,7 +1592,8 @@ const applyTextProperties = (
   properties: ReadonlyMap<string, DecodedHtmlProperty>,
   state: EditorCoreStateView,
   parentType: string | null,
-  onClone?: (from: EditorElement, to: EditorElement) => void
+  onClone?: (from: EditorElement, to: EditorElement) => void,
+  onTextClone?: (from: Text, to: Text) => void
 ): Descendant[] =>
   descendants.map((node) => {
     if (TextApi.isText(node)) {
@@ -1594,9 +1605,12 @@ const applyTextProperties = (
             : []
       );
 
-      return applicable.length > 0
-        ? { ...node, ...Object.fromEntries(applicable) }
-        : node;
+      if (applicable.length === 0) return node;
+      const clonedText = { ...node, ...Object.fromEntries(applicable) };
+
+      onTextClone?.(node, clonedText);
+
+      return clonedText;
     }
     if (!ElementApi.isElement(node)) return node;
 
@@ -1607,7 +1621,8 @@ const applyTextProperties = (
         properties,
         state,
         node.type,
-        onClone
+        onClone,
+        onTextClone
       ),
     };
 
@@ -1902,732 +1917,1025 @@ type HtmlDecodedContent = Readonly<{
   roots: Readonly<Record<RootKey, Descendant[]>>;
 }>;
 
+const COLLAPSIBLE_SPACE_RE = /^[ \t\r\f]+$/;
+const LEADING_COLLAPSIBLE_SPACE_RE = /^[ \t\r\f]+/;
+
+const createHtmlDocumentQuery = (
+  artifact: CompiledPlateHtmlArtifact,
+  state: EditorCoreStateView,
+  operationKey: object
+) => {
+  const pluginsByName = new Map(
+    artifact.rules.map((rule) => [rule.plugin.name, rule.plugin] as const)
+  );
+  const boundaryCache = new WeakMap<Element, boolean>();
+  const noop = () => undefined;
+
+  return {
+    getPluginState: (pluginName: string) => {
+      const plugin = pluginsByName.get(pluginName);
+
+      if (!plugin) return undefined;
+      const context = artifact.getFormatContext(plugin, state, operationKey);
+
+      return isRecord(context.pluginState) ? context.pluginState : undefined;
+    },
+    isContainerBoundary: (element: Element) => {
+      const cached = boundaryCache.get(element);
+
+      if (cached !== undefined) return cached;
+      if (
+        element.tagName === 'BLOCKQUOTE' ||
+        element.tagName === 'TD' ||
+        element.tagName === 'TH'
+      ) {
+        boundaryCache.set(element, true);
+
+        return true;
+      }
+
+      const matched = getMatchedRules(
+        artifact.matcherIndex,
+        element as HTMLElement
+      ).filter(
+        (rule) =>
+          rule.kind === 'element' && !rule.createsElement && rule.targetType
+      );
+      let isBoundary = false;
+
+      for (const rule of matched) {
+        if (!rule.targetType) continue;
+        const elementSchema = state.schema.element(rule.targetType);
+
+        if (!elementSchema || elementSchema.behavior?.inline) continue;
+        const allowsBlocks =
+          Object.keys(elementSchema.contentRoots ?? {}).length > 0 ||
+          (!elementSchema.behavior?.void &&
+            (elementSchema.content?.allowedElementTypes.some(
+              (childType) =>
+                state.schema.element(childType)?.behavior?.inline !== true
+            ) ??
+              false));
+
+        if (!allowsBlocks) continue;
+        try {
+          const decoded = rule.declaration.decode(
+            Object.freeze({
+              ...artifact.getFormatContext(rule.plugin, state, operationKey),
+              element: element as HTMLElement,
+              preserve: noop,
+              report: noop,
+            })
+          );
+
+          if (decoded !== undefined) {
+            isBoundary = true;
+            break;
+          }
+        } catch {
+          // A declining or throwing decoder does not claim a container boundary.
+        }
+      }
+      boundaryCache.set(element, isBoundary);
+
+      return isBoundary;
+    },
+    isMappedBlock: (element: Element) =>
+      getMatchedRules(artifact.matcherIndex, element as HTMLElement).some(
+        (rule) =>
+          rule.kind === 'element' &&
+          !rule.createsElement &&
+          typeof rule.targetType === 'string' &&
+          state.schema.element(rule.targetType)?.behavior?.inline !== true
+      ),
+  };
+};
+
 const decodeCompiledHtml = (
   editor: Editor,
   root: HTMLElement,
   artifact: CompiledPlateHtmlArtifact,
   state: EditorCoreStateView,
   operation: HtmlDecodeOperation
-): HtmlDecodedContent => {
-  const reportMappingErrors = operation.reportMappingErrors ?? true;
-  const roots: Record<RootKey, Descendant[]> = {};
-  const contentRootContainers = new Set<Node>();
-  const fitSchema = operation.fitSchema ?? true;
-  // Attributes each source element's kept results represent.
-  const claimedAttributes = new Map<Element, Set<string>>();
-  const claim = (element: Element, attributes: ReadonlySet<string>) => {
-    if (attributes.size === 0) return;
-    const claimed = claimedAttributes.get(element) ?? new Set<string>();
+): HtmlDecodedContent =>
+  withHtmlDocumentQuery(
+    root.ownerDocument,
+    createHtmlDocumentQuery(artifact, state, operation.operationKey),
+    () => {
+      const reportMappingErrors = operation.reportMappingErrors ?? true;
+      const roots: Record<RootKey, Descendant[]> = {};
+      const contentRootContainers = new Set<Node>();
+      const fitSchema = operation.fitSchema ?? true;
+      // Attributes each source element's kept results represent.
+      const claimedAttributes = new Map<Element, Set<string>>();
+      const claim = (element: Element, attributes: ReadonlySet<string>) => {
+        if (attributes.size === 0) return;
+        const claimed = claimedAttributes.get(element) ?? new Set<string>();
 
-    for (const attribute of attributes) claimed.add(attribute);
-    claimedAttributes.set(element, claimed);
-  };
-  const claimFormatting = (
-    rule: CompiledHtmlRule,
-    matchedFormatting:
-      | ReadonlyMap<CompiledHtmlRule, readonly string[]>
-      | undefined,
-    claims: Set<string>
-  ) => {
-    for (const formatting of matchedFormatting?.get(rule) ?? []) {
-      claims.add(formatting);
-    }
-  };
-  // A lost element reports once; its attributes are lost with it.
-  const lostElements = new Set<Element>();
-  const ownedByCreatesElement = new WeakMap<EditorElement, CompiledHtmlRule>();
-  const blockOriginElement = new WeakMap<EditorElement, HTMLElement>();
-  const propagateBlockTracking = (from: EditorElement, to: EditorElement) => {
-    const owner = ownedByCreatesElement.get(from);
-
-    if (owner) ownedByCreatesElement.set(to, owner);
-    const origin = blockOriginElement.get(from);
-
-    if (origin) blockOriginElement.set(to, origin);
-  };
-  const lossAt = (element: Element) =>
-    operation.onLoss &&
-    ((loss: HtmlMappingLoss) => {
-      if (loss.kind === 'element') lostElements.add(element);
-      operation.onLoss?.(loss);
-    });
-  const isEmbeddedContent = (element: Element, tag: string) =>
-    EMBEDDED_HTML_CONTENT.has(tag) ||
-    (operation.checkboxContent === true &&
-      tag === 'input' &&
-      element.getAttribute('type')?.toLowerCase() === 'checkbox');
-  const decodeElementProperties = (
-    element: HTMLElement,
-    matched: readonly CompiledHtmlRule[],
-    matchedFormatting:
-      | ReadonlyMap<CompiledHtmlRule, readonly string[]>
-      | undefined,
-    targetType: string,
-    source: () => HtmlSourceLocation,
-    initial: Readonly<Record<string, unknown>>,
-    claims: Set<string>
-  ) => {
-    const properties: Record<string, unknown> = { ...initial };
-
-    for (const rule of matched.filter(
-      (candidate) =>
-        candidate.kind === 'element-property' && !candidate.createsElement
-    )) {
-      const hasUnresolvedApplicableProperty = rule.properties.some(
-        (property) =>
-          propertyAppliesToType(property, state, targetType) &&
-          !Object.hasOwn(properties, property.key)
-      );
-
-      if (!hasUnresolvedApplicableProperty) continue;
-      const ruleClaims = new Set<string>();
-      const decoded = invokeDecode(
-        editor,
-        rule,
-        element,
-        state,
-        artifact.getFormatContext,
-        operation.operationKey,
-        source,
-        lossAt(element),
-        (value) => propertyValuesFromDecode(rule, value),
-        reportMappingErrors,
-        ruleClaims
-      );
-
-      if (decoded === undefined) continue;
-      let applied = false;
-
-      for (const [key, value] of decoded) {
-        const property =
-          rule.properties.find((candidate) => candidate.key === key) ??
-          failInvariant('Expected value to be defined');
-
-        if (
-          propertyAppliesToType(property, state, targetType) &&
-          !Object.hasOwn(properties, key)
-        ) {
-          properties[key] = value;
-          applied = true;
-        }
-      }
-      if (applied) {
-        for (const attribute of ruleClaims) claims.add(attribute);
-        claimFormatting(rule, matchedFormatting, claims);
-      }
-    }
-
-    return properties;
-  };
-  const decodeChildren = (
-    parent: HTMLElement,
-    parentType: string | null
-  ): Descendant[] =>
-    contentRootContainers.has(parent)
-      ? []
-      : Array.from(parent.childNodes).flatMap((child) => {
-          if (contentRootContainers.has(child)) return [];
-          const decoded = decodeNode(child, parentType);
-
-          if (isHtmlElement(child)) {
-            for (const item of decoded) {
-              if (ElementApi.isElement(item) && !blockOriginElement.has(item)) {
-                blockOriginElement.set(item, child as HTMLElement);
-              }
-            }
-          }
-
-          return decoded;
-        });
-  const decodeContentRoots = (
-    type: string,
-    decoded: Readonly<Record<string, unknown>>
-  ) => {
-    const declared = Object.keys(
-      state.schema.element(type)?.contentRoots ?? {}
-    );
-
-    if (declared.length === 0) return undefined;
-    const containersBySlot = isRecord(decoded.contentRoots)
-      ? decoded.contentRoots
-      : {};
-
-    return Object.fromEntries(
-      declared.map((slot) => {
-        const container = containersBySlot[slot];
-        const name = `${type}:${nanoid()}`;
-
-        roots[name] = isContainerElement(container)
-          ? Array.from(container.childNodes).flatMap((child) =>
-              decodeNode(child, null)
-            )
-          : [];
-
-        return [slot, name];
-      })
-    );
-  };
-
-  const decodeNode = (
-    node: ChildNode,
-    parentType: string | null
-  ): Descendant[] => {
-    const text = htmlTextNodeToString(node);
-
-    if (text !== undefined) return text ? [{ text }] : [];
-    if (!isHtmlElement(node)) return [];
-    const element = node as HTMLElement;
-
-    if (element.hasAttribute('data-editor-spacer')) return [];
-    if (shouldBrBecomeEmptyParagraph(element)) {
-      const fallback = state.schema.createDefaultChild({ at: [0] });
-
-      return ElementApi.isElement(fallback) ? [fallback] : [];
-    }
-    if (
-      node.nodeName === 'BR' &&
-      (node as HTMLBRElement).className === 'Apple-interchange-newline'
-    ) {
-      return [];
-    }
-    const breakLine = htmlBrToNewLine(node);
-
-    if (breakLine) return [{ text: breakLine }];
-
-    const matchedFormatting = operation.formatting
-      ? new Map<CompiledHtmlRule, readonly string[]>()
-      : undefined;
-    const matched = getMatchedRules(
-      artifact.matcherIndex,
-      element,
-      matchedFormatting
-    );
-    let location: HtmlSourceLocation | undefined;
-    // A tree path costs a sibling scan, so only a reported element pays it.
-    const source = () => (location ??= htmlTreeLocation(root, element));
-    const elementRules = matched.filter(
-      (rule) => rule.kind === 'element' || rule.createsElement
-    );
-    let structural:
-      | Readonly<{
-          claims: ReadonlySet<string>;
-          result: Record<string, unknown>;
-          rule: CompiledHtmlRule;
-        }>
-      | undefined;
-
-    for (const rule of elementRules) {
-      if (
-        rule.createsElement &&
-        !rule.properties.some((property) =>
-          propertyAppliesToType(property, state, rule.targetType)
-        )
-      ) {
-        continue;
-      }
-      const claims = new Set<string>();
-      const result = invokeDecode(
-        editor,
-        rule,
-        element,
-        state,
-        artifact.getFormatContext,
-        operation.operationKey,
-        source,
-        lossAt(element),
-        (value) =>
-          validateExplicitDecodedChildren(
-            rule,
-            elementValuesFromDecode(rule, value),
-            state
-          ),
-        reportMappingErrors,
-        claims
-      );
-
-      if (result === undefined) continue;
-      claimFormatting(rule, matchedFormatting, claims);
-      if (isRecord(result.contentRoots)) {
-        for (const container of Object.values(result.contentRoots)) {
-          if (isContainerElement(container)) {
-            contentRootContainers.add(container);
-          }
-        }
-      }
-      structural = Object.freeze({ claims, result, rule });
-      break;
-    }
-
-    if (!structural && element.tagName === 'MATH') {
-      lossAt(element)?.(
-        Object.freeze({
-          action: 'dropped' as const,
-          kind: 'element' as const,
-          message: 'Plate HTML decode has no mapping for <math>.',
-          owner: 'core:html',
-          source: source(),
-        })
-      );
-
-      return [];
-    }
-
-    const defaultRootChild =
-      !structural && parentType === null && isHtmlBlockElement(element)
-        ? state.schema.createDefaultChild({ at: [0] })
-        : null;
-    const fallbackRootElement = ElementApi.isElement(defaultRootChild)
-      ? defaultRootChild
-      : null;
-    const createdType =
-      structural?.rule.targetType ?? fallbackRootElement?.type ?? parentType;
-    const childParentType = structural?.rule.createsElement
-      ? null
-      : (structural?.rule.targetType ?? parentType);
-    const hasExplicitChildren =
-      structural !== undefined && Object.hasOwn(structural.result, 'children');
-    const decodedChildren = hasExplicitChildren
-      ? (structural?.result.children as Descendant[])
-      : decodeChildren(element, childParentType);
-    const hasDecodedChildren =
-      hasExplicitChildren || decodedChildren.length > 0;
-    const propertyParentType = createdType ?? getDefaultRootType(state);
-    const markValues = new Map<string, DecodedHtmlProperty>();
-
-    for (const rule of matched.filter(
-      (candidate) => candidate.kind === 'mark'
-    )) {
-      const unresolvedProperties = rule.properties.filter(
-        (property) => !markValues.has(property.id)
-      );
-
-      if (
-        !descendantsHaveApplicableText(
-          decodedChildren,
-          unresolvedProperties,
-          state,
-          propertyParentType
-        )
-      ) {
-        continue;
-      }
-      const ruleClaims = new Set<string>();
-      const decoded = invokeDecode(
-        editor,
-        rule,
-        element,
-        state,
-        artifact.getFormatContext,
-        operation.operationKey,
-        source,
-        lossAt(element),
-        (value) => propertyValuesFromDecode(rule, value),
-        reportMappingErrors,
-        ruleClaims
-      );
-
-      if (decoded === undefined) continue;
-      let applied = false;
-
-      for (const [key, value] of decoded) {
-        const property =
-          rule.properties.find((candidate) => candidate.key === key) ??
-          failInvariant('Expected value to be defined');
-
-        if (!markValues.has(property.id)) {
-          markValues.set(property.id, Object.freeze({ property, value }));
-          applied = true;
-        }
-      }
-      if (applied) {
-        claimFormatting(rule, matchedFormatting, ruleClaims);
-        claim(element, ruleClaims);
-      }
-    }
-    const markedChildren =
-      markValues.size > 0
-        ? applyTextProperties(
-            decodedChildren,
-            markValues,
-            state,
-            propertyParentType,
-            propagateBlockTracking
-          )
-        : decodedChildren;
-
-    const initialProperties: Record<string, unknown> = {};
-
-    structural?.rule.properties.forEach((property) => {
-      if (
-        propertyAppliesToType(property, state, structural.rule.targetType) &&
-        Object.hasOwn(structural.result, property.key)
-      ) {
-        initialProperties[property.key] = structural.result[property.key];
-      }
-    });
-    const propertyClaims = new Set<string>();
-    const properties = createdType
-      ? decodeElementProperties(
-          element,
-          matched,
-          matchedFormatting,
-          createdType,
-          source,
-          initialProperties,
-          propertyClaims
-        )
-      : initialProperties;
-
-    if (!structural) {
-      const tag = element.tagName.toLowerCase();
-
-      if (elementRules.length === 0 && isEmbeddedContent(element, tag)) {
-        lossAt(element)?.(
-          Object.freeze({
-            action:
-              markedChildren.length === 0
-                ? ('dropped' as const)
-                : ('replaced' as const),
-            kind: 'element' as const,
-            message:
-              markedChildren.length === 0
-                ? `Plate HTML decode has no mapping for <${tag}>.`
-                : `Plate HTML decode has no mapping for <${tag}>; kept its fallback content.`,
-            owner: 'core:html',
-            source: source(),
-          })
-        );
-
-        if (markedChildren.length === 0) return [];
-      }
-      if (markedChildren.length === 0 && isHtmlBlockElement(element)) {
-        return [];
-      }
-      if (
-        fallbackRootElement &&
-        markedChildren.every((child) => isInlineDescendant(child, state))
-      ) {
-        const createdElement = state.schema.create(
-          fallbackRootElement.type,
-          properties
-        );
-        const children = fitSchema
-          ? tryFitDecodedChildren(markedChildren, createdElement, state)
-          : [...markedChildren];
-
-        if (children) {
-          claim(element, propertyClaims);
-
-          return [
-            {
-              ...createdElement,
-              ...properties,
-              children,
-            },
-          ];
-        }
-      }
-      if (parentType && isHtmlBlockElement(element)) {
-        if (childrenMatchParentContent(markedChildren, parentType, state)) {
-          return markedChildren;
-        }
-
-        return fitSchema
-          ? fitDecodedChildren(
-              markedChildren,
-              state.schema.create(parentType),
-              state
-            )
-          : markedChildren;
-      }
-
-      return markedChildren;
-    }
-
-    const structuralType =
-      structural.rule.targetType ??
-      failInvariant('Expected value to be defined');
-
-    if (structural.rule.createsElement && !hasExplicitChildren) {
-      const blocks: EditorElement[] = [];
-      let inlineRun: Descendant[] = [];
-      const flushInlineRun = () => {
-        if (inlineRun.length === 0) return;
-        const runElement = state.schema.create(structuralType);
-        const fitted = fitSchema
-          ? fitDecodedChildren(inlineRun, runElement, state)
-          : [...inlineRun];
-
-        blocks.push({ ...runElement, children: fitted });
-        inlineRun = [];
+        for (const attribute of attributes) claimed.add(attribute);
+        claimedAttributes.set(element, claimed);
       };
-
-      for (const child of markedChildren) {
-        if (isInlineDescendant(child, state)) {
-          inlineRun.push(child);
-        } else if (ElementApi.isElement(child)) {
-          flushInlineRun();
-          blocks.push(child);
+      const claimFormatting = (
+        rule: CompiledHtmlRule,
+        matchedFormatting:
+          | ReadonlyMap<CompiledHtmlRule, readonly string[]>
+          | undefined,
+        claims: Set<string>
+      ) => {
+        for (const formatting of matchedFormatting?.get(rule) ?? []) {
+          claims.add(formatting);
         }
-      }
-      flushInlineRun();
+      };
+      // A lost element reports once; its attributes are lost with it.
+      const lostElements = new Set<Element>();
+      const ownedByCreatesElement = new WeakMap<
+        EditorElement,
+        CompiledHtmlRule
+      >();
+      const blockOriginElement = new WeakMap<EditorElement, HTMLElement>();
+      const preservedWhiteSpaceText = new WeakSet<Text>();
+      const propagateBlockTracking = (
+        from: EditorElement,
+        to: EditorElement
+      ) => {
+        const owner = ownedByCreatesElement.get(from);
 
-      const carried = structural.rule.properties.filter(({ key }) =>
-        Object.hasOwn(structural.result, key)
-      );
-      const ownedKeys = new Set(
-        structural.rule.properties.map(({ key }) => key)
-      );
-      const childRoots = decodeContentRoots(structuralType, structural.result);
-      let head: EditorElement;
-      let tail: readonly EditorElement[];
-      let headProperties: Readonly<Record<string, unknown>> = properties;
+        if (owner) ownedByCreatesElement.set(to, owner);
+        const origin = blockOriginElement.get(from);
 
-      if (
-        blocks.length === 0 ||
-        ownedByCreatesElement.get(blocks[0]) === structural.rule
-      ) {
-        const emptyHead = state.schema.create(structuralType, properties);
-
-        claim(element, structural.claims);
-        claim(element, propertyClaims);
-        head = {
-          ...emptyHead,
-          ...properties,
-          ...(childRoots ? { childRoots } : {}),
-        };
-        tail = blocks;
-      } else {
-        const firstBlock = blocks[0];
-
-        tail = blocks.slice(1);
-        if (
-          carried.every((property) =>
-            propertyAppliesToType(property, state, firstBlock.type)
-          )
-        ) {
-          const blockClaims = new Set(structural.claims);
-          const blockProperties = decodeElementProperties(
-            element,
-            matched,
-            matchedFormatting,
-            firstBlock.type,
-            source,
-            Object.fromEntries(
-              carried.map(({ key }) => [key, structural.result[key]])
-            ),
-            blockClaims
-          );
-
-          claim(element, blockClaims);
-          head = { ...firstBlock, ...blockProperties };
-          headProperties = blockProperties;
-        } else if (isTextBlockElement(firstBlock, state.schema)) {
-          const createdElement = state.schema.create(
-            structuralType,
-            properties
-          );
-          const children = fitSchema
-            ? fitDecodedChildren(
-                [...firstBlock.children],
-                createdElement,
-                state
-              )
-            : [...firstBlock.children];
-          const replacedElement = blockOriginElement.get(firstBlock) ?? element;
-
-          lossAt(replacedElement)?.(
-            Object.freeze({
-              action: 'replaced' as const,
-              kind: 'element' as const,
-              message: `Plate HTML mapping "${structural.rule.owner}" replaced "${firstBlock.type}" with "${structuralType}": the target cannot hold it.`,
-              owner: structural.rule.owner,
-              source: htmlTreeLocation(root, replacedElement),
-            })
-          );
-          claim(element, structural.claims);
-          claim(element, propertyClaims);
-          head = {
-            ...createdElement,
-            ...properties,
-            ...(childRoots ? { childRoots } : {}),
-            children,
-          };
-        } else {
-          const extraEntries = Object.entries(properties).filter(
-            ([key, value]) =>
-              !ownedKeys.has(key) &&
-              value !== undefined &&
-              !(
-                key === 'indent' &&
-                (typeof value !== 'number' || value <= 1)
-              ) &&
-              !Object.hasOwn(firstBlock, key) &&
-              state.schema.property({
-                key,
-                placement: 'element',
-                type: firstBlock.type,
-              }) !== null
-          );
-
-          lossAt(element)?.(
-            Object.freeze({
-              action: 'unwrapped' as const,
-              kind: 'element' as const,
-              message: `Plate HTML mapping "${structural.rule.owner}" unwrapped "${firstBlock.type}" from <${element.tagName.toLowerCase()}>: the target cannot hold it.`,
-              owner: structural.rule.owner,
-              source: source(),
-            })
-          );
-          if (extraEntries.length > 0) claim(element, propertyClaims);
-          head =
-            extraEntries.length > 0
-              ? { ...firstBlock, ...Object.fromEntries(extraEntries) }
-              : firstBlock;
+        if (origin) blockOriginElement.set(to, origin);
+      };
+      const propagateTextTracking = (from: Text, to: Text) => {
+        if (preservedWhiteSpaceText.has(from)) preservedWhiteSpaceText.add(to);
+      };
+      const tryCreateElement = (
+        type: string,
+        props?: Readonly<Record<string, unknown>>
+      ): EditorElement | null => {
+        try {
+          return state.schema.create(type, props);
+        } catch {
+          return null;
         }
-      }
+      };
+      let nextInheritedLossOccurrence = 0;
+      const lossAt = (element: Element) =>
+        operation.onLoss &&
+        ((loss: HtmlMappingLoss) => {
+          if (loss.kind === 'element') lostElements.add(element);
+          operation.onLoss?.(loss);
+        });
+      const isEmbeddedContent = (element: Element, tag: string) =>
+        EMBEDDED_HTML_CONTENT.has(tag) ||
+        (operation.checkboxContent === true &&
+          tag === 'input' &&
+          element.getAttribute('type')?.toLowerCase() === 'checkbox');
+      const decodeElementProperties = (
+        element: HTMLElement,
+        matched: readonly CompiledHtmlRule[],
+        matchedFormatting:
+          | ReadonlyMap<CompiledHtmlRule, readonly string[]>
+          | undefined,
+        targetType: string,
+        source: () => HtmlSourceLocation,
+        initial: Readonly<Record<string, unknown>>,
+        claims: Set<string>
+      ) => {
+        const properties: Record<string, unknown> = { ...initial };
 
-      const hasContinuationBlocks = tail.some(
-        (block) => ownedByCreatesElement.get(block) !== structural.rule
-      );
-      const continuationClaims = new Set<string>();
-      const continuationProperties = hasContinuationBlocks
-        ? invokeContinuation(
+        for (const rule of matched.filter(
+          (candidate) =>
+            candidate.kind === 'element-property' && !candidate.createsElement
+        )) {
+          const hasUnresolvedApplicableProperty = rule.properties.some(
+            (property) =>
+              propertyAppliesToType(property, state, targetType) &&
+              !Object.hasOwn(properties, property.key)
+          );
+
+          if (!hasUnresolvedApplicableProperty) continue;
+          const ruleClaims = new Set<string>();
+          const decoded = invokeDecode(
             editor,
-            structural.rule,
+            rule,
             element,
-            headProperties,
             state,
             artifact.getFormatContext,
             operation.operationKey,
             source,
             lossAt(element),
+            (value) => propertyValuesFromDecode(rule, value),
             reportMappingErrors,
-            continuationClaims
-          )
-        : undefined;
+            ruleClaims
+          );
 
-      if (continuationClaims.size > 0) claim(element, continuationClaims);
+          if (decoded === undefined) continue;
+          let applied = false;
 
-      const emitted: EditorElement[] = [head];
+          for (const [key, value] of decoded) {
+            const property =
+              rule.properties.find((candidate) => candidate.key === key) ??
+              failInvariant('Expected value to be defined');
 
-      for (const block of tail) {
-        if (
-          ownedByCreatesElement.get(block) === structural.rule ||
-          !continuationProperties
-        ) {
-          emitted.push(block);
-          continue;
+            if (
+              propertyAppliesToType(property, state, targetType) &&
+              !Object.hasOwn(properties, key)
+            ) {
+              properties[key] = value;
+              applied = true;
+            }
+          }
+          if (applied) {
+            for (const attribute of ruleClaims) claims.add(attribute);
+            claimFormatting(rule, matchedFormatting, claims);
+          }
         }
-        const appliedEntries = Object.entries(continuationProperties).filter(
-          ([key, value]) =>
-            value !== undefined &&
-            !Object.hasOwn(block, key) &&
-            state.schema.property({
-              key,
-              placement: 'element',
-              type: block.type,
-            }) !== null
+
+        return properties;
+      };
+      const decodeChildren = (
+        parent: HTMLElement,
+        parentType: string | null,
+        preservesWhiteSpace: boolean
+      ): Descendant[] =>
+        contentRootContainers.has(parent)
+          ? []
+          : Array.from(parent.childNodes).flatMap((child) => {
+              if (contentRootContainers.has(child)) return [];
+              const decoded = decodeNode(
+                child,
+                parentType,
+                preservesWhiteSpace
+              );
+
+              if (isHtmlElement(child)) {
+                for (const item of decoded) {
+                  if (
+                    ElementApi.isElement(item) &&
+                    !blockOriginElement.has(item)
+                  ) {
+                    blockOriginElement.set(item, child as HTMLElement);
+                  }
+                }
+              }
+
+              return decoded;
+            });
+      const decodeContentRoots = (
+        type: string,
+        decoded: Readonly<Record<string, unknown>>,
+        preservesWhiteSpace: boolean
+      ) => {
+        const declared = Object.keys(
+          state.schema.element(type)?.contentRoots ?? {}
         );
 
-        emitted.push(
-          appliedEntries.length > 0
-            ? { ...block, ...Object.fromEntries(appliedEntries) }
-            : block
+        if (declared.length === 0) return undefined;
+        const containersBySlot = isRecord(decoded.contentRoots)
+          ? decoded.contentRoots
+          : {};
+
+        return Object.fromEntries(
+          declared.map((slot) => {
+            const container = containersBySlot[slot];
+            const name = `${type}:${nanoid()}`;
+
+            roots[name] = isContainerElement(container)
+              ? Array.from(container.childNodes).flatMap((child) =>
+                  decodeNode(child, null, preservesWhiteSpace)
+                )
+              : [];
+
+            return [slot, name];
+          })
         );
-      }
+      };
 
-      for (const block of emitted) {
-        ownedByCreatesElement.set(block, structural.rule);
-      }
+      const decodeNode = (
+        node: ChildNode,
+        parentType: string | null,
+        parentPreservesWhiteSpace = false
+      ): Descendant[] => {
+        const text = htmlTextNodeToString(node);
 
-      return emitted;
-    }
+        if (text !== undefined) {
+          if (!text) return [];
+          const leaf: Text = { text };
 
-    claim(element, structural.claims);
-    claim(element, propertyClaims);
-    const createdElement = state.schema.create(structuralType, properties);
-    const childRoots = decodeContentRoots(structuralType, structural.result);
-    const children =
-      fitSchema && hasDecodedChildren && !hasExplicitChildren
-        ? fitDecodedChildren(markedChildren, createdElement, state)
-        : markedChildren;
+          if (parentPreservesWhiteSpace) preservedWhiteSpaceText.add(leaf);
 
-    return liftDisallowedBlocks({
-      ...createdElement,
-      ...properties,
-      ...(childRoots ? { childRoots } : {}),
-      children: hasDecodedChildren ? children : createdElement.children,
-    });
-  };
+          return [leaf];
+        }
+        if (!isHtmlElement(node)) return [];
+        const element = node as HTMLElement;
+        const ownWhiteSpaceRule = inferWhiteSpaceRule(element);
+        const preservesWhiteSpace = ownWhiteSpaceRule
+          ? ownWhiteSpaceRule === 'pre'
+          : parentPreservesWhiteSpace;
 
-  // HTML permits block content such as images inside text blocks; the editor
-  // grammar does not, so each disallowed block child becomes a sibling.
-  const liftDisallowedBlocks = (element: EditorElement): Descendant[] => {
-    const isDisallowedBlock = (child: Descendant) =>
-      ElementApi.isElement(child) &&
-      !isInlineDescendant(child, state) &&
-      !state.schema.allowsElementType(element.type, child.type);
+        if (element.hasAttribute('data-editor-spacer')) return [];
+        if (shouldBrBecomeEmptyParagraph(element)) {
+          const fallback = state.schema.createDefaultChild({ at: [0] });
 
-    if (!element.children.some(isDisallowedBlock)) return [element];
-    const result: Descendant[] = [];
-    let run: Descendant[] = [];
-    const flush = () => {
-      if (
-        run.some((child) => !TextApi.isText(child) || child.text.trim() !== '')
-      ) {
-        result.push({ ...element, children: run });
-      }
-      run = [];
-    };
+          return ElementApi.isElement(fallback) ? [fallback] : [];
+        }
+        if (
+          node.nodeName === 'BR' &&
+          (node as HTMLBRElement).className === 'Apple-interchange-newline'
+        ) {
+          return [];
+        }
+        const breakLine = htmlBrToNewLine(node);
 
-    for (const child of element.children) {
-      if (isDisallowedBlock(child)) {
+        if (breakLine) return [{ text: breakLine }];
+
+        const matchedFormatting = operation.formatting
+          ? new Map<CompiledHtmlRule, readonly string[]>()
+          : undefined;
+        const matched = getMatchedRules(
+          artifact.matcherIndex,
+          element,
+          matchedFormatting
+        );
+        let location: HtmlSourceLocation | undefined;
+        // A tree path costs a sibling scan, so only a reported element pays it.
+        const source = () => (location ??= htmlTreeLocation(root, element));
+        const elementRules = matched.filter(
+          (rule) => rule.kind === 'element' || rule.createsElement
+        );
+        let structural:
+          | Readonly<{
+              claims: ReadonlySet<string>;
+              result: Record<string, unknown>;
+              rule: CompiledHtmlRule;
+            }>
+          | undefined;
+
+        for (const rule of elementRules) {
+          if (
+            rule.createsElement &&
+            !rule.properties.some((property) =>
+              propertyAppliesToType(property, state, rule.targetType)
+            )
+          ) {
+            continue;
+          }
+          const claims = new Set<string>();
+          const result = invokeDecode(
+            editor,
+            rule,
+            element,
+            state,
+            artifact.getFormatContext,
+            operation.operationKey,
+            source,
+            lossAt(element),
+            (value) =>
+              validateExplicitDecodedChildren(
+                rule,
+                elementValuesFromDecode(rule, value),
+                state
+              ),
+            reportMappingErrors,
+            claims
+          );
+
+          if (result === undefined) continue;
+          claimFormatting(rule, matchedFormatting, claims);
+          if (isRecord(result.contentRoots)) {
+            for (const container of Object.values(result.contentRoots)) {
+              if (isContainerElement(container)) {
+                contentRootContainers.add(container);
+              }
+            }
+          }
+          structural = Object.freeze({ claims, result, rule });
+          break;
+        }
+
+        if (!structural && element.tagName === 'MATH') {
+          lossAt(element)?.(
+            Object.freeze({
+              action: 'dropped' as const,
+              kind: 'element' as const,
+              message: 'Plate HTML decode has no mapping for <math>.',
+              owner: 'core:html',
+              source: source(),
+            })
+          );
+
+          return [];
+        }
+
+        const defaultRootChild =
+          !structural && parentType === null && isHtmlBlockElement(element)
+            ? state.schema.createDefaultChild({ at: [0] })
+            : null;
+        const fallbackRootElement = ElementApi.isElement(defaultRootChild)
+          ? defaultRootChild
+          : null;
+        const createdType =
+          structural?.rule.targetType ??
+          fallbackRootElement?.type ??
+          parentType;
+        const childParentType = structural?.rule.createsElement
+          ? null
+          : (structural?.rule.targetType ?? parentType);
+        const hasExplicitChildren =
+          structural !== undefined &&
+          Object.hasOwn(structural.result, 'children');
+        const decodedChildren = hasExplicitChildren
+          ? (structural?.result.children as Descendant[])
+          : decodeChildren(element, childParentType, preservesWhiteSpace);
+        const hasDecodedChildren =
+          hasExplicitChildren || decodedChildren.length > 0;
+        const propertyParentType = createdType ?? getDefaultRootType(state);
+        const markValues = new Map<string, DecodedHtmlProperty>();
+
+        for (const rule of matched.filter(
+          (candidate) => candidate.kind === 'mark'
+        )) {
+          const unresolvedProperties = rule.properties.filter(
+            (property) => !markValues.has(property.id)
+          );
+
+          if (
+            !descendantsHaveApplicableText(
+              decodedChildren,
+              unresolvedProperties,
+              state,
+              propertyParentType
+            )
+          ) {
+            continue;
+          }
+          const ruleClaims = new Set<string>();
+          const decoded = invokeDecode(
+            editor,
+            rule,
+            element,
+            state,
+            artifact.getFormatContext,
+            operation.operationKey,
+            source,
+            lossAt(element),
+            (value) => propertyValuesFromDecode(rule, value),
+            reportMappingErrors,
+            ruleClaims
+          );
+
+          if (decoded === undefined) continue;
+          let applied = false;
+
+          for (const [key, value] of decoded) {
+            const property =
+              rule.properties.find((candidate) => candidate.key === key) ??
+              failInvariant('Expected value to be defined');
+
+            if (!markValues.has(property.id)) {
+              markValues.set(property.id, Object.freeze({ property, value }));
+              applied = true;
+            }
+          }
+          if (applied) {
+            claimFormatting(rule, matchedFormatting, ruleClaims);
+            claim(element, ruleClaims);
+          }
+        }
+        const markedChildren =
+          markValues.size > 0
+            ? applyTextProperties(
+                decodedChildren,
+                markValues,
+                state,
+                propertyParentType,
+                propagateBlockTracking,
+                propagateTextTracking
+              )
+            : decodedChildren;
+
+        const initialProperties: Record<string, unknown> = {};
+
+        structural?.rule.properties.forEach((property) => {
+          if (
+            propertyAppliesToType(
+              property,
+              state,
+              structural.rule.targetType
+            ) &&
+            Object.hasOwn(structural.result, property.key)
+          ) {
+            initialProperties[property.key] = structural.result[property.key];
+          }
+        });
+        const propertyClaims = new Set<string>();
+        const properties = createdType
+          ? decodeElementProperties(
+              element,
+              matched,
+              matchedFormatting,
+              createdType,
+              source,
+              initialProperties,
+              propertyClaims
+            )
+          : initialProperties;
+
+        if (!structural) {
+          const tag = element.tagName.toLowerCase();
+
+          if (elementRules.length === 0 && isEmbeddedContent(element, tag)) {
+            lossAt(element)?.(
+              Object.freeze({
+                action:
+                  markedChildren.length === 0
+                    ? ('dropped' as const)
+                    : ('replaced' as const),
+                kind: 'element' as const,
+                message:
+                  markedChildren.length === 0
+                    ? `Plate HTML decode has no mapping for <${tag}>.`
+                    : `Plate HTML decode has no mapping for <${tag}>; kept its fallback content.`,
+                owner: 'core:html',
+                source: source(),
+              })
+            );
+
+            if (markedChildren.length === 0) return [];
+          }
+          if (markedChildren.length === 0 && isHtmlBlockElement(element)) {
+            return [];
+          }
+          if (
+            fallbackRootElement &&
+            markedChildren.every((child) => isInlineDescendant(child, state))
+          ) {
+            const createdElement = state.schema.create(
+              fallbackRootElement.type,
+              properties
+            );
+            const children = fitSchema
+              ? tryFitDecodedChildren(markedChildren, createdElement, state)
+              : [...markedChildren];
+
+            if (children) {
+              claim(element, propertyClaims);
+
+              return [
+                {
+                  ...createdElement,
+                  ...properties,
+                  children,
+                },
+              ];
+            }
+          }
+          if (parentType && isHtmlBlockElement(element)) {
+            if (childrenMatchParentContent(markedChildren, parentType, state)) {
+              return markedChildren;
+            }
+
+            return fitSchema
+              ? fitDecodedChildren(
+                  markedChildren,
+                  state.schema.create(parentType),
+                  state
+                )
+              : markedChildren;
+          }
+
+          return markedChildren;
+        }
+
+        const structuralType =
+          structural.rule.targetType ??
+          failInvariant('Expected value to be defined');
+
+        if (structural.rule.createsElement && !hasExplicitChildren) {
+          const defaultBlockType = getDefaultRootType(state);
+          const hasBlockChildren = markedChildren.some(
+            (child) =>
+              ElementApi.isElement(child) && !isInlineDescendant(child, state)
+          );
+          const isCollapsibleSpaceLeaf = (child: Descendant) =>
+            TextApi.isText(child) &&
+            !preservedWhiteSpaceText.has(child) &&
+            COLLAPSIBLE_SPACE_RE.test(child.text);
+          const blocks: EditorElement[] = [];
+          let inlineRun: Descendant[] = [];
+          const flushInlineRun = (followedByBlock: boolean) => {
+            if (inlineRun.length === 0) return;
+            if (!preservesWhiteSpace && hasBlockChildren) {
+              if (inlineRun.every(isCollapsibleSpaceLeaf)) {
+                inlineRun = [];
+
+                return;
+              }
+              if (blocks.length > 0) {
+                while (
+                  inlineRun.length > 0 &&
+                  isCollapsibleSpaceLeaf(inlineRun[0])
+                ) {
+                  inlineRun.shift();
+                }
+                const first = inlineRun[0];
+
+                if (
+                  TextApi.isText(first) &&
+                  !preservedWhiteSpaceText.has(first) &&
+                  LEADING_COLLAPSIBLE_SPACE_RE.test(first.text)
+                ) {
+                  inlineRun[0] = {
+                    ...first,
+                    text: first.text.replace(LEADING_COLLAPSIBLE_SPACE_RE, ''),
+                  };
+                }
+              }
+              if (followedByBlock) {
+                while (inlineRun.length > 0) {
+                  const last = inlineRun.at(-1);
+
+                  if (last && isCollapsibleSpaceLeaf(last)) {
+                    inlineRun.pop();
+                  } else {
+                    break;
+                  }
+                }
+              }
+              if (inlineRun.length === 0) return;
+            }
+            const runElement =
+              (blocks.length === 0 ? tryCreateElement(structuralType) : null) ??
+              state.schema.create(defaultBlockType ?? structuralType);
+            const fitted = fitSchema
+              ? fitDecodedChildren(inlineRun, runElement, state)
+              : [...inlineRun];
+
+            blocks.push({ ...runElement, children: fitted });
+            inlineRun = [];
+          };
+
+          for (const child of markedChildren) {
+            if (isInlineDescendant(child, state)) {
+              inlineRun.push(child);
+            } else if (ElementApi.isElement(child)) {
+              flushInlineRun(true);
+              blocks.push(child);
+            }
+          }
+          flushInlineRun(false);
+
+          const carried = structural.rule.properties.filter(({ key }) =>
+            Object.hasOwn(structural.result, key)
+          );
+          const ownedKeys = new Set(
+            structural.rule.properties.map(({ key }) => key)
+          );
+          const childRoots = decodeContentRoots(
+            structuralType,
+            structural.result,
+            preservesWhiteSpace
+          );
+          let head: EditorElement;
+          let tail: readonly EditorElement[];
+          let headProperties: Readonly<Record<string, unknown>> = properties;
+
+          if (
+            blocks.length === 0 ||
+            ownedByCreatesElement.get(blocks[0]) === structural.rule
+          ) {
+            const emptyHead =
+              tryCreateElement(structuralType, properties) ??
+              state.schema.create(defaultBlockType ?? structuralType);
+
+            if (emptyHead.type === structuralType) {
+              claim(element, structural.claims);
+              claim(element, propertyClaims);
+              head = {
+                ...emptyHead,
+                ...properties,
+                ...(childRoots ? { childRoots } : {}),
+              };
+            } else {
+              lossAt(element)?.(
+                Object.freeze({
+                  action: 'unwrapped' as const,
+                  kind: 'element' as const,
+                  message: `Plate HTML mapping "${structural.rule.owner}" unwrapped <${element.tagName.toLowerCase()}>: "${structuralType}" requires additional properties.`,
+                  owner: structural.rule.owner,
+                  source: source(),
+                })
+              );
+              head = emptyHead;
+            }
+            tail = blocks;
+          } else {
+            const firstBlock = blocks[0];
+
+            tail = blocks.slice(1);
+            if (
+              carried.every((property) =>
+                propertyAppliesToType(property, state, firstBlock.type)
+              )
+            ) {
+              const blockClaims = new Set(structural.claims);
+              const blockProperties = decodeElementProperties(
+                element,
+                matched,
+                matchedFormatting,
+                firstBlock.type,
+                source,
+                Object.fromEntries(
+                  carried.map(({ key }) => [key, structural.result[key]])
+                ),
+                blockClaims
+              );
+              const mergedHeadProperties = Object.fromEntries(
+                Object.entries(blockProperties).filter(
+                  ([key]) =>
+                    ownedKeys.has(key) || !Object.hasOwn(firstBlock, key)
+                )
+              );
+
+              claim(element, blockClaims);
+              head = { ...firstBlock, ...mergedHeadProperties };
+              headProperties = { ...properties, ...blockProperties };
+            } else {
+              const replacementElement = isTextBlockElement(
+                firstBlock,
+                state.schema
+              )
+                ? tryCreateElement(structuralType, properties)
+                : null;
+
+              if (replacementElement) {
+                const children = fitSchema
+                  ? fitDecodedChildren(
+                      [...firstBlock.children],
+                      replacementElement,
+                      state
+                    )
+                  : [...firstBlock.children];
+                const replacedElement =
+                  blockOriginElement.get(firstBlock) ?? element;
+
+                lossAt(replacedElement)?.(
+                  Object.freeze({
+                    action: 'replaced' as const,
+                    kind: 'element' as const,
+                    message: `Plate HTML mapping "${structural.rule.owner}" replaced "${firstBlock.type}" with "${structuralType}": the target cannot hold it.`,
+                    owner: structural.rule.owner,
+                    source: htmlTreeLocation(root, replacedElement),
+                  })
+                );
+                claim(element, structural.claims);
+                claim(element, propertyClaims);
+                head = {
+                  ...replacementElement,
+                  ...properties,
+                  ...(childRoots ? { childRoots } : {}),
+                  children,
+                };
+              } else {
+                const extraEntries = Object.entries(properties).filter(
+                  ([key, value]) =>
+                    !ownedKeys.has(key) &&
+                    value !== undefined &&
+                    !(
+                      key === 'indent' &&
+                      (typeof value !== 'number' || value <= 1)
+                    ) &&
+                    !Object.hasOwn(firstBlock, key) &&
+                    state.schema.property({
+                      key,
+                      placement: 'element',
+                      type: firstBlock.type,
+                    }) !== null
+                );
+
+                lossAt(element)?.(
+                  Object.freeze({
+                    action: 'unwrapped' as const,
+                    kind: 'element' as const,
+                    message: `Plate HTML mapping "${structural.rule.owner}" unwrapped "${firstBlock.type}" from <${element.tagName.toLowerCase()}>: the target cannot hold it.`,
+                    owner: structural.rule.owner,
+                    source: source(),
+                  })
+                );
+                if (extraEntries.length > 0) claim(element, propertyClaims);
+                head =
+                  extraEntries.length > 0
+                    ? { ...firstBlock, ...Object.fromEntries(extraEntries) }
+                    : firstBlock;
+              }
+            }
+          }
+
+          const inheritedTailEntries = Object.entries(headProperties).filter(
+            ([key, value]) =>
+              !ownedKeys.has(key) && key !== 'indent' && value !== undefined
+          );
+          const reportedOmittedInherited = new Set<string>();
+          const emitted: EditorElement[] = [head];
+
+          for (const block of tail) {
+            if (ownedByCreatesElement.get(block) === structural.rule) {
+              emitted.push(block);
+              continue;
+            }
+            const blockContinuationClaims = new Set<string>();
+            const continuationProperties = invokeContinuation(
+              editor,
+              structural.rule,
+              element,
+              block,
+              headProperties,
+              state,
+              artifact.getFormatContext,
+              operation.operationKey,
+              source,
+              lossAt(element),
+              reportMappingErrors,
+              blockContinuationClaims
+            );
+            const appliedEntries = continuationProperties
+              ? Object.entries(continuationProperties).filter(
+                  ([key, value]) =>
+                    value !== undefined &&
+                    state.schema.property({
+                      key,
+                      placement: 'element',
+                      type: block.type,
+                    }) !== null
+                )
+              : [];
+
+            if (appliedEntries.length > 0 && blockContinuationClaims.size > 0) {
+              claim(element, blockContinuationClaims);
+            }
+
+            const continuationKeys = new Set(
+              Object.keys(continuationProperties ?? {})
+            );
+            const inheritedEntries: Array<[string, unknown]> = [];
+
+            for (const [key, value] of inheritedTailEntries) {
+              if (continuationKeys.has(key) || Object.hasOwn(block, key)) {
+                continue;
+              }
+              if (
+                state.schema.property({
+                  key,
+                  placement: 'element',
+                  type: block.type,
+                }) !== null
+              ) {
+                inheritedEntries.push([key, value]);
+              } else if (!reportedOmittedInherited.has(key)) {
+                const occurrence = nextInheritedLossOccurrence;
+
+                nextInheritedLossOccurrence += 1;
+                reportedOmittedInherited.add(key);
+                lossAt(element)?.(
+                  Object.freeze({
+                    action: 'dropped' as const,
+                    kind: 'attribute' as const,
+                    message: `Plate HTML mapping "${structural.rule.owner}" omitted property "${key}" on continuation "${block.type}".`,
+                    occurrence,
+                    owner: structural.rule.owner,
+                    source: source(),
+                  })
+                );
+              }
+            }
+
+            const mergedEntries = [...inheritedEntries, ...appliedEntries];
+
+            emitted.push(
+              mergedEntries.length > 0
+                ? { ...block, ...Object.fromEntries(mergedEntries) }
+                : block
+            );
+          }
+
+          for (const block of emitted) {
+            ownedByCreatesElement.set(block, structural.rule);
+          }
+
+          return emitted;
+        }
+
+        claim(element, structural.claims);
+        claim(element, propertyClaims);
+        const createdElement = state.schema.create(structuralType, properties);
+        const childRoots = decodeContentRoots(
+          structuralType,
+          structural.result,
+          preservesWhiteSpace
+        );
+        const children =
+          fitSchema && hasDecodedChildren && !hasExplicitChildren
+            ? fitDecodedChildren(markedChildren, createdElement, state)
+            : markedChildren;
+        const lifted = liftDisallowedBlocks(
+          {
+            ...createdElement,
+            ...properties,
+            ...(childRoots ? { childRoots } : {}),
+            children: hasDecodedChildren ? children : createdElement.children,
+          },
+          preservesWhiteSpace
+        );
+
+        if (structural.rule.createsElement) {
+          for (const item of lifted) {
+            if (ElementApi.isElement(item)) {
+              ownedByCreatesElement.set(item, structural.rule);
+            }
+          }
+        }
+
+        return lifted;
+      };
+
+      // HTML permits block content such as images inside text blocks; the editor
+      // grammar does not, so each disallowed block child becomes a sibling.
+      const liftDisallowedBlocks = (
+        element: EditorElement,
+        preservesWhiteSpace = false
+      ): Descendant[] => {
+        const isDisallowedBlock = (child: Descendant) =>
+          ElementApi.isElement(child) &&
+          !isInlineDescendant(child, state) &&
+          !state.schema.allowsElementType(element.type, child.type);
+
+        if (!element.children.some(isDisallowedBlock)) return [element];
+        const result: Descendant[] = [];
+        let run: Descendant[] = [];
+        const flush = () => {
+          if (
+            run.some(
+              (child) =>
+                !TextApi.isText(child) ||
+                (preservesWhiteSpace || preservedWhiteSpaceText.has(child)
+                  ? child.text !== ''
+                  : !COLLAPSIBLE_SPACE_RE.test(child.text))
+            )
+          ) {
+            result.push({ ...element, children: run });
+          }
+          run = [];
+        };
+
+        for (const child of element.children) {
+          if (isDisallowedBlock(child)) {
+            flush();
+            result.push(child);
+          } else {
+            run.push(child);
+          }
+        }
         flush();
-        result.push(child);
-      } else {
-        run.push(child);
+
+        return result;
+      };
+
+      const rootPreservesWhiteSpace = inferWhiteSpaceRule(root) === 'pre';
+      const decoded =
+        root.tagName === 'BODY'
+          ? decodeChildren(root, null, rootPreservesWhiteSpace)
+          : decodeNode(root, null, rootPreservesWhiteSpace);
+
+      reportUnclaimedAttributes(
+        root,
+        claimedAttributes,
+        lostElements,
+        operation.onLoss
+      );
+      if (operation.formatting) {
+        reportUnclaimedFormatting(
+          root,
+          claimedAttributes,
+          lostElements,
+          operation.formatting
+        );
       }
+
+      const marked = dropOmittedTextDefaults(decoded, state);
+
+      return Object.freeze({
+        children: coalesceAdjacentText(
+          fitSchema ? wrapRootInlineRuns(marked, state) : marked
+        ),
+        roots: Object.fromEntries(
+          Object.entries(roots).map(([name, blocks]) => [
+            name,
+            coalesceAdjacentText(dropOmittedTextDefaults(blocks, state)),
+          ])
+        ),
+      });
     }
-    flush();
-
-    return result;
-  };
-
-  const decoded =
-    root.tagName === 'BODY'
-      ? decodeChildren(root, null)
-      : decodeNode(root, null);
-
-  reportUnclaimedAttributes(
-    root,
-    claimedAttributes,
-    lostElements,
-    operation.onLoss
   );
-  if (operation.formatting) {
-    reportUnclaimedFormatting(
-      root,
-      claimedAttributes,
-      lostElements,
-      operation.formatting
-    );
-  }
-
-  const marked = dropOmittedTextDefaults(decoded, state);
-
-  return Object.freeze({
-    children: coalesceAdjacentText(
-      fitSchema ? wrapRootInlineRuns(marked, state) : marked
-    ),
-    roots: Object.fromEntries(
-      Object.entries(roots).map(([name, blocks]) => [
-        name,
-        coalesceAdjacentText(dropOmittedTextDefaults(blocks, state)),
-      ])
-    ),
-  });
-};
 
 const dropOmittedTextDefaults = (
   descendants: readonly Descendant[],
@@ -3765,46 +4073,54 @@ const prepareHtmlDocument = (
   state: EditorCoreStateView,
   operationKey: object,
   onLoss?: (loss: HtmlMappingLoss) => void
-) => {
-  const occurrences = new Map<Element, number>();
-  const locate = (element: Element) => {
-    const occurrence = occurrences.get(element) ?? occurrences.size;
+) =>
+  withHtmlDocumentQuery(
+    root.ownerDocument,
+    createHtmlDocumentQuery(artifact, state, operationKey),
+    () => {
+      const occurrences = new Map<Element, number>();
+      const locate = (element: Element) => {
+        const occurrence = occurrences.get(element) ?? occurrences.size;
 
-    occurrences.set(element, occurrence);
+        occurrences.set(element, occurrence);
 
-    return root.contains(element)
-      ? { occurrence, source: htmlTreeLocation(root, element) }
-      : { occurrence };
-  };
+        return root.contains(element)
+          ? { occurrence, source: htmlTreeLocation(root, element) }
+          : { occurrence };
+      };
 
-  artifact.prepareDocument.forEach((rule) => {
-    const prepare =
-      rule.declaration.prepareDocument ??
-      failInvariant('Expected value to be defined');
-    const report = ({ element, ...diagnostic }: HtmlPrepareDiagnosticInput) => {
-      if (!onLoss) {
-        throw new Error(
-          `Plate HTML format "${rule.owner}" reported unsupported content without a diagnostic collector.`
+      artifact.prepareDocument.forEach((rule) => {
+        const prepare =
+          rule.declaration.prepareDocument ??
+          failInvariant('Expected value to be defined');
+        const report = ({
+          element,
+          ...diagnostic
+        }: HtmlPrepareDiagnosticInput) => {
+          if (!onLoss) {
+            throw new Error(
+              `Plate HTML format "${rule.owner}" reported unsupported content without a diagnostic collector.`
+            );
+          }
+          onLoss(
+            Object.freeze({
+              ...diagnostic,
+              ...(element ? locate(element) : {}),
+              owner: rule.owner,
+            })
+          );
+        };
+
+        prepare(
+          Object.freeze({
+            ...artifact.getFormatContext(rule.plugin, state, operationKey),
+            document: root.ownerDocument,
+            report,
+          })
         );
-      }
-      onLoss(
-        Object.freeze({
-          ...diagnostic,
-          ...(element ? locate(element) : {}),
-          owner: rule.owner,
-        })
-      );
-    };
-
-    prepare(
-      Object.freeze({
-        ...artifact.getFormatContext(rule.plugin, state, operationKey),
-        document: root.ownerDocument,
-        report,
-      })
-    );
-  });
-};
+      });
+    }
+  );
 
 const htmlMappingDiagnostics = (
   losses: readonly HtmlMappingLoss[],

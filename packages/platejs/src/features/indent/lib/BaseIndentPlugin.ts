@@ -30,8 +30,10 @@ import {
   selectsCodeBlock,
   type IndentShiftPlan,
 } from '../../../internal/plugin/indentShift';
+import { isHtmlContainerBoundary } from '../../../lib/plugins/html/htmlMatcher.internal';
 import { BaseBlockquotePlugin } from '../../basic-nodes';
 import { formatting } from '../../basic-styles';
+import { readHtmlMarginIndent } from './indentHtml.internal';
 import { isPositiveSafeInteger, toIndentLevel } from './indentLevel.internal';
 
 /** Options for increasing, decreasing, setting, or clearing block indentation. */
@@ -126,35 +128,6 @@ const clampToIndentMax = (
 
   return Math.min(level, max);
 };
-
-const readMarginLevel = (
-  styleValue: string,
-  { offset = 24, unit = 'px' }: Readonly<IndentPluginState>
-) => {
-  if (!styleValue || !offset || (unit && !styleValue.endsWith(unit))) {
-    return undefined;
-  }
-
-  // A margin from a source that indents on another grid, such as 40px steps,
-  // decodes to the nearest level instead of losing its indentation.
-  return toIndentLevel(
-    Math.round(
-      Number(unit ? styleValue.slice(0, -unit.length) : styleValue) / offset
-    )
-  );
-};
-
-const readHtmlMarginIndent = (
-  element: HTMLElement,
-  state: Readonly<IndentPluginState>
-) =>
-  readMarginLevel(element.style.marginInlineStart, state) ??
-  readMarginLevel(
-    element.closest('[dir]')?.getAttribute('dir') === 'rtl'
-      ? element.style.marginRight
-      : element.style.marginLeft,
-    state
-  );
 
 /** Schema, commands, shortcuts, and HTML codec for block margin indentation. */
 export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
@@ -426,14 +399,23 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
     defineFormats({
       html: {
         decode: ({ element, pluginState, preserve, registry }) => {
-          const dataValue =
-            element.dataset.indent ?? element.getAttribute('aria-level');
+          const dataIndent = element.dataset.indent;
+          const parsedDataIndent =
+            dataIndent !== undefined
+              ? toIndentLevel(Number(dataIndent))
+              : undefined;
 
-          if (dataValue) {
-            if (element.dataset.indent !== undefined) preserve('data-indent');
+          if (parsedDataIndent !== undefined) {
+            preserve('data-indent');
 
-            return toIndentLevel(Number(dataValue));
+            return parsedDataIndent;
           }
+
+          const ariaLevel = element.getAttribute('aria-level');
+          const parsedAriaLevel =
+            ariaLevel !== null ? toIndentLevel(Number(ariaLevel)) : undefined;
+
+          if (parsedAriaLevel !== undefined) return parsedAriaLevel;
 
           const marginIndent = readHtmlMarginIndent(element, pluginState);
 
@@ -444,13 +426,11 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
           let depth = 0;
 
-          // A list inside a quote or a table cell starts its own depth.
+          // A list inside a block container (quote, table cell, details, etc.)
+          // starts its own nesting depth.
           for (
             let parent = element.parentElement;
-            parent &&
-            parent.tagName !== 'BLOCKQUOTE' &&
-            parent.tagName !== 'TD' &&
-            parent.tagName !== 'TH';
+            parent && !isHtmlContainerBoundary(parent);
             parent = parent.parentElement
           ) {
             if (parent.tagName === 'UL' || parent.tagName === 'OL') depth += 1;

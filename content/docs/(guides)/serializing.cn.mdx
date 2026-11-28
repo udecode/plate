@@ -119,7 +119,8 @@ const output = serializeMarkdown(document, {
 ```
 
 安装 `MarkdownPlugin` 后，可使用 `editor.api.markdown.parse`、`parseSlice`、
-`parseInline` 与 `serialize`。参阅 [Markdown](/docs/markdown)。
+`parseInline`、`stream` 与 `serialize`。流式 Markdown 预览与严格最终对齐使用
+`editor.api.markdown.stream()`。参阅 [Markdown](/docs/markdown)。
 
 ## 转换 DOCX
 

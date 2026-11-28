@@ -6875,7 +6875,7 @@
           "kind": "type",
           "name": "PlainTextEditorOptions",
           "runtime": false,
-          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; omitting it or passing any\n   * other value then throws. Ignored when the editor or `plugins` lacks the\n   * authored plugin, and optional when no authored changes are pending.\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
+          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; passing an invalid value\n   * always throws a `TypeError`. Optional when no authored changes are pending;\n   * valid values are a no-op when the editor or `plugins` lacks the authored\n   * plugin (a document with pending changes then fails schema validation).\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -14909,7 +14909,7 @@
           "kind": "type",
           "name": "MarkdownSerializePolicy",
           "runtime": false,
-          "signature": "type MarkdownSerializePolicy = Readonly<{\n  lossPolicy?: 'allow' | 'reject';\n  /** Mark keys written as plain text without Markdown formatting. */\n  plainMarks?: readonly string[] | null;\n  preserveEmptyParagraphs?: boolean;\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; omitting it or passing any\n   * other value then throws. Ignored when the editor or `plugins` lacks the\n   * authored plugin, and optional when no authored changes are pending.\n   */\n  projection?: 'accepted' | 'proposed';\n  remarkStringifyOptions?: Readonly<Options> | null;\n  spread?: boolean;\n}>;",
+          "signature": "type MarkdownSerializePolicy = Readonly<{\n  lossPolicy?: 'allow' | 'reject';\n  /** Mark keys written as plain text without Markdown formatting. */\n  plainMarks?: readonly string[] | null;\n  preserveEmptyParagraphs?: boolean;\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; passing an invalid value\n   * always throws a `TypeError`. Optional when no authored changes are pending;\n   * valid values are a no-op when the editor or `plugins` lacks the authored\n   * plugin (a document with pending changes then fails schema validation).\n   */\n  projection?: 'accepted' | 'proposed';\n  remarkStringifyOptions?: Readonly<Options> | null;\n  spread?: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -24538,7 +24538,7 @@
           "kind": "type",
           "name": "PlainTextEditorOptions",
           "runtime": false,
-          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; omitting it or passing any\n   * other value then throws. Ignored when the editor or `plugins` lacks the\n   * authored plugin, and optional when no authored changes are pending.\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
+          "signature": "type PlainTextEditorOptions = Readonly<{\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when the document has pending authored changes; passing an invalid value\n   * always throws a `TypeError`. Optional when no authored changes are pending;\n   * valid values are a no-op when the editor or `plugins` lacks the authored\n   * plugin (a document with pending changes then fails schema validation).\n   */\n  projection?: 'accepted' | 'proposed';\n}>;",
           "source": null,
           "typeParameters": []
         },

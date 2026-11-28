@@ -7,8 +7,8 @@ Plate 插件拥有一个 capability：schema、behavior、state、service、read
 update、rendering，或这些字段的必要组合。独立字段直接在创建时声明，
 app-owned 值才使用 terminal configuration。
 
-- [入门指南：组件](/docs/installation/plate-ui) - 添加插件到编辑器的说明
-- [Plugin API](/docs/api/core/plate-plugin) - 创建插件的完整 API 参考
+- [入门指南：组件](/docs/installation/plate-ui)：添加插件到编辑器的说明
+- [Plugin API](/docs/api/core/plate-plugin)：创建插件的完整 API 参考
 
 ## 基础插件配置
 
@@ -447,6 +447,15 @@ Whole-payload admission、source-string cleanup、Word/RTF 处理与 post-decode
 slice repair 属于 `DataTransferFormat`。该 owner 可以准备 payload，然后返回
 `platejs/html` 的 `decodeHtmlDataTransfer({ ...context, data: prepared })`。
 空结果会认领 paste；若要让下一个 format 尝试，改为返回 `null`。
+
+### 创建元素的 HTML mapping
+
+同时代表一个 block 的 element property HTML mapping 设置 `createsElement: true`，
+list 即是如此。运行时在 block 容器上下文中解码该元素的子节点，将解码出的 property
+应用到首个 block，并通过可选的 `continuation({ ...context, block, properties })`
+回调把返回的 property 合并到每个非嵌套的后续 block 上（仅在 schema 允许该 property
+时生效）。损失报告与编码规则参阅
+[定义 HTML mapping](/cn/docs/html#定义-html-mapping)。
 
 ## 类型化插件
 

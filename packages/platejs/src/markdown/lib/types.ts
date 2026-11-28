@@ -395,9 +395,10 @@ export type MarkdownSerializePolicy = Readonly<{
    * Version of an authored document to export. `accepted` drops pending changes
    * and `proposed` applies them as plain content. Either choice adds an
    * `authored-lossy-projection` warning while changes are pending. Required
-   * when the document has pending authored changes; omitting it or passing any
-   * other value then throws. Ignored when the editor or `plugins` lacks the
-   * authored plugin, and optional when no authored changes are pending.
+   * when the document has pending authored changes; passing an invalid value
+   * always throws a `TypeError`. Optional when no authored changes are pending;
+   * valid values are a no-op when the editor or `plugins` lacks the authored
+   * plugin (a document with pending changes then fails schema validation).
    */
   projection?: 'accepted' | 'proposed';
   remarkStringifyOptions?: Readonly<RemarkStringifyOptions> | null;

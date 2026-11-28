@@ -184,12 +184,35 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
     defineFormats({
       html: [
         {
-          continuation: ({ properties }) => ({
-            indent:
-              ((typeof properties.indent === 'number'
+          continuation: ({ block, properties, report }) => {
+            const baseIndent =
+              (typeof properties.indent === 'number'
                 ? toIndentLevel(properties.indent)
-                : undefined) ?? 1) + 1,
-          }),
+                : undefined) ?? 1;
+            const minIndent = baseIndent + 1;
+
+            if (!Number.isSafeInteger(minIndent)) {
+              report({
+                action: 'dropped',
+                kind: 'attribute',
+                message:
+                  'List HTML omitted continuation indent because it exceeds the maximum safe indent level.',
+              });
+
+              return undefined;
+            }
+
+            const existing =
+              typeof block.indent === 'number'
+                ? toIndentLevel(block.indent)
+                : undefined;
+
+            if (existing !== undefined && existing >= minIndent) {
+              return undefined;
+            }
+
+            return { indent: minIndent };
+          },
           createsElement: true,
           prepareDocument: (context) => prepareListHtmlDocument(context),
           decode: (context) => decodeListHtmlProperties(context),

@@ -202,11 +202,21 @@ const NotePlugin = definePlugin('note', {
   的输出即表示了它；返回 `null` 表示不表示该值。负责多个 property 的 mapping 接收
   `values`，并通过 `preserve` 声明。
 - 同时代表一个 block 的 element property mapping 设置 `createsElement: true`，list
-  即是如此。当 schema 的默认 block 是 plugin 的 target 之一时，匹配的内容会成为该
-  默认 block，并带上解码出的 property；若匹配元素恰好只包含一个这些 property 适用
-  的 block，则改为把 property 放在该 block 上。
-  编码时，输出会替代默认 block 的元素，并包裹 plugin 其他 target 的 HTML，因此
-  list 中的图片、标题或代码块会序列化在其 `<li>` 内，解析后仍保留 list property。
+  即是如此。匹配元素的子节点在空白折叠与 mark 继承之后按 block 容器上下文解码。
+  裸前置行内内容会成为该 plugin 的主 target（若主 target 缺少必填属性则回退为
+  schema 默认 block），后续行内片段则成为 schema 默认 block；当首个 block 允许
+  这些解码出的 property 时，它们直接附加到该 block 上。可选的
+  `continuation({ ...context, block, properties })` 回调返回要合并到每个非嵌套
+  后续 block 上的 property（仅在 schema 允许该 property 时生效，返回时会覆盖该
+  block 原有值）；匹配元素上解码出的非自有 property 会继承到允许它们且尚未自行
+  设置的后续 block 上。若首个 block 无法携带解码出的 property，
+  文本 block 会替换为携带其子节点的主 target 并报告 `html-unsupported-content`
+  （`kind: 'element'`、`action: 'replaced'`、`impact: 'lossy'`，`source.tag`
+  指向被替换的子元素）；非文本 block 则保持展开并在匹配元素上报告
+  `html-unsupported-content`（`kind: 'element'`、`action: 'unwrapped'`、
+  `impact: 'lossy'`）。两种损失都遵循 `lossPolicy`。编码时，输出会替代主 target
+  的元素，并包裹 plugin 其他 target 的 HTML，因此 list 中的图片、标题或代码块会
+  序列化在其 `<li>` 内，解析后仍保留 list property。
 
 序列化会把没有任何 mapping 表示的 content property 报告为
 `html-unsupported-content`，带 `kind: 'attribute'` 与 `model.property`。该损失在

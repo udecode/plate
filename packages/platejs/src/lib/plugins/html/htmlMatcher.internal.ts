@@ -188,3 +188,62 @@ export const matches = (
 
   return true;
 };
+
+/** @internal */
+export type HtmlDocumentQuery = Readonly<{
+  getPluginState: (
+    pluginName: string
+  ) => Readonly<Record<string, unknown>> | undefined;
+  isContainerBoundary: (element: Element) => boolean;
+  isMappedBlock: (element: Element) => boolean;
+}>;
+
+const HTML_DOCUMENT_QUERIES = new WeakMap<Document, HtmlDocumentQuery>();
+
+/** @internal */
+export const withHtmlDocumentQuery = <T>(
+  document: Document | null,
+  query: HtmlDocumentQuery,
+  run: () => T
+): T => {
+  if (!document) return run();
+  const previous = HTML_DOCUMENT_QUERIES.get(document);
+
+  HTML_DOCUMENT_QUERIES.set(document, query);
+  try {
+    return run();
+  } finally {
+    if (previous) HTML_DOCUMENT_QUERIES.set(document, previous);
+    else HTML_DOCUMENT_QUERIES.delete(document);
+  }
+};
+
+/** @internal */
+export const getHtmlPluginState = (
+  document: Document | null,
+  pluginName: string
+): Readonly<Record<string, unknown>> | undefined =>
+  document
+    ? HTML_DOCUMENT_QUERIES.get(document)?.getPluginState(pluginName)
+    : undefined;
+
+/** @internal */
+export const isHtmlContainerBoundary = (element: Element): boolean => {
+  const query = element.ownerDocument
+    ? HTML_DOCUMENT_QUERIES.get(element.ownerDocument)
+    : undefined;
+
+  if (query) return query.isContainerBoundary(element);
+
+  return (
+    element.tagName === 'BLOCKQUOTE' ||
+    element.tagName === 'TD' ||
+    element.tagName === 'TH'
+  );
+};
+
+/** @internal */
+export const isHtmlMappedBlock = (element: Element): boolean =>
+  (element.ownerDocument
+    ? HTML_DOCUMENT_QUERIES.get(element.ownerDocument)?.isMappedBlock(element)
+    : undefined) ?? false;

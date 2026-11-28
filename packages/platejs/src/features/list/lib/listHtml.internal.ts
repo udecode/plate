@@ -1,4 +1,12 @@
 import type { EditorDocumentValue, Element, RootKey } from '../../../core';
+import {
+  getHtmlPluginState,
+  isHtmlContainerBoundary,
+} from '../../../lib/plugins/html/htmlMatcher.internal';
+import {
+  readHtmlMarginIndent,
+  toIndentLevel,
+} from '../../indent/lib/indentHtml.internal';
 import { createListId } from './listIdentity.internal';
 import {
   getDocumentListOrdinal,
@@ -17,16 +25,73 @@ const getHtmlListDepth = (list: globalThis.Element) => {
 
   for (
     let current: globalThis.Element | null = list;
-    current &&
-    current.tagName !== 'BLOCKQUOTE' &&
-    current.tagName !== 'TD' &&
-    current.tagName !== 'TH';
+    current && !isHtmlContainerBoundary(current);
     current = current.parentElement
   ) {
     if (isHtmlList(current)) depth += 1;
   }
 
   return depth || 1;
+};
+
+const findHtmlListBoundary = (list: globalThis.Element) => {
+  for (
+    let current = list.parentElement;
+    current;
+    current = current.parentElement
+  ) {
+    if (
+      current.tagName === 'LI' ||
+      isHtmlList(current) ||
+      isHtmlContainerBoundary(current)
+    ) {
+      return current;
+    }
+  }
+
+  return null;
+};
+
+const DEFAULT_MARGIN_INDENT_STATE = { offset: 24, unit: 'px' } as const;
+
+const readIndentConfig = (document: Document | null) => {
+  const indentState = getHtmlPluginState(document, 'indent');
+
+  if (!indentState) return DEFAULT_MARGIN_INDENT_STATE;
+
+  return {
+    offset:
+      typeof indentState.offset === 'number'
+        ? indentState.offset
+        : DEFAULT_MARGIN_INDENT_STATE.offset,
+    unit:
+      typeof indentState.unit === 'string'
+        ? indentState.unit
+        : DEFAULT_MARGIN_INDENT_STATE.unit,
+  };
+};
+
+const readHtmlListItemIndentKey = (
+  item: HTMLElement,
+  list: HTMLElement,
+  indentConfig: Readonly<{ offset: number; unit: string }>
+): string => {
+  const dataIndent =
+    item.dataset.indent !== undefined
+      ? toIndentLevel(Number(item.dataset.indent))
+      : undefined;
+
+  if (dataIndent !== undefined) return String(dataIndent);
+  const ariaLevel = item.getAttribute('aria-level');
+  const parsedAria =
+    ariaLevel !== null ? toIndentLevel(Number(ariaLevel)) : undefined;
+
+  if (parsedAria !== undefined) return String(parsedAria);
+  const marginIndent = readHtmlMarginIndent(item, indentConfig);
+
+  if (marginIndent !== undefined) return String(marginIndent);
+
+  return String(getHtmlListDepth(list));
 };
 
 const BULLETED_LIST_STYLES = [
@@ -140,10 +205,11 @@ const assignHtmlListIds = (body: HTMLElement) => {
     element.dataset.listId = remapped(element.dataset.listId ?? '');
   }
 
+  const indentConfig = readIndentConfig(body.ownerDocument);
   const nestedOwners = new Set<globalThis.Element>();
-  const previousByIndent = new Map<
-    string,
-    { id: string; next: number; owner: globalThis.Element | null }
+  const previousByOwner = new Map<
+    globalThis.Element | null,
+    Map<string, { id: string; next: number }>
   >();
 
   for (const list of Array.from(body.querySelectorAll<HTMLElement>('ol, ul'))) {
@@ -167,8 +233,7 @@ const assignHtmlListIds = (body: HTMLElement) => {
 
     if (items.length === 0) continue;
 
-    const boundary =
-      list.parentElement?.closest('li, ul, ol, blockquote, td, th') ?? null;
+    const boundary = findHtmlListBoundary(list);
     let owner: globalThis.Element | null =
       boundary?.tagName === 'UL' || boundary?.tagName === 'OL'
         ? list.previousElementSibling
@@ -181,14 +246,17 @@ const assignHtmlListIds = (body: HTMLElement) => {
     }
 
     const start = Number(list.getAttribute('start') ?? 1);
-    const indent =
-      items[0].dataset.indent ??
-      items[0].getAttribute('aria-level') ??
-      String(getHtmlListDepth(list));
+    const indent = readHtmlListItemIndentKey(items[0], list, indentConfig);
+    let previousByIndent = previousByOwner.get(owner);
+
+    if (!previousByIndent) {
+      previousByIndent = new Map();
+      previousByOwner.set(owner, previousByIndent);
+    }
     const previous = previousByIndent.get(indent);
     const continues =
       list.tagName === 'OL' &&
-      previous?.owner === owner &&
+      previous !== undefined &&
       start === previous.next;
     let id: string | undefined;
 
@@ -212,7 +280,6 @@ const assignHtmlListIds = (body: HTMLElement) => {
       previousByIndent.set(indent, {
         id,
         next: start + items.length,
-        owner,
       });
     }
   }

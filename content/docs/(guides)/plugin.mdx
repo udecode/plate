@@ -7,8 +7,8 @@ Plate plugins own one capability: schema, behavior, state, services, reads,
 updates, rendering, or a deliberate combination of them. Define independent
 fields at creation and use terminal configuration only for app-owned values.
 
-- [Getting Started: Components](/docs/installation/plate-ui) - Instructions for adding plugins to your editor
-- [Plugin API](/docs/api/core/plate-plugin) - The complete API reference for creating plugins
+- [Getting Started: Components](/docs/installation/plate-ui): instructions for adding plugins to your editor
+- [Plugin API](/docs/api/core/plate-plugin): complete API reference for creating plugins
 
 ## Basic plugin configuration
 
@@ -485,6 +485,17 @@ prepare the payload and return
 `decodeHtmlDataTransfer({ ...context, data: prepared })` from `platejs/html`.
 An empty result claims the paste; return `null` instead to let the next format
 try.
+
+### Element-creating HTML mappings
+
+An element-property HTML mapping that also stands for a block sets
+`createsElement: true`, as lists do. The runtime decodes the element's children
+in block container context, applies the decoded properties to the leading block,
+and merges properties returned by an optional
+`continuation({ ...context, block, properties })` callback onto each non-nested
+trailing block wherever the schema admits each returned property. See
+[Define HTML mappings](/docs/html#define-html-mappings) for loss reporting and
+encoding rules.
 
 ## Typed plugins
 

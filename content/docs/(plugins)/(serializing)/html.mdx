@@ -218,12 +218,25 @@ const NotePlugin = definePlugin('note', {
   return `null` to leave it unrepresented. A mapping for several properties
   receives `values` and claims with `preserve`.
 - A mapping for element properties that also stands for a block sets
-  `createsElement: true`, as lists do. Matched content becomes the schema's
-  default block, when that block is one of the plugin's targets, carrying the
-  decoded properties; a matched element holding exactly one block those
-  properties apply to puts them on that block instead. Encoding writes the
-  output in place of the default block's element and around the HTML of the
-  plugin's other targets, so an image, heading or code block in a list
+  `createsElement: true`, as lists do. Matched children decode in block
+  container context after whitespace collapse and mark inheritance. Bare leading
+  inline content becomes the plugin's primary target (falling back to the
+  schema's default block when the primary target requires extra properties), and
+  trailing inline runs become the schema's default block; when the leading block
+  admits the decoded properties, they attach to that block instead. An optional
+  `continuation({ ...context, block, properties })` callback returns properties
+  to merge onto each non-nested trailing block wherever the schema admits each
+  returned property (overriding that block's own value when returned), while
+  non-owned properties decoded on the matched element inherit onto trailing
+  blocks that admit them and do not set their own value. When the leading block cannot carry the
+  decoded properties, a text block is replaced with the primary target carrying
+  its children and reports `html-unsupported-content` (`kind: 'element'`,
+  `action: 'replaced'`, `impact: 'lossy'`, with `source.tag` naming the replaced
+  child), while a non-text block stays unwrapped and reports
+  `html-unsupported-content` (`kind: 'element'`, `action: 'unwrapped'`,
+  `impact: 'lossy'`) on the matched element. Both follow `lossPolicy`. Encoding
+  writes the output in place of the primary target's element and around the HTML
+  of the plugin's other targets, so an image, heading, or code block in a list
   serializes inside its `<li>` and parses back with its list properties.
 
 Serialization reports every content property that no mapping represents as

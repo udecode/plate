@@ -70,9 +70,9 @@ export const decodeListMarkdown = <TChild extends MdastListChild>({
     diagnostic: MarkdownMappingDiagnosticInput | MarkdownOmittedPropertyInput
   ) => void;
   schema: {
-    element: (
-      type: string
-    ) => { behavior?: { object?: boolean; void?: boolean } } | null;
+    element: (type: string) => {
+      behavior?: { inline?: boolean; object?: boolean; void?: boolean };
+    } | null;
     property: (input: {
       key: string;
       placement: 'element';

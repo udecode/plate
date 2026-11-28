@@ -294,7 +294,7 @@ const LockPlugin = definePlugin('lock', {
 
 ### 内容损失
 
-`exportDocx` 默认拒绝内容损失。图片无法嵌入、传入的批注没有可表示的范围，或节点在 `presentation` 中没有绘制方式时，结果为 `ok: false`，并以错误 diagnostic 报告该损失。设置 `lossPolicy: "allow"` 可以下载文件，并以警告形式接收相同的损失：
+`exportDocx` 默认拒绝有损内容丢失。每条受 `lossPolicy` 判断的 diagnostic（`missing-static-presentation`、`lossy-content`、`resource-omitted`、`unsupported-content` 与 `schema-repair`）都声明 `impact: "lossy" | "lossless"`。当图片以 `impact: "lossy"` 无法嵌入、传入的批注没有可表示的范围，或节点在 `presentation` 中没有绘制方式时，结果为 `ok: false`，并以错误 diagnostic 报告该损失。设置 `lossPolicy: "allow"` 可以下载文件，并以警告形式接收相同的损失：
 
 ```tsx
 const result = await exportDocx(editor, {
@@ -312,20 +312,20 @@ blockquote 中的标题、列表、表格或其他块会在原位置导出，但
 
 ### 列表
 
-每个 Plate 列表导出为一个 Word 列表。它的 `listLevels` 提供列表各层级的起始值、`lvlRestart` 规则和层级文本。设置了 `listRestart` 的项，或 Word 在该位置无法得出其编号的项，会得到一个只属于它的编号实例，覆盖该层级的起始值，与 Word 的“重新编号”写法一致。其后的项在列表自身的实例中继续计数。这样 Word 和再次导入后显示的编号与编辑器一致，重新编号也保留在该项上。编号超过 JavaScript 能精确计数的最大整数 9,007,199,254,740,991 后，某项可能在应重新编号处延续其 Word 列表，因此 Word 显示的编号可能比编辑器显示的大一。Word 每个列表层级只绘制一种标记样式，因此 `listStyle` 与该层级第一项不同的项会沿用第一项的样式，并在两种策略下都返回 `list-marker` 警告。Word 列表的每个层级随其第一项为编号或无序，且导出器为每个列表只写入一组层级规则。项目符号和任务项共用无序层级，每个任务项都使用文档共享的任务编号。因此位于无序层级的编号项，或位于编号层级的无序项，在 Word 中不属于其列表，`listLevels` 与列表第一项不同的项会沿用第一项的规则。类型不一致会返回 `list-structure` 警告；`listLevels` 与列表中第一个编号项或任务项不同的编号项或任务项也会返回该警告，并在 `lossPolicy: 'reject'` 下使导出失败。Markdown 和 AI 输出的项目符号没有 `listId`，这样的项目符号不参与类型检查，因为 Markdown 的项目符号列表不会和编号列表共用一个列表。Word 没有仅在项开启其层级时才生效的起始值，每个层级的起始值取自列表第一项，默认为 1。编号项或任务项的 `listStart` 若与列表中第一个编号项或任务项给出的该层级起始值不同，会导出其显示的编号，并在两种策略下都返回 `list-start` 警告。项目符号不参与层级规则和起始值的检查，因此位于列表开头的项目符号会把它的层级规则和起始值交给 Word，而不给出警告。
+每个 Plate 列表导出为一个 Word 列表。它的 `listLevels` 提供列表各层级的起始值、`lvlRestart` 规则和层级文本。设置了 `listRestart` 的项，或 Word 在该位置无法得出其编号的项，会得到一个只属于它的编号实例，覆盖该层级的起始值，与 Word 的「重新编号」写法一致。其后的项在列表自身的实例中继续计数。这样 Word 和再次导入后显示的编号与编辑器一致，重新编号也保留在该项上。编号超过 JavaScript 能精确计数的最大整数 9,007,199,254,740,991 后，某项可能在应重新编号处延续其 Word 列表，因此 Word 显示的编号可能比编辑器显示的大一。Word 每个列表层级只绘制一种标记样式，因此 `listStyle` 与该层级第一项不同的项会沿用第一项的样式，并在两种策略下都返回 `list-marker` 警告。Word 列表的每个层级随其第一项为编号或无序，且导出器为每个列表只写入一组层级规则。项目符号和任务项共用无序层级，每个任务项都使用文档共享的任务编号。因此位于无序层级的编号项，或位于编号层级的无序项，在 Word 中不属于其列表，`listLevels` 与列表第一项不同的项会沿用第一项的规则。类型不一致会返回 `list-structure` 警告；`listLevels` 与列表中第一个编号项或任务项不同的编号项或任务项也会返回该警告，并在 `lossPolicy: 'reject'` 下使导出失败。Markdown 和 AI 输出的项目符号没有 `listId`，这样的项目符号不参与类型检查，因为 Markdown 的项目符号列表不会和编号列表共用一个列表。Word 没有仅在项开启其层级时才生效的起始值，每个层级的起始值取自列表第一项，默认为 1。编号项或任务项的 `listStart` 若与列表中第一个编号项或任务项给出的该层级起始值不同，会导出其显示的编号，并在两种策略下都返回 `list-start` 警告。项目符号不参与层级规则和起始值的检查，因此位于列表开头的项目符号会把它的层级规则和起始值交给 Word，而不给出警告。
 
 列表插件作用的区块，例如标题、引用块、图片、折叠块或代码块，都可以是列表项，导出时从文档读取它的列表项。该区块的第一个 Word 段落带有列表符号，并在列表中只计数一次。该区块写出的其余段落，例如图片说明、折叠块正文或引用块的第二个段落，位于列表项的文本缩进处，不带列表符号。标题保留其标题样式和书签，引用块或折叠块的每个段落都保留自身样式。以表格开头的列表引用块把编号写在表格上方的空段落中，不写出任何段落的列表区块也会在一个空段落上保留编号。列表引用块与普通引用块返回相同的 `quote-structure` 警告。列表项中的图片宽度不超过列表项的文本宽度。表格单元格中的区块按正文的方式导出，嵌套表格及其图片的宽度不超过所在单元格减去单元格内边距后的宽度。
 
 ### 链接和图片
 
-只有目标为绝对地址且满足导航下限（例如 `https:` 或 `mailto:`）时，导出才会写入链接目标；`#introduction` 这类书签链接会写成 Word 锚点。不安全的目标，以及在 Word 文件中没有文档基址的相对链接，会保留文本，但不写入目标。
+只有目标为绝对地址且满足导航下限（例如 `https:` 或 `mailto:`）时，导出才会写入链接目标；`#introduction` 这类书签链接会写成 Word 锚点。不安全的目标，以及在 Word 文件中没有文档基址的相对链接，会保留文本但不写入目标，并在两种策略下返回警告；移除 `javascript:` 等可能运行脚本的目标报告 `impact: "lossless"`，相对地址或非脚本禁用目标报告 `impact: "lossy"`。
 
-图片以 PNG、JPEG、GIF 或 BMP 格式嵌入。设置 `allowRemoteImages: true` 可以在导出时获取 HTTP(S) 图片。以下图片会被省略，并保留其 alt 文本：
+图片以 PNG、JPEG、GIF 或 BMP 格式嵌入。设置 `allowRemoteImages: true` 可以在导出时获取 HTTP(S) 图片。以下图片会以 `resource-omitted` 省略，并保留其 alt 文本：
 
-- 来源不安全、为相对地址或为 blob 的图片；
-- `allowRemoteImages` 关闭时的远程图片；
-- 无法获取的图片；
-- 其他格式的图片。
+- 来源不安全、为相对地址或为 blob 的图片（保留了 alt 文本或 `<figcaption>` 的脚本 URL 报告 `impact: "lossless"` 并在两种策略下仅警告；缺少 alt 文本与图注的脚本 URL，以及相对地址、blob 或其他禁用 scheme 报告 `impact: "lossy"`）；
+- `allowRemoteImages` 关闭时的远程图片（`impact: "lossy"`）；
+- 无法获取的图片（`impact: "lossy"`）；
+- 其他格式的图片（`impact: "lossy"`）。
 
 返回生成的文件前，导出会使用与保留 source 相同的被动词汇检查写出的包；超出该范围的输出会被拒绝，并返回 `invalid-package` 错误。未变更的 source-aware 导出直接返回保留的文件，该文件在导入时已通过同一检查。
 
@@ -488,6 +488,6 @@ exportDocx(
 | `stylesheet`            | `string`                                 | 设置 Word 外观的 CSS；会重新生成未改动的 `source` |
 | `title`                 | `string`                                 | 文档元数据标题                   |
 
-成功结果包含 `blob` 和结构化 `diagnostics`。失败结果只包含 `diagnostics`。
+成功结果（`ok: true`）包含 `blob` 与 `readonly DocxWarningDiagnostic[]`（仅包含警告）。失败结果（`ok: false`）包含非空且错误置顶的 diagnostic tuple（`readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]`），不含 `blob`。`platejs/docx/export` 导出 `DocxDiagnostic`、`DocxErrorDiagnostic` 与 `DocxWarningDiagnostic`。
 
 编辑器的 accepted、proposed 和 review 投影请参阅 [Authored Changes](/docs/authored-changes)。

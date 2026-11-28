@@ -19,6 +19,8 @@ import {
 import { isHtmlBlockElement } from '../../lib/plugins/html/htmlDom';
 import {
   compileMatcher,
+  isHtmlContainerBoundary,
+  isHtmlMappedBlock,
   matches,
 } from '../../lib/plugins/html/htmlMatcher.internal';
 import { type MathmlTex, rebuildTexFromMathml } from './mathmlTex.internal';
@@ -222,8 +224,54 @@ const prepareEquationHtml = ({
       math,
     }));
 
+  const hasVisibleContent = (node: globalThis.Node): boolean => {
+    if (node.nodeType === 3) return (node.textContent ?? '').trim().length > 0;
+    if (node.nodeType !== 1) return false;
+
+    const el = node as Element;
+
+    if (el.hasAttribute('data-editor-spacer')) return false;
+    if (el.tagName === 'BR') {
+      return !el.classList.contains('Apple-interchange-newline');
+    }
+    if (
+      isHtmlMappedBlock(el) ||
+      el.tagName === 'IMG' ||
+      el.tagName === 'HR' ||
+      el.tagName === 'TABLE' ||
+      el.tagName === 'MATH' ||
+      el.tagName === 'VIDEO' ||
+      el.tagName === 'AUDIO' ||
+      el.tagName === 'IFRAME' ||
+      el.tagName === 'CANVAS'
+    ) {
+      return true;
+    }
+
+    return Array.from(el.childNodes).some(hasVisibleContent);
+  };
+
+  const containsBlockOrMappedBlock = (node: globalThis.Node): boolean => {
+    if (node.nodeType !== 1) return false;
+
+    const el = node as Element;
+
+    if (el.hasAttribute('data-editor-spacer')) return false;
+    if (isHtmlBlockElement(el) || isHtmlMappedBlock(el)) return true;
+
+    return Array.from(el.childNodes).some(containsBlockOrMappedBlock);
+  };
+
   const isInListItemHead = (math: Element) => {
-    const container = math.closest('li, blockquote, td, th');
+    let container: Element | null = math.parentElement;
+
+    while (
+      container &&
+      container.tagName !== 'LI' &&
+      !isHtmlContainerBoundary(container)
+    ) {
+      container = container.parentElement;
+    }
 
     if (container?.tagName !== 'LI') return false;
 
@@ -237,14 +285,9 @@ const prepareEquationHtml = ({
         sibling;
         sibling = sibling.previousSibling
       ) {
-        if (isHtmlBlockElement(sibling)) return false;
-        if (
-          currentIsBlock &&
-          (sibling.nodeType === 1 ||
-            (sibling.nodeType === 3 && sibling.textContent?.trim()))
-        ) {
-          return false;
-        }
+        if (!hasVisibleContent(sibling)) continue;
+        if (containsBlockOrMappedBlock(sibling)) return false;
+        if (currentIsBlock) return false;
       }
       current = current.parentElement;
     }

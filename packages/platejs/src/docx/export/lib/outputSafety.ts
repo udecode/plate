@@ -176,17 +176,51 @@ export const prepareDocxOutput = async (
       continue;
     }
     const alt = image.getAttribute('alt')?.trim() ?? '';
+    const figure = image.closest('figure');
+    const isTopLevelFigure =
+      figure !== null && figure.parentElement?.closest('figure') === null;
+    const figureHasRenderedCaption =
+      isTopLevelFigure &&
+      Array.from(figure.children).some(
+        (child) =>
+          (child.tagName === 'FIGCAPTION' &&
+            (child.textContent?.trim().length ?? 0) > 0) ||
+          (child.tagName === 'DIV' &&
+            Array.from(child.children).some(
+              (grandchild) =>
+                grandchild.tagName === 'FIGCAPTION' &&
+                (grandchild.textContent?.trim().length ?? 0) > 0
+            ))
+      );
+    const canRenderAltInFigure =
+      isTopLevelFigure &&
+      alt.length > 0 &&
+      (image.parentElement === figure ||
+        (image.parentElement?.tagName === 'DIV' &&
+          image.parentElement.parentElement === figure));
+    const hasSurvivingText = figure
+      ? figureHasRenderedCaption || canRenderAltInFigure
+      : alt.length > 0;
 
     diagnostics.push({
       code: 'resource-omitted',
       feature: 'image',
-      impact: resolution.unsafeScript && alt.length > 0 ? 'lossless' : 'lossy',
+      impact:
+        resolution.unsafeScript && hasSurvivingText ? 'lossless' : 'lossy',
       message: `An image was omitted because ${resolution.reason}.`,
       severity: 'warning',
     });
 
-    if (alt) image.replaceWith(alt);
-    else image.remove();
+    if (canRenderAltInFigure) {
+      const caption = document.createElement('figcaption');
+
+      caption.textContent = alt;
+      image.replaceWith(caption);
+    } else if (alt && !figure) {
+      image.replaceWith(alt);
+    } else {
+      image.remove();
+    }
     changed = true;
   }
 

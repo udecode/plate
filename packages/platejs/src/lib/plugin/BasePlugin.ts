@@ -690,13 +690,17 @@ type HtmlElementPropertyCreateRule<C extends AnyBasePluginDefinition> =
       HtmlNodeSpec
     > & {
       /**
-       * Optional element properties to merge onto non-nested trailing blocks
-       * decoded after the created item's head block (only where admitted by
-       * each block's schema and not already present on that block).
+       * Optional element properties merged onto each non-nested trailing block
+       * decoded after the created item's head block (applied wherever the
+       * block's schema admits each returned property, overriding any existing
+       * value on that block).
        */
       continuation?: (
         context: HtmlDecodeContext<C> &
-          Readonly<{ properties: Readonly<Record<string, unknown>> }>
+          Readonly<{
+            block: Readonly<Element>;
+            properties: Readonly<Record<string, unknown>>;
+          }>
       ) => Readonly<Record<string, unknown>> | undefined;
       /**
        * Matched content becomes the plugin's primary target, the schema's
