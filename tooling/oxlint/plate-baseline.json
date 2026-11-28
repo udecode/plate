@@ -89,7 +89,6 @@
       "const editorElement = ReactEditor.editable(editor);"
     ],
     "packages/plitejs/src/react/editable/runtime-keyboard-events.ts": [
-      "const editorElement = editor.api.dom.resolveDOMNode(editor);",
       "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);",
       "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);"
     ],
@@ -226,8 +225,7 @@
     "packages/plitejs/src/react/editable/selection-reconciler.ts": [
       "(!nextSelection || !RangeApi.equals(nextSelection, range))",
       "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {",
-      "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {",
-      "RangeApi.equals(pliteRange, projectedSelection) &&"
+      "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {"
     ],
     "packages/plitejs/src/react/editable/soft-line-end-delete.ts": [
       "return PointApi.equals(anchor, from) || PointApi.equals(anchor, to)",
