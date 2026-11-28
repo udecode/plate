@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-28-clipboard-cut-dnd-block-menu",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-28-clipboard-cut-dnd-block-menu.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "refactor",
+  "summary": "Use editor.api.dom.clipboard.cut in dnd and block-menu and remove cutBlocks",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-28-clipboard-cut-dnd-block-menu-1",
+      "kind": "behavior",
+      "summary": "Replace `cutBlocks` with `editor.api.dom.clipboard.cut({ at })` so block cuts preserve moved anchors and `block-menu` no longer imports from `dnd`",
+      "details": [],
+      "migrationNotes": ["Replace `cutBlocks` with `editor."],
+      "targets": ["dnd", "block-menu"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-clipboard-cut-dnd-block-menu",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

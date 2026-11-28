@@ -223,7 +223,9 @@ decode: ({ data, report }) => {
 
 当 `maxLength` 截断粘贴内容，或 schema 或 `replaceSlice` handler 拒绝某个 format
 的内容而由之后的 format 插入时，Plate 会添加一条 `lossy` 报告：`Some content did
-not fit here and was left out.`。若某个 format 的内容只是一个空的开放区块（例如复制的空行），
+not fit here and was left out.`。当所有 format 都被拒绝且没有任何内容适合插入时，Plate
+会伴随 `inserted: false` 添加一条 `lossy` 报告：`The pasted content did not fit
+here.`。若某个 format 的内容只是一个空的开放区块（例如复制的空行），
 它在落点不会添加任何内容，因此拒绝它不算损失。
 
 ### `null`、`false` 与 throw

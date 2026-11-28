@@ -98,52 +98,6 @@ export const startBlockDrag = (
   requestAnimationFrame(() => image.remove());
 };
 
-/**
- * Cut blocks to the clipboard. They are removed only once the clipboard holds
- * them, so a refused clipboard write loses nothing.
- */
-export const cutBlocks = async (editor: Editor, keys: readonly NodeKey[]) => {
-  if (keys.length === 0) return;
-
-  if (keys.some((key) => blocksLockRemoval(editor, key))) return;
-
-  editor.update.selection.setNodes(keys);
-
-  const data = new Map<string, string>();
-
-  editor.api.dom.clipboard.writeSelection({
-    getData: (type) => data.get(type) ?? '',
-    setData: (type, value) => {
-      data.set(type, value);
-    },
-  });
-
-  const items: Record<string, Blob> = {};
-
-  for (const type of ['text/html', 'text/plain']) {
-    const value = data.get(type);
-
-    if (value !== undefined) items[type] = new Blob([value], { type });
-  }
-
-  try {
-    await navigator.clipboard.write([new ClipboardItem(items)]);
-  } catch {
-    return;
-  }
-  editor.update((tx) => {
-    const paths = keys
-      .flatMap((key) => {
-        const entry = tx.nodes.get(key);
-
-        return entry ? [entry[1]] : [];
-      })
-      .toSorted((a, b) => PathApi.compare(b, a));
-
-    for (const path of paths) tx.nodes.remove({ at: path });
-  });
-};
-
 type HandleAction = {
   disabled?: boolean;
   icon: React.ReactNode;
@@ -446,7 +400,7 @@ function Draggable(props: RenderNodeWrapperProps) {
                   icon: <ScissorsIcon />,
                   label: 'Cut',
                   run: () => {
-                    void cutBlocks(editor, nodes());
+                    void editor.api.dom.clipboard.cut({ at: nodes() });
                   },
                 },
                 ...lockAction,

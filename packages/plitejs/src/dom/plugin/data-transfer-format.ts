@@ -1015,6 +1015,11 @@ const LEFT_OUT_DATA_TRANSFER_DIAGNOSTIC: DataTransferDiagnostic = Object.freeze(
   }
 );
 
+const REFUSED_DATA_TRANSFER_DIAGNOSTIC: DataTransferDiagnostic = Object.freeze({
+  impact: 'lossy',
+  message: 'The pasted content did not fit here.',
+});
+
 const commitsNothing = (spec: TransactionSpec) =>
   spec.changes.empty &&
   spec.effects.length === 0 &&
@@ -1253,8 +1258,13 @@ export const createDataTransferTransactionSpec = <V extends Value>(
     });
   }
 
+  const diagnostics = selectDataTransferDiagnostics(attempts, null);
+
   return recordDataTransferOutcome(editor, false, {
-    diagnostics: selectDataTransferDiagnostics(attempts, null),
+    diagnostics:
+      refused.size > 0
+        ? Object.freeze([...diagnostics, REFUSED_DATA_TRANSFER_DIAGNOSTIC])
+        : diagnostics,
   });
 };
 

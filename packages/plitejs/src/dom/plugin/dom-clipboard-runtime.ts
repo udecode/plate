@@ -19,6 +19,7 @@ import {
   SelectionApi,
   type Value,
 } from '../..';
+import { isAuthoredPreview } from '../../core/authored-runtime';
 import { registerImplicitTargetCommand } from '../../core/command-definition';
 import {
   dispatchCommand,
@@ -40,7 +41,13 @@ import {
 import { hasNonWritableAt } from '../../core/non-writable';
 import { getInstalledPlugin } from '../../core/plugin';
 import { toInternalRoot, toPublicRoot } from '../../core/public-root';
-import { getNodeTargetRoot, getSetSite } from '../../core/public-state';
+import {
+  getActiveEditorTransaction,
+  getEditorDocumentRoots,
+  getEditorReadDepth,
+  getNodeTargetRoot,
+  getSetSite,
+} from '../../core/public-state';
 import { captureSliceLanding } from '../../core/slice-landing';
 import { createEditorViewRuntime } from '../../editor-runtime-view';
 import { withLandingBlock } from '../../editor/insert-default-child';
@@ -1213,11 +1220,29 @@ const resolveCutTarget = <V extends Value>(
   return null;
 };
 
+const sameDocumentRoots = (
+  before: Readonly<Record<string, readonly Descendant[]>>,
+  after: Readonly<Record<string, readonly Descendant[]>>
+) => {
+  const keys = Object.keys(before);
+
+  return (
+    keys.length === Object.keys(after).length &&
+    keys.every((key) => before[key] === after[key])
+  );
+};
+
+const isCutSessionBlocked = (editor: AnyEditor) =>
+  Boolean(getActiveEditorTransaction(editor)) ||
+  getEditorReadDepth(getEditorRuntimeOwner(editor)) > 0 ||
+  editor.read.view.isReadOnly() ||
+  isAuthoredPreview(editor);
+
 export const cutDOMClipboard = async <V extends Value>(
   editor: DOMEditor<V>,
   options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
 ): Promise<boolean> => {
-  if (editor.read.view.isReadOnly()) return false;
+  if (isCutSessionBlocked(editor as AnyEditor)) return false;
 
   const target = resolveCutTarget(editor, options?.at);
 
@@ -1227,12 +1252,13 @@ export const cutDOMClipboard = async <V extends Value>(
 
   if (
     view.read.view.isReadOnly() ||
+    isAuthoredPreview(view as AnyEditor) ||
     hasNonWritableAt(view as AnyEditor, source, { includeReadOnly: false })
   ) {
     return false;
   }
 
-  const versionBefore = view.read((state) => state.lastCommit()?.version);
+  const rootsBefore = getEditorDocumentRoots(view as AnyEditor);
   const payload = new Map<string, string>();
   const data: Pick<DataTransfer, 'getData' | 'setData'> = {
     getData: (format) => payload.get(format) ?? '',
@@ -1281,13 +1307,21 @@ export const cutDOMClipboard = async <V extends Value>(
   }
 
   if (
-    editor.read.view.isReadOnly() ||
+    isCutSessionBlocked(editor as AnyEditor) ||
     view.read.view.isReadOnly() ||
-    view.read((state) => state.lastCommit()?.version) !== versionBefore ||
+    isAuthoredPreview(view as AnyEditor) ||
+    !sameDocumentRoots(
+      rootsBefore,
+      getEditorDocumentRoots(view as AnyEditor)
+    ) ||
     hasNonWritableAt(view as AnyEditor, source, { includeReadOnly: false })
   ) {
     return false;
   }
+
+  const commitVersionBeforeCut = view.read(
+    (state) => state.lastCommit()?.version
+  );
 
   cutWithAnchors(
     view as AnyEditor,
@@ -1295,15 +1329,22 @@ export const cutDOMClipboard = async <V extends Value>(
     source,
     (tx) => {
       if (SelectionApi.isNode(source)) {
-        for (const path of [...source.paths].reverse()) {
-          tx.nodes.remove({ at: path });
-        }
+        tx.selection.set(source);
+        tx.command(editorCommands.delete, {
+          direction: 'backward',
+          unit: 'character',
+        });
       } else {
-        tx.text.delete({ at: source });
+        tx.command(editorCommands.deleteFragment, {
+          at: source,
+          direction: 'backward',
+        });
       }
     },
     { id }
   );
 
-  return view.read((state) => state.lastCommit()?.version) !== versionBefore;
+  return (
+    view.read((state) => state.lastCommit()?.version) !== commitVersionBeforeCut
+  );
 };

@@ -270,16 +270,50 @@ export const hasReadOnlyOwnerRoot = (
 export const hasNonWritableDescendant = (
   editor: AnyEditor,
   node: Element,
-  includeReadOnly: boolean
+  includeReadOnly: boolean,
+  roots?: DocumentRoots,
+  visited?: Set<RootKey>
 ): boolean => {
   if (isElementNonWritable(editor, node, { includeReadOnly })) return true;
 
   for (const child of node.children) {
     if (
       ElementApi.isElement(child) &&
-      hasNonWritableDescendant(editor, child, includeReadOnly)
+      hasNonWritableDescendant(editor, child, includeReadOnly, roots, visited)
     ) {
       return true;
+    }
+  }
+
+  const { childRoots } = node as Element & {
+    childRoots?: Readonly<Record<string, RootKey>>;
+  };
+
+  if (childRoots) {
+    const documentRoots = roots ?? getEditorDocumentRoots(editor);
+    const seen = visited ?? new Set<RootKey>();
+    const rootPredicates = getPluginContributions(editor, nonWritableRoot);
+
+    for (const childRoot of Object.values(childRoots)) {
+      if (seen.has(childRoot)) continue;
+      seen.add(childRoot);
+
+      if (
+        rootPredicates.some((predicate) => predicate(childRoot, editor)) ||
+        (documentRoots[childRoot] ?? []).some(
+          (child) =>
+            ElementApi.isElement(child) &&
+            hasNonWritableDescendant(
+              editor,
+              child,
+              includeReadOnly,
+              documentRoots,
+              seen
+            )
+        )
+      ) {
+        return true;
+      }
     }
   }
 
@@ -362,7 +396,7 @@ export const hasNonWritableAt = (
             at,
             match: (node) =>
               NodeApi.isElement(node) &&
-              isElementNonWritable(editor, node, { includeReadOnly: false }),
+              hasNonWritableDescendant(editor, node, false, roots),
             voids: true,
           });
 
@@ -409,7 +443,7 @@ export const hasNonWritableAt = (
         if (checkContributors) {
           const node = getNodeInRoot(roots, defaultRoot, path);
 
-          if (node && hasNonWritableDescendant(editor, node, false)) {
+          if (node && hasNonWritableDescendant(editor, node, false, roots)) {
             return true;
           }
         }

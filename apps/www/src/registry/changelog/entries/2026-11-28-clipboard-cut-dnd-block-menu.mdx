@@ -1,0 +1,12 @@
+---
+id: 2026-11-28-clipboard-cut-dnd-block-menu
+date: 2026-11-28
+status: draft
+kind: refactor
+summary: 'Use editor.api.dom.clipboard.cut in dnd and block-menu and remove cutBlocks'
+change: { 'type': 'source', 'date': '2026-11-28', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+- **`dnd`**, **`block-menu`**: Replace `cutBlocks` with `editor.api.dom.clipboard.cut({ at })` so block cuts preserve moved anchors and `block-menu` no longer imports from `dnd`

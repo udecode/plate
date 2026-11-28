@@ -38,7 +38,6 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/registry/components/editor/context-menu';
-import { cutBlocks } from '@/registry/components/editor/dnd';
 
 type LeafFormat = `heading-${1 | 2 | 3 | 4 | 5 | 6}` | ListType | 'text';
 type Value = 'askAI' | null;
@@ -407,7 +406,9 @@ export function BlockContextMenu({ children }: WrapContentProps) {
             onClick={() => {
               if (editor.read.view.isReadOnly()) return;
 
-              void cutBlocks(editor, editor.read.transfer.nodes());
+              void editor.api.dom.clipboard.cut({
+                at: editor.read.transfer.nodes(),
+              });
             }}
           >
             Cut

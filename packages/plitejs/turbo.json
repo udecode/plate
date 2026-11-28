@@ -866,6 +866,7 @@
     "test:partition:dom": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:core",
         "source-hash:partition:dom",
         "source-hash:partition:history",

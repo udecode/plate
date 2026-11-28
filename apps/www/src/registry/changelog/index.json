@@ -85,6 +85,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-clipboard-cut-dnd-block-menu",
+      "href": "/registry/changelog/2026-11-28-clipboard-cut-dnd-block-menu.json",
+      "status": "draft",
+      "kind": "refactor",
+      "summary": "Use editor.api.dom.clipboard.cut in dnd and block-menu and remove cutBlocks",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["dnd", "block-menu"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-code-block-suggesting",
       "href": "/registry/changelog/2026-11-28-code-block-suggesting.json",
       "status": "draft",
