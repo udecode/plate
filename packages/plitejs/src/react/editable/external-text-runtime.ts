@@ -30,7 +30,6 @@ import type {
   ExternalTextActions,
   ExternalTextAdapter,
   ExternalTextChange,
-  ExternalTextDispatchResult,
   ExternalTextSelection,
   ExternalTextSelectionState,
   ExternalTextState,
@@ -113,9 +112,6 @@ const externalDecorations = (bucket: readonly DecorationSlice[]) => {
 const holdsFocusIn = (host: HTMLElement) =>
   containsShadowAware(host, focusedElementOnPage(host));
 
-const APPLIED = Object.freeze({ status: 'applied' } as const);
-const READ_ONLY = Object.freeze({ status: 'read-only' } as const);
-const STALE = Object.freeze({ status: 'stale' } as const);
 const OWNERS_IN_OFFSET_AT = new WeakSet<object>();
 const YIELDED_KEYS = new WeakMap<KeyboardEvent, Entry>();
 const NATIVE_KEYS = new Set([
@@ -916,7 +912,6 @@ export class ExternalTextRuntime {
       return;
     }
     const state = this.readState(entry, binding);
-    if (state.readOnly) this.endComposition(entry);
     this.deliver(
       entry,
       state,
@@ -933,13 +928,15 @@ export class ExternalTextRuntime {
   ) {
     if (!entry.active || !entry.view) return false;
     const { view } = entry;
-    if (changes === null || state.readOnly) this.endComposition(entry);
+    const endedComposition = state.readOnly && entry.composing;
+    const deliveredChanges = endedComposition ? null : changes;
+    if (deliveredChanges === null || state.readOnly) this.endComposition(entry);
     const previous = entry.state;
     const authoredView = readAuthoredView(this.runtime.editor);
     if (
       !force &&
       authoredView === entry.authoredView &&
-      changes?.length === 0 &&
+      deliveredChanges?.length === 0 &&
       state.text === previous.text &&
       state.config === previous.config &&
       state.readOnly === previous.readOnly &&
@@ -948,13 +945,13 @@ export class ExternalTextRuntime {
     ) {
       return true;
     }
-    if (changes === null) this.counters.resets += 1;
-    else this.counters.patches += changes.length;
+    if (deliveredChanges === null) this.counters.resets += 1;
+    else this.counters.patches += deliveredChanges.length;
     this.counters.updates += 1;
     const next = Object.freeze({ ...state, version: previous.version + 1 });
     const { callbackFailureRevision } = entry;
     const accepted = this.call(entry, 'update', () =>
-      view.update({ changes, state: next })
+      view.update({ changes: deliveredChanges, state: next })
     );
     if (!accepted || !entry.active || entry.view !== view) return false;
     if (entry.callbackFailureRevision !== callbackFailureRevision) {
@@ -1061,17 +1058,16 @@ export class ExternalTextRuntime {
   private stale(entry: Entry) {
     this.counters.staleWrites += 1;
     if (entry.active && !entry.inCallback) this.refresh(entry, true);
-    return STALE;
   }
 
   private check(
     entry: Entry,
     version: number,
-    write: boolean
-  ): ExternalTextDispatchResult | null {
+    readOnlyPolicy: 'allow' | 'refresh' | 'reset'
+  ) {
     if (OWNERS_IN_OFFSET_AT.has(getEditorRuntimeOwner(this.runtime.editor))) {
       this.counters.staleWrites += 1;
-      return STALE;
+      return false;
     }
     if (
       !entry.active ||
@@ -1080,14 +1076,16 @@ export class ExternalTextRuntime {
       !entry.host.isConnected ||
       !this.runtime.rootElement?.contains(entry.host)
     ) {
-      return this.stale(entry);
+      this.stale(entry);
+      return false;
     }
     let binding: Binding | null;
     try {
       binding = readExternalTextBinding(this.runtime.editor, entry.elementKey);
     } catch {
       this.remove(entry);
-      return this.stale(entry);
+      this.stale(entry);
+      return false;
     }
     if (
       !binding ||
@@ -1097,13 +1095,25 @@ export class ExternalTextRuntime {
       entry.invalid ||
       version !== entry.state.version
     ) {
-      return this.stale(entry);
+      this.stale(entry);
+      return false;
     }
-    if (write && this.isReadOnly(binding)) return READ_ONLY;
-    if (write && openInputTarget(this.runtime.editor) === 'sealed') {
-      return this.stale(entry);
+    if (readOnlyPolicy !== 'allow' && this.isReadOnly(binding)) {
+      if (readOnlyPolicy === 'reset') {
+        this.refresh(entry, true);
+      } else if (!entry.state.readOnly) {
+        this.refresh(entry);
+      }
+      return false;
     }
-    return null;
+    if (
+      readOnlyPolicy !== 'allow' &&
+      openInputTarget(this.runtime.editor) === 'sealed'
+    ) {
+      this.stale(entry);
+      return false;
+    }
+    return true;
   }
 
   private isReadOnly(binding: Binding) {
@@ -1126,7 +1136,10 @@ export class ExternalTextRuntime {
           this.endComposition(entry);
           return;
         }
-        if (phase !== 'start' || this.check(entry, entry.state.version, true)) {
+        if (
+          phase !== 'start' ||
+          !this.check(entry, entry.state.version, 'reset')
+        ) {
           return;
         }
         entry.composing = true;
@@ -1135,10 +1148,10 @@ export class ExternalTextRuntime {
         this.runtime.setComposing(true);
       },
       dispatch: (input) => {
-        const rejected = this.check(entry, input.baseVersion, true);
-        if (rejected) return rejected;
+        if (!this.check(entry, input.baseVersion, 'reset')) return;
         if (input.intent === 'composition' && !entry.composing) {
-          return this.stale(entry);
+          this.stale(entry);
+          return;
         }
         const normalized = Array.isArray(input.changes)
           ? normalizeChanges(input.changes, entry.state.text.length)
@@ -1150,13 +1163,17 @@ export class ExternalTextRuntime {
             input.intent
           )
         ) {
-          return this.stale(entry);
+          this.stale(entry);
+          return;
         }
         const binding = readExternalTextBinding(
           this.runtime.editor,
           entry.elementKey
         );
-        if (!binding) return this.stale(entry);
+        if (!binding) {
+          this.stale(entry);
+          return;
+        }
         const document = DocumentIndex.fromValue(binding.snapshot.children);
         const start = document.positionAt({
           path: binding.textPath,
@@ -1236,29 +1253,31 @@ export class ExternalTextRuntime {
         } finally {
           entry.origin = null;
         }
-        return landed ? APPLIED : this.stale(entry);
+        if (!landed) this.stale(entry);
       },
       select: ({ baseVersion, selection }) => {
-        const rejected = this.check(entry, baseVersion, false);
-        if (rejected) return rejected;
+        if (!this.check(entry, baseVersion, 'allow')) return;
         if (!validSelection(selection, entry.state.text.length)) {
-          return this.stale(entry);
+          this.stale(entry);
+          return;
         }
         const binding = readExternalTextBinding(
           this.runtime.editor,
           entry.elementKey
         );
-        if (!binding) return this.stale(entry);
+        if (!binding) {
+          this.stale(entry);
+          return;
+        }
         setShownSelectionAsView(this.runtime.editor, {
           anchor: { path: binding.textPath, offset: selection.anchor },
           focus: { path: binding.textPath, offset: selection.focus },
         });
-        return APPLIED;
       },
       history: (direction) => {
         if (
           !['redo', 'undo'].includes(direction) ||
-          this.check(entry, entry.state.version, true)
+          !this.check(entry, entry.state.version, 'refresh')
         ) {
           return false;
         }
@@ -1275,35 +1294,40 @@ export class ExternalTextRuntime {
         return true;
       },
       navigateOut: ({ baseVersion, direction, extend, x }) => {
-        const rejected = this.check(entry, baseVersion, false);
-        if (rejected) return rejected;
+        if (!this.check(entry, baseVersion, 'allow')) return;
         if (
           !['backward', 'forward'].includes(direction) ||
           (x !== undefined && !Number.isFinite(x))
         ) {
-          return this.stale(entry);
+          this.stale(entry);
+          return;
         }
         const binding = readExternalTextBinding(
           this.runtime.editor,
           entry.elementKey
         );
-        if (!binding) return this.stale(entry);
+        if (!binding) {
+          this.stale(entry);
+          return;
+        }
         if (this.placeOutside(entry, binding, { direction, extend, x })) {
           this.focusModelSelection();
         }
-        return APPLIED;
       },
       deleteOut: ({ baseVersion, direction }) => {
-        const rejected = this.check(entry, baseVersion, true);
-        if (rejected) return rejected;
+        if (!this.check(entry, baseVersion, 'reset')) return;
         if (!['backward', 'forward'].includes(direction)) {
-          return this.stale(entry);
+          this.stale(entry);
+          return;
         }
         const binding = readExternalTextBinding(
           this.runtime.editor,
           entry.elementKey
         );
-        if (!binding) return this.stale(entry);
+        if (!binding) {
+          this.stale(entry);
+          return;
+        }
         const point = {
           path: binding.textPath,
           offset: direction === 'backward' ? 0 : binding.text.text.length,
@@ -1314,16 +1338,24 @@ export class ExternalTextRuntime {
           !RangeApi.isCollapsed(selection) ||
           !PointApi.equals(selection.focus, point)
         ) {
-          return this.stale(entry);
+          this.stale(entry);
+          return;
         }
         const focused = holdsFocusIn(entry.host);
         this.endComposition(entry);
-        dispatchCommand(this.runtime.editor, editorCommands.delete, {
-          direction,
-          unit: 'character',
-        });
+        const handled = dispatchCommand(
+          this.runtime.editor,
+          editorCommands.delete,
+          {
+            direction,
+            unit: 'character',
+          }
+        );
+        if (!handled) {
+          this.stale(entry);
+          return;
+        }
         if (focused) this.focusModelSelection();
-        return APPLIED;
       },
       yieldKey: (event) => {
         if (event && typeof event === 'object') YIELDED_KEYS.set(event, entry);

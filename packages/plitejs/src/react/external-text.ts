@@ -32,27 +32,25 @@ export type ExternalTextState<TConfig = undefined> = Readonly<{
   version: number;
 }>;
 
-/** Rejected actions never change the canonical document and may reset the view before returning. */
-export type ExternalTextDispatchResult = Readonly<{
-  status: 'applied' | 'read-only' | 'stale';
-}>;
-
 /** The only mutation bridge from an external view to its owning editor runtime.
- * Actions may synchronously deliver view updates before they return. Invoke them
- * from input and command handlers, never from adapter lifecycle callbacks.
+ * Invoke actions from input and command handlers, never from adapter lifecycle
+ * callbacks or `offsetAt`. When the runtime rejects a mutating action, a stale
+ * action, or a read-only `composition('start')` outside those non-reentrant
+ * callbacks, it synchronously delivers a canonical reset
+ * (`update({ changes: null, state })`) before returning.
  */
 export type ExternalTextActions = Readonly<{
   composition: (phase: 'end' | 'start') => void;
   deleteOut: (input: {
     baseVersion: number;
     direction: 'backward' | 'forward';
-  }) => ExternalTextDispatchResult;
+  }) => void;
   dispatch: (input: {
     baseVersion: number;
     changes: readonly ExternalTextChange[];
     intent: 'composition' | 'cut' | 'drop' | 'input' | 'paste';
     selection: ExternalTextSelection;
-  }) => ExternalTextDispatchResult;
+  }) => void;
   /** Delegate to installed editor history; adapters must disable local history. */
   history: (direction: 'redo' | 'undo') => boolean;
   navigateOut: (input: {
@@ -61,15 +59,15 @@ export type ExternalTextActions = Readonly<{
     extend?: boolean;
     /** The caret's goal client x for an ArrowUp or ArrowDown exit; omit it for other keys. */
     x?: number;
-  }) => ExternalTextDispatchResult;
+  }) => void;
   select: (input: {
     baseVersion: number;
     selection: ExternalTextSelection;
-  }) => ExternalTextDispatchResult;
+  }) => void;
   /**
-   * Offer a keydown the view declined to the Editable's `onKeyDown`. Pass the
-   * DOM event from its own listener, after every local handler passed on it.
-   * The editor drops the key when something prevents its default or stops
+   * Offer a keydown the view declined to the EditorContent's `onKeyDown`. Pass
+   * the DOM event from its own listener, after every local handler passed on
+   * it. The editor drops the key when something prevents its default or stops
    * its propagation before the editor root, and refuses keys a text input
    * uses natively, such as composing and modifier keys, typing, Enter without
    * Ctrl or Meta, Tab, navigation keys, deletion, select-all, clipboard, undo
@@ -78,11 +76,11 @@ export type ExternalTextActions = Readonly<{
    * read-only, during an authored preview, or while any part of the selection
    * is outside this view's Text. When the view held focus as the key arrived,
    * focus follows the selection once React commits the handler's change. It
-   * stays put when the handler unmounted the Editable, when the handler moved
-   * focus out of the view or blurred it before returning while the view stayed
-   * mounted, or when focus sits outside the view, other than on the page body,
-   * once React has committed. When the view did not hold focus, focus stays
-   * where it was.
+   * stays put when the handler unmounted the EditorContent, when the handler
+   * moved focus out of the view or blurred it before returning while the view
+   * stayed mounted, or when focus sits outside the view, other than on the
+   * page body, once React has committed. When the view did not hold focus,
+   * focus stays where it was.
    */
   yieldKey: (event: KeyboardEvent) => void;
 }>;

@@ -98,7 +98,7 @@ const getIntent = (
   const has = (event: string) =>
     transactions.some((transaction) => transaction.isUserEvent(event));
 
-  if (composing || has('input.type.compose')) return 'composition';
+  if (composing) return 'composition';
   if (has('input.paste')) return 'paste';
   if (has('delete.cut')) return 'cut';
   if (has('input.drop') || has('move.drop')) return 'drop';
@@ -491,46 +491,12 @@ export function createCodeMirrorAdapter({
         }
       };
 
-      const resetFromPlite = () => {
-        if (destroyed) return;
-        const specification: TransactionSpec = {
-          annotations: appliedByAdapter.of(true),
-          changes: {
-            from: 0,
-            insert: current.text,
-            to: view.state.doc.length,
-          },
-          effects: [
-            replaceDecorations.of(
-              toCodeMirrorDecorations(
-                host.ownerDocument,
-                current.decorations,
-                current.text.length
-              )
-            ),
-            replaceModelSelection.of(
-              modelSelectionDecoration(current.selection)
-            ),
-          ],
-          filter: false,
-        };
-
-        if (current.selection?.mode === 'native') {
-          specification.selection = EditorSelection.single(
-            current.selection.anchor,
-            current.selection.focus
-          );
-        }
-        view.dispatch(specification);
-      };
       const syncSelection = () => {
         const selection = view.state.selection.main;
-        const result = actions.select({
+        actions.select({
           baseVersion: current.version,
           selection: { anchor: selection.anchor, focus: selection.head },
         });
-
-        if (result.status === 'stale') resetFromPlite();
       };
       const exitX = (selection: SelectionRange) =>
         selection.goalColumn === undefined
@@ -574,12 +540,10 @@ export function createCodeMirrorAdapter({
           if (!selection.empty || current.readOnly) return false;
           event.preventDefault();
           syncSelection();
-          const result = actions.deleteOut({
+          actions.deleteOut({
             baseVersion: current.version,
             direction,
           });
-
-          if (result.status === 'stale') resetFromPlite();
 
           return true;
         }
@@ -587,14 +551,12 @@ export function createCodeMirrorAdapter({
         const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
         event.preventDefault();
         syncSelection();
-        const result = actions.navigateOut({
+        actions.navigateOut({
           baseVersion: current.version,
           direction,
           extend: event.shiftKey,
           x: vertical ? exitX(selection) : undefined,
         });
-
-        if (result.status === 'stale') resetFromPlite();
 
         return true;
       };
@@ -639,14 +601,12 @@ export function createCodeMirrorAdapter({
             patches.push({ from, insert: inserted.toString(), to });
           });
           const selection = finalState.selection.main;
-          const result = actions.dispatch({
+          actions.dispatch({
             baseVersion: current.version,
             changes: patches,
             intent: getIntent(transactions, composing),
             selection: { anchor: selection.anchor, focus: selection.head },
           });
-
-          if (result.status !== 'applied') resetFromPlite();
         },
         doc: state.text,
         extensions: [
@@ -804,7 +764,7 @@ export function createCodeMirrorAdapter({
             replaceModelSelection.of(modelSelectionDecoration(next.selection))
           );
         }
-        if (next.decorations !== previous.decorations) {
+        if (changes === null || next.decorations !== previous.decorations) {
           effects.push(
             replaceDecorations.of(
               toCodeMirrorDecorations(

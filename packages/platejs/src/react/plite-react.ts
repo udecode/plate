@@ -14,7 +14,6 @@ export type {
   ExternalTextAdapter,
   ExternalTextChange,
   ExternalTextDecoration,
-  ExternalTextDispatchResult,
   ExternalTextOptions,
   ExternalTextSelection,
   ExternalTextSelectionState,
