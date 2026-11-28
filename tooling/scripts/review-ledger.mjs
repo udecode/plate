@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -706,8 +712,26 @@ export function status(root) {
   };
 }
 
+const configPath = '.agents/pstack.json';
 const configOf = (root, ledger) =>
-  readJson(root, '.agents/pstack.json', ledger.warnings, {});
+  readJson(root, configPath, ledger.warnings, {});
+
+const utcNow = (now = Date.now()) =>
+  new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+function updateAuditConfig(root, mutate) {
+  const warnings = [];
+  const config = readJson(root, configPath, warnings, {}) ?? {};
+  assert.ok(!warnings.length, warnings.join('\n'));
+  assert.ok(isObject(config), `${configPath} must be a JSON object`);
+  const audit = isObject(config.audit) ? { ...config.audit } : {};
+  mutate(audit);
+  config.audit = audit;
+  const fullPath = join(root, configPath);
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, json(config));
+  return audit;
+}
 
 const runningPlans = (plans) =>
   plans.filter((plan) =>
@@ -792,15 +816,25 @@ function passModel(root, ledger) {
   return normalized;
 }
 
-function passReopen(root, ledger) {
-  const reopen = configOf(root, ledger).audit?.reopen;
-  const result = new Map();
-  if (reopen === undefined) return result;
+function passIncludeStopped(root, ledger) {
+  const includeStopped = configOf(root, ledger).audit?.includeStopped;
+  if (includeStopped === undefined) return false;
   assert.ok(
-    isObject(reopen),
+    typeof includeStopped === 'boolean',
+    `audit.includeStopped in .agents/pstack.json must be a boolean, got ${JSON.stringify(includeStopped)}.`
+  );
+  return includeStopped;
+}
+
+function passReopen(root, ledger) {
+  const entries = configOf(root, ledger).audit?.reopen;
+  const result = new Map();
+  if (entries === undefined) return result;
+  assert.ok(
+    isObject(entries),
     `audit.reopen in .agents/pstack.json must be an object mapping scope ids to UTC times.`
   );
-  for (const [scopeId, value] of Object.entries(reopen)) {
+  for (const [scopeId, value] of Object.entries(entries)) {
     result.set(scopeId, parseUtcTime(`audit.reopen.${scopeId}`, value));
   }
   return result;
@@ -848,10 +882,11 @@ function pagesLandedSinceFork(root) {
     });
 }
 
-function dueScopes(root, ledger, plans) {
+function dueScopes(root, ledger, plans, { includeStopped = false } = {}) {
   const start = passStart(root, ledger);
   const requiredModel = passModel(root, ledger);
-  const reopen = passReopen(root, ledger);
+  const reopened = passReopen(root, ledger);
+  const allowStopped = includeStopped || passIncludeStopped(root, ledger);
   const counted = [
     ...[...ledger.pages.values()].map((page) => ({
       page,
@@ -863,7 +898,7 @@ function dueScopes(root, ledger, plans) {
       if (!['ranked', 'unread'].includes(page.jobs)) return false;
       const floor = Math.max(
         start,
-        reopen.get(leadScope(page)) ?? Number.NEGATIVE_INFINITY
+        reopened.get(leadScope(page)) ?? Number.NEGATIVE_INFINITY
       );
       if (began < floor) return false;
       if (
@@ -879,13 +914,20 @@ function dueScopes(root, ledger, plans) {
     counted.filter((page) => page.jobs === 'ranked').map(leadScope)
   );
   return [...ledger.scopes.values()].flatMap((scope) => {
-    const open = openState(ledger, scope.id, plans).open ?? 'closed';
+    const state = openState(ledger, scope.id, plans);
+    const open = state.open ?? 'closed';
+    if (!dueSteps[open] || ranked.has(scope.id)) return [];
+    if (!allowStopped && state.by === 'stop') {
+      const head = latest(headsOf(ledger, scope.id));
+      const reopenAt = reopened.get(scope.id);
+      if (reopenAt === undefined || !(reopenAt > beganAt(root, head))) {
+        return [];
+      }
+    }
     const unread = counted
       .filter((page) => page.jobs === 'unread' && leadScope(page) === scope.id)
       .map((page) => page.path);
-    return dueSteps[open] && !ranked.has(scope.id)
-      ? [{ scope, open, unread }]
-      : [];
+    return [{ scope, open, unread }];
   });
 }
 
@@ -1003,8 +1045,48 @@ export function planActiveAt(root, given, { rev } = {}) {
   return Math.max(0, pub, priv, rowAt) || null;
 }
 
+/** Sets per-scope UTC reopen timestamps in `.agents/pstack.json` under `audit.reopen`. */
+export function reopen(root, scopeIds, { now = Date.now() } = {}) {
+  assert.ok(
+    Array.isArray(scopeIds) && scopeIds.length > 0,
+    'Supply one or more scope ids to reopen'
+  );
+  const ledger = loadLedger(root);
+  const uniqueIds = [...new Set(scopeIds)];
+  for (const id of uniqueIds) {
+    assert.ok(ledger.scopes.has(id), `Unknown scope: ${id}`);
+  }
+  const at = utcNow(now);
+  updateAuditConfig(root, (audit) => {
+    assert.ok(
+      audit.reopen === undefined || isObject(audit.reopen),
+      `audit.reopen in ${configPath} must be an object mapping scope ids to UTC times.`
+    );
+    const next = { ...audit.reopen };
+    for (const id of uniqueIds) next[id] = at;
+    audit.reopen = Object.fromEntries(
+      Object.entries(next).sort(([a], [b]) => byCodeUnit(a, b))
+    );
+  });
+  return { at, reopened: uniqueIds, config: configPath };
+}
+
+/** Sets UTC `audit.since` in `.agents/pstack.json`, and toggles `audit.includeStopped` for `--all`. */
+export function restart(root, { all = false, now = Date.now() } = {}) {
+  const at = utcNow(now);
+  updateAuditConfig(root, (audit) => {
+    audit.since = at;
+    if (all) audit.includeStopped = true;
+    else delete audit.includeStopped;
+  });
+  return { since: at, includeStopped: all, config: configPath };
+}
+
 /** The scopes the audit pass has not reached, ordered by tier and recent owner commits. */
-export function due(root, { activeAt = () => null, now = Date.now() } = {}) {
+export function due(
+  root,
+  { activeAt = () => null, now = Date.now(), includeStopped = false } = {}
+) {
   const ledger = loadLedger(root);
   const plans = plansOf(root, ledger);
   const config = configOf(root, ledger);
@@ -1013,7 +1095,7 @@ export function due(root, { activeAt = () => null, now = Date.now() } = {}) {
   const deferred =
     config.audit?.deferred ??
     (hasExplicit || !config.triage ? [] : DEFAULT_DEFERRED);
-  const scopes = dueScopes(root, ledger, plans);
+  const scopes = dueScopes(root, ledger, plans, { includeStopped });
   const reached = new Set(scopes.map(({ scope }) => scope.id));
   const running = runningPlans(plans).filter((plan) =>
     plan.scopes.some((id) => reached.has(id))
@@ -1489,14 +1571,33 @@ export function researchRows(root) {
 }
 
 const usage =
-  'Usage: node tooling/scripts/review-ledger.mjs status|due|lookup <scope|group|path|term> [--detail]|show [scope]|coverage [prefix]|check|research <term>';
+  'Usage: node tooling/scripts/review-ledger.mjs status|due [--include-stopped]|reopen <scope...>|restart [--all]|lookup <scope|group|path|term> [--detail]|show [scope]|coverage [prefix]|check|research <term>';
 
 export function main(root, args) {
   const [command, argument] = args;
   if (command === '--help' || command === '-h') return `${usage}\n`;
   if (command === 'status') return status(root);
   if (command === 'due') {
-    return due(root, { activeAt: (path) => planActiveAt(root, path) });
+    const extra = args.slice(1);
+    const unknown = extra.filter((arg) => arg !== '--include-stopped');
+    assert.ok(
+      !unknown.length,
+      `Unknown due option: ${unknown.join(', ')}. ${usage}`
+    );
+    return due(root, {
+      activeAt: (path) => planActiveAt(root, path),
+      includeStopped: extra.includes('--include-stopped'),
+    });
+  }
+  if (command === 'reopen') return reopen(root, args.slice(1));
+  if (command === 'restart') {
+    const extra = args.slice(1);
+    const unknown = extra.filter((arg) => arg !== '--all');
+    assert.ok(
+      !unknown.length,
+      `Unknown restart option: ${unknown.join(', ')}. ${usage}`
+    );
+    return restart(root, { all: extra.includes('--all') });
   }
   if (command === 'lookup') {
     return lookup(root, argument, { detail: args.includes('--detail') });

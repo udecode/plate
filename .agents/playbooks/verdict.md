@@ -1,6 +1,6 @@
 ---
 extends: investigation
-when: Use it for `verdict` on any input, "what would you do from <material>", "what should we build next for <feature>" or another plain ask for one scope's next step, "review <scope id>" when the scope is not a PR, `explore <scope or idea>` when the owner wants to steer the research in rounds before any verdict, `audit`, `audit restart`, `audit <scope or group id>`, or "again" after a verdict.
+when: Use it for `verdict` on any input, "what would you do from <material>", "what should we build next for <feature>" or another plain ask for one scope's next step, "review <scope id>" when the scope is not a PR, `explore <scope or idea>` when the owner wants to steer the research in rounds before any verdict, `audit [--include-stopped]`, `audit reopen <scope...>`, `audit restart [--all]`, `audit <scope or group id>`, or "again" after a verdict.
 ---
 
 # Verdict
@@ -12,7 +12,7 @@ Owns Intake (input -> outcomes + Open work), Deep path (scope judgment via `best
 - **Explore:** starts only when `explore <scope or idea>` is the first word (or `/verdict explore <idea>`). Never for `pstack:how`, `/loop` or audits.
 - **Deep path:** `verdict|review <scope id>` (exact file in `docs/research/review-scopes/`, not a PR); plain next-step asks for a feature (`pnpm kb` scope); `audit <scope|group>` / `verdict <group>`; mid-run verdicts from Build, Bug fix, `best-api repair` or `research` (returns to caller).
 - **Intake:** any other `verdict <material>` / "what would you do from <material>" (doc, path, issue, PR, draft, idea; `lookup` for context only).
-- **Passes:** bare `audit` / `audit restart` -> Audit pass; bare `relapse [date]` -> Relapse pass. PR reviews -> Babysit; lone bugs -> Bug fix; issue triage -> Triage; other public GitHub work -> `maintainer`.
+- **Passes:** `audit [--include-stopped]`, `audit reopen <scope...>`, `audit restart [--all]` -> Audit pass; bare `relapse [date]` -> Relapse pass. PR reviews -> Babysit; lone bugs -> Bug fix; issue triage -> Triage; other public GitHub work -> `maintainer`.
 
 ## Intake
 
@@ -51,7 +51,7 @@ Runs on `verdict|review <scope>`, plain scope next-step asks, `/loop verdict <sc
 
 ### Audit pass
 
-`review-ledger.mjs due` lists scopes lacking a current review with a markdown `### Jobs` table (`| ... |` above HTML) matching `.agents/pstack.json` `audit.since`, `audit.model` and `audit.reopen`, ordered by tier then recent commits. Bare `audit`: (1) `coverage` -> assign unowned files to `members` or new scope -> `land.mjs`; (2) `due` -> report the next unblocked scopes in order and remaining count. `audit restart` sets UTC `audit.since` in `.agents/pstack.json` and runs steps 1 to 2. `audit <scope|group>` judges all scopes in one session without Next step (check page 1 before page 2; Pursue closes `Status: closed: Pursue verdict, built by its own task`).
+`review-ledger.mjs due` lists scopes lacking a current `### Jobs` review (`| ... |` above HTML) matching `.agents/pstack.json` `audit.{since,model,reopen,includeStopped}`, ordered by tier then recent commits, skipping `Stop`ped scopes unless reopened (newer UTC `audit.reopen.<scope>`), `--include-stopped`, or `audit.includeStopped`. Steps 1 to 2: (1) `coverage` -> assign unowned files to `members` or new scope -> `land.mjs`; (2) `due` -> report next unblocked scopes and count. `verdict audit`: steps 1 to 2 (skips `Stop`ped). `verdict audit --include-stopped`: steps 1 to 2 with `due --include-stopped`. `verdict audit reopen <scope...>`: `review-ledger.mjs reopen <scope...>` (sets UTC `audit.reopen.<scope>`), land `.agents/pstack.json`, and run it. `verdict audit restart`: `review-ledger.mjs restart` (sets UTC `audit.since`, clears `includeStopped` to re-audit non-stopped scopes), land, steps 1 to 2; `verdict audit restart --all` sets `includeStopped: true` to re-audit everything including `Stop`ped scopes. `audit <scope|group>`: judges all scopes without Next step (check page 1 before page 2; Pursue closes `Status: closed: Pursue verdict, built by its own task`).
 
 ### Relapse pass
 
@@ -68,14 +68,14 @@ Run dir: main checkout `docs/plans/artifacts/<date>-<slug>-explore/` (`goal.md` 
 
 ### Convergence audit loop (until clean stop)
 
-Before landing, updating topic files, or moving to Plan/Build on any Pursue verdict that changes public APIs, contracts, or cross-scope boundaries (including Explore `lock` after panel fixes, skipped for pure Intake or pure Stop), run bounded parallel forensic passes (`Extraction`, max 3 passes) over the revised verdict against live source until one pass returns **0 new material gaps** (clean `stop`):
+Before landing, updating topic files, or starting Plan/Build on any Pursue verdict changing public APIs, contracts, or cross-scope boundaries (including Explore `lock` after panel fixes; skipped for pure Intake/Stop), run parallel forensic passes (`Extraction`, max 3) over the revised verdict against live source until one returns **0 new material gaps**:
 
-1. **New-fix fallout:** trace every newly added or panel-rewritten API, type, invariant, and code snippet in live source (never assume a folded fix is bug-free without checking its real callers and signatures).
-2. **Adjacent-feature interactions:** check `lock` (`BaseLockPlugin` / `authoredDirectProperties`), `migrations`, `static` (`PlateStatic` / SSR), `sync`/collaboration, `history`/undo, and preview/projection lenses for unguarded bypasses or stale contracts.
-3. **Downstream and consumer fit:** verify every named consumer or handoff scope (such as `agent-bridge`, WebMCP `AbortSignal`/error wrapping, `ai`/`markdown.stream()`, and copied registry UI) against real code paths.
-4. **Public API census:** grep every exported symbol and method on touched entrypoints for dead, single-caller, redundant, or test-only leaks.
+1. **New-fix fallout:** trace every added or panel-rewritten API, type, invariant, and snippet against real callers and signatures.
+2. **Adjacent interactions:** check `lock` (`BaseLockPlugin` / `authoredDirectProperties`), `migrations`, `static` (`PlateStatic` / SSR), `sync`/collaboration, `history`/undo, and preview/projection lenses for bypasses or stale contracts.
+3. **Consumer fit:** verify every named consumer or handoff (`agent-bridge`, WebMCP `AbortSignal`/errors, `ai`/`markdown.stream()`, copied registry UI) against live code.
+4. **Public API census:** grep every touched export for dead, single-caller, redundant, or test-only leaks.
 
-Fold every source-verified gap into the verdict page and decision log, then run the next audit pass. Stop as soon as a pass finds 0 new material gaps; if pass 3 still finds critical defects, stop under `Open questions` / `Needs you` instead of shipping a leaky verdict or looping endlessly.
+Fold source-verified gaps into the verdict page and decision log, then rerun. Stop at 0 new gaps; if pass 3 still finds critical defects, stop under `Open questions` / `Needs you`.
 
 ## Sessions
 
@@ -83,7 +83,7 @@ One input, scope or audit set per session; title immediately. List additional ou
 
 ## Steps
 
-- **In** "Trace the code the question is about": Intake splits input, checks spans/laws/`lookup`/`pnpm kb`, runs max 10-min P0/P1 repros, judges per Depth. Explore runs Goal/Rounds/Converge. Bare `audit`/`audit restart`/`relapse` run one step of their pass.
+- **In** "Trace the code the question is about": Intake splits input, checks spans/laws/`lookup`/`pnpm kb`, runs max 10-min P0/P1 repros, judges per Depth. Explore runs Goal/Rounds/Converge. `audit` (`--include-stopped`, `reopen`, `restart [--all]`)/`relapse` run one step of their pass.
 - **Before** "Trace the code the question is about": create missing scope or topic files (`## Main changes` + `## What other editors do`). Deep path runs `review-ledger.mjs lookup <scope>` (`--detail`/`show`, including `incomingOpenWork` from other topic files) and searches `docs/plans` + `docs/plans/topics`; reconciles `fork`, routes `pursue-not-adopted` to Plan, skips scopes with active plans (except Explore `lock`).
 - **Replace** "Produce the output": Intake writes/lands Page; Explore returns Round reply before `lock`; bare passes return pass reply. Deep path (and Explore after `lock`) inspects owners, types, consumers/UI/kits and importing dependents, judges via `best-api` + `architecture.md` + Redesign from First Principles (`pstack:why` before deleting workarounds; ingress census if owner input changes), writes `docs/plans/<date>-<scope>-<slug>.md` before any panel (opening HHF naming the strongest cut/redesign regardless of blast radius, lead verdict, `## Public API` pairs, Defaults `hold` with `again`/`interrogate`, `### Requirements`, `### Lanes` >=2 + strongest cut/merge + proof limits, `### Dependents`, `Model:`, history retention/supersession, external commits, frontmatter `review_scopes`/`verdict`/`review_basis`/`review_model`). Never shrink a Pursue to dodge `api-plan` or `🟠`: build the top target (`architect` + panel on public API changes) or stop at `🟠` for multi-phase roadmaps or owner calls. Assign unowned `coverage` files to `members`, pass `review-ledger.mjs check` when scope files change, update topic file in place for Stop/Defer (Pursue folds at close) and mirror cross-scope `## Open work` into each receiving topic file, reply with editor comparison (`pages.md`). Land Stop/Defer/non-building Pursue via `land.mjs` (`executed: Stop verdict` if Stop built steps).
 - **Replace** "Apply the **unslop** skill to the reply": write replies clean; one `unslop` pass on pages, topic files and plans.
