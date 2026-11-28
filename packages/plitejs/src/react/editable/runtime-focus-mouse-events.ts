@@ -36,6 +36,7 @@ import {
   endSelectionImport,
   getDeferredSelectionWriteStatus,
   isSelectionHeldForPendingImport,
+  recordEditableUserGesture,
 } from './input-state';
 import { findSelectionNestedEditable } from './interaction-owner';
 import type { EditableEventRuntime } from './runtime-event-engine';
@@ -421,6 +422,10 @@ export const useRuntimeFocusMouseEvents = ({
       markNativePointerFocus(event);
       const target = getEditableEventTarget(event);
 
+      if (!isInteractiveInternalTarget(editor, target)) {
+        recordEditableUserGesture(inputController, editor);
+      }
+
       if (readOnly || isInteractiveInternalTarget(editor, target)) {
         return;
       }
@@ -474,6 +479,9 @@ export const useRuntimeFocusMouseEvents = ({
         inputController,
       });
       markNativePointerFocus(event);
+      if (!isInteractiveInternalTarget(editor, getEditableEventTarget(event))) {
+        recordEditableUserGesture(inputController, editor);
+      }
       trace.recordKernelEventTrace({
         family: 'mousedown',
         intent: decision.intent,

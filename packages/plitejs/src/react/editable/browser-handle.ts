@@ -60,7 +60,13 @@ import {
   beginEditableSelectionUpdate,
   endEditableSelectionUpdate,
   getActiveTextInputRepairEcho,
+  getModelOwnedTextInputGuard,
+  getModelSelectionPreference,
+  getSelectionChangeOrigin,
+  getSelectionSource,
+  isModelSelectionPreferred,
   isPendingDOMSelectionImportFresh,
+  setEditableSelectionOrigin,
 } from './input-state';
 import type { EditableInputController } from './input-state';
 import {
@@ -648,7 +654,7 @@ export const attachPliteBrowserHandle = ({
         reason: 'browser-handle',
         selectionSource: 'model-owned',
       });
-      inputController.state.selectionChangeOrigin = 'browser-handle';
+      setEditableSelectionOrigin(inputController.state, 'browser-handle');
       const viewRoot = toInternalRoot(
         editor.read((state) => state.view.root())
       );
@@ -764,10 +770,12 @@ export const attachPliteBrowserHandle = ({
       return {
         activeIntent: inputController.state.activeIntent,
         isProjectingSelection: inputController.state.isProjectingSelection,
-        modelOwnedTextInputGuard:
-          inputController.state.modelOwnedTextInputGuard ?? 0,
-        modelSelectionPreference:
-          inputController.state.modelSelectionPreference,
+        modelOwnedTextInputGuard: getModelOwnedTextInputGuard(
+          inputController.state
+        ),
+        modelSelectionPreference: getModelSelectionPreference(
+          inputController.state
+        ),
         modelOwnedDOMCoverageSelection,
         pendingDOMSelectionImport: isPendingDOMSelectionImportFresh(
           inputController,
@@ -777,13 +785,12 @@ export const attachPliteBrowserHandle = ({
           inputController.state.pendingNativeTextInputRepairOffset ?? null,
         pendingNativeTextInputRepairPathKey:
           inputController.state.pendingNativeTextInputRepairPathKey ?? null,
-        preferModelSelection:
-          inputController.preferModelSelectionForInputRef.current,
+        preferModelSelection: isModelSelectionPreferred(inputController.state),
         recentTextInputRepairEcho: getActiveTextInputRepairEcho(
           inputController.state
         ),
-        selectionChangeOrigin: inputController.state.selectionChangeOrigin,
-        selectionSource: inputController.state.selectionSource,
+        selectionChangeOrigin: getSelectionChangeOrigin(inputController.state),
+        selectionSource: getSelectionSource(inputController.state),
       };
     },
     getBlockText: (index) => {
@@ -860,7 +867,7 @@ export const attachPliteBrowserHandle = ({
           selectionAfter,
           selectionBefore,
           selectionPolicy: { kind: 'import-dom', reason: 'unknown-selection' },
-          selectionSource: inputController.state.selectionSource,
+          selectionSource: getSelectionSource(inputController.state),
           stateAfter: 'dom-selection',
           stateBefore: 'idle',
           targetOwner: 'editor',

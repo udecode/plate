@@ -19,6 +19,7 @@ import {
   clearEditablePendingRootDOMInput,
   type RepairDOMInput,
   type EditableInputController,
+  getSelectionSource,
   runTrackedEditableCompositionMutation,
 } from './input-state';
 import {
@@ -225,7 +226,7 @@ export const useRuntimeInputEvents = ({
         !compositionEndPending &&
         decision.intent === 'composition' &&
         (decision.ownership === 'model-owned' ||
-          inputController.state.selectionSource === 'model-owned')
+          getSelectionSource(inputController.state) === 'model-owned')
       ) {
         armModelOwnedTextInputGuard({ inputController });
         syncModelOwnedTextInputSelectionToDOM({

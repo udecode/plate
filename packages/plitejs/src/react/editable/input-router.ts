@@ -46,6 +46,11 @@ import {
   type DOMInputRepairTarget,
   type EditableInputController,
   getActiveTextInputRepairEcho,
+  getModelOwnedTextInputGuard,
+  getModelSelectionPreference,
+  getSelectionChangeOrigin,
+  getSelectionSource,
+  isModelSelectionPreferred,
   type RepairDOMInput,
   setEditablePendingNativeTextInputRepair,
 } from './input-state';
@@ -610,18 +615,22 @@ const shouldPreferRuntimeTextInputRepairTarget = ({
     return false;
   }
 
+  const selectionSource = getSelectionSource(inputController.state);
+  const selectionChangeOrigin = getSelectionChangeOrigin(inputController.state);
+  const modelSelectionPreference = getModelSelectionPreference(
+    inputController.state
+  );
+
   if (
-    inputController.state.selectionSource === 'dom-current' &&
-    inputController.state.selectionChangeOrigin === 'native-user'
+    selectionSource === 'dom-current' &&
+    selectionChangeOrigin === 'native-user'
   ) {
     return false;
   }
 
   if (
-    inputController.state.modelSelectionPreference?.reason ===
-      'native-selection' &&
-    inputController.state.modelSelectionPreference.selectionSource ===
-      'dom-current'
+    modelSelectionPreference?.reason === 'native-selection' &&
+    modelSelectionPreference.selectionSource === 'dom-current'
   ) {
     return true;
   }
@@ -650,9 +659,9 @@ const shouldPreferRuntimeTextInputRepairTarget = ({
     recentEcho.selectionOffset === selection.anchor.offset &&
     recentEcho.text === text;
   const modelOwnsTextInput =
-    (inputController.state.modelOwnedTextInputGuard ?? 0) > 0 ||
-    (inputController.preferModelSelectionForInputRef.current &&
-      inputController.state.selectionSource === 'model-owned');
+    getModelOwnedTextInputGuard(inputController.state) > 0 ||
+    (isModelSelectionPreferred(inputController.state) &&
+      selectionSource === 'model-owned');
 
   return modelOwnsTextInput || pendingRepairMatches || recentEchoMatches;
 };
@@ -1393,7 +1402,7 @@ export const useEditableDOMInputHandler = ({
         if (
           nativeInput.inputType === 'insertText' &&
           inputController &&
-          (inputController.state.modelOwnedTextInputGuard ?? 0) > 0
+          getModelOwnedTextInputGuard(inputController.state) > 0
         ) {
           inputController.state.pendingNativeTextInputRepairOffset = null;
           inputController.state.pendingNativeTextInputRepairPathKey = null;
@@ -1407,16 +1416,18 @@ export const useEditableDOMInputHandler = ({
           typeof nativeInput.data === 'string'
         ) {
           let pathKey = target?.path.join(',') ?? null;
+          const authority = inputController?.state.selectionAuthority;
           const browserHandleDOMInput =
-            inputController?.state.modelSelectionPreference?.reason ===
-              'browser-handle' &&
+            authority?.kind === 'model' &&
+            authority.reason === 'browser-handle' &&
             !!target &&
             readRuntimeText(editor, target.path)?.text !== target.text;
           const modelOwnsTextInput =
-            (inputController?.state.modelOwnedTextInputGuard ?? 0) > 0 ||
-            (inputController?.preferModelSelectionForInputRef.current ===
-              true &&
-              inputController.state.selectionSource === 'model-owned' &&
+            (inputController
+              ? getModelOwnedTextInputGuard(inputController.state)
+              : 0) > 0 ||
+            (authority?.kind === 'model' &&
+              authority.selectionSource === 'model-owned' &&
               !browserHandleDOMInput);
 
           if (modelOwnsTextInput) {

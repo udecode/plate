@@ -26,7 +26,11 @@ import {
   shouldModelOwnPlainVerticalDOMCoveragePlugin,
   shouldModelOwnPlainVerticalLargeDocumentPlugin,
 } from './dom-coverage-vertical-selection';
-import type { EditableInputController, InputIntent } from './input-state';
+import {
+  type EditableInputController,
+  type InputIntent,
+  setEditableCompositionSelectionSource,
+} from './input-state';
 import {
   findNestedEditable,
   getExternalTextHostOwner,
@@ -35,9 +39,11 @@ import { setEditorComposing } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
 
 export type {
+  ActiveSelectionExport,
   EditableInputController,
   EditableInputControllerState,
   InputIntent,
+  SelectionAuthority,
   SelectionChangeOrigin,
   SelectionSource,
 } from './input-state';
@@ -45,7 +51,13 @@ export {
   createEditableInputController,
   createEditableInputControllerState,
   getEditableInputTimestamp,
+  getModelOwnedTextInputGuard,
+  getModelSelectionPreference,
+  getSelectionChangeOrigin,
+  getSelectionSource,
   isEditableOutsideFocusBoundarySettling,
+  isEditableSelectionExportActive,
+  isModelSelectionPreferred,
 } from './input-state';
 export {
   applyEditableRepairRequest,
@@ -479,11 +491,9 @@ export const setEditableComposingState = ({
   setIsComposing: (nextValue: boolean) => void;
 }) => {
   inputController.state.isComposing = nextValue;
+  setEditableCompositionSelectionSource(inputController.state, nextValue);
   if (nextValue) {
-    inputController.state.selectionSource = 'composition-owned';
     inputController.state.isNativeSelectionDragActive = false;
-  } else if (inputController.state.selectionSource === 'composition-owned') {
-    inputController.state.selectionSource = 'unknown';
   }
   setIsComposing(nextValue);
   const editorIsComposing = nextValue || preserveEditorComposing;

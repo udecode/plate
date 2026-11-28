@@ -23,14 +23,18 @@ import {
 } from './editing-kernel';
 import {
   armHiddenAnchorPress,
-  armNativeMoveHold,
   beginEditableNativeSelectionImport,
-  clearEditablePendingNativeTextInputRepair,
   endHiddenAnchorPress,
   endSelectionImport,
+  getModelOwnedTextInputGuard,
+  getModelSelectionPreference,
+  getSelectionChangeOrigin,
+  getSelectionSource,
   isEditableComposingForDOMSelection,
-  recordEditableInputIntent,
   type EditableInputController,
+  type SelectionChangeOrigin,
+  type SelectionSource,
+  transitionToNativeMove,
 } from './input-state';
 import { getSelection as editorGetSelection } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
@@ -74,7 +78,7 @@ export const shouldPreserveDOMRepairQueueDuringSelectionChange = ({
   activeIntent: EditableInputController['state']['activeIntent'];
   modelSelectionPreferred: boolean;
   pendingNativeTextInputRepairPathKey?: string | null;
-  selectionChangeOrigin: EditableInputController['state']['selectionChangeOrigin'];
+  selectionChangeOrigin: SelectionChangeOrigin | null;
 }) =>
   (selectionChangeOrigin === 'native-user' &&
     activeIntent === 'history' &&
@@ -105,8 +109,8 @@ export const shouldSkipModelOwnedRepairSelectionChange = ({
   modelSelectionPreferred: boolean;
   pendingNativeTextInputRepairPathKey?: string | null;
   pendingNativeTextInputRepairSuppressedDOMSelection?: boolean;
-  selectionChangeOrigin: EditableInputController['state']['selectionChangeOrigin'];
-  selectionSource: EditableInputController['state']['selectionSource'];
+  selectionChangeOrigin: SelectionChangeOrigin | null;
+  selectionSource: SelectionSource;
 }) => {
   if (selectionSource !== 'model-owned' || !modelSelectionPreferred) {
     return false;
@@ -139,7 +143,7 @@ const shouldCancelStaleCompositionSelectionChangeFlush = ({
     return false;
   }
 
-  if ((inputController.state.modelOwnedTextInputGuard ?? 0) === 0) {
+  if (getModelOwnedTextInputGuard(inputController.state) === 0) {
     return false;
   }
 
@@ -224,13 +228,13 @@ export const createRuntimeSelectionChangeHandler = ({
     // A repair writes only a collapsed caret, so an expanded range inside its
     // guard window is the user's, such as an Android long press.
     if (
-      inputController.state.selectionChangeOrigin === 'repair-induced' &&
+      getSelectionChangeOrigin(inputController.state) === 'repair-induced' &&
       domSelectionExpanded
     ) {
       beginEditableNativeSelectionImport(inputController);
     }
     const selectionChangeOrigin =
-      inputController.state.selectionChangeOrigin ?? 'native-user';
+      getSelectionChangeOrigin(inputController.state) ?? 'native-user';
     const modelSelectionPreferred =
       isEditableModelSelectionPreferred(inputController);
 
@@ -254,7 +258,7 @@ export const createRuntimeSelectionChangeHandler = ({
           inputController.state
             .pendingNativeTextInputRepairSuppressedDOMSelection,
         selectionChangeOrigin,
-        selectionSource: inputController.state.selectionSource,
+        selectionSource: getSelectionSource(inputController.state),
       })
     ) {
       endSelectionImport(inputController);
@@ -264,7 +268,7 @@ export const createRuntimeSelectionChangeHandler = ({
     const selectionBefore = readRuntimeSelection(editor);
 
     if (selectionChangeOrigin === 'repair-induced') {
-      const preference = inputController.state.modelSelectionPreference;
+      const preference = getModelSelectionPreference(inputController.state);
 
       if (preference?.preferModelSelection === true) {
         setEditableModelSelectionPreference({
@@ -276,7 +280,7 @@ export const createRuntimeSelectionChangeHandler = ({
       }
     }
 
-    const selectionSourceBefore = inputController.state.selectionSource;
+    const selectionSourceBefore = getSelectionSource(inputController.state);
     const ownership = getEditableSelectionChangeOwnership({
       selectionChangeOrigin,
       selectionSource: selectionSourceBefore,
@@ -337,7 +341,7 @@ export const createRuntimeSelectionChangeHandler = ({
         domRepairQueueRef.current?.repairCaretAfterModelTextInsert();
       }
 
-      const selectionSourceAfter = inputController.state.selectionSource;
+      const selectionSourceAfter = getSelectionSource(inputController.state);
 
       recordEditableKernelTrace({
         editor,
@@ -507,10 +511,7 @@ export const createRuntimeSelectionImportController = ({
     fromHiddenAnchor: boolean;
     root: HTMLElement;
   }) {
-    recordEditableInputIntent(inputController, 'native-selection-move');
-    inputController.state.recentTextInputRepairEcho = null;
-    clearEditablePendingNativeTextInputRepair(inputController);
-    const receipt = armNativeMoveHold(inputController, editor);
+    const receipt = transitionToNativeMove(inputController, editor);
     if (fromHiddenAnchor) {
       armHiddenAnchorPress(inputController, receipt, root, () =>
         this.settleHiddenEnd(root)

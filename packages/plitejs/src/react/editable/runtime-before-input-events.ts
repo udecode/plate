@@ -48,7 +48,10 @@ import {
   clearExpiredTextInputRepairEcho,
   type EditableInputController,
   endNativeMoveHold,
+  getSelectionChangeOrigin,
+  getSelectionSource,
   runTrackedEditableCompositionMutation,
+  setEditableSelectionOrigin,
   shouldMergeEditableCompositionHistory,
 } from './input-state';
 import { openInputTarget, textSealedElsewhere } from './input-target';
@@ -304,7 +307,10 @@ export const queuePendingCompositionModelInput = ({
             selectionSource: 'model-owned',
           });
           armModelOwnedTextInputGuard({ inputController });
-          inputController.state.selectionChangeOrigin = 'programmatic-export';
+          setEditableSelectionOrigin(
+            inputController.state,
+            'programmatic-export'
+          );
         }
         return committed;
       },
@@ -763,7 +769,7 @@ export const useRuntimeBeforeInputEvents = ({
               getNativeBeforeInputDecision({
                 allowDirtyDOMText:
                   deferNativeTextInputRepair &&
-                  inputController.state.selectionSource === 'dom-current',
+                  getSelectionSource(inputController.state) === 'dom-current',
                 editor,
                 event,
                 hasAppDOMInputPolicy,
@@ -1017,8 +1023,9 @@ export const useRuntimeBeforeInputEvents = ({
                     inputType: type,
                   }) || forceModelOwnedTextInput,
                 root,
-                selectionChangeOrigin:
-                  inputController.state.selectionChangeOrigin,
+                selectionChangeOrigin: getSelectionChangeOrigin(
+                  inputController.state
+                ),
                 selection: currentSelection,
                 textInputOwnership: inputController.state.textInputOwnership,
               });

@@ -18,7 +18,13 @@ import type {
   EditableCompositionStateSetter,
   EditableRepairRequest,
 } from './input-controller';
-import type { DOMInputRepairTarget, RepairDOMInput } from './input-state';
+import {
+  type DOMInputRepairTarget,
+  getModelOwnedTextInputGuard,
+  getSelectionSource,
+  isModelSelectionPreferred,
+  type RepairDOMInput,
+} from './input-state';
 import { openInputTarget } from './input-target';
 import {
   applyEditableCommand,
@@ -124,11 +130,11 @@ export const applyEditableInput = ({
 
   const nativeInput = event.nativeEvent;
   const isModelOwnedTextInputGuardActive =
-    (inputController.state.modelOwnedTextInputGuard ?? 0) > 0;
+    getModelOwnedTextInputGuard(inputController.state) > 0;
   const modelOwnsTextInput =
     isModelOwnedTextInputGuardActive ||
-    (inputController.preferModelSelectionForInputRef.current &&
-      inputController.state.selectionSource === 'model-owned');
+    (isModelSelectionPreferred(inputController.state) &&
+      getSelectionSource(inputController.state) === 'model-owned');
   const androidInputManager = androidInputManagerRef.current;
   const androidOwnsInput =
     !dropsEdits &&

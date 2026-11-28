@@ -25,7 +25,11 @@ import {
   type classifyKeyboardIntent,
   isInteractiveInternalTarget,
 } from './input-controller';
-import type { EditableInputController } from './input-state';
+import {
+  type EditableInputController,
+  getSelectionChangeOrigin,
+  getSelectionSource,
+} from './input-state';
 import { readRuntimeSelection } from './runtime-selection-state';
 
 type RuntimeKernelIntent = ReturnType<typeof classifyKeyboardIntent>;
@@ -92,7 +96,7 @@ export const useRuntimeKernelTraceEngine = ({
         focusOwner: targetOwner,
         inputIntent: intent,
         modelSelectionBefore: selection,
-        selectionSource: inputController.state.selectionSource,
+        selectionSource: getSelectionSource(inputController.state),
         targetOwner,
       });
 
@@ -139,7 +143,7 @@ export const useRuntimeKernelTraceEngine = ({
           ownership: nextOwnership,
           rootEventFamily: family,
           rootIntent: intent,
-          selectionSource: inputController.state.selectionSource,
+          selectionSource: getSelectionSource(inputController.state),
           targetOwner,
         });
       }
@@ -156,13 +160,13 @@ export const useRuntimeKernelTraceEngine = ({
           selectionAfter: selection,
           selectionBefore: selection,
           selectionChangeOrigin:
-            inputController.state.selectionChangeOrigin ?? 'unknown',
-          selectionSource: inputController.state.selectionSource,
+            getSelectionChangeOrigin(inputController.state) ?? 'unknown',
+          selectionSource: getSelectionSource(inputController.state),
           stateAfter: mapSelectionSourceToKernelState(
-            inputController.state.selectionSource
+            getSelectionSource(inputController.state)
           ),
           stateBefore: mapSelectionSourceToKernelState(
-            inputController.state.selectionSource
+            getSelectionSource(inputController.state)
           ),
           targetOwner,
         },
@@ -180,7 +184,7 @@ export const useRuntimeKernelTraceEngine = ({
   const repairDOMInputWithTrace = useCallback(
     (nativeInput: RuntimeNativeInput, rootElement: HTMLElement) => {
       const selectionBefore = readRuntimeSelection(editor);
-      const selectionSourceBefore = inputController.state.selectionSource;
+      const selectionSourceBefore = getSelectionSource(inputController.state);
       const ownership: EditableOwnership = nativeInput.inputType.startsWith(
         'delete'
       )
@@ -208,9 +212,9 @@ export const useRuntimeKernelTraceEngine = ({
           repair: null,
           selectionAfter: readRuntimeSelection(editor),
           selectionBefore,
-          selectionSource: inputController.state.selectionSource,
+          selectionSource: getSelectionSource(inputController.state),
           stateAfter: mapSelectionSourceToKernelState(
-            inputController.state.selectionSource
+            getSelectionSource(inputController.state)
           ),
           stateBefore: mapSelectionSourceToKernelState(selectionSourceBefore),
           targetOwner: 'editor',
@@ -250,7 +254,7 @@ export const useRuntimeKernelTraceEngine = ({
         focusOwner: decision.targetOwner,
         inputIntent: decision.intent,
         modelSelectionBefore: decision.selectionBefore,
-        selectionSource: inputController.state.selectionSource,
+        selectionSource: getSelectionSource(inputController.state),
         targetOwner: decision.targetOwner,
       });
 
@@ -261,7 +265,7 @@ export const useRuntimeKernelTraceEngine = ({
           ownership: decision.ownership,
           rootEventFamily: 'keydown',
           rootIntent: decision.intent,
-          selectionSource: inputController.state.selectionSource,
+          selectionSource: getSelectionSource(inputController.state),
           targetOwner: decision.targetOwner,
         });
       }
@@ -302,9 +306,9 @@ export const useRuntimeKernelTraceEngine = ({
           selectionAfter: readRuntimeSelection(editor),
           selectionBefore: decision.selectionBefore,
           selectionPolicy: decision.selectionPolicy,
-          selectionSource: inputController.state.selectionSource,
+          selectionSource: getSelectionSource(inputController.state),
           stateAfter: mapSelectionSourceToKernelState(
-            inputController.state.selectionSource
+            getSelectionSource(inputController.state)
           ),
           stateBefore: decision.stateBefore,
           targetOwner: decision.targetOwner,

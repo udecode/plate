@@ -1,5 +1,3 @@
-import type { RefObject } from 'react';
-
 import { type Path, type Range, RangeApi } from '../..';
 import { setEditorCompositionPending } from '../../core/public-state';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
@@ -129,12 +127,43 @@ export type CompositionReceipt = Readonly<{
   status: 'cancelled' | 'committed' | 'pending';
 }>;
 
+export type SelectionAuthority =
+  | Readonly<{
+      kind: 'dom';
+      origin: SelectionChangeOrigin | null;
+      reason: 'native-selection' | 'unknown' | null;
+      selectionSource: 'composition-owned' | 'dom-current' | 'unknown';
+      textInputGuard: number;
+    }>
+  | Readonly<{
+      kind: 'model';
+      origin: SelectionChangeOrigin | null;
+      reason: ModelSelectionPreferenceReason;
+      selectionSource: Exclude<SelectionSource, 'dom-current' | 'unknown'>;
+      textInputGuard: number;
+    }>;
+
+export type ActiveSelectionExport = Readonly<{
+  origin: 'browser-handle' | 'programmatic-export' | 'repair-induced';
+  token: number;
+}>;
+
+export type UserGestureStamp = Readonly<{
+  document: unknown;
+  receipt: number;
+  timestamp: number;
+}>;
+
 export type NativeMoveHold = Readonly<{ receipt: number }>;
 
 export type PendingDOMSelectionImport = Readonly<{
+  document?: unknown;
+  fromUserGesture: boolean;
   receipt: number;
   seq: number;
 }>;
+
+export type DeferredSelectionHoldMode = 'any' | 'gesture';
 
 export type DeferredSelectionWriteStatus = 'hold' | 'ready' | 'superseded';
 
@@ -150,6 +179,7 @@ export type HiddenAnchorPress = Readonly<{
 
 export type EditableInputControllerState = {
   activeIntent: InputIntent | null;
+  activeSelectionExport: ActiveSelectionExport | null;
   compositionReceipt: CompositionReceipt | null;
   readonly compositionSession: {
     modelCommitted: boolean;
@@ -157,6 +187,7 @@ export type EditableInputControllerState = {
   } | null;
   draggedBlock: boolean;
   draggedRange: Range | null;
+  exportTokenSeq: number;
   hiddenAnchorPress: HiddenAnchorPress | null;
   compositionTarget?: OpenedInput;
   isComposing: boolean;
@@ -164,10 +195,8 @@ export type EditableInputControllerState = {
   isNativeSelectionDragActive: boolean;
   isProjectingSelection: boolean;
   isReplayingAndroidCommand: boolean;
-  isUpdatingSelection: boolean;
+  lastUserGesture: UserGestureStamp | null;
   latestElement: DOMElement | null;
-  modelSelectionPreference?: ModelSelectionPreference | null;
-  modelOwnedTextInputGuard?: number;
   nativeMoveHold: NativeMoveHold | null;
   outsideFocusBoundarySettleUntil: number;
   parkedExport: ParkedExport | null;
@@ -189,13 +218,9 @@ export type EditableInputControllerState = {
     selectionOffset: number;
     text: string;
   } | null;
-  repairInducedSelectionOriginVersion?: number;
-  selectionChangeOrigin: SelectionChangeOrigin | null;
+  selectionAuthority: SelectionAuthority;
   selectionChangeSeq: number;
-  selectionSource: SelectionSource;
   textInputOwnership?: 'model' | 'native' | null;
-  activeUpdatingSelectionToken?: number | null;
-  updatingSelectionVersion?: number;
 };
 
 export type DOMInputRepairTarget = {
@@ -222,7 +247,6 @@ export type EditableInputController = {
   domInputRuntime: DOMInputRuntime;
   nativeHistoryComposition: number | undefined;
   nativeHistoryOrigin: number;
-  preferModelSelectionForInputRef: RefObject<boolean>;
   scheduleTask?: DOMPhaseScheduler['schedule'];
   state: EditableInputControllerState;
 };
@@ -326,26 +350,34 @@ const bindEditableInputRuntimeState = (
   return state;
 };
 
+const INITIAL_SELECTION_AUTHORITY: SelectionAuthority = Object.freeze({
+  kind: 'dom',
+  origin: null,
+  reason: null,
+  selectionSource: 'unknown',
+  textInputGuard: 0,
+});
+
 export const createEditableInputControllerState = (
   domInputRuntime: DOMInputRuntime = DOMRootRuntime.createDetachedInputRuntime()
 ): EditableInputControllerState =>
   bindEditableInputRuntimeState(
     {
       activeIntent: null,
+      activeSelectionExport: null,
       compositionReceipt: null,
       compositionSession: null,
       draggedBlock: false,
       draggedRange: null,
+      exportTokenSeq: 0,
       hiddenAnchorPress: null,
       isComposing: false,
       isDraggingInternally: false,
       isNativeSelectionDragActive: false,
       isProjectingSelection: false,
       isReplayingAndroidCommand: false,
-      isUpdatingSelection: false,
+      lastUserGesture: null,
       latestElement: null,
-      modelSelectionPreference: null,
-      modelOwnedTextInputGuard: 0,
       nativeMoveHold: null,
       outsideFocusBoundarySettleUntil: 0,
       parkedExport: null,
@@ -356,16 +388,101 @@ export const createEditableInputControllerState = (
       pendingNativeTextInputRepairOffset: null,
       pendingNativeTextInputRepairPathKey: null,
       recentTextInputRepairEcho: null,
-      repairInducedSelectionOriginVersion: 0,
-      selectionChangeOrigin: null,
+      selectionAuthority: INITIAL_SELECTION_AUTHORITY,
       selectionChangeSeq: 0,
-      selectionSource: 'unknown',
       textInputOwnership: null,
-      activeUpdatingSelectionToken: null,
-      updatingSelectionVersion: 0,
     },
     domInputRuntime
   );
+
+export const isModelSelectionPreferred = (
+  state: Pick<EditableInputControllerState, 'selectionAuthority'>
+) => state.selectionAuthority.kind === 'model';
+
+export const getSelectionSource = (
+  state: Pick<EditableInputControllerState, 'selectionAuthority'>
+): SelectionSource => state.selectionAuthority.selectionSource;
+
+export const getSelectionChangeOrigin = (
+  state: Pick<EditableInputControllerState, 'selectionAuthority'>
+): SelectionChangeOrigin | null => state.selectionAuthority.origin;
+
+export const getModelOwnedTextInputGuard = (
+  state: Pick<EditableInputControllerState, 'selectionAuthority'>
+) => state.selectionAuthority.textInputGuard;
+
+export const getModelSelectionPreference = (
+  state: Pick<EditableInputControllerState, 'selectionAuthority'>
+): ModelSelectionPreference | null => {
+  const { selectionAuthority } = state;
+
+  if (selectionAuthority.kind === 'model') {
+    return {
+      preferModelSelection: true,
+      reason: selectionAuthority.reason,
+      selectionSource: selectionAuthority.selectionSource,
+    };
+  }
+
+  return selectionAuthority.reason
+    ? {
+        preferModelSelection: false,
+        reason: selectionAuthority.reason,
+        selectionSource: selectionAuthority.selectionSource,
+      }
+    : null;
+};
+
+export const isEditableSelectionExportActive = (
+  state: Pick<EditableInputControllerState, 'activeSelectionExport'>
+) => state.activeSelectionExport !== null;
+
+export const setEditableSelectionOrigin = (
+  state: Pick<EditableInputControllerState, 'selectionAuthority'>,
+  origin: SelectionChangeOrigin | null
+) => {
+  state.selectionAuthority = {
+    ...state.selectionAuthority,
+    origin,
+  };
+};
+
+export const setEditableCompositionSelectionSource = (
+  state: Pick<EditableInputControllerState, 'selectionAuthority'>,
+  composing: boolean
+) => {
+  if (composing) {
+    state.selectionAuthority = {
+      ...state.selectionAuthority,
+      selectionSource: 'composition-owned',
+    };
+    return;
+  }
+
+  if (state.selectionAuthority.selectionSource === 'composition-owned') {
+    state.selectionAuthority = {
+      kind: 'dom',
+      origin: state.selectionAuthority.origin,
+      reason:
+        state.selectionAuthority.kind === 'dom'
+          ? state.selectionAuthority.reason
+          : null,
+      selectionSource: 'unknown',
+      textInputGuard: state.selectionAuthority.textInputGuard,
+    };
+  }
+};
+
+export const clearModelOwnedTextInputGuard = (
+  inputController: EditableInputController
+) => {
+  if (inputController.state.selectionAuthority.textInputGuard === 0) return;
+
+  inputController.state.selectionAuthority = {
+    ...inputController.state.selectionAuthority,
+    textInputGuard: 0,
+  };
+};
 
 export const beginEditableCompositionSession = (
   inputController: EditableInputController,
@@ -571,11 +688,80 @@ export const clearEditableCompositionRuntimeState = (editor: AnyEditor) => {
 export const getEditableInputTimestamp = () =>
   globalThis.performance?.now?.() ?? Date.now();
 
+const USER_GESTURE_FRESHNESS_MS = 500;
+
+export const recordEditableUserGesture = (
+  inputController: EditableInputController,
+  editor: AnyEditor,
+  timestamp = getEditableInputTimestamp()
+) => {
+  inputController.state.lastUserGesture = {
+    document: editor.read.runtime.snapshot().children,
+    receipt: getPlacementGeneration(editor),
+    timestamp,
+  };
+};
+
+export const clearEditableUserGesture = (
+  inputController: EditableInputController
+) => {
+  inputController.state.lastUserGesture = null;
+};
+
+export const isFreshEditableUserGesture = (
+  state: Partial<
+    Pick<
+      EditableInputControllerState,
+      | 'hiddenAnchorPress'
+      | 'isDraggingInternally'
+      | 'isNativeSelectionDragActive'
+      | 'lastUserGesture'
+      | 'nativeMoveHold'
+    >
+  >,
+  editor: AnyEditor,
+  timestamp = getEditableInputTimestamp()
+) => {
+  if (state.isDraggingInternally || state.isNativeSelectionDragActive) {
+    return true;
+  }
+  if (
+    state.nativeMoveHold &&
+    !placedSince(editor, state.nativeMoveHold.receipt)
+  ) {
+    return true;
+  }
+  if (
+    state.hiddenAnchorPress &&
+    !placedSince(editor, state.hiddenAnchorPress.receipt)
+  ) {
+    return true;
+  }
+
+  const gesture = state.lastUserGesture;
+
+  if (
+    !gesture ||
+    placedSince(editor, gesture.receipt) ||
+    gesture.document !== editor.read.runtime.snapshot().children
+  ) {
+    return false;
+  }
+
+  const elapsed = timestamp - gesture.timestamp;
+
+  return elapsed >= 0 && elapsed <= USER_GESTURE_FRESHNESS_MS;
+};
+
 export const recordEditableInputIntent = (
   inputController: EditableInputController,
   intent: InputIntent | null
 ) => {
   inputController.state.activeIntent = intent;
+  if (intent === 'native-selection-move') {
+    inputController.state.recentTextInputRepairEcho = null;
+    clearEditablePendingNativeTextInputRepair(inputController);
+  }
 };
 
 export const recordEditablePlainPasteShortcut = (
@@ -644,19 +830,33 @@ export const markPendingDOMSelectionImport = (
   state: Pick<
     EditableInputControllerState,
     'pendingDOMSelectionImport' | 'selectionChangeSeq'
-  >,
-  editor: AnyEditor
+  > &
+    Partial<
+      Pick<
+        EditableInputControllerState,
+        | 'hiddenAnchorPress'
+        | 'isDraggingInternally'
+        | 'isNativeSelectionDragActive'
+        | 'lastUserGesture'
+        | 'nativeMoveHold'
+      >
+    >,
+  editor: AnyEditor,
+  options?: Readonly<{ fromUserGesture?: boolean }>
 ) => {
   const seq = state.selectionChangeSeq + 1;
 
   state.selectionChangeSeq = seq;
   state.pendingDOMSelectionImport = {
+    document: editor.read.runtime.snapshot().children,
+    fromUserGesture:
+      options?.fromUserGesture ?? isFreshEditableUserGesture(state, editor),
     receipt: getPlacementGeneration(editor),
     seq,
   };
 };
 
-export const armNativeMoveHold = (
+const armNativeMoveHold = (
   inputController: EditableInputController,
   editor: AnyEditor
 ) => {
@@ -664,10 +864,24 @@ export const armNativeMoveHold = (
   const seq = inputController.state.selectionChangeSeq + 1;
 
   inputController.state.selectionChangeSeq = seq;
-  inputController.state.pendingDOMSelectionImport = { receipt, seq };
+  inputController.state.pendingDOMSelectionImport = {
+    document: editor.read.runtime.snapshot().children,
+    fromUserGesture: true,
+    receipt,
+    seq,
+  };
   inputController.state.nativeMoveHold = { receipt };
 
   return receipt;
+};
+
+export const transitionToNativeMove = (
+  inputController: EditableInputController,
+  editor: AnyEditor
+) => {
+  recordEditableInputIntent(inputController, 'native-selection-move');
+
+  return armNativeMoveHold(inputController, editor);
 };
 
 export const isPendingDOMSelectionImportFresh = (
@@ -705,7 +919,10 @@ export const isSelectionHeldForPendingImport = (
   inputController: EditableInputController,
   editor: AnyEditor,
   editorElement: HTMLElement | null | undefined,
-  options?: Readonly<{ afterSeq?: number }>
+  options?: Readonly<{
+    afterSeq?: number;
+    holdOn?: DeferredSelectionHoldMode;
+  }>
 ) => {
   if (isSelectionHeldForNativeMove(inputController, editor, editorElement)) {
     return true;
@@ -722,6 +939,10 @@ export const isSelectionHeldForPendingImport = (
 
   if (
     !pending ||
+    (options?.holdOn === 'gesture' &&
+      (!pending.fromUserGesture ||
+        (pending.document !== undefined &&
+          pending.document !== editor.read.runtime.snapshot().children))) ||
     (options?.afterSeq !== undefined && pending.seq <= options.afterSeq)
   ) {
     return false;
@@ -749,12 +970,14 @@ export const getDeferredSelectionWriteStatus = ({
   afterSeq,
   editable,
   editor,
+  holdOn = 'any',
   inputController,
   receipt,
 }: {
   afterSeq?: number;
   editable: HTMLElement | null | undefined;
   editor: AnyEditor;
+  holdOn?: DeferredSelectionHoldMode;
   inputController: EditableInputController | null | undefined;
   receipt: number;
 }): DeferredSelectionWriteStatus => {
@@ -765,6 +988,7 @@ export const getDeferredSelectionWriteStatus = ({
     inputController &&
     isSelectionHeldForPendingImport(inputController, editor, editable, {
       afterSeq,
+      holdOn,
     })
   ) {
     return 'hold';
@@ -839,8 +1063,9 @@ export const prepareEditableModelSelection = (
   { projecting }: { projecting: boolean }
 ) => {
   endSelectionImport(inputController);
+  clearEditableUserGesture(inputController);
   inputController.state.isProjectingSelection = projecting;
-  inputController.state.selectionChangeOrigin = 'programmatic-export';
+  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
 };
 
 export const finishEditableModelSelectionProjection = (
@@ -851,48 +1076,40 @@ export const finishEditableModelSelectionProjection = (
 };
 
 export const beginEditableSelectionUpdate = (
-  state: {
-    activeUpdatingSelectionToken?: number | null;
-    isUpdatingSelection: boolean;
-    selectionChangeOrigin?: SelectionChangeOrigin | null;
-    updatingSelectionVersion?: number;
-  },
-  origin: SelectionChangeOrigin = 'programmatic-export'
+  state: Pick<
+    EditableInputControllerState,
+    'activeSelectionExport' | 'exportTokenSeq' | 'selectionAuthority'
+  >,
+  origin: ActiveSelectionExport['origin'] = 'programmatic-export'
 ) => {
-  const token = (state.updatingSelectionVersion ?? 0) + 1;
+  const token = state.exportTokenSeq + 1;
 
-  state.updatingSelectionVersion = token;
-  state.activeUpdatingSelectionToken = token;
-  state.isUpdatingSelection = true;
-  state.selectionChangeOrigin = origin;
+  state.exportTokenSeq = token;
+  state.activeSelectionExport = { origin, token };
+  setEditableSelectionOrigin(state, origin);
 
   return token;
 };
 
 export const endEditableSelectionUpdate = (
-  state: {
-    activeUpdatingSelectionToken?: number | null;
-    isUpdatingSelection: boolean;
-  },
+  state: Pick<EditableInputControllerState, 'activeSelectionExport'>,
   token: number
 ) => {
-  if (state.activeUpdatingSelectionToken !== token) {
+  if (state.activeSelectionExport?.token !== token) {
     return false;
   }
 
-  state.activeUpdatingSelectionToken = null;
-  state.isUpdatingSelection = false;
+  state.activeSelectionExport = null;
 
   return true;
 };
 
 export const exportEditableDOMSelection = (
-  state: {
-    activeUpdatingSelectionToken?: number | null;
-    isUpdatingSelection: boolean;
+  state: Pick<
+    EditableInputControllerState,
+    'activeSelectionExport' | 'exportTokenSeq' | 'selectionAuthority'
+  > & {
     parkedExport?: ParkedExport | null;
-    selectionChangeOrigin?: SelectionChangeOrigin | null;
-    updatingSelectionVersion?: number;
   },
   editable: Element,
   points: DOMSelectionPoints | null,
@@ -903,19 +1120,17 @@ export const exportEditableDOMSelection = (
     writePolicy?: EditableDOMSelectionWritePolicy;
   }
 ) => {
-  const previousUpdating = state.isUpdatingSelection;
-  const previousOrigin = state.selectionChangeOrigin;
-  const previousToken = state.activeUpdatingSelectionToken ?? null;
+  const previousExport = state.activeSelectionExport;
+  const previousOrigin = state.selectionAuthority.origin;
   const clearPolicy = options?.clearPolicy ?? options?.writePolicy;
   const exportToken = { current: null as number | null };
   const restorePrevious = () => {
     if (
       exportToken.current !== null &&
-      state.activeUpdatingSelectionToken === exportToken.current
+      state.activeSelectionExport?.token === exportToken.current
     ) {
-      state.activeUpdatingSelectionToken = previousToken;
-      state.isUpdatingSelection = previousUpdating;
-      state.selectionChangeOrigin = previousOrigin;
+      state.activeSelectionExport = previousExport;
+      setEditableSelectionOrigin(state, previousOrigin);
     }
   };
   const beforeChange = () => {
@@ -1056,9 +1271,8 @@ export const scheduleEditableDOMSelectionClear = ({
 export const beginEditableNativeSelectionImport = (
   inputController: EditableInputController
 ) => {
-  inputController.state.activeUpdatingSelectionToken = null;
-  inputController.state.isUpdatingSelection = false;
-  inputController.state.selectionChangeOrigin = 'native-user';
+  inputController.state.activeSelectionExport = null;
+  setEditableSelectionOrigin(inputController.state, 'native-user');
 };
 
 export type DOMSelectionCompositionGuardMode =
@@ -1147,7 +1361,6 @@ export const isEditableOutsideFocusBoundarySettling = (
 
 export const createEditableInputController = ({
   domInputRuntime = DOMRootRuntime.createDetachedInputRuntime(),
-  preferModelSelectionForInputRef,
   scheduleTask,
   state,
 }: EditableInputControllerInput): EditableInputController => {
@@ -1160,7 +1373,6 @@ export const createEditableInputController = ({
     domInputRuntime: boundRuntime,
     nativeHistoryComposition: undefined,
     nativeHistoryOrigin: createNativeGroupingId(),
-    preferModelSelectionForInputRef,
     scheduleTask,
     state: bindEditableInputRuntimeState(state, boundRuntime),
   };

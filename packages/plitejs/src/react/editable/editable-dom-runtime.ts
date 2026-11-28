@@ -119,19 +119,24 @@ import {
   setEditableComposingState,
 } from './input-controller';
 import {
-  armNativeMoveHold,
   beginEditableNativeSelectionImport,
   cancelCompositionReceipt,
   captureEditableCompositionRuntimeMarks,
   clearEditableCompositionRuntimeState,
+  clearEditableUserGesture,
+  clearModelOwnedTextInputGuard,
   endEditableSelectionUpdate,
   endHiddenAnchorPress,
   endSelectionImport,
   type EditableInputController,
   exportEditableDOMSelection,
+  getDeferredSelectionWriteStatus,
   isSelectionHeldForPendingImport,
   markPendingDOMSelectionImport,
+  recordEditableUserGesture,
   restoreEditableCompositionRuntimeMarks,
+  setEditableCompositionSelectionSource,
+  transitionToNativeMove,
 } from './input-state';
 import { getEditableInteractionOwner } from './interaction-owner';
 import type { DeferredMutation } from './model-input-strategy';
@@ -799,7 +804,6 @@ export class EditableDOMRuntime {
     );
     this.inputController = createEditableInputController({
       domInputRuntime: this.domInputRuntime,
-      preferModelSelectionForInputRef: { current: false },
       scheduleTask: this.domPhaseScheduler.schedule,
       state: createEditableInputControllerState(this.domInputRuntime),
     });
@@ -1376,14 +1380,17 @@ export class EditableDOMRuntime {
     }
 
     this.nonMousePressStartSelection = points;
-    this.inputController.state.modelOwnedTextInputGuard = 0;
     setEditableModelSelectionPreference({
       inputController: this.inputController,
       preferModelSelection: false,
       selectionSource: 'dom-current',
     });
     beginEditableNativeSelectionImport(this.inputController);
-    markPendingDOMSelectionImport(this.inputController.state, this.editorValue);
+    markPendingDOMSelectionImport(
+      this.inputController.state,
+      this.editorValue,
+      { fromUserGesture: true }
+    );
     return true;
   }
 
@@ -1425,6 +1432,7 @@ export class EditableDOMRuntime {
   }
 
   requestSelectionExportAfterDOMCommit() {
+    clearEditableUserGesture(this.inputController);
     this.selectionExportAfterDOMCommitReceipt = getPlacementGeneration(
       this.editorValue
     );
@@ -1435,10 +1443,13 @@ export class EditableDOMRuntime {
         () => {
           this.cancelSelectionExportMicrotask = null;
           if (
-            placedSince(
-              this.editorValue,
-              this.selectionExportAfterDOMCommitReceipt
-            )
+            getDeferredSelectionWriteStatus({
+              editable: this.rootElement,
+              editor: this.editorValue,
+              holdOn: 'gesture',
+              inputController: this.inputController,
+              receipt: this.selectionExportAfterDOMCommitReceipt,
+            }) !== 'ready'
           ) {
             return;
           }
@@ -1449,10 +1460,13 @@ export class EditableDOMRuntime {
             () => {
               this.cancelSelectionExportFrameTask = null;
               if (
-                placedSince(
-                  this.editorValue,
-                  this.selectionExportAfterDOMCommitReceipt
-                )
+                getDeferredSelectionWriteStatus({
+                  editable: this.rootElement,
+                  editor: this.editorValue,
+                  holdOn: 'gesture',
+                  inputController: this.inputController,
+                  receipt: this.selectionExportAfterDOMCommitReceipt,
+                }) !== 'ready'
               ) {
                 return;
               }
@@ -2079,7 +2093,7 @@ export class EditableDOMRuntime {
     ) {
       inputController.state.activeIntent = null;
     }
-    inputController.state.modelOwnedTextInputGuard = 0;
+    clearModelOwnedTextInputGuard(inputController);
     if (!holdExport) {
       return;
     }
@@ -2089,7 +2103,7 @@ export class EditableDOMRuntime {
       selectionSource: 'dom-current',
     });
     beginEditableNativeSelectionImport(inputController);
-    armNativeMoveHold(inputController, this.editorValue);
+    transitionToNativeMove(inputController, this.editorValue);
     endHiddenAnchorPress(inputController);
     this.scheduleOnDOMSelectionChange?.();
   }
@@ -2159,7 +2173,12 @@ export class EditableDOMRuntime {
           this.readOnlyValue &&
           getEditableInteractionOwner(node, target) === 'editor'
       );
-      if (inRoot) this.beginMousePress();
+      if (inRoot) {
+        if (!isInteractiveInternalTarget(this.editorValue, target)) {
+          recordEditableUserGesture(this.inputController, this.editorValue);
+        }
+        this.beginMousePress();
+      }
       if (
         this.pointerSelectionEndHandler &&
         event.pointerType === 'mouse' &&
@@ -2377,12 +2396,11 @@ export class EditableDOMRuntime {
         if (this.inputController.state.activeIntent === 'composition') {
           this.inputController.state.activeIntent = null;
         }
-        if (
-          this.inputController.state.selectionSource === 'composition-owned'
-        ) {
-          this.inputController.state.selectionSource = 'unknown';
-        }
-        this.inputController.state.modelOwnedTextInputGuard = 0;
+        setEditableCompositionSelectionSource(
+          this.inputController.state,
+          false
+        );
+        clearModelOwnedTextInputGuard(this.inputController);
       },
       ...(siblingOwnsComposition
         ? [

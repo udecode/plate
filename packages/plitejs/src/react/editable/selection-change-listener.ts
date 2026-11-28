@@ -148,9 +148,12 @@ export const attachEditableSelectionChangeListener = ({
       Pick<
         EditableInputController['state'],
         | 'activeIntent'
-        | 'modelSelectionPreference'
-        | 'selectionChangeOrigin'
-        | 'selectionSource'
+        | 'hiddenAnchorPress'
+        | 'isDraggingInternally'
+        | 'isNativeSelectionDragActive'
+        | 'lastUserGesture'
+        | 'nativeMoveHold'
+        | 'selectionAuthority'
       >
     >;
 }) => {
@@ -168,9 +171,9 @@ export const attachEditableSelectionChangeListener = ({
       if (
         !root.isConnected ||
         (state.activeIntent === 'history' &&
-          state.selectionChangeOrigin === 'repair-induced' &&
-          state.selectionSource === 'model-owned' &&
-          state.modelSelectionPreference?.preferModelSelection === true)
+          state.selectionAuthority?.kind === 'model' &&
+          state.selectionAuthority.origin === 'repair-induced' &&
+          state.selectionAuthority.selectionSource === 'model-owned')
       ) {
         return;
       }

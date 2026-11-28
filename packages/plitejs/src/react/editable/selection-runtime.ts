@@ -6,7 +6,12 @@ import {
   type SelectionValue,
   SelectionApi,
 } from '../..';
-import type { EditableInputController } from './input-state';
+import {
+  type EditableInputController,
+  getSelectionChangeOrigin,
+  getSelectionSource,
+  setEditableSelectionOrigin,
+} from './input-state';
 import { setEditableModelSelectionPreference } from './selection-controller';
 
 type SelectorListener = (change?: EditorCommit) => void;
@@ -52,8 +57,8 @@ export const shouldExportModelSelectionToDOM = (
   }
 
   return (
-    inputController.state.selectionChangeOrigin !== 'native-user' &&
-    inputController.state.selectionSource !== 'dom-current'
+    getSelectionChangeOrigin(inputController.state) !== 'native-user' &&
+    getSelectionSource(inputController.state) !== 'dom-current'
   );
 };
 
@@ -102,8 +107,8 @@ export const shouldSyncModelSelectionAfterCommit = (
     isTextInputSelectionHandledByCaretRepair(inputController, commit)
   ) {
     return (
-      inputController.state.modelSelectionPreference?.reason ===
-      'repair-induced'
+      inputController.state.selectionAuthority.kind === 'model' &&
+      inputController.state.selectionAuthority.reason === 'repair-induced'
     );
   }
 
@@ -197,7 +202,10 @@ export const subscribeSelectionOnlyDOMExport = ({
             reason: 'programmatic-export',
             selectionSource: 'model-owned',
           });
-          inputController.state.selectionChangeOrigin = 'programmatic-export';
+          setEditableSelectionOrigin(
+            inputController.state,
+            'programmatic-export'
+          );
         }
 
         syncDOMSelectionToEditor(

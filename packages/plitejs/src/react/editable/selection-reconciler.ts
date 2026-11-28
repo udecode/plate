@@ -11,7 +11,6 @@ import { tripleClickedBlock } from '../../core/editor-commands';
 import { setShownSelectionAsView } from '../../core/view-carets';
 import {
   containsShadowAware,
-  type DOMElement,
   type DOMPoint,
   type DOMRange,
   getDefaultView,
@@ -89,6 +88,7 @@ import {
   endEditableSelectionUpdate,
   exportEditableDOMSelection,
   isEditableComposingForDOMSelection,
+  isEditableSelectionExportActive,
   isSelectionHeldForPendingImport,
 } from './input-state';
 import { getEditableInteractionOwner } from './interaction-owner';
@@ -172,14 +172,14 @@ const isDecoratedTextRange = (range: StaticRange | null) =>
   (isDecoratedTextHost(getTextHostForDOMPoint(range.startContainer)) ||
     isDecoratedTextHost(getTextHostForDOMPoint(range.endContainer)));
 
-export type EditableSelectionReconcilerState = {
-  activeUpdatingSelectionToken?: number | null;
-  isUpdatingSelection: boolean;
-  latestElement: DOMElement | null;
-  outsideFocusBoundarySettleUntil: number;
-  selectionChangeOrigin?: SelectionChangeOrigin | null;
-  updatingSelectionVersion?: number;
-};
+export type EditableSelectionReconcilerState = Pick<
+  EditableInputController['state'],
+  | 'activeSelectionExport'
+  | 'exportTokenSeq'
+  | 'latestElement'
+  | 'outsideFocusBoundarySettleUntil'
+  | 'selectionAuthority'
+>;
 
 type EditableFocusHandler = (
   event: FocusEvent<HTMLDivElement>
@@ -230,9 +230,9 @@ export const applyEditableBlur = ({
   state: EditableSelectionReconcilerState;
 }) => {
   if (
-    // isUpdatingSelection outlives the DOM selection write on a timer, so a
+    // activeSelectionExport outlives the DOM selection write on a timer, so a
     // blur in that window is the write's own only while focus stays inside.
-    (state.isUpdatingSelection &&
+    (isEditableSelectionExportActive(state) &&
       [
         event.relatedTarget,
         (event.currentTarget.getRootNode() as Document | ShadowRoot)
@@ -521,7 +521,6 @@ export const applyEditableClick = ({
 export const preferNativePressSelection = (
   inputController: EditableInputController
 ) => {
-  inputController.state.modelOwnedTextInputGuard = 0;
   setEditableModelSelectionPreference({
     inputController,
     preferModelSelection: false,

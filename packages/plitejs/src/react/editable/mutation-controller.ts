@@ -1345,26 +1345,20 @@ export const applyEditableRepairRequest = ({
           }
           if (!claimPageSelection()) return;
 
-          const versionBefore =
-            inputController.state.updatingSelectionVersion ?? 0;
+          const tokenBefore = inputController.state.exportTokenSeq;
 
           syncDOMSelectionToEditor({ clearDelayMs: 160 });
 
-          if (
-            (inputController.state.updatingSelectionVersion ?? 0) !==
-              versionBefore &&
-            inputController.state.isUpdatingSelection &&
-            inputController.state.activeUpdatingSelectionToken != null
-          ) {
-            selectionUpdateVersion =
-              inputController.state.activeUpdatingSelectionToken;
+          const activeExport = inputController.state.activeSelectionExport;
+
+          if (activeExport && activeExport.token !== tokenBefore) {
+            selectionUpdateVersion = activeExport.token;
             return;
           }
 
           if (
             selectionUpdateVersion === undefined ||
-            inputController.state.activeUpdatingSelectionToken !==
-              selectionUpdateVersion
+            activeExport?.token !== selectionUpdateVersion
           ) {
             markProgrammaticSelectionUpdate();
           }

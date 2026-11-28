@@ -98,10 +98,16 @@ import {
   exportEditableDOMSelection,
   getActiveTextInputRepairEcho,
   getDeferredSelectionWriteStatus,
+  getModelOwnedTextInputGuard,
+  getSelectionChangeOrigin,
+  getSelectionSource,
   isEditableComposingForDOMSelection,
   isEditableOutsideFocusBoundarySettling,
+  isEditableSelectionExportActive,
+  isModelSelectionPreferred,
   isSelectionHeldForNativeMove,
   scheduleEditableDOMSelectionClear,
+  setEditableSelectionOrigin,
 } from './input-state';
 import {
   findNestedEditable,
@@ -363,12 +369,11 @@ export const exportDOMCoverageSelection = ({
   onExport?: (version: number) => void;
   policy: 'editable' | 'focused';
   selection: Range;
-  state: {
-    activeUpdatingSelectionToken?: number | null;
-    isUpdatingSelection: boolean;
+  state: Pick<
+    EditableInputController['state'],
+    'activeSelectionExport' | 'exportTokenSeq' | 'selectionAuthority'
+  > & {
     parkedExport?: EditableInputController['state']['parkedExport'];
-    selectionChangeOrigin?: SelectionChangeOrigin | null;
-    updatingSelectionVersion?: number;
   };
 }) =>
   applyDOMCoverageSelectionPolicy({
@@ -843,13 +848,14 @@ const importDOMSelection = ({
     isStaleModelOwnedTextInputDOMRange({
       activeIntent: inputController.state.activeIntent,
       modelSelection,
-      modelOwnedTextInputGuard:
-        inputController.state.modelOwnedTextInputGuard ?? 0,
+      modelOwnedTextInputGuard: getModelOwnedTextInputGuard(
+        inputController.state
+      ),
       range,
       recentTextInputRepairEcho: getActiveTextInputRepairEcho(
         inputController.state
       ),
-      selectionSource: inputController.state.selectionSource,
+      selectionSource: getSelectionSource(inputController.state),
       textInputOwnership: inputController.state.textInputOwnership,
     })
   ) {
@@ -881,33 +887,52 @@ export const setEditableModelSelectionPreference = ({
       preferModelSelection,
       selectionSource: nextSelectionSource,
     });
+  const previous = inputController.state.selectionAuthority;
+  const nextOrigin =
+    preferModelSelection && previous.origin === 'native-user'
+      ? null
+      : previous.origin;
 
-  if (
-    !preferModelSelection ||
-    nextReason === 'browser-handle' ||
-    nextReason === 'repair-induced'
-  ) {
-    inputController.state.modelOwnedTextInputGuard = 0;
+  if (preferModelSelection) {
+    const modelSelectionSource =
+      nextSelectionSource === 'dom-current' || nextSelectionSource === 'unknown'
+        ? 'model-owned'
+        : nextSelectionSource;
+    const nextTextInputGuard =
+      nextReason === 'browser-handle' || nextReason === 'repair-induced'
+        ? 0
+        : previous.textInputGuard;
+
+    inputController.state.lastUserGesture = null;
+    inputController.state.selectionAuthority = {
+      kind: 'model',
+      origin: nextOrigin,
+      reason: nextReason,
+      selectionSource: modelSelectionSource,
+      textInputGuard: nextTextInputGuard,
+    };
+    return;
   }
-  inputController.preferModelSelectionForInputRef.current =
-    preferModelSelection;
-  inputController.state.selectionSource = nextSelectionSource;
-  if (
-    preferModelSelection &&
-    inputController.state.selectionChangeOrigin === 'native-user'
-  ) {
-    inputController.state.selectionChangeOrigin = null;
-  }
-  inputController.state.modelSelectionPreference = {
-    preferModelSelection,
-    reason: nextReason,
-    selectionSource: nextSelectionSource,
+
+  const domSelectionSource =
+    nextSelectionSource === 'dom-current' ||
+    nextSelectionSource === 'composition-owned' ||
+    nextSelectionSource === 'unknown'
+      ? nextSelectionSource
+      : 'unknown';
+
+  inputController.state.selectionAuthority = {
+    kind: 'dom',
+    origin: nextOrigin,
+    reason: nextReason === 'native-selection' ? 'native-selection' : 'unknown',
+    selectionSource: domSelectionSource,
+    textInputGuard: 0,
   };
 };
 
 export const isEditableModelSelectionPreferred = (
   inputController: EditableInputController
-) => inputController.preferModelSelectionForInputRef.current;
+) => isModelSelectionPreferred(inputController.state);
 
 const inferModelSelectionPreferenceReason = ({
   preferModelSelection,
@@ -948,7 +973,9 @@ export const isEditableModelSelectionPreferredForInput = ({
   inputController: EditableInputController;
   inputType: string;
 }) => {
-  if (!isEditableModelSelectionPreferred(inputController)) {
+  const { selectionAuthority } = inputController.state;
+
+  if (selectionAuthority.kind !== 'model') {
     return false;
   }
 
@@ -956,20 +983,14 @@ export const isEditableModelSelectionPreferredForInput = ({
     return true;
   }
 
-  const preference = inputController.state.modelSelectionPreference;
-
-  if (!preference?.preferModelSelection) {
-    return false;
-  }
-
   return (
     inputController.state.isComposing ||
-    preference.reason === 'browser-handle' ||
-    preference.reason === 'composition' ||
-    preference.reason === 'internal-control' ||
-    preference.reason === 'model-command' ||
-    preference.reason === 'viewport-backed' ||
-    preference.reason === 'repair-induced'
+    selectionAuthority.reason === 'browser-handle' ||
+    selectionAuthority.reason === 'composition' ||
+    selectionAuthority.reason === 'internal-control' ||
+    selectionAuthority.reason === 'model-command' ||
+    selectionAuthority.reason === 'viewport-backed' ||
+    selectionAuthority.reason === 'repair-induced'
   );
 };
 
@@ -984,12 +1005,12 @@ export const shouldForceModelOwnedTextInput = ({
     return false;
   }
 
-  const preference = inputController.state.modelSelectionPreference;
+  const { selectionAuthority } = inputController.state;
 
   return (
-    isEditableModelSelectionPreferred(inputController) &&
-    ((inputController.state.modelOwnedTextInputGuard ?? 0) > 0 ||
-      preference?.reason === 'repair-induced')
+    selectionAuthority.kind === 'model' &&
+    (selectionAuthority.textInputGuard > 0 ||
+      selectionAuthority.reason === 'repair-induced')
   );
 };
 
@@ -998,13 +1019,19 @@ export const armModelOwnedTextInputGuard = ({
 }: {
   inputController: EditableInputController;
 }) => {
-  const nextGuard = (inputController.state.modelOwnedTextInputGuard ?? 0) + 1;
+  const nextGuard = inputController.state.selectionAuthority.textInputGuard + 1;
 
-  inputController.state.modelOwnedTextInputGuard = nextGuard;
+  inputController.state.selectionAuthority = {
+    ...inputController.state.selectionAuthority,
+    textInputGuard: nextGuard,
+  };
 
   const clearGuard = () => {
-    if (inputController.state.modelOwnedTextInputGuard === nextGuard) {
-      inputController.state.modelOwnedTextInputGuard = 0;
+    if (inputController.state.selectionAuthority.textInputGuard === nextGuard) {
+      inputController.state.selectionAuthority = {
+        ...inputController.state.selectionAuthority,
+        textInputGuard: 0,
+      };
     }
   };
 
@@ -1086,7 +1113,9 @@ export const completeEditableSelectionChangeImport = ({
   inputController: EditableInputController;
   selectionChangeOrigin: SelectionChangeOrigin;
 }) => {
-  if (inputController.state.selectionChangeOrigin !== selectionChangeOrigin) {
+  if (
+    getSelectionChangeOrigin(inputController.state) !== selectionChangeOrigin
+  ) {
     return;
   }
 
@@ -1098,7 +1127,7 @@ export const completeEditableSelectionChangeImport = ({
     return;
   }
 
-  inputController.state.selectionChangeOrigin = null;
+  setEditableSelectionOrigin(inputController.state, null);
 };
 
 export const getPendingNativeTextInputRepairSelectionChangePolicy = ({
@@ -1439,10 +1468,13 @@ export const applyEditableDOMSelectionChange = ({
   if (RangeApi.isRange(currentSelection)) {
     const parked = readParkedSelection(editor, currentSelection, editorElement);
 
-    if (parked === 'parked' && state.selectionChangeOrigin !== 'native-user') {
+    if (
+      parked === 'parked' &&
+      getSelectionChangeOrigin(state) !== 'native-user'
+    ) {
       return;
     }
-    if (parked === 'moved') state.selectionChangeOrigin = null;
+    if (parked === 'moved') setEditableSelectionOrigin(state, null);
   }
 
   const decision = decideEditableSelectionImport(
@@ -1469,7 +1501,7 @@ export const applyEditableDOMSelectionChange = ({
       readOnly,
       selectionChangeOrigin: claimed
         ? 'native-user'
-        : (state.selectionChangeOrigin ?? 'native-user'),
+        : (getSelectionChangeOrigin(state) ?? 'native-user'),
     });
   });
 };
@@ -1602,7 +1634,7 @@ const importDOMSelectionChange = ({
   }
 
   if (
-    state.selectionSource === 'viewport-backed' &&
+    getSelectionSource(state) === 'viewport-backed' &&
     isEditableModelSelectionPreferred(inputController)
   ) {
     return;
@@ -1613,7 +1645,7 @@ const importDOMSelectionChange = ({
     projectedTextSelection &&
     RangeApi.isRange(range) &&
     RangeApi.isCollapsed(range) &&
-    (state.modelOwnedTextInputGuard ?? 0) > 0
+    getModelOwnedTextInputGuard(state) > 0
   ) {
     return;
   }
@@ -1626,10 +1658,10 @@ const importDOMSelectionChange = ({
       isStaleModelOwnedTextInputDOMRange({
         activeIntent: state.activeIntent,
         modelSelection,
-        modelOwnedTextInputGuard: state.modelOwnedTextInputGuard ?? 0,
+        modelOwnedTextInputGuard: getModelOwnedTextInputGuard(state),
         range,
         recentTextInputRepairEcho: getActiveTextInputRepairEcho(state),
-        selectionSource: state.selectionSource,
+        selectionSource: getSelectionSource(state),
         textInputOwnership: state.textInputOwnership,
       })
     ) {
@@ -1708,7 +1740,7 @@ const importDOMSelectionChange = ({
     !modelSelectionHasDOMCoverage &&
     !modelSelectionIsFullDocument &&
     !(
-      state.isUpdatingSelection &&
+      isEditableSelectionExportActive(state) &&
       selectionChangeOrigin === 'programmatic-export'
     ) &&
     shouldImportChangedExpandedDOMSelection({
@@ -1727,7 +1759,7 @@ const importDOMSelectionChange = ({
   }
 
   if (
-    state.isUpdatingSelection &&
+    isEditableSelectionExportActive(state) &&
     !claimed &&
     !androidInputManager?.isFlushing() &&
     !shouldImportChangedExpandedSelection
@@ -1756,7 +1788,7 @@ const importDOMSelectionChange = ({
         reason: 'programmatic-export',
         selectionSource: 'model-owned',
       });
-      state.selectionChangeOrigin = 'programmatic-export';
+      setEditableSelectionOrigin(state, 'programmatic-export');
     }
 
     const acrossContentRootOwners = isRangeAcrossContentRootOwners(
@@ -1826,13 +1858,13 @@ export const syncEditableDOMSelectionToEditor = ({
     domRange: DOMRange
   ) => void;
   viewportBackedSelection: boolean;
-  state: {
-    activeUpdatingSelectionToken?: number | null;
-    isUpdatingSelection: boolean;
-    outsideFocusBoundarySettleUntil: number;
-    selectionChangeOrigin?: SelectionChangeOrigin | null;
-    updatingSelectionVersion?: number;
-  };
+  state: Pick<
+    EditableInputController['state'],
+    | 'activeSelectionExport'
+    | 'exportTokenSeq'
+    | 'outsideFocusBoundarySettleUntil'
+    | 'selectionAuthority'
+  >;
 }): boolean => {
   const runtime = getMountedEditableDOMRuntime(editor, explicitEditorElement);
 

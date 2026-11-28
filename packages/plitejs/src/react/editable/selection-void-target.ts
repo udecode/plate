@@ -17,6 +17,7 @@ import {
   focusPressedView,
 } from './editable-dom-runtime';
 import type { EditableInputController } from './input-controller';
+import { setEditableSelectionOrigin } from './input-state';
 import { getEditableInteractionOwner } from './interaction-owner';
 import { INTERACTIVE_CONTROL_TARGET_SELECTOR } from './root-interaction-resolver';
 import {
@@ -248,7 +249,7 @@ export const preferModelSelectionForVoidTarget = ({
     reason: 'programmatic-export',
     selectionSource: 'model-owned',
   });
-  inputController.state.selectionChangeOrigin = 'programmatic-export';
+  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
   return true;
 };
 
@@ -274,7 +275,7 @@ export const preferModelSelectionForSelectableOwnerTarget = ({
     reason: 'programmatic-export',
     selectionSource: 'model-owned',
   });
-  inputController.state.selectionChangeOrigin = 'programmatic-export';
+  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
   return true;
 };
 
@@ -307,7 +308,7 @@ export const selectEditableVoidPath = ({
     reason: 'programmatic-export',
     selectionSource: 'model-owned',
   });
-  inputController.state.selectionChangeOrigin = 'programmatic-export';
+  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
 
   const start = editorPoint(editor, path, { edge: 'start' });
   const range = editorRange(editor, start);
@@ -360,7 +361,7 @@ export const selectEditableSelectableOwnerPath = ({
     reason: 'programmatic-export',
     selectionSource: 'model-owned',
   });
-  inputController.state.selectionChangeOrigin = 'programmatic-export';
+  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
 
   selectThenFocusUnlessMoved(editor, () =>
     dispatchCommand(editor, editorCommands.select, { target: selection })

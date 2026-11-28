@@ -1,9 +1,13 @@
-import { getPlacementGeneration, placedSince } from '../../core/view-carets';
+import { getPlacementGeneration } from '../../core/view-carets';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { ReactEditor } from '../plugin/react-editor';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import type { EditableDOMSelectionSyncOptions } from './input-controller';
+import {
+  clearEditableUserGesture,
+  getDeferredSelectionWriteStatus,
+} from './input-state';
 import {
   getSelection as getEditorSelection,
   getSelectionDOMRange,
@@ -29,13 +33,22 @@ export const useEditableRootSelectionExport = ({
       getModelSelection: () => getEditorSelection(editor),
       inputController,
       scheduleDOMExport: (callback) => {
+        clearEditableUserGesture(inputController);
         const receipt = getPlacementGeneration(editor);
 
         return domPhaseScheduler.schedule(
           'selection-repair',
           'selection-dom-export',
           () => {
-            if (placedSince(editor, receipt)) {
+            if (
+              getDeferredSelectionWriteStatus({
+                editable: runtime.rootElement,
+                editor,
+                holdOn: 'gesture',
+                inputController,
+                receipt,
+              }) !== 'ready'
+            ) {
               return;
             }
             callback();

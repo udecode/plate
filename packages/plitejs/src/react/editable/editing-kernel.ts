@@ -40,12 +40,15 @@ import {
   isInteractiveInternalTarget,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
-import type {
-  EditableInputController,
-  EditableSelectionSourceTransition,
-  InputIntent,
-  SelectionChangeOrigin,
-  SelectionSource,
+import {
+  type EditableInputController,
+  type EditableSelectionSourceTransition,
+  getSelectionChangeOrigin,
+  getSelectionSource,
+  type InputIntent,
+  isModelSelectionPreferred,
+  type SelectionChangeOrigin,
+  type SelectionSource,
 } from './input-state';
 import type { EditableRepairRequest } from './mutation-controller';
 import { type AnyEditor, toInternalRoot } from './runtime-editor-api';
@@ -581,13 +584,17 @@ const hasAuthoritativeModelSelection = ({
   inputController,
 }: {
   inputController: EditableInputController;
-}) =>
-  (inputController.state.selectionSource === 'model-owned' ||
-    inputController.state.selectionSource === 'viewport-backed') &&
-  (inputController.preferModelSelectionForInputRef.current ||
-    hasProgrammaticSelectionOrigin(
-      inputController.state.selectionChangeOrigin
-    ));
+}) => {
+  const source = getSelectionSource(inputController.state);
+
+  return (
+    (source === 'model-owned' || source === 'viewport-backed') &&
+    (isModelSelectionPreferred(inputController.state) ||
+      hasProgrammaticSelectionOrigin(
+        getSelectionChangeOrigin(inputController.state)
+      ))
+  );
+};
 
 export const getEditableSelectionPolicy = ({
   eventFamily,
@@ -1079,7 +1086,7 @@ export const prepareEditableKeyDownKernel = ({
     intent,
     internalTarget,
     selectionBefore,
-    selectionSource: inputController.state.selectionSource,
+    selectionSource: getSelectionSource(inputController.state),
     targetOwner,
   });
 };
@@ -1119,7 +1126,7 @@ export const prepareEditableBeforeInputKernel = ({
     intent,
     internalTarget,
     selectionBefore,
-    selectionSource: inputController.state.selectionSource,
+    selectionSource: getSelectionSource(inputController.state),
     targetOwner,
   });
 };
@@ -1148,7 +1155,7 @@ export const prepareEditableClipboardKernel = ({
     intent,
     internalTarget,
     selectionBefore: readRuntimeSelection(editor),
-    selectionSource: inputController.state.selectionSource,
+    selectionSource: getSelectionSource(inputController.state),
     targetOwner,
   });
 };
@@ -1177,7 +1184,7 @@ export const prepareEditableCompositionKernel = ({
     intent,
     internalTarget,
     selectionBefore: readRuntimeSelection(editor),
-    selectionSource: inputController.state.selectionSource,
+    selectionSource: getSelectionSource(inputController.state),
     targetOwner,
   });
 };
@@ -1203,7 +1210,7 @@ export const prepareEditableFocusMouseKernel = ({
   return DOMRootRuntime.resolveInputRuntime(editor).prepareFocusMouseDecision({
     internalTarget,
     selectionBefore: readRuntimeSelection(editor),
-    selectionSource: inputController.state.selectionSource,
+    selectionSource: getSelectionSource(inputController.state),
     targetOwner,
   });
 };
@@ -1231,7 +1238,7 @@ export const prepareEditableInputKernel = ({
     intent,
     internalTarget,
     selectionBefore: readRuntimeSelection(editor),
-    selectionSource: inputController.state.selectionSource,
+    selectionSource: getSelectionSource(inputController.state),
     targetOwner,
   });
 };

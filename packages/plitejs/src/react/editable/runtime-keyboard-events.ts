@@ -40,8 +40,11 @@ import {
 import { useEditableKeyboardHandler } from './input-router';
 import {
   type EditableInputController,
+  getModelOwnedTextInputGuard,
+  getSelectionSource,
   recordEditableInputIntent,
   recordEditablePlainPasteShortcut,
+  recordEditableUserGesture,
 } from './input-state';
 import {
   findNestedEditable,
@@ -186,7 +189,7 @@ export const shouldApplyKeyDownSelectionPolicy = (
 
   if (
     decision.intent === 'text-insert' &&
-    inputController.state.selectionSource === 'model-owned' &&
+    getSelectionSource(inputController.state) === 'model-owned' &&
     event.key.length === 1 &&
     !hasCommandModifier &&
     !isTextShortcutBoundary
@@ -197,7 +200,7 @@ export const shouldApplyKeyDownSelectionPolicy = (
   if (
     decision.intent !== 'text-insert' ||
     (!inputController.state.pendingNativeTextInputRepairPathKey &&
-      (inputController.state.modelOwnedTextInputGuard ?? 0) === 0)
+      getModelOwnedTextInputGuard(inputController.state) === 0)
   ) {
     return true;
   }
@@ -300,8 +303,24 @@ export const useRuntimeKeyboardEvents = ({
 }) => {
   const pliteRuntimeContext = useOptionalPliteRuntimeContext();
   const viewLines = useContext(ViewLinesContext);
+  const recordKeyboardUserGesture = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (
+        event.nativeEvent.isComposing ||
+        event.key === 'Process' ||
+        inputController.state.isComposing ||
+        isInteractiveInternalTarget(editor, event.target)
+      ) {
+        return;
+      }
+      recordEditableUserGesture(inputController, editor);
+    },
+    [editor, inputController]
+  );
+
   const runKeyDownEvent = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      recordKeyboardUserGesture(event);
       if (
         shouldFlushPendingNativeTextInputBeforeKeyDown(inputController, event)
       ) {
@@ -412,7 +431,7 @@ export const useRuntimeKeyboardEvents = ({
       if (
         !readOnly &&
         !onKeyDown &&
-        inputController.state.selectionSource === 'dom-current' &&
+        getSelectionSource(inputController.state) === 'dom-current' &&
         !event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -551,6 +570,10 @@ export const useRuntimeKeyboardEvents = ({
         }
       }
 
+      if (!keyDownWorkerResult.handled) {
+        recordKeyboardUserGesture(event);
+      }
+
       if (
         !readOnly &&
         !keyDownWorkerResult.handled &&
@@ -583,6 +606,7 @@ export const useRuntimeKeyboardEvents = ({
       viewportRuntime,
       onKeyDown,
       readOnly,
+      recordKeyboardUserGesture,
       runtime,
       scheduleNativeSelectionImport,
       verticalNavigation,
@@ -602,6 +626,9 @@ export const useRuntimeKeyboardEvents = ({
 
   const handleKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      if (!findNestedEditable(event.currentTarget, event.target)) {
+        recordKeyboardUserGesture(event);
+      }
       recordEditablePlainPasteShortcut(
         inputController,
         isPasteWithoutFormatting(event.nativeEvent)
@@ -727,6 +754,7 @@ export const useRuntimeKeyboardEvents = ({
       viewportRuntime,
       onKeyDown,
       readOnly,
+      recordKeyboardUserGesture,
       runtime,
       verticalNavigation,
       pliteRuntimeContext,

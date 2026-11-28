@@ -55,6 +55,8 @@ import {
   openCompositionReceipt,
   recordEditableCompositionText,
   restoreEditableCompositionRuntimeMarks,
+  setEditableCompositionSelectionSource,
+  setEditableSelectionOrigin,
   shouldMergeEditableCompositionHistory,
 } from './input-state';
 import { inputTargetLive, openInputTarget } from './input-target';
@@ -348,9 +350,7 @@ const preventNoneditableComposition = ({
     if (inputController.state.activeIntent === 'composition') {
       inputController.state.activeIntent = null;
     }
-    if (inputController.state.selectionSource === 'composition-owned') {
-      inputController.state.selectionSource = 'unknown';
-    }
+    setEditableCompositionSelectionSource(inputController.state, false);
   }
   if (siblingOwnsComposition) {
     failures.attempt(() => {
@@ -1085,7 +1085,10 @@ export const applyEditableCompositionEnd = ({
           armModelOwnedTextInputGuard({ inputController });
         });
         failures.attempt(() => {
-          inputController.state.selectionChangeOrigin = 'programmatic-export';
+          setEditableSelectionOrigin(
+            inputController.state,
+            'programmatic-export'
+          );
         });
         failures.attempt(requestModelSelectionExportAfterRender);
       }

@@ -59,6 +59,8 @@ import {
   type EditableInputController,
   getDeferredSelectionWriteStatus,
   getEditableNativeGroupingInput,
+  getSelectionChangeOrigin,
+  setEditableSelectionOrigin,
 } from './input-state';
 import { getUserTextLanding } from './mutation-controller';
 import { readRuntimeText } from './runtime-live-state';
@@ -205,6 +207,7 @@ export const createDOMRepairQueue = ({
 }): DOMRepairQueue => {
   const frameState = createDOMRepairFrameState();
   let queue: DOMRepairQueue;
+  let repairOriginVersion = 0;
   const scheduler = domPhaseScheduler;
   const scheduleRepairAnimationFrame = (callback: () => void) =>
     scheduler.schedule('selection-repair', 'dom-repair-frame', callback, {
@@ -339,22 +342,19 @@ export const createDOMRepairQueue = ({
   };
 
   const armRepairInducedSelectionOriginGuard = () => {
-    const repairOriginVersion =
-      (inputController.state.repairInducedSelectionOriginVersion ?? 0) + 1;
+    repairOriginVersion += 1;
+    const version = repairOriginVersion;
 
-    inputController.state.repairInducedSelectionOriginVersion =
-      repairOriginVersion;
-    inputController.state.selectionChangeOrigin = 'repair-induced';
+    setEditableSelectionOrigin(inputController.state, 'repair-induced');
     scheduler.schedule(
       'selection-repair',
       'clear-repair-induced-selection-origin',
       () => {
         if (
-          inputController.state.repairInducedSelectionOriginVersion ===
-            repairOriginVersion &&
-          inputController.state.selectionChangeOrigin === 'repair-induced'
+          repairOriginVersion === version &&
+          getSelectionChangeOrigin(inputController.state) === 'repair-induced'
         ) {
-          inputController.state.selectionChangeOrigin = null;
+          setEditableSelectionOrigin(inputController.state, null);
         }
       },
       {

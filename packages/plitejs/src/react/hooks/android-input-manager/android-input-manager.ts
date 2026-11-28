@@ -58,6 +58,9 @@ import {
   type EditableInputController,
   endNativeMoveHold,
   getActiveTextInputRepairEcho,
+  getModelSelectionPreference,
+  getSelectionChangeOrigin,
+  getSelectionSource,
   replayAsAndroidCommand,
   shouldMergeEditableCompositionHistory,
 } from '../../editable/input-state';
@@ -567,8 +570,8 @@ export function createAndroidInputManager({
   };
 
   const hasFreshNativeUserSelection = () =>
-    inputController.state.selectionSource === 'dom-current' &&
-    inputController.state.selectionChangeOrigin === 'native-user';
+    getSelectionSource(inputController.state) === 'dom-current' &&
+    getSelectionChangeOrigin(inputController.state) === 'native-user';
 
   const storeDiff = (path: Path, diff: StringDiff, inputType?: string) => {
     const pendingDiffs = EDITOR_TO_PENDING_DIFFS.get(editor) ?? [];
@@ -698,8 +701,8 @@ export function createAndroidInputManager({
     const selection = readRuntimeSelectionRange(editor);
     const shouldTrustRuntimeCaret =
       trustRuntimeCaret ||
-      inputController.state.selectionChangeOrigin === 'repair-induced' ||
-      inputController.state.modelSelectionPreference?.reason ===
+      getSelectionChangeOrigin(inputController.state) === 'repair-induced' ||
+      getModelSelectionPreference(inputController.state)?.reason ===
         'repair-induced';
 
     if (
@@ -847,15 +850,17 @@ export function createAndroidInputManager({
     ) {
       return;
     }
+    const selectionPreference = getModelSelectionPreference(
+      inputController.state
+    );
+    const selectionSource = getSelectionSource(inputController.state);
     const selectionWasSyncedFromDOM =
-      inputController.state.modelSelectionPreference?.reason ===
-        'native-selection' &&
-      inputController.state.modelSelectionPreference.selectionSource ===
-        'dom-current';
+      selectionPreference?.reason === 'native-selection' &&
+      selectionPreference.selectionSource === 'dom-current';
     const preferRuntimeSelection =
       selectionWasSyncedFromDOM ||
-      (inputController.state.selectionSource === 'dom-current' &&
-        inputController.state.selectionChangeOrigin !== 'native-user');
+      (selectionSource === 'dom-current' &&
+        getSelectionChangeOrigin(inputController.state) !== 'native-user');
     let innerTargetRange2: Range | null =
       compositionTarget ??
       (preferRuntimeSelection ? readRuntimeSelectionRange(editor) : null);
@@ -878,8 +883,7 @@ export function createAndroidInputManager({
     }
 
     const preferLiveDOMSelection =
-      inputController.state.selectionSource === 'dom-current' &&
-      !preferRuntimeSelection;
+      selectionSource === 'dom-current' && !preferRuntimeSelection;
     let nativeTargetRange: StaticRange | globalThis.Selection | undefined =
       preferLiveDOMSelection ? undefined : getInputEventTargetRanges(event)[0];
     if (!innerTargetRange2 && nativeTargetRange) {
@@ -1432,8 +1436,8 @@ export function createAndroidInputManager({
     const shouldFlushPendingDiffs =
       hasPendingDiffs() &&
       !IS_COMPOSING.get(editor) &&
-      (inputController.state.selectionSource !== 'dom-current' ||
-        inputController.state.selectionChangeOrigin === 'repair-induced');
+      (getSelectionSource(inputController.state) !== 'dom-current' ||
+        getSelectionChangeOrigin(inputController.state) === 'repair-induced');
 
     if (hasPendingAction() || shouldFlushPendingDiffs) {
       flush();
