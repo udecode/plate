@@ -32,6 +32,7 @@ import {
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
   findEditorDOMRootRuntime,
+  hasPointPath,
   isGeckoDOMHost,
   isWebKitDOMHost,
   IS_FOCUSED,
@@ -1526,7 +1527,8 @@ export const useEditableSelectionReconciler = ({
       // and thus it doesn't transform selection on its own
       if (
         projectedSelection &&
-        !ReactEditor.hasRange(editor, projectedSelection)
+        (!hasPointPath(editor, projectedSelection.anchor) ||
+          !hasPointPath(editor, projectedSelection.focus))
       ) {
         if (
           isEditableComposingForDOMSelection(

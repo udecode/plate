@@ -2,6 +2,7 @@ import React from 'react';
 import { isTabbable as isTabbableElement, tabbable } from 'tabbable';
 
 import {
+  NodeApi,
   PathApi,
   RangeApi,
   type EditorStateView,
@@ -172,9 +173,9 @@ export function TabbableEffects() {
       const toTabbableEntry = (domNode: TabbableDOMNode) => {
         const slateNode = editor.api.dom.resolveNode(domNode);
 
-        if (!slateNode) return null;
+        if (!slateNode || !NodeApi.isDescendant(slateNode)) return null;
 
-        const path = editor.api.dom.resolvePath(slateNode);
+        const path = editor.read.nodes.path(slateNode);
 
         if (!path) return null;
 

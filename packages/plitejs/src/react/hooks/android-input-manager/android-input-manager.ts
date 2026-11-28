@@ -20,7 +20,6 @@ import {
   isDOMElement,
   isDOMSelection,
   isDOMText,
-  isTrackedMutation,
   mergeStringDiffs,
   normalizePoint,
   normalizeRange,
@@ -39,6 +38,7 @@ import {
   EDITOR_TO_PLACEHOLDER_ELEMENT,
   EDITOR_TO_USER_MARKS,
   isDOMSyncMutation,
+  isTrackedMutation,
   IS_COMPOSING,
   IS_NODE_MAP_DIRTY,
 } from '../../../dom/internal';
@@ -890,8 +890,8 @@ export function createAndroidInputManager({
 
     // COMPAT: SelectionChange event is fired after the action is performed, so we
     // have to manually get the selection here to ensure it's up-to-date.
-    const window = ReactEditor.getWindow(editor);
-    const domSelection = window.getSelection();
+    const domSelection =
+      ReactEditor.resolveWindow(editor)?.getSelection() ?? null;
     if (
       !compositionTarget &&
       (preferLiveDOMSelection || !innerTargetRange2) &&

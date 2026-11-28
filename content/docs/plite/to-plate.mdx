@@ -348,22 +348,21 @@ them. Every other value keeps its binding, as
 ### DOM
 
 `platejs/dom` keeps `ariaKeyShortcuts`, `dataTransferFormats`, `domCommands`,
-`DOMResolutionError`, `isHotkey`, `usesAppleDOMHotkeys`,
-`writeDataTransferFragment`, and the drag and geometry types used by `DOMApi`
-and `useDropIndicator`. Both packages use `editor.api.dom.*` for DOM queries,
-focus, and clipboard calls. The other `plitejs/dom` exports map as follows.
+`isHotkey`, `usesAppleDOMHotkeys`, `writeDataTransferFragment`, and the drag and
+geometry types used by `DOMApi` and `useDropIndicator`. Both packages use
+`editor.api.dom.*` for DOM queries, focus, and clipboard calls. The other
+`plitejs/dom` exports map as follows.
 
 | Plite | Plate | Notes |
 | --- | --- | --- |
-| `getEditorDOMRoot(editor)` | `editor.api.dom.root()` | |
 | `dom`, `DOMEditorOptions`, `DOMPlugin`, `DOMPluginTypes` | None | Plate installs its core DOM plugin automatically; configure `clipboardFormatKey` on `platejs/react`'s `createEditor` or `useCreateEditor`. |
 | `cleanDOMClipboardContents` | `editor.api.dom.clipboard` and a plugin's `dataTransferFormats` | |
 | `Hotkeys` | `Hotkeys` from `platejs` | Plate's set has other members. |
-| `createCompiledHotkeyMatcher`, `Key` | `isHotkey`, or a plugin's `shortcuts` | |
+| `createCompiledHotkeyMatcher` | `isHotkey`, or a plugin's `shortcuts` | |
 | `readDOMSelectionRange`, `writeDOMSelection`, `DOMSelectionPoints` | None | `EditorContent` reads and writes the DOM selection. |
 | `isEditor`, `isElement`, `isLeaf`, `isNode`, `isString`, `isText`, `isVoid`, `getElements`, `getNodeDataAttributeKeys`, `keyToDataAttribute` | None | They read Plite's DOM data attributes. `isEditor` from `platejs` is a different function that checks an editor object. |
 | `getSelection`, `getActiveElement`, `getDefaultView`, `isDOMNode`, `isDOMElement`, `isDOMText`, `isDOMSelection`, `hasShadowRoot`, `closestShadowAware`, `containsShadowAware`, `isAfter`, `isBefore`, `normalizeDOMPoint`, `CAN_USE_DOM`, `isGeckoDOMHost`, `TRIPLE_CLICK` | None | Use the DOM API. |
-| `DOMCoverage`, `DOMCoverageBoundary`, `DOMCoverageBoundaryAnchor`, `DOMCoverageBoundaryEdge`, `DOMCoverageBoundaryState`, `DOMCoverageCopyPolicy`, `DOMCoverageMaterializeHandler`, `DOMCoverageMaterializeRangeRole`, `DOMCoverageMaterializeReason`, `DOMCoverageMaterializeResult`, `DOMCoveragePathRange`, `DOMCoveragePointResult`, `DOMCoverageReason`, `DOMCoverageRuntimeRange`, `DOMCoverageSelectionPolicy`, `DOMCoverageSession`, `isTrackedMutation`, `applyStringDiff`, `mergeStringDiffs`, `normalizeStringDiff`, `normalizePoint`, `normalizeRange`, `targetRange`, `verifyDiffState`, `StringDiff`, `TextDiff` | None | `EditorContent` owns DOM coverage, mutation tracking and Android input diffs. |
+| `DOMCoverageBoundary`, `DOMCoverageBoundaryAnchor`, `DOMCoverageBoundaryState`, `DOMCoverageCopyPolicy`, `DOMCoverageMaterializeRangeRole`, `DOMCoverageMaterializeReason`, `DOMCoveragePathRange`, `DOMCoverageReason`, `DOMCoverageRuntimeRange`, `DOMCoverageSelectionPolicy`, `applyStringDiff`, `mergeStringDiffs`, `normalizeStringDiff`, `normalizePoint`, `normalizeRange`, `targetRange`, `verifyDiffState`, `StringDiff`, `TextDiff` | None | `EditorContent` owns DOM coverage and Android input diffs. |
 
 ### History
 

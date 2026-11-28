@@ -621,6 +621,13 @@ export const createDOMCoverageSession = (
     materializeHandlers: new Map(),
     nextMaterializeHandlerId: 1,
   };
+  const unregisterBoundary = (boundaryId: string) => {
+    registry.boundaries.delete(boundaryId);
+    registry.registrations.delete(boundaryId);
+    removeCollapsedBoundary(registry, boundaryId);
+    removeBoundaryFromIndex(registry, boundaryId);
+  };
+
   const coverage = {
     /** Release this view's boundary registrations and materialization handlers. */
     destroy() {
@@ -632,11 +639,6 @@ export const createDOMCoverageSession = (
       registry.modelBoundaryIds.clear();
       registry.unownedCollapsed.clear();
       registry.registrations.clear();
-      registry.materializeHandlers.clear();
-    },
-
-    /** Remove all materialization handlers for this view. */
-    clearMaterializeHandler() {
       registry.materializeHandlers.clear();
     },
 
@@ -835,15 +837,9 @@ export const createDOMCoverageSession = (
 
       return () => {
         if (registry.registrations.get(boundary.boundaryId) === registration) {
-          coverage.unregisterBoundary(boundary.boundaryId);
+          unregisterBoundary(boundary.boundaryId);
         }
       };
-    },
-
-    /** Replace all materialization handlers with one handler. */
-    setMaterializeHandler(handler: DOMCoverageMaterializeHandler) {
-      registry.materializeHandlers.clear();
-      registry.materializeHandlers.set(0, handler);
     },
 
     /** Register one materialization handler and return an unregister function. */
@@ -885,14 +881,6 @@ export const createDOMCoverageSession = (
         edge: getBoundaryEdge(element),
         type: 'boundary-point',
       };
-    },
-
-    /** Remove one registered boundary and its lookup index entries. */
-    unregisterBoundary(boundaryId: string) {
-      registry.boundaries.delete(boundaryId);
-      registry.registrations.delete(boundaryId);
-      removeCollapsedBoundary(registry, boundaryId);
-      removeBoundaryFromIndex(registry, boundaryId);
     },
   };
   return coverage;

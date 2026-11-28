@@ -503,6 +503,10 @@ function DropIndicator() {
 
   if (!indicator) return null;
 
+  const win = editor.api.dom.resolveWindow();
+
+  if (!win) return null;
+
   const { axis, line } = indicator;
 
   return createPortal(
@@ -524,7 +528,7 @@ function DropIndicator() {
             }
       }
     />,
-    editor.api.dom.getWindow().document.body
+    win.document.body
   );
 }
 

@@ -126,7 +126,7 @@ const VideoElement = ({ element }: RenderVoidProps<VideoElementType>) => {
       </div>
       <UrlInput
         onChange={(val) => {
-          const path = editor.api.dom.resolvePath(element);
+          const path = editor.read.nodes.path(element);
 
           if (!path) {
             return;

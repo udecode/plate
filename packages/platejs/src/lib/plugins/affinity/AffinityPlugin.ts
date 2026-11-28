@@ -1,9 +1,6 @@
 import isEqual from 'lodash/isEqual.js';
 
-import {
-  getEditorDOMRoot,
-  isGeckoDOMHost,
-} from '../../../dom/plite-dom.internal';
+import { isGeckoDOMHost } from '../../../dom/plite-dom.internal';
 import {
   type Element,
   type EditorStateView,
@@ -24,6 +21,7 @@ import {
   getCompiledPlatePluginByType,
 } from '../../../internal/plugin/compilePlateModel';
 import { definePlugin, type DefinitionOf } from '../../plugin';
+import { DOMPlugin } from '../dom/DOMPlugin';
 
 export type AffinityEdgeNodes =
   | [NodeEntry<Element | Text>, NodeEntry<Element | Text>]
@@ -240,9 +238,13 @@ export const AffinityPlugin = definePlugin('affinity', {
     }
 
     if (
-      isGeckoDOMHost(getEditorDOMRoot(editor)) &&
       selectionDirection === 'forward' &&
-      marksDirection !== 'backward'
+      marksDirection !== 'backward' &&
+      isGeckoDOMHost(
+        editor.plugin(DOMPlugin).installed
+          ? editor.plugin(DOMPlugin).api.root()
+          : null
+      )
     ) {
       return 'forward';
     }

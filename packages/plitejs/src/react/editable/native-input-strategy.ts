@@ -113,13 +113,19 @@ export const getNativeSingleCharacterInputDecision = ({
   }
 
   const anchorNode = node.parentElement?.closest('a');
-  const window = ReactEditor.getWindow(editor);
-  const nodeFilter = (window as Window & { NodeFilter: typeof NodeFilter })
-    .NodeFilter;
+  const window = node.ownerDocument?.defaultView;
+  const nodeFilter = (
+    window as (Window & { NodeFilter: typeof NodeFilter }) | null | undefined
+  )?.NodeFilter;
 
-  if (anchorNode && ReactEditor.hasDOMNode(editor, anchorNode)) {
+  if (
+    anchorNode &&
+    window &&
+    nodeFilter &&
+    ReactEditor.hasDOMNode(editor, anchorNode)
+  ) {
     // Find the last text node inside the anchor.
-    const lastText = window?.document
+    const lastText = window.document
       .createTreeWalker(anchorNode, nodeFilter.SHOW_TEXT)
       .lastChild() as DOMText | null;
 

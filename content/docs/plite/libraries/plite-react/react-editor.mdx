@@ -58,14 +58,12 @@ runs in one view, picked by the editor you call it on:
 - The other editors run a call given a DOM node or an event in the view that
   renders it, and a call given pointer coordinates, such as
   `drag.autoScroll`, in the view under the pointer, when that view belongs to
-  the editor. `resolveRange` and
-  `assertRange` run on the editor you call instead, so resolve a DOM range in
-  one view with that view's own editor.
+  the editor. `resolveRange` runs on the editor you call instead, so resolve a
+  DOM range in one view with that view's own editor.
 
-When no view is picked, a lookup of DOM, such as `root()`, `editable()` or
-`resolveDOMNode`, returns `null`, its `assert*` twin throws and `focus()`
-does nothing. Calls that need no view still answer: `resolvePath`
-and `assertPath` read the model, `findKey` and `visibleRect` read what you
+When no view is picked, a lookup of DOM, such as `root()`, `editable()`,
+`resolveWindow()`, or `resolveDOMNode`, returns `null`, and `focus()` does
+nothing. Calls that need no view still answer: `visibleRect` reads what you
 pass, and `scroll()` returns a scroll container registered for the editor you
 call. While the `EditorRoot` that placed the caret shows no view of the caret's
 root, for example while React hides it with `Activity`, the editor
@@ -118,10 +116,6 @@ Check if the user is currently composing inside the editor from the DOM bridge.
 
 Check if the DOM editor is focused.
 
-#### `editor.api.dom.isReadOnly(): boolean`
-
-Check if the DOM editor is in read-only mode.
-
 ## Focus and selection
 
 #### `editor.api.dom.blur(): void`
@@ -161,19 +155,6 @@ editor root.
 
 ## DOM translation
 
-#### `editor.api.dom.findKey(node: Descendant): Key`
-
-Find a key for a Plite node.
-
-#### `editor.api.dom.resolvePath(node: Node): Path | null`
-
-Resolve the current path of a Plite node. Returns `null` when the node is not
-mounted in the current editor value.
-
-#### `editor.api.dom.assertPath(node: Node): Path`
-
-Assert the current path of a Plite node.
-
 #### `editor.api.dom.hasDOMNode(target: DOMNode, options?: { editable?: boolean }): boolean`
 
 Check if a DOM node is within the editor.
@@ -190,20 +171,11 @@ Check if the target can be selected by the editor.
 
 Check if the target is in the editor.
 
-#### `editor.api.dom.assertDOMNode(node: Node): HTMLElement`
-
-Assert the native DOM element for a Plite node.
-
 #### `editor.api.dom.resolveDOMNode(nodeOrKey: Node | NodeKey): HTMLElement | null`
 
 Resolve the native DOM element for a Plite node or its live `NodeKey`. Returns
 `null` when the node is not mounted or the key is removed or belongs to another
 editor.
-
-#### `editor.api.dom.assertDOMPoint(point: Point): DOMPoint`
-
-Assert a native DOM selection point from a Plite point. Throws where
-`resolveDOMPoint` returns `null`.
 
 #### `editor.api.dom.resolveDOMPoint(point: Point): DOMPoint | null`
 
@@ -211,11 +183,6 @@ Resolve a native DOM selection point from a Plite point. Returns `null` when the
 Plite point is not currently mappable. It also returns `null` while the page's
 text differs from the editor's, such as right after an update or during IME
 composition, so resolve again after the page paints.
-
-#### `editor.api.dom.assertDOMRange(range: Range): DOMRange`
-
-Assert a native DOM range from a Plite range. Throws where `resolveDOMRange`
-returns `null`.
 
 #### `editor.api.dom.resolveDOMRange(range: Range): DOMRange | null`
 
@@ -243,36 +210,20 @@ follows the actual position inside a text leaf. The returned function cancels
 pending work for this request; return it from an effect to cancel scrolling
 when its target changes or the component unmounts.
 
-#### `editor.api.dom.assertNode(domNode: DOMNode): Node`
-
-Assert a Plite node from a native DOM node.
-
 #### `editor.api.dom.resolveNode(domNode: DOMNode): Node | null`
 
 Resolve a Plite node from a native DOM node. Returns `null` when the DOM node is
 not owned by the editor.
-
-#### `editor.api.dom.assertEventRange(event: unknown): Range`
-
-Assert the target range from a DOM event.
 
 #### `editor.api.dom.resolveEventRange(event: unknown): Range | null`
 
 Resolve the target range from a DOM event. Returns `null` when the event target
 cannot be mapped into the editor.
 
-#### `editor.api.dom.assertPoint(domPoint: DOMPoint, options: { exactMatch: boolean; searchDirection?: 'backward' | 'forward' }): Point`
-
-Assert a Plite point from a DOM point.
-
 #### `editor.api.dom.resolvePoint(domPoint: DOMPoint, options: { exactMatch: boolean; searchDirection?: 'backward' | 'forward' }): Point | null`
 
 Resolve a Plite point from a DOM point. Returns `null` when the DOM point is not
 currently mappable.
-
-#### `editor.api.dom.assertRange(domRange: DOMRange | DOMStaticRange | DOMSelection, options: { exactMatch: boolean }): Range`
-
-Assert a Plite range from a DOM range or selection.
 
 #### `editor.api.dom.resolveRange(domRange: DOMRange | DOMStaticRange | DOMSelection, options: { exactMatch: boolean }): Range | null`
 
@@ -281,23 +232,15 @@ range is not currently mappable.
 
 ## DOM environment
 
-#### `editor.api.dom.assertDocumentOrShadowRoot(): Document | ShadowRoot`
-
-Return the document or shadow root that holds the editor's view. Throws where
-`resolveDocumentOrShadowRoot` returns `null`.
-
 #### `editor.api.dom.resolveDocumentOrShadowRoot(): Document | ShadowRoot | null`
 
 Resolve the document or shadow root that holds the editor's
 [view](react-editor#views). Returns `null` when no view is picked.
 
-#### `editor.api.dom.getWindow(): Window`
+#### `editor.api.dom.resolveWindow(): Window | null`
 
-Return the window that owns the editor.
-
-#### `editor.api.dom.hasRange(range: Range): boolean`
-
-Check whether a Plite range can currently be mapped to DOM.
+Resolve the host window of the mounted editable of the editor's
+[view](react-editor#views). Returns `null` when no view is mounted.
 
 #### `editor.api.dom.isTargetInsideNonReadonlyVoid(target: EventTarget | null): boolean`
 

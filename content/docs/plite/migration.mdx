@@ -411,7 +411,7 @@ ReactEditor.focus(editor);
 Plite runtime:
 
 ```tsx
-const path = editor.api.dom.resolvePath(element);
+const path = editor.read.nodes.path(element);
 const root = editor.api.dom.resolveDocumentOrShadowRoot();
 
 if (!path || !root) return;
@@ -726,7 +726,7 @@ import {
   RangeApi,
   TextApi,
 } from "plitejs";
-import { DOMCoverage, dom, Hotkeys, isHotkey } from "plitejs/dom";
+import { dom, Hotkeys, isHotkey } from "plitejs/dom";
 import {
   EditorContent,
   EditorRoot,

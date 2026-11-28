@@ -48,7 +48,6 @@ import {
   void as editorVoid,
 } from '../../interfaces/editor';
 import { failInvariant } from '../../internal/fail-invariant';
-import { formatDebugValue } from '../../utils/format-debug-value';
 import {
   isSoftLineEndBetween,
   isSoftLineEndTarget,
@@ -337,7 +336,6 @@ export interface DOMApi {
    * editor is given another root.
    */
   editable: (root?: RootKey) => HTMLElement | null;
-  assertDocumentOrShadowRoot: () => Document | ShadowRoot;
   /**
    * The DOM document or shadow root holding the Editable of the view this
    * editor's calls run in. A view's own editor runs in its own view. A
@@ -352,9 +350,6 @@ export interface DOMApi {
    * Editables and none holds focus.
    */
   resolveDocumentOrShadowRoot: () => Document | ShadowRoot | null;
-  assertEventRange: (event: any) => Range;
-  findKey: (node: Descendant) => Key;
-  assertPath: (node: Node) => Path;
   /**
    * Focus the editor's view. The root's `nodeSelectionFocus` element takes
    * focus while no range is shown into the root and the root's own selection
@@ -364,21 +359,22 @@ export interface DOMApi {
    * focus instead.
    */
   focus: (options?: { retries?: number }) => void;
-  getWindow: () => Window;
+  /**
+   * The host window of the mounted Editable of the view this editor's calls run
+   * in, or null when no view is mounted.
+   */
+  resolveWindow: () => Window | null;
   hasDOMNode: (target: DOMNode, options?: { editable?: boolean }) => boolean;
   hasEditableTarget: (target: EventTarget | null) => target is DOMNode;
-  hasRange: (range: Range) => boolean;
   hasSelectableTarget: (target: EventTarget | null) => boolean;
   hasTarget: (target: EventTarget | null) => target is DOMNode;
   isComposing: () => boolean;
   isFocused: () => boolean;
-  isReadOnly: () => boolean;
   isTargetInsideNonReadonlyVoid: (target: EventTarget | null) => boolean;
   resolveDOMNode: (nodeOrKey: Node | NodeKey) => HTMLElement | null;
   resolveDOMPoint: (point: Point) => DOMPoint | null;
   resolveDOMRange: (range: Range) => DOMRange | null;
   resolveEventRange: (event: any) => Range | null;
-  resolvePath: (node: Node) => Path | null;
   resolveRangeRect: (range: Range) => DOMRect | null;
   /** Resolve one mounted caret step in rendered visual order. */
   resolveVisualPoint: (
@@ -420,23 +416,6 @@ export interface DOMApi {
       exactMatch: boolean;
     }
   ) => Range | null;
-  assertDOMNode: (node: Node) => HTMLElement;
-  assertDOMPoint: (point: Point) => DOMPoint;
-  assertDOMRange: (range: Range) => DOMRange;
-  assertNode: (domNode: DOMNode) => Node;
-  assertPoint: (
-    domPoint: DOMPoint,
-    options: {
-      exactMatch: boolean;
-      searchDirection?: 'backward' | 'forward';
-    }
-  ) => Point;
-  assertRange: (
-    domRange: DOMRange | DOMSelection | DOMStaticRange,
-    options: {
-      exactMatch: boolean;
-    }
-  ) => Range;
 }
 
 export interface DOMEditorCapability<V extends Value = Value> extends DOMApi {
@@ -539,17 +518,6 @@ export type DOMVisualPointOptions = Readonly<{
   unit: 'character' | 'word';
 }>;
 
-/** Error thrown when the editor cannot resolve a DOM node, point, or range. */
-export class DOMResolutionError extends Error {
-  readonly details: unknown;
-
-  constructor(message: string, { details }: { details?: unknown } = {}) {
-    super(message);
-    this.name = 'DOMResolutionError';
-    this.details = details;
-  }
-}
-
 export interface DOMEditorClipboardInterface {
   /**
    * Insert data from a `DataTransfer` into the editor.
@@ -607,17 +575,6 @@ export interface DOMEditorInterface {
   ) => HTMLElement | null;
 
   /**
-   * Return the DocumentOrShadowRoot holding the editor's editable, or throw
-   * where `resolveDocumentOrShadowRoot` returns null.
-   */
-  assertDocumentOrShadowRoot: <
-    V extends Value,
-    TPlugins extends readonly unknown[],
-  >(
-    editor: DOMEditor<V, TPlugins>
-  ) => Document | ShadowRoot;
-
-  /**
    * Resolve the DOM document or shadow root holding the Editable of the view
    * an editor's calls run in. See `editor.api.dom.resolveDocumentOrShadowRoot`
    * for which view that is and when the result is null.
@@ -630,30 +587,6 @@ export interface DOMEditorInterface {
   ) => Document | ShadowRoot | null;
 
   /**
-   * Get the target range from a DOM `event`.
-   */
-  assertEventRange: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    event: any
-  ) => Range;
-
-  /**
-   * Find a key for an editor node.
-   */
-  findKey: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    node: Descendant
-  ) => Key;
-
-  /**
-   * Find the path of an editor node.
-   */
-  assertPath: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    node: Node
-  ) => Path;
-
-  /**
    * Focus the view an editor's calls run in. Does nothing when no view is
    * picked.
    */
@@ -663,11 +596,12 @@ export interface DOMEditorInterface {
   ) => void;
 
   /**
-   * Return the host window of the current editor.
+   * Resolve the host window of the mounted Editable of the view an editor's
+   * calls run in, or null when no view is mounted.
    */
-  getWindow: <V extends Value, TPlugins extends readonly unknown[]>(
+  resolveWindow: <V extends Value, TPlugins extends readonly unknown[]>(
     editor: DOMEditor<V, TPlugins>
-  ) => Window;
+  ) => Window | null;
 
   /**
    * Check if a DOM node is within the editor.
@@ -685,14 +619,6 @@ export interface DOMEditorInterface {
     editor: DOMEditor<V, TPlugins>,
     target: EventTarget | null
   ) => target is DOMNode;
-
-  /**
-   * Check if every point in an editor range maps to mounted DOM.
-   */
-  hasRange: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    range: Range
-  ) => boolean;
 
   /**
    * Check if the target can be selected.
@@ -862,70 +788,6 @@ export interface DOMEditorInterface {
       exactMatch: boolean;
     }
   ) => Range | null;
-
-  /**
-   * Find the native DOM element from an editor node.
-   */
-  assertDOMNode: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    node: Node
-  ) => HTMLElement;
-
-  /**
-   * Find a native DOM selection point from an editor point.
-   */
-  assertDOMPoint: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    point: Point
-  ) => DOMPoint;
-
-  /**
-   * Find a native DOM range from an editor `range`.
-   *
-   * Notice: the returned range will always be ordinal regardless of the direction of the editor `range` due to DOM API limit.
-   *
-   * there is no way to create a reverse DOM Range using Range.setStart/setEnd
-   * according to https://dom.spec.whatwg.org/#concept-range-bp-set.
-   */
-  assertDOMRange: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    range: Range
-  ) => DOMRange;
-
-  /**
-   * Find an editor node from a native DOM `element`.
-   */
-  assertNode: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    domNode: DOMNode
-  ) => Node;
-
-  /**
-   * Find an editor point from a DOM selection's `domNode` and `domOffset`.
-   */
-  assertPoint: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    domPoint: DOMPoint,
-    options: {
-      exactMatch: boolean;
-      /**
-       * The direction to search for editor leaf nodes if `domPoint` is
-       * non-editable and non-void.
-       */
-      searchDirection?: 'forward' | 'backward';
-    }
-  ) => Point;
-
-  /**
-   * Find an editor range from a DOM range or selection.
-   */
-  assertRange: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: DOMEditor<V, TPlugins>,
-    domRange: DOMRange | DOMStaticRange | DOMSelection,
-    options: {
-      exactMatch: boolean;
-    }
-  ) => Range;
 }
 
 const cachePliteDOMNode = (
@@ -952,7 +814,7 @@ const cachePliteDOMNode = (
   return domNode;
 };
 
-const hasPointPath = (editor: EditorType, point: Point) =>
+export const hasPointPath = (editor: EditorType, point: Point) =>
   point.root === undefined
     ? editorHasPath(editor, point.path)
     : editor.read((state) => state.nodes.get(point) !== undefined);
@@ -1606,13 +1468,6 @@ const resolvePaintedDOMPoint = (editor: DOMEditor<any>, point: Point) =>
 const resolvePaintedDOMRange = (editor: DOMEditor<any>, range: Range) =>
   resolveDOMRangeInRoot(editor, range, undefined, { checkPageText: true });
 
-const throwUnresolved = (at: Point | Range): never => {
-  throw new DOMResolutionError(
-    `Cannot resolve DOM coordinates that are not mounted or not painted yet: ${formatDebugValue(at)}`,
-    { details: { at } }
-  );
-};
-
 type LiveRange = Readonly<{ anchor: Point; focus: Point }>;
 
 const readLiveRange = (
@@ -1843,17 +1698,6 @@ const DOMEditorImpl: DOMEditorInterface = {
     return null;
   },
 
-  assertDocumentOrShadowRoot: (editor) => {
-    const root = DOMEditor.resolveDocumentOrShadowRoot(editor);
-
-    if (root) return root;
-
-    throw new DOMResolutionError(
-      `Cannot resolve a DOM node from an editor node: ${formatDebugValue(editor)}`,
-      { details: { node: editor } }
-    );
-  },
-
   resolveDocumentOrShadowRoot: (editor) => {
     const el = DOMEditor.editable(editor);
 
@@ -1870,19 +1714,6 @@ const DOMEditorImpl: DOMEditorInterface = {
     }
 
     return el.ownerDocument;
-  },
-
-  assertEventRange: (editor, event) => {
-    const range = DOMEditor.resolveEventRange(editor, event);
-
-    if (!range) {
-      throw new DOMResolutionError(
-        `Cannot resolve an editor range from a DOM event: ${event}`,
-        { details: { event } }
-      );
-    }
-
-    return range;
   },
 
   resolveEventRange: (editor, event) => {
@@ -1954,25 +1785,6 @@ const DOMEditorImpl: DOMEditorInterface = {
     const point = resolvePointNearCoordinates(editor, target, x, y);
 
     return point ? editorRange(editor, point) : null;
-  },
-
-  findKey: (editor, node) => {
-    const nodeKey = editor.key(node);
-
-    return getOrCreateDOMNodeKey(editor, nodeKey, node);
-  },
-
-  assertPath: (editor, node) => {
-    const path = DOMEditor.resolvePath(editor, node);
-
-    if (path) {
-      return path;
-    }
-
-    throw new DOMResolutionError(
-      `Unable to find the path for an editor node: ${formatDebugValue(node)}`,
-      { details: { node } }
-    );
   },
 
   resolvePath: (editor, node) => resolvePliteNodePath(editor, node),
@@ -2254,13 +2066,8 @@ const DOMEditorImpl: DOMEditorInterface = {
     scheduleFocusSettle();
   },
 
-  getWindow: (editor) => {
-    const window = resolveLastEditorWindow(editor);
-    if (!window) {
-      throw new Error('Unable to find a host window element for this editor');
-    }
-    return window;
-  },
+  resolveWindow: (editor) =>
+    DOMEditorImpl.editable(editor)?.ownerDocument?.defaultView ?? null,
 
   hasDOMNode: (editor, target, options = {}) => {
     const { editable = false } = options;
@@ -2313,9 +2120,6 @@ const DOMEditorImpl: DOMEditorInterface = {
   hasEditableTarget: (editor, target): target is DOMNode =>
     isDOMNode(target) &&
     DOMEditor.hasDOMNode(editor, target, { editable: true }),
-
-  hasRange: (editor, { anchor, focus }) =>
-    hasPointPath(editor, anchor) && hasPointPath(editor, focus),
 
   hasSelectableTarget: (editor, target) =>
     DOMEditor.hasEditableTarget(editor, target) ||
@@ -2372,71 +2176,9 @@ const DOMEditorImpl: DOMEditorInterface = {
     return domNode ? cachePliteDOMNode(editor, node, domNode) : null;
   },
 
-  assertDOMNode: (editor, node) => {
-    const domNode = DOMEditor.resolveDOMNode(editor, node);
-
-    if (domNode) {
-      return domNode;
-    }
-
-    throw new DOMResolutionError(
-      `Cannot resolve a DOM node from an editor node: ${formatDebugValue(node)}`,
-      { details: { node } }
-    );
-  },
-
   resolveDOMPoint: (editor, point) => resolveDOMPointInRoot(editor, point),
 
-  assertDOMPoint: (editor, point) => {
-    const resolvedPoint = editorVoid(editor, { at: point })
-      ? { path: point.path, offset: 0 }
-      : point;
-    const domPoint = DOMEditor.resolveDOMPoint(editor, point);
-
-    if (domPoint) {
-      return domPoint;
-    }
-
-    const entry = editor.read((state) => state.nodes.get(resolvedPoint.path));
-
-    if (entry) {
-      const [node] = entry;
-      const domNode =
-        DOMEditor.resolveDOMNode(editor, node) ??
-        findMountedDOMNodeByPath(editor, resolvedPoint.path);
-
-      if (!domNode) {
-        throw new DOMResolutionError(
-          `Cannot resolve a DOM node from an editor node: ${formatDebugValue(
-            node
-          )}`,
-          { details: { node, point: resolvedPoint } }
-        );
-      }
-    }
-
-    throw new DOMResolutionError(
-      `Cannot resolve a DOM point from an editor point: ${formatDebugValue(
-        resolvedPoint
-      )}`,
-      { details: { point: resolvedPoint } }
-    );
-  },
-
   resolveDOMRange: (editor, range) => resolveDOMRangeInRoot(editor, range),
-
-  assertDOMRange: (editor, range) => {
-    const domRange = DOMEditor.resolveDOMRange(editor, range);
-
-    if (domRange) {
-      return domRange;
-    }
-
-    throw new DOMResolutionError(
-      `Cannot resolve a DOM range from an editor range: ${formatDebugValue(range)}`,
-      { details: { range } }
-    );
-  },
 
   resolveRangeRect: (editor, range) => {
     const root = DOMEditor.resolveDOMNode(editor, editor);
@@ -2863,22 +2605,6 @@ const DOMEditorImpl: DOMEditorInterface = {
     return null;
   },
 
-  assertNode: (editor, domNode) => {
-    const node = DOMEditor.resolveNode(editor, domNode);
-
-    if (node) {
-      return node;
-    }
-
-    const domEl = isDOMElement(domNode) ? domNode : domNode.parentElement;
-    const domNodeLabel = domEl?.nodeName ?? domNode.nodeName;
-
-    throw new DOMResolutionError(
-      `Cannot resolve an editor node from DOM node: ${domNodeLabel}`,
-      { details: { domNode } }
-    );
-  },
-
   resolvePoint: (
     editor: DOMEditor<any>,
     domPoint: DOMPoint,
@@ -3213,21 +2939,6 @@ const DOMEditorImpl: DOMEditorInterface = {
     return point;
   },
 
-  assertPoint: (editor, domPoint, options) => {
-    const point = DOMEditor.resolvePoint(editor, domPoint, options);
-
-    if (point) {
-      return point;
-    }
-
-    const [domNode, offset] = domPoint;
-
-    throw new DOMResolutionError(
-      `Cannot resolve an editor point from DOM point: ${domNode.nodeName},${offset}`,
-      { details: { domPoint } }
-    );
-  },
-
   resolveRange: (
     editor: DOMEditor<any>,
     domRange: DOMRange | DOMStaticRange | DOMSelection,
@@ -3406,19 +3117,6 @@ const DOMEditorImpl: DOMEditorInterface = {
 
     return range;
   },
-
-  assertRange: (editor, domRange, options) => {
-    const range = DOMEditor.resolveRange(editor, domRange, options);
-
-    if (range) {
-      return range;
-    }
-
-    throw new DOMResolutionError(
-      'Cannot resolve an editor range from DOM range',
-      { details: { domRange } }
-    );
-  },
 };
 
 const reachView = (editor: EditorType) => resolveDOMReach(editor) ?? editor;
@@ -3593,12 +3291,8 @@ export const DOMEditor: DOMEditorInterface = {
 
     return view && DOMEditorImpl.editable(view, root);
   },
-  assertDocumentOrShadowRoot: (editor) =>
-    DOMEditorImpl.assertDocumentOrShadowRoot(reachView(editor)),
   resolveDocumentOrShadowRoot: (editor) =>
     DOMEditorImpl.resolveDocumentOrShadowRoot(reachView(editor)),
-  assertEventRange: (editor, event) =>
-    DOMEditorImpl.assertEventRange(editor, event),
   resolveEventRange: (editor, event) => {
     const view = reachNode(
       editor,
@@ -3610,17 +3304,14 @@ export const DOMEditor: DOMEditorInterface = {
       rangeFor(editor, view, DOMEditorImpl.resolveEventRange(view, event))
     );
   },
-  findKey: (editor, node) => DOMEditorImpl.findKey(editor, node),
-  assertPath: (editor, node) => DOMEditorImpl.assertPath(editor, node),
   focus: (editor, options) => {
     DOMEditorImpl.focus(reachView(editor), options);
   },
-  getWindow: (editor) => DOMEditorImpl.getWindow(reachView(editor)),
+  resolveWindow: (editor) => DOMEditorImpl.resolveWindow(reachView(editor)),
   hasDOMNode: (editor, target, options) =>
     DOMEditorImpl.hasDOMNode(reachTarget(editor, target), target, options),
   hasEditableTarget: (editor, target): target is DOMNode =>
     DOMEditorImpl.hasEditableTarget(reachTarget(editor, target), target),
-  hasRange: DOMEditorImpl.hasRange,
   hasSelectableTarget: (editor, target) =>
     DOMEditorImpl.hasSelectableTarget(reachTarget(editor, target), target),
   hasTarget: (editor, target): target is DOMNode =>
@@ -3683,16 +3374,6 @@ export const DOMEditor: DOMEditorInterface = {
     );
   },
   resolveRange: DOMEditorImpl.resolveRange,
-  assertDOMNode: (editor, node) => DOMEditorImpl.assertDOMNode(editor, node),
-  assertDOMPoint: (editor, point) =>
-    DOMEditorImpl.assertDOMPoint(editor, point),
-  assertDOMRange: (editor, range) =>
-    DOMEditorImpl.assertDOMRange(editor, range),
-  assertNode: (editor, domNode) => DOMEditorImpl.assertNode(editor, domNode),
-  assertPoint: (editor, domPoint, options) =>
-    DOMEditorImpl.assertPoint(editor, domPoint, options),
-  assertRange: (editor, domRange, options) =>
-    DOMEditorImpl.assertRange(editor, domRange, options),
 };
 
 /** Check whether a mutation originates from an editable editor element. */
@@ -3706,7 +3387,11 @@ export const isTrackedMutation = (
     return false;
   }
 
-  const { document } = DOMEditor.getWindow(editor);
+  const window = DOMEditor.resolveWindow(editor);
+  if (!window) {
+    return false;
+  }
+  const { document } = window;
   if (containsShadowAware(document, target)) {
     return DOMEditor.hasDOMNode(editor, target, { editable: true });
   }
@@ -3872,21 +3557,15 @@ export const createDOMEditorCapability = <
       DOMEditor.deselect(editor);
     },
     editable: (root) => DOMEditor.editable(editor, root),
-    assertDocumentOrShadowRoot: () =>
-      DOMEditor.assertDocumentOrShadowRoot(editor),
     resolveDocumentOrShadowRoot: () =>
       DOMEditor.resolveDocumentOrShadowRoot(editor),
-    assertEventRange: (event) => DOMEditor.assertEventRange(editor, event),
-    findKey: (node) => DOMEditor.findKey(editor, node),
-    assertPath: (node) => DOMEditor.assertPath(editor, node),
     focus: (options) => {
       DOMEditor.focus(editor, options);
     },
-    getWindow: () => DOMEditor.getWindow(editor),
+    resolveWindow: () => DOMEditor.resolveWindow(editor),
     hasDOMNode: (target, options) =>
       DOMEditor.hasDOMNode(editor, target, options),
     hasEditableTarget: (target) => DOMEditor.hasEditableTarget(editor, target),
-    hasRange: (range) => DOMEditor.hasRange(editor, range),
     hasSelectableTarget: (target) =>
       DOMEditor.hasSelectableTarget(editor, target),
     hasTarget: (target) => DOMEditor.hasTarget(editor, target),
@@ -3968,14 +3647,12 @@ export const createDOMEditorCapability = <
     }),
     isComposing: () => DOMEditor.isComposing(editor),
     isFocused: () => DOMEditor.isFocused(editor),
-    isReadOnly: () => DOMEditor.isReadOnly(editor),
     isTargetInsideNonReadonlyVoid: (target) =>
       DOMEditor.isTargetInsideNonReadonlyVoid(editor, target),
     resolveDOMNode: (node) => DOMEditor.resolveDOMNode(editor, node),
     resolveDOMPoint: paintedPoint,
     resolveDOMRange: paintedRange,
     resolveEventRange: (event) => DOMEditor.resolveEventRange(editor, event),
-    resolvePath: (node) => DOMEditor.resolvePath(editor, node),
     resolveRangeRect: (range) => DOMEditor.resolveRangeRect(editor, range),
     resolveVisualPoint,
     root: () => DOMEditor.root(editor),
@@ -3993,14 +3670,6 @@ export const createDOMEditorCapability = <
       DOMEditor.resolvePoint(editor, domPoint, options),
     resolveRange: (domRange, options) =>
       DOMEditor.resolveRange(editor, domRange, options),
-    assertDOMNode: (node) => DOMEditor.assertDOMNode(editor, node),
-    assertDOMPoint: (point) => paintedPoint(point) ?? throwUnresolved(point),
-    assertDOMRange: (range) => paintedRange(range) ?? throwUnresolved(range),
-    assertNode: (domNode) => DOMEditor.assertNode(editor, domNode),
-    assertPoint: (domPoint, options) =>
-      DOMEditor.assertPoint(editor, domPoint, options),
-    assertRange: (domRange, options) =>
-      DOMEditor.assertRange(editor, domRange, options),
   };
 
   return Object.freeze(capability);

@@ -91,29 +91,16 @@ export const PLITE_TO_PLATE_SYMBOL_RENAMES: Readonly<
  * Excludes `androidPendingDiffs` and `androidScheduleFlush` (not on `editor.api.dom`).
  */
 export const SAFE_DOM_EDITOR_METHODS = new Set([
-  'assertDOMNode',
-  'assertDOMPoint',
-  'assertDOMRange',
-  'assertDocumentOrShadowRoot',
-  'assertEventRange',
-  'assertNode',
-  'assertPath',
-  'assertPoint',
-  'assertRange',
   'blur',
   'deselect',
   'editable',
-  'findKey',
   'focus',
-  'getWindow',
   'hasDOMNode',
   'hasEditableTarget',
-  'hasRange',
   'hasSelectableTarget',
   'hasTarget',
   'isComposing',
   'isFocused',
-  'isReadOnly',
   'isTargetInsideNonReadonlyVoid',
   'resolveDOMNode',
   'resolveDOMPoint',
@@ -121,10 +108,10 @@ export const SAFE_DOM_EDITOR_METHODS = new Set([
   'resolveDocumentOrShadowRoot',
   'resolveEventRange',
   'resolveNode',
-  'resolvePath',
   'resolvePoint',
   'resolveRange',
   'resolveRangeRect',
+  'resolveWindow',
   'root',
   'scroll',
   'scrollIntoView',
@@ -174,37 +161,25 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'AuthoredPlugin in platejs/authored is a runtime plugin value; use typeof AuthoredPlugin for its type.',
   'plitejs/dom#CAN_USE_DOM':
     'Check typeof window !== "undefined" directly instead of importing CAN_USE_DOM from plitejs/dom.',
-  'plitejs/dom#DOMCoverage':
-    'DOMCoverage is a Plite low-level DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageBoundary':
     'DOMCoverage types are Plite-only; use EditableDOMCoverageBoundaryProps from platejs/react.',
   'plitejs/dom#DOMCoverageBoundaryAnchor':
-    'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
-  'plitejs/dom#DOMCoverageBoundaryEdge':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageBoundaryState':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageCopyPolicy':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
-  'plitejs/dom#DOMCoverageMaterializeHandler':
-    'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageMaterializeRangeRole':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageMaterializeReason':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
-  'plitejs/dom#DOMCoverageMaterializeResult':
-    'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoveragePathRange':
-    'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
-  'plitejs/dom#DOMCoveragePointResult':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageReason':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageRuntimeRange':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMCoverageSelectionPolicy':
-    'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
-  'plitejs/dom#DOMCoverageSession':
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMEditorOptions':
     'Pass clipboardFormatKey directly on platejs/react createEditor/useCreateEditor options.',
@@ -216,8 +191,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'DOMSelectionPoints is a low-level Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#Hotkeys':
     'Use isHotkey from platejs/dom or plugin shortcuts instead of Hotkeys.',
-  'plitejs/dom#Key':
-    'Use keyboard event keys or isHotkey from platejs/dom instead of Key.',
   'plitejs/dom#StringDiff':
     'StringDiff is a Plite low-level DOM text-diff helper not re-exported by platejs/dom.',
   'plitejs/dom#TRIPLE_CLICK':
@@ -238,8 +211,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'getActiveElement is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#getDefaultView':
     'getDefaultView is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#getEditorDOMRoot':
-    'Use editor.api.dom.root() or useEditorRootElement instead of getEditorDOMRoot.',
   'plitejs/dom#getElements':
     'getElements is a Plite DOM marker helper not re-exported by platejs/dom.',
   'plitejs/dom#getNodeDataAttributeKeys':
@@ -274,8 +245,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'isString from plitejs/dom checks a DOM marker attribute; not re-exported by platejs/dom.',
   'plitejs/dom#isText':
     'isText from plitejs/dom checks a DOM marker attribute (not TextApi.isText); not re-exported by platejs/dom.',
-  'plitejs/dom#isTrackedMutation':
-    'isTrackedMutation is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#isVoid':
     'isVoid from plitejs/dom checks a DOM marker attribute; not re-exported by platejs/dom.',
   'plitejs/dom#keyToDataAttribute':

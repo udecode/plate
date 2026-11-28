@@ -1,6 +1,5 @@
 import React from 'react';
 
-import { getEditorDOMRoot } from '../../dom/plite-dom.internal';
 import {
   getCarriedCaretEditor,
   getEditorRuntimeOwner,
@@ -444,12 +443,11 @@ export function PlateMountedView({
   }, [editableRef, editor, model.containerRef]);
   const scope = useFixedScope(target);
   React.useLayoutEffect(() => {
-    const root = getEditorDOMRoot(editor);
-    if (!root) return undefined;
+    if (!element) return undefined;
     const release = area?.hold(target);
     // A focus inside a portal from outside the Editable reaches only this
     // native listener.
-    const removeFocus = trackEditableFocus(root, () =>
+    const removeFocus = trackEditableFocus(element, () =>
       markRootViewInteraction(editor)
     );
     return () => {

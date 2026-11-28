@@ -1927,91 +1927,6 @@ const noBrandedValue = {
   },
 };
 
-const STRICT_DOM_LOOKUP_RESOLVERS = {
-  assertDOMNode:
-    'resolveDOMNode(node), or editable() for the editor root, and handle null',
-  assertDOMPoint: 'resolveDOMPoint(point) and handle null',
-  assertDOMRange: 'resolveDOMRange(range) and handle null',
-  assertDocumentOrShadowRoot: 'resolveDocumentOrShadowRoot() and handle null',
-  assertEventRange: 'resolveEventRange(event) and handle null',
-  assertNode: 'resolveNode(domNode) and handle null',
-  assertPath: 'resolvePath(node) and handle null',
-  assertPoint: 'resolvePoint(domPoint, options) and handle null',
-  assertRange: 'resolveRange(domRange, options) and handle null',
-  findKey:
-    'resolveDOMNode(node) when it needs the DOM node, or editor.key(path) when it needs the node key, and handle null',
-};
-
-const isStrictLookup = (name) =>
-  Object.hasOwn(STRICT_DOM_LOOKUP_RESOLVERS, name ?? '');
-
-const staticKeyName = (key, computed) => {
-  if (!computed) return key.name ?? key.value;
-  if (typeof key.value === 'string') return key.value;
-  return key.type === 'TemplateLiteral' && key.expressions.length === 0
-    ? key.quasis[0].value.cooked
-    : null;
-};
-
-const staticPropertyName = (property) =>
-  property.type === 'Property'
-    ? staticKeyName(property.key, property.computed)
-    : null;
-
-const strictNamedForwarderCallee = (property) => {
-  const body = isFunction(property.value) ? property.value.body : null;
-  return isStrictLookup(staticPropertyName(property)) &&
-    body?.type === 'CallExpression'
-    ? body.callee
-    : null;
-};
-
-const noStrictDOMLookup = {
-  create(context) {
-    const forwarders = new Set();
-    const report = (node, name) =>
-      context.report({
-        data: { resolver: STRICT_DOM_LOOKUP_RESOLVERS[name] },
-        messageId: 'strict',
-        node,
-      });
-
-    return {
-      CallExpression(node) {
-        const { callee } = node;
-        if (callee.type === 'Identifier' && isStrictLookup(callee.name)) {
-          report(callee, callee.name);
-        }
-      },
-      MemberExpression(node) {
-        const name = staticKeyName(node.property, node.computed);
-        if (isStrictLookup(name) && !forwarders.has(node)) report(node, name);
-      },
-      ObjectPattern(node) {
-        for (const property of node.properties) {
-          const name = staticPropertyName(property);
-          if (isStrictLookup(name)) report(property, name);
-        }
-      },
-      Property(node) {
-        const callee = strictNamedForwarderCallee(node);
-        if (callee) forwarders.add(callee);
-      },
-    };
-  },
-  meta: {
-    docs: {
-      description:
-        'Plite and Plate runtime code reads the DOM through a lookup that returns null, never a strict one that throws.',
-    },
-    messages: {
-      strict:
-        'Plite and Plate runtime code never calls a strict DOM lookup, which throws while DOM is missing. Use {{resolver}}.',
-    },
-    type: 'problem',
-  },
-};
-
 const EDITABLE_DIR = 'packages/plitejs/src/react/editable/';
 
 const TEST_PATH = /\.(?:spec|test)\.|\/__tests__\//u;
@@ -2030,16 +1945,13 @@ const SELF_REGISTRATION_WRITES = new Set(['delete', 'set']);
 const VIEW_WIDE_MEMBERS = new Set([
   'deselect',
   'editable',
-  'getWindow',
   'resolveDocumentOrShadowRoot',
+  'resolveWindow',
   'root',
   'scroll',
 ]);
 
-const VIEW_WIDE_WHEN_NODE_IS_EDITOR = new Set([
-  'assertDOMNode',
-  'resolveDOMNode',
-]);
+const VIEW_WIDE_WHEN_NODE_IS_EDITOR = new Set(['resolveDOMNode']);
 
 const propertyName = ({ computed, property }) => {
   if (!computed) return property.name;
@@ -2453,6 +2365,14 @@ const catchesOwnFailure = (fn, forbids) => {
   );
 };
 
+const staticKeyName = (key, computed) => {
+  if (!computed) return key.name ?? key.value;
+  if (typeof key.value === 'string') return key.value;
+  return key.type === 'TemplateLiteral' && key.expressions.length === 0
+    ? key.quasis[0].value.cooked
+    : null;
+};
+
 const definitionsByName = (program) => {
   const definitions = new Map();
   const add = (name, owner, fn) => {
@@ -2624,7 +2544,6 @@ export default {
       'no-source-text-test',
       noSourceTextTest
     ),
-    'no-strict-dom-lookup': noStrictDOMLookup,
     'no-structural-mark-copy': withBaseline(
       'no-structural-mark-copy',
       noStructuralMarkCopy

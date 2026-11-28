@@ -234,14 +234,15 @@ export const useEditableRootGlobalLifecycle = ({
   const { domPhaseScheduler, editor, rootRef, state } = runtime;
 
   useIsomorphicLayoutEffect(() => {
-    const window =
-      rootRef.current?.ownerDocument.defaultView ??
-      ReactEditor.getWindow(editor);
+    const targetDocument =
+      rootRef.current?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+    if (!targetDocument) return undefined;
     const detachGlobalDragLifecycleListeners =
       attachEditableGlobalDragLifecycleListeners({
         editor,
         state,
-        targetDocument: window.document,
+        targetDocument,
       });
     const detachOutsideFocusBoundaryListener =
       attachEditableOutsideFocusBoundaryListener({
@@ -253,7 +254,7 @@ export const useEditableRootGlobalLifecycle = ({
         state,
         subscribeRootChange: (listener) =>
           runtime.subscribeRootChange(listener),
-        targetDocument: window.document,
+        targetDocument,
       });
 
     return runtime.installDisposable('global-listeners', () => {

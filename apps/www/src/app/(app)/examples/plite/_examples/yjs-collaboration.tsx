@@ -705,7 +705,7 @@ const syncPeerSelectionAfterHistory = (
 };
 
 const syncSelectionFromDom = (editor: YjsEditor) => {
-  const selection = editor.api.dom.getWindow().getSelection();
+  const selection = editor.api.dom.resolveWindow()?.getSelection();
 
   if (!selection || selection.rangeCount === 0) {
     return;

@@ -409,8 +409,6 @@
     "test:partition:proof": {
       "cache": true,
       "dependsOn": [
-        "platejs#source-hash:partition:proxies",
-        "platejs#source-hash:partition:react",
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:playwright",
@@ -426,7 +424,6 @@
         "$TURBO_ROOT$/config/plite-test-jsx.js",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
         "$TURBO_ROOT$/packages/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/bunTestSetup.ts",

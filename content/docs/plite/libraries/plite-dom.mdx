@@ -21,21 +21,15 @@ Use direct public imports from `plitejs/dom` for framework integration
 code that needs DOM bridge helpers without React.
 
 ```ts
-import { DOMCoverage, Hotkeys, isDOMNode } from "plitejs/dom";
+import { Hotkeys, isDOMNode } from "plitejs/dom";
 ```
 
 ## Public utility groups
 
 `dom()` installs the DOM bridge plugin on a core editor.
-`DOMResolutionError` is the thrown error type for failed assert-style DOM
-resolution.
 
-`DOMCoverage.create(editor)` creates a view-local session for hidden, external,
-and virtualized same-root coverage metadata.
-
-`Hotkeys`, `isHotkey`, and `Key` cover keyboard matching and keyboard names.
-`TRIPLE_CLICK` is the click count Plite uses for block-level triple-click
-handling.
+`Hotkeys` and `isHotkey` cover keyboard matching. `TRIPLE_CLICK` is the click
+count Plite uses for block-level triple-click handling.
 
 A single digit bound with Command, or with Control and no Alt or AltGr,
 matches that digit's key on a US layout. Shift or the layout can change the
@@ -45,9 +39,9 @@ the key types that digit, so Option, Alt or AltGr with a digit still types its
 character. To bind a key by its position whatever it types, write its code,
 such as `alt+digit5`.
 
-Framework adapters can use `getEditorDOMRoot`, `createCompiledHotkeyMatcher`,
-`isGeckoDOMHost`, and `usesAppleDOMHotkeys` for explicit host integration
-without importing private runtime modules.
+Framework adapters can use `createCompiledHotkeyMatcher`, `isGeckoDOMHost`, and
+`usesAppleDOMHotkeys` for explicit host integration without importing private
+runtime modules.
 
 `ariaKeyShortcuts(hotkey, { platform })` turns a hotkey into the value of the
 `aria-keyshortcuts` attribute. It names only combos the matcher matches on a
@@ -70,7 +64,7 @@ punctuation key, write its code, such as `mod+alt+digit1` or `mod+alt+keyi`.
 
 DOM utilities include shadow-aware traversal, active element/window/selection
 lookups, DOM type guards, DOM point normalization, plain-text paste detection,
-tracked mutation detection, and DOM order checks:
+and DOM order checks:
 
 ```ts
 import {
@@ -86,7 +80,6 @@ import {
   isDOMNode,
   isDOMSelection,
   isDOMText,
-  isTrackedMutation,
   normalizeDOMPoint,
 } from "plitejs/dom";
 ```
@@ -241,9 +234,9 @@ spans and inline styles stay, except the style a decoration paints on the text.
 DOM bridge types include `DOMApi`, `DOMClipboardApi`, `DOMEditorOptions`,
 `ScrollIntoViewOptions`, and `ScrollIntoViewTarget`.
 
-DOM coverage types include `DOMCoverageSession`, `DOMCoverageBoundary`,
-`DOMCoverageSelectionPolicy`, and `DOMCoveragePointResult`. Use these when a
-framework layer needs to describe hidden or virtualized same-root content.
+DOM coverage types include `DOMCoverageBoundary`, `DOMCoverageSelectionPolicy`,
+`DOMCoverageCopyPolicy`, and `DOMCoverageReason`. Use these when a framework
+layer needs to describe hidden or virtualized same-root content.
 
 DOM primitive type names include `DOMNode`, `DOMElement`, `DOMText`, `DOMPoint`,
 `DOMRange`, `DOMStaticRange`, and `DOMSelection`.
@@ -264,37 +257,11 @@ to explicit policies instead of assuming every document node is mounted.
 React applications configure coverage through
 [`slots.contentBoundary`](./plite-react/dom-coverage-boundaries) or
 [`slots.externalText`](./plite-react/external-text). Each `EditorContent` owns its
-session and releases it on unmount.
+coverage session and releases it on unmount.
 
-Framework integrations create one session per mounted view:
-
-```ts
-import { DOMCoverage } from "plitejs/dom";
-
-const coverage = DOMCoverage.create(editor);
-const dispose = coverage.registerBoundary(boundary);
-
-dispose();
-coverage.destroy();
-```
-
-Call query, conversion, and materialization methods on that session.
-`getBoundaryForPoint(point)` returns the boundary that hides a point, or
-`null`. `getBoundariesForRange(range)` returns every boundary a range crosses,
-or an empty array. Read DOM coordinates through `editor.api.dom.resolveDOMPoint`
-and `resolveDOMRange` on the same editor. The `dom()` plugin installs them. They
-return `null` when an endpoint has no DOM or while the page's text differs from
-the editor's. A range whose endpoints are mounted still resolves when it crosses
-hidden content, so check its boundaries first:
-
-```ts
-const boundaries = coverage.getBoundariesForRange(range);
-const domRange =
-  boundaries.length > 0 ? null : editor.api.dom.resolveDOMRange(range);
-```
-
-Do not share registrations between views of the same editor. A registration's
-disposer cannot remove a later replacement with the same boundary id.
+Read DOM coordinates through `editor.api.dom.resolveDOMPoint` and
+`resolveDOMRange`. The `dom()` plugin installs them. They return `null` when an
+endpoint has no DOM or while the page's text differs from the editor's.
 
 ## Internal subpath
 

@@ -4,7 +4,6 @@ export {
   domCommands,
   createCompiledHotkeyMatcher,
   dom,
-  getEditorDOMRoot,
   getSelection,
   dataTransferFormats,
   isGeckoDOMHost,

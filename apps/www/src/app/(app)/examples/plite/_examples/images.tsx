@@ -279,7 +279,7 @@ const Image = ({ element }: RenderVoidProps<ImageElement>) => {
           selected && focused && 'is-visible'
         )}
         onClick={() => {
-          const path = editor.api.dom.resolvePath(element);
+          const path = editor.read.nodes.path(element);
 
           if (!path) {
             return;

@@ -39,6 +39,8 @@ export {
   DOMEditor,
   getEditorDOMHostScrollElement,
   getOrCreateDOMNodeKey,
+  hasPointPath,
+  isTrackedMutation,
   setEditableRootReveal,
   setEditorDOMEditableElement,
   setEditorDOMRootElement,

@@ -871,7 +871,6 @@ function createPliteRuntimeIdentityConsumerSource() {
 }
 
 export const PLATE_DOM_EXPORTS = [
-  'DOMResolutionError',
   'ariaKeyShortcuts',
   'dataTransferFormats',
   'domCommands',

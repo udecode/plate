@@ -71,7 +71,7 @@ const nodeConstantRestriction = {
 };
 
 const editorWindowRestriction = {
-  property: 'getWindow',
+  property: 'resolveWindow',
   message:
     'This file runs before the first mount or headless. Read the window with resolveLastEditorWindow from packages/plitejs/src/dom/utils/weak-maps.ts and handle null, or use the ownerDocument of mounted DOM.',
 };
@@ -410,20 +410,6 @@ const config = defineConfig({
             ],
           },
         ],
-      },
-    },
-    {
-      files: [
-        'packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
-        'packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
-      ],
-      excludeFiles: [
-        'packages/*/src/**/*.spec.*',
-        'packages/*/src/**/*.test.*',
-        'packages/*/src/**/__tests__/**',
-      ],
-      rules: {
-        'plate/no-strict-dom-lookup': 'error',
       },
     },
     {

@@ -13,12 +13,7 @@
       "editor.api.dom?.root();"
     ],
     "packages/plitejs/src/react/editable/clipboard-input-strategy.ts": [
-      "clearDragSession(ReactEditor.getWindow(editor).document, editor);",
-      "const { document } = ReactEditor.getWindow(editor);",
-      "const root = editor.api.dom.root();",
-      "document: ReactEditor.getWindow(editor).document,",
-      "ReactEditor.getWindow(editor).document,",
-      "ReactEditor.getWindow(editor).document,"
+      "const root = editor.api.dom.root();"
     ],
     "packages/plitejs/src/react/editable/composition-state.ts": [
       "const domPhaseScheduler = getMountedEditableDOMRuntime(",
@@ -79,9 +74,6 @@
     "packages/plitejs/src/react/editable/mutation-history.ts": [
       "const picked = getMountedEditableDOMRuntime(editor);"
     ],
-    "packages/plitejs/src/react/editable/native-input-strategy.ts": [
-      "const window = ReactEditor.getWindow(editor);"
-    ],
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
       "const mountedElement = editor.api.dom.resolveDOMNode(editor);",
       "focusEditor.api.dom.editable()?.focus({ preventScroll: true });",
@@ -100,9 +92,6 @@
       "const editorElement = editor.api.dom.resolveDOMNode(editor);",
       "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);",
       "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);"
-    ],
-    "packages/plitejs/src/react/editable/runtime-root-lifecycle.ts": [
-      "ReactEditor.getWindow(editor);"
     ],
     "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",

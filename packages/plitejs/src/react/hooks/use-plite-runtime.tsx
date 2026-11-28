@@ -59,6 +59,7 @@ import type { ViewPresentation } from '../../core/view-presentation';
 import type { DOMApi } from '../../dom';
 import {
   createDOMEditorCapability,
+  DOMEditor,
   EDITOR_TO_ROOT_VIEW_EDITORS,
 } from '../../dom/internal';
 import {
@@ -160,7 +161,8 @@ const createReactApi = <V extends Value, TPlugins extends readonly unknown[]>(
   Object.freeze({
     isComposing: () => domApi.isComposing(),
     isFocused: () => domApi.isFocused(),
-    isReadOnly: () => editor.read.view.isReadOnly() || domApi.isReadOnly(),
+    isReadOnly: () =>
+      editor.read.view.isReadOnly() || DOMEditor.isReadOnly(editor),
     settleInput: () =>
       getMountedEditableDOMRuntime(editor)?.settleInput() ??
       !domApi.isComposing(),

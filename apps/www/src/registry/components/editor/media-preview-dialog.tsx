@@ -278,6 +278,10 @@ export function MediaPreviewDialog() {
 
   if (!isOpen) return null;
 
+  const win = editor.api.dom.resolveWindow();
+
+  if (!win) return null;
+
   // Portal to the body so no ancestor stacking context or overlay covers it.
   return createPortal(
     <div
@@ -394,7 +398,7 @@ export function MediaPreviewDialog() {
         </div>
       </div>
     </div>,
-    editor.api.dom.getWindow().document.body
+    win.document.body
   );
 }
 

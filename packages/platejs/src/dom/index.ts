@@ -3,7 +3,6 @@ export {
   domCommands,
   dataTransferFormats,
   isHotkey,
-  DOMResolutionError,
   usesAppleDOMHotkeys,
   writeDataTransferFragment,
 } from 'plitejs/dom';

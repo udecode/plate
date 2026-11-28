@@ -3,21 +3,15 @@
 export type {
   DOMCoverageBoundary,
   DOMCoverageBoundaryAnchor,
-  DOMCoverageBoundaryEdge,
   DOMCoverageBoundaryState,
   DOMCoverageCopyPolicy,
-  DOMCoverageMaterializeHandler,
   DOMCoverageMaterializeRangeRole,
   DOMCoverageMaterializeReason,
-  DOMCoverageMaterializeResult,
   DOMCoveragePathRange,
   DOMCoverageReason,
   DOMCoverageRuntimeRange,
   DOMCoverageSelectionPolicy,
-  DOMCoverageSession,
-  DOMCoveragePointResult,
 } from './plugin/dom-coverage';
-export { DOMCoverage } from './plugin/dom-coverage';
 export type {
   DOMDragStart,
   DOMDropEdge,
@@ -38,7 +32,6 @@ export type {
   ScrollMargin,
 } from './plugin/dom-editor';
 export type { DOMPlugin, DOMPluginTypes } from './plugin/with-dom';
-export { isTrackedMutation, DOMResolutionError } from './plugin/dom-editor';
 export type { DOMEditorOptions } from './plugin/with-dom';
 export { dom } from './plugin/with-dom';
 export type {
@@ -53,7 +46,6 @@ export {
   dataTransferFormats,
   writeDataTransferFragment,
 } from './plugin/data-transfer-format';
-export { getEditorDOMRoot } from './plugin/dom-root-runtime';
 export type {
   DataTransferSnapshot,
   DataTransferFormat,
@@ -117,7 +109,6 @@ export {
   createCompiledHotkeyMatcher,
 } from './utils/hotkey-match';
 
-export { Key } from './utils/key';
 export type { DOMSelectionPoints } from './utils/selection-writes';
 export {
   readDOMSelectionRange,

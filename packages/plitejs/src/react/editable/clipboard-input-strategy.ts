@@ -639,6 +639,14 @@ export const applyEditableCut = ({
   return clipboardResult({ command: null });
 };
 
+const dragEventDocument = (
+  event: Pick<DragEvent<HTMLDivElement>, 'currentTarget' | 'target'>
+): Document | null => {
+  if (isDOMNode(event.currentTarget)) return event.currentTarget.ownerDocument;
+  if (isDOMNode(event.target)) return event.target.ownerDocument;
+  return typeof document === 'undefined' ? null : document;
+};
+
 export const applyEditableDragEnd = ({
   editor,
   event,
@@ -664,7 +672,8 @@ export const applyEditableDragEnd = ({
     });
   }
 
-  clearDragSession(ReactEditor.getWindow(editor).document, editor);
+  const doc = dragEventDocument(event);
+  if (doc) clearDragSession(doc, editor);
   indicateDOMDropTarget(editor, null);
 };
 
@@ -727,10 +736,8 @@ export const applyEditableDragOver = ({
   state: EditableDragState;
   viewLines?: ViewLines | null;
 }): 'block' | boolean => {
-  const session = readDragSession(
-    ReactEditor.getWindow(editor).document,
-    event.dataTransfer
-  );
+  const doc = dragEventDocument(event);
+  const session = doc ? readDragSession(doc, event.dataTransfer) : null;
   // The editor's own drag is never external data for a handler to claim.
   const shouldHandleDragOver = shouldHandleEditorDragEvent({
     blockDrag: !!session?.draggedBlock,
@@ -752,12 +759,7 @@ export const applyEditableDragOver = ({
       input,
       session.source.kind === 'nodes' ? session.source.keys : []
     );
-    followDOMDropTargetOnScroll(
-      editor,
-      event.currentTarget.ownerDocument,
-      session,
-      input
-    );
+    if (doc) followDOMDropTargetOnScroll(editor, doc, session, input);
     // Always preventDefault for block drags to suppress the native text cursor,
     // even when no valid drop target is found.
     event.preventDefault();
@@ -845,12 +847,8 @@ export const applyEditableDragStart = ({
       handler: onDragStart,
     })
   ) {
-    if (
-      isDragSessionClaimed(
-        ReactEditor.getWindow(editor).document,
-        event.dataTransfer
-      )
-    ) {
+    const doc = dragEventDocument(event);
+    if (doc && isDragSessionClaimed(doc, event.dataTransfer)) {
       state.draggedBlock = true;
       state.draggedRange = null;
       state.isDraggingInternally = true;
@@ -908,7 +906,10 @@ export const applyEditableDragStart = ({
     const blockKey =
       voidEntry && draggedBlock ? editor.key(voidEntry[1]) : null;
 
-    if (blockKey || (draggedRange && RangeApi.isExpanded(draggedRange))) {
+    if (
+      doc &&
+      (blockKey || (draggedRange && RangeApi.isExpanded(draggedRange)))
+    ) {
       const voidHost =
         blockKey && voidEntry
           ? editor.api.dom.resolveDOMNode(voidEntry[0])
@@ -917,7 +918,7 @@ export const applyEditableDragStart = ({
       beginDragSession({
         copyOnly: false,
         dataTransfer: event.dataTransfer,
-        document: ReactEditor.getWindow(editor).document,
+        document: doc,
         draggedBlock,
         hosts: voidHost ? [voidHost] : [],
         source: blockKey
@@ -1045,8 +1046,8 @@ export const applyEditableDrop = ({
     return clipboardResult({ command: null });
   }
 
-  const { document } = ReactEditor.getWindow(editor);
-  const activeSession = readDragSession(document, event.dataTransfer);
+  const doc = dragEventDocument(event);
+  const activeSession = doc ? readDragSession(doc, event.dataTransfer) : null;
 
   if (
     !readOnly &&
@@ -1058,10 +1059,12 @@ export const applyEditableDrop = ({
     })
   ) {
     event.preventDefault();
-    const session = takeDragSession({
-      dataTransfer: event.dataTransfer,
-      document,
-    });
+    const session = doc
+      ? takeDragSession({
+          dataTransfer: event.dataTransfer,
+          document: doc,
+        })
+      : null;
 
     if (session === 'consumed') return clipboardResult({ command: null });
     if (session) {
