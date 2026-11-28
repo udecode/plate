@@ -17,7 +17,7 @@ docs:
 ## Features
 
 - Removes every text style inside the selection, such as bold, color and highlight, in one undo step.
-- Resets alignment, line height, text indent and indent on blocks the selection fully covers.
+- Resets alignment, line height, and indent on blocks the selection fully covers.
 - Keeps list depth, heading levels, links, comments and suggestions.
 - At a caret, clears the styles the next typed text would get.
 - `Mod+\` shortcut and a bound `editor.update.formatting.clear` method.
@@ -140,7 +140,7 @@ export const ShadePlugin = definePlugin("shade", {
 });
 ```
 
-The line height, text align, text indent and indent plugins contribute their keys this way. The list plugin keeps `indent` on list items.
+The line height, text align, and indent plugins contribute their keys this way. The list plugin keeps `indent` on list items.
 
 ## Ownership
 

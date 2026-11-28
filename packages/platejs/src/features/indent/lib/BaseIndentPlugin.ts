@@ -256,22 +256,27 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
         const key = tx.key(node);
 
-        if (!key || hasNonWritableBlock(editor, path, root)) continue;
+        if (
+          !key ||
+          hasNonWritableBlock(editor, path, root, { descendants: true })
+        ) {
+          continue;
+        }
 
         const currentIndent = Number(
           tx.schema.getProperty(node, pluginSchema.properties.indent) ?? 0
         );
 
         if (normalizedMax !== null && normalizedMax <= 0) {
-          if (currentIndent > 0) {
+          if (currentIndent > 0 && !isInListFamily(tx, path)) {
             genericWrites.push({ key, nextIndent: 0 });
           }
           continue;
         }
         if (
           offset > 0 &&
-          normalizedMax !== null &&
-          currentIndent >= normalizedMax
+          ((normalizedMax !== null && currentIndent >= normalizedMax) ||
+            currentIndent >= Number.MAX_SAFE_INTEGER)
         ) {
           continue;
         }
@@ -317,7 +322,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         tx.view.root(),
         tx.selection()
       );
-      let changed = false;
+      const keysToClear: NodeKey[] = [];
 
       for (const [node, path] of entries) {
         if (!ElementApi.isElement(node)) continue;
@@ -326,7 +331,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
         if (
           !key ||
-          hasNonWritableBlock(editor, path, root) ||
+          hasNonWritableBlock(editor, path, root, { descendants: true }) ||
           isInListFamily(tx, path)
         ) {
           continue;
@@ -338,11 +343,16 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           continue;
         }
 
-        tx.nodes.unset('indent', { at: key });
-        changed = true;
+        keysToClear.push(key);
       }
 
-      return changed;
+      if (keysToClear.length === 0) return false;
+
+      for (const key of keysToClear) {
+        tx.nodes.unset('indent', { at: key });
+      }
+
+      return true;
     };
 
     const set = (level: number, options: IndentChangeOptions = {}): boolean => {
@@ -351,6 +361,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
       const truncated = Math.trunc(level);
 
       if (truncated <= 0) return clear(options);
+      if (!Number.isSafeInteger(truncated)) return false;
 
       const { indentMax } = store.get();
       const clamped = clampToIndentMax(truncated, indentMax);
@@ -366,7 +377,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         tx.view.root(),
         tx.selection()
       );
-      let changed = false;
+      const keysToSet: NodeKey[] = [];
 
       for (const [node, path] of entries) {
         if (!ElementApi.isElement(node)) continue;
@@ -375,7 +386,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
         if (
           !key ||
-          hasNonWritableBlock(editor, path, root) ||
+          hasNonWritableBlock(editor, path, root, { descendants: true }) ||
           isInListFamily(tx, path)
         ) {
           continue;
@@ -388,11 +399,16 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
 
         if (currentIndent === clamped) continue;
 
-        tx.nodes.set({ indent: clamped }, { at: key });
-        changed = true;
+        keysToSet.push(key);
       }
 
-      return changed;
+      if (keysToSet.length === 0) return false;
+
+      for (const key of keysToSet) {
+        tx.nodes.set({ indent: clamped }, { at: key });
+      }
+
+      return true;
     };
 
     return {
@@ -576,7 +592,9 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           const max = Math.trunc(indentMax);
 
           if (max <= 0) {
-            tx.nodes.unset('indent', { at: path });
+            if (!isInListFamily(tx, path)) {
+              tx.nodes.unset('indent', { at: path });
+            }
           } else if (indent > max) {
             tx.nodes.set({ indent: max }, { at: path });
           }

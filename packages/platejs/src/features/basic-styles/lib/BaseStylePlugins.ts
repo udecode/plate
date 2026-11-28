@@ -6,6 +6,7 @@ import {
   PLUGINS,
   property,
   schema,
+  SelectionApi,
   target,
   type DefinitionOf,
   type Editor,
@@ -58,13 +59,20 @@ const blockStyleUpdate =
     ) => {
       const injectMatch = getInjectMatch(editor, plugin);
       const userMatch = options?.match;
+      const root = tx.view.root();
 
       return {
         ...options,
         match: (node: Node, path: Path) =>
           ElementApi.isElement(node) &&
           injectMatch(node, path) &&
-          !hasNonWritableAt(editor, path) &&
+          !hasNonWritableAt(
+            editor,
+            SelectionApi.nodes([path], {
+              mode: 'block',
+              ...(root ? { root } : {}),
+            })
+          ) &&
           (!userMatch || userMatch(node, path)),
       };
     };

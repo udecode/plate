@@ -26,10 +26,29 @@ import {
   transferVeto,
   txLocate,
 } from '../../../core';
-import { canPlaceBlocksAtPath, hasNonWritableAt } from '../../../facade';
+import {
+  canPlaceBlocksAtPath,
+  type EditorCommit,
+  getEditorAuthoredDocumentCapability,
+  getEditorCommitNode,
+  hasNonWritableAt,
+  MAIN_ROOT_KEY,
+  resolveLocationRoot,
+  withEditorUpdateRootScope,
+  withStoredAuthoredRead,
+} from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 
 const MAX_COLUMNS = 5;
+
+const STORED_STRUCK_GROUP_CHECKERS = new WeakMap<
+  Editor,
+  (
+    groupKey: NodeKey | null | undefined,
+    root: string | undefined,
+    isContent: (node: Node) => boolean
+  ) => boolean
+>();
 
 const isPositiveFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -59,6 +78,28 @@ const resolveRequestedWidths = (
 const normalizeWeight = (weight: number): number =>
   Math.abs(weight - 1) < 1e-9 ? 1 : weight;
 
+const meanWeight = (weights: readonly number[]): number => {
+  if (weights.length === 0) return 1;
+
+  let mean = 0;
+
+  for (let index = 0; index < weights.length; index += 1) {
+    mean += (weights[index] - mean) / (index + 1);
+  }
+
+  return isPositiveFiniteNumber(mean) ? mean : 1;
+};
+
+const hasNonContentNode = (
+  isContent: (node: Node) => boolean,
+  node: Node
+): boolean => {
+  if (!isContent(node)) return true;
+  if (!ElementApi.isElement(node)) return false;
+
+  return node.children.some((child) => hasNonContentNode(isContent, child));
+};
+
 const containsElementTypes = (
   node: Node,
   types: ReadonlySet<string>
@@ -72,8 +113,10 @@ const containsElementTypes = (
 const flattenColumnNodes = (
   nodes: readonly Descendant[],
   groupType: string,
-  columnType: string
-): Descendant[] => {
+  columnType: string,
+  insideColumn: boolean
+): { changed: boolean; nodes: Descendant[] } => {
+  let changed = false;
   const result: Descendant[] = [];
 
   for (const node of nodes) {
@@ -81,27 +124,42 @@ const flattenColumnNodes = (
       result.push(node);
       continue;
     }
-    if (node.type === groupType || node.type === columnType) {
-      result.push(...flattenColumnNodes(node.children, groupType, columnType));
-      continue;
-    }
-    if (containsElementTypes(node, new Set([groupType, columnType]))) {
-      result.push({
-        ...node,
-        children: flattenColumnNodes(node.children, groupType, columnType),
-      });
+    if (insideColumn && (node.type === groupType || node.type === columnType)) {
+      const inner = flattenColumnNodes(
+        node.children,
+        groupType,
+        columnType,
+        true
+      );
+
+      result.push(...inner.nodes);
+      changed = true;
       continue;
     }
 
-    result.push(node);
+    const nextInside = insideColumn || node.type === columnType;
+    const inner = flattenColumnNodes(
+      node.children,
+      groupType,
+      columnType,
+      nextInside
+    );
+
+    if (inner.changed) {
+      result.push({ ...node, children: inner.nodes });
+      changed = true;
+    } else {
+      result.push(node);
+    }
   }
 
-  return result;
+  return { changed, nodes: changed ? result : [...nodes] };
 };
 
 const hasLockedBlocks = (
   editor: Editor,
-  paths: ReadonlyArray<readonly number[]>
+  paths: ReadonlyArray<readonly number[]>,
+  root?: string
 ) => {
   const [first, ...rest] = paths;
 
@@ -114,7 +172,10 @@ const hasLockedBlocks = (
 
   return hasNonWritableAt(
     editor,
-    SelectionApi.nodes(targetPaths, { mode: 'block' })
+    SelectionApi.nodes(targetPaths, {
+      mode: 'block',
+      ...(root ? { root } : {}),
+    })
   );
 };
 
@@ -129,9 +190,18 @@ const isPathInsideColumn = (
       options?: { type: typeof BaseColumnItemPlugin }
     ) => unknown;
   },
-  location: Location | undefined
+  location: Location | NodeSelection | undefined
 ): boolean => {
   if (!location) return false;
+  if (SelectionApi.isNode(location)) {
+    return location.paths.some((path) => isPathInsideColumn(nodesApi, path));
+  }
+  if (RangeApi.isRange(location)) {
+    return (
+      isPathInsideColumn(nodesApi, location.anchor.path) ||
+      isPathInsideColumn(nodesApi, location.focus.path)
+    );
+  }
   if (nodesApi.above({ at: location, type: BaseColumnItemPlugin })) {
     return true;
   }
@@ -362,8 +432,83 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
     const getColumnType = () => editor.plugin(BaseColumnItemPlugin).schema.type;
     const getParagraphType = () =>
       editor.plugin(BaseParagraphPlugin).schema.type;
+    let latestCommit: EditorCommit | null = null;
+    let initialStruckGroupKeys: Set<NodeKey> | null = null;
+
+    const hasStoredStruckGroup = (
+      groupKey: NodeKey | null | undefined,
+      root: string | undefined,
+      isContent: (node: Node) => boolean
+    ): boolean => {
+      if (!groupKey) return false;
+      if (latestCommit) {
+        const storedGroup = getEditorCommitNode(
+          latestCommit,
+          groupKey,
+          root
+        )?.[0];
+
+        return Boolean(
+          storedGroup && hasNonContentNode(isContent, storedGroup)
+        );
+      }
+
+      return Boolean(initialStruckGroupKeys?.has(groupKey));
+    };
 
     return {
+      activate({ afterPublish, onCleanup }) {
+        const authored = getEditorAuthoredDocumentCapability(editor);
+
+        if (!authored) return;
+
+        // Scan after publish so initialValue, named roots, and AuthoredPlugin's
+        // content predicate are installed before the first commit.
+        afterPublish(() => {
+          latestCommit = editor.read.lastCommit();
+          if (latestCommit) return;
+
+          const keys = new Set<NodeKey>();
+
+          withStoredAuthoredRead(editor, () => {
+            const value = editor.read.value();
+
+            if (authored.pending(value) === 0) return;
+
+            const rootNames = [
+              MAIN_ROOT_KEY,
+              ...Object.keys(value.roots ?? {}),
+            ];
+
+            for (const rootName of rootNames) {
+              withEditorUpdateRootScope(editor, rootName, () => {
+                editor.read((state) => {
+                  for (const [group, path] of state.nodes.toArray({
+                    type: plugin,
+                  })) {
+                    if (hasNonContentNode(state.nodes.isContent, group)) {
+                      const key = state.key(path);
+
+                      if (key) keys.add(key);
+                    }
+                  }
+                });
+              });
+            }
+          });
+          if (keys.size > 0) initialStruckGroupKeys = keys;
+        });
+        STORED_STRUCK_GROUP_CHECKERS.set(editor, hasStoredStruckGroup);
+        const stopCommit = editor.subscribeCommit((commit) => {
+          latestCommit = commit;
+          initialStruckGroupKeys = null;
+        });
+
+        onCleanup(() => {
+          stopCommit();
+          STORED_STRUCK_GROUP_CHECKERS.delete(editor);
+        });
+      },
       contributions: [
         // Prevent nesting a column group inside any column via drag-and-drop or
         // wrap-shell side-drop landing.
@@ -387,8 +532,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
             return true;
           }
 
-          const wrapShell = (input as { wrap?: { shell?: Node } | null }).wrap
-            ?.shell;
+          const wrapShell = input.wrap?.shell;
 
           if (
             wrapShell &&
@@ -490,9 +634,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           const weights = contentColumns.map(({ child }) =>
             isPositiveFiniteNumber(child.width) ? child.width : 1
           );
-          const averageWeight =
-            weights.reduce((total, weight) => total + weight, 0) /
-            weights.length;
+          const averageWeight = meanWeight(weights);
 
           return {
             ancestor: 1,
@@ -502,9 +644,15 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           };
         }),
       ],
-      update: ({ tx }) => {
+      update: ({ editor: activeEditor, tx }) => {
         const columnType = getColumnType();
         const paragraphType = getParagraphType();
+        const root = tx.view.root();
+        const groupPathLocation = (path: Path) => ({
+          offset: 0,
+          path,
+          ...(root ? { root } : {}),
+        });
 
         const writeColumnWidth = (
           columnPath: readonly number[],
@@ -551,7 +699,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           const [{ children }, path] = columnGroup;
 
           if (!children.every((child) => ElementApi.isElement(child))) return;
-          if (hasNonWritableAt(editor, path)) return;
+          if (hasNonWritableAt(activeEditor, groupPathLocation(path))) return;
 
           // A column a pending suggestion deletes keeps its place and its width.
           const live = children.flatMap((column, index) =>
@@ -563,7 +711,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           const applyWidths = (indexes: readonly number[]) => {
             const lockedSet = new Set(
               indexes.filter((index) =>
-                hasNonWritableAt(editor, path.concat([index]))
+                hasLockedBlocks(activeEditor, [path.concat([index])], root)
               )
             );
             let lockedWeightSum = 0;
@@ -645,7 +793,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
             ...removed.map(({ index }) => path.concat([index])),
           ];
 
-          if (hasLockedBlocks(editor, affectedPaths)) return;
+          if (hasLockedBlocks(activeEditor, affectedPaths, root)) return;
 
           tx.nodes.replaceChildren(
             live
@@ -664,13 +812,13 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
         const getStoredGroupState = (
           at: NodeTarget<Element> | undefined
         ): { hasStruck: boolean; liveCount: number } | null => {
-          const target = at ?? editor.read.selection() ?? undefined;
+          const target = at ?? activeEditor.read.selection() ?? undefined;
 
           if (!target) return null;
 
           const groupEntry =
-            editor.read.nodes.get(target, { type: plugin }) ??
-            editor.read.nodes.above({ at: target, type: plugin });
+            activeEditor.read.nodes.get(target, { type: plugin }) ??
+            activeEditor.read.nodes.above({ at: target, type: plugin });
 
           if (!groupEntry || !ElementApi.isElement(groupEntry[0])) return null;
 
@@ -678,11 +826,14 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           let liveCount = 0;
 
           for (const child of children) {
-            if (editor.read.nodes.isContent(child)) liveCount += 1;
+            if (activeEditor.read.nodes.isContent(child)) liveCount += 1;
           }
 
           return {
-            hasStruck: liveCount < children.length,
+            hasStruck: hasNonContentNode(
+              activeEditor.read.nodes.isContent,
+              groupEntry[0]
+            ),
             liveCount,
           };
         };
@@ -698,14 +849,17 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
           const [group, groupPath] = groupEntry;
 
-          if (hasLockedBlocks(editor, [groupPath])) return false;
+          if (hasLockedBlocks(activeEditor, [groupPath], root)) return false;
 
           const groupKey = tx.key(groupPath);
 
           if (!groupKey) return false;
 
-          // Refuse to destroy pending-deleted columns in authored review.
-          if (!group.children.every((child) => tx.nodes.isContent(child))) {
+          // Refuse to destroy pending-deleted columns or descendants in authored review.
+          if (
+            hasNonContentNode(tx.nodes.isContent, group) ||
+            hasStoredStruckGroup(groupKey, root, tx.nodes.isContent)
+          ) {
             return false;
           }
 
@@ -748,21 +902,31 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
           if (!groupKey) return false;
 
-          if (group.children.length > 2) {
-            if (hasLockedBlocks(editor, [columnPath])) return false;
+          const liveColumnCount = group.children.filter(
+            tx.nodes.isContent
+          ).length;
+
+          if (liveColumnCount > 2) {
+            if (hasLockedBlocks(activeEditor, [columnPath], root)) return false;
 
             tx.nodes.remove({ at: columnPath });
 
             return true;
           }
 
-          // Physical 2-column group with no struck siblings: drop the targeted
-          // column and structurally unwrap the surviving column only when live.
+          // Physical 2-column group with no struck siblings or descendants: drop
+          // the targeted column and structurally unwrap the surviving column.
           const survivorIndex = colIndex === 0 ? 1 : 0;
           const survivor = group.children[survivorIndex];
 
-          if (!survivor || !tx.nodes.isContent(survivor)) return false;
-          if (hasLockedBlocks(editor, [groupPath])) return false;
+          if (
+            !survivor ||
+            hasNonContentNode(tx.nodes.isContent, group) ||
+            hasStoredStruckGroup(groupKey, root, tx.nodes.isContent)
+          ) {
+            return false;
+          }
+          if (hasLockedBlocks(activeEditor, [groupPath], root)) return false;
 
           tx.nodes.remove({ at: columnPath });
 
@@ -809,7 +973,9 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
           const [group] = groupEntry;
 
-          if (hasNonWritableAt(editor, groupPath)) return false;
+          if (hasNonWritableAt(activeEditor, groupPathLocation(groupPath))) {
+            return false;
+          }
 
           const contentColumns = group.children.filter(
             (child) =>
@@ -823,12 +989,11 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
           if (colIndex === undefined) return false;
 
-          const averageWeight =
-            contentColumns.reduce(
-              (sum, col) =>
-                sum + (isPositiveFiniteNumber(col.width) ? col.width : 1),
-              0
-            ) / Math.max(contentColumns.length, 1);
+          const averageWeight = meanWeight(
+            contentColumns.map((col) =>
+              isPositiveFiniteNumber(col.width) ? col.width : 1
+            )
+          );
 
           const insertIndex = side === 'before' ? colIndex : colIndex + 1;
 
@@ -896,9 +1061,8 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           }
 
           if (
-            hasNonWritableAt(editor, groupPath) ||
-            hasNonWritableAt(editor, leftPath) ||
-            hasNonWritableAt(editor, rightPath)
+            hasNonWritableAt(activeEditor, groupPathLocation(groupPath)) ||
+            hasLockedBlocks(activeEditor, [leftPath, rightPath], root)
           ) {
             return false;
           }
@@ -965,7 +1129,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           if (isInsertionInsideColumn(options)) return false;
 
           return applyBlockInsertion({
-            editor,
+            editor: activeEditor,
             insert: (insertOptions) => insertColumnGroup(input, insertOptions),
             matches: (block) => block.type === type,
             mode,
@@ -990,10 +1154,27 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
             return locateAt(0)(args, place);
           }, removeColumn),
-          resizeColumns: txLocate(
-            (args: [ResizeColumnsOptions]) => args,
-            resizeColumns
-          ),
+          resizeColumns: txLocate((args: [ResizeColumnsOptions], place) => {
+            const [options] = args;
+
+            if (options?.columns) {
+              const leftRoot = resolveLocationRoot(
+                activeEditor,
+                options.columns[0]
+              );
+              const rightRoot = resolveLocationRoot(
+                activeEditor,
+                options.columns[1]
+              );
+
+              if (leftRoot !== rightRoot) return null;
+
+              place.location(options.columns[0]);
+              place.location(options.columns[1]);
+            }
+
+            return args;
+          }, resizeColumns),
           setColumns: txLocate(locateAt(0), setColumns),
           toggle: txLocate(
             locateAt(0),
@@ -1030,9 +1211,15 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
                 return;
               }
 
-              // Refuse nesting inside a standalone column item.
-              if (isPathInsideColumn(tx.nodes, path)) return;
-              if (hasLockedBlocks(editor, [path])) return;
+              // Refuse nesting inside a standalone column or wrapping a subtree
+              // that already contains a column group or column.
+              if (
+                isPathInsideColumn(tx.nodes, path) ||
+                containsElementTypes(node, new Set([type, columnType]))
+              ) {
+                return;
+              }
+              if (hasLockedBlocks(activeEditor, [path], root)) return;
 
               const columnGroup = {
                 children: nextWidths.map((weight, index) =>
@@ -1087,8 +1274,8 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
     return {
       commands: ({ around, handle }) => [
-        // Prevent pasting a column group inside a column by flattening pasted
-        // column containers into their inner content blocks.
+        // Prevent pasting a column group inside a column (or pasting already
+        // nested column groups anywhere) by flattening inner column containers.
         around(editorCommands.replaceSlice, ({ input, next, state }) => {
           const { options, slice } = input;
           const target = options?.at;
@@ -1101,21 +1288,18 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
                   'children' in target
                 ? state.nodes.path(target)
                 : (target as Location | undefined);
-
-          if (!at || !isPathInsideColumn(state.nodes, at)) {
-            return next();
-          }
-
           const columnType = getColumnType();
-          const forbidden = new Set([type, columnType]);
+          const targetInsideColumn = Boolean(
+            at && isPathInsideColumn(state.nodes, at)
+          );
+          const { changed, nodes: flattened } = flattenColumnNodes(
+            slice.content,
+            type,
+            columnType,
+            targetInsideColumn
+          );
 
-          if (
-            !slice.content.some((node) => containsElementTypes(node, forbidden))
-          ) {
-            return next();
-          }
-
-          const flattened = flattenColumnNodes(slice.content, type, columnType);
+          if (!changed) return next();
 
           return next({
             ...input,
@@ -1187,14 +1371,31 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
           if (colIndex === undefined) return false;
 
+          const root = SelectionApi.root(selection) ?? state.view.root();
+          const groupKey = state.key(groupPath);
+          const hasStoredStruck = Boolean(
+            STORED_STRUCK_GROUP_CHECKERS.get(editor)?.(
+              groupKey,
+              root,
+              state.nodes.isContent
+            )
+          );
+          const liveColumnCount = group.children.filter(
+            state.nodes.isContent
+          ).length;
           const collapsingToUnwrap =
-            group.children.length === 2 &&
-            group.children.every(state.nodes.isContent);
+            liveColumnCount === 2 &&
+            !hasNonContentNode(state.nodes.isContent, group) &&
+            !hasStoredStruck;
+
+          if (liveColumnCount <= 2 && hasStoredStruck) {
+            return false;
+          }
 
           if (
             collapsingToUnwrap
-              ? hasLockedBlocks(editor, [groupPath])
-              : hasLockedBlocks(editor, [columnPath])
+              ? hasLockedBlocks(editor, [groupPath], root)
+              : hasLockedBlocks(editor, [columnPath], root)
           ) {
             return false;
           }
@@ -1202,15 +1403,26 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
           return state.transaction((tx) => {
             const siblingIndex = colIndex > 0 ? colIndex - 1 : colIndex + 1;
             const siblingPath = groupPath.concat([siblingIndex]);
+            const siblingNode = group.children[siblingIndex];
+            const survivingBlockCount = ElementApi.isElement(siblingNode)
+              ? siblingNode.children.filter(tx.nodes.isContent).length
+              : 1;
             const siblingKey = tx.key(siblingPath);
             const removed = tx.plugin(plugin).removeColumn({ at: columnPath });
 
             if (!removed) return;
 
             if (collapsingToUnwrap) {
+              const lastPromotedPath =
+                colIndex > 0 && survivingBlockCount > 1
+                  ? [
+                      ...PathApi.parent(groupPath),
+                      (groupPath.at(-1) ?? 0) + survivingBlockCount - 1,
+                    ]
+                  : groupPath;
               const point =
                 colIndex > 0
-                  ? tx.points.end(groupPath)
+                  ? tx.points.end(lastPromotedPath)
                   : tx.points.start(groupPath);
 
               if (point) tx.selection.set(point);

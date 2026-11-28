@@ -10,7 +10,13 @@ import {
   Trash2Icon,
   UngroupIcon,
 } from 'lucide-react';
-import { type Element, type NodeKey, type Path, PathApi } from 'platejs';
+import {
+  type Element,
+  ElementApi,
+  type NodeKey,
+  type Path,
+  PathApi,
+} from 'platejs';
 import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
 import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs/column/react';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -197,10 +203,12 @@ function ColumnDivider({
   });
   const drag = React.useRef<{
     left: HTMLElement;
+    leftKey: NodeKey;
     leftWeight: number;
     next: [number, number] | null;
     pairWidth: number;
     right: HTMLElement;
+    rightKey: NodeKey;
     rightWeight: number;
     rtl: boolean;
     startX: number;
@@ -208,9 +216,12 @@ function ColumnDivider({
   const leftWeight = weightOf(element);
   const total = leftWeight + partnerWeight;
 
-  const resize = (widths: [number, number]) => {
+  const resize = (
+    widths: [number, number],
+    columns: [NodeKey, NodeKey] = [editor.key(element), partner]
+  ) => {
     editor.plugin(BaseColumnGroupPlugin).update.resizeColumns({
-      columns: [editor.key(element), partner],
+      columns,
       widths,
     });
   };
@@ -230,14 +241,24 @@ function ColumnDivider({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
 
-    // React owns these variables; hand them back before the commit re-renders.
+    // React owns these variables; restore current document weights so an update
+    // that landed during the drag is not overwritten with stale pointer-down weights.
+    const liveLeft = editor.read.nodes.get(current.leftKey)?.[0];
+    const liveRight = editor.read.nodes.get(current.rightKey)?.[0];
+
     current.left.style.setProperty(
       '--column-weight',
-      String(current.leftWeight)
+      String(
+        ElementApi.isElement(liveLeft) ? weightOf(liveLeft) : current.leftWeight
+      )
     );
     current.right.style.setProperty(
       '--column-weight',
-      String(current.rightWeight)
+      String(
+        ElementApi.isElement(liveRight)
+          ? weightOf(liveRight)
+          : current.rightWeight
+      )
     );
 
     if (
@@ -246,7 +267,7 @@ function ColumnDivider({
       (current.next[0] !== current.leftWeight ||
         current.next[1] !== current.rightWeight)
     ) {
-      resize(current.next);
+      resize(current.next, [current.leftKey, current.rightKey]);
     }
   };
 
@@ -303,12 +324,14 @@ function ColumnDivider({
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = {
           left,
+          leftKey: editor.key(element),
           leftWeight,
           next: null,
           pairWidth:
             left.getBoundingClientRect().width +
             right.getBoundingClientRect().width,
           right,
+          rightKey: partner,
           rightWeight: partnerWeight,
           rtl: getComputedStyle(left).direction === 'rtl',
           startX: event.clientX,
@@ -322,9 +345,10 @@ function ColumnDivider({
 
         const deltaX =
           (event.clientX - current.startX) * (current.rtl ? -1 : 1);
+        const pairTotal = current.leftWeight + current.rightWeight;
         const next = splitPair(
-          total,
-          leftWeight / total + deltaX / current.pairWidth
+          pairTotal,
+          current.leftWeight / pairTotal + deltaX / current.pairWidth
         );
 
         current.next = next;

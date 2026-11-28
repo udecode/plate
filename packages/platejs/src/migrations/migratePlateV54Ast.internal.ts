@@ -435,7 +435,17 @@ export const migratePlateV54Ast = ({
         const columnCount = element.children.filter(
           (child) => ElementApi.isElement(child) && child.type === columnType
         ).length;
-        const fallbackWidth = 100 / Math.max(columnCount, 1);
+        const hasLegacyScale =
+          Array.isArray(layout) ||
+          element.children.some(
+            (child) =>
+              ElementApi.isElement(child) &&
+              child.type === columnType &&
+              typeof child.width === 'string'
+          );
+        const fallbackWidth = hasLegacyScale
+          ? 100 / Math.max(columnCount, 1)
+          : 1;
         const resolvedWidths = element.children.map((child, index) => {
           if (!ElementApi.isElement(child) || child.type !== columnType) {
             return undefined;
@@ -508,7 +518,8 @@ export const migratePlateV54Ast = ({
     if (
       columnType &&
       element.type === columnType &&
-      Object.hasOwn(element, 'width')
+      Object.hasOwn(element, 'width') &&
+      !(columnGroupType && context.ancestors[0] === columnGroupType)
     ) {
       const parsed = parseLegacyColumnWidth(properties().width);
 

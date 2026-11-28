@@ -47,8 +47,9 @@
     {
       "name": "align-demo",
       "files": [
-        "apps/www/src/registry/examples/demo.tsx",
-        "apps/www/src/registry/examples/values/align-value.tsx"
+        "apps/www/src/registry/examples/align-demo.tsx",
+        "apps/www/src/registry/examples/values/align-value.tsx",
+        "apps/www/src/registry/examples/values/cn/align-value.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []

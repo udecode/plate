@@ -700,18 +700,27 @@ export const demoExamples: Registry['items'] = (
       dependencies: ['@platejs/test'],
       description: 'Text alignment controls for blocks.',
       files: [
-        { path: 'examples/demo.tsx', type: 'registry:example' },
+        { path: 'examples/align-demo.tsx', type: 'registry:example' },
         {
           path: 'examples/values/align-value.tsx',
           type: 'registry:example',
         },
+        {
+          path: 'examples/values/cn/align-value.tsx',
+          type: 'registry:example',
+        },
       ],
+      meta: {
+        docs: [{ route: '/docs/text-align', title: 'Text Align' }],
+      },
       name: 'align-demo',
       registryDependencies: [
         '@plate/align',
+        '@plate/align-toolbar-button',
+        '@plate/basic-blocks',
+        '@plate/basic-marks',
         '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
+        '@plate/toolbar',
       ],
       type: 'registry:example',
     },
@@ -875,9 +884,13 @@ export const demoExamples: Registry['items'] = (
       dependencies: ['@platejs/test'],
       description: 'Column layout.',
       files: [
-        { path: 'examples/demo.tsx', type: 'registry:example' },
+        { path: 'examples/column-demo.tsx', type: 'registry:example' },
         {
           path: 'examples/values/column-value.tsx',
+          type: 'registry:example',
+        },
+        {
+          path: 'examples/values/cn/column-value.tsx',
           type: 'registry:example',
         },
       ],
@@ -891,10 +904,11 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'column-demo',
       registryDependencies: [
+        '@plate/basic-blocks',
+        '@plate/basic-marks',
         '@plate/column',
-        '@plate/editor',
-        '@plate/ai',
         '@plate/dnd',
+        '@plate/editor',
       ],
       type: 'registry:example',
     },
@@ -1568,28 +1582,29 @@ export const demoExamples: Registry['items'] = (
     },
     {
       dependencies: ['@platejs/test'],
-      //
-      //   description: 'Customize text indentation.',
-      //   docs: [
-      //     {
-      //       route: '/docs/indent',
-      //       title: 'Indent',
-      //     },
-      //   ],
-      // },
+      description: 'Indent and outdent blocks.',
       files: [
-        { path: 'examples/demo.tsx', type: 'registry:example' },
+        { path: 'examples/indent-demo.tsx', type: 'registry:example' },
         {
           path: 'examples/values/indent-value.tsx',
           type: 'registry:example',
         },
+        {
+          path: 'examples/values/cn/indent-value.tsx',
+          type: 'registry:example',
+        },
       ],
+      meta: {
+        docs: [{ route: '/docs/indent', title: 'Indent' }],
+      },
       name: 'indent-demo',
       registryDependencies: [
-        '@plate/list',
+        '@plate/basic-blocks',
+        '@plate/basic-marks',
         '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
+        '@plate/indent',
+        '@plate/indent-toolbar-button',
+        '@plate/toolbar',
       ],
       type: 'registry:example',
     },
@@ -1628,18 +1643,27 @@ export const demoExamples: Registry['items'] = (
       dependencies: ['@platejs/test'],
       description: 'Line height adjustment controls.',
       files: [
-        { path: 'examples/demo.tsx', type: 'registry:example' },
+        { path: 'examples/line-height-demo.tsx', type: 'registry:example' },
         {
           path: 'examples/values/line-height-value.tsx',
           type: 'registry:example',
         },
+        {
+          path: 'examples/values/cn/line-height-value.tsx',
+          type: 'registry:example',
+        },
       ],
+      meta: {
+        docs: [{ route: '/docs/line-height', title: 'Line Height' }],
+      },
       name: 'line-height-demo',
       registryDependencies: [
-        '@plate/line-height',
+        '@plate/basic-blocks',
+        '@plate/basic-marks',
         '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
+        '@plate/line-height',
+        '@plate/line-height-toolbar-button',
+        '@plate/toolbar',
       ],
       type: 'registry:example',
     },

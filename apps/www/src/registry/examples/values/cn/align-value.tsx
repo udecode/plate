@@ -7,15 +7,14 @@ jsx;
 
 export const alignValue: Value = (
   <fragment>
-    <hheading level={2} textAlign="right">
-      对齐
-    </hheading>
-    <hp textAlign="right">在块内对齐文本以创建视觉上吸引人且平衡的布局。</hp>
-    <hheading level={3} textAlign="center">
-      居中
-    </hheading>
+    <hheading level={2}>对齐</hheading>
+    <hp>
+      这段文字没有设置对齐，因此跟随文本方向。在工具栏中选择“默认”可以清除对齐。
+    </hp>
+    <hp textAlign="center">这段文字居中对齐。</hp>
+    <hp textAlign="right">这段文字右对齐。</hp>
     <hp textAlign="justify">
-      通过两端对齐块文本创建整洁和平衡的布局，提供专业和精致的外观。
+      这段文字两端对齐，每一行都会拉伸到块的整个宽度，让长段落的左右两侧都保持整齐的边缘。
     </hp>
   </fragment>
 );

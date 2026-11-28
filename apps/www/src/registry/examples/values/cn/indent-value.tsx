@@ -8,7 +8,8 @@ jsx;
 export const indentValue: Value = (
   <fragment>
     <hheading level={2}>缩进</hheading>
-    <hp indent={1}>轻松控制特定块的缩进，以突出显示重要信息并改善视觉结构。</hp>
-    <hp indent={2}>例如，这段文字看起来像是属于前一段的内容。</hp>
+    <hp>使用工具栏为选中的块增加或减少缩进。这段文字没有缩进。</hp>
+    <hp indent={1}>这段文字缩进一级。</hp>
+    <hp indent={2}>这段文字缩进两级，看起来像是上一段的一部分。</hp>
   </fragment>
 );

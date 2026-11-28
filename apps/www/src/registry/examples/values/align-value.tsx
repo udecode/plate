@@ -7,19 +7,16 @@ jsx;
 
 export const alignValue: Value = (
   <fragment>
-    <hheading level={2} textAlign="right">
-      Alignment
-    </hheading>
-    <hp textAlign="right">
-      Align text within blocks to create visually appealing and balanced
-      layouts.
+    <hheading level={2}>Alignment</hheading>
+    <hp>
+      This paragraph has no alignment, so it follows the text direction. Pick
+      Default in the toolbar to clear an alignment.
     </hp>
-    <hheading level={3} textAlign="center">
-      Center
-    </hheading>
+    <hp textAlign="center">This paragraph is centered.</hp>
+    <hp textAlign="right">This paragraph is aligned right.</hp>
     <hp textAlign="justify">
-      Create clean and balanced layouts by justifying block text, providing a
-      professional and polished look.
+      This paragraph is justified, so its lines stretch to fill the full width
+      of the block, giving long passages clean edges on both sides.
     </hp>
   </fragment>
 );

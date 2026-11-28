@@ -74,7 +74,9 @@ const ColumnItemDocx = (
     parent && 'children' in parent
       ? parent.children.filter(
           (child): child is typeof props.element =>
-            'type' in child && child.type === props.element.type
+            'type' in child &&
+            child.type === props.element.type &&
+            props.editor.read.nodes.isContent(child)
         )
       : [];
   const totalWeight = siblingColumns.reduce(

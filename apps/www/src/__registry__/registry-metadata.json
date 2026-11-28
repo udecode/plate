@@ -1,5 +1,5 @@
 {
-  "generation": "ae4903a542cdd02e80821fab886a7f1649b75c854d8518bcc851b1aae4c4e1a8",
+  "generation": "24bf112fb16e0b94066da1bc41800452938ba08dd26178d063eb8e8fc0b8da8a",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -6313,25 +6313,37 @@
           "description": "Text alignment controls for blocks.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/align-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/align-value.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/align-value.tsx",
+              "type": "registry:example"
             }
           ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/text-align",
+                "title": "Text Align"
+              }
+            ],
+            "registry": false
+          },
           "name": "align-demo",
           "registryDependencies": [
             "@plate/align",
+            "@plate/align-toolbar-button",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/toolbar"
           ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          "type": "registry:example"
         },
         {
           "dependencies": [
@@ -6541,11 +6553,15 @@
           "description": "Column layout.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/column-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/column-value.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/column-value.tsx",
               "type": "registry:example"
             }
           ],
@@ -6560,10 +6576,11 @@
           },
           "name": "column-demo",
           "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/column",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/dnd",
+            "@plate/editor"
           ],
           "type": "registry:example"
         },
@@ -7352,27 +7369,40 @@
           "dependencies": [
             "@platejs/test"
           ],
+          "description": "Indent and outdent blocks.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/indent-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/indent-value.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/indent-value.tsx",
+              "type": "registry:example"
             }
           ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/indent",
+                "title": "Indent"
+              }
+            ],
+            "registry": false
+          },
           "name": "indent-demo",
           "registryDependencies": [
-            "@plate/list",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/indent",
+            "@plate/indent-toolbar-button",
+            "@plate/toolbar"
           ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          "type": "registry:example"
         },
         {
           "dependencies": [
@@ -7418,25 +7448,37 @@
           "description": "Line height adjustment controls.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/line-height-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/line-height-value.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/line-height-value.tsx",
+              "type": "registry:example"
             }
           ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/line-height",
+                "title": "Line Height"
+              }
+            ],
+            "registry": false
+          },
           "name": "line-height-demo",
           "registryDependencies": [
-            "@plate/line-height",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/line-height",
+            "@plate/line-height-toolbar-button",
+            "@plate/toolbar"
           ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          "type": "registry:example"
         },
         {
           "dependencies": [
@@ -14432,25 +14474,37 @@
           "description": "Text alignment controls for blocks.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/align-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/align-value.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/align-value.tsx",
+              "type": "registry:example"
             }
           ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/text-align",
+                "title": "Text Align"
+              }
+            ],
+            "registry": false
+          },
           "name": "align-demo",
           "registryDependencies": [
             "@plate/align",
+            "@plate/align-toolbar-button",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/toolbar"
           ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          "type": "registry:example"
         },
         {
           "dependencies": [
@@ -14660,11 +14714,15 @@
           "description": "Column layout.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/column-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/column-value.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/column-value.tsx",
               "type": "registry:example"
             }
           ],
@@ -14679,10 +14737,11 @@
           },
           "name": "column-demo",
           "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/column",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/dnd",
+            "@plate/editor"
           ],
           "type": "registry:example"
         },
@@ -15471,27 +15530,40 @@
           "dependencies": [
             "@platejs/test"
           ],
+          "description": "Indent and outdent blocks.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/indent-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/indent-value.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/indent-value.tsx",
+              "type": "registry:example"
             }
           ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/indent",
+                "title": "Indent"
+              }
+            ],
+            "registry": false
+          },
           "name": "indent-demo",
           "registryDependencies": [
-            "@plate/list",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/indent",
+            "@plate/indent-toolbar-button",
+            "@plate/toolbar"
           ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          "type": "registry:example"
         },
         {
           "dependencies": [
@@ -15537,25 +15609,37 @@
           "description": "Line height adjustment controls.",
           "files": [
             {
-              "path": "examples/demo.tsx",
+              "path": "examples/line-height-demo.tsx",
               "type": "registry:example"
             },
             {
               "path": "examples/values/line-height-value.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/cn/line-height-value.tsx",
+              "type": "registry:example"
             }
           ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/line-height",
+                "title": "Line Height"
+              }
+            ],
+            "registry": false
+          },
           "name": "line-height-demo",
           "registryDependencies": [
-            "@plate/line-height",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+            "@plate/line-height",
+            "@plate/line-height-toolbar-button",
+            "@plate/toolbar"
           ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          "type": "registry:example"
         },
         {
           "dependencies": [

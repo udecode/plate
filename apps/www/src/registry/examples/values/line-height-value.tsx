@@ -9,12 +9,16 @@ export const lineHeightValue: Value = (
   <fragment>
     <hheading level={2}>Line Height</hheading>
     <hp>
-      Control the line height of your text to improve readability and adjust the
-      spacing between lines.
+      This paragraph uses the default line height. Select a block and pick a
+      value in the toolbar to change the spacing between its lines.
+    </hp>
+    <hp lineHeight={1.5}>
+      This paragraph uses a line height of 1.5, which gives long text a little
+      more room to breathe.
     </hp>
     <hp lineHeight={2}>
-      Choose the ideal line height to ensure comfortable reading and an
-      aesthetically pleasing document.
+      This paragraph uses a line height of 2, which doubles the spacing between
+      its lines.
     </hp>
   </fragment>
 );

@@ -21,7 +21,7 @@ docs:
 - HTML `text-align` style deserialization.
 - Configurable target block types.
 - Bound `editor.update.textAlign.set` and `editor.update.textAlign.clear` methods.
-- Registry dropdown toolbar for common alignments.
+- Registry dropdown toolbar and block menu submenu with a Default clear item and RTL-aware direction icons.
 
 </PackageInfo>
 
@@ -53,7 +53,7 @@ Install `AlignToolbarButton` separately when the editor needs alignment controls
 npx shadcn@latest add @plate/align-toolbar-button
 ```
 
-The dropdown shows left, center, right, and justify controls.
+The dropdown shows Default (clears `textAlign`), Left, Center, Right, and Justify. Blocks with no `textAlign` check Default, selections with mixed values check nothing, and right-to-left blocks display the right-aligned icon when unset.
 
 ```tsx
 import { AlignToolbarButton } from "@/components/editor/align-toolbar-button";
@@ -115,7 +115,7 @@ editor.update.textAlign.clear({ at: [] });
 | `editor.update.textAlign.set`   | `platejs`       | Bound update method that saves an alignment.                                                   |
 | `editor.update.textAlign.clear` | `platejs`       | Bound update method that removes an alignment.                                                 |
 | `AlignKit`                      | Registry kit    | Server-safe setup shared by live and static kits.                                              |
-| `AlignToolbarButton`            | Registry UI     | Dropdown that writes alignment through `textAlign.set`.                                        |
+| `AlignToolbarButton`            | Registry UI     | Dropdown that writes alignment through `textAlign.set`, clears through `textAlign.clear`, and adapts its unset icon to block direction. |
 
 The package owns alignment storage and parsing. The registry owns the dropdown UI.
 

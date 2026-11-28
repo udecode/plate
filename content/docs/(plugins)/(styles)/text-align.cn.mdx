@@ -1,9 +1,14 @@
 ---
 title: 文本对齐
+description: 对齐块级内容。
 docs:
+  - route: /docs/examples/align
+    title: 对齐示例
   - route: /docs/components/align-toolbar-button
     title: 对齐工具栏按钮
 ---
+
+`TextAlignPlugin` 在 `textAlign` 属性中保存块级对齐方式，并渲染为 CSS `text-align`。未设置该属性的块跟随其容器的对齐方式，`clear` 会移除该属性。
 
 <ComponentPreview name="align-demo" />
 
@@ -11,9 +16,12 @@ docs:
 
 ## 功能特性
 
-- 为段落、标题等块级元素设置文本对齐方式
-- 支持左对齐、右对齐、居中对齐和两端对齐
-- 向目标块元素注入 `textAlign` 属性
+- 块级文本对齐。
+- 支持 `start`、`left`、`center`、`right`、`end` 和 `justify` 值。
+- 支持 HTML `text-align` 样式反序列化。
+- 支持自定义目标块类型。
+- 提供绑定的 `editor.update.textAlign.set` 与 `editor.update.textAlign.clear` 方法。
+- Registry 下拉工具栏与块级菜单子菜单，支持 `Default` 清除项以及跟随书写方向的图标。
 
 </PackageInfo>
 
@@ -21,30 +29,38 @@ docs:
 
 <Steps>
 
-### 安装
+### 添加套件
 
-最快捷的文本对齐实现方式是使用 `AlignKit`。它包含预配置的 `BaseTextAlignPlugin`，可安全地用于客户端和服务端渲染，并作用于段落、标题、图片和媒体元素。
+在实时和静态 Plate UI 中都可使用 `AlignKit`。该服务端安全套件默认作用于标题、段落、图片、媒体嵌入、音频和视频元素。
 
 <ComponentSource name="align" />
 
-- 配置 `Paragraph`、`Heading`、`Image` 和 `Media` 元素支持 `textAlign` 属性
-- 支持对齐值：`start`、`left`、`center`、`right`、`end`、`justify`
-- 媒体元素把 `start`、`left` 和 `justify` 放在左侧，把 `end` 和 `right` 放在右侧，`center` 或未设置对齐时居中
-
-### 添加套件
-
-将套件添加到插件列表：
-
 ```tsx
 import { createEditor } from "platejs/react";
+
 import { AlignKit } from "@/components/editor/align";
 
-const editor = createEditor({
-  plugins: [
-    // ...其他插件
-    ...AlignKit,
-  ],
+export const editor = createEditor({
+  plugins: [...AlignKit],
 });
+```
+
+### 添加工具栏控件
+
+当编辑器需要对齐控件时，单独安装 `AlignToolbarButton`。
+
+```bash
+npx shadcn@latest add @plate/align-toolbar-button
+```
+
+下拉菜单提供 Default（清除 `textAlign`）、Left、Center、Right 和 Justify 选项。未设置 `textAlign` 的块会勾选 Default，混合对齐选区不勾选任何项，从右到左的块在未设置对齐时显示右对齐图标。
+
+```tsx
+import { AlignToolbarButton } from "@/components/editor/align-toolbar-button";
+
+export function AlignControls() {
+  return <AlignToolbarButton />;
+}
 ```
 
 </Steps>
@@ -53,7 +69,7 @@ const editor = createEditor({
 
 <Steps>
 
-### 安装
+### 安装包
 
 ```bash
 npm install platejs
@@ -61,31 +77,14 @@ npm install platejs
 
 ### 添加插件
 
-在创建编辑器时，将 `BaseTextAlignPlugin` 加入 Plate 插件数组。
-
-```tsx
-import { BaseTextAlignPlugin } from "platejs";
-import { createEditor } from "platejs/react";
-
-const editor = createEditor({
-  plugins: [
-    // ...其他插件
-    BaseTextAlignPlugin,
-  ],
-});
-```
-
-### 配置插件
-
-可以配置 `BaseTextAlignPlugin` 来指定可以保存对齐属性的元素。
+配置可保存对齐属性的块元素。
 
 ```tsx
 import { BaseTextAlignPlugin, PLUGINS } from "platejs";
 import { createEditor } from "platejs/react";
 
-const editor = createEditor({
+export const editor = createEditor({
   plugins: [
-    // ...其他插件
     BaseTextAlignPlugin.configure({
       targetPlugins: [
         PLUGINS.heading,
@@ -96,69 +95,71 @@ const editor = createEditor({
 });
 ```
 
-- `targetPlugins`: 指定哪些元素插件类型可以保存对齐属性
+### 设置对齐
 
-`targetPlugins` 是 schema 的唯一目标配置。插件会从该列表派生渲染和 HTML 解析所需的注入目标。
-
-### 添加工具栏按钮
-
-工具栏控件需要单独安装：
-
-```bash
-npx shadcn@latest add @plate/align-toolbar-button
-```
-
-然后可以在[工具栏](/docs/toolbar)中添加 [`AlignToolbarButton`](/docs/components/align-toolbar-button) 来控制文本对齐。
-
-</Steps>
-
-## 插件
-
-### `BaseTextAlignPlugin`
-
-用于设置块级元素内文本对齐的插件。它允许 `targetPlugins` 指定的元素保存 `textAlign` 属性。没有 `textAlign` 的块跟随其容器的对齐方式。
-
-<API name="BaseTextAlignPlugin">
-  <APIOptions type="object">
-    <APIItem name="inject.nodeProps.styleKey" type="string" optional>
-      样式使用的 CSS 属性名 - **默认值:** `'textAlign'`
-    </APIItem>
-    <APIItem name="targetPlugins" type="readonly (PluginReference | string)[]" optional>
-      可以保存对齐属性的元素插件 descriptor 或动态 name；注入目标由此派生 - **默认值:**
-      `[BaseParagraphPlugin]`
-    </APIItem>
-  </APIOptions>
-</API>
-
-## 转换方法
-
-### `editor.update.textAlign.set`
-
-为已配置为此插件目标的选定块节点设置对齐方式。`set` 会保存收到的每个值，包括 `start`，即使在已对齐的容器中也会对齐到起始边。
-
-<API name="editor.update.textAlign.set">
-  <APIParameters>
-    <APIItem name="value" type="Alignment">
-      对齐值：`'start'`、`'left'`、`'center'`、`'right'`、`'end'` 或 `'justify'`
-    </APIItem>
-    <APIItem name="options" type="object" optional>
-      传给 `editor.update.textAlign.set` 的节点更新选项
-    </APIItem>
-  </APIParameters>
-</API>
-
-### `editor.update.textAlign.clear`
-
-移除匹配块上的对齐属性。
+使用绑定的更新方法。`set` 会保存收到的每个值（包括 `start`），`clear` 会移除该属性。
 
 ```tsx
+editor.update.textAlign.set("center");
 editor.update.textAlign.clear({ at: [] });
 ```
 
-<API name="editor.update.textAlign.clear">
-  <APIParameters>
-    <APIItem name="options" type="object" optional>
-      传给 `editor.update.textAlign.clear` 的节点更新选项
-    </APIItem>
-  </APIParameters>
-</API>
+</Steps>
+
+## 归属
+
+| 表面                             | 归属            | 职责                                                                                                 |
+| -------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------- |
+| `BaseTextAlignPlugin`            | `platejs`       | 无头插件，保存对齐属性、注入块级样式属性并解析 HTML `text-align` 样式。                              |
+| `TextAlignPlugin`                | `platejs/react` | `BaseTextAlignPlugin` 的 React 包装器。                                                              |
+| `editor.update.textAlign.set`    | `platejs`       | 保存对齐值的绑定更新方法。                                                                           |
+| `editor.update.textAlign.clear`  | `platejs`       | 移除对齐值的绑定更新方法。                                                                           |
+| `AlignKit`                       | Registry 套件   | 实时与静态套件共用的服务端安全配置。                                                                 |
+| `AlignToolbarButton`             | Registry UI     | 通过 `textAlign.set` 写入对齐、通过 `textAlign.clear` 清除对齐并随块级方向切换未设置图标的下拉菜单。 |
+
+包本身负责对齐存储和解析；Registry 负责下拉菜单 UI。
+
+## 行为
+
+| 行为                 | 说明                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| 插件名               | `PLUGINS.textAlign`                                                                          |
+| 存储属性             | `textAlign`                                                                                  |
+| 渲染的 CSS 样式      | `textAlign`                                                                                  |
+| 默认目标插件         | `[BaseParagraphPlugin]`                                                                      |
+| Registry 目标插件    | 标题、段落、图片、媒体嵌入、音频和视频                                                       |
+| 合法值               | `start`、`left`、`center`、`right`、`end`、`justify`                                         |
+| HTML 解析器          | 读取 `element.style.textAlign`。                                                             |
+| 设置值               | 在匹配块上设置 `{ textAlign: value }`。                                                      |
+| 设置 `start`         | 保存 `start`，即使在已对齐容器中也会对齐到起始边。                                           |
+| 清除                 | 取消匹配块上的 `textAlign`。                                                                 |
+| 清除格式             | [清除格式](/cn/docs/clear-formatting) 会取消选区完全覆盖块上的 `textAlign`。                 |
+| Registry 媒体项      | `start`、`left` 和 `justify` 靠左对齐，`end` 和 `right` 靠右对齐，`center` 或未设置时居中。  |
+| 非目标块             | `textAlign.set` 和 `textAlign.clear` 会忽略非目标块。                                        |
+
+## HTML
+
+`targetPlugins` 是 schema 落点的唯一真相来源。插件从该列表派生渲染与 HTML 解析的注入目标。粘贴带有 `text-align` 样式的 HTML 时，匹配块会保存为 `textAlign` 属性。
+
+```html
+<p style="text-align: center">Centered text</p>
+```
+
+## API 参考
+
+| API                                            | 包              | 用途                               |
+| ---------------------------------------------- | --------------- | ---------------------------------- |
+| `TextAlignPlugin`                              | `platejs/react` | React 对齐插件。                   |
+| `BaseTextAlignPlugin`                          | `platejs`       | 无头对齐插件。                     |
+| `editor.update.textAlign.set(value, options?)` | `platejs`       | 在匹配块上设置对齐。               |
+| `editor.update.textAlign.clear(options?)`      | `platejs`       | 移除匹配块上的对齐。               |
+| `tx.textAlign.set(value, options?)`            | `platejs`       | 用于更大原子事务的事务写法。       |
+| `tx.textAlign.clear(options?)`                 | `platejs`       | `clear` 的事务写法。               |
+
+## 选项
+
+| 选项                        | 表面                                                          | 用途                                                                                       |
+| --------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `targetPlugins`             | `BaseTextAlignPlugin`                                         | 可保存 `textAlign` 的元素插件 descriptor 或动态名称；注入目标由此派生。                    |
+| `inject.nodeProps.styleKey` | `BaseTextAlignPlugin`                                         | 渲染时使用的 CSS 属性名。                                                                  |
+| `options`                   | `editor.update.textAlign.set`、`editor.update.textAlign.clear` | 用于指定目标范围和匹配条件的 Plate 节点更新选项。                                          |

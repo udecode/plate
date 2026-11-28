@@ -8,12 +8,14 @@ jsx;
 export const indentValue: Value = (
   <fragment>
     <hheading level={2}>Indentation</hheading>
-    <hp indent={1}>
-      Easily control the indentation of specific blocks to highlight important
-      information and improve visual structure.
+    <hp>
+      Use the toolbar to indent or outdent the selected blocks. This paragraph
+      has no indent.
     </hp>
+    <hp indent={1}>This paragraph is indented one level.</hp>
     <hp indent={2}>
-      For instance, this paragraph looks like it belongs to the previous one.
+      This paragraph is indented two levels, so it reads as part of the one
+      above.
     </hp>
   </fragment>
 );

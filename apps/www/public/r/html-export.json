@@ -37,7 +37,7 @@
     },
     {
       "path": "src/registry/examples/values/align-value.tsx",
-      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const alignValue: Value = (\n  <fragment>\n    <hheading level={2} textAlign=\"right\">\n      Alignment\n    </hheading>\n    <hp textAlign=\"right\">\n      Align text within blocks to create visually appealing and balanced\n      layouts.\n    </hp>\n    <hheading level={3} textAlign=\"center\">\n      Center\n    </hheading>\n    <hp textAlign=\"justify\">\n      Create clean and balanced layouts by justifying block text, providing a\n      professional and polished look.\n    </hp>\n  </fragment>\n);\n",
+      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const alignValue: Value = (\n  <fragment>\n    <hheading level={2}>Alignment</hheading>\n    <hp>\n      This paragraph has no alignment, so it follows the text direction. Pick\n      Default in the toolbar to clear an alignment.\n    </hp>\n    <hp textAlign=\"center\">This paragraph is centered.</hp>\n    <hp textAlign=\"right\">This paragraph is aligned right.</hp>\n    <hp textAlign=\"justify\">\n      This paragraph is justified, so its lines stretch to fill the full width\n      of the block, giving long passages clean edges on both sides.\n    </hp>\n  </fragment>\n);\n",
       "type": "registry:example"
     },
     {
@@ -52,7 +52,7 @@
     },
     {
       "path": "src/registry/examples/values/column-value.tsx",
-      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const columnValue: Value = (\n  <fragment>\n    <hheading level={2}>Column</hheading>\n    <hp>Create column and the border will hidden when viewing</hp>\n    <hcolumngroup>\n      <hcolumn>\n        <hp>left 1</hp>\n        <hp>left 2</hp>\n      </hcolumn>\n      <hcolumn>\n        <hp>right 1</hp>\n        <hp>right 2</hp>\n      </hcolumn>\n    </hcolumngroup>\n  </fragment>\n);\n",
+      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const columnValue: Value = (\n  <fragment>\n    <hheading level={2}>Columns</hheading>\n    <hp>\n      Drag the divider between two columns to resize them. Click inside a column\n      group to pick a layout preset from its toolbar, and hover a column to drag\n      it or open its actions.\n    </hp>\n    <hcolumngroup>\n      <hcolumn>\n        <hheading level={3}>Equal</hheading>\n        <hp>Each column has a weight of 1.</hp>\n      </hcolumn>\n      <hcolumn>\n        <hheading level={3}>Columns</hheading>\n        <hp>They share the row evenly.</hp>\n      </hcolumn>\n    </hcolumngroup>\n    <hcolumngroup>\n      <hcolumn width={7}>\n        <hheading level={3}>Main</hheading>\n        <hp>This column has a weight of 7.</hp>\n      </hcolumn>\n      <hcolumn width={3}>\n        <hheading level={3}>Sidebar</hheading>\n        <hp>This one has a weight of 3.</hp>\n      </hcolumn>\n    </hcolumngroup>\n  </fragment>\n);\n",
       "type": "registry:example"
     },
     {
@@ -72,12 +72,12 @@
     },
     {
       "path": "src/registry/examples/values/indent-value.tsx",
-      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const indentValue: Value = (\n  <fragment>\n    <hheading level={2}>Indentation</hheading>\n    <hp indent={1}>\n      Easily control the indentation of specific blocks to highlight important\n      information and improve visual structure.\n    </hp>\n    <hp indent={2}>\n      For instance, this paragraph looks like it belongs to the previous one.\n    </hp>\n  </fragment>\n);\n",
+      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const indentValue: Value = (\n  <fragment>\n    <hheading level={2}>Indentation</hheading>\n    <hp>\n      Use the toolbar to indent or outdent the selected blocks. This paragraph\n      has no indent.\n    </hp>\n    <hp indent={1}>This paragraph is indented one level.</hp>\n    <hp indent={2}>\n      This paragraph is indented two levels, so it reads as part of the one\n      above.\n    </hp>\n  </fragment>\n);\n",
       "type": "registry:example"
     },
     {
       "path": "src/registry/examples/values/line-height-value.tsx",
-      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const lineHeightValue: Value = (\n  <fragment>\n    <hheading level={2}>Line Height</hheading>\n    <hp>\n      Control the line height of your text to improve readability and adjust the\n      spacing between lines.\n    </hp>\n    <hp lineHeight={2}>\n      Choose the ideal line height to ensure comfortable reading and an\n      aesthetically pleasing document.\n    </hp>\n  </fragment>\n);\n",
+      "content": "/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from '@platejs/test';\nimport type { Value } from 'platejs';\n\njsx;\n\nexport const lineHeightValue: Value = (\n  <fragment>\n    <hheading level={2}>Line Height</hheading>\n    <hp>\n      This paragraph uses the default line height. Select a block and pick a\n      value in the toolbar to change the spacing between its lines.\n    </hp>\n    <hp lineHeight={1.5}>\n      This paragraph uses a line height of 1.5, which gives long text a little\n      more room to breathe.\n    </hp>\n    <hp lineHeight={2}>\n      This paragraph uses a line height of 2, which doubles the spacing between\n      its lines.\n    </hp>\n  </fragment>\n);\n",
       "type": "registry:example"
     },
     {

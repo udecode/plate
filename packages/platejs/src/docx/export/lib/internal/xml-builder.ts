@@ -1128,9 +1128,12 @@ const fixupColumnWidth = (
   if (percentageRegex.test(columnWidthString)) {
     const matchedParts = columnWidthString.match(percentageRegex);
     if (matchedParts) {
-      // Convert percentage to fiftieths of a percent (pct in OOXML)
+      // Convert percentage to fiftieths of a percent (integer ST_TblWidth pct in OOXML)
       // 50% = 50 * 50 = 2500 (fiftieths of a percent)
-      return { value: Number.parseFloat(matchedParts[1]) * 50, type: 'pct' };
+      return {
+        value: Math.round(Number.parseFloat(matchedParts[1]) * 50),
+        type: 'pct',
+      };
     }
   }
   return null;
