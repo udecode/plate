@@ -566,15 +566,6 @@ const run = async (args) => {
   const dry = args.includes('--dry');
   const emit = (event) =>
     appendEvent(option('--ref') ? { ...event, offNext: true } : event);
-  const brokenAt = (tip, error) => {
-    emit({
-      kind: 'broken',
-      output: error.message.split('\n').slice(-5),
-      tip,
-      wake: startsBrokenStreak(readEvents()),
-    });
-    return 1;
-  };
   if (option('--step') && !option('--ref')) {
     console.error(
       "[local-ci] --step checks one step, so it needs --ref; a run on next checks this Mac's steps."
@@ -583,6 +574,24 @@ const run = async (args) => {
   }
   const mine = configSteps();
   const isMain = mine === undefined;
+  const wakeBetaRelease = () => {
+    if (!dry && !option('--ref') && isMain) {
+      spawnSync(process.execPath, [join(here, 'beta-release.mjs'), 'wake'], {
+        cwd: main,
+        stdio: 'inherit',
+      });
+    }
+  };
+  const brokenAt = (tip, error) => {
+    emit({
+      kind: 'broken',
+      output: error.message.split('\n').slice(-5),
+      tip,
+      wake: startsBrokenStreak(readEvents()),
+    });
+    wakeBetaRelease();
+    return 1;
+  };
   const mainChecks = isMain ? new Set() : await mainSteps();
   const me = myEmail().toLowerCase();
   const leftToMain = (event) =>
@@ -630,12 +639,7 @@ const run = async (args) => {
       } catch (error) {
         return brokenAt(tip, error);
       }
-      if (!dry && isMain && state.green) {
-        spawnSync(process.execPath, [join(here, 'beta-release.mjs'), 'wake'], {
-          cwd: main,
-          stdio: 'inherit',
-        });
-      }
+      wakeBetaRelease();
       return 0;
     }
     const logs = join(main, 'docs', 'plans', 'artifacts', 'local-ci', today);
@@ -685,12 +689,7 @@ const run = async (args) => {
       });
       if (!dry && isMain) pushGreen(tip);
       writeState(next);
-      if (!dry && isMain) {
-        spawnSync(process.execPath, [join(here, 'beta-release.mjs'), 'wake'], {
-          cwd: main,
-          stdio: 'inherit',
-        });
-      }
+      wakeBetaRelease();
       return 0;
     }
     let privateTip;
@@ -746,6 +745,7 @@ const run = async (args) => {
       // wake tries it again instead of reading it as done.
       if (!option('--ref')) {
         writeState({ ...state, lastRun: name, lastRunAt: now.toISOString() });
+        wakeBetaRelease();
       }
       return 1;
     }
@@ -868,12 +868,7 @@ const run = async (args) => {
         ...Object.fromEntries([...passing].map((ok) => [ok, tip])),
       };
       writeState(next);
-      if (result.ok && !dry && isMain) {
-        spawnSync(process.execPath, [join(here, 'beta-release.mjs'), 'wake'], {
-          cwd: main,
-          stdio: 'inherit',
-        });
-      }
+      wakeBetaRelease();
     }
     return 0;
   } finally {
