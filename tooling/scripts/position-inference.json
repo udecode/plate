@@ -1,5 +1,10 @@
 {
   "why": "These files work out from positions what a change moved, split, joined or wrapped, and which restored letters an undo step typed. Element ids replace the block guesses and the letter guesses wait for a design of their own, so this code never grows in net.",
+  "rebaseOwners": [
+    "packages/plitejs/src/core/change/v4/rebase.ts",
+    "packages/plitejs/src/core/change/v4/replay-rebase.ts",
+    "packages/plitejs/src/history/v4-history-rebase.ts"
+  ],
   "files": [
     "packages/plitejs/src/core/change/carried-projection.ts",
     "packages/plitejs/src/core/change/carried-run.ts",

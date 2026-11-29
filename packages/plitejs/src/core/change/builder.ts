@@ -653,9 +653,9 @@ export class ChangeDraft {
           authoritative: true,
           isSetValued: this.isSetValued,
         });
-        if (this.externalRootChangeApplied) {
-          markExternalRootChangeOrigin(accumulated);
-        }
+      }
+      if (this.externalRootChangeApplied) {
+        markExternalRootChangeOrigin(accumulated);
       }
     }
 
@@ -2043,8 +2043,9 @@ export class ChangeDraft {
         this.v4Recorder.resolvePendingIds((root) => this.getIndex(root));
       } else {
         const hadPending = this.v4Recorder.hasPending;
-
-        this.v4Recorder.resolvePendingIds((root) => this.getIndex(root));
+        const resolvedIds = this.v4Recorder.resolvePendingIdsWithInfo((root) =>
+          this.getIndex(root)
+        );
         const attachedConstruction = constructionChange
           ? getAttachedV4Steps(constructionChange)
           : null;
@@ -2052,27 +2053,103 @@ export class ChangeDraft {
         if (attachedConstruction && !hadPending) {
           this.v4Recorder.appendRaw(attachedConstruction);
         } else {
-          try {
-            const recordedSoFar = hadPending ? this.v4Recorder.recorded : null;
-            const repairBefore = recordedSoFar
-              ? applyV4Steps(this.source, recordedSoFar)
-              : step.before;
-            const repairSteps = extractV4Between(repairBefore, step.after, {
-              ...(recordedSoFar
-                ? {}
-                : {
-                    indexedAfter: step.indexedAfter,
-                    indexedBefore: step.indexedBefore,
-                  }),
-              isSetValued: this.isSetValued,
-            });
+          const rewritesExistingElementId =
+            !!constructionChange &&
+            [...getInternalDocumentChangeEntries(constructionChange)].some(
+              ([, rootChange]) => rootChangeWritesElementId(rootChange)
+            );
+          let recordedRepair = false;
 
-            if (repairSteps.length > 0) {
-              countV4BuilderFallbackDiff();
-              this.v4Recorder.appendRaw(repairSteps);
+          if (
+            !rewritesExistingElementId &&
+            resolvedIds !== null &&
+            constructionChange &&
+            constructionChange.createRoots.size === 0 &&
+            constructionChange.deleteRoots.size === 0 &&
+            getInternalDocumentChangeRecords(constructionChange).size === 0
+          ) {
+            recordedRepair = true;
+            for (const [root, rootChange] of getInternalDocumentChangeEntries(
+              constructionChange
+            )) {
+              const beforeIndex = step.indexedBefore.get(root);
+              const afterIndex = step.indexedAfter.get(root);
+
+              if (
+                !beforeIndex ||
+                !afterIndex ||
+                !this.v4Recorder.recordRootChangeRepair(
+                  root,
+                  rootChange,
+                  beforeIndex,
+                  afterIndex,
+                  this.isSetValued,
+                  resolvedIds,
+                  true
+                )
+              ) {
+                recordedRepair = false;
+                break;
+              }
             }
-          } catch {
-            this.v4Recorder.invalidate();
+          }
+
+          if (!recordedRepair) {
+            const total = this.getAccumulated();
+
+            if (
+              this.recordV4 &&
+              !total.empty &&
+              total.createRoots.size === 0 &&
+              total.deleteRoots.size === 0 &&
+              getInternalDocumentChangeRecords(total).size === 0
+            ) {
+              this.v4Recorder.resetTo([]);
+              recordedRepair = true;
+              for (const [root, rootChange] of getInternalDocumentChangeEntries(
+                total
+              )) {
+                if (
+                  !this.v4Recorder.recordRootChangeRepair(
+                    root,
+                    rootChange,
+                    this.getSourceIndex(root),
+                    this.getIndex(root),
+                    this.isSetValued
+                  )
+                ) {
+                  recordedRepair = false;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (!recordedRepair) {
+            try {
+              const recordedSoFar = hadPending
+                ? this.v4Recorder.recorded
+                : null;
+              const repairBefore = recordedSoFar
+                ? applyV4Steps(this.source, recordedSoFar)
+                : step.before;
+              const repairSteps = extractV4Between(repairBefore, step.after, {
+                ...(recordedSoFar
+                  ? {}
+                  : {
+                      indexedAfter: step.indexedAfter,
+                      indexedBefore: step.indexedBefore,
+                    }),
+                isSetValued: this.isSetValued,
+              });
+
+              if (repairSteps.length > 0) {
+                countV4BuilderFallbackDiff();
+                this.v4Recorder.appendRaw(repairSteps);
+              }
+            } catch {
+              this.v4Recorder.invalidate();
+            }
           }
         }
       }
@@ -2492,13 +2569,12 @@ export class ChangeDraft {
   }
 
   replaceChildRuns(root: string, runs: readonly ChildRun[]) {
-    this.v4Recorder.invalidate();
+    const document = this.getIndex(root);
+    const change = replaceChildRunsChange(document, runs);
 
-    return this.applyRoot(
-      root,
-      'replace',
-      replaceChildRunsChange(this.getIndex(root), runs)
-    );
+    this.v4Recorder.recordReplaceChildRuns(document, root, runs);
+
+    return this.applyRoot(root, 'replace', change);
   }
 
   replaceRoot(root: string, children: readonly JsonNode[]) {
@@ -2507,14 +2583,19 @@ export class ChangeDraft {
     }
 
     const document = this.getIndex(root);
+    const change = reconcileRootChangeWithoutIdMutation(document, children);
+    const after = change.empty ? document : change.apply(document);
 
-    this.v4Recorder.invalidate();
+    if (!change.empty) {
+      this.v4Recorder.recordReplaceRoot(
+        document,
+        after,
+        root,
+        this.isSetValued
+      );
+    }
 
-    return this.applyDiff(
-      root,
-      'replace',
-      reconcileRootChangeWithoutIdMutation(document, children)
-    );
+    return this.applyDiff(root, 'replace', change, after);
   }
 
   replaceSlice(
@@ -2531,17 +2612,25 @@ export class ChangeDraft {
       throw new RangeError('A slice replacement range must be forward.');
     }
 
-    this.v4Recorder.invalidate();
+    const change = RootChange.create(document, {
+      from: fromPosition,
+      insert,
+      to: toPosition,
+    });
+    const after = change.empty ? document : change.apply(document);
 
-    return this.applyDiff(
-      root,
-      'slice',
-      RootChange.create(document, {
-        from: fromPosition,
-        insert,
-        to: toPosition,
-      })
-    );
+    if (!change.empty) {
+      this.v4Recorder.recordReplaceSlice(
+        document,
+        after,
+        root,
+        from,
+        to,
+        this.isSetValued
+      );
+    }
+
+    return this.applyDiff(root, 'slice', change, after);
   }
 
   setNode(
@@ -2781,13 +2870,19 @@ export class ChangeDraft {
     );
   }
 
-  private applyDiff(root: string, origin: DraftStepOrigin, change: RootChange) {
+  private applyDiff(
+    root: string,
+    origin: DraftStepOrigin,
+    change: RootChange,
+    indexedAfter?: DocumentIndex
+  ) {
     const documentChange = createInternalDocumentChange(
       change.empty ? new Map() : new Map([[root, change]])
     );
 
     return this.apply(documentChange, {
       facts: this.unnamedFacts(documentChange),
+      indexedAfter: indexedAfter ? new Map([[root, indexedAfter]]) : undefined,
       origin,
       v4Recorded: true,
     });

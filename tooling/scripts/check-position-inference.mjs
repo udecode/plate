@@ -101,19 +101,25 @@ const readAt = (rev, files) => {
 };
 
 const parseList = (text, where) => {
-  const { files = [], uncounted = {} } = text ? JSON.parse(text) : {};
+  const {
+    files = [],
+    rebaseOwners = [],
+    uncounted = {},
+  } = text ? JSON.parse(text) : {};
   if (
     !Array.isArray(files) ||
     !files.every((file) => typeof file === 'string') ||
+    !Array.isArray(rebaseOwners) ||
+    !rebaseOwners.every((file) => typeof file === 'string') ||
     typeof uncounted !== 'object' ||
     uncounted === null ||
     Array.isArray(uncounted)
   ) {
     fail(
-      `${LIST} ${where} needs a files array of paths and an uncounted object.`
+      `${LIST} ${where} needs files and rebaseOwners string arrays and an uncounted object.`
     );
   }
-  return { files, uncounted };
+  return { files, rebaseOwners, uncounted };
 };
 
 const nextList = parseList(
@@ -196,6 +202,42 @@ const listProblems = [
 
 if (listProblems.length > 0) {
   fail(`${LIST} needs an edit:\n${listProblems.join('\n')}`);
+}
+
+// Single-rebase-owner invariant: prevent new parallel v4 rebase modules from
+// landing under `uncounted` outside `rebaseOwners`.
+const REBASE_OWNER_FILE = /rebase/iu;
+const allowedRebaseOwners = new Set(nowList.rebaseOwners);
+const nextRebaseOwners = new Set(nextList.rebaseOwners);
+const rebaseOwnerProblems = [
+  ...(nextRebaseOwners.size > 0 &&
+  allowedRebaseOwners.size > nextRebaseOwners.size
+    ? [
+        `  rebaseOwners grew from ${nextRebaseOwners.size} to ${allowedRebaseOwners.size}. Consolidate into packages/plitejs/src/core/change/v4/rebase.ts instead of adding another rebase module.`,
+      ]
+    : []),
+  ...nowList.rebaseOwners
+    .filter((file) => !exists(file))
+    .map(
+      (file) =>
+        `  ${file} is listed in rebaseOwners but does not exist. Drop its entry when the file is deleted.`
+    ),
+  ...watchedNow
+    .filter(
+      (file) =>
+        REBASE_OWNER_FILE.test(path.basename(file)) &&
+        !allowedRebaseOwners.has(file)
+    )
+    .map(
+      (file) =>
+        `  ${file} looks like a rebase module outside rebaseOwners. Fold rebase logic into packages/plitejs/src/core/change/v4/rebase.ts instead of forking another rebase file.`
+    ),
+];
+
+if (rebaseOwnerProblems.length > 0) {
+  fail(
+    `Single-rebase-owner invariant violated:\n${rebaseOwnerProblems.join('\n')}`
+  );
 }
 
 const counted = [...new Set([...nextList.files, ...nowList.files])].sort(

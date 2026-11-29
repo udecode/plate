@@ -21,7 +21,7 @@ import { invertV4Steps } from '../src/core/change/v4/invert';
 import { rebaseV4Changes } from '../src/core/change/v4/rebase';
 import { V4_REGISTER_SET, type V4Step } from '../src/core/change/v4/types';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
-import { history } from '../src/history';
+import { History, history } from '../src/history';
 import {
   createEditor,
   defineEditorSchema,
@@ -1404,6 +1404,51 @@ const runShippedRoomTakeBackOracle = (fuzzCount: number) => {
   return { accepted, checked, refused };
 };
 
+const StructuralOracleSchema = defineEditorSchema(
+  'schema:v4-structural-oracle',
+  {
+    elements: {
+      blockquote: {
+        content: schema.content.types(['paragraph', 'heading'], {
+          default: { type: 'paragraph' },
+          min: 1,
+        }),
+      },
+      heading: {
+        content: schema.content.any([
+          schema.content.text(),
+          schema.content.type('link'),
+        ]),
+      },
+      link: {
+        content: schema.content.text(),
+        inline: true,
+      },
+      paragraph: {
+        content: schema.content.any([
+          schema.content.text(),
+          schema.content.type('link'),
+        ]),
+      },
+    },
+    id: 'v4-structural-oracle',
+    properties: [
+      schema.elementProperty('align', property.string(), {
+        target: schemaTarget.types(['paragraph', 'heading']),
+      }),
+      schema.elementProperty('url', property.string(), {
+        target: schemaTarget.type('link'),
+      }),
+      schema.textProperty('bold', property.boolean()),
+      schema.textProperty('italic', property.boolean()),
+    ],
+    root: schema.content.types(['paragraph', 'heading', 'blockquote'], {
+      default: { type: 'paragraph' },
+    }),
+    version: 1,
+  }
+);
+
 const runShippedEditorUndoOracle = (fuzzCount: number) => {
   let checked = 0;
 
@@ -1652,6 +1697,238 @@ const runShippedEditorUndoOracle = (fuzzCount: number) => {
           `[C4 seed=${seed}] shipped editor redo did not restore pre-undo doc!\nactual=${JSON.stringify(editor.read.value())}\nexpected=${JSON.stringify(beforeUndo)}`
         );
       }
+    }
+  }
+
+  // [C5] Block wrap / unwrap + concurrent peer text edit + undo + redo
+  {
+    const editor = createEditor({
+      initialValue: [
+        { children: [{ text: 'alpha' }], type: 'paragraph' },
+        { children: [{ text: 'beta' }], type: 'paragraph' },
+      ],
+      plugins: [StructuralOracleSchema, history()],
+    });
+    const p0Id = (editor.read.children()[0] as { id?: string }).id;
+
+    editor.update((tx) => {
+      tx.nodes.wrap({ children: [], type: 'blockquote' }, { at: [0] });
+    });
+    editor.update({ history: 'skip', tags: ['collaboration'] }, (tx) => {
+      tx.text.insert('!', { at: { offset: 5, path: [0, 0, 0] } });
+    });
+    const beforeUndo = structuredClone(editor.read.value());
+
+    assert.equal(editor.api.history.undo().status, 'applied');
+    assert.equal(textLinesOf(editor.read.value()), 'alpha!\nbeta');
+    assert.equal((editor.read.children()[0] as { id?: string }).id, p0Id);
+    assert.equal(editor.api.history.redo().status, 'applied');
+    assert.ok(docsEqualWithIds(editor.read.value(), beforeUndo));
+    checked += 1;
+  }
+
+  // [C6] Non-nestable inline link wrap / unwrap + peer text edit + undo + redo
+  {
+    const editor = createEditor({
+      initialValue: [
+        { children: [{ text: 'hello world!' }], type: 'paragraph' },
+      ],
+      plugins: [StructuralOracleSchema, history()],
+    });
+
+    editor.update((tx) => {
+      tx.nodes.wrap(
+        { children: [], type: 'link', url: 'https://platejs.org' },
+        {
+          at: {
+            anchor: { offset: 6, path: [0, 0] },
+            focus: { offset: 11, path: [0, 0] },
+          },
+          split: true,
+        }
+      );
+    });
+    editor.update({ history: 'skip', tags: ['collaboration'] }, (tx) => {
+      tx.text.insert('X', { at: { offset: 0, path: [0, 0] } });
+    });
+    const beforeUndo = structuredClone(editor.read.value());
+
+    assert.equal(editor.api.history.undo().status, 'applied');
+    assert.equal(textLinesOf(editor.read.value()), 'Xhello world!');
+    assert.equal(editor.api.history.redo().status, 'applied');
+    assert.ok(docsEqualWithIds(editor.read.value(), beforeUndo));
+    checked += 1;
+  }
+
+  // [C7] Deleted target: peer deletes the block local edit targeted
+  {
+    const editor = createEditor({
+      initialValue: [
+        { children: [{ text: 'first' }], type: 'paragraph' },
+        { children: [{ text: 'second' }], type: 'paragraph' },
+      ],
+      plugins: [StructuralOracleSchema, history()],
+    });
+    const secondId = (editor.read.children()[1] as { id?: string }).id;
+
+    editor.update((tx) => {
+      tx.text.insert('!', { at: { offset: 5, path: [0, 0] } });
+    });
+    editor.update({ history: 'skip', tags: ['collaboration'] }, (tx) => {
+      tx.nodes.remove({ at: [0] });
+    });
+    const undoRes = editor.api.history.undo();
+
+    assert.ok(
+      undoRes.status === 'applied' || undoRes.status === 'empty',
+      `[C7] deleted target undo must settle cleanly, got ${undoRes.status}`
+    );
+    assert.equal(textLinesOf(editor.read.value()), 'second');
+    assert.equal((editor.read.children()[0] as { id?: string }).id, secondId);
+    checked += 1;
+  }
+
+  // [C8] History.toJSON -> History.fromJSON restore on a fresh editor + peer batch + undo/redo
+  {
+    const editor = createEditor({
+      initialValue: [
+        { children: [{ text: 'one two' }], type: 'paragraph' },
+        { children: [{ text: 'three' }], type: 'paragraph' },
+      ],
+      plugins: [StructuralOracleSchema, history()],
+    });
+
+    editor.update((tx) => {
+      tx.nodes.split({ at: { offset: 4, path: [0, 0] } });
+    });
+    const savedDoc = structuredClone(editor.read.value());
+    const savedHistory = structuredClone(History.toJSON(editor));
+
+    const restoredEditor = createEditor({
+      initialValue: savedDoc.children,
+      plugins: [StructuralOracleSchema, history()],
+    });
+    const decodedHistory = History.fromJSON(restoredEditor, savedHistory);
+
+    restoredEditor.update((tx) => {
+      tx.history.restore(decodedHistory);
+    });
+    restoredEditor.update(
+      { history: 'skip', tags: ['collaboration'] },
+      (tx) => {
+        tx.text.insert('!', { at: { offset: 3, path: [1, 0] } });
+        tx.text.insert('?', { at: { offset: 5, path: [2, 0] } });
+      }
+    );
+    const beforeUndo = structuredClone(restoredEditor.read.value());
+
+    assert.equal(restoredEditor.api.history.undo().status, 'applied');
+    assert.equal(textLinesOf(restoredEditor.read.value()), 'one two!\nthree?');
+    assert.equal(restoredEditor.api.history.redo().status, 'applied');
+    assert.ok(docsEqualWithIds(restoredEditor.read.value(), beforeUndo));
+    checked += 1;
+  }
+
+  // [C9] Structural randomized fuzz (split, join, inline link wrap, block wrap, multi-step peer batch)
+  const structuralSeeds = Math.max(10, Math.floor(fuzzCount / 2));
+
+  for (let seed = 1; seed <= structuralSeeds; seed += 1) {
+    const rng = makeRng(seed * 2_654_435_761 + 17);
+    const editor = createEditor({
+      initialValue: [
+        { children: [{ text: 'abcdef' }], type: 'paragraph' },
+        { children: [{ text: 'ghijkl' }], type: 'paragraph' },
+        { children: [{ text: 'mnopqr' }], type: 'paragraph' },
+      ],
+      plugins: [StructuralOracleSchema, history()],
+    });
+    const localOp = Math.floor(rng() * 4);
+
+    editor.update((tx) => {
+      if (localOp === 0) {
+        const block = Math.floor(rng() * 3);
+        const off = 1 + Math.floor(rng() * 5);
+
+        tx.nodes.split({ at: { offset: off, path: [block, 0] } });
+      } else if (localOp === 1) {
+        const mergeAt = 1 + Math.floor(rng() * 2);
+
+        tx.nodes.merge({ at: [mergeAt] });
+      } else if (localOp === 2) {
+        const block = Math.floor(rng() * 3);
+
+        tx.nodes.wrap(
+          { children: [], type: 'link', url: `https://example.test/${seed}` },
+          {
+            at: {
+              anchor: { offset: 1, path: [block, 0] },
+              focus: { offset: 4, path: [block, 0] },
+            },
+            split: true,
+          }
+        );
+      } else {
+        const block = Math.floor(rng() * 3);
+
+        tx.nodes.wrap({ children: [], type: 'blockquote' }, { at: [block] });
+      }
+    });
+
+    const peerStepsCount = 1 + Math.floor(rng() * 2);
+
+    editor.update({ history: 'skip', tags: ['collaboration'] }, (tx) => {
+      for (let s = 0; s < peerStepsCount; s += 1) {
+        const children = tx.children();
+        const blockIdx = Math.floor(rng() * children.length);
+        const block = children[blockIdx];
+
+        if (!block || !isElementNode(block)) continue;
+        if (block.type === 'blockquote') {
+          const inner = block.children[0];
+
+          if (inner && isElementNode(inner) && 'text' in inner.children[0]) {
+            tx.text.insert(`Q${s}`, {
+              at: { offset: 0, path: [blockIdx, 0, 0] },
+            });
+          }
+          continue;
+        }
+        const firstChild = block.children[0];
+
+        if (
+          firstChild &&
+          'text' in firstChild &&
+          typeof firstChild.text === 'string'
+        ) {
+          const off = Math.floor(rng() * (firstChild.text.length + 1));
+
+          tx.text.insert(`P${s}`, {
+            at: { offset: off, path: [blockIdx, 0] },
+          });
+        }
+      }
+    });
+
+    const beforeUndo = structuredClone(editor.read.value());
+    const undoRes = editor.api.history.undo();
+
+    checked += 1;
+    assert.ok(
+      undoRes.status === 'applied' || undoRes.status === 'empty',
+      `[C9 seed=${seed}] unexpected undo status ${undoRes.status}`
+    );
+    if (undoRes.status === 'applied') {
+      const redoRes = editor.api.history.redo();
+
+      assert.equal(
+        redoRes.status,
+        'applied',
+        `[C9 seed=${seed}] redo after structural undo must apply`
+      );
+      assert.ok(
+        docsEqualWithIds(editor.read.value(), beforeUndo),
+        `[C9 seed=${seed}] structural redo diverged!\nactual=${JSON.stringify(editor.read.value())}\nexpected=${JSON.stringify(beforeUndo)}`
+      );
     }
   }
 

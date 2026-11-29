@@ -236,6 +236,8 @@ export type CoreWork = {
   /** Values a selector result comparison charged against its limit. */
   selectorResultValues: number;
   pathNodeKeyEnumerations: number;
+  /** Elements walked while indexing snapshots inside `rebaseV4Changes`. */
+  v4RebaseIndexedNodes: number;
 };
 
 /**
@@ -378,6 +380,7 @@ export const coreWork: CoreWork = {
   selectorVisits: 0,
   selectorResultValues: 0,
   pathNodeKeyEnumerations: 0,
+  v4RebaseIndexedNodes: 0,
 };
 
 /** @internal */

@@ -4,6 +4,7 @@ import {
   getValueRecords,
   readRecord,
 } from '../../record-store';
+import { countCoreWork } from '../../work';
 import { cloneJson, isRecord, jsonEqual, type JsonRecord } from '../json';
 import { visitRootNames } from '../lazy-root';
 import {
@@ -105,6 +106,7 @@ const indexDoc = (value: JsonEditorValue): DocSnapshotIndex => {
         continue;
       }
 
+      countCoreWork('v4RebaseIndexedNodes');
       const inlineOffset = parentTextBearing ? textOffset : null;
 
       if (parentTextBearing) textOffset += 1;
