@@ -1141,7 +1141,7 @@ export const registryFeatures: Registry['items'] = [
       'use-file-picker@2.1.2',
     ],
     description:
-      'Files SDK upload client, draft slots, progress and cancellation.',
+      'Upload draft slots, progress, retry, cancellation, and copied Files SDK handler.',
     files: [
       {
         path: 'components/editor/upload.tsx',

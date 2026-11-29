@@ -253,9 +253,15 @@ const groups: Group[] = [
     items: [
       {
         icon: <ImageIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseUploadPlugin).installed &&
-          editor.plugin(BaseImagePlugin).installed,
+        isAvailable: (editor) => {
+          const upload = editor.plugin(BaseUploadPlugin);
+
+          return (
+            upload.installed &&
+            editor.plugin(BaseImagePlugin).installed &&
+            upload.api.accept('image') !== null
+          );
+        },
         keywords: ['img', 'picture', 'photo'],
         label: 'Image',
         onSelect: (_editor, tx) =>
@@ -265,9 +271,15 @@ const groups: Group[] = [
       },
       {
         icon: <FilmIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseUploadPlugin).installed &&
-          editor.plugin(BaseVideoPlugin).installed,
+        isAvailable: (editor) => {
+          const upload = editor.plugin(BaseUploadPlugin);
+
+          return (
+            upload.installed &&
+            editor.plugin(BaseVideoPlugin).installed &&
+            upload.api.accept('video') !== null
+          );
+        },
         keywords: ['movie'],
         label: 'Video',
         onSelect: (_editor, tx) =>
@@ -277,9 +289,15 @@ const groups: Group[] = [
       },
       {
         icon: <AudioLinesIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseUploadPlugin).installed &&
-          editor.plugin(BaseAudioPlugin).installed,
+        isAvailable: (editor) => {
+          const upload = editor.plugin(BaseUploadPlugin);
+
+          return (
+            upload.installed &&
+            editor.plugin(BaseAudioPlugin).installed &&
+            upload.api.accept('audio') !== null
+          );
+        },
         keywords: ['sound'],
         label: 'Audio',
         onSelect: (_editor, tx) =>
@@ -289,9 +307,15 @@ const groups: Group[] = [
       },
       {
         icon: <FileUpIcon />,
-        isAvailable: (editor) =>
-          editor.plugin(BaseUploadPlugin).installed &&
-          editor.plugin(BaseFilePlugin).installed,
+        isAvailable: (editor) => {
+          const upload = editor.plugin(BaseUploadPlugin);
+
+          return (
+            upload.installed &&
+            editor.plugin(BaseFilePlugin).installed &&
+            upload.api.accept('file') !== null
+          );
+        },
         keywords: ['document', 'attachment'],
         label: 'File',
         onSelect: (_editor, tx) =>
@@ -386,6 +410,22 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
 
 function SlashComboboxContent() {
   const editor = useEditor();
+
+  if (editor.plugin(BaseUploadPlugin).installed) {
+    return <UploadAwareSlashComboboxContent />;
+  }
+
+  return <SlashComboboxContentView uploadRules={null} />;
+}
+
+function UploadAwareSlashComboboxContent() {
+  const uploadRules = usePluginStore(BaseUploadPlugin, 'rules');
+
+  return <SlashComboboxContentView uploadRules={uploadRules} />;
+}
+
+function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
+  const editor = useEditor();
   const query = useInlineComboboxQuery();
   const appItems = usePluginStore(SlashPlugin, 'items');
   const allGroups = [
@@ -405,7 +445,9 @@ function SlashComboboxContent() {
   const availableGroups = allGroups
     .map(({ group, items }) => ({
       group,
-      items: items.filter((item) => item.isAvailable(editor)),
+      items: items.filter((item) =>
+        uploadRules === undefined ? false : item.isAvailable(editor)
+      ),
     }))
     .filter(({ items }) => items.length > 0);
   const rankedAcrossGroups = rankOptions(

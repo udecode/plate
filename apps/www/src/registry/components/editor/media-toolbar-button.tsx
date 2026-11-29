@@ -14,7 +14,8 @@ import type {
   BaseImagePlugin,
   BaseVideoPlugin,
 } from 'platejs/media';
-import { useEditor } from 'platejs/react';
+import { useEditor, usePluginStore } from 'platejs/react';
+import type { UploadKind } from 'platejs/upload';
 import { UploadPlugin } from 'platejs/upload/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -47,36 +48,51 @@ import {
 const MEDIA_CONFIG: Record<
   string,
   {
-    accept: string[];
     icon: React.ReactNode;
+    kind: UploadKind;
     title: string;
     tooltip: string;
   }
 > = {
   [PLUGINS.audio]: {
-    accept: ['audio/*'],
     icon: <AudioLinesIcon className="size-4" />,
+    kind: 'audio',
     title: 'Insert Audio',
     tooltip: 'Audio',
   },
   [PLUGINS.file]: {
-    accept: ['*'],
     icon: <FileUpIcon className="size-4" />,
+    kind: 'file',
     title: 'Insert File',
     tooltip: 'File',
   },
   [PLUGINS.image]: {
-    accept: ['image/*'],
     icon: <ImageIcon className="size-4" />,
+    kind: 'image',
     title: 'Insert Image',
     tooltip: 'Image',
   },
   [PLUGINS.video]: {
-    accept: ['video/*'],
     icon: <FilmIcon className="size-4" />,
+    kind: 'video',
     title: 'Insert Video',
     tooltip: 'Video',
   },
+};
+
+const toPickerAccept = (accept: readonly string[] | null) => {
+  if (
+    !accept ||
+    accept.some((token) => {
+      const normalized = token.trim();
+
+      return normalized === '*' || normalized === '*/*';
+    })
+  ) {
+    return '*';
+  }
+
+  return accept.map((token) => token.trim());
 };
 
 type MediaPlugin =
@@ -86,11 +102,35 @@ type MediaPlugin =
   | typeof BaseVideoPlugin;
 
 export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
+  const editor = useEditor();
+  const uploadInstalled = editor.plugin(UploadPlugin).installed;
+
+  if (uploadInstalled) {
+    return <UploadEnabledMediaToolbarButton plugin={plugin} />;
+  }
+
+  return <MediaToolbarButtonView accept={null} plugin={plugin} />;
+}
+
+function UploadEnabledMediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
+  const { kind } = MEDIA_CONFIG[plugin.name];
+  const accept = usePluginStore(UploadPlugin, 'accept', kind);
+
+  return <MediaToolbarButtonView accept={accept} plugin={plugin} />;
+}
+
+function MediaToolbarButtonView({
+  accept,
+  plugin,
+}: {
+  accept: readonly string[] | null;
+  plugin: MediaPlugin;
+}) {
   const pluginName = plugin.name;
   const currentConfig = MEDIA_CONFIG[pluginName];
 
   const editor = useEditor();
-  const uploadInstalled = editor.plugin(UploadPlugin).installed;
+  const canUpload = accept !== null;
   const [open, setOpen] = React.useState(false);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const restoreFocusRef = React.useRef(false);
@@ -112,14 +152,14 @@ export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
   }, [editor]);
 
   const { openFilePicker } = useFilePicker({
-    accept: currentConfig.accept,
+    accept: toPickerAccept(accept),
     multiple: true,
     readFilesContent: false,
     onFilesSelected: ({ plainFiles: updatedFiles }) => {
       const upload = editor.plugin(UploadPlugin);
       if (!upload.installed) return;
 
-      upload.update.submit(updatedFiles);
+      upload.update.submit(updatedFiles, { kind: currentConfig.kind });
     },
   });
 
@@ -128,8 +168,10 @@ export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
       <ToolbarSplitButton pressed={open}>
         <ToolbarSplitButtonPrimary
           aria-label={currentConfig.tooltip}
-          disabled={!uploadInstalled}
+          disabled={!canUpload}
           onClick={() => {
+            if (!canUpload) return;
+
             openFilePicker();
           }}
           onKeyDown={(e) => {
@@ -158,8 +200,10 @@ export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
           >
             <DropdownMenuGroup>
               <DropdownMenuItem
-                disabled={!uploadInstalled}
+                disabled={!canUpload}
                 onSelect={() => {
+                  if (!canUpload) return;
+
                   openFilePicker();
                 }}
               >

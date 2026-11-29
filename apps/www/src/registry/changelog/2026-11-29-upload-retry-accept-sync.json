@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-upload-retry-accept-sync",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-upload-retry-accept-sync.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add in-place upload retry, kept failure previews, picker accept sync, and list/align draft targets",
+  "targets": [
+    {
+      "name": "upload",
+      "files": ["apps/www/src/registry/components/editor/upload.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "upload-browser",
+      "files": ["apps/www/src/registry/components/editor/upload/browser.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/media-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list",
+      "files": ["apps/www/src/registry/components/editor/list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list-static",
+      "files": ["apps/www/src/registry/components/editor/list-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "align",
+      "files": ["apps/www/src/registry/components/editor/align.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-upload-place-retry-kept-failure-0573d064",
+      "kind": "behavior",
+      "summary": "Switch `UploadKit` and `upload-browser` to `UploadPlugin`'s `upload` handler and kind-keyed `accept` rules, add sibling Retry and Replace controls with kept image failure previews, sync toolbar and slash availability from `UploadPlugin` rules, and add `PLUGINS.upload` to list and alignment targets.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "upload",
+        "upload-browser",
+        "media-toolbar-button",
+        "slash",
+        "list",
+        "list-static",
+        "align"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-upload-retry-accept-sync",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

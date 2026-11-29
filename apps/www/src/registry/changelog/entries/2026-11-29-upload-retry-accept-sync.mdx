@@ -1,0 +1,14 @@
+---
+id: 2026-11-29-upload-retry-accept-sync
+date: 2026-11-29
+status: draft
+kind: behavior
+summary: 'Add in-place upload retry, kept failure previews, picker accept sync, and list/align draft targets'
+change: { 'type': 'source', 'date': '2026-11-29', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-29-upload-place-retry-kept-failure-0573d064","kind":"behavior","migrationNotes":[]} -->
+
+- **`upload`**, **`upload-browser`**, **`media-toolbar-button`**, **`slash`**, **`list`**, **`list-static`**, **`align`**: Switch `UploadKit` and `upload-browser` to `UploadPlugin`'s `upload` handler and kind-keyed `accept` rules, add sibling Retry and Replace controls with kept image failure previews, sync toolbar and slash availability from `UploadPlugin` rules, and add `PLUGINS.upload` to list and alignment targets.

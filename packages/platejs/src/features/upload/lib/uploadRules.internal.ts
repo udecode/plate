@@ -29,66 +29,72 @@ export const DEFAULT_UPLOAD_RULES: UploadRules = {
 // Compact fallback extension-to-MIME map for files with empty `file.type` and
 // extension alias matching (such as `.jpg` against synthesized `image.jpeg`).
 // Intentionally excludes `.ts` so TypeScript source files never classify as video.
-const FALLBACK_MIME_BY_EXT: Readonly<Record<string, string>> = {
-  aac: 'audio/aac',
-  aif: 'audio/aiff',
-  aiff: 'audio/aiff',
-  avi: 'video/x-msvideo',
-  avif: 'image/avif',
-  bmp: 'image/bmp',
-  csv: 'text/csv',
-  doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  epub: 'application/epub+zip',
-  flac: 'audio/flac',
-  gif: 'image/gif',
-  gz: 'application/gzip',
-  heic: 'image/heic',
-  heif: 'image/heif',
-  htm: 'text/html',
-  html: 'text/html',
-  ico: 'image/x-icon',
-  jpe: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  jpg: 'image/jpeg',
-  json: 'application/json',
-  m4a: 'audio/mp4',
-  m4v: 'video/x-m4v',
-  markdown: 'text/markdown',
-  md: 'text/markdown',
-  mid: 'audio/midi',
-  midi: 'audio/midi',
-  mkv: 'video/x-matroska',
-  mov: 'video/quicktime',
-  mp3: 'audio/mpeg',
-  mp4: 'video/mp4',
-  mpeg: 'video/mpeg',
-  mpg: 'video/mpeg',
-  ods: 'application/vnd.oasis.opendocument.spreadsheet',
-  odt: 'application/vnd.oasis.opendocument.wordprocessingml.document',
-  oga: 'audio/ogg',
-  ogg: 'audio/ogg',
-  ogv: 'video/ogg',
-  opus: 'audio/opus',
-  pdf: 'application/pdf',
-  png: 'image/png',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  rtf: 'application/rtf',
-  svg: 'image/svg+xml',
-  tar: 'application/x-tar',
-  tif: 'image/tiff',
-  tiff: 'image/tiff',
-  txt: 'text/plain',
-  wav: 'audio/wav',
-  weba: 'audio/webm',
-  webm: 'video/webm',
-  webp: 'image/webp',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  xml: 'application/xml',
-  zip: 'application/zip',
-};
+const FALLBACK_MIME_BY_EXT = new Map<string, string>([
+  ['aac', 'audio/aac'],
+  ['aif', 'audio/aiff'],
+  ['aiff', 'audio/aiff'],
+  ['avi', 'video/x-msvideo'],
+  ['avif', 'image/avif'],
+  ['bmp', 'image/bmp'],
+  ['csv', 'text/csv'],
+  ['doc', 'application/msword'],
+  [
+    'docx',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ],
+  ['epub', 'application/epub+zip'],
+  ['flac', 'audio/flac'],
+  ['gif', 'image/gif'],
+  ['gz', 'application/gzip'],
+  ['heic', 'image/heic'],
+  ['heif', 'image/heif'],
+  ['htm', 'text/html'],
+  ['html', 'text/html'],
+  ['ico', 'image/x-icon'],
+  ['jpe', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['jpg', 'image/jpeg'],
+  ['json', 'application/json'],
+  ['m4a', 'audio/mp4'],
+  ['m4v', 'video/x-m4v'],
+  ['markdown', 'text/markdown'],
+  ['md', 'text/markdown'],
+  ['mid', 'audio/midi'],
+  ['midi', 'audio/midi'],
+  ['mkv', 'video/x-matroska'],
+  ['mov', 'video/quicktime'],
+  ['mp3', 'audio/mpeg'],
+  ['mp4', 'video/mp4'],
+  ['mpeg', 'video/mpeg'],
+  ['mpg', 'video/mpeg'],
+  ['ods', 'application/vnd.oasis.opendocument.spreadsheet'],
+  ['odt', 'application/vnd.oasis.opendocument.wordprocessingml.document'],
+  ['oga', 'audio/ogg'],
+  ['ogg', 'audio/ogg'],
+  ['ogv', 'video/ogg'],
+  ['opus', 'audio/opus'],
+  ['pdf', 'application/pdf'],
+  ['png', 'image/png'],
+  ['ppt', 'application/vnd.ms-powerpoint'],
+  [
+    'pptx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ],
+  ['rtf', 'application/rtf'],
+  ['svg', 'image/svg+xml'],
+  ['tar', 'application/x-tar'],
+  ['tif', 'image/tiff'],
+  ['tiff', 'image/tiff'],
+  ['txt', 'text/plain'],
+  ['wav', 'audio/wav'],
+  ['weba', 'audio/webm'],
+  ['webm', 'video/webm'],
+  ['webp', 'image/webp'],
+  ['xls', 'application/vnd.ms-excel'],
+  ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ['xml', 'application/xml'],
+  ['zip', 'application/zip'],
+]);
 
 const EXT_TOKEN_PATTERN = /^\.[a-z0-9][a-z0-9.+-]*$/u;
 const MIME_TOKEN_PATTERN =
@@ -124,7 +130,9 @@ export const resolveRuleAccept = (
 
   if (!rule) return null;
 
-  return rule.accept ?? DEFAULT_ACCEPT_BY_KIND[kind];
+  return rule.accept
+    ? rule.accept.map((token) => token.trim())
+    : DEFAULT_ACCEPT_BY_KIND[kind];
 };
 
 export const validateUploadConfiguration = (
@@ -178,13 +186,14 @@ const mimeOf = (file: File, ext: string | undefined): string => {
   const raw = file.type.split(';')[0]?.trim().toLowerCase() ?? '';
   if (raw) return raw;
 
-  return ext ? (FALLBACK_MIME_BY_EXT[ext.slice(1)] ?? '') : '';
+  return ext ? (FALLBACK_MIME_BY_EXT.get(ext.slice(1)) ?? '') : '';
 };
 
 type MatchStrength = 1 | 2 | 3;
 
 const matchAcceptToken = (
   mime: string,
+  lowerName: string,
   ext: string | undefined,
   token: string
 ): MatchStrength | 0 => {
@@ -192,8 +201,13 @@ const matchAcceptToken = (
 
   if (normalized === '*' || normalized === '*/*') return 1;
   if (normalized.startsWith('.')) {
-    if (ext === normalized) return 3;
-    const mapped = FALLBACK_MIME_BY_EXT[normalized.slice(1)];
+    if (
+      ext === normalized ||
+      (lowerName.length > normalized.length && lowerName.endsWith(normalized))
+    ) {
+      return 3;
+    }
+    const mapped = FALLBACK_MIME_BY_EXT.get(normalized.slice(1));
     if (mapped && mime === mapped) return 3;
 
     return 0;
@@ -207,13 +221,14 @@ const matchAcceptToken = (
 
 const bestRuleMatch = (
   mime: string,
+  lowerName: string,
   ext: string | undefined,
   accept: readonly string[]
 ): MatchStrength | 0 => {
   let best: MatchStrength | 0 = 0;
 
   for (const token of accept) {
-    const strength = matchAcceptToken(mime, ext, token);
+    const strength = matchAcceptToken(mime, lowerName, ext, token);
     if (strength > best) best = strength;
     if (best === 3) break;
   }
@@ -226,14 +241,15 @@ export const classifyUploadFile = (
   rules: UploadRules,
   only?: UploadKind
 ): UploadKind | undefined => {
-  const ext = extensionOf(file.name);
+  const lowerName = file.name.toLowerCase();
+  const ext = extensionOf(lowerName);
   const mime = mimeOf(file, ext);
 
   if (only !== undefined) {
     const accept = resolveRuleAccept(rules, only);
     if (!accept) return undefined;
 
-    return bestRuleMatch(mime, ext, accept) > 0 ? only : undefined;
+    return bestRuleMatch(mime, lowerName, ext, accept) > 0 ? only : undefined;
   }
 
   let bestMediaKind: UploadKind | undefined;
@@ -242,7 +258,7 @@ export const classifyUploadFile = (
   for (const kind of MEDIA_KINDS_ORDER) {
     const accept = resolveRuleAccept(rules, kind);
     if (!accept) continue;
-    const strength = bestRuleMatch(mime, ext, accept);
+    const strength = bestRuleMatch(mime, lowerName, ext, accept);
 
     if (strength > bestMediaStrength) {
       bestMediaStrength = strength;
@@ -251,7 +267,9 @@ export const classifyUploadFile = (
   }
 
   const fileAccept = resolveRuleAccept(rules, 'file');
-  const fileStrength = fileAccept ? bestRuleMatch(mime, ext, fileAccept) : 0;
+  const fileStrength = fileAccept
+    ? bestRuleMatch(mime, lowerName, ext, fileAccept)
+    : 0;
 
   if (bestMediaKind && bestMediaStrength >= fileStrength) {
     return bestMediaKind;

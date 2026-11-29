@@ -4320,7 +4320,7 @@
     {
       "name": "upload",
       "title": "Upload",
-      "description": "Files SDK upload client, draft slots, progress and cancellation.",
+      "description": "Upload draft slots, progress, retry, cancellation, and copied Files SDK handler.",
       "dependencies": [
         "platejs",
         "files-sdk@3.2.0",

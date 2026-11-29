@@ -1,10 +1,11 @@
 ---
 title: Upload Files
-description: Upload local files with UploadPlugin and the Files SDK, then store durable media URLs.
+description: Upload local files with UploadPlugin through your upload handler or a copied Files SDK recipe, then store durable media URLs.
 ---
 
-`UploadPlugin` owns draft slots and upload tasks. The Files SDK transfers bytes;
-your application owns the gateway, document access, and durable download URLs.
+`UploadPlugin` owns draft slots, validation rules, and upload tasks. Your `upload`
+handler transfers bytes and resolves to a durable URL, whether backed by the
+copied Files SDK recipes, UploadThing, S3 presigned URLs, or your own endpoint.
 Add the [media plugins](/docs/media) for the completed image, video, audio, and
 file nodes.
 
@@ -50,10 +51,10 @@ current browser tab and disappear on refresh, unmount, or sharing.
 
 <ComponentInstallation name="upload-s3" inline />
 
-For manual setup, install the package and SDK:
+For manual setup without a provider recipe, install `platejs` (add `files-sdk` only when using the Files SDK recipes):
 
 ```bash
-npm install platejs files-sdk
+npm install platejs
 ```
 
 The R2 recipe sets up `/api/files`. Set `FILES_R2_BUCKET`,
@@ -75,10 +76,9 @@ recipe.
 
 ## Configure the editor
 
-Create one client and plugin configuration for the editor's document lifetime.
-`getUrl` is synchronous: it maps the SDK's `UploadOutcome` key to an absolute,
-durable address. Keep the origin in application configuration so this setup
-also works during server rendering.
+Supply an `upload` handler on `UploadPlugin` for the editor's document lifetime.
+The handler receives `(file, { onProgress, signal })` and resolves to the durable
+media URL. You can call any upload backend, including a copied `files-sdk` client:
 
 ```tsx
 import { createFilesClient } from 'files-sdk/client';
@@ -98,14 +98,28 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
       UploadPlugin.configure({
         component: UploadElement,
         initialState: {
-          client,
-          getUrl: ({ key }) => {
+          onError: (failure) => console.error(failure),
+          rules: {
+            audio: { accept: ['audio/*'], maxBytes: 8 * 1024 * 1024, maxFiles: 1 },
+            file: {
+              accept: ['.pdf', '.txt', '.md', '.csv', '.docx'],
+              maxBytes: 8 * 1024 * 1024,
+              maxFiles: 3,
+            },
+            image: {
+              accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+              maxBytes: 4 * 1024 * 1024,
+              maxFiles: 3,
+            },
+            video: { accept: ['video/*'], maxBytes: 16 * 1024 * 1024, maxFiles: 1 },
+          },
+          upload: async (file, { onProgress, signal }) => {
+            const { key } = await client.upload(file, { onProgress, signal });
             const url = new URL(endpoint, appOrigin);
             url.searchParams.set('op', 'download');
             url.searchParams.set('key', key);
             return url.href;
           },
-          onError: (failure) => console.error(failure),
         },
       }),
     ],
@@ -113,46 +127,65 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
 }
 ```
 
-The gateway authorizes each download, then redirects to a short-lived storage
-URL or proxies trusted inline media.
-Persist the gateway URL returned by `getUrl`, rather than a signed storage URL.
+`rules` is keyed by Plate's four upload kinds (`audio`, `file`, `image`, `video`).
+Each rule takes optional `accept` (standard HTML accept tokens such as
+`'image/png'`, `'image/*'`, `'.pdf'`, or `'*/*'`), `maxBytes`, and `maxFiles`.
+Omitting a kind disables uploading it: the copied `MediaToolbarButton` disables
+its upload action (leaving "Insert via URL" active), and `SlashCombobox` hides
+that kind's item. During automatic kind classification (when no explicit `kind`
+is passed), files in a configured media family (`image`, `video`, `audio`) that
+fail its rule do not fall through into `file`'s `*/*` wildcard unless
+`file.accept` explicitly matches them.
+
+With the Files SDK gateway, the gateway authorizes each download, then redirects
+to a short-lived storage URL or proxies trusted inline media.
+Return the durable gateway URL from `upload`, rather than a signed storage URL.
 Use same-origin cookies for browser media requests and proxy uploads; those
 requests do not inherit `FilesClient.headers`. To display private media inline,
 configure the copied gateway's `trustedInlineType` from validated bytes or a
 trusted ingestion record. Without that policy, files download as attachments.
 
-If you use the copied `UploadKit`, edit its endpoint and URL resolver to include
+If you use the copied `UploadKit`, edit its endpoint inside `upload` to include
 the active `documentId`, as in the configuration above.
 
-## Submit and observe files
+## Submit, retry, and observe files
 
 ```tsx
 editor.plugin(UploadPlugin).update.submit(files, { after: blockKey });
+editor.plugin(UploadPlugin).update.submit(files, { kind: 'image' });
 editor.plugin(UploadPlugin).update.submit(files, { slot: draftKey });
+editor.plugin(UploadPlugin).update.retry(draftKey);
 editor.plugin(UploadPlugin).api.cancel(draftKey);
+editor.plugin(UploadPlugin).api.accept('image');
 editor.plugin(UploadPlugin).api.fitsAfter(draftKey);
 ```
 
 `submit` accepts `File[]` or `FileList`. It validates the whole batch before
-changing the document and starts one SDK upload per file after commit. Each
+changing the document and starts one `upload` call per file after commit. Each
 upload starts once every commit listener has heard the commit that added its
 draft. A cancel, a removal of the draft, a later update that replaces the whole
 document, or a destroyed editor before then sends no request, and an undo that
-brings the draft back does not restart it. A slot
-option fills an existing draft; block placement options insert new drafts.
+brings the draft back does not restart it. A `slot`
+option fills an existing draft; block placement options insert new drafts, and
+an optional `kind` option on non-slot submits requires every file in the batch
+to match that kind's rule.
 A slot submit of several files gives the draft the first file and inserts a
 draft for each other file after it. When those drafts do not fit there,
 `submit` refuses the batch as `does-not-fit`.
 Without a placement option, `submit` inserts at the selection and replaces the
 selection's block when it is empty, as a paste does.
 Cancellation leaves an idle draft. A failed live task keeps its `File` for
-explicit retry. Reloaded drafts need a new file selection.
+in-place retry through `update.retry(draftKey)`, which skips batch admission and
+reuses the uploaded URL when only completion failed. The copied `UploadElement`
+keeps failed image previews visible and shows sibling **Retry** and **Replace**
+buttons. Reloaded drafts have no local file and need a new file selection.
 
 The copied `UploadElement` subscribes to the task keyed by the draft
-element. A custom renderer can read
+element and reads `usePluginStore(UploadPlugin, 'accept', element.kind)` so the
+file picker stays in sync with `rules`. A custom renderer can read
 `editor.plugin(UploadPlugin).store.get('task', key)` and subscribe through its
-`getSnapshot` and `subscribe` methods. Its progress is the SDK's
-`AggregateProgress` with `loaded`, `total`, and `fraction` (`0` to `1`).
+`getSnapshot` and `subscribe` methods. Its progress is `UploadProgress`
+with `loaded`, `total`, and `fraction` (`0` to `1`).
 Unmounting a renderer does not restart an upload.
 
 `api.fitsAfter(draftKey)` says whether a second draft of the same kind fits
@@ -202,12 +235,12 @@ document, then reads each draft's key from the place where it sits.
 | `{ failure }` | Upload refuses the batch. It passes `failure` to `onError` once, after the update commits. |
 | `{ drafts, fill }` | The batch passed. `drafts` holds one new draft per file, in file order. |
 
-With `kind`, a file of another upload kind refuses the batch before every other
-check. The failure is `unsupported-file-type`. Its `files` hold only the files
-of another kind and its `allowedTypes` hold the file types of `kind`, so you
-can call `admit` again without those files. After that check, `admit` runs the
-checks that `submit` runs: `rules`, `maxFiles`, the `client` and `getUrl`, and
-an installed media plugin for each kind.
+With `kind`, a file that does not match `rules[kind]` refuses the batch before
+every other check. The failure is `unsupported-file-type`. Its `files` hold only
+the non-matching files and its `kind` holds the requested kind, so you can call
+`admit` again without those files. After that check, `admit` runs the checks
+that `submit` runs: `rules`, `maxFiles`, `upload`, and an installed media plugin
+for each kind.
 
 Upload does not track the drafts that `admit` returns. Insert them anywhere in
 the same update, then call `fill(keys)` with the node key of each file's draft,
@@ -277,8 +310,8 @@ export const MyFileDropPlugin = definePlugin('myFileDrop', {
 
 ## Pasted pictures
 
-An editor whose `UploadPlugin` has a `client`, a `getUrl`, and a rule with
-`kind: 'image'` uploads the pictures whose bytes come with a paste. These are
+An editor whose `UploadPlugin` has an `upload` handler and an `image` rule
+uploads the pictures whose bytes come with a paste. These are
 raster `data` addresses in pasted HTML or in the editor's own clipboard, the
 pictures that [Word paste](/docs/docx#paste-from-word) rebuilds from the RTF
 copy, and pictures with a `blob` address, such as a picture copied from Word in
@@ -286,8 +319,8 @@ Safari. A `blob` address works only in the tab that pasted it, so the paste
 reads its bytes while it runs. Each picture becomes an upload draft where it
 landed, so the document never stores its `data` or `blob` address. Its upload
 starts after the paste commits, and the finished image keeps the picture's alt
-text, width, and caption. Without those three settings, pasted pictures stay as
-pasted. The copied `UploadKit` sets all three.
+text, width, and caption. Without both settings, pasted pictures stay as
+pasted. The copied `UploadKit` sets both.
 
 A `blob` picture uploads only when its bytes are a GIF, JPEG, PNG or WebP
 image. Its file takes that type from the bytes and a name such as `image.png`.
@@ -330,10 +363,12 @@ a drop that carries files uploads those files instead, as
 | --- | --- |
 | `BaseUploadPlugin` from `platejs/upload` | Headless draft schema, admission, task, and completion owner. |
 | `UploadPlugin` from `platejs/upload/react` | React adapter that lands dropped files at the block edge under the pointer. |
-| `UploadPlugin.configure({ initialState })` | Set `client: UploadClient`, synchronous `getUrl: (file: UploadOutcome) => string`, `rules`, `maxFiles`, and `onError`. |
-| `editor.plugin(UploadPlugin).update.submit(files, options)` | Insert a validated batch or fill a draft slot. Slot and block placement options are mutually exclusive. |
+| `UploadPlugin.configure({ initialState })` | Set `upload: UploadHandler \| null`, `rules`, `maxFiles`, and `onError`. |
+| `editor.plugin(UploadPlugin).update.submit(files, options)` | Insert a validated batch or fill a draft slot. Slot and block placement options are mutually exclusive; non-slot options accept an optional `kind`. |
+| `editor.plugin(UploadPlugin).update.retry(key)` | Retry a failed live task at `key` in place without re-running batch admission; reuses `url` on `completion-error`. |
 | `tx.plugin(BaseUploadPlugin).admit(files, { kind? })` | Check a batch for drafts the caller inserts itself. It writes nothing and returns `undefined`, an `UploadRefusal` or an `UploadAdmission`. |
 | `fill(keys)` of an `UploadAdmission` | Give each file the draft its node key names, in file order. It throws when a key fails a check. |
+| `editor.plugin(UploadPlugin).api.accept(kind)` | Return effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | Abort the live task for one draft. |
 | `editor.plugin(UploadPlugin).api.fitsAfter(key)` | Say whether a second draft of the same kind fits after the draft at `key`. It writes nothing. |
 

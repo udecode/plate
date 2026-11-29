@@ -58,7 +58,6 @@ import { pastedUploadFiles } from '../../../internal/plugin/pastedUploadFiles';
 import { UPLOAD_COMMIT_TAG } from '../../../internal/plugin/uploadDrafts';
 import { createZustandStore } from '../../../lib/libs/zustand';
 import {
-  classifyUploadFile,
   DEFAULT_UPLOAD_RULES,
   isUploadKind,
   refusedWhateverFollows,
@@ -316,6 +315,7 @@ type PreparedUpload = Readonly<{
   file: File;
   key: NodeKey;
   kind: UploadKind;
+  requireContent?: true;
   url?: string;
 }>;
 
@@ -415,10 +415,20 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
       NodeApi.isElement(node) && node.type === type && isUploadKind(node.kind)
         ? node.kind
         : undefined;
+    const storedDraft = (key: NodeKey, kind: UploadKind) => {
+      const node = withStoredAuthoredRead(editor, () =>
+        editor.read.nodes.get(key)
+      )?.[0];
+
+      return draftKind(node) === kind ? node : undefined;
+    };
     const isStoredDraft = (key: NodeKey, kind: UploadKind) =>
-      draftKind(
-        withStoredAuthoredRead(editor, () => editor.read.nodes.get(key))?.[0]
-      ) === kind;
+      storedDraft(key, kind) !== undefined;
+    const isStoredContentDraft = (key: NodeKey, kind: UploadKind) => {
+      const node = storedDraft(key, kind);
+
+      return node !== undefined && editor.read.nodes.isContent(node);
+    };
     const placeAfter = (
       tx: Pick<EditorUpdateTransaction, 'blocks'>,
       slot: NodeKey,
@@ -784,7 +794,12 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           ) {
             return;
           }
-          if (closed() || !isStoredDraft(upload.key, upload.kind)) {
+          if (
+            closed() ||
+            !(upload.requireContent
+              ? isStoredContentDraft(upload.key, upload.kind)
+              : isStoredDraft(upload.key, upload.kind))
+          ) {
             record.waiting = undefined;
             prune(upload.key, record);
             return;
@@ -1256,7 +1271,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               }
 
               const file = readPicture(picture.url);
-              if (!file || !classifyUploadFile(file, rules, 'image')) continue;
+              if (!file) continue;
 
               pictures.push({ ...picture, file });
               if (
@@ -1542,6 +1557,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                     file,
                     key,
                     kind: task.kind,
+                    requireContent: true,
                     ...(reusableUrl === undefined ? {} : { url: reusableUrl }),
                   },
                 ],

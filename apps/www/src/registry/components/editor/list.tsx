@@ -52,6 +52,7 @@ export const ListKit = [
       PLUGINS.codeBlock,
       PLUGINS.details,
       PLUGINS.image,
+      PLUGINS.upload,
     ],
   }),
 ];

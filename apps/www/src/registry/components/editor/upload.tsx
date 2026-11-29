@@ -27,31 +27,41 @@ const client = createFilesClient({ endpoint });
 const CONTENT: Record<
   UploadKind,
   {
-    accept: string[];
     content: React.ReactNode;
     icon: React.ReactNode;
   }
 > = {
   audio: {
-    accept: ['audio/*'],
     content: 'Add an audio file',
     icon: <AudioLines />,
   },
   file: {
-    accept: ['*'],
     content: 'Add a file',
     icon: <FileUp />,
   },
   image: {
-    accept: ['image/*'],
     content: 'Add an image',
     icon: <ImageIcon />,
   },
   video: {
-    accept: ['video/*'],
     content: 'Add a video',
     icon: <Film />,
   },
+};
+
+const toPickerAccept = (accept: readonly string[] | null) => {
+  if (
+    !accept ||
+    accept.some((token) => {
+      const normalized = token.trim();
+
+      return normalized === '*' || normalized === '*/*';
+    })
+  ) {
+    return '*';
+  }
+
+  return accept.map((token) => token.trim());
 };
 
 const fileNames = (files: readonly File[]) =>
@@ -119,6 +129,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     throw new Error('File upload element requires a live node key.');
   }
   const { api, update } = editor.plugin(UploadPlugin);
+  const accept = usePluginStore(UploadPlugin, 'accept', element.kind);
   const task = usePluginStore(UploadPlugin, 'task', nodeKey);
   const state = React.useSyncExternalStore(
     React.useCallback(
@@ -134,16 +145,19 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   const loading = state?.status === 'uploading';
   const failed = state?.status === 'failed';
   const isImage = element.kind === 'image';
+  const canPick = accept !== null;
+  const showImagePreview =
+    isImage && (loading || failed) && Boolean(currentFile);
 
   const { openFilePicker } = useFilePicker({
-    accept: currentContent.accept,
+    accept: toPickerAccept(accept),
     multiple: true,
     readFilesContent: false,
     initializeWithCustomParameters: (input) => {
       input.multiple = api.fitsAfter(nodeKey);
     },
     onFilesSelected: ({ plainFiles }) => {
-      if (readOnly) return;
+      if (readOnly || !canPick) return;
 
       update.submit(plainFiles, { slot: nodeKey });
     },
@@ -152,13 +166,52 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   return (
     <EditorElement className="relative my-1" {...props}>
       <div contentEditable={false}>
-        {(!loading || !isImage) && (
-          <button
+        {failed && currentFile && !isImage && (
+          <div
             className={cn(
-              'flex w-full cursor-pointer select-none items-center rounded-sm bg-muted p-3 pe-9 text-start hover:bg-primary/10 data-[selected=true]:bg-primary/10'
+              'flex w-full select-none items-center justify-between gap-3 rounded-sm bg-muted p-3 text-start data-[selected=true]:bg-primary/10'
             )}
             data-selected={selected}
-            disabled={loading || readOnly}
+          >
+            <div className="flex min-w-0 items-center">
+              <div className="relative me-3 flex text-muted-foreground/80 [&_svg]:size-6">
+                {currentContent.icon}
+              </div>
+              <div className="min-w-0 text-sm text-muted-foreground">
+                <div className="truncate">{currentFile.name}</div>
+                <div className="mt-1 text-destructive" role="status">
+                  Upload failed
+                </div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                className="cursor-pointer rounded-sm bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={readOnly}
+                onClick={() => update.retry(nodeKey)}
+                type="button"
+              >
+                Retry
+              </button>
+              <button
+                className="cursor-pointer rounded-sm bg-background px-2 py-1 text-xs font-medium text-foreground ring-1 ring-border hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={readOnly || !canPick}
+                onClick={() => openFilePicker()}
+                type="button"
+              >
+                Replace
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(!failed || !currentFile) && !showImagePreview && (
+          <button
+            className={cn(
+              'flex w-full cursor-pointer select-none items-center rounded-sm bg-muted p-3 pe-9 text-start hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60 data-[selected=true]:bg-primary/10'
+            )}
+            data-selected={selected}
+            disabled={loading || readOnly || !canPick}
             onClick={() => openFilePicker()}
             type="button"
           >
@@ -178,13 +231,17 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
                   </div>
                 </div>
               )}
-              {failed && <div className="mt-1">Upload failed. Try again.</div>}
             </div>
           </button>
         )}
 
-        {isImage && loading && currentFile && (
-          <ImageProgress file={currentFile} progress={progress} />
+        {showImagePreview && currentFile && (
+          <ImageProgress
+            failed={failed}
+            file={currentFile}
+            loading={loading}
+            progress={progress}
+          />
         )}
 
         {loading && !readOnly && (
@@ -197,6 +254,27 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
             Cancel
           </button>
         )}
+
+        {isImage && failed && currentFile && (
+          <div className="absolute end-2 top-2 flex items-center gap-1.5">
+            <button
+              className="cursor-pointer rounded-sm bg-primary px-2 py-1 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={readOnly}
+              onClick={() => update.retry(nodeKey)}
+              type="button"
+            >
+              Retry
+            </button>
+            <button
+              className="cursor-pointer rounded-sm bg-background/90 px-2 py-1 text-xs font-medium text-foreground shadow-xs ring-1 ring-border hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={readOnly || !canPick}
+              onClick={() => openFilePicker()}
+              type="button"
+            >
+              Replace
+            </button>
+          </div>
+        )}
       </div>
 
       {props.children}
@@ -206,31 +284,57 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
 
 function ImageProgress({
   className,
+  failed = false,
   file,
+  loading = true,
   progress = 0,
 }: {
   file: File;
   className?: string;
+  failed?: boolean;
+  loading?: boolean;
   progress?: number;
 }) {
   const previewUrl = useObjectUrl(file);
 
-  if (!previewUrl) return null;
+  if (!previewUrl && !failed) return null;
 
   return (
-    <div className={cn('relative', className)} contentEditable={false}>
-      {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] This local blob preview owns and revokes its object URL. */}
-      <img
-        className="h-auto w-full rounded-sm object-cover"
-        alt={file.name}
-        src={previewUrl}
-      />
-      <div className="absolute end-1 bottom-1 flex items-center gap-2 rounded-full bg-black/50 px-1 py-0.5">
-        <Loader2Icon className="size-3.5 animate-spin text-muted-foreground" />
-        <span className="text-xs font-medium text-white">
-          {Math.round(progress)}%
-        </span>
-      </div>
+    <div
+      className={cn(
+        'relative',
+        failed && 'min-h-16 rounded-sm bg-muted',
+        className
+      )}
+      contentEditable={false}
+    >
+      {previewUrl && (
+        /* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] This local blob preview owns and revokes its object URL. */
+        <img
+          className={cn(
+            'h-auto w-full rounded-sm object-cover',
+            failed && 'opacity-70'
+          )}
+          alt={file.name}
+          src={previewUrl}
+        />
+      )}
+      {loading && (
+        <div className="absolute end-1 bottom-1 flex items-center gap-2 rounded-full bg-black/50 px-1 py-0.5">
+          <Loader2Icon className="size-3.5 animate-spin text-muted-foreground" />
+          <span className="text-xs font-medium text-white">
+            {Math.round(progress)}%
+          </span>
+        </div>
+      )}
+      {failed && (
+        <div
+          className="absolute start-2 bottom-2 rounded-sm bg-destructive/90 px-2 py-0.5 text-xs font-medium text-white"
+          role="status"
+        >
+          Upload failed
+        </div>
+      )}
     </div>
   );
 }

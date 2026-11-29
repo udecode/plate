@@ -189,6 +189,32 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-upload-retry-accept-sync",
+      "href": "/registry/changelog/2026-11-29-upload-retry-accept-sync.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add in-place upload retry, kept failure previews, picker accept sync, and list/align draft targets",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "upload",
+        "upload-browser",
+        "media-toolbar-button",
+        "slash",
+        "list",
+        "list-static",
+        "align"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-ai-safe-locked-clauses",
       "href": "/registry/changelog/2026-11-28-ai-safe-locked-clauses.json",
       "status": "draft",

@@ -35,7 +35,7 @@
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:indent@61aa182cc298c12d",
-            "element:textAlign@187ef459f9d44620",
+            "element:textAlign@871f1e8366351f0d",
             "element:url@b09f563d04864a0d",
             "element:width@d289fcde94c1475e"
           ]
@@ -50,7 +50,7 @@
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
           "element:indent@61aa182cc298c12d",
-          "element:textAlign@187ef459f9d44620",
+          "element:textAlign@871f1e8366351f0d",
           "element:url@b09f563d04864a0d",
           "element:width@d289fcde94c1475e"
         ],
@@ -107,14 +107,14 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:checked@27c77ba8343da0d2",
+            "element:checked@27aba7d85c07a755",
             "element:indent@61aa182cc298c12d",
-            "element:listId@726fcc47c9df78c2",
-            "element:listLevels@16e96e9ea7ed708c",
-            "element:listRestart@35fa065cd84f9a60",
-            "element:listStart@81a20212d575ce89",
-            "element:listStyle@b90bb1ea0c1c1372",
-            "element:listType@8cf5be6ea266d5d9"
+            "element:listId@9b99fbe8f1961aa5",
+            "element:listLevels@58103d60961fa48f",
+            "element:listRestart@425e4199dfc7aaa3",
+            "element:listStart@072d58569c0d14a0",
+            "element:listStyle@afa7cbce52a39675",
+            "element:listType@4d494d054d78b110"
           ]
         },
         "groups": [
@@ -125,14 +125,14 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:checked@27c77ba8343da0d2",
+          "element:checked@27aba7d85c07a755",
           "element:indent@61aa182cc298c12d",
-          "element:listId@726fcc47c9df78c2",
-          "element:listLevels@16e96e9ea7ed708c",
-          "element:listRestart@35fa065cd84f9a60",
-          "element:listStart@81a20212d575ce89",
-          "element:listStyle@b90bb1ea0c1c1372",
-          "element:listType@8cf5be6ea266d5d9"
+          "element:listId@9b99fbe8f1961aa5",
+          "element:listLevels@58103d60961fa48f",
+          "element:listRestart@425e4199dfc7aaa3",
+          "element:listStart@072d58569c0d14a0",
+          "element:listStyle@afa7cbce52a39675",
+          "element:listType@4d494d054d78b110"
         ],
         "slice": {
           "preserveContext": false,
@@ -231,15 +231,15 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:checked@27c77ba8343da0d2",
+            "element:checked@27aba7d85c07a755",
             "element:indent@61aa182cc298c12d",
             "element:language@f075c3fe4239c09c",
-            "element:listId@726fcc47c9df78c2",
-            "element:listLevels@16e96e9ea7ed708c",
-            "element:listRestart@35fa065cd84f9a60",
-            "element:listStart@81a20212d575ce89",
-            "element:listStyle@b90bb1ea0c1c1372",
-            "element:listType@8cf5be6ea266d5d9",
+            "element:listId@9b99fbe8f1961aa5",
+            "element:listLevels@58103d60961fa48f",
+            "element:listRestart@425e4199dfc7aaa3",
+            "element:listStart@072d58569c0d14a0",
+            "element:listStyle@afa7cbce52a39675",
+            "element:listType@4d494d054d78b110",
             "element:meta@3876fc6602e1797d"
           ]
         },
@@ -252,15 +252,15 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:checked@27c77ba8343da0d2",
+          "element:checked@27aba7d85c07a755",
           "element:indent@61aa182cc298c12d",
           "element:language@f075c3fe4239c09c",
-          "element:listId@726fcc47c9df78c2",
-          "element:listLevels@16e96e9ea7ed708c",
-          "element:listRestart@35fa065cd84f9a60",
-          "element:listStart@81a20212d575ce89",
-          "element:listStyle@b90bb1ea0c1c1372",
-          "element:listType@8cf5be6ea266d5d9",
+          "element:listId@9b99fbe8f1961aa5",
+          "element:listLevels@58103d60961fa48f",
+          "element:listRestart@425e4199dfc7aaa3",
+          "element:listStart@072d58569c0d14a0",
+          "element:listStyle@afa7cbce52a39675",
+          "element:listType@4d494d054d78b110",
           "element:meta@3876fc6602e1797d"
         ],
         "slice": {
@@ -515,14 +515,14 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:checked@27c77ba8343da0d2",
+            "element:checked@27aba7d85c07a755",
             "element:indent@61aa182cc298c12d",
-            "element:listId@726fcc47c9df78c2",
-            "element:listLevels@16e96e9ea7ed708c",
-            "element:listRestart@35fa065cd84f9a60",
-            "element:listStart@81a20212d575ce89",
-            "element:listStyle@b90bb1ea0c1c1372",
-            "element:listType@8cf5be6ea266d5d9"
+            "element:listId@9b99fbe8f1961aa5",
+            "element:listLevels@58103d60961fa48f",
+            "element:listRestart@425e4199dfc7aaa3",
+            "element:listStart@072d58569c0d14a0",
+            "element:listStyle@afa7cbce52a39675",
+            "element:listType@4d494d054d78b110"
           ]
         },
         "groups": [
@@ -533,14 +533,14 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:checked@27c77ba8343da0d2",
+          "element:checked@27aba7d85c07a755",
           "element:indent@61aa182cc298c12d",
-          "element:listId@726fcc47c9df78c2",
-          "element:listLevels@16e96e9ea7ed708c",
-          "element:listRestart@35fa065cd84f9a60",
-          "element:listStart@81a20212d575ce89",
-          "element:listStyle@b90bb1ea0c1c1372",
-          "element:listType@8cf5be6ea266d5d9"
+          "element:listId@9b99fbe8f1961aa5",
+          "element:listLevels@58103d60961fa48f",
+          "element:listRestart@425e4199dfc7aaa3",
+          "element:listStart@072d58569c0d14a0",
+          "element:listStyle@afa7cbce52a39675",
+          "element:listType@4d494d054d78b110"
         ],
         "slice": {
           "preserveContext": false,
@@ -802,17 +802,17 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:checked@27c77ba8343da0d2",
+            "element:checked@27aba7d85c07a755",
             "element:indent@61aa182cc298c12d",
             "element:level@94a59f5f3986e008",
             "element:lineHeight@6366f6699ad903fe",
-            "element:listId@726fcc47c9df78c2",
-            "element:listLevels@16e96e9ea7ed708c",
-            "element:listRestart@35fa065cd84f9a60",
-            "element:listStart@81a20212d575ce89",
-            "element:listStyle@b90bb1ea0c1c1372",
-            "element:listType@8cf5be6ea266d5d9",
-            "element:textAlign@187ef459f9d44620"
+            "element:listId@9b99fbe8f1961aa5",
+            "element:listLevels@58103d60961fa48f",
+            "element:listRestart@425e4199dfc7aaa3",
+            "element:listStart@072d58569c0d14a0",
+            "element:listStyle@afa7cbce52a39675",
+            "element:listType@4d494d054d78b110",
+            "element:textAlign@871f1e8366351f0d"
           ]
         },
         "groups": [
@@ -824,17 +824,17 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:checked@27c77ba8343da0d2",
+          "element:checked@27aba7d85c07a755",
           "element:indent@61aa182cc298c12d",
           "element:level@94a59f5f3986e008",
           "element:lineHeight@6366f6699ad903fe",
-          "element:listId@726fcc47c9df78c2",
-          "element:listLevels@16e96e9ea7ed708c",
-          "element:listRestart@35fa065cd84f9a60",
-          "element:listStart@81a20212d575ce89",
-          "element:listStyle@b90bb1ea0c1c1372",
-          "element:listType@8cf5be6ea266d5d9",
-          "element:textAlign@187ef459f9d44620"
+          "element:listId@9b99fbe8f1961aa5",
+          "element:listLevels@58103d60961fa48f",
+          "element:listRestart@425e4199dfc7aaa3",
+          "element:listStart@072d58569c0d14a0",
+          "element:listStyle@afa7cbce52a39675",
+          "element:listType@4d494d054d78b110",
+          "element:textAlign@871f1e8366351f0d"
         ],
         "slice": {
           "preserveContext": false,
@@ -922,17 +922,17 @@
           "propertyIds": [
             "element:alt@92916bfcb7519666",
             "element:authored@0b98e5d9806e5194",
-            "element:checked@27c77ba8343da0d2",
+            "element:checked@27aba7d85c07a755",
             "element:indent@61aa182cc298c12d",
-            "element:listId@726fcc47c9df78c2",
-            "element:listLevels@16e96e9ea7ed708c",
-            "element:listRestart@35fa065cd84f9a60",
-            "element:listStart@81a20212d575ce89",
-            "element:listStyle@b90bb1ea0c1c1372",
-            "element:listType@8cf5be6ea266d5d9",
+            "element:listId@9b99fbe8f1961aa5",
+            "element:listLevels@58103d60961fa48f",
+            "element:listRestart@425e4199dfc7aaa3",
+            "element:listStart@072d58569c0d14a0",
+            "element:listStyle@afa7cbce52a39675",
+            "element:listType@4d494d054d78b110",
             "element:naturalHeight@e20ef9fcaa621321",
             "element:naturalWidth@b685fe279997758e",
-            "element:textAlign@187ef459f9d44620",
+            "element:textAlign@871f1e8366351f0d",
             "element:title@d5a05c180883db8d",
             "element:url@c30b8cbe3fb07184",
             "element:width@3d370e3647a01043"
@@ -948,17 +948,17 @@
         "propertyIds": [
           "element:alt@92916bfcb7519666",
           "element:authored@0b98e5d9806e5194",
-          "element:checked@27c77ba8343da0d2",
+          "element:checked@27aba7d85c07a755",
           "element:indent@61aa182cc298c12d",
-          "element:listId@726fcc47c9df78c2",
-          "element:listLevels@16e96e9ea7ed708c",
-          "element:listRestart@35fa065cd84f9a60",
-          "element:listStart@81a20212d575ce89",
-          "element:listStyle@b90bb1ea0c1c1372",
-          "element:listType@8cf5be6ea266d5d9",
+          "element:listId@9b99fbe8f1961aa5",
+          "element:listLevels@58103d60961fa48f",
+          "element:listRestart@425e4199dfc7aaa3",
+          "element:listStart@072d58569c0d14a0",
+          "element:listStyle@afa7cbce52a39675",
+          "element:listType@4d494d054d78b110",
           "element:naturalHeight@e20ef9fcaa621321",
           "element:naturalWidth@b685fe279997758e",
-          "element:textAlign@187ef459f9d44620",
+          "element:textAlign@871f1e8366351f0d",
           "element:title@d5a05c180883db8d",
           "element:url@c30b8cbe3fb07184",
           "element:width@3d370e3647a01043"
@@ -1099,7 +1099,7 @@
             "element:indent@61aa182cc298c12d",
             "element:provider@84a11c95e1d74472",
             "element:sourceUrl@2bfb15bcfacea42d",
-            "element:textAlign@187ef459f9d44620",
+            "element:textAlign@871f1e8366351f0d",
             "element:url@d3baa48b6dc124c6",
             "element:width@9adf5c8c51056453"
           ]
@@ -1116,7 +1116,7 @@
           "element:indent@61aa182cc298c12d",
           "element:provider@84a11c95e1d74472",
           "element:sourceUrl@2bfb15bcfacea42d",
-          "element:textAlign@187ef459f9d44620",
+          "element:textAlign@871f1e8366351f0d",
           "element:url@d3baa48b6dc124c6",
           "element:width@9adf5c8c51056453"
         ],
@@ -1206,16 +1206,16 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
-            "element:checked@27c77ba8343da0d2",
+            "element:checked@27aba7d85c07a755",
             "element:indent@61aa182cc298c12d",
             "element:lineHeight@6366f6699ad903fe",
-            "element:listId@726fcc47c9df78c2",
-            "element:listLevels@16e96e9ea7ed708c",
-            "element:listRestart@35fa065cd84f9a60",
-            "element:listStart@81a20212d575ce89",
-            "element:listStyle@b90bb1ea0c1c1372",
-            "element:listType@8cf5be6ea266d5d9",
-            "element:textAlign@187ef459f9d44620"
+            "element:listId@9b99fbe8f1961aa5",
+            "element:listLevels@58103d60961fa48f",
+            "element:listRestart@425e4199dfc7aaa3",
+            "element:listStart@072d58569c0d14a0",
+            "element:listStyle@afa7cbce52a39675",
+            "element:listType@4d494d054d78b110",
+            "element:textAlign@871f1e8366351f0d"
           ]
         },
         "groups": [
@@ -1227,16 +1227,16 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
-          "element:checked@27c77ba8343da0d2",
+          "element:checked@27aba7d85c07a755",
           "element:indent@61aa182cc298c12d",
           "element:lineHeight@6366f6699ad903fe",
-          "element:listId@726fcc47c9df78c2",
-          "element:listLevels@16e96e9ea7ed708c",
-          "element:listRestart@35fa065cd84f9a60",
-          "element:listStart@81a20212d575ce89",
-          "element:listStyle@b90bb1ea0c1c1372",
-          "element:listType@8cf5be6ea266d5d9",
-          "element:textAlign@187ef459f9d44620"
+          "element:listId@9b99fbe8f1961aa5",
+          "element:listLevels@58103d60961fa48f",
+          "element:listRestart@425e4199dfc7aaa3",
+          "element:listStart@072d58569c0d14a0",
+          "element:listStyle@afa7cbce52a39675",
+          "element:listType@4d494d054d78b110",
+          "element:textAlign@871f1e8366351f0d"
         ],
         "slice": {
           "preserveContext": false,
@@ -1577,8 +1577,16 @@
           "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
+            "element:checked@27aba7d85c07a755",
             "element:indent@61aa182cc298c12d",
-            "element:kind@e3c848dee20896b9"
+            "element:kind@e3c848dee20896b9",
+            "element:listId@9b99fbe8f1961aa5",
+            "element:listLevels@58103d60961fa48f",
+            "element:listRestart@425e4199dfc7aaa3",
+            "element:listStart@072d58569c0d14a0",
+            "element:listStyle@afa7cbce52a39675",
+            "element:listType@4d494d054d78b110",
+            "element:textAlign@871f1e8366351f0d"
           ]
         },
         "groups": [
@@ -1589,8 +1597,16 @@
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
+          "element:checked@27aba7d85c07a755",
           "element:indent@61aa182cc298c12d",
-          "element:kind@e3c848dee20896b9"
+          "element:kind@e3c848dee20896b9",
+          "element:listId@9b99fbe8f1961aa5",
+          "element:listLevels@58103d60961fa48f",
+          "element:listRestart@425e4199dfc7aaa3",
+          "element:listStart@072d58569c0d14a0",
+          "element:listStyle@afa7cbce52a39675",
+          "element:listType@4d494d054d78b110",
+          "element:textAlign@871f1e8366351f0d"
         ],
         "slice": {
           "preserveContext": false,
@@ -1634,7 +1650,7 @@
             "element:indent@61aa182cc298c12d",
             "element:provider@82a92be778594f8a",
             "element:sourceUrl@edd27c91da0ff1df",
-            "element:textAlign@187ef459f9d44620",
+            "element:textAlign@871f1e8366351f0d",
             "element:url@184e5cc6a37c6e0e",
             "element:width@cf5e67ed73c5a82d"
           ]
@@ -1651,7 +1667,7 @@
           "element:indent@61aa182cc298c12d",
           "element:provider@82a92be778594f8a",
           "element:sourceUrl@edd27c91da0ff1df",
-          "element:textAlign@187ef459f9d44620",
+          "element:textAlign@871f1e8366351f0d",
           "element:url@184e5cc6a37c6e0e",
           "element:width@cf5e67ed73c5a82d"
         ],
@@ -1808,10 +1824,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:e4c85392d818ec15",
+  "fingerprint": "fnv1a64:84f3bc0e79f24c2e",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:e4c85392d818ec15",
+    "fingerprint": "fnv1a64:84f3bc0e79f24c2e",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -1994,7 +2010,7 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:checked@27c77ba8343da0d2",
+        "id": "element:checked@27aba7d85c07a755",
         "key": "checked",
         "lifecycle": {
           "copy": "preserve",
@@ -2014,7 +2030,8 @@
             "details",
             "heading",
             "image",
-            "paragraph"
+            "paragraph",
+            "upload"
           ]
         }
       },
@@ -2399,7 +2416,7 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:listId@726fcc47c9df78c2",
+        "id": "element:listId@9b99fbe8f1961aa5",
         "key": "listId",
         "lifecycle": {
           "copy": "preserve",
@@ -2420,7 +2437,8 @@
             "details",
             "heading",
             "image",
-            "paragraph"
+            "paragraph",
+            "upload"
           ]
         }
       },
@@ -2432,7 +2450,7 @@
           "validationVersion": 1
         },
         "exclusiveGroupIds": [],
-        "id": "element:listLevels@16e96e9ea7ed708c",
+        "id": "element:listLevels@58103d60961fa48f",
         "key": "listLevels",
         "lifecycle": {
           "copy": "preserve",
@@ -2453,7 +2471,8 @@
             "details",
             "heading",
             "image",
-            "paragraph"
+            "paragraph",
+            "upload"
           ]
         }
       },
@@ -2465,7 +2484,7 @@
           "validationVersion": 1
         },
         "exclusiveGroupIds": [],
-        "id": "element:listRestart@35fa065cd84f9a60",
+        "id": "element:listRestart@425e4199dfc7aaa3",
         "key": "listRestart",
         "lifecycle": {
           "copy": "preserve",
@@ -2486,7 +2505,8 @@
             "details",
             "heading",
             "image",
-            "paragraph"
+            "paragraph",
+            "upload"
           ]
         }
       },
@@ -2498,7 +2518,7 @@
           "validationVersion": 1
         },
         "exclusiveGroupIds": [],
-        "id": "element:listStart@81a20212d575ce89",
+        "id": "element:listStart@072d58569c0d14a0",
         "key": "listStart",
         "lifecycle": {
           "copy": "preserve",
@@ -2519,7 +2539,8 @@
             "details",
             "heading",
             "image",
-            "paragraph"
+            "paragraph",
+            "upload"
           ]
         }
       },
@@ -2530,7 +2551,7 @@
           "required": false
         },
         "exclusiveGroupIds": [],
-        "id": "element:listStyle@b90bb1ea0c1c1372",
+        "id": "element:listStyle@afa7cbce52a39675",
         "key": "listStyle",
         "lifecycle": {
           "copy": "preserve",
@@ -2551,7 +2572,8 @@
             "details",
             "heading",
             "image",
-            "paragraph"
+            "paragraph",
+            "upload"
           ]
         }
       },
@@ -2567,7 +2589,7 @@
           ]
         },
         "exclusiveGroupIds": [],
-        "id": "element:listType@8cf5be6ea266d5d9",
+        "id": "element:listType@4d494d054d78b110",
         "key": "listType",
         "lifecycle": {
           "copy": "preserve",
@@ -2587,7 +2609,8 @@
             "details",
             "heading",
             "image",
-            "paragraph"
+            "paragraph",
+            "upload"
           ]
         }
       },
@@ -2950,7 +2973,7 @@
           ]
         },
         "exclusiveGroupIds": [],
-        "id": "element:textAlign@187ef459f9d44620",
+        "id": "element:textAlign@871f1e8366351f0d",
         "key": "textAlign",
         "lifecycle": {
           "copy": "preserve",
@@ -2970,6 +2993,7 @@
             "image",
             "mediaEmbed",
             "paragraph",
+            "upload",
             "video"
           ]
         }

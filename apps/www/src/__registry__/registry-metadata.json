@@ -1,5 +1,5 @@
 {
-  "generation": "a71416ceaf7b5916ed14386ada38cbde2b7d3fa14b281adee615e9ed562e3cba",
+  "generation": "6987ba9425503244c6ef01d192377f67169a6aedf6663667c8754fd7f8571123",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -4379,7 +4379,7 @@
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
-          "description": "Files SDK upload client, draft slots, progress and cancellation.",
+          "description": "Upload draft slots, progress, retry, cancellation, and copied Files SDK handler.",
           "files": [
             {
               "path": "components/editor/upload.tsx",
@@ -12723,7 +12723,7 @@
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
-          "description": "Files SDK upload client, draft slots, progress and cancellation.",
+          "description": "Upload draft slots, progress, retry, cancellation, and copied Files SDK handler.",
           "files": [
             {
               "path": "components/editor/upload.tsx",

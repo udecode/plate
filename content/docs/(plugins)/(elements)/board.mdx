@@ -207,7 +207,7 @@ editor.update((tx) => {
 
 ### Picture files
 
-Install `UploadPlugin` beside `ImagePlugin`, and the board takes picture files. Each file lands in its own image shape, which holds an upload draft until the file finishes uploading and holds the picture after that. [Upload Files](/docs/upload) sets up the plugin, its client and its rules. `EditorKit` holds both plugins, so the demo at the top of this page takes files. That demo keeps each upload in the browser tab.
+Install `UploadPlugin` beside `ImagePlugin`, and the board takes picture files. Each file lands in its own image shape, which holds an upload draft until the file finishes uploading and holds the picture after that. [Upload Files](/docs/upload) sets up the plugin, its upload handler and its rules. `EditorKit` holds both plugins, so the demo at the top of this page takes files. That demo keeps each upload in the browser tab.
 
 ```tsx
 import { createEditor } from 'platejs/react';
@@ -236,7 +236,7 @@ const editor = createEditor({
 - The files of one paste, drop or pick land as image shapes in a row, in file order and 16px apart. They land as one undo step, and the board selects them.
 - The board measures each file before it lands, and sizes its shape as it sizes a pasted link's shape. A file that does not load as a picture lands at 320 by 240.
 - The landing waits for each file to load. It drops the files when another landing starts, when a key or pointer is pressed on the board, when another paste arrives, when focus leaves the board, when the document or the selection changes, or when the view stops being able to write.
-- While a file uploads, its shape draws your upload element. The copied `UploadElement` shows the picture with its progress and a Cancel button. After a failed upload it shows the file's name and "Upload failed. Try again.", and a click on it opens a file picker.
+- While a file uploads, its shape draws your upload element. The copied `UploadElement` shows the picture with its progress and a Cancel button. After a failed upload it keeps the picture preview visible with an "Upload failed" badge, a Retry button that resends the retained file in place, and a Replace button that opens a file picker.
 - Cancel stops the upload and keeps the shape. The shape then shows the upload element's Add an image button. Its file picker takes one file, which uploads in the same shape. Delete removes the shape.
 - One undo removes the shapes of a paste, drop or pick and stops their uploads. An upload that finishes after the undo changes nothing. Redo brings back the pictures of uploads that had finished. For the other shapes it brings back empty drafts, which upload nothing until you pick a file.
 - A file that is not a picture, such as a PDF, lands no shape. `UploadPlugin` passes it to `onError` as `unsupported-file-type`, which the copied `UploadKit` shows as a toast. The pictures beside it still land.

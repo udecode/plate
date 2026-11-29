@@ -705,7 +705,11 @@ export const resolveDOMDropTarget = (
     options.nodes ??
     (session?.source.kind === 'nodes' ? session.source.keys : undefined);
 
-  if (!options.files && !nodes) return null;
+  const hasFiles = Array.isArray(options.files)
+    ? options.files.length > 0
+    : Boolean(options.files);
+
+  if (!hasFiles && !nodes) return null;
 
   const types = input.dataTransfer ? Array.from(input.dataTransfer.types) : [];
   const filesOption = options.files;

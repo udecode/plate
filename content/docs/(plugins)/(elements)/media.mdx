@@ -107,9 +107,9 @@ const editor = createEditor({
 
 ### Configure uploads
 
-Install the Files gateway and configure `UploadKit` with a `FilesClient` and a
-durable URL resolver. See [Upload files](/docs/upload) for the client, route,
-access policy, and environment setup.
+Install a provider recipe or supply your own `upload` handler on `UploadKit` that
+uploads a `File` and resolves to a durable URL. See [Upload files](/docs/upload)
+for the handler, Files SDK recipes, access policy, and environment setup.
 
 </Steps>
 
@@ -319,19 +319,20 @@ paragraph; the media asset keeps its identity.
 
 ### Upload local files
 
-[`UploadPlugin`](/docs/upload) uses a `FilesClient` from `files-sdk/client` to
-upload local files. It validates a batch, authors keyed draft slots, and starts
-requests after the document transaction commits. The application supplies a
-synchronous `getUrl` that turns each SDK upload outcome into a durable absolute
-URL. A completed slot becomes an image, video, audio, or file node through the
-installed media plugin.
+[`UploadPlugin`](/docs/upload) uploads local files through an application-supplied
+`upload` handler (`(file, { onProgress, signal }) => Promise<string>`). It validates
+a batch, authors keyed draft slots, and starts requests after the document
+transaction commits. A completed slot becomes an image, video, audio, or file node
+through the installed media plugin.
 
 Use `editor.plugin(UploadPlugin).update.submit(files)` for a new batch,
-`{ slot: key }` for an existing draft, or block placement options such as
-`{ after: key }`. Cancel one task with `editor.plugin(UploadPlugin).api.cancel(key)`.
-Failed live tasks retain their local `File` for an explicit retry. Reloaded
-drafts have no local file and need a new selection. See [Upload files](/docs/upload)
-for setup, task progress, and the gateway access policy.
+`{ slot: key }` for an existing draft, `{ kind }` to require a specific upload kind,
+or block placement options such as `{ after: key }`. Retry a failed live task in place
+with `editor.plugin(UploadPlugin).update.retry(key)` and cancel one task with
+`editor.plugin(UploadPlugin).api.cancel(key)`. Failed live tasks retain their local
+`File` for an explicit retry. Reloaded drafts have no local file and need a new
+selection. See [Upload files](/docs/upload) for setup, rules, task progress, and
+provider recipes.
 
 ### Add toolbar button
 
@@ -415,17 +416,13 @@ the React plugin also lands dropped files through the block-drag landing rules.
 
 <API name="UploadPlugin">
 <APIOptions type="UploadPluginState">
-  <APIItem name="client" type="FilesClient | null">
-    The client created by `createFilesClient` from `files-sdk/client`.
-    **Default:** `null`.
-  </APIItem>
-  <APIItem name="getUrl" type="((file: UploadOutcome) => string) | null">
-    Synchronously maps an SDK outcome to a durable absolute URL.
-    **Default:** `null`.
+  <APIItem name="upload" type="UploadHandler | null">
+    Uploads one browser `File` with `{ onProgress, signal }` and resolves to its
+    durable URL. **Default:** `null`.
   </APIItem>
   <APIItem name="rules" type="UploadRules">
-    Maps `audio | blob | image | pdf | text | video` to a required draft
-    `kind` and optional `minFiles`, `maxFiles`, and `maxBytes` limits.
+    Keyed by `audio | file | image | video`, with optional `accept`, `maxFiles`,
+    and `maxBytes` limits per kind. Omitting a kind disables uploading it.
   </APIItem>
   <APIItem name="maxFiles" type="number">
     Maximum files in one submitted batch. **Default:**
@@ -491,8 +488,10 @@ more path after its id stay links.
 
 | Operation | Contract |
 | --- | --- |
-| `editor.plugin(UploadPlugin).update.submit(files, options)` | Validates and inserts one complete batch, then starts its SDK requests after commit. |
+| `editor.plugin(UploadPlugin).update.submit(files, options)` | Validates and inserts one complete batch, then starts its upload requests after commit. |
+| `editor.plugin(UploadPlugin).update.retry(key)` | Retries a failed live task on `key` in place without re-running batch admission; reuses the uploaded URL on `completion-error`. |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | Aborts the task owned by that live draft key. |
+| `editor.plugin(UploadPlugin).api.accept(kind)` | Returns effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
 | `editor.plugin(UploadPlugin).store.get('task', key)` | Returns `UploadTask` or `undefined`; its `file`, `getSnapshot`, and `subscribe` support progress and retry UI. |
 
 A task remains authoritative while its `NodeKey`, draft type, and `kind`
@@ -502,11 +501,11 @@ and an authored preview block new submissions. Neither cancels a request that
 already committed, and the task completes in the authored intent that admitted it.
 
 `UploadFailure` distinguishes admission, configuration, placement, upload, and
-URL-result failures. Upload failures retain the SDK error as `unknown`; an invalid or
-throwing `getUrl` is a result failure. So is `completion-error`, which means the
-editor threw, refused or dropped the write of the uploaded URL and the draft stays
-in place. The task snapshot uses the SDK's
-`AggregateProgress` (`loaded`, `total`, `fraction`) rather than a percent value.
+URL-result failures. Upload failures retain the thrown error as `unknown`; an
+invalid resolved URL produces `invalid-url`. `completion-error` means the editor
+threw, refused, or dropped the write of the uploaded URL, keeping the draft and
+retaining `url` for retry. The task snapshot reports `UploadProgress` (`loaded`,
+`total`, `fraction`) rather than a percent value.
 
 ## Transforms
 
@@ -519,8 +518,9 @@ in place. The task snapshot uses the SDK's
   </APIItem>
   <APIItem name="options" type="UploadSubmitOptions" optional>
     Pass `{ slot: NodeKey }` to fill one existing draft. Otherwise pass
-    `BlockInsertOptions`, including `at`, `before`, `after`, `replaceEmpty`, or
-    `select`. Slot and insertion options are mutually exclusive.
+    `BlockInsertOptions` (`at`, `before`, `after`, `replaceEmpty`, `select`) and
+    an optional `kind` (`'audio' | 'file' | 'image' | 'video'`). Slot and
+    insertion options are mutually exclusive.
   </APIItem>
 </APIParameters>
 </API>

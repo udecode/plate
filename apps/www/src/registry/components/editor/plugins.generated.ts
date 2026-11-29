@@ -296,8 +296,16 @@ export interface UploadElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "upload";
   readonly authored?: readonly (EditorJsonValue)[];
+  readonly checked?: boolean;
   readonly indent?: number;
   readonly kind: "audio" | "file" | "image" | "video";
+  readonly listId?: string;
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
+  readonly listRestart?: number;
+  readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listType?: "bulleted" | "numbered" | "task";
+  readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
 }
 
 export interface VideoElement extends Element {

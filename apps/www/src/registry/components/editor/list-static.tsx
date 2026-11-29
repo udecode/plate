@@ -36,6 +36,7 @@ export const BaseListKit = [
       PLUGINS.codeBlock,
       PLUGINS.details,
       PLUGINS.image,
+      PLUGINS.upload,
     ],
   }),
 ];

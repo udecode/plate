@@ -106,8 +106,8 @@ const editor = createEditor({
 
 ### 配置上传
 
-安装 Files 网关，并为 `UploadKit` 配置 `FilesClient` 和持久 URL 解析函数。
-客户端、路由、访问策略和环境变量见[上传文件](/cn/docs/upload)。
+安装提供程序配方，或为 `UploadKit` 提供自定义 `upload` 处理函数，上传 `File`
+并返回持久 URL。处理函数、Files SDK 配方、访问策略和环境变量见[上传文件](/cn/docs/upload)。
 
 </Steps>
 
@@ -302,16 +302,17 @@ editor.plugin(ImagePlugin).update.insert({
 
 ### 上传本地文件
 
-[`UploadPlugin`](/cn/docs/upload) 使用 `files-sdk/client` 的 `FilesClient` 上传
-本地文件。它验证整个批次、创建带 key 的草稿位，并在文档事务提交后启动请求。
-应用通过同步 `getUrl` 将 SDK 上传结果映射为持久的绝对 URL。上传完成后，
+[`UploadPlugin`](/cn/docs/upload) 通过应用提供的 `upload` 处理函数
+（`(file, { onProgress, signal }) => Promise<string>`）上传本地文件。它验证整个批次、
+创建带 key 的草稿位，并在文档事务提交后启动请求。上传完成后，
 已安装的媒体插件会把草稿位变为图片、视频、音频或文件节点。
 
 使用 `editor.plugin(UploadPlugin).update.submit(files)` 提交新批次；
-`{ slot: key }` 填充现有草稿；`{ after: key }` 等选项指定块位置。
+`{ slot: key }` 填充现有草稿；`{ kind }` 限定目标上传类型；`{ after: key }` 等选项指定块位置。
+使用 `editor.plugin(UploadPlugin).update.retry(key)` 原地重试失败的实时任务，
 使用 `editor.plugin(UploadPlugin).api.cancel(key)` 取消单个任务。失败的实时任务
-保留本地 `File` 以便显式重试；重新加载的草稿需要重新选择文件。客户端、进度和
-网关访问策略见[上传文件](/cn/docs/upload)。
+保留本地 `File` 以便显式重试；重新加载的草稿需要重新选择文件。处理函数、规则、进度和
+提供程序配方见[上传文件](/cn/docs/upload)。
 
 ### 添加工具栏按钮
 
@@ -392,15 +393,11 @@ editor.plugin(ImagePlugin).update.insert({
 
 <API name="UploadPlugin">
 <APIOptions type="UploadPluginState">
-  <APIItem name="client" type="FilesClient | null">
-    由 `files-sdk/client` 的 `createFilesClient` 创建。**默认：** `null`。
-  </APIItem>
-  <APIItem name="getUrl" type="((file: UploadOutcome) => string) | null">
-    同步地将 SDK 上传结果映射为持久的绝对 URL。**默认：** `null`。
+  <APIItem name="upload" type="UploadHandler | null">
+    使用 `{ onProgress, signal }` 上传单个浏览器 `File` 并返回持久 URL。**默认：** `null`。
   </APIItem>
   <APIItem name="rules" type="UploadRules">
-    将 `audio | blob | image | pdf | text | video` 映射到必需的草稿 `kind`，
-    以及可选的 `minFiles`、`maxFiles`、`maxBytes`。
+    按 `audio | file | image | video` 键配置可选的 `accept`、`maxFiles` 和 `maxBytes`。省略某类型即禁用该类型上传。
   </APIItem>
   <APIItem name="maxFiles" type="number">
     一个提交批次的最大文件数。**默认：** `Number.POSITIVE_INFINITY`。
@@ -453,18 +450,20 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 
 | 操作 | 契约 |
 | --- | --- |
-| `editor.plugin(UploadPlugin).update.submit(files, options)` | 验证并插入整个批次，提交后启动 SDK 请求。 |
+| `editor.plugin(UploadPlugin).update.submit(files, options)` | 验证并插入整个批次，提交后启动上传请求。 |
+| `editor.plugin(UploadPlugin).update.retry(key)` | 原地重试 `key` 处失败的实时任务，不重新执行批次校验；`completion-error` 时复用已上传 URL。 |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | 中止该实时草稿 key 拥有的任务。 |
+| `editor.plugin(UploadPlugin).api.accept(kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
 | `editor.plugin(UploadPlugin).store.get('task', key)` | 返回 `UploadTask` 或 `undefined`；通过 `file`、`getSnapshot` 和 `subscribe` 构建进度与重试 UI。 |
 
 只要 `NodeKey`、草稿类型和 `kind` 仍然有效，任务就保留权限。移动草稿不会取消任务；
 删除、改类型、改 `kind`、替换整个文档、重试或清理插件会取消任务。只读模式和 authored 预览会阻止新提交，
 但不会取消已经提交的请求；任务按接收它时的 authored 意图完成。
 
-`UploadFailure` 区分接收、配置、放置、上传和 URL 结果错误。上传错误保留 SDK 的
-`unknown` 错误；无效的 URL 或抛错的 `getUrl` 属于结果错误。`completion-error` 也属于结果错误，
-表示编辑器在写入上传后的 URL 时抛错、拒绝或丢弃了写入，草稿保持原样。任务快照直接使用
-SDK 的 `AggregateProgress`（`loaded`、`total`、`fraction`），不是百分比数值。
+`UploadFailure` 区分接收、配置、放置、上传和 URL 结果错误。上传错误保留抛出的
+`unknown` 错误；解析出无效 URL 会报告 `invalid-url`。`completion-error` 属于结果错误，
+表示编辑器在写入上传后的 URL 时抛错、拒绝或丢弃了写入，草稿保持原样并保留 `url` 供重试。
+任务快照报告 `UploadProgress`（`loaded`、`total`、`fraction`），不是百分比数值。
 
 ## 转换方法
 
@@ -476,8 +475,8 @@ SDK 的 `AggregateProgress`（`loaded`、`total`、`fraction`），不是百分�
     要整体验证和上传的完整批次。
   </APIItem>
   <APIItem name="options" type="UploadSubmitOptions" optional>
-    传入 `{ slot: NodeKey }` 填充一个现有草稿位。否则传入 `BlockInsertOptions`，
-    包括 `at`、`before`、`after`、`replaceEmpty` 或 `select`。两种模式不能混用。
+    传入 `{ slot: NodeKey }` 填充一个现有草稿位。否则传入 `BlockInsertOptions`
+    （`at`、`before`、`after`、`replaceEmpty`、`select`）与可选 `kind`（`'audio' | 'file' | 'image' | 'video'`）。两种模式不能混用。
   </APIItem>
 </APIParameters>
 </API>

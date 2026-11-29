@@ -1,4 +1,7 @@
-import { BaseUploadPlugin } from '../../../features/upload/lib/BaseUploadPlugin';
+import {
+  BaseUploadPlugin,
+  UPLOAD_KINDS,
+} from '../../../features/upload/lib/BaseUploadPlugin';
 import { classifyUploadFile } from '../../../features/upload/lib/uploadRules.internal';
 import type { DefinitionOf } from '../../core';
 import { toReactPlugin } from '../../core';
@@ -35,9 +38,11 @@ export const UploadPlugin = toReactPlugin(BaseUploadPlugin).extend(
 
           const droppedFiles = Array.from(event.dataTransfer.files);
           const rules = store.get('rules');
+          const fallbackKind =
+            UPLOAD_KINDS.find((kind) => rules[kind] !== undefined) ?? 'file';
           const drafts = droppedFiles.map((file) => ({
             children: [{ text: '' }],
-            kind: classifyUploadFile(file, rules) ?? 'file',
+            kind: classifyUploadFile(file, rules) ?? fallbackKind,
             type,
           }));
           const target = editor.api.dom.drag.resolveTarget(event, {

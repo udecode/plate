@@ -8,6 +8,7 @@ export const AlignKit = [
       PLUGINS.image,
       PLUGINS.mediaEmbed,
       PLUGINS.audio,
+      PLUGINS.upload,
       PLUGINS.video,
     ],
   }),
