@@ -321,6 +321,7 @@ export {
   withEditorDocumentProjection,
   getStateFieldEffectTypes,
   isEditorPublishingCommit,
+  isOwnerComposing,
   repairEditorValue,
   runTrustedUpdate,
   scheduleAfterCommitNotification,
@@ -340,6 +341,7 @@ export {
   resolveLocationRoot,
   subscribeCaretTarget,
   subscribeEditorViewState,
+  subscribeOwnerComposition,
   subscribeSharedEditorViewState,
   viewStateFactsChanged,
   withEditorUpdateRootScope,
@@ -438,4 +440,5 @@ export {
 } from '../core/selector-store';
 export { isGeckoDOMHost } from './dom-host-engine';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';
+export { isBoundToSharedRoom } from '../core/shared-room';
 export { withPliteReactPreservedSelection } from './update-policy';

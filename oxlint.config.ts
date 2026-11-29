@@ -521,6 +521,7 @@ const config = defineConfig({
       excludeFiles: [
         'packages/plitejs/src/react/**',
         'packages/plitejs/src/pagination/react.tsx',
+        'packages/plitejs/src/sync/react/**',
         'packages/plitejs/src/yjs/react/**',
         'packages/plitejs/src/**/*.spec.*',
         'packages/plitejs/src/**/*.test.*',

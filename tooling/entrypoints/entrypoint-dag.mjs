@@ -576,6 +576,23 @@ export const entrypointDags = {
         })
       ),
       root: headless(root()),
+      'sync-wire': headless(privateDirectory('sync/wire', ['root'])),
+      sync: headless(privateDirectory('sync', ['root', 'sync-wire'])),
+      'sync/server': headless(
+        privateDirectory('sync/server', ['root', 'sync-wire'])
+      ),
+      'sync/cloudflare': headless(
+        privateDirectory('sync/cloudflare', [
+          'root',
+          'sync-wire',
+          'sync/server',
+        ])
+      ),
+      'sync/react': client(
+        privateDirectory('sync/react', ['root', 'react', 'sync'], [], {
+          peerDependencies: ['react'],
+        })
+      ),
       testing: headless(
         directory('testing', ['root', 'hyperscript', 'authored'])
       ),
@@ -601,6 +618,13 @@ export const entrypointDags = {
       pagination: ['pagination', 'pagination/react'],
       react: ['react'],
       'react-virtualized': ['react/virtualized', 'react-virtualized-core'],
+      sync: [
+        'sync-wire',
+        'sync',
+        'sync/server',
+        'sync/cloudflare',
+        'sync/react',
+      ],
       testing: ['hyperscript', 'testing'],
       yjs: ['yjs', 'yjs/react'],
     },

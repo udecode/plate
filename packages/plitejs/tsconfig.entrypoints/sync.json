@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/sync",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/sync.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": [
+    "../src/sync/wire/**/*",
+    "../src/sync/**/*",
+    "../src/sync/server/**/*",
+    "../src/sync/cloudflare/**/*",
+    "../src/sync/react/**/*"
+  ],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./react.json"
+    }
+  ]
+}

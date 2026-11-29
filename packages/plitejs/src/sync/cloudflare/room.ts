@@ -7,6 +7,7 @@ import {
   type SyncServerOptions,
 } from '../server/server';
 import type { SyncStorage } from '../server/storage';
+import { SYNC_PRESENCE_PREFIX } from '../wire/presence';
 import type { RoomSocket, RoomState } from './platform';
 import { sqliteStorage } from './storage';
 
@@ -79,7 +80,7 @@ export class SyncRoomHost {
 
     this.#state.acceptWebSocket(socket);
     this.#hold(socket, room, token);
-    this.#saveEveryConnection();
+    this.#saveConnection(socket);
 
     const init: ResponseInit & { webSocket: unknown } = {
       headers: { 'Sec-WebSocket-Protocol': PROTOCOL },
@@ -97,12 +98,15 @@ export class SyncRoomHost {
 
     if (!held) return;
 
+    const isPresence = data.startsWith(SYNC_PRESENCE_PREFIX);
+
     try {
       await held.connection.receive(data);
     } catch (error) {
       console.error('The sync room failed a turn.', error);
     } finally {
-      this.#saveEveryConnection();
+      if (isPresence) this.#saveConnection(socket);
+      else this.#saveEveryConnection();
     }
   }
 
@@ -136,21 +140,47 @@ export class SyncRoomHost {
     this.#held.delete(socket);
   }
 
+  #saveConnection(socket: RoomSocket) {
+    const held = this.#held.get(socket);
+
+    if (!held) return;
+
+    const { connection, token } = held;
+    const snapshot = connection.snapshot();
+    const attachment: Attachment = {
+      connection: snapshot,
+      token,
+      version: 1,
+    };
+
+    try {
+      socket.serializeAttachment(attachment);
+    } catch {
+      // Presence is ephemeral; drop it before ever closing a live socket on attachment size.
+      if (snapshot.kind === 'open' && snapshot.presence !== undefined) {
+        const { presence: _dropped, ...withoutPresence } = snapshot;
+
+        try {
+          socket.serializeAttachment({
+            connection: withoutPresence,
+            token,
+            version: 1,
+          });
+
+          return;
+        } catch {
+          // Fall through to close only if the core connection state itself cannot fit.
+        }
+      }
+      socket.close(1009, 'The connection outgrew what the room can keep.');
+      this.#drop(socket);
+    }
+  }
+
   /** The platform hibernates only once no handler runs. */
   #saveEveryConnection() {
-    for (const [socket, { connection, token }] of this.#held) {
-      const attachment: Attachment = {
-        connection: connection.snapshot(),
-        token,
-        version: 1,
-      };
-
-      try {
-        socket.serializeAttachment(attachment);
-      } catch {
-        socket.close(1009, 'The connection outgrew what the room can keep.');
-        this.#drop(socket);
-      }
+    for (const socket of this.#held.keys()) {
+      this.#saveConnection(socket);
     }
   }
 }

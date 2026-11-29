@@ -75,6 +75,55 @@ const BASE_PRESENTATIONS = new WeakMap<object, ViewPresentation>();
 const STATE_PRESENTATIONS = new WeakMap<object, ViewPresentation>();
 const VIEWING = new WeakSet<ViewPresentation>();
 const COMPOSING = new WeakMap<ViewPresentation, Set<object>>();
+const OWNER_COMPOSING = new WeakMap<object, Set<object>>();
+const OWNER_COMPOSING_LISTENERS = new WeakMap<object, Set<() => void>>();
+
+export const isOwnerComposingState = (owner: object) =>
+  OWNER_COMPOSING.has(owner);
+
+export const setOwnerComposing = (
+  owner: object,
+  view: object,
+  composing: boolean
+) => {
+  const views = OWNER_COMPOSING.get(owner) ?? new Set<object>();
+  const was = views.size > 0;
+
+  if (composing) views.add(view);
+  else views.delete(view);
+  if (views.size > 0) OWNER_COMPOSING.set(owner, views);
+  else OWNER_COMPOSING.delete(owner);
+
+  const now = views.size > 0;
+
+  if (was !== now) {
+    const listeners = OWNER_COMPOSING_LISTENERS.get(owner);
+
+    if (listeners) {
+      for (const listener of [...listeners]) listener();
+    }
+  }
+
+  return was !== now;
+};
+
+export const subscribeOwnerComposingState = (
+  owner: object,
+  listener: () => void
+) => {
+  let listeners = OWNER_COMPOSING_LISTENERS.get(owner);
+
+  if (!listeners) {
+    listeners = new Set();
+    OWNER_COMPOSING_LISTENERS.set(owner, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) OWNER_COMPOSING_LISTENERS.delete(owner);
+  };
+};
 
 export const isPresentationViewing = (presentation: ViewPresentation) =>
   VIEWING.has(presentation);

@@ -1,0 +1,34 @@
+import {
+  webSocketTransport as internalWebSocketTransport,
+  type WebSocketTransportOptions,
+} from './client/websocket';
+import type { SyncTransport } from './wire/transport';
+
+/**
+ * Connects a sync client over a browser or standard WebSocket using the
+ * `editor-sync.1` subprotocol with the auth token carried as the second
+ * subprotocol.
+ */
+export const webSocketTransport = (
+  options: WebSocketTransportOptions
+): SyncTransport => internalWebSocketTransport(options);
+
+export type { SyncPersistenceMode } from './client/browser';
+export type { SyncKeptItem } from './client/client';
+export type { KeptReason } from './client/outbox';
+export type { SyncRemoteCursor } from './client/presence';
+export type {
+  SyncKeptAction,
+  SyncKeptRefusal,
+  SyncKeptResult,
+} from './client/recovery';
+export type { WebSocketTransportOptions } from './client/websocket';
+export {
+  sync,
+  type SyncApi,
+  type SyncConnectionState,
+  type SyncPlugin,
+  type SyncPluginOptions,
+  type SyncStatus,
+} from './plugin';
+export type { SyncTransport } from './wire/transport';

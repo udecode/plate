@@ -22,6 +22,7 @@ import {
   type SyncVerdict,
   sameDocument,
 } from '../protocol';
+import type { SyncPresenceServerFrame } from '../wire/presence';
 import {
   batchToTakeBack,
   type CrossAs,
@@ -258,14 +259,19 @@ export const createWriter = ({
   fits,
   fresh,
   gridSpec,
+  isComposing,
   isSetValued,
   judge,
+  onConfirmedEntry,
+  onPresence,
+  onSnapshot,
   rebuild,
   record: opened,
   schema,
   show,
   showDocument,
   store,
+  subscribeComposing,
   takeBack,
   transport,
 }: Readonly<{
@@ -276,19 +282,29 @@ export const createWriter = ({
   fits: Fits;
   fresh: boolean;
   gridSpec?: GridSchemaSpec | null;
+  isComposing?: () => boolean;
   isSetValued?: DocumentSetPropertyResolver;
   judge: SyncJudge;
+  onConfirmedEntry?: (
+    entry: SyncEntry,
+    before: JsonEditorValue,
+    after: JsonEditorValue
+  ) => void;
+  onPresence?: (frame: SyncPresenceServerFrame) => void;
+  onSnapshot?: (document: JsonEditorValue, version: number) => void;
   rebuild?: (entry: StepRebuild) => void;
   record: OutboxRecord;
   schema: string;
   show: (change: DocumentChange) => Shown;
   showDocument: (document: JsonEditorValue) => Shown;
   store: OutboxStore;
+  subscribeComposing?: (listener: () => void) => () => void;
   takeBack: (logged: DocumentChange, before: JsonEditorValue) => DocumentChange;
   transport: SyncTransport;
 }>) => {
   let record = opened;
   let link: SyncLink | null = null;
+  let connectionEpoch = 0;
   let joined = false;
   let target: number | null = null;
   let freezing = false;
@@ -298,6 +314,7 @@ export const createWriter = ({
   let destroyed = false;
   let drifted = false;
   const savedLive = new Set<number>();
+  const heldEvents: Array<Readonly<{ epoch: number; event: SyncEvent }>> = [];
 
   const writes = queueWrites(store, record.head.writer, (ok) => {
     if (destroyed || saveFailed === !ok) return;
@@ -741,6 +758,7 @@ export const createWriter = ({
         return;
       }
 
+      const beforeDoc = record.confirmed.document;
       const change = DocumentChange.fromJSON(entry.change);
       const sent = inFlight();
       const sentWire = sent ? wireOf(sent) : null;
@@ -753,6 +771,7 @@ export const createWriter = ({
       ) {
         settle(sent, change, entry.version);
       } else cross(change, entry.version);
+      onConfirmedEntry?.(entry, beforeDoc, record.confirmed.document);
     }
   };
 
@@ -763,6 +782,7 @@ export const createWriter = ({
     ) {
       save({ confirmed: { document, version } });
       showExactly();
+      onSnapshot?.(document, version);
 
       return;
     }
@@ -791,6 +811,7 @@ export const createWriter = ({
       put: replaced(record.batches, batches),
       ...forgetRebuilds(),
     });
+    onSnapshot?.(document, version);
   };
 
   const answer = (receipt: SyncReceipt) => {
@@ -857,6 +878,7 @@ export const createWriter = ({
       !joined ||
       stalled ||
       record.head.offline ||
+      isComposing?.() ||
       target === null ||
       base === null ||
       base < target ||
@@ -969,11 +991,13 @@ export const createWriter = ({
     }
   };
 
-  const receive = (event: SyncEvent) => {
+  const processEvent = (event: SyncEvent) => {
     if (destroyed || stopped) return;
     try {
       switch (event.type) {
         case 'closed': {
+          connectionEpoch += 1;
+          heldEvents.length = 0;
           joined = false;
           stalled = false;
           savedLive.clear();
@@ -983,11 +1007,44 @@ export const createWriter = ({
           install(event.entries);
           break;
         }
+        case 'presence': {
+          onPresence?.(event.frame);
+
+          return;
+        }
         case 'receipt': {
+          const prevVersion = record.confirmed.version;
+          const prevDoc = record.confirmed.document;
+
           answer(event);
+          if (
+            event.status !== 'refused' &&
+            event.status !== 'satisfied' &&
+            record.confirmed.version !== null &&
+            record.confirmed.version !== prevVersion
+          ) {
+            const changeJson =
+              event.published ??
+              (savedFrame ? frameChangeOf(savedFrame).toJSON() : null);
+
+            if (changeJson) {
+              onConfirmedEntry?.(
+                {
+                  change: changeJson,
+                  seq: event.seq,
+                  version: record.confirmed.version,
+                  writer: event.writer,
+                },
+                prevDoc,
+                record.confirmed.document
+              );
+            }
+          }
           break;
         }
         case 'refused': {
+          connectionEpoch += 1;
+          heldEvents.length = 0;
           stop(
             event.reason === 'epoch'
               ? { epoch: event.epoch, kind: 'epoch' }
@@ -1025,8 +1082,54 @@ export const createWriter = ({
     void freeze();
   };
 
+  const receive = (event: SyncEvent) => {
+    if (destroyed || stopped) return;
+    if (event.type === 'presence') {
+      onPresence?.(event.frame);
+
+      return;
+    }
+    if (
+      isComposing?.() &&
+      (event.type === 'entries' ||
+        event.type === 'receipt' ||
+        event.type === 'snapshot')
+    ) {
+      heldEvents.push({ epoch: connectionEpoch, event });
+
+      return;
+    }
+    processEvent(event);
+  };
+
+  let drainingHeld = false;
+  const drainHeld = () => {
+    if (drainingHeld || destroyed || stopped || isComposing?.()) return;
+    drainingHeld = true;
+    try {
+      while (heldEvents.length > 0) {
+        if (destroyed || stopped || isComposing?.()) break;
+        const next = heldEvents.shift();
+
+        if (!next || next.epoch !== connectionEpoch) continue;
+        processEvent(next.event);
+      }
+    } finally {
+      drainingHeld = false;
+    }
+    if (!destroyed && !stopped && !isComposing?.()) {
+      void freeze();
+    }
+  };
+
+  const stopComposing = subscribeComposing?.(() => {
+    if (!isComposing?.()) drainHeld();
+  });
+
   const connect = () => {
     if (link || stopped || destroyed || record.head.offline) return;
+    connectionEpoch += 1;
+    heldEvents.length = 0;
     stalled = false;
     link = transport.connect({
       hello: () => ({
@@ -1057,12 +1160,23 @@ export const createWriter = ({
         }
       } finally {
         destroyed = true;
+        connectionEpoch += 1;
+        heldEvents.length = 0;
+        stopComposing?.();
         savedLive.clear();
         link?.close();
         link = null;
       }
 
-      return writes.retrySaves();
+      return writes.retrySaves().then(async () => {
+        if (
+          !record.head.stopped &&
+          record.confirmed.version !== null &&
+          record.batches.length === 0
+        ) {
+          await store.prune?.(record.head.writer).catch(() => {});
+        }
+      });
     },
     discard: (seq: number) => {
       save({ drop: [seq] });
@@ -1190,10 +1304,17 @@ export const createWriter = ({
     send: () => {
       void freeze();
     },
+    sendPresence: (frame: string) => {
+      if (!destroyed && !stopped && joined) {
+        link?.sendPresence?.(frame);
+      }
+    },
     setOffline: (offline: boolean) => {
       if (destroyed) return;
       save({ head: { ...record.head, offline } });
       if (offline) {
+        connectionEpoch += 1;
+        heldEvents.length = 0;
         joined = false;
         savedLive.clear();
         link?.close();

@@ -3,6 +3,7 @@ import {
   authoredDirectProperties,
   getAuthoredUpdateView,
   registerAuthoredRuntime,
+  type SyncAuthoredCapability,
 } from '../core/authored-runtime';
 import { authoredVeto } from '../core/authored-veto';
 import { type DraftStep, UNSCOPED_ORIGINS } from '../core/change/builder';
@@ -207,6 +208,12 @@ import {
   standingClaimsOf,
 } from './facts/facts';
 import {
+  changeClaimsIn,
+  decidedChangesIn,
+  grantCovers,
+  syncDecisionOf,
+} from './facts/grant';
+import {
   authoredRecords,
   type ContextRecord,
   eventIdOf,
@@ -224,6 +231,11 @@ import {
   sweepOrphanMetaOps,
   withStore,
 } from './facts/records';
+import {
+  commitAuthoredActors,
+  verdictBatchOf,
+  writesAuthored,
+} from './facts/replay';
 import { authoredWritesOf } from './facts/writes';
 import {
   type AuthoredFormatProjection,
@@ -2522,6 +2534,7 @@ export const createAuthoredPlugin = (
             normalizeAuthoredView(value)
           );
         },
+        sync: AUTHORED_SYNC_CAPABILITY,
         toStored: (view, root, target) => {
           const preview = previewModeOf(view);
 
@@ -3909,6 +3922,16 @@ const replacesRange = (
     )
   );
 };
+
+const AUTHORED_SYNC_CAPABILITY: SyncAuthoredCapability = Object.freeze({
+  changesVerdicts: (change) => verdictBatchOf(change) !== null,
+  claimsIn: changeClaimsIn,
+  commitAuthoredActors,
+  covers: grantCovers,
+  decidedIn: decidedChangesIn,
+  decisionOf: syncDecisionOf,
+  writesAuthored,
+});
 
 /** Suggestions recorded as review marks in the document. */
 export const authored = (options: AuthoredOptions): AuthoredPlugin =>

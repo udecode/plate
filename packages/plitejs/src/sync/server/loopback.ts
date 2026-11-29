@@ -1,9 +1,17 @@
-import type { SyncClientMessage, SyncServerMessage } from '../protocol';
+import type { SyncClientMessage, SyncServerMessage } from '../wire/protocol';
+import {
+  type Clock,
+  socketTransport,
+  type SyncTransport,
+  systemClock,
+} from '../wire/transport';
 import type { SyncConnect, SyncRequest } from './server';
 
 /**
  * Connects an in-process tab to a room. Each message crosses as JSON text, as
  * it would over a socket, so neither end can share an object with the other.
+ *
+ * @internal
  */
 export const connectLoopback = (
   server: Readonly<{ connect: SyncConnect }>,
@@ -11,6 +19,7 @@ export const connectLoopback = (
   receive: (message: SyncServerMessage) => void
 ) => {
   const connection = server.connect((data) => {
+    if (data.startsWith('p:')) return;
     const message: SyncServerMessage = JSON.parse(data);
 
     receive(message);
@@ -22,3 +31,34 @@ export const connectLoopback = (
       connection.receive(JSON.stringify(message)),
   };
 };
+
+/**
+ * Connects a sync client directly to an in-process sync server over text
+ * frames (including ephemeral presence frames), with no network socket.
+ */
+export const loopbackTransport = (
+  server: Readonly<{ connect: SyncConnect }>,
+  request: SyncRequest,
+  clock: Clock = systemClock
+): SyncTransport =>
+  socketTransport((events) => {
+    let closed = false;
+    const connection = server.connect((data) => {
+      if (!closed) events.text(data);
+    }, request);
+
+    queueMicrotask(() => {
+      if (!closed) events.open();
+    });
+
+    return {
+      close: () => {
+        if (closed) return;
+        closed = true;
+        connection.close();
+      },
+      send: (data) => {
+        if (!closed) void connection.receive(data);
+      },
+    };
+  }, clock);

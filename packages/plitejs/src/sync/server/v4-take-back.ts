@@ -23,7 +23,7 @@ import {
   getCompiledPropertyMergeStrategy,
   type CompiledEditorSchema,
 } from '../../core/schema-compiler';
-import { rebaseOver, sameDocument } from '../protocol';
+import { rebaseOver, sameDocument } from '../wire/protocol';
 import type { SyncGrant, SyncWriteCheck } from './grant';
 
 export type { LaterEntry } from '../../core/change/window';

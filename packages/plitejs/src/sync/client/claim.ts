@@ -21,8 +21,7 @@ const OWN_LOCK_WAIT = 2000;
 
 export const lockOf = (writer: string) => `editor-sync:${writer}`;
 
-const holdsUnsent = (record: OutboxRecord) =>
-  record.batches.some(({ state }) => state !== 'kept');
+const holdsWork = (record: OutboxRecord) => record.batches.length > 0;
 
 export const claimOutboxes = async ({
   actor,
@@ -74,15 +73,40 @@ export const claimOutboxes = async ({
     }
 
     const records = await store.list(room);
+    const emptyStale = records.filter(
+      (record) =>
+        ours(record) &&
+        !holdsWork(record) &&
+        record.confirmed.version !== null &&
+        record.head.writer !== reopen
+    );
+
+    if (store.prune && emptyStale.length > 0) {
+      for (const { head } of emptyStale) {
+        const free = await locks.holdIfFree(lockOf(head.writer));
+
+        if (!free) continue;
+        try {
+          const latest = await store.load(head.writer);
+
+          if (latest && ours(latest) && !holdsWork(latest)) {
+            await store.prune(head.writer).catch(() => {});
+          }
+        } finally {
+          free();
+        }
+      }
+    }
+
     const listed = records
-      .filter((record) => ours(record) && holdsUnsent(record))
+      .filter((record) => ours(record) && holdsWork(record))
       .sort((a, b) => a.head.opened - b.head.opened);
 
     for (const { head } of listed) {
       await claimAfterReload(
         head.writer,
         await locks.holdIfFree(lockOf(head.writer)),
-        holdsUnsent
+        holdsWork
       );
     }
 

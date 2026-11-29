@@ -156,6 +156,7 @@ export const provenanceOf = ({
 export type OutboxStore = Readonly<{
   list: (room: string) => Promise<readonly OutboxRecord[]>;
   load: (writer: string) => Promise<OutboxRecord | null>;
+  prune?: (writer: string) => Promise<void>;
   write: (writer: string, write: OutboxWrite) => Promise<void>;
 }>;
 

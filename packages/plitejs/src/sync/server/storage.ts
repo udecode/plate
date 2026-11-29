@@ -1,6 +1,6 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
-import type { SyncEntry } from '../protocol';
+import type { SyncEntry } from '../wire/protocol';
 
 export type StoredEntry = SyncEntry & Readonly<{ at: number }>;
 

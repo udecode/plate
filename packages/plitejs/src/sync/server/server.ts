@@ -1,4 +1,7 @@
-import { readAuthoredView } from '../../core/authored-runtime';
+import {
+  getAuthoredSyncCapability,
+  readAuthoredView,
+} from '../../core/authored-runtime';
 import {
   DocumentChange,
   type DocumentChangeJson,
@@ -32,6 +35,14 @@ import type {
   EditorView,
   Value,
 } from '../../interfaces/editor';
+import { randomUuid } from '../../internal/random-uuid';
+import {
+  encodePresenceServerFrame,
+  parsePresenceClientFrame,
+  SYNC_DO_ATTACHMENT_PRESENCE_BYTES,
+  SYNC_PRESENCE_PREFIX,
+  type SyncPresencePeerState,
+} from '../wire/presence';
 import {
   type SyncClientMessage,
   type SyncEntry,
@@ -52,7 +63,7 @@ import {
   sameDocument,
   setValuedIn,
   schemaFingerprintOf,
-} from '../protocol';
+} from '../wire/protocol';
 import { type MalformedSubmit, readClientMessage } from './client-message';
 import {
   type ChangeClaim,
@@ -142,6 +153,44 @@ const seedScopesOf = (document: JsonEditorValue): readonly ScopeRecord[] => {
   }));
 };
 
+const AUTHORED_RECORD_SET_NAMES = new Set([
+  'authored-contexts',
+  'authored-events',
+  'authored-meta',
+  'authored-verdicts',
+]);
+
+const PLAIN_AUTHORED: SyncAuthored = Object.freeze({
+  claimsIn: () => [],
+  covers: (_step, grant) =>
+    grant.access === 'edit'
+      ? { claims: [], kind: 'covered' }
+      : { kind: 'refused', why: { kind: 'uncovered' } },
+  decidedIn: () => [],
+});
+
+const resolveRoomAuthored = (
+  editor: AnyEditor,
+  explicit?: SyncAuthored
+): Readonly<{ authored: SyncAuthored; hasAuthored: boolean }> => {
+  const capability = explicit ?? getAuthoredSyncCapability(editor);
+  const compiled = getCompiledEditorSchema(editor);
+
+  if (!capability) {
+    for (const setName of compiled.recordSets.keys()) {
+      if (AUTHORED_RECORD_SET_NAMES.has(setName)) {
+        throw new Error(
+          `Sync room schema declares authored record set "${setName}", so authored() must be installed on the room editor.`
+        );
+      }
+    }
+
+    return { authored: PLAIN_AUTHORED, hasAuthored: false };
+  }
+
+  return { authored: capability, hasAuthored: true };
+};
+
 export type { SyncGrant } from './grant';
 
 export type SyncRequest = Readonly<{ room: string; token: string }>;
@@ -157,6 +206,8 @@ export type SyncConnectionSnapshot =
       grant: SyncGrant | null;
       joined: Readonly<{ epoch: string; schema: string }> | null;
       kind: 'open';
+      peer: string;
+      presence?: SyncPresencePeerState | null;
       refused: number;
       sentThrough: number;
       welcomedEpoch: string | null;
@@ -187,7 +238,7 @@ export type SyncServerOptions<
   authorize: (
     request: SyncRequest
   ) => Promise<SyncGrant | null> | SyncGrant | null;
-  authored: SyncAuthored;
+  authored?: SyncAuthored;
   /** A fresh headless editor with the schema every tab of the room uses. */
   editor: () => Editor<V, TPlugins>;
   /**
@@ -209,17 +260,22 @@ export type SyncServerOptions<
 
 type Peer = {
   deliver: (message: SyncServerMessage) => void;
-  welcomedEpoch: string | null;
+  id: string;
   open: boolean;
+  presence: SyncPresencePeerState | null;
+  sendRaw: (data: string) => void;
   sentThrough: number;
+  welcomedEpoch: string | null;
 };
 
 type LoadedRoom = {
+  authored: SyncAuthored;
   checkpointed: number;
   editor: AnyEditor;
   epoch: string;
   floor: number;
   gridSpec: GridSchemaSpec | null;
+  hasAuthored: boolean;
   head: number;
   headEntry: SyncEntry | null;
   isSetValued: DocumentSetPropertyResolver;
@@ -336,21 +392,30 @@ export const createSyncServer = <
 
   const load = async (name: string): Promise<LoadedRoom> => {
     const editor = createRoomEditor();
+    const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
+      editor,
+      authored
+    );
     const schema = await schemaFingerprintOf(editor);
     const document = valueOf(editor);
     const stored = await storage.load(name, {
       checkpoint: { at: Date.now(), document, version: 0 },
       owners: () =>
-        seedOwnersOf(authored.claimsIn(document), authored.decidedIn(document)),
+        seedOwnersOf(
+          roomAuthored.claimsIn(document),
+          roomAuthored.decidedIn(document)
+        ),
       schema,
       scopes: () => seedScopesOf(document),
     });
     const room: LoadedRoom = {
+      authored: roomAuthored,
       checkpointed: stored.floor,
       editor,
       epoch: stored.epoch,
       floor: stored.floor,
       gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
+      hasAuthored,
       head: stored.head,
       headEntry: null,
       isSetValued: setValuedIn(editor),
@@ -673,7 +738,7 @@ export const createSyncServer = <
         entries,
         writer,
         grant,
-        authored.covers,
+        room.authored.covers,
         room.value,
         batch.after,
         getCompiledEditorSchema(room.editor)
@@ -684,14 +749,16 @@ export const createSyncServer = <
     if (!change || !after) return 'grant';
 
     const held = new Set(
-      authored.claimsIn(room.value).map((claim) => claim.change)
+      room.authored.claimsIn(room.value).map((claim) => claim.change)
     );
 
     return takenBackStep(
       room,
       change,
       after,
-      authored.claimsIn(batch.after).filter((claim) => !held.has(claim.change)),
+      room.authored
+        .claimsIn(batch.after)
+        .filter((claim) => !held.has(claim.change)),
       grant.actor
     );
   };
@@ -898,7 +965,7 @@ export const createSyncServer = <
         }
         if (
           Object.keys(droppedRoots).length > 0 &&
-          authored
+          room.authored
             .claimsIn({ children: [], roots: droppedRoots })
             .some((claim) => claim.author !== effectiveGrant.actor)
         ) {
@@ -914,7 +981,7 @@ export const createSyncServer = <
     };
     const head = gap.length > 0 ? room.value : undefined;
     const cover = attempt(() =>
-      authored.covers(
+      room.authored.covers(
         own,
         effectiveGrant,
         schema,
@@ -930,7 +997,7 @@ export const createSyncServer = <
 
     const judgedCover =
       cover?.kind === 'at-head'
-        ? attempt(() => authored.covers(judged, effectiveGrant, schema))
+        ? attempt(() => room.authored.covers(judged, effectiveGrant, schema))
         : cover;
     const isTakeBack =
       judgedCover?.kind === 'takes-back' ||
@@ -1166,11 +1233,38 @@ export const createSyncServer = <
 
     if (missed) peer.deliver(missed);
 
+    if (peer.open) {
+      const activePeers: SyncPresencePeerState[] = [];
+
+      for (const other of slot.peers) {
+        if (other !== peer && other.open && other.presence !== null) {
+          activePeers.push(other.presence);
+        }
+      }
+      if (activePeers.length > 0) {
+        peer.sendRaw(
+          encodePresenceServerFrame({
+            peers: activePeers,
+            type: 'presence_state',
+          })
+        );
+      }
+    }
+
     return peer.open ? { epoch: room.epoch, schema: room.schema } : null;
+  };
+
+  const broadcastPresence = (slot: Slot, sender: Peer, raw: string) => {
+    for (const other of slot.peers) {
+      if (other !== sender && other.open) {
+        other.sendRaw(raw);
+      }
+    }
   };
 
   const connect: SyncConnect = (send, request, restored) => {
     const kept = restored?.kind === 'open' ? restored : null;
+    const peerId = kept?.peer ?? randomUuid();
     let joined = kept?.joined ?? null;
     let grant = kept?.grant ?? null;
     let refused = kept?.refused ?? 0;
@@ -1178,7 +1272,20 @@ export const createSyncServer = <
     const waiting: Array<Readonly<{ bytes: number; data: string }>> = [];
     let waitingBytes = 0;
 
-    const leaveBroadcast = () => slots.get(request.room)?.peers.delete(peer);
+    const leaveBroadcast = () => {
+      const slot = slots.get(request.room);
+      const removed = slot?.peers.delete(peer) ?? false;
+      const hadPresence = peer.presence !== null;
+
+      peer.presence = null;
+      if (removed && hadPresence && slot) {
+        broadcastPresence(
+          slot,
+          peer,
+          encodePresenceServerFrame({ peer: peer.id, type: 'presence_leave' })
+        );
+      }
+    };
 
     const close = () => {
       peer.open = false;
@@ -1199,9 +1306,19 @@ export const createSyncServer = <
           close();
         }
       },
-      welcomedEpoch: kept?.welcomedEpoch ?? null,
+      id: peerId,
       open: restored?.kind !== 'closed',
+      presence: kept?.presence ?? null,
+      sendRaw: (data) => {
+        if (!peer.open) return;
+        try {
+          send(data);
+        } catch {
+          close();
+        }
+      },
       sentThrough: kept?.sentThrough ?? 0,
+      welcomedEpoch: kept?.welcomedEpoch ?? null,
     };
 
     if (kept?.broadcast) slotOf(request.room).peers.add(peer);
@@ -1272,6 +1389,41 @@ export const createSyncServer = <
     return {
       close,
       receive: (data) => {
+        if (data.startsWith(SYNC_PRESENCE_PREFIX)) {
+          if (!peer.open || !joined || grant === null) {
+            return Promise.resolve();
+          }
+
+          const slot = slots.get(request.room);
+
+          if (!slot || !slot.peers.has(peer)) {
+            return Promise.resolve();
+          }
+
+          const frame = parsePresenceClientFrame(data);
+
+          if (!frame) return Promise.resolve();
+
+          const nextPresence: SyncPresencePeerState = {
+            actor: grant.actor,
+            peer: peer.id,
+            selection: frame.selection,
+            version: frame.version,
+          };
+
+          peer.presence = nextPresence;
+          broadcastPresence(
+            slot,
+            peer,
+            encodePresenceServerFrame({
+              ...nextPresence,
+              type: 'presence',
+            })
+          );
+
+          return Promise.resolve();
+        }
+
         const bytes = measureMessage(
           data,
           peer.welcomedEpoch === null
@@ -1308,18 +1460,32 @@ export const createSyncServer = <
 
         return run.then(() => {});
       },
-      snapshot: () =>
-        peer.open
-          ? {
-              broadcast: slots.get(request.room)?.peers.has(peer) ?? false,
-              grant,
-              joined,
-              kind: 'open',
-              refused,
-              sentThrough: peer.sentThrough,
-              welcomedEpoch: peer.welcomedEpoch,
-            }
-          : { kind: 'closed' },
+      snapshot: () => {
+        if (!peer.open) return { kind: 'closed' };
+
+        const compactPresence =
+          peer.presence !== null &&
+          measureMessage(
+            JSON.stringify(peer.presence),
+            SYNC_DO_ATTACHMENT_PRESENCE_BYTES
+          ) !== null
+            ? peer.presence
+            : undefined;
+
+        return {
+          broadcast: slots.get(request.room)?.peers.has(peer) ?? false,
+          grant,
+          joined,
+          kind: 'open',
+          peer: peer.id,
+          ...(compactPresence === undefined
+            ? {}
+            : { presence: compactPresence }),
+          refused,
+          sentThrough: peer.sentThrough,
+          welcomedEpoch: peer.welcomedEpoch,
+        };
+      },
     };
   };
 
@@ -1418,24 +1584,30 @@ export const createSyncServer = <
     const run = slot.turn.then(async () => {
       try {
         const editor = createRoomEditor();
+        const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
+          editor,
+          authored
+        );
         const schema = await schemaFingerprintOf(editor);
         const document = valueOf(editor);
         const stored = await storage.reset(name, {
           checkpoint: { at: Date.now(), document, version: 0 },
           owners: () =>
             seedOwnersOf(
-              authored.claimsIn(document),
-              authored.decidedIn(document)
+              roomAuthored.claimsIn(document),
+              roomAuthored.decidedIn(document)
             ),
           schema,
           scopes: () => seedScopesOf(document),
         });
         const room: LoadedRoom = {
+          authored: roomAuthored,
           checkpointed: stored.floor,
           editor,
           epoch: stored.epoch,
           floor: stored.floor,
           gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
+          hasAuthored,
           head: stored.head,
           headEntry: null,
           isSetValued: setValuedIn(editor),

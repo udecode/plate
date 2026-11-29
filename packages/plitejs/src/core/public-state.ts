@@ -621,12 +621,15 @@ import {
   getBaseViewPresentation,
   getProposeOnlyCapability,
   HISTORY_PROPOSE_ONLY_TAGS,
+  isOwnerComposingState,
   isPresentationComposing as isComposingPresentation,
   PRIVILEGED_PROPOSE_ONLY_TAGS,
   refuseWritePolicy,
+  setOwnerComposing,
   setPresentationComposing,
   setPresentationViewing,
   setStatePresentation,
+  subscribeOwnerComposingState,
   type ViewPresentation,
 } from './view-presentation';
 import { countCoreWork } from './work';
@@ -13836,17 +13839,22 @@ const recordPresentationComposing = (editor: AnyPluginEditor) => {
 
   const composing =
     editor.read.view.isComposing() || isEditorCompositionPending(editor);
+  const runtime = getEditorRuntime(editor);
 
-  if (
-    setPresentationComposing(
-      presentationOf(editor),
-      getEditorRuntime(editor),
-      composing
-    )
-  ) {
+  setOwnerComposing(getEditorRuntimeOwner(editor), runtime, composing);
+
+  if (setPresentationComposing(presentationOf(editor), runtime, composing)) {
     notifyPresentationViewState(editor, 'composition');
   }
 };
+
+export const isOwnerComposing = (editor: AnyPluginEditor) =>
+  isOwnerComposingState(getEditorRuntimeOwner(editor));
+
+export const subscribeOwnerComposition = (
+  editor: AnyPluginEditor,
+  listener: () => void
+) => subscribeOwnerComposingState(getEditorRuntimeOwner(editor), listener);
 
 export const isPresentationComposing = (editor: AnyPluginEditor) =>
   isComposingPresentation(presentationOf(editor));

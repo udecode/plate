@@ -1,5 +1,5 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
-import type { SyncClientMessage } from '../protocol';
+import type { SyncClientMessage } from '../wire/protocol';
 
 export type MalformedSubmit = Readonly<{
   seq: number;

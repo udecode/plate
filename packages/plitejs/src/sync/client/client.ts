@@ -1,5 +1,6 @@
 import {
   type CommitAuthoredActors,
+  getAuthoredSyncCapability,
   getAuthoredUpdateView,
   readAuthoredView,
 } from '../../core/authored-runtime';
@@ -24,9 +25,12 @@ import {
   forgetEditorHistoryStep,
   isEditorHistoryRestore,
   isEditorPublishingCommit,
+  isOwnerComposing,
   mintEditorCommitHistoryStep,
   readEditorCommitHistoryStep,
   replaceEditorUndoStep,
+  subscribe,
+  subscribeOwnerComposition,
 } from '../../core/public-state';
 import {
   collectValueRecords,
@@ -54,6 +58,7 @@ import {
   schemaFingerprintOf,
   setValuedIn,
 } from '../protocol';
+import { encodePresenceClientFrame } from '../wire/presence';
 import { type Fits, shownValue } from './chain';
 import {
   type ClaimedOutbox,
@@ -66,10 +71,17 @@ import { type SyncDecisionOf, syncDecider, syncJudge } from './decision';
 import { type Landing, openLandingGate } from './landing';
 import type {
   CommitDecision,
+  KeptReason,
   OutboxRecord,
   OutboxStore,
   StepRebuild,
 } from './outbox';
+import {
+  createPresenceTracker,
+  encodeSelectionToWire,
+  type SyncRemoteCursor,
+} from './presence';
+import { previewOfChange } from './preview';
 import {
   rebasedKept,
   refused,
@@ -79,6 +91,47 @@ import {
 import { remintIntroducedIds } from './scoped-origin';
 import { type Clock, type SyncTransport, systemClock } from './transport';
 import { createWriter, type SyncClientState } from './writer';
+
+const AUTHORED_RECORD_SET_NAMES = new Set([
+  'authored-contexts',
+  'authored-events',
+  'authored-meta',
+  'authored-verdicts',
+]);
+
+const PLAIN_CLIENT_DECISIONS: SyncClientDecisions = Object.freeze({
+  changesVerdicts: () => false,
+  decisionOf: () => null,
+  writesAuthored: () => false,
+});
+
+const resolveClientDecisions = (
+  editor: AnyEditor,
+  explicit?: SyncClientDecisions
+): SyncClientDecisions => {
+  const capability = explicit ?? getAuthoredSyncCapability(editor);
+
+  if (capability) return capability;
+
+  const compiled = getCompiledEditorSchema(editor);
+
+  for (const setName of compiled.recordSets.keys()) {
+    if (AUTHORED_RECORD_SET_NAMES.has(setName)) {
+      throw new Error(
+        `Sync editor schema declares authored record set "${setName}", so authored() must be installed on the editor.`
+      );
+    }
+  }
+
+  return PLAIN_CLIENT_DECISIONS;
+};
+
+/** One kept conflict item surfaced for user review (`apply` or `discard`). */
+export type SyncKeptItem = Readonly<{
+  id: string;
+  preview: string;
+  reason: KeptReason;
+}>;
 
 export type SyncClientDecisions = Readonly<{
   commitAuthoredActors?: (
@@ -99,18 +152,30 @@ export type SyncClient = Readonly<{
     action: SyncKeptAction,
     view: AnyEditor
   ) => Promise<SyncKeptResult>;
+  decideById: (
+    id: string,
+    action: SyncKeptAction,
+    view: AnyEditor
+  ) => Promise<SyncKeptResult>;
   destroy: () => void;
+  keptItems: () => readonly SyncKeptItem[];
+  remoteCursor: (peer: string) => SyncRemoteCursor | null;
+  remoteCursorIds: () => readonly string[];
+  remoteCursors: () => readonly SyncRemoteCursor[];
   setOnline: (online: boolean) => void;
   state: () => SyncClientState & Readonly<{ draining: number }>;
   subscribe: (listener: () => void) => () => void;
+  subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
+  subscribeRemoteCursorIds: (listener: () => void) => () => void;
+  subscribeRemoteCursors: (listener: () => void) => () => void;
 }>;
 
 type Writer = ReturnType<typeof createWriter>;
 
-type ClientOptions = Readonly<{
+export type ClientOptions = Readonly<{
   actor: string;
   clock?: Clock;
-  decisions: SyncClientDecisions;
+  decisions?: SyncClientDecisions;
   delegatedActors?: readonly string[];
   editor: AnyEditor;
   locks: SyncLocks;
@@ -285,12 +350,13 @@ const startClient = (
   };
   const { show, showDocument } = showsIn(editor);
   const compiledSchema = getCompiledEditorSchema(editor);
+  const resolvedDecisions = resolveClientDecisions(editor, decisions);
   const gridSpec = gridSchemaSpecOf(compiledSchema);
   const isSetValued = setValuedIn(editor);
   const rebaseOptions = { gridSpec, isSetValued };
   const judge = syncJudge(isSetValued);
   const decide = syncDecider(
-    (step) => decisions.decisionOf(step, actor, compiledSchema),
+    (step) => resolvedDecisions.decisionOf(step, actor, compiledSchema),
     judge,
     rebaseOptions
   );
@@ -320,13 +386,61 @@ const startClient = (
     }
   };
 
+  const presence = createPresenceTracker();
+  let lastSentPresence: string | null = null;
+  let wasJoined = false;
+  const unsentChangesOf = (): DocumentChange[] =>
+    writer
+      .outbox()
+      .batches.flatMap((batch) =>
+        batch.state === 'saved' || batch.state === 'sent'
+          ? [DocumentChange.fromJSON(batch.change)]
+          : []
+      );
+  const sendLocalPresence = (force = false) => {
+    if (destroyed) return;
+    const { joined, offline, stopped } = writer.state();
+
+    if (!joined || offline || stopped) {
+      lastSentPresence = null;
+
+      return;
+    }
+
+    const version = writer.outbox().confirmed.version ?? 0;
+    const wireSelection = encodeSelectionToWire(
+      documentOf(editor.read.value()),
+      editor.read.selection(),
+      editor.read.view.root()
+    );
+    const frame = encodePresenceClientFrame({
+      selection: wireSelection,
+      version,
+    });
+
+    if (!frame) return;
+    if (!force && frame === lastSentPresence) return;
+    lastSentPresence = frame;
+    writer.sendPresence(frame);
+  };
+
   const draining = new Map<Writer, SyncRelease>();
+  const heldKept = new Map<
+    string,
+    Readonly<{ release: SyncRelease; writer: Writer }>
+  >();
   const finish = (done: Writer, free: SyncRelease) => {
     void done.close().then(free);
   };
   const finishDrains = () => {
     for (const [other, free] of draining) finish(other, free);
     draining.clear();
+  };
+  const finishHeldKept = () => {
+    for (const { release: free, writer: other } of heldKept.values()) {
+      finish(other, free);
+    }
+    heldKept.clear();
   };
   const gateDrainsOnEditor = () => {
     for (const other of draining.keys()) {
@@ -342,6 +456,16 @@ const startClient = (
     }
   };
   const writerChanged = () => {
+    const { joined, offline, stopped } = writer.state();
+
+    if (joined && !wasJoined) {
+      wasJoined = true;
+      sendLocalPresence(true);
+    } else if ((!joined || offline || stopped) && wasJoined) {
+      wasJoined = false;
+      lastSentPresence = null;
+      presence.clear();
+    }
     gateDrainsOnEditor();
     changed();
   };
@@ -353,19 +477,49 @@ const startClient = (
     fits,
     fresh: !opened,
     gridSpec,
+    isComposing: () => isOwnerComposing(editor),
     isSetValued,
     judge,
+    onConfirmedEntry: (entry, beforeDoc) => {
+      presence.recordConfirmedEntry(
+        entry.version,
+        DocumentChange.fromJSON(entry.change),
+        beforeDoc,
+        documentOf(editor.read.value()),
+        unsentChangesOf()
+      );
+    },
+    onPresence: (frame) => {
+      presence.handleFrame(
+        frame,
+        documentOf(editor.read.value()),
+        unsentChangesOf()
+      );
+    },
+    onSnapshot: (_doc, version) => {
+      presence.recordSnapshot(
+        version,
+        documentOf(editor.read.value()),
+        unsentChangesOf()
+      );
+    },
     rebuild,
     record,
     schema,
     show,
     showDocument,
     store,
+    subscribeComposing: (listener) =>
+      subscribeOwnerComposition(editor, listener),
     takeBack: roomTakeBackOf,
     transport,
   });
 
   for (const claimed of adopted) {
+    const adoptedId = claimed.record.head.writer;
+    const hasUnsent = claimed.record.batches.some(
+      (batch) => batch.state !== 'kept'
+    );
     const other: Writer = createWriter({
       asOpened,
       changed: () => {
@@ -373,7 +527,25 @@ const startClient = (
 
         if (draining.has(other) && (stopped || unsent === 0)) {
           draining.delete(other);
-          finish(other, claimed.release);
+          const hasRecoverableKept =
+            !stopped &&
+            other
+              .outbox()
+              .batches.some(
+                (batch) =>
+                  batch.state === 'kept' &&
+                  !(batch.reason.kind === 'expired' && batch.origin?.gap)
+              );
+
+          if (hasRecoverableKept) {
+            other.setOffline(true);
+            heldKept.set(adoptedId, {
+              release: claimed.release,
+              writer: other,
+            });
+          } else {
+            finish(other, claimed.release);
+          }
         }
         changed();
       },
@@ -393,7 +565,13 @@ const startClient = (
       transport,
     });
 
-    draining.set(other, claimed.release);
+    if (hasUnsent) {
+      draining.set(other, claimed.release);
+    } else if (claimed.record.batches.length > 0) {
+      heldKept.set(adoptedId, { release: claimed.release, writer: other });
+    } else {
+      finish(other, claimed.release);
+    }
   }
 
   for (const entry of writer.rebuilds()) rebuild(entry);
@@ -417,7 +595,7 @@ const startClient = (
     before: JsonEditorValue,
     after: JsonEditorValue
   ): Readonly<{ actor: string; writer: string }> | undefined => {
-    if (delegatedSet.size === 0 || !decisions.commitAuthoredActors) {
+    if (delegatedSet.size === 0 || !resolvedDecisions.commitAuthoredActors) {
       return undefined;
     }
 
@@ -425,7 +603,7 @@ const startClient = (
     const onDelegatedView =
       activeViewAuthor !== undefined && delegatedSet.has(activeViewAuthor);
 
-    if (decisions.changesVerdicts(change)) {
+    if (resolvedDecisions.changesVerdicts(change)) {
       if (onDelegatedView) {
         throw new Error(
           'A delegated actor view cannot write authored verdicts.'
@@ -435,7 +613,11 @@ const startClient = (
       return undefined;
     }
 
-    const info = decisions.commitAuthoredActors({ after, before, change });
+    const info = resolvedDecisions.commitAuthoredActors({
+      after,
+      before,
+      change,
+    });
     const mintedDelegated = info.mintedActors.filter((name) =>
       delegatedSet.has(name)
     );
@@ -503,7 +685,7 @@ const startClient = (
     after: JsonEditorValue,
     delegated?: Readonly<{ actor: string; writer: string }>
   ) => {
-    const verdicts = decisions.changesVerdicts(commit.changes);
+    const verdicts = resolvedDecisions.changesVerdicts(commit.changes);
     const touchesGrid =
       !verdicts &&
       stepsTouchGrid(getV4Steps(commit.changes), before, after, gridSpec);
@@ -560,6 +742,11 @@ const startClient = (
     },
   });
   const stop = editor.subscribeCommit(notice.flushOutermost);
+  const stopSelection = subscribe(editor, () => {
+    if (destroyed) return;
+    presence.reproject(documentOf(editor.read.value()), unsentChangesOf());
+    sendLocalPresence();
+  });
   const resumePlacement = suspendMovePlacement(getEditorRuntimeOwner(editor));
   const unbindRoom = bindSharedRoom(editor);
   const stopWriterScope = registerSyncWriterScope(editor, (name) =>
@@ -571,17 +758,20 @@ const startClient = (
   );
 
   const detach = () => {
+    stopSelection();
     stop();
     resumePlacement();
     stopActorMint();
     stopWriterScope();
     unbindRoom();
     gate.release();
+    presence.clear();
   };
   const teardown = () => {
     detach();
     finish(writer, release);
     finishDrains();
+    finishHeldKept();
   };
   let landing = false;
   const landNow = (next: Landing, view: AnyEditor) => {
@@ -630,7 +820,7 @@ const startClient = (
     const rebased = rebasedKept(
       writer.outbox(),
       kept,
-      decisions.writesAuthored,
+      resolvedDecisions.writesAuthored,
       rebaseOptions
     );
 
@@ -682,6 +872,148 @@ const startClient = (
     return refused('blocked', thrown !== null);
   };
 
+  const keptIdOf = (wId: string, seq: number) => `${wId}:${seq}`;
+
+  const collectKeptItems = (): readonly SyncKeptItem[] => {
+    const items: SyncKeptItem[] = [];
+    const appendFrom = (targetWriter: Writer) => {
+      const outbox = targetWriter.outbox();
+      const targetId = outbox.head.writer;
+
+      for (const batch of outbox.batches) {
+        if (batch.state !== 'kept') continue;
+        items.push({
+          id: keptIdOf(targetId, batch.seq),
+          preview: previewOfChange(batch.change),
+          reason: batch.reason,
+        });
+      }
+    };
+
+    appendFrom(writer);
+    for (const other of draining.keys()) appendFrom(other);
+    for (const { writer: other } of heldKept.values()) appendFrom(other);
+
+    return items;
+  };
+
+  const decideAdoptedNow = (
+    targetId: string,
+    seq: number,
+    action: SyncKeptAction,
+    view: AnyEditor
+  ): SyncKeptResult => {
+    const heldEntry = heldKept.get(targetId);
+    let targetWriter = heldEntry?.writer;
+
+    if (!targetWriter) {
+      for (const other of draining.keys()) {
+        if (other.outbox().head.writer === targetId) {
+          targetWriter = other;
+          break;
+        }
+      }
+    }
+
+    if (destroyed || writer.state().stopped) return refused('stopped');
+    if (!targetWriter) return refused('missing');
+
+    const kept = targetWriter
+      .outbox()
+      .batches.find((batch) => batch.seq === seq);
+
+    if (kept?.state !== 'kept') return refused('missing');
+    if (!viewOf(view)) return refused('view');
+
+    const releaseIfEmpty = () => {
+      if (
+        heldEntry &&
+        heldKept.get(targetId) === heldEntry &&
+        heldEntry.writer.state().unsent === 0 &&
+        heldEntry.writer.state().kept.length === 0
+      ) {
+        heldKept.delete(targetId);
+        finish(heldEntry.writer, heldEntry.release);
+      }
+    };
+
+    if (action === 'discard') {
+      targetWriter.discard(seq);
+      releaseIfEmpty();
+      notice.mark();
+
+      return { status: 'discarded' };
+    }
+
+    if (kept.decision) return refused('decision');
+    if (proposing(view)) return refused('suggesting');
+
+    const rebased = rebasedKept(
+      targetWriter.outbox(),
+      kept,
+      resolvedDecisions.writesAuthored,
+      rebaseOptions
+    );
+
+    if ('refused' in rebased) return refused(rebased.refused);
+    if (rebased.authored) return refused('suggesting');
+    if (sameDocument(rebased.draft, rebased.view)) return refused('unchanged');
+
+    const currentDoc = documentOf(editor.read.value());
+
+    if (!sameDocument(currentDoc, rebased.view)) {
+      return refused('stale');
+    }
+
+    const freshChange = remintIntroducedIds(rebased.change, rebased.view, () =>
+      getCompiledEditorSchema(editor).elementIdMint.next()
+    );
+    const freshDraft =
+      freshChange === rebased.change
+        ? rebased.draft
+        : freshChange.apply(rebased.view);
+
+    // Apply onto the live editor (queued into primary writer) and atomically drop
+    // from the adopted outbox.
+    const nextSeqBefore = writer.outbox().head.nextSeq;
+
+    try {
+      view.update(() => {
+        applyDocumentChange(getEditorRuntimeOwner(view), freshChange);
+      });
+    } catch {
+      return refused('blocked', true);
+    }
+
+    if (!sameDocument(documentOf(editor.read.value()), freshDraft)) {
+      return refused('rewritten');
+    }
+
+    targetWriter.discard(seq);
+    releaseIfEmpty();
+    notice.mark();
+
+    return { seq: nextSeqBefore, status: 'applied' };
+  };
+
+  const decideByIdNow = (
+    id: string,
+    action: SyncKeptAction,
+    view: AnyEditor
+  ): SyncKeptResult => {
+    const splitAt = id.lastIndexOf(':');
+
+    if (splitAt <= 0) return refused('missing');
+
+    const targetId = id.slice(0, splitAt);
+    const seq = Number(id.slice(splitAt + 1));
+
+    if (!Number.isSafeInteger(seq) || seq <= 0) return refused('missing');
+    if (targetId === writerId) return decideNow(seq, action, view);
+
+    return decideAdoptedNow(targetId, seq, action, view);
+  };
+
   let deciding: Promise<unknown> = Promise.resolve();
 
   try {
@@ -706,12 +1038,29 @@ const startClient = (
 
       return decided;
     },
+    decideById: (id, action, view) => {
+      const decided = deciding.then(() => {
+        try {
+          return decideByIdNow(id, action, view);
+        } finally {
+          notice.flush();
+        }
+      });
+
+      deciding = decided.catch(() => {});
+
+      return decided;
+    },
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
       notice.close();
       if (!landing) teardown();
     },
+    keptItems: collectKeptItems,
+    remoteCursor: presence.remoteCursor,
+    remoteCursorIds: presence.remoteCursorIds,
+    remoteCursors: presence.remoteCursors,
     setOnline: (online) => {
       writer.setOffline(!online);
       if (online) return;
@@ -723,6 +1072,9 @@ const startClient = (
 
       return () => listeners.delete(listener);
     },
+    subscribeRemoteCursor: presence.subscribeCursor,
+    subscribeRemoteCursorIds: presence.subscribeIds,
+    subscribeRemoteCursors: presence.subscribeRemoteCursors,
   };
 };
 
