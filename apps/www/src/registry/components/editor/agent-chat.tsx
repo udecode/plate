@@ -156,9 +156,8 @@ function AgentMarkdown({
     plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
   });
   const deferred = React.useDeferredValue(markdown);
-  const stream = React.useMemo(
-    () => editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' }),
-    [editor]
+  const [stream] = React.useState(() =>
+    editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' })
   );
   const document = React.useMemo<EditorDocumentValue | undefined>(() => {
     const preview = stream.set(deferred);

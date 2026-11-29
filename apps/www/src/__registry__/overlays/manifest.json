@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "19b2341fa41f24f550f33ff5177dcb20ffdbf63988f21eec2618aea8e4c52b2a",
+  "generation": "eabcaaa27798e705baedaef07187ce982f8b58b0d257ecf8aeb2d6b06b7335d9",
   "itemCount": 217,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "8a05e21a24775552a583ac4ad766268d6f61b3aed3ec437e5d0c01c3f9bc1a69",
@@ -256,7 +256,7 @@
     "overlays/radix-vega/link.json": "8bd97b932aea7ce04af003baa68b3276fc579a19486ef39d07ea9bbbb64e84ce",
     "overlays/radix-vega/registry.json": "1ab166bdcebb1459a360ed0e2d3d5855ad4e8bc767e898a7cd4ad9ebf586d410",
     "overlays/radix-vega/toolbar.json": "e0dfd228b0618d6915713b8b97d2c5dd92121b15a94df4614209965b891ad6c0",
-    "r/agent-chat.json": "f4c94e0ad9011b16927e0e73be7f05782ad3d20090d6f04738918fbf144e1d46",
+    "r/agent-chat.json": "c821d6d6e6949676905f6f35f686086789bff2913b905941618259882f83f85d",
     "r/ai-api.json": "d72bedf229fe6a6cfa5dd1d63708b7ebc4638fb5ba9e7090a03845ceba196c41",
     "r/ai-config.json": "8f8481db29629a2859c0fb332ab027479d5ad3c1f4c26240ec6d1332604fe566",
     "r/ai-menu.json": "ae425e49ad7013d05a4c0c477888204882cc54c1147617d6271a4daba76dea12",
@@ -474,7 +474,7 @@
     "r/user-directory.json": "46d7ac79a1b40c7abaa4b9a6b28aa555aa6e218f33194d5c8ee2def63e0d8d1b",
     "r/version-history-demo.json": "178e468d8c7a4197c7ae2d0abec7b14ddecd2fe345d74d5953cb96d3aa3dd384",
     "r/webmcp.json": "46497d699ec0f1b0259c7bed6cdcefd84d0b225051f9eb69a4b5797c8efb7ceb",
-    "rd/agent-chat.json": "5c24ea4ae9f673328cd5816eddd931232eef5d6f2d0ebc214eb4a9d50b4dd153",
+    "rd/agent-chat.json": "2655cc9d3cb3c1ee76f76635ac7f94f0db8a8d0e4feed0a86cf7902c2bea0bcf",
     "rd/ai-api.json": "4e628dbe90dd733a7828a7f70f2aecea647912dff2561f02b5a8990cf5425514",
     "rd/ai-config.json": "8f8481db29629a2859c0fb332ab027479d5ad3c1f4c26240ec6d1332604fe566",
     "rd/ai-menu.json": "3893dd5a2fa0633d66d7f260ec83d8d051cf52e3f35fc1aad1c5aa7a7b198cf5",
