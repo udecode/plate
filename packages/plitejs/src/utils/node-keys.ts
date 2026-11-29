@@ -5,16 +5,81 @@ export type ProjectionLane = 'stored' | 'accepted' | 'proposed' | 'document';
 
 type NonStoredProjectionLane = Exclude<ProjectionLane, 'stored'>;
 
+const NON_STORED_PROJECTION_LANES: readonly NonStoredProjectionLane[] = [
+  'document',
+  'accepted',
+  'proposed',
+];
+
+export type SpecNodeKeyOverlay = Readonly<{
+  parent: SpecNodeKeyOverlay | null;
+  projected: Map<object, Map<NonStoredProjectionLane, NodeKey>>;
+  stored: Map<object, NodeKey>;
+}>;
+
 const NODE_OWNERS = new WeakMap<object, Editor>();
 const NODE_KEYS = new WeakMap<object, WeakMap<Editor, NodeKey>>();
 const PROJECTION_NODE_KEYS = new WeakMap<
   object,
   WeakMap<Editor, Map<NonStoredProjectionLane, NodeKey>>
 >();
+const ACTIVE_SPEC_KEY_OVERLAY = new WeakMap<Editor, SpecNodeKeyOverlay>();
 const NODE_KEY_SCOPES = new WeakMap<Editor, string>();
 const NEXT_NODE_KEY = new WeakMap<Editor, number>();
 let nextNodeKeyScope = 0;
 let nextPreparedNodeKeyOrdinal = 0;
+
+export const createSpecNodeKeyOverlay = (
+  parent: SpecNodeKeyOverlay | null = null
+): SpecNodeKeyOverlay => ({
+  parent,
+  projected: new Map(),
+  stored: new Map(),
+});
+
+export const getActiveSpecNodeKeyOverlay = (
+  editor: Editor
+): SpecNodeKeyOverlay | null => ACTIVE_SPEC_KEY_OVERLAY.get(editor) ?? null;
+
+export const setActiveSpecNodeKeyOverlay = (
+  editor: Editor,
+  overlay: SpecNodeKeyOverlay | null
+) => {
+  if (overlay) ACTIVE_SPEC_KEY_OVERLAY.set(editor, overlay);
+  else ACTIVE_SPEC_KEY_OVERLAY.delete(editor);
+};
+
+export const withSpecNodeKeyOverlay = <T>(
+  editor: Editor,
+  overlay: SpecNodeKeyOverlay | null,
+  fn: () => T
+): T => {
+  const previous = getActiveSpecNodeKeyOverlay(editor);
+
+  setActiveSpecNodeKeyOverlay(editor, overlay);
+  try {
+    return fn();
+  } finally {
+    setActiveSpecNodeKeyOverlay(editor, previous);
+  }
+};
+
+const getOverlayOwnNodeKey = (
+  overlay: SpecNodeKeyOverlay | null,
+  node: object,
+  lane: ProjectionLane
+): NodeKey | null => {
+  for (let current = overlay; current; current = current.parent) {
+    const found =
+      lane === 'stored'
+        ? current.stored.get(node)
+        : current.projected.get(node)?.get(lane);
+
+    if (found) return found;
+  }
+
+  return null;
+};
 
 export type PreparedNodeKeyRange = Readonly<{
   from: number;
@@ -107,10 +172,32 @@ export const getOwnNodeKeyForLane = (
   node: object,
   editor: Editor,
   lane: ProjectionLane = 'stored'
-): NodeKey | null =>
-  lane === 'stored'
+): NodeKey | null => {
+  const overlayKey = getOverlayOwnNodeKey(
+    ACTIVE_SPEC_KEY_OVERLAY.get(editor) ?? null,
+    node,
+    lane
+  );
+
+  if (overlayKey) return overlayKey;
+
+  return lane === 'stored'
     ? (NODE_KEYS.get(node)?.get(editor) ?? null)
     : (PROJECTION_NODE_KEYS.get(node)?.get(editor)?.get(lane) ?? null);
+};
+
+export const hasOtherProjectionLaneKey = (
+  node: object,
+  editor: Editor,
+  lane: ProjectionLane
+): boolean => {
+  for (const other of NON_STORED_PROJECTION_LANES) {
+    if (other === lane) continue;
+    if (getOwnNodeKeyForLane(node, editor, other) !== null) return true;
+  }
+
+  return false;
+};
 
 export const getNodeKeyForNode = (
   node: object,
@@ -118,15 +205,12 @@ export const getNodeKeyForNode = (
   lane: ProjectionLane = 'stored'
 ): NodeKey | null => {
   if (lane !== 'stored') {
-    const projected = PROJECTION_NODE_KEYS.get(node)?.get(editor)?.get(lane);
+    const projected = getOwnNodeKeyForLane(node, editor, lane);
 
     if (projected) return projected;
   }
 
-  const existing = NODE_KEYS.get(node)?.get(editor);
-
-  if (existing) return existing;
-  return null;
+  return getOwnNodeKeyForLane(node, editor, 'stored');
 };
 
 /**
@@ -216,6 +300,14 @@ export const getOrCreateNodeKey = (
     return nodeKey;
   }
 
+  const overlayExisting = getOverlayOwnNodeKey(
+    ACTIVE_SPEC_KEY_OVERLAY.get(editor) ?? null,
+    node,
+    'stored'
+  );
+
+  if (overlayExisting) return overlayExisting;
+
   const nodeKeys = getNodeKeys(node);
   const existing = nodeKeys.get(editor);
 
@@ -244,6 +336,24 @@ export const setNodeKey = (
       'Cannot assign a node key owned by another editor runtime.'
     );
   }
+  const overlay = ACTIVE_SPEC_KEY_OVERLAY.get(editor);
+
+  if (overlay) {
+    if (lane !== 'stored') {
+      let byLane = overlay.projected.get(node);
+
+      if (!byLane) {
+        byLane = new Map();
+        overlay.projected.set(node, byLane);
+      }
+      byLane.set(lane, nodeKey);
+      advanceNextNodeKey(editor, nodeKey);
+      return;
+    }
+    overlay.stored.set(node, nodeKey);
+    advanceNextNodeKey(editor, nodeKey);
+    return;
+  }
   if (lane !== 'stored') {
     getProjectionNodeKeys(node, editor).set(lane, nodeKey);
     advanceNextNodeKey(editor, nodeKey);
@@ -265,6 +375,20 @@ export const bindNodeKeyOnce = (
   if (currentNodeKey === null) setNodeKey(node, editor, nodeKey, lane);
 
   return currentNodeKey === null || currentNodeKey === nodeKey;
+};
+
+export const promoteSpecNodeKeyOverlay = (
+  editor: Editor,
+  overlay: SpecNodeKeyOverlay
+) => {
+  for (const [node, nodeKey] of overlay.stored) {
+    bindNodeKeyOnce(node, editor, nodeKey, 'stored');
+  }
+  for (const [node, byLane] of overlay.projected) {
+    for (const [lane, nodeKey] of byLane) {
+      bindNodeKeyOnce(node, editor, nodeKey, lane);
+    }
+  }
 };
 
 const STORED_COPIES = new WeakMap<Editor, WeakMap<object, object>>();
@@ -352,6 +476,14 @@ const DEFERRED_NODE_KEYS = new WeakMap<
   Editor,
   Map<object, Map<string, { settle: () => unknown; steps: number }>>
 >();
+const DEFERRED_PROJECTION_KEYS = new WeakMap<
+  Editor,
+  Set<Readonly<{ ref: WeakRef<object>; settle: (document: object) => void }>>
+>();
+const REGISTERED_PROJECTION_DOCUMENTS = new WeakMap<
+  Editor,
+  WeakMap<object, Set<NonStoredProjectionLane>>
+>();
 
 export const MAX_DEFERRED_NODE_KEY_STEPS = 32;
 
@@ -361,6 +493,8 @@ export const deferNodeKeys = (
   root: string,
   settle: () => unknown
 ) => {
+  const overlay = getActiveSpecNodeKeyOverlay(editor);
+  const runSettle = () => withSpecNodeKeyOverlay(editor, overlay, settle);
   let drafts = DEFERRED_NODE_KEYS.get(editor);
 
   if (!drafts) {
@@ -378,11 +512,41 @@ export const deferNodeKeys = (
   const steps = (roots.get(root)?.steps ?? 0) + 1;
 
   if (steps < MAX_DEFERRED_NODE_KEY_STEPS) {
-    roots.set(root, { settle, steps });
+    roots.set(root, { settle: runSettle, steps });
     return;
   }
   roots.delete(root);
-  settle();
+  runSettle();
+};
+
+export const deferProjectionNodeKeys = (
+  editor: Editor,
+  document: object,
+  lane: NonStoredProjectionLane,
+  settle: (document: object) => void
+) => {
+  let byDocument = REGISTERED_PROJECTION_DOCUMENTS.get(editor);
+
+  if (!byDocument) {
+    byDocument = new WeakMap();
+    REGISTERED_PROJECTION_DOCUMENTS.set(editor, byDocument);
+  }
+  let lanes = byDocument.get(document);
+
+  if (!lanes) {
+    lanes = new Set();
+    byDocument.set(document, lanes);
+  }
+  if (lanes.has(lane)) return;
+  lanes.add(lane);
+
+  let pending = DEFERRED_PROJECTION_KEYS.get(editor);
+
+  if (!pending) {
+    pending = new Set();
+    DEFERRED_PROJECTION_KEYS.set(editor, pending);
+  }
+  pending.add({ ref: new WeakRef(document), settle });
 };
 
 export const dropDeferredNodeKeys = (editor: Editor, draft: object) => {
@@ -394,11 +558,26 @@ export const settleDeferredNodeKeys = (editor: Editor) => {
   const pending = [...(drafts?.values() ?? [])].flatMap((roots) => [
     ...roots.values(),
   ]);
+  const projections = DEFERRED_PROJECTION_KEYS.get(editor);
+  const pendingProjections = [...(projections ?? [])];
 
   drafts?.clear();
-  for (const { settle } of pending) settle();
+  projections?.clear();
+  let settled = 0;
 
-  return pending.length;
+  for (const { settle } of pending) {
+    settle();
+    settled += 1;
+  }
+  for (const { ref, settle } of pendingProjections) {
+    const document = ref.deref();
+
+    if (!document) continue;
+    withSpecNodeKeyOverlay(editor, null, () => settle(document));
+    settled += 1;
+  }
+
+  return settled;
 };
 
 export const mintNodeKeys = (

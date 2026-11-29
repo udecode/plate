@@ -40,6 +40,7 @@ import { removeText } from '../transforms-text/delete-text';
 import { getDefaultInsertLocation } from '../utils';
 import {
   getNodeKeyForNode,
+  hasOtherProjectionLaneKey,
   mintNodeKeys,
   setNodeKey,
   settleDeferredNodeKeys,
@@ -60,16 +61,27 @@ const planInsertedNodes = (
   const owner = getEditorRuntimeOwner(editor);
   const lane = getReadProjectionLane(owner);
   const nodeKeys = new Map<Descendant, NodeKey | null>();
+  const otherLaneNodes = new Set<Descendant>();
   const collectKeys = (node: Descendant) => {
-    nodeKeys.set(node, getNodeKeyForNode(node, owner, lane));
+    const nodeKey = getNodeKeyForNode(node, owner, lane);
+
+    nodeKeys.set(node, nodeKey);
+    if (nodeKey === null && hasOtherProjectionLaneKey(node, owner, lane)) {
+      otherLaneNodes.add(node);
+    } else {
+      otherLaneNodes.delete(node);
+    }
     if (NodeApi.isElement(node)) node.children.forEach(collectKeys);
+  };
+  const hasUnkeyed = () => {
+    for (const [node, nodeKey] of nodeKeys) {
+      if (nodeKey === null && !otherLaneNodes.has(node)) return true;
+    }
+    return false;
   };
 
   nodes.forEach(collectKeys);
-  if (
-    [...nodeKeys.values()].includes(null) &&
-    settleDeferredNodeKeys(owner) > 0
-  ) {
+  if (hasUnkeyed() && settleDeferredNodeKeys(owner) > 0) {
     nodes.forEach(collectKeys);
   }
   const live = findLiveNodeKeys(
@@ -79,6 +91,7 @@ const planInsertedNodes = (
   const placed = new Set<Descendant | NodeKey>();
   const plan = (source: Descendant): InsertedNode => {
     const nodeKey = nodeKeys.get(source) ?? null;
+    const fromOtherLane = otherLaneNodes.has(source);
     const identity = nodeKey ?? source;
     const placedBefore = placed.has(identity);
     const heldElsewhere = nodeKey !== null && live.has(nodeKey);
@@ -87,7 +100,12 @@ const planInsertedNodes = (
 
     return {
       children: NodeApi.isElement(source) ? source.children.map(plan) : [],
-      kind: placedBefore || heldElsewhere ? 'copy' : nodeKey ? 'move' : 'fresh',
+      kind:
+        fromOtherLane || placedBefore || heldElsewhere
+          ? 'copy'
+          : nodeKey
+            ? 'move'
+            : 'fresh',
       source,
     };
   };

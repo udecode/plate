@@ -90,6 +90,7 @@ import {
   readEditorStored,
   readStoredDocumentRevision,
   readStoredElementRevision,
+  registerDeferredProjectionDocument,
   replaceTransformedSnapshot,
   setEditorFocused,
   setViewChildrenSource,
@@ -1904,6 +1905,9 @@ export const createEditorViewRuntime = <
     }
 
     assertViewDocument(sourceEditor, document);
+    if (viewInput) {
+      registerDeferredProjectionDocument(runtimeEditor, document, 'document');
+    }
   }
   if (presentation && options.authored) {
     throw new Error('A view that joins a presentation cannot set its Mode.');

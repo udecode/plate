@@ -18,7 +18,12 @@ import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
-import { bindNodeKeyOnce, deferNodeKeys } from '../utils/node-keys';
+import {
+  bindNodeKeyOnce,
+  deferNodeKeys,
+  type SpecNodeKeyOverlay,
+  withSpecNodeKeyOverlay,
+} from '../utils/node-keys';
 import { enterAnchorScope } from './anchor-state';
 import type { DraftStep } from './change/builder';
 import {
@@ -241,6 +246,8 @@ export const probeInEditorCommandFrame = <T>(
   );
   const selection = placed.selection(storedSelection);
   const evaluate = body(placed.place);
+  const parentContext = getTransactionSpecContext(editor);
+  const outerOverlay = parentContext?.specKeyOverlay ?? null;
   const typed = getTypedMarks(editor);
   const frame = createTransactionSpecContext(editor);
   const { snapshot } = frame;
@@ -258,7 +265,8 @@ export const probeInEditorCommandFrame = <T>(
       storedSelection,
       selectionRoot,
       selection,
-      placed.bookCaret
+      placed.bookCaret,
+      outerOverlay
     );
     setTypedMarks(editor, typed);
     snapshot.implicitTarget = null;
@@ -519,10 +527,12 @@ const enterFrameDraft = (
   storedSelection: Selection,
   storedSelectionRoot: string,
   selection: Selection,
-  bookCaret: (selection: Selection, root: string) => Selection
+  bookCaret: (selection: Selection, root: string) => Selection,
+  outerOverlay: SpecNodeKeyOverlay | null
 ) => {
   const { snapshot } = frame;
 
+  frame.isCommandFrame = true;
   const roots: Record<string, readonly Descendant[]> = {};
 
   copyRoot(roots, MAIN_ROOT_KEY, projected.value, 'children');
@@ -534,15 +544,17 @@ const enterFrameDraft = (
   snapshot.rootIndexes = new Map();
   snapshot.baseRuntimeIndexes = new Map();
   snapshot.baseSnapshots = new Map();
+  const frameOwner = getEditorRuntimeOwner(editor);
+
   for (const root of projected.map.roots) {
     let mapped: SnapshotIndex | undefined;
     const settle = () =>
-      (mapped ??= frameIndexOf(editor, stored, projected, root, () =>
-        storedIndex(root)
+      (mapped ??= withSpecNodeKeyOverlay(frameOwner, outerOverlay, () =>
+        frameIndexOf(editor, stored, projected, root, () => storedIndex(root))
       ));
 
     snapshot.baseRuntimeIndexes.set(root, settle);
-    deferNodeKeys(getEditorRuntimeOwner(editor), frame.id, root, settle);
+    deferNodeKeys(frameOwner, frame.id, root, settle);
   }
   for (const root of visitRootNames(roots)) {
     if (!snapshot.baseRuntimeIndexes.has(root)) {
@@ -1495,7 +1507,8 @@ export const runInEditorCommandFrame = (
         outer.caret.selection,
         outer.caret.root,
         selection,
-        placed.bookCaret
+        placed.bookCaret,
+        outer.specKeyOverlay ?? null
       );
       setTypedMarks(editor, typed);
       if (snapshot.implicitTargetResolved) {
@@ -1621,7 +1634,8 @@ export const runInEditorCommandFrame = (
             snapshot,
             recorded,
             { before: projected.value, change: wrote },
-            keysReadIn(snapshot)
+            keysReadIn(snapshot),
+            outer.specKeyOverlay ?? null
           );
           letters = snapshot.builder.newLetters;
 

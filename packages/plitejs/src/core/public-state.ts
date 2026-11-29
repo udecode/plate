@@ -157,16 +157,22 @@ import {
 import type { MaximizeMode } from '../types/types';
 import { getDefaultInsertLocation } from '../utils';
 import {
+  createSpecNodeKeyOverlay,
   deferNodeKeys,
+  deferProjectionNodeKeys,
   dropDeferredNodeKeys,
   getNodeKeyForNode,
   getOrCreateNodeKey,
   getStoredCopy,
   inheritNodeKey,
   inheritNodeKeys,
+  promoteSpecNodeKeyOverlay,
   type ProjectionLane,
   recordStoredCopy,
+  setActiveSpecNodeKeyOverlay,
   setNodeKey,
+  type SpecNodeKeyOverlay,
+  withSpecNodeKeyOverlay,
 } from '../utils/node-keys';
 import { normalizeNodeMatch } from '../utils/node-match';
 import { createAnchor } from './anchor';
@@ -1048,6 +1054,51 @@ export const inheritEditorProjectionIndexes = (
   }
 };
 
+/**
+ * Register a projected or standalone document so inserting one of its unkeyed
+ * nodes binds its projection keys lazily before classification.
+ *
+ * @internal
+ */
+export const registerDeferredProjectionDocument = (
+  editor: Editor,
+  document: EditorDocumentValue,
+  lane: ProjectionLane
+) => {
+  if (lane === 'stored') return;
+
+  const owner = getEditorRuntimeOwner(editor);
+
+  deferProjectionNodeKeys(owner, document, lane, (doc) => {
+    const roots = rootsOfValue(doc as EditorDocumentValue);
+
+    for (const root of Object.keys(roots)) {
+      const rootChildren = rootSourceOf(roots, root);
+      const storedSource = getStoredRootChildrenSource(owner, root);
+      const rootNodes =
+        rootChildren instanceof DocumentIndex
+          ? rootChildren.nodes
+          : DocumentIndex.nodesOf(rootChildren);
+      const storedNodes =
+        storedSource instanceof DocumentIndex
+          ? storedSource.nodes
+          : storedSource
+            ? DocumentIndex.nodesOf(storedSource)
+            : undefined;
+
+      if (
+        rootNodes === storedNodes ||
+        hasRegisteredSnapshotIndex(owner, rootChildren, 'stored') ||
+        hasRegisteredSnapshotIndex(owner, rootChildren, lane)
+      ) {
+        continue;
+      }
+
+      getEditorProjectionSnapshotIndex(owner, rootChildren, lane, storedSource);
+    }
+  });
+};
+
 export const withEditorDocumentProjection = <T>(
   editor: Editor,
   value: EditorDocumentValue | undefined,
@@ -1059,8 +1110,12 @@ export const withEditorDocumentProjection = <T>(
   const previous = READ_PROJECTIONS.get(owner);
   const previousRoot = READ_PROJECTION_ROOT.get(owner);
   const previousSelection = READ_SELECTIONS.get(owner);
-  if (value) READ_PROJECTIONS.set(owner, { lane, value });
-  else READ_PROJECTIONS.delete(owner);
+  if (value) {
+    READ_PROJECTIONS.set(owner, { lane, value });
+    registerDeferredProjectionDocument(owner, value, lane);
+  } else {
+    READ_PROJECTIONS.delete(owner);
+  }
   READ_PROJECTION_ROOT.delete(owner);
   if (selection) READ_SELECTIONS.set(owner, selection);
   else READ_SELECTIONS.delete(owner);
@@ -1179,6 +1234,7 @@ export type TransactionSpecContext = {
   draftEpoch: number;
   exitAnchorScope: () => void;
   id: object;
+  isCommandFrame?: boolean;
   kind: 'spec' | 'update';
   lastSpecLanding?: DraftTrack;
   mutationVersion: number;
@@ -1192,6 +1248,7 @@ export type TransactionSpecContext = {
   >;
   selectionWritten: boolean;
   snapshot: TransactionSnapshot;
+  specKeyOverlay?: SpecNodeKeyOverlay;
   speculativeCaret?: Readonly<{
     baseMutationVersion: number;
     caret: CaretState;
@@ -1215,6 +1272,16 @@ const TRANSACTION_SPEC_CONTEXTS = new WeakMap<
   Editor,
   TransactionSpecContext[]
 >();
+const TRANSACTION_SPEC_KEY_OVERLAYS = new WeakMap<
+  TransactionSpec,
+  SpecNodeKeyOverlay
+>();
+const syncActiveSpecKeyOverlay = (owner: Editor) => {
+  setActiveSpecNodeKeyOverlay(
+    owner,
+    TRANSACTION_SPEC_CONTEXTS.get(owner)?.at(-1)?.specKeyOverlay ?? null
+  );
+};
 const TRANSACTION_SPEC_DRAFT_READ_DEPTH = new WeakMap<Editor, number>();
 
 type EditorTransactionGuard = (context: {
@@ -1539,6 +1606,7 @@ const suspendTransactionSpecDraft = (editor: Editor) => {
   if (!contexts || contexts.length === 0) return () => {};
 
   TRANSACTION_SPEC_CONTEXTS.delete(owner);
+  setActiveSpecNodeKeyOverlay(owner, null);
   const restoreAnchorScopes = suspendAnchorScopes(owner);
 
   return () => {
@@ -1550,6 +1618,7 @@ const suspendTransactionSpecDraft = (editor: Editor) => {
 
     restoreAnchorScopes();
     TRANSACTION_SPEC_CONTEXTS.set(owner, contexts);
+    syncActiveSpecKeyOverlay(owner);
   };
 };
 
@@ -1562,11 +1631,13 @@ const withContextsBelow = <T>(
   const contexts = getDefined(TRANSACTION_SPEC_CONTEXTS.get(owner));
   const above = contexts.splice(contexts.indexOf(context));
 
+  syncActiveSpecKeyOverlay(owner);
   try {
     return fn();
   } finally {
     contexts.push(...above);
     TRANSACTION_SPEC_CONTEXTS.set(owner, contexts);
+    syncActiveSpecKeyOverlay(owner);
   }
 };
 
@@ -2039,7 +2110,8 @@ export const carryDraftNodeKeys = (
   snapshot: TransactionSnapshot,
   recorded: RecordedDraft,
   plain: PlainDraft,
-  only?: ReadonlySet<NodeKey>
+  only?: ReadonlySet<NodeKey>,
+  targetOverlay?: SpecNodeKeyOverlay | null
 ) => {
   const { indexedAfter, mapPosition } = recorded;
 
@@ -2093,22 +2165,34 @@ export const carryDraftNodeKeys = (
     }
   }
 
-  for (const { key, node, position, root } of carried) {
-    if (stored.has(key)) continue;
-    const target = indexedAfter.get(root);
-    const at = mapPosition(root, position, 1);
+  const bindCarried = () => {
+    for (const { key, node, position, root } of carried) {
+      if (stored.has(key)) continue;
+      const target = indexedAfter.get(root);
+      const at = mapPosition(root, position, 1);
 
-    if (!target || mapPosition(root, position + 1, -1) !== at + 1) continue;
-    const entry = target.nodeStartingAt(at);
-    const recordedNode = entry?.from === at ? target.node(entry.path) : null;
+      if (!target || mapPosition(root, position + 1, -1) !== at + 1) continue;
+      const entry = target.nodeStartingAt(at);
+      const recordedNode = entry?.from === at ? target.node(entry.path) : null;
 
-    if (
-      recordedNode &&
-      nodeKind(recordedNode) === nodeKind(node) &&
-      !getNodeKeyForNode(recordedNode, editor)
-    ) {
-      setNodeKey(recordedNode, editor, key);
+      if (
+        recordedNode &&
+        nodeKind(recordedNode) === nodeKind(node) &&
+        !getNodeKeyForNode(recordedNode, editor)
+      ) {
+        setNodeKey(recordedNode, editor, key);
+      }
     }
+  };
+
+  if (targetOverlay !== undefined) {
+    withSpecNodeKeyOverlay(
+      getEditorRuntimeOwner(editor),
+      targetOverlay,
+      bindCarried
+    );
+  } else {
+    bindCarried();
   }
 };
 
@@ -6023,6 +6107,43 @@ export const findLiveNodeKeys = (
       if (!index.pathOf(nodeKey)) continue;
       pending.delete(nodeKey);
       live.add(nodeKey);
+    }
+  }
+
+  if (pending.size > 0 && isInCommandFrame(owner)) {
+    const contexts = TRANSACTION_SPEC_CONTEXTS.get(owner);
+    const frameIndex = contexts
+      ? contexts.findLastIndex((context) => context.isCommandFrame)
+      : -1;
+    const outer = frameIndex > 0 ? contexts?.[frameIndex - 1] : undefined;
+    const storedRoots = outer
+      ? rootsOfValue(outer.snapshot.builder.value)
+      : committedRoots;
+
+    if (storedRoots) {
+      for (const root of Object.keys(storedRoots)) {
+        if (pending.size === 0) break;
+        if (
+          Object.hasOwn(roots, root) &&
+          rootNodesOf(storedRoots, root) === rootNodesOf(roots, root)
+        ) {
+          continue;
+        }
+        const index = outer
+          ? withSpecNodeKeyOverlay(owner, outer.specKeyOverlay ?? null, () =>
+              retainTransactionSnapshotIndex(owner, outer.snapshot, root)
+            )
+          : (SNAPSHOT_CACHE.get(owner)?.get(root)?.index ??
+            withSpecNodeKeyOverlay(owner, null, () =>
+              snapshotIndexOf(owner, rootSourceOf(storedRoots, root), 'stored')
+            ));
+
+        for (const nodeKey of [...pending]) {
+          if (!index.pathOf(nodeKey)) continue;
+          pending.delete(nodeKey);
+          live.add(nodeKey);
+        }
+      }
     }
   }
 
@@ -12144,17 +12265,20 @@ export const createTransactionSpecContext = (
     placement: currentPlacement(editor),
     selectionWritten: false,
     snapshot,
+    specKeyOverlay: createSpecNodeKeyOverlay(parent?.specKeyOverlay ?? null),
   };
   const owner = getEditorRuntimeOwner(editor);
   const contexts = TRANSACTION_SPEC_CONTEXTS.get(owner) ?? [];
 
   contexts.push(context);
   TRANSACTION_SPEC_CONTEXTS.set(owner, contexts);
+  syncActiveSpecKeyOverlay(owner);
   try {
     context.exitAnchorScope = enterAnchorScope(owner, anchorValue);
   } catch (error) {
     contexts.pop();
     if (contexts.length === 0) TRANSACTION_SPEC_CONTEXTS.delete(owner);
+    syncActiveSpecKeyOverlay(owner);
     throw error;
   }
 
@@ -12179,8 +12303,11 @@ export const disposeTransactionSpecContext = (
   contexts.pop();
   if (contexts.length === 0) {
     TRANSACTION_SPEC_CONTEXTS.delete(owner);
+    syncActiveSpecKeyOverlay(owner);
     // An update drains once it has published, at the end of its transaction.
     if (context.kind !== 'update') drainAfterOpenDrafts(owner);
+  } else {
+    syncActiveSpecKeyOverlay(owner);
   }
 };
 
@@ -12474,6 +12601,13 @@ const finalizeTransactionSpecContext = (
       document: snapshot.builder.prepare(changes, { classify: false }),
     })
   );
+  if (
+    context.specKeyOverlay &&
+    (context.specKeyOverlay.stored.size > 0 ||
+      context.specKeyOverlay.projected.size > 0)
+  ) {
+    TRANSACTION_SPEC_KEY_OVERLAYS.set(spec, context.specKeyOverlay);
+  }
   const carried = carryCarets(editor, context.baseCaret, context.caret);
 
   if (carried) TRANSACTION_SPEC_CARETS.set(spec, carried);
@@ -12557,6 +12691,12 @@ const applyTransactionSpecContents = <V extends Value>(
   editor: Editor<V>,
   spec: TransactionSpec
 ) => {
+  const keyOverlay = TRANSACTION_SPEC_KEY_OVERLAYS.get(spec);
+
+  if (keyOverlay) {
+    promoteSpecNodeKeyOverlay(getEditorRuntimeOwner(editor), keyOverlay);
+  }
+
   const landing = TRANSACTION_SPEC_LANDINGS.get(spec);
   const carried = TRANSACTION_SPEC_CARETS.get(spec);
   const options = {
@@ -17264,6 +17404,7 @@ const createEditorUpdateDraftContext = (
 
   contexts.push(context);
   TRANSACTION_SPEC_CONTEXTS.set(owner, contexts);
+  syncActiveSpecKeyOverlay(owner);
   try {
     context.exitAnchorScope = enterAnchorScope(
       owner,
@@ -17278,6 +17419,7 @@ const createEditorUpdateDraftContext = (
   } catch (error) {
     contexts.pop();
     if (contexts.length === 0) TRANSACTION_SPEC_CONTEXTS.delete(owner);
+    syncActiveSpecKeyOverlay(owner);
     throw error;
   }
 
