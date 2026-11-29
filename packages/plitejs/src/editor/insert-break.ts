@@ -6,11 +6,19 @@ import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
 import { getPluginContributions } from '../core/plugin-registry';
 import {
   applyBuiltDocumentChange,
+  getActiveEditorTransaction,
   getActiveUpdateRoot,
   getChildList,
+  getEditorStateView,
+  getEditorUpdateRoot,
   runEditorTransaction,
 } from '../core/public-state';
 import { textPropertiesEqual } from '../core/value-codec';
+import {
+  canApplyRawWholeBlockLanding,
+  readRangeLanding,
+  writeWholeBlockLanding,
+} from '../core/whole-block-landing';
 import type { EditorStaticApi } from '../interfaces/editor';
 import {
   getChildren as editorGetChildren,
@@ -203,6 +211,33 @@ export const applyInsertBreak: EditorStaticApi['insertBreak'] = (editor) => {
   // Canonical form drops formatting from the new line's empty text, so the
   // caret carries the formatting typing continues with.
   runEditorTransaction(editor, (tx) => {
+    if (landed && RangeApi.isExpanded(landed)) {
+      const activeTx = getActiveEditorTransaction(editor);
+      const state = activeTx ? getEditorStateView(editor) : null;
+      const targetRoot =
+        landed.anchor.root ?? landed.focus.root ?? getEditorUpdateRoot(editor);
+      const over =
+        activeTx && state ? readRangeLanding(state, landed, targetRoot) : null;
+
+      if (
+        activeTx &&
+        state &&
+        over &&
+        canApplyRawWholeBlockLanding(
+          editor,
+          state,
+          landed,
+          over.landing.blocks,
+          over.root
+        )
+      ) {
+        writeWholeBlockLanding(activeTx, over.landing, {
+          at: landed,
+          direction: 'backward',
+        });
+      }
+    }
+
     const marks = withoutTypedMarks(editor, tx.marks ?? tx.getSelectionMarks());
 
     if (tryInsertBreakAtBlockStart(editor)) return;

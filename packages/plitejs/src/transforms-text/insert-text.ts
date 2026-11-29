@@ -3,6 +3,7 @@ import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
 import {
   applyBuiltDocumentChange,
   getCurrentMarks,
+  getCurrentSelection,
   getCurrentSelectionRoot,
   getEditorUpdateRoot,
   getPublicSelection,
@@ -17,6 +18,17 @@ import {
   withHistoryTextInsertIntent,
 } from '../core/public-state';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
+import {
+  canApplyRawWholeBlockLanding,
+  getActiveLandingContext,
+  getFullBlockTextReplacement,
+  getFullySelectedSiblingBlocks,
+  LINE_BREAK_PATTERN,
+  readRangeLanding,
+  typesInPlace,
+  writeFullBlockTextReplacement,
+  writeWholeBlockLanding,
+} from '../core/whole-block-landing';
 import { isWritablePoint } from '../core/writable-text';
 import {
   elementReadOnly,
@@ -569,189 +581,266 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
           at = at.anchor;
         } else {
           const explicitReplacementMarks = getExplicitReplacementMarks(options);
-          const replacementMarks =
-            text.length > 0
-              ? (explicitReplacementMarks ??
-                getConsistentRangeTextMarks(editor, at))
+
+          if (!voids && !LINE_BREAK_PATTERN.test(text)) {
+            const context = getActiveLandingContext(editor);
+            const landingRoot = at.anchor.root ?? at.focus.root ?? targetRoot;
+            const blocks = context
+              ? getFullySelectedSiblingBlocks(context.state, at)
               : null;
-          const end = RangeApi.end(at);
-          const start = RangeApi.start(at);
-          const startNonEditable = getHighestNonEditable(editor, start);
 
-          if (
-            !voids &&
-            editorVoid(editor, { at: end }) &&
-            startNonEditable &&
-            !getEditorSchema(editor).isVoid(startNonEditable[0])
-          ) {
-            return;
-          }
+            if (
+              context &&
+              blocks &&
+              canApplyRawWholeBlockLanding(
+                editor,
+                context.state,
+                at,
+                blocks,
+                landingRoot
+              )
+            ) {
+              const over = readRangeLanding(context.state, at, landingRoot);
 
-          const startAnchor = editor.anchor(start, {
-            association: 'backward',
-            deletion: 'nearest',
-          });
-          const endAnchor = editor.anchor(end, {
-            association: 'forward',
-            deletion: 'nearest',
-          });
-          const removal = removeText(editor, {
-            at,
-            preserveInlineEdge: true,
-            voids,
-            writes: true,
-          });
-          const selectionAfterDelete = getPublicSelection(editor);
-          const selectionPointAfterDelete =
-            selectionAfterDelete && RangeApi.isCollapsed(selectionAfterDelete)
-              ? {
-                  ...selectionAfterDelete.anchor,
-                  path: [...selectionAfterDelete.anchor.path],
+              if (
+                over?.landing.keeps === 'first' &&
+                !typesInPlace(context.state, over.landing.blocks, text)
+              ) {
+                if (over.landing.blocks.length > 1) {
+                  writeWholeBlockLanding(context.tx, over.landing, {
+                    at,
+                    direction: 'backward',
+                    preservesSelection: explicitAtPreservesSelection,
+                    selectsText: true,
+                  });
+                  at = over.landing.text;
                 }
-              : null;
-          const startPoint = startAnchor.release();
-          const endPoint = endAnchor.release();
+              } else {
+                const replacement = getFullBlockTextReplacement(
+                  context.state,
+                  at,
+                  text,
+                  typing,
+                  landingRoot,
+                  false,
+                  explicitReplacementMarks
+                );
 
-          if (!removal) return;
+                if (replacement) {
+                  const replace = () => {
+                    writeFullBlockTextReplacement(context.tx, replacement, {
+                      preserveNullSelection:
+                        explicitAtPreservesSelection &&
+                        getCurrentSelection(editor) === null,
+                      preservesSelection: explicitAtPreservesSelection,
+                    });
+                  };
 
-          const landing =
-            removal.kind === 'grid'
-              ? removal.landing
-              : options.at == null
-                ? (selectionPointAfterDelete ?? startPoint ?? endPoint)
-                : (removal.landing ?? startPoint ?? endPoint);
-
-          if (!landing) {
-            return;
-          }
-
-          const nextAt = outsideReadOnlyInline(editor, landing);
-
-          at = nextAt;
-
-          if (options.at == null) {
-            setSelection(editor, { anchor: nextAt, focus: nextAt });
-          } else if (liveSelection == null) {
-            deselect(editor);
-          }
-
-          const nonEditable = getHighestNonEditable(editor, nextAt);
-
-          if (
-            (nonEditable &&
-              !(voids && getEditorSchema(editor).isVoid(nonEditable[0]))) ||
-            elementReadOnly(editor, { at: nextAt })
-          ) {
-            return;
-          }
-
-          const normalizedReplacementMarks =
-            normalizeTextMarks(replacementMarks);
-
-          if (replacementMarks) {
-            const textInsertionPoint = getPointTextInsertionPoint(
-              editor,
-              nextAt,
-              normalizedReplacementMarks
-            );
-
-            if (textInsertionPoint) {
-              if (!explicitAtPreservesSelection) {
-                setSelection(editor, {
-                  anchor: textInsertionPoint,
-                  focus: textInsertionPoint,
-                });
+                  if (text.length > 0) {
+                    withHistoryTextInsertIntent(editor, replace);
+                  } else {
+                    replace();
+                  }
+                  if (options.at == null) {
+                    syncImplicitTargetToCurrentSelection(editor);
+                  }
+                  keepTyping();
+                  return;
+                }
               }
-              insertTextAtPoint(editor, textInsertionPoint, text);
+            }
+          }
+
+          if (RangeApi.isCollapsed(at)) {
+            if (explicitReplacementMarks && !explicitAtPreservesSelection) {
+              setCurrentMarks(editor, explicitReplacementMarks);
+            }
+            at = at.anchor;
+          } else {
+            const replacementMarks =
+              text.length > 0
+                ? (explicitReplacementMarks ??
+                  getConsistentRangeTextMarks(editor, at))
+                : null;
+            const end = RangeApi.end(at);
+            const start = RangeApi.start(at);
+            const startNonEditable = getHighestNonEditable(editor, start);
+
+            if (
+              !voids &&
+              editorVoid(editor, { at: end }) &&
+              startNonEditable &&
+              !getEditorSchema(editor).isVoid(startNonEditable[0])
+            ) {
+              return;
+            }
+
+            const startAnchor = editor.anchor(start, {
+              association: 'backward',
+              deletion: 'nearest',
+            });
+            const endAnchor = editor.anchor(end, {
+              association: 'forward',
+              deletion: 'nearest',
+            });
+            const removal = removeText(editor, {
+              at,
+              preserveInlineEdge: true,
+              voids,
+              writes: true,
+            });
+            const selectionAfterDelete = getPublicSelection(editor);
+            const selectionPointAfterDelete =
+              selectionAfterDelete && RangeApi.isCollapsed(selectionAfterDelete)
+                ? {
+                    ...selectionAfterDelete.anchor,
+                    path: [...selectionAfterDelete.anchor.path],
+                  }
+                : null;
+            const startPoint = startAnchor.release();
+            const endPoint = endAnchor.release();
+
+            if (!removal) return;
+
+            const landing =
+              removal.kind === 'grid'
+                ? removal.landing
+                : options.at == null
+                  ? (selectionPointAfterDelete ?? startPoint ?? endPoint)
+                  : (removal.landing ?? startPoint ?? endPoint);
+
+            if (!landing) {
+              return;
+            }
+
+            const nextAt = outsideReadOnlyInline(editor, landing);
+
+            at = nextAt;
+
+            if (options.at == null) {
+              setSelection(editor, { anchor: nextAt, focus: nextAt });
+            } else if (liveSelection == null) {
+              deselect(editor);
+            }
+
+            const nonEditable = getHighestNonEditable(editor, nextAt);
+
+            if (
+              (nonEditable &&
+                !(voids && getEditorSchema(editor).isVoid(nonEditable[0]))) ||
+              elementReadOnly(editor, { at: nextAt })
+            ) {
+              return;
+            }
+
+            const normalizedReplacementMarks =
+              normalizeTextMarks(replacementMarks);
+
+            if (replacementMarks) {
+              const textInsertionPoint = getPointTextInsertionPoint(
+                editor,
+                nextAt,
+                normalizedReplacementMarks
+              );
+
+              if (textInsertionPoint) {
+                if (!explicitAtPreservesSelection) {
+                  setSelection(editor, {
+                    anchor: textInsertionPoint,
+                    focus: textInsertionPoint,
+                  });
+                }
+                insertTextAtPoint(editor, textInsertionPoint, text);
+                keepTyping();
+                return;
+              }
+
+              insertNodes(
+                editor as Editor,
+                continueEmptyText(
+                  editor,
+                  createTypedText(
+                    editor,
+                    text,
+                    normalizedReplacementMarks,
+                    nextAt.path,
+                    nextAt.root
+                  ),
+                  nextAt.path,
+                  nextAt.root
+                ),
+                {
+                  at: nextAt,
+                  select: !explicitAtPreservesSelection,
+                  voids,
+                }
+              );
               keepTyping();
               return;
             }
 
-            insertNodes(
-              editor as Editor,
-              continueEmptyText(
-                editor,
-                createTypedText(
-                  editor,
-                  text,
-                  normalizedReplacementMarks,
-                  nextAt.path,
-                  nextAt.root
-                ),
-                nextAt.path,
-                nextAt.root
-              ),
-              {
-                at: nextAt,
-                select: !explicitAtPreservesSelection,
-                voids,
-              }
-            );
-            keepTyping();
-            return;
-          }
-
-          const emptiedNode = NodeApi.has(editor, nextAt.path)
-            ? NodeApi.get(editor, nextAt.path)
-            : null;
-          let landingAt = nextAt;
-
-          if (
-            TextApi.isText(emptiedNode) &&
-            emptiedNode.text === '' &&
-            PathApi.hasPrevious(nextAt.path)
-          ) {
-            const previousPath = PathApi.previous(nextAt.path);
-            const previous = NodeApi.has(editor, previousPath)
-              ? NodeApi.get(editor, previousPath)
+            const emptiedNode = NodeApi.has(editor, nextAt.path)
+              ? NodeApi.get(editor, nextAt.path)
               : null;
+            let landingAt = nextAt;
 
-            if (TextApi.isText(previous)) {
-              landingAt = {
-                ...nextAt,
-                offset: previous.text.length,
-                path: previousPath,
-              };
-              at = landingAt;
+            if (
+              TextApi.isText(emptiedNode) &&
+              emptiedNode.text === '' &&
+              PathApi.hasPrevious(nextAt.path)
+            ) {
+              const previousPath = PathApi.previous(nextAt.path);
+              const previous = NodeApi.has(editor, previousPath)
+                ? NodeApi.get(editor, previousPath)
+                : null;
 
+              if (TextApi.isText(previous)) {
+                landingAt = {
+                  ...nextAt,
+                  offset: previous.text.length,
+                  path: previousPath,
+                };
+                at = landingAt;
+
+                if (!explicitAtPreservesSelection) {
+                  setSelection(editor, {
+                    anchor: landingAt,
+                    focus: landingAt,
+                  });
+                }
+              }
+            }
+
+            if (!explicitAtPreservesSelection) {
+              setCurrentMarks(editor, null);
+            }
+
+            const landingLeaf =
+              explicitAtPreservesSelection && landingAt !== nextAt
+                ? NodeApi.get(editor, landingAt.path)
+                : null;
+            const inheritedMarks = explicitAtPreservesSelection
+              ? landingLeaf && TextApi.isText(landingLeaf)
+                ? normalizeTextMarks(NodeApi.extractProps(landingLeaf))
+                : null
+              : normalizeTextMarks(getSelectionMarks(editor));
+            const inheritedInsertionPoint = getPointTextInsertionPoint(
+              editor,
+              landingAt,
+              inheritedMarks
+            );
+
+            if (inheritedInsertionPoint) {
               if (!explicitAtPreservesSelection) {
                 setSelection(editor, {
-                  anchor: landingAt,
-                  focus: landingAt,
+                  anchor: inheritedInsertionPoint,
+                  focus: inheritedInsertionPoint,
                 });
               }
+              insertTextAtPoint(editor, inheritedInsertionPoint, text);
+              keepTyping();
+              return;
             }
-          }
-
-          if (!explicitAtPreservesSelection) {
-            setCurrentMarks(editor, null);
-          }
-
-          const landingLeaf =
-            explicitAtPreservesSelection && landingAt !== nextAt
-              ? NodeApi.get(editor, landingAt.path)
-              : null;
-          const inheritedMarks = explicitAtPreservesSelection
-            ? landingLeaf && TextApi.isText(landingLeaf)
-              ? normalizeTextMarks(NodeApi.extractProps(landingLeaf))
-              : null
-            : normalizeTextMarks(getSelectionMarks(editor));
-          const inheritedInsertionPoint = getPointTextInsertionPoint(
-            editor,
-            landingAt,
-            inheritedMarks
-          );
-
-          if (inheritedInsertionPoint) {
-            if (!explicitAtPreservesSelection) {
-              setSelection(editor, {
-                anchor: inheritedInsertionPoint,
-                focus: inheritedInsertionPoint,
-              });
-            }
-            insertTextAtPoint(editor, inheritedInsertionPoint, text);
-            keepTyping();
-            return;
           }
         }
       }

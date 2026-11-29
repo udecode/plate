@@ -1,10 +1,19 @@
 import { dispatchCommand } from '../core/command-registry';
 import { editorCommands } from '../core/editor-commands';
 import {
+  getActiveEditorTransaction,
   getCurrentMarks,
+  getEditorStateView,
+  getEditorUpdateRoot,
+  runEditorTransaction,
   setCurrentMarks,
   setTypedMarks,
 } from '../core/public-state';
+import {
+  canApplyRawWholeBlockLanding,
+  readRangeLanding,
+  writeWholeBlockLanding,
+} from '../core/whole-block-landing';
 import {
   type EditorStaticApi,
   getSelection as editorGetSelection,
@@ -30,6 +39,43 @@ export const applyInsertSoftBreak: EditorStaticApi['insertSoftBreak'] = (
 
   if (breakAtSelectedBlockVoid(editor)) {
     return;
+  }
+
+  if (
+    selection &&
+    RangeApi.isRange(selection) &&
+    RangeApi.isExpanded(selection)
+  ) {
+    runEditorTransaction(editor, () => {
+      const activeTx = getActiveEditorTransaction(editor);
+      const state = activeTx ? getEditorStateView(editor) : null;
+      const targetRoot =
+        selection.anchor.root ??
+        selection.focus.root ??
+        getEditorUpdateRoot(editor);
+      const over =
+        activeTx && state
+          ? readRangeLanding(state, selection, targetRoot)
+          : null;
+
+      if (
+        activeTx &&
+        state &&
+        over &&
+        canApplyRawWholeBlockLanding(
+          editor,
+          state,
+          selection,
+          over.landing.blocks,
+          over.root
+        )
+      ) {
+        writeWholeBlockLanding(activeTx, over.landing, {
+          at: selection,
+          direction: 'backward',
+        });
+      }
+    });
   }
 
   const explicit = getCurrentMarks(editor);

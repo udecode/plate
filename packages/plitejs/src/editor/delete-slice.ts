@@ -1,12 +1,19 @@
 import { dispatchCommand } from '../core/command-registry';
 import { editorCommands } from '../core/editor-commands';
 import {
+  getActiveEditorTransaction,
+  getEditorStateView,
   getEditorUpdateRoot,
   getSetSite,
   runEditorTransaction,
 } from '../core/public-state';
 import { refuseCrossing } from '../core/set-root';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
+import {
+  canApplyRawWholeBlockLanding,
+  readWholeBlockLanding,
+  writeWholeBlockLanding,
+} from '../core/whole-block-landing';
 import type {
   AnyEditor,
   EditorSliceDeletionOptions,
@@ -69,16 +76,51 @@ export const applyDeleteSlice = (
     ) {
       const targetRoot =
         getLocationRoot(selection) ?? getEditorUpdateRoot(editor);
+      const preservesSelection = preservesSelectionForExplicitTarget(
+        editor,
+        at !== undefined,
+        { targetRoot }
+      );
 
       refuseCrossing(getSetSite(editor), selection, targetRoot);
       if (refusesReadOnlyWrite(editor, selection)) {
         return;
       }
+
+      const activeTx = getActiveEditorTransaction(editor);
+      const state = activeTx ? getEditorStateView(editor) : null;
+      const landingTarget =
+        at !== undefined && !SelectionApi.isNode(at) ? at : selection;
+      const landing =
+        activeTx && state
+          ? readWholeBlockLanding(state, landingTarget, {
+              root: targetRoot,
+              tripleClicked: null,
+            })
+          : null;
+
       if (
-        !preservesSelectionForExplicitTarget(editor, at !== undefined, {
-          targetRoot,
-        })
+        activeTx &&
+        state &&
+        landing &&
+        (at !== undefined || landing.keeps !== 'default' || !landing.whole) &&
+        canApplyRawWholeBlockLanding(
+          editor,
+          state,
+          selection,
+          landing.blocks,
+          targetRoot
+        )
       ) {
+        writeWholeBlockLanding(activeTx, landing, {
+          at: selection,
+          direction,
+          preservesSelection,
+        });
+        return;
+      }
+
+      if (!preservesSelection) {
         tx.setSelection(SelectionApi.text(selection));
       }
       deleteText(editor, {

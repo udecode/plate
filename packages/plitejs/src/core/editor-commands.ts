@@ -1,4 +1,3 @@
-import { isStructuralEdge } from '../editor/point';
 import type {
   ContentSlice,
   EditorCommand,
@@ -7,19 +6,15 @@ import type {
   EditorToggleBlockOptions,
   EditorToggleMarkOptions,
   EditorTransactionSpecBuilder,
-  NamedRootKey,
-  NodeKey,
   NodeTarget,
   TextTarget,
   Value,
 } from '../interfaces/editor';
-import type { Element } from '../interfaces/element';
 import type { Location } from '../interfaces/location';
 import {
   type Descendant,
   type Node,
   NodeApi,
-  type NodeEntry,
   type NodeProps,
   type NodeTypeSelector,
 } from '../interfaces/node';
@@ -64,11 +59,6 @@ import {
   writeComposedText,
 } from './composition-stamp';
 import { ContentSlice as ContentSliceValue } from './content-slice';
-import { withoutUnheldDefaults } from './default-storage';
-import {
-  getCompiledEditorSchemaFromApi,
-  getInternalEditorSchemaFromApi,
-} from './editor-schema';
 import { limitTextInsert } from './insert-limit';
 import {
   asBlockEntries,
@@ -76,7 +66,6 @@ import {
   getNodeSelectionReplacement,
   replaceSelectedBlocks,
 } from './node-selection';
-import { toPublicRoot } from './public-root';
 import {
   getCurrentSelection,
   getEditorUpdateRoot,
@@ -84,16 +73,29 @@ import {
   peekImplicitTarget,
   withHistoryTextInsertIntent,
 } from './public-state';
-import { toCompiledNodeContext } from './schema-compiler';
 import { refuseCrossing } from './set-root';
 import { notePasteLoss, planPaste, writePaste } from './slice-landing';
-import {
-  defineUpdateAnnotation,
-  readLastCommitAnnotation,
-} from './transaction-values';
+import { readLastCommitAnnotation } from './transaction-values';
 import { preservesSelectionForExplicitTarget } from './update-root-selection';
-import { areEditorJsonValuesEqual } from './value-codec';
-import { holdsWritableText } from './writable-text';
+import {
+  blockReplacing,
+  getConsistentBlockTextMarks,
+  getFullBlockTextReplacement,
+  getFullySelectedSiblingBlocks,
+  LINE_BREAK_PATTERN,
+  readLandingRange,
+  readRangeLanding,
+  readWholeBlockLanding,
+  tripleClickedBlock,
+  typesInPlace,
+  writeWholeBlockLanding,
+} from './whole-block-landing';
+
+export {
+  getFullySelectedSiblingBlocks,
+  readWholeBlockLanding,
+  tripleClickedBlock,
+};
 
 type CommandStateView = EditorStateView<Value, any>;
 
@@ -107,17 +109,6 @@ type CommandTargetOptions<
 const rootOrUpdateRoot = (root: string | undefined) =>
   root ?? getEditorUpdateRoot(getActiveCommandEditor());
 
-const resolveCommandRange = (
-  state: CommandStateView,
-  at: NodeTarget | undefined
-) => {
-  if (at === undefined) {
-    return state.selection() ?? undefined;
-  }
-
-  return RangeApi.isRange(at) ? at : state.ranges.get(at);
-};
-
 const readCommandTarget = <TTarget extends NodeTarget>(
   state: CommandStateView,
   at: TTarget | undefined
@@ -129,14 +120,6 @@ const readCommandTarget = <TTarget extends NodeTarget>(
 
   return peekImplicitTarget(editor) ?? getCurrentSelection(editor);
 };
-
-const readLandingRange = (
-  state: CommandStateView,
-  target: NodeTarget | EditorSelection | null | undefined
-): Range | null =>
-  !target || SelectionApi.isNode(target)
-    ? null
-    : (resolveCommandRange(state, target) ?? null);
 
 const equalsInRoot = (point: Point | undefined, target: Point) => {
   if (!point) return false;
@@ -315,427 +298,14 @@ const getLeadingInlineVoidBoundaryDeleteSpec = (state: CommandStateView) => {
   });
 };
 
-export const getFullySelectedSiblingBlocks = (
-  state: CommandStateView,
-  range: Range
-): ReadonlyArray<NodeEntry<Element>> | null => {
-  if (RangeApi.isCollapsed(range)) return null;
-
-  const [start, end] = RangeApi.edges(range);
-  const blocks = state.nodes.toArray({
-    at: range,
-    match: (node): node is Element =>
-      NodeApi.isElement(node) && state.schema.isBlock(node),
-    mode: 'highest',
-  });
-  const startBlock = blocks[0];
-  const endBlock = blocks.at(-1);
-
-  if (!startBlock || !endBlock) return null;
-
-  const [startNode, startPath] = startBlock;
-  const [endNode, endPath] = endBlock;
-
-  if (PathApi.equals(startPath, endPath) && state.schema.isObject(startNode)) {
-    return null;
-  }
-
-  if (!isStructuralEdge(startNode, startPath, start, 'start')) return null;
-
-  if (PathApi.equals(startPath, endPath)) {
-    return isStructuralEdge(startNode, startPath, end, 'end')
-      ? [startBlock]
-      : null;
-  }
-
-  if (isStructuralEdge(startNode, startPath, end, 'end')) return [startBlock];
-
-  const endsAtBlockStart = isStructuralEdge(endNode, endPath, end, 'start');
-  const endsAtBlockEnd = isStructuralEdge(endNode, endPath, end, 'end');
-
-  if (
-    (!endsAtBlockStart && !endsAtBlockEnd) ||
-    !PathApi.isSibling(startPath, endPath) ||
-    !PathApi.isBefore(startPath, endPath)
-  ) {
-    return null;
-  }
-
-  return endsAtBlockEnd ? blocks : blocks.slice(0, -1);
-};
-
-const isGrid = (state: CommandStateView, node: Element) =>
-  getCompiledEditorSchemaFromApi(state.schema)?.elements.byType.get(node.type)
-    ?.structure?.kind === 'grid';
-
-const takesText = (state: CommandStateView, node: Node | undefined) =>
-  NodeApi.isElement(node) &&
-  !isGrid(state, node) &&
-  holdsWritableText(getInternalEditorSchemaFromApi(state.schema), node);
-
-export const tripleClickedBlock = defineUpdateAnnotation<NodeKey>({
-  key: 'selection.triple-clicked-block',
-});
-
-type WholeBlockLanding = {
-  readonly blocks: ReadonlyArray<NodeEntry<Element>>;
-  readonly root: NamedRootKey | undefined;
-} & (
-  | Readonly<{ keeps: 'first'; spansLines: boolean; text: Range }>
-  | Readonly<{ keeps: 'next' }>
-  | Readonly<{ keeps: 'previous' }>
-  | Readonly<{
-      block: Descendant;
-      keeps: 'default';
-      reusesFirst: boolean;
-      whole: boolean;
-    }>
-);
-
-export const readWholeBlockLanding = (
-  state: CommandStateView,
-  at: NodeTarget,
-  { root, tripleClicked }: { root: string; tripleClicked: NodeKey | null }
-): WholeBlockLanding | null => {
-  const range = resolveCommandRange(state, at);
-  const blocks = range && getFullySelectedSiblingBlocks(state, range);
-
-  if (!range || !blocks) return null;
-
-  const publicRoot = toPublicRoot(root);
-  const inRoot = publicRoot ? { root: publicRoot } : {};
-  const keyAt = (path: Path) =>
-    getDefined(state.key({ offset: 0, path, ...inRoot }));
-  const [first, firstPath] = getDefined(blocks[0]);
-  const next = state.nodes.get({
-    offset: 0,
-    path: PathApi.next(getDefined(blocks.at(-1))[1]),
-    ...inRoot,
-  })?.[0];
-  const clicked = tripleClicked && state.nodes.get(tripleClicked)?.[1];
-  const landing = { blocks, root: publicRoot };
-
-  if (
-    clicked &&
-    blocks.length === 1 &&
-    PathApi.isCommon(firstPath, clicked) &&
-    takesText(state, first) &&
-    takesText(state, next) &&
-    getInternalEditorSchemaFromApi(state.schema).canPlaceAtPath(firstPath, [], {
-      removing: [getDefined(firstPath.at(-1))],
-      root,
-    })
-  ) {
-    return { ...landing, keeps: 'next' };
-  }
-
-  const keepsFirst = PathApi.hasPrevious(firstPath) || next !== undefined;
-
-  if (RangeApi.isRange(at)) {
-    const endsInFirst = PathApi.isAncestor(firstPath, RangeApi.end(range).path);
-
-    if (keepsFirst && (endsInFirst || takesText(state, first))) {
-      const text = endsInFirst
-        ? range
-        : {
-            anchor: RangeApi.start(range),
-            focus: getDefined(
-              withPointRoot(state.points.end(keyAt(firstPath)), publicRoot)
-            ),
-          };
-      const [startLine, endLine] = RangeApi.edges(text).map((point) =>
-        state.nodes.block({ at: point, mode: 'lowest' })
-      );
-
-      return {
-        ...landing,
-        keeps: 'first',
-        spansLines:
-          !!startLine && !!endLine && !PathApi.equals(startLine[1], endLine[1]),
-        text,
-      };
-    }
-  } else if (PathApi.hasPrevious(firstPath)) {
-    return { ...landing, keeps: 'previous' };
-  } else if (next) {
-    return { ...landing, keeps: 'next' };
-  }
-
-  const block = blockReplacing(
-    state,
-    firstPath,
-    root,
-    '',
-    state.marks() ??
-      getConsistentBlockTextMarks(
-        state,
-        blocks.map(([, path]) => keyAt(path))
-      )
-  );
-
-  if (!block) return null;
-
-  return {
-    ...landing,
-    block,
-    keeps: 'default',
-    reusesFirst:
-      !keepsFirst &&
-      NodeApi.isElement(block) &&
-      block.children.every(NodeApi.isText) &&
-      takesText(state, first),
-    whole: !keepsFirst,
-  };
-};
-
-const writeWholeBlockLanding = (
-  tx: EditorTransactionSpecBuilder,
-  landing: WholeBlockLanding,
-  {
-    at,
-    direction,
-    selectsText = false,
-  }: { at: Range; direction: 'backward' | 'forward'; selectsText?: boolean }
-) => {
-  const { blocks, root } = landing;
-  const [, firstPath] = getDefined(blocks[0]);
-  const [, lastPath] = getDefined(blocks.at(-1));
-  const parentPath = PathApi.parent(firstPath);
-  const index = getDefined(firstPath.at(-1));
-  const inRoot = root ? { root } : {};
-  const keyAt = (path: Path) =>
-    getDefined(tx.key({ offset: 0, path, ...inRoot }));
-  const replace = (
-    path: Path,
-    from: number,
-    count: number,
-    children: readonly Descendant[] = []
-  ) => {
-    if (count > 0 || children.length > 0) {
-      tx.nodes.replaceChildren(children, {
-        at: path,
-        count,
-        index: from,
-        ...inRoot,
-      });
-    }
-  };
-  const collapse = (point: Point | undefined) => {
-    const caret = withPointRoot(point, root);
-
-    if (caret) tx.selection.set({ anchor: caret, focus: caret });
-  };
-
-  if (landing.keeps === 'next' || landing.keeps === 'previous') {
-    const kept = keyAt(
-      landing.keeps === 'next'
-        ? PathApi.next(lastPath)
-        : PathApi.previous(firstPath)
-    );
-
-    replace(parentPath, index, blocks.length);
-    collapse(
-      landing.keeps === 'next' ? tx.points.start(kept) : tx.points.end(kept)
-    );
-    return;
-  }
-  if (landing.keeps === 'first') {
-    replace(parentPath, index + 1, blocks.length - 1);
-    if (RangeApi.isCollapsed(landing.text)) {
-      collapse(landing.text.anchor);
-    } else if (selectsText) {
-      tx.selection.set(landing.text);
-    } else {
-      tx.slice.delete({ at: landing.text, direction });
-    }
-    return;
-  }
-  if (!landing.reusesFirst) {
-    replace(parentPath, index, blocks.length, [landing.block]);
-    collapse(tx.points.start(keyAt(firstPath)));
-
-    const blockText = NodeApi.texts(landing.block).next().value;
-    const marks = blockText ? NodeApi.extractProps(blockText[0]) : {};
-
-    if (Object.keys(marks).length > 0) tx.marks.set(marks);
-    return;
-  }
-
-  tx.slice.delete({ at, direction });
-
-  let kept = tx.nodes.get(keyAt(firstPath))?.[0];
-
-  while (
-    NodeApi.isElement(kept) &&
-    kept.children.length === 1 &&
-    NodeApi.isElement(kept.children[0])
-  ) {
-    tx.nodes.unwrap({ at: keyAt(firstPath) });
-    kept = tx.nodes.get(keyAt(firstPath))?.[0];
-  }
-  if (!NodeApi.isElement(kept) || !NodeApi.isElement(landing.block)) return;
-
-  const { children: _children, id: _id, ...props } = landing.block;
-  const stale = Object.keys(kept).filter(
-    (key) => key !== 'children' && key !== 'id' && !(key in props)
-  );
-
-  tx.nodes.set(props, { at: keyAt(firstPath) });
-  if (stale.length > 0) tx.nodes.unset(stale, { at: keyAt(firstPath) });
-};
-
-const getTextMarks = (node: import('../interfaces').Text) => {
-  const { text: _text, ...marks } = node;
-
-  return Object.keys(marks).length > 0 ? marks : null;
-};
-
-const getConsistentBlockTextMarks = (
-  state: CommandStateView,
-  targets: ReadonlyArray<Location | NodeKey>
-) => {
-  let expected: Record<string, unknown> | null | undefined;
-
-  for (const target of targets) {
-    const block = state.nodes.get(target)?.[0];
-
-    if (!block) return null;
-
-    for (const [text] of NodeApi.texts(block)) {
-      if (text.text.length === 0) continue;
-
-      const marks = getTextMarks(text);
-
-      if (expected === undefined) {
-        expected = marks;
-        continue;
-      }
-
-      const keys = new Set([
-        ...Object.keys(expected ?? {}),
-        ...Object.keys(marks ?? {}),
-      ]);
-
-      if (
-        [...keys].some(
-          (key) => !areEditorJsonValuesEqual(expected?.[key], marks?.[key])
-        )
-      ) {
-        return null;
-      }
-    }
-  }
-
-  return expected ?? null;
-};
-
-const blockReplacing = (
-  state: CommandStateView,
-  at: Path,
-  root: string,
-  text: string,
-  marks: Record<string, unknown> | null
-): Descendant | null => {
-  const publicRoot = toPublicRoot(root);
-  const defaultChild = getInternalEditorSchemaFromApi(
-    state.schema
-  ).tryCreateDefaultChild({
-    at,
-    root: publicRoot,
-  });
-  // New text drops the properties the schema drops on copy, such as review
-  // marks of the text it replaces.
-  const copied = marks
-    ? state.schema.copy({ ...marks, text }, { at, root: publicRoot })
-    : { text };
-
-  const landed = (parents: readonly Element[]) =>
-    withoutUnheldDefaults(
-      getCompiledEditorSchemaFromApi(state.schema),
-      copied,
-      () =>
-        toCompiledNodeContext(
-          copied,
-          [
-            ...parents,
-            ...Array.from(
-              state.nodes.levels({
-                at: getDefined(
-                  state.key({
-                    offset: 0,
-                    path: at,
-                    ...(publicRoot ? { root: publicRoot } : {}),
-                  })
-                ),
-                reverse: true,
-                voids: true,
-              }),
-              ([node]) => node
-            )
-              .filter((node) => NodeApi.isElement(node))
-              .slice(1),
-          ],
-          root
-        )
-    );
-
-  if (!defaultChild) return null;
-  if (NodeApi.isText(defaultChild)) return landed([]);
-
-  const wrapping = state.schema.findWrapping(defaultChild, copied);
-
-  if (!wrapping) return null;
-
-  const wrappers = wrapping.map((type) => state.schema.create(type));
-
-  return {
-    ...defaultChild,
-    children: [
-      wrappers.reduceRight<Descendant>(
-        (nested, wrapper) => ({ ...wrapper, children: [nested] }),
-        landed([...wrappers].reverse().concat(defaultChild))
-      ),
-    ],
-  };
-};
-
-const LINE_BREAK_PATTERN = /\r|\n/;
-
-const typesInPlace = (
-  state: CommandStateView,
-  blocks: ReadonlyArray<NodeEntry<Element>>,
-  text: string
-) =>
-  blocks.length === 1 &&
-  getInternalEditorSchemaFromApi(state.schema).canContain(
-    getDefined(blocks[0])[0],
-    { text }
-  );
-
-const readRangeLanding = (state: CommandStateView, range: Range) => {
-  if (RangeApi.isCollapsed(range)) return null;
-
-  const root = rootOrUpdateRoot(range.anchor.root ?? range.focus.root);
-  const landing = readWholeBlockLanding(state, range, {
-    root,
-    tripleClicked: null,
-  });
-
-  const lands =
-    landing?.keeps === 'first'
-      ? !landing.spansLines
-      : landing?.keeps === 'default' && !landing.whole;
-
-  return landing && lands ? { landing, root } : null;
-};
-
 const breakAfterLanding = (
   state: CommandStateView,
   write: (tx: EditorTransactionSpecBuilder) => void
 ) => {
   const target = readCommandTarget(state, undefined);
   const range = readLandingRange(state, target);
-  const over = range && readRangeLanding(state, range);
+  const root = rootOrUpdateRoot(range?.anchor.root ?? range?.focus.root);
+  const over = range && readRangeLanding(state, range, root);
 
   if (range && over) {
     refuseCrossing(getSetSite(getActiveCommandEditor()), range, over.root);
@@ -751,66 +321,6 @@ const breakAfterLanding = (
     }
     write(tx);
   });
-};
-
-const getFullBlockTextReplacement = (
-  state: CommandStateView,
-  range: Range,
-  text: string,
-  typing: boolean,
-  force = false,
-  explicitMarks?: Record<string, unknown>
-) => {
-  if (LINE_BREAK_PATTERN.test(text)) return null;
-
-  const blocks = getFullySelectedSiblingBlocks(state, range);
-
-  if (!blocks) return null;
-
-  const [, firstPath] = getDefined(blocks[0]);
-
-  if (!force && typesInPlace(state, blocks, text)) return null;
-
-  const root = rootOrUpdateRoot(range.anchor.root ?? range.focus.root);
-  const publicRoot = toPublicRoot(root);
-  const inRoot = publicRoot ? { root: publicRoot } : {};
-  const replacement = blockReplacing(
-    state,
-    firstPath,
-    root,
-    text,
-    explicitMarks ??
-      (typing ? state.marks() : null) ??
-      getConsistentBlockTextMarks(
-        state,
-        blocks.map(([, path]) =>
-          getDefined(state.key({ offset: 0, path, ...inRoot }))
-        )
-      )
-  );
-
-  if (!replacement) return null;
-
-  const firstText = NodeApi.texts(replacement).next().value;
-
-  if (!firstText) return null;
-
-  const parentPath = PathApi.parent(firstPath);
-  const index = getDefined(firstPath.at(-1));
-  const point: Point = {
-    offset: text.length,
-    path: [...parentPath, index, ...firstText[1]],
-    ...inRoot,
-  };
-
-  return {
-    count: blocks.length,
-    index,
-    parentPath,
-    replacement,
-    root: publicRoot,
-    selection: { anchor: point, focus: point, kind: 'text' as const },
-  };
 };
 
 const locateOptionsAt = <
@@ -1021,9 +531,16 @@ export const editorCommands: EditorCommands = Object.freeze({
           !landing.whole)
       ) {
         return state.transaction((tx) => {
+          const activeEditor = getActiveCommandEditor();
+
           writeWholeBlockLanding(tx, landing, {
             at: range,
             direction: input.direction,
+            preservesSelection: preservesSelectionForExplicitTarget(
+              activeEditor,
+              input.at !== undefined,
+              { targetRoot: root }
+            ),
           });
         });
       }
@@ -1162,19 +679,19 @@ export const editorCommands: EditorCommands = Object.freeze({
         marks: input.options?.marks,
       });
 
+      const rangeRoot = rootOrUpdateRoot(
+        range?.anchor.root ?? range?.focus.root
+      );
+
       if (range) {
-        refuseCrossing(
-          getSetSite(getActiveCommandEditor()),
-          range,
-          rootOrUpdateRoot(range.anchor.root ?? range.focus.root)
-        );
+        refuseCrossing(getSetSite(getActiveCommandEditor()), range, rangeRoot);
       }
       const replacementText = range
         ? limitTextInsert(state, input.text, { at: range })
         : input.text;
       const over =
         range && !LINE_BREAK_PATTERN.test(replacementText)
-          ? readRangeLanding(state, range)
+          ? readRangeLanding(state, range, rangeRoot)
           : null;
 
       if (
@@ -1186,11 +703,17 @@ export const editorCommands: EditorCommands = Object.freeze({
 
         return state.transaction((tx) => {
           const activeEditor = getActiveCommandEditor();
+          const preservesSelection = preservesSelectionForExplicitTarget(
+            activeEditor,
+            input.options?.at !== undefined,
+            { preserveNull: true, targetRoot: over.root }
+          );
           const apply = () => {
             selectMovedTarget(tx, state, input.options?.at, target);
             writeWholeBlockLanding(tx, landing, {
               at: range,
               direction: 'backward',
+              preservesSelection,
               selectsText: true,
             });
             if (explicitReplacementMarks) {
@@ -1221,6 +744,7 @@ export const editorCommands: EditorCommands = Object.freeze({
             range,
             replacementText,
             typing,
+            rangeRoot,
             replacementText !== input.text,
             explicitReplacementMarks
           )
