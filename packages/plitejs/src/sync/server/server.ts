@@ -23,6 +23,7 @@ import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
 import { parseScopedElementId } from '../../core/reserved-element-id';
+import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import {
   bindSharedRoom,
   registerSyncWriterScope,
@@ -68,9 +69,11 @@ import { type MalformedSubmit, readClientMessage } from './client-message';
 import {
   type ChangeClaim,
   readSyncGrant,
+  type SyncAtHead,
   type SyncAuthored,
   type SyncCover,
   type SyncGrant,
+  type SyncHead,
   type SyncJudgeView,
   type SyncStep,
   type SyncTakeBack,
@@ -160,14 +163,33 @@ const AUTHORED_RECORD_SET_NAMES = new Set([
   'authored-verdicts',
 ]);
 
+function plainCovers(
+  step: SyncStep,
+  grant: SyncGrant,
+  schema: CompiledEditorSchema
+): SyncCover;
+function plainCovers(
+  step: SyncStep,
+  grant: SyncGrant,
+  schema: CompiledEditorSchema,
+  head: SyncHead | undefined
+): SyncAtHead | SyncCover;
+function plainCovers(
+  _step: SyncStep,
+  grant: SyncGrant,
+  _schema: CompiledEditorSchema,
+  head?: SyncHead
+): SyncAtHead | SyncCover {
+  if (grant.access !== 'edit') {
+    return { kind: 'refused', why: { kind: 'uncovered' } };
+  }
+
+  return head ? { kind: 'at-head' } : { claims: [], kind: 'covered' };
+}
+
 const PLAIN_AUTHORED: SyncAuthored = Object.freeze({
   claimsIn: () => [],
-  covers: (_step, grant, _schema, head) =>
-    grant.access !== 'edit'
-      ? { kind: 'refused', why: { kind: 'uncovered' } }
-      : head
-        ? { kind: 'at-head' }
-        : { claims: [], kind: 'covered' },
+  covers: plainCovers,
   decidedIn: () => [],
 });
 
