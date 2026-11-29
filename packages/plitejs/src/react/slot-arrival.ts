@@ -1,18 +1,5 @@
-import {
-  type Descendant,
-  type EditorCommit,
-  type Element,
-  ElementApi,
-  type NodeKey,
-  type Path,
-  type RootKey,
-} from '..';
+import type { EditorCommit, NodeKey, RootKey } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
-import {
-  getEditorDocumentRoots,
-  getPathByNodeKey,
-  withEditorRootChildren,
-} from '../core/public-state';
 import {
   continueRootViewUse,
   readCommitSlotForks,
@@ -35,7 +22,6 @@ import {
   isInactivePageFocus,
 } from '../dom/plugin/dom-root-runtime';
 import { getViewPresentation } from '../editor-runtime-view';
-import { readNamedRootChildren } from '../internal/root-location';
 import type { ContentRootInstanceHop } from './context';
 import { findMountedEditableDOMRuntime } from './editable/editable-dom-runtime';
 import { markCopyChainUsed } from './editable/interaction-owner';
@@ -43,6 +29,7 @@ import { toInternalRoot } from './editable/runtime-editor-api';
 import { focusPliteEditable } from './hooks/focus-plite-editable';
 import type { ReactRuntimeEditor } from './plugin/react-editor';
 import type { Editor as ReactEditorType } from './plugin/with-react';
+import { resolveSlotHopInRoot } from './slot-root-hops';
 
 export type ViewInstanceInfo = Readonly<{
   hops: readonly ContentRootInstanceHop[];
@@ -104,35 +91,6 @@ export const buildContentRootInstanceKey = (
   root: RootKey
 ) => `${parentKey}\u0000${ownerKey}\u0001${slot}\u0001${root}`;
 
-const readElementAtPath = (
-  children: readonly Descendant[],
-  path: Path
-): Element | null => {
-  let nodes = children;
-  let current: Descendant | undefined;
-
-  for (const index of path) {
-    current = nodes[index];
-    if (!current || !ElementApi.isElement(current)) return null;
-    nodes = current.children;
-  }
-
-  return current && ElementApi.isElement(current) ? current : null;
-};
-
-const readSlotChildRoot = (element: Element, slot: string): RootKey | null => {
-  const childRoots =
-    'childRoots' in element &&
-    typeof element.childRoots === 'object' &&
-    element.childRoots !== null
-      ? (element.childRoots as Readonly<Record<string, unknown>>)
-      : null;
-  const value =
-    childRoots && Object.hasOwn(childRoots, slot) ? childRoots[slot] : null;
-
-  return typeof value === 'string' && value.length > 0 ? value : null;
-};
-
 const resolveForkChainForHop = (
   forks: readonly SlotForkRecord[],
   ownerKey: NodeKey,
@@ -178,7 +136,7 @@ const resolvePostCommitHops = (
 ): ResolvedHopChain | null => {
   if (hops.length === 0) return null;
 
-  const roots = getEditorDocumentRoots(runtime);
+  const owner = getEditorRuntimeOwner(runtime);
   let currentRoot = hops[0].ownerRoot;
   let currentKey = `${paneKey}:${currentRoot}`;
   let anchorInstanceKey: string | null = null;
@@ -192,28 +150,21 @@ const resolvePostCommitHops = (
 
     if (!activeKeyRemap && hop.ownerRoot !== currentRoot) return null;
 
-    const children = readNamedRootChildren(roots, currentRoot);
-
-    if (!children) return null;
-
     const targetOwnerKey = (
       activeKeyRemap
         ? (activeKeyRemap.get(hop.ownerKey) ?? hop.ownerKey)
         : hop.ownerKey
     ) as NodeKey;
-    const ownerPath = withEditorRootChildren(runtime, currentRoot, () =>
-      getPathByNodeKey(runtime, targetOwnerKey)
+    const resolvedHop = resolveSlotHopInRoot(
+      owner,
+      currentRoot,
+      targetOwnerKey,
+      hop.slot
     );
 
-    if (!ownerPath) return null;
+    if (!resolvedHop) return null;
 
-    const element = readElementAtPath(children, ownerPath);
-
-    if (!element) return null;
-
-    const nextChildRoot = readSlotChildRoot(element, hop.slot);
-
-    if (!nextChildRoot) return null;
+    const nextChildRoot = resolvedHop.root;
 
     currentKey = buildContentRootInstanceKey(
       currentKey,

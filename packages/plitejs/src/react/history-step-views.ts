@@ -25,8 +25,6 @@ import {
   getEditorDocumentRoots,
   getEditorDocumentValue,
   getLiveNode,
-  getNodeKey,
-  getPathByNodeKey,
   readEditorCommitHistoryEntry,
   withEditorRootChildren,
 } from '../core/public-state';
@@ -42,6 +40,12 @@ import { getViewPresentation } from '../editor-runtime-view';
 import type { Editor } from '../interfaces/editor';
 import type { EditableDOMRuntime } from './editable/editable-dom-runtime';
 import { MAIN_ROOT_KEY } from './root-key';
+import {
+  readDescendantAtPath,
+  readElementSlotRoot,
+  readSlotOwnerInRoot,
+  resolveSlotHopInRoot,
+} from './slot-root-hops';
 import type { PliteViewSelection } from './view-selection';
 
 export const projectedHistoryRange = defineUpdateAnnotation<PliteViewSelection>(
@@ -244,21 +248,10 @@ const matchesPrefix = (
       (index === count - 1 || hop.root === site.hops[index]?.root)
   );
 
-const readChildRoot = (node: unknown, slot: string): RootKey | null => {
-  const childRoots =
-    node && ElementApi.isElement(node) ? node.childRoots : null;
-  const bound =
-    typeof childRoots === 'object' && childRoots !== null
-      ? Reflect.get(childRoots, slot)
-      : null;
-
-  return typeof bound === 'string' ? bound : null;
-};
-
 const slotBindsRoot = (slot: HistoryStepSlot, root: RootKey) => {
   const [owner] = slot.parent.read.nodes.get(slot.owner as NodeKey) ?? [];
 
-  return readChildRoot(owner, slot.slot) === root;
+  return readElementSlotRoot(owner, slot.slot) === root;
 };
 
 const viewsAt = (views: HistoryStepViews, site: HistoryStepSite) => {
@@ -363,9 +356,10 @@ const isSiteBound = (
   let currentRoot = pageRoot;
 
   for (const hop of site.hops) {
-    const entry = readNodeEntryInRoot(owner, currentRoot, hop.owner as NodeKey);
-
-    if (!entry || readChildRoot(entry.node, hop.slot) !== hop.root) {
+    if (
+      resolveSlotHopInRoot(owner, currentRoot, hop.owner as NodeKey, hop.slot)
+        ?.root !== hop.root
+    ) {
       return false;
     }
     currentRoot = hop.root;
@@ -385,42 +379,6 @@ const resolve = (
 
   if (atSite.length === 0) return rebinding;
   return atSite.length === 1 ? atSite[0] : null;
-};
-
-const nodeAtPath = (
-  children: readonly Descendant[] | undefined,
-  path: Path
-): Descendant | undefined => {
-  let node: Descendant | undefined;
-  let nodes = children;
-
-  for (const index of path) {
-    node = nodes?.[index];
-    nodes = node && ElementApi.isElement(node) ? node.children : undefined;
-  }
-
-  return node;
-};
-
-const readNodeEntryInRoot = (
-  owner: Editor,
-  root: RootKey,
-  at: NodeKey | Path
-): Readonly<{ key: NodeKey; node: Element; path: Path }> | null => {
-  if (!Object.hasOwn(getEditorDocumentRoots(owner), root)) return null;
-
-  return withEditorRootChildren(owner, root, () => {
-    const path = typeof at === 'string' ? getPathByNodeKey(owner, at) : at;
-
-    if (!path) return null;
-
-    const node = getLiveNode(owner, path);
-    const key = typeof at === 'string' ? at : getNodeKey(owner, path);
-
-    return key && node && ElementApi.isElement(node)
-      ? { key, node, path }
-      : null;
-  });
 };
 
 const sameNodeKind = (left: Descendant, right: Descendant) =>
@@ -479,7 +437,7 @@ const readBeforeNodeInRoot = (
 }> | null => {
   const snapshot = getEditorCommitSnapshot(commit, root, 'before');
   const path = snapshot.index.pathOf(key);
-  const node = path ? nodeAtPath(snapshot.children, path) : undefined;
+  const node = path ? readDescendantAtPath(snapshot.children, path) : undefined;
 
   return path && node && ElementApi.isElement(node)
     ? { children: snapshot.children, node, path }
@@ -588,15 +546,15 @@ const followSlot = (
 
   for (const hop of site.hops) {
     let nextHop: HistoryStepHop | null = null;
-    const direct = readNodeEntryInRoot(
+    const direct = resolveSlotHopInRoot(
       owner,
       currentRoot,
-      hop.owner as NodeKey
+      hop.owner as NodeKey,
+      hop.slot
     );
-    const directRoot = direct ? readChildRoot(direct.node, hop.slot) : null;
 
-    if (direct && directRoot) {
-      nextHop = { owner: direct.key, root: directRoot, slot: hop.slot };
+    if (direct) {
+      nextHop = { owner: direct.key, root: direct.root, slot: hop.slot };
     } else if (currentRoot !== oldRoot && commit) {
       const oldEntry = readBeforeNodeInRoot(
         commit,
@@ -608,11 +566,11 @@ const followSlot = (
         oldEntry &&
         afterChildren &&
         samePathSiblingShape(oldEntry.children, afterChildren, oldEntry.path)
-          ? readNodeEntryInRoot(owner, currentRoot, oldEntry.path)
+          ? readSlotOwnerInRoot(owner, currentRoot, oldEntry.path)
           : null;
       const byPathRoot =
         byPath && byPath.node.type === oldEntry?.node.type
-          ? readChildRoot(byPath.node, hop.slot)
+          ? readElementSlotRoot(byPath.node, hop.slot)
           : null;
 
       if (byPath && byPathRoot) {
@@ -677,15 +635,15 @@ const followSiteAfterCommit = (
     let nextHop: HistoryStepHop | null = null;
 
     if (currentRoot === oldRoot) {
-      const entry = readNodeEntryInRoot(
+      const resolved = resolveSlotHopInRoot(
         owner,
         currentRoot,
-        hop.owner as NodeKey
+        hop.owner as NodeKey,
+        hop.slot
       );
-      const nextRoot = entry ? readChildRoot(entry.node, hop.slot) : null;
 
-      if (entry && nextRoot) {
-        nextHop = { owner: entry.key, root: nextRoot, slot: hop.slot };
+      if (resolved) {
+        nextHop = { owner: resolved.key, root: resolved.root, slot: hop.slot };
       }
     } else {
       const oldEntry = readBeforeNodeInRoot(
@@ -698,11 +656,11 @@ const followSiteAfterCommit = (
         oldEntry &&
         afterChildren &&
         samePathSiblingShape(oldEntry.children, afterChildren, oldEntry.path)
-          ? readNodeEntryInRoot(owner, currentRoot, oldEntry.path)
+          ? readSlotOwnerInRoot(owner, currentRoot, oldEntry.path)
           : null;
       const byPathRoot =
         byPath && byPath.node.type === oldEntry?.node.type
-          ? readChildRoot(byPath.node, hop.slot)
+          ? readElementSlotRoot(byPath.node, hop.slot)
           : null;
 
       if (

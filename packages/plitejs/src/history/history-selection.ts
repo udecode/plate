@@ -118,8 +118,13 @@ export const shouldRestoreHistoricSelection = <V extends Value>(
 
   const caretRootGoes = batch.change.deleteRoots.has(caretRoot);
   const stepPlacedCaret = caretRoot !== root && batchHasRoot(batch, caretRoot);
+  const createdHistoricRoot =
+    target === 'after' &&
+    batch.change.createRoots.has(historicRoot) &&
+    (batchHasRoot(batch, caretRoot) ||
+      caretRoot === getHistoricSelectionRoot(batch, 'before'));
 
-  return caretRootGoes || stepPlacedCaret;
+  return caretRootGoes || stepPlacedCaret || createdHistoricRoot;
 };
 
 export const readHistoricSelection = <V extends Value>(

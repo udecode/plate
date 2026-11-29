@@ -248,7 +248,9 @@ const walkHistoryFocus = (
   if (focused === root && !handlerEdited) {
     markRootViewUsed(pane.editor);
     setSelectionAsView(pane.editor, selection);
-    pane.externalText.focusSelection();
+    if (!pane.externalText.focusSelection()) {
+      pane.requestSelectionExportAfterDOMCommit();
+    }
   }
   return !refused;
 };
@@ -267,6 +269,10 @@ type HistoryFocusViews = Readonly<{
 }>;
 
 const WAITS = new WeakMap<HistoryFocusViews, () => void>();
+
+export const clearHistoryFocusWait = (views: HistoryFocusViews) => {
+  WAITS.get(views)?.();
+};
 
 const restoreHistoryFocus = (
   replay: EditableHistoryReplay,

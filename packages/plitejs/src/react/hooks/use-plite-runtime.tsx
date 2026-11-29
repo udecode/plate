@@ -84,7 +84,10 @@ import {
   type EditableHistoryReplay,
   getMountedEditableDOMRuntime,
 } from '../editable/editable-dom-runtime';
-import { completeHistoryFocus } from '../editable/history-focus';
+import {
+  clearHistoryFocusWait,
+  completeHistoryFocus,
+} from '../editable/history-focus';
 import type { HistoryGateScope } from '../editable/mutation-history';
 import {
   getEditorRuntime,
@@ -856,6 +859,7 @@ export function EditorRuntimeProvider({
       stopCommit();
       stopCarryHost();
       slotArrivalHost.clear();
+      clearHistoryFocusWait(historyStepViews);
       stopHistory();
     };
   }, [historyStepViews, runtime, slotArrivalHost]);
