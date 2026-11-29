@@ -1,5 +1,5 @@
 import { getFlatTreeParentElement } from '../utils/dom';
-import type { DOMGeometryRect } from './dom-geometry';
+import { createViewportRect, type ViewportRect } from './dom-geometry';
 
 const DRAG_AUTOSCROLL_EDGE_SIZE = 48;
 const DRAG_AUTOSCROLL_MAX_DELTA = 28;
@@ -134,8 +134,8 @@ export const walkClipChain = (
 
 export const intersectClipChain = (
   chain: ClipChain,
-  rect: Readonly<DOMGeometryRect>
-): DOMGeometryRect | null => {
+  rect: Readonly<Pick<ViewportRect, 'bottom' | 'left' | 'right' | 'top'>>
+): ViewportRect | null => {
   const { clientHeight, clientWidth } =
     chain.element.ownerDocument.documentElement;
   let left = Math.max(rect.left, 0);
@@ -163,11 +163,11 @@ export const intersectClipChain = (
   }
 
   return right > left && bottom > top
-    ? { bottom, height: bottom - top, left, right, top, width: right - left }
+    ? createViewportRect(left, top, right, bottom)
     : null;
 };
 
-export const getVisibleRect = (element: Element): DOMGeometryRect | null => {
+export const getVisibleRect = (element: Element): ViewportRect | null => {
   const chain = walkClipChain(element);
 
   return chain
@@ -175,7 +175,7 @@ export const getVisibleRect = (element: Element): DOMGeometryRect | null => {
     : null;
 };
 
-const getDragAutoScrollDelta = (clientY: number, box: DOMGeometryRect) => {
+const getDragAutoScrollDelta = (clientY: number, box: ViewportRect) => {
   const edgeSize = Math.min(DRAG_AUTOSCROLL_EDGE_SIZE, box.height / 2);
   const topDistance = clientY - box.top;
   const bottomDistance = box.bottom - clientY;
@@ -196,7 +196,7 @@ const getDragAutoScrollDelta = (clientY: number, box: DOMGeometryRect) => {
 };
 
 type DragScroller = Readonly<{
-  box: DOMGeometryRect;
+  box: ViewportRect;
   maxScrollTop: number;
   scrollBy: (delta: number) => void;
   scrollTop: () => number;
@@ -241,14 +241,7 @@ function* getDragScrollers(rootElement: HTMLElement): Generator<DragScroller> {
   const { clientHeight, clientWidth } = document.documentElement;
 
   yield {
-    box: {
-      bottom: clientHeight,
-      height: clientHeight,
-      left: 0,
-      right: clientWidth,
-      top: 0,
-      width: clientWidth,
-    },
+    box: createViewportRect(0, 0, clientWidth, clientHeight),
     maxScrollTop: scrollingElement.scrollHeight - scrollingElement.clientHeight,
     scrollBy: (delta) => window.scrollBy(0, delta),
     scrollTop: () => scrollingElement.scrollTop,

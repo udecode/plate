@@ -8,10 +8,12 @@ import {
 import { subscribeEditorViewState } from '../core/public-state';
 import { readMountedRootViewEditors } from '../core/root-target';
 import {
+  createViewportRect,
   DOMEditor,
   EDITOR_TO_ELEMENT,
   hasUsableDOMRect,
   scheduleEditorDOMPhase,
+  type ViewportRect,
 } from '../dom/internal';
 import {
   type ClipChain,
@@ -23,19 +25,9 @@ import { findDOMRootRuntime } from '../dom/plugin/dom-root-runtime';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
 import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
 
-type GeometryEditor = Editor<any, any>;
+export type { ViewportRect };
 
-/** An immutable rectangle in viewport coordinates. */
-export type ViewportRect = Readonly<{
-  bottom: number;
-  height: number;
-  left: number;
-  right: number;
-  top: number;
-  width: number;
-  x: number;
-  y: number;
-}>;
+type GeometryEditor = Editor<any, any>;
 
 /** The boxes of one range in viewport coordinates. */
 export type RangeRects = Readonly<{
@@ -101,23 +93,6 @@ const toViewportRect = (rect: DOMRect | DOMRectReadOnly): ViewportRect =>
     y: rect.y,
   });
 
-const boxRect = (
-  left: number,
-  top: number,
-  right: number,
-  bottom: number
-): ViewportRect =>
-  Object.freeze({
-    bottom,
-    height: bottom - top,
-    left,
-    right,
-    top,
-    width: right - left,
-    x: left,
-    y: top,
-  });
-
 const isRectEqual = (left: ViewportRect | null, right: ViewportRect | null) =>
   left === right ||
   (!!left &&
@@ -159,7 +134,7 @@ const isGeometryEqual = (
 const unionRects = (rects: readonly ViewportRect[]): ViewportRect | null =>
   rects.length === 0
     ? null
-    : boxRect(
+    : createViewportRect(
         Math.min(...rects.map((rect) => rect.left)),
         Math.min(...rects.map((rect) => rect.top)),
         Math.max(...rects.map((rect) => rect.right)),
@@ -182,7 +157,7 @@ const cutRect = (rect: EdgeBox, clip: ViewportRect) =>
   isOutside(rect.top, rect.bottom, clip.top, clip.bottom) ||
   isOutside(rect.left, rect.right, clip.left, clip.right)
     ? null
-    : boxRect(
+    : createViewportRect(
         Math.max(rect.left, clip.left),
         Math.max(rect.top, clip.top),
         Math.min(rect.right, clip.right),
@@ -246,7 +221,7 @@ type GeometryCoordinatorScope = Readonly<{
   bindingChanged: () => void;
   getEditable: () => HTMLElement | null;
   getView: () => GeometryEditor | null;
-  refresh: () => void;
+  refresh: (() => void) | null;
 }>;
 
 type GeometryRootLease = {
@@ -282,11 +257,8 @@ const EVERYWHERE = Object.freeze({
   width: Infinity,
 });
 
-const readClipArea = (chain: ClipChain | null) => {
-  const rect = chain ? intersectClipChain(chain, EVERYWHERE) : null;
-
-  return rect ? boxRect(rect.left, rect.top, rect.right, rect.bottom) : null;
-};
+const readClipArea = (chain: ClipChain | null) =>
+  chain ? intersectClipChain(chain, EVERYWHERE) : null;
 
 const hasMoved = (chain: ClipChain) =>
   chain.visited.some(
@@ -472,7 +444,7 @@ const createGeometryCoordinator = (
 
     dirtyScopes.clear();
     pending.forEach((scope) => {
-      if (scopes.has(scope)) scope.refresh();
+      if (scopes.has(scope)) scope.refresh?.();
     });
   }
 
@@ -511,7 +483,9 @@ const createGeometryCoordinator = (
   }
 
   function requestAll() {
-    scopes.forEach((scope) => dirtyScopes.add(scope));
+    scopes.forEach((scope) => {
+      if (scope.refresh) dirtyScopes.add(scope);
+    });
     schedule();
   }
 
@@ -573,7 +547,9 @@ const createGeometryCoordinator = (
           return;
         }
         lease.area = undefined;
-        scopesFor(editable).forEach((scope) => dirtyScopes.add(scope));
+        scopesFor(editable).forEach((scope) => {
+          if (scope.refresh) dirtyScopes.add(scope);
+        });
         schedule();
       });
     }
@@ -652,7 +628,7 @@ const createGeometryCoordinator = (
       };
     },
     request(scope) {
-      if (!scopes.has(scope)) return;
+      if (!scopes.has(scope) || !scope.refresh) return;
 
       dirtyScopes.add(scope);
       schedule();
@@ -766,12 +742,12 @@ export function createRangeGeometryOwner<
   TPlugins extends readonly unknown[],
 >(
   editor: Editor<V, TPlugins>,
-  source: RangeGeometrySource,
+  source: RangeGeometrySource | null,
   editableRef: RefObject<HTMLElement | null>
 ): RangeGeometryOwner;
 export function createRangeGeometryOwner(
   editor: GeometryEditor,
-  source: RangeGeometrySource,
+  source: RangeGeometrySource | null,
   editableRef: RefObject<HTMLElement | null>
 ): RangeGeometryOwner {
   const listeners = new Set<() => void>();
@@ -788,7 +764,7 @@ export function createRangeGeometryOwner(
   let view: GeometryEditor | null = null;
 
   const measure = () => {
-    if (activeLeases === 0) return;
+    if (!source || activeLeases === 0) return;
     if (rangeDirty) {
       range = view && 'read' in source ? source.read(view) : null;
       rangeDirty = false;
@@ -813,7 +789,7 @@ export function createRangeGeometryOwner(
   };
 
   const request = () => {
-    if (activeLeases === 0) return;
+    if (!source || activeLeases === 0) return;
 
     rangeDirty = true;
     if (coordinator) coordinator.request(scope);
@@ -852,23 +828,27 @@ export function createRangeGeometryOwner(
       releaseCoordinator?.();
       releaseCoordinator = null;
       coordinator = null;
+      editable = null;
+      view = null;
       return;
     }
 
-    const generation = bindingGeneration;
-    const notify = () => {
-      if (
-        activeLeases === 0 ||
-        generation !== bindingGeneration ||
-        view !== nextView
-      ) {
-        return;
-      }
-      request();
-    };
+    if (source) {
+      const generation = bindingGeneration;
+      const notify = () => {
+        if (
+          activeLeases === 0 ||
+          generation !== bindingGeneration ||
+          view !== nextView
+        ) {
+          return;
+        }
+        request();
+      };
 
-    unsubscribeRange = source.subscribe(view, notify);
-    unsubscribeViewState = subscribeEditorViewState(view, notify);
+      unsubscribeRange = source.subscribe(view, notify);
+      unsubscribeViewState = subscribeEditorViewState(view, notify);
+    }
     coordinator ??= getGeometryCoordinator(editor, editable.ownerDocument);
     releaseCoordinator ??= coordinator.register(scope, editable);
     coordinator.syncBinding(editable);
@@ -877,17 +857,19 @@ export function createRangeGeometryOwner(
   const scope: GeometryCoordinatorScope = {
     bindingChanged: () => {
       syncBinding();
-      request();
+      if (source) request();
     },
     getEditable: () => editable,
     getView: () => view,
-    refresh: measure,
+    refresh: source ? measure : null,
   };
 
   const refresh = () => {
     if (activeLeases === 0) return;
 
     syncBinding();
+    if (!source) return;
+
     rangeDirty = true;
     measure();
   };
@@ -927,7 +909,7 @@ export function createRangeGeometryOwner(
           ? readClipArea(walkClipChain(target, { self: true }))
           : null;
       }
-      if (target !== editable) syncBinding();
+      if (target !== editable || !coordinator) syncBinding();
 
       return coordinator ? coordinator.readArea(target) : null;
     },

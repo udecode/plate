@@ -119,7 +119,7 @@ import {
 } from './dom-event-range-targets';
 import {
   createDOMGeometryKernel,
-  type DOMGeometryRect,
+  type ViewportRect,
   getPliteTextHostBounds,
   getPliteTextHostStrings,
 } from './dom-geometry';
@@ -385,7 +385,7 @@ export interface DOMApi {
    * The part of `element` the user can see, in client coordinates: inside the
    * viewport and every box that clips it. Null when none of it is visible.
    */
-  visibleRect: (element: Element) => DOMGeometryRect | null;
+  visibleRect: (element: Element) => ViewportRect | null;
   resolveNode: (domNode: DOMNode) => Node | null;
   resolvePoint: (
     domPoint: DOMPoint,

@@ -5,10 +5,10 @@ import {
   createRangeGeometryOwner,
   cutRects,
   type RangeGeometryOwner,
-  useRangeGeometryOwner,
   type ViewportRect,
 } from '../range-geometry';
 import { useEditorContext } from './use-editor-context';
+import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
 
 /** Identifies the exact mounted Editable whose visible part cuts the boxes. */
 export type UseEditableClipOptions = Readonly<{
@@ -16,7 +16,7 @@ export type UseEditableClipOptions = Readonly<{
 }>;
 
 type EditableClip = (
-  rects: Iterable<DOMRectReadOnly>
+  rects: Iterable<Pick<ViewportRect, 'bottom' | 'left' | 'right' | 'top'>>
 ) => readonly ViewportRect[];
 
 export const createEditableClip = <
@@ -26,11 +26,7 @@ export const createEditableClip = <
   editor: Editor<V, TPlugins>,
   editableRef: RefObject<HTMLElement | null>
 ): Readonly<{ clip: EditableClip; owner: RangeGeometryOwner }> => {
-  const owner = createRangeGeometryOwner(
-    editor,
-    { measure: () => null, subscribe: () => () => {} },
-    editableRef
-  );
+  const owner = createRangeGeometryOwner(editor, null, editableRef);
 
   return {
     clip: (rects) => {
@@ -57,7 +53,7 @@ export function useEditableClip({
     [editableRef, editor]
   );
 
-  useRangeGeometryOwner(owner);
+  useIsomorphicLayoutEffect(() => owner.activate(), [owner]);
 
   return clip;
 }

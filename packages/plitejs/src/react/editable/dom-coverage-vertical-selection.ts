@@ -4,7 +4,7 @@ import {
   type DOMCoverageBoundary,
   type DOMCoverageSession,
   type DOMGeometryPoint,
-  type DOMGeometryRect,
+  type ViewportRect,
 } from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -47,7 +47,10 @@ type VerticalDOMCoverageMove = PlainVerticalDOMCoveragePlugin & {
 const isMaterializeBoundary = (boundary: DOMCoverageBoundary) =>
   boundary.selectionPolicy === 'materialize';
 
-type RectLike = DOMGeometryRect;
+type RectLike = Pick<
+  ViewportRect,
+  'bottom' | 'height' | 'left' | 'right' | 'top' | 'width'
+>;
 type ResolvedDOMPoint = DOMGeometryPoint;
 
 const VERTICAL_LINE_EDGE_TOLERANCE = 2;

@@ -8,12 +8,23 @@ const STRING_EDGE_HIT_SLOP = 3;
 const VISUAL_LINE_TOLERANCE = 2;
 const VERTICAL_NAVIGATION_CARET_WIDTH = 1;
 
-export type DOMGeometryAssociation = 'backward' | 'forward';
+type DOMGeometryAssociation = 'backward' | 'forward';
 
 export type DOMGeometryPoint = readonly [globalThis.Node, number];
 
-/** Plain bounding rectangle with viewport coordinates and dimensions. */
-export type DOMGeometryRect = {
+/** An immutable rectangle in viewport coordinates. */
+export type ViewportRect = Readonly<{
+  bottom: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+  x: number;
+  y: number;
+}>;
+
+type MutableRect = {
   bottom: number;
   height: number;
   left: number;
@@ -22,11 +33,26 @@ export type DOMGeometryRect = {
   width: number;
 };
 
-export const PLITE_STRING_PRESS_REACH_PX = 16;
+type RectLike = Readonly<MutableRect>;
 
-export type PliteStringLetterPlacement =
-  NonNullable<PliteStringCoordinatePlacement> &
-    Readonly<{ overLetterBefore: boolean }>;
+export const createViewportRect = (
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): ViewportRect =>
+  Object.freeze({
+    bottom,
+    height: bottom - top,
+    left,
+    right,
+    top,
+    width: right - left,
+    x: left,
+    y: top,
+  });
+
+const PLITE_STRING_PRESS_REACH_PX = 16;
 
 export type PliteStringCoordinatePlacement = {
   edge: 'end' | 'start';
@@ -43,13 +69,13 @@ type PliteStringRectCandidate = {
   verticalDistance: number;
 };
 
-export const getRectVerticalDistance = (rect: DOMRect, y: number) =>
+const getRectVerticalDistance = (rect: DOMRect, y: number) =>
   y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
 
-export const getRectVerticalCenterDistance = (rect: DOMRect, y: number) =>
+const getRectVerticalCenterDistance = (rect: DOMRect, y: number) =>
   Math.abs(rect.top + rect.height / 2 - y);
 
-export const getRectHorizontalDistance = (rect: DOMRect, x: number) =>
+const getRectHorizontalDistance = (rect: DOMRect, x: number) =>
   x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
 
 export const getVerticalNavigationCaretX = ({
@@ -85,7 +111,7 @@ const getPliteStringRectCandidates = ({
     }));
   });
 
-export const getPliteStringDirection = (string: HTMLElement) => {
+const getPliteStringDirection = (string: HTMLElement) => {
   const textHost = string.closest<HTMLElement>('[data-editor-node="text"]');
   const element =
     textHost?.closest<HTMLElement>('[data-editor-node="element"]') ??
@@ -102,7 +128,7 @@ export const getPliteStringDirection = (string: HTMLElement) => {
     : 'ltr';
 };
 
-export const getLogicalEdgeFromPhysicalEdge = (
+const getLogicalEdgeFromPhysicalEdge = (
   string: HTMLElement,
   physicalEdge: 'left' | 'right'
 ) => {
@@ -197,7 +223,7 @@ const getGraphemeBoundaryOffsets = (text: string) => {
   ];
 };
 
-export const getUsableRangeRects = (range: globalThis.Range): DOMRect[] => {
+const getUsableRangeRects = (range: globalThis.Range): DOMRect[] => {
   const hasRect = (rect: DOMRect | null): rect is DOMRect =>
     !!rect && (rect.width > 0 || rect.height > 0);
   const clientRects =
@@ -217,10 +243,10 @@ export const getUsableRangeRects = (range: globalThis.Range): DOMRect[] => {
   return hasRect(boundingRect) ? [boundingRect] : [];
 };
 
-export const getUsableRangeRect = (range: globalThis.Range): DOMRect | null =>
+const getUsableRangeRect = (range: globalThis.Range): DOMRect | null =>
   getUsableRangeRects(range)[0] ?? null;
 
-export const getCollapsedTextOffsetRect = (
+const getCollapsedTextOffsetRect = (
   document: Document,
   textNode: globalThis.Node,
   offset: number
@@ -450,7 +476,7 @@ const getSegmentEndOffset = ({
     : end;
 };
 
-export const getPliteStringLineEdgeTextOffset = ({
+const getPliteStringLineEdgeTextOffset = ({
   edge,
   rect,
   string,
@@ -541,7 +567,7 @@ export const getPliteStringLineEdgeTextOffset = ({
   return best?.offset ?? (edge === 'start' ? 0 : textLength);
 };
 
-export const getPliteStringLineHitAtX = ({
+const getPliteStringLineHitAtX = ({
   event,
   rect,
   string,
@@ -734,16 +760,14 @@ const getDOMPointElement = (point: DOMGeometryPoint) => {
   return node.nodeType === 1 ? (node as Element) : node.parentElement;
 };
 
-const isFiniteRect = (rect: DOMGeometryRect | null): rect is DOMGeometryRect =>
+const isFiniteRect = (rect: RectLike | null): rect is RectLike =>
   !!rect &&
   Number.isFinite(rect.left) &&
   Number.isFinite(rect.right) &&
   Number.isFinite(rect.top) &&
   Number.isFinite(rect.bottom);
 
-export const hasUsableDOMRect = (
-  rect: DOMGeometryRect | null
-): rect is DOMGeometryRect =>
+export const hasUsableDOMRect = (rect: RectLike | null): rect is RectLike =>
   isFiniteRect(rect) &&
   (rect.width > 0 ||
     rect.height > 0 ||
@@ -767,7 +791,7 @@ const getElementDirection = (element: Element | null) => {
 
 const createCollapsedRect = (
   document: Document,
-  rect: DOMGeometryRect,
+  rect: RectLike,
   x: number
 ): DOMRect => {
   const DOMRectConstructor = document.defaultView?.DOMRect;
@@ -1192,11 +1216,11 @@ export const getPliteStringEdgeOffset = ({
 
 export const getPliteStringPlacementDOMPoint = getStringPlacementDOMPoint;
 
-const getRectOverlap = (left: DOMGeometryRect, right: DOMGeometryRect) =>
+const getRectOverlap = (left: RectLike, right: RectLike) =>
   Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
 
-const groupVisualLineRects = (rects: DOMGeometryRect[]): DOMGeometryRect[] => {
-  const lines: DOMGeometryRect[] = [];
+const groupVisualLineRects = (rects: RectLike[]): RectLike[] => {
+  const lines: MutableRect[] = [];
 
   for (const rect of rects.sort(
     (left, right) => left.top - right.top || left.left - right.left
@@ -1251,7 +1275,7 @@ const codePointLengthAt = (data: string, offset: number) =>
 const isTextFlowBreak = (unit: string) =>
   unit === '\n' || unit === '\r' || unit === '\r\n';
 
-export const isOnVisualRow = (rect: DOMGeometryRect, row: DOMGeometryRect) =>
+export const isOnVisualRow = (rect: RectLike, row: RectLike) =>
   getRectOverlap(rect, row) > Math.min(rect.height, row.height) / 2;
 
 function* getGraphemeRangesFrom(
@@ -1562,7 +1586,7 @@ const getTextOffsetInVisualLineByX = ({
   textNode,
   x,
 }: {
-  line: DOMGeometryRect;
+  line: RectLike;
   textNode: Text;
   x: number;
 }): number | null => {
@@ -1898,7 +1922,7 @@ export const createDOMGeometryKernel = ({
 
   const visualLines = (
     source: Element | globalThis.Range = target ?? root
-  ): DOMGeometryRect[] => {
+  ): RectLike[] => {
     if ('startContainer' in source) {
       return ownsRange(source)
         ? groupVisualLineRects(getUsableRangeRects(source))
@@ -1966,7 +1990,7 @@ export const createDOMGeometryKernel = ({
     x,
   }: {
     host: HTMLElement;
-    line: DOMGeometryRect;
+    line: RectLike;
     x: number;
   }): DOMGeometryPoint | null => {
     if (!root.contains(host)) return null;
@@ -2014,7 +2038,7 @@ export const createDOMGeometryKernel = ({
   }: {
     edge: 'end' | 'start';
     host: HTMLElement;
-    line: DOMGeometryRect;
+    line: RectLike;
   }) => {
     const direction = getElementDirection(host);
     const useLeft =

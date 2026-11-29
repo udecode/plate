@@ -52,11 +52,11 @@ export {
 export {
   caretShowsPointOffTextFlowCharacters,
   createDOMGeometryKernel,
+  createViewportRect,
   getPliteStringCoordinatePlacement,
   getPliteStringDocumentOffset,
   getPliteStringEdgeOffset,
   getPliteStringLength,
-  getPliteStringLineEdgeTextOffset,
   getPliteStringPlacementDOMPoint,
   getPliteTextHostBounds,
   getPliteTextHostStrings,
@@ -167,10 +167,9 @@ export type {
   DOMPhaseTiming,
 } from '../plugin/dom-phase-scheduler';
 export type {
-  DOMGeometryAssociation,
   DOMGeometryPoint,
-  DOMGeometryRect,
   PliteStringCoordinatePlacement,
+  ViewportRect,
 } from '../plugin/dom-geometry';
 export { TRIPLE_CLICK } from '../utils/constants';
 export type {

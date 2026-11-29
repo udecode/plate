@@ -19,7 +19,6 @@ export type {
   DOMDropTargetInput,
   DOMDropTargetOptions,
   DOMElement,
-  DOMGeometryRect,
   DOMNode,
   DOMPoint,
   DOMRange,
@@ -42,4 +41,5 @@ export type {
   ScrollIntoViewOptions,
   ScrollIntoViewTarget,
   ScrollMargin,
+  ViewportRect,
 } from 'plitejs/dom';
