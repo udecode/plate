@@ -2485,8 +2485,6 @@ export type EditorView<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
 > = BaseEditor<V, TPlugins> & {
-  blur: () => void;
-  focus: () => void;
   /** Named view root, or `undefined` for the primary document. */
   readonly root: NamedRootKey | undefined;
 };

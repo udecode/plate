@@ -57,7 +57,6 @@ export {
 } from '../core/record-store';
 export {
   markRootViewInteraction,
-  markRootViewUsed,
   readCaretViewIn,
   readRootContentTarget,
   readRootViewContentUse,
@@ -207,11 +206,7 @@ export {
   holdsCaret,
   setSelectionAsView,
 } from '../core/view-carets';
-export {
-  createEditorOwner,
-  type EditorOwner,
-  startOwnedEditor,
-} from '../core/editor-owner';
+export { createEditorOwner, type EditorOwner } from '../core/editor-owner';
 export {
   getCompiledPropertyCandidates,
   preserveCompiledSchemaPropertyIdentity,
@@ -240,11 +235,7 @@ export {
   withPluginPortalCandidates,
 } from '../core/plugin';
 export { notifyObservers, runEditorObserver } from '../core/lifecycle-error';
-export {
-  assertPublicRootKey,
-  toInternalRoot,
-  toPublicRoot,
-} from '../core/public-root';
+export { toInternalRoot } from '../core/public-root';
 export {
   canPlaceBlocksAtPath,
   landNodePropertiesAt,
@@ -265,12 +256,10 @@ export type {
 } from '../core/schema-source.internal';
 export {
   getEditorRuntimeOwner as getInternalEditorRuntimeOwner,
-  getEditorRuntimeRoot,
   getEditorRuntime,
   hasEditorRuntime,
   setEditorRuntime,
 } from '../core/editor-runtime';
-export { createEditorReadApi } from '../core/editor-lifecycle-api';
 export {
   callPluginUpdateMethod,
   resolvePluginMethod,

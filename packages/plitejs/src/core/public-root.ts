@@ -55,21 +55,6 @@ export const usesImplicitSelectionLocation = (
   options: { at?: unknown } | undefined
 ) => options?.at === undefined;
 
-export const getExplicitRangeRoot = (value: unknown): string | undefined => {
-  if (!RangeApi.isRange(value)) {
-    return undefined;
-  }
-
-  const anchorRoot = value.anchor.root;
-  const focusRoot = value.focus.root;
-
-  if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
-    return undefined;
-  }
-
-  return anchorRoot ?? focusRoot;
-};
-
 export const getPublicExplicitRangeRoot = (
   value: unknown
 ): string | undefined => {

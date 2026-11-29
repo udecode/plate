@@ -261,7 +261,7 @@ export type EditorRuntimeCarrier = Readonly<{
 /** Owner editor type produced by stripping view-only members from an editor or view. */
 export type EditorRuntimeOwnerOf<TEditor extends EditorRuntimeCarrier> = Omit<
   TEditor,
-  'blur' | 'focus' | 'root'
+  'root'
 >;
 
 export const getEditorRuntimeOwner = (editor: EditorRuntimeCarrier): Editor =>

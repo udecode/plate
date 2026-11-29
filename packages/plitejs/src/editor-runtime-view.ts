@@ -92,7 +92,6 @@ import {
   readStoredElementRevision,
   registerDeferredProjectionDocument,
   replaceTransformedSnapshot,
-  setEditorFocused,
   setViewChildrenSource,
   withActiveReadViewScope,
   withEditorDocumentProjection,
@@ -204,8 +203,8 @@ type ViewState = {
   surfaces: { readOnly: number; writable: number };
 } & (OwnFocus | { policySource: ViewFollow });
 
-type LayeredEditorView<TEditor> = Omit<TEditor, 'blur' | 'focus' | 'root'> &
-  Pick<EditorView, 'blur' | 'focus' | 'root'>;
+type LayeredEditorView<TEditor> = Omit<TEditor, 'root'> &
+  Pick<EditorView, 'root'>;
 
 // Keyed by view runtime, which mounted React view editors share with their view.
 const VIEW_STATES = new WeakMap<object, ViewState>();
@@ -2021,27 +2020,6 @@ export const createEditorViewRuntime = <
     root,
     surfaces: { readOnly: 0, writable: 0 },
   };
-  const focusTarget = (call: 'blur' | 'focus') => {
-    if (ownsFocus(viewState)) return getDefined(viewEditor);
-
-    const targetEditor = viewState.policySource.follows.current();
-    const runtime = viewRuntimeOf(targetEditor);
-    const area = runtime && VIEW_STATES.get(runtime);
-
-    if (
-      !targetEditor ||
-      !area ||
-      !ownsFocus(area) ||
-      area.root !== root ||
-      !isShown(area)
-    ) {
-      throw new Error(
-        `Cannot ${call} an editor view while no editing area shows its root.`
-      );
-    }
-
-    return targetEditor;
-  };
   const baseRuntime = getEditorRuntime(runtimeEditor);
   let viewEditor: Editor<V> | null = null;
   const viewRuntime = createViewRuntime(
@@ -2145,16 +2123,10 @@ export const createEditorViewRuntime = <
       return pluginApis?.api ?? sourceEditor.api;
     },
     anchor: createViewAnchor,
-    blur: () => {
-      setEditorFocused(focusTarget('blur'), false);
-    },
     get children() {
       return viewRead.children();
     },
     install: installView,
-    focus: () => {
-      setEditorFocused(focusTarget('focus'), true);
-    },
     plugin: ((descriptor: PluginReference) =>
       (
         (pluginApis?.plugin ?? sourceEditor.plugin) as unknown as (

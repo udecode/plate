@@ -236,7 +236,6 @@ export {
   isBoundToSharedRoom,
   isEditorDraftView,
   markRootViewInteraction,
-  markRootViewUsed,
   readRootEntries,
   readRootViewUse,
   readShownDocument,
