@@ -52,6 +52,7 @@ import {
   withEditorTargetRuntime,
   withTransactionSpecDraftRead,
 } from './public-state';
+import { EditorReadOnlyError } from './refusal';
 import { withViewPlacement } from './view-carets';
 
 export { defineCommand } from './command-definition';
@@ -204,7 +205,7 @@ const evaluateCommandChainInRead = <
   resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution
 ): EditorCommandEvaluation => {
   if (state.view.isReadOnly()) {
-    throw new Error('Cannot update a read-only editor view.');
+    throw new EditorReadOnlyError('Cannot update a read-only editor view.');
   }
 
   const owner = getEditorRuntimeOwner(editor);
@@ -543,7 +544,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       return null;
     }
     if (editor.read((state) => state.view.isReadOnly())) {
-      throw new Error('Cannot update a read-only editor view.');
+      throw new EditorReadOnlyError('Cannot update a read-only editor view.');
     }
 
     return resolveCommandImplicitTarget(editor, {
@@ -578,7 +579,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   if (!getEditorCommandDocument(owner)) {
     if (resolvesImplicitTarget && !isInTransaction(owner)) {
       if (editor.read((state) => state.view.isReadOnly())) {
-        throw new Error('Cannot update a read-only editor view.');
+        throw new EditorReadOnlyError('Cannot update a read-only editor view.');
       }
 
       return editor.update({ tags: 'semantic-command' }, run);

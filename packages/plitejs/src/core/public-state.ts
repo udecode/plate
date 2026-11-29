@@ -92,6 +92,7 @@ export {
   getTransactionSnapshot,
   getTransactionSpecContext,
   getUpdateStartSnapshot,
+  isEditorDryRun,
   isInTransaction,
   markTransactionChanged,
   withEditorUpdateRoot,
@@ -156,6 +157,7 @@ export {
   isModelEditorReadOnly,
   isOwnerComposing,
   isPresentationComposing,
+  notifyEditorAdmissionChange,
   notifyEditorViewState,
   notifyPresentationViewState,
   onOwnViewReadOnlyChange,
@@ -181,6 +183,7 @@ export type {
 } from './view-state';
 export { subscribe, subscribeCommit, subscribeFence } from './listener-state';
 export type {
+  EditorAdmissionCheck,
   EditorHistoryEdge,
   EditorHistoryEntry,
   EditorHistoryHeadRoots,
@@ -312,6 +315,7 @@ export {
   recordedCarets,
   recorderBookmarks,
   registerDeferredProjectionDocument,
+  registerEditorAdmissionCheck,
   registerEditorHistoryRuntime,
   registerEditorTransactionGuard,
   repairEditorValue,
@@ -320,6 +324,7 @@ export {
   replaceTransformedSnapshot,
   resolveCommandImplicitTarget,
   resolveSnapshotSelection,
+  runEditorCan,
   runEditorDocumentRecorder,
   runEditorTransaction,
   runTrustedUpdate,

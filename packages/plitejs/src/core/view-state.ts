@@ -53,6 +53,7 @@ export type ViewStateHost = Readonly<{
 const EDITOR_COMPOSITION_PENDING = new WeakMap<object, Set<object>>();
 
 type EditorViewStateChange =
+  | 'admission'
   | 'authored'
   | 'composing'
   | 'composition'
@@ -531,8 +532,19 @@ const policyChannels = (
   return channels;
 };
 
+export const getEditorAdmissionRevision = (editor: Editor): number =>
+  peekOwnerStore(editor)?.admissionRevision ?? 0;
+
+/** @internal */
+export const notifyEditorAdmissionChange = (editor: Editor) => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  getOwnerStore(owner).admissionRevision += 1;
+  notifyEditorViewState(owner, 'admission');
+};
+
 const isPolicyChange = (change: EditorViewStateChange) =>
-  change === 'authored' || change === 'readOnly';
+  change === 'admission' || change === 'authored' || change === 'readOnly';
 
 const listenToViewState = (
   runtime: object,
@@ -769,7 +781,7 @@ type SharedViewStateHub = Readonly<{
 const SHARED_VIEW_STATE_HUBS = new WeakMap<object, SharedViewStateHub>();
 
 const bucketForViewStateChange = (
-  change: EditorViewStateChange
+  change: Exclude<EditorViewStateChange, 'admission'>
 ): EditorViewStateBucket => (change === 'composition' ? 'composing' : change);
 
 export const subscribeSharedEditorViewState = <V extends Value>(
@@ -802,6 +814,11 @@ export const subscribeSharedEditorViewState = <V extends Value>(
     };
     const stop = subscribeEditorViewState(editor, (change) => {
       notifyBucket(any);
+      if (change === 'admission') {
+        notifyBucket(readOnly);
+        notifyBucket(authored);
+        return;
+      }
       notifyBucket(buckets[bucketForViewStateChange(change)]);
     });
 
@@ -845,6 +862,7 @@ export const subscribeSharedEditorViewState = <V extends Value>(
 };
 
 export type EditorViewStateFacts = Readonly<{
+  admissionRevision: number;
   authoredKey: string | undefined;
   composing: boolean;
   compositionPending: boolean;
@@ -855,6 +873,7 @@ export type EditorViewStateFacts = Readonly<{
 }>;
 
 const EMPTY_VIEW_STATE_FACTS: EditorViewStateFacts = Object.freeze({
+  admissionRevision: 0,
   authoredKey: undefined,
   composing: false,
   compositionPending: false,
@@ -870,6 +889,7 @@ export const readEditorViewStateFacts = (
 ): EditorViewStateFacts => {
   if (!deps) {
     return {
+      admissionRevision: getEditorAdmissionRevision(editor),
       authoredKey: readAuthoredViewKey(editor),
       composing: editor.read.view.isComposing(),
       compositionPending: isEditorCompositionPending(editor),
@@ -885,6 +905,7 @@ export const readEditorViewStateFacts = (
   const wantsFocused = selectorDependenciesWantViewKind(deps, 'focused');
   const wantsReadOnly = selectorDependenciesWantViewKind(deps, 'readOnly');
   const wantsShownPreview = selectorDependenciesWantShownPreview(deps);
+  const wantsAdmission = wantsReadOnly || wantsShownPreview;
 
   if (
     !wantsAuthored &&
@@ -897,6 +918,7 @@ export const readEditorViewStateFacts = (
   }
 
   return {
+    admissionRevision: wantsAdmission ? getEditorAdmissionRevision(editor) : 0,
     authoredKey: wantsAuthored ? readAuthoredViewKey(editor) : undefined,
     composing: wantsComposing ? editor.read.view.isComposing() : false,
     compositionPending: wantsComposing
@@ -914,8 +936,17 @@ export const viewStateFactsChanged = (
   next: EditorViewStateFacts,
   deps: NormalizedSelectorDependencies
 ): boolean => {
+  const wantsReadOnly = selectorDependenciesWantViewKind(deps, 'readOnly');
+  const wantsShownPreview = selectorDependenciesWantShownPreview(deps);
+
   if (
-    selectorDependenciesWantViewKind(deps, 'readOnly') &&
+    (wantsReadOnly || wantsShownPreview) &&
+    previous.admissionRevision !== next.admissionRevision
+  ) {
+    return true;
+  }
+  if (
+    wantsReadOnly &&
     (previous.readOnly !== next.readOnly || previous.viewing !== next.viewing)
   ) {
     return true;
@@ -939,10 +970,7 @@ export const viewStateFactsChanged = (
   ) {
     return true;
   }
-  if (
-    selectorDependenciesWantShownPreview(deps) &&
-    previous.shownPreview !== next.shownPreview
-  ) {
+  if (wantsShownPreview && previous.shownPreview !== next.shownPreview) {
     return true;
   }
 

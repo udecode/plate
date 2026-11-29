@@ -102,6 +102,8 @@ export type {
   Editor,
   EditorAboveOptions,
   EditorBlockOptions,
+  EditorCan,
+  EditorCanTransaction,
   EditorCanonicalUpdateTag,
   EditorCommand,
   EditorCommandAroundHandler,

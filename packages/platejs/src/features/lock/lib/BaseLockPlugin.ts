@@ -34,6 +34,7 @@ import {
   EditorRefusalError,
   getEditorCommitSnapshot,
   getPluginContributions,
+  isEditorDryRun,
   MAIN_ROOT_KEY,
   nonWritableContent,
   nonWritableRoot,
@@ -41,6 +42,7 @@ import {
   readCommitRootIndex,
   readDocumentRootChildren,
   readShownDocument,
+  registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
   resolveLocationRoot,
   skipHistoryIfOnlyProperties,
@@ -54,6 +56,7 @@ const LOCK_ANNOUNCEMENT_TEXT =
   'This block is locked. Unlock it to make changes.';
 
 const ACTIVE_LOCK_NONCES = new Set<string>();
+const DRY_RUN_LOCK_NONCE = '__lock_dry_run__';
 let nextLockNonceId = 0;
 
 const createLockNonce = (): string => {
@@ -387,7 +390,9 @@ const getLockedRoots = (
 
   const lockedRoots = computeLockedRootsFromValue(value);
 
-  LOCK_ROOT_CACHE.set(value, lockedRoots);
+  if (!isEditorDryRun(editor)) {
+    LOCK_ROOT_CACHE.set(value, lockedRoots);
+  }
 
   return lockedRoots;
 };
@@ -645,7 +650,7 @@ export const BaseLockPlugin = definePlugin('lock', {
     );
 
     onCleanup(
-      registerEditorTransactionGuard(
+      registerEditorAdmissionCheck(
         editor,
         ({ after, before, change, commit }) => {
           if (commit.tags.includes('collaboration')) return;
@@ -692,6 +697,7 @@ export const BaseLockPlugin = definePlugin('lock', {
             }
           }
 
+          const dryRun = isEditorDryRun(editor);
           const authorized = new Set<string>();
           const authorityEntries = commit.annotations[lockAuthority.key] as
             | readonly LockAuthorityEntry[]
@@ -699,8 +705,10 @@ export const BaseLockPlugin = definePlugin('lock', {
 
           if (authorityEntries) {
             for (const entry of authorityEntries) {
-              if (ACTIVE_LOCK_NONCES.has(entry.nonce)) {
-                ACTIVE_LOCK_NONCES.delete(entry.nonce);
+              if (
+                ACTIVE_LOCK_NONCES.has(entry.nonce) ||
+                (dryRun && entry.nonce === DRY_RUN_LOCK_NONCE)
+              ) {
                 authorized.add(`${entry.root}:${entry.key}`);
               }
             }
@@ -851,9 +859,33 @@ export const BaseLockPlugin = definePlugin('lock', {
               );
             }
           });
+        }
+      )
+    );
 
-          const cachedLockedRoots =
-            beforeLockedRoots ?? LOCK_ROOT_CACHE.get(before);
+    onCleanup(
+      registerEditorTransactionGuard(
+        editor,
+        ({ after, before, change, commit }) => {
+          if (commit.tags.includes('collaboration')) return;
+          if (commit.annotations[documentReplacement.key] === true) return;
+
+          const isHistoryReplay =
+            commit.tags.includes('historic') || claimsHistoryReplay(commit);
+
+          if (change.empty && !isHistoryReplay) return;
+
+          const authorityEntries = commit.annotations[lockAuthority.key] as
+            | readonly LockAuthorityEntry[]
+            | undefined;
+
+          if (authorityEntries) {
+            for (const entry of authorityEntries) {
+              ACTIVE_LOCK_NONCES.delete(entry.nonce);
+            }
+          }
+
+          const cachedLockedRoots = LOCK_ROOT_CACHE.get(before);
 
           if (
             cachedLockedRoots &&
@@ -1187,7 +1219,9 @@ export const BaseLockPlugin = definePlugin('lock', {
 
         authorityEntries.push({
           key,
-          nonce: createLockNonce(),
+          nonce: isEditorDryRun(editor)
+            ? DRY_RUN_LOCK_NONCE
+            : createLockNonce(),
           root: tx.view.root() ?? resolveLocationRoot(editor, key),
         });
         keysToChange.push(key);

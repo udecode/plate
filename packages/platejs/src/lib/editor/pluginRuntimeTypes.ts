@@ -1,5 +1,6 @@
 import type {
   Editor as RuntimeBaseEditor,
+  EditorCommandDispatch,
   EditorSchemaContribution,
   EditorSchemaDerivedDefinition,
   EditorSchemaElement,
@@ -3090,6 +3091,41 @@ type PluginEditorUpdateOverloads<
   ): EditorUpdateResult<R>;
 };
 
+type PluginEditorCanTransaction<
+  V extends Value,
+  D,
+  S = D,
+  TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
+> = PluginEditorTransactionBuilder<V, D, S, TRuntimePlugins, TExcludedCore> & {
+  command: EditorCommandDispatch<
+    RuntimeBaseEditor<
+      V,
+      PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+    >
+  >;
+};
+
+type PluginEditorCan<
+  V extends Value,
+  D,
+  S = D,
+  TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
+> = {
+  (
+    fn: (
+      tx: PluginEditorCanTransaction<V, D, S, TRuntimePlugins, TExcludedCore>
+    ) => boolean | void
+  ): boolean;
+  command: EditorCommandDispatch<
+    RuntimeBaseEditor<
+      V,
+      PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+    >
+  >;
+};
+
 type PluginEditorUpdate<
   V extends Value,
   D,
@@ -3242,6 +3278,7 @@ export type InternalEditorWithInstalledPluginDefinitions<
       V,
       PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
     >['api'];
+  can: PluginEditorCan<V, D, S, TRuntimePlugins, TExcludedCore>;
   plugin: RuntimeBaseEditor<
     V,
     PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>

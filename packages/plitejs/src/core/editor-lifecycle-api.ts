@@ -1,5 +1,7 @@
 import type {
   AnyEditor as Editor,
+  EditorCan,
+  EditorCanTransaction,
   EditorCommand,
   EditorCoreStateView,
   EditorCoreUpdateMethods,
@@ -13,6 +15,7 @@ import type {
   EditorUpdateTransaction,
   Value,
 } from '../interfaces';
+import { getCommandRuntime } from './command-definition';
 import {
   createPluginUpdatePathProxy,
   dispatchOneShot,
@@ -573,4 +576,33 @@ export const createEditorUpdateApi = <
   const defaultFacade = createFacade() as EditorUpdate<V, TPlugins>;
 
   return defaultFacade;
+};
+
+type RunEditorCan<V extends Value, TPlugins extends readonly unknown[]> = (
+  fn: (transaction: EditorCanTransaction<V, TPlugins>) => boolean | void
+) => boolean;
+
+export const createEditorCanApi = <
+  V extends Value,
+  TPlugins extends readonly unknown[],
+>(
+  runCan: RunEditorCan<V, TPlugins>
+): EditorCan<V, TPlugins> => {
+  const can = ((
+    fn: (transaction: EditorCanTransaction<V, TPlugins>) => boolean | void
+  ): boolean => runCan(fn)) as EditorCan<V, TPlugins>;
+
+  can.command = (command: EditorCommand<unknown>, input?: unknown) => {
+    const isSelectionCommand = getCommandRuntime(command).selection;
+
+    return runCan((tx) => {
+      const applied = Reflect.apply(tx.command, tx, [command, input]);
+
+      if (!applied) return false;
+
+      return isSelectionCommand ? true : undefined;
+    });
+  };
+
+  return Object.freeze(can);
 };

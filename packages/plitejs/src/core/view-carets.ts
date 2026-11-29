@@ -1038,6 +1038,23 @@ export const discardPlacement = (editor: Editor, generation: number) => {
   }
 };
 
+export const isolatePlacementMints = <T>(editor: Editor, fn: () => T): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const previousHighest = HIGHEST_MINTED.get(owner);
+  const previousKept = KEPT.get(owner);
+  const savedKept = previousKept ? new Map(previousKept) : undefined;
+
+  try {
+    return fn();
+  } finally {
+    if (previousHighest === undefined) HIGHEST_MINTED.delete(owner);
+    else HIGHEST_MINTED.set(owner, previousHighest);
+
+    if (savedKept === undefined) KEPT.delete(owner);
+    else KEPT.set(owner, savedKept);
+  }
+};
+
 const judgePlacement = (
   owner: Editor,
   before: CaretState,

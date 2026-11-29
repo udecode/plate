@@ -1180,7 +1180,7 @@ export class ReviewLedger {
     return projection;
   }
 
-  check(value: JsonEditorValue) {
+  check(value: JsonEditorValue, commitCache = true) {
     const roots = contentRootsOf(value);
     const changed: Array<SparseNodes<unknown>> = [];
 
@@ -1194,7 +1194,9 @@ export class ReviewLedger {
     if (changed.length > 0) {
       this.marks.validateIn(value as EditorDocumentValue, changed);
     }
-    this.checked = roots;
+    if (commitCache) {
+      this.checked = roots;
+    }
   }
 
   changes(stored: JsonEditorValue) {

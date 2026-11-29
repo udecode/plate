@@ -255,6 +255,7 @@ export {
   getUpdateStartValue,
   withTransactionSpecDraftRead,
   withEditorDocumentProjection,
+  isEditorDryRun,
   isEditorPublishingCommit,
   runTrustedUpdate,
   scheduleAfterCommitNotification,
@@ -268,6 +269,7 @@ export {
   readEditorCommitHistoryEntry,
   recordEditorHistoryEffect,
   readElementPropertyWrites,
+  registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
   resolveLocationRoot,
   fingerprintEditorDocumentValue,
@@ -276,7 +278,10 @@ export {
   subscribeSharedEditorViewState,
   withEditorUpdateRootScope,
 } from '../core/public-state';
-export type { ElementPropertyWrite } from '../core/public-state';
+export type {
+  EditorAdmissionCheck,
+  ElementPropertyWrite,
+} from '../core/public-state';
 export { projectRangeInSnapshot } from '../range-projection';
 export {
   EditorRefusalError,

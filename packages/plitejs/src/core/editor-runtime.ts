@@ -13,6 +13,7 @@ import type {
 import type {
   AnyEditor as Editor,
   EditorAboveOptions,
+  EditorCanTransaction,
   EditorCommit,
   EditorCommitListener,
   EditorDirectCommandDispatch,
@@ -31,6 +32,7 @@ import type {
   EditorStateView,
   EditorStaticApi,
   EditorUpdateContext,
+  EditorUpdateTag,
   EditorUpdateTransaction,
   RootKey,
   NodeKey,
@@ -120,7 +122,17 @@ export type InternalEditorSnapshotRuntime<V extends Value = Value> = {
   getSnapshot: () => EditorSnapshot<V>;
 };
 
+export type InternalEditorCanOptions = Readonly<{
+  placement?: ViewPresentation;
+  root?: string;
+  tags?: readonly EditorUpdateTag[];
+}>;
+
 export type InternalEditorTransactionRuntime<V extends Value = Value> = {
+  can: (
+    fn: (transaction: EditorCanTransaction<V, any>) => boolean | void,
+    options?: InternalEditorCanOptions
+  ) => boolean;
   read: <T>(fn: (state: EditorStateView<V, any>) => T) => T;
   runCommand: EditorDirectCommandDispatch<Editor<V>>;
   subscribe: (listener: EditorCommitListener<V>) => () => void;

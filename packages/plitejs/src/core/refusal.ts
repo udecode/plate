@@ -1,6 +1,7 @@
 import type { AnyEditor as Editor } from '../interfaces/editor';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { notifyObservers } from './lifecycle-error';
+import { isEditorDryRun } from './owner-store';
 import { withoutUpdateTagContext } from './update-context';
 
 /**
@@ -17,6 +18,15 @@ export class EditorRefusalError extends Error {
     super(message);
     this.refusal = refusal;
   }
+}
+
+/**
+ * Thrown when a write targets a read-only editor, view, or preview mode.
+ *
+ * @internal
+ */
+export class EditorReadOnlyError extends Error {
+  override name = 'EditorReadOnlyError';
 }
 
 const LISTENERS = new WeakMap<object, Set<(refusal: unknown) => void>>();
@@ -44,6 +54,8 @@ export const subscribeEditorRefusals = (
 
 /** @internal */
 export const publishEditorRefusal = (editor: Editor, refusal: unknown) => {
+  if (isEditorDryRun(editor)) return;
+
   withoutUpdateTagContext(editor, () =>
     notifyObservers(
       editor,

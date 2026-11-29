@@ -17,6 +17,7 @@ import {
 import { isEnvelopeInput } from './core/document-shape';
 import { assertNoDocumentViewRead } from './core/document-view-read';
 import {
+  createEditorCanApi,
   createEditorReadApi,
   createEditorUpdateApi,
 } from './core/editor-lifecycle-api';
@@ -81,6 +82,7 @@ import {
   readStoredElementRevision,
   repairEditorValue,
   resolveSnapshotSelection,
+  runEditorCan,
   saveEditorSchemaDocument,
   saveEditorSchemaSelection,
   seedUniqueMaps,
@@ -709,6 +711,8 @@ const createEditorImplementation = <
   const runtimeBoundaryEditor = () => editor as unknown as Editor<V, any>;
 
   const transactionRuntime = {
+    can: (fn, canOptions) =>
+      runEditorCan(runtimeBoundaryEditor(), fn, canOptions),
     read: (fn) => readEditor(runtimeBoundaryEditor(), fn),
     runCommand: createCommandDispatch(() => editor),
     subscribe: (listener) => subscribe(editor, listener),
@@ -760,6 +764,7 @@ const createEditorImplementation = <
       readEditor(editor, (state) => state.key(target as never))
     );
   }) as EditorKeyApi;
+  const can = createEditorCanApi<V, TPlugins>((fn) => runEditorCan(editor, fn));
   const update = createEditorUpdateApi<V, TPlugins>(
     (fn, policy, outcome) =>
       updateEditor(editor, fn, { outcome, tags: policy.tags }),
@@ -783,6 +788,7 @@ const createEditorImplementation = <
   const baseEditor: Editor<V, TPlugins> = {
     api: Object.create(null) as Editor<V, TPlugins>['api'],
     anchor: anchorApi,
+    can,
     id: resolved.id ?? createEditorId(),
     plugin: undefined as unknown as Editor<V, TPlugins>['plugin'],
     key,

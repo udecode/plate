@@ -1740,6 +1740,31 @@ export const clearStagedAnchorHistory = (editor: Editor) => {
   STAGED_ANCHOR_PLACEMENTS.delete(editor);
 };
 
+export const isolateStagedAnchorHistory = <T>(
+  editor: Editor,
+  fn: () => T
+): T => {
+  const prevHistory = STAGED_ANCHOR_HISTORY.get(editor);
+  const prevPlacements = STAGED_ANCHOR_PLACEMENTS.get(editor);
+
+  STAGED_ANCHOR_HISTORY.delete(editor);
+  STAGED_ANCHOR_PLACEMENTS.delete(editor);
+  try {
+    return fn();
+  } finally {
+    if (prevHistory === undefined) {
+      STAGED_ANCHOR_HISTORY.delete(editor);
+    } else {
+      STAGED_ANCHOR_HISTORY.set(editor, prevHistory);
+    }
+    if (prevPlacements === undefined) {
+      STAGED_ANCHOR_PLACEMENTS.delete(editor);
+    } else {
+      STAGED_ANCHOR_PLACEMENTS.set(editor, prevPlacements);
+    }
+  }
+};
+
 export const prepareAnchorPublication = (
   editor: Editor,
   commit: EditorCommit,

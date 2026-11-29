@@ -29,6 +29,7 @@ import {
   readElementPropertyWrites,
   readRootEntries,
   readViewPage,
+  registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
@@ -532,15 +533,15 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       mode: string | null | typeof UNKNOWN_FILL_MODE;
       version: number;
     } = { mode: null, version: -1 };
-    let openWrite: {
-      mode: string | null;
-      switched: boolean;
-      updateId: ReturnType<typeof getActiveEditorUpdateId>;
-    } | null = null;
-    const openWriteOfThisUpdate = () =>
-      openWrite?.updateId === getActiveEditorUpdateId(editor)
-        ? openWrite
-        : null;
+    const openWrites = new WeakMap<
+      object,
+      { mode: string | null; switched: boolean }
+    >();
+    const openWriteOfThisUpdate = () => {
+      const updateId = getActiveEditorUpdateId(editor);
+
+      return updateId ? (openWrites.get(updateId) ?? null) : null;
+    };
     const fieldsIn = (nodes: readonly Descendant[]): FieldElement[] =>
       nodes.flatMap((node) => {
         if (!ElementApi.isElement(node)) return [];
@@ -656,7 +657,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
           version: getSnapshotVersion(editor),
         };
         onCleanup(
-          registerEditorTransactionGuard(
+          registerEditorAdmissionCheck(
             editor,
             ({ before, commit, effects }) => {
               const role = store.get('fillRole') ?? null;
@@ -674,6 +675,55 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                 );
               }
 
+              if (role === null || collaboration) return;
+
+              const replaces =
+                commit.annotations[documentReplacement.key] === true;
+
+              if (replaces) {
+                throw refuse(
+                  `A fill as ${JSON.stringify(role)} cannot replace the document.`
+                );
+              }
+
+              const writes =
+                claimsHistoryReplay(commit) ||
+                effects.some(({ type: effect }) => effect.persist)
+                  ? null
+                  : readElementPropertyWrites(editor, { before, commit });
+
+              if (
+                writes?.every(
+                  ({ element, modifications }) =>
+                    isField(element) &&
+                    element.role === role &&
+                    modifications.every(
+                      (modification) =>
+                        modification.key === 'value' &&
+                        (modification.type === 'unset' ||
+                          (modification.type === 'set' &&
+                            fitsField(element, modification.value)))
+                    )
+                )
+              ) {
+                return;
+              }
+
+              throw refuse(
+                `A fill as ${JSON.stringify(role)} changes only the values of that role's fields.`
+              );
+            }
+          )
+        );
+        onCleanup(
+          registerEditorTransactionGuard(
+            editor,
+            ({ before, commit, effects }) => {
+              const role = store.get('fillRole') ?? null;
+              const write = openWriteOfThisUpdate();
+              const { tags } = commit;
+              const switched =
+                write !== null && (write.switched || write.mode !== role);
               const replaces =
                 commit.annotations[documentReplacement.key] === true;
               const changesTopStep = readEditorCommitChangesHistoryTopStep(
@@ -707,51 +757,17 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                     readElementPropertyWrites(editor, { before, commit })
                   )
                 : undefined;
-              const settle =
-                writesOnlyValues === undefined
-                  ? publish
-                  : () => {
-                      publish?.();
-                      if (writesOnlyValues) {
-                        carryFieldNames(editor, from, commit.version);
-                      } else {
-                        dropFieldNames(editor, from);
-                      }
-                    };
 
-              if (role === null || collaboration) return settle;
-              if (replaces) {
-                throw refuse(
-                  `A fill as ${JSON.stringify(role)} cannot replace the document.`
-                );
-              }
-
-              const writes =
-                claimsHistoryReplay(commit) ||
-                effects.some(({ type: effect }) => effect.persist)
-                  ? null
-                  : readElementPropertyWrites(editor, { before, commit });
-
-              if (
-                writes?.every(
-                  ({ element, modifications }) =>
-                    isField(element) &&
-                    element.role === role &&
-                    modifications.every(
-                      (modification) =>
-                        modification.key === 'value' &&
-                        (modification.type === 'unset' ||
-                          (modification.type === 'set' &&
-                            fitsField(element, modification.value)))
-                    )
-                )
-              ) {
-                return settle;
-              }
-
-              throw refuse(
-                `A fill as ${JSON.stringify(role)} changes only the values of that role's fields.`
-              );
+              return writesOnlyValues === undefined
+                ? publish
+                : () => {
+                    publish?.();
+                    if (writesOnlyValues) {
+                      carryFieldNames(editor, from, commit.version);
+                    } else {
+                      dropFieldNames(editor, from);
+                    }
+                  };
             }
           )
         );
@@ -762,16 +778,16 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
           query: { type },
           correct: ({ tx }) => {
             const mode = store.get('fillRole') ?? null;
-            const write = openWriteOfThisUpdate();
+            const updateId = getActiveEditorUpdateId(editor);
+            const write = updateId ? (openWrites.get(updateId) ?? null) : null;
 
             if (write) {
               write.switched ||= write.mode !== mode;
-            } else {
-              openWrite = {
+            } else if (updateId) {
+              openWrites.set(updateId, {
                 mode,
                 switched: false,
-                updateId: getActiveEditorUpdateId(editor),
-              };
+              });
             }
             if (
               mode !== topStep.mode &&

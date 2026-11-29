@@ -4,6 +4,7 @@ import type {
 } from '../interfaces/editor';
 import type { Point } from '../interfaces/point';
 import { getEditorRuntimeOwner } from './editor-runtime';
+import { isEditorDryRun } from './owner-store';
 import {
   countingPlacements,
   getPlacementCount,
@@ -71,7 +72,9 @@ export const takeCompositionStamp = (editor: Editor) => {
   const owner = getEditorRuntimeOwner(editor);
   const stamp = PENDING.get(owner) ?? null;
 
-  PENDING.delete(owner);
+  if (!isEditorDryRun(owner)) {
+    PENDING.delete(owner);
+  }
 
   return stamp;
 };

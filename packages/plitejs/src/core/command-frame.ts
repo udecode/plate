@@ -73,6 +73,7 @@ import { combineHistoryGroupingIntent } from './native-grouping-input';
 import {
   assertStagedPluginReconfigurationCompatible,
   getOwnerStore,
+  isEditorDryRun,
   mergeStagedPluginReconfiguration,
   peekOwnerStore,
 } from './owner-store';
@@ -441,14 +442,15 @@ const frameIndexOf = (
   storedIndex: () => SnapshotIndex
 ) => {
   const carried = projected.carried?.get(rootName);
+  const dryRun = isEditorDryRun(editor);
   const store = getOwnerStore(editor);
   let indexes = store.lastFrameIndexes;
 
-  if (!indexes) {
+  if (!indexes && !dryRun) {
     indexes = new Map();
     store.lastFrameIndexes = indexes;
   }
-  const last = indexes.get(rootName);
+  const last = indexes?.get(rootName);
   const root = valueRootIndex(projected.value, rootName);
   // A block the projection shows away from its stored place is deleted and
   // inserted by the change, so its stored key goes on its projected node,
@@ -491,7 +493,9 @@ const frameIndexOf = (
             'proposed'
           );
 
-  indexes.set(rootName, { index, root });
+  if (!dryRun) {
+    indexes?.set(rootName, { index, root });
+  }
 
   return index;
 };
@@ -1776,11 +1780,11 @@ export const runInEditorCommandFrame = (
       storedToWritten,
       typed: typedAfter,
     });
-    if (recorded.historyBoundary) {
+    if (recorded.historyBoundary && !isEditorDryRun(editor)) {
       markUpdateIsolatesHistory(getActiveEditorUpdateId(editor));
     }
     outer.changed = true;
-    if (written) {
+    if (written && !isEditorDryRun(editor)) {
       document.recorded?.({
         ...written,
         projection: projected,

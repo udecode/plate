@@ -5,7 +5,11 @@ import {
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { notifyObservers } from '../core/lifecycle-error';
 import { definePlugin } from '../core/plugin';
-import { registerEditorTransactionGuard } from '../core/public-state';
+import {
+  notifyEditorAdmissionChange,
+  registerEditorAdmissionCheck,
+} from '../core/public-state';
+import { EditorRefusalError } from '../core/refusal';
 import { bindSharedRoom } from '../core/shared-room';
 import { refuseWritePolicy } from '../core/view-presentation';
 import { isProposeOnlyView } from '../editor-runtime-view';
@@ -357,11 +361,17 @@ export const sync = (options: SyncPluginOptions) => {
       let opening = true;
       let restoringOutbox = false;
       let pendingOpen: Promise<void> = Promise.resolve();
-      const unregisterOpeningGuard = registerEditorTransactionGuard(
+      const setOpening = (next: boolean) => {
+        if (opening === next) return;
+        opening = next;
+        notifyEditorAdmissionChange(owner);
+      };
+      const unregisterOpeningCheck = registerEditorAdmissionCheck(
         editor,
         ({ change }) => {
           if (opening && !change.empty && !restoringOutbox) {
-            throw new Error(
+            throw new EditorRefusalError(
+              { reason: 'sync-opening' },
               'Sync session is still opening; wait for initialization before editing.'
             );
           }
@@ -373,7 +383,7 @@ export const sync = (options: SyncPluginOptions) => {
       // open spurious connections or claim outbox locks.
       acquire(() => {
         let released = false;
-        opening = true;
+        setOpening(true);
 
         const actor = resolveActor(editor, options.actor);
         const persistence = resolveSyncPersistence(options.persistence);
@@ -397,7 +407,7 @@ export const sync = (options: SyncPluginOptions) => {
               isCancelled: () => released,
               locks,
               onReady: () => {
-                if (!released) opening = false;
+                if (!released) setOpening(false);
               },
               reopen,
               room: options.room,
@@ -422,7 +432,7 @@ export const sync = (options: SyncPluginOptions) => {
             }
 
             client = openedClient;
-            opening = false;
+            setOpening(false);
 
             stopClientSub = openedClient.subscribe(syncSnapshots);
             stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
@@ -445,7 +455,7 @@ export const sync = (options: SyncPluginOptions) => {
           })
           .catch((error: unknown) => {
             if (released || error instanceof SyncOpenCancelledError) return;
-            opening = false;
+            setOpening(false);
             cachedStatus = Object.freeze({
               ...cachedStatus,
               connection: 'offline',
@@ -458,7 +468,7 @@ export const sync = (options: SyncPluginOptions) => {
 
         return () => {
           released = true;
-          opening = true;
+          setOpening(true);
           stopClientSub?.();
           stopClientSub = null;
           stopCursorsSub?.();
@@ -494,8 +504,8 @@ export const sync = (options: SyncPluginOptions) => {
       });
 
       onCleanup(() => {
-        opening = false;
-        unregisterOpeningGuard();
+        setOpening(false);
+        unregisterOpeningCheck();
         controllers.delete(owner);
         boundSchemas.delete(owner);
         if (ACTIVE_CONTROLLERS.get(owner) === controller) {

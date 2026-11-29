@@ -2034,6 +2034,11 @@ export type EditorCoreStateView<
   view: EditorStateViewApi;
 };
 
+type EditorStateTransactionBuilder<
+  V extends Value,
+  TPlugins extends readonly unknown[],
+> = 0 extends 1 & V ? any : EditorTransactionSpecBuilder<V, TPlugins>;
+
 export type EditorStateView<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
@@ -2045,12 +2050,12 @@ export type EditorStateView<
      * state. An empty spec represents an intentionally handled no-op.
      */
     transaction: ((
-      fn: (transaction: EditorTransactionSpecBuilder<V, TPlugins>) => void
+      fn: (transaction: EditorStateTransactionBuilder<V, TPlugins>) => void
     ) => TransactionSpec) & {
       /** Continue building from a delegated spec without publishing either step. */
       extend: (
         base: TransactionSpec,
-        fn: (transaction: EditorTransactionSpecBuilder<V, TPlugins>) => void
+        fn: (transaction: EditorStateTransactionBuilder<V, TPlugins>) => void
       ) => TransactionSpec;
     };
   };
@@ -2129,6 +2134,38 @@ export type EditorTransactionSpecBuilder<
   }> &
   PluginUpdateMethods<EditorInstalledTransactionGroups<V, TPlugins>> &
   EditorSelectionCapability<EditorSelection>;
+
+/** Dry-run transaction builder available inside `editor.can(fn)`. */
+export type EditorCanTransaction<
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+> = EditorTransactionSpecBuilder<V, TPlugins> & {
+  /** Dispatch a typed semantic command inside this dry-run check. */
+  command: EditorCommandDispatch<BaseEditor<V, TPlugins>>;
+};
+
+type EditorCanCallbackTransaction<
+  V extends Value,
+  TPlugins extends readonly unknown[],
+> = 0 extends 1 & V ? any : EditorCanTransaction<V, TPlugins>;
+
+/**
+ * Read-safe, side-effect-free transaction and command preflight API.
+ *
+ * Tests whether a transaction callback or semantic command would be admitted
+ * against the current editor state without mutating document state, caches, or
+ * listeners.
+ */
+export type EditorCan<
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+> = {
+  (
+    fn: (tx: EditorCanCallbackTransaction<V, TPlugins>) => boolean | void
+  ): boolean;
+  /** Check whether a typed semantic command would be admitted against the current editor state. */
+  command: EditorCommandDispatch<BaseEditor<V, TPlugins>>;
+};
 
 export type EditorReadMethods<
   V extends Value = Value,
@@ -2363,6 +2400,8 @@ export interface BaseEditor<
   api: Readonly<EditorCoreApiGroups & EditorInstalledApiGroups<TPlugins>>;
   /** Create a live location that rebases across document changes. */
   anchor: EditorAnchorApi;
+  /** Check whether a transaction callback or semantic command would be admitted without mutating state. */
+  can: EditorCan<V, TPlugins>;
   /** Stable logical identity for this editor instance. */
   id: string;
   plugin: <const TPlugin extends PluginReference>(

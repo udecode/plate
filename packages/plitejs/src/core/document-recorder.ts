@@ -192,6 +192,7 @@ const DRAFT_GUARDS = new WeakMap<
   object,
   Record<EditorDraftGuardPhase, Set<DraftGuard>> & {
     transaction: Set<() => void>;
+    transactionGuards: Set<DraftGuard>;
   }
 >();
 
@@ -281,10 +282,12 @@ export const registerEditorDraftGuard = (
     plain: new Set<DraftGuard>(),
     recorded: new Set<DraftGuard>(),
     transaction: new Set<() => void>(),
+    transactionGuards: new Set<DraftGuard>(),
   };
   const release = () => {
     guards[phase].delete(guard);
     guards.transaction.delete(release);
+    guards.transactionGuards.delete(guard);
     if (
       guards.plain.size === 0 &&
       guards.recorded.size === 0 &&
@@ -295,7 +298,10 @@ export const registerEditorDraftGuard = (
   };
 
   guards[phase].add(guard);
-  if (lifetime === 'transaction') guards.transaction.add(release);
+  if (lifetime === 'transaction') {
+    guards.transaction.add(release);
+    guards.transactionGuards.add(guard);
+  }
   DRAFT_GUARDS.set(owner, guards);
 
   return release;
@@ -306,6 +312,59 @@ const REFUSALS_IGNORED = new WeakSet<Editor>();
 /** @internal */
 export const ignoreEditorDraftGuardRefusals = (editor: Editor) => {
   REFUSALS_IGNORED.add(getEditorRuntimeOwner(editor));
+};
+
+/** @internal */
+export const isolateEditorTransactionDraftGuards = <T>(
+  editor: Editor,
+  fn: () => T
+): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const hadReplayOrigin = ACTIVE_REPLAY_ORIGIN.has(owner);
+  const prevReplayOrigin = ACTIVE_REPLAY_ORIGIN.get(owner);
+  const hadRefusalsIgnored = REFUSALS_IGNORED.has(owner);
+  const prevGuards = DRAFT_GUARDS.get(owner);
+
+  ACTIVE_REPLAY_ORIGIN.delete(owner);
+  REFUSALS_IGNORED.delete(owner);
+  if (prevGuards) {
+    DRAFT_GUARDS.set(owner, {
+      plain: new Set(
+        [...prevGuards.plain].filter(
+          (guard) => !prevGuards.transactionGuards.has(guard)
+        )
+      ),
+      recorded: new Set(
+        [...prevGuards.recorded].filter(
+          (guard) => !prevGuards.transactionGuards.has(guard)
+        )
+      ),
+      transaction: new Set(),
+      transactionGuards: new Set(),
+    });
+  } else {
+    DRAFT_GUARDS.delete(owner);
+  }
+
+  try {
+    return fn();
+  } finally {
+    if (hadReplayOrigin) {
+      ACTIVE_REPLAY_ORIGIN.set(owner, prevReplayOrigin ?? null);
+    } else {
+      ACTIVE_REPLAY_ORIGIN.delete(owner);
+    }
+    if (hadRefusalsIgnored) {
+      REFUSALS_IGNORED.add(owner);
+    } else {
+      REFUSALS_IGNORED.delete(owner);
+    }
+    if (prevGuards) {
+      DRAFT_GUARDS.set(owner, prevGuards);
+    } else {
+      DRAFT_GUARDS.delete(owner);
+    }
+  }
 };
 
 /** @internal */

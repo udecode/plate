@@ -33,7 +33,7 @@ import {
   hasNonWritableContributors,
   isBoundToSharedRoom,
   nonWritableContent,
-  registerEditorTransactionGuard,
+  registerEditorAdmissionCheck,
   visitDocumentChangeSections,
   withEditorUpdateRootScope,
 } from '../../../facade';
@@ -890,7 +890,7 @@ export const BaseBoardPlugin = definePlugin('board', {
       ],
       activate: ({ onCleanup }) => {
         onCleanup(
-          registerEditorTransactionGuard(editor, ({ change, commit }) => {
+          registerEditorAdmissionCheck(editor, ({ change, commit }) => {
             if (commit.tags.includes('collaboration')) return;
             if (commit.annotations[documentReplacement.key] === true) return;
             if (change.empty || !hasNonWritableContributors(editor)) return;

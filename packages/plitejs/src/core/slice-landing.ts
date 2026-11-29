@@ -293,6 +293,24 @@ export const notePasteLoss = (editor: EditorRuntimeCarrier, lossy: boolean) => {
 };
 
 /** @internal */
+export const withoutPasteLossNotes = <T>(
+  editor: EditorRuntimeCarrier,
+  fn: () => T
+): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const outer = PASTE_LOSS_NOTES.get(owner);
+
+  if (outer === undefined) return fn();
+
+  PASTE_LOSS_NOTES.delete(owner);
+  try {
+    return fn();
+  } finally {
+    PASTE_LOSS_NOTES.set(owner, outer);
+  }
+};
+
+/** @internal */
 export const captureSliceLanding = (
   editor: EditorRuntimeCarrier,
   evaluate: () => TransactionSpec | false

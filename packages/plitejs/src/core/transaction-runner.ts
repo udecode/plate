@@ -2,6 +2,7 @@ import { correctDocument } from '../editor/correct-document';
 import { node as getNode } from '../editor/node';
 import type {
   AnyEditor as Editor,
+  EditorCanTransaction,
   EditorCommit,
   EditorCommitContext,
   EditorCommitHandler,
@@ -54,6 +55,7 @@ import {
   stripLocationRoots,
 } from '../internal/root-location';
 import {
+  createSpecNodeKeyOverlay,
   deferNodeKeys,
   deferProjectionNodeKeys,
   getNodeKeyForNode,
@@ -75,6 +77,7 @@ import {
 import {
   beginAnchorTransaction,
   clearStagedAnchorHistory,
+  isolateStagedAnchorHistory,
   commitAnchorTransaction,
   enterAnchorScope,
   getAnchorStateValue,
@@ -166,6 +169,7 @@ import {
 import {
   type EditorDocumentRecorder,
   endEditorTransactionDraftGuards,
+  isolateEditorTransactionDraftGuards,
   getActiveHistoryReplayOrigin,
   getEditorDocumentRecorder,
   ignoreEditorDraftGuardRefusals,
@@ -201,6 +205,7 @@ import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   getEditorSchema,
+  type InternalEditorCanOptions,
   type InternalEditorRuntime,
   type InternalPluginPublicationEntry,
 } from './editor-runtime';
@@ -209,6 +214,7 @@ import { keepElementIds, loadElementIds } from './element-id';
 import { shouldSkipHistoryForOnlyProperties } from './history-skip';
 import { sameNamedRoots } from './identity-owner';
 import { withRenewalOff } from './landed-names';
+import { TransferRefusalError } from './landing';
 import {
   notifyObservers,
   reportEditorLifecycleError,
@@ -226,6 +232,7 @@ import {
   type ChildrenSource,
   copyDocumentState,
   documentReplacement,
+  type EditorAdmissionCheck,
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
   type EditorHistoryRuntime,
@@ -293,7 +300,11 @@ import {
   type RecordStore,
   withValueRecords,
 } from './record-store';
-import { EditorRefusalError, publishEditorRefusal } from './refusal';
+import {
+  EditorReadOnlyError,
+  EditorRefusalError,
+  publishEditorRefusal,
+} from './refusal';
 import {
   canonicalizeRootChildren,
   carriedHook,
@@ -308,7 +319,10 @@ import {
   internedUniquePropertiesOf,
   tracksPlaces,
 } from './schema-compiler';
-import { EditorNoncanonicalChangeError } from './schema-validation';
+import {
+  EditorNoncanonicalChangeError,
+  EditorSchemaValidationError,
+} from './schema-validation';
 import {
   assertSelectionSupported,
   getSelectionRange,
@@ -332,6 +346,7 @@ import {
   valueSite,
 } from './set-root';
 import { isBoundToSharedRoom } from './shared-room';
+import { withoutPasteLossNotes } from './slice-landing';
 import {
   advancePathStableSnapshotIndex,
   assertBuiltUniqueMaps,
@@ -404,6 +419,7 @@ import {
   discardPlacement,
   getCommittedCarets,
   hasBookmarksIn,
+  isolatePlacementMints,
   landCarets,
   mapBookThroughStep,
   placeInDraft,
@@ -417,6 +433,7 @@ import {
   type ViewPresentation,
 } from './view-presentation';
 import {
+  getEditorViewState,
   publishActiveCaretRoot,
   publishCaretTarget,
   selectionPositionEquals,
@@ -1052,6 +1069,34 @@ const flushPostCommitNotificationQueue = (editor: Editor) => {
 export const getEditorReadDepth = (editor: Editor) =>
   peekOwnerStore(editor)?.readDepth ?? 0;
 
+/**
+ * Register a pure admission check that runs before a draft publishes and
+ * during side-effect-free `editor.can` dry runs.
+ */
+export const registerEditorAdmissionCheck = (
+  editor: Editor,
+  check: EditorAdmissionCheck
+) => {
+  const store = getOwnerStore(editor);
+  let { admissionChecks } = store;
+
+  if (!admissionChecks) {
+    admissionChecks = new Set();
+    store.admissionChecks = admissionChecks;
+  }
+
+  admissionChecks.add(check);
+  let active = true;
+
+  return () => {
+    if (!active) return;
+
+    active = false;
+    admissionChecks.delete(check);
+    if (admissionChecks.size === 0) store.admissionChecks = undefined;
+  };
+};
+
 /** Register an internal acceptance guard that runs before a draft publishes. */
 export const registerEditorTransactionGuard = (
   editor: Editor,
@@ -1607,6 +1652,36 @@ export const runEditorDocumentRecorder = (editor: Editor) => {
     plainSteps: { steps },
     typed: getTypedMarks(editor),
   });
+};
+
+const runEditorAdmissionChecks = (
+  checks: readonly EditorAdmissionCheck[],
+  before: EditorDocumentValue,
+  after: EditorDocumentValue,
+  change: DocumentChange,
+  effects: readonly EditorEffect[],
+  commit: EditorCommit,
+  replace: boolean,
+  schema: EditorSchemaIdentity,
+  ignoreRefusals: boolean
+) => {
+  for (const check of checks) {
+    try {
+      check({
+        after,
+        before,
+        change,
+        commit,
+        effects,
+        replace,
+        schema,
+      });
+    } catch (error) {
+      if (!ignoreRefusals || !(error instanceof EditorRefusalError)) {
+        throw error;
+      }
+    }
+  }
 };
 
 const runEditorTransactionGuards = (
@@ -4845,7 +4920,8 @@ export const incrementVersion = (editor: Editor) => {
 
 const createEditorUpdateDraftContext = (
   editor: Editor,
-  placement: Placement | null
+  placement: Placement | null,
+  options?: Readonly<{ dryRun?: boolean }>
 ): TransactionSpecContext => {
   const childrenRoot = getCurrentChildrenRoot(editor);
   const previousSnapshot =
@@ -4956,6 +5032,9 @@ const createEditorUpdateDraftContext = (
     placement,
     selectionWritten: false,
     snapshot,
+    ...(options?.dryRun
+      ? { specKeyOverlay: createSpecNodeKeyOverlay(null) }
+      : {}),
   };
   const { owner } = ownerStore;
   const contexts = ownerStore.draft.specContexts;
@@ -5020,6 +5099,54 @@ const withPluginPublicationRollback = <T>(
   } catch (error) {
     publication?.rollback();
     throw error;
+  }
+};
+
+const runTransactionCorrections = (editor: Editor) => {
+  const activeChange = profileCoreDuration('transaction-active-change', () =>
+    getActiveTransactionDocumentChange(editor)
+  );
+  const changedRoots = new Set([
+    ...[...getInternalDocumentChangeEntries(activeChange)].map(
+      ([root]) => root
+    ),
+    ...activeChange.createRoots,
+  ]);
+
+  for (const root of changedRoots) {
+    if (activeChange.deleteRoots.has(root)) continue;
+
+    const correct = () => {
+      profileCoreDuration('transaction-correct', () => {
+        const framed = runInEditorCommandFrame(
+          editor,
+          (place) => {
+            const seed = {
+              change: activeChange,
+              place: (path: Path) => place.location(path),
+            };
+
+            return () => {
+              correctDocument(editor, { force: false, root, seed });
+
+              return true;
+            };
+          },
+          { ignoresSelection: true, refusesStruckTargets: false }
+        );
+
+        if (framed === null) {
+          correctDocument(editor, {
+            force: false,
+            root,
+          });
+        }
+      });
+    };
+
+    withEditorUpdateRoot(editor, root, () => {
+      withEditorUpdateRootChildren(editor, root, correct);
+    });
   }
 };
 
@@ -5108,52 +5235,7 @@ export const runEditorTransaction = <R>(
         hasDocumentChange &&
         getPluginRegistry(editor).corrections.size > 0
       ) {
-        const activeChange = profileCoreDuration(
-          'transaction-active-change',
-          () => getActiveTransactionDocumentChange(editor)
-        );
-        const changedRoots = new Set([
-          ...[...getInternalDocumentChangeEntries(activeChange)].map(
-            ([root]) => root
-          ),
-          ...activeChange.createRoots,
-        ]);
-
-        for (const root of changedRoots) {
-          if (activeChange.deleteRoots.has(root)) continue;
-
-          const correct = () => {
-            profileCoreDuration('transaction-correct', () => {
-              const framed = runInEditorCommandFrame(
-                editor,
-                (place) => {
-                  const seed = {
-                    change: activeChange,
-                    place: (path: Path) => place.location(path),
-                  };
-
-                  return () => {
-                    correctDocument(editor, { force: false, root, seed });
-
-                    return true;
-                  };
-                },
-                { ignoresSelection: true, refusesStruckTargets: false }
-              );
-
-              if (framed === null) {
-                correctDocument(editor, {
-                  force: false,
-                  root,
-                });
-              }
-            });
-          };
-
-          withEditorUpdateRoot(editor, root, () => {
-            withEditorUpdateRootChildren(editor, root, correct);
-          });
-        }
+        runTransactionCorrections(editor);
       }
 
       if (snapshot) reconcileStagedSharedFields(editor, snapshot);
@@ -5558,9 +5640,24 @@ export const runEditorTransaction = <R>(
                 commitAnchorTransaction(editor, undefined, change);
               });
             });
+            const admissionChecks = [...(store.admissionChecks ?? [])];
             const transactionGuards = [...(store.guards ?? [])];
-            const runGuards = () =>
-              runEditorTransactionGuards(
+            const schemaIdentity =
+              pluginSchemaIdentity ?? getEditorSchema(editor).identity();
+            const runGuards = () => {
+              runEditorAdmissionChecks(
+                admissionChecks,
+                beforeValue,
+                afterValue,
+                canonicalChanges,
+                snapshot.effects,
+                change,
+                snapshot.reason === 'replace',
+                schemaIdentity,
+                options.ignoreGuardRefusals === true
+              );
+
+              return runEditorTransactionGuards(
                 transactionGuards,
                 beforeValue,
                 afterValue,
@@ -5568,9 +5665,10 @@ export const runEditorTransaction = <R>(
                 snapshot.effects,
                 change,
                 snapshot.reason === 'replace',
-                pluginSchemaIdentity ?? getEditorSchema(editor).identity(),
+                schemaIdentity,
                 options.ignoreGuardRefusals === true
               );
+            };
             const publications = pluginPublication
               ? pluginPublication.withCandidateRegistry(runGuards)
               : runGuards();
@@ -5922,6 +6020,433 @@ export const runEditorTransaction = <R>(
   if (drainError) throw drainError.value;
 
   return answer;
+};
+
+const isEditorCanRefusal = (error: unknown): boolean =>
+  error instanceof EditorRefusalError ||
+  error instanceof EditorSchemaValidationError ||
+  error instanceof TransferRefusalError ||
+  error instanceof EditorReadOnlyError;
+
+const createDryRunRootSnapshot = (
+  owner: Editor,
+  afterValue: EditorDocumentValue,
+  snapshot: TransactionSnapshot,
+  draftContext: TransactionSpecContext,
+  beforeSnapshot: EditorSnapshot,
+  mainRootChanged: boolean
+): EditorSnapshot => {
+  if (!mainRootChanged) {
+    return getTransactionRunnerHost().getSelectionOnlySnapshot(
+      owner,
+      beforeSnapshot,
+      snapshot.previousVersion + 1
+    );
+  }
+
+  const selection =
+    draftContext.caret.root === MAIN_ROOT_KEY
+      ? cloneValue(draftContext.caret.selection)
+      : null;
+  const afterRoot = valueRootIndex(afterValue, MAIN_ROOT_KEY);
+  let cachedIndex = snapshot.rootIndexes.get(MAIN_ROOT_KEY);
+  const nextSnapshot: Record<string, unknown> = {
+    selection,
+    version: snapshot.previousVersion + 1,
+  };
+
+  Object.defineProperty(nextSnapshot, 'children', {
+    enumerable: true,
+    get: () => afterValue.children,
+  });
+  Object.defineProperty(nextSnapshot, 'index', {
+    enumerable: true,
+    get: () => (cachedIndex ??= snapshotIndexOf(owner, afterRoot.nodes)),
+  });
+
+  return Object.freeze(nextSnapshot) as unknown as EditorSnapshot;
+};
+
+const buildDryRunCommit = (
+  owner: Editor,
+  snapshot: TransactionSnapshot & { previousSnapshot: EditorSnapshot },
+  draftContext: TransactionSpecContext
+) => {
+  const draftValue = snapshot.builder.value as EditorDocumentValue;
+  const draftRoots = rootsOfValue(draftValue);
+  const beforeValue = Object.freeze(
+    getChangeValue(snapshot.roots, snapshot.records)
+  ) as EditorDocumentValue;
+  const afterValue = Object.freeze(
+    getChangeValue(draftRoots, getValueRecords(draftValue))
+  ) as EditorDocumentValue;
+  const canonicalChanges = snapshot.activeChange.change;
+  const { previousSnapshot } = snapshot;
+  const beforeSnapshot =
+    snapshot.childrenRoot === MAIN_ROOT_KEY
+      ? previousSnapshot
+      : getTransactionRunnerHost().getTransactionBeforeRootSnapshot(
+          owner,
+          snapshot,
+          MAIN_ROOT_KEY
+        );
+  const mainRootChanged =
+    !!getInternalDocumentRootChange(canonicalChanges, MAIN_ROOT_KEY) ||
+    canonicalChanges.createRoots.has(MAIN_ROOT_KEY) ||
+    canonicalChanges.deleteRoots.has(MAIN_ROOT_KEY);
+  const afterSnapshot = createDryRunRootSnapshot(
+    owner,
+    afterValue,
+    snapshot,
+    draftContext,
+    beforeSnapshot,
+    mainRootChanged
+  );
+  const selectionBefore = cloneValue(snapshot.selection);
+  const selectionAfter = cloneValue(draftContext.caret.selection);
+  const beforeIndexAt = (root: string) =>
+    root === MAIN_ROOT_KEY
+      ? beforeSnapshot.index
+      : Object.hasOwn(beforeValue.roots ?? {}, root)
+        ? (snapshot.baseRuntimeIndexes.get(root)?.() ??
+          snapshot.baseSnapshots.get(root)?.index)
+        : undefined;
+  const recreatedRoots =
+    snapshot.deletedRoots.size > 0
+      ? new Set(
+          [...snapshot.deletedRoots].filter((root) =>
+            Object.hasOwn(afterValue.roots ?? {}, root)
+          )
+        )
+      : undefined;
+  const schema = getCompiledEditorSchema(owner);
+  const commit = createEditorCommit(
+    {
+      after: afterSnapshot,
+      afterIndexAt: (root) =>
+        Object.hasOwn(afterValue.roots ?? {}, root)
+          ? (snapshot.rootIndexes.get(root) ??
+            snapshot.baseRuntimeIndexes.get(root)?.())
+          : undefined,
+      afterValue,
+      annotations: Object.fromEntries(
+        [...snapshot.annotations].map(([key, entry]) => [key, entry.value])
+      ),
+      before: beforeSnapshot,
+      beforeIndexAt,
+      beforeValue,
+      changes: canonicalChanges,
+      configurationChanged: false,
+      dirtyStateKeys: [...snapshot.dirtyStateKeys],
+      editor: owner,
+      effects: [...snapshot.effects],
+      groupingIntent: null,
+      recreatedRoots:
+        recreatedRoots && recreatedRoots.size > 0 ? recreatedRoots : undefined,
+      replace: snapshot.reason === 'replace',
+      schemas: {
+        after: schema,
+        before: schema,
+      },
+      selectionAfter,
+      selectionAfterRoot: draftContext.caret.root,
+      selectionBefore,
+      selectionBeforeRoot: snapshot.selectionRoot,
+      selectionChanged:
+        !selectionPositionEquals(selectionBefore, selectionAfter) ||
+        snapshot.selectionRoot !== draftContext.caret.root,
+      tags: [...snapshot.tags],
+    },
+    {
+      previousVersion: snapshot.previousVersion,
+      startedAt: 0,
+      version: snapshot.previousVersion + 1,
+    }
+  );
+
+  return {
+    afterValue,
+    beforeValue,
+    canonicalChanges,
+    commit,
+  };
+};
+
+export const runEditorCan = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  editor: Editor<V, TPlugins>,
+  fn: (transaction: EditorCanTransaction<V, TPlugins>) => boolean | void,
+  options: InternalEditorCanOptions = {}
+): boolean => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  assertEditorNotDestroyed(owner);
+  assertPluginPublicationInactive(owner);
+
+  if (getEditorViewState(editor, 'readOnly')) {
+    return false;
+  }
+
+  const store = getOwnerStore(owner);
+  const targetRoot = options.root ?? MAIN_ROOT_KEY;
+  const savedDraft = {
+    depth: store.draft.depth,
+    inCommandFrame: store.draft.inCommandFrame,
+    inDocumentReplacement: store.draft.inDocumentReplacement,
+    movingSelection: store.draft.movingSelection,
+    placements: store.draft.placements,
+    preparingCommit: store.draft.preparingCommit,
+    specContexts: store.draft.specContexts,
+    specDraftReadDepth: store.draft.specDraftReadDepth,
+  };
+  const savedAfterOpenDrafts = store.commits.afterOpenDrafts;
+  const savedAfterOpenDraftsLength = savedAfterOpenDrafts.length;
+
+  store.draft.depth = 0;
+  store.draft.inCommandFrame = false;
+  store.draft.inDocumentReplacement = false;
+  store.draft.movingSelection = false;
+  store.draft.placements = undefined;
+  store.draft.preparingCommit = false;
+  store.draft.specContexts = [];
+  store.draft.specDraftReadDepth = 0;
+  store.dryRunDepth += 1;
+  syncActiveSpecKeyOverlay(owner);
+
+  try {
+    return isolateStagedAnchorHistory(owner, () =>
+      isolateEditorTransactionDraftGuards(owner, () =>
+        isolatePlacementMints(owner, () =>
+          withoutPasteLossNotes(owner, () =>
+            withoutUpdateTagContext(owner, () =>
+              withActiveScopeFrame(
+                owner,
+                {
+                  activeChildrenRoot: targetRoot,
+                  activeReadViewWrapper: undefined,
+                  activeUpdateRoot: targetRoot,
+                  documentViewReadDepth: 0,
+                  readProjection: undefined,
+                  readProjectionRoot: undefined,
+                  readSelection: undefined,
+                  routedCallerScope: undefined,
+                  viewReadRoot: undefined,
+                },
+                () =>
+                  withUpdateTagContext(owner, options.tags ?? [], () => {
+                    const draftContext = createEditorUpdateDraftContext(
+                      owner,
+                      options.placement ?? null,
+                      { dryRun: true }
+                    );
+                    const snapshot = requireCommittedTransactionSnapshot(
+                      draftContext.snapshot
+                    );
+
+                    incrementEditorTransactionDepth(owner, 0);
+
+                    try {
+                      const tx = getTransactionRunnerHost().getUpdateView(
+                        owner
+                      ) as unknown as EditorCanTransaction<V, TPlugins>;
+                      const answer = fn(tx);
+
+                      assertSynchronousTransactionAuthorResult(answer);
+                      if (answer === false) {
+                        return false;
+                      }
+
+                      const keepReplacementAnnotation =
+                        snapshot.annotations.get(documentReplacement.key)
+                          ?.value === true;
+
+                      if (keepReplacementAnnotation) {
+                        store.draft.inDocumentReplacement = true;
+                      }
+                      try {
+                        reconcileStagedSharedFields(owner, snapshot);
+                        finalizeWithoutOrphanedRoots(owner);
+
+                        const hasDocumentChange =
+                          !snapshot.activeChange.change.empty;
+
+                        if (
+                          draftContext.changed &&
+                          !snapshot.skipCorrections &&
+                          hasDocumentChange &&
+                          getPluginRegistry(owner).corrections.size > 0
+                        ) {
+                          runTransactionCorrections(owner);
+                        }
+
+                        reconcileStagedSharedFields(owner, snapshot);
+                        finalizeWithoutOrphanedRoots(owner);
+                      } finally {
+                        if (keepReplacementAnnotation) {
+                          store.draft.inDocumentReplacement = false;
+                        }
+                      }
+
+                      snapshot.token.active = false;
+
+                      const keepBeforeCommit =
+                        snapshot.annotations.get(documentReplacement.key)
+                          ?.value === true;
+
+                      if (keepBeforeCommit) {
+                        store.draft.inDocumentReplacement = true;
+                      }
+                      try {
+                        runEditorDocumentRecorder(owner);
+                        admitTransactionDraft(owner);
+                        reconcileStagedSharedFields(owner, snapshot, {
+                          notifyTransactionListeners: false,
+                        });
+                        syncDirtySharedStateKeys(
+                          snapshot,
+                          snapshot.records,
+                          getValueRecords(snapshot.builder.value)
+                        );
+                      } finally {
+                        if (keepBeforeCommit) {
+                          store.draft.inDocumentReplacement = false;
+                        }
+                      }
+
+                      store.draft.preparingCommit = true;
+                      try {
+                        runEditorDraftGuards(
+                          owner,
+                          'recorded',
+                          snapshot.builder.value as EditorDocumentValue,
+                          undefined,
+                          {
+                            before: getChangeValue(
+                              snapshot.roots,
+                              snapshot.records
+                            ) as EditorDocumentValue,
+                            change: snapshot.builder.change,
+                            replayOrigin: getActiveHistoryReplayOrigin(owner),
+                          }
+                        );
+                      } finally {
+                        store.draft.preparingCommit = false;
+                      }
+
+                      const { speculativeCaret } = draftContext;
+
+                      if (speculativeCaret) {
+                        const hasSelectionOrDocumentMutation =
+                          !snapshot.activeChange.change.empty ||
+                          draftContext.selectionWritten ||
+                          draftContext.caret !== speculativeCaret.writtenCaret;
+                        const hasRealMutation =
+                          hasSelectionOrDocumentMutation ||
+                          snapshot.effects.length > 0 ||
+                          snapshot.annotations.size > 0 ||
+                          snapshot.pluginReconfigurations.size > 0 ||
+                          snapshot.dirtyStateKeys.size > 0;
+                        const keepSpeculativeCaret =
+                          speculativeCaret.requiresDocumentChange
+                            ? hasSelectionOrDocumentMutation
+                            : hasRealMutation;
+
+                        if (!keepSpeculativeCaret) {
+                          draftContext.caret = speculativeCaret.caret;
+                          if (!hasRealMutation) {
+                            draftContext.changed = speculativeCaret.changed;
+                          }
+                          if (speculativeCaret.hadTypedRecord) {
+                            DRAFT_TYPED_MARKS.set(
+                              draftContext,
+                              speculativeCaret.typedRecord
+                            );
+                          } else {
+                            DRAFT_TYPED_MARKS.delete(draftContext);
+                          }
+                        }
+                      }
+
+                      const changed =
+                        draftContext.changed &&
+                        hasTransactionNetChanges(owner, snapshot);
+
+                      if (answer !== true && !changed) {
+                        return false;
+                      }
+
+                      const admissionChecks = [
+                        ...(store.admissionChecks ?? []),
+                      ];
+
+                      if (admissionChecks.length > 0) {
+                        store.draft.preparingCommit = true;
+                        try {
+                          const {
+                            afterValue,
+                            beforeValue,
+                            canonicalChanges,
+                            commit,
+                          } = buildDryRunCommit(owner, snapshot, draftContext);
+
+                          runEditorAdmissionChecks(
+                            admissionChecks,
+                            beforeValue,
+                            afterValue,
+                            canonicalChanges,
+                            snapshot.effects,
+                            commit,
+                            snapshot.reason === 'replace',
+                            getEditorSchema(owner).identity(),
+                            false
+                          );
+                        } finally {
+                          store.draft.preparingCommit = false;
+                        }
+                      }
+
+                      return true;
+                    } catch (error) {
+                      if (isEditorCanRefusal(error)) {
+                        return false;
+                      }
+                      throw error;
+                    } finally {
+                      endEditorTransactionDraftGuards(owner);
+                      decrementEditorTransactionDepth(owner);
+                      clearStagedAnchorHistory(owner);
+                      for (const restore of snapshot.runtimeIndexRollbacks.values()) {
+                        restore();
+                      }
+                      disposeTransactionSpecContext(owner, draftContext);
+                    }
+                  })
+              )
+            )
+          )
+        )
+      )
+    );
+  } finally {
+    store.dryRunDepth -= 1;
+    store.draft.depth = savedDraft.depth;
+    store.draft.inCommandFrame = savedDraft.inCommandFrame;
+    store.draft.inDocumentReplacement = savedDraft.inDocumentReplacement;
+    store.draft.movingSelection = savedDraft.movingSelection;
+    store.draft.placements = savedDraft.placements;
+    store.draft.preparingCommit = savedDraft.preparingCommit;
+    store.draft.specContexts = savedDraft.specContexts;
+    store.draft.specDraftReadDepth = savedDraft.specDraftReadDepth;
+    if (store.commits.afterOpenDrafts === savedAfterOpenDrafts) {
+      store.commits.afterOpenDrafts.splice(savedAfterOpenDraftsLength);
+    } else {
+      store.commits.afterOpenDrafts = savedAfterOpenDrafts;
+      savedAfterOpenDrafts.splice(savedAfterOpenDraftsLength);
+    }
+    syncActiveSpecKeyOverlay(owner);
+  }
 };
 
 export const createRootFitTransactionSpec = (

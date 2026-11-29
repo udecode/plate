@@ -36,6 +36,7 @@ import {
   withDocumentViewRead,
 } from './core/document-view-read';
 import {
+  createEditorCanApi,
   createEditorReadApi,
   createEditorUpdateApi,
 } from './core/editor-lifecycle-api';
@@ -111,6 +112,7 @@ import {
   preserveValueRecords,
   type RecordStore,
 } from './core/record-store';
+import { EditorReadOnlyError } from './core/refusal';
 import { withElementIdMint } from './core/reserved-element-id';
 import { preserveSemanticUpdateMethod } from './core/semantic-update-method';
 import { readSyncActorElementMint } from './core/shared-room';
@@ -134,6 +136,7 @@ import {
 import type {
   AnyEditor as Editor,
   EditorAnchorApi,
+  EditorCanTransaction,
   EditorCoreStateView,
   EditorCoreUpdateTransaction,
   EditorElementEntry,
@@ -570,7 +573,7 @@ const followOf = (target: ViewPolicyTarget, root: RootKey): ViewFollow => ({
 
 const assertViewWritable = (state: ViewState) => {
   if (isViewReadOnly(state)) {
-    throw new Error('Cannot update a read-only editor view.');
+    throw new EditorReadOnlyError('Cannot update a read-only editor view.');
   }
 };
 
@@ -1907,6 +1910,53 @@ const createViewRuntime = <V extends Value>(
     above: 'root-read',
     after: 'root-read',
     before: 'root-read',
+    can: valuePolicy((fn) => {
+      if (isViewReadOnly(viewState)) return false;
+
+      const confined = isProposeOnlyPresentation(viewState.presentation);
+
+      if (confined && !hasAuthoredRuntime(editor)) {
+        throw new Error(
+          'A propose-only view requires the authored plugin to be installed.'
+        );
+      }
+
+      const runCan = () =>
+        baseRuntime.can(
+          (transaction) =>
+            fn(
+              withViewTransaction(
+                editor,
+                transaction as unknown as EditorUpdateTransaction<V, any>,
+                viewState,
+                getViewEditor
+              )
+            ),
+          {
+            placement: viewState.presentation,
+            root: viewState.root,
+            tags: confined ? ['history-skip'] : undefined,
+          }
+        );
+      const activeView = getViewEditor() ?? editor;
+      const targetRuntime = getViewEditor()
+        ? getTargetRuntime(getDefined(getViewEditor()))
+        : null;
+
+      if (targetRuntime) {
+        return withAuthoredUpdateView(editor, activeView, () =>
+          withEditorTargetRuntime(editor, targetRuntime, runCan)
+        );
+      }
+
+      if (viewState.root !== MAIN_ROOT_KEY) {
+        return withAuthoredUpdateView(editor, activeView, () =>
+          withEditorTargetRuntime(editor, null, runCan)
+        );
+      }
+
+      return withAuthoredUpdateView(editor, activeView, runCan);
+    }),
     edges: 'root-read',
     elementReadOnly: 'root-read',
     first: 'root-read',
@@ -2424,6 +2474,11 @@ export const createEditorViewRuntime = <
       return Reflect.get(target, key, receiver);
     },
   });
+  const viewCan = createEditorCanApi<V, TPlugins>((fn) =>
+    viewRuntime.can((transaction) =>
+      fn(transaction as EditorCanTransaction<V, TPlugins>)
+    )
+  );
   const viewUpdate = createEditorUpdateApi<V, TPlugins>(
     (fn, policy, outcome) => {
       assertViewWritable(viewState);
@@ -2500,6 +2555,7 @@ export const createEditorViewRuntime = <
       return pluginApis?.api ?? sourceEditor.api;
     },
     anchor: createViewAnchor,
+    can: viewCan,
     get children() {
       return viewRead.children();
     },

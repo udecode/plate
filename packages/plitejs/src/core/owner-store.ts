@@ -122,6 +122,16 @@ export type CaretTargetWatch = {
   target: CaretTarget;
 };
 
+export type EditorAdmissionCheck = (context: {
+  readonly after: EditorDocumentValue;
+  readonly before: EditorDocumentValue;
+  readonly change: DocumentChange;
+  readonly commit: EditorCommit;
+  readonly effects: readonly EditorEffect[];
+  readonly replace: boolean;
+  readonly schema: EditorSchemaIdentity;
+}) => void;
+
 export type EditorTransactionGuard = (context: {
   readonly after: EditorDocumentValue;
   readonly before: EditorDocumentValue;
@@ -420,6 +430,8 @@ export interface CommitCoordinator {
 
 export interface EditorOwnerStore {
   activeCaretRootWatch: ActiveCaretRootWatch | undefined;
+  admissionChecks: Set<EditorAdmissionCheck> | undefined;
+  admissionRevision: number;
   baseComposing: boolean;
   baseFocused: boolean;
   caretTargetWatch: CaretTargetWatch | undefined;
@@ -428,6 +440,7 @@ export interface EditorOwnerStore {
   currentChildrenRoot: string;
   documentState: Record<string, unknown> | undefined;
   readonly draft: ActiveTransactionDraft;
+  dryRunDepth: number;
   editedVersion: number;
   guards: Set<EditorTransactionGuard> | undefined;
   hasUnloadedRecords: boolean;
@@ -467,6 +480,8 @@ const OWNER_STORES = new WeakMap<Editor, EditorOwnerStore>();
 
 const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   activeCaretRootWatch: undefined,
+  admissionChecks: undefined,
+  admissionRevision: 0,
   baseComposing: false,
   baseFocused: false,
   caretTargetWatch: undefined,
@@ -490,6 +505,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
     specContexts: [],
     specDraftReadDepth: 0,
   },
+  dryRunDepth: 0,
   editedVersion: 0,
   guards: undefined,
   hasUnloadedRecords: false,
@@ -759,6 +775,10 @@ export const getEditorUpdateRoot = (editor: Editor): string =>
 
 export const isInTransaction = (editor: Editor) =>
   getEditorTransactionDepth(editor) > 0;
+
+/** @internal */
+export const isEditorDryRun = (editor: Editor): boolean =>
+  (peekOwnerStore(editor)?.dryRunDepth ?? 0) > 0;
 
 export const getEditorTransactionDepth = (editor: Editor) =>
   getTransactionSpecContext(editor)?.depth ??

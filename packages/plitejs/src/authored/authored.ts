@@ -106,6 +106,7 @@ import {
   getTransactionSnapshot,
   hasPriorDraftActivity,
   hasUnrecordedDraftSteps,
+  isEditorDryRun,
   isPresentationComposing,
   notifyPresentationViewState,
   subscribePresentationComposition,
@@ -122,6 +123,7 @@ import {
   withValueRecords,
 } from '../core/record-store';
 import {
+  EditorReadOnlyError,
   EditorRefusalError,
   publishEditorRefusal,
   subscribeEditorRefusals,
@@ -2421,7 +2423,10 @@ export const createAuthoredPlugin = (
               );
             }
 
-            const changeId = input.changeId ?? createChangeId();
+            const dryRun = isEditorDryRun(editor);
+            const changeId =
+              input.changeId ??
+              (dryRun ? '__dry_run_change__' : createChangeId());
             const value = tx.value();
             const claim =
               state.marks.authorOf(changeId) === null
@@ -2465,10 +2470,14 @@ export const createAuthoredPlugin = (
                     inc: claim.inc,
                   }
                 : {
-                    at: now(),
+                    at: dryRun ? 0 : now(),
                     changeId,
                     ...(data !== undefined ? { data } : {}),
-                    inc: decided ? createIncarnationId() : undefined,
+                    inc: decided
+                      ? dryRun
+                        ? '__dry_run_inc__'
+                        : createIncarnationId()
+                      : undefined,
                   }
             );
 
@@ -2844,7 +2853,7 @@ export const createAuthoredPlugin = (
               });
             }
           }
-          ledger.check(value);
+          ledger.check(value, !isEditorDryRun(editor));
         })
       );
       // A node's own marks decide, so live text inside a struck block reads.
@@ -2855,10 +2864,29 @@ export const createAuthoredPlugin = (
           emptiedInUpdate
         )
       );
+      const dryRunLedgers = new WeakMap<object, ReviewLedger>();
+      const dryRunLedgerFor = () => {
+        const snapshot = getTransactionSnapshot(owner);
+        const existing = snapshot ? dryRunLedgers.get(snapshot) : undefined;
+
+        if (existing) return existing;
+
+        const isolated = new ReviewLedger(
+          owner,
+          () => authoredResolveSchemaOf(editor),
+          state.marks
+        );
+
+        if (snapshot) dryRunLedgers.set(snapshot, isolated);
+
+        return isolated;
+      };
       // Commands decide on the document with every pending change accepted.
       onCleanup(
         registerEditorCommandDocument(editor, {
           recorded: (input) => {
+            if (isEditorDryRun(editor)) return;
+
             ledger.recorded(input);
 
             const check = framedLawCheck();
@@ -2880,6 +2908,9 @@ export const createAuthoredPlugin = (
               isReplay(getActiveEditorUpdateTags(editor))
             ) {
               return null;
+            }
+            if (isEditorDryRun(editor)) {
+              return dryRunLedgerFor().frame(value);
             }
 
             return ledger.frame(value);
@@ -3150,11 +3181,12 @@ export const createAuthoredPlugin = (
               : null;
           }
 
+          const dryRun = isEditorDryRun(editor);
           const update = getActiveEditorUpdateId(editor);
           const forced = update ? (state.forced.get(update) ?? null) : null;
           const viewEditor = getAuthoredUpdateView(editor);
 
-          settleWaitingView(viewEditor);
+          if (!dryRun) settleWaitingView(viewEditor);
           const updateView = viewOf(viewEditor);
           const after = input.after as JsonEditorValue;
           const contentChange = contentChangeOf(input.change);
@@ -3168,7 +3200,9 @@ export const createAuthoredPlugin = (
           const ownRegisterSteps = getV4RegisterSteps(input.change);
 
           if (updateView.preview !== undefined) {
-            throw new Error('A preview view does not take this write.');
+            throw new EditorReadOnlyError(
+              'A preview view does not take this write.'
+            );
           }
           if (
             contentChange.empty &&
@@ -3182,7 +3216,9 @@ export const createAuthoredPlugin = (
             const written = writtenNamedRoots(contentSteps);
 
             if (written.size > 0) {
-              const dropped = ledger.dropped(input.before);
+              const dropped = dryRun
+                ? dryRunLedgerFor().dropped(input.before)
+                : ledger.dropped(input.before);
 
               if ([...written].some((root) => dropped.has(root))) {
                 throw unplaced();
@@ -3272,7 +3308,7 @@ export const createAuthoredPlugin = (
                     : null);
 
               if (refusal) {
-                if (update) state.refused.set(update, refusal);
+                if (update && !dryRun) state.refused.set(update, refusal);
                 throw new EditorRefusalError(refusal, refusal.message);
               }
             }
@@ -3295,16 +3331,30 @@ export const createAuthoredPlugin = (
             const selectionPosition = focusBefore
               ? positionOf(before, input.selectionBeforeRoot, focusBefore)
               : null;
-            const minting = minted.get(input.update) ?? {
-              at: forced?.at ?? now(),
-              changeId: editing ? editingChangeOf(writer) : createChangeId(),
-            };
+            const minting = dryRun
+              ? {
+                  at: forced?.at ?? 0,
+                  changeId:
+                    forced?.changeId ??
+                    (editing ? editingChangeOf(writer) : '__dry_run_change__'),
+                }
+              : (minted.get(input.update) ?? {
+                  at: forced?.at ?? now(),
+                  changeId: editing
+                    ? editingChangeOf(writer)
+                    : createChangeId(),
+                });
 
-            minted.set(input.update, minting);
+            if (!dryRun) minted.set(input.update, minting);
             const { at, changeId } = minting;
+            let dryTagIdCounter = 0;
+            const effectiveCreateTagId = dryRun
+              ? () => `__dry_tag_${(dryTagIdCounter += 1)}`
+              : createTagId;
             const dependencies = createDependencies(known, carriedIn(after));
             let commitWrite: string | undefined;
-            const commitWriteId = () => (commitWrite ??= createTagId());
+            const commitWriteId = () =>
+              (commitWrite ??= effectiveCreateTagId());
             // An Editing commit's own write lands with it.
             const landedHere = (write: string) =>
               (editing && write === commitWrite) || known.landed(write);
@@ -3331,7 +3381,7 @@ export const createAuthoredPlugin = (
                     }
                   : null,
               createRoots,
-              createTagId,
+              createTagId: effectiveCreateTagId,
               crossesUnique: (from, to) =>
                 crossesUniqueTarget(compiled, from, to),
               holdsUnique: (type, key) => holdsUniqueKey(compiled, type, key),
