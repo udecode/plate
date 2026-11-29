@@ -22,6 +22,7 @@ import {
   freezeMap as freezeImmutableMap,
   freezeSet as freezeImmutableSet,
 } from './freeze-collections';
+import { profileCoreDuration } from './profiling';
 import type { CompiledEditorSchema } from './schema-compiler';
 import {
   createSchemaContributionRegistry,
@@ -465,78 +466,98 @@ const assertNoMapConflicts = (
 const mergeRegistries = (
   configured: PluginRegistry,
   base: PluginRegistry,
-  previousSchemaContributions: EditorSchemaContributionRegistry | null = null
-): PluginRegistry => {
-  assertPluginPointIdentities([
-    ...configured.contributions.keys(),
-    ...base.contributions.keys(),
-  ]);
-  assertNoMapConflicts('effect', configured.effectTypes, base.effectTypes);
-  assertNoMapConflicts('state group', configured.stateGroups, base.stateGroups);
-  assertNoMapConflicts('state field', configured.stateFields, base.stateFields);
-  assertNoMapConflicts('transaction group', configured.txGroups, base.txGroups);
+  previousSchemaContributions: EditorSchemaContributionRegistry | null = null,
+  options: Readonly<{ incrementRevisionOnSchemaChange?: boolean }> = {}
+): PluginRegistry =>
+  profileCoreDuration('plugin-registry-merge', () => {
+    assertPluginPointIdentities([
+      ...configured.contributions.keys(),
+      ...base.contributions.keys(),
+    ]);
+    assertNoMapConflicts('effect', configured.effectTypes, base.effectTypes);
+    assertNoMapConflicts(
+      'state group',
+      configured.stateGroups,
+      base.stateGroups
+    );
+    assertNoMapConflicts(
+      'state field',
+      configured.stateFields,
+      base.stateFields
+    );
+    assertNoMapConflicts(
+      'transaction group',
+      configured.txGroups,
+      base.txGroups
+    );
 
-  const stateFieldIdentities = new Map(configured.stateFieldIdentities);
+    const stateFieldIdentities = new Map(configured.stateFieldIdentities);
 
-  base.stateFieldIdentities.forEach((field, key) => {
-    const known = stateFieldIdentities.get(key);
+    base.stateFieldIdentities.forEach((field, key) => {
+      const known = stateFieldIdentities.get(key);
 
-    if (known && known !== field) {
-      throw new Error(
-        `State field "${key}" does not match the stable descriptor identity already known by this editor.`
-      );
-    }
-    stateFieldIdentities.set(key, field);
-  });
+      if (known && known !== field) {
+        throw new Error(
+          `State field "${key}" does not match the stable descriptor identity already known by this editor.`
+        );
+      }
+      stateFieldIdentities.set(key, field);
+    });
 
-  return finalizePluginRegistry({
-    apiGroups: mergeArrayMap(configured.apiGroups, base.apiGroups),
-    commands: mergeCommandRegistries(
-      configured.commands,
-      base.commands,
-      configured.configurationRevision
-    ),
-    commitListeners: new Set([
-      ...configured.commitListeners,
-      ...base.commitListeners,
-    ]),
-    configurationRevision: configured.configurationRevision,
-    contributions: mergeArrayMap(configured.contributions, base.contributions),
-    dependencyOrder: [...configured.dependencyOrder],
-    effectTypes: new Map([...configured.effectTypes, ...base.effectTypes]),
-    plugins: new Map(configured.plugins),
-    pluginsByDescriptor: new Map(configured.pluginsByDescriptor),
-    nodeChangeListeners: new Set([
-      ...configured.nodeChangeListeners,
-      ...base.nodeChangeListeners,
-    ]),
-    corrections: new Map([...configured.corrections, ...base.corrections]),
-    reads: mergeReadRegistries(
-      configured.reads,
-      base.reads,
-      configured.configurationRevision
-    ),
-    schemaContributions: mergeSchemaContributionRegistries(
+    const schemaContributions = mergeSchemaContributionRegistries(
       configured.schemaContributions,
       base.schemaContributions,
       Math.max(configured.schemaRevision, base.schemaRevision),
-      previousSchemaContributions
-    ),
-    schemaRevision: Math.max(configured.schemaRevision, base.schemaRevision),
-    stateGroups: new Map([...configured.stateGroups, ...base.stateGroups]),
-    stateFieldIdentities,
-    stateFields: new Map([...configured.stateFields, ...base.stateFields]),
-    textChangeListeners: new Set([
-      ...configured.textChangeListeners,
-      ...base.textChangeListeners,
-    ]),
-    transactionChangeListeners: new Set([
-      ...configured.transactionChangeListeners,
-      ...base.transactionChangeListeners,
-    ]),
-    txGroups: new Map([...configured.txGroups, ...base.txGroups]),
+      previousSchemaContributions,
+      options
+    );
+
+    return finalizePluginRegistry({
+      apiGroups: mergeArrayMap(configured.apiGroups, base.apiGroups),
+      commands: mergeCommandRegistries(
+        configured.commands,
+        base.commands,
+        configured.configurationRevision
+      ),
+      commitListeners: new Set([
+        ...configured.commitListeners,
+        ...base.commitListeners,
+      ]),
+      configurationRevision: configured.configurationRevision,
+      contributions: mergeArrayMap(
+        configured.contributions,
+        base.contributions
+      ),
+      dependencyOrder: [...configured.dependencyOrder],
+      effectTypes: new Map([...configured.effectTypes, ...base.effectTypes]),
+      plugins: new Map(configured.plugins),
+      pluginsByDescriptor: new Map(configured.pluginsByDescriptor),
+      nodeChangeListeners: new Set([
+        ...configured.nodeChangeListeners,
+        ...base.nodeChangeListeners,
+      ]),
+      corrections: new Map([...configured.corrections, ...base.corrections]),
+      reads: mergeReadRegistries(
+        configured.reads,
+        base.reads,
+        configured.configurationRevision
+      ),
+      schemaContributions,
+      schemaRevision: schemaContributions.compiled.revision,
+      stateGroups: new Map([...configured.stateGroups, ...base.stateGroups]),
+      stateFieldIdentities,
+      stateFields: new Map([...configured.stateFields, ...base.stateFields]),
+      textChangeListeners: new Set([
+        ...configured.textChangeListeners,
+        ...base.textChangeListeners,
+      ]),
+      transactionChangeListeners: new Set([
+        ...configured.transactionChangeListeners,
+        ...base.transactionChangeListeners,
+      ]),
+      txGroups: new Map([...configured.txGroups, ...base.txGroups]),
+    });
   });
-};
 
 const createPluginRegistryStore = (): PluginRegistryStore => {
   const base = finalizePluginRegistry(createPluginRegistry());
@@ -696,14 +717,35 @@ export const runWithCandidatePluginRegistry = <TEditor extends Editor, TResult>(
 export const validateConfiguredPluginRegistry = <TEditor extends Editor>(
   editor: TEditor,
   registry: PluginRegistry<TEditor>,
-  previousSchemaContributions?: EditorSchemaContributionRegistry
+  previousSchemaContributions?: EditorSchemaContributionRegistry,
+  options?: Readonly<{ incrementRevisionOnSchemaChange?: boolean }>
 ) =>
   mergeRegistries(
     registry as PluginRegistry,
     getPluginRegistryStore(editor).base,
     previousSchemaContributions ??
-      getPluginRegistryStore(editor).current.schemaContributions
+      getPluginRegistryStore(editor).current.schemaContributions,
+    options
   ) as PluginRegistry<TEditor>;
+
+export const finalizeMergedPluginRegistryApiGroups = <TEditor extends Editor>(
+  editor: TEditor,
+  merged: PluginRegistry<TEditor>,
+  configured: PluginRegistry<TEditor>
+): PluginRegistry<TEditor> => {
+  if (configured.apiGroups.size === 0) {
+    return merged;
+  }
+
+  const { base } = getPluginRegistryStore(editor);
+
+  return Object.freeze({
+    ...merged,
+    apiGroups: freezeArrayMap(
+      mergeArrayMap(configured.apiGroups, base.apiGroups)
+    ),
+  });
+};
 
 export const initializeBasePluginRegistry = <TEditor extends Editor>(
   editor: TEditor,

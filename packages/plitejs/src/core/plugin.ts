@@ -79,6 +79,7 @@ import { getPluginContributionValue } from './plugin-point';
 import {
   assertCanMutatePlugins,
   createPluginRegistry,
+  finalizeMergedPluginRegistryApiGroups,
   finalizePluginRegistry,
   getConfiguredPluginRegistry,
   getPluginContributions,
@@ -1284,11 +1285,27 @@ const resolvePluginOrder = (
   return ordered;
 };
 
+const registerPluginApiSlots = <TEditor extends Editor>(
+  registry: PluginRegistry<TEditor>,
+  api: PluginApiMap | null
+) => {
+  const cleanups: Array<() => void> = [];
+
+  for (const [name, value] of Object.entries(api ?? {})) {
+    const values = Array.isArray(value) ? value : [value];
+
+    for (const innerValue of values) {
+      cleanups.push(registerApiGroupInRegistry(registry, name, innerValue));
+    }
+  }
+
+  return cleanups;
+};
+
 const registerPluginSlots = <TEditor extends Editor>(
   editor: TEditor,
   record: PluginRecord,
-  registry: PluginRegistry<TEditor>,
-  api: PluginApiMap | null = record.api
+  registry: PluginRegistry<TEditor>
 ) => {
   const { definition: plugin } = record;
   const cleanups: Array<() => void> = [];
@@ -1312,14 +1329,6 @@ const registerPluginSlots = <TEditor extends Editor>(
 
     for (const registration of slots.readMiddleware?.(readContext) ?? []) {
       cleanups.push(registerReadInRegistry(registry.reads, registration));
-    }
-
-    for (const [name, value] of Object.entries(api ?? {})) {
-      const values = Array.isArray(value) ? value : [value];
-
-      for (const innerValue of values) {
-        cleanups.push(registerApiGroupInRegistry(registry, name, innerValue));
-      }
     }
 
     for (const [sourceIndex, contribution] of (
@@ -2167,7 +2176,7 @@ const createPluginRecord = (entry: PluginEntry, order: number) =>
     stamp: (nextPluginRecordStamp += 1),
   }) satisfies PluginRecord;
 
-const getOrderedPluginRecords = (
+const resolveAndValidatePluginGraph = (
   records: ReadonlyMap<string, PluginRecord>
 ) => {
   const ordered: PluginRecord[] = [];
@@ -2177,6 +2186,13 @@ const getOrderedPluginRecords = (
 
   for (const record of records.values()) {
     for (const reference of getPluginLookupReferences(record)) {
+      const known = recordsByReference.get(reference);
+
+      if (known && known.descriptor !== record.descriptor) {
+        throw new Error(
+          `Editor plugin source reference "${reference.name}" resolves to multiple installed descriptors.`
+        );
+      }
       recordsByReference.set(reference, record);
     }
   }
@@ -2204,27 +2220,7 @@ const getOrderedPluginRecords = (
   )) {
     visit(record);
   }
-
-  return ordered;
-};
-
-const validateCompletePluginGraph = (
-  records: ReadonlyMap<string, PluginRecord>
-) => {
-  const recordsByReference = new Map<PluginReference, PluginRecord>();
-
-  for (const record of records.values()) {
-    for (const reference of getPluginLookupReferences(record)) {
-      const known = recordsByReference.get(reference);
-      if (known && known.descriptor !== record.descriptor) {
-        throw new Error(
-          `Editor plugin source reference "${reference.name}" resolves to multiple installed descriptors.`
-        );
-      }
-      recordsByReference.set(reference, record);
-    }
-  }
-  for (const record of records.values()) {
+  for (const record of ordered) {
     const { definition, descriptor } = record;
 
     for (const dependency of definition.dependencies ?? []) {
@@ -2247,6 +2243,8 @@ const validateCompletePluginGraph = (
       }
     }
   }
+
+  return ordered;
 };
 
 const samePluginRecords = (
@@ -2321,16 +2319,16 @@ const fitCandidatePublicationDocument = (
 const buildConfiguredRegistry = <TEditor extends Editor>(
   editor: TEditor,
   previousRegistry: PluginRegistry<TEditor>,
+  previousCurrentRegistry: PluginRegistry<TEditor>,
   previousRecords: ReadonlyMap<string, PluginRecord>,
-  previousSchemaRevision: number,
   nextRecords: ReadonlyMap<string, PluginRecord>,
   orderedRecords: readonly PluginRecord[],
-  resolvedApis: ReadonlyMap<string, PluginApiMap> = new Map(),
+  resolvedApis: Map<string, PluginApiMap>,
   options: PluginPublicationOptions = {}
 ) => {
   const registry = createPluginRegistry<TEditor>({
     configurationRevision: previousRegistry.configurationRevision + 1,
-    schemaRevision: previousSchemaRevision,
+    schemaRevision: previousCurrentRegistry.schemaRevision,
     stateFieldIdentities: previousRegistry.stateFieldIdentities,
   });
   const cleanups: Array<() => void> = [];
@@ -2353,14 +2351,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       }
       dependencyOrder.push(record.descriptor);
       cleanups.push(
-        ...registerPluginSlots(
-          record.editor as TEditor,
-          record,
-          registry,
-          record.definition.api === undefined
-            ? record.api
-            : (resolvedApis.get(record.descriptor.name) ?? null)
-        )
+        ...registerPluginSlots(record.editor as TEditor, record, registry)
       );
     }
     registry.dependencyOrder = dependencyOrder;
@@ -2369,194 +2360,231 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     throw error;
   }
 
-  const preview = validateConfiguredPluginRegistry(editor, registry);
+  const mergedWithoutApis = validateConfiguredPluginRegistry(
+    editor,
+    registry,
+    previousCurrentRegistry.schemaContributions,
+    { incrementRevisionOnSchemaChange: true }
+  );
   const previousIdentity =
-    getPluginRegistry(editor).schemaContributions.compiled?.identity ?? null;
-  const nextIdentity = preview.schemaContributions.compiled?.identity ?? null;
+    previousCurrentRegistry.schemaContributions.compiled?.identity ?? null;
+  const nextIdentity =
+    mergedWithoutApis.schemaContributions.compiled?.identity ?? null;
   const declarativeSchemaChanged = !areEditorSchemaIdentitiesEqual(
     previousIdentity,
     nextIdentity
   );
 
-  registry.schemaRevision =
-    previousSchemaRevision + (declarativeSchemaChanged ? 1 : 0);
+  registry.schemaRevision = mergedWithoutApis.schemaRevision;
 
-  const candidate = finalizePluginRegistry(registry);
-  const mergedCandidate = validateConfiguredPluginRegistry(editor, candidate);
-  const schema: InternalEditorSchemaApi<ValueOf<TEditor>> = createEditorSchema<
-    ValueOf<TEditor>
-  >(
-    () => editor,
-    () => mergedCandidate
-  );
-  if (
-    options.expectedSchema &&
-    !areEditorSchemaIdentitiesEqual(options.expectedSchema, schema.identity())
-  ) {
-    throw new Error(
-      `Persisted document schema ${JSON.stringify(
-        options.expectedSchema
-      )} does not match current schema ${JSON.stringify(schema.identity())}.`
-    );
-  }
-  let documentChange = DocumentChange.empty;
+  const candidateApis = new Map<PluginReference, PluginApiMap>();
 
-  if (options.validateDocument !== false) {
-    if (loadsInitialValue(options)) {
-      loadOpenedRecords(editor, mergedCandidate.schemaContributions.compiled);
-      const loaded = getEditorDocumentValue(editor);
-      const { compiled } = mergedCandidate.schemaContributions;
-      const admission = onlyDocumentAdmission(
-        getRegistryContributions(mergedCandidate, documentAdmissionPoint)
-      );
-      const repair = repairLoadedDocument(
-        admission,
-        loaded,
-        compiled,
-        loadElementIds(compiled, loaded, admission)
-      );
+  CANDIDATE_PLUGIN_APIS.set(getEditorRuntimeOwner(editor), candidateApis);
 
-      return Object.freeze({
-        configured: candidate,
-        documentChange: repair
-          ? repair.change.compose(
-              constructLoadedDocumentChange(editor, repair.value, schema)
-            )
-          : constructLoadedDocumentChange(editor, loaded, schema),
-        merged: mergedCandidate,
-        schema,
-      });
-    }
-
-    const currentDocument = getEditorDocumentValue(editor);
-    const removesPlugin = [...previousRegistry.plugins.keys()].some(
-      (name) => !registry.plugins.has(name)
-    );
-    const effectivePluginChange =
-      removesPlugin ||
-      orderedRecords.some((record) => {
-        if (getPluginCompartmentOwner(record.descriptor) !== undefined) {
-          return false;
+  try {
+    for (const record of orderedRecords) {
+      if (record.definition.api === undefined) {
+        for (const reference of getPluginLookupReferences(record)) {
+          candidateApis.set(reference, record.api ?? {});
         }
-        const previous = previousRecords.get(record.descriptor.name);
-
-        return (
-          !previous ||
-          previous.descriptor !== record.descriptor ||
-          previous.definition !== record.definition ||
-          previous.editor !== record.editor
-        );
-      });
-
-    if (!declarativeSchemaChanged) {
-      schema.assertDocument(currentDocument);
-    }
-
-    const runsMigration =
-      declarativeSchemaChanged ||
-      (Boolean(options.migrate) && effectivePluginChange);
-
-    if (runsMigration) {
-      if (
-        !declarativeSchemaChanged &&
-        options.migrate &&
-        readAuthoredView(getAuthoredUpdateView(editor))?.intent === 'propose'
-      ) {
-        throw new Error(
-          'Equal-schema plugin migration cannot run in Suggesting mode.'
-        );
+        continue;
       }
 
-      const inputDocument = options.migrate
-        ? (() => {
-            const document = Object.freeze({
-              children: currentDocument.children,
-              ...(currentDocument.roots
-                ? { roots: currentDocument.roots }
-                : {}),
-            });
-            const migrated = readDocumentRecord(
-              options.migrate({ document, next: schema }),
-              EDITOR_STRUCTURE_FIELDS,
-              rejectMigratedDocument
-            ) as EditorSchemaDocumentValue;
-
-            return {
-              children: migrated.children,
-              ...(currentDocument.meta !== undefined
-                ? { meta: currentDocument.meta }
-                : {}),
-              ...(migrated.roots !== undefined
-                ? { roots: migrated.roots }
-                : {}),
-            };
-          })()
-        : currentDocument;
-      const { compiled } = mergedCandidate.schemaContributions;
-      const admission = onlyDocumentAdmission(
-        getRegistryContributions(mergedCandidate, documentAdmissionPoint)
+      const { definition, descriptor } = record;
+      const api = resolvePluginApi(
+        definition,
+        createPluginApiFactoryContext(
+          record.editor as TEditor,
+          mergedWithoutApis
+        )
       );
-      const ids = options.initializeDocument
-        ? loadElementIds(compiled, inputDocument, admission)
-        : null;
 
-      if (options.initializeDocument && !options.migrate) {
-        const fittedDocument = ids
-          ? ids.withStandInIds(() => schema.fitDocumentRaw(inputDocument))
-          : schema.fitDocumentRaw(inputDocument);
-        const repair = repairLoadedDocument(
-          admission,
-          fittedDocument,
-          compiled,
-          ids
+      resolvedApis.set(descriptor.name, api);
+      for (const reference of getPluginLookupReferences(record)) {
+        candidateApis.set(reference, api);
+      }
+      cleanups.push(...registerPluginApiSlots(registry, api));
+    }
+
+    const candidate = finalizePluginRegistry(registry);
+    const mergedCandidate = finalizeMergedPluginRegistryApiGroups(
+      editor,
+      mergedWithoutApis,
+      candidate
+    );
+    const schema: InternalEditorSchemaApi<ValueOf<TEditor>> =
+      createEditorSchema<ValueOf<TEditor>>(
+        () => editor,
+        () => mergedCandidate
+      );
+
+    if (
+      options.expectedSchema &&
+      !areEditorSchemaIdentitiesEqual(options.expectedSchema, schema.identity())
+    ) {
+      throw new Error(
+        `Persisted document schema ${JSON.stringify(
+          options.expectedSchema
+        )} does not match current schema ${JSON.stringify(schema.identity())}.`
+      );
+    }
+    let documentChange = DocumentChange.empty;
+
+    if (options.validateDocument !== false) {
+      if (loadsInitialValue(options)) {
+        loadOpenedRecords(editor, mergedCandidate.schemaContributions.compiled);
+        const loaded = getEditorDocumentValue(editor);
+        const { compiled } = mergedCandidate.schemaContributions;
+        const admission = onlyDocumentAdmission(
+          getRegistryContributions(mergedCandidate, documentAdmissionPoint)
         );
-
-        documentChange = classifyCandidatePublicationDocument(
-          editor,
-          schema,
-          currentDocument,
-          repair ? repair.value : fittedDocument
-        ).change;
-      } else {
-        const fitted = options.migrate
-          ? classifyCandidatePublicationDocument(
-              editor,
-              schema,
-              currentDocument,
-              inputDocument
-            )
-          : fitCandidatePublicationDocument(
-              editor,
-              schema,
-              currentDocument,
-              inputDocument
-            );
-
-        if (!options.migrate && !fitted.change.empty) {
-          throw new EditorSchemaValidationError(
-            'Editor schema reconfiguration requires an explicit migration when the current document is not canonical under the candidate schema.'
-          );
-        }
-
-        // A new schema can make the document's pending changes need what a
-        // load repairs, such as spare blocks, even when its bytes still fit.
         const repair = repairLoadedDocument(
           admission,
-          fitted.document,
+          loaded,
           compiled,
-          null
+          loadElementIds(compiled, loaded, admission)
         );
 
         documentChange = repair
-          ? classifyCandidatePublicationDocument(
+          ? repair.change.compose(
+              constructLoadedDocumentChange(editor, repair.value, schema)
+            )
+          : constructLoadedDocumentChange(editor, loaded, schema);
+      } else {
+        const currentDocument = getEditorDocumentValue(editor);
+        const removesPlugin = [...previousRegistry.plugins.keys()].some(
+          (name) => !registry.plugins.has(name)
+        );
+        const effectivePluginChange =
+          removesPlugin ||
+          orderedRecords.some((record) => {
+            if (getPluginCompartmentOwner(record.descriptor) !== undefined) {
+              return false;
+            }
+            const previous = previousRecords.get(record.descriptor.name);
+
+            return (
+              !previous ||
+              previous.descriptor !== record.descriptor ||
+              previous.definition !== record.definition ||
+              previous.editor !== record.editor
+            );
+          });
+
+        if (!declarativeSchemaChanged) {
+          schema.assertDocument(currentDocument);
+        }
+
+        const runsMigration =
+          declarativeSchemaChanged ||
+          (Boolean(options.migrate) && effectivePluginChange);
+
+        if (runsMigration) {
+          if (
+            !declarativeSchemaChanged &&
+            options.migrate &&
+            readAuthoredView(getAuthoredUpdateView(editor))?.intent ===
+              'propose'
+          ) {
+            throw new Error(
+              'Equal-schema plugin migration cannot run in Suggesting mode.'
+            );
+          }
+
+          const inputDocument = options.migrate
+            ? (() => {
+                const document = Object.freeze({
+                  children: currentDocument.children,
+                  ...(currentDocument.roots
+                    ? { roots: currentDocument.roots }
+                    : {}),
+                });
+                const migrated = readDocumentRecord(
+                  options.migrate({ document, next: schema }),
+                  EDITOR_STRUCTURE_FIELDS,
+                  rejectMigratedDocument
+                ) as EditorSchemaDocumentValue;
+
+                return {
+                  children: migrated.children,
+                  ...(currentDocument.meta !== undefined
+                    ? { meta: currentDocument.meta }
+                    : {}),
+                  ...(migrated.roots !== undefined
+                    ? { roots: migrated.roots }
+                    : {}),
+                };
+              })()
+            : currentDocument;
+          const { compiled } = mergedCandidate.schemaContributions;
+          const admission = onlyDocumentAdmission(
+            getRegistryContributions(mergedCandidate, documentAdmissionPoint)
+          );
+          const ids = options.initializeDocument
+            ? loadElementIds(compiled, inputDocument, admission)
+            : null;
+
+          if (options.initializeDocument && !options.migrate) {
+            const fittedDocument = ids
+              ? ids.withStandInIds(() => schema.fitDocumentRaw(inputDocument))
+              : schema.fitDocumentRaw(inputDocument);
+            const repair = repairLoadedDocument(
+              admission,
+              fittedDocument,
+              compiled,
+              ids
+            );
+
+            documentChange = classifyCandidatePublicationDocument(
               editor,
               schema,
               currentDocument,
-              repair.value
-            ).change
-          : fitted.change;
+              repair ? repair.value : fittedDocument
+            ).change;
+          } else {
+            const fitted = options.migrate
+              ? classifyCandidatePublicationDocument(
+                  editor,
+                  schema,
+                  currentDocument,
+                  inputDocument
+                )
+              : fitCandidatePublicationDocument(
+                  editor,
+                  schema,
+                  currentDocument,
+                  inputDocument
+                );
+
+            if (!options.migrate && !fitted.change.empty) {
+              throw new EditorSchemaValidationError(
+                'Editor schema reconfiguration requires an explicit migration when the current document is not canonical under the candidate schema.'
+              );
+            }
+
+            // A new schema can make the document's pending changes need what a
+            // load repairs, such as spare blocks, even when its bytes still fit.
+            const repair = repairLoadedDocument(
+              admission,
+              fitted.document,
+              compiled,
+              null
+            );
+
+            documentChange = repair
+              ? classifyCandidatePublicationDocument(
+                  editor,
+                  schema,
+                  currentDocument,
+                  repair.value
+                ).change
+              : fitted.change;
+          }
+        }
       }
     }
+
+    validatePlugins(orderedRecords, mergedCandidate, schema);
 
     return Object.freeze({
       configured: candidate,
@@ -2564,14 +2592,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       merged: mergedCandidate,
       schema,
     });
+  } finally {
+    CANDIDATE_PLUGIN_APIS.delete(getEditorRuntimeOwner(editor));
   }
-
-  return Object.freeze({
-    configured: candidate,
-    documentChange,
-    merged: mergedCandidate,
-    schema,
-  });
 };
 
 const createPluginApiFactoryContext = <TEditor extends Editor>(
@@ -2839,76 +2862,28 @@ const prepareRecordPublication = <TEditor extends Editor>(
     throw new Error('Editor plugin candidate schema is not prepared.');
   };
   const resolvedApis = new Map<string, PluginApiMap>();
-  const orderedRecords = getOrderedPluginRecords(nextRecords);
-
-  validateCompletePluginGraph(nextRecords);
+  const orderedRecords = resolveAndValidatePluginGraph(nextRecords);
 
   runWithPluginPublicationGuard(editor, () => {
-    const declarative = [...nextRecords.values()].some(
-      ({ definition }) => definition.api !== undefined
-    )
-      ? buildConfiguredRegistry(
-          editor,
-          previousRegistry,
-          previousRecords,
-          previousCurrentRegistry.schemaRevision,
-          nextRecords,
-          orderedRecords,
-          new Map(),
-          { validateDocument: false }
-        )
-      : null;
-    const candidateApis = new Map<PluginReference, PluginApiMap>();
+    const built = buildConfiguredRegistry(
+      editor,
+      previousRegistry,
+      previousCurrentRegistry,
+      previousRecords,
+      nextRecords,
+      orderedRecords,
+      resolvedApis,
+      options
+    );
 
-    CANDIDATE_PLUGIN_APIS.set(getEditorRuntimeOwner(editor), candidateApis);
+    candidate = built.configured;
+    mergedCandidate = built.merged;
+    candidateDocumentChange = built.documentChange;
+    const nextSchema: InternalEditorSchemaApi<ValueOf<TEditor>> = built.schema;
 
-    try {
-      for (const record of orderedRecords) {
-        if (record.definition.api === undefined) {
-          for (const reference of getPluginLookupReferences(record)) {
-            candidateApis.set(reference, record.api ?? {});
-          }
-          continue;
-        }
-
-        const { definition, descriptor } = record;
-        const api = resolvePluginApi(
-          definition,
-          createPluginApiFactoryContext(
-            record.editor as TEditor,
-            getDefined(declarative).merged
-          )
-        );
-
-        resolvedApis.set(descriptor.name, api);
-        for (const reference of getPluginLookupReferences(record)) {
-          candidateApis.set(reference, api);
-        }
-      }
-      const built = buildConfiguredRegistry(
-        editor,
-        previousRegistry,
-        previousRecords,
-        previousCurrentRegistry.schemaRevision,
-        nextRecords,
-        orderedRecords,
-        resolvedApis,
-        options
-      );
-
-      validatePlugins(orderedRecords, built.merged, built.schema);
-      candidate = built.configured;
-      mergedCandidate = built.merged;
-      candidateDocumentChange = built.documentChange;
-      const nextSchema: InternalEditorSchemaApi<ValueOf<TEditor>> =
-        built.schema;
-
-      validateCandidateDocument = (value) => {
-        nextSchema.assertDocument(value);
-      };
-    } finally {
-      CANDIDATE_PLUGIN_APIS.delete(getEditorRuntimeOwner(editor));
-    }
+    validateCandidateDocument = (value) => {
+      nextSchema.assertDocument(value);
+    };
   });
   const previousFactoryApis = new Map<PluginRecord, PluginApiMap | null>();
 

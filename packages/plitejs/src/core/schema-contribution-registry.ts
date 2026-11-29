@@ -4,6 +4,7 @@ import type {
 } from '../interfaces/schema';
 import { freezeMap } from './freeze-collections';
 import {
+  areEditorSchemaIdentitiesEqual,
   compileEditorSchemaContributions,
   type CompiledEditorSchema,
   createCompiledEditorSchemaDelta,
@@ -120,7 +121,8 @@ export const mergeSchemaContributionRegistries = (
   configured: EditorSchemaContributionRegistry,
   base: EditorSchemaContributionRegistry,
   revision: number,
-  previous: EditorSchemaContributionRegistry | null = null
+  previous: EditorSchemaContributionRegistry | null = null,
+  options: Readonly<{ incrementRevisionOnSchemaChange?: boolean }> = {}
 ): EditorSchemaContributionRegistry => {
   const records = new Map<string, EditorSchemaContributionRegistration>();
 
@@ -144,7 +146,7 @@ export const mergeSchemaContributionRegistries = (
       ? previous.compiled
       : getCachedSchema(declarationKey);
   const elementIdMint = previous?.compiled.elementIdMint;
-  const compiled = reusable
+  const compiledBase = reusable
     ? rebindCompiledEditorSchemaRuntimeValidations(
         reusable,
         [...records.values()],
@@ -155,6 +157,18 @@ export const mergeSchemaContributionRegistries = (
         elementIdMint,
         revision,
       });
+  const declarativeSchemaChanged =
+    options.incrementRevisionOnSchemaChange === true &&
+    !areEditorSchemaIdentitiesEqual(
+      previous?.compiled.identity ?? null,
+      compiledBase.identity
+    );
+  const compiled = declarativeSchemaChanged
+    ? Object.freeze({
+        ...compiledBase,
+        revision: revision + 1,
+      })
+    : compiledBase;
 
   cacheSchema(declarationKey, compiled);
   const delta = createCompiledEditorSchemaDelta(
