@@ -4,7 +4,7 @@ import type {
   BoardSize,
 } from '../../../features/board/lib';
 import { BOARD_GEO_DEFAULT } from '../../../features/board/lib/boardShape.internal';
-import type { BoardBox, BoardCorner } from './boardIndex.internal';
+import type { BoardBox, BoardCorner, BoardIndex } from './boardIndex.internal';
 import type { BoardGuide } from './boardSnap.internal';
 import type { BoardPlaceTool } from './boardView.internal';
 
@@ -97,6 +97,34 @@ export const setResizeTextWrap = (
   if (!autoWidth) return;
   shape.style.width = wrapping ? '100%' : 'max-content';
   shape.style.justifySelf = wrapping ? 'stretch' : 'left';
+};
+
+export const applyResizePreview = (
+  index: BoardIndex,
+  id: string,
+  placed: BoardBox,
+  drawn: BoardBox,
+  element: HTMLElement | null
+) => {
+  index.previewShape(id, placed, drawn);
+  if (element) placeShape(element, placed);
+  index.previewArrows([id], (target) => (target === id ? drawn : undefined), {
+    x: 0,
+    y: 0,
+  });
+};
+
+export const restoreResizeElement = (
+  index: BoardIndex,
+  id: string,
+  element: HTMLElement | null
+) => {
+  if (!element) return;
+  setResizeTextWrap(element, false, index.placementOf(id)?.grow === 'both');
+
+  const box = index.storedBoxOf(id);
+
+  if (box) placeShape(element, box);
 };
 
 export const drawnNoteHeight = (

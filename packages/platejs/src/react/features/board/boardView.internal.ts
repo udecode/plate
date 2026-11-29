@@ -75,6 +75,7 @@ import {
   type BoardVoice,
   createBoardVoice,
 } from './boardVoice.internal';
+import { attachBoardWindow } from './boardWindow.internal';
 
 export type { BoardArrowPath, BoardShapeLayout } from './boardIndex.internal';
 
@@ -1612,13 +1613,15 @@ export const createBoardView = (
   const fit = () => {
     const boxes = [...index.layouts()].map(({ box }) => box);
 
-    if (boxes.length === 0 || size.width === 0) return;
+    if (boxes.length === 0 || size.width === 0 || size.height === 0) return;
 
     const before = state.camera.zoom;
     const minX = Math.min(...boxes.map(({ x }) => x));
     const minY = Math.min(...boxes.map(({ y }) => y));
     const maxX = Math.max(...boxes.map(({ width, x }) => x + width));
     const maxY = Math.max(...boxes.map(({ height, y }) => y + height));
+    const midX = minX / 2 + maxX / 2;
+    const midY = minY / 2 + maxY / 2;
     const along = (from: number, to: number, whole: number, span: number) => {
       const [start, end] =
         (to - from) / (span + 2 * FIT_PADDING) >= MIN_ZOOM
@@ -1634,12 +1637,14 @@ export const createBoardView = (
     const horizontal = along(clear.left, clear.right, size.width, maxX - minX);
     const vertical = along(clear.top, clear.bottom, size.height, maxY - minY);
     const zoom = clampZoom(Math.min(1, horizontal.zoom, vertical.zoom));
+    const x = midX - horizontal.center / zoom;
+    const y = midY - vertical.center / zoom;
 
-    setCamera({
-      x: (minX + maxX) / 2 - horizontal.center / zoom,
-      y: (minY + maxY) / 2 - vertical.center / zoom,
-      zoom,
-    });
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(zoom)) {
+      return;
+    }
+
+    setCamera({ x, y, zoom });
     sayZoomFrom(before);
   };
 
@@ -2326,7 +2331,27 @@ export const createBoardView = (
 
     gestures = attachBoardGestures(host, core, keys.spaceHeld);
 
-    const detachClipboard = attachBoardClipboard(host, core);
+    const clipboard = attachBoardClipboard(host, core);
+    const activeGestures = gestures;
+    const detachWindow = attachBoardWindow({
+      cancelDrag: keys.cancelDrag,
+      host,
+      onAncestorKeyDown: keys.onAncestorKeyDown,
+      onBlur: keys.onBlur,
+      onClick: activeGestures.onClick,
+      onClipboard: clipboard.onClipboard,
+      onDoubleClick: activeGestures.onDoubleClick,
+      onKeyDown: keys.onKeyDown,
+      onKeyDownTrack: (event, target) => {
+        activeGestures.onModifierKey(event);
+        keys.onKeyDownTrack(event, target);
+      },
+      onKeyUp: (event, target) => {
+        activeGestures.onModifierKey(event);
+        keys.onKeyUp(event, target);
+      },
+      onPointerDown: keys.onPointerDown,
+    });
 
     host.addEventListener('wheel', onWheel, { passive: false });
     host.ownerDocument.addEventListener('selectionchange', onSelectionChange);
@@ -2335,6 +2360,7 @@ export const createBoardView = (
     }
 
     return () => {
+      detachWindow();
       gestures?.detach();
       gestures = null;
       cancelAnimationFrame(frame);
@@ -2362,7 +2388,7 @@ export const createBoardView = (
         host.removeEventListener(type, onFileDrag);
       }
       keys.detach();
-      detachClipboard();
+      clipboard.detach();
       pendingPictures.cancel();
     };
   };
@@ -2442,6 +2468,7 @@ export const createBoardView = (
       connected = true;
       let schema = editor.read.schema.identity();
       const unsubscribe = editor.subscribeCommit(({ changed }) => {
+        if (!changed.hasAny('snapshot')) return;
         commits += 1;
         const reshaped =
           changed.hasAny('properties') ||

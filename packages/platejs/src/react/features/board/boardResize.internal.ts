@@ -8,10 +8,12 @@ import {
   sameBox,
 } from './boardIndex.internal';
 import {
+  applyResizePreview,
   drawnNoteHeight,
   elementOf,
   placeShape,
   placedAndDrawn,
+  restoreResizeElement,
   setResizeTextWrap,
 } from './boardPreview.internal';
 import type { BoardViewCore } from './boardView.internal';
@@ -94,17 +96,7 @@ export const attachBoardResize = (host: HTMLElement, core: BoardViewCore) => {
   };
 
   const placeAtModel = (placed: Resize) => {
-    const element = elementFor(placed);
-    const box = index.storedBoxOf(placed.id);
-
-    if (element) {
-      setResizeTextWrap(
-        element,
-        false,
-        index.placementOf(placed.id)?.grow === 'both'
-      );
-      if (box) placeShape(element, box);
-    }
+    restoreResizeElement(index, placed.id, elementFor(placed));
   };
 
   const measure = (
@@ -140,14 +132,7 @@ export const attachBoardResize = (host: HTMLElement, core: BoardViewCore) => {
     drawn: BoardBox,
     element: HTMLElement | null
   ) => {
-    const { id } = shownResize;
-
-    index.previewShape(id, placed, drawn);
-    if (element) placeShape(element, placed);
-    index.previewArrows([id], (target) => (target === id ? drawn : undefined), {
-      x: 0,
-      y: 0,
-    });
+    applyResizePreview(index, shownResize.id, placed, drawn, element);
   };
 
   const clearToModel = (active: Resize) => {

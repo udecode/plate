@@ -49,7 +49,7 @@ const centerOf = (box: BoardBox): BoardPlace => ({
   y: box.y + box.height / 2,
 });
 
-const holds = (outer: BoardBox, inner: BoardBox) =>
+export const holds = (outer: BoardBox, inner: BoardBox) =>
   inner.x >= outer.x &&
   inner.x + inner.width <= outer.x + outer.width &&
   inner.y >= outer.y &&

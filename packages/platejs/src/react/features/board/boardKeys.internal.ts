@@ -25,16 +25,6 @@ import type {
 } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
 
-const dragCancels = new Set<() => boolean>();
-
-const cancelOtherDrag = (own: () => boolean) => {
-  for (const cancel of dragCancels) {
-    if (cancel !== own && cancel()) return true;
-  }
-
-  return false;
-};
-
 const TOOL_KEYS: Readonly<Record<string, BoardTool>> = {
   a: 'arrow',
   e: 'eraser',
@@ -106,6 +96,23 @@ const pickKey = (event: KeyboardEvent) =>
   !event.shiftKey &&
   (usesAppleDOMHotkeys(event) ? event.metaKey : event.ctrlKey);
 
+const letterOf = (event: KeyboardEvent): string | undefined => {
+  if (event.key.length === 1 && /^[a-z]$/i.test(event.key)) {
+    return event.key.toLowerCase();
+  }
+  if (/^Key[A-Z]$/.test(event.code)) {
+    return event.code.slice(3).toLowerCase();
+  }
+
+  return undefined;
+};
+
+const isDuplicateKey = (event: KeyboardEvent) =>
+  isHotkey('mod+d', event) ||
+  (pickKey(event) &&
+    !(usesAppleDOMHotkeys(event) ? event.ctrlKey : event.metaKey) &&
+    letterOf(event) === 'd');
+
 export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   const { index } = core;
   const connect = attachBoardConnect(host, core);
@@ -116,8 +123,6 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   const cancelDrag = () =>
     (core.interactionKind() === 'drag' || core.interactionKind() === 'draw') &&
     core.cancelInteraction();
-
-  dragCancels.add(cancelDrag);
 
   const inThisBoard = (element: Element) =>
     element.closest('[data-board]') === host;
@@ -175,7 +180,6 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
 
       if (popup && bar.contains(popup)) return false;
       if (event.repeat) return true;
-      if (cancelOtherDrag(cancelDrag)) return true;
       core.cancelInteraction();
 
       return core.focusBoard();
@@ -464,7 +468,8 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
 
   const resizeKey = (event: KeyboardEvent) => {
     const arrow = ARROWS[event.key];
-    const heldStart = event.repeat && event.key === 's' && !event.shiftKey;
+    const heldStart =
+      event.repeat && letterOf(event) === 's' && !event.shiftKey;
 
     if (!plainKey(event)) return false;
     if (event.key === 'Tab') resize.turn(event.shiftKey);
@@ -513,7 +518,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     const [shape] = selected;
 
     if (
-      event.key !== 's' ||
+      letterOf(event) !== 's' ||
       event.shiftKey ||
       !plainKey(event) ||
       selected.length !== 1 ||
@@ -555,11 +560,10 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     const ids = shapes.map((shape) => shape.id);
     const mod = event.ctrlKey || event.metaKey;
     const arrow = ARROWS[event.key];
+    const letter = !event.shiftKey ? letterOf(event) : undefined;
 
     if (event.altKey) return false;
-    if (mod && !event.shiftKey && event.key.toLowerCase() === 'a') {
-      core.select(index.entries().map((entry) => entry.key));
-    } else if (mod && event.shiftKey && arrow?.y) {
+    if (mod && event.shiftKey && arrow?.y) {
       core.commit({
         direction: arrow.y < 0 ? 'front' : 'back',
         ids,
@@ -588,10 +592,10 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
         kind: 'move',
         merge,
       });
-    } else if (event.key === 'q' && !event.shiftKey) {
+    } else if (letter === 'q') {
       if (!event.repeat) core.setToolLocked(!core.state().toolLocked);
-    } else if (TOOL_KEYS[event.key]) {
-      core.setTool(TOOL_KEYS[event.key]);
+    } else if (letter && TOOL_KEYS[letter]) {
+      core.setTool(TOOL_KEYS[letter]);
     } else if (RESTACK_KEYS[event.key]) {
       core.commit({ direction: RESTACK_KEYS[event.key], ids, kind: 'restack' });
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -613,16 +617,18 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   };
 
   const focusKey = (event: KeyboardEvent) => {
+    const letter = !event.shiftKey ? letterOf(event) : undefined;
+
     if (event.altKey || event.ctrlKey || event.metaKey) {
       return false;
     } else if (event.key === 'Enter') {
       return selectFirst();
     } else if (event.key === 'Escape') {
       stepOut(event);
-    } else if (event.key === 'q' && !event.shiftKey) {
+    } else if (letter === 'q') {
       if (!event.repeat) core.setToolLocked(!core.state().toolLocked);
-    } else if (TOOL_KEYS[event.key]) {
-      core.setTool(TOOL_KEYS[event.key]);
+    } else if (letter && TOOL_KEYS[letter]) {
+      core.setTool(TOOL_KEYS[letter]);
     } else if (
       // WebKit navigates back on Backspace outside an editable element.
       event.key !== 'Backspace' &&
@@ -660,9 +666,10 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
 
   const takes = (
     event: KeyboardEvent,
-    selected: readonly BoardShapeLayout[]
+    selected: readonly BoardShapeLayout[],
+    target: Element
   ) => {
-    const onTarget = event.target === core.focusTarget.current;
+    const onTarget = target === core.focusTarget.current;
 
     if (onTarget && historyKey(event)) return true;
     if (
@@ -688,7 +695,21 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     if ((onTarget || selected.length > 0) && arrow && pickKey(event)) {
       return pickSelection(selected, arrow);
     }
-    if ((onTarget || selected.length > 0) && isHotkey('mod+d', event)) {
+    if (
+      (onTarget || selected.length > 0) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.ctrlKey || event.metaKey) &&
+      letterOf(event) === 'a'
+    ) {
+      const entries = index.entries();
+
+      if (entries.length > 0) core.select(entries.map((entry) => entry.key));
+      else core.voice.repeatSelection();
+
+      return true;
+    }
+    if ((onTarget || selected.length > 0) && isDuplicateKey(event)) {
       duplicate(event, selected);
 
       return true;
@@ -700,7 +721,6 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   };
 
   const boardTakes = (event: KeyboardEvent, target: Element) => {
-    if (!host.contains(target)) return target.contains(host) && boardKey(event);
     if (!inThisBoard(target)) return false;
     if (event.key === 'Escape' && selectEdited()) return true;
     const modeKey = resize.active()
@@ -713,7 +733,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
       core.cancelInteraction();
     }
 
-    return takes(event, core.selectedShapes());
+    return takes(event, core.selectedShapes(), target);
   };
 
   const keyTaken = (event: KeyboardEvent, target: Element) => {
@@ -723,7 +743,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     if (
       event.key === 'Escape' &&
       !target.closest(OPEN_POPUP) &&
-      (core.cancelInteraction() || cancelOtherDrag(cancelDrag))
+      core.cancelInteraction()
     ) {
       return true;
     }
@@ -731,13 +751,13 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     return !bar && boardTakes(event, target);
   };
 
-  const holdSpace = (event: KeyboardEvent) => {
-    if (!(event.target instanceof Node) || !host.contains(event.target)) {
+  const holdSpace = (event: KeyboardEvent, rawTarget: EventTarget | null) => {
+    if (!(rawTarget instanceof Node) || !host.contains(rawTarget)) {
       spacePress = null;
     } else if (event.repeat) {
       spacePress ??= { action: null };
     } else if (
-      event.target !== core.focusTarget.current ||
+      rawTarget !== core.focusTarget.current ||
       event.shiftKey ||
       !plainKey(event)
     ) {
@@ -752,34 +772,25 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    const { target } = event;
-
-    if (isSpace(event)) holdSpace(event);
+  const onKeyDownTrack = (
+    event: KeyboardEvent,
+    rawTarget: EventTarget | null
+  ) => {
+    if (isSpace(event)) holdSpace(event, rawTarget);
     else if (spacePress) spacePress.action = null;
     if (!MODIFIER_KEYS.has(event.key) && !(event.key in ARROWS)) {
       heldNudge = null;
     }
-    if (
-      event.defaultPrevented ||
-      isImeConfirmKeyEvent(event) ||
-      !(target instanceof Element) ||
-      !keyTaken(event, target)
-    ) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
   };
 
-  const onKeyUp = (event: KeyboardEvent) => {
+  const onKeyUp = (event: KeyboardEvent, rawTarget: EventTarget | null) => {
     if (heldNudge && event.key === heldNudge.key) heldNudge = null;
     if (!isSpace(event)) return;
 
     const press = spacePress;
 
     spacePress = null;
-    if (event.target !== core.focusTarget.current) return;
+    if (rawTarget !== core.focusTarget.current) return;
     if (press?.action === 'toggle' && picking.active()) picking.toggle();
     if (press?.action === 'start' && !picking.active()) picking.start();
   };
@@ -809,23 +820,19 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     core.voice.quiet();
   };
 
-  const view = host.ownerDocument.defaultView;
-
   host.addEventListener('focusout', onFocusOut);
-  view?.addEventListener('keydown', onKeyDown, true);
-  view?.addEventListener('keyup', onKeyUp, true);
-  view?.addEventListener('pointerdown', onPointerDown, true);
-  view?.addEventListener('blur', releaseKeys);
 
   return {
+    cancelDrag,
     detach: () => {
-      dragCancels.delete(cancelDrag);
       host.removeEventListener('focusout', onFocusOut);
-      view?.removeEventListener('keydown', onKeyDown, true);
-      view?.removeEventListener('keyup', onKeyUp, true);
-      view?.removeEventListener('pointerdown', onPointerDown, true);
-      view?.removeEventListener('blur', releaseKeys);
     },
+    onAncestorKeyDown: (event: KeyboardEvent) => boardKey(event),
+    onBlur: releaseKeys,
+    onKeyDown: keyTaken,
+    onKeyDownTrack,
+    onKeyUp,
+    onPointerDown,
     spaceHeld: () => !!spacePress,
   };
 };

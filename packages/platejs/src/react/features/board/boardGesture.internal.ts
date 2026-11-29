@@ -25,8 +25,9 @@ import {
   sameBox,
   spanOf,
 } from './boardIndex.internal';
-import { arrowEndOn, BOARD_PLACE_SIZE } from './boardPick.internal';
+import { arrowEndOn, BOARD_PLACE_SIZE, holds } from './boardPick.internal';
 import {
+  applyResizePreview,
   drawGuides,
   drawnNoteHeight,
   elementOf,
@@ -40,6 +41,7 @@ import {
   previewPlaceOutline,
   previewSelectBox,
   previewStroke,
+  restoreResizeElement,
   setResizeTextWrap,
 } from './boardPreview.internal';
 import { type BoardGuide, snapMove, snapResize } from './boardSnap.internal';
@@ -183,12 +185,6 @@ const placedBox = (
     y: at.y - height / 2,
   };
 };
-
-const holds = (outer: BoardBox, inner: BoardBox) =>
-  inner.x >= outer.x &&
-  inner.y >= outer.y &&
-  inner.x + inner.width <= outer.x + outer.width &&
-  inner.y + inner.height <= outer.y + outer.height;
 
 const PRESS_PRESSURE = 0.5;
 
@@ -472,22 +468,12 @@ export const attachBoardGestures = (
       gesture.placed = placed;
       drawGuides(gesture.guides, guides, zoom);
       if (sameBox(placed, start)) {
-        setResizeTextWrap(element, false, autoWidth);
-        placeAtModel(element, id);
+        restoreResizeElement(index, id, element);
         index.clearPreview();
 
         return;
       }
-      index.previewShape(id, placed, drawn);
-      placeShape(element, placed);
-      index.previewArrows(
-        [id],
-        (target) => (target === id ? drawn : undefined),
-        {
-          x: 0,
-          y: 0,
-        }
-      );
+      applyResizePreview(index, id, placed, drawn, element);
     }
   };
 
@@ -506,12 +492,7 @@ export const attachBoardGestures = (
       }
     } else if (done.kind === 'resize') {
       done.guides.remove();
-      setResizeTextWrap(
-        done.element,
-        false,
-        index.placementOf(done.id)?.grow === 'both'
-      );
-      placeAtModel(done.element, done.id);
+      restoreResizeElement(index, done.id, done.element);
     } else if (done.kind === 'arrow') {
       done.line.ownerSVGElement?.remove();
     } else if (done.kind === 'box' || done.kind === 'place') {
@@ -545,12 +526,7 @@ export const attachBoardGestures = (
       core.voice.release();
       done.guides.remove();
       core.commit({ id: done.id, kind: 'resize', rect: done.placed });
-      setResizeTextWrap(
-        done.element,
-        false,
-        index.placementOf(done.id)?.grow === 'both'
-      );
-      placeAtModel(done.element, done.id);
+      restoreResizeElement(index, done.id, done.element);
       index.clearPreview();
 
       return;
@@ -1052,15 +1028,15 @@ export const attachBoardGestures = (
   const onLostPointerCapture = (event: PointerEvent) => {
     if (event.pointerId === clicker) clicker = undefined;
   };
-  const onClick = (event: MouseEvent) => {
+  const onClick = (event: MouseEvent, rawTarget: EventTarget | null) => {
     const swallow = swallowClick;
 
     swallowClick = false;
     if (
       !swallow ||
       !event.detail ||
-      !(event.target instanceof Node) ||
-      !host.contains(event.target)
+      !(rawTarget instanceof Node) ||
+      !host.contains(rawTarget)
     ) {
       return;
     }
@@ -1069,9 +1045,7 @@ export const attachBoardGestures = (
   };
   // Pointer capture sends the double click to the board, not the shape the
   // pointer is over, so it edits the shape the last press went down on.
-  const onDoubleClick = (event: MouseEvent) => {
-    const rawTarget = event.composedPath?.()[0] ?? event.target;
-
+  const onDoubleClick = (event: MouseEvent, rawTarget: EventTarget | null) => {
     if (
       event.button !== 0 ||
       !(rawTarget instanceof Element) ||
@@ -1129,33 +1103,27 @@ export const attachBoardGestures = (
   const onModifierKey = (event: KeyboardEvent) => {
     if (MODIFIER_KEYS.has(event.key) && takeModifiers(event)) follow();
   };
-  const view = host.ownerDocument.defaultView;
 
   host.addEventListener('pointerdown', onPointerDown, true);
-  view?.addEventListener('keydown', onModifierKey, true);
-  view?.addEventListener('keyup', onModifierKey, true);
   host.addEventListener('pointermove', onPointerMove);
   host.addEventListener('pointerup', onPointerUp);
   host.addEventListener('pointercancel', onPointerCancel);
   host.addEventListener('lostpointercapture', onLostPointerCapture);
-  view?.addEventListener('click', onClick, true);
-  view?.addEventListener('dblclick', onDoubleClick, true);
 
   return {
     detach: () => {
       cancel();
       host.removeEventListener('pointerdown', onPointerDown, true);
-      view?.removeEventListener('keydown', onModifierKey, true);
-      view?.removeEventListener('keyup', onModifierKey, true);
       host.removeEventListener('pointermove', onPointerMove);
       host.removeEventListener('pointerup', onPointerUp);
       host.removeEventListener('pointercancel', onPointerCancel);
       host.removeEventListener('lostpointercapture', onLostPointerCapture);
-      view?.removeEventListener('click', onClick, true);
-      view?.removeEventListener('dblclick', onDoubleClick, true);
     },
     /** Redraw the gesture's preview after the camera or the shapes moved. */
     follow,
+    onClick,
+    onDoubleClick,
+    onModifierKey,
     /** End a gesture that would write once the view can no longer write. */
     refuseWrites: () => {
       if (

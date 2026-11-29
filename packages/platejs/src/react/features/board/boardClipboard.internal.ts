@@ -19,17 +19,17 @@ export const attachBoardClipboard = (
   // no DOM range, and Chromium and Firefox fire them at the start of a
   // document range that focus left for the board. The focused element names
   // the view they are for.
-  const clipboardTarget = (event: ClipboardEvent) => {
+  const clipboardTarget = (rawTarget: EventTarget | null) => {
     const active = activeElementOf(host);
 
     return active !== core.focusTarget.current &&
-      editor.api.dom.hasEditableTarget(event.target)
-      ? event.target
+      editor.api.dom.hasEditableTarget(rawTarget)
+      ? rawTarget
       : active;
   };
-  const onCopy = (event: ClipboardEvent) => {
+  const onCopy = (event: ClipboardEvent, rawTarget: EventTarget | null) => {
     if (
-      clipboardTarget(event) !== core.focusTarget.current ||
+      clipboardTarget(rawTarget) !== core.focusTarget.current ||
       !event.clipboardData ||
       core.selectedShapes().length === 0
     ) {
@@ -39,9 +39,9 @@ export const attachBoardClipboard = (
     event.stopPropagation();
     editor.api.dom.clipboard.writeSelection(event.clipboardData);
   };
-  const onCut = (event: ClipboardEvent) => {
+  const onCut = (event: ClipboardEvent, rawTarget: EventTarget | null) => {
     const shapes = core.selectedShapes();
-    const target = clipboardTarget(event);
+    const target = clipboardTarget(rawTarget);
 
     if (target === core.focusTarget.current && shapes.length === 0) {
       event.preventDefault();
@@ -98,8 +98,8 @@ export const attachBoardClipboard = (
       ? pictures
       : undefined;
   };
-  const onPaste = (event: ClipboardEvent) => {
-    const target = clipboardTarget(event);
+  const onPaste = (event: ClipboardEvent, rawTarget: EventTarget | null) => {
+    const target = clipboardTarget(rawTarget);
     const onTarget = !!target && target === core.focusTarget.current;
     const onBoard =
       onTarget ||
@@ -156,20 +156,24 @@ export const attachBoardClipboard = (
   const onPointerLeave = () => {
     hover = null;
   };
-  const view = host.ownerDocument.defaultView;
 
   host.addEventListener('pointermove', onPointerMove);
   host.addEventListener('pointerleave', onPointerLeave);
-  view?.addEventListener('copy', onCopy, true);
-  view?.addEventListener('cut', onCut, true);
-  view?.addEventListener('paste', onPaste, true);
 
-  return () => {
-    hover = null;
-    host.removeEventListener('pointermove', onPointerMove);
-    host.removeEventListener('pointerleave', onPointerLeave);
-    view?.removeEventListener('copy', onCopy, true);
-    view?.removeEventListener('cut', onCut, true);
-    view?.removeEventListener('paste', onPaste, true);
+  return {
+    detach: () => {
+      hover = null;
+      host.removeEventListener('pointermove', onPointerMove);
+      host.removeEventListener('pointerleave', onPointerLeave);
+    },
+    onClipboard: (
+      kind: 'copy' | 'cut' | 'paste',
+      event: ClipboardEvent,
+      rawTarget: EventTarget | null
+    ) => {
+      if (kind === 'copy') onCopy(event, rawTarget);
+      else if (kind === 'cut') onCut(event, rawTarget);
+      else onPaste(event, rawTarget);
+    },
   };
 };

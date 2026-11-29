@@ -318,17 +318,21 @@ export const placeShapeCopies = (
     })
   );
   const firsts = copies.flatMap((copied) => pointsOf(copied).slice(0, 1));
+  const maxSteps = board.length + 1;
   let step = 0;
 
   while (
-    firsts.some(({ x, y }) =>
-      taken.has(
-        JSON.stringify({
-          x: x + step * BOARD_COPY_OFFSET,
-          y: y + step * BOARD_COPY_OFFSET,
-        })
-      )
-    )
+    step < maxSteps &&
+    firsts.some(({ x, y }) => {
+      const nextX = x + step * BOARD_COPY_OFFSET;
+      const nextY = y + step * BOARD_COPY_OFFSET;
+
+      return (
+        Number.isFinite(nextX) &&
+        Number.isFinite(nextY) &&
+        taken.has(JSON.stringify({ x: nextX, y: nextY }))
+      );
+    })
   ) {
     step += 1;
   }
