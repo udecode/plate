@@ -1686,13 +1686,6 @@ const pliteExampleHistory = {
             historyName = specifier.local.name;
           }
           if (
-            node.source.value === 'plitejs/pagination/react' &&
-            imported === 'PagedEditorContent'
-          ) {
-            editables.add(specifier.local.name);
-            continue;
-          }
-          if (
             node.source.value === 'plitejs/react/virtualized' &&
             imported === 'VirtualizedEditorContent'
           ) {
@@ -1715,8 +1708,6 @@ const pliteExampleHistory = {
             node.name.property.type === 'JSXIdentifier' &&
             ((reactNamespaces.has(node.name.object.name) &&
               node.name.property.name === 'EditorContent') ||
-              (paginationNamespaces.has(node.name.object.name) &&
-                node.name.property.name === 'PagedEditorContent') ||
               (virtualizedNamespaces.has(node.name.object.name) &&
                 node.name.property.name === 'VirtualizedEditorContent')));
         if (!isEditableElement) {

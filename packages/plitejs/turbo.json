@@ -1017,14 +1017,10 @@
     "test:partition:pagination": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
         "source-hash:partition:core",
-        "source-hash:partition:dom",
-        "source-hash:partition:history",
         "source-hash:partition:pagination",
         "source-hash:partition:react",
-        "source-hash:partition:testing",
-        "source-hash:partition:yjs"
+        "source-hash:partition:testing"
       ],
       "inputs": [
         "src/pagination/**",
@@ -1047,9 +1043,6 @@
         "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
         "$TURBO_ROOT$/tooling/config/withoutUnaskedIds.ts",
         "$TURBO_ROOT$/tsconfig.json",
-        "test/support/pretext-canvas.ts",
-        "test/yjs/support/collaboration.ts",
-        "test/yjs/support/provider.ts",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
         "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",

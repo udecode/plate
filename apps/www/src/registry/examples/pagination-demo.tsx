@@ -1,20 +1,14 @@
 'use client';
 
-import { BaseHeadingPlugin, NodeApi, type Element, type Path } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import type { PagePreset } from 'platejs/pagination';
 import {
-  createPretextPageLayoutEngine,
-  type NodeFragmentationProvider,
-  type PageLayoutTypography,
-} from 'platejs/pagination';
-import {
-  PagedEditorContent,
-  type PagedEditorContentRenderPageProps,
+  PaginationContent,
+  PaginationPlugin,
   usePageLayout,
 } from 'platejs/pagination/react';
-import { EditorRoot, LinkPlugin, useCreateEditor } from 'platejs/react';
-import { BaseTablePlugin } from 'platejs/table';
+import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -23,27 +17,13 @@ import { CalloutKit } from '@/registry/components/editor/callout';
 import { createCommentValue } from '@/registry/components/editor/comment';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import { DndKit } from '@/registry/components/editor/dnd';
+import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
 import { TableKit } from '@/registry/components/editor/table';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 const PAGINATION_USERS = { ada: { id: 'ada', name: 'Ada' } };
-
-const plugins = [
-  ...BasicBlocksKit,
-  ...BasicMarksKit,
-  ...ListKit,
-  ...CalloutKit,
-  ...TableKit,
-  ...DndKit,
-  ...LinkKit,
-  ...DiscussionKit,
-];
-
-// The registry table renders 48 px rows inside 40 px of block padding.
-const TABLE_ROW_HEIGHT = 48;
-const TABLE_PADDING = 40;
 
 const paragraph = (text: string) => ({
   children: [{ text }],
@@ -60,14 +40,14 @@ const value = [
   { children: [{ text: 'Paged documents' }], level: 1, type: 'heading' },
   {
     children: [
-      { text: 'Every Plate plugin renders on pages: ' },
+      { text: 'Every Plate plugin renders natively on pages: ' },
       { bold: true, text: 'bold marks' },
       { text: ', ' },
       { highlight: true, text: 'highlighted words' },
       { text: ' and ' },
       { code: true, text: 'inline code' },
       {
-        text: ' keep their paint on lines you are not editing, while the page view measures every line with the same fonts the editor draws with. Read the ',
+        text: ' keep normal browser typography, selection, and editing with zero JS font mirrors. Read the ',
       },
       {
         children: [{ text: 'pagination guide' }],
@@ -78,9 +58,41 @@ const value = [
     ],
     type: 'paragraph',
   },
+  {
+    children: [
+      {
+        text: 'Switch between Pageless and Paged mode in the toolbar without unmounting the editor or losing your caret.',
+      },
+    ],
+    icon: '💡',
+    type: 'callout',
+  },
+  {
+    checked: true,
+    children: [{ text: 'Checkboxes stay clickable right beside their text' }],
+    indent: 1,
+    listId: 'pagination-tasks',
+    listType: 'task',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      { text: 'Indented lists align natively without overlapping markers' },
+    ],
+    indent: 2,
+    listId: 'pagination-bullets',
+    listType: 'bulleted',
+    type: 'paragraph',
+  },
+  {
+    children: [
+      { text: 'Blockquotes keep their border, padding, and normal selection.' },
+    ],
+    type: 'blockquote',
+  },
   { children: [{ text: 'Tables' }], level: 2, type: 'heading' },
   paragraph(
-    'A table shorter than a page moves to the next page whole when it does not fit.'
+    'Multi-line tables split row by row across page breaks while preserving borders, column widths, and native cell editing.'
   ),
   {
     children: [
@@ -89,9 +101,59 @@ const value = [
         type: 'tableRow',
       },
       ...[
-        ['Marks and highlights', 'Painted inside each line'],
-        ['Comments', 'Anchored to their text'],
-        ['Drag handles', 'Beside their block'],
+        [
+          'Marks and highlights',
+          'Native browser rendering on every line with zero JS typography mirrors',
+        ],
+        [
+          'Lists and checkboxes',
+          'Exact CSS alignment and real pointer clicks beside each item',
+        ],
+        [
+          'Callouts and quotes',
+          'Normal padding, borders, and selection without vertical clipping',
+        ],
+        ['Comments', 'Anchored to their text ranges across page boundaries'],
+        [
+          'Drag handles',
+          'Positioned beside each block with zero gutter stretching',
+        ],
+        [
+          'Pageless <-> Paged',
+          'Zero-remount view toggle preserving host identity, focus, and caret',
+        ],
+        [
+          'Paper presets',
+          'Letter and A4 persisted in shared undoable document state',
+        ],
+        [
+          'Margins',
+          'Applied through CSS custom properties without rewriting block styles',
+        ],
+        [
+          'Table splitting',
+          'React-owned spacer rows move overflowing rows onto the next page',
+        ],
+        [
+          'Page 2 top border',
+          'Restored cleanly on the first row after every table page break',
+        ],
+        [
+          'Row edits & undo',
+          'Inserting or deleting rows across a split reflows without orphan rows',
+        ],
+        [
+          'Clipboard copy',
+          'Strips internal spacer rows and emits zero pagination styles',
+        ],
+        [
+          'Print layout',
+          'Screen-only page gaps collapse automatically under @media print',
+        ],
+        [
+          'Strict CSP',
+          'Constructed adoptedStyleSheet rules inject zero inline style tags',
+        ],
       ].map((row) => ({
         children: row.map((text) => cell(text)),
         type: 'tableRow',
@@ -101,7 +163,7 @@ const value = [
   },
   ...Array.from({ length: 14 }, (_, index) =>
     paragraph(
-      `Section ${index + 1}. Pages fill from top to bottom, and a paragraph that reaches the bottom margin continues on the next page. The caret, selection and typing work across that boundary like any other line in the document.`
+      `Section ${index + 1}. Pages fill from top to bottom in native browser flow. When a block reaches the bottom margin it moves cleanly to the next page while preserving native selection, arrows, and undo.`
     )
   ),
 ];
@@ -136,183 +198,103 @@ const initialComments: SavedComments = {
   ],
 };
 
-// Named fonts only: on macOS, Firefox resolves -apple-system in the
-// OffscreenCanvas that Pretext measures with to a different face than it paints.
-const PAGE_TEXT_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
-const PAGE_CODE_FONT = 'SFMono-Regular, Menlo, monospace';
-const fontWeights: Record<number, number> = { 1: 700, 2: 600, 3: 600 };
-const fontSizes: Record<number, [size: number, lineHeight: number]> = {
-  1: [36, 40],
-  2: [24, 32],
-  3: [20, 28],
-};
+function PaginationToolbar() {
+  const editor = useEditor();
+  const layout = usePageLayout();
+  const paged = layout !== null;
+  const preset = layout?.settings.preset ?? 'letter';
 
-const hasAncestorType = (
-  element: Element,
-  path: Path,
-  type: string
-): boolean => {
-  let current: Element = element;
-
-  for (const index of path.slice(1, -1)) {
-    const child = current.children[index];
-
-    if (!NodeApi.isElement(child)) return false;
-    if (child.type === type) return true;
-    current = child;
-  }
-  return false;
-};
+  return (
+    <div className="flex items-center gap-4 border-b bg-background px-4 py-2 text-sm">
+      <button
+        className="rounded-md border px-2.5 py-1 font-medium hover:bg-muted"
+        data-editor-keep-selection-visible=""
+        data-testid="pagination-toggle"
+        onClick={() => editor.plugin(PaginationPlugin).api.toggle()}
+        onMouseDown={(event) => event.preventDefault()}
+        type="button"
+      >
+        {paged ? 'Switch to Pageless' : 'Switch to Paged'}
+      </button>
+      {paged && (
+        <label className="flex items-center gap-2">
+          <span>Paper</span>
+          <select
+            aria-label="Paper preset"
+            className="rounded-md border bg-background px-2 py-1"
+            onChange={(event) =>
+              editor.plugin(PaginationPlugin).api.setPage({
+                margins: layout.settings.margins,
+                preset: event.target.value as PagePreset,
+              })
+            }
+            value={preset}
+          >
+            <option value="letter">Letter</option>
+            <option value="a4">A4</option>
+          </select>
+        </label>
+      )}
+      <output data-testid="pagination-page-count">
+        {paged ? `${layout.pageCount} pages` : 'Pageless'}
+      </output>
+    </div>
+  );
+}
 
 export default function PaginationDemo() {
   const editor = useCreateEditor({
+    initialValue: value,
     plugins: [
-      ...plugins,
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...ListKit,
+      ...CalloutKit,
+      ...TableKit,
+      ...DndKit,
+      ...LinkKit,
+      ...DiscussionKit,
       CommentsPlugin.configure({
         initialState: {
           initialComments,
         },
       }),
+      PaginationPlugin.configure({
+        initialState: {
+          enabled: true,
+          page: { margins: 72, preset: 'letter' },
+          pageGap: 24,
+        },
+        slots: {
+          wrapContent: (props) => (
+            <PaginationContent
+              {...props}
+              renderFooter={({ page, pageCount }) => (
+                <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
+                  Page {page.index + 1} of {pageCount}
+                </div>
+              )}
+              renderPage={() => (
+                <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
+              )}
+            />
+          ),
+        },
+      }),
     ],
-    initialValue: value,
     userId: 'ada',
   });
-  const editableRef = React.useRef<HTMLDivElement>(null);
-  const layout = usePageLayout(editableRef);
-  const [spread, setSpread] = React.useState(false);
-  const [showLines, setShowLines] = React.useState(false);
-  const engine = React.useMemo(() => createPretextPageLayoutEngine(), []);
-  const headingType = editor.plugin(BaseHeadingPlugin).schema.type;
-  const linkType = editor.plugin(LinkPlugin).schema.type;
-  const tableType = editor.plugin(BaseTablePlugin).schema.type;
-  const typography = React.useMemo<PageLayoutTypography>(
-    () => ({
-      block: ({ element }) => {
-        const level = Number(element.level ?? 0);
-
-        return element.type === headingType
-          ? {
-              blockSpacing: 12,
-              lineHeight: fontSizes[level]?.[1] ?? 28,
-            }
-          : { blockSpacing: 8, lineHeight: 24 };
-      },
-      text: ({ element, leaf, path }) => {
-        const level = Number(element.level ?? 0);
-        const size =
-          element.type === headingType ? (fontSizes[level]?.[0] ?? 18) : 16;
-        const weight =
-          element.type === headingType
-            ? (fontWeights[level] ?? 600)
-            : leaf.bold
-              ? 700
-              : hasAncestorType(element, path, linkType)
-                ? 500
-                : 400;
-
-        return {
-          font: `${leaf.italic ? 'italic ' : ''}${weight} ${size}px ${
-            leaf.code || leaf.kbd ? PAGE_CODE_FONT : PAGE_TEXT_FONT
-          }`,
-        };
-      },
-    }),
-    [headingType, linkType]
-  );
-  const fragmentation = React.useMemo<NodeFragmentationProvider>(
-    () =>
-      ({ content, element }) =>
-        element.type === tableType
-          ? {
-              size: {
-                height:
-                  element.children.length * TABLE_ROW_HEIGHT + TABLE_PADDING,
-                width: content.width,
-              },
-              type: 'atomic',
-            }
-          : undefined,
-    [tableType]
-  );
-
-  const renderPage = ({
-    attributes,
-    page,
-  }: PagedEditorContentRenderPageProps) => (
-    <div
-      {...attributes}
-      className="rounded-sm bg-background shadow-sm ring-1 ring-border"
-    >
-      {showLines &&
-        layout?.fragments.flatMap((fragment) =>
-          fragment.type === 'text' && fragment.pageIndex === page.index
-            ? fragment.lines.flatMap((line, lineIndex) =>
-                line.runs.map((run, runIndex) => (
-                  <div
-                    className="absolute outline-1 outline-emerald-500/60 outline-dotted"
-                    data-path={fragment.path.join(',')}
-                    data-testid="pagination-run-frame"
-                    key={`${fragment.path.join(',')}:${lineIndex}:${runIndex}`}
-                    style={{
-                      height: run.rect.height,
-                      left: run.rect.left,
-                      top: run.rect.top,
-                      width: run.rect.width,
-                    }}
-                  />
-                ))
-              )
-            : []
-        )}
-    </div>
-  );
 
   return (
     <div className="flex h-[720px] flex-col bg-muted/40">
-      <div className="flex items-center gap-4 border-b px-4 py-2 text-sm">
-        <label className="flex items-center gap-2">
-          <input
-            checked={spread}
-            onChange={(event) => setSpread(event.target.checked)}
-            type="checkbox"
-          />
-          Spread pages
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            checked={showLines}
-            onChange={(event) => setShowLines(event.target.checked)}
-            type="checkbox"
-          />
-          Show measured lines
-        </label>
-        <output data-testid="pagination-page-count">
-          {layout?.pages.length ?? 0} pages
-        </output>
-      </div>
-      <div className="flex min-h-0 flex-1 justify-center overflow-auto py-6">
-        <UserDirectoryProvider initialUsers={PAGINATION_USERS}>
-          <EditorRoot editor={editor}>
-            <PagedEditorContent
-              aria-label="Paged document"
-              className="px-16 pt-4 pb-72 text-base outline-none [&_*]:[font-family:inherit] [&_code]:[font-family:var(--page-code-font)] [&_kbd]:[font-family:var(--page-code-font)] [&_strong]:font-bold"
-              engine={engine}
-              fragmentation={fragmentation}
-              page={{ margins: 72, preset: 'letter' }}
-              pageView={{ gap: 24, mode: spread ? 'spread' : 'single' }}
-              ref={editableRef}
-              renderPage={renderPage}
-              style={
-                {
-                  '--page-code-font': PAGE_CODE_FONT,
-                  fontFamily: PAGE_TEXT_FONT,
-                } as React.CSSProperties
-              }
-              typography={typography}
-            />
-          </EditorRoot>
-        </UserDirectoryProvider>
-      </div>
+      <UserDirectoryProvider initialUsers={PAGINATION_USERS}>
+        <EditorRoot editor={editor}>
+          <PaginationToolbar />
+          <EditorContainer className="py-6">
+            <Editor aria-label="Paged document" />
+          </EditorContainer>
+        </EditorRoot>
+      </UserDirectoryProvider>
     </div>
   );
 }

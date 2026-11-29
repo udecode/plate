@@ -25,7 +25,7 @@ npx @platejs/cli@beta codemod plite-to-plate ./src
 Use `@platejs/cli@beta` while Plate v2 ships on the `beta` tag. The codemod:
 
 - Rewrites `plitejs` and `plitejs/*` imports to `platejs` and `platejs/*`, merging into existing `platejs` imports and preserving type imports and aliases.
-- Renames `useEditorContext`, `useOptionalEditorContext`, `ReactPlugin`, and older Plite beta names (`Editable`, `PagedEditable`, `VirtualizedEditable`, `EditorSelectorOptions`, and their companion props types).
+- Renames `useEditorContext`, `useOptionalEditorContext`, `ReactPlugin`, and older Plite beta names (`Editable`, `VirtualizedEditable`, `EditorSelectorOptions`, and their companion props types).
 - Rewrites safe older `DOMEditor.*` and `DOMEditor.clipboard.*` calls to `editor.api.dom.*` and `editor.api.dom.clipboard.*`.
 - Converts bare `history()`, static `history({ enabled, maxDepth, newBatchDelay })`, React `dom({ clipboardFormatKey })`, static `authored({ authorId })`, and `authoredRecords` into Plate options and plugins.
 - Moves `root` from `<EditorRoot>` onto a sole direct `<EditorContent>` when `<EditorRoot>` has no observers or spreads and `<EditorContent>` has no spreads.
@@ -308,7 +308,7 @@ them. Every other value keeps its binding, as
 | Plite | Plate | Notes |
 | --- | --- | --- |
 | `EditorContent` | `EditorContent` | Move `renderElement`, `renderLeaf`, `renderText`, `renderPlaceholder` and `renderVoid` into plugin components. Plate lets `<EditorContent readOnly={false}>` override `<EditorRoot readOnly>`, whereas Plite keeps root `readOnly` locked; Plate also returns `null` when `children.length === 0`. |
-| `PagedEditorContent` from `plitejs/pagination/react` | `PagedEditorContent` from `platejs/pagination/react` | The render props move into plugin components, and the same `readOnly` and empty-document rules apply as on `EditorContent`. |
+| `PaginationSurface` from `plitejs/pagination/react` | `PaginationPlugin` (and `PaginationContent` via `slots.wrapContent`) from `platejs/pagination/react` | Install `PaginationPlugin` on your editor and render ordinary `EditorContent`; use `usePageLayout()` anywhere inside `EditorRoot`. |
 | `VirtualizedEditorContent` from `plitejs/react/virtualized` | `VirtualizedEditorContent` from `platejs/react/virtualized` | The render props move into plugin components, and the same `readOnly` and empty-document rules apply as on `EditorContent`. |
 | `EditorPlaceholder` | `placeholder` on `EditorContent`, or `BlockPlaceholderPlugin` for empty blocks | Plate has no `renderPlaceholder`. |
 | `EditorRoot` | `EditorRoot` | Plate's `EditorRoot` has no `decorations` or `root` prop. Decorate through a plugin's `decorate`, and set `root` on `EditorContent`. |
@@ -334,7 +334,8 @@ them. Every other value keeps its binding, as
 
 | Plite | Plate | Notes |
 | --- | --- | --- |
-| `EditorContentProps`, `PagedEditorContentProps`, `VirtualizedEditorContentProps` | The same names | Plate's versions omit Plite's render props and type handler `context.editor` as Plate's React `Editor`. |
+| `EditorContentProps`, `VirtualizedEditorContentProps` | The same names | Plate's versions omit Plite's render props and type handler `context.editor` as Plate's React `Editor`. |
+| `PaginationSurfaceProps` from `plitejs/pagination/react` | `PaginationContentProps` from `platejs/pagination/react` | Used when customizing page chrome through `PaginationPlugin.configure({ slots: { wrapContent } })`. |
 | `RenderElementProps`, `RenderLeafProps`, `RenderTextProps`, `RenderTextHostProps`, `RenderTextPieceProps` | The same names from `platejs/react` | Root `platejs` does not export render prop types. Import `StaticRenderLeafProps` and `RenderStaticNodeWrapper*` from `platejs/static`. |
 | `EditableHandlerContext`, `EditableInputEventContext`, `EditableDOMBeforeInputContext`, `EditableDOMBeforeInputHandler`, `EditableKeyDownHandler`, `EditablePointerSelectionEndHandler` | The same names from `platejs/react` | `context.editor` is Plate's React `Editor`. |
 | `CreateEditorOptions` | `CreateEditorOptions` from `platejs` or `platejs/react` | Takes Plate plugins and options; `platejs/react`'s adds `clipboardFormatKey`. |

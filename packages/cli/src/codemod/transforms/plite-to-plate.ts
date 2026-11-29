@@ -99,24 +99,19 @@ const STATEMENT_NODE_TYPES = new Set([
 const CONTENT_COMPONENT_NAMES = new Set([
   'Editable',
   'EditorContent',
-  'PagedEditable',
-  'PagedEditorContent',
   'VirtualizedEditable',
   'VirtualizedEditorContent',
 ]);
 
 const CONTENT_COMPONENT_MODULES = new Set([
-  'platejs/pagination/react',
   'platejs/react',
   'platejs/react/virtualized',
-  'plitejs/pagination/react',
   'plitejs/react',
   'plitejs/react/virtualized',
 ]);
 
 const JSX_COMPONENT_RENAMES: Readonly<Record<string, string>> = {
   Editable: 'EditorContent',
-  PagedEditable: 'PagedEditorContent',
   VirtualizedEditable: 'VirtualizedEditorContent',
 };
 

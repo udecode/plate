@@ -406,17 +406,16 @@ export const entrypointDags = {
           'toc',
         ])
       ),
-      pagination: headless(
-        directory('pagination', [], ['plitejs/pagination'], {
-          peerDependencies: ['@chenglou/pretext'],
-        })
-      ),
+      pagination: headless(directory('pagination', [], ['plitejs/pagination'])),
       'pagination/react': client(
         directory(
           'pagination/react',
-          ['pagination', 'react-core'],
+          ['core', 'pagination', 'react-core'],
           ['plitejs/pagination/react'],
-          { peerDependencies: ['@chenglou/pretext', 'react', 'react-dom'] }
+          {
+            peerDependencies: ['react', 'react-dom'],
+            runtimeProof: 'plate-plugin-client',
+          }
         )
       ),
       'react-core': client(
@@ -546,11 +545,7 @@ export const entrypointDags = {
       history: headless(directory('history', ['root'])),
       hyperscript: headless(directory('hyperscript', ['root'])),
       internal: headless(file('internal/index', ['root'])),
-      pagination: headless(
-        directory('pagination', ['root'], [], {
-          peerDependencies: ['@chenglou/pretext'],
-        })
-      ),
+      pagination: headless(directory('pagination', ['root'])),
       'pagination/react': client(
         file('pagination/react', ['root', 'pagination', 'react'], [], {
           peerDependencies: ['react', 'react-dom'],

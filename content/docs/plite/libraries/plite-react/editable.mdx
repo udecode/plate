@@ -254,17 +254,8 @@ const renderText = ({ attributes, children, text }) => {
 };
 ```
 
-In a [`PagedEditorContent`](../plite-pagination), `renderText` runs once per piece
-of a text: each measured run of the text on a drawn page, the lines of a page
-not drawn yet together, or a whole text that no layout measures. One line can
-hold more than one run of the same text. Those props carry
-`piece: { index }`, the piece's position among the text's pieces, and
-`attributes` without the text's identity or `ref`. Plite renders the one text
-host around them. `RenderTextProps` is the
-union of `RenderTextHostProps` and `RenderTextPieceProps`, so narrow on `piece`
-before you read a host-only attribute. Render a once-per-text extra from the
-element renderer, or from `renderLeaf` on the leaf whose `leafPosition` is
-missing or has `isLast`.
+`renderText` runs once per text node in native flow, including inside
+[`PaginationSurface`](../plite-pagination).
 
 ## Decorations
 
@@ -485,9 +476,9 @@ For an explicitly bounded surface, render
 `plitejs/react/virtualized`. The component choice defines the mounted view's
 lifetime. Keep that choice stable while the view is focused or composing.
 
-For paginated documents, use
-[`PagedEditorContent`](../plite-pagination). Pagination owns page geometry and its
-optional page virtualization directly.
+For paginated documents, wrap `<EditorContent />` in
+[`PaginationSurface`](../plite-pagination) so native browser layout and
+zero-remount Pageless/Paged switching share one editable host.
 
 ## DOM coverage boundaries
 

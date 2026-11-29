@@ -22,7 +22,7 @@ npx @platejs/cli@beta codemod plite-to-plate ./src
 在 Plate v2 处于 `beta` 阶段期间，请使用 `@platejs/cli@beta`。该 codemod 会：
 
 - 将 `plitejs` 和 `plitejs/*` 导入重写为 `platejs` 和 `platejs/*`，合并到已有的 `platejs` 导入并保留类型导入与别名。
-- 重命名 `useEditorContext`、`useOptionalEditorContext`、`ReactPlugin`，以及较早 Plite beta 名称（`Editable`、`PagedEditable`、`VirtualizedEditable`、`EditorSelectorOptions` 及其配套属性类型）。
+- 重命名 `useEditorContext`、`useOptionalEditorContext`、`ReactPlugin`，以及较早 Plite beta 名称（`Editable`、`VirtualizedEditable`、`EditorSelectorOptions` 及其配套属性类型）。
 - 将安全的较早 `DOMEditor.*` 和 `DOMEditor.clipboard.*` 调用重写为 `editor.api.dom.*` 和 `editor.api.dom.clipboard.*`。
 - 将无参 `history()`、静态 `history({ enabled, maxDepth, newBatchDelay })`、React 中的 `dom({ clipboardFormatKey })`、静态 `authored({ authorId })` 以及 `authoredRecords` 转换为 Plate 选项和插件。
 - 当 `<EditorRoot>` 没有观察者或展开属性且 `<EditorContent>` 没有展开属性时，将 `root` 移动到唯一直接子元素 `<EditorContent>` 上。
@@ -292,7 +292,7 @@ const editor = useCreateEditor({
 | Plite | Plate | 说明 |
 | --- | --- | --- |
 | `EditorContent` | `EditorContent` | 把 `renderElement`、`renderLeaf`、`renderText`、`renderPlaceholder` 和 `renderVoid` 移到插件组件中。Plate 允许 `<EditorContent readOnly={false}>` 覆盖 `<EditorRoot readOnly>`，而 Plite 保持根只读锁定；当 `children.length === 0` 时 Plate 返回 `null`。 |
-| 来自 `plitejs/pagination/react` 的 `PagedEditorContent` | 来自 `platejs/pagination/react` 的 `PagedEditorContent` | 渲染属性移到插件组件中，适用与 `EditorContent` 相同的 `readOnly` 和空文档规则。 |
+| 来自 `plitejs/pagination/react` 的 `PaginationSurface` | 来自 `platejs/pagination/react` 的 `PaginationPlugin`（自定义页眉页脚通过 `slots.wrapContent` 使用 `PaginationContent`） | 在编辑器中安装 `PaginationPlugin` 并继续渲染普通 `EditorContent`；在 `EditorRoot` 内任意位置调用 `usePageLayout()`。 |
 | 来自 `plitejs/react/virtualized` 的 `VirtualizedEditorContent` | 来自 `platejs/react/virtualized` 的 `VirtualizedEditorContent` | 渲染属性移到插件组件中，适用与 `EditorContent` 相同的 `readOnly` 和空文档规则。 |
 | `EditorPlaceholder` | `EditorContent` 的 `placeholder`，空块使用 `BlockPlaceholderPlugin` | Plate 没有 `renderPlaceholder`。 |
 | `EditorRoot` | `EditorRoot` | Plate 的 `EditorRoot` 没有 `decorations` 或 `root` 属性。请通过插件的 `decorate` 添加装饰，并在 `EditorContent` 上设置 `root`。 |
@@ -318,7 +318,8 @@ const editor = useCreateEditor({
 
 | Plite | Plate | 说明 |
 | --- | --- | --- |
-| `EditorContentProps`、`PagedEditorContentProps`、`VirtualizedEditorContentProps` | 同名类型 | Plate 版本省略 Plite 的渲染属性，并将事件处理器中的 `context.editor` 类型绑定为 Plate 的 React `Editor`。 |
+| `EditorContentProps`、`VirtualizedEditorContentProps` | 同名类型 | Plate 版本省略 Plite 的渲染属性，并将事件处理器中的 `context.editor` 类型绑定为 Plate 的 React `Editor`。 |
+| 来自 `plitejs/pagination/react` 的 `PaginationSurfaceProps` | 来自 `platejs/pagination/react` 的 `PaginationContentProps` | 通过 `PaginationPlugin.configure({ slots: { wrapContent } })` 自定义页面外观时使用。 |
 | `RenderElementProps`、`RenderLeafProps`、`RenderTextProps`、`RenderTextHostProps`、`RenderTextPieceProps` | 来自 `platejs/react` 的同名类型 | 根入口 `platejs` 不再导出渲染属性类型。`StaticRenderLeafProps` 和 `RenderStaticNodeWrapper*` 请从 `platejs/static` 导入。 |
 | `EditableHandlerContext`、`EditableInputEventContext`、`EditableDOMBeforeInputContext`、`EditableDOMBeforeInputHandler`、`EditableKeyDownHandler`、`EditablePointerSelectionEndHandler` | 来自 `platejs/react` 的同名类型 | `context.editor` 为 Plate 的 React `Editor`。 |
 | `CreateEditorOptions` | 来自 `platejs` 或 `platejs/react` 的 `CreateEditorOptions` | 接受 Plate 插件与选项；`platejs/react` 的版本额外支持 `clipboardFormatKey`。 |

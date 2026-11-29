@@ -565,6 +565,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-28-pagination-native-dom",
+      "href": "/registry/changelog/2026-11-28-pagination-native-dom.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add native-DOM pagination support for tables and pagination demo",
+      "change": {
+        "type": "source",
+        "date": "2026-11-28",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["table", "pagination-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-reads-selector-hooks",
       "href": "/registry/changelog/2026-11-28-reads-selector-hooks.json",
       "status": "draft",

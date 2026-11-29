@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
+import { useTableRowPageBreak } from 'platejs/pagination/react';
 import {
   type EditorElementProps,
   EditorElement,
@@ -316,7 +317,12 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
       activeHandleKeyRef.current = handleKey;
       previewHandleKeyRef.current = null;
       const table = tableRef.current;
-      const row = table?.rows.item(rowIndex);
+      const contentRows = table
+        ? Array.from(table.rows).filter(
+            (entry) => !entry.hasAttribute('data-editor-root-chrome-ignore')
+          )
+        : [];
+      const row = contentRows[rowIndex];
 
       activeRowElementRef.current = row ?? null;
       if (row) row.dataset.tableResizing = 'true';
@@ -324,7 +330,7 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
       if (!deferColumnResize) {
         setRowHeightOverrides(
           new Map(
-            Array.from(table.rows, (entry, index) => [
+            contentRows.map((entry, index) => [
               index,
               entry.getBoundingClientRect().height,
             ])
@@ -814,36 +820,65 @@ export function TableRowElement({
   const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);
   const { hasMultiRowSelection, rowSizeOverrides } = useTableResizeContext();
   const rowMinHeight = rowSizeOverrides.get(rowIndex) ?? rowSize;
+  const pageBreakHeight = useTableRowPageBreak(props.element);
   const hasControls = !readOnly;
 
   return (
-    <EditorElement
-      {...props}
-      as="tr"
-      className={cn(
-        'group/row data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0',
-        // Opacity on the row would trap the handle's z-index below the table's
-        // block gutter, and Chrome cancels a drag whose origin gets covered.
-        hasControls
-          ? 'data-editor-dragging:[&>:not(:first-child)]:opacity-50'
-          : 'data-editor-dragging:opacity-50'
-      )}
-      style={
-        {
-          '--tableRowMinHeight': rowMinHeight ? `${rowMinHeight}px` : undefined,
-        } as React.CSSProperties
-      }
-    >
-      {hasControls && (
-        <td
-          className="relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100"
+    <>
+      {pageBreakHeight > 0 && (
+        <tr
+          aria-hidden="true"
           contentEditable={false}
+          data-editor-page-gap-row="true"
+          data-editor-root-chrome-ignore="true"
         >
-          {!hasMultiRowSelection && <RowDragHandle />}
-        </td>
+          <td
+            aria-hidden="true"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              height: pageBreakHeight,
+              padding: 0,
+            }}
+          />
+        </tr>
       )}
-      {children}
-    </EditorElement>
+      <EditorElement
+        {...props}
+        as="tr"
+        attributes={{
+          ...props.attributes,
+          ...(pageBreakHeight > 0
+            ? { 'data-editor-page-break-start': 'true' }
+            : {}),
+        }}
+        className={cn(
+          'group/row data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0',
+          // Opacity on the row would trap the handle's z-index below the table's
+          // block gutter, and Chrome cancels a drag whose origin gets covered.
+          hasControls
+            ? 'data-editor-dragging:[&>:not(:first-child)]:opacity-50'
+            : 'data-editor-dragging:opacity-50'
+        )}
+        style={
+          {
+            '--tableRowMinHeight': rowMinHeight
+              ? `${rowMinHeight}px`
+              : undefined,
+          } as React.CSSProperties
+        }
+      >
+        {hasControls && (
+          <td
+            className="relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100"
+            contentEditable={false}
+          >
+            {!hasMultiRowSelection && <RowDragHandle />}
+          </td>
+        )}
+        {children}
+      </EditorElement>
+    </>
   );
 }
 
@@ -975,7 +1010,8 @@ export function TableCellElement(
         borders?.bottom.width && 'before:border-b before:border-b-border',
         borders?.right.width && 'before:border-e before:border-e-border',
         borders?.left?.width && 'before:border-s before:border-s-border',
-        borders?.top?.width && 'before:border-t before:border-t-border'
+        borders?.top?.width && 'before:border-t before:border-t-border',
+        'group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border'
       )}
       style={
         {

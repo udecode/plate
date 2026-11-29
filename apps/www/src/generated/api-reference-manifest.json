@@ -15982,224 +15982,31 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/pagination:createEstimatedPageLayoutEngine": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "const",
-          "name": "createEstimatedPageLayoutEngine",
-          "runtime": true,
-          "signature": "createEstimatedPageLayoutEngine: () => PageLayoutEngine",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:createPretextPageLayoutEngine": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "const",
-          "name": "createPretextPageLayoutEngine",
-          "runtime": true,
-          "signature": "createPretextPageLayoutEngine: ({ estimateBlock, maxPreparedEntries, whiteSpace, wordBreak }?: PretextPageLayoutEngineOptions) => PageLayoutEngine",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:measurePages": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "const",
-          "name": "measurePages",
-          "runtime": true,
-          "signature": "measurePages: <V extends Value, TPlugins extends readonly unknown[]>(editor: Editor<V, TPlugins>, options: MeasurePagesOptions<ElementOf<Editor<NoInfer<V>, NoInfer<TPlugins>>>>) => PageLayoutSnapshot",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:MeasurePagesOptions": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "MeasurePagesOptions",
-          "runtime": false,
-          "signature": "type MeasurePagesOptions<TElement extends Element = Element> = PaginationInputs<TElement> & Readonly<{\n  engine: PageLayoutEngine;\n  root?: NamedRootKey;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TElement extends Element = Element"
-          ]
-        },
-        "platejs/pagination:NodeFragmentationPlan": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "NodeFragmentationPlan",
-          "runtime": false,
-          "signature": "type NodeFragmentationPlan = Readonly<{\n  keepTogether?: boolean;\n  type: 'text';\n}> | Readonly<{\n  size: PageLayoutSize;\n  type: 'atomic';\n}> | Readonly<{\n  sizes: readonly PageLayoutSize[];\n  type: 'direct-children';\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:NodeFragmentationProvider": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "NodeFragmentationProvider",
-          "runtime": false,
-          "signature": "type NodeFragmentationProvider<TElement extends Element = Element> = (context: {\n  content: PageLayoutSize;\n  element: TElement;\n  path: Path;\n}) => NodeFragmentationPlan | undefined;",
-          "source": null,
-          "typeParameters": [
-            "TElement extends Element = Element"
-          ]
-        },
-        "platejs/pagination:PageLayoutBlock": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutBlock",
-          "runtime": false,
-          "signature": "type PageLayoutBlock = Readonly<{\n  path: Path;\n  spacingAfter: number;\n} & ({\n  keepTogether: boolean;\n  lineHeight: number;\n  runs: readonly PageLayoutRun[];\n  type: 'text';\n} | {\n  size: PageLayoutSize;\n  type: 'atomic';\n} | {\n  children: ReadonlyArray<Readonly<{\n    path: Path;\n    size: PageLayoutSize;\n  }>>;\n  type: 'direct-children';\n})>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutBlockStyle": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutBlockStyle",
-          "runtime": false,
-          "signature": "type PageLayoutBlockStyle = Readonly<{\n  blockSpacing?: number;\n  lineHeight: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutEngine": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutEngine",
-          "runtime": false,
-          "signature": "type PageLayoutEngine = Readonly<{\n  compose: (input: PageLayoutEngineInput) => PageLayoutEngineOutput;\n  invalidate?: () => void;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutEngineInput": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutEngineInput",
-          "runtime": false,
-          "signature": "type PageLayoutEngineInput = Readonly<{\n  blocks: readonly PageLayoutBlock[];\n  page: PageLayoutPage;\n  settings: PageSettings;\n  version: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutEngineOutput": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutEngineOutput",
-          "runtime": false,
-          "signature": "type PageLayoutEngineOutput = Pick<PageLayoutSnapshot, 'fragments' | 'pages'>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutFragment": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutFragment",
-          "runtime": false,
-          "signature": "type PageLayoutFragment = Readonly<{\n  pageIndex: number;\n  path: Path;\n  rect: PageRect;\n} & ({\n  lines: ReadonlyArray<Readonly<{\n    rect: PageRect;\n    runs: ReadonlyArray<Readonly<{\n      rect: PageRect;\n      source: Range;\n    }>>;\n    source: Range;\n  }>>;\n  type: 'text';\n} | {\n  type: 'atomic';\n} | {\n  children: ReadonlyArray<Readonly<{\n    path: Path;\n    rect: PageRect;\n  }>>;\n  type: 'direct-children';\n})>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutMode": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutMode",
-          "runtime": false,
-          "signature": "type PageLayoutMode = 'single' | 'spread';",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/pagination:PageLayoutPage": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Geometry of one rendered page sheet inside a paginated surface.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageLayoutPage",
           "runtime": false,
-          "signature": "type PageLayoutPage = Readonly<{\n  content: PageRect;\n  height: number;\n  index: number;\n  width: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutRun": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutRun",
-          "runtime": false,
-          "signature": "type PageLayoutRun = Readonly<{\n  source: Range;\n  text: string;\n  textStyle: PageLayoutTextStyle;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutSize": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutSize",
-          "runtime": false,
-          "signature": "type PageLayoutSize = Readonly<{\n  height: number;\n  width: number;\n}>;",
+          "signature": "type PageLayoutPage = Readonly<{\n  contentRect: PageRect;\n  height: number;\n  index: number;\n  top: number;\n  width: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/pagination:PageLayoutSnapshot": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Immutable snapshot of the current committed page layout for a mounted editable.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageLayoutSnapshot",
           "runtime": false,
-          "signature": "type PageLayoutSnapshot = Readonly<{\n  fragments: readonly PageLayoutFragment[];\n  pages: readonly PageLayoutPage[];\n  root?: NamedRootKey;\n  settings: PageSettings;\n  version: number;\n}>;",
+          "signature": "type PageLayoutSnapshot = Readonly<{\n  pageCount: number;\n  pageGap: number;\n  pages: readonly PageLayoutPage[];\n  settings: PageSettings;\n}>;",
           "source": null,
           "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutTextStyle": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutTextStyle",
-          "runtime": false,
-          "signature": "type PageLayoutTextStyle = Readonly<{\n  font: string;\n  letterSpacing?: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination:PageLayoutTypography": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PageLayoutTypography",
-          "runtime": false,
-          "signature": "type PageLayoutTypography<TElement extends Element = Element> = Readonly<{\n  block?: (context: {\n    element: TElement;\n    path: Path;\n  }) => PageLayoutBlockStyle;\n  text?: (context: {\n    element: TElement;\n    leaf: TextOf<TElement>;\n    path: Path;\n  }) => PageLayoutTextStyle;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TElement extends Element = Element"
-          ]
         },
         "platejs/pagination:PageMargins": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Uniform or per-side page margins in CSS pixels.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageMargins",
@@ -16210,7 +16017,7 @@
         },
         "platejs/pagination:PagePreset": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Supported standard paper page sizes.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PagePreset",
@@ -16221,7 +16028,7 @@
         },
         "platejs/pagination:PageRect": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Axis-aligned rectangle in CSS pixels relative to a page's top-left corner.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageRect",
@@ -16232,7 +16039,7 @@
         },
         "platejs/pagination:PageSettings": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Page preset and margin configuration persisted for a paginated document.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageSettings",
@@ -16243,7 +16050,7 @@
         },
         "platejs/pagination:pageSettingsCodec": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Validating JSON codec for persisting `PageSettings` in an editor state field.",
           "entrypoint": "platejs/pagination",
           "kind": "const",
           "name": "pageSettingsCodec",
@@ -16254,7 +16061,7 @@
         },
         "platejs/pagination:PageSettingsJson": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "JSON-serializable wire shape produced by `pageSettingsCodec.encode`.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageSettingsJson",
@@ -16265,7 +16072,7 @@
         },
         "platejs/pagination:PageSettingsSource": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Either a static `PageSettings` value or an editor `EditorStateField` holding it.",
           "entrypoint": "platejs/pagination",
           "kind": "type",
           "name": "PageSettingsSource",
@@ -16276,293 +16083,31 @@
             "TSettings extends PageSettings = PageSettings"
           ]
         },
-        "platejs/pagination:PretextPageLayoutEngineOptions": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination",
-          "kind": "type",
-          "name": "PretextPageLayoutEngineOptions",
-          "runtime": false,
-          "signature": "type PretextPageLayoutEngineOptions = Readonly<{\n  estimateBlock?: (context: {\n    block: PageLayoutBlock;\n    blockIndex: number;\n    page: PageLayoutPage;\n    settings: PageSettings;\n  }) => boolean;\n  maxPreparedEntries?: number;\n  whiteSpace?: 'normal' | 'pre-wrap';\n  wordBreak?: 'keep-all' | 'normal';\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:createEstimatedPageLayoutEngine": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "const",
-          "name": "createEstimatedPageLayoutEngine",
-          "runtime": true,
-          "signature": "createEstimatedPageLayoutEngine: () => PageLayoutEngine",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:createPretextPageLayoutEngine": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "const",
-          "name": "createPretextPageLayoutEngine",
-          "runtime": true,
-          "signature": "createPretextPageLayoutEngine: ({ estimateBlock, maxPreparedEntries, whiteSpace, wordBreak }?: PretextPageLayoutEngineOptions) => PageLayoutEngine",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:measurePages": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "const",
-          "name": "measurePages",
-          "runtime": true,
-          "signature": "measurePages: <V extends Value, TPlugins extends readonly unknown[]>(editor: Editor<V, TPlugins>, options: MeasurePagesOptions<ElementOf<Editor<NoInfer<V>, NoInfer<TPlugins>>>>) => PageLayoutSnapshot",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:MeasurePagesOptions": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "MeasurePagesOptions",
-          "runtime": false,
-          "signature": "type MeasurePagesOptions<TElement extends Element = Element> = PaginationInputs<TElement> & Readonly<{\n  engine: PageLayoutEngine;\n  root?: NamedRootKey;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TElement extends Element = Element"
-          ]
-        },
-        "platejs/pagination/react:NodeFragmentationPlan": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "NodeFragmentationPlan",
-          "runtime": false,
-          "signature": "type NodeFragmentationPlan = Readonly<{\n  keepTogether?: boolean;\n  type: 'text';\n}> | Readonly<{\n  size: PageLayoutSize;\n  type: 'atomic';\n}> | Readonly<{\n  sizes: readonly PageLayoutSize[];\n  type: 'direct-children';\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:NodeFragmentationProvider": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "NodeFragmentationProvider",
-          "runtime": false,
-          "signature": "type NodeFragmentationProvider<TElement extends Element = Element> = (context: {\n  content: PageLayoutSize;\n  element: TElement;\n  path: Path;\n}) => NodeFragmentationPlan | undefined;",
-          "source": null,
-          "typeParameters": [
-            "TElement extends Element = Element"
-          ]
-        },
-        "platejs/pagination/react:PagedEditorContent": {
-          "aliases": [],
-          "documentation": "Render Plate content on measured pages: `EditorContent` with its plugin\nrenderers, handlers and slots, laid out by `PagedEditorContent`. The app\nowns `fragmentation` sizes and `typography`; keep both stable across renders.",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "const",
-          "name": "PagedEditorContent",
-          "runtime": true,
-          "signature": "PagedEditorContent: <TElement extends Element = Element, TRoot extends RootKey = RootKey>({ engine, fragmentation, page, pageView, renderPage, typography, virtualize, ...props }: PagedEditorContentProps<TElement, TRoot>) => React$1.JSX.Element",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PagedEditorContentPageAttributes": {
-          "aliases": [],
-          "documentation": "DOM attributes and inline layout styles applied to each rendered page box.",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PagedEditorContentPageAttributes",
-          "runtime": false,
-          "signature": "type PagedEditorContentPageAttributes = Readonly<{\n  'data-editor-page': true;\n  'data-editor-page-index': number;\n  style: CSSProperties;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PagedEditorContentPageView": {
-          "aliases": [],
-          "documentation": "Visual presentation options for the page stack (mode and inter-page gap).",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PagedEditorContentPageView",
-          "runtime": false,
-          "signature": "type PagedEditorContentPageView = Readonly<{\n  gap?: number;\n  mode?: PageLayoutMode;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PagedEditorContentProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PagedEditorContentProps",
-          "runtime": false,
-          "signature": "type PagedEditorContentProps<TElement extends Element = Element, TRoot extends RootKey = RootKey> = EditorContentProps$1<TElement, TRoot> & Pick<PagedEditorContentProps$1<TElement, TRoot>, 'engine' | 'fragmentation' | 'page' | 'pageView' | 'renderPage' | 'typography' | 'virtualize'>;",
-          "source": null,
-          "typeParameters": [
-            "TElement extends Element = Element",
-            "TRoot extends RootKey = RootKey"
-          ]
-        },
-        "platejs/pagination/react:PagedEditorContentRenderPageProps": {
-          "aliases": [],
-          "documentation": "Props passed to `PagedEditorContent`'s `renderPage` callback for one measured page.",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PagedEditorContentRenderPageProps",
-          "runtime": false,
-          "signature": "type PagedEditorContentRenderPageProps = Readonly<{\n  attributes: PagedEditorContentPageAttributes;\n  page: PageLayoutPage;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutBlock": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutBlock",
-          "runtime": false,
-          "signature": "type PageLayoutBlock = Readonly<{\n  path: Path;\n  spacingAfter: number;\n} & ({\n  keepTogether: boolean;\n  lineHeight: number;\n  runs: readonly PageLayoutRun[];\n  type: 'text';\n} | {\n  size: PageLayoutSize;\n  type: 'atomic';\n} | {\n  children: ReadonlyArray<Readonly<{\n    path: Path;\n    size: PageLayoutSize;\n  }>>;\n  type: 'direct-children';\n})>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutBlockStyle": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutBlockStyle",
-          "runtime": false,
-          "signature": "type PageLayoutBlockStyle = Readonly<{\n  blockSpacing?: number;\n  lineHeight: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutEngine": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutEngine",
-          "runtime": false,
-          "signature": "type PageLayoutEngine = Readonly<{\n  compose: (input: PageLayoutEngineInput) => PageLayoutEngineOutput;\n  invalidate?: () => void;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutEngineInput": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutEngineInput",
-          "runtime": false,
-          "signature": "type PageLayoutEngineInput = Readonly<{\n  blocks: readonly PageLayoutBlock[];\n  page: PageLayoutPage;\n  settings: PageSettings;\n  version: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutEngineOutput": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutEngineOutput",
-          "runtime": false,
-          "signature": "type PageLayoutEngineOutput = Pick<PageLayoutSnapshot, 'fragments' | 'pages'>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutFragment": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutFragment",
-          "runtime": false,
-          "signature": "type PageLayoutFragment = Readonly<{\n  pageIndex: number;\n  path: Path;\n  rect: PageRect;\n} & ({\n  lines: ReadonlyArray<Readonly<{\n    rect: PageRect;\n    runs: ReadonlyArray<Readonly<{\n      rect: PageRect;\n      source: Range;\n    }>>;\n    source: Range;\n  }>>;\n  type: 'text';\n} | {\n  type: 'atomic';\n} | {\n  children: ReadonlyArray<Readonly<{\n    path: Path;\n    rect: PageRect;\n  }>>;\n  type: 'direct-children';\n})>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutMode": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutMode",
-          "runtime": false,
-          "signature": "type PageLayoutMode = 'single' | 'spread';",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/pagination/react:PageLayoutPage": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Geometry of one rendered page sheet inside a paginated surface.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageLayoutPage",
           "runtime": false,
-          "signature": "type PageLayoutPage = Readonly<{\n  content: PageRect;\n  height: number;\n  index: number;\n  width: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutRun": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutRun",
-          "runtime": false,
-          "signature": "type PageLayoutRun = Readonly<{\n  source: Range;\n  text: string;\n  textStyle: PageLayoutTextStyle;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutSize": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutSize",
-          "runtime": false,
-          "signature": "type PageLayoutSize = Readonly<{\n  height: number;\n  width: number;\n}>;",
+          "signature": "type PageLayoutPage = Readonly<{\n  contentRect: PageRect;\n  height: number;\n  index: number;\n  top: number;\n  width: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/pagination/react:PageLayoutSnapshot": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Immutable snapshot of the current committed page layout for a mounted editable.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageLayoutSnapshot",
           "runtime": false,
-          "signature": "type PageLayoutSnapshot = Readonly<{\n  fragments: readonly PageLayoutFragment[];\n  pages: readonly PageLayoutPage[];\n  root?: NamedRootKey;\n  settings: PageSettings;\n  version: number;\n}>;",
+          "signature": "type PageLayoutSnapshot = Readonly<{\n  pageCount: number;\n  pageGap: number;\n  pages: readonly PageLayoutPage[];\n  settings: PageSettings;\n}>;",
           "source": null,
           "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutTextStyle": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutTextStyle",
-          "runtime": false,
-          "signature": "type PageLayoutTextStyle = Readonly<{\n  font: string;\n  letterSpacing?: number;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/pagination/react:PageLayoutTypography": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/pagination/react",
-          "kind": "type",
-          "name": "PageLayoutTypography",
-          "runtime": false,
-          "signature": "type PageLayoutTypography<TElement extends Element = Element> = Readonly<{\n  block?: (context: {\n    element: TElement;\n    path: Path;\n  }) => PageLayoutBlockStyle;\n  text?: (context: {\n    element: TElement;\n    leaf: TextOf<TElement>;\n    path: Path;\n  }) => PageLayoutTextStyle;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TElement extends Element = Element"
-          ]
         },
         "platejs/pagination/react:PageMargins": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Uniform or per-side page margins in CSS pixels.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageMargins",
@@ -16573,7 +16118,7 @@
         },
         "platejs/pagination/react:PagePreset": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Supported standard paper page sizes.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PagePreset",
@@ -16584,7 +16129,7 @@
         },
         "platejs/pagination/react:PageRect": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Axis-aligned rectangle in CSS pixels relative to a page's top-left corner.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageRect",
@@ -16595,7 +16140,7 @@
         },
         "platejs/pagination/react:PageSettings": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Page preset and margin configuration persisted for a paginated document.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageSettings",
@@ -16606,7 +16151,7 @@
         },
         "platejs/pagination/react:pageSettingsCodec": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Validating JSON codec for persisting `PageSettings` in an editor state field.",
           "entrypoint": "platejs/pagination/react",
           "kind": "const",
           "name": "pageSettingsCodec",
@@ -16617,7 +16162,7 @@
         },
         "platejs/pagination/react:PageSettingsJson": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "JSON-serializable wire shape produced by `pageSettingsCodec.encode`.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageSettingsJson",
@@ -16628,7 +16173,7 @@
         },
         "platejs/pagination/react:PageSettingsSource": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Either a static `PageSettings` value or an editor `EditorStateField` holding it.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
           "name": "PageSettingsSource",
@@ -16639,36 +16184,91 @@
             "TSettings extends PageSettings = PageSettings"
           ]
         },
-        "platejs/pagination/react:PretextPageLayoutEngineOptions": {
+        "platejs/pagination/react:PaginationContent": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "`slots.wrapContent` component for `PaginationPlugin`. Wraps the primary\n`'main'` `<EditorContent />` in a zero-remount `PaginationSurface` and passes\nnested roots (`root !== 'main'`) straight through untouched.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "function",
+          "name": "PaginationContent",
+          "runtime": true,
+          "signature": "declare function PaginationContent({ children, className, page: pageOverride, renderFooter, renderHeader, renderPage, style }: PaginationContentProps): React$1.JSX.Element;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PaginationContentProps": {
+          "aliases": [],
+          "documentation": "Props for `PaginationContent`, the `slots.wrapContent` wrapper of `PaginationPlugin`.",
           "entrypoint": "platejs/pagination/react",
           "kind": "type",
-          "name": "PretextPageLayoutEngineOptions",
+          "name": "PaginationContentProps",
           "runtime": false,
-          "signature": "type PretextPageLayoutEngineOptions = Readonly<{\n  estimateBlock?: (context: {\n    block: PageLayoutBlock;\n    blockIndex: number;\n    page: PageLayoutPage;\n    settings: PageSettings;\n  }) => boolean;\n  maxPreparedEntries?: number;\n  whiteSpace?: 'normal' | 'pre-wrap';\n  wordBreak?: 'keep-all' | 'normal';\n}>;",
+          "signature": "type PaginationContentProps = WrapContentProps & Readonly<{\n  className?: string;\n  page?: PageSettingsSource;\n  renderFooter?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  renderHeader?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  renderPage?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  style?: React$1.CSSProperties;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PaginationPlugin": {
+          "aliases": [],
+          "documentation": "Native-DOM live pagination plugin for standard `<EditorContent />`.\nKeeps `<Editable>` mounted across Pageless <-> Paged toggles while\npersisting page preset/margins in the shared `layout.page` state field.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "const",
+          "name": "PaginationPlugin",
+          "runtime": true,
+          "signature": "PaginationPlugin: InternalPluginAuthorExtension<Plugin<Readonly<{\n  readonly name: \"pagination\";\n  readonly initialState: {\n    readonly enabled: boolean;\n    readonly page: {\n      readonly margins: PageMargins;\n      readonly preset: PagePreset;\n    };\n    readonly pageGap: number;\n  };\n  readonly initialViewState: {\n    readonly enabled: boolean | null;\n    readonly pageGap: number | null;\n  };\n  readonly stateFields: true;\n}>>, Readonly<{\n  readonly name: \"pagination\";\n  readonly initialState: {\n    readonly enabled: boolean;\n    readonly page: {\n      readonly margins: PageMargins;\n      readonly preset: PagePreset;\n    };\n    readonly pageGap: number;\n  };\n  readonly initialViewState: {\n    readonly enabled: boolean | null;\n    readonly pageGap: number | null;\n  };\n  readonly stateFields: true;\n}>, \"api\", {}, {\n  /** Return the current effective `PageSettings` (persisted state field or configured default). */\n  readonly getPage: () => PageSettings;\n  /** Return the current effective page gap in CSS pixels for this view. */\n  readonly getPageGap: () => number;\n  /** Return whether paged mode is currently enabled in this view. */\n  readonly isEnabled: () => boolean;\n  /** Enable or disable paged mode in this view without remounting `<Editable>`. */\n  readonly setEnabled: (enabled: boolean) => void;\n  /** Update persisted document `PageSettings` (validated via `pageSettingsCodec`). */\n  readonly setPage: (page: PageSettings) => void;\n  /** Update the vertical inter-page gap in CSS pixels for this view. */\n  readonly setPageGap: (pageGap: number) => void;\n  /** Toggle paged mode in this view without remounting `<Editable>`. */\n  readonly toggle: () => void;\n}, {}, {}, {}, readonly [], boolean, readonly []>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PaginationRenderPageProps": {
+          "aliases": [],
+          "documentation": "Props passed to page sheet, header, and footer renderers inside `PaginationSurface`.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PaginationRenderPageProps",
+          "runtime": false,
+          "signature": "type PaginationRenderPageProps = Readonly<{\n  page: PageLayoutPage;\n  pageCount: number;\n  settings: PageSettings;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PaginationState": {
+          "aliases": [],
+          "documentation": "Configurable defaults for `PaginationPlugin` via `.configure({ initialState })`.",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PaginationState",
+          "runtime": false,
+          "signature": "type PaginationState = Readonly<{\n  enabled: boolean;\n  page: PageSettings;\n  pageGap: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/pagination/react:PaginationViewState": {
+          "aliases": [],
+          "documentation": "Per-view presentation overrides for `PaginationPlugin` (null falls back to `initialState`).",
+          "entrypoint": "platejs/pagination/react",
+          "kind": "type",
+          "name": "PaginationViewState",
+          "runtime": false,
+          "signature": "type PaginationViewState = {\n  enabled: boolean | null;\n  pageGap: number | null;\n};",
           "source": null,
           "typeParameters": []
         },
         "platejs/pagination/react:usePageLayout": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Subscribe to the committed `PageLayoutSnapshot` for an explicit `editableRef`,\nor for the primary mounted `<EditorContent />` of the enclosing `<EditorRoot>`\nwhen omitted. Returns `null` when pagination is disabled or unmounted.",
           "entrypoint": "platejs/pagination/react",
-          "kind": "const",
+          "kind": "function",
           "name": "usePageLayout",
           "runtime": true,
-          "signature": "usePageLayout: (editableRef: RefObject<HTMLDivElement | null>) => PageLayoutSnapshot | null",
+          "signature": "declare function usePageLayout(editableRef?: React$1.RefObject<HTMLElement | null>): PageLayoutSnapshot | null;",
           "source": null,
           "typeParameters": []
         },
-        "platejs/pagination/react:usePageLayoutFragments": {
+        "platejs/pagination/react:useTableRowPageBreak": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Return the view-only page-break spacer height (in CSS pixels) required before\na table row element so it starts cleanly at the top of the next page.\nReturns `0` with zero subscription overhead when pagination is inactive or absent.",
           "entrypoint": "platejs/pagination/react",
-          "kind": "const",
-          "name": "usePageLayoutFragments",
+          "kind": "function",
+          "name": "useTableRowPageBreak",
           "runtime": true,
-          "signature": "usePageLayoutFragments: () => readonly MountedFragment[]",
+          "signature": "declare function useTableRowPageBreak(element: Element): number;",
           "source": null,
           "typeParameters": []
         },

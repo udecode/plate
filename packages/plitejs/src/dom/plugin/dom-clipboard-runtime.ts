@@ -744,7 +744,9 @@ const PAINTED_ATTRIBUTE_RE =
  */
 export const cleanDOMClipboardContents = (root: ParentNode) => {
   root
-    .querySelectorAll('[aria-hidden="true"], input, select, textarea')
+    .querySelectorAll(
+      '[aria-hidden="true"], [data-editor-page-gap-row="true"], input, select, textarea'
+    )
     .forEach((chrome) => chrome.remove());
   root
     .querySelectorAll('button')

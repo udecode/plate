@@ -131,10 +131,25 @@ const isInsideOwnedRoot = (
     : false;
 };
 
+const PAGINATION_VIEW_ATTRIBUTES = new Set([
+  'data-editor-page-break-start',
+  'data-editor-page-gap',
+  'data-editor-paged',
+  'data-editor-paged-id',
+  'data-editor-pagination-measuring',
+]);
+
 const isRootChromeNode = (node: Node) =>
   !!closestElement(node)?.closest('[data-editor-root-chrome-ignore="true"]');
 
 const isRootChromeMutation = (mutation: MutationRecord) => {
+  if (
+    mutation.type === 'attributes' &&
+    mutation.attributeName !== null &&
+    PAGINATION_VIEW_ATTRIBUTES.has(mutation.attributeName)
+  ) {
+    return true;
+  }
   if (isRootChromeNode(mutation.target)) return true;
   if (mutation.type !== 'childList') return false;
 

@@ -144,7 +144,6 @@
   },
   "devDependencies": {
     "@babel/core": "7.29.0",
-    "@chenglou/pretext": "^0.0.7",
     "@cloudflare/vitest-plugin": "1.4.10",
     "@cloudflare/workers-types": "5.20261028.1",
     "@happy-dom/global-registrator": "20.11.15",
@@ -167,7 +166,6 @@
     "yjs": "13.6.30"
   },
   "peerDependencies": {
-    "@chenglou/pretext": "^0.0.7",
     "@tanstack/react-virtual": "^3.13.25",
     "diff-match-patch-ts": "^0.6.0",
     "react": ">=19.2.0",
@@ -175,9 +173,6 @@
     "yjs": ">=13.6.30"
   },
   "peerDependenciesMeta": {
-    "@chenglou/pretext": {
-      "optional": true
-    },
     "@tanstack/react-virtual": {
       "optional": true
     },

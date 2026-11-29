@@ -3140,26 +3140,58 @@ const extractDOMRangeEndpoints = (
         domRange.rangeCount > 1
       ) {
         ({ focusNode } = domRange);
-        const firstRange = readDOMSelectionRange(domRange);
-        const lastRange = readDOMSelectionRange(
-          domRange,
-          domRange.rangeCount - 1
-        );
+        const isIgnoredChromeNode = (node: globalThis.Node | null) =>
+          Boolean(
+            node &&
+            (isDOMTableRowElement(node)
+              ? node.hasAttribute('data-editor-root-chrome-ignore')
+              : isDOMElement(node) &&
+                node.closest('[data-editor-root-chrome-ignore]'))
+          );
+        let firstRange: DOMRange | null = null;
+        let lastRange: DOMRange | null = null;
+
+        for (let i = 0; i < domRange.rangeCount; i += 1) {
+          const candidate = readDOMSelectionRange(domRange, i);
+
+          if (
+            isIgnoredChromeNode(candidate.startContainer) ||
+            isIgnoredChromeNode(candidate.endContainer)
+          ) {
+            continue;
+          }
+          firstRange ??= candidate;
+          lastRange = candidate;
+        }
+
+        const effectiveFirstRange =
+          firstRange ?? readDOMSelectionRange(domRange);
+        const effectiveLastRange =
+          lastRange ?? readDOMSelectionRange(domRange, domRange.rangeCount - 1);
+
+        if (isIgnoredChromeNode(focusNode) && lastRange) {
+          focusNode = effectiveLastRange.startContainer;
+        }
 
         if (
           isDOMTableRowElement(focusNode) &&
-          isDOMTableRowElement(firstRange.startContainer) &&
-          isDOMTableRowElement(lastRange.startContainer)
+          !isIgnoredChromeNode(focusNode) &&
+          isDOMTableRowElement(effectiveFirstRange.startContainer) &&
+          isDOMTableRowElement(effectiveLastRange.startContainer) &&
+          !isIgnoredChromeNode(effectiveFirstRange.startContainer) &&
+          !isIgnoredChromeNode(effectiveLastRange.startContainer)
         ) {
-          const firstNodeRow = firstRange.startContainer;
-          const lastNodeRow = lastRange.startContainer;
+          const firstNodeRow = effectiveFirstRange.startContainer;
+          const lastNodeRow = effectiveLastRange.startContainer;
 
           // This should never fail as "The HTMLElement interface represents any HTML element."
           const firstNode = getLastChildren(
-            firstNodeRow.children[firstRange.startOffset] as HTMLElement
+            firstNodeRow.children[
+              effectiveFirstRange.startOffset
+            ] as HTMLElement
           );
           const lastNode = getLastChildren(
-            lastNodeRow.children[lastRange.startOffset] as HTMLElement
+            lastNodeRow.children[effectiveLastRange.startOffset] as HTMLElement
           );
 
           // Zero, as we allways take the right one as the anchor point
@@ -3183,17 +3215,17 @@ const extractDOMRangeEndpoints = (
             // Fallback option
             anchorOffset = 0;
           }
-        } else if (firstRange.startContainer === focusNode) {
+        } else if (effectiveFirstRange.startContainer === focusNode) {
           // This is the read only mode of a firefox table
           // Right to left
-          anchorNode = lastRange.endContainer;
-          anchorOffset = lastRange.endOffset;
-          focusOffset = firstRange.startOffset;
+          anchorNode = effectiveLastRange.endContainer;
+          anchorOffset = effectiveLastRange.endOffset;
+          focusOffset = effectiveFirstRange.startOffset;
         } else {
           // Left to right
-          anchorNode = firstRange.startContainer;
-          anchorOffset = firstRange.endOffset;
-          focusOffset = lastRange.startOffset;
+          anchorNode = effectiveFirstRange.startContainer;
+          anchorOffset = effectiveFirstRange.endOffset;
+          focusOffset = effectiveLastRange.startOffset;
         }
       } else {
         ({ anchorNode, anchorOffset, focusNode, focusOffset } = domRange);

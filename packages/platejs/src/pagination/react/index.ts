@@ -1,12 +1,21 @@
-export * from '..';
 export {
-  type PagedEditorContentPageAttributes,
-  type PagedEditorContentPageView,
-  type PagedEditorContentRenderPageProps,
+  type PageLayoutPage,
+  type PageLayoutSnapshot,
+  type PageMargins,
+  type PagePreset,
+  type PageRect,
+  type PageSettings,
+  pageSettingsCodec,
+  type PageSettingsJson,
+  type PageSettingsSource,
+} from '..';
+export type { PaginationRenderPageProps } from 'plitejs/pagination/react';
+export {
+  PaginationContent,
+  type PaginationContentProps,
+  PaginationPlugin,
+  type PaginationState,
+  type PaginationViewState,
   usePageLayout,
-  usePageLayoutFragments,
-} from 'plitejs/pagination/react';
-export {
-  PagedEditorContent,
-  type PagedEditorContentProps,
-} from './PagedEditorContent';
+  useTableRowPageBreak,
+} from './PaginationPlugin';

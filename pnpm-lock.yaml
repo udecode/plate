@@ -794,9 +794,6 @@ importers:
       '@ai-sdk/react':
         specifier: ^3.0.0
         version: 3.0.118(react@19.2.8)(zod@4.6.6)
-      '@chenglou/pretext':
-        specifier: ^0.0.7
-        version: 0.0.7
       '@codemirror/language':
         specifier: 6.12.4
         version: 6.12.4
@@ -936,9 +933,6 @@ importers:
       '@babel/core':
         specifier: 7.29.0
         version: 7.29.0
-      '@chenglou/pretext':
-        specifier: ^0.0.7
-        version: 0.0.7
       '@cloudflare/vitest-plugin':
         specifier: 1.4.10
         version: 1.4.10(@cloudflare/workers-types@5.20261028.1)(@types/node@24.12.0)(vitest@4.1.9)
@@ -1469,9 +1463,6 @@ packages:
 
   '@changesets/write@0.4.0':
     resolution: {integrity: sha512-CdTLvIOPiCNuH71pyDu3rA+Q0n65cmAbXnwWH84rKGiFumFzkmHNT8KHTMEchcxN+Kl8I54xGUhJ7l3E7X396Q==}
-
-  '@chenglou/pretext@0.0.7':
-    resolution: {integrity: sha512-FV5hj3fGqpBlzbANUbR+s+6XuNRrghVVyuNs33zdH2SzU7MvK+7GlW6xREjDCreixKbexEn7OEkDgAFeWuu5Hg==}
 
   '@clack/core@1.4.1':
     resolution: {integrity: sha512-FILJa1gGKEFTGZAJE9RpVhrjKz3c3h4ar60dSv6cGuDqufQ84YEIS3GAGvZiN+H6yaLbbvTFNejjCC4tXpZEuw==}
@@ -12082,8 +12073,6 @@ snapshots:
       fs-extra: 7.0.1
       human-id: 4.1.3
       prettier: 2.8.8
-
-  '@chenglou/pretext@0.0.7': {}
 
   '@clack/core@1.4.1':
     dependencies:

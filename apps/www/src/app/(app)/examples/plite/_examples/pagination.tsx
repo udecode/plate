@@ -7,7 +7,6 @@ import {
 import {
   definePlugin,
   defineStateField,
-  type ElementOf,
   type Node,
   NodeApi,
   type Value,
@@ -15,19 +14,17 @@ import {
 import { isHotkey } from 'plitejs/dom';
 import { history } from 'plitejs/history';
 import {
-  createPretextPageLayoutEngine,
-  type NodeFragmentationProvider,
   type PageLayoutSnapshot,
-  type PageLayoutTypography,
   pageSettingsCodec,
   type PageSettings,
 } from 'plitejs/pagination';
 import {
-  PagedEditorContent,
+  PaginationSurface,
   usePageLayout,
-  usePageLayoutFragments,
+  useTableRowPageBreak,
 } from 'plitejs/pagination/react';
 import {
+  EditorContent,
   EditorRoot,
   type RenderElementProps,
   type RenderLeafProps,
@@ -42,7 +39,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -58,7 +54,6 @@ import { cn } from '@/utils/cn';
 
 import { BoundedNumberInput } from './bounded-number-input';
 import type {
-  CustomEditor,
   CustomElementType,
   CustomText,
   CustomTextKey,
@@ -79,28 +74,24 @@ const pageSettingsPlugin = definePlugin('pageSettings', {
   stateFields: [pageSettings],
 });
 
-type RenderingMode = 'complete' | 'virtualized';
 type PaginationBlockFormat = Extract<
   CustomElementType,
   'heading-one' | 'heading-three' | 'heading-two' | 'paragraph'
 >;
 
 const pagePresetOptions = ['a4', 'letter'] as const;
-const renderingModeOptions = ['complete', 'virtualized'] as const;
-const pageLayoutModeOptions = ['spread', 'single'] as const;
 
 const PAGE_GAP = 24;
 const PAGE_STACK_SAFE_INLINE = 72;
-const PAGE_TEXT_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const PAGE_CODE_FONT = 'SFMono-Regular, Menlo, monospace';
 const DEFAULT_MEDIA_HEIGHT = 240;
 const DEFAULT_TABLE_ROW_HEIGHT = 36;
-const DEFAULT_TABLE_ROWS = 240;
-const DEFAULT_VIRTUALIZED_STRESS_PAGES = 990;
+const DEFAULT_TABLE_ROWS = 40;
+const DEFAULT_STRESS_PAGES = 0;
 const MAX_MEDIA_HEIGHT = 1200;
 const MAX_TABLE_ROW_HEIGHT = 960;
 const MAX_TABLE_ROWS = 1000;
-const MAX_VIRTUALIZED_STRESS_PAGES = 2000;
+const MAX_STRESS_PAGES = 2000;
 
 const paginationControlParsers = {
   debugFrames: parseAsBoolean.withDefault(false),
@@ -109,33 +100,26 @@ const paginationControlParsers = {
   mediaHeight: parseAsBoundedInteger(120, MAX_MEDIA_HEIGHT).withDefault(
     DEFAULT_MEDIA_HEIGHT
   ),
-  pageLayoutMode: parseAsStringLiteral(pageLayoutModeOptions).withDefault(
-    'spread'
-  ),
+  paged: parseAsBoolean.withDefault(true),
   preset: parseAsStringLiteral(pagePresetOptions).withDefault('a4'),
-  renderingMode:
-    parseAsStringLiteral(renderingModeOptions).withDefault('virtualized'),
+  stressPages: parseAsBoundedInteger(0, MAX_STRESS_PAGES).withDefault(
+    DEFAULT_STRESS_PAGES
+  ),
   tableRowHeight: parseAsBoundedInteger(28, MAX_TABLE_ROW_HEIGHT).withDefault(
     DEFAULT_TABLE_ROW_HEIGHT
   ),
   tableRows: parseAsBoundedInteger(8, MAX_TABLE_ROWS).withDefault(
     DEFAULT_TABLE_ROWS
   ),
-  virtualizedStressPages: parseAsBoundedInteger(
-    0,
-    MAX_VIRTUALIZED_STRESS_PAGES
-  ).withDefault(DEFAULT_VIRTUALIZED_STRESS_PAGES),
 };
 
 const paginationControlUrlKeys = {
   debugFrames: 'debug',
   longBlockPages: 'long_block_pages',
   mediaHeight: 'media_height',
-  pageLayoutMode: 'page_layout',
-  renderingMode: 'rendering',
+  stressPages: 'stress_pages',
   tableRowHeight: 'row_height',
   tableRows: 'rows',
-  virtualizedStressPages: 'stress_pages',
 };
 
 type PaginationControls = Values<typeof paginationControlParsers>;
@@ -168,36 +152,36 @@ const paginationTextBlockTags = {
 } satisfies Record<PaginationBlockFormat, 'h1' | 'h2' | 'h3' | 'p'>;
 const paginationTextBlockStyles = {
   'heading-one': {
-    blockSpacing: 18,
     fontSize: 28,
     fontWeight: 700,
     lineHeight: 34,
+    marginBottom: 12,
   },
   'heading-three': {
-    blockSpacing: 14,
     fontSize: 18,
     fontWeight: 700,
     lineHeight: 26,
+    marginBottom: 8,
   },
   'heading-two': {
-    blockSpacing: 16,
     fontSize: 22,
     fontWeight: 700,
     lineHeight: 30,
+    marginBottom: 10,
   },
   paragraph: {
-    blockSpacing: 12,
     fontSize: 16,
     fontWeight: 400,
     lineHeight: 24,
+    marginBottom: 12,
   },
 } satisfies Record<
   PaginationBlockFormat,
   {
-    blockSpacing: number;
     fontSize: number;
     fontWeight: 400 | 700;
     lineHeight: number;
+    marginBottom: number;
   }
 >;
 
@@ -211,23 +195,6 @@ const isPaginationTextBlock = (
 ): node is Node & { type: PaginationBlockFormat } =>
   NodeApi.isElement(node) &&
   isPaginationBlockFormat(node.type as CustomElementType);
-
-const getPaginationTextBlockStyle = (type: CustomElementType) =>
-  isPaginationBlockFormat(type)
-    ? paginationTextBlockStyles[type]
-    : paginationTextBlockStyles.paragraph;
-
-const getPaginationTextFont = (
-  elementType: CustomElementType,
-  leaf: CustomText
-) => {
-  const blockStyle = getPaginationTextBlockStyle(elementType);
-  const fontFamily = leaf.code ? PAGE_CODE_FONT : PAGE_TEXT_FONT;
-  const fontStyle = leaf.italic ? 'italic' : 'normal';
-  const fontWeight = leaf.bold ? 700 : blockStyle.fontWeight;
-
-  return `${fontStyle} ${fontWeight} ${blockStyle.fontSize}px ${fontFamily}`;
-};
 
 const getPaginationLeafStyle = (marks: Partial<CustomText>): CSSProperties => ({
   backgroundColor: marks.code ? 'rgba(15, 23, 42, 0.08)' : undefined,
@@ -279,6 +246,18 @@ const PaginationControlsToolbar = ({
 }) => (
   <div className="editor-pagination-toolbar">
     <div className="editor-pagination-toolbar-group">
+      <span className="editor-pagination-switch-group">
+        Paged
+        <Switch
+          aria-label="Paged"
+          checked={controls.paged}
+          onCheckedChange={(checked) =>
+            setControls({ paged: Boolean(checked) })
+          }
+          onMouseDown={(event) => event.preventDefault()}
+        />
+      </span>
+      <Separator className="h-6" orientation="vertical" />
       <span className="editor-pagination-label">
         <Label htmlFor="pagination-preset">Preset</Label>
         <NativeSelect
@@ -308,24 +287,6 @@ const PaginationControlsToolbar = ({
           step={12}
           value={controls.margins}
         />
-      </span>
-      <span className="editor-pagination-label">
-        <Label htmlFor="pagination-rendering">Rendering</Label>
-        <NativeSelect
-          className="w-32"
-          id="pagination-rendering"
-          onChange={(event) =>
-            setControls({
-              renderingMode: event.currentTarget.value as RenderingMode,
-            })
-          }
-          value={controls.renderingMode}
-        >
-          <NativeSelectOption value="complete">Complete DOM</NativeSelectOption>
-          <NativeSelectOption value="virtualized">
-            Virtualized
-          </NativeSelectOption>
-        </NativeSelect>
       </span>
       <span className="editor-pagination-label">
         <Label htmlFor="pagination-rows">Rows</Label>
@@ -368,38 +329,22 @@ const PaginationControlsToolbar = ({
           value={controls.mediaHeight}
         />
       </span>
-      {controls.renderingMode === 'virtualized' && (
-        <span className="editor-pagination-label">
-          <Label htmlFor="pagination-rich-stress">Stress pages</Label>
-          <BoundedNumberInput
-            className="w-24"
-            id="pagination-rich-stress"
-            max={MAX_VIRTUALIZED_STRESS_PAGES}
-            min={0}
-            onValueChange={(virtualizedStressPages) => {
-              setControls({ virtualizedStressPages });
-            }}
-            step={10}
-            value={controls.virtualizedStressPages}
-          />
-        </span>
-      )}
-    </div>
-    <div className="editor-pagination-toolbar-group">
-      <Separator className="h-6" orientation="vertical" />
-      <span className="editor-pagination-switch-group">
-        Facing
-        <Switch
-          aria-label="Facing"
-          checked={controls.pageLayoutMode === 'spread'}
-          onCheckedChange={() =>
-            setControls((state) => ({
-              pageLayoutMode:
-                state.pageLayoutMode === 'spread' ? 'single' : 'spread',
-            }))
-          }
+      <span className="editor-pagination-label">
+        <Label htmlFor="pagination-rich-stress">Stress pages</Label>
+        <BoundedNumberInput
+          className="w-24"
+          id="pagination-rich-stress"
+          max={MAX_STRESS_PAGES}
+          min={0}
+          onValueChange={(stressPages) => {
+            setControls({ stressPages });
+          }}
+          step={10}
+          value={controls.stressPages}
         />
       </span>
+    </div>
+    <div className="editor-pagination-toolbar-group">
       <Separator className="h-6" orientation="vertical" />
       <span className="editor-pagination-switch-group">
         Debug
@@ -419,9 +364,9 @@ const richImageSvg =
   'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 640 240%22%3E%3Crect width=%22640%22 height=%22240%22 fill=%22%23f8fafc%22/%3E%3Cpath d=%22M0 190 150 94l90 62 116-86 284 120v50H0z%22 fill=%22%23bfdbfe%22/%3E%3Ccircle cx=%22518%22 cy=%2262%22 r=%2238%22 fill=%22%23f59e0b%22/%3E%3Ctext x=%2232%22 y=%2250%22 font-family=%22Arial%22 font-size=%2228%22 fill=%22%23111827%22%3EMarkdown asset%3C/text%3E%3C/svg%3E';
 
 const fixtureParagraphs = [
-  'Premirror Milestone 1 test document. This paragraph is intentionally long so word wrapping and range ownership remain visible inside page frames.',
-  'Second paragraph for wrapping and flow. Lines continue across pages while the editor keeps one canonical document and one editable DOM owner.',
-  'Third paragraph adds content pressure. Every visible line remains selectable, editable, and tied to its source range.',
+  'Native DOM pagination document. This paragraph is intentionally long so browser word wrapping and selection ownership remain visible inside page frames.',
+  'Second paragraph for wrapping and flow. Blocks flow across pages while the editor keeps one canonical document and one editable DOM owner.',
+  'Third paragraph adds content pressure. Every visible line remains selectable, editable, and tied to its native browser range.',
 ];
 
 const createPaginationTableRows = (count: number) =>
@@ -436,7 +381,7 @@ const createPaginationTableRows = (count: number) =>
         type: 'table-cell',
       },
       {
-        children: [{ text: index === 0 ? 'Paged' : `Fragment ${index + 1}` }],
+        children: [{ text: index === 0 ? 'Paged' : `Block ${index + 1}` }],
         type: 'table-cell',
       },
     ],
@@ -445,10 +390,10 @@ const createPaginationTableRows = (count: number) =>
 
 const stressFixture = 'pagination-stress';
 const createStressSection = (index: number): Value =>
-  Array.from({ length: 3 }, (_, paragraphIndex) => ({
+  Array.from({ length: 6 }, (_, paragraphIndex) => ({
     children: [
       {
-        text: `Virtualized document section ${index + 1}.${paragraphIndex + 1}. ${
+        text: `Stress section ${index + 1}.${paragraphIndex + 1}. ${
           fixtureParagraphs[(index + paragraphIndex) % fixtureParagraphs.length]
         } ${fixtureParagraphs[(index + paragraphIndex + 1) % fixtureParagraphs.length]}`,
       },
@@ -531,83 +476,111 @@ const isImageElement = (element: Node): element is ImageElement =>
   element.type === 'image' &&
   typeof element.url === 'string';
 
+const PaginationTableRow = ({
+  attributes,
+  children,
+  element,
+  outline,
+  rowHeight,
+}: {
+  attributes: RenderElementProps['attributes'];
+  children: RenderElementProps['children'];
+  element: RenderElementProps['element'];
+  outline: string | undefined;
+  rowHeight: number;
+}) => {
+  const path = attributes['data-editor-path'];
+  const pageBreakHeight = useTableRowPageBreak(element);
+
+  return (
+    <>
+      {pageBreakHeight > 0 && (
+        <tr
+          aria-hidden="true"
+          contentEditable={false}
+          data-editor-page-gap-row="true"
+          data-editor-root-chrome-ignore="true"
+        >
+          <td
+            aria-hidden="true"
+            colSpan={3}
+            style={{ border: 0, height: pageBreakHeight, padding: 0 }}
+          />
+        </tr>
+      )}
+      <tr
+        {...attributes}
+        data-editor-page-break-start={pageBreakHeight > 0 ? 'true' : undefined}
+        data-pagination-row-index={path.split(',').at(-1)}
+        data-testid="pagination-rich-table-row"
+        style={{ height: rowHeight, outline }}
+      >
+        {children}
+      </tr>
+    </>
+  );
+};
+
 const PaginationElement = ({
   debugFrames,
-  usesVirtualizedLayout,
+  mediaHeight,
+  tableRowHeight,
   ...props
 }: RenderElementProps & {
   debugFrames: boolean;
-  usesVirtualizedLayout: boolean;
+  mediaHeight: number;
+  tableRowHeight: number;
 }) => {
-  const { attributes, children, element, slots } = props;
-  const fragments = usePageLayoutFragments();
+  const { attributes, children, element } = props;
   const elementType = element.type as CustomElementType;
-  const path = attributes['data-editor-path'];
   const outline = debugFrames
     ? '1px dotted rgba(239, 68, 68, 0.55)'
     : undefined;
 
-  if (
-    elementType === 'table-row' &&
-    usesVirtualizedLayout &&
-    fragments.length === 0
-  ) {
-    return slots.contentBoundary({
-      boundaryId: `pagination-row:${path}`,
-      copyPolicy: 'model',
-      mounted: false,
-      reason: 'viewport-virtualization',
-      renderPlaceholder: () => null,
-      scope: { type: 'self' },
-      selectionPolicy: 'skip',
-    });
-  }
   if (elementType === 'table-row') {
     return (
-      <div
-        {...attributes}
-        data-pagination-row-index={path.split(',').at(-1)}
-        data-testid="pagination-rich-table-row"
-        style={{ display: 'flex', outline }}
+      <PaginationTableRow
+        attributes={attributes}
+        element={element}
+        outline={outline}
+        rowHeight={tableRowHeight}
       >
         {children}
-      </div>
+      </PaginationTableRow>
     );
   }
   if (elementType === 'table-cell') {
     return (
-      <div
+      <td
         {...attributes}
         data-testid="pagination-rich-table-cell"
         style={{
           border: '1px solid #cbd5e1',
-          display: 'flex',
-          flex: '1 1 0',
-          flexDirection: 'column',
           fontSize: 13,
-          justifyContent: 'center',
           lineHeight: '18px',
-          minWidth: 0,
-          overflow: 'hidden',
           padding: '5px 8px',
+          verticalAlign: 'middle',
         }}
       >
         {children}
-      </div>
+      </td>
     );
   }
   if (elementType === 'table') {
     return (
-      <div
+      <table
         {...attributes}
-        data-fragment-pages={fragments
-          .map((fragment) => fragment.pageIndex)
-          .join(',')}
         data-testid="pagination-rich-table"
-        style={{ display: 'block', outline }}
+        style={{
+          borderCollapse: 'collapse',
+          marginBottom: 16,
+          outline,
+          tableLayout: 'fixed',
+          width: '100%',
+        }}
       >
-        {children}
-      </div>
+        <tbody>{children}</tbody>
+      </table>
     );
   }
   if (isImageElement(element)) {
@@ -615,7 +588,12 @@ const PaginationElement = ({
       <div
         {...attributes}
         data-testid="pagination-rich-image"
-        style={{ outline, overflow: 'hidden' }}
+        style={{
+          height: mediaHeight,
+          marginBottom: 16,
+          outline,
+          overflow: 'hidden',
+        }}
       >
         {/* oxlint-disable-next-line nextjs/no-img-element -- The document node owns exact pagination dimensions. */}
         <img
@@ -637,7 +615,7 @@ const PaginationElement = ({
       <div
         {...attributes}
         data-testid="pagination-rich-thematic-break"
-        style={{ outline }}
+        style={{ marginBottom: 16, outline }}
       >
         <hr
           style={{
@@ -661,7 +639,7 @@ const PaginationElement = ({
           fontSize: textStyle.fontSize,
           fontWeight: textStyle.fontWeight,
           lineHeight: `${textStyle.lineHeight}px`,
-          margin: 0,
+          margin: `0 0 ${textStyle.marginBottom}px`,
           outline,
         }}
       >
@@ -687,8 +665,9 @@ const PaginationElement = ({
           elementType === 'block-quote'
             ? '3px solid rgba(37, 99, 235, 0.35)'
             : undefined,
-        margin: 0,
+        margin: '0 0 12px',
         outline,
+        padding: elementType === 'code-block' ? '8px 12px' : undefined,
         paddingLeft: elementType === 'block-quote' ? 12 : undefined,
       }}
     >
@@ -742,7 +721,7 @@ const usePaginationLayoutProbe = (layout: PageLayoutSnapshot | null) => {
   }, [layout]);
 };
 
-const PaginationSurface = ({
+const PaginationSurfaceView = ({
   controls,
   setControls,
 }: {
@@ -759,77 +738,6 @@ const PaginationSurface = ({
   );
   const tableRowsEffectMounted = useRef(false);
   const stressPagesEffectMounted = useRef(false);
-  const usesVirtualizedLayout = controls.renderingMode === 'virtualized';
-  const effectiveStressPageCount = usesVirtualizedLayout
-    ? controls.virtualizedStressPages
-    : 0;
-  const stressStartIndex = editor.read((state) =>
-    state
-      .children()
-      .findIndex(
-        (node) =>
-          NodeApi.isElement(node) && node.paginationFixture === stressFixture
-      )
-  );
-  const layoutEngine = useMemo(
-    () =>
-      createPretextPageLayoutEngine({
-        estimateBlock:
-          usesVirtualizedLayout && stressStartIndex >= 0
-            ? ({ block }) => (block.path[0] ?? 0) >= stressStartIndex
-            : undefined,
-      }),
-    [stressStartIndex, usesVirtualizedLayout]
-  );
-  const typography = useMemo(
-    () =>
-      ({
-        block: ({ element }) => {
-          const type = element.type as CustomElementType;
-          const style = getPaginationTextBlockStyle(type);
-
-          return {
-            blockSpacing: type === 'table' ? 18 : style.blockSpacing,
-            lineHeight: style.lineHeight,
-          };
-        },
-        text: ({ element, leaf }) => ({
-          font: getPaginationTextFont(element.type as CustomElementType, leaf),
-          letterSpacing: 0,
-        }),
-      }) satisfies PageLayoutTypography<ElementOf<CustomEditor>>,
-    []
-  );
-  const fragmentation = useMemo(
-    () =>
-      (({ content, element }) => {
-        if (element.type === 'table') {
-          return {
-            sizes: element.children.map(() => ({
-              height: controls.tableRowHeight,
-              width: content.width,
-            })),
-            type: 'direct-children',
-          };
-        }
-        if (element.type === 'image') {
-          return {
-            size: { height: controls.mediaHeight, width: content.width },
-            type: 'atomic',
-          };
-        }
-        if (element.type === 'thematic-break') {
-          return {
-            size: { height: 24, width: content.width },
-            type: 'atomic',
-          };
-        }
-        return element.type === 'code-block'
-          ? { keepTogether: true, type: 'text' }
-          : undefined;
-      }) satisfies NodeFragmentationProvider<ElementOf<CustomEditor>>,
-    [controls.mediaHeight, controls.tableRowHeight]
-  );
 
   useEffect(() => {
     setSettings((previous) =>
@@ -888,23 +796,23 @@ const PaginationSurface = ({
       for (let index = stressIndexes.length - 1; index >= 0; index--) {
         tx.nodes.remove({ at: [stressIndexes[index]] });
       }
-      const blocks = Array.from(
-        { length: effectiveStressPageCount },
-        (_, index) => createStressSection(index)
+      const blocks = Array.from({ length: controls.stressPages }, (_, index) =>
+        createStressSection(index)
       ).flat();
       if (blocks.length > 0) tx.nodes.insert(blocks, { at: [insertAt] });
     });
-  }, [editor, effectiveStressPageCount]);
+  }, [controls.stressPages, editor]);
 
   const renderElement = useCallback(
     (props: RenderElementProps) => (
       <PaginationElement
         {...props}
         debugFrames={controls.debugFrames}
-        usesVirtualizedLayout={usesVirtualizedLayout}
+        mediaHeight={controls.mediaHeight}
+        tableRowHeight={controls.tableRowHeight}
       />
     ),
-    [controls.debugFrames, usesVirtualizedLayout]
+    [controls.debugFrames, controls.mediaHeight, controls.tableRowHeight]
   );
 
   usePaginationLayoutProbe(layout);
@@ -913,11 +821,6 @@ const PaginationSurface = ({
       handlePaginationKeyDown(editor, event),
     [editor]
   );
-  const tablePageCount = new Set(
-    layout?.fragments
-      .filter((fragment) => fragment.type === 'direct-children')
-      .map((fragment) => fragment.pageIndex)
-  ).size;
   const canvasWidth = editableSize.width || layout?.pages[0]?.width || 0;
   const canvasHeight =
     editableSize.height ||
@@ -927,7 +830,7 @@ const PaginationSurface = ({
     viewportSize.width - PAGE_STACK_SAFE_INLINE * 2
   );
   const pageScale =
-    canvasWidth > 0 && availableWidth > 0
+    controls.paged && canvasWidth > 0 && availableWidth > 0
       ? Math.min(1, availableWidth / canvasWidth)
       : 1;
 
@@ -940,46 +843,48 @@ const PaginationSurface = ({
       <div className="editor-pagination-title-row">
         <div className="editor-pagination-title">Untitled document</div>
         <div className="editor-pagination-meta">
-          pages {layout?.pages.length ?? 0} | rows {controls.tableRows} x{' '}
-          {controls.tableRowHeight}px | table pages {tablePageCount} | stress
-          pages {effectiveStressPageCount} | blocks {blockCount}
+          mode {controls.paged ? 'paged' : 'pageless'} | pages{' '}
+          {layout?.pages.length ?? 0} | rows {controls.tableRows} x{' '}
+          {controls.tableRowHeight}px | stress pages {controls.stressPages} |
+          blocks {blockCount}
         </div>
       </div>
       <div
         className="editor-pagination-viewport"
-        data-pagination-layout-version={layout?.version}
+        data-pagination-layout-version={layout?.pageCount ?? 0}
         data-testid="pagination-viewport"
         ref={viewportRef}
       >
         <div className="editor-pagination-viewport-inner">
           <div
-            style={{
-              height: canvasHeight * pageScale,
-              width: canvasWidth * pageScale,
-            }}
+            style={
+              controls.paged
+                ? {
+                    height: canvasHeight * pageScale,
+                    width: canvasWidth * pageScale,
+                  }
+                : { maxWidth: 794, width: '100%' }
+            }
           >
             <div
               className="editor-pagination-scaled-surface"
-              style={{ transform: `scale(${pageScale})`, width: canvasWidth }}
+              style={
+                controls.paged
+                  ? { transform: `scale(${pageScale})`, width: canvasWidth }
+                  : undefined
+              }
             >
-              <PagedEditorContent
-                className="editor-pagination-editor"
-                engine={layoutEngine}
-                fragmentation={fragmentation}
-                onKeyDown={onKeyDown}
+              <PaginationSurface
+                editableRef={editableRef}
+                enabled={controls.paged}
                 page={pageSettings}
-                pageView={{ gap: PAGE_GAP, mode: controls.pageLayoutMode }}
-                ref={editableRef}
-                renderElement={renderElement}
-                renderLeaf={renderPaginationLeaf}
-                renderPage={({ attributes, page: currentPage }) => (
+                pageGap={PAGE_GAP}
+                renderPage={({ page: currentPage }) => (
                   <div
-                    {...attributes}
                     className={cn(
-                      'editor-pagination-page',
+                      'editor-pagination-page h-full w-full',
                       controls.debugFrames && 'editor-pagination-page-debug'
                     )}
-                    style={{ ...attributes.style }}
                   >
                     {controls.debugFrames && (
                       <>
@@ -987,67 +892,30 @@ const PaginationSurface = ({
                           className="editor-pagination-content-frame"
                           data-testid="pagination-content-frame"
                           style={{
-                            height: currentPage.content.height,
-                            left: currentPage.content.left,
-                            top: currentPage.content.top,
-                            width: currentPage.content.width,
+                            height: currentPage.contentRect.height,
+                            left: currentPage.contentRect.left,
+                            top: currentPage.contentRect.top,
+                            width: currentPage.contentRect.width,
                           }}
                         />
                         <div className="editor-pagination-page-label">
                           page {currentPage.index + 1} | {currentPage.width}x
                           {currentPage.height}px
                         </div>
-                        {layout?.fragments.flatMap((fragment) =>
-                          fragment.type === 'text' &&
-                          fragment.pageIndex === currentPage.index
-                            ? fragment.lines.flatMap((line, lineIndex) =>
-                                line.runs.map((run, runIndex) => (
-                                  <div
-                                    data-path={fragment.path.join(',')}
-                                    data-testid="pagination-run-frame"
-                                    key={`${fragment.path.join(',')}:${lineIndex}:${runIndex}`}
-                                    style={{
-                                      height: run.rect.height,
-                                      left: run.rect.left,
-                                      outline:
-                                        '1px dotted rgba(16, 185, 129, 0.7)',
-                                      pointerEvents: 'none',
-                                      position: 'absolute',
-                                      top: run.rect.top,
-                                      width: run.rect.width,
-                                    }}
-                                  />
-                                ))
-                              )
-                            : fragment.type === 'direct-children' &&
-                                fragment.pageIndex === currentPage.index
-                              ? fragment.children.map((child) => (
-                                  <div
-                                    data-path={child.path.join(',')}
-                                    data-testid="pagination-child-frame"
-                                    key={child.path.join(',')}
-                                    style={{
-                                      height: child.rect.height,
-                                      left: child.rect.left,
-                                      outline:
-                                        '1px dotted rgba(59, 130, 246, 0.7)',
-                                      pointerEvents: 'none',
-                                      position: 'absolute',
-                                      top: child.rect.top,
-                                      width: child.rect.width,
-                                    }}
-                                  />
-                                ))
-                              : []
-                        )}
                       </>
                     )}
                   </div>
                 )}
-                spellCheck
-                typography={typography}
-                virtualize={usesVirtualizedLayout}
-              />
+              >
+                <EditorContent
+                  className="editor-pagination-editor"
+                  onKeyDown={onKeyDown}
+                  ref={editableRef}
+                  renderElement={renderElement}
+                  renderLeaf={renderPaginationLeaf}
+                  spellCheck
+                />
+              </PaginationSurface>
             </div>
           </div>
         </div>
@@ -1063,15 +931,11 @@ const PaginationEditor = ({
   controls: PaginationControls;
   setControls: SetPaginationControls;
 }) => {
-  const initialStressPages =
-    controls.renderingMode === 'virtualized'
-      ? controls.virtualizedStressPages
-      : 0;
   const editor = useCreateEditor({
     initialValue: {
       children: createInitialValue({
         longBlockPages: controls.longBlockPages,
-        stressPages: initialStressPages,
+        stressPages: controls.stressPages,
         tableRows: controls.tableRows,
       }),
       meta: {
@@ -1086,7 +950,7 @@ const PaginationEditor = ({
 
   return (
     <EditorRoot editor={editor}>
-      <PaginationSurface controls={controls} setControls={setControls} />
+      <PaginationSurfaceView controls={controls} setControls={setControls} />
     </EditorRoot>
   );
 };

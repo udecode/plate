@@ -1,0 +1,15 @@
+---
+id: 2026-11-28-pagination-native-dom
+date: 2026-11-28
+status: draft
+kind: behavior
+summary: 'Add native-DOM pagination support for tables and pagination demo'
+change: { 'type': 'source', 'date': '2026-11-28', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-28-table-native-dom-pagination-support-b358e346","kind":"behavior","migrationNotes":[]} -->
+
+- **`table`**: Render React-owned page-break spacer rows via `useTableRowPageBreak(element)`, restore top borders on rows starting a new page, and ignore spacer rows during row resizing.
+- **`pagination-demo`**: Migrate to `PaginationPlugin` on standard `<Editor />` with zero-remount Pageless and Paged toggling.

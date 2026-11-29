@@ -24,30 +24,6 @@ export type SpecifierRenameRule = Readonly<{
 export const PLITE_TO_PLATE_SYMBOL_RENAMES: Readonly<
   Record<string, SpecifierRenameRule>
 > = {
-  'plitejs/pagination/react#PagedEditable': {
-    targetModule: 'platejs/pagination/react',
-    targetName: 'PagedEditorContent',
-  },
-  'plitejs/pagination/react#PagedEditablePageAttributes': {
-    isTypeOnly: true,
-    targetModule: 'platejs/pagination/react',
-    targetName: 'PagedEditorContentPageAttributes',
-  },
-  'plitejs/pagination/react#PagedEditablePageView': {
-    isTypeOnly: true,
-    targetModule: 'platejs/pagination/react',
-    targetName: 'PagedEditorContentPageView',
-  },
-  'plitejs/pagination/react#PagedEditableProps': {
-    isTypeOnly: true,
-    targetModule: 'platejs/pagination/react',
-    targetName: 'PagedEditorContentProps',
-  },
-  'plitejs/pagination/react#PagedEditableRenderPageProps': {
-    isTypeOnly: true,
-    targetModule: 'platejs/pagination/react',
-    targetName: 'PagedEditorContentRenderPageProps',
-  },
   'plitejs/react#Editable': {
     targetModule: 'platejs/react',
     targetName: 'EditorContent',
@@ -258,6 +234,10 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'normalizeRange is a Plite DOM text-diff helper not re-exported by platejs/dom.',
   'plitejs/dom#normalizeStringDiff':
     'normalizeStringDiff is a Plite DOM text-diff helper not re-exported by platejs/dom.',
+  'plitejs/pagination/react#PaginationSurface':
+    'Install PaginationPlugin from platejs/pagination/react (or customize via PaginationContent in slots.wrapContent) on standard <EditorContent /> instead of wrapping with Plite PaginationSurface.',
+  'plitejs/pagination/react#PaginationSurfaceProps':
+    'Use PaginationContentProps or PaginationPlugin.configure(...) from platejs/pagination/react instead of Plite PaginationSurfaceProps.',
   'plitejs/dom#readDOMSelectionRange':
     'readDOMSelectionRange is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#targetRange':

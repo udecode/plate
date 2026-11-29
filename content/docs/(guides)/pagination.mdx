@@ -1,165 +1,182 @@
 ---
 title: Pagination
-description: Render a Plate editor as measured pages with explicit fragmentation.
+description: Render a Plate editor on measured pages with zero-remount Pageless and Paged switching.
 ---
 
-`PagedEditorContent` renders `EditorContent` on measured pages. Plugin
-elements, marks, handlers, shortcuts and slots render as usual. The paged view
-measures pages, renders page chrome, places blocks and can leave offscreen
-pages out of the DOM. The editor value stays the source of content, and page
+`PaginationPlugin` renders an ordinary `EditorContent` (or copied `Editor`) on
+measured pages using native browser CSS layout. Plugin elements, marks, lists,
+checkboxes, callouts, tables, handlers, shortcuts, and slots keep normal DOM
+flow, selection, and typography. The editor value stays page-free, and page
 geometry is derived view state.
 
 <ComponentPreview name="pagination-demo" />
 
 ## Installation
 
+`PaginationPlugin` ships in `platejs/pagination/react` with no extra text-layout
+dependencies:
+
 ```bash
-npm install platejs @chenglou/pretext
+npm install platejs
 ```
 
 ## Render a paged editor
 
+Install `PaginationPlugin` in `useCreateEditor` and render your normal
+`<EditorContent />` or `<Editor />`. Read page counts anywhere inside
+`<EditorRoot>` with `usePageLayout()`, and toggle between Pageless and Paged
+mode through `editor.plugin(PaginationPlugin).api.toggle()` without unmounting
+the editable host.
+
 ```tsx title="document-editor.tsx" showLineNumbers
-import { createPretextPageLayoutEngine } from 'platejs/pagination';
+'use client';
+
 import {
-  PagedEditorContent,
+  PaginationPlugin,
   usePageLayout,
 } from 'platejs/pagination/react';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
-import { useMemo, useRef } from 'react';
+import {
+  EditorContent,
+  EditorRoot,
+  useCreateEditor,
+  useEditor,
+} from 'platejs/react';
+
+function PageModeButton() {
+  const editor = useEditor();
+  const layout = usePageLayout();
+
+  return (
+    <button
+      data-editor-keep-selection-visible=""
+      onClick={() => editor.plugin(PaginationPlugin).api.toggle()}
+      onMouseDown={(event) => event.preventDefault()}
+      type="button"
+    >
+      {layout ? `Paged (${layout.pageCount})` : 'Pageless'}
+    </button>
+  );
+}
 
 export function DocumentEditor() {
-  const editor = useCreateEditor({ initialValue: value });
-  const editableRef = useRef<HTMLDivElement>(null);
-  const engine = useMemo(() => createPretextPageLayoutEngine(), []);
-  const layout = usePageLayout(editableRef);
+  const editor = useCreateEditor({
+    initialValue: value,
+    plugins: [
+      PaginationPlugin.configure({
+        initialState: {
+          enabled: true,
+          page: { margins: 72, preset: 'letter' },
+          pageGap: 24,
+        },
+      }),
+    ],
+  });
 
   return (
     <EditorRoot editor={editor}>
-      <output>{layout?.pages.length ?? 0} pages</output>
-      <PagedEditorContent
-        ref={editableRef}
-        engine={engine}
-        page={{ margins: 72, preset: 'letter' }}
-        pageView={{ gap: 24, mode: 'single' }}
-        renderPage={({ attributes, page }) => (
-          <div {...attributes} aria-label={`Page ${page.index + 1}`} />
-        )}
-      />
+      <PageModeButton />
+      <EditorContent />
     </EditorRoot>
   );
 }
 ```
 
-`renderPage` receives page attributes and geometry. It renders page chrome;
-the paged view places the editable content on the same canvas. Spread mode
-changes page arrangement without changing the document.
+Keep `onMouseDown={(event) => event.preventDefault()}` and
+`data-editor-keep-selection-visible=""` on toolbar toggle buttons so clicking
+between Pageless and Paged mode preserves editor focus and caret position.
 
-`usePageLayout` reads the layout published by the exact editable element in
-its ref. This keeps sibling paged editors independent and returns `null` before
-the surface publishes its first valid layout.
+## Customize page chrome
 
-## Fragment non-text blocks
+Override `slots.wrapContent` with `PaginationContent` to customize page sheets,
+headers, and footers:
 
-Text blocks use inline flow by default. Describe how images, embeds, tables, and
-other non-inline structures fragment:
+```tsx title="pagination-kit.tsx" showLineNumbers
+import {
+  PaginationContent,
+  PaginationPlugin,
+} from 'platejs/pagination/react';
 
-```tsx
-import type { NodeFragmentationProvider } from 'platejs/pagination';
-
-const fragmentation: NodeFragmentationProvider = ({ content, element }) => {
-  if (element.type === 'image') {
-    return { type: 'atomic', size: { height: 320, width: 480 } };
-  }
-
-  if (element.type === 'table') {
-    return {
-      type: 'atomic',
-      size: { height: element.children.length * 44, width: content.width },
-    };
-  }
-
-  if (element.type === 'codeBlock') {
-    return { type: 'text', keepTogether: true };
-  }
-};
-
-<PagedEditorContent
-  page={{ margins: 72, preset: 'letter' }}
-  fragmentation={fragmentation}
-/>;
+export const PaginationKit = [
+  PaginationPlugin.configure({
+    slots: {
+      wrapContent: (props) => (
+        <PaginationContent
+          {...props}
+          renderFooter={({ page, pageCount }) => (
+            <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
+              Page {page.index + 1} of {pageCount}
+            </div>
+          )}
+          renderPage={() => (
+            <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
+          )}
+        />
+      ),
+    },
+  }),
+];
 ```
 
-`atomic` places one indivisible box. A table renders as one atomic block: a
-table shorter than a page moves to the next page whole when it does not fit.
-`direct-children` places each immediate child while the document tree stays
-intact. `text` can request soft keep-together behavior; content taller than a
-page still fragments.
+`renderPage`, `renderHeader`, and `renderFooter` receive
+`{ page, pageCount, settings }`. Page chrome renders in non-interactive overlay
+layers; the editor content stays in one continuous editable DOM tree.
 
-The app owns these sizes. Without a plan, a void block such as an image
-measures as one empty line, and a top-level block whose children are other
-blocks makes measurement fail; the editor stays editable and renders without
-pages until the document measures again. The failure reaches the editor's
-`lifecycleErrorSink` once, and again only after a measurement succeeds or the
-error message changes.
+## Page settings and persistence
 
-Use `usePageLayoutFragments()` inside an element renderer to read the current
-element's mounted page placements. The hook derives the element path from the
-renderer context.
+`PaginationPlugin` persists `page` (`preset` and `margins`) in a shared,
+undoable `layout.page` state field using `pageSettingsCodec` from
+`platejs/pagination`. Built-in presets are `"letter"` and `"a4"`; `margins`
+accepts a uniform pixel number or `{ top, right, bottom, left }`.
 
-## Measurement
+- `editor.plugin(PaginationPlugin).api.setPage(page)` updates the shared
+  `layout.page` state field (tracked by undo/redo and synced across Yjs peers).
+- `editor.plugin(PaginationPlugin).api.toggle()`, `api.setEnabled(bool)`, and
+  `api.setPageGap(px)` update view-local presentation state without mutating the
+  document.
 
-`createPretextPageLayoutEngine()` measures rich inline text with browser font
-metrics. The app owns `typography`: return the fonts, line heights, and block
-spacing your element styles render, or the measured lines will not match the
-painted text. Return named font families, such as `Helvetica`. The engine
-measures on an `OffscreenCanvas`, and in Firefox on macOS `-apple-system`
-resolves there to a different face than the page paints. Call `measurePages`
-with an explicit engine for headless snapshots. Use
-`createEstimatedPageLayoutEngine()` where browser text measurement is
-unavailable.
+`usePageLayout()` reads the committed `PageLayoutSnapshot` for the primary
+mounted editable inside `<EditorRoot>`, or pass an explicit `editableRef` to
+read one specific surface when multiple editors share a tree. It returns `null`
+when pagination is disabled.
 
-Keep `fragmentation` and `typography` stable across renders, for example with
-`useMemo`. A new function or object remeasures the document.
+## Tables and block flow
 
-A server cannot measure text, so a server-rendered page shows the editor
-without pages, and pages appear once the browser measures after hydration.
+All top-level blocks lay out through native browser CSS flow. When a block
+crosses a page bottom margin, pagination pushes it to the next page's content
+start through a constructed `@media screen` stylesheet attached to the
+editable's document or shadow root (compatible with strict `style-src 'self'`
+CSP and native `@media print`).
 
-Each measured line renders at its measured position inside its block's box. In
-a single-page view the box covers every rendered fragment of the block, which
-with `virtualize` means only the fragments on mounted pages. On facing pages it
-covers the block's first rendered fragment, and the block draws its later lines
-outside the box. The box and its element have no top or bottom margins, and a
-text block in it has no top or bottom padding and is at least the box's height.
-In a single-page view a block's background therefore covers all its rendered
-lines and the gaps between its pages. The element's top and bottom padding and
-margins do not move the text, so put the vertical space they add into
-`typography` block spacing instead. Horizontal space has no typography
-equivalent, so an indented block, such as a list item, paints its text at the
-content edge, under its list marker. A selected block that fits on one page
-keeps native flow, so while it is selected its side padding, its borders and
-the padding of a wrapper inside it move its text. Chrome at the element's start, such as a drag handle or a list
-number, stays level with the block's first rendered line in both page views
-without extra code.
+Tables split row by row across page breaks. Inside a custom table row component,
+call `useTableRowPageBreak(element)` from `platejs/pagination/react` to render a
+React-owned spacer `<tr>` before rows that begin on a new page. Plate UI's
+copied `TableRowElement` wires this automatically and restores the top border on
+the first row of each continued page.
 
-`measurePages(editor, options)` reads one coherent editor snapshot and returns an immutable `PageLayoutSnapshot`. It neither subscribes nor publishes. A custom `PageLayoutEngine` receives detached immutable input and must conserve source ranges, fragment order, paths, and declared non-text sizes.
+## Nested roots and SSR
 
-Different font files and browser profiles can produce different line breaks.
-Derived pages are therefore a view result, not stored page-break authority.
-Products that require identical exported pages need one controlled measurement
-environment for that export.
+`PaginationContent` wraps only the primary document root. Nested roots (such as
+comments, boards, or popovers) pass through untouched without extra wrappers or
+page gaps.
 
-## Roots and page settings
+Server rendering outputs the editor without measured page breaks; client
+measurement activates after hydration without swapping the editable DOM node.
 
-Pass a named `root` to `PagedEditorContent` or `measurePages` to measure and render that root. Omit `root` for the primary document. Both reject `"main"`, an internal root spelling.
+## API
 
-`page` accepts a `PageSettings` value or a `defineStateField` field, so the app keeps shared page settings in editor state without storing derived geometry. Persist that field with `persist: { ...pageSettingsCodec, version: 1 }`, which stores validated finite settings; the built-in presets are `"a4"` and `"letter"`.
+### `platejs/pagination`
 
-## DOM coverage
+- `pageSettingsCodec`: codec for persisting validated `PageSettings` values.
+- `PagePreset`, `PageMargins`, `PageSettings`, `PageSettingsJson`,
+  `PageSettingsSource`, `PageRect`, `PageLayoutPage`, `PageLayoutSnapshot`.
 
-`PagedEditorContent` mounts every page by default. Set `virtualize` only after
-the complete paged DOM exceeds the product's tested interaction or memory
-budget. Virtualization keeps selected and promoted content mounted, but native
-browser find, accessibility traversal, DOM printing, and third-party DOM
-integrations see mounted content only. Use model-based export for the complete
-document.
+### `platejs/pagination/react`
+
+- `PaginationPlugin`: plugin installing `layout.page` state, view toggles, and
+  default `PaginationContent` wrapper.
+- `PaginationContent`: `slots.wrapContent` component accepting `renderPage`,
+  `renderHeader`, `renderFooter`, `page`, `className`, and `style`.
+- `usePageLayout(editableRef?)`: subscribes to the host's committed
+  `PageLayoutSnapshot` (or `null` when disabled).
+- `useTableRowPageBreak(element)`: returns the spacer height in pixels for a
+  table row element starting on a new page.

@@ -487,6 +487,7 @@
     ],
     "table": [
       "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-28-pagination-native-dom",
       "2026-11-27-merge-derived-read-hooks",
       "2026-11-27-use-no-scrollbar",
       "2026-11-24-editor-primary-color",
@@ -864,6 +865,12 @@
       "2026-08-17-flat-editor-registry"
     ],
     "list-focused-demo": ["2026-11-28-list-indent-api-and-task-ui"],
+    "pagination-demo": [
+      "2026-11-28-pagination-native-dom",
+      "2026-11-27-fix-pagination-demo-link-weight",
+      "2026-10-28-pagination-demo-list-callout",
+      "2026-10-28-pagination-demo-named-fonts"
+    ],
     "comment-toolbar-button": [
       "2026-11-28-reads-selector-hooks",
       "2026-11-27-fix-base-and-phosphor-installs",
@@ -1113,11 +1120,6 @@
       "2026-11-19-rtl-media-align",
       "2026-11-18-registry-icon-library",
       "2026-08-17-flat-editor-registry"
-    ],
-    "pagination-demo": [
-      "2026-11-27-fix-pagination-demo-link-weight",
-      "2026-10-28-pagination-demo-list-callout",
-      "2026-10-28-pagination-demo-named-fonts"
     ],
     "toolbar": [
       "2026-11-27-fix-toolbar-button-ref",

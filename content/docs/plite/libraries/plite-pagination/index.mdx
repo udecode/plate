@@ -1,176 +1,148 @@
 ---
 title: "Pagination"
-description: "Measure a Plite document and render one owned paged editor surface."
+description: "Wrap an ordinary Plite EditorContent on measured pages with zero-remount toggling."
 ---
 
-`plitejs/pagination` derives immutable page geometry from a Plite editor.
-`PagedEditorContent` owns the live paged surface: measurement, page arrangement,
-document placement, and optional page-level DOM omission.
+`plitejs/pagination` defines validated page settings and snapshot types.
+`PaginationSurface` in `plitejs/pagination/react` wraps an ordinary
+`<EditorContent />` on measured pages using native browser CSS layout and a
+constructed `@media screen` stylesheet.
 
 ## Installation
 
 ```bash
-npm install plitejs @chenglou/pretext react react-dom
+npm install plitejs react react-dom
 ```
 
 ## Paged editing
 
+Wrap `<EditorContent ref={editableRef} />` in `<PaginationSurface>` and toggle
+`enabled` to switch between Pageless and Paged mode without unmounting the
+editable DOM host:
+
 ```tsx
-import { createPretextPageLayoutEngine } from "plitejs/pagination";
 import {
-  PagedEditorContent,
+  PaginationSurface,
   usePageLayout,
 } from "plitejs/pagination/react";
-import { EditorRoot, useCreateEditor } from "plitejs/react";
-import { useMemo, useRef } from "react";
+import { EditorContent, EditorRoot, useCreateEditor } from "plitejs/react";
+import { useRef, useState } from "react";
 
 const DocumentEditor = () => {
   const editor = useCreateEditor({ initialValue });
   const editableRef = useRef<HTMLDivElement>(null);
-  const engine = useMemo(() => createPretextPageLayoutEngine(), []);
+  const [paged, setPaged] = useState(true);
   const layout = usePageLayout(editableRef);
 
   return (
     <EditorRoot editor={editor}>
-      <output>{layout?.pages.length ?? 0} pages</output>
-      <PagedEditorContent
-        ref={editableRef}
-        engine={engine}
+      <button
+        onClick={() => setPaged((current) => !current)}
+        onMouseDown={(event) => event.preventDefault()}
+        type="button"
+      >
+        {paged ? `Paged (${layout?.pageCount ?? 0})` : "Pageless"}
+      </button>
+      <PaginationSurface
+        editableRef={editableRef}
+        enabled={paged}
         page={{ margins: 72, preset: "letter" }}
-        pageView={{ gap: 24, mode: "single" }}
-        renderPage={({ attributes, page }) => (
-          <div {...attributes} aria-label={`Page ${page.index + 1}`} />
+        pageGap={24}
+        renderPage={({ page }) => (
+          <div aria-label={`Page ${page.index + 1}`} className="h-full w-full" />
         )}
-      />
+      >
+        <EditorContent ref={editableRef} />
+      </PaginationSurface>
     </EditorRoot>
   );
 };
 ```
 
-`PagedEditorContent` accepts ordinary `EditorContent` props, including element and leaf
-renderers and event handlers. `renderPage` receives page attributes and page
-geometry. It renders page chrome without document children; the paged surface
-places editable content on the shared canvas.
+`PaginationSurface` keeps `{children}` at a fixed tree position and switches its
+container to `display: contents` when `enabled` is `false`. Host DOM identity,
+focus, caret, IME composition, scroll anchor, and stateful embeds survive every
+toggle.
 
-The paged surface places each block in an absolutely positioned box and each
-measured line at its measured position. It overrides a placed element's top and
-bottom margins, and a placed text element's top and bottom padding, so a
-renderer's vertical spacing cannot move measured lines. Put that spacing into
-`typography` block spacing. A selected block that fits on one page keeps native
-flow, so while it is selected its side padding and borders move its text.
+`renderPage`, `renderHeader`, and `renderFooter` receive
+`{ page, pageCount, settings }` and paint page chrome in overlay layers outside
+the editable DOM tree.
 
-`pageView.mode` accepts `"single"` and `"spread"`. Page settings can be a
-`PageSettings` value or an `EditorStateField<PageSettings>`, so applications can
-keep shared page settings in editor state without storing derived geometry.
+`usePageLayout(editableRef)` subscribes to the committed `PageLayoutSnapshot`
+published by that exact mounted editable host. It returns `null` when
+`enabled` is `false` or before the surface mounts. Sibling paged surfaces keep
+independent snapshots.
 
-`usePageLayout(editableRef)` reads the snapshot published by that exact
-editable host. It returns `null` before the first valid layout and when
-measurement fails. A measurement failure reaches the editor's
-`lifecycleErrorSink` once, and again only after a measurement succeeds or the
-error message changes. Sibling paged surfaces keep separate snapshots.
+## Table row breaks
 
-## Explicit fragmentation
-
-Inline-flow text is the default. Non-text block structures describe their
-fragmentation through one provider:
+Top-level blocks flow natively and move whole when they overflow a page's
+bottom margin. Tables can split row by row by calling
+`useTableRowPageBreak(element)` inside the table row renderer to render a
+React-owned spacer `<tr>` above rows that start on a new page:
 
 ```tsx
-<PagedEditorContent
-  page={{ margins: 72, preset: "letter" }}
-  fragmentation={({ element }) => {
-    if (element.type === "image") {
-      return { type: "atomic", size: { height: 320, width: 480 } };
-    }
+import { useTableRowPageBreak } from "plitejs/pagination/react";
 
-    if (element.type === "table") {
-      return {
-        type: "direct-children",
-        sizes: element.children.map(() => ({ height: 36, width: 624 })),
-      };
-    }
+const TableRow = ({ attributes, children, element }) => {
+  const breakHeight = useTableRowPageBreak(element);
 
-    if (element.type === "code") {
-      return { type: "text", keepTogether: true };
-    }
-  }}
-/>
+  return (
+    <>
+      {breakHeight > 0 && (
+        <tr
+          aria-hidden="true"
+          contentEditable={false}
+          data-editor-page-gap-row="true"
+          data-editor-root-chrome-ignore="true"
+        >
+          <td style={{ border: 0, height: breakHeight, padding: 0 }} />
+        </tr>
+      )}
+      <tr
+        {...attributes}
+        data-editor-page-break-start={breakHeight > 0 ? "true" : undefined}
+      >
+        {children}
+      </tr>
+    </>
+  );
+};
 ```
 
-- `text` measures inline runs and can request soft keep-together behavior.
-- `atomic` places one indivisible box with an explicit size.
-- `direct-children` places each immediate child from its explicit size.
+`PaginationSurface` automatically respects `rowSpan` groups so breaks never
+split vertically merged cells, and Plite's clipboard sanitizer strips
+`[data-editor-page-gap-row="true"]` on copy.
 
-Plite derives all paths from the document snapshot and validates that the plan
-matches the node shape. Oversized content is placed once and expands occupied
-page geometry instead of being dropped.
+## Page settings and persistence
 
-Call `usePageLayoutFragments()` inside an element renderer to read that
-element's mounted page placements. This is useful when a renderer owns a
-fragment-aware boundary for direct children. The hook derives the current path
-from renderer context; callers do not pass paths.
-
-## Headless measurement
-
-`measurePages(editor, options)` reads one coherent editor snapshot and returns
-an immutable `PageLayoutSnapshot`. It neither subscribes nor publishes.
+`page` accepts either a `PageSettings` object or an
+`EditorStateField<PageSettings>` persisted with `pageSettingsCodec`:
 
 ```ts
-import {
-  createEstimatedPageLayoutEngine,
-  measurePages,
-} from "plitejs/pagination";
+import { defineStateField } from "plitejs";
+import { pageSettingsCodec, type PageSettings } from "plitejs/pagination";
 
-const snapshot = measurePages(editor, {
-  engine: createEstimatedPageLayoutEngine(),
-  page: { margins: 72, preset: "a4" },
+const pageSettings = defineStateField<PageSettings>({
+  collab: "shared",
+  history: "push",
+  initial: () => ({ margins: 72, preset: "letter" }),
+  key: "layout.page",
+  persist: { ...pageSettingsCodec, version: 1 },
 });
 ```
 
-Use `createPretextPageLayoutEngine()` for browser font measurement. Its options
-control whitespace, word breaking, cache size, and cold-block estimation. A
-custom `PageLayoutEngine` receives detached immutable input and must conserve
-source ranges, fragment order, paths, and declared non-text sizes.
+Built-in presets are `"letter"` and `"a4"`. `margins` accepts a uniform number
+or `{ top, right, bottom, left }`. Derived page geometry never enters document
+state.
 
-Use `typography.block` and `typography.text` to match the rendered line height,
-spacing, font, and letter spacing. Return named font families, such as
-`Helvetica`. Pretext measures on an `OffscreenCanvas`, and in Firefox on macOS
-`-apple-system` resolves there to a different face than the page paints. Font
-loading invalidates the built-in Pretext measurement cache for mounted paged
-surfaces.
+## CSP, Shadow DOM, and print
 
-A built-in engine keeps the layout of its last measurement. The next
-`measurePages` call with that engine lays out again only the blocks whose text,
-style, size or position changed. Give each paged surface its own engine and
-keep it across renders, since an engine keeps only one last measurement.
-
-## Roots and page settings
-
-Pass a named `root` to `PagedEditorContent` or `measurePages` to measure and render
-that root. Omit `root` for the primary document. `"main"` is an internal root
-spelling and is rejected at the public boundary.
-
-`pageSettingsCodec` persists validated finite `PageSettings` values in a state
-field. The built-in presets are `"a4"` and `"letter"`.
-
-## DOM coverage
-
-`PagedEditorContent` mounts the complete paged DOM by default. Set `virtualize` when
-the complete surface exceeds the product's measured interaction or memory
-budget. Pagination keeps visible, selected, and explicitly materialized page
-content mounted in one coordinate system.
-
-Omitted content remains in the Plite value, history, and collaboration state.
-Model selection and clipboard serialization can cross it. Native browser find,
-assistive technology, DOM printing, and third-party DOM integrations see only
-mounted content. Use a complete model-based export when those jobs need the
-whole document.
-
-## Fidelity
-
-The Pretext engine uses browser font metrics. Font files, operating systems,
-and browsers can produce different line breaks. Treat live pagination as view
-state. Products that require identical exported pages need a controlled
-measurement environment for that export.
+`PaginationSurface` injects per-break rules into a ref-counted
+`CSSStyleSheet` attached via `adoptedStyleSheets` on `editable.getRootNode()`
+(`Document` or `ShadowRoot`). It emits zero inline `<style>` elements and zero
+inline block `style` attributes, keeping strict `style-src 'self'` CSP clean.
+Because rules live inside `@media screen`, browser `@media print` collapses
+screen gaps automatically.
 
 ## Related docs
 

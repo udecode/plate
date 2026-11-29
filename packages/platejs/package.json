@@ -501,6 +501,7 @@
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
     "test:partition:mention": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mention",
     "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
+    "test:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination-react",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
     "test:partition:resizable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs resizable-react",
     "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs root",
@@ -553,7 +554,6 @@
   },
   "devDependencies": {
     "@ai-sdk/react": "^3.0.0",
-    "@chenglou/pretext": "^0.0.7",
     "@codemirror/language": "6.12.4",
     "@codemirror/state": "6.7.2",
     "@codemirror/view": "6.41.0",
@@ -599,7 +599,6 @@
   },
   "peerDependencies": {
     "@ai-sdk/react": "^3.0.0",
-    "@chenglou/pretext": "^0.0.7",
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
@@ -628,9 +627,6 @@
   },
   "peerDependenciesMeta": {
     "@ai-sdk/react": {
-      "optional": true
-    },
-    "@chenglou/pretext": {
       "optional": true
     },
     "@codemirror/language": {

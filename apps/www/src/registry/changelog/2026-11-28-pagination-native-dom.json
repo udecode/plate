@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-28-pagination-native-dom",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-28-pagination-native-dom.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add native-DOM pagination support for tables and pagination demo",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pagination-demo",
+      "files": ["apps/www/src/registry/examples/pagination-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-28-table-native-dom-pagination-support-b358e346",
+      "kind": "behavior",
+      "summary": "Render React-owned page-break spacer rows via `useTableRowPageBreak(element)`, restore top borders on rows starting a new page, and ignore spacer rows during row resizing.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-pagination-native-dom",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-28-pagination-native-dom-2",
+      "kind": "behavior",
+      "summary": "Migrate to `PaginationPlugin` on standard `<Editor />` with zero-remount Pageless and Paged toggling.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pagination-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-28",
+          "entry": "2026-11-28-pagination-native-dom",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

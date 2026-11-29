@@ -24,6 +24,9 @@
       "path": "../../plitejs/tsconfig.entrypoints/pagination.json"
     },
     {
+      "path": "./core.json"
+    },
+    {
       "path": "./proxies.json"
     },
     {

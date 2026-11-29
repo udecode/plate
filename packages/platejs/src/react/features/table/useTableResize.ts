@@ -84,9 +84,11 @@ export const useTableResize = ({
       let target: TableResizeTarget;
 
       if (handle.edge === 'bottom') {
-        const height = table.rows
-          .item(handle.rowIndex)
-          ?.getBoundingClientRect().height;
+        const contentRows = Array.from(table.rows).filter(
+          (row) => !row.hasAttribute('data-editor-root-chrome-ignore')
+        );
+        const height =
+          contentRows[handle.rowIndex]?.getBoundingClientRect().height;
 
         if (!height) return false;
         target = { ...handle, height };

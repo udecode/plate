@@ -107,11 +107,11 @@ Virtualization removes offscreen content from native browser find,
 accessibility traversal, print output, and third-party DOM integrations. Keep a
 complete surface when those jobs matter more than the DOM budget.
 
-For paginated documents, set `virtualize` on
-[`PagedEditorContent`](../libraries/plite-pagination). The paged view owns
-measurement, element placement, and omission at the page boundary while
-keeping one canvas coordinate system. The complete paged DOM remains the
-default.
+For paginated documents, wrap `<EditorContent />` in
+[`PaginationSurface`](../libraries/plite-pagination). Native-DOM pagination
+uses an O(1) unchanged-height fast path and dirty-suffix incremental reflow so
+typing on large paged documents stays responsive without replacing the editable
+host.
 
 Use stable `DecorationSource` objects for inline paint. Plite subscribes
 once per source, rereads only affected input node keys after document edits, and

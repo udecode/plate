@@ -856,8 +856,8 @@ function createPliteRuntimeIdentityConsumerSource() {
     'releaseIdentityEqual(releaseRoot.definePlugin, releaseReact.definePlugin);',
     'releaseIdentityEqual(releaseRoot.schema, releaseReact.schema);',
     'releaseIdentityEqual(',
-    '  releaseLayout.measurePages,',
-    '  releaseLayoutReact.measurePages',
+    '  releaseLayout.pageSettingsCodec,',
+    '  releaseLayoutReact.pageSettingsCodec',
     ');',
     'const releaseDOMPlugin = createReleaseDOMPlugin();',
     'const releaseReactPlugin = releaseReact.react({',
@@ -930,8 +930,8 @@ export const PLATE_FACADE_DIFFS = {
     rebound: [],
   },
   'platejs/pagination/react': {
-    dropped: [],
-    rebound: ['PagedEditorContent'],
+    dropped: ['PaginationSurface'],
+    rebound: ['usePageLayout'],
   },
 };
 
@@ -996,7 +996,8 @@ function createPlateRuntimeIdentityConsumerSource() {
     `releasePlateDeepEqual(releaseFacadeDiff(releasePliteHistory, releasePlateHistory), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/history'])});`,
     `releasePlateDeepEqual(releaseFacadeDiff(releasePliteLayoutReact, releasePlateLayoutReact), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/pagination/react'])});`,
     `releasePlateDeepEqual(releaseFacadeDiff(releasePliteReactVirtualized, releasePlateReactVirtualized), ${JSON.stringify(PLATE_FACADE_DIFFS['platejs/react/virtualized'])});`,
-    "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PagedEditorContent, 'function');",
+    "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationPlugin, 'object');",
+    "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationContent, 'function');",
     "releasePlateIdentityEqual(typeof releasePlateReactVirtualized.VirtualizedEditorContent, 'function');",
     'releasePlateIdentityEqual(releasePlateRoot.definePlugin === releasePliteRoot.definePlugin, false);',
     'releasePlateIdentityEqual(releasePlateRoot.schema, releasePliteRoot.schema);',
@@ -1004,8 +1005,8 @@ function createPlateRuntimeIdentityConsumerSource() {
     'releasePlateIdentityEqual(releasePlateRoot.definePlugin === releasePlateReact.definePlugin, false);',
     'releasePlateIdentityEqual(releasePlateHistory.History, releasePliteHistory.History);',
     'releasePlateIdentityEqual(',
-    '  releasePlateLayout.measurePages,',
-    '  releasePliteLayout.measurePages',
+    '  releasePlateLayout.pageSettingsCodec,',
+    '  releasePliteLayout.pageSettingsCodec',
     ');',
   ].join('\n');
 }
@@ -1308,22 +1309,6 @@ export function checkPliteReleaseArtifacts({
       assertPackedRuntimeCoverage(packedPackages);
     }
     const peerProofs = createPackedPublicExportPeerProofs(packedPackages);
-    const plateReactProof = peerProofs.find(({ specifiers }) =>
-      specifiers.includes('platejs/react')
-    );
-
-    if (!plateReactProof) {
-      throw new Error(
-        'No packed peer proof covers platejs/react, so its @chenglou/pretext boundary is unchecked.'
-      );
-    }
-    if (
-      plateReactProof.requiredOptionalPackages.includes('@chenglou/pretext')
-    ) {
-      throw new Error(
-        'platejs/react reaches @chenglou/pretext. Keep pagination behind platejs/pagination and platejs/pagination/react.'
-      );
-    }
     const provenHeadlessSpecifiers = new Set();
     const headlessRuntimeIsolationSpecifiers = new Set();
     const transitivePeerOverlaps = new Set();
