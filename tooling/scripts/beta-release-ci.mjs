@@ -39,6 +39,7 @@ const RELEASE_TYPES = ['major', 'minor', 'patch'];
 const RELEASE_TYPE_LABELS = { major: 'Major', minor: 'Minor', patch: 'Patch' };
 const BOT_NAME = 'github-actions[bot]';
 const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com';
+const MAX_PR_BODY_LENGTH = 65_536;
 
 const setOutputs = (outputs, outputFile = process.env.GITHUB_OUTPUT) => {
   if (!outputFile) return;
@@ -89,7 +90,7 @@ export function buildVersionPrBody({ changedPackages, greenSha, version }) {
       return pkg.content ? `${header}\n\n${pkg.content}` : header;
     })
     .join('\n\n');
-  return [
+  const preamble = [
     `This PR was opened by the beta release workflow pinned to Local CI green commit \`${greenSha}\`. Merging this PR publishes \`${tagOf(version)}\` from that green commit so newer commits on \`next\` never sneak in untested.`,
     '',
     '⚠️⚠️⚠️⚠️⚠️⚠️',
@@ -101,9 +102,30 @@ export function buildVersionPrBody({ changedPackages, greenSha, version }) {
     greenTipMarker(greenSha),
     '',
     '# Releases',
-    sections,
-    '',
   ].join('\n');
+  const fullBody = `${preamble}\n${sections}\n`;
+
+  if (fullBody.length <= MAX_PR_BODY_LENGTH) return fullBody;
+
+  const packagesSummary = changedPackages
+    .map((pkg) => `- \`${pkg.name}@${pkg.version}\``)
+    .join('\n');
+  const suffix = `\n\n---\n\n> Changelog truncated to fit GitHub's ${MAX_PR_BODY_LENGTH.toLocaleString('en-US')}-character PR body limit. See the \`CHANGELOG.md\` files in this PR diff for the full release notes.\n\n### Packages in this release\n\n${packagesSummary}\n`;
+  const prefix = `${preamble}\n`;
+  const available = MAX_PR_BODY_LENGTH - prefix.length - suffix.length;
+
+  if (available <= 0) {
+    return `${prefix}${suffix}`.slice(0, MAX_PR_BODY_LENGTH);
+  }
+
+  let truncated = sections.slice(0, available);
+  const lastNewline = truncated.lastIndexOf('\n');
+
+  if (lastNewline > 0) {
+    truncated = truncated.slice(0, lastNewline);
+  }
+
+  return `${prefix}${truncated}${suffix}`;
 }
 
 export function parsePublishedTags(stdout) {
