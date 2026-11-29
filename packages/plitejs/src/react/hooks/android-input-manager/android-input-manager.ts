@@ -197,6 +197,8 @@ export function createAndroidInputManager({
   onDOMSelectionChange,
 }: CreateAndroidInputManagerOptions): AndroidInputManager {
   let flushing: 'action' | boolean = false;
+  let replayingDiffId: number | null = null;
+  let replayingOwnCommit = false;
   let cancelActionFlush: (() => void) | null = null;
   let cancelFlushingReset: (() => void) | null = null;
   let cancelPlaceholderVisibility: (() => void) | null = null;
@@ -251,9 +253,7 @@ export function createAndroidInputManager({
       return;
     }
 
-    const lineKey = action.at
-      ? (getLineKeys(editor, action.at)[0] ?? null)
-      : null;
+    const lineKeys = action.at ? getLineKeys(editor, action.at) : [];
     const selection = readRuntimeSelectionRange(editor);
 
     if (action.at) {
@@ -277,9 +277,11 @@ export function createAndroidInputManager({
       refused = true;
     });
 
+    replayingOwnCommit = true;
     try {
       replayAsAndroidCommand(inputController, action.run);
     } finally {
+      replayingOwnCommit = false;
       stopRefusals();
     }
 
@@ -308,15 +310,15 @@ export function createAndroidInputManager({
 
     // Chrome removes the text host together with the last character it
     // deletes, and React cannot render into a host it no longer has.
-    const line = lineKey && ReactEditor.resolveDOMNode(editor, lineKey);
+    for (const lineKey of lineKeys) {
+      const line = ReactEditor.resolveDOMNode(editor, lineKey);
 
-    if (
-      lineKey &&
-      (action.rebuildsLine ||
-        (isDOMElement(line) &&
-          !line.querySelector('[data-editor-node="text"]')))
-    ) {
-      rebuildLine?.(lineKey);
+      if (
+        action.rebuildsLine ||
+        (isDOMElement(line) && !line.querySelector('[data-editor-node="text"]'))
+      ) {
+        rebuildLine?.(lineKey);
+      }
     }
   };
 
@@ -438,6 +440,8 @@ export function createAndroidInputManager({
         refused = true;
       });
 
+      replayingDiffId = diff.id;
+      replayingOwnCommit = true;
       try {
         replayAsAndroidCommand(inputController, () => {
           if (diff.diff.text) {
@@ -453,11 +457,11 @@ export function createAndroidInputManager({
           }
         });
       } finally {
+        replayingDiffId = null;
+        replayingOwnCommit = false;
         stopRefusals();
       }
 
-      // Remove diff only after we have applied it to account for it when transforming
-      // pending ranges.
       pendingDiffs = pendingDiffs.filter(({ id }) => id !== diff.id);
       diffTargets.delete(diff.id);
 
@@ -1386,9 +1390,13 @@ export function createAndroidInputManager({
         change: commit.changes,
       };
       const previousDiffs = pendingDiffs;
+      const remainingDiffs =
+        replayingDiffId === null
+          ? pendingDiffs
+          : pendingDiffs.filter(({ id }) => id !== replayingDiffId);
 
       if (pendingDiffs.length > 0) {
-        pendingDiffs = pendingDiffs
+        pendingDiffs = remainingDiffs
           .map((textDiff) => transformTextDiff(textDiff, changeContext, editor))
           .filter((textDiff): textDiff is TextDiff => textDiff !== null);
       }
@@ -1398,7 +1406,8 @@ export function createAndroidInputManager({
           editor,
           pendingSelection,
           changeContext,
-          previousDiffs
+          previousDiffs,
+          pendingDiffs
         );
       }
 
@@ -1408,20 +1417,22 @@ export function createAndroidInputManager({
               editor,
               pendingAction.at,
               changeContext,
-              previousDiffs
+              previousDiffs,
+              pendingDiffs
             )
           : transformPendingRange(
               editor,
               pendingAction.at,
               changeContext,
-              previousDiffs
+              previousDiffs,
+              pendingDiffs
             );
 
         pendingAction = at ? { ...pendingAction, at } : null;
       }
     }
 
-    if (!flushing && commit.changed.has('text', viewRoot)) {
+    if (!replayingOwnCommit && commit.changed.has('text', viewRoot)) {
       pendingSelection = null;
     }
 

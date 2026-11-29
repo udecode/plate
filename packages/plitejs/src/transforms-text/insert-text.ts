@@ -63,6 +63,42 @@ import { refuseMemberCrossing, removeText } from './delete-text';
 import { getHighestNonEditable } from './delete-text-plan';
 import { isFullDocumentRange } from './full-document-range';
 
+const EXPLICIT_REPLACEMENT_MARKS = new WeakMap<object, TextMarks>();
+
+/**
+ * Attaches explicit replacement marks to one specific `insertText` options
+ * object so only that invocation applies them after any `insertText` handlers
+ * delegate to it.
+ *
+ * @internal
+ */
+export const setExplicitReplacementMarks = (
+  options: object,
+  marks: TextMarks
+) => {
+  EXPLICIT_REPLACEMENT_MARKS.set(options, marks);
+};
+
+/** @internal */
+export const getExplicitReplacementMarks = (
+  options: object | null | undefined
+): TextMarks | undefined =>
+  options ? EXPLICIT_REPLACEMENT_MARKS.get(options) : undefined;
+
+/** @internal */
+export const copyExplicitReplacementMarks = (
+  from: object | null | undefined,
+  to: object | null | undefined
+) => {
+  if (!from || !to) return;
+
+  const marks = EXPLICIT_REPLACEMENT_MARKS.get(from);
+
+  if (marks !== undefined) {
+    EXPLICIT_REPLACEMENT_MARKS.set(to, marks);
+  }
+};
+
 /**
  * New text takes the marks of the text it replaces or the marks set for it,
  * without the properties the schema drops on copy, such as review marks.
@@ -478,9 +514,10 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
     }
 
     if (documentRange && writesFirstBlock) {
-      const replacementMarks = getConsistentRangeTextMarks(
-        editor,
-        documentRange
+      const explicitReplacementMarks = getExplicitReplacementMarks(options);
+      const replacementMarks = normalizeTextMarks(
+        explicitReplacementMarks ??
+          getConsistentRangeTextMarks(editor, documentRange)
       );
 
       const root = getEditorUpdateRoot(editor);
@@ -538,8 +575,12 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
         if (RangeApi.isCollapsed(at)) {
           at = at.anchor;
         } else {
+          const explicitReplacementMarks = getExplicitReplacementMarks(options);
           const replacementMarks =
-            text.length > 0 ? getConsistentRangeTextMarks(editor, at) : null;
+            text.length > 0
+              ? (explicitReplacementMarks ??
+                getConsistentRangeTextMarks(editor, at))
+              : null;
           const end = RangeApi.end(at);
           const start = RangeApi.start(at);
           const startNonEditable = getHighestNonEditable(editor, start);
@@ -635,10 +676,15 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
 
             insertNodes(
               editor as Editor,
-              createTypedText(
+              continueEmptyText(
                 editor,
-                text,
-                normalizedReplacementMarks,
+                createTypedText(
+                  editor,
+                  text,
+                  normalizedReplacementMarks,
+                  nextAt.path,
+                  nextAt.root
+                ),
                 nextAt.path,
                 nextAt.root
               ),

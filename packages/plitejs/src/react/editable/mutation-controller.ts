@@ -35,6 +35,7 @@ import { readClipboardCut } from '../../dom/utils/dom';
 import { getViewPresentation } from '../../editor-runtime-view';
 import { getDefined } from '../../internal/get-defined';
 import { dividesTextCell } from '../../transforms-node/split-nodes';
+import { setExplicitReplacementMarks } from '../../transforms-text/insert-text';
 import {
   projectedHistoryRange,
   watchProjectedHistoryRanges,
@@ -1007,16 +1008,16 @@ export const dispatchUserText = (
     if (pending !== undefined) tx.marks.set(pending);
   } else if (explicitExpandedMarks) {
     hasActiveMarks = Object.keys(marks).length > 0;
-    tx.selection.set(target);
-    tx.text.delete({ at: target });
-    tx.marks.set(marks);
   }
 
-  const at =
-    landing === 'pinned' && !explicitExpandedMarks ? target : undefined;
+  const at = landing === 'pinned' ? target : undefined;
+  const options = at ? { at } : undefined;
+  if (explicitExpandedMarks && options) {
+    setExplicitReplacementMarks(options, marks);
+  }
   const insert = () =>
     tx.command(editorCommands.insertText, {
-      ...(at ? { options: { at } } : {}),
+      ...(options ? { options } : {}),
       text,
     });
 

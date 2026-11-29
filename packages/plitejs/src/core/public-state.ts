@@ -159,6 +159,7 @@ import {
   type PreparedRemoval,
   prepareRemoval,
 } from '../transforms-text/delete-text';
+import { copyExplicitReplacementMarks } from '../transforms-text/insert-text';
 import type { MaximizeMode } from '../types/types';
 import { getDefaultInsertLocation } from '../utils';
 import {
@@ -12093,6 +12094,7 @@ export const getUpdateView = <
       insert: defineSemanticUpdateMethod<EditorTransactionTextApi['insert']>(
         (text, options = {}) =>
           runTargetMutation(options, (resolvedOptions) => {
+            copyExplicitReplacementMarks(options, resolvedOptions);
             applyInsertTextCommand(editor, text, resolvedOptions);
           }),
         (command, [text, options]) => {

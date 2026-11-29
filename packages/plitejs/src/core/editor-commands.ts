@@ -46,6 +46,8 @@ import type {
 } from '../interfaces/transforms/text';
 import { getDefined } from '../internal/get-defined';
 import {
+  copyExplicitReplacementMarks,
+  getExplicitReplacementMarks,
   setNextKeyMarks,
   typesAtSelection,
 } from '../transforms-text/insert-text';
@@ -754,7 +756,8 @@ const getFullBlockTextReplacement = (
   range: Range,
   text: string,
   typing: boolean,
-  force = false
+  force = false,
+  explicitMarks?: Record<string, unknown>
 ) => {
   if (LINE_BREAK_PATTERN.test(text)) return null;
 
@@ -774,7 +777,8 @@ const getFullBlockTextReplacement = (
     firstPath,
     root,
     text,
-    (typing ? state.marks() : null) ??
+    explicitMarks ??
+      (typing ? state.marks() : null) ??
       getConsistentBlockTextMarks(
         state,
         blocks.map(([, path]) =>
@@ -819,9 +823,12 @@ const locateOptionsAt = <
 
   const placed = place.location(at);
 
-  return placed === null
-    ? null
-    : { ...input, options: { ...input.options, at: placed } };
+  if (placed === null) return null;
+
+  const nextOptions = { ...input.options, at: placed };
+  copyExplicitReplacementMarks(input.options, nextOptions);
+
+  return { ...input, options: nextOptions };
 };
 
 const locateTextOptionsAt = <
@@ -1068,10 +1075,12 @@ export const editorCommands: EditorCommands = Object.freeze({
   insertText: defineCommand<InsertTextCommand>('text.insert', {
     locate: (input, place) => {
       const resolvedAt = resolveComposedTextInsertAt(place, input.options?.at);
-      const effectiveInput =
-        resolvedAt === input.options?.at
-          ? input
-          : { ...input, options: { ...input.options, at: resolvedAt } };
+      const effectiveInput = (() => {
+        if (resolvedAt === input.options?.at) return input;
+        const nextOptions = { ...input.options, at: resolvedAt };
+        copyExplicitReplacementMarks(input.options, nextOptions);
+        return { ...input, options: nextOptions };
+      })();
       const located = locateTextOptionsAt(effectiveInput, place);
 
       if (located) {
@@ -1140,6 +1149,9 @@ export const editorCommands: EditorCommands = Object.freeze({
         });
       }
 
+      const explicitReplacementMarks = getExplicitReplacementMarks(
+        input.options
+      );
       const target = readCommandTarget(state, input.options?.at);
       const range = readLandingRange(state, target);
       const typing = typesAtSelection(getActiveCommandEditor(), {
@@ -1178,11 +1190,16 @@ export const editorCommands: EditorCommands = Object.freeze({
               direction: 'backward',
               selectsText: true,
             });
+            if (explicitReplacementMarks) {
+              tx.marks.set(explicitReplacementMarks);
+            }
             tx.text.insert(
               replacementText,
-              input.options?.at === undefined
-                ? input.options
-                : { ...input.options, at: landing.text }
+              explicitReplacementMarks
+                ? undefined
+                : input.options?.at === undefined
+                  ? input.options
+                  : { ...input.options, at: landing.text }
             );
           };
 
@@ -1201,7 +1218,8 @@ export const editorCommands: EditorCommands = Object.freeze({
             range,
             replacementText,
             typing,
-            replacementText !== input.text
+            replacementText !== input.text,
+            explicitReplacementMarks
           )
         : null;
 

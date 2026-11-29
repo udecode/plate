@@ -11,14 +11,14 @@ metadata:
 
 Handle `$ARGUMENTS`. Active Local CI gate parsing shorthands from `autoformat.tsx` and `basic-marks.tsx` and typing them key by key into real `BasicMarksKit` + `AutoformatKit` editors.
 
-**The property.** Typed key by key between neighbor paragraphs, every declared shorthand yields its promised symbol or marked text with no stray delimiter, stays literal inside words (except sub/sup tokens), leaves neighbor paragraphs untouched, reverts cleanly on one undo or Backspace, matches when the final key commits via composition, and matches (with DOM leaf sync preserved) when the final key runs through Android `beforeinput` -> Chrome text write -> `input` receipt.
+**The property.** Typed key by key between neighbor paragraphs, every declared shorthand yields its promised symbol or marked text with no stray delimiter, stays literal inside words (except sub/sup tokens), leaves neighbor paragraphs untouched, reverts cleanly on one undo or Backspace, matches when the final key commits via composition, and matches (with DOM leaf sync or line rebuild preserved) when the final key runs through Android `beforeinput` -> Chrome text write -> `input` receipt (both cancelable and uncancelable command + `flush` paths, including keys typed after closed marks).
 
-**The harm.** Colliding input rules break documented shorthands (`==yellow==`, `***both***`, `H~2~O`, `!>=`), pull neighbor paragraphs in, throw on IME commits, or diverge on Android keyboards when stored diffs bypass input rules or caret mark splits.
+**The harm.** Colliding input rules break documented shorthands (`==yellow==`, `***both***`, `H~2~O`, `!>=`), pull neighbor paragraphs in, throw on IME commits, or diverge on Android keyboards when stored diffs bypass input rules or caret mark splits or leave stale DOM without rebuilding the line.
 
 ## Run it
 
-- `pnpm check autoformat-rules` (`pnpm check:autoformat-rules`, active Local CI gate): 3-key bound (3,821 runs in plain + struck-text paragraphs + 234 declared checks).
-- `pnpm check autoformat-rules --light`: 2-key bound (461 runs + all 234 declared checks) for pre-panel runs.
+- `pnpm check autoformat-rules` (`pnpm check:autoformat-rules`, active Local CI gate): 3-key bound (3,834 runs in plain + struck-text paragraphs + 234 declared checks).
+- `pnpm check autoformat-rules --light`: 2-key bound (474 runs + all 234 declared checks, including closed-mark continuations) for pre-panel runs.
 - `pnpm check:autoformat-rules --length=4`: 4-key deep run (54,446 runs, skips baseline).
 - `pnpm check:autoformat-rules --typed='<keys>'`: inspect one sequence across contexts.
 - `pnpm check:autoformat-rules --lower`: shrink `apps/www/scripts/autoformat-input-rules-baseline.json` after fixes.

@@ -31,7 +31,10 @@ import {
   void as editorVoid,
 } from '../interfaces/editor';
 import type { TextInsertTextOptions } from '../interfaces/transforms/text';
-import { applyInsertText } from '../transforms-text/insert-text';
+import {
+  applyInsertText,
+  copyExplicitReplacementMarks,
+} from '../transforms-text/insert-text';
 import { getDefaultInsertLocation } from '../utils';
 import { refusesReadOnlyWrite } from './element-read-only';
 import { startEmptyRoot } from './insert-default-child';
@@ -170,10 +173,13 @@ export const applyInsertTextCommand: EditorStaticApi['insertText'] = (
         }
       }
 
-      applyInsertText(editor, limited, {
+      const nextOptions = {
         ...options,
         at: hasExplicitAt ? target : undefined,
-      });
+      };
+      copyExplicitReplacementMarks(options, nextOptions);
+
+      applyInsertText(editor, limited, nextOptions);
 
       if (!hasExplicitAt && options.marks !== false) {
         setCurrentMarks(editor, null);

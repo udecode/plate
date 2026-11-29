@@ -356,7 +356,8 @@ export function transformPendingPoint(
   editor: EditorType,
   point: Point,
   context: PendingDocumentChange,
-  pendingDiffs?: readonly TextDiff[]
+  pendingDiffs?: readonly TextDiff[],
+  afterDiffs: readonly TextDiff[] | undefined = pendingDiffs
 ): Point | null {
   const textDiff = pendingDiffs?.find(({ path }) =>
     PathApi.equals(path, point.path)
@@ -404,10 +405,15 @@ export function transformPendingPoint(
     return null;
   }
 
+  const afterDiff = afterDiffs?.find(({ id }) => id === textDiff.id);
+  const afterDelta = afterDiff
+    ? afterDiff.diff.text.length - (afterDiff.diff.end - afterDiff.diff.start)
+    : 0;
+
   return stripImplicitPendingPointRoot(
     {
       ...transformed,
-      offset: transformed.offset + diff.text.length - diff.end + diff.start,
+      offset: transformed.offset + afterDelta,
     },
     point
   );
@@ -417,13 +423,15 @@ export function transformPendingRange(
   editor: EditorType,
   range: Range,
   context: PendingDocumentChange,
-  pendingDiffs?: readonly TextDiff[]
+  pendingDiffs?: readonly TextDiff[],
+  afterDiffs: readonly TextDiff[] | undefined = pendingDiffs
 ): Range | null {
   const anchor = transformPendingPoint(
     editor,
     range.anchor,
     context,
-    pendingDiffs
+    pendingDiffs,
+    afterDiffs
   );
   if (!anchor) {
     return null;
@@ -437,7 +445,8 @@ export function transformPendingRange(
     editor,
     range.focus,
     context,
-    pendingDiffs
+    pendingDiffs,
+    afterDiffs
   );
   if (!focus) {
     return null;
