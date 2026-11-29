@@ -295,8 +295,8 @@ view store 的写入立即生效，因此同一个 update 中之后的读取能�
 返回的基础编辑器不是视图。它有自己的状态，因此通过视图设置的值不会出现在基础
 编辑器上。
 
-在组件中，`useViewStore` 订阅 `useEditor()` 返回的视图的状态。其他视图中的写入
-不会在这里运行 selector。
+在组件中，`useViewStore` 订阅活动编辑器（或首位显式传入的编辑器）对应视图的
+视图状态字段或派生值。其他视图中的写入不会在这里运行 selector。
 
 ```tsx title="focus-mode-button.tsx" showLineNumbers
 import { useEditor, useViewStore } from 'platejs/react';
@@ -305,7 +305,7 @@ import { FocusModePlugin } from './focus-mode-plugin';
 
 export function FocusModeButton() {
   const { update } = useEditor().plugin(FocusModePlugin);
-  const enabled = useViewStore(FocusModePlugin, (state) => state.enabled);
+  const enabled = useViewStore(FocusModePlugin, 'enabled');
 
   return (
     <button

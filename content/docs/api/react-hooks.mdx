@@ -207,14 +207,25 @@ const status = usePluginStore(AIPlugin, "status");
 const mode = usePluginStore(editor, AIPlugin, (state) => state.mode);
 ```
 
-#### `useViewStore(plugin, selector)`
+#### `useViewStore(plugin, key | selector, options?)`
 
-Select from a plugin's per-view store for the nearest editor's view. Writes in
-another view do not run this selector.
+#### `useViewStore(editor, plugin, key | selector, options?)`
+
+Subscribe to one view-state field or derived value from a plugin's per-view
+store on the active editor or an explicit editor passed as the first argument.
+Every `EditorRoot` owns one view store shared across its `EditorContent` areas,
+and a headless model editor reads the base view store. Pass the mounted editor
+from `useEditor()` when UI rendered outside `EditorRoot` must share that
+`EditorRoot`'s view state. Writes in another view do not run this selector.
 
 ```tsx
 const open = useViewStore(DetailsPlugin, (state) => state.openKeys.has(key));
+const armed = useViewStore(FormatPainterPlugin, "armed");
+const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
 ```
+
+Pass `options.equalityFn` with a selector callback to replace the default
+[result comparison](/docs/api/react-hooks#selector-results).
 
 #### `useSelectionFragmentProp(options?)`
 
@@ -368,7 +379,8 @@ Get the complete document editor owned by the nearest `EditorRoot`. Pass it to
 
 #### `useRootEditor(root?, options?)`
 
-Create a command-capable editor for one root. Its only type argument is the
+Create a command-capable editor for one root under the active `EditorRoot`,
+`EditorController`, or `EditorProvider`. Its only type argument is the
 root key, inferred from `root`; read a plugin's exact API with
 `editor.plugin(Plugin)`.
 
@@ -537,8 +549,9 @@ type UseElementSelectedOptions = {
 #### `useElementSelector<T>(selector, options?): T`
 
 Subscribe to a value derived from the current element inside an element
-renderer. The hook ignores a change to the element's path alone. Pass
-a plugin before the selector to read that plugin's element with its exact type.
+renderer. The hook ignores a change to the element's path alone and throws when
+called outside a matching element provider. Pass a plugin descriptor before the
+selector to read that plugin's ancestor element with its exact schema type.
 
 ```tsx
 const rowSize = useElementSelector(TableRowPlugin, (node) => node.height);
@@ -669,8 +682,6 @@ const children = useEditorSelector((editor) => editor.read.children(), {
   equalityFn: Object.is,
 });
 ```
-
-`useViewStore` takes no options, so it always compares this way.
 
 To render after every commit, select the commit's version number. Each commit
 increases it by one:

@@ -69,9 +69,13 @@ export function PanelStatus() {
 
 Include `PanelPlugin` in the editor's `plugins` array. Use
 `usePluginStore(PanelPlugin, (state) => state.open)` for a selector callback.
-`useEditor().plugin(PanelPlugin)` returns the descriptor's inferred portal for API
-calls; it does not subscribe to plugin state. Outside React rendering,
-`editor.plugin(PanelPlugin).store.get('open')` reads the current value.
+For per-view state declared with `initialViewState`, use
+`useViewStore(Plugin, key)` or `useViewStore(Plugin, selector, options?)`; pass
+an explicit editor first (`useViewStore(editor, Plugin, ...)`) to read a
+specific mounted view's state. `useEditor().plugin(PanelPlugin)` returns the
+descriptor's inferred portal for API calls; it does not subscribe to plugin
+state. Outside React rendering, `editor.plugin(PanelPlugin).store.get('open')`
+reads the current value.
 
 ## Focus history
 
@@ -99,6 +103,6 @@ active editor.
 
 ## Explicit editors
 
-Use `<EditorProvider editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. To retain a concrete editor type in selectors, use `useEditorSelector(editor, selector, options?)` or `usePluginStore(editor, Plugin, selector)`.
+Use `<EditorProvider editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. When `editor` is mounted in an `EditorRoot`, `useEditorContainerRef()`, `useEditableRef()`, and `useRootEditor(root?)` read that mounted target live. To retain a concrete editor type in selectors without subscribing to provider context, use `useEditorSelector(editor, selector, options?)`, `usePluginStore(editor, Plugin, keyOrSelector, options?)`, or `useViewStore(editor, Plugin, keyOrSelector, options?)`. Pass the mounted view from `useEditor()` when external UI must share an `EditorRoot`'s view store; a headless model editor reads the base view store.
 
 `useEditorReadOnly()` reads the selected view's current permission. A captured view rejects writes after unmount. Views of one model share document content, plugin stores, and undo history.

@@ -353,8 +353,9 @@ lasts as long as its `EditorRoot` stays mounted, and remounting an
 or `useCreateEditor` returns is not a view. It keeps its own state, so a value
 set through a view does not show through the base editor.
 
-In a component, `useViewStore` subscribes to the state of the view that
-`useEditor()` returns. A write in another view runs no selector here.
+In a component, `useViewStore` subscribes to a field or derived value from the
+view store of the active editor (or an explicit editor passed as the first
+argument). A write in another view runs no selector here.
 
 ```tsx title="focus-mode-button.tsx" showLineNumbers
 import { useEditor, useViewStore } from 'platejs/react';
@@ -363,7 +364,7 @@ import { FocusModePlugin } from './focus-mode-plugin';
 
 export function FocusModeButton() {
   const { update } = useEditor().plugin(FocusModePlugin);
-  const enabled = useViewStore(FocusModePlugin, (state) => state.enabled);
+  const enabled = useViewStore(FocusModePlugin, 'enabled');
 
   return (
     <button
@@ -384,8 +385,8 @@ export function FocusModeButton() {
 | `editor.plugin(plugin)` | Any editor code. | Opens the installed plugin's typed consumer portal. |
 | `useEditor().plugin(plugin)` | React under `<EditorRoot>`. | Returns the installed plugin's flat consumer portal. |
 | `usePluginStore(plugin, key, ...args)` | React under `<EditorRoot>`. | Subscribes to one state field or named selector. |
-| `usePluginStore(plugin, selector, options?)` | React under `<EditorRoot>` or a registered editor under `<EditorController>`. | Subscribes to a value derived from plugin state on the provider's selected editor. Pass `usePluginStore(editor, plugin, selector, options?)` for an explicit editor. |
-| `useViewStore(plugin, selector)` | React under `<EditorRoot>`. | Subscribes to a value derived from the plugin's view state in the view `useEditor()` returns. |
+| `usePluginStore(plugin, selector, options?)` | React under `<EditorRoot>`, `<EditorController>`, or `<EditorProvider>`. | Subscribes to a value derived from plugin state on the provider's selected editor. Pass `usePluginStore(editor, plugin, keyOrSelector, options?)` for an explicit editor. |
+| `useViewStore(plugin, key \| selector, options?)` | React under `<EditorRoot>`, `<EditorController>`, or `<EditorProvider>`. | Subscribes to one view-state field or derived value in the selected view. Pass `useViewStore(editor, plugin, keyOrSelector, options?)` for an explicit editor. |
 
 For plugin plugin methods, see [Plugin Methods](/docs/plugin-methods). For
 plugin configuration, see [Plugin](/docs/plugin).
