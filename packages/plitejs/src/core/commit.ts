@@ -83,6 +83,7 @@ type CommitChangedInput = {
   before: JsonEditorValue;
   changes: DocumentChange;
   recreatedRoots: ReadonlySet<RootKey>;
+  rekeyedRoots: ReadonlySet<RootKey>;
   replace: boolean;
   selectionAfter: Selection;
   selectionAfterRoot: RootKey;
@@ -113,6 +114,7 @@ type CommitInput<V extends Value> = Omit<
   editor: Editor<V>;
   facts?: ChangeFacts;
   recreatedRoots?: ReadonlySet<RootKey>;
+  rekeyedRoots?: ReadonlySet<RootKey>;
   replace?: boolean;
   admission?: EditorCommitAdmission | null;
   schemas: SchemaSides;
@@ -616,6 +618,7 @@ const createCommitChanged = ({
   before,
   changes,
   recreatedRoots,
+  rekeyedRoots,
   replace,
   selectionAfter,
   selectionAfterRoot,
@@ -771,6 +774,7 @@ const createCommitChanged = ({
 
   const childrenUnchanged = (root: RootKey) =>
     !recreatedRoots.has(root) &&
+    !rekeyedRoots.has(root) &&
     !hasInRoot('document', root) &&
     (!replace ||
       (root === 'main'
@@ -1261,7 +1265,7 @@ const createCommitChanged = ({
   };
 
   const getPresenceSides = (root: RootKey) => {
-    if (!replace || childrenUnchanged(root)) {
+    if ((!replace && !rekeyedRoots.has(root)) || childrenUnchanged(root)) {
       const touched = getTouched(root);
 
       return {
@@ -1304,7 +1308,7 @@ const createCommitChanged = ({
 
   const readPathChanged = (root: RootKey, nodeKey: NodeKey) => {
     if (childrenUnchanged(root)) return false;
-    if (replace) {
+    if (replace || rekeyedRoots.has(root)) {
       const beforePath = getIndex('before', root).pathOf(nodeKey);
 
       if (getPresenceNodeKeys(root).has(nodeKey)) return beforePath === null;
@@ -1473,6 +1477,7 @@ export const createEditorCommit = <V extends Value>(
     editor,
     facts = UNKNOWN_FACTS,
     recreatedRoots = NO_RECREATED_ROOTS,
+    rekeyedRoots = NO_RECREATED_ROOTS,
     replace = false,
     schemas,
     settlement,
@@ -1521,6 +1526,7 @@ export const createEditorCommit = <V extends Value>(
       before: beforeValue,
       changes: body.changes,
       recreatedRoots,
+      rekeyedRoots,
       replace,
       selectionAfter: body.selectionAfter,
       selectionAfterRoot: body.selectionAfterRoot,

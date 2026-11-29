@@ -828,6 +828,18 @@ export const BaseLockPlugin = definePlugin('lock', {
               );
             }
           });
+
+          const cachedLockedRoots =
+            beforeLockedRoots ?? LOCK_ROOT_CACHE.get(before);
+
+          if (
+            cachedLockedRoots &&
+            !commit.changed.hasAny('properties') &&
+            !commit.changed.hasAny('structure') &&
+            !commit.changed.hasAny('replace')
+          ) {
+            LOCK_ROOT_CACHE.set(after, cachedLockedRoots);
+          }
         }
       )
     );

@@ -1585,6 +1585,26 @@ export class ReviewLedger {
         mode,
         valueRootNodes(storedAfter, root)
       );
+    const rekeyedRoots = new Set<string>();
+    const checkRekeyedRoot = (root: string) => {
+      if (
+        !getInternalDocumentRootChange(changes, root) &&
+        !changes.createRoots.has(root) &&
+        !changes.deleteRoots.has(root) &&
+        valueRootNodes(before, root) !== valueRootNodes(after, root)
+      ) {
+        rekeyedRoots.add(root);
+      }
+    };
+
+    checkRekeyedRoot('main');
+    if (before.roots) {
+      for (const root of Object.keys(before.roots)) checkRekeyedRoot(root);
+    }
+    if (after.roots) {
+      for (const root of Object.keys(after.roots)) checkRekeyedRoot(root);
+    }
+
     const projected = createEditorCommit(
       {
         after: snapshotOf(
@@ -1608,6 +1628,7 @@ export class ReviewLedger {
         dirtyStateKeys: commit.dirtyStateKeys,
         editor: this.owner,
         effects: commit.effects,
+        ...(rekeyedRoots.size > 0 ? { rekeyedRoots } : {}),
         replace: commit.changed.hasAny('replace'),
         schemas,
         selectionAfter,

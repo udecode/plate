@@ -91,7 +91,6 @@ import {
   getCurrentSelection,
   getCurrentSelectionRoot,
   getActiveEditorUpdateTags,
-  getLastCommit,
   getTransactionSnapshot,
   hasPriorDraftActivity,
   hasUnrecordedDraftSteps,
@@ -157,7 +156,6 @@ import {
 } from '../editor-runtime-view';
 import type {
   AnyEditor as Editor,
-  EditorCommit,
   EditorDocumentValue,
   NodeKey,
   Plugin,
@@ -2436,22 +2434,6 @@ export const createAuthoredPlugin = (
         };
       };
 
-      let carriedCommit: EditorCommit | null = null;
-      const ensureCarried = (commit: EditorCommit | null) => {
-        if (!commit || commit === carriedCommit) return;
-        carriedCommit = commit;
-        ledger.carry(commit);
-      };
-
-      onCleanup(
-        getEditorRuntime(owner).subscribeCommit((commit) => {
-          ensureCarried(commit);
-          if (commit.changes.createRoots.size > 0) {
-            ledger.buildProjectionAccepted(storedValue(editor));
-          }
-        })
-      );
-
       const builtPlacements = new Map<number, AuthoredFormatProjection>();
       const leansFor = (preview: AuthoredFormatProjection) =>
         builtPlacements.get(getPlacementGeneration(owner)) === preview;
@@ -2487,6 +2469,12 @@ export const createAuthoredPlugin = (
 
           return map.range(value) as typeof value;
         },
+        onCommit: (commit) => {
+          ledger.carry(commit);
+          if (commit.changes.createRoots.size > 0) {
+            ledger.buildProjectionAccepted(storedValue(editor));
+          }
+        },
         readStored: storedRead,
         readView: (view, read) => {
           const preview = isDocumentViewReading(owner)
@@ -2496,8 +2484,6 @@ export const createAuthoredPlugin = (
           if (!preview) {
             return withEditorDocumentProjection(owner, undefined, read);
           }
-
-          ensureCarried(getLastCommit(owner));
 
           const stored = storedValue(owner);
           const root = withEditorDocumentProjection(owner, undefined, () =>
@@ -2548,10 +2534,9 @@ export const createAuthoredPlugin = (
         viewCommit: (view, commit) => {
           const preview = previewModeOf(view);
 
-          if (!preview) return commit;
-          ensureCarried(commit);
-
-          return ledger.previewCommit(commit, preview, leansFor(preview));
+          return preview
+            ? ledger.previewCommit(commit, preview, leansFor(preview))
+            : commit;
         },
       });
       notifyPresentationViewState(owner, 'authored');

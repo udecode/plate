@@ -2188,7 +2188,14 @@ const DOMEditorImpl: DOMEditorInterface = {
 
     if (typeof nodeOrKey === 'string') {
       const nodeKey = nodeOrKey;
-      const entry = editor.read((state) => state.nodes.get(nodeKey));
+      const entry = editor.read((state) => {
+        const found = state.nodes.get(nodeKey);
+
+        if (!found) return null;
+        const inRoot = state.nodes.get(found[1]);
+
+        return inRoot && inRoot[0] === found[0] ? found : null;
+      });
 
       if (!entry) return null;
       const key = EDITOR_TO_RUNTIME_ID_TO_KEY.get(editor)?.get(nodeKey);

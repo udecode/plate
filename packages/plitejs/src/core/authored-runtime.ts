@@ -42,6 +42,7 @@ type AuthoredRuntime = {
     root: string,
     value: T
   ) => T | null;
+  onCommit?: (commit: EditorCommit) => void;
   readStored: <T>(view: Editor, read: () => T) => T;
   readView: <T>(view: Editor, read: () => T) => T;
   requestView: (view: Editor, value: AuthoredView) => void;
@@ -191,6 +192,10 @@ export const getAuthoredViewCommit = <V extends Value>(
   if (shown !== commit) VIEW_COMMIT_SOURCES.set(shown, commit);
 
   return shown;
+};
+
+export const notifyAuthoredCommit = (editor: Editor, commit: EditorCommit) => {
+  AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(editor))?.onCommit?.(commit);
 };
 
 export const registerAuthoredRuntime = (

@@ -182,6 +182,7 @@ import {
   suspendAnchorScopes,
 } from './anchor-state';
 import {
+  notifyAuthoredCommit,
   readAuthoredViewKey,
   readShownPreview,
   withAuthoredViewRead,
@@ -18018,6 +18019,9 @@ export const runEditorTransaction = <R>(
             }
             assertRootDirectory(owner, named, ROOT_DIRECTORIES.get(owner));
           }
+          withoutUpdateTagContext(editor, () => {
+            notifyAuthoredCommit(owner, change);
+          });
           const registered = snapshot.afterCommitHandlers;
           const afterCommitHandlers = materializeAfterCommitHandlers(
             editor,

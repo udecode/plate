@@ -1,6 +1,6 @@
-import type { Location, NodeKey } from '../../../core';
+import { ElementApi, type Location, type NodeKey } from '../../../core';
 import { BaseLockPlugin } from '../../../features/lock/lib';
-import { toReactPlugin, useEditorSelector } from '../../core';
+import { toReactPlugin, useEditor, useEditorSelector } from '../../core';
 
 /** React plugin for client-side per-block locking. */
 export const LockPlugin = toReactPlugin(BaseLockPlugin);
@@ -32,18 +32,47 @@ export const useIsLocked = (at?: Location | NodeKey): boolean =>
  * `locked: true`, ignoring ancestor locks. Scopes updates to `nodeKey` when a
  * `NodeKey` is passed to avoid per-block selector fan-out.
  */
-export const useIsOwnLocked = (at?: Location | NodeKey): boolean =>
-  useEditorSelector(
-    (editor) => editor.plugin(BaseLockPlugin).read.isOwnLocked(at),
+export const useIsOwnLocked = (at?: Location | NodeKey): boolean => {
+  const editor = useEditor();
+  const targetKey =
+    typeof at === 'string'
+      ? editor.read((state) => {
+          const entry = state.nodes.get(at);
+
+          if (!entry) return null;
+
+          const [node] = entry;
+
+          if (ElementApi.isElement(node) && state.schema.isBlock(node)) {
+            return at;
+          }
+
+          const block = state.nodes.block({ at });
+
+          return block ? state.key(block[0]) : null;
+        })
+      : null;
+
+  return useEditorSelector(
+    (currentEditor) =>
+      currentEditor.plugin(BaseLockPlugin).read.isOwnLocked(at),
     {
       dependsOn:
         typeof at === 'string'
-          ? [
-              { kind: 'node', nodeKey: at },
-              { kind: 'presence', nodeKey: at },
-            ]
+          ? targetKey && targetKey !== at
+            ? [
+                { kind: 'node', nodeKey: at },
+                { kind: 'node', nodeKey: targetKey },
+                { kind: 'presence', nodeKey: at },
+                { kind: 'path', nodeKey: at },
+              ]
+            : [
+                { kind: 'node', nodeKey: at },
+                { kind: 'presence', nodeKey: at },
+              ]
           : at === undefined
             ? SELECTION_LOCK_DEPENDENCIES
             : TARGET_LOCK_DEPENDENCIES,
     }
   );
+};
