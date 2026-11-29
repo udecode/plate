@@ -40,11 +40,5 @@ export const slashCommandValue: Value = (
     <hp indent={1} listType="bulleted">
       <htext>Inline Elements: Date</htext>
     </hp>
-    {/* <hcallout variant="info" icon="💡">
-      <htext>
-        Use keywords to quickly find options. For example, type '/h1' for
-        Heading 1, '/ul' for Bulleted list, or '/date' for Date insertion.
-      </htext>
-    </hcallout> */}
   </fragment>
 );

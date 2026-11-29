@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-30-slash-divider-code-veto-shortcuts",
+      "href": "/registry/changelog/2026-11-30-slash-divider-code-veto-shortcuts.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add Divider, inline-code suppression, Markdown shortcut hints, and simpler app-item configuration to Slash",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["slash", "slash-command-items-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-ai-agent-and-webmcp",
       "href": "/registry/changelog/2026-11-29-ai-agent-and-webmcp.json",
       "status": "draft",

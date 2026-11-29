@@ -16,6 +16,7 @@ import {
   LightbulbIcon,
   ListIcon,
   ListOrdered,
+  MinusIcon,
   PenToolIcon,
   PilcrowIcon,
   Quote,
@@ -29,7 +30,9 @@ import {
 import {
   BaseBlockquotePlugin,
   BaseCodeBlockPlugin,
+  BaseCodePlugin,
   BaseHeadingPlugin,
+  BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
   type PluginTransaction,
@@ -75,12 +78,14 @@ type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 
 type Item = {
   icon: React.ReactNode;
-  isAvailable: (editor: Editor) => boolean;
   label: string;
+  description?: string;
+  focusEditor?: boolean;
+  isAvailable?: (editor: Editor) => boolean;
+  keywords?: readonly string[];
+  shortcut?: string;
   onClick?: (editor: Editor) => void;
   onSelect?: (editor: Editor, tx: CanTransaction) => boolean | void;
-  focusEditor?: boolean;
-  keywords?: readonly string[];
 };
 
 const columnsItem = (columns: 2 | 3): Item => ({
@@ -89,9 +94,43 @@ const columnsItem = (columns: 2 | 3): Item => ({
   isAvailable: (editor) =>
     editor.plugin(BaseColumnGroupPlugin).installed &&
     !editor.read.nodes.above({ type: BaseColumnItemPlugin }),
+  keywords: ['col', 'layout'],
   label: `${columns} columns`,
   onSelect: (_editor, tx) =>
     tx.plugin(BaseColumnGroupPlugin).upsert({ columns }, { select: true }),
+});
+
+const mediaItem = ({
+  icon,
+  keywords,
+  kind,
+  label,
+  plugin,
+}: {
+  icon: React.ReactNode;
+  keywords: readonly string[];
+  kind: 'audio' | 'file' | 'image' | 'video';
+  label: string;
+  plugin:
+    | typeof BaseAudioPlugin
+    | typeof BaseFilePlugin
+    | typeof BaseImagePlugin
+    | typeof BaseVideoPlugin;
+}): Item => ({
+  icon,
+  isAvailable: (editor) => {
+    const upload = editor.plugin(BaseUploadPlugin);
+
+    return (
+      upload.installed &&
+      editor.plugin(plugin).installed &&
+      upload.api.accept(kind) !== null
+    );
+  },
+  keywords,
+  label,
+  onSelect: (_editor, tx) =>
+    tx.plugin(BaseUploadPlugin).upsert({ kind }, { select: true }),
 });
 
 type Group = {
@@ -101,7 +140,8 @@ type Group = {
 
 /**
  * A slash menu item an app adds through `SlashPlugin`'s `items` state. It joins
- * the group with the same name, or starts a new group after the built-in ones.
+ * the group with the same name, starts a new group after the built-in ones, or
+ * replaces a built-in item that shares its `label`.
  */
 export type SlashItem = Omit<Item, 'icon'> & {
   group: string;
@@ -136,6 +176,7 @@ const groups: Group[] = [
         focusEditor: false,
         icon: <SparklesIcon />,
         isAvailable: (editor) => editor.plugin(AIPlugin).installed,
+        keywords: ['ask', 'assistant'],
         label: 'AI',
         onClick: (editor) => {
           const ai = editor.plugin(AIPlugin);
@@ -165,6 +206,7 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseHeadingPlugin).installed,
         keywords: ['title', 'h1'],
         label: 'Heading 1',
+        shortcut: '#',
         onSelect: (editor, tx) => upsertHeading(editor, tx, 1),
       },
       {
@@ -172,6 +214,7 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseHeadingPlugin).installed,
         keywords: ['subtitle', 'h2'],
         label: 'Heading 2',
+        shortcut: '##',
         onSelect: (editor, tx) => upsertHeading(editor, tx, 2),
       },
       {
@@ -179,6 +222,7 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseHeadingPlugin).installed,
         keywords: ['subtitle', 'h3'],
         label: 'Heading 3',
+        shortcut: '###',
         onSelect: (editor, tx) => upsertHeading(editor, tx, 3),
       },
       {
@@ -186,6 +230,7 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
         keywords: ['unordered', 'ul', '-'],
         label: 'Bulleted list',
+        shortcut: '-',
         onSelect: (_editor, tx) =>
           tx
             .plugin(BaseListPlugin)
@@ -196,6 +241,7 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
         keywords: ['ordered', 'ol', '1'],
         label: 'Numbered list',
+        shortcut: '1.',
         onSelect: (_editor, tx) =>
           tx
             .plugin(BaseListPlugin)
@@ -206,13 +252,14 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseListPlugin).installed,
         keywords: ['checklist', 'task', 'checkbox', 'todo', '[]'],
         label: 'To-do list',
+        shortcut: '[]',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseListPlugin).upsert({ type: 'task' }, { select: true }),
       },
       {
         icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
         isAvailable: (editor) => editor.plugin(BaseDetailsPlugin).installed,
-        keywords: ['collapsible', 'expandable'],
+        keywords: ['toggle', 'collapsible', 'expandable', 'accordion'],
         label: 'Details',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseDetailsPlugin).upsert({}, { select: true }),
@@ -222,12 +269,14 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseCodeBlockPlugin).installed,
         keywords: ['codeblock', '```'],
         label: 'Code Block',
+        shortcut: '```',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseCodeBlockPlugin).upsert({}, { select: true }),
       },
       {
         icon: <Table />,
         isAvailable: (editor) => editor.plugin(BaseTablePlugin).installed,
+        keywords: ['grid'],
         label: 'Table',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseTablePlugin).upsert({ header: true }, { select: true }),
@@ -237,13 +286,24 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseBlockquotePlugin).installed,
         keywords: ['citation', 'blockquote', 'quote', '>'],
         label: 'Blockquote',
+        shortcut: '>',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseBlockquotePlugin).upsert({}, { select: true }),
       },
       {
+        icon: <MinusIcon />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseHorizontalRulePlugin).installed,
+        keywords: ['hr', 'horizontal rule', 'line', 'separator', '---'],
+        label: 'Divider',
+        shortcut: '---',
+        onSelect: (_editor, tx) =>
+          tx.plugin(BaseHorizontalRulePlugin).upsert({}, { select: true }),
+      },
+      {
         icon: <LightbulbIcon />,
         isAvailable: (editor) => editor.plugin(BaseCalloutPlugin).installed,
-        keywords: ['note'],
+        keywords: ['note', 'info', 'alert', 'tip'],
         label: 'Callout',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseCalloutPlugin).upsert({}, { select: true }),
@@ -253,78 +313,34 @@ const groups: Group[] = [
   {
     group: 'Media',
     items: [
-      {
+      mediaItem({
         icon: <ImageIcon />,
-        isAvailable: (editor) => {
-          const upload = editor.plugin(BaseUploadPlugin);
-
-          return (
-            upload.installed &&
-            editor.plugin(BaseImagePlugin).installed &&
-            upload.api.accept('image') !== null
-          );
-        },
         keywords: ['img', 'picture', 'photo'],
+        kind: 'image',
         label: 'Image',
-        onSelect: (_editor, tx) =>
-          tx
-            .plugin(BaseUploadPlugin)
-            .upsert({ kind: 'image' }, { select: true }),
-      },
-      {
+        plugin: BaseImagePlugin,
+      }),
+      mediaItem({
         icon: <FilmIcon />,
-        isAvailable: (editor) => {
-          const upload = editor.plugin(BaseUploadPlugin);
-
-          return (
-            upload.installed &&
-            editor.plugin(BaseVideoPlugin).installed &&
-            upload.api.accept('video') !== null
-          );
-        },
         keywords: ['movie'],
+        kind: 'video',
         label: 'Video',
-        onSelect: (_editor, tx) =>
-          tx
-            .plugin(BaseUploadPlugin)
-            .upsert({ kind: 'video' }, { select: true }),
-      },
-      {
+        plugin: BaseVideoPlugin,
+      }),
+      mediaItem({
         icon: <AudioLinesIcon />,
-        isAvailable: (editor) => {
-          const upload = editor.plugin(BaseUploadPlugin);
-
-          return (
-            upload.installed &&
-            editor.plugin(BaseAudioPlugin).installed &&
-            upload.api.accept('audio') !== null
-          );
-        },
         keywords: ['sound'],
+        kind: 'audio',
         label: 'Audio',
-        onSelect: (_editor, tx) =>
-          tx
-            .plugin(BaseUploadPlugin)
-            .upsert({ kind: 'audio' }, { select: true }),
-      },
-      {
+        plugin: BaseAudioPlugin,
+      }),
+      mediaItem({
         icon: <FileUpIcon />,
-        isAvailable: (editor) => {
-          const upload = editor.plugin(BaseUploadPlugin);
-
-          return (
-            upload.installed &&
-            editor.plugin(BaseFilePlugin).installed &&
-            upload.api.accept('file') !== null
-          );
-        },
         keywords: ['document', 'attachment'],
+        kind: 'file',
         label: 'File',
-        onSelect: (_editor, tx) =>
-          tx
-            .plugin(BaseUploadPlugin)
-            .upsert({ kind: 'file' }, { select: true }),
-      },
+        plugin: BaseFilePlugin,
+      }),
     ],
   },
   {
@@ -344,6 +360,7 @@ const groups: Group[] = [
         focusEditor: false,
         icon: <RadicalIcon />,
         isAvailable: (editor) => editor.plugin(BaseEquationPlugin).installed,
+        keywords: ['math', 'latex', 'katex', 'formula', '$$'],
         label: 'Equation',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseEquationPlugin).upsert({}, { select: true }),
@@ -351,7 +368,7 @@ const groups: Group[] = [
       {
         icon: <PenToolIcon />,
         isAvailable: (editor) => editor.plugin(BaseExcalidrawPlugin).installed,
-        keywords: ['excalidraw'],
+        keywords: ['draw', 'diagram', 'sketch'],
         label: 'Excalidraw',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseExcalidrawPlugin).upsert({}, { select: true }),
@@ -381,6 +398,7 @@ const groups: Group[] = [
         icon: <RadicalIcon />,
         isAvailable: (editor) =>
           editor.plugin(BaseInlineEquationPlugin).installed,
+        keywords: ['math', 'latex', 'katex', 'formula', '$'],
         label: 'Inline Equation',
         onSelect: (_editor, tx) =>
           tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true }),
@@ -389,21 +407,84 @@ const groups: Group[] = [
   },
 ];
 
-const isNotInCodeBlock = (editor: Editor) => {
+const isNotInCode = (editor: Editor) => {
   const codeBlock = editor.plugin(BaseCodeBlockPlugin);
+  const code = editor.plugin(BaseCodePlugin);
 
   return (
-    !codeBlock.installed ||
-    !editor.read.nodes.some({ type: codeBlock.schema.type })
+    (!codeBlock.installed ||
+      !editor.read.nodes.some({ type: BaseCodeBlockPlugin })) &&
+    (!code.installed || !code.read.isActive())
   );
 };
+
+const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
+  if (appItems.length === 0) return groups;
+
+  const appByLabel = new Map<string, SlashItem>();
+
+  for (const item of appItems) {
+    appByLabel.set(item.label, item);
+  }
+
+  const placed = new Set<string>();
+  const groupNames = [
+    ...new Set([
+      ...groups.map(({ group }) => group),
+      ...[...appByLabel.values()].map(({ group }) => group),
+    ]),
+  ];
+
+  return groupNames.map((group) => {
+    const builtIn = groups.find((each) => each.group === group)?.items ?? [];
+    const items: Item[] = [];
+
+    for (const item of builtIn) {
+      const override = appByLabel.get(item.label);
+
+      if (!override) {
+        items.push(item);
+      } else if (override.group === group) {
+        const { group: _group, icon: Icon, ...rest } = override;
+        items.push({ ...rest, icon: <Icon /> });
+        placed.add(override.label);
+      }
+    }
+
+    for (const item of appByLabel.values()) {
+      if (item.group !== group || placed.has(item.label)) continue;
+
+      const { group: _group, icon: Icon, ...rest } = item;
+      items.push({ ...rest, icon: <Icon /> });
+      placed.add(item.label);
+    }
+
+    return { group, items };
+  });
+};
+
+const getAvailableGroups = (
+  allGroups: readonly Group[],
+  editor: Editor,
+  refused: ReadonlySet<string>,
+  _uploadRules: unknown
+) =>
+  allGroups
+    .map(({ group, items }) => ({
+      group,
+      items: items.filter(
+        (item) =>
+          !refused.has(item.label) && (item.isAvailable?.(editor) ?? true)
+      ),
+    }))
+    .filter(({ items }) => items.length > 0);
 
 export function SlashCombobox({ editableRef }: EditableSiblingProps) {
   return (
     <InlineCombobox
       editableRef={editableRef}
       trigger="/"
-      triggerQuery={isNotInCodeBlock}
+      triggerQuery={isNotInCode}
     >
       <SlashComboboxContent />
     </InlineCombobox>
@@ -430,20 +511,7 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
   const editor = useEditor();
   const query = useInlineComboboxQuery();
   const appItems = usePluginStore(SlashPlugin, 'items');
-  const allGroups = [
-    ...new Set([
-      ...groups.map(({ group }) => group),
-      ...appItems.map(({ group }) => group),
-    ]),
-  ].map((group) => ({
-    group,
-    items: [
-      ...(groups.find((each) => each.group === group)?.items ?? []),
-      ...appItems
-        .filter((item) => item.group === group)
-        .map(({ icon: Icon, ...item }) => ({ ...item, icon: <Icon /> })),
-    ],
-  }));
+  const allGroups = mergeGroups(appItems);
   // This content mounts when the menu opens, so each item's insert is dry-run
   // once per open rather than on every query keystroke. A lock, the schema,
   // read-only or Suggesting can refuse it.
@@ -453,7 +521,7 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
         allGroups.flatMap(({ items }) =>
           items.flatMap(({ isAvailable, label, onSelect }) =>
             onSelect &&
-            isAvailable(editor) &&
+            (isAvailable?.(editor) ?? true) &&
             !editor.can((tx) => onSelect(editor, tx))
               ? [label]
               : []
@@ -461,17 +529,12 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
         )
       )
   );
-  const availableGroups = allGroups
-    .map(({ group, items }) => ({
-      group,
-      items: items.filter(
-        (item) =>
-          uploadRules !== undefined &&
-          !refused.has(item.label) &&
-          item.isAvailable(editor)
-      ),
-    }))
-    .filter(({ items }) => items.length > 0);
+  const availableGroups = getAvailableGroups(
+    allGroups,
+    editor,
+    refused,
+    uploadRules
+  );
   const rankedAcrossGroups = rankOptions(
     availableGroups.flatMap(({ group, items }) =>
       items.map((item) => ({ ...item, group }))
@@ -492,19 +555,53 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
             <InlineComboboxGroupLabel>{group}</InlineComboboxGroupLabel>
           ) : null}
 
-          {items.map(({ focusEditor, icon, label, onClick, onSelect }) => (
-            <InlineComboboxItem
-              key={label}
-              onClick={() => {
-                onClick?.(editor);
-              }}
-              onSelect={(tx) => onSelect?.(editor, tx)}
-              focusEditor={focusEditor}
-            >
-              <div className="me-2 text-muted-foreground">{icon}</div>
-              {label}
-            </InlineComboboxItem>
-          ))}
+          {items.map(
+            ({
+              description,
+              focusEditor,
+              icon,
+              label,
+              onClick,
+              onSelect,
+              shortcut,
+            }) => (
+              <InlineComboboxItem
+                key={label}
+                className={
+                  description
+                    ? 'group/slash-item h-auto py-1.5'
+                    : 'group/slash-item'
+                }
+                onClick={() => {
+                  onClick?.(editor);
+                }}
+                onSelect={(tx) => onSelect?.(editor, tx)}
+                focusEditor={focusEditor}
+              >
+                <div className="me-2 shrink-0 text-muted-foreground">
+                  {icon}
+                </div>
+                {description ? (
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{label}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {description}
+                    </div>
+                  </div>
+                ) : (
+                  <span className="truncate">{label}</span>
+                )}
+                {shortcut ? (
+                  <span
+                    aria-hidden="true"
+                    className="ms-auto shrink-0 ps-3 font-mono text-xs text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground"
+                  >
+                    {shortcut}
+                  </span>
+                ) : null}
+              </InlineComboboxItem>
+            )
+          )}
         </InlineComboboxGroup>
       ))}
     </InlineComboboxContent>
@@ -516,8 +613,7 @@ export const SlashPlugin = definePlugin('slashCommand', {
   initialState: (): { items: readonly SlashItem[] } => ({
     items: [],
   }),
+  slots: { afterEditable: SlashCombobox },
 });
 
-export const SlashKit = [
-  SlashPlugin.configure({ slots: { afterEditable: SlashCombobox } }),
-];
+export const SlashKit = [SlashPlugin];

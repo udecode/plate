@@ -63,22 +63,22 @@ npx shadcn@latest add @plate/slash
 
 ### Add plugins
 
-The copied `slash` file defines `SlashPlugin`, which holds the items your app adds, and `SlashCombobox`, which configures the `/` trigger and code-block guard on `InlineCombobox`. Mount the popup in `SlashPlugin`'s `afterEditable` slot:
+The copied `slash` file defines `SlashPlugin`, which mounts `SlashCombobox` in its `afterEditable` slot and holds the items your app adds, and `SlashCombobox`, which configures the `/` trigger and code guard on `InlineCombobox`:
 
 ```tsx
 import { createEditor } from 'platejs/react';
 
-import { SlashCombobox, SlashPlugin } from '@/components/editor/slash';
+import { SlashPlugin } from '@/components/editor/slash';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    SlashPlugin.configure({ slots: { afterEditable: SlashCombobox } }),
+    SlashPlugin,
   ],
 });
 ```
 
-A `/` opens the menu at the start of a line or after a space, and `triggerQuery` keeps a `/` typed in a code block as plain text. Edit `SlashCombobox` in the copied file to change either.
+A `/` opens the menu at the start of a line or after a space, and `triggerQuery` keeps a `/` typed in a code block or inline code as plain text. Edit `SlashCombobox` in the copied file to change either.
 
 </Steps>
 
@@ -86,13 +86,13 @@ A `/` opens the menu at the start of a line or after a space, and `triggerQuery`
 
 <ComponentPreview name="slash-command-items-demo" />
 
-Pass your own items through `initialState.items` instead of editing the copied file. Each item names a `group`. It joins the built-in group with that name, such as `Basic blocks`, or starts a new group after the built-in ones.
+Pass your own items through `initialState.items` instead of editing the copied file. Each item names a `group`. It joins the built-in group with that name, such as `Basic blocks`, starts a new group after the built-in ones, or replaces a built-in item that shares its `label`.
 
 ```tsx
 import { PenLineIcon } from 'lucide-react';
 import { createEditor } from 'platejs/react';
 
-import { SlashCombobox, SlashPlugin } from '@/components/editor/slash';
+import { SlashPlugin } from '@/components/editor/slash';
 
 const editor = createEditor({
   plugins: [
@@ -103,7 +103,6 @@ const editor = createEditor({
           {
             group: 'Basic blocks',
             icon: () => <PenLineIcon />,
-            isAvailable: () => true,
             keywords: ['sign'],
             label: 'Signature',
             onSelect: (_editor, tx) => {
@@ -112,13 +111,12 @@ const editor = createEditor({
           },
         ],
       },
-      slots: { afterEditable: SlashCombobox },
     }),
   ],
 });
 ```
 
-An item takes the fields a built-in one does: `label`, `icon`, `isAvailable`, optional `keywords`, and `onSelect` or `onClick`. Its `icon` is a function that returns the icon, such as `() => <PenLineIcon />`, because plugin state holds data and functions but not elements. `onSelect` runs inside the menu's transaction and replaces the typed `/` and query; return `false` to keep them.
+An item takes `label`, `icon`, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, and `onSelect` or `onClick`. Its `icon` is a function that returns the icon, such as `() => <PenLineIcon />`, because plugin state holds data and functions rather than React elements. `onSelect` runs inside the menu's transaction and replaces the typed `/` and query; return `false` to keep them.
 
 ## Usage
 
@@ -130,13 +128,14 @@ How to use slash commands:
 4. Press Escape to close the menu and keep the typed text
 
 Available options include:
-- Text blocks (paragraphs, headings)
-- Lists (bulleted, numbered, to-do)
-- Advanced blocks (tables, code blocks, callouts)
-- Inline elements (dates, equations)
+- Text blocks (paragraphs, headings, blockquotes, dividers, callouts)
+- Lists (bulleted, numbered, to-do, details)
+- Media (images, video, audio, files)
+- Advanced blocks (tables, code blocks, columns, equations, table of contents)
+- Inline elements (dates, footnotes, inline equations)
 
 <Callout type="info">
-  Use keywords to quickly find options. For example, type '/ul' for Bulleted List or '/h1' for Heading 1.
+  Use keywords to quickly find options. For example, type `/ul` for Bulleted list, `/h1` for Heading 1, `/hr` for Divider, `/toggle` for Details, or `/math` for Equation.
 </Callout>
 
 ## Plate Plus
@@ -147,7 +146,7 @@ Available options include:
 
 | API | Source | Use |
 |-----|--------|-----|
-| `SlashPlugin` | `slash` registry | Edit-only plugin whose state holds the app's `items`. |
-| `SlashItem` | `slash` registry | One app item: a built-in item's fields, with `icon` as a function, plus the `group` it joins. |
-| `SlashKit` | `slash` registry | `SlashPlugin` with `SlashCombobox` in its `afterEditable` slot. |
-| `SlashCombobox` | `slash` registry | The slash menu, passing `trigger="/"` and the code-block `triggerQuery` to `InlineCombobox`, built from the file's `groups` list and then the plugin's `items`. Edit `groups` to remove or reorder built-in options. While you type, the menu lists matches best first and keeps the list's order only between equal matches. |
+| `SlashPlugin` | `slash` registry | Edit-only plugin that mounts `SlashCombobox` in `afterEditable` and holds app `items` in state. |
+| `SlashItem` | `slash` registry | One app item: `label`, `icon` function, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, and `onSelect` or `onClick`. |
+| `SlashKit` | `slash` registry | Single-element kit containing `SlashPlugin`. |
+| `SlashCombobox` | `slash` registry | The slash menu, passing `trigger="/"` and the code `triggerQuery` to `InlineCombobox`, built from the file's `groups` list merged with the plugin's `items`. Edit `groups` to remove or reorder built-in options. While you type, the menu lists matches best first and keeps list order only between equal matches. |

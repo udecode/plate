@@ -1,6 +1,34 @@
 {
   "schemaVersion": 1,
   "components": {
+    "slash": [
+      "2026-11-30-slash-divider-code-veto-shortcuts",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-29-table-ux-controls",
+      "2026-11-29-upload-retry-accept-sync",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-28-slash-media-items",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-18-slash-app-items",
+      "2026-11-13-rank-menu-matches",
+      "2026-10-19-slash-local-plugin",
+      "2026-10-18-layout-style-values",
+      "2026-10-18-math-katex-import",
+      "2026-10-16-code-block-diagrams",
+      "2026-10-15-slash-keeps-query-on-refusal",
+      "2026-10-13-details-heading-titles",
+      "2026-10-01-ordinary-text-combobox",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-18-ui-commands-and-installation",
+      "2026-09-08-inline-combobox-input",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "slash-command-items-demo": [
+      "2026-11-30-slash-divider-code-veto-shortcuts",
+      "2026-11-18-slash-app-items"
+    ],
     "ai": [
       "2026-11-29-ai-agent-and-webmcp",
       "2026-11-23-ai-preview-live-source",
@@ -387,29 +415,6 @@
       "2026-04-23-redesign-blockquotes-container-blocks",
       "2026-01-28-add-code-drawing-node",
       "2025-11-20-biome-ultracite"
-    ],
-    "slash": [
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-29-table-ux-controls",
-      "2026-11-29-upload-retry-accept-sync",
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-28-slash-media-items",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-18-slash-app-items",
-      "2026-11-13-rank-menu-matches",
-      "2026-10-19-slash-local-plugin",
-      "2026-10-18-layout-style-values",
-      "2026-10-18-math-katex-import",
-      "2026-10-16-code-block-diagrams",
-      "2026-10-15-slash-keeps-query-on-refusal",
-      "2026-10-13-details-heading-titles",
-      "2026-10-01-ordinary-text-combobox",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-09-18-ui-commands-and-installation",
-      "2026-09-08-inline-combobox-input",
-      "2026-08-17-flat-editor-registry"
     ],
     "block-menu": [
       "2026-11-29-editor-can-menus-and-shortcut-labels",
@@ -1750,7 +1755,6 @@
       "2026-07-24-feature-toolbar-plugin-portals",
       "2025-11-20-biome-ultracite"
     ],
-    "slash-command-items-demo": ["2026-11-18-slash-app-items"],
     "ai-demo": [
       "2026-11-17-ai-comment-author",
       "2026-10-07-editor-user",

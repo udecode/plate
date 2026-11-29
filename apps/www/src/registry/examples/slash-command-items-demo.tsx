@@ -9,7 +9,7 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { SlashCombobox, SlashPlugin } from '@/registry/components/editor/slash';
+import { SlashPlugin } from '@/registry/components/editor/slash';
 
 export default function SlashCommandItemsDemo() {
   const editor = useCreateEditor({
@@ -21,7 +21,6 @@ export default function SlashCommandItemsDemo() {
             {
               group: 'Basic blocks',
               icon: () => <PenLineIcon />,
-              isAvailable: () => true,
               keywords: ['sign'],
               label: 'Signature',
               onSelect: (_editor, tx) => {
@@ -31,7 +30,6 @@ export default function SlashCommandItemsDemo() {
             {
               group: 'Team',
               icon: () => <CheckIcon />,
-              isAvailable: () => true,
               label: 'Approval stamp',
               onSelect: (_editor, tx) => {
                 tx.text.insert('Approved.');
@@ -39,7 +37,6 @@ export default function SlashCommandItemsDemo() {
             },
           ],
         },
-        slots: { afterEditable: SlashCombobox },
       }),
     ],
     initialValue: [

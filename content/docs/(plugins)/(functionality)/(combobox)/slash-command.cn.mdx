@@ -3,7 +3,7 @@ title: 斜杠命令
 docs:
   - route: /docs/combobox
     title: 组合框
-  - route: components/slash
+  - route: /docs/components/slash
     title: 斜杠输入元素
   - route: https://pro.platejs.org/docs/components/slash
     title: 斜杠输入元素
@@ -63,22 +63,22 @@ npx shadcn@latest add @plate/slash
 
 ### 添加插件
 
-复制的 `slash` 文件定义了 `SlashPlugin`（保存应用添加的选项）和 `SlashCombobox`（在 `InlineCombobox` 上配置 `/` 触发器和代码块限制）。在 `SlashPlugin` 的 `afterEditable` 插槽中挂载弹出框：
+复制的 `slash` 文件定义了 `SlashPlugin`（默认在 `afterEditable` 插槽挂载 `SlashCombobox`，并在状态中保存应用添加的选项）和 `SlashCombobox`（在 `InlineCombobox` 上配置 `/` 触发器和代码限制）：
 
 ```tsx
 import { createEditor } from 'platejs/react';
 
-import { SlashCombobox, SlashPlugin } from '@/components/editor/slash';
+import { SlashPlugin } from '@/components/editor/slash';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件
-    SlashPlugin.configure({ slots: { afterEditable: SlashCombobox } }),
+    SlashPlugin,
   ],
 });
 ```
 
-在行首或空格后输入 `/` 会打开菜单，`triggerQuery` 会让代码块中输入的 `/` 保持为普通文本。要修改这两点，请编辑复制文件中的 `SlashCombobox`。
+在行首或空格后输入 `/` 会打开菜单，`triggerQuery` 会让代码块或行内代码中输入的 `/` 保持为普通文本。要修改这两点，请编辑复制文件中的 `SlashCombobox`。
 
 </Steps>
 
@@ -86,13 +86,13 @@ const editor = createEditor({
 
 <ComponentPreview name="slash-command-items-demo" />
 
-通过 `initialState.items` 传入自己的选项，不用编辑复制的文件。每个选项写明一个 `group`。它会加入同名的内置分组，例如 `Basic blocks`，或者在内置分组之后新建一个分组。
+通过 `initialState.items` 传入自己的选项，不用编辑复制的文件。每个选项写明一个 `group`。它会加入同名的内置分组，例如 `Basic blocks`，在内置分组之后新建一个分组，或替换同 `label` 的内置选项。
 
 ```tsx
 import { PenLineIcon } from 'lucide-react';
 import { createEditor } from 'platejs/react';
 
-import { SlashCombobox, SlashPlugin } from '@/components/editor/slash';
+import { SlashPlugin } from '@/components/editor/slash';
 
 const editor = createEditor({
   plugins: [
@@ -103,7 +103,6 @@ const editor = createEditor({
           {
             group: 'Basic blocks',
             icon: () => <PenLineIcon />,
-            isAvailable: () => true,
             keywords: ['sign'],
             label: 'Signature',
             onSelect: (_editor, tx) => {
@@ -112,13 +111,12 @@ const editor = createEditor({
           },
         ],
       },
-      slots: { afterEditable: SlashCombobox },
     }),
   ],
 });
 ```
 
-选项的字段和内置选项相同：`label`、`icon`、`isAvailable`、可选的 `keywords`，以及 `onSelect` 或 `onClick`。`icon` 是返回图标的函数，如 `() => <PenLineIcon />`，因为插件状态只放数据和函数，不放元素。`onSelect` 在菜单的事务里运行，并替换输入的 `/` 和查询；返回 `false` 会保留它们。
+选项支持 `label`、`icon`、`group`，可选的 `isAvailable`、`keywords`、`description`、`shortcut`，以及 `onSelect` 或 `onClick`。`icon` 是返回图标的函数，如 `() => <PenLineIcon />`，因为插件状态只放数据和函数，不放 React 元素。`onSelect` 在菜单的事务里运行，并替换输入的 `/` 和查询；返回 `false` 会保留它们。
 
 ## 使用方式
 
@@ -130,13 +128,14 @@ const editor = createEditor({
 4. 按 Escape 关闭菜单并保留输入的文本
 
 可用选项包括：
-- 文本块（段落、标题）
-- 列表（项目符号、编号、待办事项）
-- 高级块（表格、代码块、标注）
-- 行内元素（日期、公式）
+- 文本块（段落、标题、引用、分隔线、标注）
+- 列表（项目符号、编号、待办事项、折叠详情）
+- 媒体（图片、视频、音频、文件）
+- 高级块（表格、代码块、多列、公式、目录）
+- 行内元素（日期、脚注、行内公式）
 
 <Callout type="info">
-  使用关键词快速查找选项。例如输入 '/ul' 查找项目符号列表，或 '/h1' 查找一级标题。
+  使用关键词快速查找选项。例如输入 `/ul` 查找项目符号列表，`/h1` 查找一级标题，`/hr` 查找分隔线，`/toggle` 查找折叠详情，或 `/math` 查找公式。
 </Callout>
 
 ## Plate Plus
@@ -147,7 +146,7 @@ const editor = createEditor({
 
 | API | 来源 | 用途 |
 |-----|------|------|
-| `SlashPlugin` | `slash` registry | 仅在编辑时启用的插件，其状态保存应用的 `items`。 |
-| `SlashItem` | `slash` registry | 一个应用选项：内置选项的字段（`icon` 为函数），加上它加入的 `group`。 |
-| `SlashKit` | `slash` registry | 在 `afterEditable` 插槽中挂载 `SlashCombobox` 的 `SlashPlugin`。 |
-| `SlashCombobox` | `slash` registry | 斜杠菜单，向 `InlineCombobox` 传入 `trigger="/"` 与代码块 `triggerQuery`，先由文件中的 `groups` 列表构建，再加上插件的 `items`。编辑 `groups` 来移除或重新排序内置选项。输入查询时，菜单把最佳匹配排在最前，只在同等匹配之间保留列表顺序。 |
+| `SlashPlugin` | `slash` registry | 仅在编辑时启用的插件，在 `afterEditable` 插槽挂载 `SlashCombobox` 并在状态中保存应用的 `items`。 |
+| `SlashItem` | `slash` registry | 一个应用选项：`label`、`icon` 函数、`group`，可选的 `isAvailable`、`keywords`、`description`、`shortcut`，以及 `onSelect` 或 `onClick`。 |
+| `SlashKit` | `slash` registry | 包含 `SlashPlugin` 的单元素套件。 |
+| `SlashCombobox` | `slash` registry | 斜杠菜单，向 `InlineCombobox` 传入 `trigger="/"` 与代码 `triggerQuery`，由文件中的 `groups` 列表与插件 `items` 合并构建。编辑 `groups` 来移除或重新排序内置选项。输入查询时，菜单把最佳匹配排在最前，只在同等匹配之间保留列表顺序。 |

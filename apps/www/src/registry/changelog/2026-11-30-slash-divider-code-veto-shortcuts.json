@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-slash-divider-code-veto-shortcuts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-slash-divider-code-veto-shortcuts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add Divider, inline-code suppression, Markdown shortcut hints, and simpler app-item configuration to Slash",
+  "targets": [
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash-command-items-demo",
+      "files": ["apps/www/src/registry/examples/slash-command-items-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-slash-divider-inline-code-suppression-129dd87e",
+      "kind": "behavior",
+      "summary": "Add Divider, inline-code suppression, Markdown shortcut hints, and simpler app-item configuration to Slash",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash", "slash-command-items-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-slash-divider-code-veto-shortcuts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
