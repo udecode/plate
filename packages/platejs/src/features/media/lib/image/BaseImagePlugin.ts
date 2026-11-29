@@ -13,6 +13,7 @@ import { domCommands } from '../../../../dom/plite-dom.internal';
 import { imageLink } from '../../../../internal/plugin/imageLink';
 import { getMarkdownParagraphType } from '../../../../internal/plugin/markdownParagraph';
 import { isScriptUrl, isStoredUrl } from '../../../../internal/utils/urlPolicy';
+import { isPlainTextPasteTarget } from '../../../../lib/plugins/dom/isPlainTextPasteTarget.internal';
 import {
   defineMediaPlugin,
   mediaElementProperties,
@@ -449,6 +450,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
 
           if (
             !embedsUrl(text) ||
+            isPlainTextPasteTarget(state) ||
             editor.api.dom.clipboard.readSlice(input).kind === 'slice'
           ) {
             return next();

@@ -135,20 +135,6 @@ export const createLocalTextCandidate = <V extends Value>(
   ) {
     return null;
   }
-  if (
-    !sameTextPath &&
-    start.offset === 0 &&
-    end.path.length > 0 &&
-    variant.content.some(
-      (node) => ElementApi.isElement(node) && !getElementBehavior(node).inline
-    )
-  ) {
-    const endLeaf = document.node(end.path);
-
-    if (NodeApi.isText(endLeaf) && end.offset === endLeaf.text.length) {
-      return null;
-    }
-  }
 
   if (
     collapsed &&
@@ -368,6 +354,9 @@ export const createLocalTextCandidate = <V extends Value>(
     variant.openStart === 0 &&
     variant.openEnd === 0 &&
     start.path.length === 2 &&
+    emptyCaretBlockPath !== null &&
+    emptyCaretBlockPath.length === 1 &&
+    emptyCaretBlockPath[0] === start.path[0] &&
     ElementApi.isElement(targetParent) &&
     holdsNoContent(targetParent, contentSchema) &&
     getPreparedDocumentSlice(encoded) &&
@@ -454,9 +443,10 @@ export const createLocalTextCandidate = <V extends Value>(
   const canTrimCollapsedClosedStart =
     collapsed &&
     variant.openStart === 0 &&
-    inputSlice.openStart === 0 &&
-    variant.content[0] === inputSlice.content[0] &&
     ElementApi.isElement(variant.content[0]) &&
+    ElementApi.isElement(inputSlice.content[0]) &&
+    getElementType(variant.content[0]) ===
+      getElementType(inputSlice.content[0]) &&
     !getElementBehavior(variant.content[0]).inline &&
     ElementApi.isElement(targetParent) &&
     !holdsNoContent(targetParent, contentSchema) &&
@@ -478,6 +468,43 @@ export const createLocalTextCandidate = <V extends Value>(
 
       if (isCollapsedStartBoundary && opened.length !== output.length) {
         continue;
+      }
+
+      if (
+        isCollapsedStartBoundary &&
+        inputSlice.openStart > 0 &&
+        declarative &&
+        ElementApi.isElement(variant.content[0])
+      ) {
+        const boundaryContext = getOpenContext(boundary.from);
+        const parentToken = boundaryContext.at(-1);
+        const parentNode = parentToken ? openTokenNode(parentToken) : null;
+        const parentProgram =
+          parentNode && ElementApi.isElement(parentNode)
+            ? (getCompiledElement(parentNode)?.content ?? null)
+            : (deps.getDocumentRootProgram(declarative, start.root ?? 'main') ??
+              null);
+        const landingIndex = start.path[boundaryContext.length];
+
+        if (
+          parentProgram &&
+          landingIndex !== undefined &&
+          !deps.contentAllowsAt(
+            declarative,
+            parentProgram,
+            variant.content[0],
+            landingIndex,
+            {
+              ancestors: boundaryContext
+                .map((token) => openTokenNode(token))
+                .filter((node): node is Element => ElementApi.isElement(node))
+                .reverse(),
+              root: start.root ?? 'main',
+            }
+          )
+        ) {
+          continue;
+        }
       }
 
       if (
@@ -766,7 +793,7 @@ export const createLocalTextCandidate = <V extends Value>(
 
   const closedEnd = inputSlice.openEnd === 0 && tailOnlyCloses;
 
-  if (!tailOnlyCloses && variant.openEnd > 0) {
+  if (collapsed && !tailOnlyCloses && variant.openEnd > 0) {
     const isBlockOpenToken = (token: FitOpenToken) => {
       if (token.nodeKind !== 'element') return false;
       const node = openTokenNode(token);

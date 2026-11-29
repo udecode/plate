@@ -58,7 +58,6 @@ import { withLandingBlock } from '../../editor/insert-default-child';
 import {
   above as editorAbove,
   type AnyEditor,
-  before as editorBefore,
   getSelection as getEditorSelection,
   isInline as editorIsInline,
   void as editorVoid,
@@ -94,6 +93,7 @@ import { DOMEditor } from './dom-editor';
 import { PLITE_STRING_SELECTOR } from './dom-geometry';
 import {
   findEditorDOMRootRuntime,
+  resolveDOMReach,
   resolveMountedViewForRoot,
 } from './dom-root-runtime';
 import { isEditorRoot, isFlowHost, TEXT_HOST } from './dom-text-freshness';
@@ -1346,6 +1346,27 @@ const isCutSessionBlocked = (editor: AnyEditor) =>
   Boolean(IS_READ_ONLY.get(editor)) ||
   isAuthoredPreview(editor);
 
+const isCutTargetViewBlocked = <V extends Value>(
+  editor: DOMEditor<V>,
+  view: DOMEditor<V>,
+  targetRoot: string
+) => {
+  const mountedTargetView = resolveDOMReach(editor, { root: targetRoot });
+
+  return (
+    view.read.view.isReadOnly() ||
+    Boolean(IS_READ_ONLY.get(view as AnyEditor)) ||
+    isAuthoredPreview(view as AnyEditor) ||
+    Boolean(
+      mountedTargetView &&
+      (mountedTargetView.read.view.isReadOnly() ||
+        IS_READ_ONLY.get(mountedTargetView) ||
+        isAuthoredPreview(mountedTargetView))
+    ) ||
+    hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot)
+  );
+};
+
 export const cutDOMClipboard = async <V extends Value>(
   editor: DOMEditor<V>,
   options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
@@ -1360,10 +1381,7 @@ export const cutDOMClipboard = async <V extends Value>(
   const targetRoot = getEditorRuntimeRoot(view);
 
   if (
-    view.read.view.isReadOnly() ||
-    Boolean(IS_READ_ONLY.get(view as AnyEditor)) ||
-    isAuthoredPreview(view as AnyEditor) ||
-    hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot) ||
+    isCutTargetViewBlocked(editor, view, targetRoot) ||
     hasNonWritableAt(view as AnyEditor, source, { includeReadOnly: false })
   ) {
     return false;
@@ -1419,10 +1437,7 @@ export const cutDOMClipboard = async <V extends Value>(
 
   if (
     isCutSessionBlocked(editor as AnyEditor) ||
-    view.read.view.isReadOnly() ||
-    Boolean(IS_READ_ONLY.get(view as AnyEditor)) ||
-    isAuthoredPreview(view as AnyEditor) ||
-    hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot) ||
+    isCutTargetViewBlocked(editor, view, targetRoot) ||
     !sameDocumentRoots(
       rootsBefore,
       getEditorDocumentRoots(view as AnyEditor)
@@ -1440,8 +1455,7 @@ export const cutDOMClipboard = async <V extends Value>(
             PliteNode.isElement(node) && editorIsInline(view, node),
         })
       : undefined;
-  const inlinePath = inlineEntry?.[1];
-  const inlineBeforePoint = inlinePath ? editorBefore(view, inlinePath) : null;
+  const inlineKey = inlineEntry ? view.key(inlineEntry[1]) : null;
 
   const commitVersionBeforeCut = view.read(
     (state) => state.lastCommit()?.version
@@ -1474,17 +1488,22 @@ export const cutDOMClipboard = async <V extends Value>(
 
       if (!deleted) return false;
 
-      const inlineNode = inlinePath && tx.nodes.get(inlinePath)?.[0];
+      const liveInline = inlineKey ? tx.nodes.get(inlineKey) : undefined;
+      const inlineNode = liveInline?.[0];
+      const inlineBeforePoint = liveInline
+        ? tx.points.before(liveInline[1])
+        : null;
 
       if (
-        inlinePath &&
+        liveInline &&
         inlineBeforePoint &&
         inlineNode &&
         PliteNode.isElement(inlineNode) &&
         editorIsInline(view, inlineNode) &&
+        !tx.schema.isVoid(inlineNode) &&
         PliteNode.string(inlineNode) === '' &&
         tx.command(editorCommands.removeNodes, {
-          options: { at: inlinePath, voids: true },
+          options: { at: liveInline[1], voids: true },
         })
       ) {
         tx.selection.set({

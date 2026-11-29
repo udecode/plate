@@ -72,7 +72,6 @@ import { writeProjectedViewSelectionClipboardData } from './projected-clipboard'
 import { resolveProjectedSelectionTarget } from './projected-selection-target';
 import {
   above as editorAbove,
-  before as editorBefore,
   editorCommands,
   getSelection as getEditorSelection,
   getSelectionDOMRange,
@@ -488,10 +487,7 @@ export const applyEditableCut = ({
           match: (node) =>
             NodeApi.isElement(node) && editorIsInline(editor, node),
         });
-        const inlinePath = inlineEntry?.[1];
-        const inlineBeforePoint = inlinePath
-          ? editorBefore(editor, inlinePath)
-          : null;
+        const inlineKey = inlineEntry ? editor.key(inlineEntry[1]) : null;
         const start = RangeApi.start(selection);
         const startAnchor = editor.anchor(start, {
           association: 'forward',
@@ -504,20 +500,25 @@ export const applyEditableCut = ({
           readCutDeletedRange(editor, selection) ?? selection,
           (tx) => {
             applyEditableCommand({ command, editor });
-            const inlineNode = inlinePath && tx.nodes.get(inlinePath)?.[0];
+            const liveInline = inlineKey ? tx.nodes.get(inlineKey) : undefined;
+            const inlineNode = liveInline?.[0];
+            const inlineBeforePoint = liveInline
+              ? tx.points.before(liveInline[1])
+              : null;
 
             if (
-              !inlinePath ||
+              !liveInline ||
               !inlineBeforePoint ||
               !inlineNode ||
               !NodeApi.isElement(inlineNode) ||
               !editorIsInline(editor, inlineNode) ||
+              tx.schema.isVoid(inlineNode) ||
               NodeApi.string(inlineNode) !== ''
             ) {
               return null;
             }
             tx.command(editorCommands.removeNodes, {
-              options: { at: inlinePath, voids: true },
+              options: { at: liveInline[1], voids: true },
             });
 
             return inlineBeforePoint;

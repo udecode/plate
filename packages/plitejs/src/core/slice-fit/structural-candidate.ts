@@ -271,7 +271,12 @@ export const createStructuralHelpers = <V extends Value>(
   };
 
   const canApplyLocalOpenBlockCandidate = (variant: ContentSlice) => {
-    if (variant.openStart !== 1 || variant.openEnd !== 1 || sameTextPath) {
+    if (
+      variant.openStart !== 1 ||
+      variant.openEnd !== 1 ||
+      variant.content.length <= 1 ||
+      sameTextPath
+    ) {
       return true;
     }
 
@@ -586,13 +591,13 @@ export const createStructuralHelpers = <V extends Value>(
       program.max !== null &&
       count > program.max;
 
-    const checkPrefixBlockTypes =
+    const checkBlockTypes =
       declarative !== null &&
       getTargetVariantFamilies().length > 1 &&
       getTargetVariantFamilies().some(
         (family) => family.index > 0 && family.priority === 0
       );
-    const ancestors: Element[] = checkPrefixBlockTypes
+    const ancestors: Element[] = checkBlockTypes
       ? fromContext
           .map(({ path }) => getDescendant(rootChildren, path))
           .filter((node): node is Element => ElementApi.isElement(node))
@@ -606,8 +611,8 @@ export const createStructuralHelpers = <V extends Value>(
 
         counts[stack.length] += 1;
         if (
-          checkPrefixBlockTypes &&
-          parentProgram?.prefix &&
+          checkBlockTypes &&
+          parentProgram &&
           !parentProgram.allowsText &&
           token.nodeKind === 'element'
         ) {
@@ -627,7 +632,7 @@ export const createStructuralHelpers = <V extends Value>(
           }
         }
         stack.push(token.nodeKind);
-        if (checkPrefixBlockTypes && token.nodeKind === 'element') {
+        if (checkBlockTypes && token.nodeKind === 'element') {
           const opened = openTokenNode(token);
 
           if (ElementApi.isElement(opened)) ancestors.unshift(opened);
@@ -642,7 +647,7 @@ export const createStructuralHelpers = <V extends Value>(
       }
       if (stack.length === textCell?.depth) return false;
       if (stack.pop() !== token.nodeKind) return false;
-      if (checkPrefixBlockTypes && token.nodeKind === 'element') {
+      if (checkBlockTypes && token.nodeKind === 'element') {
         ancestors.shift();
       }
       if (exceedsBlockMax(programs.pop(), getDefined(counts.pop()))) {

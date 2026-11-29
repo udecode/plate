@@ -158,6 +158,24 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'DOMCoverage types are Plite-only and not re-exported by platejs/dom.',
   'plitejs/dom#DOMEditorOptions':
     'Pass clipboardFormatKey directly on platejs/react createEditor/useCreateEditor options.',
+  'plitejs/dom#DOMClipboardInsertDataHandler':
+    'DOMClipboardInsertDataHandler was removed from plitejs/dom and has no platejs/dom export.',
+  'plitejs/dom#DOMEditorClipboardCapability':
+    'DOMEditorClipboardCapability was merged into DOMClipboardApi; import DOMClipboardApi instead.',
+  'plitejs/dom#DOMFragmentDataHtml':
+    'DOMFragmentDataHtml is internal to plitejs/dom and has no platejs/dom export.',
+  'plitejs/dom#DOMFragmentDataPayload':
+    'DOMFragmentDataPayload is internal to plitejs/dom and has no platejs/dom export.',
+  'plitejs/dom#DataTransferFormatPhase':
+    'DataTransferFormatPhase was removed from plitejs/dom and has no platejs/dom export.',
+  'plitejs/dom#getDOMClipboardFormatKey':
+    'getDOMClipboardFormatKey is internal to plitejs/dom and has no platejs/dom export.',
+  'plitejs/dom#isPlainTextOnlyPaste':
+    'isPlainTextOnlyPaste is internal to plitejs/dom and has no platejs/dom export.',
+  'plitejs/dom#writeDOMFragmentData':
+    'writeDOMFragmentData is internal to plitejs/dom; use editor.api.dom.clipboard.writeSlice or writeDataTransferFragment.',
+  'plitejs/dom#writeDOMRangeData':
+    'writeDOMRangeData is internal to plitejs/dom; use editor.api.dom.clipboard.writeSelection.',
   'plitejs/dom#DOMPlugin':
     'Plate installs DOM support automatically in platejs/react; remove DOMPlugin references.',
   'plitejs/dom#DOMPluginTypes':

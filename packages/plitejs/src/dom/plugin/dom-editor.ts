@@ -3886,7 +3886,7 @@ export const createDOMEditorCapability = <
     clipboard: Object.freeze({
       cut: (
         options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
-      ) => cutDOMClipboard(editor, options),
+      ) => cutDOMClipboard(reachView(editor), options),
       insertData: (data: DataTransfer) =>
         runClipboardInsert(data, (nextData) =>
           DOMEditor.clipboard.insertData(editor, nextData)

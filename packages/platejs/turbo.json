@@ -8667,6 +8667,7 @@
         "source-hash:partition:details",
         "source-hash:partition:markdown",
         "source-hash:partition:math",
+        "source-hash:partition:media",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-link",

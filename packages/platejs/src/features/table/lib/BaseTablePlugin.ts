@@ -41,6 +41,7 @@ import {
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import { isPlainTextPasteTarget } from '../../../lib/plugins/dom/isPlainTextPasteTarget.internal';
 import {
   createDetachedTableContext,
   type createTableContext,
@@ -2716,6 +2717,8 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
       ],
       commands: ({ around, handle }) => [
         around(domCommands.insertData, ({ input, next, state }) => {
+          if (isPlainTextPasteTarget(state)) return next();
+
           const exact = context.editor.api.dom.clipboard.readSlice(input);
           const view = readTableSelection(state, {
             cellTypes: [context.editor.plugin(BaseTableCellPlugin).schema.type],
@@ -2857,6 +2860,8 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           });
         }),
         around(editorCommands.replaceSlice, ({ input, state, next }) => {
+          if (isPlainTextPasteTarget(state, input.options?.at)) return next();
+
           const { slice } = input;
           const rejectTablePaste = (
             diagnostic: TablePasteDiagnostic

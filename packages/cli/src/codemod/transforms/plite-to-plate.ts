@@ -1182,7 +1182,7 @@ const runPass2 = (
                   el,
                   'manual',
                   'dom-options-manual',
-                  'dom(...) options such as clipboard: false or dynamic values cannot be hoisted automatically.'
+                  'dom(...) options with unsupported keys or dynamic values cannot be hoisted automatically.'
                 )
               );
               nextPluginItems.push(rawEl);

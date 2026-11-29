@@ -7898,22 +7898,33 @@ export const diffEditorSchemaContracts = (
       construction: _beforeConstruction,
       content: beforeContent,
       propertyIds: _beforePropertyIds,
+      slice: beforeSlice,
       ...beforeRest
     } = before;
     const {
       construction: _afterConstruction,
       content: afterContent,
       propertyIds: _afterPropertyIds,
+      slice: afterSlice,
       ...afterRest
     } = after;
+    const { plainText: beforePlainText, ...beforeSliceRest } = beforeSlice;
+    const { plainText: afterPlainText, ...afterSliceRest } = afterSlice;
 
-    if (stableStringify(beforeRest) !== stableStringify(afterRest)) {
+    if (
+      stableStringify({ ...beforeRest, slice: beforeSliceRest }) !==
+      stableStringify({ ...afterRest, slice: afterSliceRest })
+    ) {
       changes.push(
         contractChange(
           'element-changed',
           `elements.${type}`,
           'migration-required'
         )
+      );
+    } else if (beforePlainText !== afterPlainText) {
+      changes.push(
+        contractChange('element-changed', `elements.${type}`, 'compatible')
       );
     }
     if (stableStringify(beforeContent) !== stableStringify(afterContent)) {

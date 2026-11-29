@@ -63,6 +63,31 @@ import { setEditableModelSelectionPreference } from './selection-controller';
 import { useEditableSelectionReconciler } from './selection-reconciler';
 import { shouldSkipDOMSelection } from './selection-side-effect-policy';
 
+const READ_ONLY_SURFACE_FLAGS = new WeakMap<object, Map<object, boolean>>();
+
+const syncReadOnlySurfaceFlag = (
+  editor: Parameters<typeof IS_READ_ONLY.set>[0],
+  surfaces: Map<object, boolean>
+) => {
+  if (surfaces.size === 0) {
+    READ_ONLY_SURFACE_FLAGS.delete(editor);
+    IS_READ_ONLY.delete(editor);
+
+    return;
+  }
+
+  let anyReadOnly = false;
+
+  for (const flag of surfaces.values()) {
+    if (flag) {
+      anyReadOnly = true;
+      break;
+    }
+  }
+
+  IS_READ_ONLY.set(editor, anyReadOnly);
+};
+
 type EditableRootCallbackProps = Pick<
   ComponentPropsWithRef<'div'>,
   | 'onBeforeInput'
@@ -209,10 +234,16 @@ export const useEditableRootRuntime = ({
   );
 
   useIsomorphicLayoutEffect(() => {
-    IS_READ_ONLY.set(editor, readOnly);
+    const surfaceToken = {};
+    const surfaces = READ_ONLY_SURFACE_FLAGS.get(editor) ?? new Map();
+
+    READ_ONLY_SURFACE_FLAGS.set(editor, surfaces);
+    surfaces.set(surfaceToken, readOnly);
+    syncReadOnlySurfaceFlag(editor, surfaces);
 
     return () => {
-      IS_READ_ONLY.delete(editor);
+      surfaces.delete(surfaceToken);
+      syncReadOnlySurfaceFlag(editor, surfaces);
     };
   }, [editor, readOnly]);
 

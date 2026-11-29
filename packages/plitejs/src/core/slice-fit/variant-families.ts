@@ -83,7 +83,8 @@ export const createVariantFamilyBuilder = <V extends Value>(
 
     if (
       !targetSchema ||
-      !content?.prefix ||
+      !content ||
+      (!content.prefix && (variant.openStart !== 1 || variant.openEnd !== 1)) ||
       startIndex === undefined ||
       parentPath.length !== endParentPath.length ||
       parentPath.some((part, index) => part !== endParentPath[index]) ||

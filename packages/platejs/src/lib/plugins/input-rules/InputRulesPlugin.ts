@@ -18,6 +18,7 @@ import { getPlateRuntime } from '../../../internal/plugin/compilePlateModel';
 import { definePlugin } from '../../plugin';
 import { createPlatePluginPortal } from '../../plugin/createPluginContext.internal';
 import { DOMPlugin } from '../dom/DOMPlugin';
+import { isPlainTextPasteTarget } from '../dom/isPlainTextPasteTarget.internal';
 import {
   createInputRuleDecline,
   createInputRuleContinuation,
@@ -316,6 +317,7 @@ export const InputRulesPlugin = definePlugin('inputRules', {
         if (
           !firstRule ||
           isInputRuleVetoed(editor, state) ||
+          isPlainTextPasteTarget(state) ||
           (editor.plugin(DOMPlugin).installed &&
             editor.plugin(DOMPlugin).api.clipboard.readSlice(input).kind ===
               'slice')
