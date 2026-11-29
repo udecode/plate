@@ -39,6 +39,7 @@ export const installLockfile = (root) => {
     );
     if (result.status === 0) return null;
     output = result.error?.message ?? `${result.stdout}${result.stderr}`;
+    if (output.includes('ERR_PNPM_OUTDATED_LOCKFILE')) break;
   }
   return output;
 };

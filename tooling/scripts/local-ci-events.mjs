@@ -176,18 +176,38 @@ export const localCiRedSince = (
   redSince: new Date(Math.min(now, redStart, ...taskRowTimes)).toISOString(),
 });
 
+const nextUntested = (good, bad, skipped) => {
+  const center = Math.floor((good + bad) / 2);
+  for (
+    let offset = 0;
+    center + offset < bad || center - offset > good;
+    offset += 1
+  ) {
+    const right = center + offset;
+    if (right < bad && !skipped.has(right)) return right;
+    const left = center - offset;
+    if (offset > 0 && left > good && !skipped.has(left)) return left;
+  }
+  return -1;
+};
+
 export const searchFirstBad = (commits, fails, deadline) => {
-  if (Date.now() < deadline && fails(commits[0])) {
+  const startVerdict = Date.now() < deadline ? fails(commits[0]) : false;
+  if (startVerdict === true) {
     return { failsAtStart: commits[0] };
   }
   let good = 0;
   let bad = commits.length - 1;
+  const skipped = new Set();
   while (bad - good > 1 && Date.now() < deadline) {
-    const mid = Math.floor((good + bad) / 2);
-    if (fails(commits[mid])) bad = mid;
+    const mid = nextUntested(good, bad, skipped);
+    if (mid === -1) break;
+    const verdict = fails(commits[mid]);
+    if (verdict === 'skip') skipped.add(mid);
+    else if (verdict) bad = mid;
     else good = mid;
   }
-  return bad - good === 1
+  return bad - good === 1 && !(good === 0 && startVerdict === 'skip')
     ? { culprit: commits[bad] }
     : { range: `${commits[good]}..${commits[bad]}` };
 };
