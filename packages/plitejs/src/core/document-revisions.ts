@@ -57,6 +57,7 @@ import {
   uniqueTopologyOf,
 } from './snapshot-index';
 import { getStateFieldIdentityMap } from './state-fields';
+import { getDocumentRevisionsHost } from './state-hosts';
 import { advanceStoredRootDirectory } from './unique-directory';
 
 export type DocumentRevisionsHost = Readonly<{
@@ -86,19 +87,6 @@ export type DocumentRevisionsHost = Readonly<{
   runtimeRootIndex: (owner: Editor, root: string) => SnapshotIndex;
   withEditorRootChildren: <T>(editor: Editor, root: string, fn: () => T) => T;
 }>;
-
-let host: DocumentRevisionsHost | undefined;
-
-export const registerDocumentRevisionsHost = (next: DocumentRevisionsHost) => {
-  host = next;
-};
-
-const getDocumentRevisionsHost = (): DocumentRevisionsHost => {
-  if (!host) {
-    throw new Error('document-revisions host has not been registered.');
-  }
-  return host;
-};
 
 type CommitDocumentValueSource = Readonly<{
   editor: Editor;

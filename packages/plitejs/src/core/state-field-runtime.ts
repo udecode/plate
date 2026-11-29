@@ -47,6 +47,7 @@ import {
   resolveStateFieldValue,
   restoreStateFieldHydration,
 } from './state-fields';
+import { getStateFieldRuntimeHost } from './state-hosts';
 import { createEditorEffect } from './transaction-values';
 import { areEditorJsonValuesEqual } from './value-codec';
 
@@ -57,19 +58,6 @@ export type StateFieldRuntimeHost = Readonly<{
     options?: ApplyDocumentChangeOptions
   ) => void;
 }>;
-
-let host: StateFieldRuntimeHost | undefined;
-
-export const registerStateFieldRuntimeHost = (next: StateFieldRuntimeHost) => {
-  host = next;
-};
-
-const getStateFieldRuntimeHost = (): StateFieldRuntimeHost => {
-  if (!host) {
-    throw new Error('state-field-runtime host has not been registered.');
-  }
-  return host;
-};
 
 const SHARED_FIELD_DECODE_CACHE = new WeakMap<
   object,

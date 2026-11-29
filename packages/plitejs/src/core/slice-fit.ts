@@ -118,6 +118,7 @@ import {
 } from './slice-identities';
 import { readSliceLanding } from './slice-landing';
 import type { SliceLandingTarget } from './slice-landing-types';
+import { getSliceFitHost } from './state-hosts';
 import {
   applyTransactionSpec,
   buildTransactionSpec,
@@ -196,19 +197,6 @@ export type SliceFitHost = Readonly<{
     fn: () => T
   ) => T;
 }>;
-
-let host: SliceFitHost | undefined;
-
-export const registerSliceFitHost = (next: SliceFitHost) => {
-  host = next;
-};
-
-const getSliceFitHost = (): SliceFitHost => {
-  if (!host) {
-    throw new Error('slice-fit host has not been registered.');
-  }
-  return host;
-};
 
 const rootCopyCounts = new WeakMap<object, number>();
 

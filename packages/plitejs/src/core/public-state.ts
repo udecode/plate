@@ -290,7 +290,6 @@ import {
   getEditorDocumentValue,
   readStoredDocumentRevision,
   readStoredElementRevision,
-  registerDocumentRevisionsHost,
 } from './document-revisions';
 import {
   EDITOR_DOCUMENT_FIELDS,
@@ -520,7 +519,6 @@ import {
   discardReplacedNodeKeys,
   materializeContentSliceRoots,
   prepareCopiedRootContent,
-  registerSliceFitHost,
   takenRootNames,
 } from './slice-fit';
 import { renewContentSlice } from './slice-identities';
@@ -547,7 +545,6 @@ import {
   getStateFieldValue,
   readSharedFieldFromRecords,
   reconcileStagedSharedFields,
-  registerStateFieldRuntimeHost,
   setStateFieldValue,
   setStateValueByKey,
   stageSharedFieldWrite,
@@ -561,6 +558,14 @@ import {
   markStateFieldHydrated,
   resolveStateFieldInitial,
 } from './state-fields';
+import {
+  registerDocumentRevisionsHost,
+  registerSliceFitHost,
+  registerStateFieldRuntimeHost,
+  registerTransactionSpecHost,
+  registerUniqueDirectoryHost,
+  registerViewStateHost,
+} from './state-hosts';
 import {
   getTargetRuntime,
   resolveTargetRuntimeImplicitTarget,
@@ -576,7 +581,6 @@ import {
   getPendingOrphanedRoots,
   markSelectionPlaced,
   placeSelection,
-  registerTransactionSpecHost,
 } from './transaction-spec';
 import { copyTxMethodMarkers, isTxOnlyMethod } from './tx-only';
 import {
@@ -584,7 +588,6 @@ import {
   advanceStoredRootDirectory,
   lookupElementId,
   readUniqueHolder,
-  registerUniqueDirectoryHost,
   rootsThatCanMoveHolders,
   seedUniqueMaps,
   shownRootIndex,
@@ -635,7 +638,6 @@ import {
   getEditorViewState,
   publishActiveCaretRoot,
   publishCaretTarget,
-  registerViewStateHost,
   selectionPositionEquals,
   setEditorMaxLength,
   STATE_VIEW_OWNERS,

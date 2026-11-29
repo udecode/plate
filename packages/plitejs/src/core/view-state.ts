@@ -29,6 +29,7 @@ import {
   selectorDependenciesWantShownPreview,
   selectorDependenciesWantViewKind,
 } from './selector-dependencies';
+import { getViewStateHost } from './state-hosts';
 import {
   getCommittedCarets,
   samePair,
@@ -48,19 +49,6 @@ import {
 export type ViewStateHost = Readonly<{
   getBaseCallRoot: (editor: Editor) => string;
 }>;
-
-let host: ViewStateHost | undefined;
-
-export const registerViewStateHost = (next: ViewStateHost) => {
-  host = next;
-};
-
-const getViewStateHost = (): ViewStateHost => {
-  if (!host) {
-    throw new Error('view-state host has not been registered.');
-  }
-  return host;
-};
 
 const EDITOR_COMPOSITION_PENDING = new WeakMap<object, Set<object>>();
 

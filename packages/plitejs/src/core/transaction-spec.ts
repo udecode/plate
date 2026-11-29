@@ -112,6 +112,7 @@ import {
   getStateFieldMap,
   resolveStateFieldInitial,
 } from './state-fields';
+import { getTransactionSpecHost } from './state-hosts';
 import { createEditorEffect, mapEffect } from './transaction-values';
 import {
   projectedRootDirectory,
@@ -204,19 +205,6 @@ export type TransactionSpecHost = Readonly<{
   ) => void;
   syncImplicitTargetToCurrentSelection: (editor: Editor) => void;
 }>;
-
-let host: TransactionSpecHost | undefined;
-
-export const registerTransactionSpecHost = (next: TransactionSpecHost) => {
-  host = next;
-};
-
-const getTransactionSpecHost = (): TransactionSpecHost => {
-  if (!host) {
-    throw new Error('transaction-spec host has not been registered.');
-  }
-  return host;
-};
 
 const TRANSACTION_SPEC_KEY_OVERLAYS = new WeakMap<
   TransactionSpec,

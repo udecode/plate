@@ -73,6 +73,7 @@ import {
   snapshotIndexOf,
   uniqueTopologyOf,
 } from './snapshot-index';
+import { getUniqueDirectoryHost } from './state-hosts';
 import { keptUniqueHolder, repairUniqueHolders } from './unique-values';
 import { applyEditorUpdateTag } from './update-policy';
 import { countCoreWork } from './work';
@@ -114,19 +115,6 @@ export type UniqueDirectoryHost = Readonly<{
   ) => T;
   withEditorRootChildren: <T>(editor: Editor, root: string, fn: () => T) => T;
 }>;
-
-let host: UniqueDirectoryHost | undefined;
-
-export const registerUniqueDirectoryHost = (next: UniqueDirectoryHost) => {
-  host = next;
-};
-
-const getUniqueDirectoryHost = (): UniqueDirectoryHost => {
-  if (!host) {
-    throw new Error('unique-directory host has not been registered.');
-  }
-  return host;
-};
 
 export const rootsThatCanMoveHolders = (
   change: DocumentChange,
