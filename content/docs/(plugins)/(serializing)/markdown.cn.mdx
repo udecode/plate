@@ -162,8 +162,7 @@ Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
   报告 `markdown-tag-repair` warning，`reason` 为
   `'unclosed' | 'unmatched' | 'misplaced'`。
 - 在 Plate block tag 内，只有 fenced code 是代码。缩进行按 Markdown 读取，因此
-  缩进的 tag 内容与未缩进时解析结果相同。写成 `name={…}` 的 attribute value
-  按原始文本读取。
+  缩进的 tag 内容与未缩进时解析结果相同。Attribute value 支持双引号、单引号或不带引号的 HTML 文本。
 - Reference-style link 与 image（`[text][ref]` 加 `[ref]: url` definition）解析为
   普通 link 与 image。
 - 任何 reader 或页面都不应执行的 destination 会在 mapping 读取之前被移除。Link
@@ -200,8 +199,8 @@ GFM 的一行只能写在一行内，因此 Plate 把 table cell 中的 block �
   把 `\|` 写为 `\Vert`。在 `\text{…}` 等 text-mode group 中，`|` 写为
   `\textbar{}`。`\verb` 的 `|` 分隔符换成其他分隔符。若 inline math 中的 `|` 或
   `\|` 无法安全改写（例如位于其他命令的参数、array 列格式或 `\verb` 文本中），
-  整个 inline math 写为文本。序列化在 autolink destination 中把 `|` 写为 `%7C`，
-  在 raw HTML 中写为 `&#124;`；把 inline math 或 raw HTML 中的换行写为空格；把
+  整个 inline math 写为文本。包含 `|` 的 link 写出带转义 `|` 的显式 resource link，
+  序列化在 raw HTML 中把 `|` 写为 `&#124;`；把 inline math 或 raw HTML 中的换行写为空格；把
   包含 `\|` 的 inline code 写为文本。每个 cell 中每种改写报告一次有损 warning。
 
 ### Mention
@@ -490,9 +489,9 @@ markdown: {
   `decode`。
 - 在 mark mapping 上，当 `node`、`tag`、`value` 或 `style` 无法表达所需输出时，
   `wrap` 返回不含 children 的行内包装节点（`strong`、`emphasis`、`delete` 或
-  `mdxJsxTextElement`）或 `refuse(message)`，由 Markdown 填充编码后的 children。
-  element `encode` 与 mark `wrap` 都必须返回输出或 `refuse(message)`（不能返回
-  `undefined`）。
+  `mdxJsxTextElement`）、`refuse(message)` 或 `undefined`，由 Markdown 填充编码后的 children。
+  element `encode` 或 mark `wrap` 返回 `undefined` 表示放弃该 node，由下一个较低优先级的
+  mapping 运行（若均未接受，则回退到默认 paragraph 或未映射处理）。
 - `readTagAttributes(tag?)` 返回 `{ attributes, properties }`：按原样写出的全部
   attribute，以及按声明式 tag 的规则解码的 node property。
 - `refuse(message)` 把 feature 无法表示的内容报告为 `markdown-unsupported-node`。
@@ -616,10 +615,10 @@ MarkdownPlugin.configure({
 });
 ```
 
-Serialize 运行同一组 plugin，因此 CJK 文本旁的粗体与删除线写作普通的 `**` 与
-`~~`。这需要 `mdast-util-to-markdown` 2.1.3 或更高版本。`_` 保留 CommonMark
-的规则，而 Plate 用 `_` 写斜体，因此紧邻 CJK 文字的斜体会写出字符引用，例如
-`这&#x662F;_斜体。_&#x6587;字`。
+Serialize 运行同一组 plugin，因此 CJK 文本旁的粗体、斜体与删除线默认写作普通的 `**`、
+`*` 与 `~~`，不含 HTML 字符引用（需要 `mdast-util-to-markdown` 2.1.3 或更高版本）。
+与粗体 `**` 相同，当闭合分隔符前紧邻 CJK 标点时，非 CJK CommonMark reader 会把 `*` 保留为字面字符。
+如需改用下划线写出斜体，传入 `remarkStringifyOptions: { emphasis: '_' }`。
 
 ## Result 与 diagnostics
 
@@ -639,7 +638,7 @@ reportWarnings(result.diagnostics);
 | Code | Severity | 报告内容 |
 | --- | --- | --- |
 | `markdown-unsupported-node` | `lossless` 或内容保留时为 warning；其他 `lossy` 遵循 `lossPolicy` | 没有 mapping 接受的内容、被拒绝的内容，或导出时丢弃的 node（`lossy`），例如没有 remark plugin（如 `remark-gfm`）写出 table 时的 table。保留为文本的 raw HTML、HTML comment 与被移除的 `<block>` wrapper 为 `lossless`。[Table cell](#table-cell) 中折叠的 paragraph 边界或被折叠的 block 保留内容并报告 warning。 |
-| `markdown-unsafe-content` | `lossless` 时为 warning；`lossy` 遵循 `lossPolicy` | 被移除的 link 或 image destination，或 export 时所在 block 未通过 raw HTML 检查的已标记 raw HTML。 |
+| `markdown-unsafe-content` | `lossless` 时为 warning；`lossy` 遵循 `lossPolicy` | 被移除的 link 或 image destination。 |
 | `markdown-tag-repair` | Warning（`impact: 'lossless'`） | `unclosed`、`unmatched` 或 `misplaced` 的注册 tag。 |
 | `markdown-property-omitted` | Warning（`impact: 'lossy'`） | 导出时 Markdown 无法携带的 property 或 mark（例如 paragraph 的 `textAlign`），或导入时无效的 tag attribute value。 |
 | `markdown-limit-exceeded` | Error | Source byte、node 数量或深度超过 `limits`。 |

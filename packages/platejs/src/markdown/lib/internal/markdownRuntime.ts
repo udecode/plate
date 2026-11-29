@@ -676,7 +676,7 @@ const buildMarkdownStringifier = (
 
   return processor
     .use(remarkStringify, {
-      emphasis: '_',
+      emphasis: '*',
       resourceLink: false,
       ...remarkStringifyOptions,
     })

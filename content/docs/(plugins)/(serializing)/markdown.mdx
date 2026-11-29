@@ -181,7 +181,7 @@ Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
   with `reason: 'unclosed' | 'unmatched' | 'misplaced'`.
 - Inside a Plate block tag, only fenced code is code. Indented lines are read
   as Markdown, so indented tag bodies parse like unindented ones. Attribute
-  values written as `name={…}` are read as their raw text.
+  values accept double-quoted, single-quoted, or unquoted HTML text.
 - Reference-style links and images, `[text][ref]` with a `[ref]: url`
   definition, resolve to ordinary links and images.
 - Destinations no reader or page may act on are removed before any mapping
@@ -224,10 +224,10 @@ line:
   `\text{…}` as `\textbar{}`, and gives `\verb` a delimiter other than `|`.
   Inline math with a `|` or `\|` it cannot place, such as one in another
   command's argument, an array column spec or `\verb` text, becomes text.
-  Serializing writes `|` as `%7C` in an autolink destination and `&#124;` in
-  raw HTML, turns a line ending in inline math or raw HTML into a space, and
-  writes inline code holding `\|` as text. Each kind of rewrite reports one
-  lossy warning per cell.
+  Links containing `|` write explicit resource-link syntax with escaped pipes,
+  serializing writes `|` as `&#124;` in raw HTML, turns a line ending in inline
+  math or raw HTML into a space, and writes inline code holding `\|` as text.
+  Each kind of rewrite reports one lossy warning per cell.
 
 ### Mentions
 
@@ -567,10 +567,11 @@ markdown: {
 - `marks` contains the inherited persisted text marks. Pass it to `decode` when
   nested content must keep those marks.
 - On a mark mapping, `wrap` returns a childless inline wrapper (`strong`,
-  `emphasis`, `delete`, or `mdxJsxTextElement`) or `refuse(message)` when a
-  mark needs custom output beyond `node`, `tag`, `value`, or `style`; Markdown
-  supplies the encoded children. Both element `encode` and mark `wrap` must
-  return output or `refuse(message)` (never `undefined`).
+  `emphasis`, `delete`, or `mdxJsxTextElement`), `refuse(message)`, or
+  `undefined` when a mark needs custom output beyond `node`, `tag`, `value`, or
+  `style`; Markdown supplies the encoded children. Returning `undefined` from
+  element `encode` or mark `wrap` declines the node so the next lower-priority
+  mapping runs (or the default paragraph/unmapped fallback if none accepts it).
 - `readTagAttributes(tag?)` returns `{ attributes, properties }`: every
   attribute as written, and the node's properties decoded as a declared tag
   decodes them.
@@ -705,11 +706,12 @@ MarkdownPlugin.configure({
 });
 ```
 
-Serialize runs the same plugins, so it writes bold and strikethrough next to CJK
-text with plain `**` and `~~`. That needs `mdast-util-to-markdown` 2.1.3 or
-later. `_` keeps CommonMark's rule, and Plate writes italic with `_`, so it
-writes italic next to CJK letters with character references, such as
-`这&#x662F;_斜体。_&#x6587;字`.
+Serialize runs the same plugins, so it writes bold, italic, and strikethrough
+next to CJK text with plain `**`, `*`, and `~~` without HTML character
+references (requiring `mdast-util-to-markdown` 2.1.3 or later). Like bold `**`,
+non-CJK CommonMark readers leave `*` literal when CJK punctuation precedes the
+closing delimiter. To emit underscores instead, pass
+`remarkStringifyOptions: { emphasis: '_' }`.
 
 ## Results and diagnostics
 
@@ -730,7 +732,7 @@ reportWarnings(result.diagnostics);
 | Code | Severity | Reports |
 | --- | --- | --- |
 | `markdown-unsupported-node` | Warning when `lossless` or when the content stays; other `lossy` follows `lossPolicy` | Content no mapping accepts, refused content, or nodes dropped on export (`lossy`), such as a table when no remark plugin, like `remark-gfm`, writes tables. Raw HTML kept as text, HTML comments and removed `<block>` wrappers are `lossless`. A [table cell](#table-cells)'s folded paragraph boundary or collapsed block keeps its content and warns. |
-| `markdown-unsafe-content` | Warning when `lossless`; lossy follows `lossPolicy` | A removed link or image destination, or marked raw HTML whose block fails the raw HTML check on export. |
+| `markdown-unsafe-content` | Warning when `lossless`; lossy follows `lossPolicy` | A removed link or image destination. |
 | `markdown-tag-repair` | Warning (`impact: 'lossless'`) | An `unclosed`, `unmatched`, or `misplaced` registered tag. |
 | `markdown-property-omitted` | Warning (`impact: 'lossy'`) | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
 | `markdown-limit-exceeded` | Error | Source bytes, node count, or depth above `limits`. |
