@@ -146,17 +146,6 @@
       "() => next(editor, innerOptions8 as never),",
       "() => previous(editor, innerOptions13 as never),"
     ],
-    "packages/plitejs/src/core/public-state.ts": [
-      "command(editorCommands.removeNodes, { options: options as never });",
-      "command(editorCommands.setNodes, { options: options as never, props })",
-      "const update = registration.factory(state as never, editor, context);",
-      "moveNodes(editor, resolvedOptions as never);",
-      "registration.factory(factoryState.state as never, editor)",
-      "registration.factory(factoryState.state as never, editor)",
-      "setNodes(editor, props as never, { at: path, voids });",
-      "setTransactionNodes(props as never, {",
-      "txPluginRecord as never,"
-    ],
     "packages/plitejs/src/core/schema-definition.ts": [
       "cloneFrozenDeclaration(",
       "return combineContent('any', references, {"

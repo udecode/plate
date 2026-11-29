@@ -113,6 +113,7 @@ import {
 import { withElementIdMint } from './core/reserved-element-id';
 import { preserveSemanticUpdateMethod } from './core/semantic-update-method';
 import { readSyncActorElementMint } from './core/shared-room';
+import { registerTransactionViewRuntimeHost } from './core/state-hosts';
 import {
   createProposeOnlyPresentation,
   createViewPresentation,
@@ -2913,3 +2914,8 @@ export const buildPluginRootTransaction = (
     () => view
   );
 };
+
+registerTransactionViewRuntimeHost({
+  createEditorViewRuntime,
+  getViewPresentation,
+});

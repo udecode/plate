@@ -22,6 +22,7 @@ import type {
   RootKey,
   Selection,
   SnapshotIndex,
+  Value,
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import { type Location, LocationApi } from '../interfaces/location';
@@ -1075,3 +1076,15 @@ export const assertSynchronousTransactionAuthorResult = (result: unknown) => {
     throw new Error('Transaction authors must be synchronous');
   }
 };
+
+export type TransactionViewRuntimeHost = Readonly<{
+  createEditorViewRuntime: <
+    V extends Value,
+    TPlugins extends readonly unknown[] = readonly [],
+  >(
+    sourceEditor: Editor<V, TPlugins>,
+    options?: { root?: RootKey },
+    presentation?: ViewPresentation
+  ) => Editor<V, TPlugins>;
+  getViewPresentation: (editor: Editor) => ViewPresentation;
+}>;

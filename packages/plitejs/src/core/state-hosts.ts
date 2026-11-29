@@ -1,6 +1,8 @@
 import type { DocumentRevisionsHost } from './document-revisions';
+import type { TransactionViewRuntimeHost } from './owner-store';
 import type { SliceFitHost } from './slice-fit';
 import type { StateFieldRuntimeHost } from './state-field-runtime';
+import type { TransactionRunnerHost } from './transaction-runner';
 import type { TransactionSpecHost } from './transaction-spec';
 import type { UniqueDirectoryHost } from './unique-directory';
 import type { ViewStateHost } from './view-state';
@@ -22,9 +24,9 @@ const createHostSlot = <T>(name: string) => {
   };
 };
 
-// Keep host slots in a type-only leaf module so public-state can register
-// every host during circular module evaluation without hitting TDZ in any
-// Layer 1/2 module.
+// Keep host slots in a type-only leaf module so public-state and
+// editor-runtime-view can register every host during circular module
+// evaluation without hitting TDZ in any Layer 1-4 module.
 export const { get: getViewStateHost, register: registerViewStateHost } =
   createHostSlot<ViewStateHost>('view-state');
 export const {
@@ -45,3 +47,11 @@ export const {
 } = createHostSlot<TransactionSpecHost>('transaction-spec');
 export const { get: getSliceFitHost, register: registerSliceFitHost } =
   createHostSlot<SliceFitHost>('slice-fit');
+export const {
+  get: getTransactionRunnerHost,
+  register: registerTransactionRunnerHost,
+} = createHostSlot<TransactionRunnerHost>('transaction-runner');
+export const {
+  get: getTransactionViewRuntimeHost,
+  register: registerTransactionViewRuntimeHost,
+} = createHostSlot<TransactionViewRuntimeHost>('transaction-view runtime');
