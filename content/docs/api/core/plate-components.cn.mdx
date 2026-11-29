@@ -209,7 +209,7 @@ export function ParagraphElement(
 }
 ```
 
-组件属于单个插件时，传入插件 descriptor。props 会推断该插件配置的元素类型。
+组件属于单个插件时，传入插件 descriptor。props 会推断该插件配置的元素类型。当其他插件向该节点贡献持久化元素属性时，传入可选的第二个 contributor 类型参数（`EditorElementProps<typeof Plugin, typeof ContributorPlugin>`）。
 
 ```tsx title="components/quote-element.tsx"
 import { QuotePlugin } from "@/components/editor/quote-plugin";

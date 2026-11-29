@@ -1279,6 +1279,22 @@ const TRANSACTION_SPEC_KEY_OVERLAYS = new WeakMap<
   TransactionSpec,
   SpecNodeKeyOverlay
 >();
+export const ensureContextSpecKeyOverlay = (
+  editor: Editor,
+  context: TransactionSpecContext
+): SpecNodeKeyOverlay => {
+  if (!context.specKeyOverlay) {
+    context.specKeyOverlay = createSpecNodeKeyOverlay();
+    const owner = getEditorRuntimeOwner(editor);
+
+    if (getTransactionSpecContext(owner) === context) {
+      syncActiveSpecKeyOverlay(owner);
+    }
+  }
+
+  return context.specKeyOverlay;
+};
+
 const syncActiveSpecKeyOverlay = (owner: Editor) => {
   setActiveSpecNodeKeyOverlay(
     owner,
@@ -13827,9 +13843,14 @@ export const evaluateSchemaCanWrap = <V extends Value>(
   }> = {}
 ): boolean => {
   const run = (): boolean => {
+    if (options.root !== undefined) {
+      assertDocumentRootKey(options.root);
+    }
     const owner = getEditorRuntimeOwner(editor);
     const scopedRoot =
-      getActiveScopeFrame(owner).viewReadRoot ?? getActiveUpdateRoot(owner);
+      options.root ??
+      getActiveScopeFrame(owner).viewReadRoot ??
+      getActiveUpdateRoot(owner);
     const target =
       options.at ??
       (scopedRoot !== undefined
@@ -13842,8 +13863,6 @@ export const evaluateSchemaCanWrap = <V extends Value>(
 
     if (options.root !== undefined) {
       const explicitRoot = options.root;
-
-      assertDocumentRootKey(explicitRoot);
 
       return withRoutedCallerScope(editor, () =>
         withEditorRootChildren(editor, explicitRoot, () =>

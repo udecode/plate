@@ -7,7 +7,6 @@ import type {
 } from '../interfaces';
 import { ElementApi } from '../interfaces';
 import { getDefined } from '../internal/get-defined';
-import { isDocumentRootKey } from '../internal/root-location';
 import { PreparedTokenSlice } from './change/tokens';
 import { isStructurallyImmutable } from './clone';
 import {
@@ -181,7 +180,7 @@ const snapshotContentSlice = <V extends Value>(
     roots = Object.freeze(
       Object.fromEntries(
         rootEntries.map(([root, content]) => {
-          if (!isDocumentRootKey(root) || root === 'main') {
+          if (root.length === 0 || root === 'main' || root === '__proto__') {
             throw new Error(
               'Content slice roots must use non-empty named root keys.'
             );

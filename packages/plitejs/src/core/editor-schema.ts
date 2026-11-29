@@ -1968,9 +1968,7 @@ export const createEditorSchema = <V extends Value = Value>(
             ? (childRoots as Readonly<Record<string, unknown>>)[slot]
             : undefined;
 
-          return typeof root === 'string' &&
-            isDocumentRootKey(root) &&
-            root !== 'main'
+          return typeof root === 'string' && root.length > 0 && root !== 'main'
             ? [[slot, root] as const]
             : [];
         })
@@ -1998,9 +1996,7 @@ export const createEditorSchema = <V extends Value = Value>(
             ? (childRoots as Readonly<Record<string, unknown>>)[slot]
             : undefined;
 
-          return typeof root === 'string' &&
-            isDocumentRootKey(root) &&
-            root !== 'main'
+          return typeof root === 'string' && root.length > 0 && root !== 'main'
             ? [
                 Object.freeze({
                   content: declaration.content,
@@ -5376,7 +5372,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
               if (
                 typeof childRoot !== 'string' ||
-                !isDocumentRootKey(childRoot) ||
+                childRoot.length === 0 ||
                 childRoot === 'main'
               ) {
                 throw new EditorSchemaValidationError(
@@ -5386,6 +5382,11 @@ export const createEditorSchema = <V extends Value = Value>(
               const children = readNamedRootChildren(detachedRoots, childRoot);
 
               if (!children) {
+                if (!isDocumentRootKey(childRoot)) {
+                  throw new EditorSchemaValidationError(
+                    `Detached content slice element "${type}" at ${current.root}:[${path}] has an invalid content-root reference for "${slot}".`
+                  );
+                }
                 throw new EditorSchemaValidationError(
                   `Detached content slice is missing referenced root "${childRoot}".`
                 );

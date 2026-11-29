@@ -219,7 +219,10 @@ export function ParagraphElement(
 ```
 
 Pass a plugin descriptor when the component belongs to one plugin. The props
-infer that plugin's configured element type.
+infer that plugin's configured element type. Pass an optional second contributor
+type argument (`EditorElementProps<typeof Plugin, typeof ContributorPlugin>`)
+when another plugin contributes persisted element properties to the rendered
+node.
 
 ```tsx title="components/quote-element.tsx"
 import { QuotePlugin } from "@/components/editor/quote-plugin";

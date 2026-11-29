@@ -118,4 +118,5 @@ const commentEditor = createEditor<CommentValue>();
 ```
 
 Each editor carries its value through `ValueOf<typeof editor>`,
-`ElementOf<typeof editor>`, and `TextOf<typeof editor>`.
+`ElementOf<typeof editor>` (or `ElementOf<typeof editor, "heading">` for one
+element type), and `TextOf<typeof editor>`.

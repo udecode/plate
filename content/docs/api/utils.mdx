@@ -83,10 +83,12 @@ export function getImageUrl(element: ImageElement) {
 }
 ```
 
-Use `ElementOf<typeof Plugin>` for one descriptor-owned element shape. For the
-complete installed document vocabulary, import the generated `Value` and
-`Document` types emitted from your authored plugin module;
-`@plate/editor-plugins` does not install generated files. Follow
+Use `ElementOf<typeof Plugin>` for one descriptor-owned element shape, or
+`ElementOf<typeof Plugin, 'typeName'>` to pick one element type from a
+multi-element schema (`ElementOf<Element, 'typeName'>` resolves to `never` for
+an open untyped element). For the complete installed document vocabulary, import
+the generated `Value` and `Document` types emitted from your authored plugin
+module; `@plate/editor-plugins` does not install generated files. Follow
 [Exact Generated Editor Types](/docs/editor#exact-generated-editor-types) and
 enforce `plate generate --check <entry>` in CI.
 

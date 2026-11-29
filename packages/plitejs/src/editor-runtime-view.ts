@@ -19,6 +19,7 @@ import {
 } from './core/document-admission';
 import {
   adoptDocumentJson,
+  assertEditorDocumentContainers,
   deduplicateDocumentNodes,
   EDITOR_DOCUMENT_FIELDS,
   EDITOR_ROOT_SNAPSHOT_FIELDS,
@@ -231,6 +232,8 @@ const readViewDocument = (
     refuseAsAssertDocument
   ) as EditorDocumentValue;
 
+  assertEditorDocumentContainers(adopted, refuseAsAssertDocument);
+
   if (placesEachDocumentNodeOnce(adopted.children, adopted.roots)) {
     return adopted;
   }
@@ -239,12 +242,25 @@ const readViewDocument = (
     adopted.children as Descendant[],
     (adopted.roots ?? {}) as Record<string, Descendant[]>
   );
+  const namedRoots =
+    adopted.roots === undefined
+      ? undefined
+      : freezeOwnedJsonValue(
+          Object.fromEntries(
+            Object.keys(adopted.roots).map((root) => [
+              root,
+              Object.hasOwn(deduplicated.roots, root)
+                ? deduplicated.roots[root]
+                : [],
+            ])
+          )
+        );
   const next: EditorDocumentValue = {
     ...(adopted.meta === undefined ? {} : { meta: adopted.meta }),
     ...(adopted.records === undefined ? {} : { records: adopted.records }),
-    ...(adopted.roots === undefined
+    ...(namedRoots === undefined
       ? {}
-      : { roots: deduplicated.roots as Record<string, Value> }),
+      : { roots: namedRoots as Record<string, Value> }),
     children: deduplicated.children as Value,
   };
 

@@ -224,7 +224,10 @@ export const readDocumentRecord = <const TFields extends EditorRecordFields>(
 };
 
 const childNodesOf = (node: Descendant): readonly Descendant[] | null =>
-  'children' in node && Array.isArray(node.children)
+  node !== null &&
+  typeof node === 'object' &&
+  'children' in node &&
+  Array.isArray(node.children)
     ? (node.children as readonly Descendant[])
     : null;
 
@@ -239,6 +242,7 @@ export const placesEachDocumentNodeOnce = (
   const placed = new Set<object>();
   const places = (nodes: readonly Descendant[]): boolean =>
     nodes.every((node) => {
+      if (node === null || typeof node !== 'object') return true;
       if (placed.has(node)) return false;
       placed.add(node);
 

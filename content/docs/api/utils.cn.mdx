@@ -28,7 +28,7 @@ description: Plate 共享工具、类型、标识和插件的 API 参考。
 
 ## 类型工具
 
-使用 `ElementOf<typeof Plugin>` 获取单个 descriptor 拥有的 element shape。需要已安装编辑器的完整文档词汇表时，导入从应用手写的 plugin module 生成的 `Value` 和 `Document` 类型（`@plate/editor-plugins` 不会安装生成文件）。按照
+使用 `ElementOf<typeof Plugin>` 获取单个 descriptor 拥有的 element shape，或使用 `ElementOf<typeof Plugin, 'typeName'>` 从多元素 schema 中提取单个元素类型（对未标注类型的开放 `Element` 会解析为 `never`）。需要已安装编辑器的完整文档词汇表时，导入从应用手写的 plugin module 生成的 `Value` 和 `Document` 类型（`@plate/editor-plugins` 不会安装生成文件）。按照
 [精确的生成编辑器类型](/cn/docs/editor#精确的生成编辑器类型)生成 contract，并在
 CI 中强制执行 `plate generate --check <entry>`。
 

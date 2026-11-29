@@ -545,7 +545,7 @@ export const deferProjectionNodeKeys = (
   if (!pending) {
     pending = new Set();
     DEFERRED_PROJECTION_KEYS.set(editor, pending);
-  } else {
+  } else if (pending.size >= 32 && (pending.size & (pending.size - 1)) === 0) {
     for (const entry of pending) {
       if (entry.ref.deref() === undefined) pending.delete(entry);
     }

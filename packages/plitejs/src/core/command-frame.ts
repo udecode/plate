@@ -81,6 +81,7 @@ import {
   createEditorDocumentChangeBuilder,
   createTransactionSpecContext,
   disposeTransactionSpecContext,
+  ensureContextSpecKeyOverlay,
   finalizeWithoutOrphanedRoots,
   getActiveEditorUpdateTags,
   getCurrentSelection,
@@ -1630,13 +1631,17 @@ export const runInEditorCommandFrame = (
           throw new Error('A command frame needs a recorder that records it.');
         }
         if (recorded) {
+          const readKeys = keysReadIn(snapshot);
+
           carryDraftNodeKeys(
             editor,
             snapshot,
             recorded,
             { before: projected.value, change: wrote },
-            keysReadIn(snapshot),
-            outer.specKeyOverlay ?? null
+            readKeys,
+            readKeys.size > 0
+              ? ensureContextSpecKeyOverlay(editor, outer)
+              : (outer.specKeyOverlay ?? null)
           );
           letters = snapshot.builder.newLetters;
 
