@@ -1001,24 +1001,31 @@ const decodeBatch = <V extends Value>(
     return decodeEditorEffect(registration.type, effect);
   });
 
+  const hasPrimaryRoot = (selection: unknown): boolean => {
+    if (!isObject(selection) || !isObject(selection.value)) return false;
+
+    const { value } = selection;
+
+    return (
+      value.root === MAIN_ROOT_KEY ||
+      (isObject(value.anchor) && value.anchor.root === MAIN_ROOT_KEY) ||
+      (isObject(value.focus) && value.focus.root === MAIN_ROOT_KEY)
+    );
+  };
+
+  if (
+    hasPrimaryRoot(input.selectionAfter) ||
+    hasPrimaryRoot(input.selectionBefore)
+  ) {
+    throw new Error('Invalid history batch JSON.');
+  }
+
   const selectionAfter = decodeEditorSelection(editor, input.selectionAfter, {
     validateDocument: false,
   });
   const selectionBefore = decodeEditorSelection(editor, input.selectionBefore, {
     validateDocument: false,
   });
-
-  const hasPrimaryRoot = (selection: typeof selectionAfter): boolean =>
-    !SelectionApi.isNode(selection) &&
-    Boolean(
-      selection &&
-      (selection.anchor.root === MAIN_ROOT_KEY ||
-        selection.focus.root === MAIN_ROOT_KEY)
-    );
-
-  if (hasPrimaryRoot(selectionAfter) || hasPrimaryRoot(selectionBefore)) {
-    throw new Error('Invalid history batch JSON.');
-  }
 
   const { recordSets } = getCompiledEditorSchema(editor);
   const decode = (change: unknown) =>

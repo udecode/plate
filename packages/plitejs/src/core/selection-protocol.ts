@@ -20,6 +20,7 @@ import {
 } from '../interfaces/selection';
 import {
   isDocumentRootKey,
+  MAIN_ROOT_KEY,
   readDocumentRootChildren,
 } from '../internal/root-location';
 import {
@@ -84,10 +85,33 @@ const hasOnlyKeys = (
 };
 
 const assertBuiltInSelection: (
-  selection: EditorSelection
+  selection: unknown
 ) => asserts selection is EditorSelection = (selection) => {
+  if (!isRecord(selection)) {
+    throw new Error('Invalid editor selection.');
+  }
+
   if (selection.kind === 'text') {
     if (!SelectionApi.isText(selection)) {
+      const anchorRoot = isRecord(selection.anchor)
+        ? selection.anchor.root
+        : undefined;
+      const focusRoot = isRecord(selection.focus)
+        ? selection.focus.root
+        : undefined;
+
+      if (anchorRoot === MAIN_ROOT_KEY || focusRoot === MAIN_ROOT_KEY) {
+        throw new Error('Omit root to target the primary document.');
+      }
+      if (
+        typeof anchorRoot === 'string' &&
+        typeof focusRoot === 'string' &&
+        isDocumentRootKey(anchorRoot) &&
+        isDocumentRootKey(focusRoot) &&
+        anchorRoot !== focusRoot
+      ) {
+        throw new Error('Cannot target multiple editor roots in one range.');
+      }
       throw new Error('Invalid text editor selection.');
     }
     if (selection.marks !== undefined) {
@@ -97,6 +121,9 @@ const assertBuiltInSelection: (
   }
 
   if (!SelectionApi.isNode(selection)) {
+    if (selection.root === MAIN_ROOT_KEY) {
+      throw new Error('Omit root to target the primary document.');
+    }
     throw new Error('Invalid node editor selection.');
   }
 };
@@ -791,7 +818,7 @@ export const assertSelectionSupported = (
       isRecord(selection) &&
       (selection.kind === 'text' || selection.kind === 'node')
     ) {
-      assertBuiltInSelection(selection as EditorSelection);
+      assertBuiltInSelection(selection);
     }
     if (isRecord(selection) && typeof selection.kind === 'string') {
       throw new Error(`Unsupported editor selection kind "${selection.kind}".`);
