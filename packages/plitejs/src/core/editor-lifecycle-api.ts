@@ -364,7 +364,6 @@ export const createEditorUpdateApi = <
       TGroup extends
         | 'blocks'
         | 'break'
-        | 'fragment'
         | 'marks'
         | 'nodes'
         | 'roots'
@@ -500,7 +499,6 @@ export const createEditorUpdateApi = <
 
         case 'blocks':
         case 'break':
-        case 'fragment':
         case 'marks':
         case 'nodes':
         case 'roots':

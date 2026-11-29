@@ -711,7 +711,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
       }),
     ],
     commands: ({ around, handle }) => [
-      ...[editorCommands.delete, editorCommands.deleteFragment].map((command) =>
+      ...[editorCommands.delete, editorCommands.deleteSlice].map((command) =>
         around(command, ({ state, next }) => {
           const result = next();
           if (result === false) return false;

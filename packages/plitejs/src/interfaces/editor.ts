@@ -56,7 +56,7 @@ import type { TxOnlyMethod } from '../core/tx-only';
 import { addMark as executeAddMarkCommand } from '../editor/add-mark';
 import { deleteBackward as executeDeleteBackwardCommand } from '../editor/delete-backward';
 import { deleteForward as executeDeleteForwardCommand } from '../editor/delete-forward';
-import { deleteFragment as executeDeleteFragmentCommand } from '../editor/delete-fragment';
+import { deleteSlice as executeDeleteSliceCommand } from '../editor/delete-slice';
 import { insertBreak as executeInsertBreakCommand } from '../editor/insert-break';
 import { insertSoftBreak as executeInsertSoftBreakCommand } from '../editor/insert-soft-break';
 import { insertText as executeInsertTextCommand } from '../editor/insert-text';
@@ -1635,17 +1635,14 @@ export type EditorStateTextApi = {
   string: (at?: NodeSelectionTarget, options?: EditorStringOptions) => string;
 };
 
-export type EditorTransactionFragmentApi<V extends Value = Value> =
-  EditorStateFragmentApi<V> & {
-    delete: (
-      options?: WithTextTarget<EditorFragmentDeletionOptions, DescendantIn<V>>
-    ) => void;
-  };
-
 export type EditorTransactionSliceApi<V extends Value = Value> = Pick<
   EditorStateSliceApi<V>,
   'get'
 > & {
+  /** Delete the selected or targeted slice content in the given direction. */
+  delete: (
+    options?: WithTextTarget<EditorSliceDeletionOptions, DescendantIn<V>>
+  ) => void;
   /**
    * Fit and atomically replace content at the transaction target.
    *
@@ -2032,7 +2029,7 @@ export type EditorCoreUpdateTransaction<
   changes: EditorTransactionChangesApi;
   effects: EditorTransactionEffectsApi;
   plugins: EditorTransactionPluginsApi;
-  fragment: EditorTransactionFragmentApi<V>;
+  fragment: EditorStateFragmentApi<V>;
   marks: EditorTransactionMarksApi<V>;
   nodes: EditorTransactionNodesApi<V>;
   records: EditorTransactionRecordsApi;
@@ -2159,9 +2156,6 @@ export type EditorCoreUpdateMethods<
   plugins: EditorDirectMethods<
     Pick<EditorTransactionPluginsApi, 'reconfigure'>
   >;
-  fragment: EditorDirectMethods<
-    Pick<EditorTransactionFragmentApi<V>, 'delete'>
-  >;
   marks: EditorDirectMethods<
     Pick<EditorTransactionMarksApi<V>, 'add' | 'remove' | 'set' | 'toggle'>
   >;
@@ -2183,7 +2177,9 @@ export type EditorCoreUpdateMethods<
     Pick<EditorTransactionNodesApi<V>, 'set' | 'unset'>;
   records: EditorTransactionRecordsApi;
   roots: EditorDirectMethods<EditorTransactionRootsApi<V>>;
-  slice: EditorDirectMethods<Pick<EditorTransactionSliceApi<V>, 'replace'>>;
+  slice: EditorDirectMethods<
+    Pick<EditorTransactionSliceApi<V>, 'delete' | 'replace'>
+  >;
   selection: EditorDirectMethods<
     Pick<
       EditorTransactionSelectionApi<EditorSelection>,
@@ -4295,7 +4291,8 @@ export interface EditorElementReadOnlyOptions {
   voids?: boolean;
 }
 
-export interface EditorFragmentDeletionOptions {
+/** Options for deleting a slice of selected or targeted content. */
+export interface EditorSliceDeletionOptions {
   at?: Location;
   direction?: TextDirection;
 }
@@ -4576,9 +4573,9 @@ export interface EditorStaticApi {
   /**
    * Delete the content in the current selection.
    */
-  deleteFragment: (
+  deleteSlice: (
     editor: AnyEditor,
-    options?: EditorFragmentDeletionOptions
+    options?: EditorSliceDeletionOptions
   ) => void;
 
   delete: TextMutationMethods['delete'];
@@ -5135,8 +5132,8 @@ const editorInternalApi: EditorInternalApiTable = {
     executeDeleteForwardCommand(editor, unit);
   },
 
-  deleteFragment(editor, options) {
-    executeDeleteFragmentCommand(editor, options);
+  deleteSlice(editor, options) {
+    executeDeleteSliceCommand(editor, options);
   },
 
   delete(editor, options) {
@@ -5555,7 +5552,7 @@ const {
   before,
   deleteBackward,
   deleteForward,
-  deleteFragment,
+  deleteSlice,
   collapse,
   deselect,
   edges,
@@ -5641,7 +5638,7 @@ export {
   deleteEditor as delete,
   deleteBackward,
   deleteForward,
-  deleteFragment,
+  deleteSlice,
   deselect,
   edges,
   elementReadOnly,

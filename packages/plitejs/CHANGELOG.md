@@ -49,7 +49,7 @@
 
   - Unify content-root owner-chain resolution in `content-root-navigation.ts`, keeping duplicated synced-block hosts on the focused host during projected selection extension and guarding cross-root focus retries against intervening focus moves.
   - Use shadow-aware selection, containment, and flat-tree visibility checks in `runtime-focus-mouse-events.ts`, `selection-void-target.ts`, `caret-engine.ts`, and `interaction-owner.ts`.
-  - Make `refusesReadOnlyWrite` root-aware and refuse partial writes whose range starts or ends inside a read-only inline across `insertText`, `insertBreak`, `deleteFragment`, and `deleteText`.
+  - Make `refusesReadOnlyWrite` root-aware and refuse partial writes whose range starts or ends inside a read-only inline across `insertText`, `insertBreak`, `deleteSlice`, and `deleteText`.
 
 - [`a9842dc`](https://github.com/udecode/plate/commit/a9842dc2c1c1c22c903e5fcd896d5770a830ae81) by [@zbeyens](https://github.com/zbeyens) – Preserve matching closing tags when aligning open tokens in multi-step slice replacements so table-expanding paste succeeds in documents with pending suggestions.
 
@@ -849,7 +849,7 @@
     delete: OmitFirstArg<typeof Transforms.delete>;
     deleteBackward: (unit: TextUnit) => void;
     deleteForward: (unit: TextUnit) => void;
-    deleteFragment: OmitFirstArg<typeof Editor.deleteFragment>;
+    deleteSlice: OmitFirstArg<typeof Editor.deleteSlice>;
     deselect: OmitFirstArg<typeof Transforms.deselect>;
     insertBreak: OmitFirstArg<typeof Editor.insertBreak>;
     insertFragment: OmitFirstArg<typeof Transforms.insertFragment>;

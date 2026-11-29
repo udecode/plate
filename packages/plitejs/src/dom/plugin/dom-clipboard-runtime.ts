@@ -1461,7 +1461,7 @@ export const cutDOMClipboard = async <V extends Value>(
         });
       }
 
-      const deleted = tx.command(editorCommands.deleteFragment, {
+      const deleted = tx.command(editorCommands.deleteSlice, {
         at: source,
         direction: 'backward',
       });

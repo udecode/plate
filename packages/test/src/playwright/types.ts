@@ -396,7 +396,7 @@ export type BrowserKernelCommand =
   | { kind: 'delete-both'; unit: 'line' }
   | {
       direction?: 'backward' | 'forward';
-      kind: 'delete-fragment';
+      kind: 'delete-slice';
       selection?: Range | Selection;
     }
   | { direction: 'redo' | 'undo'; kind: 'history' }
@@ -1378,7 +1378,7 @@ export type BrowserEditorHarness = {
   press: (key: string) => Promise<void>;
   insertText: (text: string) => Promise<void>;
   insertBreak: () => Promise<void>;
-  deleteFragment: () => Promise<void>;
+  deleteSlice: () => Promise<void>;
   deleteBackward: () => Promise<void>;
   deleteForward: () => Promise<void>;
   undo: () => Promise<void>;

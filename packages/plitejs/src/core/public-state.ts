@@ -5,7 +5,7 @@ import {
 import { applyAddMark } from '../editor/add-mark';
 import { correctDocument } from '../editor/correct-document';
 import { applyDelete } from '../editor/delete-backward';
-import { applyDeleteFragment } from '../editor/delete-fragment';
+import { applyDeleteSlice } from '../editor/delete-slice';
 import { refusesReadOnlyWrite } from '../editor/element-read-only';
 import { exitBreak } from '../editor/exit-break';
 import { applyInsertBreak } from '../editor/insert-break';
@@ -57,7 +57,6 @@ import type {
   EditorTransactionBreakApi,
   EditorTransactionChanged,
   EditorTransactionRemoved,
-  EditorTransactionFragmentApi,
   EditorTransactionMarksApi,
   EditorTransactionNodesApi,
   EditorTransactionSelectionApi,
@@ -11328,27 +11327,7 @@ export const getUpdateView = <
         });
       },
     }),
-    fragment: Object.freeze(
-      Object.assign(
-        (...args: Parameters<typeof state.fragment>) => state.fragment(...args),
-        {
-          delete: defineSemanticUpdateMethod<
-            EditorTransactionFragmentApi<V>['delete']
-          >(
-            (options) =>
-              runNodeTargetMutation(options, (resolvedOptions) => {
-                applyDeleteFragment(editor, resolvedOptions);
-              }),
-            (command, [options = {}]) => {
-              command(editorCommands.deleteFragment, {
-                at: options.at,
-                direction: options.direction ?? 'forward',
-              });
-            }
-          ),
-        }
-      )
-    ),
+    fragment: state.fragment,
     marks: Object.freeze(
       Object.assign((() => state.marks()) satisfies EditorStateMarksApi<V>, {
         add: defineSemanticUpdateMethod<EditorTransactionMarksApi<V>['add']>(
@@ -11980,6 +11959,20 @@ export const getUpdateView = <
       },
     }),
     slice: Object.freeze({
+      delete: defineSemanticUpdateMethod<
+        EditorTransactionSliceApi<V>['delete']
+      >(
+        (options) =>
+          runNodeTargetMutation(options, (resolvedOptions) => {
+            applyDeleteSlice(editor, resolvedOptions);
+          }),
+        (command, [options = {}]) => {
+          command(editorCommands.deleteSlice, {
+            at: options.at,
+            direction: options.direction ?? 'forward',
+          });
+        }
+      ),
       get: (options) => state.slice.get(options),
       replace: defineSemanticUpdateMethod<
         EditorTransactionSliceApi<V>['replace']

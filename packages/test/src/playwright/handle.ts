@@ -4,7 +4,7 @@ import type { EditorRoot, SelectionSnapshot } from './types';
 type BrowserHarnessHandle = {
   deleteBackward: () => void;
   deleteForward: () => void;
-  deleteFragment: () => void;
+  deleteSlice: () => void;
   getBlockText: (index: number) => string | null;
   getBlockTexts: () => string[];
   getText: () => string;

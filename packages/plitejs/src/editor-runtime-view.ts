@@ -1441,17 +1441,7 @@ const withViewTransaction = <V extends Value>(
       all: 'passthrough',
       emit: 'passthrough',
     },
-    fragment: {
-      [VIEW_CALLABLE]: true,
-      call: 'root-read',
-      members: {
-        delete: customPolicy((base) => (options) => {
-          runImplicitSelectionMutation(options, () => {
-            base(options);
-          });
-        }),
-      },
-    },
+    fragment: 'root-read',
     getField: 'passthrough',
     key: 'root-read',
     lastCommit: createLastCommitPolicy<V>(editor, viewState),
@@ -1634,6 +1624,11 @@ const withViewTransaction = <V extends Value>(
     },
     setField: 'passthrough',
     slice: {
+      delete: customPolicy((base) => (options) => {
+        runImplicitSelectionMutation(options, () => {
+          base(options);
+        });
+      }),
       get: 'root-read',
       replace: customPolicy(
         (base) => (slice, options) =>

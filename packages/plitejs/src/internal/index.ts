@@ -72,7 +72,7 @@ export {
   addMark,
   collapse,
   delete,
-  deleteFragment,
+  deleteSlice,
   deselect,
   edges,
   first,

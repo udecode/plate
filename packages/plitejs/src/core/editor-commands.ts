@@ -546,7 +546,7 @@ const writeWholeBlockLanding = (
     } else if (selectsText) {
       tx.selection.set(landing.text);
     } else {
-      tx.fragment.delete({ at: landing.text, direction });
+      tx.slice.delete({ at: landing.text, direction });
     }
     return;
   }
@@ -561,7 +561,7 @@ const writeWholeBlockLanding = (
     return;
   }
 
-  tx.fragment.delete({ at, direction });
+  tx.slice.delete({ at, direction });
 
   let kept = tx.nodes.get(keyAt(firstPath))?.[0];
 
@@ -858,7 +858,8 @@ export type DeleteCommand = {
   unit: TextUnit;
 };
 
-export type DeleteFragmentCommand = {
+/** Input for the `slice.delete` command. */
+export type DeleteSliceCommand = {
   at?: TextTarget;
   direction: 'backward' | 'forward';
 };
@@ -924,7 +925,7 @@ export type EditorCommands = Readonly<{
   addMark: EditorCommand<AddMarkCommand>;
   collapse: EditorCommand<CollapseSelectionCommand>;
   delete: EditorCommand<DeleteCommand>;
-  deleteFragment: EditorCommand<DeleteFragmentCommand>;
+  deleteSlice: EditorCommand<DeleteSliceCommand>;
   insertBreak: EditorCommand;
   insertNodes: EditorCommand<InsertNodesCommand>;
   insertSoftBreak: EditorCommand;
@@ -982,7 +983,7 @@ export const editorCommands: EditorCommands = Object.freeze({
       );
     },
   }),
-  deleteFragment: defineCommand<DeleteFragmentCommand>('fragment.delete', {
+  deleteSlice: defineCommand<DeleteSliceCommand>('slice.delete', {
     locate: (input, place) => {
       removesAtPlace(place, input.at);
       if (input.at === undefined) return input;
@@ -1039,7 +1040,7 @@ export const editorCommands: EditorCommands = Object.freeze({
         ) {
           tx.selection.set(target);
         }
-        tx.fragment.delete({
+        tx.slice.delete({
           direction: input.direction,
           ...(at === undefined ? {} : { at }),
         });
@@ -1429,7 +1430,7 @@ registerImplicitTargetCommand(editorCommands.removeMark);
 registerImplicitTargetCommand(editorCommands.toggleMark);
 registerImplicitTargetCommand(editorCommands.transposeCharacter);
 registerImplicitTargetCommand(
-  editorCommands.deleteFragment,
+  editorCommands.deleteSlice,
   (input) => input.at === undefined,
   { crossingPolicy: 'refuse' }
 );

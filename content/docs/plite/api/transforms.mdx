@@ -307,7 +307,7 @@ Insert a soft break at the transaction target.
 
 ## Fragment methods
 
-Use fragment methods from `tx.fragment`.
+Use `tx.fragment` to read the fragment at a range or the current selection.
 
 #### `tx.fragment(options?)`
 
@@ -319,19 +319,19 @@ Options:
 - `unwrap?: readonly string[]`: Omit matching wrapper element types from the
   returned fragment.
 
-#### `tx.fragment.delete(options?)`
+## Slice methods
 
-Delete the fragment at `options.at` or the transaction target.
+Use `tx.slice` to delete the selected slice or fit parsed and imported content
+against the compiled schema at its replacement range.
+
+#### `tx.slice.delete(options?)`
+
+Delete the slice at `options.at` or the transaction target.
 
 Options:
 
 - `at?: NodeTarget`: Location or live descendant to delete. Defaults to the transaction target.
 - `direction?: 'forward' | 'backward'`: Direction used for collapsed deletion.
-
-## Slice methods
-
-Use `tx.slice` for parsed or imported content whose open edges must be fitted
-against the compiled schema at its actual replacement range.
 
 #### `tx.slice.replace(slice: ContentSlice, options?)`
 

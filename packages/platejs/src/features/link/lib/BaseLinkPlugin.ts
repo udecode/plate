@@ -1140,7 +1140,7 @@ const pasteAutolinkRule = (
           return decline();
         }
 
-        tx.fragment.delete();
+        tx.slice.delete();
 
         const survivingLink = tx.nodes.above({ type: BaseLinkPlugin });
 
@@ -1307,7 +1307,7 @@ export const LinkRules = {
           return decline();
         }
 
-        tx.fragment.delete({ at: match.range });
+        tx.slice.delete({ at: match.range });
 
         if (!tx.slice.replace(ContentSlice.closed([linkNode]))) {
           return decline();

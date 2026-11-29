@@ -1222,7 +1222,7 @@ export const applyEditableCompositionStart = ({
       updateNativeTextInput(
         editor,
         (tx) => {
-          // Deletes the selection as typing over it does. deleteFragment would
+          // Deletes the selection as typing over it does. deleteSlice would
           // drop a whole selected line and compose into a neighboring one.
           withCompositionStamp(
             editor,

@@ -1150,7 +1150,7 @@ export const applyEditableKeyDown = ({
         applyEditableCommand({
           command: {
             direction: isDeleteForward ? 'forward' : 'backward',
-            kind: 'delete-fragment',
+            kind: 'delete-slice',
             selection: voidSelection,
           },
           editor,

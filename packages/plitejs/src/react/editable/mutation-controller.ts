@@ -158,7 +158,7 @@ const applyRenderedLineDeleteBackward = (editor: RuntimeEditor) => {
     return;
   }
 
-  dispatchCommand(editor, editorCommands.deleteFragment, {
+  dispatchCommand(editor, editorCommands.deleteSlice, {
     at: { anchor: start, focus: selection.focus },
     direction: 'backward',
   });
@@ -266,9 +266,9 @@ const applyInProjectedRoot = (
   });
 };
 
-const deleteFragmentIn = (editor: RuntimeEditor) => (range: Range) => {
+const deleteSliceIn = (editor: RuntimeEditor) => (range: Range) => {
   projectedRootTransaction(editor, rootOfRange(range)).command(
-    editorCommands.deleteFragment,
+    editorCommands.deleteSlice,
     { at: range, direction: 'forward' }
   );
 };
@@ -344,7 +344,7 @@ const applyProjectedViewSelectionTextCommand = ({
     const tx = getDefined(getActiveEditorTransaction(editor));
     tx.annotations.set(projectedHistoryRange, viewSelection);
     if (nativeInput) tx.annotations.set(nativeGroupingInput, nativeInput);
-    deleteProjectedRangesToStart(editor, target, deleteFragmentIn(editor));
+    deleteProjectedRangesToStart(editor, target, deleteSliceIn(editor));
 
     if (text) {
       projectedRootTransaction(editor, target.start.root).command(
@@ -397,15 +397,10 @@ const applyProjectedViewSelectionDataCommand = ({
             editor,
             rootOfRange(range),
             (tx) =>
-              evaluateCommandWithState(
-                editor,
-                editorCommands.deleteFragment,
-                tx,
-                {
-                  at: range,
-                  direction: 'forward',
-                }
-              ).result
+              evaluateCommandWithState(editor, editorCommands.deleteSlice, tx, {
+                at: range,
+                direction: 'forward',
+              }).result
           );
         });
       });
@@ -498,7 +493,7 @@ const applyProjectedViewSelectionLineBreakCommand = ({
 
     const tx = getDefined(getActiveEditorTransaction(editor));
     tx.annotations.set(projectedHistoryRange, viewSelection);
-    deleteProjectedRanges(target.ranges, deleteFragmentIn(editor));
+    deleteProjectedRanges(target.ranges, deleteSliceIn(editor));
 
     const routed = projectedRootTransaction(editor, target.start.root);
 
@@ -688,7 +683,7 @@ export const applyEditableCommand = ({
       return true;
     }
 
-    case 'delete-fragment': {
+    case 'delete-slice': {
       if (applyProjectedViewSelectionTextCommand({ editor })) {
         return true;
       }
@@ -707,7 +702,7 @@ export const applyEditableCommand = ({
         if (SelectionApi.isNode(selection)) {
           editor.update((tx) => {
             tx.selection.set(selection);
-            tx.command(editorCommands.deleteFragment, {
+            tx.command(editorCommands.deleteSlice, {
               direction: command.direction ?? 'forward',
             });
           });
@@ -721,7 +716,7 @@ export const applyEditableCommand = ({
             ? selection
             : null;
 
-        dispatchCommand(editor, editorCommands.deleteFragment, {
+        dispatchCommand(editor, editorCommands.deleteSlice, {
           ...(expanded ? { at: expanded } : {}),
           direction: command.direction ?? 'forward',
         });

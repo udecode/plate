@@ -358,7 +358,7 @@ const isKernelTraceExpectation: ValueValidator = (value) =>
           'format',
           'delete',
           'delete-both',
-          'delete-fragment',
+          'delete-slice',
           'history',
           'insert-break',
           'insert-data',

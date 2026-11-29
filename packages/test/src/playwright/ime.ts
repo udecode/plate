@@ -111,7 +111,7 @@ export const commitSyntheticCompositionText = async (
           Record<
             string,
             | {
-                deleteFragment?: () => void;
+                deleteSlice?: () => void;
                 getSelection?: () => unknown;
                 getText?: () => string;
                 insertText?: (text: string) => void;
@@ -251,7 +251,7 @@ export const commitSyntheticCompositionText = async (
       let didApplySemanticFallback = false;
       const applySemanticTextFallback = () => {
         if (expandedModelSelection) {
-          handle?.deleteFragment?.();
+          handle?.deleteSlice?.();
         }
 
         semanticInsertText?.(finalText);

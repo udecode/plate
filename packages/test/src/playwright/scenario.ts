@@ -155,7 +155,7 @@ export const createBrowserInlineCutTypingGauntlet = ({
     kind: 'assertKernelTrace',
     label: 'assert-inline-cut-command-trace',
     trace: {
-      commandKind: 'delete-fragment',
+      commandKind: 'delete-slice',
       transition: { allowed: true },
     },
   },

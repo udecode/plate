@@ -8,7 +8,7 @@ export type EditableCommand =
     }
   | { kind: 'delete-both'; unit: 'line' }
   | {
-      kind: 'delete-fragment';
+      kind: 'delete-slice';
       direction?: 'backward' | 'forward';
       selection?: Range | Selection;
     }

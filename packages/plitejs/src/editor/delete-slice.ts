@@ -9,7 +9,7 @@ import { refuseCrossing } from '../core/set-root';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
 import type {
   AnyEditor,
-  EditorFragmentDeletionOptions,
+  EditorSliceDeletionOptions,
   EditorStaticApi,
 } from '../interfaces/editor';
 import type { Location } from '../interfaces/location';
@@ -20,16 +20,16 @@ import { deleteText } from '../transforms-text/delete-text';
 import { deleteNodeSelection } from './delete-backward';
 import { refusesReadOnlyWrite } from './element-read-only';
 
-export type InternalFragmentDeletionOptions = Omit<
-  EditorFragmentDeletionOptions,
+export type InternalSliceDeletionOptions = Omit<
+  EditorSliceDeletionOptions,
   'at'
 > & {
   at?: Location | NodeSelection;
 };
 
-export const applyDeleteFragment = (
+export const applyDeleteSlice = (
   editor: AnyEditor,
-  { at, direction = 'forward' }: InternalFragmentDeletionOptions = {}
+  { at, direction = 'forward' }: InternalSliceDeletionOptions = {}
 ) => {
   runEditorTransaction(editor, (tx) => {
     const selection = tx.resolveTarget({ at });
@@ -82,11 +82,11 @@ export const applyDeleteFragment = (
   });
 };
 
-export const deleteFragment: EditorStaticApi['deleteFragment'] = (
+export const deleteSlice: EditorStaticApi['deleteSlice'] = (
   editor,
   { at, direction = 'forward' } = {}
 ) => {
   const command = at === undefined ? { direction } : { at, direction };
 
-  dispatchCommand(editor, editorCommands.deleteFragment, command);
+  dispatchCommand(editor, editorCommands.deleteSlice, command);
 };

@@ -407,7 +407,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
 
       event.preventDefault();
       if (result === 'rejected') return true;
-      editor.update.fragment.delete();
+      editor.update.slice.delete();
       return true;
     },
     mouseUp: ({ editor }) => {

@@ -51,7 +51,7 @@ export type EditableEditingEpochTraceInput = {
 
 type DestructiveEditableCommand = Extract<
   EditableCommand,
-  { kind: 'delete' } | { kind: 'delete-both' } | { kind: 'delete-fragment' }
+  { kind: 'delete' } | { kind: 'delete-both' } | { kind: 'delete-slice' }
 >;
 
 type EditableEditingEpochCommand = Extract<

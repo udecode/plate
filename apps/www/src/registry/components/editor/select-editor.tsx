@@ -217,7 +217,7 @@ export const SelectTagPlugin = TagPlugin.extend(
                 }
               });
         }),
-        around(editorCommands.deleteFragment, ({ next, state }) => {
+        around(editorCommands.deleteSlice, ({ next, state }) => {
           const before = readTagItems(state.nodes);
           const result = next();
 

@@ -451,7 +451,7 @@ export function createAndroidInputManager({
             );
           } else {
             applyEditableCommand({
-              command: { kind: 'delete-fragment' },
+              command: { kind: 'delete-slice' },
               editor,
             });
           }

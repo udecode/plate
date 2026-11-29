@@ -281,7 +281,7 @@ export function defineMediaPlugin(
           let delegate = false;
           let valid = true;
           const result = state.transaction((tx) => {
-            if (!tx.selection.isCollapsed()) tx.fragment.delete();
+            if (!tx.selection.isCollapsed()) tx.slice.delete();
 
             const caret = tx.selection();
             const media = caret && tx.nodes.block({ at: caret.anchor });
@@ -303,7 +303,7 @@ export function defineMediaPlugin(
             });
 
             if (suffix.content.length > 0) {
-              tx.fragment.delete({
+              tx.slice.delete({
                 at: { anchor: caret.anchor, focus: end },
               });
             }

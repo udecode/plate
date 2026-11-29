@@ -465,7 +465,7 @@ const deleteFirstFragment = (tx: PeerCommandTx) => {
     anchor: { offset: 0, path: entry.path },
     focus: { offset: length, path: entry.path },
   });
-  tx.fragment.delete();
+  tx.slice.delete();
 };
 
 const deleteBackwardFromFirstBlockEnd = (tx: PeerCommandTx) => {
@@ -997,7 +997,7 @@ const PeerPanelContent = ({
           onRun={() => {
             runPeerCommand(editor, deleteFirstFragment);
           }}
-          testId={`sync-peer-${peer.id}-delete-fragment`}
+          testId={`sync-peer-${peer.id}-delete-slice`}
         >
           Delete
         </CommandButton>

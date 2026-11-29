@@ -159,7 +159,7 @@ it('should collapse selection on backspace', () => {
     initialSelection: input.selection,
   });
 
-  editor.update.fragment.delete({ direction: 'backward' });
+  editor.update.slice.delete({ direction: 'backward' });
 
   expect(editor.read.children()).toEqual(output.children);
   expect(editor.read.selection()).toEqual(

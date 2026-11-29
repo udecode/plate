@@ -133,9 +133,9 @@ export const EDITABLE_COMMAND_DEFINITIONS = {
     kind: 'delete-both',
     modelOwned: true,
   }),
-  'delete-fragment': defineEditableCommand({
+  'delete-slice': defineEditableCommand({
     inputFamilies: ['beforeinput', 'copy', 'cut', 'keydown'],
-    kind: 'delete-fragment',
+    kind: 'delete-slice',
     modelOwned: true,
   }),
   history: defineEditableCommand({
@@ -705,7 +705,7 @@ export const createEditableKernelResult = ({
   };
 };
 
-const deleteFragmentOrCommand = ({
+const deleteSliceOrCommand = ({
   direction,
   selection,
   unit,
@@ -716,7 +716,7 @@ const deleteFragmentOrCommand = ({
 }): EditableCommand =>
   selection &&
   (SelectionApi.isNode(selection) || RangeApi.isExpanded(selection))
-    ? { direction, kind: 'delete-fragment', selection }
+    ? { direction, kind: 'delete-slice', selection }
     : { direction, kind: 'delete', unit };
 
 const getBeforeInputDeleteCommand = ({
@@ -735,7 +735,7 @@ const getBeforeInputDeleteCommand = ({
   ) {
     return {
       direction: inputType.endsWith('Backward') ? 'backward' : 'forward',
-      kind: 'delete-fragment',
+      kind: 'delete-slice',
       selection,
     };
   }
@@ -743,7 +743,7 @@ const getBeforeInputDeleteCommand = ({
   switch (inputType) {
     case 'deleteByComposition':
     case 'deleteByCut': {
-      return { kind: 'delete-fragment', selection };
+      return { kind: 'delete-slice', selection };
     }
     case 'deleteContent':
     case 'deleteContentForward': {
@@ -864,34 +864,34 @@ export const getEditableCommandFromKeyDown = ({
     return { kind: 'insert-break', variant: 'paragraph' };
   }
   if (Hotkeys.isDeleteBackward(nativeEvent)) {
-    return deleteFragmentOrCommand({ direction: 'backward', selection });
+    return deleteSliceOrCommand({ direction: 'backward', selection });
   }
   if (Hotkeys.isDeleteForward(nativeEvent)) {
-    return deleteFragmentOrCommand({ direction: 'forward', selection });
+    return deleteSliceOrCommand({ direction: 'forward', selection });
   }
   if (Hotkeys.isDeleteLineBackward(nativeEvent)) {
-    return deleteFragmentOrCommand({
+    return deleteSliceOrCommand({
       direction: 'backward',
       selection,
       unit: 'line',
     });
   }
   if (Hotkeys.isDeleteLineForward(nativeEvent)) {
-    return deleteFragmentOrCommand({
+    return deleteSliceOrCommand({
       direction: 'forward',
       selection,
       unit: 'line',
     });
   }
   if (Hotkeys.isDeleteWordBackward(nativeEvent)) {
-    return deleteFragmentOrCommand({
+    return deleteSliceOrCommand({
       direction: 'backward',
       selection,
       unit: 'word',
     });
   }
   if (Hotkeys.isDeleteWordForward(nativeEvent)) {
-    return deleteFragmentOrCommand({
+    return deleteSliceOrCommand({
       direction: 'forward',
       selection,
       unit: 'word',

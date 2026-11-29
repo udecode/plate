@@ -444,8 +444,8 @@ export const createEditorHarness = (
     insertBreak: async () => {
       await evaluateHarnessHandle(root, 'insertBreak');
     },
-    deleteFragment: async () => {
-      await evaluateHarnessHandle(root, 'deleteFragment');
+    deleteSlice: async () => {
+      await evaluateHarnessHandle(root, 'deleteSlice');
     },
     deleteBackward: async () => {
       await evaluateHarnessHandle(root, 'deleteBackward');

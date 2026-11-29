@@ -373,9 +373,9 @@ const describeDOMInputEditingCommand = (command: unknown) => {
         kind: 'destructive' as const,
       };
     }
-    case 'delete-fragment': {
+    case 'delete-slice': {
       return {
-        commandKey: `delete-fragment:${
+        commandKey: `delete-slice:${
           typeof value.direction === 'string' ? value.direction : 'selection'
         }`,
         kind: 'destructive' as const,

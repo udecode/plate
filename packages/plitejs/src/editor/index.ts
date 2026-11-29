@@ -4,7 +4,7 @@ export * from './after';
 export * from './before';
 export * from './delete-backward';
 export * from './delete-forward';
-export * from './delete-fragment';
+export * from './delete-slice';
 export * from './edges';
 export * from './element-read-only';
 export * from './first';

@@ -76,7 +76,7 @@ import {
 } from './mutation-controller';
 import { getProjectedNativeAffordanceMatrix } from './projected-native-affordance';
 import {
-  deleteFragment as editorDeleteFragment,
+  deleteSlice as editorDeleteSlice,
   getLastCommit as editorGetLastCommit,
   getPathByNodeKey as editorGetPathByNodeKey,
   getNodeKey as editorGetNodeKey,
@@ -115,7 +115,7 @@ export type PliteBrowserHandle = {
   ) => string;
   deleteBackward: () => void;
   deleteForward: () => void;
-  deleteFragment: () => void;
+  deleteSlice: () => void;
   deleteTextAt: (
     range: Range,
     policy?: EditorUpdatePolicyFor<ReactRuntimeEditor>
@@ -569,16 +569,16 @@ export const attachPliteBrowserHandle = ({
     deleteForward: () => {
       runCommand({ direction: 'forward', kind: 'delete' });
     },
-    deleteFragment: () => {
-      runCommand({ kind: 'delete-fragment' });
+    deleteSlice: () => {
+      runCommand({ kind: 'delete-slice' });
     },
     deleteTextAt: (range, policy) => {
       if (policy) {
         editor.update(policy, () => {
-          editorDeleteFragment(editor, { at: range });
+          editorDeleteSlice(editor, { at: range });
         });
       } else {
-        editorDeleteFragment(editor, { at: range });
+        editorDeleteSlice(editor, { at: range });
       }
       forceRender();
     },

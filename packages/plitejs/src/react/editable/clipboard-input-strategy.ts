@@ -428,7 +428,7 @@ export const applyEditableCut = ({
       } else if (
         writeProjectedViewSelectionClipboardData(editor, clipboardData)
       ) {
-        const command: EditableCommand = { kind: 'delete-fragment' };
+        const command: EditableCommand = { kind: 'delete-slice' };
 
         applyEditableCommand({ command, editor });
         return clipboardResult({
@@ -483,7 +483,7 @@ export const applyEditableCut = ({
       }
 
       if (RangeApi.isExpanded(selection)) {
-        const command: EditableCommand = { kind: 'delete-fragment' };
+        const command: EditableCommand = { kind: 'delete-slice' };
         const inlineEntry = editorAbove(editor, {
           at: RangeApi.start(selection),
           match: (node) =>
@@ -593,7 +593,7 @@ export const applyEditableCut = ({
       }
       const node = NodeApi.parent(editor, selection.anchor.path);
       if (NodeApi.isElement(node) && editorIsVoid(editor, node)) {
-        const command: EditableCommand = { kind: 'delete-fragment' };
+        const command: EditableCommand = { kind: 'delete-slice' };
         const voidPath = PathApi.parent(selection.anchor.path);
         const previousPoint =
           voidPath.at(-1) === 0

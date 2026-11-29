@@ -3411,7 +3411,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
           return false;
         }),
-        handle(editorCommands.deleteFragment, ({ input, state }) => {
+        handle(editorCommands.deleteSlice, ({ input, state }) => {
           const view = readTableSelection(state, {
             at: input.at,
             cellTypes: [context.editor.plugin(BaseTableCellPlugin).schema.type],
