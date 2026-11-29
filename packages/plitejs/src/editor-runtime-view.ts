@@ -53,7 +53,11 @@ import {
   setEditorRuntime,
 } from './core/editor-runtime';
 import { loadElementIds } from './core/element-id';
-import { createEditorViewPluginApis, extendEditor } from './core/plugin';
+import {
+  createEditorViewPluginApis,
+  extendEditor,
+  isEditorClosingOrDestroyed,
+} from './core/plugin';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
@@ -2464,8 +2468,20 @@ export const createEditorViewRuntime = <
       ? () => {
           throw new Error('A document view cannot install plugins.');
         }
-      : (plugin, innerOptions) =>
-          extendEditor(getDefined(viewEditor), plugin, innerOptions);
+      : (plugin, innerOptions) => {
+          assertViewWritable(viewState);
+          const remove = extendEditor(
+            getDefined(viewEditor),
+            plugin,
+            innerOptions
+          );
+
+          return (uninstallOptions) => {
+            if (isEditorClosingOrDestroyed(runtimeEditor)) return;
+            assertViewWritable(viewState);
+            remove(uninstallOptions);
+          };
+        };
   const destroyView: EditorView<V, TPlugins>['destroy'] = hasConfinement
     ? () => {
         throw new Error('A propose-only view cannot destroy the editor.');

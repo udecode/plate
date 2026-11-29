@@ -18087,6 +18087,10 @@ export const runEditorTransaction = <R>(
       if (keepReplacementAnnotation) IN_DOCUMENT_REPLACEMENT.delete(owner);
     }
 
+    if (snapshot) {
+      snapshot.token.active = false;
+    }
+
     if (snapshot?.pluginReconfigurations.size) {
       const stagedReconfigurations = [
         ...snapshot.pluginReconfigurations.values(),

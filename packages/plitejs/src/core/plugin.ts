@@ -1602,16 +1602,18 @@ const acquirePluginRecords = (
   }
 };
 
+/** @internal */
+export const isEditorClosingOrDestroyed = (editor: Editor): boolean =>
+  getEditorLifetime(editor) === 'destroyed' ||
+  getPluginTeardown(editor) !== null;
+
 const flushAfterAcquisition = (editor: Editor) => {
   const state = getPluginState(editor);
   const callbacks = state.afterAcquisition;
 
   state.afterAcquisition = [];
   for (const { callback, pluginName } of callbacks) {
-    if (
-      getEditorLifetime(editor) === 'destroyed' ||
-      getPluginTeardown(editor)
-    ) {
+    if (isEditorClosingOrDestroyed(editor)) {
       break;
     }
     try {
@@ -1826,6 +1828,9 @@ const runPluginAfterPublish = (editor: Editor, record: PluginRecord) => {
   activation.published = true;
 
   for (const callback of activation.afterPublishCallbacks) {
+    if (isEditorClosingOrDestroyed(editor)) {
+      break;
+    }
     try {
       assertSynchronousLifecycleResult(
         // oxlint-disable-next-line typescript/no-confusing-void-expression -- Runtime plugins can violate their declared void contract with a Promise; this guard rejects that actual value.
@@ -2971,13 +2976,15 @@ const prepareRecordPublication = <TEditor extends Editor>(
 
     ownsDraftFields = true;
     try {
-      for (const record of activatedRecords) {
-        for (const field of record.definition.stateFields ?? []) {
-          const rollback = activateStateField(editor, field);
+      runWithPluginPublicationGuard(editor, () => {
+        for (const record of activatedRecords) {
+          for (const field of record.definition.stateFields ?? []) {
+            const rollback = activateStateField(editor, field);
 
-          appliedDraftFieldDisposals.push(rollback);
+            appliedDraftFieldDisposals.push(rollback);
+          }
         }
-      }
+      });
       const owner = getEditorRuntimeOwner(editor);
 
       CANDIDATE_PLUGIN_APIS.set(owner, candidateApis);
@@ -3206,10 +3213,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
 
       flushAfterAcquisition(editor);
       for (const record of activatedRecords) {
-        if (
-          getEditorLifetime(editor) === 'destroyed' ||
-          getPluginTeardown(editor)
-        ) {
+        if (isEditorClosingOrDestroyed(editor)) {
           break;
         }
         runPluginAfterPublish(record.editor, record);
@@ -3597,8 +3601,9 @@ export const extendEditor = (
   input: PluginInput,
   options: PluginReconfigureOptions = {}
 ): ReturnType<Editor['install']> => {
-  assertCanMutatePlugins(editor, 'install');
-  assertNoOpenDraft(editor, INSTALL_REFUSAL);
+  assertCanMutatePlugins(editor, 'install', {
+    checkOpenDraft: () => assertNoOpenDraft(editor, INSTALL_REFUSAL),
+  });
 
   let cleanup: ReturnType<Editor['install']> = () => {};
   const key = `editor.install:${(nextDynamicPluginPublication += 1)}`;
@@ -3619,10 +3624,7 @@ export const extendEditor = (
   });
 
   return (uninstallOptions) => {
-    if (
-      getEditorLifetime(editor) === 'destroyed' ||
-      getPluginTeardown(editor) !== null
-    ) {
+    if (isEditorClosingOrDestroyed(editor)) {
       return;
     }
     assertNoOpenDraft(editor, UNINSTALL_REFUSAL);

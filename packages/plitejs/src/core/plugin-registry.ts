@@ -16,6 +16,7 @@ import type {
   RegisteredPlugin,
   ValueOf,
 } from '../interfaces/editor';
+import { isDocumentView } from './document-view-read';
 import { assertEditorNotDestroyed } from './editor-lifetime';
 import {
   freezeMap as freezeImmutableMap,
@@ -586,10 +587,14 @@ export const setPluginTeardown = (
 
 export const assertCanMutatePlugins = (
   editor: Editor,
-  action: 'install' | 'reconfigure' = 'install'
+  action: 'install' | 'reconfigure' = 'install',
+  options?: Readonly<{ checkOpenDraft?: () => void }>
 ) => {
   if (isProposeOnlyEditor(editor)) {
     throw new Error(`A propose-only view cannot ${action} plugins.`);
+  }
+  if (isDocumentView(editor)) {
+    throw new Error(`A document view cannot ${action} plugins.`);
   }
   assertEditorNotDestroyed(editor);
   const store = getPluginRegistryStore(editor);
@@ -604,6 +609,12 @@ export const assertCanMutatePlugins = (
   if (store.acquiring) {
     throw new Error(
       `Cannot ${action} plugins while acquiring plugin resources.`
+    );
+  }
+  options?.checkOpenDraft?.();
+  if (store.publishing) {
+    throw new Error(
+      `Cannot ${action} plugins while publishing plugin configuration.`
     );
   }
 };
