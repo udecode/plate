@@ -370,8 +370,8 @@ const hasSourceZeroInsert = (steps: readonly V4Step[], source: string) =>
 const updateStepFirstSpots = (
   spots: Map<string, Set<number>>,
   beforeDoc: JsonEditorValue,
-  aSteps: readonly V4Step[] | undefined,
-  bSteps: readonly V4Step[] | undefined,
+  aSteps: readonly V4Step[] | null,
+  bSteps: readonly V4Step[] | null,
   allowNewJoin: boolean
 ) => {
   if (!bSteps?.length) return;
