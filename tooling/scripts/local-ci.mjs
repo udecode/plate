@@ -888,13 +888,19 @@ const pushGreen = (tip) => {
       return;
     }
   }
-  git(main, [
+  const pushed = git(main, [
     'push',
     '--quiet',
     `--force-with-lease=${GREEN_REF}:${remote ?? ''}`,
     'origin',
     `${tip}:${GREEN_REF}`,
   ]);
+  if (pushed.status !== 0) {
+    const detail = (pushed.stderr || pushed.stdout).trim().split('\n')[0];
+    console.error(
+      `[local-ci] failed to push ${GREEN_REF} (${tip.slice(0, 10)}): ${detail || `exit ${pushed.status}`}`
+    );
+  }
 };
 
 const streaks = (events) => {

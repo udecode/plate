@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+
+import { makeRunner } from './beta-release.mjs';
 
 const USAGE = `Usage: node tooling/scripts/close-released-issues.mjs --version <version> [--repo <owner/repo>] [--ref <git-ref>] [--dry-run]`;
 
@@ -161,33 +162,6 @@ function parseArgs(argv) {
   return { dryRun, ref, repo, version };
 }
 
-function resolveRoot() {
-  const result = spawnSync('git', ['rev-parse', '--show-toplevel'], {
-    encoding: 'utf-8',
-  });
-  return result.status === 0 ? result.stdout.trim() : process.cwd();
-}
-
-function makeRunner(cwd) {
-  const sh = (command, args) =>
-    spawnSync(command, args, {
-      cwd,
-      encoding: 'utf-8',
-      maxBuffer: 64 << 20,
-    });
-  const out = (command, args) => {
-    const result = sh(command, args);
-    if (result.status !== 0) {
-      const detail = (result.stderr || result.stdout).trim().split('\n')[0];
-      throw new Error(
-        `${command} ${args.join(' ')}: ${detail || `exited ${result.status}`}`
-      );
-    }
-    return result.stdout.trim();
-  };
-  return { out, sh };
-}
-
 function resolveRef(runner, version, explicitRef) {
   if (explicitRef) {
     runner.out('git', [
@@ -279,7 +253,7 @@ function fetchOpenTriageIssues(runner, repo) {
   return { issues, triageField };
 }
 
-export function closeReleasedIssues(argv, { cwd = resolveRoot() } = {}) {
+export function closeReleasedIssues(argv, { cwd } = {}) {
   const { dryRun, ref: explicitRef, repo, version } = parseArgs(argv);
   const runner = makeRunner(cwd);
   const ref = resolveRef(runner, version, explicitRef);

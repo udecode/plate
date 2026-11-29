@@ -87,10 +87,9 @@ Save reports to `<main>/docs/plans/artifacts/local-ci/<day>/` (`fix-<step>.md`, 
 
 ### Release brief
 
-> Manual beta: `<event JSON>`. Work from `<main>`; read `AGENTS.md`, `release-lanes`, `changeset`.
-> 1. Cut worktree from `origin/next`; check `beta-release.mjs due` and `pending` on `refs/pstack/local-ci-green`.
-> 2. Run `node tooling/scripts/beta-release.mjs ship --force` in background (`manual` beta, does not reset `> 24h` auto clock; retry on exit 75).
-> 3. Send no team message. End with 1 line: beta and closed issues, or why none shipped.
+> Manual beta: `<event JSON>`. Work from `<main>`; read `AGENTS.md`, `release-lanes`.
+> 1. Run `node tooling/scripts/beta-release.mjs trigger --manual` (maintainers can also merge the open green-pinned `[Release] Version packages` PR directly on GitHub).
+> 2. Send no team message. End with 1 line: dispatched green tip or why none triggered.
 
 ### Friction brief
 

@@ -1,27 +1,14 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
-import {
-  appendLocalCiEvent,
-  readLocalCiEvents,
-  readLocalCiState,
-} from './local-ci-events.mjs';
+import { appendLocalCiEvent, readLocalCiEvents } from './local-ci-events.mjs';
 
 const USAGE = `Usage: node tooling/scripts/beta-release.mjs <command>
   due              print whether a beta is due and why, as JSON
-  pending          list each pending changeset, the commit that added it and
-                   whether a published beta holds the bug it fixes
-  ship [--dry] [--force] [--auto | --manual] [--wait <minutes>]
-                   merge the green-pinned version PR, wait for npm and the
-                   package tag, then close the issues the beta fixed; --force
-                   ships a manual beta even when not due, and a run that still
-                   waits after --wait minutes, 50 by default, exits 75
-  close <version> [--dry]
-                   close each open public issue that beta fixed
+  trigger [--manual | --auto | --sync] [--dry]
+                   dispatch release.yml for origin's refs/pstack/local-ci-green
+                   (--manual by default; humans can also merge the green-pinned PR)
   wake             trigger the hands-free daily beta workflow when due (at most
                    once in 12 hours), or sync the version PR to a newer green tip`;
 
@@ -37,14 +24,9 @@ export const BETA_RELEASE_AUTO_RE = /<!--\s*beta-release:auto\s*-->/u;
 export const GREEN_TIP_MARKER_RE =
   /<!--\s*beta-green-tip:([0-9a-f]{40})\s*-->/u;
 
-const POLL_MS = 30_000;
-// Stays under the hour any command may run; a rerun continues the wait.
-const WAIT_MINUTES = 50;
-const WAITING = 75;
 const WAKE_GAP_MS = 12 * 3_600_000;
 const SYNC_GAP_MS = 3_600_000;
 
-const here = dirname(fileURLToPath(import.meta.url));
 const resolveRoot = () =>
   spawnSync('git', ['rev-parse', '--show-toplevel'], {
     encoding: 'utf-8',
@@ -187,19 +169,7 @@ export const latestAutoRelease = (runner, repo = REPO) => {
   return findLatestAutoRelease(releases);
 };
 
-export const resolveGreenTip = (runner, common) => {
-  const remoteGreen = fetchGreenRef(runner);
-  const localGreen = common
-    ? runner.revParseCommit(readLocalCiState(common).green)
-    : null;
-  if (remoteGreen && localGreen) {
-    if (remoteGreen === localGreen) return remoteGreen;
-    if (runner.contains(localGreen, remoteGreen) === 0) return remoteGreen;
-    if (runner.contains(remoteGreen, localGreen) === 0) return localGreen;
-    return remoteGreen;
-  }
-  return remoteGreen ?? localGreen ?? null;
-};
+export const resolveGreenTip = (runner) => fetchGreenRef(runner);
 
 const consumedChangesetsAt = (runner, ref) => {
   const result = runner.sh('git', ['show', `${ref}:.changeset/pre.json`]);
@@ -253,7 +223,6 @@ export const isPrPinnedToGreen = (runner, pr, green) => {
 };
 
 export function releaseDue({
-  common = null,
   now = new Date(),
   repo = REPO,
   runner = makeRunner(),
@@ -261,7 +230,7 @@ export function releaseDue({
   fetchNext(runner);
   const beta = published(runner);
   const pr = versionPr(runner, repo);
-  const green = resolveGreenTip(runner, common);
+  const green = resolveGreenTip(runner);
   const lastAuto = latestAutoRelease(runner, repo);
   const prSummary = pr
     ? { headRefOid: pr.headRefOid, number: pr.number, url: pr.url }
@@ -368,7 +337,7 @@ const wake = () => {
   const runner = makeRunner();
   const common = commonDir(runner);
   const events = readLocalCiEvents(common);
-  const decision = releaseDue({ common, runner });
+  const decision = releaseDue({ runner });
   if (decision.due) {
     const since = Date.now() - WAKE_GAP_MS;
     if (
@@ -424,220 +393,47 @@ const wake = () => {
 
 const due = () => {
   const runner = makeRunner();
-  const result = releaseDue({ common: commonDir(runner), runner });
+  const result = releaseDue({ runner });
   console.info(JSON.stringify(result, null, 2));
   return 0;
 };
 
-const causeOf = (runner, cause, version) => {
-  if (cause === 'none') return 'older than the history or outside it';
-  const status = runner.contains(cause, tagRef(version));
-  if (status === 0) return `in ${tagOf(version)}, so users have this bug`;
-  if (status === 1) return 'in no published beta, so no user has this bug';
-  return 'a commit this clone lacks';
-};
-
-const pending = () => {
+const trigger = (args) => {
   const runner = makeRunner();
-  const { version } = published(runner);
-  fetchTag(runner, version);
-  const consumed = new Set(
-    JSON.parse(
-      readFileSync(join(runner.cwd, '.changeset', 'pre.json'), 'utf-8')
-    ).changesets
-  );
-  const names = readdirSync(join(runner.cwd, '.changeset'))
-    .filter(
-      (name) =>
-        name.endsWith('.md') &&
-        name !== 'README.md' &&
-        !consumed.has(name.slice(0, -'.md'.length))
-    )
-    .toSorted();
-  console.info(
-    `${names.length} changesets wait for the beta after ${tagOf(version)}.`
-  );
-  for (const name of names) {
-    const path = `.changeset/${name}`;
-    const [, front = '', body = ''] =
-      /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/u.exec(
-        readFileSync(join(runner.cwd, path), 'utf-8')
-      ) ?? [];
-    console.info(`\n${path} (${front.split('\n').join(', ')})`);
-    for (const line of body.trim().split('\n')) console.info(`  ${line}`);
-    const [sha, subject] = runner
-      .sh('git', [
-        'log',
-        '--diff-filter=A',
-        '-n',
-        '1',
-        '--format=%H%x09%s',
-        '--',
-        path,
-      ])
-      .stdout.trim()
-      .split('\t');
-    if (!sha) {
-      console.info('  added by no commit yet');
-      continue;
-    }
-    console.info(`  added in ${sha.slice(0, 10)} ${subject}`);
-    for (const [, cause] of runner
-      .git('log', '-1', '--format=%B', sha)
-      .matchAll(/^Introduced-by: (\S+)$/gmu)) {
-      console.info(
-        `  introduced by ${cause}: ${causeOf(runner, cause, version)}`
-      );
-    }
+  const dry = args.includes('--dry');
+  const auto = args.includes('--auto');
+  const sync = args.includes('--sync');
+  const explicitManual = args.includes('--manual');
+  if (Number(auto) + Number(sync) + Number(explicitManual) > 1) {
+    return usage('pass at most one of --manual, --auto, or --sync');
   }
+  const mode = auto ? 'auto' : sync ? 'sync' : 'manual';
+  fetchNext(runner);
+  const green = fetchGreenRef(runner);
+  if (!green || runner.contains(green, 'origin/next') !== 0) {
+    console.error(`origin has no ${GREEN_REF} commit on next to release.`);
+    return 1;
+  }
+  if (dry) {
+    console.info(
+      `Would dispatch release.yml mode=${mode} for green tip ${green.slice(0, 10)}.`
+    );
+    return 0;
+  }
+  dispatchReleaseWorkflow(runner, mode);
+  console.info(
+    `Dispatched release.yml mode=${mode} for green tip ${green.slice(0, 10)}.`
+  );
   return 0;
 };
 
-const close = (args) => {
-  const runner = makeRunner();
-  const [version] = args;
-  if (!BETA.test(version ?? '')) {
-    return usage('close takes one beta version, such as 54.0.0-beta.3');
-  }
-  return (
-    spawnSync(
-      process.execPath,
-      [
-        join(here, 'close-released-issues.mjs'),
-        '--version',
-        version,
-        '--repo',
-        REPO,
-        ...(args.includes('--dry') ? ['--dry-run'] : []),
-      ],
-      { cwd: runner.cwd, stdio: 'inherit' }
-    ).status ?? 1
-  );
-};
-
-const waitFor = async (check, deadline) => {
-  for (;;) {
-    const value = check();
-    if (value) return value;
-    if (Date.now() + POLL_MS > deadline) return null;
-    await sleep(POLL_MS);
-  }
-};
-
-const ship = async (args) => {
-  const runner = makeRunner();
-  const dry = args.includes('--dry');
-  const force = args.includes('--force');
-  const explicitAuto = args.includes('--auto');
-  const explicitManual = args.includes('--manual');
-  if (explicitAuto && explicitManual) {
-    return usage('pass either --auto or --manual, not both');
-  }
-  const at = args.indexOf('--wait');
-  const minutes = at === -1 ? WAIT_MINUTES : Number(args[at + 1]);
-  if (!(minutes >= 0)) {
-    return usage('--wait takes a number of minutes, such as 0');
-  }
-  const deadline = Date.now() + minutes * 60_000;
-  fetchNext(runner);
-  let version = versionAt(runner, 'origin/next');
-  const mergedEarlier = !onNpm(runner, version);
-  const decision = mergedEarlier
-    ? null
-    : releaseDue({ common: commonDir(runner), runner });
-  if (mergedEarlier) {
-    console.info(
-      `An earlier run merged ${tagOf(version)}, which waits for npm.`
-    );
-  } else if (!decision.due && !force) {
-    console.info(`No beta is due: ${decision.why}.`);
-  } else {
-    const { green } = decision;
-    if (!green || runner.contains(green, 'origin/next') !== 0) {
-      console.error('Local CI has no green commit on next to release.');
-      return 1;
-    }
-    const greenVersion = versionAt(runner, green);
-    if (greenVersion !== decision.published.version) {
-      console.error(
-        `Local CI green commit ${green.slice(0, 10)} is at ${tagOf(greenVersion)}, not ${tagOf(decision.published.version)}.`
-      );
-      return 1;
-    }
-    const releaseMode = explicitAuto
-      ? 'auto'
-      : explicitManual || force
-        ? 'manual'
-        : 'auto';
-    let synced = false;
-    const pr = await waitFor(() => {
-      const open = versionPr(runner);
-      if (isPrPinnedToGreen(runner, open, green)) return open;
-      if (!dry && !synced) {
-        synced = true;
-        dispatchReleaseWorkflow(runner, 'sync');
-      }
-      return null;
-    }, deadline);
-    if (!pr) {
-      console.error(
-        `The version PR is not pinned to green tip ${green.slice(0, 10)} yet; run ship again.`
-      );
-      return WAITING;
-    }
-    version = versionAt(runner, pr.headRefOid);
-    if (dry) {
-      console.info(
-        `Would merge ${pr.url} to publish ${tagOf(version)} from green tip ${green.slice(0, 10)} (${releaseMode}).`
-      );
-      return 0;
-    }
-    runner.out('gh', [
-      'api',
-      '--method',
-      'PUT',
-      `repos/${REPO}/pulls/${pr.number}/merge`,
-      '-f',
-      'merge_method=merge',
-      '-f',
-      `sha=${pr.headRefOid}`,
-      '-f',
-      'commit_title=[Release] Version packages (beta)',
-      '-f',
-      `commit_message=Beta-Release: ${releaseMode}\nGreen-Tip: ${green}`,
-    ]);
-    runner.sh('gh', [
-      'api',
-      '--method',
-      'DELETE',
-      `repos/${REPO}/git/refs/heads/${VERSION_BRANCH}`,
-    ]);
-    console.info(
-      `Merged ${pr.url}, which publishes ${tagOf(version)} from green tip ${green.slice(0, 10)} (${releaseMode}).`
-    );
-  }
-  // Every run ends with the close, because a run that stopped while npm
-  // published the beta never closed its issues.
-  const shipped = await waitFor(
-    () => onNpm(runner, version) && fetchTag(runner, version),
-    deadline
-  );
-  if (!shipped) {
-    console.error(
-      `${tagOf(version)} is not on npm with its tag yet; run ship again.`
-    );
-    return WAITING;
-  }
-  return close([version, ...(dry ? ['--dry'] : [])]);
-};
-
-const COMMANDS = { close, due, pending, ship, wake };
+const COMMANDS = { due, trigger, wake };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [command, ...rest] = process.argv.slice(2);
   try {
     process.exitCode = COMMANDS[command]
-      ? await COMMANDS[command](rest)
+      ? COMMANDS[command](rest)
       : usage(command ? `unknown command ${command}` : 'name a command');
   } catch (error) {
     console.error(`beta-release ${command}: ${error.message}`);
