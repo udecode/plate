@@ -68,6 +68,7 @@ import {
   getSnapshot,
   createTransactionSpec,
   applyTransactionSpecToDocument,
+  ensureCoreStateHostsRegistered,
   initializeEditorSchemaSelection,
   initializeEditorSchemaDocument,
   initializeEditorSchemaSnapshot,
@@ -104,6 +105,7 @@ import {
 } from './core/selection-protocol';
 import type { InternalEditorUpdateOptions } from './core/update-policy';
 import { snapshotEditorJsonValue } from './core/value-codec';
+import { ensureTransactionViewRuntimeHostRegistered } from './editor-runtime-view';
 import type {
   AnyEditor,
   CreateEditorOptions,
@@ -673,6 +675,8 @@ const createEditorImplementation = <
   dormant: boolean,
   validated = false
 ): Editor<V, TPlugins> => {
+  ensureCoreStateHostsRegistered();
+  ensureTransactionViewRuntimeHostRegistered();
   const resolved = validated
     ? options
     : (readEditorOptions(options, EDITOR_OPTION_KEYS) as CreateEditorOptions<

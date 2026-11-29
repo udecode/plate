@@ -364,97 +364,103 @@ export {
   registerTransactionViewRuntimeHost,
 } from './transaction-view';
 
-registerViewStateHost({
-  getBaseCallRoot,
-});
-registerStateFieldRuntimeHost({
-  applyTransactionSpecDocumentChangeStep,
-});
-registerUniqueDirectoryHost({
-  applyTransactionSpecDocumentChangeStep,
-  getChangeValue,
-  getChildrenSource,
-  getEditorDocumentRoots,
-  getEditorProjectionSnapshotIndex,
-  getEditorRuntimeRootKeys,
-  noteKeyRead,
-  retainTransactionSnapshotIndex,
-  runtimeRootIndex,
-  withEditorDocumentProjection,
-  withEditorRootChildren,
-});
-registerDocumentRevisionsHost({
-  createEditorDocumentValue,
-  getEditorDocumentRoots,
-  getEditorProjectionSnapshotIndex,
-  getRecordingFrontierValue: (snapshot) =>
-    RECORDING_FRONTIERS.get(snapshot)?.value,
-  getStoredChildrenSource,
-  runtimeRootIndex,
-  withEditorRootChildren,
-});
-registerTransactionSpecHost({
-  applyDocumentChange,
-  applyDocumentChangeStep,
-  applyTransactionSpecDocumentChangeStep,
-  createEditorDocumentChangeBuilder,
-  createEditorDocumentValue,
-  getChangeValue,
-  getCurrentCaret,
-  getCurrentSelection,
-  getCurrentSelectionRoot,
-  getEditorDocumentRoots,
-  getReadProjectionLane,
-  getSnapshot,
-  getUpdateView,
-  keepSpecTypedMarks,
-  landSpecTypedMarks,
-  retainTransactionSnapshotIndex,
-  setCurrentCaret,
-  setCurrentSelection,
-  syncImplicitTargetToCurrentSelection,
-});
-registerSliceFitHost({
-  applyDocumentChangeStep,
-  getChangeValue,
-  getChildren,
-  getCurrentSelection,
-  getNodeKey,
-  getPathByNodeKey,
-  getRuntimeTargetRoot,
-  getSelectionNodeEntries,
-  getSetSite,
-  getStateView,
-  getTransactionView,
-  getUpdateView,
-  getRecordingFrontierValue: (snapshot) =>
-    RECORDING_FRONTIERS.get(snapshot)?.value,
-  peekImplicitTarget,
-  retainTransactionSnapshotIndex,
-  runAtOptionsTarget,
-  runWithMutationRoot,
-});
+let coreStateHostsRegistered = false;
 
-registerTransactionRunnerHost({
-  createEditorDocumentValue,
-  getActiveUpdateView,
-  getChildren,
-  getCurrentRootSnapshot,
-  getEditorDocumentRoots,
-  getEditorRootChildren,
-  getListenerSnapshot,
-  getSelectionMarks,
-  getSelectionOnlySnapshot,
-  getSnapshot,
-  getStateView,
-  getStoredChildrenSource,
-  getTransactionBeforeRootSnapshot,
-  getTransactionView,
-  getUpdateContext,
-  getUpdateView,
-  initializeEditorSchemaDocument,
-  readPointEdge,
-  resolveLiveCopyKey,
-  retainTransactionSnapshotIndex,
-  withActiveReadViewScope,
-});
+export const ensureCoreStateHostsRegistered = (): void => {
+  if (coreStateHostsRegistered) return;
+  coreStateHostsRegistered = true;
+
+  registerViewStateHost({
+    getBaseCallRoot,
+  });
+  registerStateFieldRuntimeHost({
+    applyTransactionSpecDocumentChangeStep,
+  });
+  registerUniqueDirectoryHost({
+    applyTransactionSpecDocumentChangeStep,
+    getChangeValue,
+    getChildrenSource,
+    getEditorDocumentRoots,
+    getEditorProjectionSnapshotIndex,
+    getEditorRuntimeRootKeys,
+    noteKeyRead,
+    retainTransactionSnapshotIndex,
+    runtimeRootIndex,
+    withEditorDocumentProjection,
+    withEditorRootChildren,
+  });
+  registerDocumentRevisionsHost({
+    createEditorDocumentValue,
+    getEditorDocumentRoots,
+    getEditorProjectionSnapshotIndex,
+    getRecordingFrontierValue: (snapshot) =>
+      RECORDING_FRONTIERS.get(snapshot)?.value,
+    getStoredChildrenSource,
+    runtimeRootIndex,
+    withEditorRootChildren,
+  });
+  registerTransactionSpecHost({
+    applyDocumentChange,
+    applyDocumentChangeStep,
+    applyTransactionSpecDocumentChangeStep,
+    createEditorDocumentChangeBuilder,
+    createEditorDocumentValue,
+    getChangeValue,
+    getCurrentCaret,
+    getCurrentSelection,
+    getCurrentSelectionRoot,
+    getEditorDocumentRoots,
+    getReadProjectionLane,
+    getSnapshot,
+    getUpdateView,
+    keepSpecTypedMarks,
+    landSpecTypedMarks,
+    retainTransactionSnapshotIndex,
+    setCurrentCaret,
+    setCurrentSelection,
+    syncImplicitTargetToCurrentSelection,
+  });
+  registerSliceFitHost({
+    applyDocumentChangeStep,
+    getChangeValue,
+    getChildren,
+    getCurrentSelection,
+    getNodeKey,
+    getPathByNodeKey,
+    getRuntimeTargetRoot,
+    getSelectionNodeEntries,
+    getSetSite,
+    getStateView,
+    getTransactionView,
+    getUpdateView,
+    getRecordingFrontierValue: (snapshot) =>
+      RECORDING_FRONTIERS.get(snapshot)?.value,
+    peekImplicitTarget,
+    retainTransactionSnapshotIndex,
+    runAtOptionsTarget,
+    runWithMutationRoot,
+  });
+  registerTransactionRunnerHost({
+    createEditorDocumentValue,
+    getActiveUpdateView,
+    getChildren,
+    getCurrentRootSnapshot,
+    getEditorDocumentRoots,
+    getEditorRootChildren,
+    getListenerSnapshot,
+    getSelectionMarks,
+    getSelectionOnlySnapshot,
+    getSnapshot,
+    getStateView,
+    getStoredChildrenSource,
+    getTransactionBeforeRootSnapshot,
+    getTransactionView,
+    getUpdateContext,
+    getUpdateView,
+    initializeEditorSchemaDocument,
+    readPointEdge,
+    resolveLiveCopyKey,
+    retainTransactionSnapshotIndex,
+    withActiveReadViewScope,
+  });
+};

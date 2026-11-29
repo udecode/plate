@@ -2915,7 +2915,14 @@ export const buildPluginRootTransaction = (
   );
 };
 
-registerTransactionViewRuntimeHost({
-  createEditorViewRuntime,
-  getViewPresentation,
-});
+let transactionViewRuntimeHostRegistered = false;
+
+export const ensureTransactionViewRuntimeHostRegistered = (): void => {
+  if (transactionViewRuntimeHostRegistered) return;
+  transactionViewRuntimeHostRegistered = true;
+
+  registerTransactionViewRuntimeHost({
+    createEditorViewRuntime,
+    getViewPresentation,
+  });
+};
