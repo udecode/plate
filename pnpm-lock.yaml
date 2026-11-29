@@ -724,9 +724,6 @@ importers:
       fractional-indexing:
         specifier: 3.2.0
         version: 3.2.0
-      html-entities:
-        specifier: ^2.6.0
-        version: 2.6.0
       is-hotkey:
         specifier: ^0.2.0
         version: 0.2.0

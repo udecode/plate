@@ -549,7 +549,6 @@
     "csstype": "3.2.3",
     "dequal": "2.0.3",
     "fractional-indexing": "3.2.0",
-    "html-entities": "^2.6.0",
     "is-hotkey": "^0.2.0",
     "lodash": "^4.17.23",
     "mdast-util-math": "3.0.0",
