@@ -1,9 +1,11 @@
 import { getDefined } from '../../../internal/get-defined';
 import { readNamedRootChildren } from '../../../internal/root-location';
 import {
+  deriveValue,
   getRecordSetVersion,
   getValueRecords,
   readRecord,
+  showValueRecords,
   withValueRecords,
 } from '../../record-store';
 import { countCoreWork } from '../../work';
@@ -2548,15 +2550,13 @@ const tryScopeBaseForV4Rebase = (
     hasNamed = true;
   }
 
-  let scopedBase: JsonEditorValue = {
-    children: scopedRootChildren.get('main') ?? [],
-    ...(hasNamed ? { roots: namedRoots } : {}),
-  };
-  const baseRecords = getValueRecords(base);
-
-  if (Object.keys(baseRecords).length > 0) {
-    scopedBase = withValueRecords(scopedBase, baseRecords);
-  }
+  const scopedBase = withValueRecords(
+    {
+      children: scopedRootChildren.get('main') ?? [],
+      ...(hasNamed ? { roots: namedRoots } : {}),
+    },
+    getValueRecords(base)
+  );
 
   return {
     aSteps: shiftStepsRootIndices(aSteps, shifts, -1),
@@ -2568,6 +2568,7 @@ const tryScopeBaseForV4Rebase = (
 
 const spliceScopedAfterIntoBase = (
   base: JsonEditorValue,
+  scopedBase: JsonEditorValue,
   scopedAfter: JsonEditorValue,
   plans: ReadonlyMap<string, ScopedRootPlan>
 ): JsonEditorValue | null => {
@@ -2643,15 +2644,17 @@ const spliceScopedAfterIntoBase = (
     nextRoots[root] = spliced;
   }
 
-  let result: JsonEditorValue = {
-    ...base,
+  const result = deriveValue(base, {
     children: nextMain,
     ...(nextRoots !== undefined ? { roots: nextRoots } : {}),
-  };
+  });
   const afterRecords = getValueRecords(scopedAfter);
 
-  if (afterRecords !== getValueRecords(base)) {
-    result = withValueRecords(result, afterRecords);
+  if (afterRecords !== getValueRecords(scopedBase)) {
+    return showValueRecords(result, afterRecords);
+  }
+  if (Object.hasOwn(base, 'records') && base.records !== undefined) {
+    result.records = base.records;
   }
 
   return result;
@@ -2769,8 +2772,12 @@ export const rebaseV4Changes = (
     finalB = shiftStepsRootIndices(finalB, shifts, 1);
     if (!skipAfter) {
       workAfter =
-        spliceScopedAfterIntoBase(base, workAfter, scoped.plans) ??
-        applyV4Steps(applyV4Steps(base, aSteps), finalB);
+        spliceScopedAfterIntoBase(
+          base,
+          scoped.scopedBase,
+          workAfter,
+          scoped.plans
+        ) ?? applyV4Steps(applyV4Steps(base, aSteps), finalB);
     }
   }
 
