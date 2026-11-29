@@ -5,7 +5,7 @@ import {
   RangeApi,
   type Selection,
   SelectionApi,
-} from 'plitejs';
+} from '../../../facade';
 
 export const isPlainTextPasteTarget = (
   state: EditorStateView,
