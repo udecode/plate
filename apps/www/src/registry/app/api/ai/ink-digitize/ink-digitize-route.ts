@@ -489,11 +489,13 @@ const normalizeProviderEdit = (
 
 export const runInkDigitize = async (
   input: InkDigitizeRequest,
-  model: LanguageModel
+  model: LanguageModel,
+  options?: Readonly<{ abortSignal?: AbortSignal }>
 ): Promise<
   { ok: true; reading: InkDigitizeReading } | { error: string; ok: false }
 > => {
   const { output } = await generateText({
+    ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),
     instructions: SYSTEM_PROMPT,
     messages: buildInkDigitizeMessages(input),
     model,

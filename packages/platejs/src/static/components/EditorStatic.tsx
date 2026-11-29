@@ -36,6 +36,7 @@ import {
   getStaticDocumentView,
   getStaticRootView,
 } from '../internal/staticDocumentView';
+import { readStaticPendingMediaAttributes } from '../internal/staticPendingMedia.internal';
 import { getStaticPresentationPeers } from '../internal/staticPresentation';
 import { pipeRenderElementStatic } from '../pipeRenderElementStatic.internal';
 import { pipeRenderLeafStatic } from '../pluginRenderLeafStatic.internal';
@@ -434,10 +435,15 @@ function BaseElementStatic({
   const renderElement = pipeRenderElementStatic(editor);
   const schema = readSchema(editor);
 
+  const pendingMediaAttributes = readStaticPendingMediaAttributes(
+    editor,
+    element
+  );
   const attributes: RenderElementProps['attributes'] = {
     'data-editor-node': 'element',
     'data-editor-path': path.join(','),
     ...staticRootAttributes(rootStack.at(-1) ?? MAIN_ROOT_KEY),
+    ...pendingMediaAttributes,
   };
 
   const renderChildren = (range: { from?: number; to?: number } = {}) => (

@@ -269,8 +269,28 @@ export async function POST(req: NextRequest) {
         ])
       );
       const hasTools = Object.keys(tools).length > 0;
+      const sanitizedMessages = validated.data.flatMap((message) => {
+        if (message.role !== 'assistant') return [message];
+
+        const parts = message.parts.filter((part) => {
+          if (
+            typeof part === 'object' &&
+            part !== null &&
+            'toolCallId' in part &&
+            'state' in part &&
+            (part.state === 'input-streaming' ||
+              part.state === 'input-available')
+          ) {
+            return false;
+          }
+
+          return true;
+        });
+
+        return parts.length > 0 ? [{ ...message, parts }] : [];
+      });
       const modelMessages = await convertToModelMessages(
-        validated.data,
+        sanitizedMessages,
         hasTools ? { tools } : undefined
       );
 

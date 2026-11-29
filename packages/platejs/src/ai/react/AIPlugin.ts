@@ -322,7 +322,7 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
        * synchronously marking `status: 'streaming'` before the first chunk arrives.
        */
       start: (options: AIPluginStartOptions): AIDraftSnapshot => {
-        disposeSession();
+        discardActiveSession();
 
         const nextSession = createAIDraftSession(commandEditor, {
           ...options,

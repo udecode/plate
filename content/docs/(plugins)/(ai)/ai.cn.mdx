@@ -350,6 +350,191 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
 
 当多个编辑器注册到同一个 `(modelContext, prefix)` 时，`registerEditorTools` 会将它们复用到同一个分发器，并按 `editorId` 路由调用。共享前缀的编辑器必须使用一致的 `exposedTo`、`comments` 和 `debug` 选项，否则应使用不同的 `prefix`。
 
+## 框架集成示例
+
+`platejs/ai` 导出的 JSON Schema 工具定义（`getEditorTools`）和无头串行执行器（`createEditorAgent`）不依赖任何模型 SDK。按应用所使用的框架复制对应适配器即可。
+
+### 使用 `@ai-sdk/workflow` 实现持久化流
+
+当多步 Agent 会话需要在刷新页面后继续恢复时，将 `agent-chat.tsx` 中的 `DefaultChatTransport` 替换为 `WorkflowChatTransport`：
+
+```tsx
+import { useChat } from '@ai-sdk/react';
+import { WorkflowChatTransport } from '@ai-sdk/workflow';
+import { lastAssistantMessageIsCompleteWithToolCalls } from 'ai';
+import { useEditorAgent } from 'platejs/ai/react';
+import * as React from 'react';
+
+export function DurableAgentChat() {
+  const agent = useEditorAgent({ authorId: 'ai', filter: 'allow-all' });
+  const [transport] = React.useState(
+    () =>
+      new WorkflowChatTransport({
+        api: '/api/ai/workflow',
+        body: () => ({ tools: agent.tools }),
+      })
+  );
+
+  const chat = useChat({
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
+    transport,
+    onToolCall: async ({ toolCall }) => {
+      const output = await agent.execute(toolCall.toolName, toolCall.input);
+
+      void chat.addToolOutput({
+        output,
+        tool: toolCall.toolName,
+        toolCallId: toolCall.toolCallId,
+      });
+    },
+  });
+
+  return null;
+}
+```
+
+### Mastra
+
+将 `agent.tools` 包装为 Mastra 工具，并转发到 `agent.execute`：
+
+```ts
+import { createTool } from '@mastra/core/tools';
+import { jsonSchema } from 'ai';
+import { createEditorAgent } from 'platejs/ai';
+
+export function createMastraEditorTools(editor: Parameters<typeof createEditorAgent>[0]) {
+  const agent = createEditorAgent(editor, {
+    authorId: 'mastra-agent',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  return Object.fromEntries(
+    agent.tools.map((def) => [
+      def.name,
+      createTool({
+        description: def.description,
+        id: def.name,
+        inputSchema: jsonSchema(def.inputSchema),
+        execute: async ({ context }) => agent.execute(def.name, context),
+      }),
+    ])
+  );
+}
+```
+
+### `libfx`
+
+使用 `createEditorAgent` 将无头工具定义直接注册到 `libfx` 运行时：
+
+```ts
+import { createEditorAgent } from 'platejs/ai';
+
+export function bindLibfxEditorTools(
+  editor: Parameters<typeof createEditorAgent>[0],
+  register: (tool: {
+    description: string;
+    execute: (input: unknown) => Promise<unknown>;
+    inputSchema: Readonly<Record<string, unknown>>;
+    name: string;
+  }) => void
+) {
+  const agent = createEditorAgent(editor, {
+    authorId: 'libfx-agent',
+    filter: 'allow-all',
+  });
+
+  for (const def of agent.tools) {
+    register({
+      description: def.description,
+      inputSchema: def.inputSchema,
+      name: def.name,
+      execute: (input) => agent.execute(def.name, input),
+    });
+  }
+
+  return () => agent.dispose();
+}
+```
+
+### Eve MCP
+
+通过 `registerEditorTools` 将编辑器工具暴露给 WebMCP 或 Eve MCP 客户端：
+
+```ts
+import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+
+export function mountEveMcpEditor(
+  editor: Parameters<typeof createEditorAgent>[0],
+  modelContext: Parameters<typeof registerEditorTools>[1]['modelContext']
+) {
+  const agent = createEditorAgent(editor, {
+    authorId: 'eve-mcp',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  const unregister = registerEditorTools(agent, {
+    allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
+    modelContext,
+  });
+
+  return () => {
+    unregister();
+    agent.dispose();
+  };
+}
+```
+
+### CopilotKit v2
+
+将 `useEditorAgent` 返回的工具绑定到 CopilotKit v2 的前端工具 Hook：
+
+```tsx
+import { useFrontendTool } from '@copilotkit/react-core/v2';
+import { useEditorAgent } from 'platejs/ai/react';
+
+export function CopilotKitEditorTools() {
+  const agent = useEditorAgent({
+    authorId: 'copilotkit',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  for (const def of agent.tools) {
+    useFrontendTool({
+      description: def.description,
+      name: def.name,
+      parameters: def.inputSchema,
+      handler: (args) => agent.execute(def.name, args),
+    });
+  }
+
+  return null;
+}
+```
+
+### assistant-ui
+
+结合 `getEditorTools` 与 `useEditorAgent` 为 assistant-ui 构建工具组件：
+
+```tsx
+import { makeAssistantTool } from '@assistant-ui/react';
+import { jsonSchema } from 'ai';
+import { type EditorAgent, getEditorTools } from 'platejs/ai';
+
+export function createAssistantUIEditorTools(agent: EditorAgent) {
+  return getEditorTools({ comments: true }).map((def) =>
+    makeAssistantTool({
+      description: def.description,
+      parameters: jsonSchema(def.inputSchema),
+      toolName: def.name,
+      execute: (args) => agent.execute(def.name, args),
+    })
+  );
+}
+```
+
 ## 键盘快捷键
 
 <KeyTable>

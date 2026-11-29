@@ -51,7 +51,9 @@ export async function POST(req: NextRequest) {
   );
 
   try {
-    const result = await runInkDigitize(parsed.data, model);
+    const result = await runInkDigitize(parsed.data, model, {
+      abortSignal: req.signal,
+    });
 
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: 422 });

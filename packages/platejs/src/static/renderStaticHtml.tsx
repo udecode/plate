@@ -9,6 +9,7 @@ import {
   type EditorStaticProps,
 } from './components/EditorStatic';
 import { loadStaticRenderer } from './internal/loadStaticRenderer';
+import { recordStaticPendingMedia } from './internal/staticPendingMedia.internal';
 import { bindStaticPresentation } from './internal/staticPresentation';
 
 export type StaticHtmlDiagnostic =
@@ -107,6 +108,10 @@ export const renderStaticHtml = async <
   const renderEditor = projectEditorView(editor, {
     document: projected.document,
   }) as unknown as Editor;
+
+  if (projection === 'proposed') {
+    recordStaticPendingMedia(editor, document, renderEditor);
+  }
 
   const missing = bindStaticPresentation(renderEditor, {
     plugins: presentation,

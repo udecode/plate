@@ -34,6 +34,7 @@ import {
   aiVisibilityFilter,
   getAIConfig,
   isAIVisiblePath,
+  pruneAIHidden,
 } from '@/registry/components/editor/ai-config';
 import { Bubble, BubbleContent } from '@/registry/components/editor/bubble';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
@@ -238,6 +239,30 @@ export function AgentChat({
   });
   const { getClient } = useWebMCPTools(agent, { allow: allowEditorTool });
   const [input, setInput] = React.useState('');
+  const toolAbortRef = React.useRef<AbortController | null>(null);
+  const stoppedRef = React.useRef(false);
+  const unmountedRef = React.useRef(false);
+  const resetToolAbort = () => {
+    stoppedRef.current = false;
+    toolAbortRef.current?.abort();
+    const next = new AbortController();
+
+    toolAbortRef.current = next;
+
+    return next;
+  };
+
+  React.useEffect(() => {
+    unmountedRef.current = false;
+
+    return () => {
+      unmountedRef.current = true;
+      stoppedRef.current = true;
+      toolAbortRef.current?.abort();
+      toolAbortRef.current = null;
+    };
+  }, []);
+
   const [transport] = React.useState(
     () =>
       new DefaultChatTransport<UIMessage>({
@@ -268,14 +293,48 @@ export function AgentChat({
   );
   const chat = useChat({
     transport,
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
+    sendAutomaticallyWhen: (options) =>
+      !stoppedRef.current &&
+      lastAssistantMessageIsCompleteWithToolCalls(options),
     onToolCall: async ({ toolCall }) => {
+      const controller = toolAbortRef.current;
+      const settleAborted = () => {
+        if (unmountedRef.current) return;
+
+        void chat.addToolOutput({
+          errorText: 'Stopped by user.',
+          state: 'output-error',
+          tool: toolCall.toolName,
+          toolCallId: toolCall.toolCallId,
+        });
+      };
+
+      if (!controller || controller.signal.aborted) {
+        settleAborted();
+
+        return;
+      }
+
       try {
         const client = await getClient();
+
+        if (controller.signal.aborted) {
+          settleAborted();
+
+          return;
+        }
+
         const result = await client.callTool({
           arguments: isRecord(toolCall.input) ? toolCall.input : {},
           name: toolCall.toolName,
+          options: { signal: controller.signal },
         });
+
+        if (controller.signal.aborted) {
+          settleAborted();
+
+          return;
+        }
 
         void chat.addToolOutput({
           output: result.structuredContent ?? result.content,
@@ -283,6 +342,12 @@ export function AgentChat({
           toolCallId: toolCall.toolCallId,
         });
       } catch (error) {
+        if (controller.signal.aborted) {
+          settleAborted();
+
+          return;
+        }
+
         void chat.addToolOutput({
           errorText:
             error instanceof Error ? error.message : 'The tool call failed.',
@@ -294,20 +359,27 @@ export function AgentChat({
     },
   });
   const mentionItems = useEditorSelector(
-    (editor) =>
-      editor.read.children().flatMap((node, index) => {
+    (editor) => {
+      const root = editor.read.view.root();
+
+      return editor.read.children().flatMap((node, index) => {
         if (!ElementApi.isElement(node) || !isAIVisiblePath(editor, [index])) {
           return [];
         }
 
-        const label = NodeApi.string(node).trim().slice(0, 48);
+        const pruned = pruneAIHidden(node, [index], root);
+
+        if (!pruned) return [];
+
+        const label = NodeApi.string(pruned).trim().slice(0, 48);
         const ref =
           typeof node.id === 'string'
             ? node.id
             : String(editor.key(node) ?? '');
 
         return label && ref ? [{ label, ref }] : [];
-      }),
+      });
+    },
     {
       equalityFn: (left, right) =>
         left.length === right.length &&
@@ -393,6 +465,7 @@ export function AgentChat({
           </p>
           <Button
             onClick={() => {
+              resetToolAbort();
               void chat.regenerate();
             }}
             size="sm"
@@ -412,6 +485,7 @@ export function AgentChat({
           const text = input;
 
           setInput('');
+          resetToolAbort();
           void chat.sendMessage({ text });
         }}
       >
@@ -429,6 +503,8 @@ export function AgentChat({
                 aria-label="Stop"
                 className="ml-auto rounded-full"
                 onClick={() => {
+                  stoppedRef.current = true;
+                  toolAbortRef.current?.abort();
                   void chat.stop();
                 }}
                 size="icon-sm"

@@ -350,6 +350,7 @@ const buildInlineRequest = (
 const REFUSAL_MESSAGES: Record<string, string> = {
   'authored-not-installed': 'AI suggestions need the suggestion plugin.',
   'block-locked': 'The AI tried to change a locked block.',
+  'hidden-content': 'AI cannot edit blocks that contain hidden content.',
   'read-only': 'The editor is read-only.',
   'remote-media-denied':
     'The AI output linked remote media, so it was removed.',
@@ -668,20 +669,23 @@ export function useInlineAIChat(): InlineAIChat {
   }, [readOnly]);
 
   // Unmounting or replacing the editor root retires any in-flight request.
-  React.useEffect(
-    () => () => {
-      clearPreviewTimer(runRef.current);
-      runRef.current?.comments.abort();
+  React.useEffect(() => {
+    const retiredEditor = editor;
+
+    return () => {
+      const retiredRun = runRef.current;
+
+      clearPreviewTimer(retiredRun);
+      retiredRun?.comments.abort();
       void chatRef.current.stop();
 
-      const ai = editorRef.current.plugin(AIPlugin);
+      const ai = (retiredRun?.editor ?? retiredEditor).plugin(AIPlugin);
 
       if (ai.installed && ai.store.get('status') === 'streaming') {
         ai.api.reset();
       }
-    },
-    [editor]
-  );
+    };
+  }, [editor]);
 
   const submit: InlineAIChat['submit'] = (prompt, options) => {
     const text = prompt.trim();
@@ -698,6 +702,10 @@ export function useInlineAIChat(): InlineAIChat {
       clearPreviewTimer(previous);
       previous.comments.abort();
       void chat.stop();
+    }
+
+    if (ai.store.get('status') === 'reviewing') {
+      ai.api.discard();
     }
 
     const request = buildInlineRequest(targetEditor, text, options?.intent);

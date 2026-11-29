@@ -17,17 +17,42 @@ export const InertRemoteMediaPlugin = definePlugin('inertRemoteMedia', {});
 export const isInertRemoteMediaEditor = (editor: Editor | undefined): boolean =>
   Boolean(editor?.plugin(InertRemoteMediaPlugin).installed);
 
+const REMOTE_URL_SCHEME_RE = /^(?:https?:|[/\\]{2})/i;
+const REMOTE_URL_BASE = 'https://editor.invalid';
+
+const stripControlChars = (input: string): string => {
+  let result = '';
+
+  for (let index = 0; index < input.length; index += 1) {
+    const code = input.charCodeAt(index);
+
+    if (code > 0x1f && code !== 0x7f) {
+      result += input[index];
+    }
+  }
+
+  return result;
+};
+
 /** Whether `url` makes the browser fetch from another origin. */
 export const isRemoteMediaUrl = (url: unknown): url is string => {
   if (typeof url !== 'string') return false;
 
-  const trimmed = url.trim().toLowerCase();
+  const cleaned = stripControlChars(url).trim();
 
-  return (
-    trimmed.startsWith('http:') ||
-    trimmed.startsWith('https:') ||
-    trimmed.startsWith('//')
-  );
+  if (!cleaned) return false;
+  if (REMOTE_URL_SCHEME_RE.test(cleaned)) return true;
+
+  try {
+    const parsed = new URL(cleaned, REMOTE_URL_BASE);
+
+    return (
+      parsed.origin !== REMOTE_URL_BASE &&
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+    );
+  } catch {
+    return false;
+  }
 };
 
 const tokensOf = (value: unknown): string[] =>

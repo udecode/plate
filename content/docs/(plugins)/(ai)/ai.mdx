@@ -350,6 +350,191 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
 
 When multiple editors register against the same `(modelContext, prefix)` pair, `registerEditorTools` multiplexes them behind one dispatcher and routes calls by `editorId`. Multiplexed editors under one prefix must share matching `exposedTo`, `comments`, and `debug` options, or use distinct `prefix` values.
 
+## Framework recipes
+
+`platejs/ai` exposes JSON Schema tool definitions (`getEditorTools`) and a headless serial executor (`createEditorAgent`) with no model-SDK dependency. Copy the adapter you use in your application.
+
+### Durable streams with `@ai-sdk/workflow`
+
+Swap `DefaultChatTransport` in `agent-chat.tsx` for `WorkflowChatTransport` when a multi-step agent turn must survive page reloads:
+
+```tsx
+import { useChat } from '@ai-sdk/react';
+import { WorkflowChatTransport } from '@ai-sdk/workflow';
+import { lastAssistantMessageIsCompleteWithToolCalls } from 'ai';
+import { useEditorAgent } from 'platejs/ai/react';
+import * as React from 'react';
+
+export function DurableAgentChat() {
+  const agent = useEditorAgent({ authorId: 'ai', filter: 'allow-all' });
+  const [transport] = React.useState(
+    () =>
+      new WorkflowChatTransport({
+        api: '/api/ai/workflow',
+        body: () => ({ tools: agent.tools }),
+      })
+  );
+
+  const chat = useChat({
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
+    transport,
+    onToolCall: async ({ toolCall }) => {
+      const output = await agent.execute(toolCall.toolName, toolCall.input);
+
+      void chat.addToolOutput({
+        output,
+        tool: toolCall.toolName,
+        toolCallId: toolCall.toolCallId,
+      });
+    },
+  });
+
+  return null;
+}
+```
+
+### Mastra
+
+Wrap `agent.tools` into Mastra tools that forward each call to `agent.execute`:
+
+```ts
+import { createTool } from '@mastra/core/tools';
+import { jsonSchema } from 'ai';
+import { createEditorAgent } from 'platejs/ai';
+
+export function createMastraEditorTools(editor: Parameters<typeof createEditorAgent>[0]) {
+  const agent = createEditorAgent(editor, {
+    authorId: 'mastra-agent',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  return Object.fromEntries(
+    agent.tools.map((def) => [
+      def.name,
+      createTool({
+        description: def.description,
+        id: def.name,
+        inputSchema: jsonSchema(def.inputSchema),
+        execute: async ({ context }) => agent.execute(def.name, context),
+      }),
+    ])
+  );
+}
+```
+
+### `libfx`
+
+Register each headless tool descriptor directly in a `libfx` runtime using `createEditorAgent`:
+
+```ts
+import { createEditorAgent } from 'platejs/ai';
+
+export function bindLibfxEditorTools(
+  editor: Parameters<typeof createEditorAgent>[0],
+  register: (tool: {
+    description: string;
+    execute: (input: unknown) => Promise<unknown>;
+    inputSchema: Readonly<Record<string, unknown>>;
+    name: string;
+  }) => void
+) {
+  const agent = createEditorAgent(editor, {
+    authorId: 'libfx-agent',
+    filter: 'allow-all',
+  });
+
+  for (const def of agent.tools) {
+    register({
+      description: def.description,
+      inputSchema: def.inputSchema,
+      name: def.name,
+      execute: (input) => agent.execute(def.name, input),
+    });
+  }
+
+  return () => agent.dispose();
+}
+```
+
+### Eve MCP
+
+Expose an editor over WebMCP or forward its tools into an Eve MCP client using `registerEditorTools`:
+
+```ts
+import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+
+export function mountEveMcpEditor(
+  editor: Parameters<typeof createEditorAgent>[0],
+  modelContext: Parameters<typeof registerEditorTools>[1]['modelContext']
+) {
+  const agent = createEditorAgent(editor, {
+    authorId: 'eve-mcp',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  const unregister = registerEditorTools(agent, {
+    allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
+    modelContext,
+  });
+
+  return () => {
+    unregister();
+    agent.dispose();
+  };
+}
+```
+
+### CopilotKit v2
+
+Bind each tool from `useEditorAgent` into CopilotKit v2's frontend tool hook:
+
+```tsx
+import { useFrontendTool } from '@copilotkit/react-core/v2';
+import { useEditorAgent } from 'platejs/ai/react';
+
+export function CopilotKitEditorTools() {
+  const agent = useEditorAgent({
+    authorId: 'copilotkit',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  for (const def of agent.tools) {
+    useFrontendTool({
+      description: def.description,
+      name: def.name,
+      parameters: def.inputSchema,
+      handler: (args) => agent.execute(def.name, args),
+    });
+  }
+
+  return null;
+}
+```
+
+### assistant-ui
+
+Create assistant-ui tool components from `getEditorTools` and execute them through `useEditorAgent`:
+
+```tsx
+import { makeAssistantTool } from '@assistant-ui/react';
+import { jsonSchema } from 'ai';
+import { type EditorAgent, getEditorTools } from 'platejs/ai';
+
+export function createAssistantUIEditorTools(agent: EditorAgent) {
+  return getEditorTools({ comments: true }).map((def) =>
+    makeAssistantTool({
+      description: def.description,
+      parameters: jsonSchema(def.inputSchema),
+      toolName: def.name,
+      execute: (args) => agent.execute(def.name, args),
+    })
+  );
+}
+```
+
 ## Keyboard shortcuts
 
 <KeyTable>

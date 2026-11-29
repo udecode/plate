@@ -80,7 +80,7 @@ export default createPlatePackageConfig({
       entry: 'dist/ai/index.js',
       forbiddenPackages: [
         'ai',
-        '@ai-sdk/react',
+        '@ai-sdk',
         'fastest-levenshtein',
         'react',
         'react-dom',
@@ -88,7 +88,7 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/ai/react/index.js',
-      forbiddenPackages: ['ai', '@ai-sdk/react', 'fastest-levenshtein'],
+      forbiddenPackages: ['ai', '@ai-sdk', 'fastest-levenshtein'],
     },
     { entry: 'dist/math/index.js', forbiddenPackages: ['katex'] },
     { entry: 'dist/math/react/index.js', forbiddenPackages: ['katex'] },

@@ -2,6 +2,35 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-29-ai-agent-and-webmcp",
+      "href": "/registry/changelog/2026-11-29-ai-agent-and-webmcp.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Rebuild inline AI, add AgentChat and WebMCP bridge, and guard pending remote media",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "ai",
+        "ai-menu",
+        "ai-toolbar-button",
+        "ai-config",
+        "use-chat",
+        "agent-chat",
+        "webmcp",
+        "inert-remote-media",
+        "ai-api",
+        "copilot-api"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-board-handles-locks-and-toolbar",
       "href": "/registry/changelog/2026-11-29-board-handles-locks-and-toolbar.json",
       "status": "draft",

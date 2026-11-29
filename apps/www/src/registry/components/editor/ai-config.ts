@@ -92,19 +92,29 @@ export const pruneAIHidden = (
 ): Element | null => {
   if (!isBlockVisible(node, path, root)) return null;
 
+  let hadElementChildren = false;
+  let hadTextChildren = false;
   const children: Descendant[] = [];
 
   node.children.forEach((child, index) => {
     if (!ElementApi.isElement(child)) {
+      hadTextChildren = true;
       children.push(child);
 
       return;
     }
 
+    hadElementChildren = true;
     const pruned = pruneAIHidden(child, [...path, index], root);
 
     if (pruned) children.push(pruned);
   });
+
+  if (children.length === 0 && node.children.length > 0) {
+    if (hadElementChildren && !hadTextChildren) return null;
+
+    return { ...node, children: [{ text: '' }] };
+  }
 
   return { ...node, children };
 };
@@ -135,35 +145,56 @@ export const serializeAIVisibleMarkdown = (
   if (children.length === 0) return '';
 
   const value = editor.read.value();
-  const referencedRoots = new Set<string>();
-  const collectChildRoots = (node: Descendant) => {
-    if (!ElementApi.isElement(node)) return;
-
-    const { childRoots } = node as { childRoots?: Record<string, unknown> };
-
-    if (childRoots && typeof childRoots === 'object') {
-      for (const rootId of Object.values(childRoots)) {
-        if (typeof rootId === 'string') referencedRoots.add(rootId);
-      }
-    }
-
-    for (const child of node.children) collectChildRoots(child);
-  };
-
-  for (const child of children) collectChildRoots(child);
-
   let roots: Record<string, Element[]> | undefined;
 
-  if (referencedRoots.size > 0 && value.roots) {
-    for (const rootId of referencedRoots) {
-      if (!Object.hasOwn(value.roots, rootId)) continue;
+  if (value.roots) {
+    const queue: string[] = [];
+    const visited = new Set<string>();
+    const collectChildRoots = (items: readonly Descendant[]) => {
+      for (const item of items) {
+        if (!ElementApi.isElement(item)) continue;
+
+        const { childRoots } = item as { childRoots?: Record<string, unknown> };
+
+        if (childRoots && typeof childRoots === 'object') {
+          for (const rootId of Object.values(childRoots)) {
+            if (typeof rootId === 'string' && !visited.has(rootId)) {
+              visited.add(rootId);
+              queue.push(rootId);
+            }
+          }
+        }
+
+        collectChildRoots(item.children);
+      }
+    };
+
+    collectChildRoots(children);
+
+    while (queue.length > 0) {
+      const rootId = queue.shift();
+
+      if (!rootId || !Object.hasOwn(value.roots, rootId)) continue;
 
       const rootNodes = value.roots[rootId];
 
-      if (rootNodes) {
-        roots ??= {};
-        roots[rootId] = [...rootNodes];
+      if (!rootNodes) continue;
+
+      const filteredRootNodes: Element[] = [];
+
+      for (let index = 0; index < rootNodes.length; index += 1) {
+        const child = rootNodes[index];
+
+        if (!child || !ElementApi.isElement(child)) continue;
+
+        const pruned = pruneAIHidden(child, [index], rootId);
+
+        if (pruned) filteredRootNodes.push(pruned);
       }
+
+      roots ??= {};
+      roots[rootId] = filteredRootNodes;
+      collectChildRoots(filteredRootNodes);
     }
   }
 

@@ -5255,6 +5255,7 @@
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:ai",
         "source-hash:partition:authored",
+        "source-hash:partition:board",
         "source-hash:partition:comments",
         "source-hash:partition:core",
         "source-hash:partition:field",

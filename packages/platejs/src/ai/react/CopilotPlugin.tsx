@@ -344,10 +344,21 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
     }: CallCompletionOptions) => {
       const abortController = new AbortController();
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      const isAIActive = () => {
+        const ai = context.editor.plugin(AIPlugin);
+        const aiState = ai.installed ? ai.store.get() : undefined;
+
+        return (
+          aiState?.status === 'streaming' ||
+          aiState?.status === 'reviewing' ||
+          aiState?.open === true
+        );
+      };
       const isCurrent = () =>
         context.store.get('abortController') === abortController &&
         !abortController.signal.aborted &&
-        isWritable();
+        isWritable() &&
+        !isAIActive();
       const abortReader = () => {
         void reader?.cancel().catch(() => {});
       };
@@ -432,7 +443,10 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
 
           while (true) {
             const { done, value } = await reader.read();
-            if (!isCurrent()) return null;
+            if (!isCurrent()) {
+              await reader.cancel().catch(() => {});
+              return null;
+            }
 
             if (done) break;
 
@@ -532,6 +546,18 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
           completeOptions.onError?.(error);
         },
         onFinish: (sourcePrompt, completion) => {
+          const activeAI = context.editor.plugin(AIPlugin);
+          const activeAIState = activeAI.installed
+            ? activeAI.store.get()
+            : undefined;
+
+          if (
+            activeAIState?.status === 'streaming' ||
+            activeAIState?.status === 'reviewing' ||
+            activeAIState?.open === true
+          ) {
+            return;
+          }
           if (blockKey && hasNonWritableAt(commandEditor, blockKey)) return;
 
           context.update.setBlockSuggestion({

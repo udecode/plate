@@ -5,6 +5,7 @@ import {
   BaseParagraphPlugin,
   ContentSlice,
   createEditorView,
+  type Descendant,
   type Editor,
   type Element,
   ElementApi,
@@ -13,6 +14,7 @@ import {
   type Path,
   PLUGINS,
   type RootKey,
+  SelectionApi,
   type Value,
 } from '../../core';
 import {
@@ -22,6 +24,7 @@ import {
   subscribeEditorRefusals,
 } from '../../facade';
 import { BaseCommentsPlugin } from '../../features/comments';
+import { BaseTableCellPlugin } from '../../features/table';
 import { MarkdownPlugin } from '../../markdown';
 import {
   applyMinimalTextBlockEdits,
@@ -31,10 +34,12 @@ import {
   textEdits,
 } from './aiOutputLanding.internal';
 import {
+  buildFilteredSerializeDocument,
   findDisallowedRemoteMediaUrls,
   findDisallowedRemoteMediaUrlsInMarkdown,
   hasHiddenDescendant,
   isPathVisible,
+  isRangeVisible,
   pruneHiddenDescendants,
 } from './aiPolicy.internal';
 import { isAIPathNonWritable } from './lockedContext.internal';
@@ -675,6 +680,29 @@ const findBlockById = (
   return null;
 };
 
+const replaceNodeAtPath = (
+  nodes: readonly Descendant[],
+  path: Path,
+  replacement: Element
+): Descendant[] => {
+  const [index, ...rest] = path;
+
+  if (index === undefined || index < 0 || index >= nodes.length) {
+    return [...nodes];
+  }
+
+  return nodes.map((item, current) => {
+    if (current !== index) return item;
+    if (rest.length === 0) return replacement;
+    if (!ElementApi.isElement(item)) return item;
+
+    return {
+      ...item,
+      children: replaceNodeAtPath(item.children, rest, replacement),
+    };
+  });
+};
+
 const getProposedBlock = (
   editor: Editor,
   block: Element,
@@ -692,39 +720,46 @@ const getProposedBlock = (
 
   if (!capability) return pruned;
 
-  if (path.length > 1) {
-    const projected = capability.projectBlocks(
-      editor.read.value(),
-      'proposed',
-      getCompiledEditorSchema(editor),
-      root ?? 'main',
-      [path]
-    );
-
-    if (
-      projected.ok &&
-      projected.blocks.length > 0 &&
-      ElementApi.isElement(projected.blocks[0])
-    ) {
-      return pruneHiddenDescendants(filter, projected.blocks[0], path, root);
-    }
-
-    return pruned;
-  }
-
-  const { records } = editor.read.value();
-  const projected = capability.project(
-    records ? { children: [pruned], records } : { children: [pruned] },
+  const rawValue = editor.read.value();
+  const targetRoot = root ?? 'main';
+  const docForProjection =
+    filter === 'allow-all' || pruned === block
+      ? rawValue
+      : targetRoot === 'main'
+        ? {
+            ...rawValue,
+            children: replaceNodeAtPath(
+              rawValue.children,
+              path,
+              pruned
+            ) as typeof rawValue.children,
+          }
+        : rawValue.roots && Object.hasOwn(rawValue.roots, targetRoot)
+          ? {
+              ...rawValue,
+              roots: {
+                ...rawValue.roots,
+                [targetRoot]: replaceNodeAtPath(
+                  rawValue.roots[targetRoot] ?? [],
+                  path,
+                  pruned
+                ) as Element[],
+              },
+            }
+          : rawValue;
+  const projected = capability.projectBlocks(
+    docForProjection,
     'proposed',
-    getCompiledEditorSchema(editor)
+    getCompiledEditorSchema(editor),
+    targetRoot,
+    [path]
   );
 
-  if (
-    projected.ok &&
-    projected.document.children.length > 0 &&
-    ElementApi.isElement(projected.document.children[0])
-  ) {
-    return projected.document.children[0];
+  if (projected.ok) {
+    return projected.blocks.length > 0 &&
+      ElementApi.isElement(projected.blocks[0])
+      ? projected.blocks[0]
+      : null;
   }
 
   return pruned;
@@ -732,7 +767,8 @@ const getProposedBlock = (
 
 const serializeBlocksMarkdown = (
   editor: Editor,
-  blocks: readonly Element[]
+  blocks: readonly Element[],
+  filter: EditorVisibilityFilter
 ): Readonly<{
   markdown: string;
   omittedTextMark?: string;
@@ -747,12 +783,9 @@ const serializeBlocksMarkdown = (
     };
   }
 
-  const { records } = editor.read.value();
   const hasAuthored = editor.plugin(AuthoredPlugin).installed;
   const result = markdownPlugin.api.serialize({
-    document: records
-      ? { children: [...blocks], records }
-      : { children: [...blocks] },
+    document: buildFilteredSerializeDocument(editor, blocks, filter),
     lossPolicy: 'allow',
     ...(hasAuthored ? { projection: 'proposed' as const } : {}),
   });
@@ -783,11 +816,12 @@ const serializeBlocksMarkdown = (
 
 const serializeBlockMarkdown = (
   editor: Editor,
-  block: Element
+  block: Element,
+  filter: EditorVisibilityFilter
 ): Readonly<{
   markdown: string;
   omittedTextMark?: string;
-}> => serializeBlocksMarkdown(editor, [block]);
+}> => serializeBlocksMarkdown(editor, [block], filter);
 
 const isCodeBlockElement = (editor: Editor, node: Element): boolean => {
   if (node.type === PLUGINS.codeBlock) return true;
@@ -862,12 +896,39 @@ const findTextOccurrence = (
   return { end: start + needle.length, ok: true, start };
 };
 
+const isInsideVoidDescendant = (
+  editor: Editor,
+  rootNode: Element,
+  relativePath: Path
+): boolean => {
+  let current: Element = rootNode;
+
+  for (let depth = 0; depth < relativePath.length - 1; depth += 1) {
+    const index = relativePath[depth];
+
+    if (index === undefined) break;
+
+    const child = current.children[index];
+
+    if (!child || !ElementApi.isElement(child)) break;
+    if (editor.read.schema.isVoid(child)) return true;
+
+    current = child;
+  }
+
+  return false;
+};
+
 const resolveOffsetToLeafPoint = (
+  editor: Editor,
   node: Element,
   blockPath: Path,
-  charOffset: number
+  charOffset: number,
+  affinity: 'end' | 'start' = 'start'
 ): Readonly<{ offset: number; path: Path }> | null => {
-  const texts = [...NodeApi.texts(node)];
+  const texts = [...NodeApi.texts(node)].filter(
+    ([, relativePath]) => !isInsideVoidDescendant(editor, node, relativePath)
+  );
   let remaining = charOffset;
 
   for (let index = 0; index < texts.length; index += 1) {
@@ -877,11 +938,13 @@ const resolveOffsetToLeafPoint = (
 
     const [textNode, relativePath] = entry;
     const isLast = index === texts.length - 1;
+    const matches =
+      affinity === 'end'
+        ? remaining <= textNode.text.length
+        : remaining < textNode.text.length ||
+          (isLast && remaining <= textNode.text.length);
 
-    if (
-      remaining < textNode.text.length ||
-      (isLast && remaining <= textNode.text.length)
-    ) {
+    if (matches) {
       return {
         offset: Math.max(0, Math.min(remaining, textNode.text.length)),
         path: [...blockPath, ...relativePath],
@@ -892,6 +955,29 @@ const resolveOffsetToLeafPoint = (
   }
 
   return null;
+};
+
+const sliceContainsHiddenElement = (
+  nodes: readonly unknown[],
+  filter: EditorVisibilityFilter,
+  basePath: Path,
+  root?: RootKey
+): boolean => {
+  if (filter === 'allow-all') return false;
+
+  for (let index = 0; index < nodes.length; index += 1) {
+    const item = nodes[index];
+
+    if (
+      item &&
+      ElementApi.isElement(item) &&
+      hasHiddenDescendant(filter, item, [...basePath, index], root)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 };
 
 const summarizeAuthoredChange = (
@@ -910,12 +996,27 @@ const summarizeAuthoredChange = (
 
   for (const part of details.parts) {
     if (part.kind === 'content') {
-      const blocks = [...editor.read.nodes.blocks({ at: part.range })];
+      if (!isRangeVisible(editor, filter, part.range, root)) {
+        continue;
+      }
+
+      const basePath = part.range.anchor.path.slice(0, -1);
 
       if (
-        blocks.some(
-          ([, blockPath]) => !isPathVisible(editor, filter, blockPath, root)
-        )
+        (part.before &&
+          sliceContainsHiddenElement(
+            part.before.content,
+            filter,
+            basePath,
+            root
+          )) ||
+        (part.after &&
+          sliceContainsHiddenElement(
+            part.after.content,
+            filter,
+            basePath,
+            root
+          ))
       ) {
         continue;
       }
@@ -960,26 +1061,87 @@ const isChangeVisible = (
   filter: EditorVisibilityFilter,
   root?: RootKey
 ): boolean => {
-  if (filter === 'allow-all') return true;
+  const targetRoot = root ?? 'main';
 
   for (const range of change.ranges) {
-    const blocks = [...editor.read.nodes.blocks({ at: range })];
+    const rangeRoot = SelectionApi.root(range) ?? 'main';
 
-    if (blocks.length === 0) {
-      if (!isPathVisible(editor, filter, range.anchor.path, root)) return false;
-      if (!isPathVisible(editor, filter, range.focus.path, root)) return false;
-      continue;
+    if (rangeRoot !== targetRoot) return false;
+    if (!isRangeVisible(editor, filter, range, root)) {
+      return false;
     }
+  }
 
-    for (const [node, path] of blocks) {
-      if (!isPathVisible(editor, filter, path, root)) return false;
-      if (pruneHiddenDescendants(filter, node, path, root) === null) {
+  if (filter === 'allow-all') return true;
+
+  const details = editor.plugin(AuthoredPlugin).read.details(change.id);
+
+  if (details) {
+    for (const part of details.parts) {
+      if (part.kind === 'content') {
+        const partRoot = SelectionApi.root(part.range) ?? 'main';
+
+        if (partRoot !== targetRoot) return false;
+        if (!isRangeVisible(editor, filter, part.range, root)) return false;
+
+        const basePath = part.range.anchor.path.slice(0, -1);
+
+        if (
+          (part.before &&
+            sliceContainsHiddenElement(
+              part.before.content,
+              filter,
+              basePath,
+              root
+            )) ||
+          (part.after &&
+            sliceContainsHiddenElement(
+              part.after.content,
+              filter,
+              basePath,
+              root
+            ))
+        ) {
+          return false;
+        }
+      } else if (
+        (part.kind === 'properties' || part.kind === 'enclosure') &&
+        !isPathVisible(editor, filter, part.path, root)
+      ) {
         return false;
       }
     }
   }
 
   return true;
+};
+
+const isTableCellElement = (editor: Editor, node: Element): boolean => {
+  const cellPlugin = editor.plugin(BaseTableCellPlugin);
+
+  if (cellPlugin.installed && node.type === cellPlugin.schema.type) return true;
+
+  return (
+    node.type === PLUGINS.tableCell ||
+    node.type === 'tableCell' ||
+    node.type === 'td' ||
+    node.type === 'th'
+  );
+};
+
+const editorInstanceIds = new WeakMap<Editor, number>();
+let nextEditorInstanceId = 1;
+
+const getEditorInstanceId = (editor: Editor): number => {
+  let id = editorInstanceIds.get(editor);
+
+  if (id === undefined) {
+    id = nextEditorInstanceId;
+    nextEditorInstanceId += 1;
+    editorInstanceIds.set(editor, id);
+  }
+
+  return id;
 };
 
 const validateToolInput = (
@@ -1329,7 +1491,11 @@ export const createEditorAgent = (
           );
         }
 
-        const fullMarkdown = serializeBlockMarkdown(editor, proposed).markdown;
+        const fullMarkdown = serializeBlockMarkdown(
+          editor,
+          proposed,
+          filter
+        ).markdown;
         const remainingBudget = Math.max(0, maxChars - totalChars);
 
         if (remainingBudget === 0 && blocks.length > 0) {
@@ -1412,7 +1578,11 @@ export const createEditorAgent = (
 
       const [node, path, proposed] = item;
       const blockId = resolveBlockId(editor, node);
-      const fullMarkdown = serializeBlockMarkdown(editor, proposed).markdown;
+      const fullMarkdown = serializeBlockMarkdown(
+        editor,
+        proposed,
+        filter
+      ).markdown;
       const sliceStart = blocks.length === 0 ? offset : 0;
       const slicedSource =
         sliceStart > 0 ? fullMarkdown.slice(sliceStart) : fullMarkdown;
@@ -1576,7 +1746,15 @@ export const createEditorAgent = (
       };
     }
 
-    if (hasHiddenDescendant(filter, node, path, pinnedRoot)) {
+    if (
+      hasHiddenDescendant(
+        filter,
+        node,
+        path,
+        pinnedRoot,
+        editor.read.value().roots
+      )
+    ) {
       return {
         error: makeError(
           'denied',
@@ -1712,6 +1890,7 @@ export const createEditorAgent = (
         key: NodeKey;
         path: Path;
       }> = [];
+      const seenCellKeys = new Set<NodeKey>();
 
       for (const cellInput of rawCells) {
         const target = validateBlockTargetForEdit(
@@ -1721,6 +1900,33 @@ export const createEditorAgent = (
         );
 
         if (!target.ok) return target.error;
+
+        if (!isTableCellElement(editor, target.node)) {
+          return makeError(
+            'invalid',
+            `Block "${cellInput.blockId}" is not a table cell.`,
+            preRevision
+          );
+        }
+
+        const key = proposeView.key(target.node);
+
+        if (!key) {
+          return makeError(
+            'not_found',
+            `Cell "${cellInput.blockId}" is no longer mounted.`,
+            preRevision
+          );
+        }
+
+        if (seenCellKeys.has(key)) {
+          return makeError(
+            'invalid',
+            `Duplicate cell "${cellInput.blockId}" in cells edit.`,
+            preRevision
+          );
+        }
+        seenCellKeys.add(key);
 
         const markdownUrls = findDisallowedRemoteMediaUrlsInMarkdown(
           cellInput.markdown,
@@ -1738,7 +1944,7 @@ export const createEditorAgent = (
         const cellBlocks = target.proposed.children.filter(
           (item): item is Element => ElementApi.isElement(item)
         );
-        const sourceCheck = serializeBlocksMarkdown(editor, cellBlocks);
+        const sourceCheck = serializeBlocksMarkdown(editor, cellBlocks, filter);
 
         if (sourceCheck.omittedTextMark) {
           return makeError(
@@ -1783,15 +1989,6 @@ export const createEditorAgent = (
           block: firstExisting,
           kind: 'replaced',
         });
-        const key = proposeView.key(target.node);
-
-        if (!key) {
-          return makeError(
-            'not_found',
-            `Cell "${cellInput.blockId}" is no longer mounted.`,
-            preRevision
-          );
-        }
 
         preparedCells.push({
           blockId: target.blockId,
@@ -1931,15 +2128,20 @@ export const createEditorAgent = (
             for (const edit of spanEdits.toReversed()) {
               const absoluteFrom = matched.start + edit.from;
               const absoluteTo = matched.start + edit.to;
+              const isPureInsert = edit.from === edit.to;
               const startPoint = resolveOffsetToLeafPoint(
+                editor,
                 target.node,
                 target.path,
-                absoluteFrom
+                absoluteFrom,
+                isPureInsert && edit.from > 0 ? 'end' : 'start'
               );
               const endPoint = resolveOffsetToLeafPoint(
+                editor,
                 target.node,
                 target.path,
-                absoluteTo
+                absoluteTo,
+                'end'
               );
 
               if (!startPoint || !endPoint) continue;
@@ -2015,7 +2217,11 @@ export const createEditorAgent = (
       );
     }
 
-    const sourceSerialization = serializeBlockMarkdown(editor, target.proposed);
+    const sourceSerialization = serializeBlockMarkdown(
+      editor,
+      target.proposed,
+      filter
+    );
 
     if (sourceSerialization.omittedTextMark) {
       return makeError(
@@ -2411,31 +2617,14 @@ export const createEditorAgent = (
         if (attachment.status !== 'attached') {
           if (filter !== 'allow-all') continue;
         } else {
-          const blocks = [
-            ...editor.read.nodes.blocks({ at: attachment.range }),
-          ];
-          const hidden =
-            blocks.length > 0
-              ? blocks.some(
-                  ([node, path]) =>
-                    !isPathVisible(editor, filter, path, pinnedRoot) ||
-                    pruneHiddenDescendants(filter, node, path, pinnedRoot) ===
-                      null
-                )
-              : !isPathVisible(
-                  editor,
-                  filter,
-                  attachment.range.anchor.path,
-                  pinnedRoot
-                ) ||
-                !isPathVisible(
-                  editor,
-                  filter,
-                  attachment.range.focus.path,
-                  pinnedRoot
-                );
+          const attachmentRoot = SelectionApi.root(attachment.range) ?? 'main';
 
-          if (hidden) continue;
+          if (attachmentRoot !== (pinnedRoot ?? 'main')) {
+            continue;
+          }
+          if (!isRangeVisible(editor, filter, attachment.range, pinnedRoot)) {
+            continue;
+          }
 
           if (attachment.elementId) {
             const { elementId: attachedElementId } = attachment;
@@ -2457,7 +2646,10 @@ export const createEditorAgent = (
             elementId = attachedElementId;
           }
 
-          quote = attachment.quote || thread.excerpt || undefined;
+          quote =
+            filter === 'allow-all'
+              ? attachment.quote || thread.excerpt || undefined
+              : editor.read.text.string(attachment.range) || undefined;
         }
       } else if (attachment.type === 'change') {
         if (editor.plugin(AuthoredPlugin).installed) {
@@ -2475,7 +2667,8 @@ export const createEditorAgent = (
           continue;
         }
 
-        quote = thread.excerpt || undefined;
+        quote =
+          filter === 'allow-all' ? thread.excerpt || undefined : undefined;
       }
 
       visibleComments.push(
@@ -2543,6 +2736,22 @@ export const createEditorAgent = (
       return makeError(
         'not_found',
         `Block "${blockId}" was not found.`,
+        preRevision
+      );
+    }
+
+    if (
+      hasHiddenDescendant(
+        filter,
+        node,
+        path,
+        pinnedRoot,
+        editor.read.value().roots
+      )
+    ) {
+      return makeError(
+        'denied',
+        `Block "${blockId}" contains hidden content and cannot be commented on.`,
         preRevision
       );
     }
@@ -2734,38 +2943,6 @@ export const createEditorAgent = (
       return makeError('invalid', validationError, preRevision);
     }
 
-    const idempotencyKey =
-      typeof executeOptions?.idempotencyKey === 'string' &&
-      executeOptions.idempotencyKey.length > 0
-        ? executeOptions.idempotencyKey
-        : undefined;
-    const cacheKey = idempotencyKey
-      ? `${authorId}:${name}:${idempotencyKey}`
-      : undefined;
-    const payloadHash = cacheKey
-      ? hashString(canonicalJson({ input, name }))
-      : undefined;
-
-    if (cacheKey && payloadHash) {
-      const cached = await idempotencyStore.get(cacheKey);
-
-      if (disposed || signal?.aborted) {
-        return makeError('aborted', 'Tool execution was aborted.', preRevision);
-      }
-
-      if (cached) {
-        if (cached.payloadHash !== payloadHash) {
-          return makeError(
-            'conflict',
-            `Idempotency key "${idempotencyKey}" was already used with a different payload.`,
-            preRevision
-          );
-        }
-
-        return cached.result;
-      }
-    }
-
     if (options.allow) {
       const call: EditorToolCall = Object.freeze({
         ...(options.editorId !== undefined
@@ -2796,39 +2973,81 @@ export const createEditorAgent = (
       return makeError('aborted', 'Tool execution was aborted.', preRevision);
     }
 
+    const liveRevision = editor.read.revision();
+    const idempotencyKey =
+      tool.writes &&
+      typeof executeOptions?.idempotencyKey === 'string' &&
+      executeOptions.idempotencyKey.length > 0
+        ? executeOptions.idempotencyKey
+        : undefined;
+    const editorScope =
+      options.editorId ?? `editor#${getEditorInstanceId(editor)}`;
+    const rootScope = pinnedRoot ?? 'main';
+    const cacheKey = idempotencyKey
+      ? `${editorScope}:${rootScope}:${authorId}:${name}:${idempotencyKey}`
+      : undefined;
+    const payloadHash = cacheKey
+      ? hashString(canonicalJson({ editorScope, input, name, rootScope }))
+      : undefined;
+
+    if (cacheKey && payloadHash) {
+      const cached = await idempotencyStore.get(cacheKey);
+
+      if (disposed || signal?.aborted) {
+        return makeError(
+          'aborted',
+          'Tool execution was aborted.',
+          liveRevision
+        );
+      }
+
+      if (cached) {
+        if (cached.payloadHash !== payloadHash) {
+          return makeError(
+            'conflict',
+            `Idempotency key "${idempotencyKey}" was already used with a different payload.`,
+            editor.read.revision()
+          );
+        }
+
+        return cached.result;
+      }
+    }
+
+    const dispatchRevision = editor.read.revision();
     let result: EditorToolResult;
 
     switch (shortName) {
       case 'read': {
-        result = runRead(input, preRevision);
+        result = runRead(input, dispatchRevision);
         break;
       }
       case 'find': {
-        result = runFind(input, preRevision);
+        result = runFind(input, dispatchRevision);
         break;
       }
       case 'suggest_edit': {
-        result = runSuggestEdit(input, preRevision);
+        result = runSuggestEdit(input, dispatchRevision);
         break;
       }
       case 'list_suggestions': {
-        result = runListSuggestions(input, preRevision);
+        result = runListSuggestions(input, dispatchRevision);
         break;
       }
       case 'withdraw_suggestion': {
-        result = runWithdrawSuggestion(input, preRevision);
+        result = runWithdrawSuggestion(input, dispatchRevision);
         break;
       }
       case 'list_comments': {
-        result = runListComments(input, preRevision);
+        result = runListComments(input, dispatchRevision);
         break;
       }
       case 'comment': {
-        result = await runComment(input, preRevision, signal);
+        result = await runComment(input, dispatchRevision, signal);
         break;
       }
       case 'debug_inspect': {
-        result = runDebugInspect(preRevision);
+        result = runDebugInspect(dispatchRevision);
         break;
       }
     }

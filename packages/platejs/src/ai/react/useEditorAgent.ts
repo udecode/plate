@@ -27,6 +27,7 @@ type AgentHandleConfig = Readonly<{
   debug?: boolean;
   editorId?: string;
   hasIdempotencyStore: boolean;
+  isAllowAllFilter: boolean;
   prefix?: string;
 }>;
 
@@ -40,8 +41,11 @@ const createManagedEditorAgent = (
 
   const createInner = () =>
     createEditorAgent(editor, {
-      allow: (call, ctx) =>
-        latestOptions?.allow ? latestOptions.allow(call, ctx) : true,
+      allow: (call, ctx) => {
+        if (!latestOptions) return false;
+
+        return latestOptions.allow ? latestOptions.allow(call, ctx) : true;
+      },
       allowRemoteMediaUrl: (url) =>
         latestOptions?.allowRemoteMediaUrl
           ? latestOptions.allowRemoteMediaUrl(url)
@@ -50,11 +54,15 @@ const createManagedEditorAgent = (
       ...(config.comments !== undefined ? { comments: config.comments } : {}),
       ...(config.debug !== undefined ? { debug: config.debug } : {}),
       ...(config.editorId !== undefined ? { editorId: config.editorId } : {}),
-      filter: (ctx) => {
-        const current = latestOptions?.filter ?? 'allow-all';
+      filter: config.isAllowAllFilter
+        ? 'allow-all'
+        : (ctx) => {
+            if (!latestOptions) return false;
 
-        return current === 'allow-all' ? true : current(ctx);
-      },
+            return latestOptions.filter === 'allow-all'
+              ? true
+              : latestOptions.filter(ctx);
+          },
       ...(config.hasIdempotencyStore
         ? {
             idempotencyStore: {
@@ -128,6 +136,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
   const editor = useEditor();
   const { authorId, comments, debug, editorId, prefix } = options;
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
+  const isAllowAllFilter = options.filter === 'allow-all';
 
   const handle = React.useMemo(
     () =>
@@ -137,9 +146,19 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
         debug,
         editorId,
         hasIdempotencyStore,
+        isAllowAllFilter,
         prefix,
       }),
-    [authorId, comments, debug, editor, editorId, hasIdempotencyStore, prefix]
+    [
+      authorId,
+      comments,
+      debug,
+      editor,
+      editorId,
+      hasIdempotencyStore,
+      isAllowAllFilter,
+      prefix,
+    ]
   );
 
   useIsomorphicLayoutEffect(() => {
@@ -204,17 +223,27 @@ export function useWebMCP(
     const currentExposedTo = callbacksRef.current.exposedTo;
     const currentModelContext = stableModelContextRef.current;
 
-    return registerEditorTools(agent, {
-      allow: (call, ctx) => callbacksRef.current.allow(call, ctx),
-      ...(currentExposedTo !== undefined
-        ? { exposedTo: currentExposedTo }
-        : {}),
-      ...(currentModelContext !== undefined
-        ? { modelContext: currentModelContext }
-        : {}),
-      onError: (error) => {
-        callbacksRef.current.onError?.(error);
-      },
-    });
+    try {
+      return registerEditorTools(agent, {
+        allow: (call, ctx) => callbacksRef.current.allow(call, ctx),
+        ...(currentExposedTo !== undefined
+          ? { exposedTo: currentExposedTo }
+          : {}),
+        ...(currentModelContext !== undefined
+          ? { modelContext: currentModelContext }
+          : {}),
+        onError: (error) => {
+          callbacksRef.current.onError?.(error);
+        },
+      });
+    } catch (error) {
+      if (callbacksRef.current.onError) {
+        callbacksRef.current.onError(error);
+
+        return undefined;
+      }
+
+      throw error;
+    }
   }, [agent, enabled, exposedToKey, modelContextVersion]);
 }

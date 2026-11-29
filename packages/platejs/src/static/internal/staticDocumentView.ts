@@ -5,6 +5,7 @@ import {
   readNamedRootChildren,
 } from '../../facade';
 import type { Editor } from '../../lib';
+import { inheritStaticPendingMedia } from './staticPendingMedia.internal';
 import { inheritStaticPresentation } from './staticPresentation';
 
 type RootReader = Readonly<{
@@ -165,6 +166,7 @@ export const getStaticDocumentView = (
       document: withReusedStaticBlocks(editor, document),
     });
     inheritStaticPresentation(editor, view);
+    inheritStaticPendingMedia(editor, view);
     byDocument.set(document, view);
   }
   lastProjected.set(editor, { input: document, projected: view.read.value() });
@@ -197,6 +199,7 @@ export const getStaticRootView = (reader: Editor, root: string): Editor => {
   const view = projectEditorView(base, { root }) as unknown as Editor;
 
   inheritStaticPresentation(base, view);
+  inheritStaticPendingMedia(base, view);
   byRoot.set(root, { authored, readOnly, view });
   rootViewBases.set(view, base);
 

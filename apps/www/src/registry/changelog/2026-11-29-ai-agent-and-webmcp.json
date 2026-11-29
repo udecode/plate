@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-ai-agent-and-webmcp",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-ai-agent-and-webmcp.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Rebuild inline AI, add AgentChat and WebMCP bridge, and guard pending remote media",
+  "targets": [
+    {
+      "name": "ai",
+      "files": ["apps/www/src/registry/components/editor/ai.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-config",
+      "files": ["apps/www/src/registry/components/editor/ai-config.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-chat",
+      "files": ["apps/www/src/registry/components/editor/use-chat.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "webmcp",
+      "files": ["apps/www/src/registry/components/editor/webmcp.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inert-remote-media",
+      "files": [
+        "apps/www/src/registry/components/editor/inert-remote-media.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-api",
+      "files": ["apps/www/src/registry/app/api/ai/command/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot-api",
+      "files": ["apps/www/src/registry/app/api/ai/copilot/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-ai-rebuild-inline-agentchat-webmcp-078b86af",
+      "kind": "behavior",
+      "summary": "Rebuild inline AI on `AIPlugin` and AI SDK v7 without a server editor, add the `AgentChat` sidebar and `webmcp` bridge, and render pending or model-generated remote media inert until accepted.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "ai",
+        "ai-menu",
+        "ai-toolbar-button",
+        "ai-config",
+        "use-chat",
+        "agent-chat",
+        "webmcp",
+        "inert-remote-media",
+        "ai-api",
+        "copilot-api"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-ai-agent-and-webmcp",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

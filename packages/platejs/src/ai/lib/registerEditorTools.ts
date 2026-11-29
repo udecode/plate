@@ -40,6 +40,8 @@ type RegisteredAgentEntry = {
   allow: RegisterEditorToolsOptions['allow'];
   controller: AbortController;
   editorId?: string;
+  notified?: boolean;
+  onError?: (error: unknown) => void;
 };
 
 type PrefixDispatcher = {
@@ -184,6 +186,8 @@ export const registerEditorTools = (
 
   const normalizedExposed = normalizeExposedTo(options.exposedTo);
   const cleanups: Array<() => void> = [];
+  let disposed = false;
+  let invocationFailed = false;
 
   const rollbackCleanups = () => {
     for (const cleanup of cleanups.splice(0).toReversed()) {
@@ -192,6 +196,8 @@ export const registerEditorTools = (
   };
 
   for (const modelContext of contexts) {
+    if (invocationFailed) break;
+
     let prefixMap = CONTEXT_DISPATCHERS.get(modelContext);
 
     if (!prefixMap) {
@@ -220,6 +226,16 @@ export const registerEditorTools = (
       }
 
       if (
+        existing.entries.length > 0 &&
+        (!agent.editorId || existing.entries.some((entry) => !entry.editorId))
+      ) {
+        rollbackCleanups();
+        throw new Error(
+          `Cannot multiplex multiple editors under prefix "${agent.prefix}" without a distinct non-empty editorId on every registered agent.`
+        );
+      }
+
+      if (
         agent.editorId !== undefined &&
         existing.entries.some((entry) => entry.editorId === agent.editorId)
       ) {
@@ -235,6 +251,7 @@ export const registerEditorTools = (
       allow: options.allow,
       controller: new AbortController(),
       ...(agent.editorId !== undefined ? { editorId: agent.editorId } : {}),
+      ...(options.onError !== undefined ? { onError: options.onError } : {}),
     };
 
     if (existing) {
@@ -271,6 +288,22 @@ export const registerEditorTools = (
 
     prefixMap.set(agent.prefix, dispatcher);
 
+    let tornDown = false;
+    cleanups.push(() => {
+      if (tornDown) return;
+      tornDown = true;
+      entry.controller.abort();
+      const index = dispatcher.entries.indexOf(entry);
+
+      if (index !== -1) dispatcher.entries.splice(index, 1);
+      if (dispatcher.entries.length === 0) {
+        dispatcher.controller.abort();
+        if (prefixMap?.get(agent.prefix) === dispatcher) {
+          prefixMap.delete(agent.prefix);
+        }
+      }
+    });
+
     const teardownDispatcher = () => {
       if (dispatcher.failed) return;
       dispatcher.failed = true;
@@ -285,15 +318,32 @@ export const registerEditorTools = (
     };
 
     const failRegistration = (error: unknown) => {
-      const alreadyFailed = dispatcher.failed;
+      const remaining = [...dispatcher.entries];
+
+      if (disposed && remaining.length === 0) return;
+
+      const alreadyFailed = invocationFailed || dispatcher.failed;
+
+      if (!disposed) {
+        invocationFailed = true;
+      }
 
       teardownDispatcher();
-      if (!alreadyFailed) {
-        options.onError?.(error);
+
+      if (!disposed) {
+        rollbackCleanups();
+        if (!alreadyFailed) {
+          entry.notified = true;
+          options.onError?.(error);
+        }
+      }
+
+      for (const active of remaining) {
+        if (active === entry || active.notified) continue;
+        active.notified = true;
+        active.onError?.(error);
       }
     };
-
-    let syncFailed = false;
 
     for (const tool of agent.tools) {
       if (dispatcher.failed) break;
@@ -426,35 +476,16 @@ export const registerEditorTools = (
         );
 
         if (maybePromise && typeof maybePromise.then === 'function') {
-          void Promise.resolve(maybePromise).catch(failRegistration);
+          void Promise.resolve(maybePromise).catch((error: unknown) => {
+            failRegistration(error);
+          });
         }
       } catch (error) {
-        syncFailed = true;
         failRegistration(error);
         break;
       }
     }
-
-    if (!syncFailed) {
-      let tornDown = false;
-      cleanups.push(() => {
-        if (tornDown) return;
-        tornDown = true;
-        entry.controller.abort();
-        const index = dispatcher.entries.indexOf(entry);
-
-        if (index !== -1) dispatcher.entries.splice(index, 1);
-        if (dispatcher.entries.length === 0) {
-          dispatcher.controller.abort();
-          if (prefixMap?.get(agent.prefix) === dispatcher) {
-            prefixMap.delete(agent.prefix);
-          }
-        }
-      });
-    }
   }
-
-  let disposed = false;
 
   return () => {
     if (disposed) return;

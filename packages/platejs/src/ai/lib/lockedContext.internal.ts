@@ -184,3 +184,49 @@ export const resolveAISelectedBlocks = (
 
   return { entries: siblings, partialLockedContainer: false };
 };
+
+/**
+ * Return `true` when no block outside `entries` lies between the first and
+ * last target in document order, so replacing `[start(first), end(last)]`
+ * cannot overwrite unselected or hidden blocks in between.
+ *
+ * @internal
+ */
+export const areAIBlockTargetsContiguous = (
+  editor: Editor,
+  entries: ReadonlyArray<readonly [Element, Path]>
+): boolean => {
+  if (entries.length <= 1) return true;
+
+  const first = entries[0];
+  const last = entries.at(-1);
+
+  if (!first || !last) return true;
+
+  const startPoint = editor.read.points.start(first[1]);
+  const endPoint = editor.read.points.end(last[1]);
+
+  if (!startPoint || !endPoint) {
+    return entries.every(([, path], index) => {
+      if (index === 0) return true;
+
+      const prev = entries[index - 1];
+
+      return prev !== undefined && PathApi.equals(path, PathApi.next(prev[1]));
+    });
+  }
+
+  for (const [, blockPath] of editor.read.nodes.blocks({
+    at: { anchor: startPoint, focus: endPoint },
+  })) {
+    const covered = entries.some(
+      ([, targetPath]) =>
+        PathApi.equals(targetPath, blockPath) ||
+        PathApi.isAncestor(targetPath, blockPath)
+    );
+
+    if (!covered) return false;
+  }
+
+  return true;
+};

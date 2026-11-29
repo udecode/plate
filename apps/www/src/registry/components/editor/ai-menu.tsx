@@ -678,6 +678,7 @@ function AIMenuItems({
 /** Shows progress and Stop while a draft or comments stream outside the menu. */
 export function AILoadingBar() {
   const editor = useEditor();
+  const chat = React.use(InlineAIChatContext);
   const status = usePluginStore(AIPlugin, 'status');
   const mode = usePluginStore(AIPlugin, 'mode');
   const writing = usePluginStore(
@@ -688,7 +689,11 @@ export function AILoadingBar() {
   if (status !== 'streaming' || mode !== 'detached') return null;
 
   const stop = () => {
-    editor.plugin(AIPlugin).api.stop();
+    if (chat) {
+      chat.stop();
+    } else {
+      editor.plugin(AIPlugin).api.stop();
+    }
   };
 
   return (
