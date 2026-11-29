@@ -260,6 +260,7 @@ export {
   publishEditorRefusal,
   subscribeEditorRefusals,
   hasNonWritableAt,
+  hasNonWritableContributors,
   nonWritableContent,
   nonWritableRoot,
   readCommitRootIndex,

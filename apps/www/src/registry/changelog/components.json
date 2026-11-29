@@ -1,6 +1,24 @@
 {
   "schemaVersion": 1,
   "components": {
+    "board": [
+      "2026-11-29-board-handles-locks-and-toolbar",
+      "2026-11-28-board-keyboard-ergonomics",
+      "2026-11-27-board-free-text",
+      "2026-11-27-board-static-note-text-mark",
+      "2026-11-27-selector-depends-on",
+      "2026-11-26-board-arrow-components",
+      "2026-11-26-suggestion-colors",
+      "2026-11-23-board-export",
+      "2026-11-22-board-styles-file",
+      "2026-11-20-board-picture-button",
+      "2026-11-19-board-images",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-elements",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-12-add-board"
+    ],
     "comment": [
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
@@ -539,23 +557,6 @@
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-27-ink-always-visible",
       "2026-11-27-ink-attached-digitize"
-    ],
-    "board": [
-      "2026-11-28-board-keyboard-ergonomics",
-      "2026-11-27-board-free-text",
-      "2026-11-27-board-static-note-text-mark",
-      "2026-11-27-selector-depends-on",
-      "2026-11-26-board-arrow-components",
-      "2026-11-26-suggestion-colors",
-      "2026-11-23-board-export",
-      "2026-11-22-board-styles-file",
-      "2026-11-20-board-picture-button",
-      "2026-11-19-board-images",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-elements",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-12-add-board"
     ],
     "suggestion-view-demo": [
       "2026-11-28-bulk-decide-all-and-narrow-authored-view",

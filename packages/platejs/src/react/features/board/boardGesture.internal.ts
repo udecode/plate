@@ -236,7 +236,13 @@ export const attachBoardGestures = (
   // cannot stretch the segment across the board.
   const erase = (from: BoardPlace, to: BoardPlace) => {
     core.markErasing(
-      core.shapesAlong(core.boardPointAt(from), core.boardPointAt(to))
+      core
+        .shapesAlong(core.boardPointAt(from), core.boardPointAt(to))
+        .filter((id) => {
+          const layout = index.byId(id);
+
+          return !!layout && core.shapeWritable(layout.key);
+        })
     );
   };
 
@@ -746,7 +752,7 @@ export const attachBoardGestures = (
       }
       gesture = pan(pointer, pointerId);
     } else if (selecting && shapeElement && shape && handle) {
-      if (!core.writable()) return;
+      if (!core.shapeWritable(shape.key)) return;
       core.focusBoard();
 
       const grow = index.placementOf(shape.id)?.grow ?? 'none';
@@ -800,8 +806,18 @@ export const attachBoardGestures = (
         for (const member of index.membersOf(id) ?? []) carried.add(member);
       }
 
-      if (ids.size > 0 && core.writable()) {
-        const copying = event.altKey;
+      const copying = event.altKey;
+      const canMove =
+        ids.size > 0 &&
+        core.writable() &&
+        (copying ||
+          [...carried].every((id) => {
+            const layout = index.byId(id);
+
+            return !layout || core.shapeWritable(layout.key);
+          }));
+
+      if (canMove) {
         const elements = [
           ...host.querySelectorAll<HTMLElement>('[data-board-shape]'),
         ].filter((candidate) =>
@@ -1060,7 +1076,13 @@ export const attachBoardGestures = (
     const shape = pressed;
 
     if (shape) {
-      if (!shape.takesText || core.editedShape()?.key === shape.key) return;
+      if (
+        !shape.takesText ||
+        core.shapeLocked(shape.key) ||
+        core.editedShape()?.key === shape.key
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       core.edit(shape.key);
@@ -1124,15 +1146,25 @@ export const attachBoardGestures = (
     onClick,
     onDoubleClick,
     onModifierKey,
-    /** End a gesture that would write once the view can no longer write. */
+    /** End a gesture that would write once the view or target can no longer write. */
     refuseWrites: () => {
-      if (
-        gesture &&
-        gesture.kind !== 'pan' &&
-        gesture.kind !== 'box' &&
-        !core.writable()
-      ) {
+      if (!gesture || gesture.kind === 'pan' || gesture.kind === 'box') return;
+      if (!core.writable()) {
         cancel();
+        return;
+      }
+      if (gesture.kind === 'resize') {
+        const layout = index.byId(gesture.id);
+
+        if (!layout || !core.shapeWritable(layout.key)) cancel();
+      } else if (gesture.kind === 'move' && !gesture.copy) {
+        const blocked = [...gesture.carried].some((id) => {
+          const layout = index.byId(id);
+
+          return !!layout && !core.shapeWritable(layout.key);
+        });
+
+        if (blocked) cancel();
       }
     },
   };

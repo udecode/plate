@@ -37,7 +37,9 @@ const CORNERS: ReadonlyArray<readonly [BoardCorner, React.CSSProperties]> = [
 
 function Handles({ id }: { id: string }) {
   const view = useBoardViewContext();
-  const selectTool = useBoardView((state) => state.tool === 'select');
+  const canShow = useBoardView(
+    (state) => state.writable && state.tool === 'select'
+  );
   const subscribeResize = React.useCallback(
     (listener: () => void) => view.subscribeResize(id, listener),
     [id, view]
@@ -49,7 +51,7 @@ function Handles({ id }: { id: string }) {
     readResizing
   );
 
-  if (!selectTool && !resizing) return null;
+  if ((!canShow && !resizing) || !view.shapeWritable(id)) return null;
 
   return CORNERS.map(([corner, place]) => (
     <div
@@ -57,8 +59,6 @@ function Handles({ id }: { id: string }) {
       data-board-handle={corner}
       key={corner}
       style={{
-        background: 'white',
-        border: '1px solid currentColor',
         height: 8,
         position: 'absolute',
         width: 8,
@@ -223,9 +223,11 @@ const rootStyle = (
 /**
  * One member of a board, painted at its stacking rank while the DOM keeps the
  * board's stored order. A shape, frame or stroke sits at its box and,
- * selected alone while the view's tool is `select` or during a keyboard
- * resize, shows four resize handles, `[data-board-handle]`, each valued with
- * its `BoardCorner`. While keyboard resize is active, the shape carries
+ * selected alone on a writable board while the shape can write and either the
+ * view's tool is `select` or keyboard resize is active, mounts four neutral
+ * resize handles, `[data-board-handle]`, each valued with its `BoardCorner`
+ * and carrying only position, size and resize cursor so the consuming UI styles
+ * their fill and border. While keyboard resize is active, the shape carries
  * `data-board-resize-corner` set to the active `BoardCorner`. An
  * arrow sits at the board's origin with no size, so its component draws in
  * board coordinates through `BoardArrowPath`, `BoardArrowhead` and

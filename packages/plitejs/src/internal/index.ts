@@ -282,6 +282,7 @@ export {
 } from '../core/refusal';
 export {
   hasNonWritableAt,
+  hasNonWritableContributors,
   isElementNonWritable,
   nonWritableContent,
   nonWritableRoot,

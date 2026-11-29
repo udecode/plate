@@ -189,7 +189,11 @@ export const attachBoardResize = (host: HTMLElement, core: BoardViewCore) => {
   };
 
   const follow = () => {
-    if (!core.writable() || !show()) core.cancelInteraction();
+    const active = resize && index.byId(resize.id);
+
+    if (!active || !core.shapeWritable(active.key) || !show()) {
+      core.cancelInteraction();
+    }
   };
 
   return {

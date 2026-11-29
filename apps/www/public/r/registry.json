@@ -3022,7 +3022,7 @@
     {
       "name": "board",
       "title": "Board",
-      "description": "A whiteboard block whose notes, free text, shapes, arrows, frames and pen lines are document blocks.",
+      "description": "A whiteboard block whose notes, free text, shapes, pictures, arrows, frames and pen lines are document blocks.",
       "dependencies": [
         "platejs",
         "sonner",
@@ -3040,7 +3040,8 @@
         "https://platejs.org/r/media-image-static.json",
         "https://platejs.org/r/mention-static.json",
         "https://platejs.org/r/plate-ui.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "tooltip"
       ],
       "files": [
         {

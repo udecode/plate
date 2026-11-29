@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-29-board-handles-locks-and-toolbar",
+      "href": "/registry/changelog/2026-11-29-board-handles-locks-and-toolbar.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Style board resize handles with theme tokens, respect block locks, and fix board toolbar and export edge cases",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["board"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-comments-v2-anchors-and-sync",
       "href": "/registry/changelog/2026-11-29-comments-v2-anchors-and-sync.json",
       "status": "draft",

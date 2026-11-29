@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-board-handles-locks-and-toolbar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-board-handles-locks-and-toolbar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Style board resize handles with theme tokens, respect block locks, and fix board toolbar and export edge cases",
+  "targets": [
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-board-style-resize-handles-theme-88546471",
+      "kind": "fix",
+      "summary": "Style `[data-board-handle]` resize handles with theme tokens without `!important`, hide Remove Frame for locked frames or members, show tooltip reasons on the disabled Image button and `(Shift+1)` on Fit, keep Hand-tool grab cursor over frame names, prevent unhandled rejections when copying in unsupported clipboard contexts, and reset narrow-screen style panel state on unmount.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-board-handles-locks-and-toolbar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

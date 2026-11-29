@@ -607,6 +607,29 @@ export const BaseLockPlugin = definePlugin('lock', {
         }
 
         if (
+          record.reason === 'non-writable' &&
+          Array.isArray(record.blockingKeys) &&
+          record.blockingKeys.some((key) => {
+            if (typeof key !== 'string') return false;
+
+            const nodeKey = key as NodeKey;
+            const root = resolveLocationRoot(editor, nodeKey);
+            const value = readLockDocumentValue(editor);
+
+            if (isRootLocked(editor, root, value)) return true;
+
+            const entry = editor.read.nodes.get(nodeKey);
+
+            return (
+              !!entry && hasLockedElementAtOrAbovePath(value, root, entry[1])
+            );
+          })
+        ) {
+          announceLockRefusal();
+          return;
+        }
+
+        if (
           (record.reason === 'node-write-veto' ||
             record.reason === 'transfer-veto') &&
           Array.isArray(record.path) &&

@@ -14,8 +14,12 @@ import {
   SelectionApi,
 } from '../../../core';
 import {
+  getPluginContributions,
   getViewPresentation,
+  hasNonWritableAt,
+  hasNonWritableContributors,
   isDocumentView,
+  nonWritableRoot,
   readAuthoredView,
   type Editor as RuntimeEditor,
   subscribeEditorViewState,
@@ -352,6 +356,8 @@ export type BoardViewCore = Readonly<{
   setTool: (tool: BoardTool) => void;
   setToolLocked: (locked: boolean) => void;
   shapeAt: (at: BoardPlace, except?: string) => BoardShapeLayout | undefined;
+  shapeLocked: (key: NodeKey) => boolean;
+  shapeWritable: (key: NodeKey) => boolean;
   shapesAlong: (from: BoardPlace, to: BoardPlace) => readonly string[];
   slice: (ids: readonly string[]) => ContentSlice | null;
   state: () => BoardViewState;
@@ -632,13 +638,34 @@ export const createBoardView = (
   const boards = editor.plugin(BaseBoardPlugin);
   const shownBoards = mounted.plugin(BaseBoardPlugin);
 
-  const writable = () => {
+  const viewWritable = () => {
     const authored = readAuthoredView(shapes);
 
     return (
       !shapes.read.view.isReadOnly() && !(authored && 'preview' in authored)
     );
   };
+
+  const rootNonWritable = () => {
+    if (!hasNonWritableContributors(editor)) return false;
+
+    const rootPredicates = getPluginContributions(editor, nonWritableRoot);
+
+    if (rootPredicates.some((predicate) => predicate(root, editor))) {
+      return true;
+    }
+
+    return hasNonWritableAt(editor, board, { includeReadOnly: false });
+  };
+
+  const writable = () => viewWritable() && !rootNonWritable();
+
+  const shapeLocked = (key: NodeKey) =>
+    hasNonWritableContributors(editor) &&
+    (rootNonWritable() ||
+      hasNonWritableAt(editor, key, { includeReadOnly: false }));
+
+  const shapeWritable = (key: NodeKey) => viewWritable() && !shapeLocked(key);
 
   const suggesting = () => {
     const authored = readAuthoredView(shapes);
@@ -784,16 +811,16 @@ export const createBoardView = (
   const styleTargets = (selected: readonly BoardMemberEntry[]) => {
     const edited = editedShape();
     const node = edited ? mounted.read.nodes.get(edited.key)?.[0] : undefined;
-
-    if (
+    const all =
       !edited ||
       !ElementApi.isElement(node) ||
       selected.some(({ id }) => id === edited.id)
-    ) {
-      return selected;
-    }
+        ? selected
+        : [...selected, { id: edited.id, key: edited.key, node }];
 
-    return [...selected, { id: edited.id, node }];
+    return hasNonWritableContributors(editor)
+      ? all.filter(({ key }) => shapeWritable(key))
+      : all;
   };
 
   const stylesOf = ({
@@ -2134,7 +2161,7 @@ export const createBoardView = (
     landPictureFiles,
     landPictures,
     leaveBoard: (backward) => {
-      if (!writable()) {
+      if (!viewWritable()) {
         editor.update((tx) => tx.selection.set(null));
 
         return false;
@@ -2180,7 +2207,7 @@ export const createBoardView = (
     reveal,
     select,
     selectBoard: () => {
-      if (writable()) focusDocument();
+      if (viewWritable()) focusDocument();
       editor.update((tx) => tx.selection.setNodes([board], { mode: 'block' }));
     },
     selectedShapes,
@@ -2201,6 +2228,8 @@ export const createBoardView = (
       voice.toolLock(locked);
     },
     shapeAt: (at, except) => index.shapeAt(at, state.camera.zoom, except),
+    shapeLocked,
+    shapeWritable,
     shapesAlong: (from, to) => index.shapesAlong(from, to, state.camera.zoom),
     slice: (ids) => boards.read.slice(ids),
     state: () => state,
@@ -2427,7 +2456,7 @@ export const createBoardView = (
         state.tool === 'select'
           ? boards.read
               .shapes(board)
-              .filter(({ key }) => ownerKeys.has(key))
+              .filter(({ key }) => ownerKeys.has(key) && shapeWritable(key))
               .flatMap(({ id, node }) => {
                 const taken = styleFor(node.type, valid);
 
@@ -2466,6 +2495,7 @@ export const createBoardView = (
     connect: () => {
       connected = true;
       let schema = editor.read.schema.identity();
+      let wasWritable = writable();
       const unsubscribe = editor.subscribeCommit(({ changed }) => {
         if (!changed.hasAny('snapshot')) return;
         commits += 1;
@@ -2477,10 +2507,28 @@ export const createBoardView = (
         const reschemed = nextSchema !== schema;
 
         schema = nextSchema;
+        const nextWritable = writable();
+        const writabilityChanged = nextWritable !== wasWritable;
+
+        wasWritable = nextWritable;
+        if (writabilityChanged) {
+          lastMoveStep = undefined;
+          gestures?.refuseWrites();
+          if (!nextWritable) cancelInteraction();
+          syncLending();
+        } else if (reshaped && hasNonWritableContributors(editor)) {
+          gestures?.refuseWrites();
+          if (interaction?.kind === 'resize') {
+            const layout = index.byId(interaction.shape());
+
+            if (!layout || !shapeWritable(layout.key)) cancelInteraction();
+          }
+        }
         if (reshaped) follow();
         if (
           reshaped ||
           reschemed ||
+          writabilityChanged ||
           changed.hasAny('selection') ||
           editor.read.selection.nodeMode()
         ) {
@@ -2571,7 +2619,9 @@ export const createBoardView = (
           if (change !== 'readOnly' && change !== 'authored') return;
 
           lastMoveStep = undefined;
+          wasWritable = writable();
           gestures?.refuseWrites();
+          if (!wasWritable) cancelInteraction();
           syncLending();
           unsubscribeRootText();
           shownView = createEditorView(mounted, { root });
@@ -2681,6 +2731,11 @@ export const createBoardView = (
       ({ history, messages } = next);
     },
     root,
+    shapeWritable: (id: string) => {
+      const key = keyById(id);
+
+      return !!key && shapeWritable(key);
+    },
     state: () => state,
     strokePathOf: (id: string) => {
       const key = keyById(id);

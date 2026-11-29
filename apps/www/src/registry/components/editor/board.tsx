@@ -25,7 +25,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from 'lucide-react';
-import { ElementApi } from 'platejs';
+import { createEditorView, ElementApi } from 'platejs';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -48,10 +48,12 @@ import {
   BoardSurface,
   BoardTextPlugin,
   type BoardTool,
+  type BoardViewState,
   useBoardActions,
   useBoardView,
   useStrokePath,
 } from 'platejs/board/react';
+import { BaseLockPlugin } from 'platejs/lock';
 import type { ImageElement } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 import {
@@ -65,6 +67,11 @@ import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';
 
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   ARROW_HEAD,
   BOARD_COLORS,
@@ -348,6 +355,7 @@ function BoardShapeMenu({ pressed }: { pressed: boolean }) {
 
 function BoardPictureButton() {
   const takesPictureFiles = useBoardView((view) => view.takesPictureFiles);
+  const writable = useBoardView((view) => view.writable);
   const { upload } = useBoardActions();
   const { openFilePicker } = useFilePicker({
     accept: ['image/*'],
@@ -356,15 +364,33 @@ function BoardPictureButton() {
     onFilesSelected: ({ plainFiles }) => upload(plainFiles),
   });
 
+  if (takesPictureFiles) {
+    return (
+      <ToolbarButton
+        className="min-w-6 px-1"
+        tooltip="Image"
+        onClick={() => openFilePicker()}
+      >
+        <ImageIcon />
+      </ToolbarButton>
+    );
+  }
+
+  const reason = writable
+    ? 'Image (add UploadPlugin to upload images)'
+    : 'Image (board is read-only)';
+
   return (
-    <ToolbarButton
-      className="min-w-6 px-1"
-      disabled={!takesPictureFiles}
-      tooltip="Image"
-      onClick={() => openFilePicker()}
-    >
-      <ImageIcon />
-    </ToolbarButton>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex">
+          <ToolbarButton className="min-w-6 px-1" aria-label="Image" disabled>
+            <ImageIcon />
+          </ToolbarButton>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={4}>{reason}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -434,23 +460,30 @@ function BoardExportMenu() {
   };
 
   const copy = async (format: 'png' | 'svg') => {
+    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+      toast.error('The board could not be copied.');
+      return;
+    }
+
     // Firefox and Safari cannot copy image/svg+xml, so the SVG goes as text.
     const type = format === 'png' ? 'image/png' : 'text/plain';
     const empty = new Error('There is nothing to copy.');
     const drawing = exportPicture({ format, kit: loadPictureKit() }).then(
       (picture) => picture ?? Promise.reject(empty)
     );
+    const blob = drawing.then(({ blob: drawn }) => new Blob([drawn], { type }));
+
+    // Observe both promises so a synchronous throw from ClipboardItem or
+    // navigator.clipboard.write never leaks an unhandled rejection.
+    drawing.catch(() => {});
+    blob.catch(() => {});
 
     try {
       // Safari and Firefox take a clipboard write only within the click's user
       // activation, so the write starts now with the picture still drawing.
       const [picture] = await Promise.all([
         drawing,
-        navigator.clipboard.write([
-          new ClipboardItem({
-            [type]: drawing.then(({ blob }) => new Blob([blob], { type })),
-          }),
-        ]),
+        navigator.clipboard.write([new ClipboardItem({ [type]: blob })]),
       ]);
 
       toast.success(
@@ -538,13 +571,51 @@ function BoardToolbarGroup({ children }: { children: React.ReactNode }) {
 
 export function BoardToolbar() {
   const tool = useBoardView((view) => view.tool);
-  const frame = useBoardView((view) => {
+  const selectedFrame = useBoardView((view) => {
     const [only, ...rest] = view.selectedShapes;
 
     return view.writable && only?.kind === 'frame' && rest.length === 0
-      ? only.id
+      ? only
       : null;
   });
+  const frame = useEditorSelector(
+    (editor) => {
+      if (!selectedFrame) return null;
+
+      const lock = editor.plugin(BaseLockPlugin);
+
+      if (!lock.installed) return selectedFrame.id;
+      if (lock.read.containsLocked(selectedFrame.key)) return null;
+
+      const owner = editor.read
+        .roots()
+        .find((entry) => entry.root === selectedFrame.root)?.owners[0];
+      const boardKey =
+        owner &&
+        (owner.root
+          ? createEditorView(editor, { root: owner.root })
+          : editor
+        ).key(owner.path);
+
+      if (
+        boardKey &&
+        editor
+          .plugin(BoardPlugin)
+          .read.shapes(boardKey)
+          .some(
+            (shape) =>
+              shape.kind === 'shape' &&
+              shape.frame === selectedFrame.id &&
+              lock.read.containsLocked(shape.key)
+          )
+      ) {
+        return null;
+      }
+
+      return selectedFrame.id;
+    },
+    [selectedFrame]
+  );
   const { fit, removeFrame, setTool, zoomIn, zoomOut } = useBoardActions();
 
   return (
@@ -587,7 +658,7 @@ export function BoardToolbar() {
         </ToolbarButton>
         <ToolbarButton
           className="min-w-6 px-1"
-          tooltip="Fit every shape in view"
+          tooltip="Fit every shape in view (Shift+1)"
           onClick={fit}
         >
           <ScanIcon />
@@ -710,18 +781,27 @@ function BoardStyleOptions<TValue extends string>({
  * active, with a row for each style they take other than opacity. On a board
  * narrower than 36rem it folds behind a Styles button.
  */
-export function BoardStylePanel({
-  className,
-  ...props
-}: React.ComponentProps<'div'>) {
+export function BoardStylePanel(props: React.ComponentProps<'div'>) {
   const styles = useBoardView((view) => view.styles);
   const writable = useBoardView((view) => view.writable);
+
+  if (!writable || Object.keys(styles).length === 0) return null;
+
+  return <BoardStylePanelContent {...props} styles={styles} />;
+}
+
+function BoardStylePanelContent({
+  className,
+  styles,
+  ...props
+}: React.ComponentProps<'div'> & {
+  styles: BoardViewState['styles'];
+}) {
   const { setStyle } = useBoardActions();
   const [open, setOpen] = React.useState(false);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const panel = React.useRef<HTMLDivElement>(null);
-  const visible = writable && Object.keys(styles).length > 0;
-  const isOpen = open && visible;
+  const isOpen = open;
 
   React.useEffect(() => {
     const button = buttonRef.current;
@@ -744,12 +824,6 @@ export function BoardStylePanel({
 
     return () => observer.disconnect();
   }, [isOpen]);
-
-  if (!visible) {
-    if (open) setOpen(false);
-
-    return null;
-  }
 
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] A press anywhere on the panel keeps focus where it is, so a shape being edited keeps its caret, and the narrow-board panel closes on blur or Escape.
@@ -862,13 +936,22 @@ const BOARD_FOCUS_RING =
 const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
 
 const BOARD_RESIZE_HANDLE =
-  '[&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:scale-125 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:border-primary! [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:bg-primary! [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-2 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-ring [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:scale-125 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:border-primary! [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:bg-primary! [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-2 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-ring [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:scale-125 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:border-primary! [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:bg-primary! [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-2 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-ring [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:scale-125 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:border-primary! [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:bg-primary! [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-2 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-ring';
+  '[&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:scale-125 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:border-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:bg-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-2 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-ring [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:scale-125 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:border-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:bg-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-2 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-ring [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:scale-125 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:border-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:bg-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-2 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-ring [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:scale-125 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:border-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:bg-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-2 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-ring';
 
 const CURSOR_RING =
   'data-board-cursor:after:pointer-events-none data-board-cursor:after:absolute data-board-cursor:after:-inset-1.5 data-board-cursor:after:rounded-md data-board-cursor:after:outline-2 data-board-cursor:after:outline-ring data-board-cursor:after:outline-dashed';
 
 const BOARD_GRID =
   'bg-muted/40 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]';
+
+const BOARD_SURFACE_CLASS = cn(
+  '@container data-selected:ring-2 data-selected:ring-ring',
+  BOARD_COLORS,
+  BOARD_ERASING,
+  BOARD_FOCUS_RING,
+  BOARD_GRID,
+  BOARD_RESIZE_HANDLE
+);
 
 const boardToolbar = (
   <>
@@ -877,20 +960,19 @@ const boardToolbar = (
   </>
 );
 
-export function BoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+function StyledBoardSurface({
+  className,
+  ...props
+}: EditorElementProps<typeof BoardPlugin> & {
+  className?: string;
+  height?: React.CSSProperties['height'];
+}) {
   return (
     <BoardSurface
       {...props}
       attributes={{
         ...props.attributes,
-        className: cn(
-          '@container my-4 rounded-lg border data-selected:ring-2 data-selected:ring-ring',
-          BOARD_COLORS,
-          BOARD_ERASING,
-          BOARD_FOCUS_RING,
-          BOARD_GRID,
-          BOARD_RESIZE_HANDLE
-        ),
+        className: cn(BOARD_SURFACE_CLASS, className),
       }}
       messages={boardMessages}
       toolbar={boardToolbar}
@@ -898,28 +980,14 @@ export function BoardElement(props: EditorElementProps<typeof BoardPlugin>) {
   );
 }
 
+export function BoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+  return <StyledBoardSurface {...props} className="my-4 rounded-lg border" />;
+}
+
 export function BoardPageElement(
   props: EditorElementProps<typeof BoardPlugin>
 ) {
-  return (
-    <BoardSurface
-      {...props}
-      attributes={{
-        ...props.attributes,
-        className: cn(
-          '@container ring-inset data-selected:ring-2 data-selected:ring-ring',
-          BOARD_COLORS,
-          BOARD_ERASING,
-          BOARD_FOCUS_RING,
-          BOARD_GRID,
-          BOARD_RESIZE_HANDLE
-        ),
-      }}
-      height="100%"
-      messages={boardMessages}
-      toolbar={boardToolbar}
-    />
-  );
+  return <StyledBoardSurface {...props} className="ring-inset" height="100%" />;
 }
 
 export function BoardNoteElement(
@@ -1035,6 +1103,8 @@ export function BoardGeoElement(
 export function BoardFrameElement(
   props: EditorElementProps<typeof BoardFramePlugin>
 ) {
+  const hand = useBoardView((view) => view.tool === 'hand');
+
   return (
     <BoardShape
       {...props}
@@ -1044,7 +1114,10 @@ export function BoardFrameElement(
       )}
     >
       <div
-        className="absolute bottom-full [left:0] max-w-full cursor-default truncate pb-1 text-xs text-muted-foreground select-none"
+        className={cn(
+          'absolute bottom-full [left:0] max-w-full truncate pb-1 text-xs text-muted-foreground select-none',
+          !hand && 'cursor-default'
+        )}
         contentEditable={false}
         data-board-frame-name=""
       >

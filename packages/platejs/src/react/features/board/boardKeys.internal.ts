@@ -524,7 +524,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
       selected.length !== 1 ||
       !shape ||
       shape.kind === 'arrow' ||
-      !core.writable() ||
+      !core.shapeWritable(shape.key) ||
       connect.active()
     ) {
       return false;
@@ -605,7 +605,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
         !event.repeat &&
         shapes.length === 1 &&
         shapes[0].takesText &&
-        core.writable()
+        core.shapeWritable(shapes[0].key)
       ) {
         core.edit(shapes[0].key);
       }

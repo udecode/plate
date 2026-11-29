@@ -24,9 +24,12 @@ import {
   txLocate,
 } from '../../../core';
 import {
+  EditorRefusalError,
   getInstalledPlugin,
   getStateViewPresentation,
   getViewPresentation,
+  hasNonWritableAt,
+  hasNonWritableContributors,
   withEditorUpdateRootScope,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
@@ -870,6 +873,38 @@ export const BaseBoardPlugin = definePlugin('board', {
               y: y + delta.y,
             });
             const entries = entriesOf(ids);
+            if (
+              (delta.x !== 0 || delta.y !== 0) &&
+              hasNonWritableContributors(editor)
+            ) {
+              const blockingKeys: NodeKey[] = [];
+
+              for (const entry of entries) {
+                if (
+                  entry.kind !== 'frame' ||
+                  hasNonWritableAt(editor, entry.key, {
+                    includeReadOnly: false,
+                  })
+                ) {
+                  continue;
+                }
+                for (const member of membersOf(entry)) {
+                  if (
+                    hasNonWritableAt(editor, member.key, {
+                      includeReadOnly: false,
+                    })
+                  ) {
+                    blockingKeys.push(member.key);
+                  }
+                }
+              }
+              if (blockingKeys.length > 0) {
+                throw new EditorRefusalError(
+                  { blockingKeys, reason: 'non-writable' },
+                  'Cannot move a frame that holds a non-writable shape.'
+                );
+              }
+            }
             const moved = new Set(
               entries.flatMap((entry) =>
                 entry.kind === 'frame' ? [entry.id] : []

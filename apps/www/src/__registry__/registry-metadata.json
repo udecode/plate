@@ -1,5 +1,5 @@
 {
-  "generation": "4c2e5844813facf8bd3f79f2e33a53ba1c71ccc1b6aeda7d7d95a3a4e52869a3",
+  "generation": "46f765c1757803b681026e0023b52aea029f39e4351a4d4c3ce9ee0c850072fa",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3086,7 +3086,7 @@
           ],
           "name": "board",
           "type": "registry:component",
-          "description": "A whiteboard block whose notes, free text, shapes, arrows, frames and pen lines are document blocks.",
+          "description": "A whiteboard block whose notes, free text, shapes, pictures, arrows, frames and pen lines are document blocks.",
           "title": "Board",
           "meta": {
             "docs": [
@@ -3109,7 +3109,8 @@
             "@plate/media-image-static",
             "@plate/mention-static",
             "@plate/plate-ui",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "tooltip"
           ]
         },
         {
@@ -11429,7 +11430,7 @@
           ],
           "name": "board",
           "type": "registry:component",
-          "description": "A whiteboard block whose notes, free text, shapes, arrows, frames and pen lines are document blocks.",
+          "description": "A whiteboard block whose notes, free text, shapes, pictures, arrows, frames and pen lines are document blocks.",
           "title": "Board",
           "meta": {
             "docs": [
@@ -11452,7 +11453,8 @@
             "@plate/media-image-static",
             "@plate/mention-static",
             "@plate/plate-ui",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "tooltip"
           ]
         },
         {
