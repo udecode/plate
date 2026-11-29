@@ -449,7 +449,9 @@ const createPlateSchemaPlugins = (
           'Generated editor validation requires a compiled schema.'
         );
       }
-      assertPlateOwnedElementTypes(model, compiledSchema);
+      if (!hasCompletePluginSchema) {
+        assertPlateOwnedElementTypes(model, compiledSchema);
+      }
       if (getPlateModelPublication(editor, compiledSchema)) return;
 
       const { apiByPlugin, shortcutApiByPlugin } =

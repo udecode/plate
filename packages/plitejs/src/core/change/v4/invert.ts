@@ -782,6 +782,91 @@ const flattenInverses = (
         i -= 2;
         continue;
       }
+      if (curFwd.op === 'move_node' && 'id' in curFwd.to) {
+        const wrapperId = curFwd.to.id;
+        let wrapStart = i;
+
+        while (wrapStart > 0) {
+          const candidate = getDefined(steps[wrapStart]);
+
+          if (
+            candidate.op === 'move_node' &&
+            'id' in candidate.to &&
+            candidate.to.id === wrapperId
+          ) {
+            wrapStart -= 1;
+            continue;
+          }
+          break;
+        }
+
+        const insertFwd = getDefined(steps[wrapStart]);
+        const insertInv = getDefined(perStepInverses[wrapStart]);
+        const insertInvStep = insertInv[0];
+
+        if (
+          wrapStart < i &&
+          insertFwd.op === 'insert_node' &&
+          'index' in insertFwd.to &&
+          insertFwd.node.id === wrapperId &&
+          insertInv.length === 1 &&
+          insertInvStep?.op === 'remove_node' &&
+          insertInvStep.id === wrapperId
+        ) {
+          const wrapperTo = insertFwd.to;
+          const shiftedMoves: V4Step[] = [];
+          let validWrapInverse = true;
+
+          for (
+            let stepIdx = i, moved = 0;
+            stepIdx > wrapStart;
+            stepIdx -= 1, moved += 1
+          ) {
+            const moveInv = getDefined(perStepInverses[stepIdx]);
+            const moveInvStep = moveInv[0];
+
+            if (
+              moveInv.length !== 1 ||
+              moveInvStep?.op !== 'move_node' ||
+              !('index' in moveInvStep.to) ||
+              moveInvStep.id === wrapperId ||
+              !(
+                ('root' in wrapperTo &&
+                  'root' in moveInvStep.to &&
+                  wrapperTo.root === moveInvStep.to.root) ||
+                ('id' in wrapperTo &&
+                  'id' in moveInvStep.to &&
+                  wrapperTo.id === moveInvStep.to.id)
+              ) ||
+              moveInvStep.to.index < wrapperTo.index + 1 ||
+              moveInvStep.to.index > wrapperTo.index + 1 + moved
+            ) {
+              validWrapInverse = false;
+              break;
+            }
+
+            shiftedMoves.push({
+              ...moveInvStep,
+              to:
+                'root' in moveInvStep.to
+                  ? {
+                      index: moveInvStep.to.index - 1,
+                      root: moveInvStep.to.root,
+                    }
+                  : {
+                      id: moveInvStep.to.id,
+                      index: moveInvStep.to.index - 1,
+                    },
+            });
+          }
+
+          if (validWrapInverse) {
+            result.push(...shiftedMoves, insertInvStep);
+            i = wrapStart - 1;
+            continue;
+          }
+        }
+      }
     }
 
     result.push(...getDefined(perStepInverses[i]));

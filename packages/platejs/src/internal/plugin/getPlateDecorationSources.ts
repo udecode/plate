@@ -33,7 +33,10 @@ export const getPlateDecorationSources = (
     const decorate =
       plugin.decorate ?? failInvariant('Expected value to be defined');
     const contextFor = (view: object = editor) =>
-      createPluginContext(view as Editor, plugin);
+      createPluginContext(
+        view as Editor,
+        getCompiledPlatePlugin(view, name) ?? plugin
+      );
     // A read runs once per node. Its context resolves the plugin context's
     // accessors once per view and published model instead of through the
     // context proxy on every property read.
