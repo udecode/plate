@@ -61,12 +61,6 @@ import type {
   AIChatRequestNodeRef,
   AIToolName,
 } from '../lib/AIChatRequestContext';
-import { findQuotedSpan } from '../lib/findQuotedSpan.internal';
-import { LOCKED_BLOCK_PLACEHOLDER_TAG } from '../lib/lockedContext';
-import {
-  isAIPathNonWritable,
-  resolveAISelectedBlocks,
-} from '../lib/lockedContext.internal';
 import {
   captureTextRange,
   extractCopiedBlockProps,
@@ -77,7 +71,13 @@ import {
   textEdits,
   wholeTextBlocks,
   withoutText,
-} from './aiOutputLanding.internal';
+} from '../lib/aiOutputLanding.internal';
+import { findQuotedSpan } from '../lib/findQuotedSpan.internal';
+import { LOCKED_BLOCK_PLACEHOLDER_TAG } from '../lib/lockedContext';
+import {
+  isAIPathNonWritable,
+  resolveAISelectedBlocks,
+} from '../lib/lockedContext.internal';
 
 const HEX = Array.from({ length: 256 }, (_, byte) =>
   byte.toString(16).padStart(2, '0')

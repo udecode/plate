@@ -4,9 +4,11 @@ import {
   type Descendant,
   type Editor,
   type EditorCoreStateView,
+  type EditorUpdateTransaction,
   type Element,
   ElementApi,
   NodeApi,
+  type Path,
   PathApi,
   type Range,
   RangeApi,
@@ -504,5 +506,123 @@ export const suggestionBlocks = (
   return landAIOutput(editor, state, answer, {
     block: source[0],
     kind: 'replaced',
+  });
+};
+
+/**
+ * Apply word-level minimal text edits in reverse document order when `nextNodes`
+ * keeps the exact non-text structure of `sourceNodes`. Returns `null` when the
+ * block structure differs and a slice/node replacement is required instead.
+ *
+ * @internal
+ */
+export const applyMinimalTextBlockEdits = (
+  tx: Pick<EditorUpdateTransaction, 'text'>,
+  sourceNodes: readonly Element[],
+  paths: readonly Path[],
+  nextNodes: readonly Descendant[]
+): boolean | null => {
+  if (
+    sourceNodes.length !== paths.length ||
+    sourceNodes.length !== nextNodes.length ||
+    !isEqual(sourceNodes.map(withoutText), nextNodes.map(withoutText))
+  ) {
+    return null;
+  }
+
+  const edits = sourceNodes.flatMap((sourceNode, blockIndex) => {
+    const nextNode = nextNodes[blockIndex];
+    const blockPath = paths[blockIndex];
+
+    if (!nextNode || !blockPath) return [];
+    const afterTexts = [...NodeApi.texts(nextNode)];
+
+    return [...NodeApi.texts(sourceNode)].flatMap(
+      ([before, path], textIndex) => {
+        const after = afterTexts[textIndex]?.[0];
+
+        return after && before.text !== after.text
+          ? textEdits(before.text, after.text).map((edit) => ({
+              ...edit,
+              path: [...blockPath, ...path],
+            }))
+          : [];
+      }
+    );
+  });
+
+  for (const { from, path, text, to } of edits.toSorted(
+    (left, right) =>
+      PathApi.compare(right.path, left.path) || right.from - left.from
+  )) {
+    if (to > from) {
+      tx.text.delete({
+        at: {
+          anchor: { offset: from, path },
+          focus: { offset: to, path },
+        },
+      });
+    }
+    if (text) tx.text.insert(text, { at: { offset: from, path } });
+  }
+
+  return edits.length > 0;
+};
+
+/**
+ * Preserve shared `listId`, base `indent`, and omission of `listStart` across
+ * unlocked list runs separated by locked list items.
+ *
+ * @internal
+ */
+export const normalizeUnlockedListRun = (
+  sourceRun: readonly Element[],
+  nextRun: Element[]
+): Element[] => {
+  const firstSource = sourceRun[0];
+
+  if (
+    !firstSource ||
+    !sourceRun.every((node) => isListItem(node)) ||
+    !nextRun.every((node) => isListItem(node))
+  ) {
+    return nextRun;
+  }
+
+  const baseIndent =
+    typeof firstSource.indent === 'number' ? firstSource.indent : undefined;
+  const uniformIndent =
+    baseIndent !== undefined &&
+    sourceRun.every((node) => node.indent === baseIndent);
+  const sharedListId =
+    uniformIndent &&
+    typeof firstSource.listId === 'string' &&
+    sourceRun.every((node) => node.listId === firstSource.listId)
+      ? firstSource.listId
+      : undefined;
+  const firstNextIndent =
+    typeof nextRun[0]?.indent === 'number' ? nextRun[0].indent : undefined;
+  const indentDelta =
+    uniformIndent && firstNextIndent !== undefined
+      ? baseIndent - firstNextIndent
+      : 0;
+  const sourceHadListStart = Object.hasOwn(firstSource, 'listStart');
+
+  return nextRun.map((node, index) => {
+    const updated: Record<string, unknown> = { ...node };
+
+    if (sharedListId) updated.listId = sharedListId;
+    if (indentDelta > 0 && typeof node.indent === 'number') {
+      updated.indent = node.indent + indentDelta;
+    }
+    if (
+      index === 0 &&
+      !sourceHadListStart &&
+      Object.hasOwn(updated, 'listStart')
+    ) {
+      delete updated.listStart;
+    }
+
+    return updated as Element;
   });
 };

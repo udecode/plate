@@ -1,3 +1,4 @@
+import { AuthoredPlugin } from '../../authored';
 import {
   type Descendant,
   type Editor,
@@ -11,10 +12,8 @@ import {
 } from '../../core';
 import { BaseTableCellPlugin, BaseTablePlugin } from '../../features/table';
 import { MarkdownPlugin } from '../../markdown';
-import type {
-  AIChatRequestNodeRef,
-  AIChatRequestRefs,
-} from './AIChatRequestContext';
+import { isPathVisible, pruneHiddenDescendants } from './aiPolicy.internal';
+import type { EditorVisibilityFilter } from './editorAgent';
 import {
   isAIPathNonWritable,
   resolveAISelectedBlocks,
@@ -26,9 +25,39 @@ import {
  */
 export const LOCKED_BLOCK_PLACEHOLDER_TAG = 'Locked';
 
+/** Request-local reference to a block or table cell path in the active root. */
+export type AILockedBlockRef = Readonly<{
+  path: Path;
+  ref: string;
+}>;
+
+/** Optional locked-block, table-cell, and visibility filter inputs for editability checks. */
+export type HasEditableAISelectionRefs = Readonly<{
+  filter?: EditorVisibilityFilter;
+  lockedBlocks?: readonly AILockedBlockRef[];
+  tableCells?: readonly AILockedBlockRef[];
+}>;
+
+/** Options for serializing a multi-block AI edit context with locked placeholders. */
+export type SerializeAIEditContextOptions = Readonly<{
+  filter?: EditorVisibilityFilter;
+  lockedBlocks?: readonly AILockedBlockRef[];
+}>;
+
+/** Options for serializing the active AI selection to Markdown. */
+export type SerializeAISelectionMarkdownOptions = Readonly<{
+  filter?: EditorVisibilityFilter;
+  includeSelectionMarkers?: boolean;
+}>;
+
 const SELECTION_START = '<Selection>';
 const SELECTION_END = '</Selection>';
 const MAX_LOCKED_SUMMARY_CHARS = 240;
+
+const getSerializeProjection = (editor: Editor) =>
+  editor.plugin(AuthoredPlugin).installed
+    ? ({ projection: 'proposed' } as const)
+    : {};
 
 const getSelectedTableCells = (editor: Editor) => {
   const tablePlugin = editor.plugin(BaseTablePlugin);
@@ -49,23 +78,32 @@ const getSelectedTableCells = (editor: Editor) => {
 };
 
 /**
- * Return `true` when the active selection contains at least one writable block
- * or table cell that AI can edit in place.
+ * Return `true` when the active selection contains at least one visible,
+ * writable block or table cell that AI can edit in place.
  */
 export const hasEditableAISelection = (
   editor: Editor,
-  refs?: Partial<Pick<AIChatRequestRefs, 'lockedBlocks' | 'tableCells'>>
+  refs?: HasEditableAISelectionRefs
 ): boolean => {
+  const filter = refs?.filter ?? 'allow-all';
+  const root = editor.read.view.root();
   const selectedCells = getSelectedTableCells(editor);
 
   if (selectedCells.length > 1) {
     if (refs?.tableCells !== undefined) {
       return refs.tableCells.some(
-        ({ path }) => !isAIPathNonWritable(editor, path)
+        ({ path }) =>
+          isPathVisible(editor, filter, path, root) &&
+          !isAIPathNonWritable(editor, path)
       );
     }
 
-    return selectedCells.some(([, path]) => !isAIPathNonWritable(editor, path));
+    return selectedCells.some(
+      ([node, path]) =>
+        isPathVisible(editor, filter, path, root) &&
+        pruneHiddenDescendants(filter, node, path, root) !== null &&
+        !isAIPathNonWritable(editor, path)
+    );
   }
 
   const { entries, partialLockedContainer } = resolveAISelectedBlocks(editor);
@@ -77,8 +115,11 @@ export const hasEditableAISelection = (
   );
 
   return entries.some(
-    ([, path]) =>
-      !lockedPaths.has(path.join(',')) && !isAIPathNonWritable(editor, path)
+    ([node, path]) =>
+      isPathVisible(editor, filter, path, root) &&
+      pruneHiddenDescendants(filter, node, path, root) !== null &&
+      !lockedPaths.has(path.join(',')) &&
+      !isAIPathNonWritable(editor, path)
   );
 };
 
@@ -89,7 +130,7 @@ export type SerializedAIEditContext = Readonly<{
   /** Markdown prompt context with `<Locked ref="lN" />` replacing locked blocks. */
   markdown: string;
   /** Request-local locked block references in document order. */
-  refs: readonly AIChatRequestNodeRef[];
+  refs: readonly AILockedBlockRef[];
 }>;
 
 const summarizeLockedBlock = (node: Element): string => {
@@ -107,9 +148,13 @@ const serializeUnlockedRun = (
 ): string => {
   if (nodes.length === 0) return '';
 
+  const { records } = editor.read.value();
   const result = editor.plugin(MarkdownPlugin).api.serialize({
-    document: { children: [...nodes] },
+    document: records
+      ? { children: [...nodes], records }
+      : { children: [...nodes] },
     lossPolicy: 'allow',
+    ...getSerializeProjection(editor),
   });
 
   if (!result.ok) {
@@ -128,10 +173,10 @@ const serializeUnlockedRun = (
  */
 export const serializeAIEditContext = (
   editor: Editor,
-  options: Readonly<{
-    lockedBlocks?: readonly AIChatRequestNodeRef[];
-  }> = {}
+  options: SerializeAIEditContextOptions = {}
 ): SerializedAIEditContext => {
+  const filter = options.filter ?? 'allow-all';
+  const root = editor.read.view.root();
   const { entries } = resolveAISelectedBlocks(editor);
   const providedByPath = new Map(
     (options.lockedBlocks ?? []).map((entry) => [
@@ -156,7 +201,7 @@ export const serializeAIEditContext = (
 
   const parts: string[] = [];
   const lockedSummaries: string[] = [];
-  const lockedRefs: AIChatRequestNodeRef[] = [];
+  const lockedRefs: AILockedBlockRef[] = [];
   let unlockedRun: Element[] = [];
 
   const flushUnlocked = () => {
@@ -169,13 +214,19 @@ export const serializeAIEditContext = (
   };
 
   for (const [node, path] of entries) {
+    if (!isPathVisible(editor, filter, path, root)) continue;
+
+    const visibleNode = pruneHiddenDescendants(filter, node, path, root);
+
+    if (!visibleNode) continue;
+
     const pathKey = path.join(',');
     const providedRef = providedByPath.get(pathKey);
     const locked =
       providedRef !== undefined || isAIPathNonWritable(editor, path);
 
     if (!locked) {
-      unlockedRun.push(node);
+      unlockedRun.push(visibleNode);
       continue;
     }
 
@@ -185,7 +236,7 @@ export const serializeAIEditContext = (
     lockedRefs.push({ path: [...path], ref });
     parts.push(`<${LOCKED_BLOCK_PLACEHOLDER_TAG} ref="${ref}" />`);
     lockedSummaries.push(
-      `<${LOCKED_BLOCK_PLACEHOLDER_TAG} ref="${ref}" />: ${summarizeLockedBlock(node)}`
+      `<${LOCKED_BLOCK_PLACEHOLDER_TAG} ref="${ref}" />: ${summarizeLockedBlock(visibleNode)}`
     );
   }
 
@@ -242,7 +293,8 @@ const spliceSelectionInNode = (
 const unescapeSelectionMarkers = (
   editor: Editor,
   text: string,
-  includeSelectionMarkers: boolean
+  includeSelectionMarkers: boolean,
+  filter: EditorVisibilityFilter
 ): string => {
   let output = text
     .replace(`\\${SELECTION_START}`, SELECTION_START)
@@ -261,9 +313,21 @@ const unescapeSelectionMarkers = (
 
   if (!block || !editor.read.schema.isVoid(block[0])) return output;
 
+  const root = editor.read.view.root();
+
+  if (!isPathVisible(editor, filter, block[1], root)) return output;
+
+  const visibleVoid = pruneHiddenDescendants(filter, block[0], block[1], root);
+
+  if (!visibleVoid) return output;
+
+  const { records } = editor.read.value();
   const result = editor.plugin(MarkdownPlugin).api.serialize({
-    document: { children: [block[0]] },
+    document: records
+      ? { children: [visibleVoid], records }
+      : { children: [visibleVoid] },
     lossPolicy: 'allow',
+    ...getSerializeProjection(editor),
   });
 
   if (!result.ok) return output;
@@ -290,10 +354,13 @@ const unescapeSelectionMarkers = (
  */
 export const serializeAISelectionMarkdown = (
   editor: Editor,
-  options: Readonly<{ includeSelectionMarkers?: boolean }> = {}
+  options: SerializeAISelectionMarkdownOptions = {}
 ): string => {
-  const { includeSelectionMarkers = false } = options;
-  const entries = [...editor.read.nodes.blocks()];
+  const { filter = 'allow-all', includeSelectionMarkers = false } = options;
+  const root = editor.read.view.root();
+  const entries = [...editor.read.nodes.blocks()].filter(([, blockPath]) =>
+    isPathVisible(editor, filter, blockPath, root)
+  );
 
   if (entries.length === 0) return '';
 
@@ -335,9 +402,28 @@ export const serializeAISelectionMarkdown = (
     }
   }
 
+  const visibleBlocks: Element[] = [];
+
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index];
+    const entry = entries[index];
+
+    if (!block || !entry) continue;
+
+    const pruned = pruneHiddenDescendants(filter, block, entry[1], root);
+
+    if (pruned) visibleBlocks.push(pruned);
+  }
+
+  if (visibleBlocks.length === 0) return '';
+
+  const { records } = editor.read.value();
   const result = editor.plugin(MarkdownPlugin).api.serialize({
-    document: { children: blocks },
+    document: records
+      ? { children: visibleBlocks, records }
+      : { children: visibleBlocks },
     lossPolicy: 'allow',
+    ...getSerializeProjection(editor),
   });
 
   if (!result.ok) {
@@ -346,5 +432,10 @@ export const serializeAISelectionMarkdown = (
     );
   }
 
-  return unescapeSelectionMarkers(editor, result.data, includeSelectionMarkers);
+  return unescapeSelectionMarkers(
+    editor,
+    result.data,
+    includeSelectionMarkers,
+    filter
+  );
 };

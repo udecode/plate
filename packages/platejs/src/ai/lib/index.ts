@@ -3,4 +3,7 @@
  */
 
 export * from './AIChatRequestContext';
+export * from './aiDraftSession';
+export * from './editorAgent';
 export * from './lockedContext';
+export * from './registerEditorTools';

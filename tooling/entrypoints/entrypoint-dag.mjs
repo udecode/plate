@@ -246,9 +246,21 @@ export const entrypointDags = {
     entrypoints: {
       compiler: headless(directory('compiler', ['core'], ['plitejs/compiler'])),
       ai: headless(
-        directory('ai', ['core', 'markdown', 'table'], [], {
-          peerDependencies: ['fastest-levenshtein'],
-        })
+        directory(
+          'ai',
+          [
+            'authored',
+            'comments',
+            'core',
+            'markdown',
+            'standard/list',
+            'table',
+          ],
+          [],
+          {
+            peerDependencies: ['fastest-levenshtein'],
+          }
+        )
       ),
       'ai/react': client(
         directory(

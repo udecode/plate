@@ -1,0 +1,1614 @@
+import cloneDeep from 'lodash/cloneDeep.js';
+import isEqual from 'lodash/isEqual.js';
+
+import { AuthoredPlugin } from '../../authored';
+import {
+  BaseParagraphPlugin,
+  ContentSlice,
+  createEditorView,
+  type Descendant,
+  type Editor,
+  type Element,
+  ElementApi,
+  NodeApi,
+  type NodeKey,
+  type Path,
+  PathApi,
+  PointApi,
+  type Range,
+  RangeApi,
+  type RootKey,
+  type Value,
+} from '../../core';
+import {
+  createAuthoredEditorView,
+  getCompiledEditorSchema,
+  getEditorAuthoredDocumentCapability,
+  hasNonWritableAt,
+  subscribeEditorRefusals,
+} from '../../facade';
+import { isListItem } from '../../features/list/lib/listIndex.internal';
+import { type MarkdownStream, MarkdownPlugin } from '../../markdown';
+import {
+  applyMinimalTextBlockEdits,
+  fillEmptyListItem,
+  landAIOutput,
+  normalizeUnlockedListRun,
+  suggestionBlocks,
+} from './aiOutputLanding.internal';
+import {
+  findDisallowedRemoteMediaUrlsInMarkdown,
+  isPathVisible,
+  pruneHiddenDescendants,
+  sanitizeRemoteMediaNodes,
+} from './aiPolicy.internal';
+import type { EditorVisibilityFilter } from './editorAgent';
+import {
+  type AILockedBlockRef,
+  LOCKED_BLOCK_PLACEHOLDER_TAG,
+} from './lockedContext';
+import {
+  isAIPathNonWritable,
+  resolveAISelectedBlocks,
+} from './lockedContext.internal';
+
+/** Streaming draft landing mode for inline AI sessions. */
+export type AIDraftMode = 'detached' | 'suggestion';
+
+/** Lifecycle status shared by headless draft sessions and the React AI plugin store. */
+export type AIPluginStatus = 'idle' | 'reviewing' | 'streaming';
+
+/** Outcome returned by draft session landing and review actions. */
+export type AIDraftActionResult =
+  | Readonly<{ changeId?: string; status: 'applied' }>
+  | Readonly<{
+      refusal?: unknown;
+      status: 'aborted' | 'empty' | 'refused' | 'stale';
+    }>;
+
+/** Immutable state snapshot emitted by `AIDraftSession`. */
+export type AIDraftSnapshot = Readonly<{
+  anchorKey: NodeKey | null;
+  changeId: string | null;
+  draftNodes: Value;
+  error: string | null;
+  mode: AIDraftMode | null;
+  root: RootKey | undefined;
+  status: AIPluginStatus;
+}>;
+
+/** Single cell replacement payload delivered to `AIDraftSession.pushTableCell`. */
+export type AIDraftTableCellRecord = Readonly<{
+  markdown: string;
+  ref: string;
+}>;
+
+/** Quote lookup payload accepted by `AIDraftSession.findCommentRange`. */
+export type AIDraftCommentMatch = Readonly<{
+  blockRef?: string;
+  content: string;
+}>;
+
+/** Options for creating an inline streaming draft session via `createAIDraftSession`. */
+export type AIDraftSessionOptions = Readonly<{
+  allowRemoteMediaUrl?: (url: string) => boolean;
+  authorId: string;
+  filter: EditorVisibilityFilter;
+  lockedBlocks?: readonly AILockedBlockRef[];
+  mode: AIDraftMode;
+  tableCells?: readonly AILockedBlockRef[];
+}>;
+
+/** Stateful headless session driving detached drafts, minimal-diff suggestions, and comment matching. */
+export type AIDraftSession = Readonly<{
+  accept: () => AIDraftActionResult;
+  apply: (
+    options?: Readonly<{ mode?: 'insert-below' | 'replace' }>
+  ) => AIDraftActionResult;
+  discard: () => void;
+  dispose: () => void;
+  findCommentRange: (match: AIDraftCommentMatch) => Range | null;
+  finish: () => AIDraftActionResult;
+  getSnapshot: () => AIDraftSnapshot;
+  push: (markdownDelta: string) => AIDraftSnapshot;
+  pushTableCell: (record: AIDraftTableCellRecord) => AIDraftActionResult;
+  reject: () => AIDraftActionResult;
+  set: (accumulatedMarkdown: string) => AIDraftSnapshot;
+  stop: () => AIDraftActionResult;
+  subscribe: (listener: (snapshot: AIDraftSnapshot) => void) => () => void;
+}>;
+
+const EMPTY_DRAFT_NODES: Value = Object.freeze([]);
+
+const isLockRefusalRecord = (record: unknown): boolean => {
+  if (!record || typeof record !== 'object') return false;
+
+  const { reason } = record as { reason?: unknown };
+
+  return reason === 'block-locked' || reason === 'node-write-veto';
+};
+
+const stripMarkdownSyntax = (input: string): string =>
+  input
+    .replaceAll(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replaceAll(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replaceAll(/^\s{0,3}(?:#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)/gm, '')
+    .replaceAll(/(\*\*|__|~~|`)/g, '')
+    .replaceAll(/(^|[^\w])\*([^*]+)\*(?=[^\w]|$)/g, '$1$2')
+    .replaceAll(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, '$1$2');
+
+const normalizeWithIndexMap = (
+  text: string
+): Readonly<{ map: number[]; normalized: string }> => {
+  const chars: string[] = [];
+  const map: number[] = [];
+  let pendingSpace = false;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index];
+
+    if (ch === undefined) continue;
+
+    if (/\s/.test(ch)) {
+      if (chars.length > 0) pendingSpace = true;
+      continue;
+    }
+
+    if (pendingSpace) {
+      chars.push(' ');
+      map.push(index);
+      pendingSpace = false;
+    }
+
+    chars.push(ch.toLowerCase());
+    map.push(index);
+  }
+
+  return { map, normalized: chars.join('') };
+};
+
+const projectBlocksForRoot = (
+  editor: Editor,
+  root: RootKey | undefined,
+  entries: ReadonlyArray<readonly [Element, Path]>
+): Element[] => {
+  if (!editor.plugin(AuthoredPlugin).installed) {
+    return entries.map(([node]) => node);
+  }
+
+  const capability = getEditorAuthoredDocumentCapability(editor);
+
+  if (!capability) return entries.map(([node]) => node);
+
+  const projected = capability.projectBlocks(
+    editor.read.value(),
+    'proposed',
+    getCompiledEditorSchema(editor),
+    root ?? 'main',
+    entries.map(([, path]) => path)
+  );
+
+  return (
+    projected.ok ? projected.blocks : entries.map(([node]) => node)
+  ).filter((node): node is Element => ElementApi.isElement(node));
+};
+
+const toElementValue = (nodes: readonly Descendant[]): Value =>
+  nodes.filter((node): node is Element => ElementApi.isElement(node));
+
+/**
+ * Create a headless inline AI draft session bound to the invoking editor root,
+ * selection, visibility filter, and remote-media policy.
+ */
+export const createAIDraftSession = (
+  editor: Editor,
+  options: AIDraftSessionOptions
+): AIDraftSession => {
+  if (
+    typeof options.authorId !== 'string' ||
+    options.authorId.trim().length === 0
+  ) {
+    throw new TypeError('createAIDraftSession requires a non-empty authorId.');
+  }
+  if (options.filter !== 'allow-all' && typeof options.filter !== 'function') {
+    throw new TypeError(
+      'createAIDraftSession requires filter to be "allow-all" or a function.'
+    );
+  }
+
+  const { authorId } = options;
+  const { filter } = options;
+  const { mode } = options;
+  const pinnedRoot = editor.read.view.root();
+  const currentSelection = editor.read.selection();
+  const capturedSelection = currentSelection
+    ? cloneDeep(currentSelection)
+    : null;
+  const resolvedSelection = resolveAISelectedBlocks(editor);
+  const visibleEntries = resolvedSelection.entries.filter(
+    ([node, path]) =>
+      isPathVisible(editor, filter, path, pinnedRoot) &&
+      pruneHiddenDescendants(filter, node, path, pinnedRoot) !== null
+  );
+
+  const targetNodeKeys: NodeKey[] = [];
+
+  for (const [node] of visibleEntries) {
+    const key = editor.key(node);
+
+    if (key) targetNodeKeys.push(key);
+  }
+
+  if (targetNodeKeys.length === 0 && capturedSelection) {
+    const currentBlock = editor.read.nodes.block({ at: capturedSelection });
+
+    if (
+      currentBlock &&
+      isPathVisible(editor, filter, currentBlock[1], pinnedRoot)
+    ) {
+      const key = editor.key(currentBlock[0]);
+
+      if (key) targetNodeKeys.push(key);
+    }
+  }
+
+  const lockedBlockKeys = new Map<string, NodeKey>();
+  const expectedLockedRefs: string[] = [];
+
+  for (const lockedRef of options.lockedBlocks ?? []) {
+    const entry = editor.read.nodes.get(lockedRef.path, {
+      match: ElementApi.isElement,
+    });
+    const key = entry ? editor.key(entry[0]) : undefined;
+
+    if (key) {
+      lockedBlockKeys.set(lockedRef.ref, key);
+      expectedLockedRefs.push(lockedRef.ref);
+    }
+  }
+
+  const tableCellAllowlist = new Map<string, NodeKey>();
+
+  for (const cellRef of options.tableCells ?? []) {
+    if (!isPathVisible(editor, filter, cellRef.path, pinnedRoot)) continue;
+
+    const entry = editor.read.nodes.get(cellRef.path, {
+      match: ElementApi.isElement,
+    });
+    const key = entry ? editor.key(entry[0]) : undefined;
+
+    if (key) {
+      tableCellAllowlist.set(cellRef.ref, key);
+    }
+  }
+
+  const anchorKey: NodeKey | null = targetNodeKeys.at(-1) ?? null;
+
+  let disposed = false;
+  let rawMarkdown = '';
+  let stream: MarkdownStream | null = null;
+  let cachedProposeView: Editor | null = null;
+  let cachedRootView: Editor | null = null;
+  let lastCommittedRevision: string | null = null;
+  let baselineSourceNodes: Element[] | null = null;
+
+  let snapshot: AIDraftSnapshot = Object.freeze({
+    anchorKey,
+    changeId: null,
+    draftNodes: EMPTY_DRAFT_NODES,
+    error: null,
+    mode,
+    root: pinnedRoot,
+    status: 'streaming',
+  });
+
+  const listeners = new Set<(next: AIDraftSnapshot) => void>();
+
+  const emit = (patch: Partial<AIDraftSnapshot>): AIDraftSnapshot => {
+    snapshot = Object.freeze({
+      ...snapshot,
+      ...patch,
+    });
+
+    for (const listener of [...listeners]) {
+      listener(snapshot);
+    }
+
+    return snapshot;
+  };
+
+  const getRootView = (): Editor => {
+    if (!cachedRootView) {
+      cachedRootView =
+        pinnedRoot !== undefined
+          ? createEditorView(editor, { root: pinnedRoot })
+          : editor;
+    }
+
+    return cachedRootView;
+  };
+
+  const getProposeView = (): Editor | null => {
+    if (!editor.plugin(AuthoredPlugin).installed) return null;
+
+    if (!cachedProposeView) {
+      cachedProposeView = createAuthoredEditorView(editor, {
+        authorId,
+        authored: { intent: 'propose' },
+        writePolicy: 'propose-only',
+        ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
+      });
+    }
+
+    return cachedProposeView;
+  };
+
+  const ensureStream = (): MarkdownStream | null => {
+    const markdownPlugin = editor.plugin(MarkdownPlugin);
+
+    if (!markdownPlugin.installed) return null;
+
+    if (!stream) {
+      stream = markdownPlugin.api.stream({
+        lossPolicy: 'allow',
+        mode: 'blocks',
+      });
+    }
+
+    return stream;
+  };
+
+  const sanitizeDraftOutput = (
+    nodes: readonly Descendant[]
+  ): Readonly<{ nodes: Value; removedUrls: readonly string[] }> => {
+    const sanitized = sanitizeRemoteMediaNodes(
+      nodes,
+      options.allowRemoteMediaUrl
+    );
+
+    return {
+      nodes: toElementValue(sanitized.nodes),
+      removedUrls: sanitized.removedUrls,
+    };
+  };
+
+  const updateStreamPreview = (nextNodes: readonly Descendant[]) => {
+    const sanitized = sanitizeDraftOutput(nextNodes);
+
+    return emit({
+      draftNodes: Object.freeze([...sanitized.nodes]),
+      error: null,
+      status: 'streaming',
+    });
+  };
+
+  const resolveOrderedTargets = (
+    view: Editor
+  ): Array<readonly [Element, Path]> | null => {
+    if (targetNodeKeys.length === 0) return null;
+
+    const entries: Array<readonly [Element, Path]> = [];
+
+    for (const key of targetNodeKeys) {
+      const entry = view.read.nodes.get(key, { match: ElementApi.isElement });
+
+      if (!entry) return null;
+      if (!isPathVisible(view, filter, entry[1], pinnedRoot)) return null;
+      entries.push([entry[0], entry[1]]);
+    }
+
+    entries.sort(([, left], [, right]) => PathApi.compare(left, right));
+
+    return entries;
+  };
+
+  const withdrawOwnedChangeGuarded = (
+    proposeView: Editor,
+    currentChangeId: string
+  ): 'applied' | 'refused' | 'stale' => {
+    if (
+      lastCommittedRevision !== null &&
+      editor.read.revision() !== lastCommittedRevision
+    ) {
+      return 'stale';
+    }
+
+    const previous = editor.plugin(AuthoredPlugin).read.change(currentChangeId);
+
+    if (!previous) return 'stale';
+
+    const result = proposeView.update.result((tx) =>
+      tx.plugin(AuthoredPlugin).withdraw([previous])
+    );
+
+    if (result.status !== 'committed' || result.value.status !== 'applied') {
+      return result.status === 'committed' && result.value.status === 'stale'
+        ? 'stale'
+        : 'refused';
+    }
+
+    lastCommittedRevision = editor.read.revision();
+
+    return 'applied';
+  };
+
+  const push = (markdownDelta: string): AIDraftSnapshot => {
+    if (disposed) return snapshot;
+
+    rawMarkdown += markdownDelta;
+
+    if (expectedLockedRefs.length > 0) {
+      return emit({ status: 'streaming' });
+    }
+
+    const activeStream = ensureStream();
+
+    if (!activeStream) {
+      const paragraphType = editor.plugin(BaseParagraphPlugin).installed
+        ? editor.plugin(BaseParagraphPlugin).schema.type
+        : 'p';
+
+      return updateStreamPreview([
+        { children: [{ text: rawMarkdown }], type: paragraphType },
+      ]);
+    }
+
+    const streamSnapshot = activeStream.append(markdownDelta);
+
+    return updateStreamPreview(streamSnapshot.nodes);
+  };
+
+  const set = (accumulatedMarkdown: string): AIDraftSnapshot => {
+    if (disposed) return snapshot;
+
+    rawMarkdown = accumulatedMarkdown;
+
+    if (expectedLockedRefs.length > 0) {
+      return emit({ status: 'streaming' });
+    }
+
+    const activeStream = ensureStream();
+
+    if (!activeStream) {
+      const paragraphType = editor.plugin(BaseParagraphPlugin).installed
+        ? editor.plugin(BaseParagraphPlugin).schema.type
+        : 'p';
+
+      return updateStreamPreview([
+        { children: [{ text: rawMarkdown }], type: paragraphType },
+      ]);
+    }
+
+    const streamSnapshot = activeStream.set(accumulatedMarkdown);
+
+    return updateStreamPreview(streamSnapshot.nodes);
+  };
+
+  const landLockedSuggestion = (proposeView: Editor): AIDraftActionResult => {
+    const markdownPlugin = editor.plugin(MarkdownPlugin);
+
+    if (!markdownPlugin.installed) {
+      return Object.freeze({
+        refusal: { reason: 'markdown-not-installed' },
+        status: 'refused',
+      });
+    }
+
+    const parsedPlaceholders = markdownPlugin.api.parsePlaceholders(
+      rawMarkdown,
+      {
+        lossPolicy: 'allow',
+        tag: LOCKED_BLOCK_PLACEHOLDER_TAG,
+      }
+    );
+
+    if (!parsedPlaceholders.ok) {
+      return Object.freeze({
+        refusal: { reason: 'invalid-locked-placeholders' },
+        status: 'refused',
+      });
+    }
+
+    const actualRefs = parsedPlaceholders.segments.flatMap((segment) =>
+      segment.kind === 'placeholder' ? [segment.ref] : []
+    );
+
+    if (
+      actualRefs.length !== expectedLockedRefs.length ||
+      actualRefs.some((ref, index) => ref !== expectedLockedRefs[index])
+    ) {
+      return Object.freeze({
+        refusal: { reason: 'locked-placeholder-mismatch' },
+        status: 'refused',
+      });
+    }
+
+    const ordered = resolveOrderedTargets(proposeView);
+
+    if (!ordered) {
+      return Object.freeze({ status: 'stale' });
+    }
+
+    const isContiguous = ordered.every(([, path], index) => {
+      if (index === 0) return true;
+
+      const prev = ordered[index - 1];
+
+      return prev !== undefined && PathApi.equals(path, PathApi.next(prev[1]));
+    });
+
+    if (!isContiguous) {
+      return Object.freeze({ status: 'stale' });
+    }
+
+    const lockedEntries: Array<readonly [Element, Path]> = [];
+    const lockedIndices: number[] = [];
+
+    for (const ref of expectedLockedRefs) {
+      const key = lockedBlockKeys.get(ref);
+      const index = key
+        ? ordered.findIndex(([node]) => proposeView.key(node) === key)
+        : -1;
+      const previousIndex = lockedIndices.at(-1) ?? -1;
+      const lockedEntry = index >= 0 ? ordered[index] : undefined;
+
+      if (!lockedEntry || index <= previousIndex) {
+        return Object.freeze({ status: 'stale' });
+      }
+
+      lockedIndices.push(index);
+      lockedEntries.push(lockedEntry);
+    }
+
+    const sourceRuns: Array<Array<readonly [Element, Path]>> = [];
+    let cursor = 0;
+
+    for (const lockedIndex of lockedIndices) {
+      sourceRuns.push(ordered.slice(cursor, lockedIndex));
+      cursor = lockedIndex + 1;
+    }
+    sourceRuns.push(ordered.slice(cursor));
+
+    for (const run of sourceRuns) {
+      for (const [, path] of run) {
+        if (isAIPathNonWritable(proposeView, path)) {
+          return Object.freeze({
+            refusal: { reason: 'block-locked' },
+            status: 'refused',
+          });
+        }
+      }
+    }
+
+    const answerRuns: Element[][] = Array.from(
+      { length: expectedLockedRefs.length + 1 },
+      () => []
+    );
+    let slotIndex = 0;
+
+    for (const segment of parsedPlaceholders.segments) {
+      if (segment.kind === 'placeholder') {
+        slotIndex += 1;
+      } else {
+        const sanitized = sanitizeDraftOutput(segment.nodes);
+
+        answerRuns[slotIndex]?.push(...sanitized.nodes);
+      }
+    }
+
+    const currentChangeId = snapshot.changeId;
+
+    if (currentChangeId) {
+      const withdrawn = withdrawOwnedChangeGuarded(
+        proposeView,
+        currentChangeId
+      );
+
+      if (withdrawn !== 'applied') {
+        return Object.freeze({ status: withdrawn });
+      }
+    }
+
+    const { records } = editor.read.value();
+    const preparedRuns = sourceRuns.map((sourceRun, index) => {
+      const answerRun = answerRuns[index] ?? [];
+
+      if (sourceRun.length === 0 || answerRun.length === 0) {
+        return answerRun;
+      }
+
+      const sourceNodes = projectBlocksForRoot(editor, pinnedRoot, sourceRun);
+      const serialized = markdownPlugin.api.serialize({
+        document: records
+          ? { children: sourceNodes, records }
+          : { children: sourceNodes },
+        lossPolicy: 'allow',
+        projection: 'proposed',
+      });
+      const reparsed = serialized.ok
+        ? markdownPlugin.api.parseSlice(serialized.data, {
+            lossPolicy: 'allow',
+          })
+        : undefined;
+      const roundTrip =
+        reparsed?.ok && ElementApi.isElementList(reparsed.slice.content)
+          ? reparsed.slice.content
+          : null;
+      const fitted = suggestionBlocks(editor, proposeView.read, {
+        answer: answerRun,
+        roundTrip,
+        source: sourceNodes,
+      });
+
+      return normalizeUnlockedListRun(sourceNodes, fitted);
+    });
+
+    let lockedRefusal = false;
+    const unsubscribe = subscribeEditorRefusals(proposeView, (record) => {
+      if (isLockRefusalRecord(record)) lockedRefusal = true;
+    });
+
+    let updateResult;
+
+    try {
+      updateResult = proposeView.update.result((tx) => {
+        const changeId = tx
+          .plugin(AuthoredPlugin)
+          .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+
+        for (let index = sourceRuns.length - 1; index >= 0; index -= 1) {
+          const sourceRun = sourceRuns[index] ?? [];
+          const nextRun = preparedRuns[index] ?? [];
+          const lockedAfter = lockedEntries[index];
+          const lastLocked = lockedEntries.at(-1);
+
+          if (sourceRun.length === 0) {
+            const insertAt = lockedAfter
+              ? lockedAfter[1]
+              : lastLocked
+                ? PathApi.next(lastLocked[1])
+                : null;
+
+            if (nextRun.length > 0 && insertAt) {
+              tx.nodes.insert(cloneDeep(nextRun), { at: insertAt });
+            }
+            continue;
+          }
+
+          if (nextRun.length === 0) {
+            for (const [, path] of sourceRun.toReversed()) {
+              tx.nodes.remove({ at: path });
+            }
+            continue;
+          }
+
+          const sourceNodes = sourceRun.map(([node]) => node);
+          const sourcePaths = sourceRun.map(([, path]) => path);
+          const minimal = applyMinimalTextBlockEdits(
+            tx,
+            sourceNodes,
+            sourcePaths,
+            nextRun
+          );
+
+          if (minimal !== null) continue;
+
+          const first = sourceRun[0];
+          const last = sourceRun.at(-1);
+
+          if (!first || !last) continue;
+
+          const anchor = tx.points.start(first[1]);
+          const focus = tx.points.end(last[1]);
+
+          if (anchor && focus) {
+            tx.slice.replace(
+              ContentSlice.fromJSON({
+                content: cloneDeep(nextRun),
+                openEnd: 0,
+                openStart: 0,
+              }),
+              { at: { anchor, focus } }
+            );
+          }
+        }
+
+        return changeId;
+      });
+    } finally {
+      unsubscribe();
+    }
+
+    if (lockedRefusal || updateResult.status === 'refused') {
+      return Object.freeze({
+        refusal: { reason: 'block-locked' },
+        status: 'refused',
+      });
+    }
+
+    if (updateResult.status === 'unchanged') {
+      emit({
+        changeId: null,
+        draftNodes: EMPTY_DRAFT_NODES,
+        status: 'idle',
+      });
+
+      return Object.freeze({ status: 'empty' });
+    }
+
+    lastCommittedRevision = editor.read.revision();
+    emit({
+      changeId: updateResult.value,
+      draftNodes: EMPTY_DRAFT_NODES,
+      status: 'reviewing',
+    });
+
+    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+  };
+
+  const finalize = (): AIDraftActionResult => {
+    if (disposed) {
+      return Object.freeze({ status: 'aborted' });
+    }
+
+    const rawDisallowedUrls = findDisallowedRemoteMediaUrlsInMarkdown(
+      rawMarkdown,
+      options.allowRemoteMediaUrl
+    );
+
+    if (mode === 'detached') {
+      const finalNodes = stream ? stream.finish().nodes : snapshot.draftNodes;
+      const sanitized = sanitizeDraftOutput(finalNodes);
+      const removedUrls = [
+        ...new Set([...rawDisallowedUrls, ...sanitized.removedUrls]),
+      ];
+
+      if (sanitized.nodes.length === 0) {
+        emit({
+          draftNodes: EMPTY_DRAFT_NODES,
+          status: 'idle',
+        });
+
+        if (removedUrls.length > 0) {
+          return Object.freeze({
+            refusal: { reason: 'remote-media-denied', urls: removedUrls },
+            status: 'refused',
+          });
+        }
+
+        return Object.freeze({ status: 'empty' });
+      }
+
+      emit({
+        draftNodes: Object.freeze([...sanitized.nodes]),
+        status: 'reviewing',
+      });
+
+      return Object.freeze({ status: 'applied' });
+    }
+
+    // Suggestion mode
+    const proposeView = getProposeView();
+
+    if (!proposeView) {
+      return Object.freeze({
+        refusal: { reason: 'authored-not-installed' },
+        status: 'refused',
+      });
+    }
+
+    if (editor.read.view.isReadOnly()) {
+      return Object.freeze({
+        refusal: { reason: 'read-only' },
+        status: 'refused',
+      });
+    }
+
+    if (expectedLockedRefs.length > 0) {
+      return landLockedSuggestion(proposeView);
+    }
+
+    const finalStreamNodes = stream
+      ? stream.finish().nodes
+      : snapshot.draftNodes;
+    const sanitized = sanitizeDraftOutput(finalStreamNodes);
+    const removedUrls = [
+      ...new Set([...rawDisallowedUrls, ...sanitized.removedUrls]),
+    ];
+
+    if (sanitized.nodes.length === 0) {
+      if (snapshot.changeId) {
+        const withdrawn = withdrawOwnedChangeGuarded(
+          proposeView,
+          snapshot.changeId
+        );
+
+        if (withdrawn !== 'applied') {
+          return Object.freeze({ status: withdrawn });
+        }
+      }
+
+      emit({
+        changeId: null,
+        draftNodes: EMPTY_DRAFT_NODES,
+        status: 'idle',
+      });
+
+      if (removedUrls.length > 0) {
+        return Object.freeze({
+          refusal: { reason: 'remote-media-denied', urls: removedUrls },
+          status: 'refused',
+        });
+      }
+
+      return Object.freeze({ status: 'empty' });
+    }
+
+    const ordered = resolveOrderedTargets(proposeView);
+
+    if (!ordered || ordered.length === 0) {
+      return Object.freeze({ status: 'stale' });
+    }
+
+    for (const [, path] of ordered) {
+      if (isAIPathNonWritable(proposeView, path)) {
+        return Object.freeze({
+          refusal: { reason: 'block-locked' },
+          status: 'refused',
+        });
+      }
+    }
+
+    const currentChangeId = snapshot.changeId;
+    const sourceNodes =
+      currentChangeId && baselineSourceNodes
+        ? baselineSourceNodes
+        : projectBlocksForRoot(editor, pinnedRoot, ordered);
+    const markdownPlugin = editor.plugin(MarkdownPlugin);
+    const { records } = editor.read.value();
+    const serializedSource = markdownPlugin.installed
+      ? markdownPlugin.api.serialize({
+          document: records
+            ? { children: sourceNodes, records }
+            : { children: sourceNodes },
+          lossPolicy: 'allow',
+          projection: 'proposed',
+        })
+      : null;
+    const reparsed =
+      serializedSource?.ok && markdownPlugin.installed
+        ? markdownPlugin.api.parseSlice(serializedSource.data, {
+            lossPolicy: 'allow',
+          })
+        : undefined;
+    const roundTrip =
+      reparsed?.ok && ElementApi.isElementList(reparsed.slice.content)
+        ? reparsed.slice.content
+        : null;
+
+    const fitted = suggestionBlocks(editor, proposeView.read, {
+      answer: sanitized.nodes,
+      roundTrip,
+      source: sourceNodes,
+    });
+
+    // If rewrite matches the pre-session baseline, withdraw alone (revision-guarded)
+    // and never run an empty withdraw+propose pair.
+    if (isEqual(sourceNodes, fitted)) {
+      if (currentChangeId) {
+        const withdrawn = withdrawOwnedChangeGuarded(
+          proposeView,
+          currentChangeId
+        );
+
+        if (withdrawn !== 'applied') {
+          return Object.freeze({ status: withdrawn });
+        }
+      }
+
+      baselineSourceNodes = null;
+      emit({
+        changeId: null,
+        draftNodes: EMPTY_DRAFT_NODES,
+        status: 'idle',
+      });
+
+      return Object.freeze({ status: 'empty' });
+    }
+
+    if (!currentChangeId) {
+      baselineSourceNodes = cloneDeep(sourceNodes);
+    }
+
+    if (currentChangeId) {
+      const withdrawn = withdrawOwnedChangeGuarded(
+        proposeView,
+        currentChangeId
+      );
+
+      if (withdrawn !== 'applied') {
+        return Object.freeze({ status: withdrawn });
+      }
+    }
+
+    // Re-resolve entries after any withdrawal
+    const targetEntries = resolveOrderedTargets(proposeView);
+
+    if (!targetEntries || targetEntries.length === 0) {
+      return Object.freeze({ status: 'stale' });
+    }
+
+    const first = targetEntries[0];
+    const last = targetEntries.at(-1);
+
+    if (!first || !last) {
+      return Object.freeze({ status: 'stale' });
+    }
+    const startPoint = proposeView.read.points.start(first[1]);
+    const endPoint = proposeView.read.points.end(last[1]);
+    const capturedEdges = capturedSelection
+      ? RangeApi.edges(capturedSelection)
+      : null;
+    const coversWholeBlocks =
+      !capturedEdges ||
+      (!!startPoint &&
+        !!endPoint &&
+        PointApi.equals(capturedEdges[0], startPoint) &&
+        PointApi.equals(capturedEdges[1], endPoint));
+
+    let lockedRefusal = false;
+    const unsubscribe = subscribeEditorRefusals(proposeView, (record) => {
+      if (isLockRefusalRecord(record)) lockedRefusal = true;
+    });
+
+    let updateResult;
+
+    try {
+      updateResult = proposeView.update.result((tx) => {
+        const changeId = tx
+          .plugin(AuthoredPlugin)
+          .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+
+        if (coversWholeBlocks) {
+          const minimal = applyMinimalTextBlockEdits(
+            tx,
+            sourceNodes,
+            targetEntries.map(([, path]) => path),
+            fitted
+          );
+
+          if (minimal !== null) {
+            return changeId;
+          }
+
+          if (startPoint && endPoint) {
+            tx.slice.replace(
+              ContentSlice.fromJSON({
+                content: cloneDeep(fitted),
+                openEnd: 0,
+                openStart: 0,
+              }),
+              { at: { anchor: startPoint, focus: endPoint } }
+            );
+
+            return changeId;
+          }
+        } else if (capturedSelection) {
+          tx.slice.replace(
+            ContentSlice.fromJSON({
+              content: cloneDeep(sanitized.nodes),
+              openEnd: 0,
+              openStart: 0,
+            }),
+            { at: capturedSelection }
+          );
+
+          return changeId;
+        }
+
+        return changeId;
+      });
+    } finally {
+      unsubscribe();
+    }
+
+    if (lockedRefusal || updateResult.status === 'refused') {
+      return Object.freeze({
+        refusal: { reason: 'block-locked' },
+        status: 'refused',
+      });
+    }
+
+    if (updateResult.status === 'unchanged') {
+      emit({
+        changeId: null,
+        draftNodes: EMPTY_DRAFT_NODES,
+        status: 'idle',
+      });
+
+      return Object.freeze({ status: 'empty' });
+    }
+
+    lastCommittedRevision = editor.read.revision();
+    emit({
+      changeId: updateResult.value,
+      draftNodes: EMPTY_DRAFT_NODES,
+      status: 'reviewing',
+    });
+
+    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+  };
+
+  const apply = (
+    applyOptions?: Readonly<{ mode?: 'insert-below' | 'replace' }>
+  ): AIDraftActionResult => {
+    if (disposed) return Object.freeze({ status: 'aborted' });
+
+    const rootView = getRootView();
+
+    if (rootView.read.view.isReadOnly()) {
+      return Object.freeze({
+        refusal: { reason: 'read-only' },
+        status: 'refused',
+      });
+    }
+
+    const sanitized = sanitizeDraftOutput(snapshot.draftNodes);
+
+    if (sanitized.nodes.length === 0) {
+      return Object.freeze({ status: 'empty' });
+    }
+
+    const applyMode = applyOptions?.mode ?? 'insert-below';
+    const anchorEntry = anchorKey
+      ? rootView.read.nodes.get(anchorKey, { match: ElementApi.isElement })
+      : undefined;
+
+    if (anchorKey && !anchorEntry) {
+      return Object.freeze({ status: 'stale' });
+    }
+
+    const paragraphPlugin = editor.plugin(BaseParagraphPlugin);
+    const paragraphType = paragraphPlugin.installed
+      ? paragraphPlugin.schema.type
+      : 'p';
+
+    const updateResult = rootView.update.result((tx) => {
+      tx.history.newBatch();
+
+      if (applyMode === 'replace') {
+        const targets = resolveOrderedTargets(rootView);
+
+        if (targets && targets.length > 0) {
+          const first = targets[0];
+          const last = targets.at(-1);
+          const anchor = first ? tx.points.start(first[1]) : null;
+          const focus = last ? tx.points.end(last[1]) : null;
+
+          if (first && anchor && focus) {
+            const landed = cloneDeep(
+              landAIOutput(editor, tx, sanitized.nodes, {
+                block: first[0],
+                kind: 'replaced',
+              })
+            );
+
+            tx.slice.replace(
+              ContentSlice.fromJSON({
+                content: landed,
+                openEnd: 0,
+                openStart: 0,
+              }),
+              { at: { anchor, focus } }
+            );
+
+            return true;
+          }
+        }
+      }
+
+      if (anchorEntry) {
+        const [node, path] = anchorEntry;
+        const replaceEmpty =
+          node.type === paragraphType &&
+          tx.nodes.isEmpty(node) &&
+          !hasNonWritableAt(rootView, path);
+
+        if (replaceEmpty) {
+          const landed = cloneDeep(
+            isListItem(node)
+              ? landAIOutput(
+                  editor,
+                  tx,
+                  fillEmptyListItem(sanitized.nodes, node),
+                  {
+                    block: node,
+                    kind: 'replaced',
+                  }
+                )
+              : landAIOutput(editor, tx, sanitized.nodes, {
+                  kind: 'line',
+                  line: anchorEntry,
+                })
+          );
+
+          tx.nodes.replace(landed, { at: path });
+
+          return true;
+        }
+
+        const landed = cloneDeep(
+          landAIOutput(editor, tx, sanitized.nodes, {
+            block: node,
+            kind: 'kept',
+          })
+        );
+
+        tx.nodes.insert(landed, { at: PathApi.next(path) });
+
+        return true;
+      }
+
+      tx.nodes.insert(cloneDeep(sanitized.nodes), {
+        at: [rootView.read.children().length],
+      });
+
+      return true;
+    });
+
+    if (updateResult.status === 'refused') {
+      return Object.freeze({
+        refusal: updateResult.refusal,
+        status: 'refused',
+      });
+    }
+
+    if (updateResult.status === 'unchanged') {
+      return Object.freeze({ status: 'empty' });
+    }
+
+    stream?.reset();
+    rawMarkdown = '';
+    emit({
+      draftNodes: EMPTY_DRAFT_NODES,
+      status: 'idle',
+    });
+
+    return Object.freeze({ status: 'applied' });
+  };
+
+  const pushTableCell = (
+    record: AIDraftTableCellRecord
+  ): AIDraftActionResult => {
+    if (disposed) return Object.freeze({ status: 'aborted' });
+
+    const cellKey = tableCellAllowlist.get(record.ref);
+
+    if (!cellKey) {
+      return Object.freeze({
+        refusal: { reason: 'unknown-table-cell-ref', ref: record.ref },
+        status: 'refused',
+      });
+    }
+
+    const proposeView = getProposeView();
+
+    if (!proposeView) {
+      return Object.freeze({
+        refusal: { reason: 'authored-not-installed' },
+        status: 'refused',
+      });
+    }
+
+    if (editor.read.view.isReadOnly()) {
+      return Object.freeze({
+        refusal: { reason: 'read-only' },
+        status: 'refused',
+      });
+    }
+
+    const cellEntry = proposeView.read.nodes.get(cellKey, {
+      match: ElementApi.isElement,
+    });
+
+    if (
+      !cellEntry ||
+      !isPathVisible(proposeView, filter, cellEntry[1], pinnedRoot)
+    ) {
+      return Object.freeze({ status: 'stale' });
+    }
+
+    if (isAIPathNonWritable(proposeView, cellEntry[1])) {
+      return Object.freeze({
+        refusal: { reason: 'block-locked', ref: record.ref },
+        status: 'refused',
+      });
+    }
+
+    const markdownPlugin = editor.plugin(MarkdownPlugin);
+
+    if (!markdownPlugin.installed) {
+      return Object.freeze({
+        refusal: { reason: 'markdown-not-installed' },
+        status: 'refused',
+      });
+    }
+
+    const rawDisallowedUrls = findDisallowedRemoteMediaUrlsInMarkdown(
+      record.markdown,
+      options.allowRemoteMediaUrl
+    );
+    const parsed = markdownPlugin.api.parseSlice(record.markdown, {
+      lossPolicy: 'allow',
+    });
+
+    if (!parsed.ok) {
+      return Object.freeze({
+        refusal: { reason: 'invalid-markdown' },
+        status: 'refused',
+      });
+    }
+
+    const sanitized = sanitizeDraftOutput(parsed.slice.content);
+    const removedUrls = [
+      ...new Set([...rawDisallowedUrls, ...sanitized.removedUrls]),
+    ];
+
+    if (sanitized.nodes.length === 0) {
+      if (removedUrls.length > 0) {
+        return Object.freeze({
+          refusal: { reason: 'remote-media-denied', urls: removedUrls },
+          status: 'refused',
+        });
+      }
+
+      return Object.freeze({ status: 'empty' });
+    }
+
+    const firstExisting = cellEntry[0].children.find((item): item is Element =>
+      ElementApi.isElement(item)
+    );
+    const landed = landAIOutput(editor, proposeView.read, sanitized.nodes, {
+      block: firstExisting,
+      kind: 'replaced',
+    });
+
+    let lockedRefusal = false;
+    const unsubscribe = subscribeEditorRefusals(
+      proposeView,
+      (refusalRecord) => {
+        if (isLockRefusalRecord(refusalRecord)) lockedRefusal = true;
+      }
+    );
+
+    const currentChangeId = snapshot.changeId;
+    let updateResult;
+
+    try {
+      updateResult = proposeView.update.result((tx) => {
+        const changeId = tx
+          .plugin(AuthoredPlugin)
+          .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+
+        tx.nodes.replaceChildren(cloneDeep(landed), { at: cellKey });
+
+        return changeId;
+      });
+    } finally {
+      unsubscribe();
+    }
+
+    if (lockedRefusal || updateResult.status === 'refused') {
+      return Object.freeze({
+        refusal: { reason: 'block-locked', ref: record.ref },
+        status: 'refused',
+      });
+    }
+
+    if (updateResult.status === 'unchanged') {
+      return Object.freeze({ status: 'empty' });
+    }
+
+    lastCommittedRevision = editor.read.revision();
+    emit({
+      changeId: updateResult.value,
+      status: 'reviewing',
+    });
+
+    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+  };
+
+  const decideSessionChange = (
+    action: 'accept' | 'reject'
+  ): AIDraftActionResult => {
+    if (disposed) return Object.freeze({ status: 'aborted' });
+
+    const currentChangeId = snapshot.changeId;
+
+    if (!currentChangeId || !editor.plugin(AuthoredPlugin).installed) {
+      return Object.freeze({ status: 'empty' });
+    }
+
+    const authored = editor.plugin(AuthoredPlugin);
+    const pending = authored.read.change(currentChangeId);
+
+    if (!pending) {
+      emit({ changeId: null, status: 'idle' });
+
+      return Object.freeze({ status: 'stale' });
+    }
+
+    const result = authored.update.decide({
+      action,
+      changes: [pending],
+    });
+
+    if (result.status !== 'applied') {
+      return Object.freeze({
+        refusal: result,
+        status: result.status === 'stale' ? 'stale' : 'refused',
+      });
+    }
+
+    lastCommittedRevision = editor.read.revision();
+    emit({
+      changeId: null,
+      draftNodes: EMPTY_DRAFT_NODES,
+      status: 'idle',
+    });
+
+    return Object.freeze({ changeId: currentChangeId, status: 'applied' });
+  };
+
+  const findCommentRange = (match: AIDraftCommentMatch): Range | null => {
+    const query = match.content;
+
+    if (!query || query.trim().length === 0) return null;
+
+    const rootView = getRootView();
+    const segments: Array<{
+      baseOffset: number;
+      path: Path;
+      startInFlat: number;
+      text: string;
+    }> = [];
+    let flat = '';
+
+    const appendBlockTexts = (
+      node: Element,
+      blockPath: Path,
+      clipStart?: Readonly<{ offset: number; path: Path }>,
+      clipEnd?: Readonly<{ offset: number; path: Path }>
+    ) => {
+      const pruned = pruneHiddenDescendants(
+        filter,
+        node,
+        blockPath,
+        pinnedRoot
+      );
+
+      if (!pruned) return;
+
+      let addedAny = false;
+
+      for (const [textNode, relPath] of NodeApi.texts(node)) {
+        const leafPath = [...blockPath, ...relPath];
+
+        if (!isPathVisible(rootView, filter, leafPath, pinnedRoot)) continue;
+
+        if (clipStart && PathApi.compare(leafPath, clipStart.path) < 0) {
+          continue;
+        }
+        if (clipEnd && PathApi.compare(leafPath, clipEnd.path) > 0) {
+          continue;
+        }
+
+        const startOffset =
+          clipStart && PathApi.equals(leafPath, clipStart.path)
+            ? Math.min(clipStart.offset, textNode.text.length)
+            : 0;
+        const endOffset =
+          clipEnd && PathApi.equals(leafPath, clipEnd.path)
+            ? Math.min(clipEnd.offset, textNode.text.length)
+            : textNode.text.length;
+
+        if (endOffset < startOffset) continue;
+
+        const sliceText = textNode.text.slice(startOffset, endOffset);
+
+        if (!addedAny && flat.length > 0) {
+          flat += '\n';
+        }
+        addedAny = true;
+
+        segments.push({
+          baseOffset: startOffset,
+          path: leafPath,
+          startInFlat: flat.length,
+          text: sliceText,
+        });
+        flat += sliceText;
+      }
+    };
+
+    if (match.blockRef) {
+      const pinnedKey =
+        lockedBlockKeys.get(match.blockRef) ??
+        tableCellAllowlist.get(match.blockRef);
+      const activeRoot = rootView.read.view.root() ?? 'main';
+      let entry: readonly [Element, Path] | undefined;
+
+      if (pinnedKey) {
+        const byKey = rootView.read.nodes.get(pinnedKey, {
+          match: ElementApi.isElement,
+        });
+
+        if (byKey && ElementApi.isElement(byKey[0])) {
+          entry = [byKey[0], byKey[1]];
+        }
+      } else {
+        const byId = rootView.read.nodes.byId(match.blockRef);
+
+        if (
+          byId &&
+          ElementApi.isElement(byId.node) &&
+          (byId.root ?? 'main') === activeRoot
+        ) {
+          entry = [byId.node, byId.path];
+        } else {
+          for (const [node, path] of rootView.read.nodes.entries({
+            at: [],
+            match: ElementApi.isElement,
+          })) {
+            if (rootView.key(node) === match.blockRef) {
+              entry = [node, path];
+              break;
+            }
+          }
+        }
+      }
+
+      if (entry && isPathVisible(rootView, filter, entry[1], pinnedRoot)) {
+        appendBlockTexts(entry[0], entry[1]);
+      }
+    } else if (capturedSelection && RangeApi.isExpanded(capturedSelection)) {
+      const [clipStart, clipEnd] = RangeApi.edges(capturedSelection);
+      const blocks = [...rootView.read.nodes.blocks({ at: capturedSelection })];
+
+      for (const [node, path] of blocks) {
+        if (!isPathVisible(rootView, filter, path, pinnedRoot)) continue;
+        appendBlockTexts(node, path, clipStart, clipEnd);
+      }
+    } else {
+      const targets = resolveOrderedTargets(rootView) ?? [];
+
+      for (const [node, path] of targets) {
+        appendBlockTexts(node, path);
+      }
+    }
+
+    if (segments.length === 0 || flat.length === 0) return null;
+
+    let matchStart = flat.indexOf(query);
+    let matchEnd = matchStart !== -1 ? matchStart + query.length : -1;
+
+    if (matchStart === -1) {
+      const strippedQuery = stripMarkdownSyntax(query);
+      const normalizedQuery = normalizeWithIndexMap(strippedQuery).normalized;
+
+      if (normalizedQuery.length > 0) {
+        const normalizedFlat = normalizeWithIndexMap(flat);
+        const normIndex = normalizedFlat.normalized.indexOf(normalizedQuery);
+
+        if (normIndex !== -1) {
+          const startOriginal = normalizedFlat.map[normIndex];
+          const endOriginal =
+            normalizedFlat.map[normIndex + normalizedQuery.length - 1];
+
+          if (startOriginal !== undefined && endOriginal !== undefined) {
+            matchStart = startOriginal;
+            matchEnd = endOriginal + 1;
+          }
+        }
+      }
+    }
+
+    if (matchStart === -1 || matchEnd <= matchStart) return null;
+
+    const toPoint = (
+      flatIndex: number,
+      preferEnd: boolean
+    ): Readonly<{ offset: number; path: Path }> | null => {
+      for (const segment of segments) {
+        const segEnd = segment.startInFlat + segment.text.length;
+
+        if (preferEnd) {
+          if (flatIndex >= segment.startInFlat && flatIndex <= segEnd) {
+            return {
+              offset: segment.baseOffset + (flatIndex - segment.startInFlat),
+              path: segment.path,
+            };
+          }
+        } else if (flatIndex >= segment.startInFlat && flatIndex < segEnd) {
+          return {
+            offset: segment.baseOffset + (flatIndex - segment.startInFlat),
+            path: segment.path,
+          };
+        }
+      }
+
+      // If matchStart/matchEnd falls on a block newline separator, snap to adjacent segment
+      if (preferEnd) {
+        for (let index = segments.length - 1; index >= 0; index -= 1) {
+          const segment = segments[index];
+
+          if (!segment) continue;
+
+          if (segment.startInFlat <= flatIndex) {
+            return {
+              offset: segment.baseOffset + segment.text.length,
+              path: segment.path,
+            };
+          }
+        }
+      } else {
+        for (const segment of segments) {
+          if (segment.startInFlat >= flatIndex) {
+            return {
+              offset: segment.baseOffset,
+              path: segment.path,
+            };
+          }
+        }
+      }
+
+      return null;
+    };
+
+    const anchor = toPoint(matchStart, false);
+    const focus = toPoint(matchEnd, true);
+
+    if (!anchor || !focus) return null;
+
+    return { anchor, focus };
+  };
+
+  const discard = () => {
+    stream?.reset();
+    rawMarkdown = '';
+    emit({
+      draftNodes: EMPTY_DRAFT_NODES,
+      error: null,
+      status: 'idle',
+    });
+  };
+
+  return Object.freeze({
+    accept: () => decideSessionChange('accept'),
+    apply,
+    discard,
+    dispose: () => {
+      disposed = true;
+      stream?.reset();
+      stream = null;
+      cachedProposeView = null;
+      cachedRootView = null;
+      listeners.clear();
+    },
+    findCommentRange,
+    finish: finalize,
+    getSnapshot: () => snapshot,
+    push,
+    pushTableCell,
+    reject: () => decideSessionChange('reject'),
+    set,
+    stop: finalize,
+    subscribe: (listener) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  });
+};

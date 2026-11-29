@@ -22,10 +22,19 @@
   "include": ["../src/ai/**/*"],
   "references": [
     {
+      "path": "./authored.json"
+    },
+    {
+      "path": "./comments.json"
+    },
+    {
       "path": "./core.json"
     },
     {
       "path": "./markdown.json"
+    },
+    {
+      "path": "./standard-list.json"
     },
     {
       "path": "./table.json"
