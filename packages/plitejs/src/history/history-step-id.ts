@@ -1,8 +1,9 @@
-import { SelectionApi } from '..';
+import { SelectionApi, type Value } from '..';
 import type { CarryProgram } from '../core/change/carry-program';
 import type { ChangeFacts } from '../core/change/record';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import type { Batch } from './history';
+import type { FirstWrite } from './history-first-write';
 
 export const cloneFrozen = <T>(value: T): T => {
   const clone = structuredClone(value);
@@ -47,8 +48,44 @@ export const omitPrimarySelectionRoot = <T extends Batch['selectionAfter']>(
 export const additionalRoot = (root: string | undefined) =>
   root && root !== MAIN_ROOT_KEY ? root : undefined;
 
-const STEP_IDS = new WeakMap<object, string>();
-const HISTORY_STEPS = new WeakMap<Batch, object>();
+type StepIdentityMeta = {
+  firstWrite?: FirstWrite;
+  id?: string;
+};
+
+type BatchFallback = Batch | null | (() => Batch | null);
+
+type BatchMeta = {
+  facts?: ChangeFacts;
+  fallback?: BatchFallback;
+  identity?: object;
+  program?: CarryProgram;
+};
+
+const STEP_IDENTITY_META = new WeakMap<object, StepIdentityMeta>();
+const BATCH_META = new WeakMap<Batch, BatchMeta>();
+
+const ensureStepIdentityMeta = (step: object): StepIdentityMeta => {
+  let meta = STEP_IDENTITY_META.get(step);
+
+  if (!meta) {
+    meta = {};
+    STEP_IDENTITY_META.set(step, meta);
+  }
+
+  return meta;
+};
+
+const ensureBatchMeta = (batch: Batch): BatchMeta => {
+  let meta = BATCH_META.get(batch);
+
+  if (!meta) {
+    meta = {};
+    BATCH_META.set(batch, meta);
+  }
+
+  return meta;
+};
 
 const mintStepId = () =>
   btoa(String.fromCodePoint(...crypto.getRandomValues(new Uint8Array(16))))
@@ -56,27 +93,45 @@ const mintStepId = () =>
     .replaceAll('/', '_')
     .replaceAll('=', '');
 
-export const knownHistoryStepId = (step: object) => STEP_IDS.get(step);
+export const knownHistoryStepId = (step: object) =>
+  STEP_IDENTITY_META.get(step)?.id;
 
 export const historyStepId = (step: object) => {
-  const known = STEP_IDS.get(step);
+  const meta = ensureStepIdentityMeta(step);
 
-  if (known) return known;
+  if (meta.id) return meta.id;
 
   const id = mintStepId();
 
-  STEP_IDS.set(step, id);
+  meta.id = id;
 
   return id;
 };
 
+export const stepFirstWriteOf = (step: object) =>
+  STEP_IDENTITY_META.get(step)?.firstWrite;
+
+export const setStepFirstWrite = (
+  step: object,
+  write: FirstWrite | undefined
+) => {
+  if (write === undefined) {
+    const meta = STEP_IDENTITY_META.get(step);
+
+    if (meta) delete meta.firstWrite;
+    return;
+  }
+
+  ensureStepIdentityMeta(step).firstWrite = write;
+};
+
 export const withHistoryStep = <B extends Batch>(batch: B, step: object): B => {
-  HISTORY_STEPS.set(batch, step);
+  ensureBatchMeta(batch).identity = step;
 
   return batch;
 };
 
-export const historyStepOf = (batch: Batch) => HISTORY_STEPS.get(batch);
+export const historyStepOf = (batch: Batch) => BATCH_META.get(batch)?.identity;
 
 export const withHistoryStepId = <B extends Batch>(
   batch: B,
@@ -86,13 +141,13 @@ export const withHistoryStepId = <B extends Batch>(
 
   const step = {};
 
-  STEP_IDS.set(step, id);
+  STEP_IDENTITY_META.set(step, { id });
 
   return withHistoryStep(batch, step);
 };
 
 export const historyBatchStepId = (batch: Batch) => {
-  let step = HISTORY_STEPS.get(batch);
+  let step = BATCH_META.get(batch)?.identity;
 
   if (!step) {
     step = {};
@@ -102,28 +157,60 @@ export const historyBatchStepId = (batch: Batch) => {
   return historyStepId(step);
 };
 
-const HISTORY_FACTS = new WeakMap<Batch, ChangeFacts>();
-
 export const withHistoryFacts = <B extends Batch>(
   batch: B,
   facts: ChangeFacts | undefined
 ): B => {
-  if (facts) HISTORY_FACTS.set(batch, facts);
+  if (facts) ensureBatchMeta(batch).facts = facts;
 
   return batch;
 };
 
-export const historyFactsOf = (batch: Batch) => HISTORY_FACTS.get(batch);
-
-const HISTORY_PROGRAMS = new WeakMap<Batch, CarryProgram>();
+export const historyFactsOf = (batch: Batch) => BATCH_META.get(batch)?.facts;
 
 export const withHistoryProgram = <B extends Batch>(
   batch: B,
   program: CarryProgram | undefined
 ): B => {
-  if (program) HISTORY_PROGRAMS.set(batch, program);
+  if (program) ensureBatchMeta(batch).program = program;
 
   return batch;
 };
 
-export const historyProgramOf = (batch: Batch) => HISTORY_PROGRAMS.get(batch);
+export const historyProgramOf = (batch: Batch) =>
+  BATCH_META.get(batch)?.program;
+
+export const withHistoryFallback = <B extends Batch>(
+  batch: B,
+  fallback: BatchFallback
+): B => {
+  ensureBatchMeta(batch).fallback = fallback;
+
+  return batch;
+};
+
+export const historyFallbackOf = <V extends Value>(
+  batch: Batch<V>
+): Batch<V> | null => {
+  const meta = BATCH_META.get(batch);
+
+  if (!meta) return null;
+
+  const fallback = meta.fallback ?? null;
+
+  if (typeof fallback !== 'function') return fallback;
+
+  const mapped = fallback();
+
+  meta.fallback = mapped;
+
+  return mapped;
+};
+
+export const copyBatchMeta = <B extends Batch>(source: Batch, target: B): B => {
+  const meta = BATCH_META.get(source);
+
+  if (meta) BATCH_META.set(target, { ...meta });
+
+  return target;
+};

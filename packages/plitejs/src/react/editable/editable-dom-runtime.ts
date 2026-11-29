@@ -507,7 +507,8 @@ const watchReplay = (editor: ReactRuntimeEditor, targetDocument: Document) => {
         interacted ||
         [...snapshotCommits.keys()].some(
           (version) =>
-            version !== receipt.version && version !== receipt.claimVersion
+            version !== receipt.version &&
+            (receipt.kind !== 'session' || version !== receipt.claimVersion)
         ),
       placedAt,
     };

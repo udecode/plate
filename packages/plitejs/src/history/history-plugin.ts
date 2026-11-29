@@ -209,6 +209,7 @@ import {
   withHistoryProgram,
   writeHistory,
 } from './history-state';
+import { getHistoryRuntime } from './history-store';
 
 const HEAD_ROOTS = new WeakMap<object, readonly RootKey[]>();
 
@@ -329,9 +330,6 @@ export type HistoryPlugin<TEnabled extends boolean | undefined = undefined> =
 type HistoryMode = 'merge' | 'push' | 'skip';
 type HistoryAction = 'redo' | 'undo';
 
-const HISTORY_ACTIVATION = new WeakMap<Editor, object>();
-const LAST_AUTOMATIC_HISTORY_GROUP_TIME = new WeakMap<Editor, number>();
-const PENDING_HISTORY_SCHEMA_ACTIVATION = new WeakMap<Editor, object>();
 const COMMIT_STEPS = new WeakMap<
   EditorCommit,
   Readonly<{ how: EditorHistoryStep['how']; identity: object }>
@@ -514,8 +512,6 @@ type PreparedHistoryReplay = Readonly<{
   request: number;
 }>;
 
-const PREPARED_HISTORY_REPLAYS = new Map<number, EditorHistoryReplayReceipt>();
-const PENDING_HISTORY_REPLAY_CLAIMS = new Map<number, HistoryReplayClaim>();
 let nextHistoryReplayRequest = 1;
 const EMPTY_HISTORY_RESULT = Object.freeze({
   status: 'empty',
@@ -1167,6 +1163,7 @@ const createHistoryPlugin = <
     editor: Editor;
     schema: EditorSchemaIdentity;
   }): PreparedHistoryReplay | undefined => {
+    const runtime = getHistoryRuntime(editor);
     const anchorCapture = consumeAnchorHistoryCapture(commit);
     const commitCarets = consumeCommitCarets(commit);
     const carets = commitCarets
@@ -1180,8 +1177,8 @@ const createHistoryPlugin = <
     );
 
     if (schemaChanged) dropPendingHistoryReplayEntry(editor);
-    if (schemaChanged || PENDING_HISTORY_SCHEMA_ACTIVATION.has(editor)) {
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+    if (schemaChanged || runtime.pendingSchemaActivation !== undefined) {
+      runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
 
@@ -1255,7 +1252,9 @@ const createHistoryPlugin = <
       | undefined;
 
     if (replayClaimRequest !== undefined) {
-      const replayClaim = PENDING_HISTORY_REPLAY_CLAIMS.get(replayClaimRequest);
+      const replayClaim = runtime.pendingReplayClaims.get(
+        replayClaimRequest
+      ) as HistoryReplayClaim | undefined;
       if (!replayClaim) {
         throw new Error('History replay claim is missing its owning request.');
       }
@@ -1263,13 +1262,12 @@ const createHistoryPlugin = <
         ...replayClaim,
         claimVersion: commit.version,
       });
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
 
     if (replaySettlement) {
       const claim = readPendingHistoryReplay(editor);
-      const claimVersion = claim?.claimVersion;
       const identity = settlePendingHistoryReplay(editor, {
         ...(replaySettlement.status === 'applied'
           ? { after, change: inverse, effects, forward: changes }
@@ -1278,7 +1276,7 @@ const createHistoryPlugin = <
         status: replaySettlement.status,
       });
 
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.lastAutomaticGroupTime = undefined;
       // An applied undo confirms its step and lets its first write go, even
       // when a mapping removed the step meanwhile, so a redo the step froze
       // clears and a late answer of that write changes nothing.
@@ -1291,11 +1289,12 @@ const createHistoryPlugin = <
         if (!identity) settleFirstWrite(editor, step, 'confirmed');
         ON_COMMIT_PUBLISHED.set(commit, () => releaseFirstWrite(step));
       }
-      return identity
+      return identity && claim
         ? Object.freeze({
             receipt: Object.freeze({
-              claimVersion,
+              claimVersion: claim.claimVersion,
               group: identity,
+              kind: 'session' as const,
               selection: null,
               version: commit.version,
             }),
@@ -1314,7 +1313,7 @@ const createHistoryPlugin = <
         }),
         after
       );
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
 
@@ -1329,18 +1328,18 @@ const createHistoryPlugin = <
         },
         after
       );
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
 
     if (dropped) {
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.lastAutomaticGroupTime = undefined;
       dropHistoryHead(editor, dropped === 'undo' ? 'undos' : 'redos', after);
       return undefined;
     }
 
     if (action) {
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.lastAutomaticGroupTime = undefined;
       if (!replayRequest) {
         throw new Error('History replay requires its owning service request.');
       }
@@ -1434,6 +1433,7 @@ const createHistoryPlugin = <
       return Object.freeze({
         receipt: Object.freeze({
           group: entry.identity,
+          kind: 'document' as const,
           selection: readHistoricSelection(
             editor,
             batch,
@@ -1455,7 +1455,7 @@ const createHistoryPlugin = <
       )
     ) {
       if (commit.changed.hasAny('snapshot')) {
-        LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+        runtime.lastAutomaticGroupTime = undefined;
       }
 
       if (!commit.tags.includes('historic')) {
@@ -1570,8 +1570,7 @@ const createHistoryPlugin = <
     );
     const currentTime = globalThis.performance.now();
     const currentStartedAt = getEditorCommitStartedAt(commit);
-    const previousAutomaticGroupTime =
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.get(editor);
+    const previousAutomaticGroupTime = runtime.lastAutomaticGroupTime;
     const explicitMerge = commit.tags.includes('history-merge');
     // A settling commit stands alone, so redo works its settlement out again
     // from the change that settled and from nothing merged with it.
@@ -1785,15 +1784,16 @@ const createHistoryPlugin = <
       preparedBatch.effects.length > 0 ||
       updateBreaksAutomaticHistory(getActiveEditorUpdateId(editor))
     ) {
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.lastAutomaticGroupTime = undefined;
     } else {
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.set(editor, currentTime);
+      runtime.lastAutomaticGroupTime = currentTime;
     }
 
     return undefined;
   };
   return definePlugin('history', {
     api({ editor }) {
+      const runtime = getHistoryRuntime(editor);
       const applyReplay = (direction: HistoryAction): HistoryOutcome => {
         const request = nextHistoryReplayRequest;
         nextHistoryReplayRequest += 1;
@@ -1834,7 +1834,7 @@ const createHistoryPlugin = <
             ) {
               throw error;
             }
-            PREPARED_HISTORY_REPLAYS.delete(request);
+            runtime.preparedReplays.delete(request);
             return attempt(true);
           }
         };
@@ -1852,7 +1852,7 @@ const createHistoryPlugin = <
             try {
               attempt(false, trial);
             } catch (error) {
-              if (PREPARED_HISTORY_REPLAYS.has(request) || trial.committed) {
+              if (runtime.preparedReplays.has(request) || trial.committed) {
                 throw error;
               }
               if (failedAt && !(error instanceof EditorSchemaValidationError)) {
@@ -1861,21 +1861,21 @@ const createHistoryPlugin = <
             } finally {
               kept.detach();
             }
-            if (!PREPARED_HISTORY_REPLAYS.has(request)) {
+            if (!runtime.preparedReplays.has(request)) {
               const release = kept.fallBack();
 
               countCoreWork('keptRedoFallbacks');
               try {
                 blocked = replayEntry();
               } finally {
-                if (!PREPARED_HISTORY_REPLAYS.has(request)) release();
+                if (!runtime.preparedReplays.has(request)) release();
               }
             }
           } else {
             blocked = replayEntry();
           }
         } catch (error) {
-          PREPARED_HISTORY_REPLAYS.delete(request);
+          runtime.preparedReplays.delete(request);
           if (!failedAt) throw error;
           if (failedAt === 'replay') {
             dropFailedHistoryHead(editor, direction, error);
@@ -1890,8 +1890,8 @@ const createHistoryPlugin = <
         if (blocked) return blocked;
         if (!hasEntry) return EMPTY_HISTORY_RESULT;
 
-        const receipt = PREPARED_HISTORY_REPLAYS.get(request);
-        PREPARED_HISTORY_REPLAYS.delete(request);
+        const receipt = runtime.preparedReplays.get(request);
+        runtime.preparedReplays.delete(request);
         if (!receipt) {
           throw new Error('History replay completed without a receipt.');
         }
@@ -1916,7 +1916,7 @@ const createHistoryPlugin = <
         }
 
         const owner = getEditorRuntimeOwner(editor);
-        const activation = HISTORY_ACTIVATION.get(owner);
+        const { activation } = runtime;
         if (!activation) return EMPTY_HISTORY_RESULT;
 
         const request = nextHistoryReplayRequest;
@@ -1958,7 +1958,7 @@ const createHistoryPlugin = <
           return FAILED_HISTORY_RESULT;
         };
 
-        PENDING_HISTORY_REPLAY_CLAIMS.set(request, {
+        runtime.pendingReplayClaims.set(request, {
           activation,
           direction,
           identity: entry.identity,
@@ -1974,7 +1974,7 @@ const createHistoryPlugin = <
           if (!holdsClaim()) throw error;
           return fail(error);
         } finally {
-          PENDING_HISTORY_REPLAY_CLAIMS.delete(request);
+          runtime.pendingReplayClaims.delete(request);
         }
         if (!holdsClaim()) return claimBlocked ?? FAILED_HISTORY_RESULT;
 
@@ -2022,8 +2022,8 @@ const createHistoryPlugin = <
               { ignoreGuardRefusals: true }
             );
 
-            const receipt = PREPARED_HISTORY_REPLAYS.get(request);
-            PREPARED_HISTORY_REPLAYS.delete(request);
+            const receipt = runtime.preparedReplays.get(request);
+            runtime.preparedReplays.delete(request);
             if (holdsClaim()) {
               settleBlocked();
               return FAILED_HISTORY_RESULT;
@@ -2035,7 +2035,7 @@ const createHistoryPlugin = <
             if (receipt) recordEditorHistoryReplayReceipt(result, receipt);
             return result;
           } catch (error) {
-            PREPARED_HISTORY_REPLAYS.delete(request);
+            runtime.preparedReplays.delete(request);
             return fail(error);
           }
         };
@@ -2222,12 +2222,10 @@ const createHistoryPlugin = <
     },
     activate(context) {
       const { editor } = context;
-      const owner = getEditorRuntimeOwner(editor);
-      const previousActivation = HISTORY_ACTIVATION.get(owner);
-      const previousPendingSchemaActivation =
-        PENDING_HISTORY_SCHEMA_ACTIVATION.get(editor);
-      const previousAutomaticGroupTime =
-        LAST_AUTOMATIC_HISTORY_GROUP_TIME.get(editor);
+      const runtime = getHistoryRuntime(editor);
+      const previousActivation = runtime.activation;
+      const previousPendingSchemaActivation = runtime.pendingSchemaActivation;
+      const previousAutomaticGroupTime = runtime.lastAutomaticGroupTime;
       const previousState = captureHistoryState(editor);
       const activation = {};
       const configured = withHistoryStateDraft(editor, previousState, () => {
@@ -2243,8 +2241,8 @@ const createHistoryPlugin = <
       const activationState = configured.state;
       let activationPublished = false;
 
-      HISTORY_ACTIVATION.set(owner, activation);
-      LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
+      runtime.activation = activation;
+      runtime.lastAutomaticGroupTime = undefined;
       context.onCleanup(
         registerEditorHistoryRuntime(editor, {
           entryOf: (commit) => COMMIT_ENTRIES.get(commit) ?? null,
@@ -2262,14 +2260,10 @@ const createHistoryPlugin = <
       );
       context.onCleanup(
         registerEditorTransactionGuard(editor, (guarded) => {
-          if (HISTORY_ACTIVATION.get(owner) !== activation) return undefined;
-          const beforeTime = LAST_AUTOMATIC_HISTORY_GROUP_TIME.get(editor);
+          if (runtime.activation !== activation) return undefined;
+          const beforeTime = runtime.lastAutomaticGroupTime;
           const restoreTime = (time: number | undefined) => {
-            if (time === undefined) {
-              LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
-            } else {
-              LAST_AUTOMATIC_HISTORY_GROUP_TIME.set(editor, time);
-            }
+            runtime.lastAutomaticGroupTime = time;
           };
           let next;
           let nextReplay: PreparedHistoryReplay | undefined;
@@ -2285,7 +2279,7 @@ const createHistoryPlugin = <
             );
             nextReplay = prepared.result;
             next = prepared.state;
-            nextTime = LAST_AUTOMATIC_HISTORY_GROUP_TIME.get(editor);
+            nextTime = runtime.lastAutomaticGroupTime;
             published = ON_COMMIT_PUBLISHED.get(guarded.commit);
             ON_COMMIT_PUBLISHED.delete(guarded.commit);
           } finally {
@@ -2296,7 +2290,7 @@ const createHistoryPlugin = <
             restoreTime(nextTime);
             activationPublished = true;
             if (nextReplay) {
-              PREPARED_HISTORY_REPLAYS.set(
+              runtime.preparedReplays.set(
                 nextReplay.request,
                 nextReplay.receipt
               );
@@ -2306,50 +2300,35 @@ const createHistoryPlugin = <
         })
       );
       context.onCleanup(({ reason }) => {
-        if (PENDING_HISTORY_SCHEMA_ACTIVATION.get(editor) === activation) {
-          PENDING_HISTORY_SCHEMA_ACTIVATION.delete(editor);
+        if (runtime.pendingSchemaActivation === activation) {
+          runtime.pendingSchemaActivation = undefined;
         }
-        if (HISTORY_ACTIVATION.get(owner) !== activation) return;
+        if (runtime.activation !== activation) return;
 
         if (reason === 'rollback') {
           restoreHistoryState(editor, previousState);
-          if (previousActivation) {
-            HISTORY_ACTIVATION.set(owner, previousActivation);
-          } else {
-            HISTORY_ACTIVATION.delete(owner);
-          }
+          runtime.activation = previousActivation;
           if (previousPendingSchemaActivation) {
-            PENDING_HISTORY_SCHEMA_ACTIVATION.set(
-              editor,
-              previousPendingSchemaActivation
-            );
+            runtime.pendingSchemaActivation = previousPendingSchemaActivation;
           }
-          if (previousAutomaticGroupTime !== undefined) {
-            LAST_AUTOMATIC_HISTORY_GROUP_TIME.set(
-              editor,
-              previousAutomaticGroupTime
-            );
-          }
+          runtime.lastAutomaticGroupTime = previousAutomaticGroupTime;
           return;
         }
 
         clearHistoryState(editor);
-        LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
-        HISTORY_ACTIVATION.delete(owner);
+        runtime.lastAutomaticGroupTime = undefined;
+        runtime.activation = undefined;
       });
       if (configured.result) {
-        PENDING_HISTORY_SCHEMA_ACTIVATION.set(editor, activation);
+        runtime.pendingSchemaActivation = activation;
       }
       context.afterPublish(() => {
-        if (
-          !activationPublished &&
-          HISTORY_ACTIVATION.get(owner) === activation
-        ) {
+        if (!activationPublished && runtime.activation === activation) {
           restoreHistoryState(editor, activationState);
           activationPublished = true;
         }
-        if (PENDING_HISTORY_SCHEMA_ACTIVATION.get(editor) === activation) {
-          PENDING_HISTORY_SCHEMA_ACTIVATION.delete(editor);
+        if (runtime.pendingSchemaActivation === activation) {
+          runtime.pendingSchemaActivation = undefined;
         }
       });
     },

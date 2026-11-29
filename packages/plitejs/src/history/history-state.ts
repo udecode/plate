@@ -69,36 +69,37 @@ import {
 import {
   additionalRoot,
   cloneFrozen,
+  copyBatchMeta,
   historyBatchStepId,
   historyFactsOf,
+  historyFallbackOf,
   historyProgramOf,
   historyStepId,
   historyStepOf,
   knownHistoryStepId,
   omitPrimarySelectionRoot,
   withHistoryFacts,
+  withHistoryFallback,
   withHistoryProgram,
   withHistoryStep,
   withHistoryStepId,
 } from './history-step-id';
 import {
   captureHistoryState as captureStore,
-  type CrossingDrop,
   deleteHistoryStore,
-  DROPPED_HISTORY_CAUSES,
   type DropSink,
+  getHistoryRuntime,
   getStore as readHistoryStore,
-  HISTORY_FALLBACKS,
-  historyFallbackOf,
   type HistoryStoreBase,
+  type KeptRedoAttempt,
   NO_DROPS,
+  peekHistoryRuntime,
   publishStore,
   recordDroppedCause,
   restoreHistoryState,
   setStore as writeHistoryStore,
   takeDroppedHistoryCauses,
   withDrops,
-  withHistoryFallback,
   withHistoryStateDraft,
   withPublishedHistoryState,
 } from './history-store';
@@ -209,11 +210,6 @@ export type HistoryStore<V extends Value> = HistoryStoreBase<
   PendingHistoryReplay<V>
 >;
 
-const KEPT_REDO_ATTEMPTS = new Map<
-  number,
-  Readonly<{ attempt: HistoryBranch<Value>; drops: readonly CrossingDrop[] }>
->();
-
 export const getStore = <V extends Value>(editor: Editor<V>): HistoryStore<V> =>
   readHistoryStore<V, HistoryBranch<V>, PendingHistoryReplay<V>>(editor);
 
@@ -250,40 +246,31 @@ const outsideFallbackCount = <T>(run: () => T) => {
 export const freezeHistoryBatch = <V extends Value>(
   batch: Batch<V>
 ): Batch<V> => {
+  countCoreWork('historyBatchClones');
   const { selectionAfterRoot, selectionBeforeRoot, ...value } = batch;
   const afterRoot = additionalRoot(selectionAfterRoot);
   const beforeRoot = additionalRoot(selectionBeforeRoot);
-  const frozen = withHistoryProgram(
-    Object.freeze({
-      ...value,
-      ...(batch.carried
-        ? {
-            carried: Object.freeze(
-              batch.carried.map((run) => Object.freeze({ ...run }))
-            ),
-          }
-        : {}),
-      effects: Object.freeze(
-        batch.effects.map((effect) => Object.freeze({ ...effect }))
-      ),
-      selectionAfter: cloneFrozen(
-        omitPrimarySelectionRoot(batch.selectionAfter)
-      ),
-      ...(afterRoot ? { selectionAfterRoot: afterRoot } : {}),
-      selectionBefore: cloneFrozen(
-        omitPrimarySelectionRoot(batch.selectionBefore)
-      ),
-      ...(beforeRoot ? { selectionBeforeRoot: beforeRoot } : {}),
-    }),
-    historyProgramOf(batch)
-  );
-  const fallback = HISTORY_FALLBACKS.get(batch);
-  const step = historyStepOf(batch);
+  const frozen = Object.freeze({
+    ...value,
+    ...(batch.carried
+      ? {
+          carried: Object.freeze(
+            batch.carried.map((run) => Object.freeze({ ...run }))
+          ),
+        }
+      : {}),
+    effects: Object.freeze(
+      batch.effects.map((effect) => Object.freeze({ ...effect }))
+    ),
+    selectionAfter: cloneFrozen(omitPrimarySelectionRoot(batch.selectionAfter)),
+    ...(afterRoot ? { selectionAfterRoot: afterRoot } : {}),
+    selectionBefore: cloneFrozen(
+      omitPrimarySelectionRoot(batch.selectionBefore)
+    ),
+    ...(beforeRoot ? { selectionBeforeRoot: beforeRoot } : {}),
+  });
 
-  if (fallback !== undefined) HISTORY_FALLBACKS.set(frozen, fallback);
-  if (step) withHistoryStep(frozen, step);
-
-  return withHistoryFacts(frozen, historyFactsOf(batch));
+  return copyBatchMeta(batch, frozen);
 };
 
 const freezeBatch = freezeHistoryBatch;
@@ -401,6 +388,20 @@ const withKeptBranch = <V extends Value>(
       : null;
 };
 
+export const relinkBranchNode = <V extends Value>(
+  step: HistoryBranch<V>,
+  next: HistoryBranch<V> | null,
+  kept: KeptRedo<V> | null = step.kept
+): HistoryBranch<V> =>
+  Object.freeze({
+    ...step,
+    carries: step.replay.carried !== undefined || (next?.carries ?? false),
+    depth: (next?.depth ?? 0) + 1,
+    hasActiveTrack: branchHasActiveTrack(step.origin, next, kept),
+    kept,
+    next,
+  });
+
 const clipBranch = <V extends Value>(
   value: HistoryBranch<V> | null,
   maxDepth: number
@@ -420,19 +421,10 @@ const clipBranch = <V extends Value>(
   for (let index = kept.length - 1; index >= 0; index -= 1) {
     const item = kept[index];
 
-    clipped = branch(
-      item.batch,
-      item.base,
-      item.replay,
+    clipped = relinkBranchNode(
+      item,
       clipped,
-      item.mappings,
-      item.group,
-      item.recovery,
-      item.anchorCeiling,
-      item.identity,
-      item.carets,
-      withKeptBranch(item.kept, (other) => clipBranch(other, maxDepth - index)),
-      item.origin
+      withKeptBranch(item.kept, (other) => clipBranch(other, maxDepth - index))
     );
   }
 
@@ -1119,12 +1111,12 @@ const listBatches = <V extends Value>(
       shown !== current &&
       !sameInternalChange(current.replay.change, shown.replay.change)
     ) {
-      HISTORY_FALLBACKS.set(shown.batch, current.batch);
+      withHistoryFallback(shown.batch, current.batch);
     }
     if (shown.kept?.kind === 'fallback') {
       const withFallback = shown;
 
-      HISTORY_FALLBACKS.set(
+      withHistoryFallback(
         shown.batch,
         () =>
           outsideFallbackCount(() => plainFallback(editor, [], withFallback))
@@ -1605,13 +1597,14 @@ export const getWorkingHistory = <V extends Value>(
 export const getHistory = <V extends Value>(editor: Editor<V>): History<V> =>
   withPublishedHistoryState(editor, () => getWorkingHistory(editor));
 
-const keptAttempt = <V extends Value>(stack: HistoryStack, request?: number) =>
+const keptAttempt = <V extends Value>(
+  editor: Editor<V>,
+  stack: HistoryStack,
+  request?: number
+) =>
   stack === 'redos' && request !== undefined
-    ? (KEPT_REDO_ATTEMPTS.get(request) as
-        | Readonly<{
-            attempt: HistoryBranch<V>;
-            drops: readonly CrossingDrop[];
-          }>
+    ? (peekHistoryRuntime(editor)?.keptRedoAttempts.get(request) as
+        | KeptRedoAttempt<HistoryBranch<V>>
         | undefined)
     : undefined;
 
@@ -1622,7 +1615,7 @@ const peekResolvedEntry = <V extends Value>(
   request?: number
 ) => {
   const store = getStore(editor);
-  const kept = keptAttempt<V>(stack, request);
+  const kept = keptAttempt<V>(editor, stack, request);
   const head = kept ? kept.attempt : store[stack];
   const drops: DropSink = [];
   const resolved = resolve(editor, drops, head);
@@ -1633,7 +1626,7 @@ const peekResolvedEntry = <V extends Value>(
       (resolved !== head || drops.length > 0) &&
       request !== undefined
     ) {
-      KEPT_REDO_ATTEMPTS.set(request, {
+      getHistoryRuntime(editor).keptRedoAttempts.set(request, {
         attempt: resolved,
         drops: [...kept.drops, ...drops],
       });
@@ -1812,9 +1805,10 @@ export const attachKeptHistoryRedo = <V extends Value>(
     return null;
   }
 
-  const causes = DROPPED_HISTORY_CAUSES.get(editor)?.length ?? 0;
+  const runtime = getHistoryRuntime(editor);
+  const causes = runtime.droppedCauses.length;
 
-  KEPT_REDO_ATTEMPTS.set(request, {
+  runtime.keptRedoAttempts.set(request, {
     attempt:
       kept.kind === 'fallback'
         ? Object.freeze({ ...head, kept: null })
@@ -1824,10 +1818,10 @@ export const attachKeptHistoryRedo = <V extends Value>(
 
   return {
     detach: () => {
-      KEPT_REDO_ATTEMPTS.delete(request);
+      runtime.keptRedoAttempts.delete(request);
     },
     fallBack: () => {
-      DROPPED_HISTORY_CAUSES.get(editor)?.splice(causes);
+      runtime.droppedCauses.splice(causes);
 
       const waiting = getStore(editor).redos;
       const drops: DropSink = [];
@@ -1835,10 +1829,12 @@ export const attachKeptHistoryRedo = <V extends Value>(
         waiting?.identity === head.identity &&
         plainFallback(editor, drops, waiting);
 
-      if (plain) KEPT_REDO_ATTEMPTS.set(request, { attempt: plain, drops });
+      if (plain) {
+        runtime.keptRedoAttempts.set(request, { attempt: plain, drops });
+      }
 
       return () => {
-        KEPT_REDO_ATTEMPTS.delete(request);
+        runtime.keptRedoAttempts.delete(request);
       };
     },
   };
@@ -2176,7 +2172,7 @@ export const completeHistoryAction = <V extends Value>(
   commit?: HistoryCommitSlice<V>
 ) => {
   const store = getStore(editor);
-  const kept = keptAttempt<V>(source, request);
+  const kept = keptAttempt<V>(editor, source, request);
   const drops: DropSink = [...(kept?.drops ?? [])];
   const resolved = resolveTop(
     editor,
@@ -2184,7 +2180,7 @@ export const completeHistoryAction = <V extends Value>(
     kept ? kept.attempt : store[source]
   );
 
-  KEPT_REDO_ATTEMPTS.delete(request);
+  peekHistoryRuntime(editor)?.keptRedoAttempts.delete(request);
   if (!resolved) throw new Error(`Missing ${source} history batch.`);
 
   const walkedNextSource = commit

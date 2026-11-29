@@ -1304,13 +1304,21 @@ const EDITED_VERSIONS = new WeakMap<Editor, number>();
 export const isEditorPublishingCommit = (editor: Editor) =>
   (PUBLISHING_COMMITS.get(getEditorRuntimeOwner(editor)) ?? 0) > 0;
 
-export type EditorHistoryReplayReceipt = Readonly<{
-  /** Version of the claim commit when the replay waited on an effect owner. */
-  claimVersion?: number;
-  group: object;
-  selection: Readonly<{ root: string; selection: Selection }> | null;
-  version: number;
-}>;
+export type EditorHistoryReplayReceipt =
+  | Readonly<{
+      group: object;
+      kind: 'document';
+      selection: Readonly<{ root: string; selection: Selection }> | null;
+      version: number;
+    }>
+  | Readonly<{
+      /** Version of the claim commit when the replay waited on an effect owner. */
+      claimVersion: number;
+      group: object;
+      kind: 'session';
+      selection: null;
+      version: number;
+    }>;
 
 export type EditorHistoryStep = Readonly<{
   how: 'merge' | 'push' | 'redo' | 'undo';

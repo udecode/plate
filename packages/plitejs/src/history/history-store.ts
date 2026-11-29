@@ -1,9 +1,10 @@
 import type { Editor, EditorSchemaIdentity, Value } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { reportEditorLifecycleError } from '../core/lifecycle-error';
+import type { EditorHistoryReplayReceipt } from '../core/public-state';
 import { countCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
-import type { Batch, History } from './history';
+import type { History } from './history';
 
 export type CrossingDrop = Readonly<{
   cause: unknown;
@@ -36,12 +37,51 @@ export type HistoryStoreBase<
 
 type AnyStore = HistoryStoreBase<Value, BranchWithDepth, unknown>;
 
-const HISTORY = new WeakMap<AnyEditor, AnyStore>();
-const HISTORY_DRAFTS = new WeakMap<
-  AnyEditor,
-  Array<{ state: AnyStore | undefined }>
->();
-const PUBLISHED_HISTORY_READ_DEPTH = new WeakMap<AnyEditor, number>();
+export type KeptRedoAttempt<Branch = unknown> = Readonly<{
+  attempt: Branch;
+  drops: readonly CrossingDrop[];
+}>;
+
+export type HistoryRuntime = {
+  activation: object | undefined;
+  drafts: Array<{ state: AnyStore | undefined }>;
+  droppedCauses: unknown[];
+  keptRedoAttempts: Map<number, KeptRedoAttempt>;
+  lastAutomaticGroupTime: number | undefined;
+  pendingReplayClaims: Map<number, unknown>;
+  pendingSchemaActivation: object | undefined;
+  preparedReplays: Map<number, EditorHistoryReplayReceipt>;
+  publishedReadDepth: number;
+  store: AnyStore | undefined;
+};
+
+const HISTORY_RUNTIMES = new WeakMap<AnyEditor, HistoryRuntime>();
+
+export const peekHistoryRuntime = (editor: AnyEditor) =>
+  HISTORY_RUNTIMES.get(getEditorRuntimeOwner(editor));
+
+export const getHistoryRuntime = (editor: AnyEditor): HistoryRuntime => {
+  const owner = getEditorRuntimeOwner(editor);
+  let runtime = HISTORY_RUNTIMES.get(owner);
+
+  if (!runtime) {
+    runtime = {
+      activation: undefined,
+      drafts: [],
+      droppedCauses: [],
+      keptRedoAttempts: new Map(),
+      lastAutomaticGroupTime: undefined,
+      pendingReplayClaims: new Map(),
+      pendingSchemaActivation: undefined,
+      preparedReplays: new Map(),
+      publishedReadDepth: 0,
+      store: undefined,
+    };
+    HISTORY_RUNTIMES.set(owner, runtime);
+  }
+
+  return runtime;
+};
 
 export const NO_DROPS: readonly CrossingDrop[] = Object.freeze([]);
 export const NO_FORGOTTEN: ReadonlySet<string> = new Set();
@@ -61,12 +101,10 @@ export const withDrops = <S extends AnyStore>(
 const holdStore = (owner: AnyEditor, store: AnyStore) => {
   const { unreportedDrops } = store;
 
-  HISTORY.set(
-    owner,
+  getHistoryRuntime(owner).store =
     unreportedDrops.length === 0
       ? store
-      : Object.freeze({ ...store, unreportedDrops: NO_DROPS })
-  );
+      : Object.freeze({ ...store, unreportedDrops: NO_DROPS });
   for (const { cause, direction, editor } of unreportedDrops) {
     reportEditorLifecycleError({
       cause,
@@ -79,11 +117,11 @@ const holdStore = (owner: AnyEditor, store: AnyStore) => {
 };
 
 const getHistoryDraft = (editor: AnyEditor) => {
-  const owner = getEditorRuntimeOwner(editor);
+  const runtime = peekHistoryRuntime(editor);
 
-  if ((PUBLISHED_HISTORY_READ_DEPTH.get(owner) ?? 0) > 0) return undefined;
+  if (!runtime || runtime.publishedReadDepth > 0) return undefined;
 
-  return HISTORY_DRAFTS.get(owner)?.at(-1);
+  return runtime.drafts.at(-1);
 };
 
 export const withHistoryStateDraft = <T, S extends AnyStore = AnyStore>(
@@ -91,18 +129,15 @@ export const withHistoryStateDraft = <T, S extends AnyStore = AnyStore>(
   state: S | undefined,
   fn: () => T
 ) => {
-  const owner = getEditorRuntimeOwner(editor);
-  const drafts = HISTORY_DRAFTS.get(owner) ?? [];
+  const runtime = getHistoryRuntime(editor);
   const draft = { state: state as AnyStore | undefined };
 
-  drafts.push(draft);
-  HISTORY_DRAFTS.set(owner, drafts);
+  runtime.drafts.push(draft);
 
   try {
     return { result: fn(), state: draft.state as S | undefined } as const;
   } finally {
-    drafts.pop();
-    if (drafts.length === 0) HISTORY_DRAFTS.delete(owner);
+    runtime.drafts.pop();
   }
 };
 
@@ -110,15 +145,13 @@ export const withPublishedHistoryState = <T>(
   editor: AnyEditor,
   fn: () => T
 ): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const depth = PUBLISHED_HISTORY_READ_DEPTH.get(owner) ?? 0;
+  const runtime = getHistoryRuntime(editor);
 
-  PUBLISHED_HISTORY_READ_DEPTH.set(owner, depth + 1);
+  runtime.publishedReadDepth += 1;
   try {
     return fn();
   } finally {
-    if (depth === 0) PUBLISHED_HISTORY_READ_DEPTH.delete(owner);
-    else PUBLISHED_HISTORY_READ_DEPTH.set(owner, depth);
+    runtime.publishedReadDepth -= 1;
   }
 };
 
@@ -129,9 +162,14 @@ export const captureHistoryState = <
 >(
   editor: AnyEditor
 ) => {
-  const draft = getHistoryDraft(editor);
+  const runtime = peekHistoryRuntime(editor);
 
-  return (draft ? draft.state : HISTORY.get(getEditorRuntimeOwner(editor))) as
+  if (!runtime) return undefined;
+
+  const draft =
+    runtime.publishedReadDepth > 0 ? undefined : runtime.drafts.at(-1);
+
+  return (draft ? draft.state : runtime.store) as
     | HistoryStoreBase<V, Branch, PendingReplay>
     | undefined;
 };
@@ -148,11 +186,17 @@ export const restoreHistoryState = (
     return;
   }
   if (state) holdStore(owner, state);
-  else HISTORY.delete(owner);
+  else {
+    const runtime = peekHistoryRuntime(owner);
+
+    if (runtime) runtime.store = undefined;
+  }
 };
 
 export const deleteHistoryStore = (editor: AnyEditor) => {
-  HISTORY.delete(getEditorRuntimeOwner(editor));
+  const runtime = peekHistoryRuntime(editor);
+
+  if (runtime) runtime.store = undefined;
 };
 
 const createStore = <
@@ -183,15 +227,17 @@ export const getStore = <
   editor: Editor<V>
 ): HistoryStoreBase<V, Branch, PendingReplay> => {
   const owner = getEditorRuntimeOwner(editor);
-  const draft = getHistoryDraft(owner);
-  let store = (draft ? draft.state : HISTORY.get(owner)) as
+  const runtime = getHistoryRuntime(owner);
+  const draft =
+    runtime.publishedReadDepth > 0 ? undefined : runtime.drafts.at(-1);
+  let store = (draft ? draft.state : runtime.store) as
     | HistoryStoreBase<V, Branch, PendingReplay>
     | undefined;
 
   if (!store) {
     store = createStore(editor);
     if (draft) draft.state = store;
-    else HISTORY.set(owner, store);
+    else runtime.store = store;
   }
 
   return store;
@@ -251,48 +297,19 @@ export const publishStore = <
   return next;
 };
 
-export const DROPPED_HISTORY_CAUSES = new WeakMap<AnyEditor, unknown[]>();
-
 export const recordDroppedCause = (editor: AnyEditor, cause: unknown) => {
-  const causes = DROPPED_HISTORY_CAUSES.get(editor) ?? [];
-
-  causes.push(cause);
-  DROPPED_HISTORY_CAUSES.set(editor, causes);
+  getHistoryRuntime(editor).droppedCauses.push(cause);
   countCoreWork('carriedFallbacks');
 };
 
 export const takeDroppedHistoryCauses = (editor: AnyEditor) => {
-  const causes = DROPPED_HISTORY_CAUSES.get(editor) ?? [];
+  const runtime = peekHistoryRuntime(editor);
 
-  DROPPED_HISTORY_CAUSES.delete(editor);
+  if (!runtime || runtime.droppedCauses.length === 0) return [];
+
+  const causes = runtime.droppedCauses;
+
+  runtime.droppedCauses = [];
 
   return causes;
-};
-
-export const HISTORY_FALLBACKS = new WeakMap<
-  Batch,
-  Batch | null | (() => Batch | null)
->();
-
-export const withHistoryFallback = <B extends Batch>(
-  batch: B,
-  fallback: Batch | null
-): B => {
-  HISTORY_FALLBACKS.set(batch, fallback);
-
-  return batch;
-};
-
-export const historyFallbackOf = <V extends Value>(
-  batch: Batch<V>
-): Batch<V> | null => {
-  const fallback = HISTORY_FALLBACKS.get(batch) ?? null;
-
-  if (typeof fallback !== 'function') return fallback;
-
-  const mapped = fallback();
-
-  HISTORY_FALLBACKS.set(batch, mapped);
-
-  return mapped;
 };

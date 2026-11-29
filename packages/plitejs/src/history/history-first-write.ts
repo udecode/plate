@@ -9,7 +9,6 @@ import { enterEditorRead } from '../core/public-state';
 import { countCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
 import type { Batch, History } from './history';
-import { branchHasActiveTrack } from './history-origin';
 import {
   addMapping,
   captureHistoryState,
@@ -18,10 +17,12 @@ import {
   type HistoryStore,
   journalEntries,
   publish,
+  relinkBranchNode,
   resolveAll,
   setStore,
   withPublishedHistoryState,
 } from './history-state';
+import { setStepFirstWrite, stepFirstWriteOf } from './history-step-id';
 import { type DropSink, withDrops } from './history-store';
 
 /**
@@ -45,8 +46,6 @@ export type FirstWrite = {
 };
 
 type BlockedSettlement = Extract<HistorySettlement, { status: 'blocked' }>;
-
-const FIRST_WRITES = new WeakMap<object, FirstWrite>();
 
 /** Redo arrays a read handed out while redo was frozen, which encode as no redo. */
 const FROZEN_REDOS = new WeakSet<readonly Batch[]>();
@@ -140,10 +139,10 @@ export const startFirstWrite = (write: FirstWrite, identity: object) => {
   if (write.state !== 'recording') return;
   write.identity = identity;
   write.state = 'running';
-  FIRST_WRITES.set(identity, write);
+  setStepFirstWrite(identity, write);
 };
 
-export const firstWriteOf = (identity: object) => FIRST_WRITES.get(identity);
+export const firstWriteOf = (identity: object) => stepFirstWriteOf(identity);
 
 export const endFirstWrite = (
   write: FirstWrite,
@@ -153,7 +152,7 @@ export const endFirstWrite = (
   if (write.state !== 'running') return;
   write.state = end;
   if (end === 'withdrawn' && write.identity) {
-    FIRST_WRITES.delete(write.identity);
+    setStepFirstWrite(write.identity, undefined);
   }
   const waiting = write.settleUndo;
 
@@ -162,11 +161,11 @@ export const endFirstWrite = (
 };
 
 export const releaseFirstWrite = (identity: object) => {
-  const write = FIRST_WRITES.get(identity);
+  const write = stepFirstWriteOf(identity);
 
   if (!write) return;
   endFirstWrite(write, 'confirmed');
-  FIRST_WRITES.delete(identity);
+  setStepFirstWrite(identity, undefined);
 };
 
 export const isRedoFrozen = (editor: AnyEditor) =>
@@ -282,13 +281,7 @@ const relink = (
 ): HistoryBranch<Value> => {
   countCoreWork('historyBranchRebuilds');
 
-  return Object.freeze({
-    ...step,
-    carries: step.replay.carried !== undefined || (next?.carries ?? false),
-    depth: (next?.depth ?? 0) + 1,
-    hasActiveTrack: branchHasActiveTrack(step.origin, next, step.kept),
-    next,
-  });
+  return relinkBranchNode(step, next);
 };
 
 const spliceStep = (

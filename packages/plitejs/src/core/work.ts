@@ -65,6 +65,7 @@ export type CoreWork = {
   gridChecks: number;
   gridLockNodes: number;
   windowWalks: number;
+  historyBatchClones: number;
   historyBranchRebuilds: number;
   /** Top-level blocks the authored stored-block index took in or let go. */
   heldBlocks: number;
@@ -284,6 +285,7 @@ export const coreWork: CoreWork = {
   gridChecks: 0,
   gridLockNodes: 0,
   windowWalks: 0,
+  historyBatchClones: 0,
   historyBranchRebuilds: 0,
   heldBlocks: 0,
   generatorDraws: 0,
