@@ -373,7 +373,6 @@ export const resolvePluginMethod = (
   return { authoredMethod, owner, txOnly, value };
 };
 
-/** @internal */
 export const callPluginUpdateMethod = (
   label: string,
   method: PluginMethodPath,
@@ -395,6 +394,122 @@ export const callPluginUpdateMethod = (
   }
 
   return Reflect.apply(value, owner, args);
+};
+
+export type PluginUpdatePathProxyOptions = Readonly<{
+  cache?: Map<string, unknown>;
+  formatLabel: (ownerName: string, path: readonly PropertyKey[]) => string;
+  invoke: (
+    run: (transaction: Record<PropertyKey, unknown>) => unknown
+  ) => unknown;
+  resolveOwner: () => string;
+}>;
+
+export const createPluginUpdatePathProxy = (
+  options: PluginUpdatePathProxyOptions,
+  path: readonly PropertyKey[] = []
+): unknown => {
+  const { cache, formatLabel, invoke, resolveOwner } = options;
+  const cacheKey = cache ? JSON.stringify(path.map(String)) : undefined;
+
+  if (cache && cacheKey !== undefined) {
+    const existing = cache.get(cacheKey);
+
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const proxy = new Proxy(
+    (...args: unknown[]) => {
+      const ownerName = resolveOwner();
+      const label = formatLabel(ownerName, path);
+
+      return invoke((tx) =>
+        callPluginUpdateMethod(
+          label,
+          resolvePluginMethod(tx[ownerName], path),
+          args
+        )
+      );
+    },
+    {
+      get(target, key) {
+        if (key === 'toString' || key === 'valueOf') {
+          return Reflect.get(target, key);
+        }
+        if (typeof key !== 'string' || key === 'then' || key === 'toJSON') {
+          return undefined;
+        }
+
+        return createPluginUpdatePathProxy(options, [...path, key]);
+      },
+    }
+  );
+
+  if (cache && cacheKey !== undefined) {
+    cache.set(cacheKey, proxy);
+  }
+
+  return proxy;
+};
+
+export type PluginUpdatePortalProxyOptions = Readonly<{
+  editor: object;
+  formatLabel?: (ownerName: string, path: readonly PropertyKey[]) => string;
+  resolveOwner: () => string;
+}>;
+
+const defaultFormatPortalLabel = (
+  ownerName: string,
+  path: readonly PropertyKey[]
+) =>
+  `Editor plugin "${ownerName}" update method "${path.map(String).join('.')}"`;
+
+/** @internal */
+export const createPluginUpdateProxy = (
+  options: PluginUpdatePortalProxyOptions
+): unknown => {
+  const {
+    editor,
+    formatLabel = defaultFormatPortalLabel,
+    resolveOwner,
+  } = options;
+
+  const createScoped = (policy?: unknown): unknown => {
+    const pathOptions: PluginUpdatePathProxyOptions = {
+      formatLabel,
+      invoke: (run) => {
+        const update = Reflect.get(editor, 'update');
+
+        if (typeof update !== 'function') {
+          throw new TypeError('Editor update API is not callable.');
+        }
+
+        return Reflect.apply(
+          update,
+          editor,
+          policy === undefined ? [run] : [policy, run]
+        );
+      },
+      resolveOwner,
+    };
+
+    return new Proxy((nextPolicy: unknown) => createScoped(nextPolicy), {
+      get(target, key) {
+        if (key === 'toString' || key === 'valueOf') {
+          return Reflect.get(target, key);
+        }
+        if (typeof key !== 'string' || key === 'then' || key === 'toJSON') {
+          return undefined;
+        }
+
+        return createPluginUpdatePathProxy(pathOptions, [key]);
+      },
+    });
+  };
+
+  return createScoped();
 };
 
 export const PLUGIN_UPDATE_METHOD = Symbol('plugin update method');

@@ -21,7 +21,6 @@ import type {
   PluginInput,
   PluginReconfigureOptions,
   EditorStateField,
-  EditorUpdatePolicy,
   EditorValueFromPlugins,
   RegisteredPlugin,
   ValueOf,
@@ -66,7 +65,7 @@ import {
   reportEditorLifecycleError,
   runEditorObserver,
 } from './lifecycle-error';
-import { callPluginUpdateMethod, resolvePluginMethod } from './plugin-dispatch';
+import { createPluginUpdateProxy } from './plugin-dispatch';
 import { getPluginContributionValue } from './plugin-point';
 import {
   assertCanMutatePlugins,
@@ -204,69 +203,23 @@ export const createPluginUpdatePortal = (
   editor: Editor,
   pluginName: string,
   expectedPlugin?: PluginReference
-): unknown => {
-  const assertCapabilityOwner = () => {
-    if (
-      expectedPlugin &&
-      getCandidatePluginApi(editor, expectedPlugin) === undefined &&
-      resolveInstalledPlugin(editor, expectedPlugin) === undefined
-    ) {
-      throw new Error(
-        `Editor plugin "${pluginName}" descriptor is no longer installed.`
-      );
-    }
-  };
-  const createScopedUpdatePath = (
-    path: readonly PropertyKey[],
-    policy?: EditorUpdatePolicy
-  ): unknown => {
-    const label = `Editor plugin "${pluginName}" update method "${path
-      .map(String)
-      .join('.')}"`;
-
-    return new Proxy(
-      (...args: unknown[]) => {
-        assertCapabilityOwner();
-
-        const run = (tx: Record<PropertyKey, unknown>) =>
-          callPluginUpdateMethod(
-            label,
-            resolvePluginMethod(tx[pluginName], path),
-            args
-          );
-
-        return Reflect.apply(
-          editor.update,
-          editor,
-          policy === undefined ? [run] : [policy, run]
+): unknown =>
+  createPluginUpdateProxy({
+    editor,
+    resolveOwner: () => {
+      if (
+        expectedPlugin &&
+        getCandidatePluginApi(editor, expectedPlugin) === undefined &&
+        resolveInstalledPlugin(editor, expectedPlugin) === undefined
+      ) {
+        throw new Error(
+          `Editor plugin "${pluginName}" descriptor is no longer installed.`
         );
-      },
-      {
-        get(_target, key) {
-          if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
-            return undefined;
-          }
-          return createScopedUpdatePath([...path, key], policy);
-        },
       }
-    );
-  };
-  const createScopedUpdate = (policy?: EditorUpdatePolicy): unknown =>
-    new Proxy(
-      (nextPolicy: EditorUpdatePolicy) => createScopedUpdate(nextPolicy),
-      {
-        get(_target, key) {
-          if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
-            return undefined;
-          }
 
-          return createScopedUpdatePath([key], policy);
-        },
-      }
-    );
-
-  return createScopedUpdate();
-};
+      return pluginName;
+    },
+  });
 
 type PluginRecord = {
   activation: PluginActivation | null;

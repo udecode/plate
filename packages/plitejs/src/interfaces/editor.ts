@@ -828,8 +828,10 @@ declare const editorGenericMethod: unique symbol;
  *
  * @internal
  */
-export type EditorGenericMethod<TMethod extends (...args: any[]) => any> =
-  TMethod & Readonly<{ [editorGenericMethod]: true }>;
+export type EditorGenericMethod<TMethod extends (...args: never[]) => unknown> =
+  undefined extends ReturnType<TMethod>
+    ? TMethod & Readonly<{ [editorGenericMethod]: true }>
+    : never;
 
 export type EditorStateValueApi<V extends Value = Value> =
   () => EditorDocumentValue<ReadValue<V>>;
@@ -2106,19 +2108,36 @@ type EditorBivariantMethods<T> = {
       : T[K];
 };
 
-type EditorDirectMethods<T> = {
-  [
-    K in keyof T as T[K] extends TxOnlyMethod<(...args: any[]) => any>
-      ? never
-      : K
-  ]: T[K] extends EditorGenericMethod<(...args: any[]) => any>
-    ? T[K]
-    : T[K] extends (...args: infer TArgs) => infer TResult
-      ? BivariantMethod<TArgs, TResult | undefined>
-      : T[K] extends object
-        ? EditorDirectMethods<T[K]>
-        : T[K];
-};
+type DirectCallable<T> = T extends (...args: infer TArgs) => infer TResult
+  ? Exclude<keyof T, symbol> extends never
+    ? BivariantMethod<TArgs, TResult | undefined>
+    : BivariantMethod<TArgs, TResult | undefined> &
+        EditorDirectMethods<Omit<T, symbol>>
+  : never;
+
+type EditorDirectMethods<T> = [T] extends [
+  TxOnlyMethod<(...args: never[]) => unknown>,
+]
+  ? Readonly<Record<never, never>>
+  : [T] extends [EditorGenericMethod<(...args: never[]) => unknown>]
+    ? T
+    : [T] extends [(...args: never[]) => unknown]
+      ? DirectCallable<T>
+      : {
+          [
+            K in keyof T as T[K] extends TxOnlyMethod<
+              (...args: never[]) => unknown
+            >
+              ? never
+              : K
+          ]: T[K] extends EditorGenericMethod<(...args: never[]) => unknown>
+            ? T[K]
+            : T[K] extends (...args: never[]) => unknown
+              ? DirectCallable<T[K]>
+              : T[K] extends object
+                ? EditorDirectMethods<T[K]>
+                : T[K];
+        };
 
 /** Structured outcome returned by `editor.update.result(...)`. */
 export type EditorUpdateResult<R = void> =
@@ -2130,14 +2149,12 @@ export type EditorCoreUpdateMethods<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
 > = {
-  annotations: EditorDirectMethods<EditorTransactionAnnotationsApi>;
   blocks: EditorDirectMethods<EditorTransactionBlocksApi<V>>;
   break: EditorDirectMethods<EditorTransactionBreakApi>;
   changes: EditorDirectMethods<EditorTransactionChangesApi>;
   /** Dispatch a typed semantic command in one update. */
   command: EditorDirectCommandDispatch<BaseEditor<V, TPlugins>>;
-  effects: EditorDirectMethods<Pick<EditorTransactionEffectsApi, 'all'>> &
-    Pick<EditorTransactionEffectsApi, 'emit'>;
+  effects: Pick<EditorTransactionEffectsApi, 'emit'>;
   plugins: EditorDirectMethods<
     Pick<EditorTransactionPluginsApi, 'reconfigure'>
   >;
@@ -2172,7 +2189,7 @@ export type EditorCoreUpdateMethods<
       'collapse' | 'move' | 'set' | 'setNodes' | 'setPoint'
     >
   >;
-  setField: BivariantFunction<EditorCoreUpdateTransaction<V>['setField']>;
+  setField: EditorCoreUpdateTransaction<V>['setField'];
   text: EditorDirectMethods<
     Pick<
       EditorTransactionTextApi,
@@ -2204,28 +2221,14 @@ type DirectPluginUpdateMethods<TGroups> = {
       : TGroups[K];
 };
 
-type EditorDirectUpdateMethods<TMethods> =
-  TMethods extends TxOnlyMethod<(...args: never[]) => unknown>
-    ? Readonly<Record<never, never>>
-    : {
-        [
-          K in keyof TMethods as TMethods[K] extends TxOnlyMethod<
-            (...args: never[]) => unknown
-          >
-            ? never
-            : K
-        ]: TMethods[K];
-      };
-
 /**
  * A plugin's update methods called directly. Each call opens its own update,
- * so top-level transaction-only controls are left out, and a transaction-only
- * group offers nothing.
+ * returning `undefined` if refused; transaction-only controls are excluded.
  *
  * @internal
  */
-export type EditorDirectUpdate<TMethods> = EditorDirectUpdateMethods<TMethods> &
-  ((policy: EditorUpdatePolicy) => EditorDirectUpdateMethods<TMethods>);
+export type EditorDirectUpdate<TMethods> = EditorDirectMethods<TMethods> &
+  ((policy: EditorUpdatePolicy) => EditorDirectMethods<TMethods>);
 
 type EditorAvailableUpdatePolicy<TTxGroups> = Readonly<
   Omit<EditorUpdatePolicy, 'history'> &
@@ -2236,6 +2239,9 @@ type EditorAvailableUpdatePolicy<TTxGroups> = Readonly<
         : { history?: never })
 >;
 
+// Keep the `0 extends 1 & V` guard while `EditorUpdate['result']` is a
+// property object rather than a bivariant method so `Editor<SchemaValue>` stays
+// assignable to `Editor<any, any>`.
 type EditorUpdateResultTransaction<
   V extends Value,
   TPlugins extends readonly unknown[],
@@ -2245,18 +2251,7 @@ export type EditorUpdateMethods<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
 > = EditorCoreUpdateMethods<V, TPlugins> &
-  DirectPluginUpdateMethods<EditorInstalledUpdateGroups<V, TPlugins>> & {
-    /**
-     * Run an update and return a structured `committed`, `unchanged`, or
-     * `refused` outcome without publishing refusals to UI listeners.
-     */
-    result: <R = void>(
-      fn: (
-        transaction: EditorUpdateResultTransaction<V, TPlugins>,
-        context: EditorUpdateContext<BaseEditor<V, TPlugins>>
-      ) => R
-    ) => EditorUpdateResult<R>;
-  };
+  DirectPluginUpdateMethods<EditorInstalledUpdateGroups<V, TPlugins>>;
 
 export type EditorUpdate<
   V extends Value = Value,

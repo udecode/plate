@@ -1514,10 +1514,10 @@ export const createAIDraftSession = (
       changes: [pending],
     });
 
-    if (result.status !== 'applied') {
+    if (!result || result.status !== 'applied') {
       return Object.freeze({
         refusal: result,
-        status: result.status === 'stale' ? 'stale' : 'refused',
+        status: result?.status === 'stale' ? 'stale' : 'refused',
       });
     }
 

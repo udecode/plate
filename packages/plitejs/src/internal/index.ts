@@ -217,9 +217,10 @@ export {
   hasEditorRuntime,
 } from '../core/editor-runtime';
 export {
-  callPluginUpdateMethod,
+  createPluginUpdateProxy,
   resolvePluginMethod,
 } from '../core/plugin-dispatch';
+export { isTxOnlyMethod } from '../core/tx-only';
 export type {
   InternalCompiledPluginPublicationEntry,
   InternalPluginPublicationEntry,

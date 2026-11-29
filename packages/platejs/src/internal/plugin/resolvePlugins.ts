@@ -1,6 +1,7 @@
 import {
   compilePluginInput,
   type InternalCompiledPluginPublicationEntry,
+  isTxOnlyMethod,
 } from 'plitejs/internal';
 
 import type {
@@ -1128,7 +1129,9 @@ const inspectPluginUpdateMethods = (
     }
 
     Object.entries(group).forEach(([name, value]) => {
-      if (typeof value === 'function') names.add(name);
+      if (typeof value === 'function' && !isTxOnlyMethod(value)) {
+        names.add(name);
+      }
     });
     updateMethods[plugin.name] = Object.freeze([...names]);
   });

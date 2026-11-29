@@ -14,7 +14,7 @@ import type {
   Value,
 } from '../interfaces';
 import {
-  callPluginUpdateMethod,
+  createPluginUpdatePathProxy,
   dispatchOneShot,
   resolvePluginMethod,
 } from './plugin-dispatch';
@@ -111,47 +111,13 @@ const createReadPluginPath = <
   return pluginPath;
 };
 
-const createUpdatePluginPath = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
->(
-  runUpdate: <R>(fn: UpdateAuthor<V, TPlugins, R>) => R | undefined,
+const formatUpdateGroupLabel = (
   groupName: string,
-  pathCache: Map<string, unknown>,
-  path: readonly string[] = []
-): unknown => {
-  const cacheKey = JSON.stringify([groupName, ...path]);
-  const existing = pathCache.get(cacheKey);
-
-  if (existing) {
-    return existing;
-  }
-
-  const label = `Editor update group "${groupName}" method "${path.join('.')}"`;
-  const pluginPath = new Proxy(() => {}, {
-    apply(_target, _thisArg, args) {
-      return runUpdate((tx) =>
-        callPluginUpdateMethod(
-          label,
-          resolvePluginMethod((tx as Record<string, unknown>)[groupName], path),
-          args
-        )
-      );
-    },
-    get(_target, key) {
-      if (typeof key !== 'string') return undefined;
-      if (key === 'then' || key === 'toJSON') return undefined;
-      return createUpdatePluginPath(runUpdate, groupName, pathCache, [
-        ...path,
-        key,
-      ]);
-    },
-  });
-
-  pathCache.set(cacheKey, pluginPath);
-
-  return pluginPath;
-};
+  path: readonly PropertyKey[]
+) =>
+  path.length === 0
+    ? `Editor update group "${groupName}"`
+    : `Editor update group "${groupName}" method "${path.map(String).join('.')}"`;
 
 export const createEditorReadApi = <
   V extends Value,
@@ -358,9 +324,9 @@ export const createEditorUpdateApi = <
   const createFacade = (
     compiledPolicy?: CompiledEditorUpdatePolicy,
     requiresHistory = false
-  ): EditorUpdate<V, TPlugins> => {
+  ): EditorUpdateMethods<V, TPlugins> => {
     const propertyCache = new Map<string, unknown>();
-    const pluginPathCache = new Map<string, unknown>();
+    const pluginPathCaches = new Map<string, Map<string, unknown>>();
     const invoke = <R>(fn: UpdateAuthor<V, TPlugins, R>) => {
       if (requiresHistory) {
         assertHistoryCapability(apiOptions);
@@ -368,28 +334,31 @@ export const createEditorUpdateApi = <
 
       return runUpdate(fn, compiledPolicy ?? EMPTY_EDITOR_UPDATE_POLICY);
     };
-    const update = ((
-      policyOrFn: EditorUpdatePolicy | UpdateCallback,
-      fn?: UpdateCallback
-    ): unknown => {
-      if (typeof policyOrFn === 'function') {
-        if (fn !== undefined) {
-          throw new Error(
-            'editor.update callback options were removed; pass policy first'
-          );
-        }
+    const update =
+      compiledPolicy === undefined
+        ? (((
+            policyOrFn: EditorUpdatePolicy | UpdateCallback,
+            fn?: UpdateCallback
+          ): unknown => {
+            if (typeof policyOrFn === 'function') {
+              if (fn !== undefined) {
+                throw new Error(
+                  'editor.update callback options were removed; pass policy first'
+                );
+              }
 
-        return invoke(policyOrFn);
-      }
+              return invoke(policyOrFn);
+            }
 
-      assertUpdatePolicy(policyOrFn, apiOptions);
+            assertUpdatePolicy(policyOrFn, apiOptions);
 
-      if (fn) {
-        return runUpdate(fn, compileEditorUpdatePolicy(policyOrFn));
-      }
+            if (fn) {
+              return runUpdate(fn, compileEditorUpdatePolicy(policyOrFn));
+            }
 
-      return getConfiguredFacade(policyOrFn);
-    }) as EditorUpdate<V, TPlugins>;
+            return getConfiguredFacade(policyOrFn);
+          }) as EditorUpdate<V, TPlugins>)
+        : ({} as EditorUpdateMethods<V, TPlugins>);
 
     const createGroup = <
       TGroup extends
@@ -455,13 +424,36 @@ export const createEditorUpdateApi = <
       let value: unknown;
 
       switch (property) {
+        case 'annotations': {
+          return undefined;
+        }
+
         case 'command': {
           value = (command: EditorCommand<unknown>, input?: unknown) =>
             invoke((tx) => Reflect.apply(tx.command, tx, [command, input]));
           break;
         }
 
+        case 'effects': {
+          value = Object.freeze({
+            emit: (
+              ...args: Parameters<
+                EditorCoreUpdateMethods<V, TPlugins>['effects']['emit']
+              >
+            ) => {
+              invoke((tx) => {
+                tx.effects.emit(...args);
+              });
+            },
+          });
+          break;
+        }
+
         case 'result': {
+          if (compiledPolicy !== undefined) {
+            return undefined;
+          }
+
           value = <R>(
             policyOrFn: EditorUpdatePolicy | UpdateAuthor<V, TPlugins, R>,
             fn?: UpdateAuthor<V, TPlugins, R>
@@ -475,17 +467,9 @@ export const createEditorUpdateApi = <
                   'editor.update.result callback options are not supported; pass policy first'
                 );
               }
-              if (requiresHistory) {
-                assertHistoryCapability(apiOptions);
-              }
               callback = policyOrFn;
-              policy = compiledPolicy ?? EMPTY_EDITOR_UPDATE_POLICY;
+              policy = EMPTY_EDITOR_UPDATE_POLICY;
             } else {
-              if (compiledPolicy !== undefined) {
-                throw new Error(
-                  'editor.update(policy).result cannot take a second policy.'
-                );
-              }
               assertUpdatePolicy(policyOrFn, apiOptions);
               if (typeof fn !== 'function') {
                 throw new TypeError(
@@ -528,13 +512,11 @@ export const createEditorUpdateApi = <
         }
 
         case 'setField': {
-          value = (
-            ...args: Parameters<
-              EditorCoreUpdateMethods<V, TPlugins>['setField']
-            >
-          ) => {
-            invoke((tx) => tx.setField(...args));
-          };
+          value = ((field, fieldValue) => {
+            invoke((tx) => {
+              tx.setField(field, fieldValue);
+            });
+          }) as EditorCoreUpdateMethods<V, TPlugins>['setField'];
           break;
         }
 
@@ -557,23 +539,20 @@ export const createEditorUpdateApi = <
         }
 
         default: {
-          value = new Proxy(
-            {},
-            {
-              get(_target, methodName) {
-                if (typeof methodName !== 'string') return undefined;
-                if (methodName === 'then' || methodName === 'toJSON') {
-                  return undefined;
-                }
-                return createUpdatePluginPath(
-                  invoke,
-                  property,
-                  pluginPathCache,
-                  [methodName]
-                );
-              },
-            }
-          );
+          let cache = pluginPathCaches.get(property);
+
+          if (!cache) {
+            cache = new Map<string, unknown>();
+            pluginPathCaches.set(property, cache);
+          }
+
+          value = createPluginUpdatePathProxy({
+            cache,
+            formatLabel: formatUpdateGroupLabel,
+            invoke: (run) =>
+              invoke((tx) => run(tx as Record<PropertyKey, unknown>)),
+            resolveOwner: () => property,
+          });
         }
       }
 
@@ -594,7 +573,7 @@ export const createEditorUpdateApi = <
     });
   };
 
-  const defaultFacade: EditorUpdate<V, TPlugins> = createFacade();
+  const defaultFacade = createFacade() as EditorUpdate<V, TPlugins>;
 
   return defaultFacade;
 };

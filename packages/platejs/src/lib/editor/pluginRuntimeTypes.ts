@@ -2979,7 +2979,7 @@ type PluginEditorUpdateBaseMethods<
     V,
     PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
   >,
-  'nodes' | 'result'
+  'nodes'
 > & {
   nodes: PluginEditorUpdateNodes<V, D, S, TRuntimePlugins, TExcludedCore>;
 };
@@ -2990,25 +2990,7 @@ type PluginEditorUpdateMethods<
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
   TExcludedCore extends PropertyKey = never,
-> = PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins, TExcludedCore> & {
-  result<R = void>(
-    fn: (
-      transaction: PluginTransactionForInstalledDefinitions<
-        D,
-        S,
-        V,
-        TRuntimePlugins,
-        TExcludedCore
-      >,
-      context: EditorUpdateContext<
-        RuntimeBaseEditor<
-          V,
-          PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
-        >
-      >
-    ) => R
-  ): EditorUpdateResult<R>;
-};
+> = PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins, TExcludedCore>;
 
 type PluginEditorUpdatePolicy<
   V extends Value,

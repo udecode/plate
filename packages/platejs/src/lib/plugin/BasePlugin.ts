@@ -39,7 +39,6 @@ import type {
   PluginReadState,
   PluginDirectUpdate,
   PluginTransaction,
-  PluginUpdate,
 } from '../editor/pluginRuntimeTypes';
 import type { InputRulesConfig } from '../plugins/input-rules/types';
 import type {
@@ -1764,7 +1763,7 @@ type ShortcutFunctionKey<T> = {
   string;
 
 type PluginShortcutUpdateKey<C extends AnyBasePluginDefinition> =
-  ShortcutFunctionKey<PluginUpdate<C>>;
+  ShortcutFunctionKey<PluginDirectUpdate<C>>;
 
 type PluginShortcutApiKey<C extends AnyBasePluginDefinition> =
   ShortcutFunctionKey<InferApi<C>>;

@@ -1,5 +1,5 @@
 import {
-  callPluginUpdateMethod,
+  createPluginUpdateProxy,
   getStateViewPresentation,
   getViewPresentation,
   type InternalCompiledPluginPublicationEntry,
@@ -9,7 +9,6 @@ import {
 
 import type {
   RuntimePluginReference,
-  EditorUpdatePolicy,
   SchemaPropertyHandle,
   Value,
 } from '../../facade';
@@ -486,50 +485,6 @@ const createPluginAccess = (
 
     return Reflect.get(Reflect.get(editor, 'api'), plugin.name) ?? {};
   };
-  const createUpdateFacade = (
-    path: readonly PropertyKey[],
-    policy?: EditorUpdatePolicy
-  ): unknown => {
-    const label = `Plugin update command "${path.map(String).join('.')}"`;
-
-    return new Proxy(
-      (...args: unknown[]) => {
-        const update = Reflect.get(editor, 'update');
-
-        if (typeof update !== 'function') {
-          throw new TypeError('Plate editor update API is not callable.');
-        }
-        const callback = (transaction: Record<PropertyKey, unknown>) => {
-          const own = resolvePluginMethod(transaction[getPlugin().name], path);
-
-          return callPluginUpdateMethod(
-            label,
-            typeof own.value === 'function'
-              ? own
-              : resolvePluginMethod(transaction, path),
-            args
-          );
-        };
-
-        return Reflect.apply(
-          update,
-          editor,
-          policy === undefined ? [callback] : [policy, callback]
-        );
-      },
-      {
-        get(target, key) {
-          if (key === 'toString' || key === 'valueOf') {
-            return Reflect.get(target, key);
-          }
-          if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
-            return undefined;
-          }
-          return createUpdateFacade([...path, key], policy);
-        },
-      }
-    );
-  };
   const createReadFacade = (path: readonly PropertyKey[]): unknown =>
     new Proxy(
       (...args: unknown[]) =>
@@ -569,23 +524,12 @@ const createPluginAccess = (
       }
     );
   const read = createReadFacade([]);
-  const createScopedUpdateFacade = (policy?: EditorUpdatePolicy): unknown =>
-    new Proxy(
-      (nextPolicy: EditorUpdatePolicy) => createScopedUpdateFacade(nextPolicy),
-      {
-        get(target, key) {
-          if (key === 'toString' || key === 'valueOf') {
-            return Reflect.get(target, key);
-          }
-          if (key === 'then' || key === 'toJSON' || typeof key === 'symbol') {
-            return undefined;
-          }
-
-          return createUpdateFacade([key], policy);
-        },
-      }
-    );
-  const update = createScopedUpdateFacade();
+  const update = createPluginUpdateProxy({
+    editor,
+    formatLabel: (_owner, path) =>
+      `Plugin update command "${path.map(String).join('.')}"`,
+    resolveOwner: () => getPlugin().name,
+  });
   const store: PluginStore = Object.freeze({
     get(key?: PropertyKey, ...args: unknown[]) {
       const runtime = getStore();
