@@ -646,6 +646,10 @@ Renders after a node's children inside its primary component.
   handlers belong to components. Callbacks run after each source read and
   add no subscription. Changes to external inputs require the source's
   `observe` contract.
+
+  Set `static: false` to omit an editing-only decoration source (such as search
+  highlights, lint underlines, or remote cursors) from `<EditorStatic>` and
+  `renderStaticHtml`. Defaults to `true`.
 </APIItem>
 
 <APIItem name="editOnly" type="boolean | EditOnlyConfig" optional>

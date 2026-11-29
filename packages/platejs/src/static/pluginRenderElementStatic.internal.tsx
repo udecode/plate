@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { withDocumentViewRead } from '../facade';
 import { failInvariant } from '../internal/failInvariant';
 import {
   getCompiledPlatePlugin,
@@ -24,28 +25,57 @@ export type PliteRenderElement = (
   props: RenderElementProps
 ) => React.ReactNode | undefined;
 
+type GuardedSlotWrapperProps = {
+  editor: Editor;
+  slotProps: Record<string, unknown>;
+};
+
+const guardedSlotWrappers = new WeakMap<
+  (...args: any[]) => React.ReactNode,
+  React.ComponentType<GuardedSlotWrapperProps>
+>();
+
+const getGuardedSlotWrapper = (
+  slot: (...args: any[]) => React.ReactNode
+): React.ComponentType<GuardedSlotWrapperProps> => {
+  const existing = guardedSlotWrappers.get(slot);
+
+  if (existing) return existing;
+
+  function StaticAfterNodeChildrenSlot({
+    editor,
+    slotProps,
+  }: GuardedSlotWrapperProps) {
+    return withDocumentViewRead(editor, () => slot(slotProps));
+  }
+
+  guardedSlotWrappers.set(slot, StaticAfterNodeChildrenSlot);
+
+  return StaticAfterNodeChildrenSlot;
+};
+
 export const renderStaticAfterNodeChildren = (editor: Editor, props: object) =>
   getPlateRuntime(editor).pluginCache.slots.afterNodeChildren.map((name) => {
     const innerPlugin =
       getCompiledPlatePlugin(editor, name) ??
       failInvariant('Expected value to be defined');
-    const innerComponent = getStaticSlot(
-      editor,
-      innerPlugin,
-      'afterNodeChildren'
-    );
+    const slot = getStaticSlot(editor, innerPlugin, 'afterNodeChildren');
+
+    if (!slot) return null;
     const pluginContext = createPluginContext(editor, innerPlugin);
+    const slotProps = { ...props, ...pluginContext };
 
-    if (typeof innerComponent !== 'function') return null;
+    if (typeof slot === 'function') {
+      const GuardedSlot = getGuardedSlotWrapper(
+        slot as (...args: any[]) => React.ReactNode
+      );
 
-    const rendered = Reflect.apply(innerComponent, undefined, [
-      {
-        ...props,
-        ...pluginContext,
-      },
-    ]) as React.ReactNode;
+      return <GuardedSlot key={name} editor={editor} slotProps={slotProps} />;
+    }
 
-    return <React.Fragment key={name}>{rendered}</React.Fragment>;
+    const SlotComponent = slot as React.ComponentType<any>;
+
+    return <SlotComponent key={name} {...slotProps} />;
   });
 
 export const pluginRenderElementStatic = (

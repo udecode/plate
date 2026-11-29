@@ -15,7 +15,7 @@ description: Lock chosen blocks against edits, deletion, and drag while keeping 
 - Allow unlocked blocks to edit and drag around locked blocks normally, and insert a new sibling paragraph when pressing `Enter` at the very start or end of a locked block.
 - Keep inline [Field](/docs/field) values fillable inside locked blocks in Author, Suggesting, and `fillRole` modes via `lockWriteExemption`.
 - Protect locked clauses and locked table cells during AI edits by replacing locked blocks with indexed `<Locked ref="lN" />` Markdown AST placeholders, rewriting unlocked runs around them in one reviewable proposal, and excluding locked cells from multi-cell table edits with live writability revalidation.
-- Drop `locked` on copy, paste, duplicate, and block splits while preserving `data-locked="true"` on programmatic HTML serialization and reporting `property-dropped` / `markdown-property-omitted` warnings on DOCX and Markdown export.
+- Drop `locked` on copy, paste, duplicate, and block splits while preserving `data-editor-html-locked="true"` on programmatic HTML serialization and reporting `property-dropped` / `markdown-property-omitted` warnings on DOCX and Markdown export.
 - Skip standalone lock toggles in undo history while blocking local undo replays that would mutate a currently locked block, and commit lock toggles directly in Suggesting mode without recording a formatting suggestion.
 - Announce refused edits on locked blocks to screen readers with cooldown throttling.
 
@@ -183,7 +183,7 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 - **Selection, copy, and Cut.** Users can select, search, and copy (`Mod+C`) text inside locked blocks. Pasted copies drop `locked` so copied clauses become editable at the destination. Native Cut (`Mod+X`) and drag-handle Cut refuse before modifying the clipboard or removing blocks.
 - **Enter at block edges.** Pressing `Enter` inside a locked block is refused. Pressing `Enter` at the exact start or end of a locked block inserts a new unlocked paragraph before or after it.
 - **History and Suggesting mode.** Standalone `.lock()`, `.unlock()`, and `.toggle()` updates skip undo history and commit directly in Suggesting mode without creating a formatting suggestion. Local undo or redo steps that would edit a currently locked block are refused without dropping the undo stack.
-- **HTML, Markdown, and DOCX.** Programmatic `editor.api.html.serialize()` and `editor.api.html.parse()` round-trip `data-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
+- **HTML, Markdown, and DOCX.** Programmatic `editor.api.html.serialize()` and `editor.api.html.parse()` round-trip `data-editor-html-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
 
 ## Plugins
 

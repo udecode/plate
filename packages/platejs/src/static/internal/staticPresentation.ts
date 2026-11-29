@@ -70,6 +70,8 @@ export const bindStaticPresentation = (
   return missing;
 };
 
+export const getStaticPresentationPeers = (editor: Editor) =>
+  PRESENTATIONS.get(editor)?.peers;
 export const hasStaticPresentation = (editor: Editor) =>
   !!PRESENTATIONS.get(editor)?.peers;
 
@@ -91,11 +93,11 @@ const resolveDrawing = <T>(
   read: (plugin: DrawnPlugin) => T | null | undefined,
   readInstalled: (plugin: DrawnPlugin) => unknown = read
 ) => {
+  if (isEditOnly(true, plugin, feature)) return undefined;
   const own = read(plugin) ?? undefined;
   const presentation = PRESENTATIONS.get(editor);
 
   if (!presentation?.peers) return own;
-  if (isEditOnly(true, plugin, feature)) return undefined;
   const peer = presentation.peers[plugin.name];
   const drawing = peer ? (read(peer) ?? undefined) : undefined;
 
@@ -127,9 +129,10 @@ export const getStaticMarkComponent = (
   );
 
 /**
- * Static rendering calls the returned slot as a plain function, so a slot in
- * any other shape, such as a `wrapNode` wrapper descriptor
- * (`{ component, match }`) or a `React.memo` `afterNodeChildren`, is skipped.
+ * Wrapper slots (`wrapNode`, `wrapNodeChildren`) are invoked as plain
+ * functions, so wrapper descriptors (`{ component, match }`) are skipped.
+ * Unbound `afterNodeChildren` slots return functions and component objects
+ * (such as `React.memo`) for JSX mounting unless the plugin is `editOnly`.
  * With a presentation, an installed `afterNodeChildren` component, memo
  * included, is reported missing when the presentation has no function for it;
  * an installed wrapper in another shape is editing UI and is not reported.
@@ -144,6 +147,12 @@ export const getStaticSlot = (
 
     return typeof drawing === 'function' ? drawing : undefined;
   };
+
+  if (slot === 'afterNodeChildren' && !hasStaticPresentation(editor)) {
+    return isEditOnly(true, plugin, 'slots')
+      ? undefined
+      : (plugin.slots.afterNodeChildren ?? undefined);
+  }
 
   return resolveDrawing(
     editor,

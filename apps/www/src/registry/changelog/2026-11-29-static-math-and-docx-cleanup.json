@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-static-math-and-docx-cleanup",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-static-math-and-docx-cleanup.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Emit data-editor-html-equation attributes and phrasing span markup in math-static so static equations round-trip cleanly through parseHtml, and remove unused CalloutElementDocx and HeadingElementDocx exports.",
+  "targets": [
+    {
+      "name": "callout-static",
+      "files": ["apps/www/src/registry/components/editor/callout-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "heading-static",
+      "files": ["apps/www/src/registry/components/editor/heading-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "math-static",
+      "files": ["apps/www/src/registry/components/editor/math-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-callout-emit-data-editor-html-f2092f31",
+      "kind": "fix",
+      "summary": "Emit data-editor-html-equation attributes and phrasing span markup in math-static so static equations round-trip cleanly through parseHtml, and remove unused CalloutElementDocx and HeadingElementDocx exports.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["callout-static", "heading-static", "math-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-static-math-and-docx-cleanup",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

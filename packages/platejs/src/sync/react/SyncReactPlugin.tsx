@@ -7,9 +7,17 @@ import { createPluginFactory } from '../../react/plugin/pluginFactory.internal';
 import type { InternalReactPluginAdapterResult } from '../../react/plugin/toReactPlugin';
 import { SyncPlugin, type SyncPluginOptions } from '../SyncPlugin';
 
+const syncRemoteCursorDecoration = {
+  ...remoteCursorDecoration,
+  decorate: {
+    ...remoteCursorDecoration.decorate,
+    static: false,
+  },
+};
+
 type PlateSyncReactPlugin = InternalReactPluginAdapterResult<
   ReturnType<typeof SyncPlugin.create>,
-  typeof remoteCursorDecoration
+  typeof syncRemoteCursorDecoration
 >;
 
 interface SyncReactPluginFactoryType {
@@ -22,5 +30,6 @@ interface SyncReactPluginFactoryType {
  * multi-leaf and multi-block remote collaborator selection decorations.
  */
 export const SyncReactPlugin = createPluginFactory<SyncReactPluginFactoryType>(
-  (options) => toReactPlugin(SyncPlugin.create(options), remoteCursorDecoration)
+  (options) =>
+    toReactPlugin(SyncPlugin.create(options), syncRemoteCursorDecoration)
 );

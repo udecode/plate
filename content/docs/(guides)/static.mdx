@@ -385,11 +385,17 @@ as-is when `projection` is omitted.
 For each element component, mark component, and wrapper slot function an
 installed plugin declares, the plugin of the same name in `presentation`
 supplies the drawing, also on an element that no installed plugin renders.
-Drawings the installed plugin marks `editOnly` are left out. A drawing
-`presentation` lacks is left out too, so the content renders without it, and
-`result.diagnostics` names the plugin in a `missing-static-presentation`
-warning. An installed `afterNodeChildren` written as a component, such as
-`React.memo`, counts as a drawing, so `presentation` needs a function for it.
+Drawings, render attributes, injected props, and slots that an installed plugin
+marks `editOnly` are left out in static rendering, with or without
+`presentation`. Decoration sources marked `decorate: { static: false }` (such as
+find highlights, lint underlines, and remote cursors) never run in static
+rendering; when `presentation` is supplied, only decoration sources whose plugin
+name appears in `presentation` run. A drawing `presentation` lacks is left out
+too, so the content renders without it, and `result.diagnostics` names the
+plugin in a `missing-static-presentation` warning. An installed
+`afterNodeChildren` written as a component, such as `React.memo`, counts as a
+drawing, so `presentation` needs a function for it; without `presentation`,
+static rendering mounts component-object `afterNodeChildren` slots directly.
 An installed tag name, such as `component: 'p'`, stays.
 
 Declare drawings as values and read plugin state through the `editor` prop.

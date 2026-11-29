@@ -120,7 +120,7 @@ const result = await importDocx(file, {
 });
 ```
 
-HTML mapping 丢失的属性或样式在两种策略下都只返回警告，不会使导入失败。它返回一个 `property-dropped` 警告，其 `feature` 指出丢失了什么，例如 `data-list-type` 或 `listStart`，`count` 是丢失它的 run、段落或单元格数量。mapping 未指明属性或模型属性的损失按消息计数，因此目标地址不同的被拒链接各自发出一个警告。清理器拒绝链接的目标地址时，链接会保留文字。除非该地址可能运行脚本，否则链接会以同样方式发出警告。例如，未安装列表插件时导入的 Word 编号列表会以段落保留文字，并以这种方式报告其列表属性。如果两个已安装的 mark 不能用于同一段文字，schema 适配会保留其中一个，并改为返回有损的 `schema-repair` diagnostic，它遵循损失策略。
+HTML mapping 丢失的属性或样式在两种策略下都只返回警告，不会使导入失败。它返回一个 `property-dropped` 警告，其 `feature` 指出丢失了什么，例如 `data-editor-html-list-type` 或 `listStart`，`count` 是丢失它的 run、段落或单元格数量。mapping 未指明属性或模型属性的损失按消息计数，因此目标地址不同的被拒链接各自发出一个警告。清理器拒绝链接的目标地址时，链接会保留文字。除非该地址可能运行脚本，否则链接会以同样方式发出警告。例如，未安装列表插件时导入的 Word 编号列表会以段落保留文字，并以这种方式报告其列表属性。如果两个已安装的 mark 不能用于同一段文字，schema 适配会保留其中一个，并改为返回有损的 `schema-repair` diagnostic，它遵循损失策略。
 
 ```tsx
 for (const diagnostic of result.diagnostics) {

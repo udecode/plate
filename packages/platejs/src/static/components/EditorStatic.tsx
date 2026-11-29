@@ -36,6 +36,7 @@ import {
   getStaticDocumentView,
   getStaticRootView,
 } from '../internal/staticDocumentView';
+import { getStaticPresentationPeers } from '../internal/staticPresentation';
 import { pipeRenderElementStatic } from '../pipeRenderElementStatic.internal';
 import { pipeRenderLeafStatic } from '../pluginRenderLeafStatic.internal';
 import { pipeRenderTextStatic } from '../pluginRenderTextStatic.internal';
@@ -878,7 +879,19 @@ export function EditorStatic<E = Editor>(props: EditorStaticProps<E>) {
     rest
   );
 
-  const sources = getPlateDecorationSources(editor);
+  const peers = getStaticPresentationPeers(editor);
+  const sources = getPlateDecorationSources(editor).filter((source) => {
+    if (!source.static) return false;
+    if (peers === undefined) return true;
+
+    const peer = peers[source.id];
+
+    return (
+      peer !== undefined &&
+      peer.decorate !== null &&
+      peer.decorate?.static !== false
+    );
+  });
   const readerRoot = editor.read.view.root();
 
   const content = (

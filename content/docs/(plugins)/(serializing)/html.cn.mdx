@@ -8,7 +8,7 @@ HTML 转换包含两个方向：
 - 将 semantic HTML 解析为完整的 `EditorDocumentValue`，或用于插入的闭合 `ContentSlice`。
 - 将 schema-valid Plate document 序列化为 semantic HTML。
 
-浏览器使用 `platejs/html`。Node.js 解析 HTML 时使用
+浏览器使用 `platejs/html`。Node.js 解析或序列化 HTML 时使用
 `platejs/html/server`。通过 React component 生成展示 HTML 属于
 [`platejs/static`](/docs/static)，不是 semantic interchange。
 
@@ -70,15 +70,21 @@ Standalone function 只为本次调用编译 declaration，完成后丢弃临时
 
 ### Node.js
 
-Node.js 通过 server entrypoint 使用同一棵 parse5 tree 与同一套诊断：
+Node.js 通过 server entrypoint 解析与序列化 HTML，使用同一棵 parse5 tree 与同一套诊断：
 
 ```ts
 import { BaseBoldPlugin, BaseParagraphPlugin } from 'platejs';
-import { parseHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html/server';
 
 const result = parseHtml(source, {
   plugins: [BaseParagraphPlugin, BaseBoldPlugin],
 });
+
+if (result.ok) {
+  const html = serializeHtml(result.document, {
+    plugins: [BaseParagraphPlugin, BaseBoldPlugin],
+  });
+}
 ```
 
 Node 进程需要解析 HTML 时，安装可选 server DOM peer：
@@ -194,9 +200,10 @@ const NotePlugin = definePlugin('note', {
   的规则可设置 `decodeOnly: true` 并省略 `encode`。
 - `preserve(...keys)` 声明返回的输出承载了 mapping target 的这些 property。只有
   `encode` 返回输出时声明才生效。读取 property 不算声明。
-- `decode` 接收自己的 `preserve(...names)`，声明解码结果承载了 `element` 或其读取的
-  后代元素上的这些 attribute，例如 `preserve('data-indent')`。只有 `decode` 返回
-  结果时声明才生效。
+- `decode` 接收 `preserve(...names)` 与 `preserve(targetElement, ...names)`，
+  声明解码结果承载了 `element` 或指定后代元素上的这些 attribute，例如
+  `preserve('data-editor-html-indent')` 或 `preserve(img, 'width', 'height')`。
+  声明只作用于对应元素，且只有在 `decode` 返回被采纳的结果时才生效。
 - 只负责一个 mark 或 element property 的 mapping 接收 `value`，返回 wrapper（例如
   `{ tag: 'strong' }`）或 patch（例如 `{ style: { textAlign: value } }`）。写出该值
   的输出即表示了它；返回 `null` 表示不表示该值。负责多个 property 的 mapping 接收
@@ -209,7 +216,9 @@ const NotePlugin = definePlugin('note', {
   `continuation({ ...context, block, properties })` 回调返回要合并到每个非嵌套
   后续 block 上的 property（仅在 schema 允许该 property 时生效，返回时会覆盖该
   block 原有值）；匹配元素上解码出的非自有 property 会继承到允许它们且尚未自行
-  设置的后续 block 上。若首个 block 无法携带解码出的 property，
+  设置的后续 block 上。可选的 `unwrap({ ...context, block, properties })` 回调
+  返回当外层容器无法包裹非文本 block 时要在该 block 上保留的已解码 `properties`
+  子集（省略 `unwrap` 时全部保留，返回 `undefined` 时全部丢弃）。若首个 block 无法携带解码出的 property，
   文本 block 会替换为携带其子节点的主 target 并报告 `html-unsupported-content`
   （`kind: 'element'`、`action: 'replaced'`、`impact: 'lossy'`，`source.tag`
   指向被替换的子元素）；非文本 block 则保持展开并在匹配元素上报告
@@ -318,11 +327,11 @@ mapping 表示该内容。丢失的 property（`kind: 'attribute'` 或 `'style'`
 `html-unsupported-metadata` 与 `html-unsupported-root` warning 的 `impact` 为
 `'lossy'`。
 
-解析会报告 Plate 自身 mapping 写出、但没有任何已安装 mapping 声明的 attribute，例如
-`data-list-type` 或 `data-editor-media-provider`。该报告为
+解析会报告 Plate 保留命名空间 `data-editor-html-*` 中没有任何已安装 mapping 在该元素上声明的 attribute，例如
+`data-editor-html-list-type` 或 `data-editor-html-media-provider`。该报告为
 `html-unsupported-content`，带 `kind: 'attribute'`，并在 `source.attribute` 中给出
 attribute 名称；它在任何策略下都是 warning。已报告丢失的元素不会重复报告其
-attribute。该报告只覆盖 Plate 自身的 attribute：其他 markup（例如 `class`、`style`
+attribute。该报告只覆盖 `data-editor-html-*` attribute：其他 markup（例如 `class`、`style`
 或 `id`）以及自定义 mapping 自己的 `data-*` attribute 都不会报告。读取 Plate
 attribute 的自定义 decoder 用 `preserve` 声明它。
 
@@ -344,6 +353,7 @@ attribute 的自定义 decoder 用 `preserve` 声明它。
 | `parseHtml(source, options)` | `platejs/html` | 在浏览器解析完整 document。 |
 | `serializeHtml(document, options)` | `platejs/html` | 序列化 detached document。 |
 | `parseHtml(source, options)` | `platejs/html/server` | 在 Node.js 解析完整 document。 |
+| `serializeHtml(document, options)` | `platejs/html/server` | 在 Node.js 序列化 detached document。 |
 | `editor.api.html.parse(source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 document。 |
 | `editor.api.html.parseSlice(source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 slice。 |
 | `editor.api.html.serialize(options?)` | `HtmlPlugin` | 序列化当前或指定 document。 |

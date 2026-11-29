@@ -226,18 +226,18 @@ Inline math parses to `inlineEquation`. Block math parses to `equation`. Seriali
 
 ## HTML
 
-The equation plugins own the HTML mapping. `editor.api.html.serialize` and copy write each equation as an element that keeps its TeX in `data-editor-equation-latex`. Its text is the TeX between dollar signs, so an app that reads only the text still gets the source.
+The equation plugins own the HTML mapping. `editor.api.html.serialize` and copy write each equation as an element that keeps its TeX in `data-editor-html-equation-latex`. Its text is the TeX between dollar signs, so an app that reads only the text still gets the source.
 
 ```html
-<p>Area <span data-editor-equation data-editor-equation-latex="x^2">$x^2$</span> units</p>
-<div data-editor-equation="block" data-editor-equation-latex="E=mc^2">$$E=mc^2$$</div>
+<p>Area <span data-editor-html-equation data-editor-html-equation-latex="x^2">$x^2$</span> units</p>
+<div data-editor-html-equation="block" data-editor-html-equation-latex="E=mc^2">$$E=mc^2$$</div>
 ```
 
 Paste and `editor.api.html.parse` take the TeX from the first source that holds it.
 
 | Pasted HTML | Plate reads | Result |
 |-------------|-------------|--------|
-| Plate's equation element | `data-editor-equation-latex` | The same equation. `data-editor-equation="block"` gives `equation`, otherwise `inlineEquation`. |
+| Plate's equation element | `data-editor-html-equation-latex` | The same equation. `data-editor-html-equation="block"` gives `equation`, otherwise `inlineEquation`. |
 | KaTeX's default output with its TeX annotation, such as a copy from a page that loads KaTeX's copy-tex extension | The `application/x-tex` annotation inside its MathML | An equation with that TeX, without KaTeX's drawn glyphs. |
 | Wikipedia math | The TeX in each `math` element's `data-mw` attribute | An equation with that TeX. |
 | Other MathML with an `application/x-tex` annotation | The annotation | An equation with that TeX. |

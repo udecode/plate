@@ -183,12 +183,14 @@
     ],
     "callout-static": [
       "2026-11-29-direct-ooxml-docx-export",
+      "2026-11-29-static-math-and-docx-cleanup",
       "2026-11-19-rtl-editor-ui",
       "2026-11-17-cn-package",
       "2026-08-17-flat-editor-registry"
     ],
     "heading-static": [
       "2026-11-29-direct-ooxml-docx-export",
+      "2026-11-29-static-math-and-docx-cleanup",
       "2026-10-13-details-heading-titles",
       "2026-09-07-docx-bookmarks",
       "2026-08-31-inline-component-props",
@@ -384,6 +386,21 @@
       "2026-11-29-prompt-editor-placeholder-min-height",
       "2026-11-28-inline-combobox-trigger-props",
       "2026-11-21-prompt-editor"
+    ],
+    "math-static": [
+      "2026-11-29-static-math-and-docx-cleanup",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-27-math-inline-relative",
+      "2026-11-24-editor-primary-color",
+      "2026-11-22-create-base-color-tw-prefix",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-19-math-inline-mode",
+      "2026-10-18-math-katex-import",
+      "2026-10-08-registry-install-dependencies",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
     ],
     "floating-popover": [
       "2026-11-29-ui-floating-popover-and-toolbar-touch",
@@ -1231,20 +1248,6 @@
       "2026-09-05-editor-feature-lifetimes",
       "2026-08-30-fix-date-calendar-single-click",
       "2026-08-25-base-first-registry",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "math-static": [
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-27-math-inline-relative",
-      "2026-11-24-editor-primary-color",
-      "2026-11-22-create-base-color-tw-prefix",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-19-math-inline-mode",
-      "2026-10-18-math-katex-import",
-      "2026-10-08-registry-install-dependencies",
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
     ],

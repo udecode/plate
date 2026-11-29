@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "eab9319f2f5870bb904a3a3d55c403425af79bf82fae980a7785b0072d236df0",
+  "generation": "965ed0948e425be726de19aced4356b273c285d1ce7efdf4b07fa712d70cf0ee",
   "itemCount": 217,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "8a05e21a24775552a583ac4ad766268d6f61b3aed3ec437e5d0c01c3f9bc1a69",
@@ -400,7 +400,7 @@
     "r/markdown-to-editor-demo.json": "8e68bb0633f9071b891a020b6e12b974dfa31b499e7fbf2e3b2e8b6b11745854",
     "r/markdown.json": "004c17f8d1e0c6632a7b016961bb04347c0d0ed8889426db6bd65dae3c4bc5c3",
     "r/marker.json": "71fec76ba2e53ee33c0847f1d37781f9f5a8bdfabeb924fb915fc7c1cad9389f",
-    "r/math-static.json": "0f94a0663465d210f436415e18c78ba414f3915be211ca46a92959044eca698f",
+    "r/math-static.json": "ece3930e45046fe2002e5682cf22db350451489039b56e2b3558df2193e44e13",
     "r/math.json": "8c713104b5cc1c15faffd0e774c05ee71763574c5005d284ce7e968695f846ee",
     "r/media-audio-static.json": "ef7e5f2de44663d6a834fa7629564acaf18a432977e558d4c3ca207ede5573b5",
     "r/media-audio.json": "ad23261d82e552d876fad054a941e35c3dd19d61085a92769f6f51c4f3a46d8b",
@@ -618,7 +618,7 @@
     "rd/markdown-to-editor-demo.json": "95509510676fda0cac74b3f7e978788ff06eff039e81e57b34a0f29b21a50073",
     "rd/markdown.json": "004c17f8d1e0c6632a7b016961bb04347c0d0ed8889426db6bd65dae3c4bc5c3",
     "rd/marker.json": "71fec76ba2e53ee33c0847f1d37781f9f5a8bdfabeb924fb915fc7c1cad9389f",
-    "rd/math-static.json": "70ed9026d21e362c695061586b8ca6e33a2a5becbf5fdf9d94f933e76e3225af",
+    "rd/math-static.json": "48a4192b3fcebddd8e0e13ac0e7ba5043c37ae279e9ab89cb35c4eb12a09b0c7",
     "rd/math.json": "9de517231deba1288b6c2099f2b6cbd4f6946c128ad79dee057482e2f63af50c",
     "rd/media-audio-static.json": "f78874735a187663c39c4d7e1e1f1d6503b574aba86ee0c3b2c8b8e5d4d483ed",
     "rd/media-audio.json": "dffdd379b81f8fc3a63f9aa5393a3601062a4051e9d21d1ecca58540a19c2112",

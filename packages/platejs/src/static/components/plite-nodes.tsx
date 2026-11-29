@@ -40,15 +40,60 @@ type MergedNodeAttributes<E extends HTMLElement> = UnknownObject & {
   style?: React.CSSProperties;
 };
 
+const assignRef = <E extends HTMLElement>(
+  target: React.Ref<E>,
+  value: E | null
+) => {
+  if (typeof target === 'function') {
+    return target(value);
+  }
+  if (target && typeof target === 'object') {
+    target.current = value;
+  }
+
+  return undefined;
+};
+
+const mergeNodeRefs = <E extends HTMLElement>(
+  ref: React.Ref<E> | undefined,
+  attributeRef: React.Ref<E> | undefined
+): React.Ref<E> | undefined => {
+  if (!attributeRef) return ref;
+  if (!ref || ref === attributeRef) return attributeRef;
+
+  return (value: E | null) => {
+    const cleanupA = assignRef(ref, value);
+    const cleanupB = assignRef(attributeRef, value);
+
+    if (typeof cleanupA === 'function' || typeof cleanupB === 'function') {
+      return () => {
+        if (typeof cleanupA === 'function') cleanupA();
+        else assignRef(ref, null);
+        if (typeof cleanupB === 'function') cleanupB();
+        else assignRef(attributeRef, null);
+      };
+    }
+
+    return undefined;
+  };
+};
+
 const getNodeAttributes = <E extends HTMLElement>(
   props: NodeAttributeProps,
   ref?: React.Ref<E>
-): MergedNodeAttributes<E> => ({
-  ...props.attributes,
-  className: clsx(props.attributes.className, props.className) || undefined,
-  ref,
-  style: { ...props.attributes.style, ...props.style },
-});
+): MergedNodeAttributes<E> => {
+  const mergedRef = mergeNodeRefs(
+    ref,
+    (props.attributes as { ref?: React.Ref<E> }).ref
+  );
+
+  return {
+    ...props.attributes,
+    className: clsx(props.attributes.className, props.className) || undefined,
+    ...(mergedRef === undefined ? {} : { ref: mergedRef }),
+    style: { ...props.attributes.style, ...props.style },
+  };
+};
 
 type NodePropsDescriptor = EditorSchemaSource & PluginReference;
 
@@ -120,13 +165,13 @@ export const EditorElement = function EditorElement({
   children,
   ref,
   ...props
-}: Omit<RenderElementProps, 'attributes'> &
+}: Omit<RenderElementProps, 'attributes' | 'path'> &
   Pick<EditorNodeProps<any>, 'ref'> & {
     attributes: React.PropsWithoutRef<React.JSX.IntrinsicElements['div']> &
       UnknownObject;
     as?: 'div';
     className?: string;
-    path: Path;
+    path?: Path;
     style?: React.CSSProperties;
   }) {
   const attributes = getNodeAttributes<HTMLDivElement>(
@@ -157,24 +202,24 @@ export const EditorElement = function EditorElement({
     C extends AnyBasePluginDefinition = BasePluginDefinition,
     T extends keyof HTMLElementTagNameMap = 'div',
   >(
-    props: Omit<RenderElementProps<N>, 'attributes'> &
+    props: Omit<RenderElementProps<N>, 'attributes' | 'path'> &
       Pick<EditorNodeProps<C>, 'ref'> & {
         attributes: React.PropsWithoutRef<React.JSX.IntrinsicElements[T]> &
           UnknownObject;
         as?: T;
         className?: string;
-        path: Path;
+        path?: Path;
         style?: React.CSSProperties;
       }
   ): React.ReactElement;
   <T extends keyof HTMLElementTagNameMap = 'div'>(
-    props: Omit<RenderElementProps, 'attributes'> &
+    props: Omit<RenderElementProps, 'attributes' | 'path'> &
       Pick<EditorNodeProps<never>, 'ref'> & {
         attributes: React.PropsWithoutRef<React.JSX.IntrinsicElements[T]> &
           UnknownObject;
         as?: T;
         className?: string;
-        path: Path;
+        path?: Path;
         style?: React.CSSProperties;
       }
   ): React.ReactElement;

@@ -575,6 +575,9 @@ component 或 slot。
   展示类名与语义类名拼接，style 浅合并，其他提供的属性覆盖 reader 的对应属性。
   使用 `className`、`style`、`data-*` 和 `aria-*`；行内结构与事件处理器属于组件。
   回调在每次来源读取后运行，不增加订阅。外部输入的变化由来源的 `observe` 负责通知。
+
+  设置 `static: false` 可让仅用于编辑的装饰来源（例如查找高亮、lint 波浪线或远端光标）
+  不参与 `<EditorStatic>` 与 `renderStaticHtml`。默认为 `true`。
 </APIItem>
 
 <APIItem name="editOnly" type="boolean | EditOnlyConfig" optional>

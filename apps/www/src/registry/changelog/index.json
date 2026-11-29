@@ -187,6 +187,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-static-math-and-docx-cleanup",
+      "href": "/registry/changelog/2026-11-29-static-math-and-docx-cleanup.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Emit data-editor-html-equation attributes and phrasing span markup in math-static so static equations round-trip cleanly through parseHtml, and remove unused CalloutElementDocx and HeadingElementDocx exports.",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["callout-static", "heading-static", "math-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-ui-floating-popover-and-toolbar-touch",
       "href": "/registry/changelog/2026-11-29-ui-floating-popover-and-toolbar-touch.json",
       "status": "draft",

@@ -7,6 +7,7 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
+import { isEditOnly } from '../internal/plugin/isEditOnlyDisabled';
 import type {
   AnyBasePlugin,
   AnyBasePluginPortal,
@@ -28,6 +29,8 @@ export const pluginRenderLeafStatic = (
 ): PliteRenderLeaf =>
   function render(props) {
     const { children, leaf } = props;
+
+    if (isEditOnly(true, plugin, 'render')) return children;
     const leafKey = getCompiledPlateModelBinding(editor, plugin)?.propertyKey;
 
     if (leafKey && leaf[leafKey]) {
@@ -101,7 +104,7 @@ export const pipeRenderLeafStatic = (
     });
 
     leafPropsEntries.forEach(({ key, plugin }) => {
-      if (props.leaf[key]) {
+      if (props.leaf[key] && !isEditOnly(true, plugin, 'render')) {
         const leafAttributes = plugin.render.mark?.leafAttributes;
         const pluginLeafProps =
           typeof leafAttributes === 'function'

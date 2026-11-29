@@ -8,7 +8,7 @@ HTML conversion has two jobs:
 - Parse semantic HTML into a complete `EditorDocumentValue` or a closed insertion `ContentSlice`.
 - Serialize a schema-valid Plate document into semantic HTML.
 
-Use `platejs/html` in the browser. Use `platejs/html/server` when Node.js must parse HTML. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
+Use `platejs/html` in the browser. Use `platejs/html/server` in Node.js to parse or serialize HTML. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
 
 ## Parse HTML
 
@@ -72,16 +72,21 @@ installed `editor.api.html.parseSlice`.
 
 ### Node.js
 
-Node.js parsing uses the same parse5 tree and diagnostics through the server
-entrypoint:
+Node.js parsing and serialization use the same parse5 tree and diagnostics through the server entrypoint:
 
 ```ts
 import { BaseBoldPlugin, BaseParagraphPlugin } from 'platejs';
-import { parseHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html/server';
 
 const result = parseHtml(source, {
   plugins: [BaseParagraphPlugin, BaseBoldPlugin],
 });
+
+if (result.ok) {
+  const html = serializeHtml(result.document, {
+    plugins: [BaseParagraphPlugin, BaseBoldPlugin],
+  });
+}
 ```
 
 Install the optional server DOM peer when a Node process parses HTML:
@@ -208,10 +213,11 @@ const NotePlugin = definePlugin('note', {
 - `preserve(...keys)` claims that the returned output carries these properties
   of the mapping's target. Claims count only when `encode` returns output.
   Reading a property claims nothing.
-- `decode` receives its own `preserve(...names)`, which claims that the
-  decoded result carries these attributes of `element` or of descendants it
-  reads, such as `preserve('data-indent')`. Claims count only when `decode`
-  returns a result.
+- `decode` receives `preserve(...names)` and `preserve(targetElement, ...names)`
+  to claim attributes read from `element` or from a specific descendant
+  element, such as `preserve('data-editor-html-indent')` or
+  `preserve(img, 'width', 'height')`. Claims apply only to the named element
+  and count only when `decode` returns a kept result.
 - A mapping for one mark or element property receives its `value` and returns
   a wrapper, such as `{ tag: 'strong' }`, or a patch, such as
   `{ style: { textAlign: value } }`. Output that writes the value represents it;
@@ -228,7 +234,11 @@ const NotePlugin = definePlugin('note', {
   to merge onto each non-nested trailing block wherever the schema admits each
   returned property (overriding that block's own value when returned), while
   non-owned properties decoded on the matched element inherit onto trailing
-  blocks that admit them and do not set their own value. When the leading block cannot carry the
+  blocks that admit them and do not set their own value. An optional
+  `unwrap({ ...context, block, properties })` callback returns the subset of
+  decoded `properties` to keep on a non-text block when the wrapper cannot wrap
+  it (omitting `unwrap` keeps all; returning `undefined` keeps none). When the
+  leading block cannot carry the
   decoded properties, a text block is replaced with the primary target carrying
   its children and reports `html-unsupported-content` (`kind: 'element'`,
   `action: 'replaced'`, `impact: 'lossy'`, with `source.tag` naming the replaced
@@ -365,14 +375,15 @@ a lost element are errors. `html-parser-recovery` warnings carry
 `impact: 'lossless'`; `html-unsupported-metadata` and `html-unsupported-root`
 warnings carry `impact: 'lossy'`.
 
-Parsing reports each attribute Plate's own mappings write, such as
-`data-list-type` or `data-editor-media-provider`, that no installed mapping
-claims. The report is `html-unsupported-content` with `kind: 'attribute'` and
+Parsing reports each attribute in Plate's reserved `data-editor-html-*`
+namespace, such as `data-editor-html-list-type` or
+`data-editor-html-media-provider`, that no installed mapping claims on that
+element. The report is `html-unsupported-content` with `kind: 'attribute'` and
 names the attribute in `source.attribute`; it warns under every policy. An
 element reported lost does not repeat its attributes. The report covers only
-Plate's own attributes: other markup, such as `class`, `style` or `id`, and a
-custom mapping's own `data-*` attributes are not reported. A custom decoder
-that reads one of Plate's attributes claims it with `preserve`.
+`data-editor-html-*` attributes: other markup, such as `class`, `style` or `id`,
+and a custom mapping's own `data-*` attributes are not reported. A custom
+decoder that reads one of Plate's attributes claims it with `preserve`.
 
 Parsing defaults to these limits:
 
@@ -392,6 +403,7 @@ the node/depth limits while parse5 builds the tree.
 | `parseHtml(source, options)` | `platejs/html` | Parse one complete document in a browser. |
 | `serializeHtml(document, options)` | `platejs/html` | Serialize a detached document. |
 | `parseHtml(source, options)` | `platejs/html/server` | Parse one complete document in Node.js. |
+| `serializeHtml(document, options)` | `platejs/html/server` | Serialize a detached document in Node.js. |
 | `editor.api.html.parse(source, options?)` | `HtmlPlugin` | Parse with the installed target. |
 | `editor.api.html.parseSlice(source, options?)` | `HtmlPlugin` | Parse a slice with the installed target. |
 | `editor.api.html.serialize(options?)` | `HtmlPlugin` | Serialize the current or supplied document. |

@@ -20,6 +20,7 @@ type PlateDecorationSource = Readonly<{
     editor?: object;
     entry: NodeEntry;
   }) => readonly Decoration[];
+  static: boolean;
 }>;
 
 export const getPlateDecorationSources = (
@@ -67,6 +68,7 @@ export const getPlateDecorationSources = (
 
     return {
       id: name,
+      static: decorate.static !== false,
       ...(observe
         ? {
             observe: ({ editor: view, refresh }) =>

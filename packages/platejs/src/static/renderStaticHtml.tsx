@@ -4,7 +4,10 @@ import type { AuthoredProjectionDiagnostic } from '../authored';
 import { type EditorDocumentValue, projectEditorView } from '../facade';
 import type { BasePluginInput, Editor } from '../lib';
 import { projectPlateFormatDocument } from '../lib/editor/withPlite';
-import { EditorStatic, type EditorStaticProps } from './components/PlateStatic';
+import {
+  EditorStatic,
+  type EditorStaticProps,
+} from './components/EditorStatic';
 import { loadStaticRenderer } from './internal/loadStaticRenderer';
 import { bindStaticPresentation } from './internal/staticPresentation';
 
@@ -38,7 +41,9 @@ export type RenderStaticHtmlOptions<
    * element component, mark component and `wrapNode`, `wrapNodeChildren` or
    * `afterNodeChildren` function an installed plugin declares is drawn by the
    * plugin of the same name here, unless the installed plugin's `editOnly`
-   * leaves it out. The editor keeps the document and every other plugin
+   * leaves it out. Decoration sources with `decorate.static !== false` are
+   * also filtered by plugin name to peers present here while running the
+   * editor's activated `read`. The editor keeps the document and every other plugin
    * setting. A drawing this list lacks is left out, so the content renders
    * plainly, and adds a `missing-static-presentation` diagnostic; an installed
    * tag name, such as `component: 'p'`, stays instead. `afterNodeChildren`

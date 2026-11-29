@@ -1,16 +1,12 @@
 import React from 'react';
 
-import { failInvariant } from '../internal/failInvariant';
 import {
   getCompiledPlateModelBinding,
-  getCompiledPlatePlugin,
   getCompiledPlatePluginByType,
-  getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
 import { getDefaultElementTag } from '../internal/plugin/defaultElementTag';
 import type { AnyPluginBase, Editor } from '../lib';
 import { EditorElement } from './components/plite-nodes';
-import { hasStaticPresentation } from './internal/staticPresentation';
 import {
   type PliteRenderElement,
   pluginRenderElementStatic,
@@ -56,17 +52,7 @@ export const pipeRenderElementStatic = (
       >
         {props.children}
 
-        {hasStaticPresentation(editor)
-          ? renderStaticAfterNodeChildren(editor, ctxProps)
-          : getPlateRuntime(editor).pluginCache.slots.afterNodeChildren.map(
-              (name) => {
-                const innerPlugin = (getCompiledPlatePlugin(editor, name) ??
-                  failInvariant('Expected value to be defined')) as any;
-                const Component = innerPlugin.slots.afterNodeChildren;
-
-                return <Component key={name} {...ctxProps} />;
-              }
-            )}
+        {renderStaticAfterNodeChildren(editor, ctxProps)}
       </EditorElement>
     );
   };

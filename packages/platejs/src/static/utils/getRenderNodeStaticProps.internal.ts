@@ -3,6 +3,7 @@ import type React from 'react';
 
 import type { Path } from '../../facade';
 import { getPluginRenderAttributes } from '../../internal/plugin/getPluginRenderAttributes';
+import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { pipeInjectNodeProps } from '../../internal/plugin/pipeInjectNodeProps';
 import {
   type AnyPluginBase,
@@ -63,10 +64,19 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
 
   const { className } = props;
 
-  const pluginProps = getPluginRenderAttributes({
-    plugin,
-    props: contextProps,
-  });
+  const isRenderEditOnly = Boolean(
+    plugin && isEditOnly(true, plugin, 'render')
+  );
+
+  const pluginProps = isRenderEditOnly
+    ? {
+        ...contextProps,
+        attributes: props.attributes ?? {},
+      }
+    : getPluginRenderAttributes({
+        plugin,
+        props: contextProps,
+      });
 
   const mergedProps = {
     ...pluginProps,
@@ -74,7 +84,7 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
       ...pluginProps.attributes,
       className:
         clsx(
-          getPluginNodeClass(plugin?.name),
+          isRenderEditOnly ? undefined : getPluginNodeClass(plugin?.name),
           pluginProps.attributes.className,
           className
         ) || undefined,
@@ -84,7 +94,8 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
   const newProps = pipeInjectNodeProps(
     editor,
     mergedProps,
-    path ? () => path : (node) => editor.read.nodes.path(node)
+    path ? () => path : (node) => editor.read.nodes.path(node),
+    true
   );
 
   if (newProps.style && Object.keys(newProps.style).length === 0) {

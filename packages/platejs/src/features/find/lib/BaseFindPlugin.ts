@@ -2503,6 +2503,7 @@ export const BaseFindPlugin = definePlugin('find', {
       };
     },
     decorate: {
+      static: false,
       observe: ({ editor: view, refresh: refresher }) => {
         const viewRoot = view.read.view.root() ?? MAIN_ROOT_KEY;
         let set = refreshers.get(viewRoot);

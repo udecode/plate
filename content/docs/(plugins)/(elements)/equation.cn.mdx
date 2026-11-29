@@ -180,18 +180,18 @@ $$
 
 ## HTML
 
-HTML 映射由公式插件负责。`editor.api.html.serialize` 和复制会把每个公式写成一个元素，TeX 保存在 `data-editor-equation-latex` 中。元素的文本是放在美元符号之间的 TeX，所以只读取文本的应用也能拿到源码。
+HTML 映射由公式插件负责。`editor.api.html.serialize` 和复制会把每个公式写成一个元素，TeX 保存在 `data-editor-html-equation-latex` 中。元素的文本是放在美元符号之间的 TeX，所以只读取文本的应用也能拿到源码。
 
 ```html
-<p>Area <span data-editor-equation data-editor-equation-latex="x^2">$x^2$</span> units</p>
-<div data-editor-equation="block" data-editor-equation-latex="E=mc^2">$$E=mc^2$$</div>
+<p>Area <span data-editor-html-equation data-editor-html-equation-latex="x^2">$x^2$</span> units</p>
+<div data-editor-html-equation="block" data-editor-html-equation-latex="E=mc^2">$$E=mc^2$$</div>
 ```
 
 粘贴和 `editor.api.html.parse` 从第一个含有 TeX 的来源读取 TeX。
 
 | 粘贴的 HTML | Plate 读取 | 结果 |
 |-------------|------------|------|
-| Plate 的公式元素 | `data-editor-equation-latex` | 相同的公式。`data-editor-equation="block"` 得到 `equation`，否则得到 `inlineEquation`。 |
+| Plate 的公式元素 | `data-editor-html-equation-latex` | 相同的公式。`data-editor-html-equation="block"` 得到 `equation`，否则得到 `inlineEquation`。 |
 | 带有 TeX 注释的 KaTeX 默认输出，例如从加载了 KaTeX copy-tex 扩展的页面复制的内容 | 其 MathML 中的 `application/x-tex` 注释 | 带有该 TeX 的公式，不含 KaTeX 绘制的字形。 |
 | 维基百科的公式 | 每个 `math` 元素 `data-mw` 属性中的 TeX | 带有该 TeX 的公式。 |
 | 其他带 `application/x-tex` 注释的 MathML | 该注释 | 带有该 TeX 的公式。 |

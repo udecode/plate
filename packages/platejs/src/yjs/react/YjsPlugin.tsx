@@ -59,6 +59,7 @@ const hasRemoteCursorDecorationApi = (
 
 const remoteCursorDecoration = {
   decorate: {
+    static: false,
     observe: ({
       api,
       editor,

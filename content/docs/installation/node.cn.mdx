@@ -8,7 +8,7 @@ description: 在 Node.js 中安装并配置 Plate conversion 与 document workfl
 
 <Callout type="warning" title="使用 server-safe import">
   Editor runtime 从 `platejs` import，不要使用 `platejs/react`。Markdown 使用
-  `platejs/markdown`。Node HTML parsing 使用 `platejs/html/server`。
+  `platejs/markdown`。Node HTML 转换使用 `platejs/html/server`。
 </Callout>
 
 <Steps>
@@ -90,17 +90,21 @@ const parsed = editor.api.markdown.parse(source);
 const output = editor.api.markdown.serialize({ projection: 'proposed' });
 ```
 
-### 解析 HTML
+### 解析与序列化 HTML
 
 ```ts title="scripts/html-import.ts"
 import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
-import { parseHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html/server';
 
-const result = parseHtml(source, {
-  plugins: [BaseHeadingPlugin, BaseBoldPlugin],
-});
+const plugins = [BaseHeadingPlugin, BaseBoldPlugin] as const;
+const result = parseHtml(source, { plugins });
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
+
+const output = serializeHtml(result.document, {
+  plugins,
+  projection: 'accepted',
+});
 ```
 
 Server 与 browser parser 共享同一棵 parse5 tree 和安全策略。server adapter
@@ -132,8 +136,8 @@ server-side DOCX conversion。
 | --- | --- | --- |
 | Node editor | `platejs` | 读取、验证与转换 document。 |
 | Node Markdown | `platejs/markdown` | 解析与序列化 Markdown。 |
-| Node HTML parse | `platejs/html/server` | 解析完整 HTML document。 |
-| Semantic HTML serialize | `platejs/html` | 序列化 detached Plate document。 |
+| Node HTML 转换 | `platejs/html/server` | 解析与序列化完整 HTML document。 |
+| 浏览器 HTML 转换 | `platejs/html` | 在浏览器中解析与序列化 detached Plate document。 |
 | Static rendering | `platejs/static` | 渲染 server-safe static component。 |
 | React editor | `platejs/react` 与 feature `/react` path | 已挂载 editing UI 与 hook。 |
 

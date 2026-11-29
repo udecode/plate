@@ -161,6 +161,7 @@ type ErasedDecorate = Readonly<{
     | null;
   observe?: ErasedPluginCallable<() => void>;
   read: ErasedPluginCallable<readonly Decoration[]>;
+  static?: boolean;
 }>;
 type ErasedPluginOn = Record<
   string,
@@ -303,6 +304,11 @@ export type Decorate<C extends AnyBasePluginDefinition = BasePluginDefinition> =
     read: (
       ctx: BasePluginContext<C> & { entry: NodeEntry }
     ) => readonly Decoration[];
+    /**
+     * Whether static and export renders run this decoration source.
+     * Defaults to `true`. Set `false` for transient editing highlights.
+     */
+    static?: boolean;
   }>;
 
 type DecorateInput<C extends AnyBasePluginDefinition> = Omit<

@@ -3,7 +3,7 @@ import React, { useCallback } from 'react';
 import {
   type EditorStaticProps,
   EditorStatic,
-} from '../../static/components/PlateStatic';
+} from '../../static/components/EditorStatic';
 import { getStaticDocumentView } from '../../static/internal/staticDocumentView';
 import { writeStaticSelectionClipboardData } from './writeStaticSelectionClipboardData.internal';
 

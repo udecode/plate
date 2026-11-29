@@ -952,6 +952,7 @@ export const BaseLintPlugin = definePlugin('lint', {
       }),
     }),
     decorate: {
+      static: false,
       observe: ({ refresh }) => {
         painters.add(refresh);
 

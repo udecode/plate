@@ -15,7 +15,7 @@ description: 锁定选定区块以防止编辑、删除和拖拽，同时保持�
 - 未锁定区块可以正常编辑并在锁定区块之间拖拽；在锁定区块的开头或结尾按 `Enter` 会在其前后插入新的未锁定段落。
 - 通过 `lockWriteExemption`，锁定区块内的行内[字段](/docs/field)在作者模式、建议模式和 `fillRole` 模式下仍可填写。
 - 在 AI 编辑期间通过 Markdown AST 阶段的 `<Locked ref="lN" />` 索引占位符保护锁定条款与锁定表格单元格，在一次可审阅提案中只改写未锁定区间，并在预览与接受阶段实时复检单元格可写性。
-- 复制、粘贴、复刻和拆分区块时会自动移除 `locked`，编程式 HTML 序列化会保留 `data-locked="true"`，DOCX 和 Markdown 导出会报告 `property-dropped` / `markdown-property-omitted` 警告。
+- 复制、粘贴、复刻和拆分区块时会自动移除 `locked`，编程式 HTML 序列化会保留 `data-editor-html-locked="true"`，DOCX 和 Markdown 导出会报告 `property-dropped` / `markdown-property-omitted` 警告。
 - 单独的锁定切换不会写入撤销历史，且会拦截试图修改当前锁定区块的本地撤销回放；在建议模式下锁定切换会直接生效，不产生格式建议。
 - 锁定区块上的编辑被拒绝时，会以节流方式向屏幕阅读器播报提示。
 
@@ -183,7 +183,7 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 - **选区、复制与剪切：** 用户可以在锁定区块内选择、搜索和复制（`Mod+C`）文本。粘贴出的副本会丢弃 `locked`，因此在目标位置可编辑。原生剪切（`Mod+X`）和手柄剪切会在写入剪贴板或移除区块前拒绝执行。
 - **区块边缘按 Enter：** 在锁定区块中间按 `Enter` 会被拒绝；在锁定区块的最开头或最末尾按 `Enter` 会在其前后插入新的未锁定段落。
 - **撤销历史与建议模式：** 单独的 `.lock()`、`.unlock()` 和 `.toggle()` 不会进入撤销栈，并在建议模式下直接生效而不生成格式建议。如果本地撤销或重做步骤会修改当前锁定的区块，该回放会被拦截且保留撤销栈。
-- **HTML、Markdown 与 DOCX：** 编程式 `editor.api.html.serialize()` 与 `editor.api.html.parse()` 会往返保留 `data-locked="true"`，剪贴板粘贴会移除 `locked`。Markdown 序列化会输出 `markdown-property-omitted` 警告，`exportDocx` 会输出 `property-dropped` 警告。
+- **HTML、Markdown 与 DOCX：** 编程式 `editor.api.html.serialize()` 与 `editor.api.html.parse()` 会往返保留 `data-editor-html-locked="true"`，剪贴板粘贴会移除 `locked`。Markdown 序列化会输出 `markdown-property-omitted` 警告，`exportDocx` 会输出 `property-dropped` 警告。
 
 ## 插件
 

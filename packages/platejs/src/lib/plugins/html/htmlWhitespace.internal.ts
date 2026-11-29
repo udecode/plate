@@ -147,6 +147,23 @@ const collapseWhiteSpaceNode = (node: Node, state: CollapseWhiteSpaceState) => {
   }
 
   if (isHtmlText(node)) {
+    if (
+      node.textContent === '\uFEFF' &&
+      node.parentElement?.hasAttribute('data-editor-string')
+    ) {
+      if (
+        node.parentElement.closest(
+          '[data-editor-void="true"][data-editor-inline="true"]'
+        )
+      ) {
+        state.inlineFormattingContext = {
+          atStart: false,
+          lastHasTrailingWhiteSpace: false,
+        };
+      }
+
+      return;
+    }
     const textContent = node.textContent || '';
     const isWhiteSpaceOnly = textContent.trim() === '';
 

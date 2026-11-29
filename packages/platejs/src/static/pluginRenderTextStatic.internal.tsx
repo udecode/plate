@@ -7,6 +7,7 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
+import { isEditOnly } from '../internal/plugin/isEditOnlyDisabled';
 import type { Editor } from '../lib/editor/Editor';
 import type {
   AnyBasePlugin,
@@ -28,6 +29,8 @@ export const pluginRenderTextStatic = (
 ): PliteRenderText =>
   function render(nodeProps) {
     const { children, text } = nodeProps;
+
+    if (isEditOnly(true, plugin, 'render')) return children;
     const textKey = getCompiledPlateModelBinding(editor, plugin)?.propertyKey;
 
     if (textKey && text[textKey]) {
@@ -102,7 +105,7 @@ export const pipeRenderTextStatic = (
     });
 
     textPropsEntries.forEach(({ key, plugin }) => {
-      if (props.text[key]) {
+      if (props.text[key] && !isEditOnly(true, plugin, 'render')) {
         const textAttributes = plugin.render.mark?.textAttributes;
         const pluginTextProps =
           typeof textAttributes === 'function'

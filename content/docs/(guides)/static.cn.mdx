@@ -367,10 +367,14 @@ live editor 含有待处理的 authored changes 时，还要传入 `projection: 
 
 对已安装插件声明的每个 element 组件、mark 组件和 wrapper slot 函数，
 `presentation` 中同名的插件提供对应的绘制方式，没有任何已安装插件渲染的元素也一样。
-已安装插件标为 `editOnly` 的绘制会被省略。`presentation` 缺少的绘制也会被省略，内容
+无论是否传入 `presentation`，已安装插件标为 `editOnly` 的绘制、渲染属性、注入属性和
+slot 在静态渲染中都会被省略。标记了 `decorate: { static: false }` 的装饰来源（例如
+查找高亮、lint 波浪线与远端光标）不会在静态渲染中运行；传入 `presentation` 时，只有
+插件名出现在 `presentation` 中的装饰来源才会运行。`presentation` 缺少的绘制也会被省略，内容
 不带该绘制渲染，`result.diagnostics` 会用一条 `missing-static-presentation` 警告指出
 该插件。已安装插件以组件形式（例如 `React.memo`）写的 `afterNodeChildren` 也算一种
-绘制，`presentation` 需要以函数形式提供它。已安装插件的标签名（例如
+绘制，`presentation` 需要以函数形式提供它；未传入 `presentation` 时，静态渲染会直接
+挂载组件对象形式的 `afterNodeChildren` slot。已安装插件的标签名（例如
 `component: 'p'`）保持不变。
 
 请把绘制声明为值，并通过 `editor` prop 读取插件状态。`presentation` 编译时不会激活

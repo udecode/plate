@@ -430,7 +430,9 @@ const prepareEquationHtml = ({
   }
 
   for (const { katex, math } of katexes) {
-    if (!kept.has(math)) continue;
+    const carrier = katex.closest('[data-editor-html-equation]');
+
+    if (!kept.has(math) && !(carrier && kept.has(carrier))) continue;
     const display = katex.parentElement;
     const target =
       display?.classList.contains('katex-display') &&

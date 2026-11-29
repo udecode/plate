@@ -8,7 +8,7 @@ documents without mounting React.
 
 <Callout type="warning" title="Use server-safe imports">
   Import the editor runtime from `platejs`, not `platejs/react`. Markdown uses
-  `platejs/markdown`. Node HTML parsing uses `platejs/html/server`. Pass base
+  `platejs/markdown`. Node HTML conversion uses `platejs/html/server`. Pass base
   plugins, not the copied `BaseEditorKit`. Its `math-static` component imports
   the KaTeX stylesheet, and Node throws on a CSS import.
 </Callout>
@@ -92,17 +92,21 @@ const parsed = editor.api.markdown.parse(source);
 const output = editor.api.markdown.serialize({ projection: 'proposed' });
 ```
 
-### Parse HTML
+### Parse and serialize HTML
 
 ```ts title="scripts/html-import.ts"
 import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
-import { parseHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html/server';
 
-const result = parseHtml(source, {
-  plugins: [BaseHeadingPlugin, BaseBoldPlugin],
-});
+const plugins = [BaseHeadingPlugin, BaseBoldPlugin] as const;
+const result = parseHtml(source, { plugins });
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
+
+const output = serializeHtml(result.document, {
+  plugins,
+  projection: 'accepted',
+});
 ```
 
 The server parser and browser parser share one parse5 tree and safety policy.
@@ -135,8 +139,8 @@ is not implied by the headless editor runtime.
 | --- | --- | --- |
 | Node editor | `platejs` | Read, validate, and transform documents. |
 | Node Markdown | `platejs/markdown` | Parse and serialize Markdown. |
-| Node HTML parse | `platejs/html/server` | Parse complete HTML documents. |
-| Semantic HTML serialize | `platejs/html` | Serialize a detached Plate document. |
+| Node HTML conversion | `platejs/html/server` | Parse and serialize complete HTML documents. |
+| Browser HTML conversion | `platejs/html` | Parse and serialize detached Plate documents in a browser. |
 | Static rendering | `platejs/static` | Render server-safe static components. |
 | React editor | `platejs/react`, feature `/react` paths | Mounted editing UI and hooks. |
 
