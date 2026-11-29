@@ -1,5 +1,275 @@
 # plite
 
+## 54.0.0-beta.9
+
+### Minor Changes
+
+- [`6d42192`](https://github.com/udecode/plate/commit/6d42192fbac7ed9e1cf06ede2782888cb05484c4) by [@zbeyens](https://github.com/zbeyens) – Move `editor.api.dom.resolveDropTarget` to `editor.api.dom.drag.resolveTarget`, add lossless anchor-preserving `editor.api.dom.clipboard.cut`, fold `DOMEditorClipboardCapability` into `DOMClipboardApi`, strip embeds from handle drag previews, populate `DataTransfer` for read-only drags, scale `paddingSide` on zoomed roots, and guard drag scroll repaints by session and owner.
+
+- [`4e2c7f5`](https://github.com/udecode/plate/commit/4e2c7f5cd3148017ce3c32d977cb94f84e55f43b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add fingerprint-neutral `slice: { plainText?: boolean }` on block text element schemas, flattening semantic pastes at the top of `planPaste` (dropping `slice.roots`) and skipping rich clipboard formats only when `text/plain` differs from `text/html`.
+  - Make external drops atomic on refused, no-op, and non-writable targets, and fix `eventCarriesBlockFragment` to unwrap shared open block ancestors before checking for block payloads.
+  - Replace `BaseCodeBlockPlugin`'s three paste-flattening hooks with `slice: { plainText: true }` and guard `InputRulesPlugin` `insertData` rules against exact Plite clipboard slices.
+
+- [`ea41af5`](https://github.com/udecode/plate/commit/ea41af5d2dfc4ed8e4cee09edf79cba205428d3c) by [@zbeyens](https://github.com/zbeyens) – Add `{ intent?: TransferIntent }` to `editor.read.transfer.check`, refuse non-writable text transfer sources and targets before commit, and verify owned content-root integrity on range transfers.
+
+### Patch Changes
+
+- [`4d4154c`](https://github.com/udecode/plate/commit/4d4154ce856834c94fba1788c66f634bde5286e8) by [@zbeyens](https://github.com/zbeyens) – Replace `<PagedEditorContent />`, Pretext off-DOM layout engines (`measurePages`, `createPretextPageLayoutEngine`, `createEstimatedPageLayoutEngine`, `usePageLayoutFragments`), live 2-up spread mode, and the `@chenglou/pretext` peer dependency with a zero-remount native-DOM `PaginationSurface` wrapper, `usePageLayout(editableRef)`, and `useTableRowPageBreak(element)` over standard `<EditorContent />`.
+
+- [`ef4c7e5`](https://github.com/udecode/plate/commit/ef4c7e58008c8b0c792aa01d88f8be87ccabeca8) by [@zbeyens](https://github.com/zbeyens) – Collapse `RenderTextProps` back to a single host type by removing `RenderTextHostProps`, `RenderTextPieceProps`, and `piece`, and delete legacy paged-projection, soft-line-end, view-line, and placed-drag internals from `plitejs/dom` and `plitejs/react`.
+
+- [`d6fc49f`](https://github.com/udecode/plate/commit/d6fc49f8adef848addf49020c923a80cbb9067eb) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix Android `insertReplacementText` over non-DOM-sync text so it replaces the expanded target range instead of inserting at the collapsed caret.
+  - Fix Korean and Android composition replacements with explicit toggled marks so mark-on and mark-off states apply to expanded syllable replacements in one undoable edit.
+  - Fix Android fallback selection reads inside Shadow DOM roots by reading the shadow-root selection before falling back to `window.getSelection()`.
+  - Fix Android cross-root `beforeinput` routing to redirect sibling-root selections to the target root editor and skip duplicate desktop `insertText` probing when no `onDOMBeforeInput` handler is attached.
+  - Fix Android line rebuild resolution for nested blocks and inline elements so `rebuildLine` remounts the lowest enclosing block(s).
+
+- [`15809ad`](https://github.com/udecode/plate/commit/15809ad682051b2b52758ac1020ecdceae058a34) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `replace` option to `tx.nodes.wrap` to replace existing inline wrappers per block atomically without unwrapping refused blocks
+  - Add `editor.read.schema.canWrap` to check whether an element can wrap or land at a target location
+
+- [`2647b18`](https://github.com/udecode/plate/commit/2647b18b388e93da39b4f994b7e48ec2fd4962cb) by [@zbeyens](https://github.com/zbeyens) – Stop narrowing `createEditor` and `useCreateEditor` document types from `initialValue`, remove `EditorValueFromOptions` and `PluginsFromOptions` from public root exports, and fix `useCreateEditor` inherited option handling
+
+  **Migration:** Seeded editors without a schema plugin now infer broad `Value` (assignable to `Editor`). Pass an explicit value type parameter (`createEditor<MyValue>()` or `createEditor<MyValue, typeof plugins>({ plugins, initialValue })`) or install a schema plugin when you need a narrower document type.
+
+- [`cd3128c`](https://github.com/udecode/plate/commit/cd3128c67d5f41caaecf4f4f41ffa37709b83e90) by [@zbeyens](https://github.com/zbeyens) – Avoid whole-block stringification on plain typing in `subscribeTypedText` and reject non-collapsed selection replacements in Suggesting mode
+
+- [`97deee1`](https://github.com/udecode/plate/commit/97deee16613bc1b94317f4876bf209f6eddee701) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `editor.anchor.save`, `editor.anchor.restore`, and `EditorDocumentRange` (persist plain ranges or feature-level anchors beside the document and recreate live runtime anchors on load)
+  - Project `anchor.resolve()` through its capture view by default so `anchor.resolve()` matches `anchor.resolve(captureView)` in Authored previews
+  - Unify v4 ID-addressed point mapping across live anchors, anchor history recovery, history selection restore, and sync presence (threading the confirmed outbox base through unsent presence batches)
+  - Fix `DecorationSource` refresh lifecycle bugs: stop auto-retrying throwing observer pushes outside commits, preserve pending typing and outer observer keys across nested observer pushes, guard freshness resets by generation, and run initial full refresh when `observe()` only refreshes partially or throws synchronously
+
+- [`273b78e`](https://github.com/udecode/plate/commit/273b78e81c72c0e11cf420e6dc833c65a96bab31) by [@zbeyens](https://github.com/zbeyens) – Preserve `authorId` in `<EditorRoot>` and `createPliteRootEditor`, isolate `<EditorStatic>` foreign-document authored reads, move `projectAuthoredRange` to `plitejs/internal`, and move `createAuthoredPlugin` and `AuthoredTestOptions` to `plitejs/testing`.
+
+- [`8c37372`](https://github.com/udecode/plate/commit/8c37372655d68dfdb2661568141a517659177775) by [@zbeyens](https://github.com/zbeyens) – Remove unused `insertFragmentData`, `insertTextData`, `dom({ clipboard: false })`, `tx.dom.insertData`, `DOMClipboardInsertDataHandler`, `DataTransferFormatPhase`, six internal `plitejs/dom` clipboard helpers, and five dead `plitejs/internal` slice exports.
+
+- [`12abcd6`](https://github.com/udecode/plate/commit/12abcd6eba77baaa963c67812edab6ca874d8805) by [@zbeyens](https://github.com/zbeyens) – Add `AuthoredChange.incarnations`, `authored.read.groupMembers(groupId)`, and optional `incarnation` filtering on `authored.read.outcome(id, incarnation?)`, plus internal element-ID minting admission and authored projection helpers used by Plate comments, migrations, and DOCX import.
+
+- [`4202bdd`](https://github.com/udecode/plate/commit/4202bddf14cf1443b880f5eb4c0f452d7a51129e) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix re-entrant commits delivering a later commit's snapshot to outer `subscribeCommit` and `afterCommit` listeners or rolling `editor.read.lastCommit()` backward.
+  - Fix named-root selections leaking onto main-root snapshots built by selection-only commits or cold snapshot reads.
+  - Type `BaseEditor.subscribeCommit` with `EditorCommitListener<V>` instead of `EditorCommitListener<any>`.
+
+- [`c276846`](https://github.com/udecode/plate/commit/c27684615cf9604c7130d1929854a3a7a4e1a101) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `projectAuthoredDocument` without `{ editor }` keeping split paragraphs and links apart in the `accepted` projection
+  - Fix `proposeComparison` blocking when plugin corrections append blocks or when a comparison merges table cells
+
+- [`84e1614`](https://github.com/udecode/plate/commit/84e1614bea549878eed2e23198d7a607f3fa1c35) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Move `readEditorSchemaContract`, `diffEditorSchemaContracts`, and the `EditorSchemaContract*` types off `plitejs` onto the new public headless subpath `plitejs/compiler`.
+  - Remove `restoreEditorSchemaContract`, `compileEditorSchemaContract`, and unused compiler exports from `plitejs` and `plitejs/internal`.
+  - Slim serialized `EditorSchemaContract` output to `formatVersion: 2` by dropping restoration-only derived tables while keeping a `formatVersion: 1` compatibility reader in `readEditorSchemaContract`.
+  - Fix `COMPILED_SCHEMA_CACHE` so `recordSets` callbacks (`namedBy.names`, `keep`) are stripped on cache storage and rebound per editor, and include `contentRoots[slot].structure` in the compiled schema fingerprint (`storageRevision: 4`) and `EditorSchemaDelta` while keeping `storageRevision: 3` contracts readable.
+
+- [`36056dc`](https://github.com/udecode/plate/commit/36056dc89a983328eb9c5a483bb026c9a53d009d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix cross-grid range deletion starting inside a read-only grid and ending inside a writable grid so writable grid cells are preserved cleanly.
+
+- [`d83d8a1`](https://github.com/udecode/plate/commit/d83d8a1602f47017edeeb8981e3301a87977ff3d) by [@zbeyens](https://github.com/zbeyens) – Harden `editor.api.dom.clipboard.cut` against locked owned roots, active reads/updates, authored preview, and focus/selection-only commits during `await`, and report a `lossy` diagnostic when all paste formats are refused.
+
+- [`aee2a86`](https://github.com/udecode/plate/commit/aee2a868f1ac98dfdc4008048333f77e5d4000f9) by [@zbeyens](https://github.com/zbeyens) – Remove `tx.fragment.replace` and `editor.update.fragment.replace` in favor of `slice.replace(ContentSlice.closed(...))`, and expose `slice` on `EditorCorrectionTransaction`.
+
+- [`7c83372`](https://github.com/udecode/plate/commit/7c83372b4a5175a65985e52fe526ed49e04a81c8) by [@zbeyens](https://github.com/zbeyens) – Remove 22 internal DOM marker, Android text-diff, hotkey compiler, and engine-detection helpers from public `plitejs/dom`, and fix `DOMEditor.hasEditableTarget` for interactive controls inside read-only and writable editors.
+
+  **Migration:** Inspect `data-editor-*` DOM attributes directly when checking rendered DOM elements (or use `NodeApi`, `ElementApi`, and `TextApi` from `plitejs` when checking model nodes), use `isHotkey` from `plitejs/dom` instead of `createCompiledHotkeyMatcher`, and check `event.detail === 3` instead of `TRIPLE_CLICK`.
+
+- [`d75f0fb`](https://github.com/udecode/plate/commit/d75f0fb452e87bc7601c124345a257fd24be1d1e) by [@zbeyens](https://github.com/zbeyens) – Remove `DocumentChange.transform`, `DocumentChange.prototype.correct`, `DocumentChange.primaryClassification`, `DocumentChange.rootClassifications`, and the `isSetValued` option from `DocumentChange.between`.
+
+- [`7ae7805`](https://github.com/udecode/plate/commit/7ae78059e93c950ed36cce1b788c88d6177afa41) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify `editor.api.dom` on one nullable lookup contract by removing `assertDOMNode`, `assertDOMPoint`, `assertDOMRange`, `assertDocumentOrShadowRoot`, `assertEventRange`, `assertNode`, `assertPath`, `assertPoint`, `assertRange`, `findKey`, `hasRange`, `isReadOnly`, and `resolvePath`, and replacing `getWindow()` with `resolveWindow(): Window | null`.
+  - Remove `DOMResolutionError`, `Key`, `DOMCoverage`, `DOMCoverageSession`, `DOMCoverageBoundaryEdge`, `DOMCoveragePointResult`, `DOMCoverageMaterializeHandler`, `DOMCoverageMaterializeResult`, `isTrackedMutation`, and `getEditorDOMRoot` from `plitejs/dom`.
+  - Isolate `editor.api.dom.resolveNode`, `resolvePoint`, and `resolveRange` per owning view and enforce painted-text freshness on `editor.api.dom.resolveRangeRect`.
+
+  **Migration:** Replace `editor.api.dom.assert*` with nullable `editor.api.dom.resolve*`, replace `editor.api.dom.getWindow()` with `editor.api.dom.resolveWindow()`, replace `editor.api.dom.findKey(node)` with `editor.key(node)`, replace `editor.api.dom.resolvePath(node)` with `editor.read.nodes.path(node)`, replace `editor.api.dom.isReadOnly()` with `editor.api.react.isReadOnly()` (or `editor.read.view.isReadOnly()` for document view policy without the `<EditorContent readOnly />` prop), and replace detached `DOMCoverage.create` calls with `slots.contentBoundary` or `slots.externalText` passed to element renderers (`RenderElementProps.slots`).
+
+- [`164c49d`](https://github.com/udecode/plate/commit/164c49dfca9806b455180aed6ade211ddfa4bd5a) by [@zbeyens](https://github.com/zbeyens) – Allow `DOMDropTargetOptions['files']` to accept a readonly array of `EditorElement` blocks so file drops can validate multi-kind drafts at drop time.
+
+- [`0de8480`](https://github.com/udecode/plate/commit/0de8480b7654cb8379c1f06e9a8312360ac6a920) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Move slice deletion from `tx.fragment.delete`, `editor.update.fragment`, `editorCommands.deleteFragment`, `EditorFragmentDeletionOptions`, `EditorTransactionFragmentApi`, and `DeleteFragmentCommand` onto `tx.slice.delete`, `editor.update.slice.delete`, `editorCommands.deleteSlice`, `EditorSliceDeletionOptions`, and `DeleteSliceCommand`.
+  - Support single-block `NodeSelection` in `tx.break.exit` and refuse inserting default children into read-only containers or read-only-owned roots.
+  - Enforce full-ancestor and owner-root read-only refusal across marks, `tx.blocks.*`, `NodeSelection` deletion, and hanging slice replacements.
+  - Unify whole-block landing between commands and raw `tx.text.insert`, `tx.slice.delete`, `tx.break.insert`, and `tx.break.insertSoft`.
+  - Guard unselectable block voids on boundary deletion, treat zero-distance collapsed deletes at non-editable nodes as no-ops, prevent extra empty lines on hanging container deletes, stop pulling forward collapsed delete carets into untouched empty non-void inlines, and preserve required prefix occupants on two-block `min: 2` forced-layout joins when a default remainder can build.
+
+- [`e490ae5`](https://github.com/udecode/plate/commit/e490ae5a953a416822fbe374675a0712ee898354) by [@zbeyens](https://github.com/zbeyens) – Add `contentMarks?: boolean` on `SchemaElementInput` (default `true`) so text-admitting elements can reject `role: 'content'` text properties (formatting marks) while keeping `role: 'metadata'` text properties (such as `authored`) legal across schema compilation, contract/fingerprint serialization, `addMark`, mixed-range `toggleMark`, `getProperty`, `tracksPlaces`, and `AuthoredPlugin`.
+
+- [`dca98ac`](https://github.com/udecode/plate/commit/dca98ac7c8cbcdb9c52a11ec0a0d05e03340aecb) by [@zbeyens](https://github.com/zbeyens) – Enforce root-only transfer admission for `slice: { endMatter: true }` elements across block drops, side wraps, and text-range point drops, and let plugins adjust colliding end-matter slices during paste landing.
+
+- [`11b3a12`](https://github.com/udecode/plate/commit/11b3a12459d4541c352eff58300af4324f581f69) by [@felixfeng33](https://github.com/felixfeng33) – Allow `slots.externalText` on non-void text-only blocks whose schema declares `min: 1` without requiring `max: 1`, as long as the rendered element currently holds a single text leaf. Multi-leaf elements (such as code blocks holding pending suggestion marks) can now fall back to native `slots.children()` rendering and remount `externalText` once back to one leaf.
+
+- [`69a42cb`](https://github.com/udecode/plate/commit/69a42cb8b6f113e5693654204d0b4d4f9473c16e) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `ExternalTextDispatchResult`; external-text `dispatch`, `select`, `navigateOut`, and `deleteOut` now return `void` and synchronously reset the view (`changes: null`) when rejected or stale.
+  - Reset active external-text compositions (`changes: null`) when the editor or block becomes read-only, and reset on refused `deleteOut` without moving focus.
+  - Add `ExternalTextOptions.fallback` so `slots.externalText` falls back automatically to native children in Suggesting mode, when pending authored changes touch the block, or when the block holds multiple text leaves, while preserving read-only external views in authored previews and handing focus cleanly across mode swaps.
+  - Add optional `ExternalTextView.scrollIntoView` and `'scrollIntoView'` on `EditorLifecycleError`, and route `DOMEditor.scrollIntoView` for ranges, points, and paths targeting external-text views through internal reveal plus outer `scrollMargin` scrolling.
+  - Replace whole-root external-text `querySelectorAll` preflight scans with O(1) per-runtime projection claims (supporting React StrictMode and `<Activity>` transitions), cache structural external-text bindings per snapshot while keeping dynamic non-writable checks live, and preserve adapter sync on re-entrant commits and batched split/unsplit transitions.
+
+- [`ba572f2`](https://github.com/udecode/plate/commit/ba572f221e8c9047a7e3f8300b79f00d186985dc) by [@zbeyens](https://github.com/zbeyens) – Fix Unicode case-folding in literal case-insensitive `NodeApi.findTextRanges`, keep two-axis registered `scrollElement` horizontal scrolling active with `scrollMargin`, and avoid marking failed or deferred decoration refreshes as fresh.
+
+- [`5999853`](https://github.com/udecode/plate/commit/599985367390f10eb3e402ce5b6af7d6b8267522) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Split inline text runs around inline void elements in `NodeApi.findTextRanges` so matches cannot bridge inline voids
+  - Fix case-insensitive literal match offsets in `NodeApi.findTextRanges` when text contains characters whose lowercase form changes UTF-16 length (such as `'İ'`)
+
+- [`8c3001b`](https://github.com/udecode/plate/commit/8c3001be87cf7be433f0c3a29e0e87de1c11ecdd) by [@zbeyens](https://github.com/zbeyens) – Fix structural comparison matching and inline diff generation for multi-edit paragraphs, short table cells, shifted void blocks, and inline link delete, merge, wrap, and unwrap edits.
+
+- [`f41097b`](https://github.com/udecode/plate/commit/f41097b7f404d24d38217538c7eabda7d3c7760a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `history: 'isolate'`, `tx.history.isolate()`, and canonical tag `'history-isolate'` for standalone undo steps that block both automatic and explicit merges, and keep `history: 'new-batch'` / `tx.history.newBatch()` open for compatible follow-up edits within `newBatchDelay`
+  - Add `History.fromJSON(editor, json, { value })` to validate saved history against a replacement document for atomic `tx.value.replace` + `tx.history.restore`, and report an explicit mismatch error when restored history does not match the committed document
+  - Remove internal `unsettle`, `rest`, and `carried` fields from public `Batch`, cut `CarriedRun`, `HistoryBatchJSON`, `HistoryControlTx`, and `SerializedEditorSelection` re-exports from `plitejs/history`, and narrow `HistoryJSON.undos`/`redos` to `readonly unknown[]`
+  - Clear history on plugin-removal migrations even when schema identity does not change, isolate different property keys on single-node merges, and avoid cloning retained batches when trimming at `maxDepth`
+
+- [`11a24eb`](https://github.com/udecode/plate/commit/11a24eb3e4a66f5255b8e5f54d48f83310e23245) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Prevent focus settling and selection guards from reclaiming focus from external iframes
+
+- [`23c21ba`](https://github.com/udecode/plate/commit/23c21bad23f3e741e8b72ce036f21aae348348b9) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `SchemaElementShapeFor`, `BaseElement`, `BaseNode`, `BaseText`, `BasePoint`, and `BaseRange`; use `SchemaElementFor`, `Element`, `Node`, `Text`, `Point`, and `Range` instead.
+  - Add an optional second element-type parameter to `ElementOf<N, TType>` and export `EditorRuntimeCarrier` and `EditorRuntimeOwnerOf<TEditor>` so `getEditorRuntimeOwner` preserves editor types while stripping view-only `root`.
+  - Enforce own-key document root lookups and reject `Object.prototype` root names across document, selection, schema, anchor, history, content-slice, and Yjs boundaries.
+  - Fix view scoping on `tx.break.exit`, `view.read.schema.{createDefaultChild,copy,canPlace}`, and `tx.schema.canWrap`, prevent prepared-key residue from discarded specs and rolled-back updates, and deduplicate repeated node references in standalone document views.
+
+- [`8bcb16c`](https://github.com/udecode/plate/commit/8bcb16ca53c2036fd9e01c29d99e98be9b229998) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `editor.read.persisted(options?)` to read canonical `{ document, schema, selection? }` envelopes across named roots, `NodeSelection`, authored preview lenses, and captured-document views.
+  - Rename `PersistedDocumentInput` to `PersistedDocument`, export `PersistedSelection`, widen `InitialValue<V>` to accept `PersistedDocument<V>`, widen `CreateEditorOptions.initialSelection` to `PersistedSelection`, and accept `PersistedDocument` in `createEditor({ initialValue })`.
+  - Remove `readEditorSelection` from `plitejs` (use `editor.read.persisted({ selection: true })` to persist selections) and move `SerializedEditorSelection` to `plitejs/history`.
+  - Unify envelope detection to require both `document` and `schema` without `children`, reject `meta.__proto__` on persisted document ingress, normalize `-0` in `valueCodecs.number`, and remove unused persistence exports from `plitejs/internal`.
+
+- [`9e41cf5`](https://github.com/udecode/plate/commit/9e41cf5b5bc832c86ac0609385ac5d282966b099) by [@zbeyens](https://github.com/zbeyens) – Size the empty-block placeholder inside a dedicated `[data-editor-placeholder-container]` wrapper instead of writing an inline `min-height` style onto the editable host element, so CSS `min-height` classes work without `!important`.
+
+- [`1cfe8ca`](https://github.com/udecode/plate/commit/1cfe8ca784476767d6f98e93d27669a4c773d812) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Memoize named content-root reads during plain-text serialization and skip fallback root traversal when an encoder returns output, preventing exponential work and duplicate diagnostics on nested named roots.
+
+- [`8ae1716`](https://github.com/udecode/plate/commit/8ae171652e3b9ec1010433cebf88b2fd8316bdc5) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Reject unknown fields in `definePlugin` with a `TypeError` naming the unknown key
+  - Preserve validated compiled schema identity through plugin publication so live compartment swaps match validated schema state
+
+- [`29bcbd6`](https://github.com/udecode/plate/commit/29bcbd62fd52eae12183b302bcb3ebdecc40df9c) by [@zbeyens](https://github.com/zbeyens) – Rename `definePluginSlot` and `PluginSlot*` to `definePluginCompartment` and `PluginCompartment*`, remove `PluginSlotLike`, enforce nominal compartment identity and sound replaceable capability typing, enforce the 3-law `migrate` / `'history-skip'` / Suggesting-mode contract, and tighten view plugin write authority and lifecycle re-entry guards.
+
+  **Migration:** Replace `definePluginSlot` with `definePluginCompartment`, replace `PluginSlot` / `PluginSlotValue` with `PluginCompartment` / `PluginCompartmentValue`, remove `PluginSlotLike`, and read replaceable compartment plugin APIs through `editor.plugin(MyPlugin)` after checking `installed`.
+
+  ```ts
+  // Before
+  import { definePluginSlot } from 'plitejs';
+
+  const mode = definePluginSlot('mode');
+  const editor = createEditor({ plugins: [mode.of(MyPlugin)] as const });
+  editor.api.myPlugin.run();
+
+  // After
+  import { definePluginCompartment } from 'plitejs';
+
+  const mode = definePluginCompartment('mode');
+  const editor = createEditor({ plugins: [mode.of(MyPlugin)] as const });
+  const portal = editor.plugin(MyPlugin);
+  if (portal.installed) {
+    portal.api.run();
+  }
+  ```
+
+- [`ac8c7cb`](https://github.com/udecode/plate/commit/ac8c7cb1fc8674ba5a1930eed982829cfacb2d5f) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add headless `writePolicy: 'propose-only'` view confinement on `createEditorView`, keeping writes in `propose` mode out of human undo history and refusing direct mutations, `setView`, `decide`, and React mounting.
+  - Propagate `setEditorReadOnly(editor, true)` reactively to derived views and `proposeComparison`, and return `{ status: 'blocked' }` from `history.undo`, `history.redo`, and `history.record` on read-only or `propose-only` views.
+  - Add `editor.update.result(policy?, fn)` for structured `committed | unchanged | refused` outcomes without triggering UI refusal listeners, and export `isAuthoredRefusal` from `plitejs/authored`.
+  - Add reload-stable `editor.read.revision()` and `editor.read.nodes.revision(id)` (`tx.nodes.revision(id)` inside updates), and restrict named-root `nodes.byId(id)` to the view's own root.
+  - Support atomic same-update `tx.authored.withdraw()` + `tx.authored.propose()` with full rollback on empty or refused replacements, block table withdrawals that cover foreign pending marks, and admit compound batches in native sync (`SYNC_RULES = 9`).
+  - Add lifecycle-managed per-change `data?: EditorJsonObject` metadata (`authored-meta`) on `tx.authored.propose`, `proposeComparison`, and `AuthoredChange`, bulk `decide({ action, all: true, authorId? })`, narrowed `AuthoredView` union arms, stored-author ownership enforcement on `tx.authored.propose({ changeId })`, and uniform `authoredVeto` enforcement on forced proposals.
+
+- [`e62fe85`](https://github.com/udecode/plate/commit/e62fe85c3ba3a488778234833a06f81c21a2db12) by [@zbeyens](https://github.com/zbeyens) – Reposition range geometry overlays and inactive selection carets when preceding sibling elements mount, unmount, or resize above an editable surface.
+
+- [`bf9b87c`](https://github.com/udecode/plate/commit/bf9b87c35fc8b27c05ba7903d5d0413ea0cd76db) by [@zbeyens](https://github.com/zbeyens) – Clean up `plitejs/react` hook exports and drop caller generics from `useElement`
+
+  - Rename `useElementPath` to `usePath` (keeps returning `null` outside an element renderer)
+  - Remove caller type parameter on `useElement(): Element`
+  - Remove `useOptionalElement`, `useContentRoot`, `ContentRootController`, and `UseContentRootOptions`
+  - Remove `setDOMTextSyncRendererCapability`, `setRetainedTextFlowRendererCapability`, and `DOMTextSyncRendererCapabilityContext` from public `plitejs/react`
+  - Remove `any` from `useEditorContext` and `useOptionalEditorContext` return types
+
+  **Migration:** Import `usePath` instead of `useElementPath`, remove `<T>` type arguments on `useElement()`, and replace `useContentRoot` with `slots.contentRoot`, `useChildRoot`, and `useRootChrome`.
+
+- [`18ff3ad`](https://github.com/udecode/plate/commit/18ff3adb651bd676390c4d3ef7cdc06e4d8bbd95) by [@zbeyens](https://github.com/zbeyens) – Fix derived view follow state and unmounted `useEditorRootElement` scoping
+
+  - Preserve live focus, composing, and DOM reach on same-root views derived from `useRootEditor` while keeping source `readOnly` locks
+  - Return `null` from `useEditorRootElement` for unmounted non-following views instead of another view's DOM root
+
+- [`3c20b81`](https://github.com/udecode/plate/commit/3c20b81c643bb76c76b66b4eaf86a93fce39bc88) by [@zbeyens](https://github.com/zbeyens) – Add `editor.read.selection.value()` for whole-document semantic selection reads (preserving named roots and `NodeSelection`), add optional `(selector?, options?)` to `useElementPath`, and remove `readEditorSelection`, `useEditorSelection`, `useNodeSelector`, and `useTextSelector` from public `plitejs` and `plitejs/react` exports.
+
+  **Migration:** Replace `readEditorSelection(editor)` with `editor.read.selection.value()`. Replace `useEditorSelection()` with `useEditorSelector((editor) => editor.read.selection(), { dependsOn: ['selection', 'document'] })`. Replace `useNodeSelector` and `useTextSelector` with `useEditorSelector` (using `{ nodeKey }` in `dependsOn`) or `useElementPath`.
+
+- [`3c2d532`](https://github.com/udecode/plate/commit/3c2d53236875b8f418d62e38a29889fe6c4748ee) by [@zbeyens](https://github.com/zbeyens) – Remove `plitejs/yjs` and `defineEffect` shared-effect collaboration hooks (`collab`, `collabReplay`, `collabSnapshot`, `collabTransport`, `getCollabEffects`, `getCollabEffectTypes`), completing the hard cut to native v4 sync (`plitejs/sync`, `plitejs/sync/server`, `plitejs/sync/cloudflare`, and `plitejs/sync/react`)
+
+- [`bfd708c`](https://github.com/udecode/plate/commit/bfd708cf0ad583ed61e71077b2cf3fcc196c5740) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `ScrollMargin` and `ScrollIntoViewOptions.scrollMargin` to clear overlays with `scrollMode: 'if-needed'` and merge with CSS `scroll-margin` via `Math.max`
+  - Deduplicate commit-triggered decoration reads for node keys an observer already refreshed at the same editor version, keeping first-frame paint fresh while eliminating duplicate reads
+
+- [`b68c1f4`](https://github.com/udecode/plate/commit/b68c1f4a20d0d70d030b736ccb6389a5aa71e263) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove the duplicate `SelectionValue` alias (use `EditorSelection`), the one-method `SpanApi` and `SpanInterface` exports (use `LocationApi.isSpan`), and `EditorSelectionTargetOptions`; tighten `LocationApi.isSpan` to reject non-2-length path arrays.
+  - Promote persistent `editor.anchor` handles created during a committing `editor.update` into live commit tracking so they map across subsequent commits, while keeping `tx.anchor` and internal transform anchors transaction-scoped.
+  - Split document-view snapshot anchors and shared endpoint mapping into dedicated core modules without altering live or history anchor behavior.
+  - Preserve named-root metadata when resolving DOM target ranges in `plitejs/react` and recognize expanded target-range boundary spellings (between blocks, next-block offset 0, and adjacent text leaves) without suppressing collapsed cross-block or cross-leaf caret moves.
+
+- [`12f7696`](https://github.com/udecode/plate/commit/12f7696ee57c6937762cc3c966f2825b4269a5e1) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Preserve `editor.read.selection()` object identity (deep-frozen `Range`) across repeated reads, unrelated document, metadata, and state-field commits, and named-root views so React selectors comparing unchanged selections hit `Object.is` with zero deep walk.
+
+- [`8af14ab`](https://github.com/udecode/plate/commit/8af14abf82e9833fc0d3068d3db7d0930d5ea313) by [@zbeyens](https://github.com/zbeyens) – Fix Shift+click selections across nested content roots losing their cross-root selection state when pointer release runs before `selectionchange`.
+
+- [`21b6496`](https://github.com/udecode/plate/commit/21b64962ba74b83736eaf54a8bc3796c2e4722ef) by [@zbeyens](https://github.com/zbeyens) – Store `collab: 'shared'` state fields solely in `records['shared-state']`, isolate non-JSON live state values, add `'configuration'` to `EditorCommitChangeKind`, tighten `StateFieldDescriptor`, and remove `invertEffect`, `mapEffect`, `encodeEditorEffect`, `decodeEditorEffect`, `state.meta()`, and shared `field.effect`
+
+  - Store `collab: 'shared'` state fields only in `records['shared-state']` (migrating legacy `meta` entries on load) so `tx.value.replace`, late install, and multi-peer sync converge on one store
+  - Isolate non-JSON live field values (`Date`, `Map`, `Set`, `Uint8Array`, and `SharedArrayBuffer`-backed views) across editor creation, persisted reload, reads, and `useStateFieldValue`
+  - Add `'configuration'` to `EditorCommitChangeKind` and remove the `'$configuration'` sentinel from `commit.dirtyStateKeys`
+  - Split `StateFieldDescriptor` into `LocalStateFieldDescriptor | SharedStateFieldDescriptor`, model omitted `initial` as `TValue | undefined`, and represent absent transition sides safely
+  - Remove `invertEffect`, `mapEffect`, `encodeEditorEffect`, `decodeEditorEffect`, and `state.meta()` (`editor.read.meta()`, `tx.meta()`), and retire `field.effect` on `collab: 'shared'` fields (which now sync and undo exclusively through `set_register` steps)
+
+  **Migration:**
+
+  - Replace `commit.dirtyStateKeys.includes('$configuration')` with `commit.changed.hasAny('configuration')`, and add `'configuration'` to `dependsOn` or `commit.changed.hasAny(...)` checks that relied on `'state'` waking on plugin reconfiguration.
+  - Replace `editor.read.meta()` with `editor.read.value().meta` or `editor.read.getField(field)`.
+  - Add `persist` and remove `reduce` on `collab: 'shared'` fields, update shared fields via `tx.setField(field, value)` instead of `tx.effects.emit(field.effect, ...)`, handle `undefined` (or supply `initial`) on fields declared without `initial`, and type runtime field parameters as `EditorStateField` rather than `StateFieldDescriptor`.
+  - Serialize collaborative changes with `commit.changes.toJSON()` (`set_register` carries shared state fields) and history with `History.toJSON` / `History.fromJSON` instead of calling `encodeEditorEffect` or `decodeEditorEffect`.
+
+- [`ef419a0`](https://github.com/udecode/plate/commit/ef419a0e073513cbe1bc4cb43a96cec9a086d66e) by [@zbeyens](https://github.com/zbeyens) – Add `server.run` to `createSyncServer` for serialized server-side read and write turns with per-actor element ID minting, incremental rollback, and `writePolicy: 'propose-only'` confinement on suggest-only non-deciding grants.
+
+- [`b92cb81`](https://github.com/udecode/plate/commit/b92cb81964e024ed09f7c2ae52dfaa58674ad26e) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Type `editor.plugin(P).update.*` methods as returning `R | undefined` on refusal, keep `editor.plugin(P).update(policy)` non-callable, and preserve generic `<TValue>` inference on `editor.update.setField`.
+  - Remove unused one-shot helpers `editor.update.annotations`, `editor.update.effects.all`, `editor.update(policy).result(fn)`, and callable `editor.update(policy)` (use `editor.update.result(fn)` or `tx.annotations` / `tx.effects.all()` inside `editor.update((tx) => ...)`).
+  - Harden post-commit notification durability and fix view `lastCommit` / `maxLength` sharing, getter-defined plugin update methods, `tx.blocks.set` property validation, and unfillable block-replacement defaults.
+
+- [`1cf5f56`](https://github.com/udecode/plate/commit/1cf5f560c4719b650b1a1ee62e568998876700b6) by [@zbeyens](https://github.com/zbeyens) – Remove `DOMGeometryRect` from `plitejs/dom` and return frozen `ViewportRect` from `editor.api.dom.visibleRect`, widen `useEditableClip` to accept any four-edge viewport rect (`DOMRect`, `DOMRectReadOnly`, or `ViewportRect`), and avoid scheduling unused animation-frame flushes when only `useEditableClip` is mounted.
+
+  **Migration:** Replace `DOMGeometryRect` imports from `plitejs/dom` with `ViewportRect`.
+
+- [`30d3c2e`](https://github.com/udecode/plate/commit/30d3c2e631e9c367e48675f2f1cc39c1e14dd758) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add window-scroll virtualization fallback, ignore unbounded `overflow-y: auto` wrappers, retain active IME composing blocks during scroll, and mount all blocks in static flow on print in `VirtualizedEditorContent`
+
+- [`98e19a7`](https://github.com/udecode/plate/commit/98e19a74b54cf84f8d0307ca457af0d0cbbb21ae) by [@zbeyens](https://github.com/zbeyens) –
+  - Pass `slots.contentRoot` in `RenderVoidProps` and add `autoFocus` support to content-root slots so void elements mount schema-owned child roots through `slots.contentRoot(slot)` instead of `<EditorContent root>`
+  - Throw when `<EditorContent root>` mounts a schema-owned child root inside its owning element renderer
+  - Guard live DOM selection reads during active IME composition across `beforeinput`, WebKit Shadow DOM probes, and hidden-end settles, and expire stale text-input repair echo records
+
 ## 54.0.0-beta.8
 
 ### Minor Changes
