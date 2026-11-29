@@ -11,6 +11,7 @@ import { useOptionalEditorContext } from '../../react/hooks/use-editor-context';
 import {
   createRangeGeometryOwner,
   type RangeGeometry,
+  type RangeGeometryOwner,
   useRangeGeometryOwner,
 } from '../../react/range-geometry';
 import type { SyncKeptItem } from '../client/client';
@@ -21,10 +22,36 @@ import {
   type SyncStatus,
 } from '../plugin';
 
-const requireEditor = (
-  explicit: AnyEditor | undefined,
+const NOOP_SUBSCRIBE = () => () => {};
+const IDLE_STATUS: SyncStatus = Object.freeze({
+  connection: 'connecting',
+  saveFailed: false,
+  unsent: 0,
+  version: null,
+});
+const EMPTY_KEPT: readonly SyncKeptItem[] = Object.freeze([]);
+const EMPTY_IDS: readonly string[] = Object.freeze([]);
+const GET_IDLE_STATUS = () => IDLE_STATUS;
+const GET_EMPTY_KEPT = () => EMPTY_KEPT;
+const GET_EMPTY_IDS = () => EMPTY_IDS;
+const GET_NULL_CURSOR = (): SyncRemoteCursor | null => null;
+const IDLE_RANGE_GEOMETRY_OWNER: RangeGeometryOwner = Object.freeze({
+  activate: () => () => {},
+  getServerSnapshot: () => null,
+  getSnapshot: () => null,
+  readArea: () => null,
+  refresh: () => {},
+  subscribe: NOOP_SUBSCRIBE,
+});
+
+const resolveController = (
+  explicit: AnyEditor | null | undefined,
   fromContext: AnyEditor | null
-): AnyEditor => {
+): SyncController | null => {
+  // Explicit `null` lets higher-level multi-editor controllers render before an
+  // `<EditorRoot>` registers while preserving React hook order.
+  if (explicit === null) return null;
+
   const resolved = explicit ?? fromContext;
 
   if (!resolved) {
@@ -33,11 +60,7 @@ const requireEditor = (
     );
   }
 
-  return resolved;
-};
-
-const requireSyncController = (editor: AnyEditor): SyncController => {
-  const controller = getActiveSyncController(editor);
+  const controller = getActiveSyncController(resolved);
 
   if (!controller) {
     throw new Error('Sync plugin is not active on this editor.');
@@ -47,59 +70,60 @@ const requireSyncController = (editor: AnyEditor): SyncController => {
 };
 
 /** Subscribes to the sync session's connection and outbox status. */
-export function useSyncStatus(editor?: AnyEditor): SyncStatus {
+export function useSyncStatus(editor?: AnyEditor | null): SyncStatus {
   const contextEditor = useOptionalEditorContext() as AnyEditor | null;
-  const resolved = requireEditor(editor, contextEditor);
-  const controller = requireSyncController(resolved);
+  const controller = resolveController(editor, contextEditor);
 
   return useSyncExternalStore(
-    controller.subscribeStatus,
-    controller.status,
-    controller.status
+    controller ? controller.subscribeStatus : NOOP_SUBSCRIBE,
+    controller ? controller.status : GET_IDLE_STATUS,
+    controller ? controller.status : GET_IDLE_STATUS
   );
 }
 
 /** Subscribes to the list of kept conflict cards waiting for user review. */
-export function useSyncKept(editor?: AnyEditor): readonly SyncKeptItem[] {
+export function useSyncKept(
+  editor?: AnyEditor | null
+): readonly SyncKeptItem[] {
   const contextEditor = useOptionalEditorContext() as AnyEditor | null;
-  const resolved = requireEditor(editor, contextEditor);
-  const controller = requireSyncController(resolved);
+  const controller = resolveController(editor, contextEditor);
 
   return useSyncExternalStore(
-    controller.subscribeKept,
-    controller.kept,
-    controller.kept
+    controller ? controller.subscribeKept : NOOP_SUBSCRIBE,
+    controller ? controller.kept : GET_EMPTY_KEPT,
+    controller ? controller.kept : GET_EMPTY_KEPT
   );
 }
 
 /** Subscribes to the sorted list of active remote collaborator peer IDs. */
-export function useSyncRemoteCursorIds(editor?: AnyEditor): readonly string[] {
+export function useSyncRemoteCursorIds(
+  editor?: AnyEditor | null
+): readonly string[] {
   const contextEditor = useOptionalEditorContext() as AnyEditor | null;
-  const resolved = requireEditor(editor, contextEditor);
-  const controller = requireSyncController(resolved);
+  const controller = resolveController(editor, contextEditor);
 
   return useSyncExternalStore(
-    controller.subscribeRemoteCursorIds,
-    controller.remoteCursorIds,
-    controller.remoteCursorIds
+    controller ? controller.subscribeRemoteCursorIds : NOOP_SUBSCRIBE,
+    controller ? controller.remoteCursorIds : GET_EMPTY_IDS,
+    controller ? controller.remoteCursorIds : GET_EMPTY_IDS
   );
 }
 
 /** Subscribes to a single remote collaborator cursor identified by `peer`. */
 export function useSyncRemoteCursor(
   peer: string,
-  editor?: AnyEditor
+  editor?: AnyEditor | null
 ): SyncRemoteCursor | null {
   const contextEditor = useOptionalEditorContext() as AnyEditor | null;
-  const resolved = requireEditor(editor, contextEditor);
-  const controller = requireSyncController(resolved);
+  const controller = resolveController(editor, contextEditor);
 
   const subscribe = useCallback(
-    (listener: () => void) => controller.subscribeRemoteCursor(peer, listener),
+    (listener: () => void) =>
+      controller ? controller.subscribeRemoteCursor(peer, listener) : () => {},
     [controller, peer]
   );
   const getSnapshot = useCallback(
-    () => controller.remoteCursor(peer),
+    () => (controller ? controller.remoteCursor(peer) : GET_NULL_CURSOR()),
     [controller, peer]
   );
 
@@ -109,7 +133,7 @@ export function useSyncRemoteCursor(
 /** Options for `useSyncRemoteCursorGeometry`. */
 export type UseSyncRemoteCursorGeometryOptions = Readonly<{
   editableRef: RefObject<HTMLElement | null>;
-  editor?: AnyEditor;
+  editor?: AnyEditor | null;
 }>;
 
 /**
@@ -121,20 +145,22 @@ export function useSyncRemoteCursorGeometry(
   { editableRef, editor }: UseSyncRemoteCursorGeometryOptions
 ): RangeGeometry | null {
   const contextEditor = useOptionalEditorContext() as AnyEditor | null;
-  const resolved = requireEditor(editor, contextEditor);
-  const controller = requireSyncController(resolved);
+  const controller = resolveController(editor, contextEditor);
+  const resolved = editor === null ? null : (editor ?? contextEditor);
 
   const owner = useMemo(
     () =>
-      createRangeGeometryOwner(
-        getEditorRuntimeOwner(resolved),
-        {
-          read: () => controller.remoteCursor(peer)?.selection ?? null,
-          subscribe: (_view, listener) =>
-            controller.subscribeRemoteCursor(peer, listener),
-        },
-        editableRef
-      ),
+      controller && resolved
+        ? createRangeGeometryOwner(
+            getEditorRuntimeOwner(resolved),
+            {
+              read: () => controller.remoteCursor(peer)?.selection ?? null,
+              subscribe: (_view, listener) =>
+                controller.subscribeRemoteCursor(peer, listener),
+            },
+            editableRef
+          )
+        : IDLE_RANGE_GEOMETRY_OWNER,
     [controller, editableRef, peer, resolved]
   );
 

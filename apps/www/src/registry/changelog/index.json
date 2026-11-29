@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-29-native-sync-collaboration-ui",
+      "href": "/registry/changelog/2026-11-29-native-sync-collaboration-ui.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Move collaboration UI to native sync with UserDirectoryProvider cursors and kept-conflict review",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["remote-cursor-overlay", "sync-review", "collaboration-demo"],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-ai-safe-locked-clauses",
       "href": "/registry/changelog/2026-11-28-ai-safe-locked-clauses.json",
       "status": "draft",

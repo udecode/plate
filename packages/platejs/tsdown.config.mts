@@ -60,6 +60,10 @@ export const plateAdditionalEntries = [
   'src/migrations/index.ts',
   'src/pagination/index.ts',
   'src/pagination/react/index.ts',
+  'src/sync/index.ts',
+  'src/sync/server/index.ts',
+  'src/sync/cloudflare/index.ts',
+  'src/sync/react/index.tsx',
   'src/tabbable/index.ts',
   'src/tabbable/react/index.ts',
   'src/testing/index.ts',
@@ -74,6 +78,18 @@ export default createPlatePackageConfig({
   runtimeImportBoundaries: [
     { entry: 'dist/math/index.js', forbiddenPackages: ['katex'] },
     { entry: 'dist/math/react/index.js', forbiddenPackages: ['katex'] },
+    {
+      entry: 'dist/sync/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/sync/server/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/sync/cloudflare/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
   ],
   unbundle: true,
 });

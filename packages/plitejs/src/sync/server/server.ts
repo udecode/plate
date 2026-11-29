@@ -193,6 +193,7 @@ const resolveRoomAuthored = (
 
 export type { SyncGrant } from './grant';
 
+/** Room identifier and auth token presented by a connecting client. */
 export type SyncRequest = Readonly<{ room: string; token: string }>;
 
 /**
@@ -213,6 +214,7 @@ export type SyncConnectionSnapshot =
       welcomedEpoch: string | null;
     }>;
 
+/** Handle for one connected peer socket managed by a sync server. */
 export type SyncConnection = Readonly<{
   close: () => void;
   /** Settles once the message is handled, and rejects when storage fails. */
@@ -767,6 +769,10 @@ export const createSyncServer = <
     room: LoadedRoom,
     { after: expected, change }: CoveredStep
   ): Admission => {
+    if (expected.children.length === 0) {
+      return { kind: 'refused', reason: 'normalized' };
+    }
+
     let published: DocumentChange | undefined;
     const stop = room.editor.subscribeCommit((commit) => {
       published = commit.changes;

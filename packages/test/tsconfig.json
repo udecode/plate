@@ -83,6 +83,10 @@
         "../platejs/src/react/features/resizable/index.ts"
       ],
       "platejs/static": ["../platejs/src/static/index.ts"],
+      "platejs/sync": ["../platejs/src/sync/index.ts"],
+      "platejs/sync/cloudflare": ["../platejs/src/sync/cloudflare/index.ts"],
+      "platejs/sync/react": ["../platejs/src/sync/react/index.tsx"],
+      "platejs/sync/server": ["../platejs/src/sync/server/index.ts"],
       "platejs/tabbable": ["../platejs/src/tabbable/index.ts"],
       "platejs/tabbable/react": ["../platejs/src/tabbable/react/index.ts"],
       "platejs/table": ["../platejs/src/features/table/index.ts"],
@@ -106,6 +110,10 @@
       "plitejs/pagination/react": ["../plitejs/src/pagination/react.tsx"],
       "plitejs/react": ["../plitejs/src/react/index.ts"],
       "plitejs/react/virtualized": ["../plitejs/src/react/virtualized.tsx"],
+      "plitejs/sync": ["../plitejs/src/sync/index.ts"],
+      "plitejs/sync/cloudflare": ["../plitejs/src/sync/cloudflare/index.ts"],
+      "plitejs/sync/react": ["../plitejs/src/sync/react/index.ts"],
+      "plitejs/sync/server": ["../plitejs/src/sync/server/index.ts"],
       "plitejs/testing": ["../plitejs/src/testing/index.ts"],
       "plitejs/yjs": ["../plitejs/src/yjs/index.ts"],
       "plitejs/yjs/react": ["../plitejs/src/yjs/react/index.ts"]

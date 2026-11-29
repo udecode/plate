@@ -232,6 +232,7 @@ export {
   getMutationVersion,
   getSnapshotVersion,
   getUpdateStartValue,
+  isBoundToSharedRoom,
   isEditorDraftView,
   markRootViewInteraction,
   markRootViewUsed,

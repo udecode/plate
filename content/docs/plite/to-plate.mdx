@@ -52,9 +52,7 @@ Plate re-exports Plite's document model with the same bindings. Unless
 [Renamed And Dropped Names](#renamed-and-dropped-names) lists a value, change
 only its import path: `plitejs` becomes `platejs`, and `plitejs/<entrypoint>`
 becomes `platejs/<entrypoint>`. `editor.read`, `editor.update`, `tx`, `NodeApi`
-and the rest of the document API work as before. `platejs/diff`,
-`platejs/hyperscript`, `platejs/pagination`, `platejs/testing`, `platejs/yjs`
-and `platejs/yjs/react` re-export their Plite entrypoint whole.
+and the rest of the document API work as before. `platejs/diff`, `platejs/hyperscript`, `platejs/pagination`, `platejs/sync/cloudflare`, `platejs/sync/server`, `platejs/testing`, `platejs/yjs` and `platejs/yjs/react` re-export their Plite entrypoint whole.
 
 ## Migration Map
 
@@ -381,6 +379,17 @@ Plite plugin factory and its plugin-only types.
 | `authored({ authorId })` from `plitejs/authored` | `AuthoredPlugin` from `platejs/authored` in `plugins` | The author is the editor's `userId`, or the `authorId` of a view from `createEditorView`. |
 | `authoredRecords` | None | `AuthoredPlugin` installs it. |
 | `AuthoredPlugin` type | `typeof AuthoredPlugin` | Plate's `AuthoredPlugin` is the plugin value. |
+
+### Sync
+
+`platejs/sync/server` and `platejs/sync/cloudflare` re-export their Plite entrypoints by identity. `platejs/sync` drops the raw `sync` factory in favor of `SyncPlugin` (bound to the editor's `userId`), and `platejs/sync/react` adds `SyncReactPlugin` and rebinds the sync hooks to Plate's `useOptionalEditor()` so they work inside both `EditorRoot` and `EditorController`.
+
+| Plite | Plate | Notes |
+| --- | --- | --- |
+| `sync(options)` from `plitejs/sync` | `SyncPlugin.create(options)` from `platejs/sync`, or `SyncReactPlugin.create(options)` from `platejs/sync/react` | Plate drops `sync` and binds `actor` from the editor's `userId` (or view `authorId`). |
+| `SyncPlugin` type from `plitejs/sync` | `SyncPlugin` factory value from `platejs/sync` | Plate's `SyncPlugin` is a headless plugin factory with `.create()`, `.map()`, and `.require()`. |
+| `SyncPluginOptions` from `plitejs/sync` | `SyncPluginOptions` from `platejs/sync` | Omits `actor`, because Plate reads it from `createEditor({ userId })`. |
+| `useSyncStatus`, `useSyncKept`, `useSyncRemoteCursorIds`, `useSyncRemoteCursor`, `useSyncRemoteCursorGeometry`, `UseSyncRemoteCursorGeometryOptions` from `plitejs/sync/react` | The same names from `platejs/sync/react` | Rebound to Plate's `useOptionalEditor()`, working with an explicit `editor`, inside `EditorRoot`, or inside `EditorController`. |
 
 ## Related
 
