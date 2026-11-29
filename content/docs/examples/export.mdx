@@ -26,18 +26,20 @@ component to add the menu to an editor toolbar.
 | -------- | -------------- | ------ |
 | HTML     | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static` | `document.html` |
 | Markdown | `model.api.markdown.serialize({ projection })` | `document.md` |
-| Word     | `exportDocx(model, { component: EditorStatic, presentation: BaseEditorKit, projection, stylesheet: DOCX_EXPORT_STYLES })` from `platejs/docx/export` | `document.docx` |
+| Word     | `exportDocx(model, { projection, styles: DOCX_EXPORT_STYLES })` from `platejs/docx/export` | `document.docx` |
 
 Every format captures the same complete document and explicit authored
 projection from `useModelEditor()`. Export reads model content rather than the
 DOM, so selection, placeholders, and review decorations do not enter the file.
 The current editor supplies its compiled schema, format mappings, and plugin
-settings; the static kit supplies only the drawings.
+settings.
 
-The editor's own components are editing UI, so HTML and Word pass the app's
-static kit as `presentation`. Export draws each node with the static component
-of the same plugin name. When a plugin has no static component, export draws its
-content without one and adds a `missing-static-presentation` warning.
+For HTML, the editor's own components are editing UI, so `renderStaticHtml`
+passes the app's static kit as `presentation` and draws each node with the
+static component of the same plugin name. When a plugin has no static
+component, HTML export draws its content without one and adds a
+`missing-static-presentation` warning. Word export compiles the model directly
+to OOXML through installed `formats.docx` mappings and optional typed `styles`.
 
 The HTML file inlines the app's own stylesheets and copies the page's `body`
 classes. Cross-origin stylesheets stay as links.
@@ -63,9 +65,8 @@ returns diagnostics, which the menu presents as warning or error toasts.
 
 ## DOCX presentation
 
-DOCX owns semantic mappings for Plate code blocks, columns, equations,
-callouts, headings, and tables of contents. The registry keeps only the copied
-visual stylesheet:
+Each plugin owns its DOCX mapping (`formats.docx`). The registry keeps only the
+copied typed visual preset (`DOCX_EXPORT_STYLES`):
 
 <ComponentSource name="docx-export" />
 

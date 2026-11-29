@@ -377,14 +377,14 @@ const styledHtml = await renderStaticHtml(editor, {
   projection: "proposed",
 });
 const docx = await exportDocx(editor, {
-  presentation: BaseEditorKit,
   projection: "review",
 });
 ```
 
-`renderStaticHtml` and `exportDocx` draw with the static kit passed as
-`presentation`, because a live editor's components are editing UI. Semantic HTML
-uses feature mappings and no application styling. Both HTML forms carry visible
+`renderStaticHtml` draws with the static kit passed as `presentation`, because a
+live editor's components are editing UI. `exportDocx` compiles the model
+directly to OOXML using installed `formats.docx` mappings. Semantic HTML uses
+feature mappings and no application styling. Both HTML forms carry visible
 accepted or proposed content only. A successful DOCX result returns a `Blob` in
 `docx.blob`. Every serializer returns structured `diagnostics`.
 

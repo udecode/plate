@@ -142,21 +142,19 @@ if (result.ok) {
 }
 ```
 
-DOCX export captures a configured editor because static rendering, comments,
-retained source, and Word revisions are part of its package workflow.
+DOCX export captures a configured editor because `formats.docx` mappings,
+comments, retained source, and Word revisions are part of its package workflow.
 
 ```ts
 import { exportDocx } from 'platejs/docx/export';
-import { BaseEditorKit } from '@/components/editor/plugins-static';
 
 const result = await exportDocx(editor, {
-  presentation: BaseEditorKit,
   projection: 'review',
 });
 ```
 
-A live editor's components are editing UI, so pass the app's static kit as
-`presentation` to draw the file.
+Pass an optional typed `styles` preset (`DocxExportStyles`) to style the Word
+output over neutral Word defaults.
 
 A Word file contains the visible Word document, its comments, and its tracked
 revisions. A `review` export also stores the reviewed blocks and review records

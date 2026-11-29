@@ -85,8 +85,8 @@ to your stylesheet. Change them there:
 | `--syntax-addition`, `--syntax-addition-background` | Added lines in a diff |
 | `--syntax-deletion`, `--syntax-deletion-background` | Removed lines in a diff |
 
-The Word export styles code with its own stylesheet in `docx-export.tsx`, which
-never sees your app's variables, so it holds the light values as fixed colors.
+The Word export styles code with its own typed style preset in `docx-export.tsx` (`DOCX_EXPORT_STYLES.codeBlock.syntax`), which
+never sees your app's CSS variables, so it holds the light values as fixed colors.
 Change those too when you change the light values.
 
 ## High-scale code blocks

@@ -82,7 +82,7 @@ const editor = createEditor({
 | `--syntax-addition`、`--syntax-addition-background` | diff 中新增的行 |
 | `--syntax-deletion`、`--syntax-deletion-background` | diff 中删除的行 |
 
-Word 导出使用 `docx-export.tsx` 中自己的样式表为代码着色，它读取不到应用的变量，因此将浅色值保留为固定颜色。修改浅色值时也请同步修改这些颜色。
+Word 导出使用 `docx-export.tsx` 中自己的类型化样式预设（`DOCX_EXPORT_STYLES.codeBlock.syntax`）为代码着色，它读取不到应用的 CSS 变量，因此将浅色值保留为固定颜色。修改浅色值时也请同步修改这些颜色。
 
 ## 大型代码块
 

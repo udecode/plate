@@ -24,16 +24,17 @@ registry 中的 `export-toolbar-button` 在浏览器中将当前文档下载为 
 | ---- | ---- | ---- |
 | HTML | `platejs/static` 的 `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` | `document.html` |
 | Markdown | `model.api.markdown.serialize({ projection })` | `document.md` |
-| Word | `platejs/docx/export` 的 `exportDocx(model, { component: EditorStatic, presentation: BaseEditorKit, projection, stylesheet: DOCX_EXPORT_STYLES })` | `document.docx` |
+| Word | `platejs/docx/export` 的 `exportDocx(model, { projection, styles: DOCX_EXPORT_STYLES })` | `document.docx` |
 
 所有格式都从 `useModelEditor()` 捕获同一份完整 document 和明确的 authored
 projection。导出读取 model，而不是 DOM，因此 selection、placeholder 和 review
-decoration 不会进入文件。当前 editor 提供已编译的 schema、format mapping 和插件
-设置；static kit 只提供绘制方式。
+decoration 不会进入文件。当前 editor 提供已编译的 schema、format mapping 和插件设置。
 
-editor 自身的组件是编辑 UI，所以 HTML 和 Word 把应用的 static kit 作为
-`presentation` 传入。导出用同名插件的 static 组件绘制每个节点。插件没有
-static 组件时，导出不带组件绘制其内容，并添加 `missing-static-presentation` 警告。
+对于 HTML，editor 自身的组件是编辑 UI，因此 `renderStaticHtml` 把应用的 static kit
+作为 `presentation` 传入，并用同名插件的 static 组件绘制每个节点。插件没有
+static 组件时，HTML 导出不带组件绘制其内容，并添加 `missing-static-presentation` 警告。
+Word 导出直接通过已安装的 `formats.docx` mapping 和可选的类型化 `styles` 把 model
+编译为 OOXML。
 
 HTML 文件内联应用自身的 stylesheet，并复制页面的 `body` class。跨域
 stylesheet 保留为 link。
@@ -59,8 +60,7 @@ warning 或 error toast。
 
 ## DOCX 展示样式
 
-DOCX 包负责 Plate code block、column、equation、callout、heading 和目录的
-语义映射。Registry 只保留可复制的视觉 stylesheet：
+每个插件拥有自己的 DOCX mapping（`formats.docx`）。Registry 只保留可复制的类型化视觉预设（`DOCX_EXPORT_STYLES`）：
 
 <ComponentSource name="docx-export" />
 

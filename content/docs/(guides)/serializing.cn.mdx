@@ -137,21 +137,18 @@ if (result.ok) {
 }
 ```
 
-DOCX export 捕获配置好的 editor，因为 static rendering、comment、retained
+DOCX export 捕获配置好的 editor，因为 `formats.docx` mapping、comment、retained
 source 与 Word revision 都属于 package workflow。
 
 ```ts
 import { exportDocx } from 'platejs/docx/export';
-import { BaseEditorKit } from '@/components/editor/plugins-static';
 
 const result = await exportDocx(editor, {
-  presentation: BaseEditorKit,
   projection: 'review',
 });
 ```
 
-live editor 的组件是编辑 UI，所以把应用的 static kit 作为 `presentation` 传入来
-绘制文件。
+传入可选的类型化 `styles` 预设（`DocxExportStyles`）可在中性 Word 默认值之上设置 Word 输出样式。
 
 Word 文件包含可见的 Word 文档、comment 与 tracked revision。`review` export
 还会在 custom XML part 中保存被审阅的 block 和审阅记录，Plate 导入时会恢复它们。另一个

@@ -358,12 +358,11 @@ const styledHtml = await renderStaticHtml(editor, {
   projection: "proposed",
 });
 const docx = await exportDocx(editor, {
-  presentation: BaseEditorKit,
   projection: "review",
 });
 ```
 
-`renderStaticHtml` 与 `exportDocx` 用作为 `presentation` 传入的 static kit 绘制，因为 live editor 的组件是编辑 UI。Semantic HTML 使用 feature mapping，不含应用样式。两种 HTML 都只携带可见的 accepted 或 proposed content。成功的 DOCX result 在 `docx.blob` 中返回 `Blob`。每个 serializer 都返回结构化 `diagnostics`。
+`renderStaticHtml` 用作为 `presentation` 传入的 static kit 绘制，因为 live editor 的组件是编辑 UI。`exportDocx` 直接通过已安装的 `formats.docx` mapping 把 model 编译为 OOXML。Semantic HTML 使用 feature mapping，不含应用样式。两种 HTML 都只携带可见的 accepted 或 proposed content。成功的 DOCX result 在 `docx.blob` 中返回 `Blob`。每个 serializer 都返回结构化 `diagnostics`。
 
 | 格式 | Accepted 或 proposed | Review |
 | ---- | -------------------- | ------ |
