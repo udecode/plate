@@ -110,6 +110,7 @@ export type SyncHello = Readonly<{
 }>;
 
 export type SyncSubmit = Readonly<{
+  actor?: string;
   base: number;
   change: DocumentChangeJson;
   digest: string;
@@ -185,11 +186,23 @@ const sha256 = async (text: string) => {
 };
 
 export const digestOf = ({
+  actor,
   change,
   seq,
   writer,
-}: Readonly<{ change: DocumentChangeJson; seq: number; writer: string }>) =>
-  sha256(JSON.stringify({ writer, seq, change }));
+}: Readonly<{
+  actor?: string;
+  change: DocumentChangeJson;
+  seq: number;
+  writer: string;
+}>) =>
+  sha256(
+    JSON.stringify(
+      actor === undefined
+        ? { writer, seq, change }
+        : { writer, seq, actor, change }
+    )
+  );
 
 export const schemaFingerprintOf = async (editor: AnyEditor) =>
   sha256(
@@ -248,7 +261,48 @@ const collectElementIds = (nodes: readonly JsonNode[], into: Set<string>) => {
   }
 };
 
-const writtenIdsOfSteps = (steps: readonly V4Step[]): Set<string> => {
+const parentIdOf = (
+  value: JsonEditorValue,
+  targetId: string
+): string | null => {
+  const walk = (
+    nodes: readonly JsonNode[],
+    parentId: string | null
+  ): string | null => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (node.id === targetId) return parentId;
+      const nextParent =
+        typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
+      const found = walk(node.children, nextParent);
+
+      if (found !== null) return found;
+    }
+
+    return null;
+  };
+
+  const mainFound = walk(value.children, null);
+
+  if (mainFound !== null) return mainFound;
+  if (value.roots) {
+    for (const nodes of Object.values(value.roots)) {
+      const found = walk(nodes, null);
+
+      if (found !== null) return found;
+    }
+  }
+
+  return null;
+};
+
+const writtenIdsOfSteps = (
+  steps: readonly V4Step[],
+  options?: Readonly<{
+    head?: JsonEditorValue;
+    ownWrittenIds?: ReadonlySet<string>;
+  }>
+): Set<string> => {
   const ids = new Set<string>();
 
   for (const step of steps) {
@@ -274,7 +328,14 @@ const writtenIdsOfSteps = (steps: readonly V4Step[]): Set<string> => {
       case 'set_props':
       case 'move_node': {
         ids.add(step.id);
-        if (step.op === 'move_node' && 'id' in step.to) ids.add(step.to.id);
+        if (step.op === 'move_node' && 'id' in step.to) {
+          const sameParentOwnReorder =
+            options?.head !== undefined &&
+            options.ownWrittenIds?.has(step.id) === true &&
+            parentIdOf(options.head, step.id) === step.to.id;
+
+          if (!sameParentOwnReorder) ids.add(step.to.id);
+        }
         break;
       }
       case 'split_node': {
@@ -408,7 +469,10 @@ export const judgeV4DecisionSpan = ({
   }
 
   const ownWrittenIds = writtenIdsOfSteps(ownSteps);
-  const mergedWrittenIds = writtenIdsOfSteps(mergedSteps);
+  const mergedWrittenIds = writtenIdsOfSteps(mergedSteps, {
+    head,
+    ownWrittenIds,
+  });
   let ownContested = false;
 
   for (const id of ownWrittenIds) {

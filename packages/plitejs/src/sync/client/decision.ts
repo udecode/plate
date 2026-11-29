@@ -1,10 +1,13 @@
+import type {
+  SyncDecision,
+  SyncDecisionStep,
+} from '../../core/authored-runtime';
 import {
   DocumentChange,
   type DocumentChangeJson,
 } from '../../core/change/document-change';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
-import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import {
   judgeV4DecisionSpan,
   rebaseOver,
@@ -13,28 +16,11 @@ import {
 } from '../protocol';
 import type { BatchOrigin, KeptReason } from './outbox';
 
-export type SyncDecision = Readonly<{
-  /** The change at `head`, or null when a change it decides reads otherwise. */
-  atHead: (head: JsonEditorValue) => DocumentChange | null;
-  decidesStructure: boolean;
-  matchesRebased?: (
-    rebased: JsonEditorValue,
-    decided: JsonEditorValue
-  ) => boolean;
-}>;
-
-export type SyncDecisionStep = Readonly<{
-  after: JsonEditorValue;
-  before: JsonEditorValue;
-  change: DocumentChange;
-}>;
-
-/** What `step` decides, or null when the tab cannot decide it again. */
-export type SyncDecisionOf = (
-  step: SyncDecisionStep,
-  actor: string,
-  schema: CompiledEditorSchema
-) => SyncDecision | null;
+export type {
+  SyncDecision,
+  SyncDecisionOf,
+  SyncDecisionStep,
+} from '../../core/authored-runtime';
 
 /** A decision batch at `head`, rebuilt from its origin or kept on the device. */
 export type SyncDecide = (

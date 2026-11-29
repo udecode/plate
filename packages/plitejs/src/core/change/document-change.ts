@@ -760,6 +760,16 @@ export const copyV4StepsMetadata = (
   from: DocumentChange,
   to: DocumentChange
 ) => {
+  if (EXTERNAL_ROOT_CHANGE_ORIGIN.has(from)) {
+    EXTERNAL_ROOT_CHANGE_ORIGIN.add(to);
+  }
+
+  const stepFirstAt = getInternalDocumentChangeStepFirstAt(from);
+
+  if (stepFirstAt) {
+    withInternalDocumentChangeStepFirstAt(to, stepFirstAt);
+  }
+
   const registerSteps = DOCUMENT_CHANGE_REGISTER_STEPS.get(from);
 
   if (registerSteps) DOCUMENT_CHANGE_REGISTER_STEPS.set(to, registerSteps);
@@ -2533,8 +2543,13 @@ export const invertDocumentChangeWithMint = (
     const lazy = DOCUMENT_CHANGE_LAZY_V4.get(change);
 
     if (lazy) {
-      attachLazyV4Steps(inverted, lazy.after, lazy.before, {
-        isSetValued: lazy.isSetValued,
+      attachLazyV4Compute(inverted, () => {
+        const fwd = getV4Steps(change);
+        const docOnlySteps = fwd
+          ? fwd.filter((step) => step.op !== 'set_register')
+          : [];
+
+        return invertV4Steps(lazy.before, docOnlySteps);
       });
     } else if (
       invertedRegisters &&

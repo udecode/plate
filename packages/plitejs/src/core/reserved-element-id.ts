@@ -46,6 +46,19 @@ const randomElementIdScope = (): string => {
   return scope;
 };
 
+let activeElementIdMintOverride: ElementIdMint | null = null;
+
+export const withElementIdMint = <T>(mint: ElementIdMint, run: () => T): T => {
+  const previous = activeElementIdMintOverride;
+
+  activeElementIdMintOverride = mint;
+  try {
+    return run();
+  } finally {
+    activeElementIdMintOverride = previous;
+  }
+};
+
 // The scope is drawn on first use because every editor compiles a schema,
 // including in a Next.js `cacheComponents` prerender, which fails on
 // `crypto.getRandomValues` and `Math.random()`.
@@ -58,8 +71,12 @@ export const createElementIdMint = (): ElementIdMint => {
     return scope;
   };
 
-  return Object.freeze({
+  const self: ElementIdMint = Object.freeze({
     next: () => {
+      if (activeElementIdMintOverride && activeElementIdMintOverride !== self) {
+        return activeElementIdMintOverride.next();
+      }
+
       const value = `${scopeOf()}.${counter}`;
 
       counter += 1;
@@ -67,9 +84,13 @@ export const createElementIdMint = (): ElementIdMint => {
       return value;
     },
     get scope() {
-      return scopeOf();
+      return activeElementIdMintOverride && activeElementIdMintOverride !== self
+        ? activeElementIdMintOverride.scope
+        : scopeOf();
     },
   });
+
+  return self;
 };
 
 export type ScopedElementId = Readonly<{

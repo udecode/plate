@@ -71,16 +71,39 @@ const placeOfLocated = (state: MutableV4State, id: string): V4Place => {
 const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
   switch (step.op) {
     case 'insert_text': {
-      return step.text.length === 0
-        ? []
-        : [
-            {
-              length: step.text.length,
-              offset: step.offset,
-              op: 'delete_text',
-              target: step.target,
-            },
-          ];
+      if (step.text.length === 0) return [];
+
+      const loc = state.idMap.get(step.target);
+      const only =
+        loc && loc.node.children.length === 1 ? loc.node.children[0] : null;
+      const emptyLeafMarks =
+        only && !isElementNode(only) && only.text.length === 0
+          ? (() => {
+              const { text: _t, ...rest } = only;
+
+              return rest as JsonRecord;
+            })()
+          : null;
+
+      return [
+        {
+          length: step.text.length,
+          offset: step.offset,
+          op: 'delete_text',
+          target: step.target,
+        },
+        ...(emptyLeafMarks && Object.keys(emptyLeafMarks).length > 0
+          ? [
+              {
+                length: 0,
+                offset: 0,
+                op: 'format_text' as const,
+                set: cloneJson(emptyLeafMarks),
+                target: step.target,
+              },
+            ]
+          : []),
+      ];
     }
 
     case 'delete_text': {
@@ -142,16 +165,23 @@ const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
       }
 
       if (step.length === 0) {
-        if (step.offset !== 0 || elementStreamLength(loc.node) > 0) return [];
-        const only = loc.node.children[0];
-        const emptyLeafMarks =
-          loc.node.children.length === 1 && only && !isElementNode(only)
-            ? (() => {
-                const { text: _t, ...rest } = only;
+        let emptyLeafMarks: JsonRecord | null = null;
+        let cursor = 0;
 
-                return rest as JsonRecord;
-              })()
-            : {};
+        for (const child of loc.node.children) {
+          if (!isElementNode(child) && child.text.length === 0) {
+            if (cursor === step.offset) {
+              const { text: _t, ...rest } = child;
+
+              emptyLeafMarks = rest;
+              break;
+            }
+            continue;
+          }
+          cursor += isElementNode(child) ? 1 : child.text.length;
+        }
+        if (emptyLeafMarks === null) return [];
+
         const inv = invertPropDelta(emptyLeafMarks, step);
 
         return isEmptyPropDelta(inv)
@@ -160,7 +190,7 @@ const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
               {
                 ...inv,
                 length: 0,
-                offset: 0,
+                offset: step.offset,
                 op: 'format_text',
                 target: step.target,
               },
@@ -412,7 +442,7 @@ const indexForRoot = (value: JsonEditorValue, root: string): DocumentIndex => {
 };
 
 const isContextFreeStep = (step: V4Step): boolean =>
-  step.op === 'insert_text' ||
+  (step.op === 'insert_text' && step.offset > 0) ||
   step.op === 'insert_node' ||
   step.op === 'split_node' ||
   step.op === 'wrap_inline' ||
@@ -716,6 +746,38 @@ const flattenInverses = (
         )
       ) {
         result.push(prevInvStep, curInvStep);
+        i -= 2;
+        continue;
+      }
+      if (
+        prevFwd.op === 'insert_node' &&
+        curFwd.op === 'remove_node' &&
+        'index' in prevFwd.to &&
+        curInv.length === 1 &&
+        prevInv.length === 1 &&
+        prevInvStep?.op === 'remove_node' &&
+        curInvStep?.op === 'insert_node' &&
+        'index' in curInvStep.to &&
+        (curInvStep.to.index === prevFwd.to.index + 1 ||
+          curInvStep.to.index === prevFwd.to.index - 1) &&
+        (('root' in prevFwd.to &&
+          'root' in curInvStep.to &&
+          prevFwd.to.root === curInvStep.to.root) ||
+          ('id' in prevFwd.to &&
+            'id' in curInvStep.to &&
+            prevFwd.to.id === curInvStep.to.id)) &&
+        !subtreeContainsId(curInvStep.node, prevInvStep.id) &&
+        !(
+          typeof curInvStep.node.id === 'string' &&
+          subtreeContainsId(prevFwd.node, curInvStep.node.id)
+        )
+      ) {
+        const to =
+          curInvStep.to.index === prevFwd.to.index + 1
+            ? prevFwd.to
+            : curInvStep.to;
+
+        result.push({ ...curInvStep, to }, prevInvStep);
         i -= 2;
         continue;
       }

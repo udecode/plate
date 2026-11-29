@@ -48,16 +48,32 @@ export const readClientMessage = (
       : null;
   }
   if (type === 'submit') {
-    const { base, change, digest, seq, writer } = message;
+    const { actor, base, change, digest, seq, writer } = message;
 
     if (typeof writer !== 'string' || !isInteger(seq)) return null;
+
+    const validActor =
+      actor === undefined ||
+      (typeof actor === 'string' &&
+        actor.length > 0 &&
+        actor.length <= MAX_WRITER_LENGTH &&
+        !actor.includes('\0'));
 
     return isCount(base) &&
       isVersion4Change(change) &&
       typeof digest === 'string' &&
       isCount(seq) &&
-      writer.length <= MAX_WRITER_LENGTH
-      ? { base, change, digest, seq, type, writer }
+      writer.length <= MAX_WRITER_LENGTH &&
+      validActor
+      ? {
+          ...(actor === undefined ? {} : { actor }),
+          base,
+          change,
+          digest,
+          seq,
+          type,
+          writer,
+        }
       : { seq, type: 'malformed', writer };
   }
 

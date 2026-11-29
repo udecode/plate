@@ -4,6 +4,7 @@ import {
   getInternalDocumentChangeRanges,
   getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
+  getV4RegisterSteps,
   isUnboundV4DocumentChange,
 } from '../../core/change/document-change';
 import type { DocumentIndex } from '../../core/change/document-index';
@@ -47,6 +48,8 @@ import {
 import {
   CONTEXTS,
   type ContextRecord,
+  EVENTS,
+  type EventRecord,
   incarnationOf,
   LANDED,
   type LandedRecord,
@@ -54,6 +57,7 @@ import {
   META,
   type MetaRecord,
   parseContext,
+  parseEvent,
   parseLanded,
   parseMeta,
   parseReserve,
@@ -71,9 +75,6 @@ export type AuthoredStep = Readonly<{
 }>;
 
 export type Claim = AuthoredMark | HeldDeletion;
-
-const withoutDeletions = (claims: ReadonlyMap<string, Claim>) =>
-  new Map([...claims].filter(([, claim]) => claim.kind !== 'delete'));
 
 export type Carrier = Readonly<{
   at: number;
@@ -165,6 +166,7 @@ export type AuthoredWrite =
         carried: boolean;
         minted: boolean;
       }>)
+  | RecordWrite<'event', EventRecord>
   | RecordWrite<'landed', LandedRecord>
   | (RecordWrite<'meta', MetaRecord> &
       Readonly<{
@@ -173,6 +175,12 @@ export type AuthoredWrite =
         liveAuthor: string | null;
         replacedByOwn: boolean;
       }>)
+  | Readonly<{
+      id: string;
+      kind: 'external-record';
+      op: 'drop' | 'put';
+      set: string;
+    }>
   | RecordWrite<'verdict', VerdictRecord>;
 
 export type AuthoredWrites = Readonly<{
@@ -197,6 +205,7 @@ type Home = Readonly<{
 
 type Voucher = Readonly<{
   claims: readonly string[];
+  inserts: readonly string[];
   struckBy: string | null;
 }>;
 
@@ -207,6 +216,9 @@ const moveKeyOf = (claim: Claim) =>
 
 const isOuter = (claim: Claim) =>
   claim.kind === 'insert' || claim.kind === 'delete';
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null;
 
 const membersIn = (node: unknown): readonly AuthoredMember[] => {
   if (
@@ -767,6 +779,7 @@ const endWritesOf = ({
 
 const AUTHORED_SETS: ReadonlySet<string> = new Set([
   CONTEXTS,
+  EVENTS,
   LANDED,
   META,
   RESERVES,
@@ -796,7 +809,8 @@ export const authoredWritesOf = ({
   const linesLeft = new Map<string, LineLeft>();
   let touchesEnds = false;
   const vouchers = new Map<string, Voucher[]>();
-  const vouched = new Map<unknown, readonly string[]>();
+  const struckVouchers = new Map<string, Voucher[]>();
+  const vouched = new Map<string, readonly string[]>();
 
   const vouch = (
     node: unknown,
@@ -804,28 +818,57 @@ export const authoredWritesOf = ({
     struckBy: string | null
   ) => {
     const content = contentKeyOf(node);
+    const inserts = [...claims].flatMap(([key, claim]) =>
+      claim.kind === 'insert' ? [key] : []
+    );
+    const entry: Voucher = { claims: [...claims.keys()], inserts, struckBy };
 
-    vouchers.set(content, [
-      ...(vouchers.get(content) ?? []),
-      { claims: [...claims.keys()], struckBy },
-    ]);
+    vouchers.set(content, [...(vouchers.get(content) ?? []), entry]);
+    if (struckBy !== null) {
+      struckVouchers.set(content, [
+        ...(struckVouchers.get(content) ?? []),
+        entry,
+      ]);
+    }
   };
-  const vouchedFor = (node: unknown, under: readonly Claim[]) => {
-    let claims = vouched.get(node);
+  const vouchedFor = (
+    siteKey: string,
+    node: unknown,
+    under: readonly Claim[]
+  ) => {
+    let claims = vouched.get(siteKey);
 
     if (!claims) {
-      const offered = vouchers.get(contentKeyOf(node)) ?? [];
+      const content = contentKeyOf(node);
+      const offered = vouchers.get(content) ?? [];
       const moves = new Set(
         under.flatMap((claim) =>
           claim.kind === 'insert' ? [moveKeyOf(claim)] : []
         )
       );
-      const index = offered.findIndex(
-        ({ struckBy }) => struckBy === null || moves.has(struckBy)
+      const deletedBy = new Set(
+        under.flatMap((claim) =>
+          claim.kind === 'delete' ? [moveKeyOf(claim)] : []
+        )
+      );
+      const struckHit = (struckVouchers.get(content) ?? []).find(
+        ({ struckBy }) =>
+          struckBy !== null && moves.has(struckBy) && deletedBy.has(struckBy)
       );
 
-      claims = index === -1 ? [] : offered.splice(index, 1)[0].claims;
-      vouched.set(node, claims);
+      if (struckHit) {
+        ({ claims } = struckHit);
+      } else {
+        const underKeys = new Set(under.map(claimKeyOf));
+        const index = offered.findIndex(
+          ({ inserts, struckBy }) =>
+            (struckBy === null && inserts.every((key) => underKeys.has(key))) ||
+            (struckBy !== null && moves.has(struckBy))
+        );
+
+        claims = index === -1 ? [] : offered.splice(index, 1)[0].claims;
+      }
+      vouched.set(siteKey, claims);
     }
 
     return claims;
@@ -1019,6 +1062,19 @@ export const authoredWritesOf = ({
       whole || !rootChange ? [] : keptRunsOf(rootChange, from, to);
     const headPathAt = (position: number) =>
       head?.index.openContextAt(position).at(-1)?.path ?? null;
+    const homeClaimsOf = (side: Side, path: readonly number[]): Claim[] => {
+      const seen = new Map<string, Claim>();
+
+      for (let len = path.length - 1; len >= 1; len -= 1) {
+        const ancestor = side.index.node(path.slice(0, len));
+
+        for (const claim of ownClaimsOf(ancestor, side.facts)) {
+          seen.set(claimKeyOf(claim), claim);
+        }
+      }
+
+      return [...seen.values()];
+    };
     const headHomeOf = (path: readonly number[]): Home | null => {
       if (!head || path.length < 2) return null;
 
@@ -1026,7 +1082,7 @@ export const authoredWritesOf = ({
 
       return {
         headOpen: head.index.nodeRange(block).from,
-        claims: ownClaimsOf(head.index.node(block), headFacts),
+        claims: homeClaimsOf(head, path),
         root,
       };
     };
@@ -1038,7 +1094,7 @@ export const authoredWritesOf = ({
 
       return {
         headOpen: keptRuns(from, from + 1)[0]?.at ?? null,
-        claims: ownClaimsOf(result.index.node(block), resultFacts),
+        claims: homeClaimsOf(result, path),
         root,
       };
     };
@@ -1048,19 +1104,39 @@ export const authoredWritesOf = ({
         : head.index
             .nodeRangesTouching(position, position + 1)
             .filter(({ from, to }) => from <= position && position + 1 <= to)
-            .flatMap(({ path }) =>
+            .flatMap(({ from, kind, path, to }) =>
               [...governingOf(head, path)].map(([key, claim]) => ({
                 claim,
+                from,
                 key,
+                kind,
                 path,
+                to,
               }))
             );
     const heldOnBothSides = (fromA: number, toA: number) => {
+      const beforeClaims = claimsOwningToken(fromA - 1);
       const ownersBefore = new Set(
-        claimsOwningToken(fromA - 1).map(({ key }) => key)
+        beforeClaims.flatMap(({ key, kind }) =>
+          kind === 'element' ? [key] : []
+        )
+      );
+      const textOwnersBefore = new Set(
+        beforeClaims.flatMap(({ from, key, kind, to }) =>
+          kind === 'text' &&
+          (fromA < toA
+            ? from < fromA && toA < to
+            : from + 1 < fromA && toA < to - 1)
+            ? [`${from}:${key}`]
+            : []
+        )
       );
 
-      return claimsOwningToken(toA).filter(({ key }) => ownersBefore.has(key));
+      return claimsOwningToken(toA).filter(({ from, key, kind }) =>
+        kind === 'text'
+          ? textOwnersBefore.has(`${from}:${key}`)
+          : ownersBefore.has(key)
+      );
     };
     const ranges = whole
       ? [[0, headIndex?.length ?? 0, 0, resultIndex?.length ?? 0] as const]
@@ -1098,13 +1174,21 @@ export const authoredWritesOf = ({
 
       return taker ? { at: taker.from, node: 'element', root } : null;
     };
+    const removedTextClaimsByBlock = new Map<number, Set<string>>();
+    const removedElementById = new Map<
+      string,
+      Readonly<{ claims: ReadonlyMap<string, Claim>; type: unknown }>
+    >();
     const bornHere: Array<
       Readonly<{
         carrier: Carrier;
         continued: readonly string[];
+        emptyBornText?: boolean;
+        emptyInKeptBlock: boolean;
         home: Home | null;
         key: string;
         node: unknown;
+        path: readonly number[];
         range: number;
         under: readonly Claim[];
         within: Interval;
@@ -1123,6 +1207,9 @@ export const authoredWritesOf = ({
           node: unknown;
         }>
       > = [];
+      let commonRemovedTextInserts: Set<string> | null = null;
+      let commonRemovedTextBlock: number | null | undefined;
+      let removedNonText = false;
 
       for (const entry of head?.index.nodeRangesTouching(fromA, toA) ?? []) {
         if (!head || removedHead.has(entry.from)) continue;
@@ -1145,22 +1232,49 @@ export const authoredWritesOf = ({
           entry.to - entry.from > 2 &&
           overlaps(removedAt, entry.from + 1, entry.to - 1);
 
-        if (!vouchedHead.has(entry.from)) {
-          vouchedHead.add(entry.from);
-          vouch(
-            node,
-            entry.kind === 'element' || lettersGone
-              ? was
-              : withoutDeletions(was),
-            null
-          );
-        }
-
         const lost =
           entry.kind === 'element' ? holds(removedAt, entry.from) : lettersGone;
 
         if (!lost) continue;
         removedHead.add(entry.from);
+        if (!vouchedHead.has(entry.from)) {
+          vouchedHead.add(entry.from);
+          vouch(node, was, null);
+        }
+        if (entry.kind === 'text') {
+          const home = headHomeOf(entry.path);
+
+          if (home?.headOpen !== null && home?.headOpen !== undefined) {
+            let bucket = removedTextClaimsByBlock.get(home.headOpen);
+
+            if (!bucket) {
+              bucket = new Set();
+              removedTextClaimsByBlock.set(home.headOpen, bucket);
+            }
+            for (const claim of ownClaimsOf(node, headFacts)) {
+              if (claim.kind !== 'delete') bucket.add(claimKeyOf(claim));
+            }
+          }
+          const inserts = new Set(
+            ownClaimsOf(node, headFacts)
+              .filter((claim) => claim.kind === 'insert')
+              .map(claimKeyOf)
+          );
+
+          if (commonRemovedTextInserts === null) {
+            commonRemovedTextInserts = inserts;
+            commonRemovedTextBlock = home?.headOpen ?? null;
+          } else {
+            if (commonRemovedTextBlock !== (home?.headOpen ?? null)) {
+              commonRemovedTextBlock = null;
+            }
+            for (const key of commonRemovedTextInserts) {
+              if (!inserts.has(key)) commonRemovedTextInserts.delete(key);
+            }
+          }
+        } else {
+          removedNonText = true;
+        }
 
         const key = carrierKeyOf(
           entry.kind,
@@ -1179,6 +1293,15 @@ export const authoredWritesOf = ({
             linesLeft.set(canonicalJsonKey(end), {
               taker,
               whole: removedWhole,
+            });
+          }
+          const removedId =
+            isRecord(node) && typeof node.id === 'string' ? node.id : null;
+
+          if (removedId !== null) {
+            removedElementById.set(removedId, {
+              claims: was,
+              type: typeOf(node),
             });
           }
           removedElements.push(entry.path);
@@ -1204,6 +1327,14 @@ export const authoredWritesOf = ({
 
       return {
         around: whole ? [] : heldOnBothSides(fromA, toA),
+        commonRemovedTextBlock:
+          removedNonText || !commonRemovedTextInserts?.size
+            ? null
+            : (commonRemovedTextBlock ?? null),
+        commonRemovedTextInserts:
+          removedNonText || !commonRemovedTextInserts
+            ? new Set<string>()
+            : commonRemovedTextInserts,
         lostElements,
         runs,
       };
@@ -1216,22 +1347,136 @@ export const authoredWritesOf = ({
 
       if (!head || !result || index === 0) return [];
 
-      const { from } = result.index.nodeRange([
-        ...path.slice(0, -1),
-        index - 1,
-      ]);
+      const prevPath = [...path.slice(0, -1), index - 1];
+      const { from } = result.index.nodeRange(prevPath);
       const [run] = keptRuns(from, from + 1);
       const headPath = run && head.index.nodeStartingAt(run.at)?.path;
 
       if (!headPath) return [];
 
-      const takes = takesFormats(node, head.index.node(headPath), {
+      const headNode = head.index.node(headPath);
+      const prevHeadClaims = governingOf(head, headPath);
+      const newlyStruckDeletes = ownClaimsOf(
+        result.index.node(prevPath),
+        resultFacts
+      ).filter(
+        (claim) =>
+          claim.kind === 'delete' && !prevHeadClaims.has(claimKeyOf(claim))
+      );
+
+      if (newlyStruckDeletes.length > 0) {
+        const headId =
+          isRecord(headNode) && typeof headNode.id === 'string'
+            ? headNode.id
+            : null;
+        const isAsReplacement =
+          headId !== null &&
+          membersIn(node).some(
+            (member) => member.kind === 'as' && member.values.id === headId
+          );
+
+        if (isAsReplacement) {
+          const takes = takesFormats(node, headNode, {
+            born: resultFacts,
+            carrier: headFacts,
+          });
+
+          return [...prevHeadClaims].flatMap(([key, claim]) =>
+            takes || claim.kind !== 'format' ? [key] : []
+          );
+        }
+
+        const isTextReplacement =
+          isRecord(node) &&
+          typeof node.text === 'string' &&
+          ownClaimsOf(node, resultFacts).some(
+            (claim) =>
+              claim.kind === 'insert' &&
+              newlyStruckDeletes.some(
+                (del) =>
+                  del.change === claim.change && del.author === claim.author
+              )
+          );
+
+        if (isTextReplacement) {
+          const takes = takesFormats(node, headNode, {
+            born: resultFacts,
+            carrier: headFacts,
+          });
+
+          return [...prevHeadClaims].flatMap(([key, claim]) =>
+            claim.kind === 'delete' || (!takes && claim.kind === 'format')
+              ? []
+              : [key]
+          );
+        }
+
+        return [];
+      }
+
+      const takes = takesFormats(node, headNode, {
         born: resultFacts,
         carrier: headFacts,
       });
 
-      return [...governingOf(head, headPath)].flatMap(([key, claim]) =>
+      return [...prevHeadClaims].flatMap(([key, claim]) =>
         takes || claim.kind !== 'format' ? [key] : []
+      );
+    };
+    const heldByStruckTextSiblingBefore = (
+      path: readonly number[],
+      node: unknown
+    ) => {
+      const index = path.at(-1) ?? 0;
+
+      if (
+        !head ||
+        !result ||
+        index === 0 ||
+        !isRecord(node) ||
+        typeof node.text !== 'string'
+      ) {
+        return [];
+      }
+
+      const prevPath = [...path.slice(0, -1), index - 1];
+      const { from, to } = result.index.nodeRange(prevPath);
+      const [letterRun] = keptRuns(from + 1, to - 1);
+      const headPath = letterRun ? headPathAt(letterRun.at) : null;
+
+      if (!headPath) return [];
+
+      const headNode = head.index.node(headPath);
+      const prevHeadClaims = governingOf(head, headPath);
+      const newlyStruckDeletes = ownClaimsOf(
+        result.index.node(prevPath),
+        resultFacts
+      ).filter(
+        (claim) =>
+          claim.kind === 'delete' && !prevHeadClaims.has(claimKeyOf(claim))
+      );
+
+      if (newlyStruckDeletes.length === 0) return [];
+
+      const isTextReplacement = ownClaimsOf(node, resultFacts).some(
+        (claim) =>
+          claim.kind === 'insert' &&
+          newlyStruckDeletes.some(
+            (del) => del.change === claim.change && del.author === claim.author
+          )
+      );
+
+      if (!isTextReplacement) return [];
+
+      const takes = takesFormats(node, headNode, {
+        born: resultFacts,
+        carrier: headFacts,
+      });
+
+      return [...prevHeadClaims].flatMap(([key, claim]) =>
+        claim.kind === 'delete' || (!takes && claim.kind === 'format')
+          ? []
+          : [key]
       );
     };
     const heldByAncestors = (path: readonly number[]) =>
@@ -1290,9 +1535,11 @@ export const authoredWritesOf = ({
                 ...heldByKeptSiblingBefore(entry.path, node),
                 ...heldByAncestors(entry.path),
               ],
+              emptyInKeptBlock: false,
               home: null,
               key: carrierKeyOf('element', node, now, ''),
               node,
+              path: entry.path,
               range: index,
               under: [...now.values()],
               within: [entry.from, entry.to],
@@ -1346,11 +1593,22 @@ export const authoredWritesOf = ({
           letters.map(({ from, to }) => [from, to] as const)
         );
 
-        if (fresh.length > 0) {
+        if (
+          fresh.length > 0 ||
+          (holds(bornAt, entry.from) &&
+            ownClaimsOf(node, resultFacts).some(
+              (claim) => claim.kind === 'delete'
+            ) &&
+            resultHomeOf(entry.path)?.headOpen === null)
+        ) {
+          const home = resultHomeOf(entry.path);
+
           bornHere.push({
-            carrier: carrierAt(fresh[0][0]),
-            continued: heldByAncestors(entry.path),
-            home: resultHomeOf(entry.path),
+            carrier: carrierAt(fresh[0]?.[0] ?? entry.from),
+            continued: heldByStruckTextSiblingBefore(entry.path, node),
+            emptyBornText: fresh.length === 0,
+            emptyInKeptBlock: false,
+            home,
             key: carrierKeyOf(
               'text',
               node,
@@ -1358,6 +1616,7 @@ export const authoredWritesOf = ({
               lettersIn(node, entry.from, fresh)
             ),
             node,
+            path: entry.path,
             range: index,
             under: [...now.values()],
             within: [entry.from, entry.to],
@@ -1457,39 +1716,57 @@ export const authoredWritesOf = ({
         }
       }
     };
-    const bornKeys = new Set(bornHere.map(({ key }) => key));
-
     for (const each of bornHere) {
-      const { around, lostElements } = headSides[each.range];
-      const within = nodesWithin(each.node);
-      const types = new Set(within.map(typeOf));
+      const { around, commonRemovedTextBlock, commonRemovedTextInserts } =
+        headSides[each.range];
       const facts = { born: resultFacts, carrier: headFacts };
+      const movedSameId =
+        each.carrier.node === 'element' &&
+        isRecord(each.node) &&
+        typeof each.node.id === 'string'
+          ? removedElementById.get(each.node.id)
+          : undefined;
+      const descendantVouched = result
+        ? result.index
+            .nodeRangesTouching(each.within[0], each.within[1])
+            .filter(
+              (entry) =>
+                entry.from > each.within[0] && entry.to <= each.within[1]
+            )
+            .flatMap((entry) =>
+              vouchedFor(
+                `${root}:${entry.from}`,
+                result.index.node(entry.path),
+                each.under
+              )
+            )
+            .filter((key) => resultClaims.get(key)?.kind !== 'format')
+        : [];
       const held = new Set([
-        ...around.flatMap(({ claim, key, path }) =>
-          claim.kind !== 'format' ||
-          (head && takesFormats(each.node, head.index.node(path), facts))
-            ? [key]
-            : []
+        ...around.flatMap(({ claim, key, kind, path }) =>
+          claim.kind === 'delete' ||
+          (each.carrier.node === 'text' && kind !== 'text') ||
+          (claim.kind === 'format' &&
+            !(head && takesFormats(each.node, head.index.node(path), facts)))
+            ? []
+            : [key]
         ),
         ...each.continued,
-        ...(each.carrier.node === 'element'
-          ? lostElements.flatMap((lost) => {
-              if (bornKeys.has(lost.key) || !types.has(typeOf(lost.node))) {
-                return [];
-              }
-
-              const takes = takesFormats(each.node, lost.node, facts);
-
-              return [...lost.claims].flatMap(([key, claim]) =>
-                takes || claim.kind !== 'format' ? [key] : []
-              );
-            })
+        ...(movedSameId && movedSameId.type === typeOf(each.node)
+          ? [...movedSameId.claims.keys()]
           : []),
-        ...vouchedFor(each.node, each.under),
-        ...within
-          .slice(1)
-          .flatMap((node) => vouchedFor(node, each.under))
-          .filter((key) => resultClaims.get(key)?.kind !== 'format'),
+        ...(each.carrier.node === 'text' &&
+        commonRemovedTextBlock !== null &&
+        each.home?.headOpen === commonRemovedTextBlock
+          ? [...commonRemovedTextInserts]
+          : []),
+        ...(each.emptyInKeptBlock &&
+        each.home?.headOpen !== null &&
+        each.home?.headOpen !== undefined
+          ? [...(removedTextClaimsByBlock.get(each.home.headOpen) ?? [])]
+          : []),
+        ...vouchedFor(`${root}:${each.within[0]}`, each.node, each.under),
+        ...descendantVouched,
         ...(head
           ? keptRuns(...each.within).flatMap((run) => {
               const keptTo = run.at + run.to - run.from;
@@ -1500,16 +1777,26 @@ export const authoredWritesOf = ({
                   const keepsNoLetter =
                     kept.kind === 'text' &&
                     !overlaps([[run.at, keptTo]], kept.from + 1, kept.to - 1);
+
+                  if (keepsNoLetter) {
+                    if (
+                      each.carrier.node === 'text' &&
+                      run.from === each.within[0]
+                    ) {
+                      return [...governingOf(head, kept.path)].flatMap(
+                        ([key, claim]) => (claim.kind === 'insert' ? [key] : [])
+                      );
+                    }
+                    return [];
+                  }
+
                   const keepsFormats =
                     kept.kind !== 'element' ||
                     takesFormats(each.node, head.index.node(kept.path), facts);
 
                   return [...governingOf(head, kept.path)].flatMap(
                     ([key, claim]) =>
-                      (keepsNoLetter && claim.kind === 'delete') ||
-                      (!keepsFormats && claim.kind === 'format')
-                        ? []
-                        : [key]
+                      !keepsFormats && claim.kind === 'format' ? [] : [key]
                   );
                 });
             })
@@ -1517,6 +1804,11 @@ export const authoredWritesOf = ({
       ]);
 
       if (each.carrier.node === 'element') releaseUncopiedLineClaims(each);
+      const unheld = ownClaimsOf(each.node, resultFacts).filter(
+        (claim) => !held.has(claimKeyOf(claim))
+      );
+
+      if (each.emptyBornText && unheld.length === 0) continue;
       tally(
         born,
         each.key,
@@ -1524,9 +1816,7 @@ export const authoredWritesOf = ({
           carrier: each.carrier,
           kind: 'born',
           under: each.under,
-          unheld: ownClaimsOf(each.node, resultFacts).filter(
-            (claim) => !held.has(claimKeyOf(claim))
-          ),
+          unheld,
         },
         each.home
       );
@@ -1583,9 +1873,11 @@ export const authoredWritesOf = ({
   }
 
   const verdicts: AuthoredWrite[] = [];
+  const events: AuthoredWrite[] = [];
   const landed: AuthoredWrite[] = [];
-  const contexts: AuthoredWrite[] = [];
   const meta: AuthoredWrite[] = [];
+  const contexts: AuthoredWrite[] = [];
+  const externalRecords: AuthoredWrite[] = [];
   let livePendingIncarnations: Map<string, string> | undefined;
   const getLivePendingIncarnations = () => {
     if (livePendingIncarnations) return livePendingIncarnations;
@@ -1619,6 +1911,14 @@ export const authoredWritesOf = ({
       if (set.startsWith('authored-')) {
         throw new AuthoredMarkError(`Review record set ${set} is unknown.`, []);
       }
+      for (const [id, json] of ops) {
+        externalRecords.push({
+          id,
+          kind: 'external-record',
+          op: json === null ? 'drop' : 'put',
+          set,
+        });
+      }
       continue;
     }
     for (const [id, json] of ops) {
@@ -1628,6 +1928,8 @@ export const authoredWritesOf = ({
         verdicts.push(
           ...recordWritesOf('verdict', parseVerdict, id, json, stored)
         );
+      } else if (set === EVENTS) {
+        events.push(...recordWritesOf('event', parseEvent, id, json, stored));
       } else if (set === LANDED) {
         landed.push(...recordWritesOf('landed', parseLanded, id, json, stored));
       } else if (set === META) {
@@ -1672,6 +1974,15 @@ export const authoredWritesOf = ({
         }
       }
     }
+  }
+
+  for (const step of getV4RegisterSteps(rawChange)) {
+    externalRecords.push({
+      id: step.id,
+      kind: 'external-record',
+      op: step.after === null ? 'drop' : 'put',
+      set: step.set,
+    });
   }
 
   const exceptMoved = (
@@ -1727,6 +2038,8 @@ export const authoredWritesOf = ({
       ...meta,
       ...contexts,
       ...reserves,
+      ...events,
+      ...externalRecords,
       ...exceptMoved(removed, born),
       ...exceptMoved(born, removed),
       ...pairedRehomes,

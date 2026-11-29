@@ -20,12 +20,15 @@ import {
   splitNodeChange,
 } from '../root-change';
 import {
+  closeToken,
   isElementNode,
   isTextNode,
   type JsonEditorValue,
   type JsonElementNode,
   type JsonNode,
   nodeProps,
+  openToken,
+  PreparedTokenSlice,
 } from '../tokens';
 import {
   applyDeleteTextToChildren,
@@ -262,102 +265,243 @@ const lowerSingleStepSparselyOnIndex = (
         }
         afterChildren = formatted.children;
 
-        let cursor = 0;
-        let aligned = step.length > 0;
-        const touchedLeaves: number[] = [];
+        const propPatchOf = (
+          beforeProps: JsonRecord,
+          afterProps: JsonRecord
+        ) => {
+          const newProps: JsonRecord = {};
+          const oldProps: JsonRecord = {};
+          const keys = new Set([
+            ...Object.keys(beforeProps),
+            ...Object.keys(afterProps),
+          ]);
 
-        for (let index = 0; index < beforeChildren.length; index += 1) {
-          const child = beforeChildren[index];
-          const childLen = isTextNode(child) ? child.text.length : 1;
-          const childStart = cursor;
-          const childEnd = cursor + childLen;
+          for (const key of keys) {
+            if (jsonEqual(beforeProps[key], afterProps[key])) continue;
+            if (Object.hasOwn(beforeProps, key)) {
+              oldProps[key] = beforeProps[key];
+            }
+            if (Object.hasOwn(afterProps, key)) {
+              newProps[key] = afterProps[key];
+            }
+          }
 
-          cursor = childEnd;
-          if (
-            childEnd <= step.offset ||
-            childStart >= step.offset + step.length
-          ) {
-            continue;
+          return Object.keys(newProps).length > 0 ||
+            Object.keys(oldProps).length > 0
+            ? { newProps, oldProps }
+            : null;
+        };
+
+        if (
+          step.length === 0 &&
+          beforeChildren.length === 1 &&
+          isTextNode(beforeChildren[0]) &&
+          beforeChildren[0].text.length === 0 &&
+          afterChildren.length === 1 &&
+          isTextNode(afterChildren[0])
+        ) {
+          const beforeProps = nodeProps(beforeChildren[0]);
+          const afterProps = nodeProps(afterChildren[0]);
+          const delta = propPatchOf(beforeProps, afterProps);
+
+          if (delta) {
+            return {
+              afterNode: { ...node, children: afterChildren },
+              change: setNodeChange(
+                docIndex,
+                [...loc.path, 0],
+                delta.newProps,
+                delta.oldProps
+              ),
+              nodePath: loc.path,
+              root: loc.root,
+            };
           }
-          if (
-            !isTextNode(child) ||
-            childStart < step.offset ||
-            childEnd > step.offset + step.length
-          ) {
-            aligned = false;
-            break;
-          }
-          touchedLeaves.push(index);
         }
 
-        if (aligned && touchedLeaves.length > 0) {
+        if (step.length > 0) {
+          let cursor = 0;
           let propChange: RootChange | null = null;
-          const intermediate = [...beforeChildren];
+          const splits: Array<Readonly<{ at: number; props: JsonRecord }>> = [];
+          const pieces: Array<
+            Readonly<{
+              isText: boolean;
+              props: JsonRecord | null;
+              tokenLen: number;
+            }>
+          > = [];
 
-          for (const index of touchedLeaves) {
-            const beforeChild = beforeChildren[index];
+          for (let index = 0; index < beforeChildren.length; index += 1) {
+            const child = beforeChildren[index];
+            const childRange = docIndex.nodeRange([...loc.path, index]);
+            const childTokenLen = childRange.to - childRange.from;
 
-            if (!isTextNode(beforeChild)) continue;
-            const beforeProps = nodeProps(beforeChild);
-            const afterProps = applyPropDeltaToRecord(beforeProps, step);
-            const newProps: JsonRecord = {};
-            const oldProps: JsonRecord = {};
-            const keys = new Set([
-              ...Object.keys(beforeProps),
-              ...Object.keys(afterProps),
-            ]);
-
-            for (const key of keys) {
-              if (jsonEqual(beforeProps[key], afterProps[key])) continue;
-              if (Object.hasOwn(beforeProps, key)) {
-                oldProps[key] = beforeProps[key];
-              }
-              if (Object.hasOwn(afterProps, key)) {
-                newProps[key] = afterProps[key];
-              }
-            }
-            if (
-              Object.keys(newProps).length === 0 &&
-              Object.keys(oldProps).length === 0
-            ) {
+            if (!isTextNode(child)) {
+              cursor += 1;
+              pieces.push({
+                isText: false,
+                props: null,
+                tokenLen: childTokenLen,
+              });
               continue;
             }
-            intermediate[index] = { ...afterProps, text: beforeChild.text };
-            const patch = setNodeChange(
-              docIndex,
-              [...loc.path, index],
-              newProps,
-              oldProps
+
+            const childLen = child.text.length;
+            const childStart = cursor;
+            const childEnd = cursor + childLen;
+
+            cursor = childEnd;
+
+            const beforeProps = nodeProps(child);
+            const ovStart = Math.max(0, step.offset - childStart);
+            const ovEnd = Math.min(
+              childLen,
+              step.offset + step.length - childStart
             );
 
-            propChange = propChange ? propChange.compose(patch) : patch;
+            if (ovStart >= ovEnd) {
+              pieces.push({
+                isText: true,
+                props: beforeProps,
+                tokenLen: childTokenLen,
+              });
+              continue;
+            }
+
+            const afterProps = applyPropDeltaToRecord(beforeProps, step);
+            const delta = propPatchOf(beforeProps, afterProps);
+
+            if (!delta) {
+              pieces.push({
+                isText: true,
+                props: beforeProps,
+                tokenLen: childTokenLen,
+              });
+              continue;
+            }
+
+            if (ovStart === 0 && ovEnd === childLen) {
+              const patch = setNodeChange(
+                docIndex,
+                [...loc.path, index],
+                delta.newProps,
+                delta.oldProps
+              );
+
+              propChange = propChange ? propChange.compose(patch) : patch;
+              pieces.push({
+                isText: true,
+                props: afterProps,
+                tokenLen: childTokenLen,
+              });
+            } else if (ovStart === 0) {
+              const patch = setNodeChange(
+                docIndex,
+                [...loc.path, index],
+                delta.newProps,
+                delta.oldProps
+              );
+
+              propChange = propChange ? propChange.compose(patch) : patch;
+              splits.push({
+                at: childRange.from + 1 + ovEnd,
+                props: beforeProps,
+              });
+              pieces.push(
+                { isText: true, props: afterProps, tokenLen: ovEnd + 2 },
+                {
+                  isText: true,
+                  props: beforeProps,
+                  tokenLen: childLen - ovEnd + 2,
+                }
+              );
+            } else if (ovEnd === childLen) {
+              splits.push({
+                at: childRange.from + 1 + ovStart,
+                props: afterProps,
+              });
+              pieces.push(
+                { isText: true, props: beforeProps, tokenLen: ovStart + 2 },
+                {
+                  isText: true,
+                  props: afterProps,
+                  tokenLen: childLen - ovStart + 2,
+                }
+              );
+            } else {
+              splits.push(
+                { at: childRange.from + 1 + ovStart, props: afterProps },
+                { at: childRange.from + 1 + ovEnd, props: beforeProps }
+              );
+              pieces.push(
+                { isText: true, props: beforeProps, tokenLen: ovStart + 2 },
+                {
+                  isText: true,
+                  props: afterProps,
+                  tokenLen: ovEnd - ovStart + 2,
+                },
+                {
+                  isText: true,
+                  props: beforeProps,
+                  tokenLen: childLen - ovEnd + 2,
+                }
+              );
+            }
           }
 
-          if (propChange) {
-            let finalChange = propChange;
+          if (propChange || splits.length > 0) {
+            let finalChange = propChange ?? RootChange.empty(docIndex.length);
+
+            if (splits.length > 0) {
+              const sections: number[] = [];
+              const data: Array<PreparedTokenSlice | null> = [];
+              let at = 0;
+
+              for (const { at: splitAt, props } of splits) {
+                if (splitAt > at) {
+                  sections.push(splitAt - at, -1);
+                  data.push(null);
+                }
+                const boundary = PreparedTokenSlice.fromTokens([
+                  closeToken('text'),
+                  openToken('text', props),
+                ]);
+
+                sections.push(0, boundary.length);
+                data.push(boundary);
+                at = splitAt;
+              }
+              if (docIndex.length > at) {
+                sections.push(docIndex.length - at, -1);
+                data.push(null);
+              }
+              finalChange = finalChange.compose(
+                RootChange.fromSections(sections, data)
+              );
+            }
+
             const coalesceRanges: Array<readonly [number, number]> = [];
             let pos = docIndex.nodeRange(loc.path).from + 1;
 
-            for (let index = 0; index < intermediate.length; index += 1) {
-              const child = intermediate[index];
-              const childRange = docIndex.nodeRange([...loc.path, index]);
-              const childTokenLen = childRange.to - childRange.from;
+            for (let index = 0; index < pieces.length; index += 1) {
+              const piece = pieces[index];
 
               if (
-                index + 1 < intermediate.length &&
-                isTextNode(child) &&
-                isTextNode(intermediate[index + 1]) &&
-                jsonEqual(nodeProps(child), nodeProps(intermediate[index + 1]))
+                index + 1 < pieces.length &&
+                piece.isText &&
+                pieces[index + 1].isText &&
+                jsonEqual(piece.props, pieces[index + 1].props)
               ) {
                 coalesceRanges.push([
-                  pos + childTokenLen - 1,
-                  pos + childTokenLen + 1,
+                  pos + piece.tokenLen - 1,
+                  pos + piece.tokenLen + 1,
                 ]);
               }
-              pos += childTokenLen;
+              pos += piece.tokenLen;
             }
 
             if (coalesceRanges.length > 0) {
+              const postSplitLen = docIndex.length + splits.length * 2;
               const sections: Array<RootChangeJson[number]> = [];
               let at = 0;
 
@@ -366,8 +510,8 @@ const lowerSingleStepSparselyOnIndex = (
                 sections.push({ length: delTo - delFrom, replacement: [] });
                 at = delTo;
               }
-              if (docIndex.length > at) {
-                sections.push({ length: docIndex.length - at });
+              if (postSplitLen > at) {
+                sections.push({ length: postSplitLen - at });
               }
               finalChange = finalChange.compose(RootChange.fromJSON(sections));
             }
@@ -855,11 +999,7 @@ const lowerSingleStepSparselyOnIndex = (
           composed = composed.compose(
             removeNodeChange(curDoc, [...targetLoc.path, 0])
           );
-        } else if (
-          rText.length === 0 &&
-          rightLen === 1 &&
-          (leftLen > 1 || lText.length > 0)
-        ) {
+        } else if (rText.length === 0 && rightLen === 1) {
           composed = composed.compose(
             removeNodeChange(curDoc, [...targetLoc.path, boundaryIdx])
           );
@@ -1065,7 +1205,34 @@ export const lowerV4Steps = (
     nonRegisterSteps.length > 1 &&
     nonRegisterSteps.every(isInPlaceSparseStep)
   ) {
-    const lookup = getValueIdLookup(base) ?? coldLookupFor(base);
+    const baseLookup = getValueIdLookup(base) ?? coldLookupFor(base);
+    const shiftedInlineIds = new Map<string, ValueElementLocation>();
+    const lookup: ValueIdLookup = (id) =>
+      shiftedInlineIds.get(id) ?? baseLookup(id);
+    const refreshDescendantIds = (
+      root: string,
+      node: JsonElementNode,
+      nodePath: readonly number[]
+    ) => {
+      const walk = (
+        children: readonly JsonNode[],
+        prefix: readonly number[]
+      ) => {
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i];
+
+          if (!isElementNode(child)) continue;
+          const childPath = [...prefix, i];
+
+          if (typeof child.id === 'string') {
+            shiftedInlineIds.set(child.id, { path: childPath, root });
+          }
+          walk(child.children, childPath);
+        }
+      };
+
+      walk(node.children, nodePath);
+    };
     const workingIndexes = new Map<string, DocumentIndex>();
     const getWorkingIndex = (root: string) => {
       let idx = workingIndexes.get(root);
@@ -1115,18 +1282,28 @@ export const lowerV4Steps = (
           lowered.nodePath &&
           lowered.nodePath.length > 0
         ) {
+          const curIdx = getWorkingIndex(lowered.root);
+          const prevNode = curIdx.node(lowered.nodePath);
           const parentPath = lowered.nodePath.slice(0, -1);
           const childIndex = getDefined(lowered.nodePath.at(-1));
 
           workingIndexes.set(
             lowered.root,
-            getWorkingIndex(lowered.root).withSplicedNodes(
-              parentPath,
-              childIndex,
-              1,
-              [lowered.afterNode]
-            )
+            curIdx.withSplicedNodes(parentPath, childIndex, 1, [
+              lowered.afterNode,
+            ])
           );
+          if (
+            isElementNode(prevNode) &&
+            prevNode.children.length !== lowered.afterNode.children.length &&
+            lowered.afterNode.children.some(isElementNode)
+          ) {
+            refreshDescendantIds(
+              lowered.root,
+              lowered.afterNode,
+              lowered.nodePath
+            );
+          }
         } else {
           allSparse = false;
           break;
@@ -1441,6 +1618,10 @@ export const lowerV4Steps = (
           prev ? prev.compose(lowered.change) : lowered.change
         );
         const curIdx = getWorkingIndex(lowered.root);
+        const prevNode =
+          lowered.afterNode && lowered.nodePath && lowered.nodePath.length > 0
+            ? curIdx.node(lowered.nodePath)
+            : null;
         const nextIdx =
           lowered.afterNode && lowered.nodePath && lowered.nodePath.length > 0
             ? curIdx.withSplicedNodes(
@@ -1452,7 +1633,14 @@ export const lowerV4Steps = (
             : lowered.change.apply(curIdx);
 
         workingIndexes.set(lowered.root, nextIdx);
-        if (!isInPlaceSparseStep(step)) {
+        const shiftedInlineChildren =
+          lowered.afterNode !== undefined &&
+          prevNode !== null &&
+          isElementNode(prevNode) &&
+          prevNode.children.length !== lowered.afterNode.children.length &&
+          lowered.afterNode.children.some(isElementNode);
+
+        if (!isInPlaceSparseStep(step) || shiftedInlineChildren) {
           if (nextIdx.size > 256) {
             allComposed = false;
             break;

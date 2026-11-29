@@ -407,6 +407,8 @@ const isKeyedJoin = (mark: AuthoredMark): mark is KeyedJoin =>
 const isFollower = (mark: AuthoredMark): mark is Follower =>
   (mark.kind === 'insert' || mark.kind === 'split') && mark.cut === undefined;
 
+const EMPTY_LINKS: ReadonlySet<string> = new Set();
+
 const withoutLinkOutsideCopy = (
   mark: AuthoredMark,
   copied: ReadonlySet<string>
@@ -885,6 +887,104 @@ const rebaseProperties = (
   }
 
   return { afterMap: map, groups };
+};
+
+const isCloseTextAndElement = (tokens: readonly JsonToken[]) => {
+  const penult = tokens.at(-2);
+  const last = tokens.at(-1);
+
+  return (
+    penult?.kind === 'close' &&
+    penult.nodeKind === 'text' &&
+    last?.kind === 'close' &&
+    last.nodeKind === 'element'
+  );
+};
+
+const splitTailPasteBeforeJoin = (
+  step: RootChange,
+  index: DocumentIndex,
+  isLiveJoin: (mark: AuthoredMark) => boolean
+): RootChange => {
+  const pairs = step.data.length;
+
+  if (pairs < 3) return step;
+
+  let changed = false;
+  const sections: number[] = [];
+  const data: SectionData[] = [];
+  const push = (length: number, added: number, entry: SectionData) => {
+    if (length === 0 && added < 0) return;
+    if (added === -1 && sections.length >= 2 && sections.at(-1) === -1) {
+      sections[sections.length - 2] += length;
+      return;
+    }
+    sections.push(length, added);
+    data.push(entry);
+  };
+
+  let position = 0;
+
+  for (let pair = 0; pair < pairs; pair += 1) {
+    const len1 = step.sections[pair * 2];
+    const add1 = step.sections[pair * 2 + 1];
+    const data1 = step.data[pair];
+
+    if (
+      pair + 2 < pairs &&
+      add1 >= 0 &&
+      data1 instanceof PreparedTokenSlice &&
+      data1.length > 0 &&
+      step.sections[(pair + 1) * 2 + 1] === -1 &&
+      step.sections[(pair + 2) * 2] === 0 &&
+      step.sections[(pair + 2) * 2 + 1] > 0 &&
+      step.data[pair + 2] instanceof PreparedTokenSlice
+    ) {
+      const len2 = step.sections[(pair + 1) * 2];
+      const slice3 = step.data[pair + 2] as PreparedTokenSlice;
+      const to1 = position + len1;
+      const to2 = to1 + len2;
+      const first3 = slice3.tokens[0];
+      const next = index.nodeStartingAt(to2);
+
+      if (
+        len2 <= 2 &&
+        to2 >= 2 &&
+        position <= to2 - 2 &&
+        first3?.kind === 'open' &&
+        first3.nodeKind === 'element' &&
+        isCloseTextAndElement(slice3.tokens) &&
+        isCloseTextAndElement(index.slice(to2 - 2, to2).tokens) &&
+        next?.kind === 'element' &&
+        isTextBlock(index.node(next.path)) &&
+        readAuthoredMarks(index.node(next.path)).some(isLiveJoin)
+      ) {
+        const combined = [
+          ...data1.tokens,
+          ...index.slice(to1, to2).tokens,
+          ...slice3.tokens,
+        ];
+
+        if (isCloseTextAndElement(combined)) {
+          const splitSlice = PreparedTokenSlice.fromTokens(
+            combined.slice(0, -2)
+          );
+
+          push(to2 - 2 - position, splitSlice.length, splitSlice);
+          push(2, -1, null);
+          changed = true;
+          position = to2;
+          pair += 2;
+          continue;
+        }
+      }
+    }
+
+    push(len1, add1, data1);
+    position += len1;
+  }
+
+  return changed ? RootChange.fromSections(sections, data) : step;
 };
 
 /**
@@ -1622,6 +1722,31 @@ const lowerAcrossBreaks = (
   const lineAt = (at: number, assoc: -1 | 1) =>
     lineAround(index, at, assoc, isInline);
 
+  const isBalancedWholeBlocks = (at: number, slice: PreparedTokenSlice) => {
+    if (slice.length === 0 || !index.childBoundaryAt(at)) return false;
+
+    let depth = 0;
+
+    for (const token of slice.tokens) {
+      if (token.kind === 'open') {
+        if (
+          depth === 0 &&
+          (token.nodeKind !== 'element' || isInline(token.props))
+        ) {
+          return false;
+        }
+        depth += 1;
+      } else if (token.kind === 'close') {
+        depth -= 1;
+        if (depth < 0) return false;
+      } else if (depth === 0) {
+        return false;
+      }
+    }
+
+    return depth === 0;
+  };
+
   for (const { from, to, added, data } of sections.reverse()) {
     const hits = edges.filter(crossing(from, to));
     const inserted =
@@ -1629,7 +1754,10 @@ const lowerAcrossBreaks = (
 
     if (
       hits.length === 0 ||
-      (from === to && inserted.tokens.every((token) => token.kind === 'text'))
+      (from === to &&
+        (inserted.tokens.every((token) => token.kind === 'text') ||
+          (hits.every((edge) => edge.before + 4 < edge.after) &&
+            isBalancedWholeBlocks(from, inserted))))
     ) {
       emit(from, to, added, data);
       continue;
@@ -2315,6 +2443,19 @@ const recordSteps = (
                 ? landing.place
                 : mapped(position, assoc, caret)
           : mapped;
+        const stepToRebase =
+          !properties &&
+          !fold.frameIndex &&
+          !fold.created &&
+          step.origin !== 'migration' &&
+          step.origin !== 'move' &&
+          sub.role === null
+            ? splitTailPasteBeforeJoin(
+                sub.change,
+                fold.index,
+                (mark) => mark.kind === 'join' && !isJoinAside(facts, mark)
+              )
+            : sub.change;
         const { afterMap, groups } = properties
           ? rebaseProperties(
               sub.change,
@@ -2322,7 +2463,7 @@ const recordSteps = (
               fold.frameIndex ?? getDefined(step.indexedBefore.get(root)),
               fold.index
             )
-          : rebase(sub.change, plainToReview, fold.index.length);
+          : rebase(stepToRebase, plainToReview, fold.index.length);
         let recorded: RootChange;
         let mapRecorded: PosMap = identity;
         let copies: readonly MovedCopy[] = [];
@@ -2937,11 +3078,21 @@ class RootRecorder {
   ) {
     this.copies.push({ at, from, offset: 0, stored: true, to });
 
-    return tokens.map((token) =>
-      token.kind === 'open'
-        ? openToken(token.nodeKind, withoutSpares(token.props))
-        : token
-    );
+    return tokens.map((token) => {
+      if (token.kind !== 'open') return token;
+
+      const props = withoutSpares(token.props);
+      const marks = this.marks(props);
+      const stripped = marks.map((each) =>
+        withoutLinkOutsideCopy(each, EMPTY_LINKS)
+      );
+      const changed = stripped.some((mark, index) => mark !== marks[index]);
+
+      return openToken(
+        token.nodeKind,
+        changed ? this.withMarks(props, stripped) : props
+      );
+    });
   }
 
   private readonly isLiveJoin = (mark: AuthoredMark) =>
@@ -3818,7 +3969,16 @@ class RootRecorder {
       (this.options.frameIndex
         ? previous !== undefined ||
           (frameAt > 0 &&
-            this.options.plainToReview(frameAt - 1, -1, false) === at - 1)
+            this.options.plainToReview(frameAt - 1, -1, false) === at - 1) ||
+          (after !== undefined &&
+            this.marks(propsOf(after)).some((mark) => {
+              const link = followsOf(mark);
+
+              return (
+                link !== undefined &&
+                incarnationOfLink(link) === incarnationOfLink(carried)
+              );
+            }))
         : after !== undefined &&
           this.marks(propsOf(after)).some((mark) => {
             const link = followsOf(mark);
@@ -4295,18 +4455,63 @@ class RootRecorder {
     const startContext = this.contextAt(from);
     const landing = this.options.moveRole === 'landing';
 
+    const deleteIncarnations = (
+      tokens: readonly JsonToken[],
+      nodeKind?: 'element' | 'text'
+    ) =>
+      new Set(
+        tokens.flatMap((token) =>
+          token.kind === 'open' &&
+          (nodeKind === undefined || token.nodeKind === nodeKind)
+            ? this.marks(token.props)
+                .filter((mark) => mark.kind === 'delete')
+                .map(incarnationOf)
+            : []
+        )
+      );
+    const insertedTextDeletes = deleteIncarnations(inserted.tokens, 'text');
+    const removedTextDeletes =
+      from < to
+        ? deleteIncarnations(this.index.slice(from, to).tokens, 'text')
+        : new Set<string>();
+    // A whole-block replacement that copies a struck block's shell while
+    // replacing its struck text with live text does not move that deletion;
+    // keep the original struck block intact and drop the copied shell deletion.
+    const shellOnlyDeletes = new Set(
+      [...deleteIncarnations(inserted.tokens, 'element')].filter(
+        (inc) => removedTextDeletes.has(inc) && !insertedTextDeletes.has(inc)
+      )
+    );
     // Pending deletions the write puts back, as a replace that moves struck
     // content does, so its source is struck over them and every decision
     // keeps one copy.
     const reinserted = new Set(
-      inserted.tokens.flatMap((token) =>
-        token.kind === 'open'
-          ? this.marks(token.props)
-              .filter((mark) => mark.kind === 'delete')
-              .map(incarnationOf)
-          : []
+      [...deleteIncarnations(inserted.tokens)].filter(
+        (inc) => !shellOnlyDeletes.has(inc)
       )
     );
+    const effectiveInserted =
+      shellOnlyDeletes.size === 0
+        ? inserted
+        : PreparedTokenSlice.fromTokens(
+            inserted.tokens.map((token) => {
+              if (token.kind !== 'open' || token.nodeKind !== 'element') {
+                return token;
+              }
+              const marks = this.marks(token.props);
+              const kept = marks.filter(
+                (mark) =>
+                  !(
+                    mark.kind === 'delete' &&
+                    shellOnlyDeletes.has(incarnationOf(mark))
+                  )
+              );
+
+              return kept.length === marks.length
+                ? token
+                : openToken(token.nodeKind, this.withMarks(token.props, kept));
+            })
+          );
     const struck = this.strike(
       from,
       to,
@@ -4316,7 +4521,7 @@ class RootRecorder {
     );
     this.activeTextStrike = null;
 
-    if (inserted.length === 0) {
+    if (effectiveInserted.length === 0) {
       const opsBeforeKeep = this.ops.length;
 
       this.keepEmptiedLine(from, to, startContext);
@@ -4327,7 +4532,7 @@ class RootRecorder {
       at: to,
       closesWrap,
       contexts: struck.contexts,
-      inserted,
+      inserted: effectiveInserted,
       landing,
       openLeaf: struck.openLeaf,
       reopen: struck.reopen,

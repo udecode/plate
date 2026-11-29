@@ -734,6 +734,50 @@ export const isSpareEveryEditorBuilds = (
   );
 };
 
+const withoutMarksAndValuesOf = (
+  keys: ReadonlySet<string>,
+  node: Node
+): Node =>
+  typeof node.text === 'string'
+    ? Object.fromEntries(
+        Object.entries(node).filter(
+          ([key]) => key !== AUTHORED_MARKS_KEY && !keys.has(key)
+        )
+      )
+    : {
+        ...Object.fromEntries(
+          Object.entries(node).filter(
+            ([key]) => key !== AUTHORED_MARKS_KEY && !keys.has(key)
+          )
+        ),
+        children: (node.children ?? []).map((child) =>
+          withoutMarksAndValuesOf(keys, child)
+        ),
+      };
+
+export const isCompletionNodeEveryEditorBuilds = (
+  document: JsonEditorValue,
+  schema: CompiledEditorSchema,
+  site: SpareSite,
+  node: JsonNode,
+  type: string | null
+) => {
+  const keys = new Set([
+    'id',
+    ...[...sparePropertiesOf(schema)].flatMap(({ key }) =>
+      typeof key === 'string' ? [key] : []
+    ),
+  ]);
+  const want = canonicalJsonKey(withoutMarksAndValuesOf(keys, node));
+
+  return (
+    emptyCompletionAt(document, schema, site, type)?.built.some(
+      (built) =>
+        canonicalJsonKey(withoutMarksAndValuesOf(keys, built.node)) === want
+    ) ?? false
+  );
+};
+
 export const isUnreachedSpare = (
   document: JsonEditorValue,
   schema: CompiledEditorSchema,

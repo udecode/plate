@@ -522,8 +522,11 @@ const incarnationsOf = (occurrences: readonly Occurrence[]) =>
 const withVerdicts = (
   value: JsonEditorValue,
   verdicts: readonly VerdictRecord[]
-): JsonEditorValue =>
-  verdicts.length === 0 ? value : deriveValue(value, {}, putVerdicts(verdicts));
+): JsonEditorValue => {
+  if (verdicts.length === 0) return value;
+
+  return deriveValue(value, {}, putVerdicts(verdicts));
+};
 
 const insideTaken = (
   value: JsonEditorValue,
@@ -750,7 +753,8 @@ export const decide = (
   if (resolution.unplaceable) return { status: 'invalid' };
 
   const decision = token();
-  const facts = windowed && factsOf(value);
+  const beforeFacts = factsOf(value);
+  const facts = windowed ? beforeFacts : null;
   const markStaysStored = (id: string) =>
     windowed
       ? windowed.windows.some(
@@ -770,11 +774,21 @@ export const decide = (
     )
     .flatMap(([id, verdict]) =>
       [...incarnationsOf(book.occurrences(id))].map(
-        ({ at, change, inc }): VerdictRecord => ({
-          decision,
-          member: inc === undefined ? { at, change } : { at, change, inc },
-          verdict,
-        })
+        ({ at, change, inc }): VerdictRecord => {
+          const member =
+            inc === undefined ? { at, change } : { at, change, inc };
+          const incKey = incarnationOf(member);
+          const order =
+            beforeFacts.eventOf(incKey)?.lamport ??
+            beforeFacts.verdictOrderOf(incKey);
+
+          return {
+            decision,
+            member,
+            ...(order === undefined ? {} : { order }),
+            verdict,
+          };
+        }
       )
     );
   const completed = completedJoinKeys(

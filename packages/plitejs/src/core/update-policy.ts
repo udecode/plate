@@ -20,6 +20,18 @@ const HISTORY_TAG_SET = new Set<EditorUpdateTag>(HISTORY_TAGS);
  */
 export const HISTORY_BOUNDARY_TAG: EditorUpdateTag = 'history-boundary';
 
+const AUTO_HISTORY_BREAK_UPDATES = new WeakSet<object>();
+
+export const markUpdateBreaksAutomaticHistory = (
+  updateId: object | null
+): void => {
+  if (updateId) AUTO_HISTORY_BREAK_UPDATES.add(updateId);
+};
+
+export const updateBreaksAutomaticHistory = (
+  updateId: object | null
+): boolean => updateId !== null && AUTO_HISTORY_BREAK_UPDATES.has(updateId);
+
 const historyPolicyTags = {
   merge: 'history-merge',
   'new-batch': 'history-push',

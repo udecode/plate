@@ -291,9 +291,10 @@ const inkRecords = defineRuntimePlugin('inkRecords', {
       [COPIES]: {
         history: 'retain',
         namedBy: { names: copiesOf, set: MARKS },
+        suggestWritable: true,
       },
-      [DIGITIZED]: {},
-      [MARKS]: {},
+      [DIGITIZED]: { suggestWritable: true },
+      [MARKS]: { suggestWritable: true },
     },
   },
   update: ({ editor, tx }) => ({

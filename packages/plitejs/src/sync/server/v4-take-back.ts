@@ -157,6 +157,40 @@ export const v4PutEntryAt = (
   index: number
 ): PutEntry => ({ ...entries[index], later: entries.slice(index + 1) });
 
+const withoutRetainedDocumentRecords = (
+  value: JsonEditorValue,
+  recordSets: CompiledEditorSchema['recordSets']
+): JsonEditorValue => {
+  if (!value.records) return value;
+
+  let filtered:
+    | Record<string, NonNullable<JsonEditorValue['records']>[string]>
+    | undefined;
+
+  for (const [set, entries] of Object.entries(value.records)) {
+    if (recordSets.get(set)?.history === 'retain') {
+      if (!filtered) {
+        filtered = {};
+        for (const [otherSet, otherEntries] of Object.entries(value.records)) {
+          if (otherSet === set) break;
+          filtered[otherSet] = otherEntries;
+        }
+      }
+      continue;
+    }
+    if (filtered) filtered[set] = entries;
+  }
+
+  if (!filtered) return value;
+  if (Object.keys(filtered).length === 0) {
+    const { records: _records, ...rest } = value;
+
+    return rest;
+  }
+
+  return { ...value, records: filtered };
+};
+
 export const v4TakeBack = (
   entry: PutEntry,
   head: JsonEditorValue,
@@ -171,7 +205,10 @@ export const v4TakeBack = (
 
   if (
     entry.later.every(({ writer }) => writer === entry.writer) &&
-    sameDocument(head, entry.after)
+    sameDocument(
+      withoutRetainedDocumentRecords(head, schema.recordSets),
+      withoutRetainedDocumentRecords(entry.after, schema.recordSets)
+    )
   ) {
     return inverse;
   }

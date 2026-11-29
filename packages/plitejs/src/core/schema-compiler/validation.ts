@@ -589,7 +589,12 @@ export const collectSchemaKeyDiagnostics = (
         : object(declaration.records, pluginName, 'records');
 
     for (const [name, value] of Object.entries(recordSets ?? {})) {
-      check(value, ['history', 'namedBy'], pluginName, `records.${name}`);
+      check(
+        value,
+        ['history', 'namedBy', 'suggestWritable'],
+        pluginName,
+        `records.${name}`
+      );
     }
     if (declaration.contentRoots !== undefined) {
       array(declaration.contentRoots, pluginName, 'contentRoots')?.forEach(

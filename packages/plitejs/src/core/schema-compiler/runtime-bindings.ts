@@ -172,6 +172,17 @@ export const compileSchemaRecordSets = (
           `records.${name}.history`
         );
       }
+      if (
+        set.suggestWritable !== undefined &&
+        typeof set.suggestWritable !== 'boolean'
+      ) {
+        compileFailure(
+          'invalid-record-set-history',
+          `Schema record set "${name}" suggestWritable must be a boolean when set.`,
+          [source],
+          `records.${name}.suggestWritable`
+        );
+      }
       const { namedBy } = set;
 
       if (
@@ -213,6 +224,7 @@ export const compileSchemaRecordSets = (
               }),
             }
           : {}),
+        ...(set.suggestWritable ? { suggestWritable: true } : {}),
         pluginName: record.pluginName,
       });
     }
@@ -255,6 +267,7 @@ export const toStructuralRecordSets = (
           ...(set.namedBy
             ? { namedBy: Object.freeze({ set: set.namedBy.set }) }
             : {}),
+          ...(set.suggestWritable ? { suggestWritable: true } : {}),
         }),
       ])
     )
@@ -272,7 +285,12 @@ export const haveEquivalentRecordSetBindings = (
   for (const [name, currentSet] of current) {
     const existingSet = existing.get(name);
 
-    if (!existingSet || existingSet.history !== currentSet.history) {
+    if (
+      !existingSet ||
+      existingSet.history !== currentSet.history ||
+      Boolean(existingSet.suggestWritable) !==
+        Boolean(currentSet.suggestWritable)
+    ) {
       return false;
     }
     if (currentSet.namedBy === undefined) {

@@ -59,7 +59,9 @@ export const openLandingGate = ({
 }: Readonly<{
   capture: (
     commit: EditorCommit,
-    change: DocumentChange
+    change: DocumentChange,
+    before: JsonEditorValue,
+    after: JsonEditorValue
   ) => (() => void) | undefined;
   editor: AnyEditor;
   install: (prepared: PreparedLand) => boolean;
@@ -99,7 +101,7 @@ export const openLandingGate = ({
       }
       if (commit.tags.includes('collaboration')) return undefined;
 
-      return capture(commit, change);
+      return capture(commit, change, before, after);
     }
   );
 

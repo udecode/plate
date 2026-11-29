@@ -1,3 +1,12 @@
+import type {
+  ChangeClaim,
+  SyncAtHead,
+  SyncDecision,
+  SyncGrant,
+  SyncHead,
+  SyncJudgeView,
+  SyncTakeBack,
+} from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
   type DocumentChange,
@@ -8,33 +17,46 @@ import {
 import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
 import { rootsOwnedOnlyWithin } from '../../core/element-owned-root-index';
 import {
+  composeRecordOps,
   getRecordText,
   getRecordEntries,
   getValueRecords,
 } from '../../core/record-store';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { gridHoldersOf } from '../../core/survival';
-import type { SyncDecision } from '../../sync/client/decision';
-import type {
-  ChangeClaim,
-  SyncAtHead,
-  SyncGrant,
-  SyncHead,
-  SyncJudgeView,
-  SyncTakeBack,
-} from '../../sync/server/grant';
 import {
   type DecisionRequest,
   type DecisionSite,
   storedDecisionSiteOf,
 } from '../decision';
 import { rootOf } from '../ledger/roots';
-import { type FormatTag, keyTips, sameValue } from '../tree/layers';
-import { isClaim, type MarkBase } from '../tree/marks';
-import { isSpareEveryEditorBuilds, isUnreachedSpare } from '../tree/reserves';
+import {
+  type FormatTag,
+  keyTips,
+  type LayerValue,
+  sameValue,
+} from '../tree/layers';
+import {
+  AUTHORED_MARKS_KEY,
+  isClaim,
+  type MarkBase,
+  readAuthoredMarks,
+} from '../tree/marks';
+import {
+  isCompletionNodeEveryEditorBuilds,
+  isSpareEveryEditorBuilds,
+  isUnreachedSpare,
+} from '../tree/reserves';
 import { editingChangeOf, isEditingChange } from './editing';
 import { claimsOf, factsOf, type ReviewFacts } from './facts';
-import { incarnationOf, parseVerdict, VERDICTS } from './records';
+import {
+  type EventRecord,
+  eventRecordOf,
+  incarnationOf,
+  parseVerdict,
+  putEvents,
+  VERDICTS,
+} from './records';
 import {
   claimBasesIn,
   contentMembersOf,
@@ -102,12 +124,50 @@ type TakenGridParts = Readonly<{
   spans: readonly Span[];
 }>;
 
+type CompletionFills = Readonly<{
+  carriers: ReadonlySet<string>;
+  inserts: ReadonlySet<string>;
+}>;
+
+type RekeyedJoinCopies = Readonly<{
+  carriers: ReadonlySet<string>;
+  claims: ReadonlySet<string>;
+}>;
+
+type ShiftedCutEnds = Readonly<{
+  born: ReadonlySet<string>;
+  released: ReadonlySet<string>;
+}>;
+
+const carrierKey = ({ at, node, root }: Carrier) => `${root}:${node}:${at}`;
+
+const NO_COMPLETION_FILLS: CompletionFills = {
+  carriers: new Set(),
+  inserts: new Set(),
+};
+
+const NO_REKEYED_JOIN_COPIES: RekeyedJoinCopies = {
+  carriers: new Set(),
+  claims: new Set(),
+};
+
+const NO_SHIFTED_CUT_ENDS: ShiftedCutEnds = {
+  born: new Set(),
+  released: new Set(),
+};
+
 type Judge = Readonly<{
+  completionFills: () => CompletionFills;
   spareEveryEditorBuilds: (write: WriteOf<'reserve'>) => boolean;
   cutHalves: () => ReadonlySet<string>;
   grant: SyncGrant;
   head: ReviewFacts;
   headCutHalves: () => ReadonlySet<string>;
+  promotesChildDeletion: (write: WriteOf<'claimed'>) => boolean;
+  rekeyedJoinCopies: () => RekeyedJoinCopies;
+  schema: CompiledEditorSchema;
+  separatesForeignCut: (write: WriteOf<'born'>) => boolean;
+  shiftedCutEnds: () => ShiftedCutEnds;
   takenGridParts: () => TakenGridParts;
   unreachedSpare: (write: WriteOf<'reserve'>) => boolean;
   writes: AuthoredWrites;
@@ -168,6 +228,76 @@ const formatsOn = (claims: readonly Claim[], key: string) =>
   claims.filter(
     (claim): claim is FormatTag => claim.kind === 'format' && claim.key === key
   );
+
+const AS_KEY = `${AUTHORED_MARKS_KEY}:as`;
+
+const asValuesOf = (value: unknown): Readonly<Record<string, LayerValue>> =>
+  value &&
+  typeof value === 'object' &&
+  'kind' in value &&
+  (value as { kind?: unknown }).kind === 'as' &&
+  'values' in value &&
+  typeof (value as { values?: unknown }).values === 'object' &&
+  (value as { values?: unknown }).values !== null
+    ? (value as { values: Record<string, LayerValue> }).values
+    : {};
+
+const isUniqueAsRelocation = (
+  key: SetKey,
+  write: WriteOf<'set'>,
+  judge: Judge
+) => {
+  if (write.carrier.node !== 'element') return false;
+  if (!write.under.some((claim) => isOwnPending(claim, judge))) return false;
+
+  const asWrite = write.keys.find((entry) => entry.key === AS_KEY);
+
+  if (!asWrite) return false;
+
+  const beforeAs = asValuesOf(asWrite.before);
+  const afterAs = asValuesOf(asWrite.after);
+  const isUniqueProp = (prop: string) =>
+    prop === 'id' ||
+    [...judge.schema.properties.byId.values()].some(
+      (compiled) =>
+        compiled.placement === 'element' &&
+        compiled.key === prop &&
+        compiled.lifecycle.unique
+    );
+
+  if (key.key === AS_KEY) {
+    const props = new Set([...Object.keys(beforeAs), ...Object.keys(afterAs)]);
+
+    return [...props].every((prop) => {
+      if (sameValue(beforeAs[prop], afterAs[prop])) return true;
+      if (!isUniqueProp(prop)) return false;
+
+      const propWrite = write.keys.find((entry) => entry.key === prop);
+
+      if (!propWrite) return false;
+
+      if (beforeAs[prop] === undefined && afterAs[prop] !== undefined) {
+        return sameValue(afterAs[prop], propWrite.before);
+      }
+      if (beforeAs[prop] !== undefined && afterAs[prop] === undefined) {
+        return sameValue(beforeAs[prop], propWrite.after);
+      }
+
+      return false;
+    });
+  }
+
+  if (!isUniqueProp(key.key)) return false;
+
+  return (
+    (beforeAs[key.key] === undefined &&
+      afterAs[key.key] !== undefined &&
+      sameValue(afterAs[key.key], key.before)) ||
+    (beforeAs[key.key] !== undefined &&
+      afterAs[key.key] === undefined &&
+      sameValue(beforeAs[key.key], key.after))
+  );
+};
 
 const endsAtOwnTopWrite = (
   { after, key }: SetKey,
@@ -304,28 +434,202 @@ const STRUCTURE_KINDS: ReadonlySet<Claim['kind']> = new Set([
   'wrap',
 ]);
 
+const sameOrJoinedClaim = (headClaim: Claim, resultClaim: Claim) =>
+  claimKeyOf(headClaim) === claimKeyOf(resultClaim) ||
+  (headClaim.kind === 'join' &&
+    resultClaim.kind === 'joined' &&
+    headClaim.at === resultClaim.at &&
+    headClaim.author === resultClaim.author &&
+    headClaim.change === resultClaim.change &&
+    headClaim.inc === resultClaim.inc &&
+    headClaim.key === resultClaim.key);
+
+const transfersJoinedToTaker = (
+  { carrier, claim }: WriteOf<'claimed'>,
+  { writes }: Judge
+) =>
+  claim.kind === 'joined' &&
+  carrier.node === 'element' &&
+  writes.writes.some(
+    (write) =>
+      write.kind === 'removed' &&
+      write.carrier.node === 'element' &&
+      takes(write, carrier) &&
+      write.under.some((each) => sameOrJoinedClaim(each, claim))
+  );
+
+const mintsJoinedForTaker = (claim: Claim, judge: Judge) => {
+  if (claim.kind !== 'joined') return false;
+
+  const key = claimKeyOf(claim);
+  let transferred = false;
+
+  for (const write of judge.writes.writes) {
+    if (write.kind === 'claimed' && claimKeyOf(write.claim) === key) {
+      if (!transfersJoinedToTaker(write, judge)) return false;
+      transferred = true;
+    } else if (
+      write.kind === 'born' &&
+      write.unheld.some((each) => claimKeyOf(each) === key)
+    ) {
+      return false;
+    }
+  }
+
+  return transferred;
+};
+
+const isRekeyedJoinCopyClaim = (
+  carrier: Carrier,
+  claim: Claim,
+  judge: Judge
+) => {
+  if (claim.kind !== 'join' && claim.kind !== 'joined') return false;
+
+  const copies = judge.rekeyedJoinCopies();
+
+  return (
+    copies.carriers.has(carrierKey(carrier)) &&
+    copies.claims.has(claimKeyOf(claim))
+  );
+};
+
+const isCompletionFillClaim = (
+  carrier: Carrier,
+  claim: Claim,
+  judge: Judge
+) => {
+  if (claim.kind !== 'insert') return false;
+
+  const fills = judge.completionFills();
+
+  return (
+    fills.carriers.has(carrierKey(carrier)) &&
+    fills.inserts.has(claimKeyOf(claim))
+  );
+};
+
+const isShiftedCutEndBorn = (carrier: Carrier, claim: Claim, judge: Judge) =>
+  claim.kind === 'split' &&
+  claim.cut !== undefined &&
+  claim.side === 'end' &&
+  judge
+    .shiftedCutEnds()
+    .born.has(`${carrierKey(carrier)}:${claimKeyOf(claim)}`);
+
+const isShiftedCutEndReleased = (
+  carrier: Carrier,
+  claim: Claim,
+  judge: Judge
+) =>
+  claim.kind === 'split' &&
+  claim.cut !== undefined &&
+  claim.side === 'end' &&
+  judge
+    .shiftedCutEnds()
+    .released.has(`${carrierKey(carrier)}:${claimKeyOf(claim)}`);
+
+const bornUnheldCovered = (
+  { carrier, unheld }: WriteOf<'born'>,
+  judge: Judge
+) =>
+  unheld.every(
+    (claim) =>
+      isOwn(claim, judge) ||
+      isCompletionFillClaim(carrier, claim, judge) ||
+      isRekeyedJoinCopyClaim(carrier, claim, judge) ||
+      isShiftedCutEndBorn(carrier, claim, judge)
+  );
+
+const eventWriteCovered = (write: WriteOf<'event'>, judge: Judge) => {
+  if (write.op === 'drop') return false;
+
+  const { record } = write;
+
+  if (record.author !== judge.grant.actor) return false;
+  if (
+    isEditingChange(record.member.change) &&
+    record.member.change !== editingChangeOf(judge.grant.actor)
+  ) {
+    return false;
+  }
+  if (record.vv[record.scope] !== record.clock) return false;
+  if (record.clock <= judge.head.maxClockOf(record.scope)) return false;
+  for (const existing of judge.head.allEvents().values()) {
+    if (existing.scope === record.scope && existing.author !== record.author) {
+      return false;
+    }
+  }
+  for (const [seenScope, seenClock] of Object.entries(record.vv)) {
+    if (
+      seenScope !== record.scope &&
+      seenClock > judge.head.maxClockOf(seenScope)
+    ) {
+      return false;
+    }
+  }
+
+  const expectedLamport =
+    1 + judge.head.maxLamportForVv(record.vv, record.scope, record.clock);
+
+  if (record.lamport < expectedLamport) return false;
+
+  return judge.writes.claims.some(
+    (claim) =>
+      claim.author === record.author && incarnationOf(claim) === record.id
+  );
+};
+
+const externalRecordSuggestWritable = (
+  write: WriteOf<'external-record'>,
+  judge: Judge
+) => judge.schema.recordSets.get(write.set)?.suggestWritable === true;
+
 const RULES: { [K in OrdinaryKind]: Rule<K> } = {
   born: {
-    editing: ({ unheld }, judge) =>
-      unheld.every((claim) => isOwn(claim, judge)),
+    editing: (write, judge) =>
+      bornUnheldCovered(write, judge) && !judge.separatesForeignCut(write),
     own: (write, judge) =>
       underOwnStructure(write, judge) &&
-      write.unheld.every((claim) => isOwn(claim, judge)),
+      bornUnheldCovered(write, judge) &&
+      !judge.separatesForeignCut(write),
   },
   claimed: {
-    editing: ({ claim, was }, judge) =>
-      isOwn(claim, judge) && underNoForeignDeletion(was, judge),
+    editing: (write, judge) =>
+      (isOwn(write.claim, judge) ||
+        transfersJoinedToTaker(write, judge) ||
+        judge.promotesChildDeletion(write)) &&
+      underNoForeignDeletion(write.was, judge),
     own: ({ claim, was }, judge) =>
       isOwnPending(claim, judge) &&
       (claim.kind !== 'insert' || underOwnInsertion(was, judge)),
   },
   end: { editing: endPlaced, own: endPlaced },
+  event: {
+    editing: (write, judge) =>
+      eventWriteCovered(write, judge) &&
+      write.op === 'put' &&
+      isEditingChange(write.record.member.change),
+    own: (write, judge) =>
+      eventWriteCovered(write, judge) &&
+      write.op === 'put' &&
+      !isEditingChange(write.record.member.change),
+  },
+  'external-record': {
+    editing: () => true,
+    own: externalRecordSuggestWritable,
+  },
   context: {
     editing: NEVER,
     own: (write, judge) =>
       write.op === 'put' &&
       (write.carried ||
         (write.minted && isOwn(write.record.member, judge)) ||
+        judge
+          .completionFills()
+          .inserts.has(
+            claimKeyOf({ ...write.record.member, kind: 'insert' })
+          ) ||
         judge.head.hasVerdict(incarnationOf(write.record.member))),
   },
   landed: {
@@ -350,25 +654,49 @@ const RULES: { [K in OrdinaryKind]: Rule<K> } = {
   },
   minted: {
     editing: ({ claim }, judge) =>
-      isOwn(claim, judge) &&
-      claim.change === editingChangeOf(judge.grant.actor),
-    own: ({ claim }, judge) => isOwnPending(claim, judge),
+      (isOwn(claim, judge) &&
+        claim.change === editingChangeOf(judge.grant.actor)) ||
+      (claim.kind === 'insert' &&
+        judge.completionFills().inserts.has(claimKeyOf(claim))) ||
+      mintsJoinedForTaker(claim, judge),
+    own: ({ claim }, judge) =>
+      (isOwnPending(claim, judge) &&
+        claim.kind !== 'joined' &&
+        (claim.kind !== 'split' ||
+          claim.cut === undefined ||
+          claim.side !== 'end' ||
+          judge.writes.writes.some(
+            (other) =>
+              other.kind === 'minted' &&
+              other.claim.kind === 'split' &&
+              other.claim.cut === claim.cut &&
+              other.claim.side === 'start' &&
+              other.claim.author === claim.author &&
+              incarnationOf(other.claim) === incarnationOf(claim)
+          ))) ||
+      (claim.kind === 'insert' &&
+        judge.completionFills().inserts.has(claimKeyOf(claim))) ||
+      judge.rekeyedJoinCopies().claims.has(claimKeyOf(claim)),
   },
   released: {
-    editing: NEVER,
+    editing: (write, judge) =>
+      !('value' in write) &&
+      isShiftedCutEndReleased(write.carrier, write.claim, judge),
     own: (write, judge) =>
       'value' in write
         ? isEditingChange(write.claim.change) &&
           isOwn(write.claim, judge) &&
           sameValue(write.claim.before, write.value.after)
-        : isOwn(write.claim, judge) &&
-          (WITHDRAWAL_KEEPS.has(write.claim.kind) ||
-            joinsOtherHalfOfCut(write, judge)),
+        : (isOwn(write.claim, judge) &&
+            (WITHDRAWAL_KEEPS.has(write.claim.kind) ||
+              joinsOtherHalfOfCut(write, judge))) ||
+          isShiftedCutEndReleased(write.carrier, write.claim, judge),
   },
   removed: {
     editing: (write, judge) =>
       otherCutsCanRejoin(write, judge) &&
       (underNoForeignDeletion(write.under, judge) ||
+        (write.carrier.node === 'element' && !write.whole) ||
         insideTakenGridPart(write.carrier, judge.takenGridParts())),
     own: (write, judge) =>
       otherCutsCanRejoin(write, judge) && underOwnStructure(write, judge),
@@ -401,8 +729,12 @@ const RULES: { [K in OrdinaryKind]: Rule<K> } = {
       write.keys.every((key) =>
         stacksOrReleasesOwnEditingTag(key, write, judge)
       ),
-    own: ({ keys, under }, judge) =>
-      keys.every((key) => endsAtOwnTopWrite(key, under, judge)),
+    own: (write, judge) =>
+      write.keys.every(
+        (key) =>
+          endsAtOwnTopWrite(key, write.under, judge) ||
+          isUniqueAsRelocation(key, write, judge)
+      ),
   },
 };
 
@@ -421,6 +753,9 @@ const isCovered = <K extends OrdinaryKind>(
 
 const putBaseOf = (write: AuthoredWrite) => {
   if (write.kind === 'minted') return write.claim;
+  if (write.kind === 'event' && write.op === 'put') {
+    return { ...write.record.member, author: write.record.author };
+  }
   if (write.kind === 'reserve' && write.op === 'put') return write.base;
   if (write.kind === 'context' && write.op === 'put') {
     return write.record.member;
@@ -776,48 +1111,12 @@ const validateResidualProposal = (
     change: residualChange,
   };
   const writes = authoredWritesOf(proposalStep);
-  let cutHalves: ReadonlySet<string> | undefined;
-  let headCutHalves: ReadonlySet<string> | undefined;
-  let takenGridParts: TakenGridParts | undefined;
   const proposalGrant: SyncGrant = {
     access: 'suggest',
     actor: grant.actor,
     decide: false,
   };
-  const judge: Judge = {
-    spareEveryEditorBuilds: ({ site, spare }) =>
-      isSpareEveryEditorBuilds(
-        after,
-        schema,
-        site.kind === 'root' ? { path: [], root: site.root } : site,
-        spare
-      ),
-    unreachedSpare: ({ site, spare }) =>
-      isUnreachedSpare(
-        after,
-        schema,
-        site.kind === 'root' ? { path: [], root: site.root } : site,
-        spare.type
-      ),
-    cutHalves: () => {
-      cutHalves ??= cutHalvesIn(after);
-
-      return cutHalves;
-    },
-    grant: proposalGrant,
-    head: factsOf(mid),
-    headCutHalves: () => {
-      headCutHalves ??= cutHalvesIn(mid);
-
-      return headCutHalves;
-    },
-    takenGridParts: () => {
-      takenGridParts ??= gridPartsTakenWhole(proposalStep, judge, schema);
-
-      return takenGridParts;
-    },
-    writes,
-  };
+  const judge = createJudge(proposalStep, proposalGrant, schema, writes);
 
   return firstUncovered(writes, judge) ?? null;
 };
@@ -878,17 +1177,525 @@ const isCompoundWithdrawalProposal = (
   );
 };
 
-const ordinaryCover = (
+const textOfNode = (node: JsonNode): string =>
+  typeof node.text === 'string'
+    ? node.text
+    : (node.children ?? []).map(textOfNode).join('');
+
+const nonEmptyTextLeavesOf = (node: JsonNode): readonly JsonNode[] =>
+  typeof node.text === 'string'
+    ? node.text.length > 0
+      ? [node]
+      : []
+    : (node.children ?? []).flatMap(nonEmptyTextLeavesOf);
+
+const restingIncarnationsAt = (
+  children: readonly JsonNode[],
+  host: JsonNode | null,
+  judge: Judge
+): ReadonlySet<string> => {
+  const resting = new Set<string>();
+  const add = (mark: MarkBase) => {
+    const inc = incarnationOf(mark);
+
+    if (
+      !isOwn(mark, judge) &&
+      !isEditingChange(mark.change) &&
+      !judge.head.hasVerdict(inc)
+    ) {
+      resting.add(inc);
+    }
+  };
+
+  if (host) {
+    for (const mark of readAuthoredMarks(host)) {
+      if (mark.kind === 'format' && mark.key === 'type') add(mark);
+    }
+  }
+  const scan = (level: readonly JsonNode[]) => {
+    for (const child of level) {
+      const marks = readAuthoredMarks(child);
+
+      for (const mark of marks) {
+        if (
+          mark.kind === 'delete' ||
+          mark.kind === 'join' ||
+          mark.kind === 'unwrap'
+        ) {
+          add(mark);
+        }
+      }
+      if (marks.some((mark) => mark.kind === 'unwrap') && child.children) {
+        scan(child.children);
+      }
+    }
+  };
+
+  scan(children);
+
+  return resting;
+};
+
+const completionFillsOf = (
+  step: AuthoredStep,
+  judge: Judge,
+  schema: CompiledEditorSchema
+): CompletionFills => {
+  const bornWrites = judge.writes.writes.filter(
+    (write): write is WriteOf<'born'> => write.kind === 'born'
+  );
+  const candidateCarriers = new Set<string>();
+  const candidateInserts = new Set<string>();
+
+  for (const write of bornWrites) {
+    if (write.carrier.node !== 'element') continue;
+
+    const foreignInserts = write.unheld.filter(
+      (claim) => claim.kind === 'insert' && !isOwn(claim, judge)
+    );
+
+    if (foreignInserts.length === 0) continue;
+
+    const afterIndex = rootOf(step.after, write.carrier.root);
+    const entry = afterIndex.nodeStartingAt(write.carrier.at);
+
+    if (!entry) continue;
+
+    const node = afterIndex.node(entry.path);
+
+    if (textOfNode(node).length > 0) continue;
+
+    const parentPath = entry.path.slice(0, -1);
+    const parentNode =
+      parentPath.length === 0 ? null : afterIndex.node(parentPath);
+    const parentType =
+      parentNode && typeof parentNode.type === 'string'
+        ? parentNode.type
+        : null;
+    const site = { path: parentPath, root: write.carrier.root };
+
+    if (
+      !isCompletionNodeEveryEditorBuilds(
+        step.after,
+        schema,
+        site,
+        node,
+        parentType
+      )
+    ) {
+      continue;
+    }
+
+    const siteChildren =
+      parentNode?.children ??
+      (write.carrier.root === 'main'
+        ? step.after.children
+        : (step.after.roots?.[write.carrier.root] ?? []));
+    const resting = restingIncarnationsAt(siteChildren, parentNode, judge);
+
+    if (!foreignInserts.every((claim) => resting.has(incarnationOf(claim)))) {
+      continue;
+    }
+
+    candidateCarriers.add(carrierKey(write.carrier));
+    for (const desc of afterIndex.nodeRangesTouching(entry.from, entry.to)) {
+      if (desc.from > entry.from && desc.to <= entry.to) {
+        candidateCarriers.add(
+          carrierKey({
+            at: desc.from,
+            node: desc.kind,
+            root: write.carrier.root,
+          })
+        );
+      }
+    }
+    for (const claim of foreignInserts) {
+      candidateInserts.add(claimKeyOf(claim));
+    }
+  }
+
+  if (candidateInserts.size === 0) return NO_COMPLETION_FILLS;
+
+  for (const write of judge.writes.writes) {
+    if (
+      write.kind === 'born' &&
+      !candidateCarriers.has(carrierKey(write.carrier))
+    ) {
+      for (const claim of write.unheld) {
+        candidateInserts.delete(claimKeyOf(claim));
+      }
+    } else if (write.kind === 'claimed') {
+      candidateInserts.delete(claimKeyOf(write.claim));
+    }
+  }
+
+  return candidateInserts.size === 0
+    ? NO_COMPLETION_FILLS
+    : { carriers: candidateCarriers, inserts: candidateInserts };
+};
+
+const holdsCutStart = (
+  node: JsonNode,
+  author: string,
+  incarnation: string,
+  cut: string
+): boolean =>
+  readAuthoredMarks(node).some(
+    (mark) =>
+      mark.kind === 'split' &&
+      mark.cut === cut &&
+      mark.side === 'start' &&
+      mark.author === author &&
+      incarnationOf(mark) === incarnation
+  ) ||
+  (node.children ?? []).some((child) =>
+    holdsCutStart(child, author, incarnation, cut)
+  );
+
+const shiftedCutEndsOf = (step: AuthoredStep, judge: Judge): ShiftedCutEnds => {
+  const released = new Set<string>();
+  const born = new Set<string>();
+  const cutHalves = judge.cutHalves();
+
+  for (const write of judge.writes.writes) {
+    if (
+      write.kind !== 'released' ||
+      'value' in write ||
+      write.carrier.node !== 'element' ||
+      write.claim.kind !== 'split' ||
+      write.claim.cut === undefined ||
+      write.claim.side !== 'end'
+    ) {
+      continue;
+    }
+
+    const halfKey = halfKeyOf(write.claim);
+
+    if (halfKey === null || !cutHalves.has(halfKey)) continue;
+
+    const claimKey = claimKeyOf(write.claim);
+    const releaseCount = judge.writes.writes.filter(
+      (other) =>
+        other.kind === 'released' &&
+        !('value' in other) &&
+        claimKeyOf(other.claim) === claimKey
+    ).length;
+
+    if (releaseCount !== 1) continue;
+
+    const afterIndex = rootOf(step.after, write.carrier.root);
+    const releasedEntry = afterIndex.nodeStartingAt(write.carrier.at);
+
+    if (!releasedEntry) continue;
+
+    const releasedType = afterIndex.node(releasedEntry.path).type;
+    const match = judge.writes.writes.find(
+      (other): other is WriteOf<'born'> =>
+        other.kind === 'born' &&
+        other.carrier.node === 'element' &&
+        other.carrier.root === write.carrier.root &&
+        other.under.some((claim) => claimKeyOf(claim) === claimKey)
+    );
+
+    if (!match) continue;
+
+    const bornEntry = afterIndex.nodeStartingAt(match.carrier.at);
+
+    if (
+      !bornEntry ||
+      bornEntry.from <= releasedEntry.from ||
+      afterIndex.node(bornEntry.path).type !== releasedType
+    ) {
+      continue;
+    }
+
+    const blockPath = bornEntry.path.slice(0, -1);
+
+    if (blockPath.length === 0) continue;
+
+    const parentPath = blockPath.slice(0, -1);
+    const siblings =
+      parentPath.length === 0
+        ? write.carrier.root === 'main'
+          ? step.after.children
+          : (step.after.roots?.[write.carrier.root] ?? [])
+        : (afterIndex.node(parentPath).children ?? []);
+    const nextBlock = siblings[(blockPath.at(-1) ?? -1) + 1];
+
+    if (
+      !nextBlock ||
+      !holdsCutStart(
+        nextBlock,
+        write.claim.author,
+        incarnationOf(write.claim),
+        write.claim.cut
+      )
+    ) {
+      continue;
+    }
+
+    released.add(`${carrierKey(write.carrier)}:${claimKey}`);
+    born.add(`${carrierKey(match.carrier)}:${claimKey}`);
+  }
+
+  return released.size === 0 ? NO_SHIFTED_CUT_ENDS : { born, released };
+};
+
+const foreignCutEndsIn = (
+  node: JsonNode,
+  judge: Judge
+): Array<
+  Readonly<{
+    author: string;
+    cut: string;
+    incarnation: string;
+    type: unknown;
+  }>
+> => [
+  ...readAuthoredMarks(node).flatMap((mark) =>
+    mark.kind === 'split' &&
+    mark.cut !== undefined &&
+    mark.side === 'end' &&
+    !isOwn(mark, judge)
+      ? [
+          {
+            author: mark.author,
+            cut: mark.cut,
+            incarnation: incarnationOf(mark),
+            type: node.type,
+          },
+        ]
+      : []
+  ),
+  ...(node.children ?? []).flatMap((child) => foreignCutEndsIn(child, judge)),
+];
+
+const holdsElementOfType = (node: JsonNode, type: unknown): boolean =>
+  (node.children ?? []).some(
+    (child) => child.type === type || holdsElementOfType(child, type)
+  );
+
+const separatesForeignCutOf = (
+  step: AuthoredStep,
+  write: WriteOf<'born'>,
+  judge: Judge
+): boolean => {
+  if (write.carrier.node !== 'element') return false;
+
+  const afterIndex = rootOf(step.after, write.carrier.root);
+  const entry = afterIndex.nodeStartingAt(write.carrier.at);
+
+  if (!entry || entry.path.length === 0) return false;
+
+  const parentPath = entry.path.slice(0, -1);
+  const siblings =
+    parentPath.length === 0
+      ? write.carrier.root === 'main'
+        ? step.after.children
+        : (step.after.roots?.[write.carrier.root] ?? [])
+      : (afterIndex.node(parentPath).children ?? []);
+  const index = entry.path.at(-1) ?? -1;
+  const prevBlock = siblings[index - 1];
+  const nextBlock = siblings[index + 1];
+
+  if (!prevBlock || !nextBlock) return false;
+
+  const bornNode = afterIndex.node(entry.path);
+
+  return foreignCutEndsIn(prevBlock, judge).some(
+    ({ author, cut, incarnation, type }) =>
+      holdsCutStart(nextBlock, author, incarnation, cut) &&
+      holdsElementOfType(bornNode, type)
+  );
+};
+
+const promotesChildDeletionOf = (
+  step: AuthoredStep,
+  write: WriteOf<'claimed'>,
+  judge: Judge
+) => {
+  if (
+    write.claim.kind !== 'delete' ||
+    write.carrier.node !== 'element' ||
+    write.was.some((claim) => claim.kind === 'insert')
+  ) {
+    return false;
+  }
+
+  const key = claimKeyOf(write.claim);
+
+  if (
+    judge.writes.writes.some(
+      (other) => other.kind === 'minted' && claimKeyOf(other.claim) === key
+    )
+  ) {
+    return false;
+  }
+
+  const afterIndex = rootOf(step.after, write.carrier.root);
+  const entry = afterIndex.nodeStartingAt(write.carrier.at);
+
+  if (!entry) return false;
+
+  const afterNode = afterIndex.node(entry.path);
+  const leaves = nonEmptyTextLeavesOf(afterNode);
+
+  if (leaves.length === 0) return false;
+
+  const afterFacts = factsOf(step.after);
+
+  return leaves.every((leaf) =>
+    claimsOf(leaf, afterFacts).some((claim) => claimKeyOf(claim) === key)
+  );
+};
+
+const rekeyedJoinCopiesOf = (
+  step: AuthoredStep,
+  judge: Judge
+): RekeyedJoinCopies => {
+  const candidates = judge.writes.writes.filter(
+    (write): write is WriteOf<'minted'> =>
+      write.kind === 'minted' &&
+      (write.claim.kind === 'join' || write.claim.kind === 'joined') &&
+      write.claim.key !== undefined &&
+      !isOwn(write.claim, judge)
+  );
+
+  if (candidates.length === 0) return NO_REKEYED_JOIN_COPIES;
+
+  const struckOriginals = judge.writes.writes.flatMap((write) => {
+    if (
+      write.kind !== 'claimed' ||
+      write.carrier.node !== 'element' ||
+      write.claim.kind !== 'delete' ||
+      !isOwnPending(write.claim, judge)
+    ) {
+      return [];
+    }
+
+    const afterIndex = rootOf(step.after, write.carrier.root);
+    const entry = afterIndex.nodeStartingAt(write.carrier.at);
+
+    if (!entry) return [];
+
+    const node = afterIndex.node(entry.path);
+    const joins = write.was.filter(
+      (claim): claim is Extract<Claim, { kind: 'join' | 'joined' }> =>
+        (claim.kind === 'join' || claim.kind === 'joined') &&
+        claim.key !== undefined
+    );
+
+    return joins.map((orig) => ({
+      moveInc: incarnationOf(write.claim),
+      orig,
+      text: textOfNode(node),
+      type: node.type,
+      used: false,
+    }));
+  });
+
+  if (struckOriginals.length === 0) return NO_REKEYED_JOIN_COPIES;
+
+  const carriers = new Set<string>();
+  const claims = new Set<string>();
+
+  for (const { claim } of candidates) {
+    const key = claimKeyOf(claim);
+
+    if (
+      judge.writes.writes.some(
+        (write) => write.kind === 'claimed' && claimKeyOf(write.claim) === key
+      )
+    ) {
+      continue;
+    }
+
+    const bornMatches = judge.writes.writes.filter(
+      (write): write is WriteOf<'born'> =>
+        write.kind === 'born' &&
+        write.unheld.some((each) => claimKeyOf(each) === key)
+    );
+
+    if (bornMatches.length === 0) continue;
+
+    const matchedOriginals: typeof struckOriginals = [];
+    let allValid = true;
+
+    for (const born of bornMatches) {
+      if (born.carrier.node !== 'element') {
+        allValid = false;
+        break;
+      }
+
+      const ownInsertIncs = new Set(
+        born.under
+          .filter((each) => each.kind === 'insert' && isOwnPending(each, judge))
+          .map(incarnationOf)
+      );
+
+      if (ownInsertIncs.size === 0) {
+        allValid = false;
+        break;
+      }
+
+      const afterIndex = rootOf(step.after, born.carrier.root);
+      const entry = afterIndex.nodeStartingAt(born.carrier.at);
+
+      if (!entry) {
+        allValid = false;
+        break;
+      }
+
+      const node = afterIndex.node(entry.path);
+      const text = textOfNode(node);
+      const match = struckOriginals.find(
+        (candidate) =>
+          !candidate.used &&
+          ownInsertIncs.has(candidate.moveInc) &&
+          candidate.type === node.type &&
+          candidate.text === text &&
+          candidate.orig.kind === claim.kind &&
+          candidate.orig.at === claim.at &&
+          candidate.orig.author === claim.author &&
+          candidate.orig.change === claim.change &&
+          candidate.orig.inc === claim.inc &&
+          candidate.orig.key !== claim.key
+      );
+
+      if (!match) {
+        allValid = false;
+        break;
+      }
+      matchedOriginals.push(match);
+    }
+
+    if (!allValid) continue;
+    for (const match of matchedOriginals) match.used = true;
+    for (const born of bornMatches) carriers.add(carrierKey(born.carrier));
+    claims.add(key);
+  }
+
+  return claims.size === 0 ? NO_REKEYED_JOIN_COPIES : { carriers, claims };
+};
+
+const createJudge = (
   step: AuthoredStep,
   grant: SyncGrant,
-  schema: CompiledEditorSchema
-): Cover => {
-  const writes = authoredWritesOf(step);
-  const claims = changeClaimsOf(writes.claims);
+  schema: CompiledEditorSchema,
+  writes: AuthoredWrites
+): Judge => {
+  let completionFills: CompletionFills | undefined;
   let cutHalves: ReadonlySet<string> | undefined;
   let headCutHalves: ReadonlySet<string> | undefined;
+  let rekeyedJoinCopies: RekeyedJoinCopies | undefined;
+  let shiftedCutEnds: ShiftedCutEnds | undefined;
   let takenGridParts: TakenGridParts | undefined;
   const judge: Judge = {
+    completionFills: () => {
+      completionFills ??= completionFillsOf(step, judge, schema);
+
+      return completionFills;
+    },
     spareEveryEditorBuilds: ({ site, spare }) =>
       isSpareEveryEditorBuilds(
         step.after,
@@ -915,6 +1722,20 @@ const ordinaryCover = (
 
       return headCutHalves;
     },
+    promotesChildDeletion: (write) =>
+      promotesChildDeletionOf(step, write, judge),
+    rekeyedJoinCopies: () => {
+      rekeyedJoinCopies ??= rekeyedJoinCopiesOf(step, judge);
+
+      return rekeyedJoinCopies;
+    },
+    schema,
+    separatesForeignCut: (write) => separatesForeignCutOf(step, write, judge),
+    shiftedCutEnds: () => {
+      shiftedCutEnds ??= shiftedCutEndsOf(step, judge);
+
+      return shiftedCutEnds;
+    },
     takenGridParts: () => {
       takenGridParts ??= gridPartsTakenWhole(step, judge, schema);
 
@@ -922,9 +1743,60 @@ const ordinaryCover = (
     },
     writes,
   };
+
+  return judge;
+};
+
+const ordinaryCover = (
+  step: AuthoredStep,
+  grant: SyncGrant,
+  schema: CompiledEditorSchema
+): Cover => {
+  const writes = authoredWritesOf(step);
+  const claims = changeClaimsOf(writes.claims);
+  const judge = createJudge(step, grant, schema, writes);
   const uncovered = firstUncovered(writes, judge);
 
-  if (!uncovered) return { claims, kind: 'covered' };
+  if (!uncovered) {
+    const recomputed: EventRecord[] = [];
+
+    for (const write of writes.writes) {
+      if (write.kind !== 'event' || write.op !== 'put') continue;
+
+      const expectedLamport =
+        1 +
+        judge.head.maxLamportForVv(
+          write.record.vv,
+          write.record.scope,
+          write.record.clock
+        );
+
+      if (write.record.lamport !== expectedLamport) {
+        recomputed.push(
+          eventRecordOf({
+            ...write.record,
+            lamport: expectedLamport,
+          })
+        );
+      }
+    }
+
+    if (recomputed.length > 0) {
+      return {
+        change: withDocumentChangeRecords(
+          step.change,
+          composeRecordOps(
+            getInternalDocumentChangeRecords(step.change),
+            putEvents(recomputed)
+          )
+        ),
+        claims,
+        kind: 'covered',
+      };
+    }
+
+    return { claims, kind: 'covered' };
+  }
 
   const withdrawn = ownChangesRemovedBy(step, grant.actor);
   const decided =

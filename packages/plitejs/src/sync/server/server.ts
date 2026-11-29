@@ -1,3 +1,4 @@
+import { readAuthoredView } from '../../core/authored-runtime';
 import {
   DocumentChange,
   type DocumentChangeJson,
@@ -13,11 +14,16 @@ import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
 import { parseScopedElementId } from '../../core/reserved-element-id';
-import { bindSharedRoom } from '../../core/shared-room';
+import {
+  bindSharedRoom,
+  registerSyncWriterScope,
+} from '../../core/shared-room';
+import { createAuthoredEditorView } from '../../editor-runtime-view';
 import type {
   AnyEditor,
   Editor,
   EditorUpdateTransaction,
+  EditorView,
   Value,
 } from '../../interfaces/editor';
 import {
@@ -61,7 +67,7 @@ import type {
   StoredRoom,
   SyncStorage,
 } from './storage';
-import { checkV4Admission } from './v4-admission';
+import { checkV4Admission, EVENT_SCOPE_PREFIX } from './v4-admission';
 import {
   type LaterEntry,
   v4OwnTakeBack,
@@ -108,6 +114,18 @@ const seedScopesOf = (document: JsonEditorValue): readonly ScopeRecord[] => {
   if (document.roots) {
     for (const nodes of Object.values(document.roots)) {
       visit(nodes);
+    }
+  }
+  const eventRecords = document.records?.['authored-events'];
+
+  if (eventRecords) {
+    for (const entry of Object.values(eventRecords)) {
+      const scope =
+        entry && typeof entry === 'object' ? entry.scope : undefined;
+
+      if (typeof scope === 'string' && scope.length > 0) {
+        seen.set(`${EVENT_SCOPE_PREFIX}${scope}`, -1);
+      }
     }
   }
 
@@ -742,14 +760,37 @@ export const createSyncServer = <
 
     if (digest !== submit.digest) return refuse('digest');
 
-    if (source === 'peer' && writer === SERVER_WRITER) return refuse('writer');
+    if (
+      source === 'peer' &&
+      (writer === SERVER_WRITER || writer.startsWith('server:'))
+    ) {
+      return refuse('writer');
+    }
+
+    const hasAuthored = readAuthoredView(room.editor) !== undefined;
+    let effectiveGrant: SyncGrant = member.grant;
+
+    if (submit.actor !== undefined && submit.actor !== member.grant.actor) {
+      if (
+        source !== 'peer' ||
+        !hasAuthored ||
+        !member.grant.delegatedActors?.includes(submit.actor)
+      ) {
+        return refuse('grant');
+      }
+      effectiveGrant = {
+        access: 'suggest',
+        actor: submit.actor,
+        decide: false,
+      };
+    }
 
     const writerMark = await storage.mark(room.name, writer);
 
     if (
       source === 'peer' &&
       writerMark &&
-      writerMark.actor !== member.grant.actor
+      writerMark.actor !== effectiveGrant.actor
     ) {
       return refuse('writer');
     }
@@ -820,7 +861,7 @@ export const createSyncServer = <
     const cover = attempt(() =>
       authored.covers(
         own,
-        member.grant,
+        effectiveGrant,
         schema,
         head && { gap: accepted, value: head }
       )
@@ -834,18 +875,30 @@ export const createSyncServer = <
 
     const judgedCover =
       cover?.kind === 'at-head'
-        ? attempt(() => authored.covers(judged, member.grant, schema))
+        ? attempt(() => authored.covers(judged, effectiveGrant, schema))
         : cover;
     const isTakeBack =
       judgedCover?.kind === 'takes-back' ||
       (judgedCover?.kind === 'refused' && judgedCover.why.kind === 'uncovered');
     const covered =
       judgedCover?.kind === 'takes-back'
-        ? await takenBackStepOf(room, judgedCover, judged, member.grant, writer)
+        ? await takenBackStepOf(
+            room,
+            judgedCover,
+            judged,
+            effectiveGrant,
+            writer
+          )
         : judgedCover?.kind === 'refused' &&
             judgedCover.why.kind === 'uncovered'
-          ? await ownTakenBackStepOf(room, judged, member.grant, writer)
-          : await coveredStepOf(room, judged, member.grant, judgedCover, head);
+          ? await ownTakenBackStepOf(room, judged, effectiveGrant, writer)
+          : await coveredStepOf(
+              room,
+              judged,
+              effectiveGrant,
+              judgedCover,
+              head
+            );
 
     if (typeof covered === 'string') return refuse(covered);
     if (covered.structure && gap.length > 0) {
@@ -858,10 +911,7 @@ export const createSyncServer = <
     }
 
     const logged = covered.change;
-    const mark =
-      source === 'server'
-        ? { actor: SERVER_WRITER, writer: SERVER_WRITER }
-        : { actor: member.grant.actor, writer };
+    const mark = { actor: effectiveGrant.actor, writer };
     const judgeDecision = () => {
       const ownChange = covered.judge?.own ?? change;
       const mergedChange = covered.judge?.merged ?? logged;
@@ -912,7 +962,8 @@ export const createSyncServer = <
     const v4Check = await checkV4Admission({
       after: headValue,
       before: room.value,
-      grant: member.grant,
+      change: logged,
+      grant: effectiveGrant,
       isRoomDecisionReplay: covered.judge !== undefined,
       isTakeBack,
       roomName: room.name,
@@ -1212,10 +1263,19 @@ export const createSyncServer = <
   const update = (
     name: string,
     grant: SyncGrant,
-    fn: (tx: EditorUpdateTransaction<V, TPlugins>) => void
+    fn: (
+      tx: EditorUpdateTransaction<V, TPlugins>,
+      view: EditorView<V, TPlugins>
+    ) => void
   ) =>
     writeTurn(name, async (room): Promise<SyncReceipt | null> => {
-      const writer = SERVER_WRITER;
+      const checkedGrant = readSyncGrant(grant);
+
+      if (!checkedGrant) {
+        return refusal({ seq: 0, writer: SERVER_WRITER }, 'grant', room.head);
+      }
+
+      const writer = `server:${checkedGrant.actor}`;
       const seq = (await storage.lastSeq(room.name, writer)) + 1;
 
       if (!room.serving) {
@@ -1223,14 +1283,39 @@ export const createSyncServer = <
       }
 
       const editor: Editor<V, TPlugins> = room.editor;
+      const hasAuthored = readAuthoredView(editor) !== undefined;
+
+      if (checkedGrant.access === 'suggest' && !hasAuthored) {
+        return refusal({ seq, writer }, 'grant', room.head);
+      }
+
+      const view = createAuthoredEditorView(editor, {
+        authorId: checkedGrant.actor,
+        ...(hasAuthored
+          ? {
+              authored: {
+                intent: checkedGrant.access === 'suggest' ? 'propose' : 'edit',
+              },
+            }
+          : {}),
+      });
       let changes: DocumentChange | undefined;
       const stop = editor.subscribeCommit((commit) => {
         ({ changes } = commit);
       });
+      const stopScope = registerSyncWriterScope(editor, (actor) =>
+        actor === checkedGrant.actor ? writer : null
+      );
 
       try {
-        editor.update(fn);
+        view.update((tx) => {
+          fn(tx, view);
+        });
+      } catch (error) {
+        renewEditor(room);
+        throw error;
       } finally {
+        stopScope();
         stop();
       }
 
@@ -1246,7 +1331,7 @@ export const createSyncServer = <
       };
       return settleIn(
         room,
-        { epoch: room.epoch, grant, schema: room.schema },
+        { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
         { ...submit, digest: await digestOf(submit), type: 'submit' },
         'server'
       );

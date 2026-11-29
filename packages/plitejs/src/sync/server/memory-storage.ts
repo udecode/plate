@@ -1,3 +1,4 @@
+import { randomUuid } from '../../internal/random-uuid';
 import {
   type ChangeOwner,
   type Checkpoint,
@@ -129,7 +130,7 @@ const createRoom = ({
     deletedIdBytes: 0,
     deletedIds: new Map(),
     entries: [],
-    epoch: crypto.randomUUID(),
+    epoch: randomUuid(),
     floor: checkpoint.version,
     marks: new Map(),
     owners: new Map(),

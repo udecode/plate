@@ -479,6 +479,11 @@ export type SchemaRecordSet = Readonly<{
     ) => readonly string[] | null;
     set: string;
   }>;
+  /**
+   * Allows a peer with `access: 'suggest'` in an authored sync room to write
+   * records in this non-authored set. Defaults to false (requires `access: 'edit'`).
+   */
+  suggestWritable?: boolean;
 }>;
 
 /** One content-root slot projected onto matching element types. */

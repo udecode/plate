@@ -103,7 +103,9 @@ import {
   type RecordStore,
   transferValueRecords,
 } from './core/record-store';
+import { withElementIdMint } from './core/reserved-element-id';
 import { preserveSemanticUpdateGroup } from './core/semantic-update-method';
+import { readSyncActorElementMint } from './core/shared-room';
 import {
   getEditorJsonArrayItems,
   getEditorJsonRecordEntries,
@@ -1815,23 +1817,29 @@ const createViewRuntime = <V extends Value>(
         ? getTargetRuntime(getDefined(getViewEditor()))
         : null;
 
-      if (targetRuntime) {
-        return withAuthoredUpdateView(editor, getViewEditor() ?? editor, () =>
-          withEditorTargetRuntime(editor, targetRuntime, runUpdate)
-        );
-      }
+      const activeView = getViewEditor() ?? editor;
+      const viewAuthor = getViewAuthor(activeView);
+      const actorMint =
+        viewAuthor === undefined
+          ? null
+          : readSyncActorElementMint(editor, viewAuthor);
+      const runInView = () => {
+        if (targetRuntime) {
+          return withAuthoredUpdateView(editor, activeView, () =>
+            withEditorTargetRuntime(editor, targetRuntime, runUpdate)
+          );
+        }
 
-      if (viewState.root !== MAIN_ROOT_KEY) {
-        return withAuthoredUpdateView(editor, getViewEditor() ?? editor, () =>
-          withEditorTargetRuntime(editor, null, runUpdate)
-        );
-      }
+        if (viewState.root !== MAIN_ROOT_KEY) {
+          return withAuthoredUpdateView(editor, activeView, () =>
+            withEditorTargetRuntime(editor, null, runUpdate)
+          );
+        }
 
-      return withAuthoredUpdateView(
-        editor,
-        getViewEditor() ?? editor,
-        runUpdate
-      );
+        return withAuthoredUpdateView(editor, activeView, runUpdate);
+      };
+
+      return actorMint ? withElementIdMint(actorMint, runInView) : runInView();
     },
     void: (...args) =>
       withRootRead(editor, viewState, () => baseRuntime.void(...args)),

@@ -41,6 +41,8 @@ import { isEditingChange } from './editing';
 import {
   CONTEXTS,
   type ContextRecord,
+  EVENTS,
+  type EventRecord,
   changeVerdictProbeOf,
   contextIdOf,
   contextRecordOf,
@@ -50,6 +52,7 @@ import {
   LANDED,
   META,
   parseContext,
+  parseEvent,
   parseLanded,
   parseMeta,
   parseReserve,
@@ -63,8 +66,23 @@ import {
 } from './records';
 
 export type ReviewFacts = Readonly<{
+  allEvents: () => ReadonlyMap<string, EventRecord>;
   completedJoin: (link: string) => boolean;
   contexts: ContextLookup['contexts'];
+  eventOf: (incarnation: string) => EventRecord | null;
+  happenedBefore: (
+    earlier: Pick<MarkBase, 'at' | 'change' | 'inc'>,
+    later: Pick<MarkBase, 'at' | 'change' | 'inc'>
+  ) => boolean;
+  hasEvents: boolean;
+  maxClockOf: (author: string) => number;
+  maxLamport: () => number;
+  maxLamportForVv: (
+    vv: Readonly<Record<string, number>>,
+    selfAuthor?: string,
+    selfClock?: number
+  ) => number;
+  verdictOrderOf: (incarnation: string) => number | undefined;
   verdictOf: (change: string) => Exclude<AuthoredOutcome, 'pending'> | null;
   /** Whether any verdict is stored. */
   hasVerdicts: boolean;
@@ -182,6 +200,7 @@ const PARSERS: ReadonlyArray<
     parse: (id: string, json: string) => unknown,
   ]
 > = [
+  [EVENTS, 'event', parseEvent],
   [VERDICTS, 'verdict', parseVerdict],
   [LANDED, 'landed write', parseLanded],
   [META, 'metadata', parseMeta],
@@ -288,9 +307,19 @@ type RecordFacts = Omit<ReviewFacts, 'insertedIncarnations'>;
 
 const RECORD_FACTS = new WeakMap<object, RecordFacts>();
 
+const EMPTY_EVENTS: ReadonlyMap<string, EventRecord> = new Map();
+
 const NO_RECORD_FACTS: RecordFacts = Object.freeze({
+  allEvents: () => EMPTY_EVENTS,
   completedJoin: () => false,
   contexts: Object.freeze({ get: () => undefined, has: () => false }),
+  eventOf: () => null,
+  happenedBefore: (earlier, later) => earlier.at <= later.at,
+  hasEvents: false,
+  maxClockOf: () => 0,
+  maxLamport: () => 0,
+  maxLamportForVv: () => 0,
+  verdictOrderOf: () => undefined,
   verdictOf: () => {
     countLedgerWork('verdictLookups');
 
@@ -309,6 +338,7 @@ const NO_RECORD_FACTS: RecordFacts = Object.freeze({
 const recordFactsOf = (store: RecordStore): RecordFacts => {
   if (
     getRecordSetVersion(store, CONTEXTS) === null &&
+    getRecordSetVersion(store, EVENTS) === null &&
     getRecordSetVersion(store, LANDED) === null &&
     getRecordSetVersion(store, RESERVES) === null &&
     getRecordSetVersion(store, VERDICTS) === null
@@ -329,9 +359,145 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
       );
     };
     let reserves: Map<string, ReserveRecord[]> | null = null;
+    let eventsMap: Map<string, EventRecord> | null = null;
+    let maxClocks: Map<string, number> | null = null;
+    let highestLamport: number | null = null;
+    const eventCache = new Map<string, EventRecord | null>();
     const completed = new Map<string, boolean>();
+    const hasEvents = getRecordCount(store, EVENTS) > 0;
+
+    const eventOf = (incarnation: string): EventRecord | null => {
+      if (!hasEvents) return null;
+      if (eventCache.has(incarnation)) {
+        return eventCache.get(incarnation) ?? null;
+      }
+
+      const json = getRecordText(store, EVENTS, incarnation);
+      const parsed = json === undefined ? null : parseEvent(incarnation, json);
+
+      eventCache.set(incarnation, parsed);
+
+      return parsed;
+    };
+
+    const allEvents = (): ReadonlyMap<string, EventRecord> => {
+      if (!hasEvents) return EMPTY_EVENTS;
+      if (!eventsMap) {
+        eventsMap = new Map();
+        for (const [id, json] of getRecordEntries(store, EVENTS)) {
+          const parsed = parseEvent(id, json);
+
+          if (parsed) {
+            eventsMap.set(id, parsed);
+            eventCache.set(id, parsed);
+          }
+        }
+      }
+
+      return eventsMap;
+    };
+
+    const ensureClocks = () => {
+      if (maxClocks && highestLamport !== null) return;
+      maxClocks = new Map();
+      highestLamport = 0;
+      for (const event of allEvents().values()) {
+        if (event.lamport > highestLamport) highestLamport = event.lamport;
+        for (const [seenScope, seenClock] of Object.entries(event.vv)) {
+          const prev = maxClocks.get(seenScope) ?? 0;
+
+          if (seenClock > prev) maxClocks.set(seenScope, seenClock);
+        }
+      }
+      if (getRecordCount(store, VERDICTS) > 0) {
+        for (const [id, json] of getRecordEntries(store, VERDICTS)) {
+          const record = parseVerdict(id, json);
+
+          if (record?.order !== undefined && record.order > highestLamport) {
+            highestLamport = record.order;
+          }
+        }
+      }
+    };
+
+    const maxClockOf = (scope: string) => {
+      if (!hasEvents) return 0;
+      ensureClocks();
+
+      return maxClocks?.get(scope) ?? 0;
+    };
+
+    const maxLamport = () => {
+      if (!hasEvents && getRecordCount(store, VERDICTS) === 0) return 0;
+      ensureClocks();
+
+      return highestLamport ?? 0;
+    };
+
+    const maxLamportForVv = (
+      vv: Readonly<Record<string, number>>,
+      selfScope?: string,
+      selfClock?: number
+    ) => {
+      if (!hasEvents) return 0;
+
+      let max = 0;
+
+      for (const event of allEvents().values()) {
+        const seen =
+          selfScope !== undefined && event.scope === selfScope
+            ? event.clock < (selfClock ?? 0)
+            : (vv[event.scope] ?? 0) >= event.clock;
+
+        if (seen && event.lamport > max) {
+          max = event.lamport;
+        }
+      }
+
+      return max;
+    };
+
+    const verdictOrderOf = (incarnation: string): number | undefined => {
+      if (getRecordCount(store, VERDICTS) === 0) return undefined;
+
+      let max: number | undefined;
+
+      for (const [id, json] of getRecordsWithPrefix(
+        store,
+        VERDICTS,
+        verdictProbeOf(incarnation)
+      )) {
+        const record = parseVerdict(id, json);
+
+        if (
+          record?.order !== undefined &&
+          (max === undefined || record.order > max)
+        ) {
+          max = record.order;
+        }
+      }
+
+      return max;
+    };
+
+    const happenedBefore = (
+      earlier: Pick<MarkBase, 'at' | 'change' | 'inc'>,
+      later: Pick<MarkBase, 'at' | 'change' | 'inc'>
+    ) => {
+      const earlierEvent = eventOf(incarnationOf(earlier));
+      const laterEvent = eventOf(incarnationOf(later));
+
+      if (earlierEvent && laterEvent) {
+        return (laterEvent.vv[earlierEvent.scope] ?? 0) >= earlierEvent.clock;
+      }
+      if (!earlierEvent && laterEvent) return true;
+      if (earlierEvent && !laterEvent) return false;
+
+      return earlier.at <= later.at;
+    };
 
     facts = Object.freeze({
+      allEvents,
       // Reads only the accepts of the link's incarnation, so a keystroke's
       // work does not grow with the decided history.
       completedJoin: (link: string) => {
@@ -364,9 +530,17 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
         get: (ctx: string) => readContext(store, ctx),
         has: (ctx: string) => hasRecord(store, CONTEXTS, ctx),
       }),
+      eventOf,
+      happenedBefore,
+      hasEvents,
+      maxClockOf,
+      maxLamport,
+      maxLamportForVv,
+      verdictOrderOf,
       verdictOf: (change: string) => {
         countLedgerWork('verdictLookups');
 
+        let latestHasOrder = false;
         let latest = Number.NEGATIVE_INFINITY;
         const verdicts = new Set<Verdict>();
 
@@ -377,10 +551,20 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
         )) {
           const record = parseVerdict(id, json);
 
-          if (!record || record.member.at < latest) continue;
-          if (record.member.at > latest) {
-            latest = record.member.at;
+          if (!record) continue;
+
+          const logical =
+            record.order ?? eventOf(incarnationOf(record.member))?.lamport;
+          const hasOrder = logical !== undefined;
+          const rank = hasOrder ? logical : record.member.at;
+
+          if (latestHasOrder && !hasOrder) continue;
+          if ((!latestHasOrder && hasOrder) || rank > latest) {
+            latestHasOrder = hasOrder;
+            latest = rank;
             verdicts.clear();
+          } else if (rank < latest) {
+            continue;
           }
           verdicts.add(record.verdict);
         }

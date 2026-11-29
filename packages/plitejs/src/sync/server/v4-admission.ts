@@ -1,4 +1,8 @@
 import {
+  type DocumentChange,
+  getInternalDocumentChangeRecords,
+} from '../../core/change/document-change';
+import {
   isElementNode,
   type JsonEditorValue,
   type JsonElementNode,
@@ -13,6 +17,40 @@ import {
 import { parseScopedElementId } from '../../core/reserved-element-id';
 import type { SyncGrant } from './grant';
 import type { DeletedIdRecord, ScopeRecord, SyncStorage } from './storage';
+
+export const EVENT_SCOPE_PREFIX = 'ev:';
+export const REPAIR_SCOPE = 'repair';
+const AUTHORED_EVENTS_SET = 'authored-events';
+
+const putEventScopesOf = (change?: DocumentChange): readonly string[] => {
+  if (!change) return [];
+
+  const ops = getInternalDocumentChangeRecords(change).get(AUTHORED_EVENTS_SET);
+
+  if (!ops) return [];
+
+  const scopes = new Set<string>();
+
+  for (const json of ops.values()) {
+    if (typeof json !== 'string') continue;
+    try {
+      const parsed: unknown = JSON.parse(json);
+
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        typeof (parsed as Record<string, unknown>).scope === 'string' &&
+        ((parsed as Record<string, unknown>).scope as string).length > 0
+      ) {
+        scopes.add((parsed as Record<string, unknown>).scope as string);
+      }
+    } catch {
+      // Malformed event records are already refused by authored grant checks.
+    }
+  }
+
+  return [...scopes];
+};
 
 const sha256Hex = async (text: string): Promise<string> => {
   const bytes = new Uint8Array(
@@ -80,6 +118,31 @@ const collectAuthoredReserveIds = (value: JsonEditorValue): Set<string> => {
     }
   }
 
+  const walkElements = (nodes: readonly JsonNode[]) => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (Array.isArray(node.authored)) {
+        for (const member of node.authored) {
+          if (
+            member &&
+            typeof member === 'object' &&
+            (member as Record<string, unknown>).kind === 'reserve'
+          ) {
+            walk((member as Record<string, unknown>).node);
+          }
+        }
+      }
+      walkElements(node.children);
+    }
+  };
+
+  walkElements(value.children);
+  if (value.roots) {
+    for (const nodes of Object.values(value.roots)) {
+      walkElements(nodes);
+    }
+  }
+
   return ids;
 };
 
@@ -95,6 +158,7 @@ export type V4AdmissionOutcome =
 export const checkV4Admission = async ({
   after,
   before,
+  change,
   grant,
   isRoomDecisionReplay = false,
   isTakeBack,
@@ -107,6 +171,7 @@ export const checkV4Admission = async ({
 }: Readonly<{
   after: JsonEditorValue;
   before: JsonEditorValue;
+  change?: DocumentChange;
   grant: SyncGrant;
   isRoomDecisionReplay?: boolean;
   isTakeBack: boolean;
@@ -117,6 +182,31 @@ export const checkV4Admission = async ({
   version: number;
   writer: string;
 }>): Promise<V4AdmissionOutcome> => {
+  const eventScopes: ScopeRecord[] = [];
+  const putEventScopes = putEventScopesOf(change);
+
+  if (putEventScopes.length > 0) {
+    const namespaced = putEventScopes.map(
+      (scope) => `${EVENT_SCOPE_PREFIX}${scope}`
+    );
+    const storedEventScopes = await storage.scopes(roomName, namespaced);
+    const eventScopeByName = new Map(
+      storedEventScopes.map((record) => [record.scope, record])
+    );
+
+    for (const key of namespaced) {
+      const existing = eventScopeByName.get(key);
+
+      if (existing) {
+        if (existing.writer === null || existing.writer !== writer) {
+          return { ok: false, reason: 'invalid' };
+        }
+      } else {
+        eventScopes.push({ maxCounter: -1, scope: key, writer });
+      }
+    }
+  }
+
   const canAlterElementSet = steps.some(
     (step) =>
       step.op === 'insert_node' ||
@@ -130,7 +220,7 @@ export const checkV4Admission = async ({
   );
 
   if (!canAlterElementSet) {
-    return { deletedIds: [], ok: true, restoredIds: [], scopes: [] };
+    return { deletedIds: [], ok: true, restoredIds: [], scopes: eventScopes };
   }
 
   const liveBefore = collectElements(before);
@@ -181,7 +271,7 @@ export const checkV4Admission = async ({
   }
 
   if (introducedIds.length === 0) {
-    return { deletedIds, ok: true, restoredIds: [], scopes: [] };
+    return { deletedIds, ok: true, restoredIds: [], scopes: eventScopes };
   }
 
   const reserveIds = collectAuthoredReserveIds(before);
@@ -208,6 +298,7 @@ export const checkV4Admission = async ({
   );
   const restoredIds: string[] = [];
   const nextScopeMax = new Map<string, number>();
+  const serverPrivileged = source === 'server' && grant.access === 'edit';
 
   for (const id of introducedIds) {
     if (reserveIds.has(id)) continue;
@@ -218,7 +309,7 @@ export const checkV4Admission = async ({
       if (priorDeleted.kind === 'removed') {
         const canRestore =
           priorDeleted.deletedBy === writer ||
-          source === 'server' ||
+          serverPrivileged ||
           isTakeBack ||
           grant.decide;
         const node = liveAfter.get(id);
@@ -233,10 +324,17 @@ export const checkV4Admission = async ({
         }
       } else {
         const splitTarget = splitNewIds.get(id);
+        const restoredByOrigin =
+          (priorDeleted.deletedBy === writer ||
+            serverPrivileged ||
+            isTakeBack ||
+            grant.decide) &&
+          priorDeleted.targetId !== null &&
+          liveAfter.has(priorDeleted.targetId);
 
         if (
           priorDeleted.targetId === null ||
-          splitTarget !== priorDeleted.targetId
+          (splitTarget !== priorDeleted.targetId && !restoredByOrigin)
         ) {
           return { ok: false, reason: 'invalid' };
         }
@@ -251,7 +349,12 @@ export const checkV4Admission = async ({
 
     const parsed = parseScopedElementId(id);
 
-    if (!parsed || parsed.scope === 'fill') {
+    if (
+      !parsed ||
+      parsed.scope === 'fill' ||
+      parsed.scope === REPAIR_SCOPE ||
+      parsed.scope.startsWith(EVENT_SCOPE_PREFIX)
+    ) {
       return { ok: false, reason: 'invalid' };
     }
 
@@ -273,13 +376,14 @@ export const checkV4Admission = async ({
     }
   }
 
-  const scopes: ScopeRecord[] = [...nextScopeMax.entries()].map(
-    ([scope, maxCounter]) => ({
+  const scopes: ScopeRecord[] = [
+    ...eventScopes,
+    ...[...nextScopeMax.entries()].map(([scope, maxCounter]) => ({
       maxCounter,
       scope,
       writer,
-    })
-  );
+    })),
+  ];
 
   return { deletedIds, ok: true, restoredIds, scopes };
 };

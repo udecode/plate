@@ -7,9 +7,15 @@ import type {
   JsonElementNode,
 } from '../../core/change/tokens';
 
+export type DelegatedWriterHead = Readonly<{
+  nextSeq: number;
+  writer: string;
+}>;
+
 export type OutboxHead = Readonly<{
   actor: string;
   adoptOnly?: true;
+  delegated?: Readonly<Record<string, DelegatedWriterHead>>;
   epoch: string | null;
   nextSeq: number;
   offline: boolean;
@@ -80,6 +86,9 @@ export type SavedBatch = Readonly<{
   decision: Decision | null;
   mergedInto?: string;
   seq: number;
+  submitActor?: string;
+  submitSeq?: number;
+  submitWriter?: string;
 }> &
   (
     | Readonly<{
@@ -125,10 +134,20 @@ export type OutboxWrite = Readonly<{
   rebuilds?: readonly StepRebuild[];
 }>;
 
-export const provenanceOf = ({ decision, mergedInto, seq }: SavedBatch) => ({
+export const provenanceOf = ({
+  decision,
+  mergedInto,
+  seq,
+  submitActor,
+  submitSeq,
+  submitWriter,
+}: SavedBatch) => ({
   decision,
   ...(mergedInto === undefined ? {} : { mergedInto }),
   seq,
+  ...(submitActor === undefined ? {} : { submitActor }),
+  ...(submitSeq === undefined ? {} : { submitSeq }),
+  ...(submitWriter === undefined ? {} : { submitWriter }),
 });
 
 export type OutboxStore = Readonly<{

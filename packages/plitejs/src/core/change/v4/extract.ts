@@ -212,7 +212,8 @@ const extractTextElementDiff = (
   beforeNode: JsonElementNode,
   afterNode: JsonElementNode,
   steps: V4Step[],
-  isSetValuedForText?: (key: string) => boolean
+  isSetValuedForText?: (key: string) => boolean,
+  liveIds?: Readonly<{ has: (id: string) => boolean }>
 ) => {
   if (
     beforeNode.children.length === 1 &&
@@ -270,6 +271,22 @@ const extractTextElementDiff = (
           target: targetId,
           text: insText,
         });
+      } else if (
+        aText.length === 0 &&
+        delLen > 0 &&
+        Object.keys(aMarks).length > 0
+      ) {
+        const delta = propDeltaBetween({}, aMarks, isSetValuedForText);
+
+        if (!isEmptyPropDelta(delta)) {
+          steps.push({
+            ...delta,
+            length: 0,
+            offset: 0,
+            op: 'format_text',
+            target: targetId,
+          });
+        }
       }
 
       return;
@@ -388,6 +405,7 @@ const extractTextElementDiff = (
 
   const beforeStream = toV4TextStream(beforeNode.children);
   const afterStream = toV4TextStream(afterNode.children);
+  const stepsBeforeDiff = steps.length;
 
   if (beforeStream.units.length === 0 && afterStream.units.length === 0) {
     const delta = propDeltaBetween(
@@ -575,7 +593,18 @@ const extractTextElementDiff = (
   }
 
   if (!handledInlineWrap) {
+    const deletedInlineIds = new Set<string>();
+
     if (deleteLen > 0) {
+      for (let d = 0; d < deleteLen; d += 1) {
+        const deletedUnit = beforeStream.units[prefix + d];
+
+        if (deletedUnit?.kind === 'inline') {
+          const deletedId = elementIdOf(deletedUnit.node);
+
+          if (deletedId !== null) deletedInlineIds.add(deletedId);
+        }
+      }
       steps.push({
         length: deleteLen,
         offset: prefix,
@@ -591,11 +620,25 @@ const extractTextElementDiff = (
       const unit = getDefined(insertSlice[i]);
 
       if (unit.kind === 'inline') {
-        steps.push({
-          node: cloneJson(unit.node),
-          op: 'insert_node',
-          to: { id: targetId, offset: cursor },
-        });
+        const inlineId = elementIdOf(unit.node);
+
+        if (
+          inlineId !== null &&
+          liveIds?.has(inlineId) &&
+          !deletedInlineIds.has(inlineId)
+        ) {
+          steps.push({
+            id: inlineId,
+            op: 'move_node',
+            to: { id: targetId, offset: cursor },
+          });
+        } else {
+          steps.push({
+            node: cloneJson(unit.node),
+            op: 'insert_node',
+            to: { id: targetId, offset: cursor },
+          });
+        }
         cursor += 1;
         i += 1;
         continue;
@@ -631,6 +674,66 @@ const extractTextElementDiff = (
       suffix,
       afterStream.units.length - suffix
     );
+  }
+
+  const hasMarkedEmpty = (children: readonly JsonNode[]) =>
+    children.some(
+      (child) =>
+        !isElementNode(child) &&
+        child.text.length === 0 &&
+        Object.keys(child).length > 1
+    );
+
+  if (
+    hasMarkedEmpty(beforeNode.children) ||
+    hasMarkedEmpty(afterNode.children)
+  ) {
+    const collectEmptyLeafMarks = (children: readonly JsonNode[]) => {
+      const byOffset = new Map<number, JsonRecord>();
+      let cursor = 0;
+
+      for (const child of children) {
+        if (!isElementNode(child) && child.text.length === 0) {
+          const { text: _t, ...rest } = child;
+
+          byOffset.set(cursor, rest);
+          continue;
+        }
+        cursor += isElementNode(child) ? 1 : child.text.length;
+      }
+
+      return byOffset;
+    };
+    const beforeEmpty = collectEmptyLeafMarks(beforeNode.children);
+    const afterEmpty = collectEmptyLeafMarks(afterNode.children);
+    const noPriorSteps = steps.length === stepsBeforeDiff;
+    const beforeLen = beforeStream.units.length;
+    const afterLen = afterStream.units.length;
+
+    for (const [afterOffset, afterMarks] of afterEmpty) {
+      const beforeMarks = noPriorSteps
+        ? (beforeEmpty.get(afterOffset) ?? {})
+        : afterOffset <= prefix
+          ? (beforeEmpty.get(afterOffset) ?? {})
+          : afterOffset >= afterLen - suffix
+            ? (beforeEmpty.get(beforeLen - (afterLen - afterOffset)) ?? {})
+            : {};
+      const delta = propDeltaBetween(
+        beforeMarks,
+        afterMarks,
+        isSetValuedForText
+      );
+
+      if (!isEmptyPropDelta(delta)) {
+        steps.push({
+          ...delta,
+          length: 0,
+          offset: afterOffset,
+          op: 'format_text',
+          target: targetId,
+        });
+      }
+    }
   }
 
   if (
@@ -1365,7 +1468,8 @@ const extractV4BetweenCore = (
             textSteps,
             isSetValued && sampleTextNode && textPropContext
               ? (key) => isSetValued(sampleTextNode, key, textPropContext)
-              : undefined
+              : undefined,
+            state.idMap
           );
           for (const textStep of textSteps) {
             emit(textStep);

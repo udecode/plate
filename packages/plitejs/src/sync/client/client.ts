@@ -1,4 +1,8 @@
-import { readAuthoredView } from '../../core/authored-runtime';
+import {
+  type CommitAuthoredActors,
+  getAuthoredUpdateView,
+  readAuthoredView,
+} from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
   DocumentChange,
@@ -28,9 +32,18 @@ import {
   withValueRecords,
 } from '../../core/record-store';
 import { publishEditorRefusal } from '../../core/refusal';
-import { bindSharedRoom } from '../../core/shared-room';
+import {
+  createElementIdMint,
+  type ElementIdMint,
+} from '../../core/reserved-element-id';
+import {
+  bindSharedRoom,
+  registerSyncActorElementMint,
+  registerSyncWriterScope,
+} from '../../core/shared-room';
 import { withoutUpdateTagContext } from '../../core/update-context';
 import { REMOTE_UPDATE } from '../../core/update-policy';
+import { getViewAuthor } from '../../editor-runtime-view';
 import type { AnyEditor, EditorCommit } from '../../interfaces/editor';
 import { randomUuid } from '../../internal/random-uuid';
 import {
@@ -66,6 +79,13 @@ import { type Clock, type SyncTransport, systemClock } from './transport';
 import { createWriter, type SyncClientState } from './writer';
 
 export type SyncClientDecisions = Readonly<{
+  commitAuthoredActors?: (
+    step: Readonly<{
+      after: JsonEditorValue;
+      before: JsonEditorValue;
+      change: DocumentChange;
+    }>
+  ) => CommitAuthoredActors;
   writesAuthored: (change: DocumentChange) => boolean;
   changesVerdicts: (change: DocumentChange) => boolean;
   decisionOf: SyncDecisionOf;
@@ -89,6 +109,7 @@ type ClientOptions = Readonly<{
   actor: string;
   clock?: Clock;
   decisions: SyncClientDecisions;
+  delegatedActors?: readonly string[];
   editor: AnyEditor;
   locks: SyncLocks;
   reopen?: string;
@@ -206,6 +227,7 @@ const startClient = (
     actor,
     clock = systemClock,
     decisions,
+    delegatedActors,
     editor,
     room,
     store,
@@ -365,7 +387,109 @@ const startClient = (
 
   for (const entry of writer.rebuilds()) rebuild(entry);
 
-  const save = (commit: EditorCommit) => {
+  const delegatedSet = new Set(
+    (delegatedActors ?? []).filter((name) => name.length > 0 && name !== actor)
+  );
+  const delegatedWriters = new Map<string, string>();
+  const delegatedMints = new Map<string, ElementIdMint>();
+
+  for (const name of delegatedSet) {
+    delegatedWriters.set(
+      name,
+      record.head.delegated?.[name]?.writer ?? randomUuid()
+    );
+    delegatedMints.set(name, createElementIdMint());
+  }
+
+  const routeDelegated = (
+    change: DocumentChange,
+    before: JsonEditorValue,
+    after: JsonEditorValue
+  ): Readonly<{ actor: string; writer: string }> | undefined => {
+    if (delegatedSet.size === 0 || !decisions.commitAuthoredActors) {
+      return undefined;
+    }
+
+    const activeViewAuthor = getViewAuthor(getAuthoredUpdateView(editor));
+    const onDelegatedView =
+      activeViewAuthor !== undefined && delegatedSet.has(activeViewAuthor);
+
+    if (decisions.changesVerdicts(change)) {
+      if (onDelegatedView) {
+        throw new Error(
+          'A delegated actor view cannot write authored verdicts.'
+        );
+      }
+
+      return undefined;
+    }
+
+    const info = decisions.commitAuthoredActors({ after, before, change });
+    const mintedDelegated = info.mintedActors.filter((name) =>
+      delegatedSet.has(name)
+    );
+
+    if (info.mintedActors.length > 1 && mintedDelegated.length > 0) {
+      throw new Error(
+        'A single commit cannot mix human and delegated actor writes.'
+      );
+    }
+    if (info.mintedActors.length === 1) {
+      const [only] = info.mintedActors;
+      const delegatedWriter =
+        only === undefined ? undefined : delegatedWriters.get(only);
+
+      if (only !== undefined && delegatedWriter !== undefined) {
+        const hasOtherActor = info.actors.some((name) => name !== only);
+
+        if (info.hasPlainEdit || hasOtherActor) {
+          throw new Error(
+            'A single commit cannot mix human and delegated actor writes.'
+          );
+        }
+
+        return { actor: only, writer: delegatedWriter };
+      }
+      if (onDelegatedView) {
+        throw new Error(
+          'A delegated actor view cannot mint claims for another actor.'
+        );
+      }
+
+      return undefined;
+    }
+
+    if (onDelegatedView && activeViewAuthor !== undefined) {
+      if (
+        info.hasPlainEdit ||
+        info.actors.some((name) => name !== activeViewAuthor)
+      ) {
+        throw new Error(
+          'A single commit cannot mix human and delegated actor writes.'
+        );
+      }
+
+      const delegatedWriter = delegatedWriters.get(activeViewAuthor);
+
+      if (
+        delegatedWriter !== undefined &&
+        info.actors.length === 1 &&
+        info.actors[0] === activeViewAuthor
+      ) {
+        return {
+          actor: activeViewAuthor,
+          writer: delegatedWriter,
+        };
+      }
+    }
+
+    return undefined;
+  };
+
+  const save = (
+    commit: EditorCommit,
+    delegated?: Readonly<{ actor: string; writer: string }>
+  ) => {
     const verdicts = decisions.changesVerdicts(commit.changes);
     const step = (
       verdicts ? mintEditorCommitHistoryStep : readEditorCommitHistoryStep
@@ -379,12 +503,16 @@ const startClient = (
     writer.saveCommit(
       commit.changes,
       decision,
-      step?.how === 'merge' ? step.id : null
+      step?.how === 'merge' ? step.id : null,
+      delegated
     );
     notice.mark();
   };
   const gate = openLandingGate({
-    capture: (commit, change) => {
+    capture: (commit, change, before, after) => {
+      const delegated = change.empty
+        ? undefined
+        : routeDelegated(change, before, after);
       const rebuilds = isEditorHistoryRestore(editor, commit)
         ? writer.rebuilds()
         : [];
@@ -392,7 +520,7 @@ const startClient = (
       if (change.empty && rebuilds.length === 0) return undefined;
 
       return () => {
-        if (!change.empty) save(commit);
+        if (!change.empty) save(commit, delegated);
         for (const entry of rebuilds) rebuild(entry);
       };
     },
@@ -413,10 +541,19 @@ const startClient = (
   const stop = editor.subscribeCommit(notice.flushOutermost);
   const resumePlacement = suspendMovePlacement(getEditorRuntimeOwner(editor));
   const unbindRoom = bindSharedRoom(editor);
+  const stopWriterScope = registerSyncWriterScope(editor, (name) =>
+    name === actor ? writerId : (delegatedWriters.get(name) ?? null)
+  );
+  const stopActorMint = registerSyncActorElementMint(
+    editor,
+    (name) => delegatedMints.get(name) ?? null
+  );
 
   const detach = () => {
     stop();
     resumePlacement();
+    stopActorMint();
+    stopWriterScope();
     unbindRoom();
     gate.release();
   };

@@ -8,11 +8,156 @@ import type {
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
+import type { DocumentChange } from './change/document-change';
 import { jsonEqual } from './change/json';
+import type { JsonEditorValue } from './change/tokens';
 import { isDocumentView } from './document-view-read';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { definePluginPoint } from './plugin-point';
 import { toInternalRoot } from './public-root';
+import type { CompiledEditorSchema } from './schema-compiler';
+
+/** Neutral sync/authored capability contracts shared between core, authored, and sync without cross-entrypoint imports. */
+export type SyncGrant = Readonly<{
+  access: 'edit' | 'suggest';
+  actor: string;
+  decide: boolean;
+  /** Optional delegated actors this session may propose on behalf of (always downgraded to suggest-only). */
+  delegatedActors?: readonly string[];
+}>;
+
+export type SyncStep = Readonly<{
+  after: JsonEditorValue;
+  before: JsonEditorValue;
+  change: DocumentChange;
+}>;
+
+export type ChangeClaim = Readonly<{ author: string; change: string }>;
+
+export type SyncHead = Readonly<{
+  gap: readonly DocumentChange[];
+  value: JsonEditorValue;
+}>;
+
+/** The batch writes no verdict record, so the room asks again at its head. */
+export type SyncAtHead = Readonly<{ kind: 'at-head' }>;
+
+export type SyncJudgeView = Readonly<{
+  merged: DocumentChange;
+  own: DocumentChange;
+}>;
+
+export type SyncCover =
+  | Readonly<{
+      claims: readonly ChangeClaim[];
+      /**
+       * The room's own change at the head to the result the batch gives. When
+       * set, the room logs it in place of the batch's bytes.
+       */
+      change?: DocumentChange;
+      judge?: SyncJudgeView;
+      kind: 'covered';
+      /**
+       * Set for a decision on a split, join, wrap or unwrap. When it crossed
+       * entries, the batch rebased over them must give `change`'s result.
+       */
+      matchesRebased?: (
+        rebased: JsonEditorValue,
+        decided: JsonEditorValue
+      ) => boolean;
+      structure?: true;
+    }>
+  | Readonly<{
+      kind: 'refused';
+      /**
+       * `uncovered` only for a batch that writes no verdict record, which the
+       * room may still admit as its own take-back of the writer's entry.
+       */
+      why: Readonly<{ kind: 'uncovered' | 'unreadable' | 'unreplayed' }>;
+    }>
+  /** A decided change changed between the batch's base and the head. */
+  | Readonly<{ kind: 'stale' }>
+  | SyncTakeBack;
+
+/**
+ * The batch only drops verdict records, so the room covers it only as its own
+ * take-back of the writer's entry that put every one of them.
+ */
+export type SyncTakeBack = Readonly<{
+  claims: readonly ChangeClaim[];
+  kind: 'takes-back';
+  /**
+   * The changes the dropped verdicts reject, or null when one accepts. When
+   * the writer's actor owns each, the undo is a withdrawal's.
+   */
+  rejected: readonly string[] | null;
+  /** The record set that holds the dropped verdicts. */
+  set: string;
+  verdicts: readonly [string, ...string[]];
+}>;
+
+/**
+ * A batch that writes verdict records is judged at its base, with `head` the
+ * room's document when that differs from the base. Any other batch is judged
+ * at the room's head, so with `head` set it answers `at-head`.
+ */
+export type SyncWriteCheck = {
+  (step: SyncStep, grant: SyncGrant, schema: CompiledEditorSchema): SyncCover;
+  (
+    step: SyncStep,
+    grant: SyncGrant,
+    schema: CompiledEditorSchema,
+    head: SyncHead | undefined
+  ): SyncAtHead | SyncCover;
+};
+
+export type SyncClaimsReader = (
+  document: JsonEditorValue
+) => readonly ChangeClaim[];
+
+export type SyncAuthored = Readonly<{
+  claimsIn: SyncClaimsReader;
+  covers: SyncWriteCheck;
+  decidedIn: (document: JsonEditorValue) => readonly string[];
+}>;
+
+export type SyncDecision = Readonly<{
+  /** The change at `head`, or null when a change it decides reads otherwise. */
+  atHead: (head: JsonEditorValue) => DocumentChange | null;
+  decidesStructure: boolean;
+  matchesRebased?: (
+    rebased: JsonEditorValue,
+    decided: JsonEditorValue
+  ) => boolean;
+}>;
+
+export type SyncDecisionStep = Readonly<{
+  after: JsonEditorValue;
+  before: JsonEditorValue;
+  change: DocumentChange;
+}>;
+
+/** What `step` decides, or null when the tab cannot decide it again. */
+export type SyncDecisionOf = (
+  step: SyncDecisionStep,
+  actor: string,
+  schema: CompiledEditorSchema
+) => SyncDecision | null;
+
+export type CommitAuthoredActors = Readonly<{
+  actors: readonly string[];
+  hasPlainEdit: boolean;
+  hasVerdicts: boolean;
+  mintedActors: readonly string[];
+}>;
+
+export type SyncAuthoredCapability = SyncAuthored &
+  Readonly<{
+    changesVerdicts: (change: DocumentChange) => boolean;
+    commitAuthoredActors?: (step: SyncDecisionStep) => CommitAuthoredActors;
+    decisionOf: SyncDecisionOf;
+    writesAuthored: (change: DocumentChange) => boolean;
+  }>;
 
 /**
  * Contribute element property keys that apply directly in place during
@@ -47,6 +192,7 @@ type AuthoredRuntime = {
   readView: <T>(view: Editor, read: () => T) => T;
   requestView: (view: Editor, value: AuthoredView) => void;
   setView: (view: Editor, value: AuthoredView) => void;
+  sync?: SyncAuthoredCapability;
   toStored: (
     view: Editor,
     root: string,
@@ -103,6 +249,11 @@ export const resolveAuthoredAuthor = (view: Editor): string | null =>
 
 export const readAuthoredView = (view: Editor) =>
   AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.view(view);
+
+export const getAuthoredSyncCapability = (
+  editor: Editor
+): SyncAuthoredCapability | undefined =>
+  AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(editor))?.sync;
 
 export const isAuthoredPreview = (view: Editor) => {
   const authored = readAuthoredView(view);

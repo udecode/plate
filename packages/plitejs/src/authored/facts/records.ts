@@ -20,6 +20,7 @@ import { isReserveNode, isReserveSlot, type MarkBase } from '../tree/marks';
 import { isEditingChange } from './editing';
 
 export const CONTEXTS = 'authored-contexts';
+export const EVENTS = 'authored-events';
 export const LANDED = 'authored-landed';
 export const META = 'authored-meta';
 export const RESERVES = 'authored-reserves';
@@ -71,8 +72,60 @@ export type VerdictRecord = Readonly<{
   /** A token minted per decision, so two peers' decisions get two keys. */
   decision: string;
   member: Pick<MarkBase, 'at' | 'change' | 'inc'>;
+  /** Logical causal clock of the decided incarnation, when recorded. */
+  order?: number;
   verdict: Verdict;
 }>;
+
+/**
+ * Causal order metadata for one change incarnation, stored once per
+ * incarnation (immutable and append-only) so join/delete/prefix resolution
+ * never depends on wall clocks. `vv` holds the per-scope logical clock
+ * frontier observed at record time, and `lamport` gives a strictly increasing
+ * causal clock.
+ */
+export type EventRecord = Readonly<{
+  author: string;
+  clock: number;
+  id: string;
+  lamport: number;
+  member: Pick<MarkBase, 'at' | 'change' | 'inc'>;
+  scope: string;
+  vv: Readonly<Record<string, number>>;
+}>;
+
+export const eventIdOf = (member: Pick<MarkBase, 'at' | 'change' | 'inc'>) =>
+  incarnationOf(member);
+
+export const eventRecordOf = ({
+  author,
+  clock,
+  lamport,
+  member,
+  scope,
+  vv,
+}: Omit<EventRecord, 'id'>): EventRecord => {
+  const cleanMember: Pick<MarkBase, 'at' | 'change' | 'inc'> = Object.freeze(
+    member.inc === undefined
+      ? { at: member.at, change: member.change }
+      : { at: member.at, change: member.change, inc: member.inc }
+  );
+  const sortedVv: Record<string, number> = {};
+
+  for (const key of Object.keys(vv).sort()) {
+    sortedVv[key] = vv[key];
+  }
+
+  return Object.freeze({
+    author,
+    clock,
+    id: eventIdOf(cleanMember),
+    lamport,
+    member: cleanMember,
+    scope,
+    vv: Object.freeze(sortedVv),
+  });
+};
 
 /**
  * A format write that stands after its tags leave the key: an Editing write
@@ -217,7 +270,7 @@ export const parseVerdict = (
 
   if (!isRecordNode(node)) return null;
 
-  const { at, change, completed, decision, inc, verdict } = node;
+  const { at, change, completed, decision, inc, order, verdict } = node;
 
   if (
     typeof at !== 'number' ||
@@ -225,6 +278,10 @@ export const parseVerdict = (
     !isText(change) ||
     !isText(decision) ||
     (inc !== undefined && !isText(inc)) ||
+    (order !== undefined &&
+      (typeof order !== 'number' ||
+        !Number.isSafeInteger(order) ||
+        order < 1)) ||
     (verdict !== 'accept' && verdict !== 'reject') ||
     (completed !== undefined &&
       (!Array.isArray(completed) ||
@@ -244,10 +301,73 @@ export const parseVerdict = (
       change,
       ...(inc === undefined ? {} : { inc }),
     }),
+    ...(order === undefined ? {} : { order }),
     verdict,
   });
 
   return verdictIdOf(record) === id ? record : null;
+};
+
+const EVENT_FIELDS: ReadonlySet<string> = new Set([
+  'at',
+  'author',
+  'change',
+  'clock',
+  'inc',
+  'lamport',
+  'scope',
+  'vv',
+]);
+
+const isPositiveSafeInt = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+
+/** A stored causal event record, refused unless its id names its incarnation. */
+export const parseEvent = (id: string, json: string): EventRecord | null => {
+  const node: unknown = JSON.parse(json);
+
+  if (
+    !isRecordNode(node) ||
+    !Object.keys(node).every((field) => EVENT_FIELDS.has(field))
+  ) {
+    return null;
+  }
+
+  const { at, author, change, clock, inc, lamport, scope, vv } = node;
+
+  if (
+    typeof at !== 'number' ||
+    !Number.isFinite(at) ||
+    !isText(author) ||
+    !isText(change) ||
+    (inc !== undefined && !isText(inc)) ||
+    !isPositiveSafeInt(clock) ||
+    !isPositiveSafeInt(lamport) ||
+    !isText(scope) ||
+    !isRecordNode(vv)
+  ) {
+    return null;
+  }
+
+  const parsedVv: Record<string, number> = {};
+
+  for (const [seenScope, seenClock] of Object.entries(vv)) {
+    if (!isText(seenScope) || !isPositiveSafeInt(seenClock)) return null;
+    parsedVv[seenScope] = seenClock;
+  }
+
+  if (parsedVv[scope] !== clock) return null;
+
+  const record = eventRecordOf({
+    author,
+    clock,
+    lamport,
+    member: inc === undefined ? { at, change } : { at, change, inc },
+    scope,
+    vv: parsedVv,
+  });
+
+  return record.id === id ? record : null;
 };
 
 /** A spare block of a root's own content, as a container member holds one. */
@@ -411,13 +531,14 @@ export const putVerdicts = (records: Iterable<VerdictRecord>): RecordOps => {
   const writes = new Map<string, string>();
 
   for (const record of records) {
-    const { completed, decision, member, verdict } = record;
+    const { completed, decision, member, order, verdict } = record;
 
     writes.set(
       verdictIdOf(record),
       canonicalRecordJson({
         ...member,
         decision,
+        ...(order === undefined ? {} : { order }),
         verdict,
         ...(completed?.length ? { completed } : {}),
       })
@@ -425,6 +546,27 @@ export const putVerdicts = (records: Iterable<VerdictRecord>): RecordOps => {
   }
 
   return writes.size === 0 ? NO_RECORD_OPS : new Map([[VERDICTS, writes]]);
+};
+
+/** The puts that store `records` in the causal events set. */
+export const putEvents = (records: Iterable<EventRecord>): RecordOps => {
+  const writes = new Map<string, string>();
+
+  for (const { author, clock, id, lamport, member, scope, vv } of records) {
+    writes.set(
+      id,
+      canonicalRecordJson({
+        ...member,
+        author,
+        clock,
+        lamport,
+        scope,
+        vv,
+      })
+    );
+  }
+
+  return writes.size === 0 ? NO_RECORD_OPS : new Map([[EVENTS, writes]]);
 };
 
 /** `value` with its records replaced by `store`. */
@@ -437,11 +579,10 @@ export const withStore = <V extends object>(value: V, store: RecordStore): V =>
   );
 
 /**
- * The record sets that hold review contexts, verdicts, landed writes and the
- * spare blocks of a root's own content.
- * `authored()` depends on it, so a host that mirrors plugin dependencies,
- * such as Plate, names it. Undo carries a verdict or a landed write with the
- * commit that stored it.
+ * The record sets that hold review contexts, immutable causal events,
+ * proposal metadata, verdicts, landed writes and the spare blocks of a root's
+ * own content. `authored()` depends on it, so a host that mirrors plugin
+ * dependencies, such as Plate, names it.
  */
 export type MetaRecord = Readonly<{
   at: number;
@@ -561,6 +702,7 @@ export const authoredRecords = definePlugin('authoredRecords', {
   schema: {
     records: {
       [CONTEXTS]: { history: 'retain' },
+      [EVENTS]: { history: 'retain' },
       [LANDED]: {},
       [META]: {},
       [RESERVES]: {},

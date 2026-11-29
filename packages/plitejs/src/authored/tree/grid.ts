@@ -846,6 +846,7 @@ const matchReplayTable = (
     originChangeRoot: RootChange | undefined;
     outsideRoot: RootChange | undefined;
     replayOrigin: DraftGuardReplayOrigin | null | undefined;
+    verdictsChanged: boolean;
   }>
 ): ReplayTableMatch => {
   const {
@@ -860,14 +861,30 @@ const matchReplayTable = (
     originChangeRoot,
     outsideRoot,
     replayOrigin,
+    verdictsChanged,
   } = input;
 
   let originBeforeTable: JsonNode | null = null;
   let originAfterTable: JsonNode | null = null;
   let tableUnchanged = false;
 
+  const findById = (
+    index: DocumentIndex,
+    id: string
+  ): IndexedNodeRange | undefined => {
+    for (const range of index.nodeRangesTouching(0, index.length)) {
+      if (range.kind !== 'element') continue;
+      const node = index.node(range.path);
+
+      if (node.id === id && gridRoles.roleOf(node) === 'grid') return range;
+    }
+
+    return undefined;
+  };
+
   if (replayOrigin) {
     const windowClean = isOriginWindowClean(replayOrigin, beforeValue);
+    const recordsClean = !replayOrigin.track?.recordChanged;
     const originBeforeIdx = originBeforeIndex();
     const originAfterIdx = originAfterIndex();
 
@@ -880,35 +897,65 @@ const matchReplayTable = (
             'around'
           )
         : beforeRange.from;
-      const originRange =
+      const positionedRange =
         originFrom === null
           ? undefined
           : originBeforeIdx.nodeStartingAt(originFrom);
+      const positionedCandidate =
+        positionedRange && originBeforeIdx.node(positionedRange.path);
+      const matchedByPos =
+        positionedRange &&
+        positionedCandidate &&
+        gridRoles.roleOf(positionedCandidate) === 'grid' &&
+        (typeof beforeTable.id !== 'string' ||
+          positionedCandidate.id === beforeTable.id);
+      const originRange = matchedByPos
+        ? positionedRange
+        : typeof beforeTable.id === 'string'
+          ? findById(originBeforeIdx, beforeTable.id)
+          : undefined;
       const candidate = originRange && originBeforeIdx.node(originRange.path);
 
       if (originRange && candidate && gridRoles.roleOf(candidate) === 'grid') {
         originBeforeTable = candidate;
+        const idMatched =
+          typeof beforeTable.id === 'string' && candidate.id === beforeTable.id;
+        const clean =
+          windowClean || (verdictsChanged && recordsClean && idMatched);
+
         if (afterTable) {
           const originAfterFrom = originChangeRoot
             ? originChangeRoot.mapPos(originRange.from, 1)
             : originRange.from;
-          const originAfterRange =
+          const posAfterRange =
             originAfterFrom === null
               ? undefined
               : originAfterIdx.nodeStartingAt(originAfterFrom);
+          const posAfterCandidate =
+            posAfterRange && originAfterIdx.node(posAfterRange.path);
+          const afterMatchedByPos =
+            posAfterRange &&
+            posAfterCandidate &&
+            gridRoles.roleOf(posAfterCandidate) === 'grid' &&
+            (typeof afterTable.id !== 'string' ||
+              posAfterCandidate.id === afterTable.id);
+          const originAfterRange = afterMatchedByPos
+            ? posAfterRange
+            : typeof afterTable.id === 'string'
+              ? findById(originAfterIdx, afterTable.id)
+              : undefined;
           const afterCandidate =
             originAfterRange && originAfterIdx.node(originAfterRange.path);
 
           if (afterCandidate && gridRoles.roleOf(afterCandidate) === 'grid') {
             originAfterTable = afterCandidate;
             tableUnchanged =
-              windowClean &&
+              clean &&
               sameNode(beforeTable, originBeforeTable) &&
               sameNode(afterTable, originAfterTable);
           }
         } else {
-          tableUnchanged =
-            windowClean && sameNode(beforeTable, originBeforeTable);
+          tableUnchanged = clean && sameNode(beforeTable, originBeforeTable);
         }
       }
     } else if (
@@ -949,9 +996,23 @@ const matchReplayTable = (
         }
       }
 
+      if (!found && typeof afterTable.id === 'string') {
+        const byIdRange = findById(originAfterIdx, afterTable.id);
+        const byIdNode = byIdRange && originAfterIdx.node(byIdRange.path);
+
+        if (byIdNode && sameNode(byIdNode, afterTable)) {
+          found = byIdNode;
+        }
+      }
+
       if (found) {
         originAfterTable = found;
-        tableUnchanged = windowClean;
+        const idMatched =
+          typeof afterTable.id === 'string' && found.id === afterTable.id;
+
+        tableUnchanged =
+          (windowClean || (recordsClean && idMatched)) &&
+          sameNode(afterTable, found);
       }
     }
   }
@@ -1101,6 +1162,7 @@ const judgeReplayGrid = (
     originMarksBefore: () => Marks | null;
     outsideRoot: RootChange | undefined;
     replayOrigin: DraftGuardReplayOrigin | null | undefined;
+    verdictsChanged: boolean;
   }>
 ) => {
   countCoreWork('gridChecks');
@@ -1337,6 +1399,7 @@ export const refuseGridUpdate = ({
         originChangeRoot,
         outsideRoot,
         replayOrigin,
+        verdictsChanged,
       });
       const ok = matched.tableUnchanged;
 
@@ -1583,7 +1646,9 @@ export const refuseGridUpdate = ({
           const matchedIndex = sectionInsertedTables.findIndex(
             (ins, index) =>
               !pairedInserted.has(index) &&
-              jsonEqual(rem.range.path, ins.range.path)
+              (jsonEqual(rem.range.path, ins.range.path) ||
+                (typeof rem.node.id === 'string' &&
+                  rem.node.id === ins.node.id))
           );
 
           if (matchedIndex !== -1) {
@@ -1646,6 +1711,7 @@ export const refuseGridUpdate = ({
         originMarksBefore: getOriginMarksBefore,
         outsideRoot,
         replayOrigin,
+        verdictsChanged,
       };
 
       for (const net of nets.values()) {
@@ -1667,8 +1733,29 @@ export const refuseGridUpdate = ({
           insertPosBefore: null,
         });
       }
-      for (const { node, range } of removedTables.values()) {
-        if (nets.has(range.from)) continue;
+      const matchedRemoved = new Set<number>();
+      const matchedInserted = new Set<number>();
+
+      if (!verdictsChanged) {
+        for (const [key, rem] of removedTables) {
+          if (nets.has(rem.range.from) || typeof rem.node.id !== 'string') {
+            continue;
+          }
+          const insIndex = insertedTables.findIndex(
+            (ins, index) =>
+              !matchedInserted.has(index) &&
+              ins.node.id === rem.node.id &&
+              sameNode(rem.node, ins.node)
+          );
+
+          if (insIndex !== -1) {
+            matchedRemoved.add(key);
+            matchedInserted.add(insIndex);
+          }
+        }
+      }
+      for (const [key, { node, range }] of removedTables) {
+        if (nets.has(range.from) || matchedRemoved.has(key)) continue;
         judgeReplayGrid({
           ...shared,
           afterTable: null,
@@ -1677,7 +1764,10 @@ export const refuseGridUpdate = ({
           insertPosBefore: null,
         });
       }
-      for (const { insertPosBefore, node } of insertedTables) {
+      for (let i = 0; i < insertedTables.length; i += 1) {
+        if (matchedInserted.has(i)) continue;
+        const { insertPosBefore, node } = insertedTables[i];
+
         judgeReplayGrid({
           ...shared,
           afterTable: node,

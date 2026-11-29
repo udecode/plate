@@ -427,7 +427,11 @@ export const AIChatPlugin = definePlugin(PLUGINS.aiChat, {
     (responseAuthor?.requestId === context.store.get('_requestId')
       ? responseAuthor.authorId
       : (context.store.get('authorId') ?? undefined));
-  const getActionEditor = (commandEditor: Editor, targetKey?: NodeKey) => {
+  const getActionEditor = (
+    commandEditor: Editor,
+    targetKey?: NodeKey,
+    options?: Readonly<{ useAIAuthor?: boolean }>
+  ) => {
     const { _blockKey, chatNodes, chatSelection } = context.store.get();
     const selection =
       suggestionTarget?.range ?? previewAnchor?.resolve() ?? chatSelection;
@@ -445,7 +449,7 @@ export const AIChatPlugin = definePlugin(PLUGINS.aiChat, {
     if (!target) return null;
 
     return projectEditorView(commandEditor, {
-      authorId: actionAuthor(),
+      ...(options?.useAIAuthor === false ? {} : { authorId: actionAuthor() }),
       root: target.root ?? undefined,
     }) as AIActionEditor;
   };
@@ -516,9 +520,11 @@ export const AIChatPlugin = definePlugin(PLUGINS.aiChat, {
     const changeId = context.store.get('_changeId');
     if (!changeId) return null;
     const change = pendingChange();
-    const authored = projectEditorView(editor, {
-      authorId: change?.authorId,
-    }).plugin(AuthoredPlugin);
+    const authored = (
+      action === 'reject' && change?.authorId
+        ? projectEditorView(editor, { authorId: change.authorId })
+        : editor
+    ).plugin(AuthoredPlugin);
     const decided: AuthoredResult | undefined = change
       ? action === 'reject'
         ? authored.update.withdraw([change])
@@ -2117,7 +2123,9 @@ export const AIChatPlugin = definePlugin(PLUGINS.aiChat, {
     }
     responseAuthor = null;
     if (tableDraft.size > 0) {
-      const actionEditor = getActionEditor(commandEditor);
+      const actionEditor = getActionEditor(commandEditor, undefined, {
+        useAIAuthor: false,
+      });
 
       if (!actionEditor || actionEditor.read.view.isReadOnly()) {
         return undefined;
@@ -2204,7 +2212,9 @@ export const AIChatPlugin = definePlugin(PLUGINS.aiChat, {
       completeDetachedOutput(commandEditor, 'replaceSelection', 'single');
       return undefined;
     }
-    const actionEditor = getActionEditor(commandEditor);
+    const actionEditor = getActionEditor(commandEditor, undefined, {
+      useAIAuthor: false,
+    });
     landAndClose(actionEditor, (tx) => {
       const output = getActionPreviewSource();
       const blockKey = context.store.get('_blockKey');
@@ -2362,7 +2372,10 @@ export const AIChatPlugin = definePlugin(PLUGINS.aiChat, {
       );
     };
 
-    landAndClose(getActionEditor(commandEditor), land);
+    landAndClose(
+      getActionEditor(commandEditor, undefined, { useAIAuthor: false }),
+      land
+    );
   };
 
   const show = (commandEditor: Editor, target?: Range) => {

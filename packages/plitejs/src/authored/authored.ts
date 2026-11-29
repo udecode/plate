@@ -126,7 +126,7 @@ import {
   tracksPlaces,
   uniquePropertiesOf,
 } from '../core/schema-compiler';
-import { isBoundToSharedRoom } from '../core/shared-room';
+import { isBoundToSharedRoom, readSyncWriterScope } from '../core/shared-room';
 import * as storedIds from '../core/stored-element-id';
 import { gridHoldersOf, gridRolesOf } from '../core/survival';
 import {
@@ -135,6 +135,7 @@ import {
   type TxOnlyMethod,
   txStored,
 } from '../core/tx-only';
+import { markUpdateBreaksAutomaticHistory } from '../core/update-policy';
 import {
   getPlacementGeneration,
   nextMintedGeneration,
@@ -208,6 +209,8 @@ import {
 import {
   authoredRecords,
   type ContextRecord,
+  eventIdOf,
+  eventRecordOf,
   incarnationOf,
   incarnationOfLink,
   isMetaDataObject,
@@ -215,6 +218,7 @@ import {
   landedOf,
   META,
   putContexts,
+  putEvents,
   putLanded,
   putMeta,
   sweepOrphanMetaOps,
@@ -2108,8 +2112,11 @@ export const createAuthoredPlugin = (
         const update = getActiveEditorUpdateId(editor);
         const before = tx.value() as JsonEditorValue;
 
-        if (!withdraws && update) {
-          stateOf(editor).passThrough.add(update);
+        if (update) {
+          if (!withdraws) {
+            stateOf(editor).passThrough.add(update);
+          }
+          markUpdateBreaksAutomaticHistory(update);
         }
         try {
           // One atomic step, so a refusal writes nothing and a read later in
@@ -3440,6 +3447,79 @@ export const createAuthoredPlugin = (
               ? content.compose(owned.change, before)
               : content;
             const recordedIndexes = owned?.indexes ?? writtenIndexes;
+            const eventMember =
+              forced?.inc === undefined
+                ? { at, change: changeId }
+                : { at, change: changeId, inc: forced.inc };
+            const eventId = eventIdOf(eventMember);
+            const wroteOwnMarkInChange = () => {
+              let found = false;
+
+              recordedLater.iterChangedRanges(
+                (root, _fromBefore, _toBefore, fromAfter, toAfter) => {
+                  if (found) return;
+                  const idx = recordedIndexes.get(root ?? 'main');
+
+                  if (!idx) return;
+                  for (const entry of idx.nodeRangesTouching(
+                    fromAfter,
+                    toAfter
+                  )) {
+                    const node = idx.node(entry.path);
+
+                    if (
+                      readAuthoredMarks(node).some(
+                        (authoredMark) =>
+                          authoredMark.change === changeId &&
+                          authoredMark.at === at &&
+                          authoredMark.inc === forced?.inc
+                      )
+                    ) {
+                      found = true;
+                      return;
+                    }
+                  }
+                }
+              );
+
+              return found;
+            };
+            const wroteOwnMark = wroteOwnMarkInChange();
+            const mintedEvents =
+              known.eventOf(eventId) === null && wroteOwnMark
+                ? [
+                    (() => {
+                      const vv: Record<string, number> = {};
+
+                      for (const existing of known.allEvents().values()) {
+                        for (const [seenScope, seenClock] of Object.entries(
+                          existing.vv
+                        )) {
+                          if (seenClock > (vv[seenScope] ?? 0)) {
+                            vv[seenScope] = seenClock;
+                          }
+                        }
+                      }
+
+                      const scope =
+                        readSyncWriterScope(editor, writer) ??
+                        compiled.elementIdMint.scope;
+                      const clock = (vv[scope] ?? 0) + 1;
+
+                      vv[scope] = clock;
+
+                      return eventRecordOf({
+                        author: writer,
+                        clock,
+                        lamport: known.maxLamport() + 1,
+                        member: eventMember,
+                        scope,
+                        vv,
+                      });
+                    })(),
+                  ]
+                : [];
+
             // The context records the writes rest on go with them, so no
             // node ever points at a record its document lacks. An Editing
             // format write over pending tags lands with its commit, so a tag
@@ -3449,6 +3529,7 @@ export const createAuthoredPlugin = (
               putContexts(
                 restedOn(dependencies.minted(), recordedLater, recordedIndexes)
               ),
+              putEvents(mintedEvents),
               putLanded([
                 ...(editing && commitWrite !== undefined
                   ? [landedOf({ at, change: changeId, id: commitWrite })]

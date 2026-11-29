@@ -477,10 +477,59 @@ export const hasBoundaryMark = (node: unknown) =>
     (mark) => mark.kind === 'join' || mark.kind === 'split'
   );
 
-type JoinMoment = Readonly<{ at: number; own: ReadonlySet<string> }>;
+type JoinMoment = Readonly<{
+  marks: readonly AuthoredMark[];
+  own: ReadonlySet<string>;
+}>;
 
-const deletesBeforeJoin = (mark: AuthoredMark, join: JoinMoment) =>
-  mark.at <= join.at && !join.own.has(incarnationOf(mark));
+const deletesBeforeJoin = (
+  mark: AuthoredMark,
+  join: JoinMoment,
+  facts: ReviewFacts
+) =>
+  !join.own.has(incarnationOf(mark)) &&
+  join.marks.some((joinMark) => facts.happenedBefore(mark, joinMark));
+
+type OrderStamp =
+  | Readonly<{ kind: 'before' }>
+  | Readonly<{ key: string; kind: 'event' | 'legacy'; rank: number }>;
+
+const BEFORE_ALL: OrderStamp = Object.freeze({ kind: 'before' });
+
+const compareOrderStamp = (left: OrderStamp, right: OrderStamp): number => {
+  if (left.kind === 'before' && right.kind === 'before') return 0;
+  if (left.kind === 'before') return -1;
+  if (right.kind === 'before') return 1;
+  if (left.kind !== right.kind) return left.kind === 'legacy' ? -1 : 1;
+  if (left.rank !== right.rank) return left.rank - right.rank;
+  if (left.key === right.key) return 0;
+
+  return left.key < right.key ? -1 : 1;
+};
+
+const orderStampOf = (mark: AuthoredMark, facts: ReviewFacts): OrderStamp => {
+  const key = incarnationOf(mark);
+  const event = facts.eventOf(key);
+
+  return event
+    ? { key: event.id, kind: 'event', rank: event.lamport }
+    : { key, kind: 'legacy', rank: mark.at };
+};
+
+const earliestOrderStamp = (
+  marks: readonly AuthoredMark[],
+  facts: ReviewFacts
+): OrderStamp => {
+  let best = orderStampOf(marks[0], facts);
+
+  for (let index = 1; index < marks.length; index += 1) {
+    const candidate = orderStampOf(marks[index], facts);
+
+    if (compareOrderStamp(candidate, best) < 0) best = candidate;
+  }
+
+  return best;
+};
 
 /** The review children of a level that hold its prefix slots at the start. */
 export const startOccupants = <N>(
@@ -522,11 +571,11 @@ export const slotFate = (
 const contractedStart = <N>(
   start: readonly N[],
   slots: number,
-  joinedAt: (node: N) => number | null,
-  removedAt: (node: N) => number | null
+  joinedAt: (node: N) => OrderStamp | null,
+  removedAt: (node: N) => OrderStamp | null
 ): ReadonlySet<N> => {
   const contracted = new Set<N>();
-  const times: number[] = [];
+  const stamps: OrderStamp[] = [];
 
   for (const [index, node] of start.entries()) {
     const joined = joinedAt(node);
@@ -534,13 +583,16 @@ const contractedStart = <N>(
 
     if (joined !== null) {
       contracted.add(node);
-      times.push(joined);
+      stamps.push(joined);
     } else if (
       removed !== null &&
-      index - times.filter((time) => time < removed).length >= slots
+      index -
+        stamps.filter((stamp) => compareOrderStamp(stamp, removed) < 0)
+          .length >=
+        slots
     ) {
       contracted.add(node);
-      times.push(removed);
+      stamps.push(removed);
     }
   }
 
@@ -678,7 +730,9 @@ export const removes = (mark: AuthoredMark, result: Result) =>
 /** @internal */
 export const mergesUp = (mark: AuthoredMark, result: Result) =>
   (mark.kind === 'join' && result === 'accept') ||
-  (mark.kind === 'split' && result === 'reject');
+  (mark.kind === 'split' &&
+    !('side' in mark && mark.side === 'end') &&
+    result === 'reject');
 
 /**
  * Whether rejecting `mark` takes away the element that carries it: an
@@ -2219,7 +2273,7 @@ const resolveIn = (
         pending(node).some(
           (mark) =>
             removes(mark, resultOf(mark)) &&
-            (mark.kind !== 'delete' || deletesBeforeJoin(mark, join))
+            (mark.kind !== 'delete' || deletesBeforeJoin(mark, join, facts))
         ),
       gridPart
     );
@@ -2277,7 +2331,7 @@ const resolveIn = (
     ];
 
     return {
-      at: Math.min(...marks.map((mark) => mark.at)),
+      marks,
       own: new Set(marks.map(incarnationOf)),
     };
   };
@@ -3892,19 +3946,24 @@ const resolveIn = (
     // removal.
     const contractedWith = (
       undone: ReadonlySet<Node>,
-      removing: ReadonlyMap<Node, number> = new Map()
+      removing: ReadonlyMap<Node, OrderStamp> = new Map()
     ) =>
       contractedStart(
         start,
         slots,
-        (node) =>
-          undone.has(node) || marksDecided(node, 'split', 'reject').length > 0
-            ? Number.NEGATIVE_INFINITY
-            : mergedInto.has(node)
-              ? Math.min(
-                  ...marksDecided(node, 'join', 'accept').map((mark) => mark.at)
-                )
-              : null,
+        (node) => {
+          if (
+            undone.has(node) ||
+            marksDecided(node, 'split', 'reject').length > 0
+          ) {
+            return BEFORE_ALL;
+          }
+          if (!mergedInto.has(node)) return null;
+
+          const joins = marksDecided(node, 'join', 'accept');
+
+          return joins.length === 0 ? null : earliestOrderStamp(joins, facts);
+        },
         (node) => {
           const marks = marksDecided(node, 'delete', 'accept');
 
@@ -3912,7 +3971,7 @@ const resolveIn = (
             removing.get(node) ??
             (present.has(node) || marks.length === 0
               ? null
-              : Math.min(...marks.map((mark) => mark.at)))
+              : earliestOrderStamp(marks, facts))
           );
         }
       );
@@ -4006,7 +4065,7 @@ const resolveIn = (
         const removing = new Map(
           struck.map((node) => [
             (origins.get(node) ?? node) as Node,
-            Math.min(...deletions(node).map((mark) => mark.at)),
+            earliestOrderStamp(deletions(node), facts),
           ])
         );
 

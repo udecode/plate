@@ -407,14 +407,20 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
   const editingJoinLanded = (link: string) =>
     isEditingChange(changeOfLink(link)) &&
     !pass.liveLinkByRootWalk(node, site.root, link);
+  const claims = claimsOf(node, facts);
+  const hasAcceptedInsert = claims.some(
+    (mark) => mark.kind === 'insert' && outcomeOf(facts, mark) === 'accept'
+  );
   const follows = (member: AuthoredMember) =>
     member.kind === 'insert' &&
-    isEditingChange(member.change) &&
     member.follows !== undefined &&
-    !editingJoinLanded(member.follows);
+    (isEditingChange(member.change)
+      ? !editingJoinLanded(member.follows)
+      : hasAcceptedInsert &&
+        pass.liveLinkByRootWalk(node, site.root, member.follows));
   // An accepted insertion leaves the node, whether it is a claim or a member
   // of the context the node rests on.
-  const inserts = claimsOf(node, facts).filter(
+  const inserts = claims.filter(
     (mark) => mark.kind === 'insert' && !follows(mark)
   );
   const pendingInserts = inserts.filter(

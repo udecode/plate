@@ -1,3 +1,8 @@
+import type {
+  CommitAuthoredActors,
+  SyncDecisionStep,
+  SyncJudgeView,
+} from '../../core/authored-runtime';
 import {
   attachV4Steps,
   createInternalDocumentChange,
@@ -37,6 +42,7 @@ import {
 import { extractV4Between } from '../../core/change/v4/extract';
 import type { V4PropDelta, V4Step } from '../../core/change/v4/types';
 import {
+  deriveValue,
   getRecordEntries,
   getRecordIds,
   getValueRecords,
@@ -53,7 +59,6 @@ import {
   visitElements,
 } from '../../core/unique-values';
 import type { EditorDocumentValue } from '../../interfaces/editor';
-import type { SyncJudgeView } from '../../sync/server/grant';
 import {
   decisionReadOf,
   isStructureMark,
@@ -87,6 +92,7 @@ import { isEditingChange } from './editing';
 import { contentRootsOf, factsOf, type ReviewFacts } from './facts';
 import {
   CONTEXTS,
+  EVENTS,
   incarnationOf,
   LANDED,
   META,
@@ -98,6 +104,7 @@ import {
   type Verdict,
   VERDICTS,
 } from './records';
+import { authoredWritesOf } from './writes';
 import type { AuthoredStep } from './writes';
 
 export type VerdictBatch = Readonly<{
@@ -220,6 +227,7 @@ export const sameSettledStructure = (
 
 const AUTHORED_RECORD_SETS = new Set([
   CONTEXTS,
+  EVENTS,
   LANDED,
   META,
   RESERVES,
@@ -311,6 +319,115 @@ export const writesAuthored = (change: DocumentChange) => {
   return [...getInternalDocumentChangeEntries(change)].some(([, rootChange]) =>
     writesMarks(rootChange.toJSON())
   );
+};
+
+export const commitAuthoredActors = (
+  step: SyncDecisionStep
+): CommitAuthoredActors => {
+  const hasVerdicts = verdictBatchOf(step.change) !== null;
+  const { writes } = authoredWritesOf(step);
+  const actors = new Set<string>();
+  const mintedActors = new Set<string>();
+  let hasPlainEdit = false;
+
+  for (const write of writes) {
+    switch (write.kind) {
+      case 'minted': {
+        actors.add(write.claim.author);
+        mintedActors.add(write.claim.author);
+        break;
+      }
+      case 'claimed': {
+        actors.add(write.claim.author);
+        mintedActors.add(write.claim.author);
+        break;
+      }
+      case 'released': {
+        actors.add(write.claim.author);
+        break;
+      }
+      case 'born': {
+        if (write.under.length === 0) hasPlainEdit = true;
+        else {
+          for (const claim of write.under) actors.add(claim.author);
+        }
+        break;
+      }
+      case 'removed': {
+        if (write.under.length === 0) hasPlainEdit = true;
+        else {
+          for (const claim of write.under) actors.add(claim.author);
+        }
+        break;
+      }
+      case 'set': {
+        if (write.under.length === 0) hasPlainEdit = true;
+        else {
+          for (const claim of write.under) actors.add(claim.author);
+        }
+        break;
+      }
+      case 'rehomed': {
+        if (write.under.length === 0) hasPlainEdit = true;
+        else {
+          for (const claim of write.under) actors.add(claim.author);
+        }
+        break;
+      }
+      case 'event': {
+        const record = write.op === 'put' ? write.record : write.was;
+
+        if (record) {
+          actors.add(record.author);
+          if (write.op === 'put') mintedActors.add(record.author);
+        }
+        break;
+      }
+      case 'meta': {
+        const record = write.op === 'put' ? write.record : write.was;
+
+        if (record) {
+          actors.add(record.author);
+          if (write.op === 'put') mintedActors.add(record.author);
+        }
+        break;
+      }
+      case 'context': {
+        const record = write.op === 'put' ? write.record : write.was;
+
+        if (record) {
+          actors.add(record.member.author);
+          if (write.op === 'put') mintedActors.add(record.member.author);
+        }
+        break;
+      }
+      case 'reserve': {
+        actors.add(write.base.author);
+        if (write.op === 'put') mintedActors.add(write.base.author);
+        break;
+      }
+      case 'end': {
+        actors.add(write.end.author);
+        if (write.op === 'put') mintedActors.add(write.end.author);
+        break;
+      }
+      case 'landed':
+      case 'external-record': {
+        hasPlainEdit = true;
+        break;
+      }
+      case 'verdict': {
+        break;
+      }
+    }
+  }
+
+  return {
+    actors: [...actors],
+    hasPlainEdit,
+    hasVerdicts,
+    mintedActors: [...mintedActors],
+  };
 };
 
 /**
@@ -432,6 +549,171 @@ export const decideForReplay = (
   return result;
 };
 
+const collectIdCounts = (
+  value: JsonEditorValue,
+  idKey: string
+): Map<string, number> => {
+  const counts = new Map<string, number>();
+
+  for (const root of documentRootsOf(value as EditorDocumentValue)) {
+    visitElements(childrenAt(value, root), (node) => {
+      const id = node[idKey];
+
+      if (typeof id === 'string') {
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    });
+  }
+
+  return counts;
+};
+
+const adoptRepairedBuiltIds = (
+  decidedNodes: readonly JsonNode[],
+  afterNodes: readonly JsonNode[],
+  idKey: string,
+  duplicateIds: ReadonlySet<string>,
+  spans: ReadonlyArray<readonly [number, number]>,
+  offset: number
+): { next: readonly JsonNode[]; offset: number } | null => {
+  if (decidedNodes.length !== afterNodes.length) return null;
+
+  let changed = false;
+  let cursor = offset;
+  const next: JsonNode[] = [];
+
+  for (let index = 0; index < decidedNodes.length; index += 1) {
+    const decided = decidedNodes[index];
+    const after = afterNodes[index];
+
+    if (typeof decided.text === 'string' || typeof after.text === 'string') {
+      if (typeof decided.text !== 'string' || typeof after.text !== 'string') {
+        return null;
+      }
+      cursor += decided.text.length + 2;
+      next.push(decided);
+      continue;
+    }
+
+    const start = cursor;
+    cursor += 1;
+    const childResult = adoptRepairedBuiltIds(
+      decided.children ?? [],
+      after.children ?? [],
+      idKey,
+      duplicateIds,
+      spans,
+      cursor
+    );
+
+    if (!childResult) return null;
+    cursor = childResult.offset + 1;
+
+    const decidedId = decided[idKey];
+    const afterId = after[idKey];
+    const inBuilt = spans.some(([from, to]) => start >= from && start < to);
+    const shouldAdopt =
+      inBuilt &&
+      typeof decidedId === 'string' &&
+      duplicateIds.has(decidedId) &&
+      typeof afterId === 'string' &&
+      afterId !== decidedId;
+
+    if (shouldAdopt || childResult.next !== decided.children) {
+      changed = true;
+      next.push({
+        ...decided,
+        ...(shouldAdopt ? { [idKey]: afterId } : {}),
+        ...(childResult.next !== decided.children
+          ? { children: childResult.next }
+          : {}),
+      });
+    } else {
+      next.push(decided);
+    }
+  }
+
+  return { next: changed ? next : decidedNodes, offset: cursor };
+};
+
+const matchesDecidedWithRepairedIds = (
+  decided: DecidedValue,
+  after: JsonEditorValue,
+  schema: CompiledEditorSchema
+): boolean => {
+  if (sameDocument(decided.value, after)) return true;
+  if (decided.built.size === 0 || schema.reservedElementId === null) {
+    return false;
+  }
+
+  const idKey = schema.reservedElementId.key;
+
+  if (typeof idKey !== 'string') return false;
+  const decidedCounts = collectIdCounts(decided.value, idKey);
+  const duplicateIds = new Set(
+    [...decidedCounts].flatMap(([id, count]) => (count > 1 ? [id] : []))
+  );
+
+  if (duplicateIds.size === 0) return false;
+
+  const afterCounts = collectIdCounts(after, idKey);
+
+  for (const count of afterCounts.values()) {
+    if (count > 1) return false;
+  }
+
+  const mainSpans = decided.built.get('main');
+  const mainResult = mainSpans
+    ? adoptRepairedBuiltIds(
+        decided.value.children,
+        after.children,
+        idKey,
+        duplicateIds,
+        mainSpans,
+        0
+      )
+    : { next: decided.value.children, offset: 0 };
+
+  if (!mainResult) return false;
+
+  let nextRoots = decided.value.roots;
+
+  if (decided.value.roots) {
+    const rebuilt: Record<string, readonly JsonNode[]> = {
+      ...decided.value.roots,
+    };
+
+    for (const [root, spans] of decided.built) {
+      if (root === 'main') continue;
+
+      const decidedRoot = decided.value.roots[root];
+      const afterRoot = after.roots?.[root];
+
+      if (!decidedRoot || !afterRoot) return false;
+
+      const rootResult = adoptRepairedBuiltIds(
+        decidedRoot,
+        afterRoot,
+        idKey,
+        duplicateIds,
+        spans,
+        0
+      );
+
+      if (!rootResult) return false;
+      rebuilt[root] = rootResult.next;
+    }
+    nextRoots = rebuilt;
+  }
+
+  const repaired = deriveValue(decided.value, {
+    children: mainResult.next,
+    ...(nextRoots !== undefined ? { roots: nextRoots } : {}),
+  });
+
+  return sameDocument(repaired, after);
+};
+
 export const replayAt = (
   { after, before }: Pick<AuthoredStep, 'after' | 'before'>,
   requests: readonly DecisionRequest[],
@@ -441,7 +723,7 @@ export const replayAt = (
   for (const request of requests) {
     const decided = decideForReplay(before, request, site, schema);
 
-    if (decided && sameDocument(decided.value, after)) {
+    if (decided && matchesDecidedWithRepairedIds(decided, after, schema)) {
       return { before, decided, request, site };
     }
   }

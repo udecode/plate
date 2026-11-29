@@ -92,6 +92,7 @@ import {
   applyDocumentChange,
   documentReplacement,
   emitAnyEditorEffect,
+  getActiveEditorUpdateId,
   getCurrentSelectionRoot,
   getEditorDocumentValue,
   getEditorUpdateRoot,
@@ -116,6 +117,7 @@ import {
   HISTORY_BOUNDARY_TAG,
   type InternalEditorUpdateOptions,
   type SpeculativeUpdate,
+  updateBreaksAutomaticHistory,
 } from '../core/update-policy';
 import { consumeCommitCarets, restoreHistoryCarets } from '../core/view-carets';
 import { refuseWritePolicy } from '../core/view-presentation';
@@ -1768,7 +1770,11 @@ const createHistoryPlugin = <
         made: getAuthoredUpdateView(editor),
       });
     }
-    if (explicitPush || preparedBatch.effects.length > 0) {
+    if (
+      explicitPush ||
+      preparedBatch.effects.length > 0 ||
+      updateBreaksAutomaticHistory(getActiveEditorUpdateId(editor))
+    ) {
       LAST_AUTOMATIC_HISTORY_GROUP_TIME.delete(editor);
     } else {
       LAST_AUTOMATIC_HISTORY_GROUP_TIME.set(editor, currentTime);

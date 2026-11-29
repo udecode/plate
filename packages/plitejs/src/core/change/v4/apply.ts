@@ -325,22 +325,47 @@ export const applyFormatTextToChildren = (
   const { emptyLeafMarks, hasInlines, length, runs } = toV4TextRuns(children);
 
   if (formatLength === 0) {
-    if (offset !== 0 || length > 0) {
-      if (offset > length) {
-        throw new RangeError(
-          `v4 format_text offset ${offset} exceeds length ${length} in "${target}".`
-        );
-      }
-
-      return { children: [...children], hasInlines, noop: true };
+    if (offset > length) {
+      throw new RangeError(
+        `v4 format_text offset ${offset} exceeds length ${length} in "${target}".`
+      );
     }
-    const nextMarks = applyPropDeltaToRecord(emptyLeafMarks ?? {}, delta);
+    if (length === 0) {
+      const nextMarks = applyPropDeltaToRecord(emptyLeafMarks ?? {}, delta);
 
-    return {
-      children: [{ ...nextMarks, text: '' }],
-      hasInlines,
-      noop: false,
-    };
+      return {
+        children: [{ ...nextMarks, text: '' }],
+        hasInlines,
+        noop: false,
+      };
+    }
+
+    let cursor = 0;
+
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i];
+
+      if (!child) continue;
+      if (!isElementNode(child) && child.text.length === 0) {
+        if (cursor === offset) {
+          const { text: _t, ...rest } = child;
+          const nextMarks = applyPropDeltaToRecord(rest, delta);
+          const nextChildren = [...children];
+
+          nextChildren[i] = { ...nextMarks, text: '' };
+
+          return {
+            children: nextChildren,
+            hasInlines,
+            noop: false,
+          };
+        }
+        continue;
+      }
+      cursor += isElementNode(child) ? 1 : child.text.length;
+    }
+
+    return { children: [...children], hasInlines, noop: true };
   }
 
   if (offset + formatLength > length) {
@@ -1022,18 +1047,44 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         isTextBearingElement(sourceLoc.node)
       ) {
         const prevTargetChildren = targetLoc.node.children;
-        const left = toV4TextStream(prevTargetChildren);
-        const right = toV4TextStream(sourceLoc.node.children);
-        const combined = [...left.units, ...right.units];
+        const leftChildren = prevTargetChildren.map(cloneJson);
+        const rightChildren = sourceLoc.node.children.map(cloneJson);
+        const leftLast = leftChildren.at(-1);
+        const rightFirst = rightChildren[0];
+        let joinedChildren: JsonNode[];
+
+        if (
+          leftLast &&
+          rightFirst &&
+          !isElementNode(leftLast) &&
+          !isElementNode(rightFirst)
+        ) {
+          const { text: lText, ...lMarks } = leftLast;
+          const { text: rText, ...rMarks } = rightFirst;
+
+          if (
+            lText.length === 0 &&
+            leftChildren.length === 1 &&
+            (rightChildren.length > 1 || rText.length > 0)
+          ) {
+            joinedChildren = rightChildren;
+          } else if (rText.length === 0 && rightChildren.length === 1) {
+            joinedChildren = leftChildren;
+          } else if (jsonEqual(lMarks, rMarks)) {
+            joinedChildren = [
+              ...leftChildren.slice(0, -1),
+              { ...lMarks, text: lText + rText },
+              ...rightChildren.slice(1),
+            ];
+          } else {
+            joinedChildren = [...leftChildren, ...rightChildren];
+          }
+        } else {
+          joinedChildren = [...leftChildren, ...rightChildren];
+        }
 
         removeLocated(state, sourceLoc);
-        (targetLoc.node as { children: JsonNode[] }).children =
-          fromV4TextStream(
-            combined,
-            combined.length === 0
-              ? (left.emptyLeafMarks ?? right.emptyLeafMarks)
-              : null
-          );
+        (targetLoc.node as { children: JsonNode[] }).children = joinedChildren;
         reindexChildren(
           state.idMap,
           targetLoc.root,

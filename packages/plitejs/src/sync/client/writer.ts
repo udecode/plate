@@ -657,6 +657,12 @@ export const createWriter = ({
     showExactly();
   };
 
+  const wireOf = (batch: SavedBatch) => ({
+    actor: batch.submitActor,
+    seq: batch.submitSeq ?? batch.seq,
+    writer: batch.submitWriter ?? record.head.writer,
+  });
+
   const install = (entries: readonly SyncEntry[]) => {
     for (const entry of entries) {
       const { version } = record.confirmed;
@@ -670,8 +676,14 @@ export const createWriter = ({
 
       const change = DocumentChange.fromJSON(entry.change);
       const sent = inFlight();
+      const sentWire = sent ? wireOf(sent) : null;
 
-      if (entry.writer === record.head.writer && sent?.seq === entry.seq) {
+      if (
+        sent &&
+        sentWire &&
+        entry.writer === sentWire.writer &&
+        sentWire.seq === entry.seq
+      ) {
         settle(sent, change, entry.version);
       } else cross(change, entry.version);
     }
@@ -716,13 +728,15 @@ export const createWriter = ({
 
   const answer = (receipt: SyncReceipt) => {
     const batch = inFlight();
+    const batchWire = batch ? wireOf(batch) : null;
     const { version } = record.confirmed;
 
     if (
       !batch ||
+      !batchWire ||
       version === null ||
-      receipt.writer !== record.head.writer ||
-      receipt.seq !== batch.seq
+      receipt.writer !== batchWire.writer ||
+      receipt.seq !== batchWire.seq
     ) {
       return;
     }
@@ -824,8 +838,17 @@ export const createWriter = ({
           continue;
         }
 
-        const { writer } = record.head;
-        const digest = await digestOf({ change, seq, writer });
+        const {
+          actor: submitActor,
+          seq: submitSeq,
+          writer: submitWriter,
+        } = wireOf(front);
+        const digest = await digestOf({
+          ...(submitActor === undefined ? {} : { actor: submitActor }),
+          change,
+          seq: submitSeq,
+          writer: submitWriter,
+        });
         const still = sendable();
 
         if (
@@ -837,12 +860,13 @@ export const createWriter = ({
         }
 
         const submit: SyncSubmit = {
+          ...(submitActor === undefined ? {} : { actor: submitActor }),
           base,
           change,
           digest,
-          seq,
+          seq: submitSeq,
           type: 'submit',
-          writer,
+          writer: submitWriter,
         };
         const sent: SentBatch = {
           ...provenanceOf(front),
@@ -1012,7 +1036,8 @@ export const createWriter = ({
     saveCommit: (
       change: DocumentChange,
       made: CommitDecision | null,
-      merged: string | null
+      merged: string | null,
+      delegated?: Readonly<{ actor: string; writer: string }>
     ) => {
       if (destroyed) return;
 
@@ -1040,8 +1065,39 @@ export const createWriter = ({
             }
           : undefined;
 
+      let nextHead = { ...head, nextSeq: head.nextSeq + 1 };
+      let delegatedFields:
+        | Readonly<{
+            submitActor: string;
+            submitSeq: number;
+            submitWriter: string;
+          }>
+        | undefined;
+
+      if (delegated) {
+        const currentDelegated = head.delegated?.[delegated.actor];
+        const submitWriter = currentDelegated?.writer ?? delegated.writer;
+        const submitSeq = currentDelegated?.nextSeq ?? 1;
+
+        delegatedFields = {
+          submitActor: delegated.actor,
+          submitSeq,
+          submitWriter,
+        };
+        nextHead = {
+          ...nextHead,
+          delegated: {
+            ...head.delegated,
+            [delegated.actor]: {
+              nextSeq: submitSeq + 1,
+              writer: submitWriter,
+            },
+          },
+        };
+      }
+
       save({
-        head: { ...head, nextSeq: head.nextSeq + 1 },
+        head: nextHead,
         put: [
           {
             change: json,
@@ -1049,6 +1105,7 @@ export const createWriter = ({
               made === null || made.step === null
                 ? made
                 : { ...made, unrebased: json },
+            ...delegatedFields,
             ...(mergedInto === undefined ? {} : { mergedInto }),
             ...(origin ? { origin } : {}),
             ...(takesBackSeq === undefined ? {} : { takesBackSeq }),
