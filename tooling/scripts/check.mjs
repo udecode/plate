@@ -18,7 +18,7 @@ import {
   matchesGlob,
   relative,
 } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   TEST_TIMEOUT_MS,
@@ -991,6 +991,7 @@ export const steps = [
   {
     name: 'skill-mirrors',
     land: true,
+    private: true,
     run: 'node .agents/rules/plate-next/scripts/sync-resources.mjs --check',
     fix: 'pnpm install',
     affected: touches(
@@ -1004,6 +1005,7 @@ export const steps = [
   {
     name: 'agent-contracts',
     land: true,
+    private: true,
     run: 'node tooling/scripts/check-agent-contracts.mjs',
     affected: touches(
       'AGENTS.md',
@@ -1021,6 +1023,7 @@ export const steps = [
   {
     name: 'removed-api-teaching',
     land: true,
+    private: true,
     run: 'node tooling/scripts/check-removed-api-teaching.mjs',
     key: [],
   },
@@ -1648,8 +1651,13 @@ const main = async () => {
   const typical = typicalSeconds(root);
   // Writers can read each other's output, so --write keeps one step at a time.
   let budget = 1;
-  const { reserve, watchMemory } =
-    await import('../../.agents/pstack/proof.mjs');
+  const proofPath = join(root, '.agents', 'pstack', 'proof.mjs');
+  const { reserve, watchMemory } = existsSync(proofPath)
+    ? await import(pathToFileURL(proofPath).href)
+    : {
+        reserve: () => () => {},
+        watchMemory: () => () => {},
+      };
   const logs = mkdtempSync(join(tmpdir(), 'plate-check-'));
   const running = new Set();
   let interrupted = 0;

@@ -5,10 +5,7 @@
 
 # A root entry is private unless it is listed here.
 /*
-!/.agents/
 !/.changeset/
-!/.claude/
-!/.codex/
 !/.github/
 !/.vscode/
 !/apps/
@@ -24,8 +21,6 @@
 !/.gitprivate
 !/.npmrc
 !/.nvmrc
-!/AGENTS.md
-!/CODING_STANDARDS.md
 !/CONTRIBUTING.md
 !/LICENSE
 !/README.md
@@ -39,14 +34,9 @@
 !/pnpm-lock.yaml
 !/pnpm-workspace.yaml
 !/postcss.config.mjs
-!/skills-lock.json
 !/tsconfig.json
 !/turbo.json
 !/vercel.json
-
-# Skiller writes Codex's MCP servers here from .agents/skiller.toml. They sign
-# in to the team's own accounts, so they stay private like root .mcp.json.
-/.codex/config.toml
 
 # Tests, the same globs as reviewPaths.tests in .agents/pstack.json.
 *.slow.*
@@ -120,25 +110,41 @@ vitest.config.*
 /tooling/config/vitest-load-trace.mjs
 /tooling/scripts/bench-targets.*
 /tooling/scripts/benchmark-shared-plugin-identity.*
+/tooling/scripts/check-agent-contracts.*
 /tooling/scripts/check-declaration-consumer.*
 /tooling/scripts/check-plite.*
+/tooling/scripts/check-plite-docs.*
 /tooling/scripts/check-plite-release-artifacts.test.mjs
+/tooling/scripts/check-removed-api-teaching.*
+/tooling/scripts/formal-intake-due.*
+/tooling/scripts/hand-drive.*
+/tooling/scripts/knowledge/
+/tooling/scripts/local-ci.mjs
 /tooling/scripts/measure-browser-handle.*
+/tooling/scripts/notify.*
 /tooling/scripts/package-tests.*
+/tooling/scripts/plan-cuts.*
 /tooling/scripts/playtest.*
+/tooling/scripts/prompt-ff.*
 /tooling/scripts/proof-worktree.*
+/tooling/scripts/read-budget.*
+/tooling/scripts/red-recurrence.*
+/tooling/scripts/registry-copies.*
+/tooling/scripts/relapse*
+/tooling/scripts/review-ledger.*
 /tooling/scripts/serving-fingerprint.*
+/tooling/scripts/setup-doctor.*
+/tooling/scripts/sweep-pass.*
+/tooling/scripts/teaching-sweep.*
 /tooling/scripts/test-deferred.*
 /tooling/scripts/test-slowest.*
 /tooling/scripts/test-suite.*
 /tooling/scripts/test-times.*
-/tooling/scripts/type-probe.*
-/tooling/scripts/knowledge/baseline.json
+/tooling/scripts/triage*
+/tooling/scripts/type-probe*
 /tooling/oxlint/plate-baseline.private.json
 
 # Public whatever the rules above say.
-!/.agents/**
-!/.claude/**
 !/apps/www/src/app/dev/
 /apps/www/src/app/dev/*
 !/apps/www/src/app/dev/editor-perf/

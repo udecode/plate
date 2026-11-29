@@ -9,22 +9,37 @@
 
 ## Maintainers
 
-- **Ziad Beyens** - Creator
+- **Ziad Beyens** (Creator)
   - GitHub: [@zbeyens](https://github.com/zbeyens)
 
-- **Felix Feng** - Core maintainer
+- **Felix Feng** (Core maintainer)
   - GitHub: [@felixfeng33](https://github.com/felixfeng33)
 
 ## How This Repository Works
 
-- Plate's shipped code, Plite included, lives here under the MIT license.
-- Tests, plans and research live in a private team repository. A clone of this repository has the code without its tests.
-- You contribute by filing an issue with a reproduction. The team writes every fix on `next` and closes pull requests into `next` from outside the team. `main`, which builds v53, still takes pull requests from contributors, as the README's Versions section says.
+- Plate's shipped code, Plite included, public docs, and public agent skills (`skills/`) live here under the MIT license.
+- Tests, formal checks, benchmarks, plans, and internal team workflows live in a private team repository. A public clone has the full shipped source without private tests.
+- You can contribute by filing an issue with a reproduction or by opening a **Draft pull request into `next` as intake**. Because external clones cannot run the private test and formal-check suite, the team uses draft PRs into `next` as executable reproductions or prototype spikes and replays accepted changes through the private harness rather than merging them directly. `main`, which builds v53, still takes standard contributor pull requests, as the README's Versions section says.
+
+## Using Coding Agents
+
+If you use a coding agent (Antigravity, Claude Code, Codex, Cursor, etc.), load the public skills in `skills/` (or install them with `npx skills add udecode/plate`):
+
+- [skills/plate/SKILL.md](skills/plate/SKILL.md): building applications with Plate v2 (`platejs@beta`).
+- [skills/plate-contribute/SKILL.md](skills/plate-contribute/SKILL.md): Plate v2 architecture rules, agent-ready bug reports, and opening a draft PR into `next` as harness intake.
+
+Checks that work in a public checkout without the private repository:
+
+```sh
+pnpm install
+pnpm lint
+pnpm check --affected
+```
 
 ## How to Contribute
 
-1. **Bugs** -> Open a bug report with a real reproduction. The team fixes bugs with a public repro first.
-2. **Features** -> Open a feature request, or start a [GitHub Discussion](https://github.com/udecode/plate/discussions) first for a larger idea.
+1. **Bugs** -> Open a bug report with a real reproduction, or pair it with a Draft PR into `next` that reproduces or prototypes the fix. The team prioritizes bugs with a public repro.
+2. **Features** -> Open a feature request, a Draft PR spike, or start a [GitHub Discussion](https://github.com/udecode/plate/discussions) first for a larger idea.
 3. **Questions** -> Use [Discussions](https://github.com/udecode/plate/discussions) or [Discord](https://discord.gg/mAZRuBzGM3).
 4. **Security** -> Report vulnerabilities privately through [a security advisory](https://github.com/udecode/plate/security/advisories/new).
 
@@ -32,10 +47,7 @@
 
 The bug form is written for execution, not storytelling.
 
-Maintainers usually work bugs through a local coding agent (Claude Code or Codex) running the `maintainer` skill and pstack's Bug fix playbook in a maintainer checkout. There is no hosted bot or API worker that can recover missing context from your machine, private account, or unstated setup.
-
-- Focused local regressions fit the Bug fix playbook
-- Cross-package, public API, architecture, and performance work often fit `best-api`, the Plan playbook or `benchmark`
+Maintainers work bugs through local coding agents in a team checkout with the private test and browser harness. There is no hosted bot that can recover missing context from your machine, private account, or unstated setup.
 
 If a field cannot be answered from evidence, write exactly `NOT_ENOUGH_INFO`.
 
@@ -47,17 +59,15 @@ What we want:
 - actual behavior grounded in logs, screenshots, or direct observation
 - acceptance criteria for the fixed state
 - last-known-good and first-known-bad versions when this is a regression
-- whether the issue is Slate substrate, Plate framework, docs/examples, or unclear
+- whether the issue is Plite substrate, Plate framework, docs/examples, or unclear
 - browser/editor proof when the bug is visible in the editor
 - exact environment details
-- a minimal code or config excerpt when the repro is small enough to paste
+- a minimal code or config excerpt (or Draft PR) when the repro is small enough to share
 - one issue per submission
 
 Public repros beat screenshots every time.
 
-If the same issue reproduces in plain Slate without Plate-specific code, open it in [Slate](https://github.com/ianstormtaylor/slate/issues), not here.
-
-Issues without enough grounded evidence may be marked `Needs reproduction` in the Triage field, deprioritized, or closed.
+Issues without enough grounded evidence may be marked `Needs reproduction`, deprioritized, or closed.
 
 ## Current Focus
 

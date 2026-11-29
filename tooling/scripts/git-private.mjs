@@ -12,12 +12,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import {
-  hookPayload,
-  sessionCheckout,
-} from '../../.agents/pstack/checkout.mjs';
 import {
   BRANCH,
   copyIndex,
@@ -769,8 +765,15 @@ const main = async (argv) => {
     );
     return 1;
   }
-  const sessionRoot = () =>
-    rest.includes('--hook') ? sessionCheckout(hookPayload().cwd).root : root;
+  const sessionRoot = async () => {
+    if (!rest.includes('--hook')) return root;
+    const checkoutPath = path.join(root, '.agents', 'pstack', 'checkout.mjs');
+    if (!existsSync(checkoutPath)) return root;
+    const { hookPayload, sessionCheckout } = await import(
+      pathToFileURL(checkoutPath).href
+    );
+    return sessionCheckout(hookPayload().cwd).root;
+  };
   const report = (note) => {
     if (note) console.info(`[git-private] ${note}`);
     return 0;
@@ -783,7 +786,7 @@ const main = async (argv) => {
     }
     case 'start': {
       const at = rest.indexOf('--remote');
-      const session = sessionRoot();
+      const session = await sessionRoot();
       report(start(session, at === -1 ? undefined : { remote: rest[at + 1] }));
       const work = privateStatus(session);
       if (work.length > 0) {
@@ -811,7 +814,7 @@ const main = async (argv) => {
       return report(`restored ${restore(root)} files`);
     }
     case 'autosave': {
-      const saved = autosave(sessionRoot());
+      const saved = autosave(await sessionRoot());
       return report(
         saved && `saved ${saved.files.length} files to ${saved.ref}`
       );

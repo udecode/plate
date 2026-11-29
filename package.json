@@ -84,7 +84,7 @@
     "p:lint:fix": "cd ${INIT_CWD:-.} && pnpm exec ultracite fix .",
     "p:test": "cd ${INIT_CWD:-.} && bun test",
     "p:tsdown": "cd ${INIT_CWD:-.} && pnpm exec tsdown --config=${PROJECT_CWD:-.}/tooling/config/tsdown.config.ts --log-level warn",
-    "prepare": "bun x skiller@latest apply && node .agents/rules/plate-next/scripts/sync-resources.mjs",
+    "prepare": "node tooling/scripts/prepare.mjs",
     "r": "pnpm --filter www r",
     "rc": "turbo --filter=www rc",
     "reinstall": "bash tooling/scripts/reinstall.sh",

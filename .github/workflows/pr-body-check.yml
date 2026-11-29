@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
-      github.repository == 'udecode/plate' && github.event.pull_request.user.login != 'zbeyens' && github.event.pull_request.user.type != 'Bot' && (
+      github.repository == 'udecode/plate' && github.event.pull_request.draft != true && github.event.pull_request.user.login != 'zbeyens' && github.event.pull_request.user.type != 'Bot' && (
         (github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository) ||
         (github.event_name == 'pull_request_target' &&
@@ -69,7 +69,7 @@ jobs:
             const text = [
               '### PR body check fails',
               '',
-              `This body lacks ${new Intl.ListFormat('en').format(missing)}. Add those sections to the PR description (or open the PR with \`node .agents/pstack/land.mjs\`), and the check runs again on the edit.`,
+              `This body lacks ${new Intl.ListFormat('en').format(missing)}. Add those sections to the PR description (see \`CONTRIBUTING.md\`), and the check runs again on the edit.`,
             ].join('\n');
             await post(text);
             core.setFailed(text);

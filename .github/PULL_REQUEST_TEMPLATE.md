@@ -1,12 +1,12 @@
-<!-- An agent opens a PR into next with node .agents/pstack/land.mjs, which writes this body. -->
+<!-- External contributors targeting `next`: open as a Draft PR as intake for the team's private test harness, and see CONTRIBUTING.md and skills/plate-contribute/SKILL.md. -->
 
 ## Why
 
-<!-- The intent and approach, in one or two short paragraphs. Link what motivates it: Fixes #, Related #, or the maintainer or package owner who asked. -->
+<!-- The intent and approach, in one or two short paragraphs. Link what motivates it: Related # or the issue this addresses. -->
 
 ## Scope
 
-<!-- Bullets naming real symbols and paths, and both sides of a rename. Name public API, docs or example changes, and whether this needs a changeset (`pnpm changeset`), a barrel update (`pnpm brl`) or a registry changelog entry (`apps/www/src/registry/changelog/entries/<date>-<slug>.mdx`). -->
+<!-- Bullets naming real symbols and paths, and any public API, docs, or example changes. -->
 
 ## Tradeoffs
 
@@ -14,8 +14,8 @@
 
 ## Blast Radius
 
-<!-- One to three sentences: which users, packages or editor behavior this touches, including public API, security or untrusted-content paths, and why it is safe or risky. -->
+<!-- One to three sentences: which users, packages, or editor behavior this touches, and why it is safe or risky. -->
 
 ## Verification
 
-<!-- Each real run path and its outcome. A user-visible behavior change needs proof from a real Plate setup, docs route, package consumer or minimal repro: screenshots, recordings or command output. Tests, typechecks and CI support that proof but do not replace it. Name the focused commands you ran, smallest lane first and `pnpm check` for broad confidence, and what was not tested. For performance, give one before → after number with its unit. -->
+<!-- Commands you ran (`pnpm lint`, `pnpm check --affected`, package build) and what still needs private test or browser verification. -->
