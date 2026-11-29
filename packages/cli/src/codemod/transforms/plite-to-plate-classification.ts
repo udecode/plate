@@ -7,6 +7,7 @@ export const PLITE_TO_PLATE_MODULE_MAP: Readonly<Record<string, string>> = {
   'plitejs/pagination/react': 'platejs/pagination/react',
   'plitejs/react': 'platejs/react',
   'plitejs/react/virtualized': 'platejs/react/virtualized',
+  'plitejs/sync': 'platejs/sync',
   'plitejs/yjs': 'platejs/yjs',
   'plitejs/yjs/react': 'platejs/yjs/react',
 };
@@ -254,6 +255,10 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'useElementPath returns undefined outside a rendered element, whereas platejs/react usePath throws; switch to usePath only inside element components.',
   'plitejs/react#useOptionalElement':
     'useOptionalElement is Plite-only; use useElement inside element components.',
+  'plitejs/sync#SyncPlugin':
+    'SyncPlugin in platejs/sync is a runtime plugin value (not Plite SyncPlugin type); use typeof SyncPlugin from platejs/sync.',
+  'plitejs/sync#sync':
+    'sync() was replaced by SyncPlugin.create(...) from platejs/sync (actor is derived from editor userId).',
 };
 
 /**
