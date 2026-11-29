@@ -286,13 +286,15 @@ import type {
 } from './change/tokens';
 import type { PropertyModification } from './change/transform';
 import { applyV4RegisterSteps } from './change/v4/apply';
-import { extractRegisterSteps } from './change/v4/extract';
 import { registerValueIdLookup } from './change/v4/lower';
-import { V4_REGISTER_SET } from './change/v4/types';
+import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
 import {
+  areLiveValuesEqual,
   cloneFrozen,
   cloneValue,
+  containsMutableBuiltin,
   freezeOwnedJsonValue,
+  isolateReadValue,
   isStructurallyImmutable,
 } from './clone';
 import type { ImplicitTargetCrossingPolicy } from './command-definition';
@@ -476,6 +478,7 @@ import {
   recordOpsBetween,
   recordPut,
   recordPutsOf,
+  recordSetIds,
   type RecordStore,
   recordStoreToJson,
   showValueRecords,
@@ -695,6 +698,17 @@ type StateRootDirectory = {
   initial: () => RootDirectory | undefined;
 };
 
+type StagedSharedField = Readonly<{
+  baselineValue: unknown;
+  clearRegister?: boolean;
+  compare: (left: unknown, right: unknown) => boolean;
+  effect: object;
+  forceRegisterWrite?: boolean;
+  key: string;
+  serialize: (value: unknown) => Readonly<{ value: unknown; version: number }>;
+  value: unknown;
+}>;
+
 type TransactionSnapshot = {
   activeChange: {
     change: DocumentChange;
@@ -763,6 +777,7 @@ type TransactionSnapshot = {
   selection: Selection;
   selectionRoot: string;
   skipCorrections: boolean;
+  stagedSharedFields: Map<string, StagedSharedField>;
   stepFirstAt?: ReadonlyMap<string, ReadonlySet<number>>;
 };
 
@@ -3504,14 +3519,29 @@ const savesStateKey = (
   return !field || Boolean(field.persist);
 };
 
+const savesMetaKey = (
+  fields: ReadonlyMap<string, Pick<EditorStateField, 'collab' | 'persist'>>,
+  key: string
+) => {
+  const field = fields.get(key);
+
+  return !field || (field.collab !== 'shared' && Boolean(field.persist));
+};
+
 const stateFieldValuesEqual = <TValue>(
   field: EditorStateField<TValue>,
   left: TValue,
   right: TValue
-) =>
-  field.persist
-    ? areEditorJsonValuesEqual(left, right)
-    : field.compare(left, right);
+) => {
+  if (Object.is(left, right)) return true;
+  if (!field.persist) return field.compare(left, right);
+  if (left === undefined || right === undefined) return false;
+
+  return areEditorJsonValuesEqual(
+    field.serialize(left),
+    field.serialize(right)
+  );
+};
 
 /** One element a commit writes stored properties on, as it stood before. */
 export type ElementPropertyWrite = Readonly<{
@@ -3606,7 +3636,7 @@ const createEditorDocumentValue = <V extends Value>({
     hasExtraRoots = true;
   }
   const persistentMetaKeys = Object.keys(meta ?? {}).filter((key) =>
-    savesStateKey(fields, key)
+    savesMetaKey(fields, key)
   );
   const hasPersistentMeta = persistentMetaKeys.length > 0;
   const persistentMeta = hasPersistentMeta
@@ -3692,6 +3722,37 @@ const createEditorDocumentValue = <V extends Value>({
   return documentValue;
 };
 
+const projectStagedSharedFields = (
+  base: RecordStore,
+  staged: ReadonlyMap<string, StagedSharedField>
+): RecordStore => {
+  if (staged.size === 0) return base;
+
+  const steps: V4RegisterStep[] = [];
+
+  for (const entry of staged.values()) {
+    if (
+      !entry.clearRegister &&
+      entry.compare(entry.baselineValue, entry.value)
+    ) {
+      continue;
+    }
+
+    steps.push({
+      after:
+        entry.clearRegister || entry.value === undefined
+          ? null
+          : canonicalRecordJson(entry.serialize(entry.value)),
+      id: entry.key,
+      op: 'set_register',
+      set: V4_REGISTER_SET,
+      writeId: `staged:${entry.key}`,
+    });
+  }
+
+  return steps.length > 0 ? applyV4RegisterSteps(base, steps) : base;
+};
+
 /**
  * The records of the document `editor` reads: its transaction draft's, or its
  * committed ones.
@@ -3701,9 +3762,13 @@ const createEditorDocumentValue = <V extends Value>({
 export const getEditorDocumentRecords = (editor: Editor): RecordStore => {
   const context = getTransactionSpecContext(editor);
 
-  return context
-    ? getValueRecords(context.snapshot.builder.value)
-    : (RECORDS.get(editor) ?? EMPTY_RECORD_STORE);
+  if (!context) return RECORDS.get(editor) ?? EMPTY_RECORD_STORE;
+
+  const base = getValueRecords(context.snapshot.builder.value);
+
+  return context.snapshot.stagedSharedFields.size > 0
+    ? projectStagedSharedFields(base, context.snapshot.stagedSharedFields)
+    : base;
 };
 
 const getCurrentChildrenRoot = (editor: Editor): string => {
@@ -4569,126 +4634,242 @@ const readRangeFromEntries = (
   return readRange(editor, first[1], last[1]);
 };
 
+const SHARED_FIELD_DECODE_CACHE = new WeakMap<
+  object,
+  WeakMap<object, Readonly<{ found: boolean; value: unknown }>>
+>();
+
 const readSharedFieldFromRecords = <TValue>(
   field: EditorStateField<TValue>,
   records: RecordStore
 ): Readonly<{ found: boolean; value: TValue }> => {
-  const entry = readRecord(
-    getRecordSetVersion(records, V4_REGISTER_SET),
-    field.key
-  );
+  const version = getRecordSetVersion(records, V4_REGISTER_SET);
+
+  if (version === null) {
+    return { found: false, value: resolveStateFieldInitial(field) as TValue };
+  }
+
+  let perVersion = SHARED_FIELD_DECODE_CACHE.get(version);
+
+  if (!perVersion) {
+    perVersion = new WeakMap();
+    SHARED_FIELD_DECODE_CACHE.set(version, perVersion);
+  }
+
+  const cached = perVersion.get(field);
+
+  if (cached) {
+    return cached.found
+      ? { found: true, value: isolateReadValue(cached.value) as TValue }
+      : { found: false, value: resolveStateFieldInitial(field) as TValue };
+  }
+
+  const entry = readRecord(version, field.key);
 
   if (
     isRecord(entry) &&
     typeof entry.encoded === 'string' &&
     typeof entry.writeId === 'string'
   ) {
+    const decoded = cloneFrozen(field.deserialize(JSON.parse(entry.encoded)));
+
+    perVersion.set(field, Object.freeze({ found: true, value: decoded }));
+
     return {
       found: true,
-      value: cloneFrozen(field.deserialize(JSON.parse(entry.encoded))),
+      value: isolateReadValue(decoded),
     };
   }
+
+  perVersion.set(field, Object.freeze({ found: false, value: undefined }));
 
   return { found: false, value: resolveStateFieldInitial(field) as TValue };
 };
 
-const seedSharedFieldRecord = <TValue>(
-  records: RecordStore,
-  field: EditorStateField<TValue>,
-  value: TValue
-): RecordStore =>
-  applyV4RegisterSteps(records, [
-    {
-      after: canonicalRecordJson(field.serialize(value)),
-      id: field.key,
-      op: 'set_register',
-      set: V4_REGISTER_SET,
-      writeId: `init:${field.key}`,
-    },
-  ]);
-
-const syncSharedStateFieldsFromRecords = (
+/** @internal */
+export const readStateFieldFromDocumentValue = <TValue>(
   editor: Editor,
-  records: RecordStore,
-  mode: 'adopt' | 'transaction'
-) => {
-  const fields = getStateFieldMap(editor);
+  field: EditorStateField<TValue>,
+  document: EditorDocumentValue
+): TValue => {
+  getInstalledStateField(editor, field);
 
-  if (fields.size === 0) return;
-
-  let nextRecords = records;
-
-  for (const field of fields.values()) {
-    if (field.collab !== 'shared') continue;
-
-    const { found, value: decoded } = readSharedFieldFromRecords(
+  if (field.collab === 'shared') {
+    const fromRecords = readSharedFieldFromRecords(
       field,
-      nextRecords
+      getValueRecords(document)
     );
 
-    if (mode === 'adopt') {
-      const existingState = getDocumentState(editor);
+    if (fromRecords.found) return fromRecords.value;
+    if (document.meta && Object.hasOwn(document.meta, field.key)) {
+      return isolateReadValue(
+        cloneFrozen(field.deserialize(document.meta[field.key]))
+      );
+    }
 
-      if (found) {
-        setDocumentState(editor, {
-          ...existingState,
-          [field.key]: decoded,
-        });
-        markStateFieldHydrated(editor, field.key);
+    return fromRecords.value;
+  }
+
+  if (document.meta && Object.hasOwn(document.meta, field.key)) {
+    if (!field.persist) {
+      throw new Error(
+        `State field "${field.key}" cannot load persisted metadata without persistence.`
+      );
+    }
+
+    return isolateReadValue(
+      cloneFrozen(field.deserialize(document.meta[field.key]))
+    );
+  }
+
+  return resolveStateFieldInitial(field) as TValue;
+};
+
+const stripDocumentStateKey = (editor: Editor, key: string) => {
+  const existingState = getDocumentState(editor);
+
+  if (!existingState || !Object.hasOwn(existingState, key)) return;
+
+  const nextState = { ...existingState };
+
+  delete nextState[key];
+  setDocumentState(
+    editor,
+    Object.keys(nextState).length === 0 ? undefined : nextState
+  );
+};
+
+const stageSharedFieldWrite = <TValue>(
+  editor: Editor,
+  snapshot: TransactionSnapshot,
+  field: EditorStateField<TValue>,
+  storedValue: TValue,
+  options?: Readonly<{ clearRegister?: boolean; forceRegisterWrite?: boolean }>
+) => {
+  const existing = snapshot.stagedSharedFields.get(field.key);
+  const baselineValue = existing
+    ? existing.baselineValue
+    : readSharedFieldFromRecords(field, getValueRecords(snapshot.builder.value))
+        .value;
+
+  snapshot.stagedSharedFields.set(field.key, {
+    baselineValue,
+    ...(options?.clearRegister ? { clearRegister: true } : {}),
+    compare: (left, right) => field.compare(left as TValue, right as TValue),
+    effect: field.effect,
+    ...(options?.forceRegisterWrite || existing?.forceRegisterWrite
+      ? { forceRegisterWrite: true }
+      : {}),
+    key: field.key,
+    serialize: (value) => field.serialize(value as TValue),
+    value: storedValue,
+  });
+  bumpMutationVersion(editor);
+  markTransactionChanged(editor);
+};
+
+const reconcileStagedSharedFields = (
+  editor: Editor,
+  snapshot: TransactionSnapshot,
+  options?: Readonly<{ notifyTransactionListeners?: boolean }>
+) => {
+  while (snapshot.stagedSharedFields.size > 0) {
+    const entries = [...snapshot.stagedSharedFields.values()];
+
+    snapshot.stagedSharedFields.clear();
+
+    const steps: V4RegisterStep[] = [];
+
+    for (const entry of entries) {
+      if (
+        !entry.clearRegister &&
+        !entry.forceRegisterWrite &&
+        entry.compare(entry.baselineValue, entry.value)
+      ) {
+        for (let i = snapshot.effects.length - 1; i >= 0; i -= 1) {
+          if (snapshot.effects[i]?.type === entry.effect) {
+            snapshot.effects.splice(i, 1);
+          }
+        }
+        snapshot.dirtyStateKeys.delete(entry.key);
         continue;
       }
 
-      if (existingState && Object.hasOwn(existingState, field.key)) {
-        const value = isStateFieldHydrated(editor, field.key)
-          ? existingState[field.key]
-          : cloneFrozen(field.deserialize(existingState[field.key]));
+      const writeId = getCompiledEditorSchema(editor).elementIdMint.next();
+      const after =
+        entry.clearRegister || entry.value === undefined
+          ? null
+          : canonicalRecordJson(entry.serialize(entry.value));
 
-        setDocumentState(editor, {
-          ...existingState,
-          [field.key]: value,
-        });
-        markStateFieldHydrated(editor, field.key);
-        nextRecords = seedSharedFieldRecord(nextRecords, field, value);
-        continue;
-      }
-
-      if (decoded === undefined) continue;
-
-      setDocumentState(editor, {
-        ...existingState,
-        [field.key]: cloneFrozen(decoded),
+      steps.push({
+        after,
+        id: entry.key,
+        op: 'set_register',
+        set: V4_REGISTER_SET,
+        writeId,
       });
-      markStateFieldHydrated(editor, field.key);
+    }
+
+    if (steps.length > 0) {
+      applyTransactionSpecDocumentChangeStep(
+        editor,
+        snapshot.builder.applyRecordChange(createRegisterDocumentChange(steps)),
+        options?.notifyTransactionListeners === false
+          ? { notifyTransactionListeners: false }
+          : {}
+      );
+    }
+  }
+};
+
+const syncDirtySharedStateKeysAndEffects = (
+  editor: Editor,
+  snapshot: TransactionSnapshot,
+  beforeRecords: RecordStore,
+  afterRecords: RecordStore
+) => {
+  const beforeVer = getRecordSetVersion(beforeRecords, V4_REGISTER_SET);
+  const afterVer = getRecordSetVersion(afterRecords, V4_REGISTER_SET);
+
+  if (beforeVer === afterVer) return;
+
+  const fields = getStateFieldMap(editor);
+  const keys = new Set([...recordSetIds(beforeVer), ...recordSetIds(afterVer)]);
+
+  for (const key of keys) {
+    if (
+      areEditorJsonValuesEqual(
+        readRecord(beforeVer, key),
+        readRecord(afterVer, key)
+      )
+    ) {
       continue;
     }
 
-    const currentValue = getStateFieldValue(editor, field);
+    snapshot.dirtyStateKeys.add(key);
 
-    if (field.compare(currentValue, decoded)) continue;
+    const field = fields.get(key);
 
-    const snapshot = getTransactionSnapshot(editor);
-    const shouldEmitEffect =
-      snapshot !== undefined &&
+    if (
+      field?.collab === 'shared' &&
       !snapshot.tags.has('collaboration') &&
-      !snapshot.effects.some((effect) => effect.type === field.effect);
+      !snapshot.effects.some((effect) => effect.type === field.effect)
+    ) {
+      const previousValue = readSharedFieldFromRecords(
+        field,
+        beforeRecords
+      ).value;
+      const nextValue = readSharedFieldFromRecords(field, afterRecords).value;
 
-    if (shouldEmitEffect) {
-      emitEditorEffectInternal(
-        editor,
-        field.effect,
-        {
-          previousValue: currentValue,
-          value: decoded,
-        },
-        { recordRegister: false }
-      );
-    } else {
-      setStateValueByKey(editor, field.key, decoded, currentValue);
+      if (!field.compare(previousValue, nextValue)) {
+        snapshot.effects.push(
+          createEditorEffect(field.effect, {
+            previousValue: isolateReadValue(previousValue),
+            value: isolateReadValue(nextValue),
+          })
+        );
+      }
     }
-  }
-
-  if (mode === 'adopt' && nextRecords !== records) {
-    RECORDS.set(editor, nextRecords);
   }
 };
 
@@ -4696,39 +4877,74 @@ export const activateStateField = <TValue>(
   editor: Editor,
   field: EditorStateField<TValue>
 ) => {
+  const snapshot = getTransactionSnapshot(editor);
   const previousState = getDocumentState(editor);
   const previousRecords = getEditorDocumentRecords(editor);
   const wasHydrated = isStateFieldHydrated(editor, field.key);
+  const hadStagedShared = snapshot?.stagedSharedFields.has(field.key) ?? false;
+  const previousStagedShared = snapshot?.stagedSharedFields.get(field.key);
   const rollback = () => {
     setDocumentState(editor, previousState);
-    RECORDS.set(editor, previousRecords);
+    if (!snapshot) {
+      RECORDS.set(editor, previousRecords);
+    } else if (hadStagedShared && previousStagedShared) {
+      snapshot.stagedSharedFields.set(field.key, previousStagedShared);
+    } else {
+      snapshot.stagedSharedFields.delete(field.key);
+    }
     restoreStateFieldHydration(editor, field.key, wasHydrated);
   };
 
   try {
     if (field.collab === 'shared') {
-      const { found, value: decoded } = readSharedFieldFromRecords(
-        field,
-        previousRecords
-      );
+      const { found } = readSharedFieldFromRecords(field, previousRecords);
+      const existingState = getDocumentState(editor);
 
       if (found) {
-        const existingState = getDocumentState(editor);
-
-        setDocumentState(editor, {
-          ...existingState,
-          [field.key]: decoded,
-        });
+        stripDocumentStateKey(editor, field.key);
         markStateFieldHydrated(editor, field.key);
         return rollback;
       }
+
+      if (existingState && Object.hasOwn(existingState, field.key)) {
+        const hydratedValue = isStateFieldHydrated(editor, field.key)
+          ? (existingState[field.key] as TValue)
+          : cloneFrozen(field.deserialize(existingState[field.key]));
+
+        stripDocumentStateKey(editor, field.key);
+        markStateFieldHydrated(editor, field.key);
+
+        const initialValue = resolveStateFieldInitial(field) as TValue;
+
+        if (!stateFieldValuesEqual(field, hydratedValue, initialValue)) {
+          if (snapshot) {
+            stageSharedFieldWrite(editor, snapshot, field, hydratedValue);
+          } else {
+            RECORDS.set(
+              editor,
+              applyV4RegisterSteps(getEditorDocumentRecords(editor), [
+                {
+                  after: canonicalRecordJson(field.serialize(hydratedValue)),
+                  id: field.key,
+                  op: 'set_register',
+                  set: V4_REGISTER_SET,
+                  writeId: `init:${field.key}`,
+                },
+              ])
+            );
+          }
+        }
+
+        return rollback;
+      }
+
+      markStateFieldHydrated(editor, field.key);
+      return rollback;
     }
 
     const existingState = getDocumentState(editor);
 
     if (existingState && Object.hasOwn(existingState, field.key)) {
-      let hydratedValue: TValue;
-
       if (!isStateFieldHydrated(editor, field.key)) {
         if (!field.persist) {
           throw new Error(
@@ -4744,20 +4960,6 @@ export const activateStateField = <TValue>(
           [field.key]: decoded,
         });
         markStateFieldHydrated(editor, field.key);
-        hydratedValue = decoded;
-      } else {
-        hydratedValue = existingState[field.key] as TValue;
-      }
-
-      if (field.collab === 'shared') {
-        RECORDS.set(
-          editor,
-          seedSharedFieldRecord(
-            getEditorDocumentRecords(editor),
-            field,
-            hydratedValue
-          )
-        );
       }
 
       return rollback;
@@ -4788,10 +4990,23 @@ const getStateFieldValue = <TValue>(
 ): TValue => {
   getInstalledStateField(editor, field);
 
+  if (field.collab === 'shared') {
+    const staged = getTransactionSnapshot(editor)?.stagedSharedFields.get(
+      field.key
+    );
+
+    if (staged !== undefined) {
+      return isolateReadValue(staged.value) as TValue;
+    }
+
+    return readSharedFieldFromRecords(field, getEditorDocumentRecords(editor))
+      .value;
+  }
+
   const state = getDocumentState(editor);
 
   if (state && Object.hasOwn(state, field.key)) {
-    return state[field.key] as TValue;
+    return isolateReadValue(state[field.key]) as TValue;
   }
 
   return resolveStateFieldInitial(field) as TValue;
@@ -4801,7 +5016,7 @@ const setStateFieldValue = <TValue>(
   editor: Editor,
   field: EditorStateField<TValue>,
   value: StateFieldValueInput<TValue>,
-  options?: { emitEffect?: boolean; recordRegister?: boolean }
+  options?: { emitEffect?: boolean }
 ) => {
   getInstalledStateField(editor, field);
 
@@ -4818,10 +5033,15 @@ const setStateFieldValue = <TValue>(
     const snapshot = getTransactionSnapshot(editor);
     const previousEffect = snapshot?.effects.at(-1);
 
-    emitAnyEditorEffect(editor, field.effect, {
-      previousValue,
-      value: storedValue,
-    });
+    emitEditorEffectInternal(
+      editor,
+      field.effect,
+      {
+        previousValue,
+        value: storedValue,
+      },
+      { fromSetField: true }
+    );
 
     if (snapshot && previousEffect?.type === field.effect) {
       const baseline = (previousEffect.value as StateFieldTransition<TValue>)
@@ -4836,54 +5056,48 @@ const setStateFieldValue = <TValue>(
               Object.freeze({
                 type: field.effect,
                 value: Object.freeze({
-                  previousValue: cloneValue(baseline),
-                  value: cloneValue(storedValue),
+                  previousValue: cloneFrozen(baseline),
+                  value: cloneFrozen(storedValue),
                 }),
               }),
             ])
       );
 
-      const currentState = getDocumentState(editor);
-      const currentHasValue = currentState
-        ? Object.hasOwn(currentState, field.key)
-        : false;
-      const baselineHasValue = snapshot.documentState
-        ? Object.hasOwn(snapshot.documentState, field.key)
-        : false;
+      if (field.collab !== 'shared') {
+        const currentState = getDocumentState(editor);
+        const currentHasValue = currentState
+          ? Object.hasOwn(currentState, field.key)
+          : false;
+        const baselineHasValue = snapshot.documentState
+          ? Object.hasOwn(snapshot.documentState, field.key)
+          : false;
 
-      const current = currentState?.[field.key] as TValue;
-      const before = snapshot.documentState?.[field.key] as TValue;
+        const current = currentState?.[field.key] as TValue;
+        const before = snapshot.documentState?.[field.key] as TValue;
 
-      if (
-        currentHasValue === baselineHasValue &&
-        (!currentHasValue || stateFieldValuesEqual(field, current, before))
-      ) {
-        snapshot.dirtyStateKeys.delete(field.key);
+        if (
+          currentHasValue === baselineHasValue &&
+          (!currentHasValue || stateFieldValuesEqual(field, current, before))
+        ) {
+          snapshot.dirtyStateKeys.delete(field.key);
+        }
       }
     }
 
     return;
   }
 
-  setStateValueByKey(editor, field.key, storedValue, previousValue);
+  if (field.collab === 'shared') {
+    const snapshot = getTransactionSnapshot(editor);
 
-  if (field.collab === 'shared' && options?.recordRegister !== false) {
-    const writeId = getCompiledEditorSchema(editor).elementIdMint.next();
-    const encoded = canonicalRecordJson(field.serialize(storedValue));
+    if (snapshot) {
+      stageSharedFieldWrite(editor, snapshot, field, storedValue);
+    }
 
-    applyRecordChange(
-      editor,
-      createRegisterDocumentChange([
-        {
-          after: encoded,
-          id: field.key,
-          op: 'set_register',
-          set: V4_REGISTER_SET,
-          writeId,
-        },
-      ])
-    );
+    return;
   }
+
+  setStateValueByKey(editor, field.key, storedValue, previousValue);
 };
 
 const getOwnStateValue = (
@@ -4934,7 +5148,7 @@ const emitEditorEffectInternal = <TValue>(
   editor: Editor,
   type: EditorEffectType<TValue>,
   value: TValue,
-  options: Readonly<{ recordRegister?: boolean }> = {}
+  options?: Readonly<{ fromSetField?: boolean }>
 ) => {
   const snapshot = getTransactionSnapshot(editor);
   const installed = getPluginRegistry(editor).effectTypes.get(type.key);
@@ -4962,42 +5176,26 @@ const emitEditorEffectInternal = <TValue>(
     if (!field.reduce) continue;
 
     const previous = getStateFieldValue(editor, field);
-    const next = field.reduce(previous, effect);
+    const reducerEffect = containsMutableBuiltin(effect.value)
+      ? Object.freeze({
+          type: effect.type,
+          value: isolateReadValue(effect.value),
+        })
+      : effect;
+    const next = field.reduce(previous, reducerEffect);
 
-    if (
-      field.collab === 'shared' &&
-      options.recordRegister !== false &&
-      Object.is(effect.type, field.effect) &&
-      field.compare(previous, next)
-    ) {
-      const alreadyRecorded = getV4RegisterSteps(snapshot.builder.change).some(
-        (step) => step.id === field.key
+    if (field.collab === 'shared' && Object.is(effect.type, field.effect)) {
+      stageSharedFieldWrite(
+        editor,
+        snapshot,
+        field,
+        cloneFrozen(next),
+        options?.fromSetField ? undefined : { forceRegisterWrite: true }
       );
-
-      if (!alreadyRecorded) {
-        const writeId = getCompiledEditorSchema(editor).elementIdMint.next();
-        const encoded = canonicalRecordJson(field.serialize(cloneFrozen(next)));
-
-        applyRecordChange(
-          editor,
-          createRegisterDocumentChange([
-            {
-              after: encoded,
-              id: field.key,
-              op: 'set_register',
-              set: V4_REGISTER_SET,
-              writeId,
-            },
-          ])
-        );
-      }
       continue;
     }
 
-    setStateFieldValue(editor, field, next, {
-      emitEffect: false,
-      recordRegister: options.recordRegister,
-    });
+    setStateFieldValue(editor, field, next, { emitEffect: false });
   }
 
   markTransactionChanged(editor);
@@ -12345,6 +12543,7 @@ export const createTransactionSpecContext = (
     selection,
     selectionRoot: caret.root,
     skipCorrections: true,
+    stagedSharedFields: new Map(parentSnapshot?.stagedSharedFields),
     tags: new Set(),
     transactionChangeObservers: new Set(),
     token,
@@ -12608,19 +12807,57 @@ export const finalizeWithoutOrphanedRoots = (editor: Editor) => {
   if (dropOrphanedRoots(editor)) finalizeTransactionRepresentation(editor);
 };
 
+const hasDocumentStateChanged = (
+  editor: Editor,
+  before: Readonly<Record<string, unknown>> | undefined,
+  after: Readonly<Record<string, unknown>> | undefined
+): boolean => {
+  if (before === after) return false;
+
+  const fields = getStateFieldMap(editor);
+  const keys = new Set([
+    ...Object.keys(before ?? {}),
+    ...Object.keys(after ?? {}),
+  ]);
+
+  for (const key of keys) {
+    const hadBefore = before !== undefined && Object.hasOwn(before, key);
+    const hasAfter = after !== undefined && Object.hasOwn(after, key);
+
+    if (hadBefore !== hasAfter) return true;
+    if (!hadBefore) continue;
+
+    const left = before[key];
+    const right = after?.[key];
+    const field = fields.get(key);
+
+    if (field) {
+      if (!stateFieldValuesEqual(field, left, right)) return true;
+    } else if (!areLiveValuesEqual(left, right)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const finalizeTransactionSpecContext = (
   editor: Editor,
   context: TransactionSpecContext
 ): TransactionSpec => {
-  finalizeTransactionRepresentation(editor);
-
   const { snapshot } = context;
+
+  reconcileStagedSharedFields(editor, snapshot, {
+    notifyTransactionListeners: false,
+  });
+  finalizeTransactionRepresentation(editor);
 
   if (snapshot.pluginReconfigurations.size > 0) {
     throw new Error('Transaction specs cannot reconfigure editor plugins.');
   }
 
-  const stateChanged = !areEditorJsonValuesEqual(
+  const stateChanged = hasDocumentStateChanged(
+    editor,
     snapshot.documentState,
     getDocumentState(editor)
   );
@@ -12926,8 +13163,34 @@ const applyTransactionSpecContents = <V extends Value>(
     );
   }
 
+  const specRegisterKeys = new Set(
+    getV4RegisterSteps(spec.changes).map((step) => step.id)
+  );
+  const installedFields =
+    specRegisterKeys.size > 0 ? getStateFieldMap(editor) : undefined;
+
   for (const effect of spec.effects) {
-    emitAnyEditorEffect(editor, effect.type, effect.value);
+    let appliedBySpecRegister = false;
+
+    if (snapshot && installedFields) {
+      for (const key of specRegisterKeys) {
+        const field = installedFields.get(key);
+
+        if (
+          field?.collab === 'shared' &&
+          Object.is(effect.type, field.effect)
+        ) {
+          snapshot.effects.push(createEditorEffect(effect.type, effect.value));
+          markTransactionChanged(editor);
+          appliedBySpecRegister = true;
+          break;
+        }
+      }
+    }
+
+    if (!appliedBySpecRegister) {
+      emitAnyEditorEffect(editor, effect.type, effect.value);
+    }
   }
 
   const afterCommitHandlers = TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.get(spec);
@@ -17116,8 +17379,20 @@ const applyTransactionSpecDocumentChangeStep = (
   const afterRecords = getValueRecords(after);
   const afterSharedRecords = getRecordSetVersion(afterRecords, V4_REGISTER_SET);
 
-  if (beforeSharedRecords !== afterSharedRecords) {
-    syncSharedStateFieldsFromRecords(editor, afterRecords, 'transaction');
+  if (
+    beforeSharedRecords !== afterSharedRecords &&
+    snapshot.stagedSharedFields.size > 0
+  ) {
+    for (const key of [...snapshot.stagedSharedFields.keys()]) {
+      if (
+        !areEditorJsonValuesEqual(
+          readRecord(beforeSharedRecords, key),
+          readRecord(afterSharedRecords, key)
+        )
+      ) {
+        snapshot.stagedSharedFields.delete(key);
+      }
+    }
   }
   notifyAnchorChanges(editor, step.change, step.indexedAfter, {
     replace: snapshot.reason === 'replace',
@@ -17592,6 +17867,7 @@ const createEditorUpdateDraftContext = (
     selection,
     selectionRoot,
     skipCorrections: false,
+    stagedSharedFields: new Map(),
     tags: new Set(getCurrentUpdateTags(editor)),
     transactionChangeObservers: new Set(),
     token: { active: true },
@@ -17829,6 +18105,7 @@ export const runEditorTransaction = <R>(
         }
       }
 
+      if (snapshot) reconcileStagedSharedFields(editor, snapshot);
       finalizeWithoutOrphanedRoots(editor);
     } finally {
       if (keepReplacementAnnotation) IN_DOCUMENT_REPLACEMENT.delete(owner);
@@ -17893,6 +18170,9 @@ export const runEditorTransaction = <R>(
         finalizeWithoutOrphanedRoots(editor);
       }
 
+      reconcileStagedSharedFields(editor, snapshot, {
+        notifyTransactionListeners: false,
+      });
       pluginPublication?.validateDocument(getEditorDocumentValue(editor));
     }
     if (snapshot) {
@@ -17903,6 +18183,15 @@ export const runEditorTransaction = <R>(
       try {
         runEditorDocumentRecorder(editor);
         admitTransactionDraft(editor);
+        reconcileStagedSharedFields(editor, snapshot, {
+          notifyTransactionListeners: false,
+        });
+        syncDirtySharedStateKeysAndEffects(
+          editor,
+          snapshot,
+          snapshot.records,
+          getValueRecords(snapshot.builder.value)
+        );
       } finally {
         if (keepBeforeCommit) IN_DOCUMENT_REPLACEMENT.delete(owner);
       }
@@ -18648,24 +18937,80 @@ const readDirectSnapshotInput = (
   return { ...fields, records, ...selection };
 };
 
-const deserializeSnapshotMeta = (
+const deserializeLocalAndLegacySharedMeta = (
   editor: Editor,
-  meta: Readonly<Record<string, unknown>> | undefined
-) => {
-  const nextMeta = decodeMetaEntries(
-    meta,
-    getStateFieldIdentityMap(editor),
-    (_key, value) => cloneFrozen(value)
+  meta: Readonly<Record<string, unknown>> | undefined,
+  options: Readonly<{ markHydrated?: boolean }> = {}
+): Readonly<{
+  legacySharedMeta: Record<string, unknown>;
+  localMeta: Record<string, unknown>;
+}> => {
+  const identityMap = getStateFieldIdentityMap(editor);
+  const installed = getStateFieldMap(editor);
+  const decoded = decodeMetaEntries(meta, identityMap, (_key, value) =>
+    cloneFrozen(value)
   );
+  const localMeta: Record<string, unknown> = {};
+  const legacySharedMeta: Record<string, unknown> = {};
 
-  for (const [key, field] of getStateFieldMap(editor)) {
-    if (Object.hasOwn(nextMeta, key)) continue;
-    const initial = resolveStateFieldInitial(field);
+  for (const [key, value] of Object.entries(decoded)) {
+    const field = identityMap.get(key);
 
-    if (initial !== undefined) nextMeta[key] = cloneFrozen(initial);
+    if (field?.collab === 'shared') {
+      legacySharedMeta[key] = value;
+      if (options.markHydrated) markStateFieldHydrated(editor, key);
+      continue;
+    }
+
+    localMeta[key] = value;
+    if (options.markHydrated && field) markStateFieldHydrated(editor, key);
   }
 
-  return nextMeta;
+  for (const [key, field] of installed) {
+    if (field.collab === 'shared') {
+      if (options.markHydrated) markStateFieldHydrated(editor, key);
+      continue;
+    }
+    if (Object.hasOwn(localMeta, key)) continue;
+    const initial = resolveStateFieldInitial(field);
+
+    if (initial !== undefined) localMeta[key] = cloneFrozen(initial);
+    if (options.markHydrated) markStateFieldHydrated(editor, key);
+  }
+
+  return { legacySharedMeta, localMeta };
+};
+
+const migrateLegacySharedMetaToRecords = (
+  editor: Editor,
+  records: RecordStore,
+  legacySharedMeta: Readonly<Record<string, unknown>>
+): RecordStore => {
+  const identityMap = getStateFieldIdentityMap(editor);
+  let nextRecords = records;
+
+  for (const [key, value] of Object.entries(legacySharedMeta)) {
+    const field = identityMap.get(key);
+
+    if (!field || field.collab !== 'shared') continue;
+    if (readSharedFieldFromRecords(field, nextRecords).found) continue;
+
+    const initialValue = resolveStateFieldInitial(field);
+
+    if (stateFieldValuesEqual(field, value, initialValue)) continue;
+
+    nextRecords = applyV4RegisterSteps(nextRecords, [
+      {
+        after: canonicalRecordJson(field.serialize(value)),
+        id: field.key,
+        op: 'set_register',
+        set: V4_REGISTER_SET,
+        writeId: `init:${field.key}`,
+      },
+    ]);
+  }
+
+  return nextRecords;
 };
 
 const keepSnapshotIds = (
@@ -18867,23 +19212,28 @@ export const replaceTransformedSnapshot = (
     }
 
     if (replacedRoot === undefined) {
-      const nextMeta = deserializeSnapshotMeta(editor, fitted.meta);
+      const { legacySharedMeta, localMeta } =
+        deserializeLocalAndLegacySharedMeta(editor, fitted.meta);
 
       const previousMeta = getDocumentState(editor) ?? {};
 
       for (const key of new Set([
         ...Object.keys(previousMeta),
-        ...Object.keys(nextMeta),
+        ...Object.keys(localMeta),
       ])) {
-        setStateValueByKey(editor, key, getOwnStateValue(nextMeta, key));
+        setStateValueByKey(editor, key, getOwnStateValue(localMeta, key));
       }
       // Records are never removed while a room is live, since content a peer
       // writes at the same time can still name them, so a replacement's
       // records add to the editor's.
+      const inputRecords = hasValueRecords(snapshotInput)
+        ? getValueRecords(snapshotInput)
+        : EMPTY_RECORD_STORE;
+
       if (hasValueRecords(snapshotInput)) {
         const allOps = recordOpsBetween(
           getEditorDocumentRecords(editor),
-          getValueRecords(snapshotInput)
+          inputRecords
         );
         const records = recordPutsOf(
           allOps.has(V4_REGISTER_SET)
@@ -18897,19 +19247,109 @@ export const replaceTransformedSnapshot = (
             createInternalDocumentChange(new Map(), { records })
           );
         }
+      }
 
-        if (allOps.has(V4_REGISTER_SET)) {
-          const registerSteps = extractRegisterSteps(
-            getActiveDocumentChangeBuilder(editor).value,
-            snapshotInput
-          );
+      const activeSnapshot = getTransactionSnapshot(editor);
+      const inputSharedVer = getRecordSetVersion(inputRecords, V4_REGISTER_SET);
+      const hasExplicitSharedRecords =
+        hasValueRecords(snapshotInput) &&
+        ((isRecord(snapshotInput.records) &&
+          Object.hasOwn(snapshotInput.records, V4_REGISTER_SET)) ||
+          inputSharedVer !== null);
+      const installedFields = getStateFieldMap(editor);
+      const currentRawSharedVer = getRecordSetVersion(
+        getValueRecords(getActiveDocumentChangeBuilder(editor).value),
+        V4_REGISTER_SET
+      );
 
-          if (registerSteps.length > 0) {
-            applyRecordChange(
+      if (activeSnapshot) {
+        for (const field of installedFields.values()) {
+          if (field.collab !== 'shared') continue;
+
+          const inputEntry = readRecord(inputSharedVer, field.key);
+          const hasInputRegister =
+            isRecord(inputEntry) &&
+            typeof inputEntry.encoded === 'string' &&
+            typeof inputEntry.writeId === 'string';
+
+          if (hasInputRegister) {
+            const decoded = cloneFrozen(
+              field.deserialize(JSON.parse(inputEntry.encoded as string))
+            );
+
+            stageSharedFieldWrite(editor, activeSnapshot, field, decoded);
+            continue;
+          }
+
+          if (Object.hasOwn(legacySharedMeta, field.key)) {
+            stageSharedFieldWrite(
               editor,
-              createRegisterDocumentChange(registerSteps)
+              activeSnapshot,
+              field,
+              cloneFrozen(legacySharedMeta[field.key])
+            );
+            continue;
+          }
+
+          const hasCurrentRegister =
+            readRecord(currentRawSharedVer, field.key) !== undefined ||
+            activeSnapshot.stagedSharedFields.has(field.key);
+
+          if (hasCurrentRegister) {
+            stageSharedFieldWrite(
+              editor,
+              activeSnapshot,
+              field,
+              resolveStateFieldInitial(field),
+              { clearRegister: true }
             );
           }
+        }
+      }
+
+      if (hasExplicitSharedRecords) {
+        const uninstalledSteps: V4RegisterStep[] = [];
+        const allSharedKeys = new Set([
+          ...recordSetIds(currentRawSharedVer),
+          ...recordSetIds(inputSharedVer),
+        ]);
+
+        for (const key of [...allSharedKeys].sort()) {
+          if (installedFields.get(key)?.collab === 'shared') continue;
+
+          const beforeEntry = readRecord(currentRawSharedVer, key);
+          const afterEntry = readRecord(inputSharedVer, key);
+
+          if (areEditorJsonValuesEqual(beforeEntry, afterEntry)) continue;
+
+          if (afterEntry === undefined) {
+            uninstalledSteps.push({
+              after: null,
+              id: key,
+              op: 'set_register',
+              set: V4_REGISTER_SET,
+              writeId: getCompiledEditorSchema(editor).elementIdMint.next(),
+            });
+          } else if (
+            isRecord(afterEntry) &&
+            typeof afterEntry.encoded === 'string' &&
+            typeof afterEntry.writeId === 'string'
+          ) {
+            uninstalledSteps.push({
+              after: afterEntry.encoded,
+              id: key,
+              op: 'set_register',
+              set: V4_REGISTER_SET,
+              writeId: getCompiledEditorSchema(editor).elementIdMint.next(),
+            });
+          }
+        }
+
+        if (uninstalledSteps.length > 0) {
+          applyRecordChange(
+            editor,
+            createRegisterDocumentChange(uninstalledSteps)
+          );
         }
       }
 
@@ -19089,11 +19529,12 @@ export const initializeEditorSchemaSnapshot = (
           selection: undefined,
         };
   const fitted = ids ? ids.withStandInIds(fit) : fit();
-  const meta = deserializeSnapshotMeta(editor, fitted.document.meta);
   const document = withValueRecords(
     {
       children: fitted.document.children,
-      ...(Object.keys(meta).length === 0 ? {} : { meta }),
+      ...(fitted.document.meta === undefined
+        ? {}
+        : { meta: fitted.document.meta }),
       ...(fitted.document.roots === undefined
         ? {}
         : { roots: fitted.document.roots }),
@@ -19156,11 +19597,10 @@ export const normalizeSnapshotDocumentValue = <V extends Value>(
   );
   const fit = () => getEditorSchema(owner).fitDocument(inputDocument);
   const fitted = ids ? ids.withStandInIds(fit) : fit();
-  const meta = deserializeSnapshotMeta(owner, fitted.meta);
   const document = withValueRecords(
     {
       children: fitted.children,
-      ...(Object.keys(meta).length === 0 ? {} : { meta }),
+      ...(fitted.meta === undefined ? {} : { meta: fitted.meta }),
       ...(fitted.roots === undefined ? {} : { roots: fitted.roots }),
     },
     collectValueRecords(
@@ -19169,12 +19609,21 @@ export const normalizeSnapshotDocumentValue = <V extends Value>(
     )
   );
   const admitted = admitEditorDocument(owner, document, ids);
+  const { legacySharedMeta, localMeta } = deserializeLocalAndLegacySharedMeta(
+    owner,
+    admitted.document.meta
+  );
+  const normalizedRecords = migrateLegacySharedMetaToRecords(
+    owner,
+    getValueRecords(admitted.document),
+    legacySharedMeta
+  );
 
   return createEditorDocumentValue<V>({
     editor: owner,
     fields: getStateFieldMap(owner),
-    meta: admitted.document.meta,
-    records: getValueRecords(admitted.document),
+    meta: Object.keys(localMeta).length === 0 ? undefined : localMeta,
+    records: normalizedRecords,
     roots: {
       [MAIN_ROOT_KEY]: admitted.document.children,
       ...admitted.document.roots,
@@ -19373,12 +19822,24 @@ const adoptEditorSchemaDocument = (
 
   CHILDREN.set(editor, getDefined(readNamedRootChildren(roots, MAIN_ROOT_KEY)));
   ROOTS.set(editor, roots);
-  RECORDS.set(editor, records);
   CURRENT_CHILDREN_ROOT.set(editor, MAIN_ROOT_KEY);
   if (!preserveState) {
-    if (document.meta === undefined) DOCUMENT_STATE.delete(editor);
-    else DOCUMENT_STATE.set(editor, document.meta);
-    syncSharedStateFieldsFromRecords(editor, records, 'adopt');
+    const { legacySharedMeta, localMeta } = deserializeLocalAndLegacySharedMeta(
+      editor,
+      document.meta,
+      { markHydrated: true }
+    );
+    const adoptedRecords = migrateLegacySharedMetaToRecords(
+      editor,
+      records,
+      legacySharedMeta
+    );
+
+    if (Object.keys(localMeta).length === 0) DOCUMENT_STATE.delete(editor);
+    else DOCUMENT_STATE.set(editor, localMeta);
+    RECORDS.set(editor, adoptedRecords);
+  } else {
+    RECORDS.set(editor, records);
   }
   const owner = getEditorRuntimeOwner(editor);
 

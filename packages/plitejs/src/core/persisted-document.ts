@@ -2,7 +2,16 @@ import type {
   EditorDocumentValue,
   EditorStateField,
 } from '../interfaces/editor';
-import { getValueRecords, showValueRecords } from './record-store';
+import { isRecord } from './change/json';
+import { applyV4RegisterSteps } from './change/v4/apply';
+import { V4_REGISTER_SET } from './change/v4/types';
+import {
+  canonicalRecordJson,
+  getRecordSetVersion,
+  getValueRecords,
+  readRecord,
+  showValueRecords,
+} from './record-store';
 import { resolveStateFieldInitial } from './state-fields';
 import {
   areEditorJsonValuesEqual,
@@ -41,6 +50,21 @@ export const decodeMetaEntries = (
   return decoded;
 };
 
+const isDefaultSharedFieldValue = (
+  field: EditorStateField<any>,
+  value: unknown
+): boolean => {
+  const initial = resolveStateFieldInitial(field);
+
+  if (value === undefined && initial === undefined) return true;
+  if (value === undefined || initial === undefined) return false;
+
+  return areEditorJsonValuesEqual(
+    field.serialize(value),
+    field.serialize(initial)
+  );
+};
+
 /** Decode, complete and eagerly encode all installed persistent fields. @internal */
 export const completePersistedDocumentFields = (
   document: EditorDocumentValue,
@@ -64,14 +88,72 @@ export const completePersistedDocumentFields = (
       : snapshotEditorJsonValue(value, `Unknown field ${key}`)
   );
 
+  let records = getValueRecords(document);
+  const initialRecords = records;
+
   for (const field of fields) {
+    if (field.collab === 'shared') {
+      const hasLegacyMeta = Object.hasOwn(decoded, field.key);
+      const legacyValue = hasLegacyMeta ? decoded[field.key] : undefined;
+
+      if (hasLegacyMeta) delete decoded[field.key];
+
+      const existingEntry = readRecord(
+        getRecordSetVersion(records, V4_REGISTER_SET),
+        field.key
+      );
+      const hasRegister =
+        isRecord(existingEntry) &&
+        typeof existingEntry.encoded === 'string' &&
+        typeof existingEntry.writeId === 'string';
+
+      if (hasRegister) {
+        const currentValue = field.deserialize(
+          JSON.parse(existingEntry.encoded as string)
+        );
+        const reencoded = canonicalRecordJson(field.serialize(currentValue));
+
+        if (reencoded !== existingEntry.encoded) {
+          records = applyV4RegisterSteps(records, [
+            {
+              after: reencoded,
+              id: field.key,
+              op: 'set_register',
+              set: V4_REGISTER_SET,
+              writeId: existingEntry.writeId as string,
+            },
+          ]);
+        }
+        continue;
+      }
+
+      if (hasLegacyMeta && !isDefaultSharedFieldValue(field, legacyValue)) {
+        records = applyV4RegisterSteps(records, [
+          {
+            after: canonicalRecordJson(field.serialize(legacyValue)),
+            id: field.key,
+            op: 'set_register',
+            set: V4_REGISTER_SET,
+            writeId: `init:${field.key}`,
+          },
+        ]);
+      }
+      continue;
+    }
+
     if (!field.persist || Object.hasOwn(decoded, field.key)) continue;
     const initial = resolveStateFieldInitial(field);
 
     if (initial !== undefined) decoded[field.key] = initial;
   }
 
-  if (document.meta === undefined && Object.keys(decoded).length === 0) {
+  const recordsChanged = records !== initialRecords;
+
+  if (
+    !recordsChanged &&
+    document.meta === undefined &&
+    Object.keys(decoded).length === 0
+  ) {
     return document;
   }
 
@@ -91,9 +173,11 @@ export const completePersistedDocumentFields = (
   const metaKeys = Object.keys(meta);
 
   if (
-    document.meta !== undefined &&
-    metaKeys.length > 0 &&
-    areEditorJsonValuesEqual(document.meta, meta)
+    !recordsChanged &&
+    ((document.meta === undefined && metaKeys.length === 0) ||
+      (document.meta !== undefined &&
+        metaKeys.length > 0 &&
+        areEditorJsonValuesEqual(document.meta, meta)))
   ) {
     return document;
   }
@@ -103,7 +187,7 @@ export const completePersistedDocumentFields = (
   return snapshotEditorJsonValue(
     showValueRecords(
       metaKeys.length ? { ...content, meta } : { ...content },
-      getValueRecords(document)
+      records
     ),
     'Completed persisted document'
   );

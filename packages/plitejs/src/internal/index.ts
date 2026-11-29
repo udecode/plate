@@ -138,6 +138,7 @@ export {
   mapDetachedSelectionThroughChange,
 } from '../core/selection-protocol';
 export { completePersistedDocumentFields } from '../core/persisted-document';
+export { getStateFieldEqualityFn } from '../core/state-fields';
 export {
   getEditorAuthoredDocumentCapability,
   withCompiledEditorSchemaCapabilityEntries,

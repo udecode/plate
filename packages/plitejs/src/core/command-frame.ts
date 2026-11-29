@@ -1693,6 +1693,22 @@ export const runInEditorCommandFrame = (
         }
         outer.changed = true;
       }
+      if (snapshot.stagedSharedFields.size > 0) {
+        for (const [key, entry] of snapshot.stagedSharedFields) {
+          const outerEntry = outer.snapshot.stagedSharedFields.get(key);
+
+          outer.snapshot.stagedSharedFields.set(
+            key,
+            outerEntry
+              ? {
+                  ...entry,
+                  baselineValue: outerEntry.baselineValue,
+                }
+              : entry
+          );
+        }
+        outer.changed = true;
+      }
       outer.snapshot.afterCommitHandlers.push(...snapshot.afterCommitHandlers);
       if (snapshot.appliedUpdateIds) {
         outer.snapshot.appliedUpdateIds ??= new Set();

@@ -88,6 +88,7 @@ import {
   isSelectionWithinBlock,
   notifyEditorViewState,
   readEditorStored,
+  readStateFieldFromDocumentValue,
   readStoredDocumentRevision,
   readStoredElementRevision,
   registerDeferredProjectionDocument,
@@ -1158,7 +1159,11 @@ const withViewReadState = <V extends Value>(
       )
     ),
     fragment: 'root-read',
-    getField: 'passthrough',
+    getField: viewDocument
+      ? valuePolicy((field) =>
+          readStateFieldFromDocumentValue(editor, field, viewDocument)
+        )
+      : 'passthrough',
     key: 'root-read',
     lastCommit: createLastCommitPolicy<V>(editor, viewState),
     marks: createMarksReadCall<V>(editor, viewState),

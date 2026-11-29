@@ -23,13 +23,14 @@ import type { EditorDocumentValue } from "plitejs";
 content roots, synced blocks, captions, and other editable regions owned by the
 same editor.
 
-`meta` encodes state fields whose descriptors define versioned `persist`
+`meta` encodes local state fields whose descriptors define versioned `persist`
 declarations. Plite validates those versions when loading `initialValue` and
 also preserves metadata keys without installed field descriptors.
 
-`records` stores plugin-owned records by record set and record id.
+`records` stores plugin-owned records by record set and record id, and stores
+`collab: "shared"` state fields under `records["shared-state"]`.
 `editor.read.value()` includes non-empty record sets alongside children, roots,
-and persisted metadata.
+and local persisted metadata.
 
 A record set declares `namedBy` when the records of another set refer to its
 records by id. An editor created on a saved value leaves out, without reading
@@ -205,9 +206,11 @@ Use this for view-only UI state, temporary panels, local drafts, or caches.
 
 ## Collaboration
 
-State-field writes emit the field's typed effect and list its key in
-`commit.dirtyStateKeys`. Collaboration adapters export effects whose descriptor
-uses `collab: "shared"`; local effects stay local.
+Shared fields (`collab: "shared"`) store their canonical value in
+`records["shared-state"]` and sync through `plitejs/sync` using atomic
+register steps (`set_register`). Concurrent writes converge in room order, and
+undo guards its write identity so one peer's undo never overwrites another
+peer's newer value.
 
 ```tsx
 editor.update((tx) => {
@@ -217,29 +220,28 @@ editor.update((tx) => {
 const commit = editor.read.lastCommit();
 ```
 
-Replay decoded shared effects through `tx.effects.emit(...)`. The field's
-`persist` declaration also versions the generated transition effect; `plitejs/yjs`
-owns the registry and remote policy for Yjs documents.
-
-```tsx
-editor.update((tx) => {
-  tx.effects.emit(documentTitle.effect, decodeTitleEffect(message));
-});
-```
+Every shared field change lists its key in `commit.dirtyStateKeys`, including
+writes from `tx.setField`, `tx.value.replace`, history undo/redo, and remote
+sync updates. Values read from `getField` are isolated from live editor state,
+so mutating a returned `Date`, `Map`, `Set`, or typed array never corrupts the
+editor.
 
 Set a shared field with `tx.setField`, and collaborators and late joiners
-receive its value. `defineStateField` throws for a shared field that defines
+receive its value. `defineStateField` rejects a shared field that defines
 `reduce`, because the room never receives a reduced value. Only a local field
-may compute its value from other effects. The field effect carries the previous
-and next value so history can invert it exactly. Keep a large shared value in
-the app or collaboration service, and store only its id in a field.
+may compute its value from other effects. Use a deterministic `initial` value
+on shared fields so fresh and reopened documents match before the first write.
+Keep a large shared value in the app or collaboration service, and store only
+its id in a field.
 
-Some changes still leave collaborators on different values. Two collaborators
-who set the field at the same time can each end on the other's value. A change
-from `tx.value.replace`, a value loaded when the field installs after the
-editor joined the room, and the result of a transaction whose final value
-`compare` calls equal to its first value are not sent. Mutating a value read
-from a field, such as a `Date`, changes it only in your editor.
+Within one transaction, if `compare` treats the final value as equal to the
+baseline value, Plite emits no register step and keeps the baseline bytes. When
+a remote peer's write arrives, Plite adopts the room's canonical register bytes.
+
+For legacy `plitejs/yjs` adapters, state-field writes also emit the field's
+typed transition effect (`documentTitle.effect`). With `plitejs/yjs`, two peers
+setting the same shared field concurrently can still diverge on their local
+copies until they converge on a later write.
 
 ## Comments
 

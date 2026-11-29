@@ -2,6 +2,7 @@ import React from 'react';
 
 import {
   type EditorStateField,
+  getStateFieldEqualityFn,
   type NamedRootKey,
   type RootKey,
   withPliteReactPreservedSelection,
@@ -102,6 +103,7 @@ export function useStateFieldValue<TValue>(
   return useEditorSelector<TValue>((editor) => editor.read.getField(field), {
     ...options,
     dependsOn: field,
+    equalityFn: options.equalityFn ?? getStateFieldEqualityFn(field),
   });
 }
 

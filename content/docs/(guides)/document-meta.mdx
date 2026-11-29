@@ -3,10 +3,10 @@ title: "Document Meta"
 description: "Persist primary children, extra roots, and typed document meta fields in one value."
 ---
 
-Plate persists a document as primary children, optional extra roots, and
-optional meta. Use roots for editable content outside the primary document and
-state fields for document metadata, settings, and other small model state that
-should share the editor runtime.
+Plate persists a document as primary children, optional extra roots, optional
+meta, and optional record sets. Use roots for editable content outside the
+primary document and state fields for document metadata, settings, and other
+small model state that should share the editor runtime.
 
 Use external stores for comment bodies, permissions, and audit events; Plate can
 render their anchors through annotations.
@@ -20,6 +20,7 @@ type EditorDocumentValue = {
   children: Descendant[];
   roots?: Record<string, Descendant[]>;
   meta?: Record<string, unknown>;
+  records?: Record<string, Record<string, unknown>>;
 };
 ```
 
@@ -27,10 +28,13 @@ type EditorDocumentValue = {
 content roots, synced blocks, captions, and other editable regions owned by the
 same editor.
 
-`meta` stores fields whose descriptors define a versioned `persist` codec.
+`meta` stores local fields whose descriptors define a versioned `persist` codec.
 Plate encodes those fields in `editor.read.value()` and validates their codec
 version when loading `initialValue`. Undeclared `meta` keys are kept as plain
 JSON, so application data without a state field belongs there too.
+
+`records` stores plugin-owned records by record set and record id, and stores
+`collab: "shared"` state fields under `records["shared-state"]`.
 
 Loading refuses any other top-level field, such as `{ children, title }`; store
 it as `{ children, meta: { title } }`. It also refuses a `meta` key named
@@ -187,9 +191,10 @@ Use this for view-only UI state, temporary panels, local drafts, or caches.
 
 ## Collaboration
 
-State-field writes emit the field's typed effect and list its key in
-`commit.dirtyStateKeys`. Collaboration adapters export effects whose descriptor
-uses `collab: "shared"`; local effects stay local.
+Shared fields (`collab: "shared"`) store their canonical value in
+`records["shared-state"]` and sync through `platejs/sync` using atomic register
+steps. Concurrent writes converge in room order, and undo guards its write
+identity so one peer's undo never overwrites another peer's newer value.
 
 ```tsx
 editor.update((tx) => {
@@ -199,29 +204,28 @@ editor.update((tx) => {
 const commit = editor.read.lastCommit();
 ```
 
-Replay decoded shared effects through `tx.effects.emit(...)`. The field's
-`persist` codec also versions the generated transition effect; `platejs/yjs`
-owns the registry and remote policy for Yjs documents.
-
-```tsx
-editor.update((tx) => {
-  tx.effects.emit(documentTitle.effect, decodeTitleEffect(message));
-});
-```
+Every shared field change lists its key in `commit.dirtyStateKeys`, including
+writes from `tx.setField`, `tx.value.replace`, history undo/redo, and remote
+sync updates. Values read from `getField` are isolated from live editor state,
+so mutating a returned `Date`, `Map`, `Set`, or typed array never corrupts the
+editor.
 
 Set a shared field with `tx.setField`, and collaborators and late joiners
-receive its value. `defineStateField` throws for a shared field that defines
+receive its value. `defineStateField` rejects a shared field that defines
 `reduce`, because the room never receives a reduced value. Only a local field
-may compute its value from other effects. The field effect carries the previous
-and next value so history can invert it exactly. Keep a large shared value in
-the app or collaboration service, and store only its id in a field.
+may compute its value from other effects. Use a deterministic `initial` value
+on shared fields so fresh and reopened documents match before the first write.
+Keep a large shared value in the app or collaboration service, and store only
+its id in a field.
 
-Some changes still leave collaborators on different values. Two collaborators
-who set the field at the same time can each end on the other's value. A change
-from `tx.value.replace`, a value loaded when the field installs after the
-editor joined the room, and the result of a transaction whose final value
-`compare` calls equal to its first value are not sent. Mutating a value read
-from a field, such as a `Date`, changes it only in your editor.
+Within one transaction, if `compare` treats the final value as equal to the
+baseline value, Plate emits no register step and keeps the baseline bytes. When
+a remote peer's write arrives, Plate adopts the room's canonical register bytes.
+
+For legacy `platejs/yjs` adapters, state-field writes also emit the field's
+typed transition effect (`documentTitle.effect`). With `platejs/yjs`, two peers
+setting the same shared field concurrently can still diverge on their local
+copies until they converge on a later write.
 
 ## Comments
 

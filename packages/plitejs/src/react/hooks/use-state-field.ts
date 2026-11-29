@@ -5,6 +5,7 @@ import type {
   EditorUpdatePolicy,
   StateFieldValueInput,
 } from '../..';
+import { getStateFieldEqualityFn } from '../../core/state-fields';
 import {
   withPliteReactPreservedSelection,
   ReactUpdatePolicy,
@@ -43,6 +44,7 @@ export function useStateFieldValue<TValue>(
   return useEditorSelector<TValue>((editor) => editor.read.getField(field), {
     ...options,
     dependsOn: field,
+    equalityFn: options.equalityFn ?? getStateFieldEqualityFn(field),
   });
 }
 

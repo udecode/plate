@@ -3,9 +3,15 @@ import type {
   EditorStateField,
   StateFieldValueInput,
 } from '../interfaces/editor';
+import { areLiveValuesEqual, cloneFrozen, isolateReadValue } from './clone';
 import { getPluginRegistry } from './plugin-registry';
+import { areEditorJsonValuesEqual } from './value-codec';
 
 const HYDRATED_STATE_FIELDS = new WeakMap<Editor, Set<string>>();
+const DEFAULT_FIELD_EQUALITY = new WeakMap<
+  object,
+  (left: unknown, right: unknown) => boolean
+>();
 
 export const getStateFieldMap = (editor: Editor) =>
   new Map(
@@ -70,12 +76,13 @@ export const restoreStateFieldHydration = (
 
 export const resolveStateFieldInitial = <TValue>(
   field: EditorStateField<TValue>
-): TValue | undefined =>
-  field.initial === undefined
-    ? undefined
-    : typeof field.initial === 'function'
-      ? (field.initial as () => TValue)()
-      : field.initial;
+): TValue | undefined => {
+  if (field.initial === undefined) return undefined;
+
+  return typeof field.initial === 'function'
+    ? cloneFrozen((field.initial as () => TValue)())
+    : isolateReadValue(field.initial);
+};
 
 export const resolveStateFieldValue = <TValue>(
   previous: TValue,
@@ -84,3 +91,40 @@ export const resolveStateFieldValue = <TValue>(
   typeof value === 'function'
     ? (value as (previous: TValue) => TValue)(previous)
     : value;
+
+/**
+ * Default selector equality for `useStateFieldValue` in `plitejs/react` and
+ * `platejs/react`. Respects custom `field.compare` verbatim; when `compare` is
+ * default `Object.is`, compares serialized JSON (if persisted) or cloned
+ * mutable built-in structure so React selectors stay stable across read clones.
+ *
+ * @internal
+ */
+export const getStateFieldEqualityFn = <TValue>(
+  field: EditorStateField<TValue>
+): ((left: TValue, right: TValue) => boolean) => {
+  if (field.compare !== Object.is) {
+    return field.compare;
+  }
+
+  const cached = DEFAULT_FIELD_EQUALITY.get(field);
+
+  if (cached) return cached;
+
+  const equality = (left: unknown, right: unknown): boolean => {
+    if (Object.is(left, right)) return true;
+    if (left === undefined || right === undefined) return false;
+    if (field.persist) {
+      return areEditorJsonValuesEqual(
+        field.serialize(left as TValue),
+        field.serialize(right as TValue)
+      );
+    }
+
+    return areLiveValuesEqual(left, right);
+  };
+
+  DEFAULT_FIELD_EQUALITY.set(field, equality);
+
+  return equality;
+};

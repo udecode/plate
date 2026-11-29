@@ -308,6 +308,7 @@ export {
   assertDetachedSelectionSupported,
   assertEditorDocumentContainers,
   completePersistedDocumentFields,
+  getStateFieldEqualityFn,
   createDetachedEditorSchema,
   EDITOR_DOCUMENT_FIELDS,
   type EditorDocumentShapeIssue,

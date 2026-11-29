@@ -839,6 +839,10 @@ const createEditorImplementation = <
       : resolved
   );
 
+  // Snapshot raw JSON initialValue.meta before plugins hydrate codecs into
+  // non-JSON live values such as Date, Map, Set, or typed arrays.
+  snapshotInitialDocumentState(editor);
+
   armSchemaBootstrap(editor);
 
   if (resolved.plugins) {
@@ -860,7 +864,6 @@ const createEditorImplementation = <
       }
     );
   } else if (initialEnvelope) {
-    snapshotInitialDocumentState(editor);
     initializeEditorSchemaSnapshot(
       editor,
       initialEnvelope,
@@ -879,7 +882,6 @@ const createEditorImplementation = <
     editorSchema.assertDocument(publishedDocument);
     seedUniqueMaps(editor);
   } else {
-    snapshotInitialDocumentState(editor);
     loadOpenedRecords(editor, undefined);
     const initialDocument = getEditorDocumentValue(editor);
 
@@ -929,8 +931,6 @@ const createEditorImplementation = <
       );
     }
   }
-
-  snapshotInitialDocumentState(editor);
 
   return editor;
 };
