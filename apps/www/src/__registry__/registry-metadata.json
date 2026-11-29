@@ -1,5 +1,5 @@
 {
-  "generation": "67ec7ecab6b8d481fd0dbf8f671d3e08ea1a95e06fb169c69a2a116b9bdb3628",
+  "generation": "28d863037d076052aff9330cbd83b4877e8489c52d65bd00c2c21b1d315b3301",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1344,10 +1344,9 @@
           "dependencies": [
             "platejs",
             "cn",
-            "diff-match-patch-ts@^0.6.0",
-            "yjs@>=13.6.30"
+            "diff-match-patch-ts@^0.6.0"
           ],
-          "description": "Copied Yjs selection highlights, carets, and labels.",
+          "description": "Copied sync selection highlights, carets, and labels.",
           "files": [
             {
               "path": "components/editor/remote-cursor-overlay.tsx",
@@ -1358,7 +1357,7 @@
           "meta": {
             "docs": [
               {
-                "route": "/docs/yjs"
+                "route": "/docs/collaboration"
               }
             ],
             "examples": [
@@ -1367,7 +1366,45 @@
           },
           "name": "remote-cursor-overlay",
           "title": "Remote Cursor Overlay",
-          "type": "registry:component"
+          "type": "registry:component",
+          "registryDependencies": [
+            "@plate/user-directory",
+            "avatar"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "description": "Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.",
+          "files": [
+            {
+              "path": "components/editor/sync-review.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/sync-review.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/collaboration"
+              }
+            ],
+            "examples": [
+              "collaboration-demo"
+            ]
+          },
+          "name": "sync-review",
+          "title": "Sync Review",
+          "type": "registry:component",
+          "registryDependencies": [
+            "alert",
+            "badge",
+            "button"
+          ]
         },
         {
           "description": "Provider-neutral context menu behavior for Plate UI.",
@@ -5921,10 +5958,9 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "yjs@>=13.6.30"
+            "lucide-react"
           ],
-          "description": "Two-peer Yjs collaboration with cursors, reconnect, schema guards, and history.",
+          "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
           "files": [
             {
               "path": "examples/collaboration-demo.tsx",
@@ -5938,6 +5974,8 @@
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/remote-cursor-overlay",
+            "@plate/sync-review",
+            "@plate/user-directory",
             "alert",
             "badge",
             "button",
@@ -9512,10 +9550,9 @@
           "dependencies": [
             "platejs",
             "cn",
-            "diff-match-patch-ts@^0.6.0",
-            "yjs@>=13.6.30"
+            "diff-match-patch-ts@^0.6.0"
           ],
-          "description": "Copied Yjs selection highlights, carets, and labels.",
+          "description": "Copied sync selection highlights, carets, and labels.",
           "files": [
             {
               "path": "components/editor/remote-cursor-overlay.tsx",
@@ -9526,7 +9563,7 @@
           "meta": {
             "docs": [
               {
-                "route": "/docs/yjs"
+                "route": "/docs/collaboration"
               }
             ],
             "examples": [
@@ -9535,7 +9572,45 @@
           },
           "name": "remote-cursor-overlay",
           "title": "Remote Cursor Overlay",
-          "type": "registry:component"
+          "type": "registry:component",
+          "registryDependencies": [
+            "@plate/user-directory",
+            "avatar"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "description": "Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.",
+          "files": [
+            {
+              "path": "components/editor/sync-review.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/sync-review.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/collaboration"
+              }
+            ],
+            "examples": [
+              "collaboration-demo"
+            ]
+          },
+          "name": "sync-review",
+          "title": "Sync Review",
+          "type": "registry:component",
+          "registryDependencies": [
+            "alert",
+            "badge",
+            "button"
+          ]
         },
         {
           "description": "Provider-neutral context menu behavior for Plate UI.",
@@ -14086,10 +14161,9 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "yjs@>=13.6.30"
+            "lucide-react"
           ],
-          "description": "Two-peer Yjs collaboration with cursors, reconnect, schema guards, and history.",
+          "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
           "files": [
             {
               "path": "examples/collaboration-demo.tsx",
@@ -14103,6 +14177,8 @@
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/remote-cursor-overlay",
+            "@plate/sync-review",
+            "@plate/user-directory",
             "alert",
             "badge",
             "button",

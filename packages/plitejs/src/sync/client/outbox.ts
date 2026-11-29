@@ -33,6 +33,7 @@ export type Confirmed = Readonly<{
 export const conflictOn = (records?: ConflictRecords): KeptReason =>
   records ? { kind: 'conflict', records } : { kind: 'conflict' };
 
+/** Why a local offline batch was kept for manual review instead of merging automatically. */
 export type KeptReason =
   | Readonly<{
       check: 'judge' | 'moved' | 'stale' | 'structure' | 'threw';

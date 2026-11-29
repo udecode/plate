@@ -1,9 +1,11 @@
 import type { SyncConnect, SyncConnection, SyncRequest } from './server';
 
+/** WebSocket subprotocol identifier negotiated on sync room upgrades. */
 export const SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.1';
 
 const MAX_TOKEN_LENGTH = 4096;
 
+/** Validated protocol and auth token parsed from a sync WebSocket Upgrade request. */
 export type SyncUpgradeProtocol = Readonly<{
   protocol: typeof SYNC_WEBSOCKET_PROTOCOL;
   token: string;
@@ -68,6 +70,7 @@ export const parseSyncUpgradeProtocol = (
   return { protocol, token };
 };
 
+/** Minimal WebSocket interface accepted by `webSocketHandler` across Node, Bun, and standard sockets. */
 export type SyncWebSocketLike = Readonly<{
   addEventListener?: (
     type: 'close' | 'error' | 'message',

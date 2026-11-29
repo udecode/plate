@@ -48,6 +48,7 @@ export type SyncLink = Readonly<{
   sendPresence?: (frame: string) => void;
 }>;
 
+/** Client transport connecting a sync editor to a sync server room. */
 export type SyncTransport = Readonly<{
   connect: (peer: SyncPeer) => SyncLink;
 }>;

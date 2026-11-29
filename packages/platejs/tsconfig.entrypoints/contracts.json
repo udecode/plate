@@ -92,6 +92,12 @@
       "path": "./static.json"
     },
     {
+      "path": "./sync.json"
+    },
+    {
+      "path": "./sync-react.json"
+    },
+    {
       "path": "./table.json"
     },
     {

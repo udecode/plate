@@ -162,10 +162,12 @@ const AUTHORED_RECORD_SET_NAMES = new Set([
 
 const PLAIN_AUTHORED: SyncAuthored = Object.freeze({
   claimsIn: () => [],
-  covers: (_step, grant) =>
-    grant.access === 'edit'
-      ? { claims: [], kind: 'covered' }
-      : { kind: 'refused', why: { kind: 'uncovered' } },
+  covers: (_step, grant, _schema, head) =>
+    grant.access !== 'edit'
+      ? { kind: 'refused', why: { kind: 'uncovered' } }
+      : head
+        ? { kind: 'at-head' }
+        : { claims: [], kind: 'covered' },
   decidedIn: () => [],
 });
 
@@ -193,6 +195,7 @@ const resolveRoomAuthored = (
 
 export type { SyncGrant } from './grant';
 
+/** Room identifier and auth token presented by a connecting client. */
 export type SyncRequest = Readonly<{ room: string; token: string }>;
 
 /**
@@ -213,6 +216,7 @@ export type SyncConnectionSnapshot =
       welcomedEpoch: string | null;
     }>;
 
+/** Handle for one connected peer socket managed by a sync server. */
 export type SyncConnection = Readonly<{
   close: () => void;
   /** Settles once the message is handled, and rejects when storage fails. */
@@ -941,6 +945,9 @@ export const createSyncServer = <
       const applied = attempt(() => moved.apply(room.value));
 
       if (!applied) return 'invalid';
+      if (own.after.children.length > 0 && applied.children.length === 0) {
+        return 'lost';
+      }
 
       const cleaned = attempt(() =>
         withoutRepairOrphans(schema, room.value, {

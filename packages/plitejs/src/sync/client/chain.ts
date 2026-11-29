@@ -6,14 +6,23 @@ import {
   getV4Steps,
   rebaseDocumentChange,
   unequalRecordPuts,
+  valueRootIndex,
 } from '../../core/change/document-change';
+import { withInternalDocumentChangeStepFirstAt } from '../../core/change/replay-step-order';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
-import type { JsonEditorValue } from '../../core/change/tokens';
+import {
+  isElementNode,
+  type JsonEditorValue,
+  type JsonElementNode,
+  type JsonNode,
+} from '../../core/change/tokens';
+import { applyV4Steps, elementStreamLength } from '../../core/change/v4/apply';
 import {
   collectRepairIdsFromSteps,
   type GridSchemaSpec,
   remapRepairIdsInSteps,
 } from '../../core/change/v4/grid';
+import type { V4Step } from '../../core/change/v4/types';
 import { withoutRepairOrphans } from '../../core/document-admission';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { SYNC_REBASE, sameDocument } from '../protocol';
@@ -288,6 +297,235 @@ export const hiddenPast = (
         origin: appendRelevantSince(batch.origin, carried.toJSON(), beforeDoc),
       };
 
+const locateElementInList = (
+  nodes: readonly JsonNode[],
+  id: string,
+  root: string,
+  prefix: number[]
+): Readonly<{ node: JsonElementNode; path: number[]; root: string }> | null => {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+
+    if (!isElementNode(node)) continue;
+    const path = [...prefix, i];
+
+    if (node.id === id) return { node, path, root };
+    const nested = locateElementInList(node.children, id, root, path);
+
+    if (nested) return nested;
+  }
+
+  return null;
+};
+
+const locateElementById = (
+  doc: JsonEditorValue,
+  id: string
+): Readonly<{ node: JsonElementNode; path: number[]; root: string }> | null => {
+  const inMain = locateElementInList(doc.children, id, 'main', []);
+
+  if (inMain) return inMain;
+  if (!doc.roots) return null;
+  for (const [root, children] of Object.entries(doc.roots)) {
+    const found = locateElementInList(children, id, root, []);
+
+    if (found) return found;
+  }
+
+  return null;
+};
+
+const addStepFirstSpot = (
+  spots: Map<string, Set<number>>,
+  id: string,
+  offset: number
+) => {
+  let set = spots.get(id);
+
+  if (!set) {
+    set = new Set();
+    spots.set(id, set);
+  }
+  set.add(offset);
+};
+
+const hasSourceZeroInsert = (steps: readonly V4Step[], source: string) =>
+  steps.some(
+    (step) =>
+      (step.op === 'insert_text' &&
+        step.target === source &&
+        step.offset === 0) ||
+      (step.op === 'insert_node' &&
+        'id' in step.to &&
+        step.to.id === source &&
+        'offset' in step.to &&
+        step.to.offset === 0)
+  );
+
+/**
+ * Track join-boundary insertion spots so history undo of a local `join_nodes`
+ * keeps a concurrently inserted remote character at offset 0 of `join.source`
+ * on the restored second block rather than pulling it into the first.
+ */
+const updateStepFirstSpots = (
+  spots: Map<string, Set<number>>,
+  beforeDoc: JsonEditorValue,
+  aSteps: readonly V4Step[] | undefined,
+  bSteps: readonly V4Step[] | undefined,
+  allowNewJoin: boolean
+) => {
+  if (!bSteps?.length) return;
+  const hasJoin =
+    allowNewJoin && bSteps.some((step) => step.op === 'join_nodes');
+
+  if (spots.size === 0 && !hasJoin) return;
+
+  let curDoc = beforeDoc;
+
+  for (let i = 0; i < bSteps.length; i += 1) {
+    const step = bSteps[i];
+
+    if (step.op === 'insert_text') {
+      const existing = spots.get(step.target);
+
+      if (existing) {
+        const next = new Set<number>();
+
+        for (const offset of existing) {
+          next.add(step.offset < offset ? offset + step.text.length : offset);
+        }
+        spots.set(step.target, next);
+      }
+    } else if (step.op === 'delete_text') {
+      const existing = spots.get(step.target);
+
+      if (existing) {
+        const dEnd = step.offset + step.length;
+        const next = new Set<number>();
+
+        for (const offset of existing) {
+          if (dEnd <= offset) next.add(offset - step.length);
+          else if (step.offset < offset) next.add(step.offset);
+          else next.add(offset);
+        }
+        spots.set(step.target, next);
+      }
+    } else if (step.op === 'split_node') {
+      const existing = spots.get(step.id);
+
+      if (existing) {
+        const keep = new Set<number>();
+
+        for (const offset of existing) {
+          if (step.at < offset) {
+            addStepFirstSpot(spots, step.newId, offset - step.at);
+          } else {
+            keep.add(offset);
+          }
+        }
+        if (keep.size > 0) spots.set(step.id, keep);
+        else spots.delete(step.id);
+      }
+    } else if (step.op === 'join_nodes') {
+      const targetInfo = locateElementById(curDoc, step.target);
+
+      if (targetInfo) {
+        const leftLen = elementStreamLength(targetInfo.node);
+        const moved = spots.get(step.source);
+
+        if (moved) {
+          spots.delete(step.source);
+          for (const offset of moved) {
+            addStepFirstSpot(spots, step.target, leftLen + offset);
+          }
+        }
+        if (
+          allowNewJoin &&
+          aSteps &&
+          hasSourceZeroInsert(aSteps, step.source)
+        ) {
+          addStepFirstSpot(spots, step.target, leftLen);
+        }
+      }
+    } else if (
+      step.op === 'insert_node' &&
+      'id' in step.to &&
+      'offset' in step.to
+    ) {
+      const existing = spots.get(step.to.id);
+
+      if (existing) {
+        const next = new Set<number>();
+
+        for (const offset of existing) {
+          next.add(step.to.offset < offset ? offset + 1 : offset);
+        }
+        spots.set(step.to.id, next);
+      }
+    } else if (step.op === 'remove_node') {
+      spots.delete(step.id);
+    }
+
+    if (i + 1 < bSteps.length) {
+      curDoc = applyV4Steps(curDoc, [step]);
+    }
+  }
+};
+
+const attachStepFirstAt = (
+  change: DocumentChange,
+  doc: JsonEditorValue,
+  spots: ReadonlyMap<string, ReadonlySet<number>>
+) => {
+  if (spots.size === 0 || change.empty) return change;
+
+  const byRoot = new Map<string, Set<number>>();
+
+  for (const [id, offsets] of spots) {
+    const located = locateElementById(doc, id);
+
+    if (!located) continue;
+
+    const docIndex = valueRootIndex(doc, located.root);
+
+    for (const streamOffset of offsets) {
+      let remaining = streamOffset;
+      let position: number | null = null;
+
+      for (let i = 0; i < located.node.children.length; i += 1) {
+        const child = located.node.children[i];
+
+        if (isElementNode(child)) {
+          if (remaining === 0) {
+            position = docIndex.nodeRange([...located.path, i]).from;
+            break;
+          }
+          remaining -= 1;
+        } else if (remaining <= child.text.length) {
+          position = docIndex.positionAt({
+            offset: remaining,
+            path: [...located.path, i],
+          });
+          break;
+        } else {
+          remaining -= child.text.length;
+        }
+      }
+
+      position ??= docIndex.nodeRange(located.path).to - 1;
+      let rootPositions = byRoot.get(located.root);
+
+      if (!rootPositions) {
+        rootPositions = new Set();
+        byRoot.set(located.root, rootPositions);
+      }
+      rootPositions.add(position);
+    }
+  }
+
+  return withInternalDocumentChangeStepFirstAt(change, byRoot);
+};
+
 export const crossChain = (
   change: DocumentChange,
   at: JsonEditorValue,
@@ -313,6 +551,7 @@ export const crossChain = (
   const next: SavedBatch[] = [];
   const dropped: number[] = [];
   const groupDrops = new Map<number, boolean>();
+  const stepFirstAtSpots = new Map<string, Set<number>>();
   const out = new Set(
     batches.flatMap((batch) => (isShown(batch) ? [] : [batch.seq]))
   );
@@ -417,12 +656,24 @@ export const crossChain = (
       }
     }
 
-    const unfit =
+    const emptiedRoot =
       rebasedB !== null &&
-      fits !== undefined &&
-      !fits(carried.apply(before), rebasedB);
+      after.children.length > 0 &&
+      rebasedB.apply(carried.apply(before)).children.length === 0;
+    const unfit =
+      emptiedRoot ||
+      (rebasedB !== null &&
+        fits !== undefined &&
+        !fits(carried.apply(before), rebasedB));
 
     if (rebase?.kind === 'pair' && rebasedB && rebasedA && !unfit) {
+      updateStepFirstSpots(
+        stepFirstAtSpots,
+        before,
+        getV4Steps(carried),
+        getV4Steps(own),
+        batch.decision === null
+      );
       const moved = rebasedB.toJSON();
 
       next.push(
@@ -436,6 +687,7 @@ export const crossChain = (
       );
       carried = rebasedA;
     } else {
+      stepFirstAtSpots.clear();
       next.push(
         leaving(
           carried.empty
@@ -455,5 +707,9 @@ export const crossChain = (
     before = after;
   }
 
-  return { batches: next, carried, dropped };
+  return {
+    batches: next,
+    carried: attachStepFirstAt(carried, before, stepFirstAtSpots),
+    dropped,
+  };
 };

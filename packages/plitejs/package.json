@@ -91,6 +91,26 @@
       "import": "./dist/diff/index.js",
       "default": "./dist/diff/index.js"
     },
+    "./sync": {
+      "types": "./dist/sync/index.d.ts",
+      "import": "./dist/sync/index.js",
+      "default": "./dist/sync/index.js"
+    },
+    "./sync/server": {
+      "types": "./dist/sync/server/index.d.ts",
+      "import": "./dist/sync/server/index.js",
+      "default": "./dist/sync/server/index.js"
+    },
+    "./sync/cloudflare": {
+      "types": "./dist/sync/cloudflare/index.d.ts",
+      "import": "./dist/sync/cloudflare/index.js",
+      "default": "./dist/sync/cloudflare/index.js"
+    },
+    "./sync/react": {
+      "types": "./dist/sync/react/index.d.ts",
+      "import": "./dist/sync/react/index.js",
+      "default": "./dist/sync/react/index.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",

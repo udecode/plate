@@ -1,20 +1,19 @@
 'use client';
 
-import { RefreshCwIcon, Redo2Icon, Undo2Icon, UnplugIcon } from 'lucide-react';
+import { Redo2Icon, RefreshCwIcon, Undo2Icon, UnplugIcon } from 'lucide-react';
 import {
   createEditor,
   EditorRoot,
   useEditorHistory,
   useEditorSelector,
 } from 'platejs/react';
+import { useSyncStatus } from 'platejs/sync/react';
 import {
-  yjs,
-  type YjsAwarenessChange,
-  type YjsAwarenessState,
-} from 'platejs/yjs';
-import { useYjsAdmissionStatus } from 'platejs/yjs/react';
+  createSyncServer,
+  loopbackTransport,
+  memoryStorage,
+} from 'platejs/sync/server';
 import * as React from 'react';
-import * as Y from 'yjs';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -30,8 +29,13 @@ import {
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { CollaborationPlugin } from '@/registry/components/editor/remote-cursor-overlay';
+import { SyncReview } from '@/registry/components/editor/sync-review';
+import {
+  UserDirectoryProvider,
+  type UserProfile,
+} from '@/registry/components/editor/user-directory';
 
-const ROOT_NAME = 'collaboration-demo';
+const ROOM_NAME = 'collaboration-demo';
 const SCHEMA = {
   id: 'collaboration-demo',
   version: 1,
@@ -40,495 +44,162 @@ const INITIAL_VALUE = [
   {
     children: [
       {
-        text: 'Ada and Lin edit independent documents through a local Yjs room.',
+        text: 'Ada and Lin edit independent documents through a local sync room.',
       },
     ],
     type: 'paragraph',
   },
 ];
 
-type DemoPeer = {
-  clientId: number;
-  color: string;
+type DemoPeer = Readonly<{
   id: 'ada' | 'lin';
   name: string;
-};
+}>;
 
 const PEERS = [
   {
-    clientId: 101,
-    color: '#7C3AED',
     id: 'ada',
     name: 'Ada',
   },
   {
-    clientId: 202,
-    color: '#0891B2',
     id: 'lin',
     name: 'Lin',
   },
 ] as const satisfies readonly DemoPeer[];
 
+const DEMO_USERS: Readonly<Record<string, UserProfile>> = Object.freeze({
+  ada: { id: 'ada', name: 'Ada' },
+  lin: { id: 'lin', name: 'Lin' },
+});
+
 const cloneInitialValue = () => structuredClone(INITIAL_VALUE);
 
-class DemoAwareness {
-  readonly clientID: number;
-  readonly doc: Y.Doc;
-
-  private readonly listeners = new Set<(event: YjsAwarenessChange) => void>();
-  private readonly publish: () => void;
-  private localState: YjsAwarenessState | null = null;
-  private readonly states = new Map<number, YjsAwarenessState>();
-  private destroyed = false;
-
-  constructor(doc: Y.Doc, publish: () => void) {
-    this.clientID = doc.clientID;
-    this.doc = doc;
-    this.publish = publish;
-  }
-
-  destroy() {
-    this.destroyed = true;
-    this.localState = null;
-    this.states.clear();
-    this.listeners.clear();
-  }
-
-  getLocalState() {
-    return this.localState;
-  }
-
-  getStates() {
-    return this.states;
-  }
-
-  listenerCount() {
-    return this.listeners.size;
-  }
-
-  off(_event: 'change', handler: (event: YjsAwarenessChange) => void) {
-    this.listeners.delete(handler);
-  }
-
-  on(_event: 'change', handler: (event: YjsAwarenessChange) => void) {
-    this.listeners.add(handler);
-  }
-
-  removeRemoteState(clientId: number) {
-    if (!this.states.delete(clientId)) return;
-
-    this.emit({ added: [], removed: [clientId], updated: [] });
-  }
-
-  removeRemoteStates() {
-    const removed = [...this.states.keys()].filter(
-      (clientId) => clientId !== this.clientID
-    );
-
-    if (removed.length === 0) return;
-
-    for (const clientId of removed) {
-      this.states.delete(clientId);
-    }
-
-    this.emit({ added: [], removed, updated: [] });
-  }
-
-  setLocalStateField(field: string, value: unknown) {
-    if (this.destroyed) return;
-
-    const hadLocalState = this.localState !== null;
-
-    this.localState = Object.freeze({
-      ...this.localState,
-      [field]: value,
-    });
-    this.states.set(this.clientID, this.localState);
-    this.emit({
-      added: hadLocalState ? [] : [this.clientID],
-      removed: [],
-      updated: hadLocalState ? [this.clientID] : [],
-    });
-    this.publish();
-  }
-
-  setRemoteState(clientId: number, state: YjsAwarenessState) {
-    if (this.destroyed) return;
-
-    const added = !this.states.has(clientId);
-
-    this.states.set(clientId, state);
-    this.emit({
-      added: added ? [clientId] : [],
-      removed: [],
-      updated: added ? [] : [clientId],
-    });
-  }
-
-  private emit(event: YjsAwarenessChange) {
-    for (const listener of this.listeners) {
-      listener(event);
-    }
-  }
-}
-
-type DemoProviderSnapshot = Readonly<{
-  status: 'connected' | 'connecting' | 'disconnected';
-  synced: boolean;
-}>;
-
-class DemoProvider {
-  readonly awareness: DemoAwareness;
-  readonly doc: Y.Doc;
-  readonly peer: DemoPeer;
-
-  private readonly listeners = new Set<() => void>();
-  private readonly room: DemoRoom;
-  private destroyed = false;
-  private snapshot: DemoProviderSnapshot = Object.freeze({
-    status: 'disconnected',
-    synced: false,
+const createDemoServer = () =>
+  createSyncServer({
+    authorize: (request) => ({
+      access: 'edit',
+      actor: request.token || 'guest',
+      decide: false,
+    }),
+    editor: () =>
+      createEditor({
+        id: 'collaboration-demo-room-owner',
+        initialValue: cloneInitialValue(),
+        plugins: BasicNodesKit,
+        schema: SCHEMA,
+      }),
+    storage: memoryStorage(),
   });
-  private updateListenerAttached = true;
 
-  constructor(peer: DemoPeer, room: DemoRoom) {
-    this.peer = peer;
-    this.room = room;
-    this.doc = new Y.Doc();
-    this.doc.clientID = peer.clientId;
-    this.awareness = new DemoAwareness(this.doc, () => {
-      this.room.publishAwareness(this);
-    });
-    this.doc.on('update', this.handleDocumentUpdate);
-  }
-
-  connect() {
-    if (this.destroyed || this.snapshot.status === 'connected') return;
-
-    this.setSnapshot({ status: 'connecting', synced: false });
-    this.setSnapshot({ status: 'connected', synced: false });
-    this.room.connect(this);
-    this.setSnapshot({ status: 'connected', synced: true });
-  }
-
-  destroy() {
-    if (this.destroyed) return;
-
-    this.destroyed = true;
-    this.room.unregister(this);
-
-    if (this.updateListenerAttached) {
-      this.doc.off('update', this.handleDocumentUpdate);
-      this.updateListenerAttached = false;
-    }
-
-    this.awareness.destroy();
-    this.listeners.clear();
-    this.doc.destroy();
-  }
-
-  disconnect() {
-    if (this.destroyed || this.snapshot.status === 'disconnected') return;
-
-    this.room.disconnect(this);
-    this.setSnapshot({ status: 'disconnected', synced: false });
-  }
-
-  getSnapshot = () => this.snapshot;
-
-  listenerCount() {
-    const count = this.updateListenerAttached ? 1 : 0;
-
-    return count + this.listeners.size + this.awareness.listenerCount();
-  }
-
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-
-    let active = true;
-
-    return () => {
-      if (!active) return;
-
-      active = false;
-      this.listeners.delete(listener);
-    };
-  };
-
-  receive(update: Uint8Array) {
-    if (this.destroyed || this.snapshot.status !== 'connected') return;
-
-    Y.applyUpdate(this.doc, update, this.room);
-  }
-
-  private readonly handleDocumentUpdate = (
-    update: Uint8Array,
-    origin: unknown
-  ) => {
-    if (
-      !this.destroyed &&
-      this.snapshot.status === 'connected' &&
-      origin !== this.room
-    ) {
-      this.room.publishDocument(this, update);
-    }
-  };
-
-  private setSnapshot(snapshot: DemoProviderSnapshot) {
-    if (
-      snapshot.status === this.snapshot.status &&
-      snapshot.synced === this.snapshot.synced
-    ) {
-      return;
-    }
-
-    this.snapshot = Object.freeze(snapshot);
-
-    for (const listener of this.listeners) listener();
-  }
-}
-
-const seedRoomDocument = (doc: Y.Doc) => {
-  const editor = createEditor({
-    id: 'collaboration-demo-seed-owner',
-    initialValue: cloneInitialValue(),
-    plugins: BasicNodesKit,
-    schema: SCHEMA,
-  });
-  const uninstall = editor.install(
-    yjs({
-      doc,
-      initialReady: true,
-      rootName: ROOT_NAME,
-      seed: true,
-    })
-  );
-
-  uninstall();
-};
-
-class DemoRoom {
-  readonly providers: readonly [DemoProvider, DemoProvider];
-
-  private readonly endpointProviders = new Set<DemoProvider>();
-  private readonly roomDoc = new Y.Doc();
-  private destroyed = false;
-
-  constructor() {
-    seedRoomDocument(this.roomDoc);
-
-    const providers = PEERS.map((peer) => new DemoProvider(peer, this)) as [
-      DemoProvider,
-      DemoProvider,
-    ];
-
-    this.providers = providers;
-
-    for (const provider of providers) {
-      this.endpointProviders.add(provider);
-      provider.connect();
-    }
-
-    if (
-      providers[0] === providers[1] ||
-      providers[0].doc === providers[1].doc ||
-      providers.some((provider) => provider.doc === this.roomDoc)
-    ) {
-      throw new Error(
-        'The collaboration demo requires distinct providers and Y.Docs.'
-      );
-    }
-  }
-
-  connect(provider: DemoProvider) {
-    if (this.destroyed || !this.endpointProviders.has(provider)) return;
-
-    const outbound = Y.encodeStateAsUpdate(
-      provider.doc,
-      Y.encodeStateVector(this.roomDoc)
-    );
-
-    this.publishDocument(provider, outbound);
-    provider.receive(
-      Y.encodeStateAsUpdate(this.roomDoc, Y.encodeStateVector(provider.doc))
-    );
-
-    for (const source of this.endpointProviders) {
-      if (source === provider || source.getSnapshot().status !== 'connected') {
-        continue;
-      }
-
-      const localState = source.awareness.getLocalState();
-
-      if (localState) {
-        provider.awareness.setRemoteState(source.peer.clientId, localState);
-      }
-    }
-
-    this.publishAwareness(provider);
-  }
-
-  destroy() {
-    if (this.destroyed) return;
-
-    this.destroyed = true;
-
-    for (const provider of this.providers) {
-      provider.destroy();
-    }
-
-    this.roomDoc.destroy();
-
-    const listenerCount = this.providers.reduce(
-      (count, provider) => count + provider.listenerCount(),
-      0
-    );
-
-    if (this.endpointProviders.size !== 0 || listenerCount !== 0) {
-      throw new Error(
-        `Collaboration demo teardown leaked ${this.endpointProviders.size} providers and ${listenerCount} listeners.`
-      );
-    }
-  }
-
-  disconnect(provider: DemoProvider) {
-    if (!this.endpointProviders.has(provider)) return;
-
-    provider.awareness.removeRemoteStates();
-
-    for (const target of this.endpointProviders) {
-      if (target !== provider && target.getSnapshot().status === 'connected') {
-        target.awareness.removeRemoteState(provider.peer.clientId);
-      }
-    }
-  }
-
-  publishAwareness(source: DemoProvider) {
-    if (this.destroyed || !this.endpointProviders.has(source)) return;
-
-    const localState = source.awareness.getLocalState();
-
-    for (const target of this.endpointProviders) {
-      if (target === source || target.getSnapshot().status !== 'connected') {
-        continue;
-      }
-
-      if (source.getSnapshot().status === 'connected' && localState) {
-        target.awareness.setRemoteState(source.peer.clientId, localState);
-      } else {
-        target.awareness.removeRemoteState(source.peer.clientId);
-      }
-    }
-  }
-
-  publishDocument(source: DemoProvider, update: Uint8Array) {
-    if (
-      this.destroyed ||
-      source.getSnapshot().status !== 'connected' ||
-      !this.endpointProviders.has(source)
-    ) {
-      return;
-    }
-
-    Y.applyUpdate(this.roomDoc, update, source);
-
-    for (const target of this.endpointProviders) {
-      if (target !== source) {
-        target.receive(update);
-      }
-    }
-  }
-
-  snapshot() {
-    return Y.encodeStateAsUpdate(this.roomDoc);
-  }
-
-  unregister(provider: DemoProvider) {
-    this.endpointProviders.delete(provider);
-  }
-}
+type DemoServer = ReturnType<typeof createDemoServer>;
 
 const createPeerEditor = (
-  provider: DemoProvider,
+  server: DemoServer,
+  peer: DemoPeer,
   schemaVersion = SCHEMA.version
-) => {
-  const plugins = [
-    ...BasicNodesKit,
-    CollaborationPlugin.create({
-      awareness: provider.awareness,
-      cursorData: {
-        validate: (value): value is { color: string; name: string } =>
-          typeof value === 'object' &&
-          value !== null &&
-          'color' in value &&
-          typeof value.color === 'string' &&
-          'name' in value &&
-          typeof value.name === 'string',
-      },
-      doc: provider.doc,
-      initialReady: true,
-      rootName: ROOT_NAME,
-    }),
-  ] as const;
-
-  return createEditor({
-    id: `collaboration-demo-${provider.peer.id}-${schemaVersion}`,
+) =>
+  createEditor({
+    id: `collaboration-demo-${peer.id}-${schemaVersion}`,
     initialValue: cloneInitialValue(),
-    plugins,
+    plugins: [
+      ...BasicNodesKit,
+      CollaborationPlugin.create({
+        persistence: 'memory',
+        room: ROOM_NAME,
+        transport: loopbackTransport(server, {
+          room: ROOM_NAME,
+          token: peer.id,
+        }),
+      }),
+    ],
     schema: {
       id: SCHEMA.id,
       version: schemaVersion,
     },
+    userId: peer.id,
   });
-};
 
 type DemoEditor = ReturnType<typeof createPeerEditor>;
 
-type DemoRuntime = {
+type DemoRuntime = Readonly<{
+  destroy: () => void;
   editors: readonly [DemoEditor, DemoEditor];
-  room: DemoRoom;
-};
+  server: DemoServer;
+}>;
 
 const createDemoRuntime = (): DemoRuntime => {
-  const room = new DemoRoom();
+  const server = createDemoServer();
+  const editors = [
+    createPeerEditor(server, PEERS[0]),
+    createPeerEditor(server, PEERS[1]),
+  ] as const;
 
-  try {
-    return {
-      editors: [
-        createPeerEditor(room.providers[0]),
-        createPeerEditor(room.providers[1]),
-      ],
-      room,
-    };
-  } catch (error) {
-    room.destroy();
-    throw error;
-  }
+  return {
+    destroy: () => {
+      for (const editor of editors) {
+        editor.destroy();
+      }
+    },
+    editors,
+    server,
+  };
 };
 
-const testSchemaJoin = (room: DemoRoom, version: number) => {
-  const doc = new Y.Doc();
-
-  Y.applyUpdate(doc, room.snapshot());
+const probeSchemaJoin = async (
+  server: DemoServer,
+  version: number
+): Promise<Readonly<{ accepted: boolean; message: string }>> => {
+  const editor = createEditor({
+    id: `collaboration-demo-schema-probe-${version}`,
+    initialValue: cloneInitialValue(),
+    plugins: [
+      ...BasicNodesKit,
+      CollaborationPlugin.create({
+        persistence: 'memory',
+        room: ROOM_NAME,
+        transport: loopbackTransport(server, {
+          room: ROOM_NAME,
+          token: `probe-v${version}`,
+        }),
+      }),
+    ],
+    schema: { id: SCHEMA.id, version },
+    userId: `probe-v${version}`,
+  });
 
   try {
-    const editor = createEditor({
-      id: `collaboration-demo-schema-probe-${version}`,
-      initialValue: cloneInitialValue(),
-      plugins: BasicNodesKit,
-      schema: { id: SCHEMA.id, version },
-    });
-    const uninstall = editor.install(
-      yjs({
-        doc,
-        initialReady: true,
-        rootName: ROOT_NAME,
-      })
-    );
+    const finalStatus = await new Promise<
+      ReturnType<typeof editor.api.sync.status>
+    >((resolve) => {
+      const check = () => {
+        const current = editor.api.sync.status();
 
-    uninstall();
+        if (
+          current.connection === 'connected' ||
+          current.connection === 'stalled'
+        ) {
+          stop();
+          resolve(current);
+        }
+      };
+      const stop = editor.api.sync.subscribeStatus(check);
+
+      check();
+    });
+
+    if (finalStatus.connection === 'connected') {
+      return {
+        accepted: true,
+        message: `Schema v${version} joined a fresh endpoint at version ${finalStatus.version ?? 0} without replacing the editors.`,
+      };
+    }
+
+    return {
+      accepted: false,
+      message: `Schema v${version} was rejected by the room (schema mismatch).`,
+    };
   } finally {
-    doc.destroy();
+    editor.destroy();
   }
 };
 
@@ -547,7 +218,7 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
 
     return () => {
       active = false;
-      nextRuntime.room.destroy();
+      nextRuntime.destroy();
     };
   }, []);
 
@@ -559,7 +230,11 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
     );
   }
 
-  return <CollaborationRoom runtime={runtime} />;
+  return (
+    <UserDirectoryProvider initialUsers={DEMO_USERS}>
+      <CollaborationRoom runtime={runtime} />
+    </UserDirectoryProvider>
+  );
 }
 
 function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
@@ -568,53 +243,38 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
     message: string;
   } | null>(null);
 
-  const rejectIncompatibleSchema = () => {
-    try {
-      testSchemaJoin(runtime.room, SCHEMA.version + 1);
-      setSchemaResult({
-        kind: 'rejected',
-        message: 'The incompatible schema unexpectedly joined the room.',
-      });
-    } catch (error) {
-      setSchemaResult({
-        kind: 'rejected',
-        message:
-          error instanceof Error ? error.message : 'Schema join rejected.',
-      });
-    }
+  const rejectIncompatibleSchema = async () => {
+    const result = await probeSchemaJoin(runtime.server, SCHEMA.version + 1);
+
+    setSchemaResult({
+      kind: 'rejected',
+      message: result.accepted
+        ? 'The incompatible schema unexpectedly joined the room.'
+        : result.message,
+    });
   };
 
-  const recoverCompatibleSchema = () => {
-    try {
-      testSchemaJoin(runtime.room, SCHEMA.version);
-      setSchemaResult({
-        kind: 'recovered',
-        message:
-          'Schema v1 joined a fresh endpoint without replacing the editors.',
-      });
-    } catch (error) {
-      setSchemaResult({
-        kind: 'rejected',
-        message:
-          error instanceof Error ? error.message : 'Schema recovery failed.',
-      });
-    }
+  const recoverCompatibleSchema = async () => {
+    const result = await probeSchemaJoin(runtime.server, SCHEMA.version);
+
+    setSchemaResult({
+      kind: result.accepted ? 'recovered' : 'rejected',
+      message: result.message,
+    });
   };
 
   return (
     <div
       className="flex min-w-0 flex-col gap-4 p-4"
-      data-collaboration-demo="local-yjs-room"
-      data-doc-count="3"
+      data-collaboration-demo="local-sync-room"
       data-editor-count="2"
-      data-provider-count="2"
     >
       <Alert>
-        <AlertTitle>Development provider boundary</AlertTitle>
+        <AlertTitle>Local sync room boundary</AlertTitle>
         <AlertDescription>
-          This credential-free room uses two provider endpoints and three
-          distinct Y.Docs. Production apps own transport, auth, persistence, and
-          room names.
+          This credential-free room runs an in-process sync server over loopback
+          transport for two independent editors. Production apps own transport,
+          auth, storage, and room names.
         </AlertDescription>
       </Alert>
 
@@ -624,11 +284,7 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
 
           return (
             <EditorRoot editor={editor} key={peer.id}>
-              <PeerCard
-                editor={editor}
-                peer={peer}
-                provider={runtime.room.providers[index]}
-              />
+              <PeerCard editor={editor} peer={peer} />
             </EditorRoot>
           );
         })}
@@ -637,7 +293,9 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
       <div className="flex flex-wrap gap-2">
         <Button
           data-schema-action="reject"
-          onClick={rejectIncompatibleSchema}
+          onClick={() => {
+            void rejectIncompatibleSchema();
+          }}
           size="sm"
           variant="outline"
         >
@@ -645,7 +303,9 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
         </Button>
         <Button
           data-schema-action="recover"
-          onClick={recoverCompatibleSchema}
+          onClick={() => {
+            void recoverCompatibleSchema();
+          }}
           size="sm"
           variant="outline"
         >
@@ -671,23 +331,10 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
   );
 }
 
-function PeerCard({
-  editor,
-  peer,
-  provider,
-}: {
-  editor: DemoEditor;
-  peer: DemoPeer;
-  provider: DemoProvider;
-}) {
-  const admission = useYjsAdmissionStatus(editor);
-  const providerSnapshot = React.useSyncExternalStore(
-    provider.subscribe,
-    provider.getSnapshot,
-    provider.getSnapshot
-  );
-  const connected = providerSnapshot.status === 'connected';
-  const ready = admission.state === 'ready';
+function PeerCard({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
+  const status = useSyncStatus(editor);
+  const connected = status.connection === 'connected';
+  const offline = status.connection === 'offline';
 
   return (
     <Card className="min-w-0" data-peer={peer.id}>
@@ -695,72 +342,50 @@ function PeerCard({
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
             <CardTitle>{peer.name}</CardTitle>
-            <CardDescription>Independent editor and Y.Doc</CardDescription>
+            <CardDescription>
+              Independent editor (v{status.version ?? 0}
+              {status.unsent > 0 ? `, ${status.unsent} queued` : ''})
+            </CardDescription>
           </div>
           <Badge
-            data-peer-status={providerSnapshot.status}
+            data-peer-status={status.connection}
             variant={connected ? 'secondary' : 'destructive'}
           >
-            {connected && providerSnapshot.synced ? 'Synced' : 'Disconnected'}
-          </Badge>
-          <Badge
-            data-admission-status={admission.state}
-            variant={ready ? 'secondary' : 'outline'}
-          >
-            {ready ? 'Ready' : admission.state}
+            {connected
+              ? 'Synced'
+              : offline
+                ? 'Offline'
+                : status.connection === 'stalled'
+                  ? 'Stalled'
+                  : 'Connecting'}
           </Badge>
         </div>
       </CardHeader>
-      <CardContent>
-        {admission.state === 'error' && (
-          <Alert className="mb-3" variant="destructive">
-            <AlertTitle>Collaboration import failed</AlertTitle>
-            <AlertDescription className="flex items-center justify-between gap-3">
-              <span>
-                {admission.cause instanceof Error
-                  ? admission.cause.message
-                  : String(admission.cause)}
-              </span>
-              <Button
-                onClick={() => editor.api.yjs.retryImport()}
-                size="sm"
-                variant="outline"
-              >
-                Retry
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
+      <CardContent className="flex flex-col gap-3">
+        <SyncReview editor={editor} />
         <EditorContainer className="h-64">
           <Editor
             aria-label={`${peer.name} collaborative editor`}
-            aria-busy={admission.state === 'waiting'}
+            aria-busy={status.connection === 'connecting'}
             className="px-6 py-4"
-            readOnly={!ready}
+            readOnly={status.connection === 'connecting'}
             variant="demo"
           />
         </EditorContainer>
       </CardContent>
-      <PeerControls
-        connected={connected}
-        editor={editor}
-        peer={peer}
-        provider={provider}
-      />
+      <PeerControls editor={editor} offline={offline} peer={peer} />
     </Card>
   );
 }
 
 function PeerControls({
-  connected,
   editor,
+  offline,
   peer,
-  provider,
 }: {
-  connected: boolean;
   editor: DemoEditor;
+  offline: boolean;
   peer: DemoPeer;
-  provider: DemoProvider;
 }) {
   const history = useEditorSelector(editor, (current) =>
     current.read.history()
@@ -769,24 +394,8 @@ function PeerControls({
   const redoDepth = history.redos.length;
   const undoDepth = history.undos.length;
 
-  React.useEffect(() => {
-    editor.api.yjs.setCursorData({
-      color: peer.color,
-      name: peer.name,
-    });
-  }, [editor, peer.color, peer.name]);
-
   const toggleConnection = () => {
-    if (connected) {
-      editor.api.yjs.clearSelection();
-      provider.disconnect();
-    } else {
-      provider.connect();
-
-      if (editor.api.yjs.admissionStatus().state === 'ready') {
-        editor.api.yjs.syncSelection();
-      }
-    }
+    editor.api.sync.setOnline(offline);
   };
 
   return (
@@ -795,42 +404,45 @@ function PeerControls({
         aria-label={`Undo ${peer.name}`}
         data-history-action="undo"
         disabled={!canUndo}
-        onMouseDown={(event) => {
-          event.preventDefault();
-        }}
         onClick={() => {
           editor.api.history.undo();
+        }}
+        onMouseDown={(event) => {
+          event.preventDefault();
         }}
         size="sm"
         variant="outline"
       >
         <Undo2Icon data-icon="inline-start" />
-        Undo {undoDepth}
+        Undo ({undoDepth})
       </Button>
       <Button
         aria-label={`Redo ${peer.name}`}
         data-history-action="redo"
         disabled={!canRedo}
-        onMouseDown={(event) => {
-          event.preventDefault();
-        }}
         onClick={() => {
           editor.api.history.redo();
+        }}
+        onMouseDown={(event) => {
+          event.preventDefault();
         }}
         size="sm"
         variant="outline"
       >
         <Redo2Icon data-icon="inline-start" />
-        Redo {redoDepth}
+        Redo ({redoDepth})
       </Button>
       <Button
-        data-connection-action={connected ? 'disconnect' : 'connect'}
+        aria-label={
+          offline ? `Reconnect ${peer.name}` : `Disconnect ${peer.name}`
+        }
+        data-connection-action={offline ? 'connect' : 'disconnect'}
         onClick={toggleConnection}
         size="sm"
         variant="outline"
       >
-        {connected ? <UnplugIcon data-icon="inline-start" /> : null}
-        {connected ? 'Disconnect' : 'Reconnect'}
+        <UnplugIcon data-icon="inline-start" />
+        {offline ? 'Reconnect' : 'Go offline'}
       </Button>
     </CardFooter>
   );

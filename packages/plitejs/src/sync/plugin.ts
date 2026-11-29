@@ -10,9 +10,10 @@ import { bindSharedRoom } from '../core/shared-room';
 import { refuseWritePolicy } from '../core/view-presentation';
 import { isProposeOnlyView } from '../editor-runtime-view';
 import type { AnyEditor } from '../interfaces/editor';
+import type { EditorSchemaIdentity } from '../interfaces/schema';
 import {
+  consumeReopenWriter,
   getSyncPersistenceDrivers,
-  readReopenWriter,
   rememberReopenWriter,
   resolveSyncPersistence,
   type SyncPersistenceMode,
@@ -124,7 +125,7 @@ const statusOfClient = (client: SyncClient): SyncStatus => {
   const s = client.state();
   const connection: SyncConnectionState = s.offline
     ? 'offline'
-    : s.stalled
+    : s.stalled || s.stopped !== null
       ? 'stalled'
       : s.joined
         ? 'connected'
@@ -188,12 +189,13 @@ const resolveActor = (
 };
 
 /**
- * Headless Plite plugin that connects an editor to a collaborative v4 sync
+ * Headless plugin that connects an editor to a collaborative v4 sync
  * room with durable outbox persistence, kept-conflict recovery, IME-safe
  * remote landing, and ephemeral remote cursor presence.
  */
 export const sync = (options: SyncPluginOptions) => {
   const controllers = new WeakMap<object, SyncController>();
+  const boundSchemas = new WeakMap<object, EditorSchemaIdentity>();
 
   const requireController = (editor: AnyEditor): SyncController => {
     const controller = controllers.get(getEditorRuntimeOwner(editor));
@@ -360,6 +362,7 @@ export const sync = (options: SyncPluginOptions) => {
 
       controllers.set(owner, controller);
       ACTIVE_CONTROLLERS.set(owner, controller);
+      boundSchemas.set(owner, editor.read.schema.identity());
 
       const actor = resolveActor(editor, options.actor);
       const persistence = resolveSyncPersistence(options.persistence);
@@ -367,7 +370,7 @@ export const sync = (options: SyncPluginOptions) => {
         persistence,
         `${options.room}:${actor}`
       );
-      const reopen = readReopenWriter(options.room, actor);
+      const reopen = consumeReopenWriter(options.room, actor);
 
       void openSyncClient({
         actor,
@@ -381,6 +384,11 @@ export const sync = (options: SyncPluginOptions) => {
       })
         .then((openedClient) => {
           if (closed) {
+            rememberReopenWriter(
+              options.room,
+              actor,
+              openedClient.state().writer
+            );
             openedClient.destroy();
 
             return;
@@ -389,11 +397,6 @@ export const sync = (options: SyncPluginOptions) => {
           client = openedClient;
           opening = false;
           unregisterOpeningGuard();
-          rememberReopenWriter(
-            options.room,
-            actor,
-            openedClient.state().writer
-          );
 
           stopClientSub = openedClient.subscribe(syncSnapshots);
           stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
@@ -443,9 +446,13 @@ export const sync = (options: SyncPluginOptions) => {
           }
         );
         stopPerPeerSubs.clear();
-        client?.destroy();
-        client = null;
+        if (client) {
+          rememberReopenWriter(options.room, actor, client.state().writer);
+          client.destroy();
+          client = null;
+        }
         controllers.delete(owner);
+        boundSchemas.delete(owner);
         if (ACTIVE_CONTROLLERS.get(owner) === controller) {
           ACTIVE_CONTROLLERS.delete(owner);
         }
@@ -468,6 +475,31 @@ export const sync = (options: SyncPluginOptions) => {
       subscribeStatus: (listener) =>
         requireController(editor).subscribeStatus(listener),
     }),
+    validate: ({ editor, schema }) => {
+      const bound = boundSchemas.get(getEditorRuntimeOwner(editor));
+
+      if (!bound) return;
+
+      const next = schema.identity();
+      const sameIdentity =
+        bound.kind === next.kind &&
+        bound.fingerprint === next.fingerprint &&
+        (bound.kind === 'derived' ||
+          (next.kind === 'named' &&
+            bound.id === next.id &&
+            bound.version === next.version));
+
+      if (!sameIdentity) {
+        const format = (id: EditorSchemaIdentity) =>
+          id.kind === 'named'
+            ? `${id.id}@${id.version}`
+            : `derived(${id.fingerprint})`;
+
+        throw new Error(
+          `Cannot reconfigure the editor schema while connected to a sync room (local ${format(next)}, room ${format(bound)}).`
+        );
+      }
+    },
   });
 };
 

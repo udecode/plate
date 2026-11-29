@@ -51,12 +51,15 @@ export const readEditorAuthor = (editor: RuntimeAnyEditor): string => {
     throw new Error('This editor has no user. Create it with createEditor.');
   }
   if (userId !== LOCAL_USER_ID) return userId;
-  if (!warnedEditors.has(owner) && getInstalledPlugin(editor, 'yjs')) {
+  if (
+    !warnedEditors.has(owner) &&
+    (getInstalledPlugin(editor, 'sync') || getInstalledPlugin(editor, 'yjs'))
+  ) {
     warnedEditors.add(owner);
     editor
       .plugin(DebugPlugin)
       .api.warn(
-        `This editor collaborates through Yjs as the local user, '${LOCAL_USER_ID}', which every collaborator without a userId shares. Pass createEditor({ userId }).`,
+        `This editor collaborates as the local user, '${LOCAL_USER_ID}', which every collaborator without a userId shares. Pass createEditor({ userId }).`,
         'USER_ID_MISSING'
       );
   }

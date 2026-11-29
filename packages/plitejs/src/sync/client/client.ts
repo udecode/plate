@@ -190,6 +190,10 @@ const fitsIn =
   (before, change) => {
     try {
       editor.read.schema.assertDocument(before);
+
+      const after = change.apply(before);
+
+      void after;
       createEditorDocumentChangeBuilder(editor, before).applyCanonical(
         bindV4DocumentChange(change, before)
       );
@@ -409,7 +413,7 @@ const startClient = (
 
     const version = writer.outbox().confirmed.version ?? 0;
     const wireSelection = encodeSelectionToWire(
-      documentOf(editor.read.value()),
+      editor.read.value(),
       editor.read.selection(),
       editor.read.view.root()
     );
@@ -485,23 +489,15 @@ const startClient = (
         entry.version,
         DocumentChange.fromJSON(entry.change),
         beforeDoc,
-        documentOf(editor.read.value()),
+        editor.read.value(),
         unsentChangesOf()
       );
     },
     onPresence: (frame) => {
-      presence.handleFrame(
-        frame,
-        documentOf(editor.read.value()),
-        unsentChangesOf()
-      );
+      presence.handleFrame(frame, editor.read.value(), unsentChangesOf());
     },
     onSnapshot: (_doc, version) => {
-      presence.recordSnapshot(
-        version,
-        documentOf(editor.read.value()),
-        unsentChangesOf()
-      );
+      presence.recordSnapshot(version, editor.read.value(), unsentChangesOf());
     },
     rebuild,
     record,
@@ -744,7 +740,9 @@ const startClient = (
   const stop = editor.subscribeCommit(notice.flushOutermost);
   const stopSelection = subscribe(editor, () => {
     if (destroyed) return;
-    presence.reproject(documentOf(editor.read.value()), unsentChangesOf());
+    if (presence.remoteCursorIds().length > 0) {
+      presence.reproject(editor.read.value(), unsentChangesOf());
+    }
     sendLocalPresence();
   });
   const resumePlacement = suspendMovePlacement(getEditorRuntimeOwner(editor));

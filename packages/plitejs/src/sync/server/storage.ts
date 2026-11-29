@@ -2,6 +2,7 @@ import type { DocumentChangeJson } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { SyncEntry } from '../wire/protocol';
 
+/** Logged sync entry persisted with its server commit timestamp `at`. */
 export type StoredEntry = SyncEntry & Readonly<{ at: number }>;
 
 /** The room's document after the entry at `version`, written at `at`. */
@@ -11,12 +12,14 @@ export type Checkpoint = Readonly<{
   version: number;
 }>;
 
+/** Composite idempotency key identifying one submitted batch in a room epoch. */
 export type ReceiptKey = Readonly<{
   epoch: string;
   seq: number;
   writer: string;
 }>;
 
+/** Persisted settlement receipt returned on duplicate or retried submits. */
 export type StoredReceipt = Readonly<{
   digest: string;
   key: ReceiptKey;
@@ -56,6 +59,7 @@ export type DeletedIdRecord = Readonly<{
   version: number;
 }>;
 
+/** Optional row and byte caps for retained deleted-ID records in sync storage. */
 export type SyncStorageLimits = Readonly<{
   maxDeletedIdBytes?: number;
   maxDeletedIdRows?: number;
@@ -74,6 +78,7 @@ export const deletedIdRecordBytes = (record: DeletedIdRecord): number =>
   utf8Encoder.encode(record.deletedBy).length +
   64;
 
+/** Initial room payload written when creating a room that storage has not seen before. */
 export type SyncStorageInit = Readonly<{
   checkpoint: Checkpoint;
   owners: () => readonly ChangeOwner[];
@@ -81,6 +86,7 @@ export type SyncStorageInit = Readonly<{
   scopes?: () => readonly ScopeRecord[];
 }>;
 
+/** Atomic batch settlement payload committed in one storage transaction. */
 export type Settlement = Readonly<{ mark: WriterMark }> &
   (
     | Readonly<{
@@ -112,6 +118,7 @@ export type Settlement = Readonly<{ mark: WriterMark }> &
       }>
   );
 
+/** Durable metadata header for a stored sync room. */
 export type StoredRoom = Readonly<{
   epoch: string;
   /** Entries after `floor` are kept; compaction dropped the rest. */

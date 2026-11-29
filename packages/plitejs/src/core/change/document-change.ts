@@ -916,6 +916,12 @@ export const bindV4DocumentChange = (
     DOCUMENT_CHANGE_REGISTER_STEPS.set(bound, Object.freeze(registerSteps));
   }
 
+  const stepFirstAt = getInternalDocumentChangeStepFirstAt(change);
+
+  if (stepFirstAt) {
+    withInternalDocumentChangeStepFirstAt(bound, stepFirstAt);
+  }
+
   return bound;
 };
 

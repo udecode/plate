@@ -138,11 +138,41 @@ export const encodeSelectionToWire = (
   return { anchor, focus };
 };
 
+const nodeAtElementPath = (
+  value: JsonEditorValue,
+  root: string,
+  path: Path
+): JsonElementNode | null => {
+  const children = rootChildrenOf(value, root);
+
+  if (!children || path.length === 0) return null;
+
+  let list: readonly JsonNode[] = children;
+  let current: JsonNode | undefined;
+
+  for (const index of path) {
+    current = list[index];
+    if (!current || !isElementNode(current)) return null;
+    list = current.children;
+  }
+
+  return current && isElementNode(current) ? current : null;
+};
+
 const findElementById = (
   value: JsonEditorValue,
   id: string,
-  preferredRoot?: string
+  preferredRoot?: string,
+  hint?: Readonly<{ path: Path; root: string }> | null
 ): Readonly<{ node: JsonElementNode; path: Path; root: string }> | null => {
+  if (hint && hint.path.length > 0) {
+    const hinted = nodeAtElementPath(value, hint.root, hint.path);
+
+    if (hinted && hinted.id === id) {
+      return { node: hinted, path: hint.path, root: hint.root };
+    }
+  }
+
   const searchList = (
     nodes: readonly JsonNode[],
     root: string,
@@ -199,9 +229,10 @@ const findElementById = (
  */
 export const decodeWirePointToPoint = (
   value: JsonEditorValue,
-  wire: SyncWirePoint
+  wire: SyncWirePoint,
+  hint?: Readonly<{ path: Path; root: string }> | null
 ): Point | null => {
-  const located = findElementById(value, wire.id, wire.root);
+  const located = findElementById(value, wire.id, wire.root, hint);
 
   if (!located) return null;
 
@@ -486,10 +517,29 @@ export const createPresenceTracker = () => {
       wire = mapWireSelectionThroughChange(wire, unsent);
     }
 
+    const prevCursor = projected.get(raw.peer);
+    const elementHintOf = (point: Point | undefined) =>
+      point && point.path.length > 1
+        ? {
+            path: point.path.slice(0, -1),
+            root: point.root ?? MAIN_ROOT_KEY,
+          }
+        : null;
+    const anchor = decodeWirePointToPoint(
+      currentDoc,
+      wire.anchor,
+      elementHintOf(prevCursor?.selection?.anchor)
+    );
+    const focus = decodeWirePointToPoint(
+      currentDoc,
+      wire.focus,
+      elementHintOf(prevCursor?.selection?.focus)
+    );
+
     return {
       actor: raw.actor,
       peer: raw.peer,
-      selection: decodeWireSelectionToRange(currentDoc, wire),
+      selection: anchor && focus ? { anchor, focus } : null,
     };
   };
 
@@ -497,6 +547,8 @@ export const createPresenceTracker = () => {
     currentDoc: JsonEditorValue,
     unsentChanges: readonly DocumentChange[]
   ) => {
+    if (rawPeers.size === 0 && projected.size === 0) return;
+
     const changedPeers = new Set<string>();
     let idsChanged = false;
 

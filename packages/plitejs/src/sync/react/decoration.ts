@@ -26,11 +26,22 @@ const hasSyncCursorApi = (
   'subscribeRemoteCursors' in api &&
   typeof (api as SyncApi).subscribeRemoteCursors === 'function';
 
+const getReaderSelection = (editor: AnyEditor, cursor: SyncRemoteCursor) => {
+  const { selection } = cursor;
+  const root = editor.read.view.root();
+
+  return selection &&
+    selection.anchor.root === root &&
+    selection.focus.root === root
+    ? selection
+    : null;
+};
+
 const nodeKeysCoveredByCursor = (
   editor: AnyEditor,
   cursor: SyncRemoteCursor
 ): NodeKey[] => {
-  const { selection } = cursor;
+  const selection = getReaderSelection(editor, cursor);
 
   if (!selection || RangeApi.isCollapsed(selection)) return [];
 
@@ -62,6 +73,13 @@ const nodeKeysCoveredByCursor = (
             if (key != null) keys.push(key);
           }
         } else if ('children' in node && Array.isArray(node.children)) {
+          if (
+            PathApi.compare(path, start.path) < 0 &&
+            !PathApi.isAncestor(path, start.path)
+          ) {
+            continue;
+          }
+          if (PathApi.compare(path, end.path) > 0) break;
           walk(node.children as readonly Node[], path);
         }
       }
@@ -148,14 +166,19 @@ export const remoteCursorDecoration = {
         return [];
       }
 
+      const root = editor.read.view.root();
       const leafRange = {
-        anchor: { offset: 0, path },
-        focus: { offset: node.text.length, path },
+        anchor:
+          root === undefined ? { offset: 0, path } : { offset: 0, path, root },
+        focus:
+          root === undefined
+            ? { offset: node.text.length, path }
+            : { offset: node.text.length, path, root },
       };
       const decorations: Decoration[] = [];
 
       for (const cursor of api.remoteCursors()) {
-        const { selection } = cursor;
+        const selection = getReaderSelection(editor, cursor);
 
         if (!selection || RangeApi.isCollapsed(selection)) continue;
 
@@ -169,7 +192,7 @@ export const remoteCursorDecoration = {
             'data-remote-peer': cursor.peer,
             'data-remote-selection': '',
           },
-          key: cursor.peer,
+          key: `${cursor.peer}:${path.join('.')}`,
           range: clipped,
         });
       }
