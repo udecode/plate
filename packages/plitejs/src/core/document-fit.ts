@@ -383,9 +383,10 @@ export const compileDocumentFitter = <V extends Value>(
       : undefined;
 
     return preserveValueRecords(document, {
-      ...document,
-      children,
+      ...(document.meta === undefined ? {} : { meta: document.meta }),
+      ...(document.records === undefined ? {} : { records: document.records }),
       ...(roots === undefined ? {} : { roots }),
+      children,
     });
   };
 
