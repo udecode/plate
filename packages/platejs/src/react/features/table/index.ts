@@ -3,4 +3,5 @@
  */
 
 export * from './TablePlugin';
+export * from './useTableControls';
 export * from './useTableResize';

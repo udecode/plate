@@ -76,9 +76,24 @@ export type TableAxisMoveOptions = {
 };
 
 /** Options for reading header state via `read.header`. */
-export type TableHeaderOptions = TableTargetOptions & {
-  scope: 'cell' | 'column' | 'row';
-};
+export type TableHeaderOptions =
+  | (TableTargetOptions & {
+      colIndex?: never;
+      rowIndex?: never;
+      scope: 'cell' | 'column' | 'row';
+    })
+  | {
+      at?: TableNodeTarget;
+      colIndex: number;
+      rowIndex?: never;
+      scope: 'column';
+    }
+  | {
+      at?: TableNodeTarget;
+      colIndex?: never;
+      rowIndex: number;
+      scope: 'row';
+    };
 
 /** Options for toggling or setting header cells via `update.toggleHeader`. */
 export type TableToggleHeaderOptions = TableHeaderOptions & {

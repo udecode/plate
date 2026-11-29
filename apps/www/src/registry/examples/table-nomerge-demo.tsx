@@ -21,7 +21,7 @@ export default function TableNoMergeDemo() {
         },
       }),
     ],
-    initialValue: createValue('table'),
+    initialValue: createValue('table-merge'),
   });
 
   return (

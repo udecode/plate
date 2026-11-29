@@ -11,16 +11,28 @@ export function TableElementStatic({
   children,
   ...props
 }: EditorElementProps<typeof BaseTablePlugin>) {
+  const columnCount = props.editor
+    .plugin(BaseTablePlugin)
+    .api.columnWidths(props.element).length;
   const columnWidths = Array.isArray(props.element.columnWidths)
     ? props.element.columnWidths
     : undefined;
-  const hasExplicitWidths = Boolean(
+  const hasAnyExplicitWidths = Boolean(
     columnWidths?.some((width) => typeof width === 'number' && width > 0)
   );
+  const hasAllExplicitWidths = Boolean(
+    columnWidths &&
+    columnCount > 0 &&
+    columnWidths.length >= columnCount &&
+    columnWidths
+      .slice(0, columnCount)
+      .every((width) => typeof width === 'number' && width > 0)
+  );
   const totalWidth =
-    hasExplicitWidths &&
-    columnWidths?.every((width) => typeof width === 'number' && width > 0)
-      ? columnWidths.reduce<number>((sum, width) => sum + (width ?? 0), 0)
+    columnWidths && hasAllExplicitWidths
+      ? columnWidths
+          .slice(0, columnCount)
+          .reduce<number>((sum, width) => sum + (width ?? 0), 0)
       : null;
 
   return (
@@ -29,7 +41,12 @@ export function TableElementStatic({
       className="overflow-x-auto py-5"
       style={{ paddingInlineStart: props.element.marginLeft }}
     >
-      <div className="group/table relative w-fit">
+      <div
+        className={cn(
+          'group/table relative',
+          hasAllExplicitWidths ? 'w-fit' : 'w-full'
+        )}
+      >
         <table
           className="me-0 table h-px table-fixed border-collapse"
           style={{
@@ -37,7 +54,7 @@ export function TableElementStatic({
             width: totalWidth ? `${totalWidth}px` : '100%',
           }}
         >
-          {hasExplicitWidths && columnWidths && (
+          {hasAnyExplicitWidths && columnWidths && (
             <colgroup>
               {columnWidths.map((width, index) => (
                 <col
@@ -86,9 +103,13 @@ export function TableCellElementStatic(
       {...props}
       as={isHeader ? 'th' : 'td'}
       className={cn(
-        'h-full overflow-visible border-none bg-background p-0',
-        element.backgroundColor ? 'bg-(--cellBackground)' : 'bg-background',
-        isHeader && 'text-start font-normal *:m-0',
+        'relative h-full overflow-visible border-none p-0',
+        element.backgroundColor
+          ? 'bg-(--cellBackground)'
+          : isHeader
+            ? 'bg-muted/50'
+            : 'bg-background',
+        isHeader && 'text-start font-medium *:m-0',
         'before:size-full',
         "before:absolute before:box-border before:select-none before:content-['']",
         borders?.bottom?.width && 'before:border-b before:border-b-border',

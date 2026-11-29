@@ -33,7 +33,7 @@ import { placeholderValue } from './placeholder-value';
 import { previewMdValue } from './preview-md-value';
 import { slashCommandValue } from './slash-command-value';
 import { tabbableValue } from './tabbable-value';
-import { tableValue } from './table-value';
+import { tableMergeValue, tableValue } from './table-value';
 import { tocValue } from './toc-value';
 import { detailsValue } from './details-value';
 
@@ -78,6 +78,7 @@ const values = {
   'slash-command': slashCommandValue,
   tabbable: tabbableValue,
   table: tableValue,
+  'table-merge': tableMergeValue,
   'text-align': alignValue,
   toc: tocValue,
   details: detailsValue,

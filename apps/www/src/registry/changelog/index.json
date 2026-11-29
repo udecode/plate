@@ -324,6 +324,32 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-table-ux-controls",
+      "href": "/registry/changelog/2026-11-29-table-ux-controls.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Upgrade table UI with fluid widths, add-row and add-column bars, symmetric handles, and multi-cell toolbar formatting",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "table",
+        "table-static",
+        "table-toolbar-button",
+        "insert-toolbar-button",
+        "slash",
+        "table-demo",
+        "table-nomerge-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-ui-floating-popover-and-toolbar-touch",
       "href": "/registry/changelog/2026-11-29-ui-floating-popover-and-toolbar-touch.json",
       "status": "draft",

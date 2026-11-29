@@ -15,12 +15,12 @@ docs:
 
 ## Features
 
-- Insert and remove tables, rows, and columns.
-- Select cells with the pointer, `Shift+Arrow`, or programmatic `update.select`.
-- Merge and split cells while preserving rich content.
-- Copy and paste cell rectangles.
-- Resize columns and rows with pointer or keyboard separator controls, and format cell backgrounds and borders.
-- Reorder and select rows and columns with the copied row and column handles.
+- Insert, duplicate, clear, and remove tables, rows, and columns, including bottom and right `+` edge bars that click to add or drag to add and crop empty rows and columns.
+- Select cells with the pointer, `Shift+Arrow`, 3-stage `Cmd+A` (cell text, then table, then document), or programmatic `update.select`.
+- Merge and split cells while preserving rich content, and toggle header rows, columns, or cells with distinct `<th>` styling.
+- Copy and paste cell rectangles, and format multi-cell selections directly from the floating toolbar.
+- Resize fluid or fixed-width columns and rows with pointer, touch, or keyboard separator controls, distribute columns evenly, and format cell backgrounds and borders.
+- Reorder, duplicate, clear, toggle headers, color, and select rows and columns from symmetric hover row and column handles.
 
 </PackageInfo>
 
@@ -151,7 +151,7 @@ const editor = createEditor({
       component: TableElement,
       initialState: {
         allowCellSpanEditing: true,
-        defaultTableWidth: 600,
+        defaultTableWidth: null,
         expandOnPaste: true,
         minColumnWidth: 48,
       },
@@ -176,7 +176,7 @@ Set `initialState.allowCellSpanEditing` to `false` to disable both operations. E
 
 ## Editing behavior
 
-`TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
+`TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. On a multi-cell `NodeSelection`, `Escape` collapses to the focus cell end, `Enter` collapses to the anchor cell end, `ArrowUp` and `ArrowDown` exit above or below the table, and `Tab` or `Shift+Tab` moves from the anchor cell. `Cmd+A` escalates in three stages: the current cell's text, then all cells in the table, then the whole document. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
 
 Merge combines the complete rich content of the selected cells in row-major order, including media-only content and owned roots. It retains the destination cell and surviving node identities. Split keeps the original content in its anchor cell and creates empty peer cells.
 
@@ -314,8 +314,14 @@ Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback
 
 ## Hooks
 
+### `useTableControls`
+
+Import `useTableControls` from `platejs/table/react` to drive custom table chrome without copying geometry or pointer logic. Pass `{ element, tableRef, wrapperRef, onResize, onResizeEnd, onResizeStart?, controlColumnWidth?, deferColumnResize?, isAxisLocked?, onColumnHandleClick? }`.
+
+The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and accepts an optional `isAxisLocked` callback so lock rules stay outside the table package.
+
 ### `useTableResize`
 
-Import from `platejs/table/react` and call `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`. The returned function accepts a pointer event and `TableResizeHandle` (`{ colIndex }` or `{ rowIndex }`). Row handles measure the starting height from the table DOM; horizontal drags negate delta automatically in RTL tables.
+Import from `platejs/table/react` and call `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`. The returned function accepts a pointer event and `TableResizeHandle` (`{ colIndex }` or `{ rowIndex }`). Row handles measure the starting height from the table DOM; unresized fluid tables measure column widths from the table DOM on drag start; horizontal drags negate delta automatically in RTL tables.
 
 Render `onResize` previews locally and clear overrides in `onResizeEnd`. Primary pointer release commits once. Cancellation, window blur, read-only changes, table replacement, and unmount discard the gesture.

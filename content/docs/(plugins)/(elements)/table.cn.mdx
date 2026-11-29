@@ -13,12 +13,12 @@ docs:
 
 ## 功能特性
 
-- 插入和删除表格、行与列。
-- 使用指针、`Shift+方向键` 或编程式 `update.select` 选择单元格。
-- 合并和拆分单元格，同时保留富文本内容。
-- 复制和粘贴矩形单元格区域。
-- 通过指针或键盘分隔条控件调整列宽和行高，设置单元格背景与边框。
-- 使用复制到项目中的行与列手柄选择并调整行与列顺序。
+- 插入、复制、清空和删除表格、行与列，支持底部与右侧 `+` 边缘栏点击添加或拖动增删空行列。
+- 使用指针、`Shift+方向键`、三段式 `Cmd+A`（单元格文本、整张表格、整篇文档）或编程式 `update.select` 选择单元格。
+- 合并和拆分单元格并保留富文本内容，支持切换表头行、表头列与表头单元格及区分 `<th>` 样式。
+- 复制和粘贴矩形单元格区域，并可在多单元格选区浮动工具栏直接设置文本格式与对齐方式。
+- 通过指针、触摸或键盘分隔条控件调整流式或固定宽度列宽与行高，支持平均分配列宽、背景色与边框设置。
+- 使用对称的悬停行手柄与列手柄选择、插入、复制、移动、清空、切换表头、设置背景色、分配列宽或删除行列。
 
 </PackageInfo>
 
@@ -149,7 +149,7 @@ const editor = createEditor({
       component: TableElement,
       initialState: {
         allowCellSpanEditing: true,
-        defaultTableWidth: 600,
+        defaultTableWidth: null,
         expandOnPaste: true,
         minColumnWidth: 48,
       },
@@ -174,7 +174,7 @@ const editor = createEditor({
 
 ## 编辑行为
 
-`TablePlugin` 处理键盘导航、选区、删除和剪贴板输入。`Tab` 和 `Shift+Tab` 在单元格间移动；在最后一个单元格按 `Tab` 可插入行。同一单元格内的文本拖选使用原生文本选区。清空结构化单元格选区会保留其精确成员和方向。
+`TablePlugin` 处理键盘导航、选区、删除和剪贴板输入。`Tab` 和 `Shift+Tab` 在单元格间移动；在最后一个单元格按 `Tab` 可插入行。在多单元格 `NodeSelection` 上，`Escape` 折叠到焦点单元格末尾，`Enter` 折叠到锚点单元格末尾，`ArrowUp` 与 `ArrowDown` 跳出表格上方或下方，`Tab` 或 `Shift+Tab` 从锚点单元格继续移动。`Cmd+A` 分三阶段递增选中：先选中当前单元格文本，再选中整张表格，最后选中整篇文档。同一单元格内的文本拖选使用原生文本选区。清空结构化单元格选区会保留其精确成员和方向。
 
 合并按行优先顺序保留所选单元格的完整富文本内容，包括只有媒体的内容及其拥有的根。目标单元格和保留节点的身份不变。拆分将原始内容留在锚点单元格中，其余位置创建空单元格。
 
@@ -312,8 +312,14 @@ if (selected) {
 
 ## Hooks
 
+### `useTableControls`
+
+从 `platejs/table/react` 导入 `useTableControls` 即可驱动自定义表格交互控件，无需复制几何计算与指针逻辑。传入 `{ element, tableRef, wrapperRef, onResize, onResizeEnd, onResizeStart?, controlColumnWidth?, deferColumnResize?, isAxisLocked?, onColumnHandleClick? }`。
+
+该 Hook 返回自带 ref 的元素属性对象（`wrapperProps`、`overlayProps`、`columnResizeProps`、`rowResizeProps`、`columnHandleContainerProps`、`columnHandleProps`、`dragIndicatorProps`、`hoverIndicatorProps`、`getExtendBarProps`）以及 `extendAxis`、实时 `extendPreview`、`resolveAxisIndex` 与列操作目标辅助方法。它在流式表格首次拖拽前自动测量 DOM 列宽，支持 6 px 触摸边缘命中，通过 `NodeKey` 锚定列拖拽，并通过可选的 `isAxisLocked` 回调将锁定判断保留在应用层。
+
 ### `useTableResize`
 
-从 `platejs/table/react` 导入并调用 `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`。返回的函数接受指针事件和 `TableResizeHandle`（`{ colIndex }` 或 `{ rowIndex }`）。行手柄会从表格 DOM 测量起始高度；在 RTL 表格中横向拖动会自动取反增量。
+从 `platejs/table/react` 导入并调用 `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`。返回的函数接受指针事件和 `TableResizeHandle`（`{ colIndex }` 或 `{ rowIndex }`）。行手柄会从表格 DOM 测量起始高度；未显式设置列宽的流式表格在首次拖拽时也会从 DOM 测量起始列宽；在 RTL 表格中横向拖动会自动取反增量。
 
 在本地渲染 `onResize` 的预览，并在 `onResizeEnd` 清除覆盖值。主指针释放时提交一次；取消操作、窗口失焦、只读状态变化、表格替换或组件卸载都会丢弃当前手势。

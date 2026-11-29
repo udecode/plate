@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-table-ux-controls",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-table-ux-controls.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Upgrade table UI with fluid widths, add-row and add-column bars, symmetric handles, and multi-cell toolbar formatting",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-static",
+      "files": ["apps/www/src/registry/components/editor/table-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/table-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "insert-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/insert-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-demo",
+      "files": [
+        "apps/www/src/registry/examples/demo.tsx",
+        "apps/www/src/registry/examples/values/table-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-nomerge-demo",
+      "files": [
+        "apps/www/src/registry/examples/table-nomerge-demo.tsx",
+        "apps/www/src/registry/examples/values/table-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-table-upgrade-ui-fluid-widths-53572fd0",
+      "kind": "new",
+      "summary": "Switch `TableKit` to fluid unresized widths (`defaultTableWidth: null`), adopt `useTableControls`, add bottom and right `+` add-row and add-column bars, align row and column hover menus, style header cells (`<th>`), default UI table inserts to `header: true`, and add multi-cell formatting controls to the table floating toolbar.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "table",
+        "table-static",
+        "table-toolbar-button",
+        "insert-toolbar-button",
+        "slash",
+        "table-demo",
+        "table-nomerge-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-table-ux-controls",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

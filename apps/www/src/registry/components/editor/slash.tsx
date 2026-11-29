@@ -228,7 +228,7 @@ const groups: Group[] = [
         isAvailable: (editor) => editor.plugin(BaseTablePlugin).installed,
         label: 'Table',
         onSelect: (_editor, tx) =>
-          tx.plugin(BaseTablePlugin).upsert({}, { select: true }),
+          tx.plugin(BaseTablePlugin).upsert({ header: true }, { select: true }),
       },
       {
         icon: <Quote />,

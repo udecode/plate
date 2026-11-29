@@ -2,60 +2,72 @@
 
 import { cn } from 'cn';
 import {
+  AlignCenterIcon,
+  AlignJustifyIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
   ArrowDown,
+  ArrowDownToLineIcon,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpToLineIcon,
   BetweenVerticalEndIcon,
   BetweenVerticalStartIcon,
+  BoldIcon,
   Columns3Icon,
   CombineIcon,
+  CopyIcon,
   EraserIcon,
   Grid2X2Icon,
   GripHorizontal,
   GripVertical,
+  ItalicIcon,
   PaintBucketIcon,
+  PlusIcon,
   Rows3Icon,
   SquareSplitHorizontalIcon,
+  TableIcon,
   Trash2Icon,
+  UnderlineIcon,
   XIcon,
 } from 'lucide-react';
-import type { NodeKey } from 'platejs';
+import { ElementApi, type NodeKey, SelectionApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import { useTableRowPageBreak } from 'platejs/pagination/react';
 import {
+  BoldPlugin,
   type EditorElementProps,
   EditorElement,
+  ItalicPlugin,
+  TextAlignPlugin,
+  UnderlinePlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useElement,
   useElementSelected,
-  useFocusedLast,
   useElementSelector,
+  useFocusedLast,
   usePath,
   usePluginStore,
+  useSelectionFragmentProp,
 } from 'platejs/react';
-import type {
-  TableCellInfo,
-  TableResize,
-  TableResizeTarget,
-} from 'platejs/table';
+import type { TableResize } from 'platejs/table';
 import {
+  type TableControlsAxisAnchor,
+  type TableControlsColumnClickEvent,
   type TableResizeHandle,
   TableCellPlugin,
   TablePlugin,
   TableRowPlugin,
-  useTableResize,
+  useTableControls,
 } from 'platejs/table/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  HandleActionsMenu,
-  startBlockDrag,
-} from '@/registry/components/editor/dnd';
+import { startBlockDrag } from '@/registry/components/editor/dnd';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -63,6 +75,12 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuPortal,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
@@ -87,26 +105,11 @@ type TableResizeContextValue = {
   rowSizeOverrides: Map<number, number>;
 };
 
-type TableEdgeTarget = {
-  cell: HTMLTableCellElement;
-  colAtStart: boolean;
-  gripCol: number | null;
-  rowAtStart: boolean;
-};
-
 const TABLE_CONTROL_COLUMN_WIDTH = 16;
 
 const TABLE_DEFERRED_COLUMN_RESIZE_CELL_COUNT = 1200;
 
 const TABLE_MULTI_SELECTION_TOOLBAR_DELAY_MS = 150;
-
-// How far from a cell border the pointer still grabs that border, from either side.
-const TABLE_RESIZE_EDGE = 8;
-
-const TABLE_RESIZE_STEP = 16;
-
-const TABLE_CELL_SELECTOR =
-  'td[data-editor-node-key], th[data-editor-node-key]';
 
 const TableResizeContext = React.createContext<TableResizeContextValue | null>(
   null
@@ -122,59 +125,15 @@ function useTableResizeContext() {
   return context;
 }
 
-const isRtlTable = (table: HTMLElement) =>
-  table.ownerDocument.defaultView?.getComputedStyle(table).direction === 'rtl';
-
 const contentRows = (table: HTMLTableElement) =>
   Array.from(table.rows).filter(
-    (row) => !row.hasAttribute('data-editor-root-chrome-ignore')
+    (row) =>
+      row.closest('table') === table &&
+      !row.hasAttribute('data-editor-root-chrome-ignore')
   );
 
 const sumWidths = (widths: readonly number[], end: number) =>
   widths.slice(0, end).reduce((total, width) => total + width, 0);
-
-const paintIndicator = (
-  ref: React.RefObject<HTMLDivElement | null>,
-  offset: number | null
-) => {
-  const indicator = ref.current;
-
-  if (!indicator) return;
-  indicator.style.display = offset === null ? 'none' : 'block';
-  if (offset === null) indicator.style.removeProperty('left');
-  else indicator.style.left = `${offset}px`;
-};
-
-// Indicators sit in the table wrapper, so a logical offset mirrors against its width.
-const paintLogicalIndicator = (
-  ref: React.RefObject<HTMLDivElement | null>,
-  table: HTMLTableElement | null,
-  logicalOffset: number | null
-) => {
-  const wrapper = ref.current?.parentElement;
-
-  paintIndicator(
-    ref,
-    logicalOffset !== null && table && wrapper && isRtlTable(table)
-      ? wrapper.clientWidth - logicalOffset
-      : logicalOffset
-  );
-};
-
-const placeBox = (
-  element: HTMLElement | null,
-  box: Partial<Record<'height' | 'left' | 'top' | 'width', number>> | null
-) => {
-  if (!element) return;
-  if (!box) {
-    element.style.display = 'none';
-    return;
-  }
-  element.style.display = 'block';
-  for (const [side, value] of Object.entries(box)) {
-    element.style.setProperty(side, `${value}px`);
-  }
-};
 
 export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
   const { children } = props;
@@ -184,8 +143,6 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
   const blockSelected = useElementSelected({ mode: 'node' });
   const hasControls = !readOnly;
   const controlColumnWidth = hasControls ? TABLE_CONTROL_COLUMN_WIDTH : 0;
-  const dragIndicatorRef = React.useRef<HTMLDivElement>(null);
-  const hoverIndicatorRef = React.useRef<HTMLDivElement>(null);
   const tableRef = React.useRef<HTMLTableElement>(null);
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const activeRowElementRef = React.useRef<HTMLTableRowElement | null>(null);
@@ -205,11 +162,54 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
         left.every((width, index) => width === right[index]),
     }
   );
+  const defaultTableWidth = usePluginStore(
+    TablePlugin,
+    (state) => state.defaultTableWidth
+  );
+  const hasPendingColumnWidthsWrite = useEditorSelector(
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
+
+      return Boolean(
+        authored.installed &&
+        authored.read
+          .reviewOf(props.element)
+          .marks.some(
+            (mark) => mark.kind === 'format' && mark.key === 'columnWidths'
+          )
+      );
+    },
+    { dependsOn: 'authored' }
+  );
+  const rawColumnWidths = props.element.columnWidths;
   const columnWidths = React.useMemo(
     () =>
       baseColSizes.map((width, index) => colSizeOverrides.get(index) ?? width),
     [baseColSizes, colSizeOverrides]
   );
+  const useResolvedWidths =
+    defaultTableWidth !== null || hasPendingColumnWidthsWrite;
+  const explicitColumnWidths = React.useMemo(
+    () =>
+      columnWidths.map((colSize, index) => {
+        const override = colSizeOverrides.get(index);
+
+        if (override !== undefined) return override;
+        if (useResolvedWidths) return colSize;
+
+        return typeof rawColumnWidths?.[index] === 'number' &&
+          rawColumnWidths[index] > 0
+          ? rawColumnWidths[index]
+          : null;
+      }),
+    [colSizeOverrides, columnWidths, rawColumnWidths, useResolvedWidths]
+  );
+  const hasStoredColumnWidths = Boolean(
+    rawColumnWidths?.some((width) => typeof width === 'number' && width > 0)
+  );
+  const hasAllExplicitWidths =
+    explicitColumnWidths.length > 0 &&
+    explicitColumnWidths.every((width) => width !== null);
   const deferColumnResize =
     columnWidths.length * (props.element.children?.length ?? 0) >
     TABLE_DEFERRED_COLUMN_RESIZE_CELL_COUNT;
@@ -235,8 +235,6 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
       delete activeRowElementRef.current.dataset.tableResizing;
       activeRowElementRef.current = null;
     }
-    paintIndicator(dragIndicatorRef, null);
-    paintIndicator(hoverIndicatorRef, null);
     setColSizeOverrides(new Map());
     setRowSizeOverrides(new Map());
   };
@@ -250,13 +248,6 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
       return;
     }
 
-    const first = resize.columns[0];
-
-    paintLogicalIndicator(
-      deferColumnResize ? dragIndicatorRef : hoverIndicatorRef,
-      tableRef.current,
-      controlColumnWidth + sumWidths(baseColSizes, first.colIndex) + first.width
-    );
     if (deferColumnResize) return;
     setColSizeOverrides(
       new Map(resize.columns.map(({ colIndex, width }) => [colIndex, width]))
@@ -282,80 +273,71 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
         )
       );
     }
-    paintIndicator(hoverIndicatorRef, null);
-    paintLogicalIndicator(
-      deferColumnResize ? dragIndicatorRef : hoverIndicatorRef,
-      table,
-      controlColumnWidth + sumWidths(baseColSizes, handle.colIndex + 1)
-    );
   };
   const tableResizeContext = React.useMemo(
     () => ({ hasMultiRowSelection, rowSizeOverrides }),
     [hasMultiRowSelection, rowSizeOverrides]
   );
   const tableStyle = React.useMemo(
-    () => ({
-      width: `${sumWidths(columnWidths, columnWidths.length) + controlColumnWidth}px`,
-    }),
-    [controlColumnWidth, columnWidths]
+    () =>
+      hasAllExplicitWidths
+        ? {
+            width: `${sumWidths(columnWidths, columnWidths.length) + controlColumnWidth}px`,
+          }
+        : { width: '100%' },
+    [controlColumnWidth, columnWidths, hasAllExplicitWidths]
   );
 
   const table = (
-    <>
-      <div
-        ref={dragIndicatorRef}
-        className="pointer-events-none absolute inset-y-0 z-36 hidden w-[3px] [translate:-1.5px_0] bg-ring/70"
-        contentEditable={false}
-      />
-      <div
-        ref={hoverIndicatorRef}
-        className="pointer-events-none absolute inset-y-0 z-35 hidden w-[3px] [translate:-1.5px_0] bg-ring/80"
-        contentEditable={false}
-      />
-      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P0 behavior-boundary] A new table interaction collapses the prior expanded cell selection. */}
-      <table
-        ref={tableRef}
-        className={cn(
-          'me-0 ms-px table h-px table-fixed border-collapse',
-          blockSelected &&
-            '[&_:is(td,th)[data-editor-node-key]]:before:z-10 [&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint)',
-          hasExpandedCellSelection && '[&_*::selection]:bg-transparent'
-        )}
-        style={tableStyle}
-        onMouseDown={() => {
-          if (
-            (editor.plugin(TablePlugin).read.selection()?.cells.length ?? 0) > 1
-          ) {
-            editor.update.selection.collapse();
-          }
-        }}
-      >
-        {columnWidths.length > 0 && (
-          <colgroup>
-            {hasControls && (
-              <col
-                style={{
-                  maxWidth: TABLE_CONTROL_COLUMN_WIDTH,
-                  minWidth: TABLE_CONTROL_COLUMN_WIDTH,
-                  width: TABLE_CONTROL_COLUMN_WIDTH,
-                }}
-              />
-            )}
-            {columnWidths.map((colSize, index) => (
-              <col
-                key={index}
-                style={{
-                  maxWidth: colSize,
-                  minWidth: colSize,
-                  width: colSize,
-                }}
-              />
-            ))}
-          </colgroup>
-        )}
-        <tbody className="min-w-full">{children}</tbody>
-      </table>
-    </>
+    /* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P0 behavior-boundary] A new table interaction collapses the prior expanded cell selection. */
+    <table
+      ref={tableRef}
+      className={cn(
+        'me-0 table h-px table-fixed border-collapse',
+        hasControls && 'ms-px',
+        blockSelected &&
+          '[&_:is(td,th)[data-editor-node-key]]:before:z-10 [&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint)',
+        hasExpandedCellSelection && '[&_*::selection]:bg-transparent'
+      )}
+      style={tableStyle}
+      onMouseDown={() => {
+        if (
+          (editor.plugin(TablePlugin).read.selection()?.cells.length ?? 0) > 1
+        ) {
+          editor.update.selection.collapse();
+        }
+      }}
+    >
+      {columnWidths.length > 0 && (
+        <colgroup>
+          {hasControls && (
+            <col
+              data-table-control-col=""
+              style={{
+                maxWidth: TABLE_CONTROL_COLUMN_WIDTH,
+                minWidth: TABLE_CONTROL_COLUMN_WIDTH,
+                width: TABLE_CONTROL_COLUMN_WIDTH,
+              }}
+            />
+          )}
+          {explicitColumnWidths.map((explicitWidth, index) => (
+            <col
+              key={index}
+              style={
+                explicitWidth !== null
+                  ? {
+                      maxWidth: explicitWidth,
+                      minWidth: explicitWidth,
+                      width: explicitWidth,
+                    }
+                  : undefined
+              }
+            />
+          ))}
+        </colgroup>
+      )}
+      <tbody className="min-w-full">{children}</tbody>
+    </table>
   );
 
   const content = (
@@ -365,18 +347,17 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
         ...props.attributes,
         'data-node-selection-highlight': 'self',
       }}
-      className={cn('overflow-x-auto py-5', hasControls && '-ms-4')}
+      className={cn('overflow-x-auto pt-5 pb-7', hasControls && '-ms-4 pe-7')}
       style={{ paddingInlineStart: marginLeft }}
     >
       <TableResizeContext value={tableResizeContext}>
         {hasControls ? (
           <TableControls
-            columnWidths={columnWidths}
             controlColumnWidth={controlColumnWidth}
-            dragIndicatorRef={dragIndicatorRef}
+            deferColumnResize={deferColumnResize}
             element={props.element}
-            hoverIndicatorRef={hoverIndicatorRef}
-            rowSizeOverrides={rowSizeOverrides}
+            hasAllExplicitWidths={hasAllExplicitWidths}
+            hasStoredColumnWidths={hasStoredColumnWidths}
             tableNodeKey={tableNodeKey}
             tableRef={tableRef}
             wrapperRef={wrapperRef}
@@ -387,7 +368,13 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
             {table}
           </TableControls>
         ) : (
-          <div ref={wrapperRef} className="relative w-fit">
+          <div
+            ref={wrapperRef}
+            className={cn(
+              'relative',
+              hasAllExplicitWidths ? 'w-fit' : 'w-full'
+            )}
+          >
             {table}
           </div>
         )}
@@ -399,17 +386,20 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
     return content;
   }
 
-  return <TableFloatingToolbar>{content}</TableFloatingToolbar>;
+  return (
+    <TableFloatingToolbar tableNodeKey={tableNodeKey}>
+      {content}
+    </TableFloatingToolbar>
+  );
 }
 
 function TableControls({
   children,
-  columnWidths,
   controlColumnWidth,
-  dragIndicatorRef,
+  deferColumnResize,
   element,
-  hoverIndicatorRef,
-  rowSizeOverrides,
+  hasAllExplicitWidths,
+  hasStoredColumnWidths,
   tableNodeKey,
   tableRef,
   wrapperRef,
@@ -418,12 +408,11 @@ function TableControls({
   onResizeStart,
 }: {
   children: React.ReactNode;
-  columnWidths: readonly number[];
   controlColumnWidth: number;
-  dragIndicatorRef: React.RefObject<HTMLDivElement | null>;
+  deferColumnResize: boolean;
   element: EditorElementProps<typeof TablePlugin>['element'];
-  hoverIndicatorRef: React.RefObject<HTMLDivElement | null>;
-  rowSizeOverrides: Map<number, number>;
+  hasAllExplicitWidths: boolean;
+  hasStoredColumnWidths: boolean;
   tableNodeKey: NodeKey;
   tableRef: React.RefObject<HTMLTableElement | null>;
   wrapperRef: React.RefObject<HTMLDivElement | null>;
@@ -432,782 +421,250 @@ function TableControls({
   onResizeStart: (handle: TableResizeHandle) => void;
 }) {
   const editor = useEditor();
-  const authored = editor.plugin(AuthoredPlugin).installed
-    ? editor.plugin(AuthoredPlugin).read
-    : null;
-  const authoredView = useEditorSelector(
-    (current) => {
-      const currentAuthored = current.plugin(AuthoredPlugin);
-
-      return currentAuthored.installed ? currentAuthored.read.view() : null;
-    },
-    { dependsOn: 'authored' }
-  );
-  const authoredPreview = authoredView !== null && 'preview' in authoredView;
-  const suggesting =
-    authoredView !== null &&
-    'intent' in authoredView &&
-    authoredView.intent === 'propose';
-  const gridLocked = useEditorSelector((innerEditor) => {
-    const table = innerEditor.read.nodes.get(tableNodeKey)?.[0];
-
-    return Boolean(table && authored?.gridLocked(table));
-  });
-  const selectedCellKey = useEditorSelector((innerEditor) => {
-    const view = innerEditor.plugin(TablePlugin).read.selection();
-
-    return view?.tableKey === tableNodeKey ? view.focus : null;
-  });
-  const rowsResizable = !gridLocked && !authoredPreview;
-  const columnsResizable = rowsResizable && !suggesting;
   const [columnMenu, setColumnMenu] = React.useState<{
-    anchor: { colOffset: number; key: NodeKey } | null;
+    anchor: TableControlsAxisAnchor | null;
+    canClear: boolean;
     canDelete: boolean;
+    canDistribute: boolean;
+    canDuplicate: boolean;
+    canHeader: boolean;
     canInsertAfter: boolean;
     canInsertBefore: boolean;
     colIndex: number;
+    isHeader: boolean;
     next: boolean;
     previous: boolean;
     rtl: boolean;
   } | null>(null);
-  const overlayRef = React.useRef<HTMLDivElement>(null);
-  const columnResizeRef = React.useRef<HTMLDivElement>(null);
-  const rowResizeRef = React.useRef<HTMLDivElement>(null);
-  const columnHandleRef = React.useRef<HTMLDivElement>(null);
-  const activeRef = React.useRef<TableEdgeTarget | null>(null);
-  const placedRef = React.useRef<{
-    colIndex: number;
-    columnX: number;
-    gripCol: number;
-    rowIndex: number;
-  } | null>(null);
-  const cellInfoRef = React.useRef<{
-    cell: HTMLTableCellElement;
-    element: typeof element;
-    info: TableCellInfo | null;
-  } | null>(null);
-  const columnDragRef = React.useRef<{
-    admitted: boolean;
-    dragging: boolean;
-    from: number;
-    fromAnchor: { colOffset: number; key: NodeKey } | null;
-    locked: boolean;
-    pointerId: number;
-    startX: number;
-    to: number;
-  } | null>(null);
-  const clearHeldRef = React.useRef<(() => void) | null>(null);
-  const focusWithinRef = React.useRef(false);
-  const heldRef = React.useRef(false);
-  const pointerInsideRef = React.useRef(false);
-  const resizingRef = React.useRef(false);
-  const suppressClickRef = React.useRef(false);
 
-  React.useEffect(
-    () => () => {
-      clearHeldRef.current?.();
-      clearHeldRef.current = null;
+  const isAxisLocked = React.useCallback(
+    (axis: 'column' | 'row', index: number) => {
+      const lock = editor.plugin(BaseLockPlugin);
+
+      if (!lock.installed) return false;
+      if (lock.read.isLocked(tableNodeKey)) return true;
+      if (axis === 'row') {
+        const rowNode = element.children[index];
+        const rowKey = rowNode ? editor.key(rowNode) : null;
+
+        return Boolean(rowKey && lock.read.containsLocked(rowKey));
+      }
+
+      const tableRead = editor.plugin(TablePlugin).read;
+
+      for (const row of element.children) {
+        if (!ElementApi.isElement(row)) continue;
+        for (const cell of row.children) {
+          if (!ElementApi.isElement(cell)) continue;
+          const info = tableRead.cell({ at: cell });
+
+          if (
+            info &&
+            info.col <= index &&
+            info.col + info.colSpan - 1 >= index &&
+            lock.read.containsLocked(editor.key(cell))
+          ) {
+            return true;
+          }
+        }
+      }
+
+      return false;
     },
-    []
+    [editor, element, tableNodeKey]
   );
 
-  const isOwnTarget = (target: Element | null) =>
-    target?.closest('[data-table-wrapper="true"]') === wrapperRef.current;
-
-  const readCell = (cell: HTMLTableCellElement) => {
-    const node = editor.api.dom.resolveNode(cell);
-    const path = node ? editor.read.nodes.path(node) : null;
-
-    return path ? editor.plugin(TablePlugin).read.cell({ at: path }) : null;
-  };
-
-  const cellInfo = (cell: HTMLTableCellElement) => {
-    const cached = cellInfoRef.current;
-
-    if (cached?.cell === cell && cached.element === element) {
-      return cached.info;
-    }
-    const info = readCell(cell);
-
-    cellInfoRef.current = { cell, element, info };
-
-    return info;
-  };
-  const ownedCell = (target: Element | null) => {
-    if (!isOwnTarget(target)) return null;
-    const cell = target?.closest<HTMLTableCellElement>(TABLE_CELL_SELECTOR);
-
-    return cell && cell.closest('table') === tableRef.current ? cell : null;
-  };
-  const columnOffset = (index: number) =>
-    controlColumnWidth + sumWidths(columnWidths, index);
-  const columnAt = (clientX: number) => {
-    const table = tableRef.current;
-
-    if (!table || columnWidths.length === 0) return null;
-    const rect = table.getBoundingClientRect();
-    const offset =
-      (isRtlTable(table) ? rect.right - clientX : clientX - rect.left) -
-      controlColumnWidth;
-    let end = 0;
-
-    for (const [index, width] of columnWidths.entries()) {
-      end += width;
-      if (offset < end) return index;
-    }
-
-    return columnWidths.length - 1;
-  };
-  const columnCells = (colIndex: number) => {
-    const table = tableRef.current;
-
-    if (!table) return [];
-    const rect = table.getBoundingClientRect();
-    const middle = columnOffset(colIndex) + (columnWidths[colIndex] ?? 0) / 2;
-    const x = isRtlTable(table) ? rect.right - middle : rect.left + middle;
-
-    return Array.from(
-      table.querySelectorAll<HTMLTableCellElement>(TABLE_CELL_SELECTOR)
-    ).filter((cell) => {
-      if (cell.closest('table') !== table) return false;
-      const cellRect = cell.getBoundingClientRect();
-
-      return cellRect.left <= x && x < cellRect.right;
-    });
-  };
-  const columnCellPaths = (colIndex: number) =>
-    columnCells(colIndex).flatMap((cell) => {
-      const node = editor.api.dom.resolveNode(cell);
-      const path = node ? editor.read.nodes.path(node) : null;
-
-      return path ? [path] : [];
-    });
-  // A lock on the table, or around or inside one of this column's cells, keeps
-  // the column in place.
-  const isColumnLocked = (colIndex: number) => {
-    const lock = editor.plugin(BaseLockPlugin);
-
-    return (
-      lock.installed &&
-      (lock.read.isLocked(tableNodeKey) ||
-        columnCellPaths(colIndex).some((path) =>
-          lock.read.containsLocked(path)
-        ))
-    );
-  };
-  const columnCellEntries = (colIndex: number) =>
-    columnCellPaths(colIndex).flatMap((path) => {
-      const info = editor.plugin(TablePlugin).read.cell({ at: path });
-
-      return info ? [{ info, path }] : [];
-    });
-  const columnInsertTarget = (colIndex: number, before: boolean) => {
-    const entries = columnCellEntries(colIndex);
-
-    return (
-      entries.find(({ info }) =>
-        before
-          ? info.col === colIndex
-          : info.col + info.colSpan - 1 === colIndex
-      )?.path ?? null
-    );
-  };
-  const columnDeleteTarget = (colIndex: number) => {
-    const entries = columnCellEntries(colIndex);
-
-    return entries.length > 0 && entries.every(({ info }) => info.colSpan === 1)
-      ? entries[0].path
-      : null;
-  };
-  const columnAnchor = (colIndex: number) => {
-    const entries = columnCellEntries(colIndex);
-    const entry =
-      entries.find(({ info }) => info.col === colIndex && info.colSpan === 1) ??
-      entries.find(({ info }) => info.col === colIndex) ??
-      entries[0];
-    const key = entry ? editor.key(entry.path) : null;
-
-    return entry && key ? { colOffset: colIndex - entry.info.col, key } : null;
-  };
-  const resolveColumnIndex = (
-    anchor: { colOffset: number; key: NodeKey } | null,
-    fallbackCol: number
-  ) => {
-    if (!anchor) return fallbackCol;
-    const cellEntry = editor.read.nodes.get(anchor.key);
-
-    if (!cellEntry) return null;
-    const ownerTable = editor.read.nodes.above({
-      at: cellEntry[0],
-      type: TablePlugin,
-    });
-
-    if (!ownerTable || editor.key(ownerTable[1]) !== tableNodeKey) {
-      return null;
-    }
-    const info = editor.plugin(TablePlugin).read.cell({ at: cellEntry[1] });
-
-    if (!info || anchor.colOffset >= info.colSpan) return null;
-
-    return info.col + anchor.colOffset;
-  };
-
-  const hide = () => {
-    placedRef.current = null;
-    placeBox(columnResizeRef.current, null);
-    placeBox(rowResizeRef.current, null);
-    if (!columnMenu) placeBox(columnHandleRef.current, null);
-    paintIndicator(hoverIndicatorRef, null);
-  };
-  const show = (target: TableEdgeTarget) => {
-    const table = tableRef.current;
-    const wrapper = wrapperRef.current;
-    const info =
-      table && wrapper && target.cell.isConnected
-        ? cellInfo(target.cell)
-        : null;
-
-    if (!table || !wrapper || !info) {
-      hide();
-      return null;
-    }
-    const rtl = isRtlTable(table);
-    const origin = wrapper.getBoundingClientRect();
-    const rect = target.cell.getBoundingClientRect();
-    const tableRect = table.getBoundingClientRect();
-    const previousCol = target.colAtStart && info.col > 0;
-    const previousRow = target.rowAtStart && info.row > 0;
-    const startX = rtl ? rect.right : rect.left;
-    const endX = rtl ? rect.left : rect.right;
-    const gripCol = target.gripCol ?? info.col;
-    const gripMiddle = columnOffset(gripCol) + (columnWidths[gripCol] ?? 0) / 2;
-    const placed = {
-      colIndex: previousCol ? info.col - 1 : info.col + info.colSpan - 1,
-      columnX: (previousCol ? startX : endX) - origin.left,
-      gripCol,
-      rowIndex: previousRow ? info.row - 1 : info.row + info.rowSpan - 1,
-    };
-
-    placedRef.current = placed;
-    placeBox(columnResizeRef.current, {
-      height: rect.height + TABLE_RESIZE_EDGE,
-      left: placed.columnX,
-      top: rect.top - origin.top - TABLE_RESIZE_EDGE / 2,
-    });
-    placeBox(rowResizeRef.current, {
-      left: rect.left - origin.left,
-      top: (previousRow ? rect.top : rect.bottom) - origin.top,
-      width: rect.width,
-    });
-    placeBox(
-      columnHandleRef.current,
-      resizingRef.current
-        ? null
-        : {
-            left:
-              (rtl
-                ? tableRect.right - gripMiddle
-                : tableRect.left + gripMiddle) - origin.left,
-          }
-    );
-
-    return placed;
-  };
-  const selectedTarget = (): TableEdgeTarget | null => {
-    const node = selectedCellKey
-      ? editor.read.nodes.get(selectedCellKey)?.[0]
-      : null;
-    const dom = node ? editor.api.dom.resolveDOMNode(node) : null;
-    const cell = dom ? ownedCell(dom) : null;
-
-    return cell && cell === dom
-      ? { cell, colAtStart: false, gripCol: null, rowAtStart: false }
-      : null;
-  };
-  const refresh = () => {
-    if (columnDragRef.current) return;
-    if (!columnsResizable) paintIndicator(hoverIndicatorRef, null);
-    if (heldRef.current && !resizingRef.current) {
-      hide();
-      return;
-    }
-    const target = activeRef.current ?? selectedTarget();
-
-    if (target) show(target);
-    else hide();
-  };
-  const isLatched = () =>
-    resizingRef.current ||
-    !!columnDragRef.current ||
-    focusWithinRef.current ||
-    columnMenu !== null;
-  const edgeTarget = (
-    cell: HTMLTableCellElement,
-    { clientX, clientY }: { clientX: number; clientY: number }
-  ): TableEdgeTarget => {
-    const rect = cell.getBoundingClientRect();
-    const table = tableRef.current;
-    const startX = table && isRtlTable(table) ? rect.right : rect.left;
-
-    return {
-      cell,
-      colAtStart: Math.abs(clientX - startX) <= TABLE_RESIZE_EDGE,
-      gripCol: columnAt(clientX),
-      rowAtStart: Math.abs(clientY - rect.top) <= TABLE_RESIZE_EDGE,
-    };
-  };
-  const armHeldRelease = () => {
-    if (clearHeldRef.current) return;
-    const ownerWindow = wrapperRef.current?.ownerDocument.defaultView;
-
-    if (!ownerWindow) return;
-    const release = () => {
-      clearHeldRef.current?.();
-      clearHeldRef.current = null;
-      heldRef.current = false;
-      refresh();
-    };
-
-    ownerWindow.addEventListener('pointerup', release, { once: true });
-    ownerWindow.addEventListener('pointercancel', release, { once: true });
-    clearHeldRef.current = () => {
-      ownerWindow.removeEventListener('pointerup', release);
-      ownerWindow.removeEventListener('pointercancel', release);
-    };
-  };
-  const touchEdgeHit = (
-    target: Element | null,
-    clientX: number,
-    clientY: number
-  ) => {
-    if (!isOwnTarget(target) || overlayRef.current?.contains(target)) {
-      return null;
-    }
-    const cell = ownedCell(target);
-
-    if (!cell) return null;
-    const info = cellInfo(cell);
-    const rect = cell.getBoundingClientRect();
-    const table = tableRef.current;
-    const rtl = Boolean(table && isRtlTable(table));
-    const startX = rtl ? rect.right : rect.left;
-    const endX = rtl ? rect.left : rect.right;
-    const touchEdge = TABLE_RESIZE_EDGE / 2;
-    const colAtStart = Math.abs(clientX - startX) <= touchEdge;
-    const rowAtStart = Math.abs(clientY - rect.top) <= touchEdge;
-    const nearColumn =
-      columnsResizable &&
-      ((colAtStart && (info?.col ?? 0) > 0) ||
-        Math.abs(clientX - endX) <= touchEdge);
-    const nearRow =
-      rowsResizable &&
-      ((rowAtStart && (info?.row ?? 0) > 0) ||
-        Math.abs(clientY - rect.bottom) <= touchEdge);
-
-    return nearColumn || nearRow
-      ? {
-          edge: {
-            cell,
-            colAtStart,
-            gripCol: columnAt(clientX),
-            rowAtStart,
-          },
-          nearColumn,
-          nearRow,
-        }
-      : null;
-  };
-  const onTouchStart = React.useEffectEvent((event: TouchEvent) => {
-    if (event.touches.length !== 1) return;
-    const touch = event.touches[0];
-
-    if (
-      touchEdgeHit(event.target as Element | null, touch.clientX, touch.clientY)
-    ) {
-      event.preventDefault();
-    }
-  });
-
-  React.useEffect(() => {
-    const wrapper = wrapperRef.current;
-
-    if (!wrapper) return undefined;
-    const handleTouchStart = (event: TouchEvent) => onTouchStart(event);
-
-    wrapper.addEventListener('touchstart', handleTouchStart, {
-      passive: false,
-    });
-
-    return () => {
-      wrapper.removeEventListener('touchstart', handleTouchStart);
-    };
-  }, [wrapperRef]);
-  const track = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (
-      resizingRef.current ||
-      columnDragRef.current ||
-      focusWithinRef.current ||
-      columnMenu !== null
-    ) {
-      return;
-    }
-    const target = event.target as Element;
-
-    if (!isOwnTarget(target)) {
-      pointerInsideRef.current = false;
-      paintIndicator(hoverIndicatorRef, null);
-      if (!isLatched()) {
-        activeRef.current = null;
-        refresh();
-      }
-      return;
-    }
-    pointerInsideRef.current = true;
-    // A held button is a selection drag: borders stay inert until release.
-    if (event.buttons !== 0) {
-      heldRef.current = true;
-      activeRef.current = null;
-      hide();
-      armHeldRelease();
-      return;
-    }
-    heldRef.current = false;
-
-    if (overlayRef.current?.contains(target)) {
-      paintIndicator(
-        hoverIndicatorRef,
-        target === columnResizeRef.current && placedRef.current
-          ? placedRef.current.columnX
-          : null
+  const handleColumnHandleClick = React.useCallback(
+    (event: TableControlsColumnClickEvent) => {
+      const authored = editor.plugin(AuthoredPlugin);
+      const authoredView = authored.installed ? authored.read.view() : null;
+      const authoredPreview =
+        authoredView !== null && 'preview' in authoredView;
+      const suggesting =
+        authoredView !== null &&
+        'intent' in authoredView &&
+        authoredView.intent === 'propose';
+      const gridLocked = Boolean(
+        authored.installed && authored.read.gridLocked(element)
       );
-      return;
-    }
-    const cell = ownedCell(target);
+      const locked = isAxisLocked('column', event.colIndex);
+      const tableRead = editor.plugin(TablePlugin).read;
+      const hasSpans = element.children.some(
+        (row) =>
+          ElementApi.isElement(row) &&
+          row.children.some((cell) => {
+            if (!ElementApi.isElement(cell)) return false;
+            const info = tableRead.cell({ at: cell });
 
-    if (!cell) {
-      paintIndicator(hoverIndicatorRef, null);
-      if (isLatched()) return;
-      activeRef.current = null;
-      refresh();
-      return;
-    }
-    activeRef.current = edgeTarget(cell, event);
-    const placed = show(activeRef.current);
-    const origin = wrapperRef.current?.getBoundingClientRect();
-    const onColumnEdge =
-      columnsResizable &&
-      placed &&
-      origin &&
-      Math.abs(event.clientX - origin.left - placed.columnX) <=
-        TABLE_RESIZE_EDGE / 2;
+            return Boolean(info && (info.colSpan > 1 || info.rowSpan > 1));
+          })
+      );
+      const canMove = (to: 'next' | 'previous') =>
+        !locked &&
+        !authoredPreview &&
+        tableRead.canMoveColumn({ at: element, from: event.colIndex, to });
+      const canMutateColumn = !locked && !gridLocked && !authoredPreview;
+      const headerState = tableRead.header({
+        at: element,
+        colIndex: event.colIndex,
+        scope: 'column',
+      });
 
-    paintIndicator(
-      hoverIndicatorRef,
-      onColumnEdge && placed ? placed.columnX : null
-    );
-  };
-  const beginResize = useTableResize({
-    containerRef: wrapperRef,
-    element,
-    tableRef,
-    onResize,
-    onResizeEnd: () => {
-      resizingRef.current = false;
-      onResizeEnd();
-      refresh();
+      event.setMenuOpen(true);
+      setColumnMenu({
+        anchor: event.anchor,
+        canClear: !locked && !authoredPreview && event.cellPaths.length > 0,
+        canDelete: canMutateColumn && event.deleteTarget !== null,
+        canDistribute: canMutateColumn && !suggesting && hasStoredColumnWidths,
+        canDuplicate:
+          canMutateColumn &&
+          event.deleteTarget !== null &&
+          !(suggesting && hasSpans),
+        canHeader: canMutateColumn && headerState !== null,
+        canInsertAfter: canMutateColumn && event.insertAfter !== null,
+        canInsertBefore: canMutateColumn && event.insertBefore !== null,
+        colIndex: event.colIndex,
+        isHeader: headerState === true,
+        next: canMove('next'),
+        previous: canMove('previous'),
+        rtl: event.rtl,
+      });
     },
-  });
-  const startResize = (
-    event: React.PointerEvent<HTMLElement>,
-    handle: TableResizeHandle
-  ) => {
-    if (!beginResize(event, handle)) return;
-    resizingRef.current = true;
-    heldRef.current = false;
-    placeBox(columnHandleRef.current, null);
-    paintIndicator(hoverIndicatorRef, null);
-    onResizeStart(handle);
-  };
-  const stepResize = (target: TableResizeTarget, delta: number) => {
-    const table = editor.read.nodes.get(tableNodeKey, {
-      type: TablePlugin,
-    })?.[0];
+    [editor, element, hasStoredColumnWidths, isAxisLocked]
+  );
 
-    if (!table) return;
-    const resize = editor.plugin(TablePlugin).api.createResize(table, target);
-
-    editor.plugin(TablePlugin).update.resize({
-      at: tableNodeKey,
-      ...resize(delta),
-    });
-  };
-  const openColumnMenu = () => {
-    const table = tableRef.current;
-    const colIndex = placedRef.current?.gripCol;
-
-    if (!table || colIndex === undefined) return;
-    const locked = isColumnLocked(colIndex);
-    const canMove = (to: 'next' | 'previous') =>
-      !locked &&
-      !authoredPreview &&
-      editor
-        .plugin(TablePlugin)
-        .read.canMoveColumn({ at: element, from: colIndex, to });
-    const canMutateColumn = !locked && !gridLocked && !authoredPreview;
-
-    setColumnMenu({
-      anchor: columnAnchor(colIndex),
-      canDelete: canMutateColumn && columnDeleteTarget(colIndex) !== null,
-      canInsertAfter:
-        canMutateColumn && columnInsertTarget(colIndex, false) !== null,
-      canInsertBefore:
-        canMutateColumn && columnInsertTarget(colIndex, true) !== null,
-      colIndex,
-      next: canMove('next'),
-      previous: canMove('previous'),
-      rtl: isRtlTable(table),
-    });
-  };
-  const dragColumn = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = columnDragRef.current;
-
-    if (drag?.pointerId !== event.pointerId) return;
-    const from = resolveColumnIndex(drag.fromAnchor, drag.from);
-
-    if (from === null) {
-      columnDragRef.current = null;
-      paintIndicator(dragIndicatorRef, null);
-      refresh();
-      return;
-    }
-    const fromChanged = from !== drag.from;
-
-    drag.from = from;
-    if (!drag.dragging) {
-      if (Math.abs(event.clientX - drag.startX) < 4) return;
-      drag.dragging = true;
-      drag.locked = isColumnLocked(from);
-      placeBox(columnResizeRef.current, null);
-      placeBox(rowResizeRef.current, null);
-      paintIndicator(hoverIndicatorRef, null);
-    } else if (fromChanged) {
-      drag.locked = isColumnLocked(from);
-    }
-    const to = columnAt(event.clientX);
-
-    if (to === null || (!fromChanged && to === drag.to)) return;
-    drag.to = to;
-    drag.admitted =
-      !drag.locked &&
-      to !== from &&
-      editor.plugin(TablePlugin).read.canMoveColumn({ at: element, from, to });
-    paintLogicalIndicator(
-      dragIndicatorRef,
-      tableRef.current,
-      drag.admitted ? columnOffset(to > from ? to + 1 : to) : null
-    );
-  };
-  const endColumnDrag = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    commit: boolean
-  ) => {
-    const drag = columnDragRef.current;
-
-    if (drag?.pointerId !== event.pointerId) return;
-    columnDragRef.current = null;
-    if (!drag.dragging) return;
-    if (commit) {
-      suppressClickRef.current = true;
-      setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
-    }
-    paintIndicator(dragIndicatorRef, null);
-    if (commit && drag.admitted) {
-      const from = resolveColumnIndex(drag.fromAnchor, drag.from);
-      const to = columnAt(event.clientX) ?? drag.to;
-
-      if (
-        from !== null &&
-        from !== to &&
-        !isColumnLocked(from) &&
-        editor.plugin(TablePlugin).read.canMoveColumn({ at: element, from, to })
-      ) {
-        editor.plugin(TablePlugin).update.moveColumn({ at: element, from, to });
-      }
-    }
-    if (
-      event.currentTarget.ownerDocument.activeElement === event.currentTarget
-    ) {
-      event.currentTarget.blur();
-    }
-    refresh();
-  };
-
-  const onLayoutChange = React.useEffectEvent(refresh);
-
-  React.useLayoutEffect(() => {
-    onLayoutChange();
-  }, [
-    columnMenu,
-    columnWidths,
-    columnsResizable,
+  const controls = useTableControls({
+    controlColumnWidth,
+    deferColumnResize,
     element,
-    rowSizeOverrides,
-    rowsResizable,
-    selectedCellKey,
-  ]);
+    isAxisLocked,
+    onColumnHandleClick: handleColumnHandleClick,
+    onResize,
+    onResizeEnd,
+    onResizeStart,
+    tableRef,
+    wrapperRef,
+  });
+
+  const columnSelectionFor = (colIndex: number) => {
+    const paths = controls.getColumnCellPaths(colIndex);
+
+    return paths.length > 0
+      ? SelectionApi.nodes([paths[0], ...paths.slice(1)], { mode: 'block' })
+      : null;
+  };
 
   const menuLeft = columnMenu?.rtl ? 'next' : 'previous';
   const menuRight = columnMenu?.rtl ? 'previous' : 'next';
+  const extendRowProps = controls.getExtendBarProps('row');
+  const extendColProps = controls.getExtendBarProps('column');
 
   return (
     <div
       ref={wrapperRef}
-      className="group/table relative w-fit [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text"
-      data-table-wrapper="true"
-      onPointerDownCapture={(event) => {
-        const target = event.target as Element;
-
-        if (!isOwnTarget(target)) return;
-        if (overlayRef.current?.contains(target)) return;
-        const touchHit =
-          event.pointerType === 'mouse'
-            ? null
-            : touchEdgeHit(target, event.clientX, event.clientY);
-
-        if (touchHit) {
-          activeRef.current = touchHit.edge;
-          const placed = show(touchHit.edge);
-
-          if (placed && touchHit.nearColumn) {
-            startResize(event, { colIndex: placed.colIndex });
-            return;
-          }
-          if (placed && touchHit.nearRow) {
-            startResize(event, { rowIndex: placed.rowIndex });
-            return;
-          }
-        }
-        heldRef.current = true;
-        activeRef.current = null;
-        hide();
-        armHeldRelease();
-      }}
-      onPointerLeave={() => {
-        pointerInsideRef.current = false;
-        if (resizingRef.current || columnDragRef.current) return;
-        paintIndicator(hoverIndicatorRef, null);
-        if (isLatched()) return;
-        activeRef.current = null;
-        refresh();
-      }}
-      onPointerMove={track}
-      onPointerUp={(event) => {
-        if (!heldRef.current) return;
-        heldRef.current = false;
-        track(event);
-      }}
+      {...controls.wrapperProps}
+      className={cn(
+        'group/table relative [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:hover>[data-table-extend-bar]]:opacity-100 [&:hover>[data-table-overlay]_[data-table-column-handle]]:opacity-100',
+        hasAllExplicitWidths ? 'w-fit' : 'w-full'
+      )}
     >
-      {children}
       <div
-        ref={overlayRef}
+        {...controls.dragIndicatorProps}
+        className="pointer-events-none absolute inset-y-0 z-36 hidden w-[3px] [translate:-1.5px_0] bg-ring/70"
+        contentEditable={false}
+      />
+      <div
+        {...controls.hoverIndicatorProps}
+        className="pointer-events-none absolute inset-y-0 z-35 hidden w-[3px] [translate:-1.5px_0] bg-ring/80"
+        contentEditable={false}
+      />
+      {children}
+      {!controls.authoredPreview && !controls.gridLocked && (
+        <>
+          <button
+            {...extendRowProps}
+            aria-label="Add row"
+            className={cn(
+              'absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none',
+              'cursor-pointer touch-none hover:border-border hover:bg-accent hover:text-accent-foreground',
+              'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+              controls.extendPreview?.axis === 'row' &&
+                'border-ring bg-accent opacity-100'
+            )}
+            contentEditable={false}
+            data-editor-root-chrome-ignore="true"
+            title="Click to add a row, or drag to add or remove empty rows"
+            type="button"
+          >
+            {controls.extendPreview?.axis === 'row' &&
+            controls.extendPreview.delta !== 0 ? (
+              <span className="text-xs font-medium">
+                {controls.extendPreview.delta > 0
+                  ? `+${controls.extendPreview.delta}`
+                  : controls.extendPreview.delta}
+              </span>
+            ) : (
+              <PlusIcon className="size-3.5" />
+            )}
+          </button>
+          <button
+            {...extendColProps}
+            aria-label="Add column"
+            className={cn(
+              'absolute top-0 bottom-0 -end-6 z-30 flex w-5 items-center justify-center rounded-sm border border-transparent bg-muted/60 text-muted-foreground transition-opacity duration-100 select-none',
+              'cursor-pointer touch-none hover:border-border hover:bg-accent hover:text-accent-foreground',
+              'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+              controls.extendPreview?.axis === 'column' &&
+                'border-ring bg-accent opacity-100'
+            )}
+            contentEditable={false}
+            data-editor-root-chrome-ignore="true"
+            title="Click to add a column, or drag to add or remove empty columns"
+            type="button"
+          >
+            {controls.extendPreview?.axis === 'column' &&
+            controls.extendPreview.delta !== 0 ? (
+              <span className="text-xs font-medium">
+                {controls.extendPreview.delta > 0
+                  ? `+${controls.extendPreview.delta}`
+                  : controls.extendPreview.delta}
+              </span>
+            ) : (
+              <PlusIcon className="size-3.5" />
+            )}
+          </button>
+        </>
+      )}
+      <div
+        {...controls.overlayProps}
         className="pointer-events-none absolute inset-0 z-40 select-none"
         contentEditable={false}
         data-editor-root-chrome-ignore="true"
+        data-table-overlay="true"
         suppressContentEditableWarning={true}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            focusWithinRef.current = false;
-            if (!pointerInsideRef.current) activeRef.current = null;
-            refresh();
-          }
-        }}
-        onFocus={() => {
-          focusWithinRef.current = true;
-        }}
       >
-        {columnsResizable && (
+        {controls.columnsResizable && (
           <div
-            ref={columnResizeRef}
+            {...controls.columnResizeProps}
             aria-label="Resize column"
             aria-orientation="vertical"
             className="pointer-events-auto absolute hidden w-2 -translate-x-1/2 cursor-col-resize touch-none outline-none focus-visible:bg-ring/50"
-            data-table-resize-handle="column-end"
-            role="separator"
-            tabIndex={0}
-            onKeyDown={(event) => {
-              const table = tableRef.current;
-              const colIndex = placedRef.current?.colIndex;
-
-              if (
-                (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') ||
-                !table ||
-                colIndex === undefined
-              ) {
-                return;
-              }
-              event.preventDefault();
-              event.stopPropagation();
-              const widen = (event.key === 'ArrowRight') !== isRtlTable(table);
-
-              stepResize(
-                { colIndex },
-                widen ? TABLE_RESIZE_STEP : -TABLE_RESIZE_STEP
-              );
-            }}
-            onPointerDown={(event) => {
-              const colIndex = placedRef.current?.colIndex;
-
-              if (colIndex !== undefined) startResize(event, { colIndex });
-            }}
           />
         )}
-        {rowsResizable && (
+        {controls.rowsResizable && (
           <div
-            ref={rowResizeRef}
+            {...controls.rowResizeProps}
             aria-label="Resize row"
             aria-orientation="horizontal"
             className="pointer-events-auto absolute hidden h-2 -translate-y-1/2 cursor-row-resize touch-none outline-none focus-visible:bg-ring/50"
-            data-table-resize-handle="row-end"
-            role="separator"
-            tabIndex={0}
-            onKeyDown={(event) => {
-              const table = tableRef.current;
-              const rowIndex = placedRef.current?.rowIndex;
-
-              if (
-                (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') ||
-                !table ||
-                rowIndex === undefined
-              ) {
-                return;
-              }
-              event.preventDefault();
-              event.stopPropagation();
-              const height =
-                contentRows(table)[rowIndex]?.getBoundingClientRect().height;
-
-              if (!height) return;
-              stepResize(
-                { height, rowIndex },
-                event.key === 'ArrowDown'
-                  ? TABLE_RESIZE_STEP
-                  : -TABLE_RESIZE_STEP
-              );
-            }}
-            onPointerDown={(event) => {
-              const rowIndex = placedRef.current?.rowIndex;
-
-              if (rowIndex !== undefined) startResize(event, { rowIndex });
-            }}
           />
         )}
         <div
-          ref={columnHandleRef}
+          {...controls.columnHandleContainerProps}
           className="pointer-events-auto absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-1/2"
         >
           <Button
+            {...controls.columnHandleProps}
             aria-expanded={columnMenu !== null}
             aria-haspopup="menu"
             aria-label="Drag column or open column actions"
@@ -1216,42 +673,8 @@ function TableControls({
             className={cn(
               'absolute inset-0 h-4 w-6 p-0 has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
               'cursor-grab touch-none active:cursor-grabbing',
-              'opacity-0 transition-opacity duration-100 group-hover/table:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100'
+              'opacity-0 transition-opacity duration-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100'
             )}
-            onClick={(event) => {
-              if (event.detail > 0 && suppressClickRef.current) {
-                suppressClickRef.current = false;
-                return;
-              }
-              suppressClickRef.current = false;
-              openColumnMenu();
-            }}
-            onLostPointerCapture={(event) => endColumnDrag(event, false)}
-            onPointerDown={(event) => {
-              const from = placedRef.current?.gripCol;
-
-              suppressClickRef.current = false;
-              if (
-                event.button !== 0 ||
-                !event.isPrimary ||
-                from === undefined
-              ) {
-                return;
-              }
-              event.currentTarget.setPointerCapture(event.pointerId);
-              columnDragRef.current = {
-                admitted: false,
-                dragging: false,
-                from,
-                fromAnchor: columnAnchor(from),
-                locked: false,
-                pointerId: event.pointerId,
-                startX: event.clientX,
-                to: from,
-              };
-            }}
-            onPointerMove={dragColumn}
-            onPointerUp={(event) => endColumnDrag(event, true)}
           >
             <GripHorizontal className="text-muted-foreground" />
           </Button>
@@ -1259,7 +682,10 @@ function TableControls({
             modal={false}
             open={columnMenu !== null}
             onOpenChange={(open) => {
-              if (!open) setColumnMenu(null);
+              if (!open) {
+                controls.setMenuOpen(false);
+                setColumnMenu(null);
+              }
             }}
           >
             <DropdownMenuTrigger tabIndex={-1}>
@@ -1280,15 +706,16 @@ function TableControls({
                 finalFocus={() => editor.api.dom.focus()}
                 onSelect={() => {
                   if (!columnMenu) return;
-                  const colIndex = resolveColumnIndex(
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
                     columnMenu.anchor,
                     columnMenu.colIndex
                   );
 
                   if (colIndex === null) return;
-                  const table = editor.plugin(TablePlugin).update;
-
-                  table.select({ at: element, colIndex });
+                  editor
+                    .plugin(TablePlugin)
+                    .update.select({ at: element, colIndex });
                 }}
               >
                 <Columns3Icon />
@@ -1299,16 +726,20 @@ function TableControls({
                 finalFocus={() => editor.api.dom.focus()}
                 onSelect={() => {
                   if (!columnMenu) return;
-                  const colIndex = resolveColumnIndex(
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
                     columnMenu.anchor,
                     columnMenu.colIndex
                   );
 
                   if (colIndex === null) return;
-                  const table = editor.plugin(TablePlugin).update;
-                  const at = columnInsertTarget(colIndex, true);
+                  const at = controls.getColumnInsertTarget(colIndex, true);
 
-                  if (at) table.insertColumn({ at, before: true });
+                  if (at) {
+                    editor
+                      .plugin(TablePlugin)
+                      .update.insertColumn({ at, before: true });
+                  }
                 }}
               >
                 <BetweenVerticalStartIcon />
@@ -1319,35 +750,59 @@ function TableControls({
                 finalFocus={() => editor.api.dom.focus()}
                 onSelect={() => {
                   if (!columnMenu) return;
-                  const colIndex = resolveColumnIndex(
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
                     columnMenu.anchor,
                     columnMenu.colIndex
                   );
 
                   if (colIndex === null) return;
-                  const table = editor.plugin(TablePlugin).update;
-                  const at = columnInsertTarget(colIndex, false);
+                  const at = controls.getColumnInsertTarget(colIndex, false);
 
-                  if (at) table.insertColumn({ at });
+                  if (at) {
+                    editor.plugin(TablePlugin).update.insertColumn({ at });
+                  }
                 }}
               >
                 <BetweenVerticalEndIcon />
                 Insert column after
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!columnMenu?.[menuLeft]}
+                disabled={!columnMenu?.canDuplicate}
                 finalFocus={() => editor.api.dom.focus()}
                 onSelect={() => {
                   if (!columnMenu) return;
-                  const colIndex = resolveColumnIndex(
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
                     columnMenu.anchor,
                     columnMenu.colIndex
                   );
 
                   if (colIndex === null) return;
-                  const table = editor.plugin(TablePlugin).update;
+                  const at = controls.getColumnDeleteTarget(colIndex);
 
-                  table.moveColumn({
+                  if (at) {
+                    editor.plugin(TablePlugin).update.duplicateColumn({ at });
+                  }
+                }}
+              >
+                <CopyIcon />
+                Duplicate column
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!columnMenu?.[menuLeft]}
+                finalFocus={() => editor.api.dom.focus()}
+                onSelect={() => {
+                  if (!columnMenu) return;
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
+                    columnMenu.anchor,
+                    columnMenu.colIndex
+                  );
+
+                  if (colIndex === null) return;
+                  editor.plugin(TablePlugin).update.moveColumn({
                     at: element,
                     from: colIndex,
                     to: menuLeft,
@@ -1362,15 +817,14 @@ function TableControls({
                 finalFocus={() => editor.api.dom.focus()}
                 onSelect={() => {
                   if (!columnMenu) return;
-                  const colIndex = resolveColumnIndex(
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
                     columnMenu.anchor,
                     columnMenu.colIndex
                   );
 
                   if (colIndex === null) return;
-                  const table = editor.plugin(TablePlugin).update;
-
-                  table.moveColumn({
+                  editor.plugin(TablePlugin).update.moveColumn({
                     at: element,
                     from: colIndex,
                     to: menuRight,
@@ -1380,21 +834,135 @@ function TableControls({
                 <ArrowRight />
                 Move column right
               </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!columnMenu?.canDelete}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem
+                checked={columnMenu?.isHeader === true}
+                disabled={!columnMenu?.canHeader}
+                onCheckedChange={() => {
                   if (!columnMenu) return;
-                  const colIndex = resolveColumnIndex(
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
                     columnMenu.anchor,
                     columnMenu.colIndex
                   );
 
                   if (colIndex === null) return;
-                  const table = editor.plugin(TablePlugin).update;
-                  const at = columnDeleteTarget(colIndex);
+                  editor.plugin(TablePlugin).update.toggleHeader({
+                    at: element,
+                    colIndex,
+                    scope: 'column',
+                  });
+                }}
+              >
+                <TableIcon />
+                Header column
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger disabled={!columnMenu?.canClear}>
+                  <PaintBucketIcon />
+                  Background color
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <ToolbarMenuGroup label="Colors">
+                    <ColorDropdownMenuItems
+                      className="px-2"
+                      colors={DEFAULT_COLORS}
+                      updateColor={(color) => {
+                        if (!columnMenu) return;
+                        const colIndex = controls.resolveAxisIndex(
+                          'column',
+                          columnMenu.anchor,
+                          columnMenu.colIndex
+                        );
+                        const at =
+                          colIndex === null
+                            ? null
+                            : columnSelectionFor(colIndex);
 
-                  if (at) table.removeColumn({ at });
+                        if (at) {
+                          editor
+                            .plugin(TablePlugin)
+                            .update.setCellBackground({ at, color });
+                        }
+                        controls.setMenuOpen(false);
+                        setColumnMenu(null);
+                      }}
+                    />
+                  </ToolbarMenuGroup>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+                      const at =
+                        colIndex === null ? null : columnSelectionFor(colIndex);
+
+                      if (at) {
+                        editor
+                          .plugin(TablePlugin)
+                          .update.setCellBackground({ at, color: null });
+                      }
+                    }}
+                  >
+                    <EraserIcon />
+                    Clear
+                  </DropdownMenuItem>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuItem
+                disabled={!columnMenu?.canDistribute}
+                finalFocus={() => editor.api.dom.focus()}
+                onSelect={() => {
+                  editor
+                    .plugin(TablePlugin)
+                    .update.distributeColumns({ at: element, width: null });
+                }}
+              >
+                <Columns3Icon />
+                Distribute columns
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!columnMenu?.canClear}
+                finalFocus={() => editor.api.dom.focus()}
+                onSelect={() => {
+                  if (!columnMenu) return;
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
+                    columnMenu.anchor,
+                    columnMenu.colIndex
+                  );
+                  const at =
+                    colIndex === null ? null : columnSelectionFor(colIndex);
+
+                  if (at) {
+                    editor.plugin(TablePlugin).update.clearCells({ at });
+                  }
+                }}
+              >
+                <EraserIcon />
+                Clear contents
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!columnMenu?.canDelete}
+                finalFocus={() => editor.api.dom.focus()}
+                onSelect={() => {
+                  if (!columnMenu) return;
+                  const colIndex = controls.resolveAxisIndex(
+                    'column',
+                    columnMenu.anchor,
+                    columnMenu.colIndex
+                  );
+
+                  if (colIndex === null) return;
+                  const at = controls.getColumnDeleteTarget(colIndex);
+
+                  if (at) {
+                    editor.plugin(TablePlugin).update.removeColumn({ at });
+                  }
                 }}
               >
                 <Trash2Icon />
@@ -1410,11 +978,16 @@ function TableControls({
 
 function TableFloatingToolbar({
   children,
+  tableNodeKey,
   ...props
-}: React.ComponentProps<typeof FloatingPopoverContent>) {
-  const selectedCellCount = useEditorSelector(
-    (editor) => editor.plugin(TablePlugin).read.selection()?.cells.length ?? 0
-  );
+}: React.ComponentProps<typeof FloatingPopoverContent> & {
+  tableNodeKey: NodeKey;
+}) {
+  const selectedCellCount = useEditorSelector((editor) => {
+    const view = editor.plugin(TablePlugin).read.selection();
+
+    return view?.tableKey === tableNodeKey ? view.cells.length : 0;
+  });
   const selected = useElementSelected();
   const isFocusedLast = useFocusedLast();
   const isSingleCellToolbarOpen =
@@ -1455,6 +1028,131 @@ function DelayedExpandedSelectionTableFloatingToolbarContent(
   return <TableFloatingToolbarContent {...props} />;
 }
 
+const ALIGN_ITEMS = [
+  { icon: <AlignLeftIcon />, label: 'Left', value: 'left' },
+  { icon: <AlignCenterIcon />, label: 'Center', value: 'center' },
+  { icon: <AlignRightIcon />, label: 'Right', value: 'right' },
+  { icon: <AlignJustifyIcon />, label: 'Justify', value: 'justify' },
+] as const;
+
+function TableMultiCellFormattingGroup() {
+  const editor = useEditor();
+  const hasBold = editor.plugin(BoldPlugin).installed;
+  const hasItalic = editor.plugin(ItalicPlugin).installed;
+  const hasUnderline = editor.plugin(UnderlinePlugin).installed;
+  const hasAlign = editor.plugin(TextAlignPlugin).installed;
+  const boldActive = useEditorSelector((innerEditor) => {
+    const portal = innerEditor.plugin(BoldPlugin);
+
+    return portal.installed && portal.read.isActive();
+  });
+  const italicActive = useEditorSelector((innerEditor) => {
+    const portal = innerEditor.plugin(ItalicPlugin);
+
+    return portal.installed && portal.read.isActive();
+  });
+  const underlineActive = useEditorSelector((innerEditor) => {
+    const portal = innerEditor.plugin(UnderlinePlugin);
+
+    return portal.installed && portal.read.isActive();
+  });
+  const alignValue = useSelectionFragmentProp({
+    getProp: (node) =>
+      ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
+  });
+
+  if (!hasBold && !hasItalic && !hasUnderline && !hasAlign) return null;
+
+  const currentAlign =
+    ALIGN_ITEMS.find((item) => item.value === alignValue) ?? ALIGN_ITEMS[0];
+
+  return (
+    <ToolbarGroup>
+      {hasBold && (
+        <ToolbarButton
+          pressed={boldActive}
+          tooltip="Bold"
+          onClick={() => {
+            editor.plugin(BoldPlugin).update.toggle();
+            editor.api.dom.focus();
+          }}
+        >
+          <BoldIcon />
+        </ToolbarButton>
+      )}
+      {hasItalic && (
+        <ToolbarButton
+          pressed={italicActive}
+          tooltip="Italic"
+          onClick={() => {
+            editor.plugin(ItalicPlugin).update.toggle();
+            editor.api.dom.focus();
+          }}
+        >
+          <ItalicIcon />
+        </ToolbarButton>
+      )}
+      {hasUnderline && (
+        <ToolbarButton
+          pressed={underlineActive}
+          tooltip="Underline"
+          onClick={() => {
+            editor.plugin(UnderlinePlugin).update.toggle();
+            editor.api.dom.focus();
+          }}
+        >
+          <UnderlineIcon />
+        </ToolbarButton>
+      )}
+      {hasAlign && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger>
+            <ToolbarButton tooltip="Align" isDropdown>
+              {currentAlign.icon}
+            </ToolbarButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuContent
+              align="start"
+              onFinalFocus={(event) => {
+                event.preventDefault();
+                editor.api.dom.focus();
+              }}
+            >
+              <DropdownMenuRadioGroup
+                value={typeof alignValue === 'string' ? alignValue : ''}
+                onValueChange={(nextValue) => {
+                  const textAlign = editor.plugin(TextAlignPlugin);
+
+                  if (nextValue === 'default') {
+                    textAlign.update.clear();
+                    return;
+                  }
+                  const match = ALIGN_ITEMS.find(
+                    (item) => item.value === nextValue
+                  );
+
+                  if (match) textAlign.update.set(match.value);
+                }}
+              >
+                <DropdownMenuRadioItem value="default">
+                  Default
+                </DropdownMenuRadioItem>
+                {ALIGN_ITEMS.map((item) => (
+                  <DropdownMenuRadioItem key={item.value} value={item.value}>
+                    {item.icon}
+                    {item.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenuPortal>
+        </DropdownMenu>
+      )}
+    </ToolbarGroup>
+  );
+}
+
 function TableFloatingToolbarContent({
   singleCell = false,
   ...props
@@ -1477,8 +1175,6 @@ function TableFloatingToolbarContent({
     return !!table && getComputedStyle(table).direction === 'rtl';
   });
 
-  if (!singleCell && !canMerge && !canSplit) return null;
-
   return (
     <FloatingPopoverContent
       className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
@@ -1492,6 +1188,7 @@ function TableFloatingToolbarContent({
         className="no-scrollbar flex w-auto max-w-[80vw] flex-row overflow-x-auto rounded-md border bg-popover p-1 shadow-md print:hidden"
         contentEditable={false}
       >
+        {!singleCell && <TableMultiCellFormattingGroup />}
         <ToolbarGroup>
           <ColorDropdownMenu tooltip="Background color">
             <PaintBucketIcon />
@@ -1528,6 +1225,17 @@ function TableFloatingToolbarContent({
               <TableBordersDropdownMenuContent rtl={tableRtl} />
             </DropdownMenuPortal>
           </DropdownMenu>
+
+          {!singleCell && (
+            <ToolbarButton
+              onClick={() => {
+                editor.plugin(TablePlugin).update.clearCells();
+              }}
+              tooltip="Clear cells"
+            >
+              <EraserIcon />
+            </ToolbarButton>
+          )}
 
           {singleCell && (
             <ToolbarGroup>
@@ -1795,7 +1503,7 @@ export function TableRowElement({
             : {}),
         }}
         className={cn(
-          'group/row data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0',
+          'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0',
           // Opacity on the row would trap the handle's z-index below the table's
           // block gutter, and Chrome cancels a drag whose origin gets covered.
           hasControls
@@ -1814,6 +1522,7 @@ export function TableRowElement({
           <td
             className="relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100"
             contentEditable={false}
+            data-table-control-col=""
           >
             {!hasMultiRowSelection && <RowDragHandle />}
           </td>
@@ -1830,19 +1539,76 @@ function RowDragHandle() {
   const selected = useElementSelected();
   const [open, setOpen] = React.useState(false);
   const [rtl, setRtl] = React.useState(false);
-  const [admitted, setAdmitted] = React.useState({
+  const [menuState, setMenuState] = React.useState({
+    canClear: false,
+    canDelete: false,
+    canDuplicate: false,
+    canHeader: false,
+    canInsert: false,
+    isHeader: false,
     next: false,
     previous: false,
   });
-  // A lock on the row, around it or inside one of its cells keeps it in place.
-  const admits = (to: 'next' | 'previous') => {
+
+  const openMenu = (target: HTMLElement) => {
     const key = editor.key(element);
     const lock = editor.plugin(BaseLockPlugin);
-
-    return (
-      !(lock.installed && lock.read.containsLocked(key)) &&
-      editor.read.transfer.check({ nodes: [key], to }).admitted
+    const locked = Boolean(lock.installed && lock.read.containsLocked(key));
+    const authored = editor.plugin(AuthoredPlugin);
+    const authoredView = authored.installed ? authored.read.view() : null;
+    const authoredPreview = authoredView !== null && 'preview' in authoredView;
+    const suggesting =
+      authoredView !== null &&
+      'intent' in authoredView &&
+      authoredView.intent === 'propose';
+    const parentTable = editor.read.nodes.above({
+      at: element,
+      type: TablePlugin,
+    })?.[0];
+    const gridLocked = Boolean(
+      parentTable && authored.installed && authored.read.gridLocked(parentTable)
     );
+    const admits = (to: 'next' | 'previous') =>
+      !locked && editor.read.transfer.check({ nodes: [key], to }).admitted;
+    const canMutateRow = !locked && !gridLocked && !authoredPreview;
+    const tableRead = editor.plugin(TablePlugin).read;
+    const rowIndex = editor.read.nodes.path(element)?.at(-1);
+    let hasSpans = false;
+    let hasCrossingRowSpan = false;
+
+    if (parentTable && rowIndex !== undefined) {
+      for (const row of parentTable.children) {
+        if (!ElementApi.isElement(row)) continue;
+        for (const cell of row.children) {
+          if (!ElementApi.isElement(cell)) continue;
+          const info = tableRead.cell({ at: cell });
+
+          if (!info) continue;
+          if (info.colSpan > 1 || info.rowSpan > 1) hasSpans = true;
+          if (
+            (info.row < rowIndex && info.row + info.rowSpan - 1 >= rowIndex) ||
+            (info.row === rowIndex && info.rowSpan > 1)
+          ) {
+            hasCrossingRowSpan = true;
+          }
+        }
+      }
+    }
+    const headerState = tableRead.header({ at: element, scope: 'row' });
+
+    setRtl(getComputedStyle(target).direction === 'rtl');
+    setMenuState({
+      canClear: !locked && !authoredPreview,
+      canDelete: canMutateRow,
+      canDuplicate:
+        canMutateRow && !hasCrossingRowSpan && !(suggesting && hasSpans),
+      canHeader: canMutateRow && headerState !== null,
+      canInsert: canMutateRow,
+      isHeader: headerState === true,
+      next: admits('next'),
+      previous: admits('previous'),
+    });
+    setOpen(true);
   };
   const move = (to: 'next' | 'previous', announce: string) => {
     editor.api.transfer.move({
@@ -1866,46 +1632,157 @@ function RowDragHandle() {
           '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
           'cursor-grab active:cursor-grabbing',
           'editor-row-drag-handle opacity-0 transition-opacity duration-100',
+          'focus-visible:opacity-100 aria-expanded:opacity-100',
           selected && '[@media(hover:none)]:opacity-100'
         )}
         onClick={(event) => {
-          setRtl(getComputedStyle(event.currentTarget).direction === 'rtl');
-          setAdmitted({ next: admits('next'), previous: admits('previous') });
-          setOpen(true);
+          openMenu(event.currentTarget);
         }}
         onDragStart={(event) => startBlockDrag(editor, event, element)}
       >
         <GripVertical className="text-muted-foreground" />
       </Button>
-      <HandleActionsMenu
-        actions={[
-          {
-            icon: <Rows3Icon />,
-            label: 'Select row',
-            run: () => {
+      <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger tabIndex={-1}>
+          <span
+            aria-hidden
+            className="pointer-events-none absolute start-0 top-1/2 h-6 w-4 -translate-y-1/2"
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="center"
+          side={rtl ? 'right' : 'left'}
+          onFinalFocus={(event) => {
+            event.preventDefault();
+            editor.api.dom.focus();
+          }}
+        >
+          <DropdownMenuItem
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => {
               editor
                 .plugin(TablePlugin)
                 .update.select({ at: element, scope: 'row' });
-            },
-          },
-          {
-            disabled: !admitted.previous,
-            icon: <ArrowUp />,
-            label: 'Move up',
-            run: () => move('previous', 'Moved up'),
-          },
-          {
-            disabled: !admitted.next,
-            icon: <ArrowDown />,
-            label: 'Move down',
-            run: () => move('next', 'Moved down'),
-          },
-        ]}
-        className="start-0 top-1/2 h-6 w-4 -translate-y-1/2"
-        open={open}
-        rtl={rtl}
-        onOpenChange={setOpen}
-      />
+            }}
+          >
+            <Rows3Icon />
+            Select row
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!menuState.canInsert}
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => {
+              editor
+                .plugin(TablePlugin)
+                .update.insertRow({ at: element, before: true });
+            }}
+          >
+            <ArrowUpToLineIcon />
+            Insert row above
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!menuState.canInsert}
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => {
+              editor.plugin(TablePlugin).update.insertRow({ at: element });
+            }}
+          >
+            <ArrowDownToLineIcon />
+            Insert row below
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!menuState.canDuplicate}
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => {
+              editor.plugin(TablePlugin).update.duplicateRow({ at: element });
+            }}
+          >
+            <CopyIcon />
+            Duplicate row
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            disabled={!menuState.previous}
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => move('previous', 'Moved up')}
+          >
+            <ArrowUp />
+            Move up
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!menuState.next}
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => move('next', 'Moved down')}
+          >
+            <ArrowDown />
+            Move down
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuCheckboxItem
+            checked={menuState.isHeader}
+            disabled={!menuState.canHeader}
+            onCheckedChange={() => {
+              editor
+                .plugin(TablePlugin)
+                .update.toggleHeader({ at: element, scope: 'row' });
+            }}
+          >
+            <TableIcon />
+            Header row
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger disabled={!menuState.canClear}>
+              <PaintBucketIcon />
+              Background color
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <ToolbarMenuGroup label="Colors">
+                <ColorDropdownMenuItems
+                  className="px-2"
+                  colors={DEFAULT_COLORS}
+                  updateColor={(color) => {
+                    editor
+                      .plugin(TablePlugin)
+                      .update.setCellBackground({ at: element, color });
+                    setOpen(false);
+                  }}
+                />
+              </ToolbarMenuGroup>
+              <DropdownMenuItem
+                onSelect={() => {
+                  editor
+                    .plugin(TablePlugin)
+                    .update.setCellBackground({ at: element, color: null });
+                }}
+              >
+                <EraserIcon />
+                Clear
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuItem
+            disabled={!menuState.canClear}
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => {
+              editor.plugin(TablePlugin).update.clearCells({ at: element });
+            }}
+          >
+            <EraserIcon />
+            Clear contents
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            disabled={!menuState.canDelete}
+            finalFocus={() => editor.api.dom.focus()}
+            onSelect={() => {
+              editor.plugin(TablePlugin).update.removeRow({ at: element });
+            }}
+          >
+            <Trash2Icon />
+            Delete row
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </>
   );
 }
@@ -1938,9 +1815,13 @@ export function TableCellElement(
       {...props}
       as={isHeader ? 'th' : 'td'}
       className={cn(
-        'relative h-full overflow-visible border-none bg-background p-0',
-        element.backgroundColor ? 'bg-(--cellBackground)' : 'bg-background',
-        isHeader && 'text-start font-normal *:m-0',
+        'relative h-full overflow-visible border-none p-0',
+        element.backgroundColor
+          ? 'bg-(--cellBackground)'
+          : isHeader
+            ? 'bg-muted/50'
+            : 'bg-background',
+        isHeader && 'text-start font-medium *:m-0',
         'before:size-full',
         'data-[table-cell-selected=true]:before:z-10',
         'data-[table-cell-selected=true]:before:bg-editor-primary/5',
@@ -1979,7 +1860,7 @@ export function TableCellElement(
 export const TableKit = [
   TablePlugin.configure({
     component: TableElement,
-    initialState: { defaultTableWidth: 600 },
+    initialState: { defaultTableWidth: null },
   }),
   TableRowPlugin.configure({ component: TableRowElement }),
   TableCellPlugin.configure({ component: TableCellElement }),

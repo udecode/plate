@@ -1093,7 +1093,77 @@ const resolveHeaderTarget = (
   table: Element;
   tablePath: Path;
 }> | null => {
-  const { at, scope } = options;
+  const { at, colIndex, rowIndex, scope } = options;
+
+  if (colIndex !== undefined) {
+    if (!Number.isSafeInteger(colIndex) || colIndex < 0) {
+      throw new TypeError(
+        'Table column index must be a non-negative safe integer.'
+      );
+    }
+    if (scope !== 'column') {
+      throw new TypeError('Table header colIndex requires scope: "column".');
+    }
+    const resolved = resolveDirectTableTarget(
+      state,
+      types,
+      SelectionApi.isNode(at) ? undefined : at
+    );
+
+    if (!resolved) return null;
+    const [table, tablePath] = resolved.tableEntry;
+    const context = createDetachedTableContext(table, tablePath);
+
+    if (colIndex >= context.grid.width) return null;
+    const anchors = context.grid.anchors.filter(
+      (anchor) => anchor.col === colIndex
+    );
+
+    if (anchors.length === 0) return null;
+
+    return {
+      entries: anchors.map((anchor) => [
+        anchor.cell,
+        tablePath.concat(anchor.path),
+      ]),
+      table,
+      tablePath,
+    };
+  }
+
+  if (rowIndex !== undefined) {
+    if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) {
+      throw new TypeError(
+        'Table row index must be a non-negative safe integer.'
+      );
+    }
+    if (scope !== 'row') {
+      throw new TypeError('Table header rowIndex requires scope: "row".');
+    }
+    const resolved = resolveDirectTableTarget(
+      state,
+      types,
+      SelectionApi.isNode(at) ? undefined : at
+    );
+
+    if (!resolved) return null;
+    const [table, tablePath] = resolved.tableEntry;
+    const context = createDetachedTableContext(table, tablePath);
+
+    if (rowIndex >= context.grid.height) return null;
+    const anchors = context.grid.anchorsByRow[rowIndex] ?? [];
+
+    if (anchors.length === 0) return null;
+
+    return {
+      entries: anchors.map((anchor) => [
+        anchor.cell,
+        tablePath.concat(anchor.path),
+      ]),
+      table,
+      tablePath,
+    };
+  }
 
   if (at !== undefined && !SelectionApi.isNode(at)) {
     const direct = state.nodes.get(at, { match: ElementApi.isElement });
@@ -1109,6 +1179,33 @@ const resolveHeaderTarget = (
             : context.grid.slots[0]?.[0]
               ? [context.grid.slots[0][0]]
               : [];
+
+      if (anchors.length === 0) return null;
+
+      return {
+        entries: anchors.map((anchor) => [
+          anchor.cell,
+          tablePath.concat(anchor.path),
+        ]),
+        table,
+        tablePath,
+      };
+    }
+
+    if (direct?.[0].type === types.rowType && scope === 'row') {
+      const tableEntry = state.nodes.above({
+        at: direct[0],
+        match: (node): node is Element =>
+          ElementApi.isElement(node) && node.type === types.tableType,
+      });
+
+      if (!tableEntry) return null;
+      const [table, tablePath] = tableEntry;
+      const directRowIndex = direct[1].at(-1);
+
+      if (directRowIndex === undefined) return null;
+      const context = createDetachedTableContext(table, tablePath);
+      const anchors = context.grid.anchorsByRow[directRowIndex] ?? [];
 
       if (anchors.length === 0) return null;
 

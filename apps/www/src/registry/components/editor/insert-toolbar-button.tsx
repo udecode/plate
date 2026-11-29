@@ -185,7 +185,7 @@ function getGroups(editor: Editor): Group[] {
         if (!current.installed || editor.read.view.isReadOnly()) return;
 
         editor.update((tx) => {
-          tx.plugin(BaseTablePlugin).insert({}, { select: true });
+          tx.plugin(BaseTablePlugin).insert({ header: true }, { select: true });
         });
       },
     });

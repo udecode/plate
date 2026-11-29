@@ -251,6 +251,7 @@ function TablePicker({ onInsert }: { onInsert: () => void }) {
     editor.plugin(TablePlugin).update.insert(
       {
         columns: colIndex + 1,
+        header: true,
         rows: rowIndex + 1,
       },
       { select: true }

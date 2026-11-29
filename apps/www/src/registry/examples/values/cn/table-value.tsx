@@ -7,7 +7,7 @@ jsx;
 
 export const createTable = (spanning?: boolean) => (
   <fragment>
-    <htable columnWidths={[100, 100, 100, 100]} marginLeft={20}>
+    <htable>
       {spanning ? (
         <htr>
           <hth colSpan={4}>

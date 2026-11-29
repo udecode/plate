@@ -540,6 +540,7 @@
     ],
     "table": [
       "2026-11-29-table-active-resize-and-column-handles",
+      "2026-11-29-table-ux-controls",
       "2026-11-28-dnd-unified-handle-ui",
       "2026-11-28-pagination-native-dom",
       "2026-11-27-merge-derived-read-hooks",
@@ -572,12 +573,75 @@
     ],
     "table-static": [
       "2026-11-29-table-active-resize-and-column-handles",
+      "2026-11-29-table-ux-controls",
       "2026-11-22-create-base-color-tw-prefix",
       "2026-11-19-rtl-editor-ui",
       "2026-11-17-cn-package",
       "2026-09-30-static-list-table-known-paths",
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
+    ],
+    "table-toolbar-button": [
+      "2026-11-29-table-ux-controls",
+      "2026-11-25-toolbar-menus-keep-keyboard-up",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-12-toolbar-button-names",
+      "2026-08-25-base-first-registry",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-12-table-toolbar-focus",
+      "2025-11-20-biome-ultracite"
+    ],
+    "insert-toolbar-button": [
+      "2026-11-29-table-ux-controls",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-link-toolbar-redesign",
+      "2026-11-23-media-embed-gaps",
+      "2026-11-21-block-menus-disable-refused-items",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-18-layout-style-values",
+      "2026-10-18-math-katex-import",
+      "2026-10-16-code-block-diagrams",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-18-ui-commands-and-installation",
+      "2026-08-17-flat-editor-registry",
+      "2026-04-23-redesign-blockquotes-container-blocks",
+      "2026-01-28-add-code-drawing-node",
+      "2025-11-20-biome-ultracite"
+    ],
+    "slash": [
+      "2026-11-29-table-ux-controls",
+      "2026-11-29-upload-retry-accept-sync",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-28-slash-media-items",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-18-slash-app-items",
+      "2026-11-13-rank-menu-matches",
+      "2026-10-19-slash-local-plugin",
+      "2026-10-18-layout-style-values",
+      "2026-10-18-math-katex-import",
+      "2026-10-16-code-block-diagrams",
+      "2026-10-15-slash-keeps-query-on-refusal",
+      "2026-10-13-details-heading-titles",
+      "2026-10-01-ordinary-text-combobox",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-18-ui-commands-and-installation",
+      "2026-09-08-inline-combobox-input",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "table-demo": [
+      "2026-11-29-table-ux-controls",
+      "2026-03-31-resolve-merged-border-neighbors"
+    ],
+    "table-nomerge-demo": [
+      "2026-11-29-table-ux-controls",
+      "2026-03-31-resolve-merged-border-neighbors"
     ],
     "floating-popover": [
       "2026-11-29-ui-floating-popover-and-toolbar-touch",
@@ -696,27 +760,6 @@
       "2026-07-24-feature-toolbar-plugin-portals",
       "2026-07-23-rich-media-caption-children",
       "2025-11-20-biome-ultracite"
-    ],
-    "slash": [
-      "2026-11-29-upload-retry-accept-sync",
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-28-slash-media-items",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-18-slash-app-items",
-      "2026-11-13-rank-menu-matches",
-      "2026-10-19-slash-local-plugin",
-      "2026-10-18-layout-style-values",
-      "2026-10-18-math-katex-import",
-      "2026-10-16-code-block-diagrams",
-      "2026-10-15-slash-keeps-query-on-refusal",
-      "2026-10-13-details-heading-titles",
-      "2026-10-01-ordinary-text-combobox",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-09-18-ui-commands-and-installation",
-      "2026-09-08-inline-combobox-input",
-      "2026-08-17-flat-editor-registry"
     ],
     "list": [
       "2026-11-29-upload-retry-accept-sync",
@@ -960,23 +1003,6 @@
       "2026-08-24-react-compiler-owned-editor-state",
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
-    ],
-    "insert-toolbar-button": [
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-link-toolbar-redesign",
-      "2026-11-23-media-embed-gaps",
-      "2026-11-21-block-menus-disable-refused-items",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-18-layout-style-values",
-      "2026-10-18-math-katex-import",
-      "2026-10-16-code-block-diagrams",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-09-18-ui-commands-and-installation",
-      "2026-08-17-flat-editor-registry",
-      "2026-04-23-redesign-blockquotes-container-blocks",
-      "2026-01-28-add-code-drawing-node",
-      "2025-11-20-biome-ultracite"
     ],
     "diff": [
       "2026-11-28-diff-two-way-only",
@@ -1426,19 +1452,6 @@
       "2026-08-12-more-toolbar-plugin-transaction",
       "2026-07-26-unify-script-mark",
       "2026-07-24-feature-toolbar-plugin-portals"
-    ],
-    "table-toolbar-button": [
-      "2026-11-25-toolbar-menus-keep-keyboard-up",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-12-toolbar-button-names",
-      "2026-08-25-base-first-registry",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-12-table-toolbar-focus",
-      "2025-11-20-biome-ultracite"
     ],
     "plate-ui": [
       "2026-11-24-editor-primary-color",
@@ -2649,8 +2662,6 @@
       "2025-11-20-biome-ultracite"
     ],
     "footnote-kit": ["2026-04-23-redesign-blockquotes-container-blocks"],
-    "table-demo": ["2026-03-31-resolve-merged-border-neighbors"],
-    "table-nomerge-demo": ["2026-03-31-resolve-merged-border-neighbors"],
     "plite-to-html": [
       "2026-03-28-render-url-videos-media-node",
       "2025-11-20-biome-ultracite",
