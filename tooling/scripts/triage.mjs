@@ -1824,13 +1824,23 @@ const entryHasMediaOrOverride = (entry) =>
   (Array.isArray(entry.media) && entry.media.length > 0) ||
   (typeof entry.noMedia === 'string' && entry.noMedia.trim().length > 0);
 
-function ensureFixNotified(policy, built) {
+const isAgentFoundIssue = (issueData) =>
+  Array.isArray(issueData?.labels) &&
+  issueData.labels.some((label) => label?.name === 'agent-found');
+
+function ensureFixNotified(policy, built, existingMap = {}) {
   const fixedEntries = built.filter(({ record }) => record.outcome === 'fixed');
   if (fixedEntries.length === 0) return;
 
   let recentEntries = null;
   for (const { issue, record } of fixedEntries) {
     if (record.noNotify) continue;
+
+    const prior = existingMap?.[issue];
+    if (prior?.notified && prior.commit === record.commit) {
+      record.notified = prior.notified;
+      continue;
+    }
 
     const fullSha =
       gitOut(
@@ -1850,10 +1860,18 @@ function ensureFixNotified(policy, built) {
       matched.length > 0 &&
       (!visual || matched.some(entryHasMediaOrOverride))
     ) {
+      record.notified = matched.at(-1).at;
       continue;
     }
 
     const issueData = viewIssue(policy.repo, issue);
+    if (
+      !policy.primary &&
+      record.retest === 'none' &&
+      isAgentFoundIssue(issueData)
+    ) {
+      continue;
+    }
     const author = issueData?.author?.login ?? null;
     const gated =
       !policy.primary || (author !== null && policy.team.includes(author));
@@ -1940,7 +1958,7 @@ function recordCommand(policy, options) {
     return { issue, record: { ...record, who, ts } };
   });
 
-  ensureFixNotified(policy, built);
+  ensureFixNotified(policy, built, existingMap);
 
   if (options['dry-run']) {
     for (const { issue, record } of built) {
@@ -2508,10 +2526,9 @@ function claimCommand(repoArg, options) {
     );
   }
   if (missing.length > 0) {
-    console.log(
-      `GitHub did not assign ${actor.who} on ${missing.map((issue) => `#${issue}`).join(' ')}; claim stands, rerun to retry`
+    console.error(
+      `warning: GitHub did not assign ${actor.who} on ${missing.map((issue) => `#${issue}`).join(' ')}; claim stands on ${policy.claimsRef}`
     );
-    process.exitCode = 1;
   }
 }
 

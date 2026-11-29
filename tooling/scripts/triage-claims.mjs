@@ -54,10 +54,7 @@ export const claimLine = (row) =>
     return value === null || value === '' ? '-' : String(value);
   }).join('\t');
 
-export const sameActor = (a, b) =>
-  a.who === b.who &&
-  (a.session === b.session ||
-    (a.transcript !== null && a.transcript === b.transcript));
+export const sameActor = (a, b) => a.who === b.who && a.session === b.session;
 
 // endedAt(issue, claim) gives the time a claim ended without a row, such as its task landing, or null.
 export function foldClaims(rows, { maintainers, endedAt }) {

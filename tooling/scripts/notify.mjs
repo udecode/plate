@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -361,6 +362,29 @@ const openIssuesNamed = (bodies) => {
   const root = process.cwd();
   const privateDir = join(root, PRIVATE_DIR);
   const via = existsSync(privateDir) ? [`--git-dir=${privateDir}`] : [];
+  const hasOrigin =
+    spawnSync('git', [...via, 'remote', 'get-url', 'origin'], {
+      cwd: root,
+      encoding: 'utf-8',
+    }).status === 0;
+  if (hasOrigin) {
+    spawnSync(
+      'git',
+      [
+        ...via,
+        'fetch',
+        '--quiet',
+        'origin',
+        '+refs/triage/state:refs/triage/state',
+      ],
+      {
+        cwd: root,
+        encoding: 'utf-8',
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        timeout: 5000,
+      }
+    );
+  }
   const read = spawnSync(
     'git',
     [...via, 'show', 'refs/triage/state:plate-private.json'],
@@ -610,8 +634,9 @@ const send = async (args) => {
 
   await post(config.channel, readToken(), body, files);
   mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${now}.tmp`;
   writeFileSync(
-    path,
+    tmp,
     `${JSON.stringify(
       [
         ...recent,
@@ -627,6 +652,7 @@ const send = async (args) => {
       2
     )}\n`
   );
+  renameSync(tmp, path);
 };
 
 // zbot, outside this repository, runs this on a range of next and posts each message
