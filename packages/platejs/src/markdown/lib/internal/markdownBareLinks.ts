@@ -387,7 +387,10 @@ type LinkSnapshot = Readonly<{
   url: string;
 }>;
 
-const collectLinkSnapshots = (parent: Parent, snapshots: LinkSnapshot[]) => {
+const collectLinkSnapshots = (
+  parent: Readonly<{ children: readonly Nodes[]; type: string }>,
+  snapshots: LinkSnapshot[]
+) => {
   parent.children.forEach((child, index) => {
     if (child.type === 'link') {
       const label =
