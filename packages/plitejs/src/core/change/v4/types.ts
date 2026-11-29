@@ -92,6 +92,12 @@ const UNSAFE_KEYS: ReadonlySet<string> = new Set([
   'valueOf',
 ]);
 
+const UNSAFE_DELETABLE_ROOT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 const RESERVED_NODE_KEYS: ReadonlySet<string> = new Set(['children', 'text']);
 
 export const isSafeV4Key = (key: unknown): key is string =>
@@ -565,8 +571,14 @@ export const assertV4Step = (step: unknown): V4Step => {
     }
     case 'delete_root': {
       assertNoExtraKeys(step, new Set(['op', 'root']), step.op);
-      const root = assertSafeV4Key(step.root, 'root');
-      if (root === 'main') {
+      if (
+        typeof step.root !== 'string' ||
+        step.root.length === 0 ||
+        UNSAFE_DELETABLE_ROOT_KEYS.has(step.root)
+      ) {
+        throw new Error(`Invalid v4 root "${String(step.root)}".`);
+      }
+      if (step.root === 'main') {
         throw new Error('Cannot delete primary root "main".');
       }
       return step as V4Step;

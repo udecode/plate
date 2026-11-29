@@ -9516,9 +9516,8 @@ const getStateView = <
         }
         assertDocumentRootKey(root);
 
-        return (getEditorDocumentRoots(editor)[root] ?? []) as ReturnType<
-          EditorCoreStateView<V>['root']
-        >;
+        return (readNamedRootChildren(getEditorDocumentRoots(editor), root) ??
+          []) as ReturnType<EditorCoreStateView<V>['root']>;
       },
       roots: () => readRootEntries(editor),
       runtime: Object.freeze({
@@ -12761,7 +12760,14 @@ const applyTransactionSpecContents = <V extends Value>(
   const keyOverlay = TRANSACTION_SPEC_KEY_OVERLAYS.get(spec);
 
   if (keyOverlay) {
-    promoteSpecNodeKeyOverlay(getEditorRuntimeOwner(editor), keyOverlay);
+    const owner = getEditorRuntimeOwner(editor);
+    const activeContext = getTransactionSpecContext(owner);
+
+    if (activeContext && !activeContext.specKeyOverlay) {
+      activeContext.specKeyOverlay = createSpecNodeKeyOverlay();
+      syncActiveSpecKeyOverlay(owner);
+    }
+    promoteSpecNodeKeyOverlay(owner, keyOverlay);
   }
 
   const landing = TRANSACTION_SPEC_LANDINGS.get(spec);
@@ -13821,7 +13827,16 @@ export const evaluateSchemaCanWrap = <V extends Value>(
   }> = {}
 ): boolean => {
   const run = (): boolean => {
-    const target = options.at ?? getCurrentSelection(editor);
+    const owner = getEditorRuntimeOwner(editor);
+    const scopedRoot =
+      getActiveScopeFrame(owner).viewReadRoot ?? getActiveUpdateRoot(owner);
+    const target =
+      options.at ??
+      (scopedRoot !== undefined
+        ? withEditorViewSelectionRead(editor, scopedRoot, () =>
+            getCurrentSelection(editor)
+          )
+        : getCurrentSelection(editor));
 
     if (!target || SelectionApi.isNode(target)) return false;
 
@@ -18169,6 +18184,12 @@ export const runEditorTransaction = <R>(
               publishTransactionDraft(editor, draftContext, draftRoots)
             );
           });
+          if (draftContext.specKeyOverlay) {
+            promoteSpecNodeKeyOverlay(
+              getEditorRuntimeOwner(editor),
+              draftContext.specKeyOverlay
+            );
+          }
           profileCoreDuration('set-version', () => {
             setVersion(editor, snapshot.previousVersion + 1);
           });

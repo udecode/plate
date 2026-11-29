@@ -1354,6 +1354,7 @@ export const createEditorSchema = <V extends Value = Value>(
     root: RootKey | undefined,
     read: (effectiveRoot: RootKey) => T
   ): T => {
+    if (root !== undefined) assertDocumentRootKey(root);
     if (detached) return read(root ?? 'main');
 
     const editor = getEditor();
@@ -6533,15 +6534,12 @@ export const createEditorSchema = <V extends Value = Value>(
     assertDocument,
     assertFragment,
     create,
-    copy: (node, options) => {
-      if (options.root !== undefined) assertDocumentRootKey(options.root);
-
-      return withSchemaDocumentScope(
+    copy: (node, options) =>
+      withSchemaDocumentScope(
         options.root,
         (effectiveRoot) =>
           copyNodeAt(node, options.at, effectiveRoot) as typeof node
-      );
-    },
+      ),
     createAt,
     createDefaultChild,
     emptyTextDrops,

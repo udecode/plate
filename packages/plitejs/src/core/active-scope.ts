@@ -56,13 +56,18 @@ const EMPTY_ACTIVE_SCOPE_FRAME: ActiveScopeFrame = Object.freeze({
   viewReadRoot: undefined,
 });
 
-const ACTIVE_SCOPE_STACK = new WeakMap<Editor, ActiveScopeFrame[]>();
+type ActiveScopeStackEntry = {
+  frame: ActiveScopeFrame;
+  patch: Partial<ActiveScopeFrame>;
+};
+
+const ACTIVE_SCOPE_STACK = new WeakMap<Editor, ActiveScopeStackEntry[]>();
 
 /** Read the innermost dynamic scope frame active on `editor`'s runtime owner. */
 export const getActiveScopeFrame = (
   editor: EditorRuntimeCarrier
 ): ActiveScopeFrame =>
-  ACTIVE_SCOPE_STACK.get(getEditorRuntimeOwner(editor))?.at(-1) ??
+  ACTIVE_SCOPE_STACK.get(getEditorRuntimeOwner(editor))?.at(-1)?.frame ??
   EMPTY_ACTIVE_SCOPE_FRAME;
 
 /** Push a derived dynamic scope frame and return a LIFO restore callback. */
@@ -72,16 +77,19 @@ export const pushActiveScopeFrame = (
 ): (() => void) => {
   const owner = getEditorRuntimeOwner(editor);
   let stack = ACTIVE_SCOPE_STACK.get(owner);
-  const previous = stack?.at(-1) ?? EMPTY_ACTIVE_SCOPE_FRAME;
-  const next: ActiveScopeFrame = {
-    ...previous,
-    ...patch,
+  const previous = stack?.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
+  const entry: ActiveScopeStackEntry = {
+    frame: {
+      ...previous,
+      ...patch,
+    },
+    patch,
   };
 
   if (stack) {
-    stack.push(next);
+    stack.push(entry);
   } else {
-    stack = [next];
+    stack = [entry];
     ACTIVE_SCOPE_STACK.set(owner, stack);
   }
 
@@ -93,12 +101,24 @@ export const pushActiveScopeFrame = (
     const currentStack = ACTIVE_SCOPE_STACK.get(owner);
 
     if (!currentStack) return;
-    if (currentStack.at(-1) === next) {
+    if (currentStack.at(-1) === entry) {
       currentStack.pop();
     } else {
-      const index = currentStack.lastIndexOf(next);
+      const index = currentStack.lastIndexOf(entry);
 
-      if (index !== -1) currentStack.splice(index, 1);
+      if (index !== -1) {
+        currentStack.splice(index, 1);
+        for (let i = index; i < currentStack.length; i += 1) {
+          const base = currentStack[i - 1]?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
+          const current = currentStack[i];
+
+          if (!current) continue;
+          current.frame = {
+            ...base,
+            ...current.patch,
+          };
+        }
+      }
     }
     if (currentStack.length === 0) {
       ACTIVE_SCOPE_STACK.delete(owner);

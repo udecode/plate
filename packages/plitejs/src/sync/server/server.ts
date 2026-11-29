@@ -989,7 +989,10 @@ export const createSyncServer = <
         const droppedRoots: Record<string, readonly JsonNode[]> = {};
 
         for (const [rootName, nodes] of Object.entries(applied.roots)) {
-          if (!cleaned.value.roots || !(rootName in cleaned.value.roots)) {
+          if (
+            !cleaned.value.roots ||
+            !Object.hasOwn(cleaned.value.roots, rootName)
+          ) {
             droppedRoots[rootName] = nodes;
           }
         }

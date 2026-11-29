@@ -2727,6 +2727,12 @@ const noRawRootLookup = {
     return {
       ArrowFunctionExpression: enterScope,
       'ArrowFunctionExpression:exit': exitScope,
+      BinaryExpression(node) {
+        if (node.operator !== 'in') return;
+        const obj = unwrapRootExpr(node.right);
+        if (!isRootMapExpression(obj)) return;
+        context.report({ messageId: 'rawLookup', node });
+      },
       CallExpression(node) {
         const callee = unwrapRootExpr(node.callee);
         if (

@@ -9,7 +9,7 @@ import {
   withAuthoredViewRead,
 } from './core/authored-runtime';
 import { copyFields } from './core/change/lazy-root';
-import { isOwnedJsonValue } from './core/clone';
+import { freezeOwnedJsonValue, isOwnedJsonValue } from './core/clone';
 import { createCommandDispatch } from './core/command-registry';
 import { getEditorCommitSnapshot } from './core/commit';
 import {
@@ -19,11 +19,13 @@ import {
 } from './core/document-admission';
 import {
   adoptDocumentJson,
+  deduplicateDocumentNodes,
   EDITOR_DOCUMENT_FIELDS,
   EDITOR_ROOT_SNAPSHOT_FIELDS,
   type EditorDocumentShapeIssue,
   getEditorDocumentShapeIssueMessage,
   isEnvelopeInput,
+  placesEachDocumentNodeOnce,
   readDocumentRecord,
 } from './core/document-shape';
 import {
@@ -96,7 +98,11 @@ import {
   withEditorUpdateRoot,
   withEditorUpdateRootChildren,
 } from './core/public-state';
-import { getValueRecords, type RecordStore } from './core/record-store';
+import {
+  getValueRecords,
+  preserveValueRecords,
+  type RecordStore,
+} from './core/record-store';
 import { withElementIdMint } from './core/reserved-element-id';
 import { preserveSemanticUpdateMethod } from './core/semantic-update-method';
 import { readSyncActorElementMint } from './core/shared-room';
@@ -219,10 +225,29 @@ const readViewDocument = (
     refuseAsAssertDocument
   );
 
-  return adoptDocumentJson(
+  const adopted = adoptDocumentJson(
     record,
     refuseAsAssertDocument
   ) as EditorDocumentValue;
+
+  if (placesEachDocumentNodeOnce(adopted.children, adopted.roots)) {
+    return adopted;
+  }
+
+  const deduplicated = deduplicateDocumentNodes(
+    adopted.children as Descendant[],
+    (adopted.roots ?? {}) as Record<string, Descendant[]>
+  );
+  const next: EditorDocumentValue = {
+    ...(adopted.meta === undefined ? {} : { meta: adopted.meta }),
+    ...(adopted.records === undefined ? {} : { records: adopted.records }),
+    ...(adopted.roots === undefined
+      ? {}
+      : { roots: deduplicated.roots as Record<string, Value> }),
+    children: deduplicated.children as Value,
+  };
+
+  return preserveValueRecords(adopted, freezeOwnedJsonValue(next));
 };
 
 const assertViewDocument = (editor: Editor, document: EditorDocumentValue) => {
