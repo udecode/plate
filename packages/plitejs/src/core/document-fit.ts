@@ -60,14 +60,23 @@ type FitSelectionInput = Readonly<{
   selection: NonNullable<Selection>;
 }>;
 
+export type FitElementIdMode = 'fill' | 'mint';
+
+export type FitDocumentOptions = Readonly<{
+  elementIds?: FitElementIdMode;
+}>;
+
 export type FitDocumentPositions = Readonly<{
+  elementIds?: FitElementIdMode;
   ranges: readonly Range[];
+  report?: boolean;
   selection?: FitSelectionInput;
 }>;
 
 export type FittedDocumentPositions<V extends Value = Value> = Readonly<{
   document: EditorDocumentValue<V>;
   ranges: ReadonlyArray<Range | null>;
+  repairs?: readonly EditorSchemaRepair[];
   selection?: NonNullable<Selection>;
 }>;
 
@@ -79,13 +88,15 @@ type FitPositions = Readonly<{
 
 export type CompiledDocumentFitter<V extends Value = Value> = Readonly<{
   fitDocument: <TValue extends Value>(
-    input: EditorDocumentValue<TValue>
+    input: EditorDocumentValue<TValue>,
+    options?: FitDocumentOptions
   ) => EditorDocumentValue<V>;
   fitDocumentRaw: <TValue extends Value>(
     input: EditorDocumentValue<TValue>
   ) => EditorDocumentValue<V>;
   fitDocumentWithReport: <TValue extends Value>(
-    input: EditorDocumentValue<TValue>
+    input: EditorDocumentValue<TValue>,
+    options?: FitDocumentOptions
   ) => EditorSchemaFitReport<V>;
   fitDocumentWithSelection: <TValue extends Value>(
     input: EditorDocumentValue<TValue>,
@@ -145,7 +156,10 @@ type DocumentFitterDependencies<V extends Value> = Readonly<{
     key: string,
     context: DocumentPropertyContext
   ) => boolean;
-  loadElementIds?: (incoming: EditorDocumentValue) => Readonly<{
+  loadElementIds?: (
+    incoming: EditorDocumentValue,
+    mode?: FitElementIdMode
+  ) => Readonly<{
     fill: (
       document: EditorDocumentValue
     ) => Readonly<{ value: EditorDocumentValue }> | null;
@@ -431,7 +445,7 @@ export const compileDocumentFitter = <V extends Value>(
     rawInput: EditorDocumentValue<TValue>,
     positions?: FitPositions,
     repairCollector?: EditorSchemaFitRepairCollector,
-    fillElementIds = true
+    elementIdMode: FitElementIdMode | 'raw' = 'fill'
   ) => {
     const input = readEditorDocument(
       rawInput,
@@ -448,15 +462,19 @@ export const compileDocumentFitter = <V extends Value>(
 
     if (!repairCollector && placesEachNodeOnce(input)) {
       const candidate =
-        (fillElementIds
-          ? loadElementIds?.(input)?.fill(input)?.value
-          : fillMissingReservedElementIds(input)) ?? input;
+        (elementIdMode === 'raw'
+          ? fillMissingReservedElementIds(input)
+          : loadElementIds?.(input, elementIdMode)?.fill(input)?.value) ??
+        input;
       const reused = reuseCanonicalDocument(candidate, positions);
 
       if (reused) return reused;
     }
 
-    const ids = fillElementIds ? (loadElementIds?.(input) ?? null) : null;
+    const ids =
+      elementIdMode === 'raw'
+        ? null
+        : (loadElementIds?.(input, elementIdMode) ?? null);
     const runFit = () => {
       const inputRoots = input.roots ?? {};
       const seededRoots: Record<string, readonly Descendant[]> = {};
@@ -694,47 +712,61 @@ export const compileDocumentFitter = <V extends Value>(
       );
 
       builder.finalize();
-      const fittedDocument = (
-        !hasValueRecords(input)
+
+      return {
+        fittedDocument: (!hasValueRecords(input)
           ? builder.value
           : Object.freeze(
               showValueRecords({ ...builder.value }, getValueRecords(input))
-            )
-      ) as EditorDocumentValue<V>;
-      const document = (ids?.fill(fittedDocument)?.value ??
-        fittedDocument) as EditorDocumentValue<V>;
-
-      validateDocument(document);
-      if (positions?.selection && !mappedSelection) {
-        throw new Error(
-          'Initial selection cannot be mapped through schema fitting.'
-        );
-      }
-
-      return Object.freeze({
-        document,
-        ranges: mappedRanges,
-        selection: mappedSelection,
-      });
+            )) as EditorDocumentValue<V>,
+        mappedRanges,
+        mappedSelection,
+      };
     };
 
-    return ids ? ids.withStandInIds(runFit) : runFit();
+    const { fittedDocument, mappedRanges, mappedSelection } = ids
+      ? ids.withStandInIds(runFit)
+      : runFit();
+    const document = (ids?.fill(fittedDocument)?.value ??
+      fittedDocument) as EditorDocumentValue<V>;
+
+    validateDocument(document);
+    if (positions?.selection && !mappedSelection) {
+      throw new Error(
+        'Initial selection cannot be mapped through schema fitting.'
+      );
+    }
+
+    return Object.freeze({
+      document,
+      ranges: mappedRanges,
+      selection: mappedSelection,
+    });
   };
 
   const fitDocument = <TValue extends Value>(
-    input: EditorDocumentValue<TValue>
-  ): EditorDocumentValue<V> => fitDocumentInput(input).document;
+    input: EditorDocumentValue<TValue>,
+    options?: FitDocumentOptions
+  ): EditorDocumentValue<V> =>
+    fitDocumentInput(input, undefined, undefined, options?.elementIds ?? 'fill')
+      .document;
 
   const fitDocumentRaw = <TValue extends Value>(
     input: EditorDocumentValue<TValue>
   ): EditorDocumentValue<V> =>
-    fitDocumentInput(input, undefined, undefined, false).document;
+    fitDocumentInput(input, undefined, undefined, 'raw').document;
 
   const fitDocumentWithReport = <TValue extends Value>(
-    input: EditorDocumentValue<TValue>
+    input: EditorDocumentValue<TValue>,
+    options?: FitDocumentOptions
   ): EditorSchemaFitReport<V> => {
     const collector = new EditorSchemaFitRepairCollector();
-    const { document } = fitDocumentInput(input, undefined, collector);
+    const { document } = fitDocumentInput(
+      input,
+      undefined,
+      collector,
+      options?.elementIds ?? 'fill'
+    );
 
     return Object.freeze({ document, repairs: collector.snapshot() });
   };
@@ -755,14 +787,24 @@ export const compileDocumentFitter = <V extends Value>(
     rawValue: EditorDocumentValue<TValue>,
     options: FitDocumentPositions
   ): FittedDocumentPositions<V> => {
-    const fitted = fitDocumentInput(rawValue, {
-      ...options,
-      omitSelectionSpacers: true,
-    });
+    const collector = options.report
+      ? new EditorSchemaFitRepairCollector()
+      : undefined;
+    const fitted = fitDocumentInput(
+      rawValue,
+      {
+        ranges: options.ranges,
+        ...(options.selection ? { selection: options.selection } : {}),
+        omitSelectionSpacers: true,
+      },
+      collector,
+      options.elementIds ?? 'fill'
+    );
 
     return Object.freeze({
       document: fitted.document,
       ranges: fitted.ranges ?? [],
+      ...(collector ? { repairs: collector.snapshot() } : {}),
       ...(fitted.selection ? { selection: fitted.selection } : {}),
     });
   };
@@ -796,10 +838,10 @@ export const createCompiledDocumentFitterDelegate = <V extends Value>(
   };
 
   return Object.freeze({
-    fitDocument: (input) => getCompiled().fitDocument(input),
+    fitDocument: (input, options) => getCompiled().fitDocument(input, options),
     fitDocumentRaw: (input) => getCompiled().fitDocumentRaw(input),
-    fitDocumentWithReport: (input) =>
-      getCompiled().fitDocumentWithReport(input),
+    fitDocumentWithReport: (input, options) =>
+      getCompiled().fitDocumentWithReport(input, options),
     fitDocumentAndMapPositions: (input, options) =>
       getCompiled().fitDocumentAndMapPositions(input, options),
     fitDocumentWithSelection: (input, options) =>

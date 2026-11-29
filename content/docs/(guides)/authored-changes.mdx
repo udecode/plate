@@ -212,7 +212,7 @@ Use `action: 'reject'` to reject changes. `changes(query)` reads pending changes
 
 `at` names a place of the document the view shows. With no preview, that is the stored document, and `at` takes a node key, a path, a point or a range. On a preview, `at` takes the key or path of a node the preview shows, a block or one of its texts. The read returns the changes of the stored content that node shows, with what the preview hides inside it and the changes of each element around it that the preview takes away, such as a quote whose pending unwrap the preview applies. A block's read includes what the preview hides between two of its texts, and neither text's read does. On a preview, a point or a range throws `AuthoredPlaceError` from `platejs/authored`, and a key the preview lacks reads nothing. On a view of a content root the preview leaves out, every key and path reads nothing. A joined line reads a hidden block between its two halves. Otherwise no block reads the changes of a top-level block the preview hides; switch to an `edit` or `propose` view to see and decide those changes. A top-level block the preview adds to complete the document, as when its only block is deleted, reads nothing. A block it adds inside a container, as when a quote's only paragraph is deleted, can read the hidden paragraph it replaces. A block never reads the change of an element around it that the view still shows, such as the pending unwrap of a quote the view shows. A page `cursor` from a read with `at` works only on a view with the same root and preview.
 
-Each `AuthoredChange` has its `id`, `authorId`, `createdAt`, `kind`, current `ranges`, and a `revision`, which changes with its marks and with the content each kind of mark covers, described below. `ranges` and the locations in `details` are always places of the stored document, on every view. Use `change(id)` to read one change.
+Each `AuthoredChange` has its `id`, `authorId`, `createdAt`, `kind`, current `ranges`, sorted active `incarnations`, and a `revision`, which changes with its marks and with the content each kind of mark covers, described below. `ranges` and the locations in `details` are always places of the stored document, on every view. Use `change(id)` to read one change.
 
 Except for a split or join inside a top-level block, no revision covers where a change sits, so an edit before it keeps the revision. Its `ranges` can move while its revision stays the same, so read them again after each document change. A join, split, wrap or unwrap's revision ignores the text and leaves inside the element, so typing inside keeps it. It changes when the element's own fields change, or the order or shapes of the elements inside it. The revision of a split or join inside a top-level block, such as a quote, also covers its index inside that block, because a decision merges its line into the block before it. The index counts blocks, so it does not say which block comes before the line. After the blocks before it change order, or one of them is replaced or changes type, a decision read before still applies and merges the line into the block now before it. A block that lands between the halves of a top-level split or join also keeps the revision, and a decision read before merges the line into that block.
 
@@ -254,7 +254,7 @@ if (card) {
 }
 ```
 
-`groups({ at })` returns summaries of the cards touching a place of the document the view shows, in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. A card's ID is its oldest change, so every peer and reload names it alike. The ID moves when the card splits or merges, or when that change leaves it. `groupOf(changeId)` returns the card that holds a change.
+`groups({ at })` returns summaries of the cards touching a place of the document the view shows, in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. A card's ID is its oldest change, so every peer and reload names it alike. The ID moves when the card splits or merges, or when that change leaves it. `groupOf(changeId)` returns the card that holds a change. `groupMembers(groupId)` reads a card's current member IDs and active incarnations without building review parts.
 
 `groupDetails(changeId, { limit })` reads what a card shows: its first `limit` changes in document order and their parts, or `null` when the ID names no pending change. Any change of the card finds it. Without `limit` the read takes the whole card, and a `limit` that is not a positive safe integer throws. A deletion that ends one change and a touching insertion that starts the next read as one `replace` part when neither node is the other or holds it, as in `details`. A deletion inside a node that a change in the read deletes reads in that node's part, and so does an insertion inside a node that a change in the read inserts. An insertion inside a deleted node keeps its own part, and the deleted node's part still holds the inserted text. Property changes with the same `before` and the same `after` read as one part with no location, so two removals that name no property read as one part. An edit beside the card can change which of its parts touch while its revision stays the same, so read it again after each document change while the card is open.
 
@@ -274,10 +274,10 @@ Always inspect the result of `decide`:
 
 ### How a change left the review
 
-`read.change(id)` returns `null` once a change is no longer pending, whatever happened to it. Read `outcome(id)` to learn what happened, such as to label a comment thread on a suggestion:
+`read.change(id)` returns `null` once a change is no longer pending, whatever happened to it. Read `outcome(id, incarnation?)` to learn what happened, such as to label a comment thread on a suggestion:
 
 ```tsx
-const outcome = authored.read.outcome(changeId);
+const outcome = authored.read.outcome(changeId, incarnation);
 ```
 
 | Result | Meaning |
@@ -290,7 +290,7 @@ const outcome = authored.read.outcome(changeId);
 
 The read gives the same result in every view, on every peer and after a reload, because it reads the stored document's review marks and records. Writing under a decided ID starts a new change with that ID, and `outcome` reads the verdict on the latest one a reviewer decided. Two reviewers who decide one suggestion both ways before their editors sync leave it `'contested'`. So does a reviewer who rejects a suggestion while its author is still adding to it, then accepts what the author added. A change leaves with no verdict when a decided table or row takes it, when an `edit` view's removal deletes it, or when its author withdraws it. A withdraw can store a reject, and then reads `'rejected'`.
 
-An ID proposed again after its verdict, such as one that a DOCX re-import mints again from Word's revision numbers, reads that earlier verdict once its new change leaves with no verdict.
+An ID proposed again after its verdict, such as one that a DOCX re-import mints again from Word's revision numbers, reads that earlier verdict when queried without `incarnation` once its new change leaves with no verdict. Pass a specific `incarnation` to query that incarnation alone; it returns `'pending'` while active, its verdict once decided, or `null` when that incarnation left without a verdict.
 
 ## Save the document
 
@@ -308,7 +308,7 @@ const restored = createEditor({
 
 Use the same content plugins and schema when loading a revision into a fresh editor. Loading validates the review marks, review records, and document schema before publishing the value. Leave the `authored` node property and the review records to the editor. Local undo starts empty.
 
-If you install [Comments](/docs/comment), keep thread rows in your tables and save `editor.plugin(CommentsPlugin).api.ranges()` atomically with the document and its application revision. In the fresh editor, pass the thread rows and those ranges to `CommentsPlugin.configure({ initialState: { initialComments: { ranges, threads } } })`. Live thread targets contain semantic identities; `attachment(id)` reads their placement. Accepting, rejecting, and undoing a suggestion decision preserve its discussion. Resolving or reopening a thread stays outside document undo.
+If you install [Comments](/docs/comment), keep thread rows in your tables and save `editor.plugin(CommentsPlugin).api.anchors()` atomically with the document and its application revision. In the fresh editor, pass the thread rows and those anchors to `CommentsPlugin.configure({ initialState: { initialComments: { anchors, threads } } })`. Live thread targets contain semantic identities; `attachment(id)` reads their placement. Accepting, rejecting, and undoing a suggestion decision preserve its discussion. Resolving or reopening a thread stays outside document undo.
 
 Historical previews and restores retain current conversations and use only the selected revision's proven targets. See [Comments and versions](/docs/comment#document-history-and-versions).
 
@@ -432,8 +432,9 @@ After `const authored = editor.plugin(AuthoredPlugin)`, use these methods:
 | `authored.read.changes(query?)`            | Read a page of pending changes in document order.                                      |
 | `authored.read.groups({ at })`             | Read summaries of the cards touching a place of the document the view shows.           |
 | `authored.read.groupOf(changeId)`          | Read the card that holds a change, or `null`.                                          |
+| `authored.read.groupMembers(groupId)`      | Read a card's current member IDs and active incarnations without building review parts, or `null`. |
 | `authored.read.groupDetails(changeId, options?)` | Read a card's changes and parts as a review card shows them, or `null`.          |
-| `authored.read.outcome(id)`                | Read whether a change is pending, accepted, rejected or `'contested'`, or `null` when it left with no verdict. |
+| `authored.read.outcome(id, incarnation?)`  | Read whether a change (or specific incarnation) is pending, accepted, rejected or `'contested'`, or `null` when it left with no verdict. |
 | `authored.read.gridLocked(node)`           | Read whether a table waits as a suggested deletion or holds a pending row, column, or format suggestion. |
 | `authored.read.reviewOf(node)`             | Read a stored node's pending marks and the accepted values of the properties they format. |
 | `authored.update.decide(decision)`         | Accept or reject changes, cards, or `{ action, all: true, authorId? }`; an array of decisions decides together. |

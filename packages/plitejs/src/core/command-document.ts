@@ -61,6 +61,8 @@ export type CommandProjectionMap = Readonly<{
     root: string,
     position: number
   ) => Readonly<{ from: number; to: number }> | null;
+  /** Whether any content inserted by the projection overlaps `[from, to)` in `root`. */
+  hasAddedIn: (root: string, from: number, to: number) => boolean;
   /**
    * The change from the stored document to the projected one. Work on it
    * costs the whole document, so each read is counted.
@@ -191,6 +193,28 @@ export const projectionMapOf = (change: DocumentChange): CommandProjectionMap =>
       }
 
       return null;
+    },
+    hasAddedIn: (root: string, from: number, to: number) => {
+      if (change.deleteRoots.has(root) || from >= to) return false;
+
+      const sections =
+        getInternalDocumentRootChange(change, root)?.sections ?? [];
+      let after = 0;
+
+      for (let pair = 0; pair < sections.length; pair += 2) {
+        countCoreWork('sectionsWalked');
+
+        const inserted = sections[pair + 1];
+        const length = inserted < 0 ? sections[pair] : inserted;
+
+        if (inserted > 0 && after < to && from < after + length) {
+          return true;
+        }
+        after += length;
+        if (after >= to) return false;
+      }
+
+      return false;
     },
     change: () => {
       countCoreWork('projectionChanges');

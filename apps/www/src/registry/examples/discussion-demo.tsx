@@ -71,7 +71,6 @@ const threads: CommentThread[] = [
     id: 'discussion1',
     createdAt: '2026-09-09T12:03:00.000Z',
     resolution: null,
-    status: 'published',
     excerpt: 'comments on many text segments',
     userId: 'charlie',
     target: { type: 'range' },
@@ -98,7 +97,6 @@ const threads: CommentThread[] = [
     id: 'discussion2',
     createdAt: '2026-09-09T12:05:00.000Z',
     resolution: null,
-    status: 'published',
     excerpt: 'overlapping',
     userId: 'bob',
     target: { type: 'change', id: 'playground3' },
@@ -185,16 +183,20 @@ const review: EditorDocumentValue = {
 };
 
 const fixture = createEditor({
-  plugins: EditorKit,
+  plugins: [...EditorKit, ...DiscussionKit],
   initialValue: review,
   userId: 'alice',
 });
+const discussion1Anchor = fixture.plugin(CommentsPlugin).api.encodeAnchor({
+  anchor: { path: [1, 6, 0], offset: 0 },
+  focus: { path: [1, 7], offset: ' on many text segments'.length },
+});
+if (!discussion1Anchor) {
+  throw new Error('Failed to encode discussion demo anchor');
+}
 const initialComments: SavedComments = {
   threads,
-  ranges: {
-    discussion1: {
-      anchor: { path: [1, 6, 0], offset: 0 },
-      focus: { path: [1, 7], offset: ' on many text segments'.length },
-    },
+  anchors: {
+    discussion1: discussion1Anchor,
   },
 };

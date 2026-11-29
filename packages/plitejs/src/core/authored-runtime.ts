@@ -5,9 +5,10 @@ import type {
   EditorViewOptions,
   Value,
 } from '../interfaces/editor';
+import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
-import type { Range } from '../interfaces/range';
+import { type Range, RangeApi } from '../interfaces/range';
 import type { DocumentChange } from './change/document-change';
 import { jsonEqual } from './change/json';
 import type { JsonEditorValue } from './change/tokens';
@@ -177,10 +178,40 @@ export type StoredTarget =
   | Readonly<{ kind: 'stored'; target: EditorSelectionTarget }>
   | Readonly<{ kind: 'unmapped' }>;
 
+export type AuthoredChangeBridge = Readonly<{
+  change: (
+    id: string,
+    incarnation?: string
+  ) => Readonly<{
+    id: string;
+    incarnations: readonly string[];
+    ranges: readonly Range[];
+  }> | null;
+  groupMembers: (
+    changeId: string
+  ) => ReadonlyArray<
+    Readonly<{ id: string; incarnations: readonly string[] }>
+  > | null;
+  groupOf: (changeId: string) => Readonly<{ id: string }> | null;
+  outcome: (
+    id: string,
+    incarnation?: string
+  ) => 'accepted' | 'contested' | 'pending' | 'rejected' | null;
+  subscribeChanges: (listener: () => void) => () => void;
+}>;
+
 type AuthoredRuntime = {
   authorOf: (view: Editor) => string | null;
+  changeBridge: (view: Editor) => AuthoredChangeBridge;
   /** Whether any pending authored change touches `path` in `root` as `view` reads it. */
   hasChangesAt: (view: Editor, root: string, path: Path) => boolean;
+  /** Pure preview range lift for a view's current mode or an explicit preview mode. */
+  liftRange: (
+    view: Editor,
+    root: string,
+    range: Range,
+    mode?: 'accepted' | 'proposed'
+  ) => Range | null;
   /** A stored location of `root` as `view` reads it, or null when it reads none of it. */
   mapToView: <T extends AuthoredLocation>(
     view: Editor,
@@ -188,6 +219,12 @@ type AuthoredRuntime = {
     value: T
   ) => T | null;
   onCommit?: (commit: EditorCommit) => void;
+  /** Read a root's projected children directly from the ledger for an explicit preview mode. */
+  readProjectedRoot: (
+    view: Editor,
+    mode: 'accepted' | 'proposed',
+    root: string
+  ) => readonly Descendant[] | null;
   readStored: <T>(view: Editor, read: () => T) => T;
   readView: <T>(view: Editor, read: () => T) => T;
   requestView: (view: Editor, value: AuthoredView) => void;
@@ -246,6 +283,78 @@ export const hasAuthoredChangesAt = (view: Editor, path: Path): boolean => {
 
 export const resolveAuthoredAuthor = (view: Editor): string | null =>
   AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.authorOf(view) ?? null;
+
+/**
+ * Pure range lift from a view's current projection to stored coordinates.
+ * Rejects collapsed, cross-root, built-content, empty-stored, or
+ * non-round-tripping ranges without mutating preview lens state.
+ */
+export const liftAuthoredViewRange = (
+  view: Editor,
+  range: Range
+): Range | null => {
+  const defaultRoot = toInternalRoot(view.read.view.root());
+  const anchorRoot = toInternalRoot(range.anchor.root ?? view.read.view.root());
+  const focusRoot = toInternalRoot(range.focus.root ?? view.read.view.root());
+
+  if (anchorRoot !== focusRoot || RangeApi.isCollapsed(range)) return null;
+
+  const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+  if (!installed) {
+    return view.read.ranges.isEmpty(range) ? null : range;
+  }
+
+  return installed.liftRange(view, defaultRoot, range);
+};
+
+/**
+ * Pure range lift from an explicit authored preview projection (`accepted` or
+ * `proposed`) to stored coordinates, without constructing a child view.
+ */
+export const liftAuthoredRange = (
+  view: Editor,
+  mode: 'accepted' | 'proposed',
+  range: Range
+): Range | null => {
+  const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+  if (!installed) return null;
+
+  return installed.liftRange(
+    view,
+    toInternalRoot(view.read.view.root()),
+    range,
+    mode
+  );
+};
+
+/**
+ * Read a root's projected children directly from the authored ledger for an
+ * explicit preview mode without constructing a child view.
+ */
+export const readAuthoredProjectedRoot = (
+  view: Editor,
+  mode: 'accepted' | 'proposed',
+  root?: string
+): readonly Descendant[] | null => {
+  const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+  if (!installed) return null;
+
+  return installed.readProjectedRoot(
+    view,
+    mode,
+    toInternalRoot(root ?? view.read.view.root())
+  );
+};
+
+/** Optional authored change/group/outcome bridge for packages without a direct authored dependency. */
+export const readAuthoredChangeBridge = (
+  view: Editor
+): AuthoredChangeBridge | null =>
+  AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.changeBridge(view) ??
+  null;
 
 export const readAuthoredView = (view: Editor) =>
   AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.view(view);

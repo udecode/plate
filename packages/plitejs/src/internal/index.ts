@@ -251,6 +251,7 @@ export {
   placeElementAt,
   createDetachedEditorSchema,
   getCompiledEditorSchemaFromApi,
+  withMintingFitDocument,
 } from '../core/editor-schema';
 export type { InternalEditorSchemaApi } from '../core/editor-schema';
 export type { NativeAuthoredDocumentCapability } from '../core/authored-document-capability';
@@ -339,6 +340,7 @@ export {
   readElementPropertyWrites,
   registerEditorTransactionGuard,
   resolveLocationRoot,
+  fingerprintEditorDocumentValue,
   subscribeCaretTarget,
   subscribeEditorViewState,
   subscribeOwnerComposition,
@@ -404,12 +406,19 @@ export {
   getAuthoredUpdateView,
   getAuthoredViewCommit,
   getViewCommitSource,
+  hasAuthoredRuntime,
   isAuthoredFormatOnlyPropertyWrite,
+  liftAuthoredRange,
+  liftAuthoredViewRange,
+  readAuthoredChangeBridge,
+  readAuthoredProjectedRoot,
   readAuthoredViewKey,
   readShownPreview,
   readAuthoredView,
   withStoredAuthoredRead,
+  type AuthoredChangeBridge,
 } from '../core/authored-runtime';
+export { isProposeOnlyView } from '../editor-runtime-view';
 export { projectAuthoredRange } from '../core/project-range';
 export { normalizeSetValues } from '../core/change/transform';
 export {

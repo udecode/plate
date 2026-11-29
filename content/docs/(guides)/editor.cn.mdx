@@ -221,36 +221,24 @@ const liftTitle: DocumentMigration = ({
   版本的协作节点。
 </Callout>
 
-### 迁移评论范围
+### 迁移评论锚点
 
-随版本保存的评论范围指向该版本的文档。把它们作为 `ranges` 传给迁移该文档的同一次调用，
-再把结果的 `ranges` 与 `output` 一起保存。这里的 `readCommentRanges` 读取存储层随文档
-保存的范围：
+随版本保存的评论锚点指向该版本文档中的块与引文。把它们作为 `anchors` 传给迁移该文档的同一次调用，再把结果的 `anchors` 与 `output` 一起保存（迁移会为缺少永久 ID 的块生成永久元素 ID，因此务必同时持久化 `output.document` 与 `anchors`）。这里的 `readCommentAnchors` 读取存储层随文档保存的 `CommentAnchors`：
 
 ```ts
-const { output, ranges } = migrateDocument(await readDocument(id), {
+const { anchors, output } = migrateDocument(await readDocument(id), {
+  anchors: await readCommentAnchors(id),
   migrations: EditorMigrations,
-  ranges: await readCommentRanges(id),
 });
 ```
 
-`ranges` 是以线程 ID 为键的记录。嵌套根（例如白板便签）中的范围在两端都写明该根，页面上的
-范围不写根。每个范围都在自己的根中经过每个步骤和最终 fit 映射，并继续覆盖同样的文字。
-范围覆盖的文字被删除，或某个步骤颠倒了它的两端时，结果为 `null`；保存的条目不是范围、
-写明的根不在文档中、不覆盖任何文字或指向文档之外时也是如此。不要为它保存条目，它的线程加载后
-没有高亮。
+`anchors` 是以线程 ID 为键的记录。传入 `anchors`（`CommentAnchors`）或旧版 `ranges`（来自 `extractLegacyCommentRanges`）二者之一，不能同时传入。每个已解析锚点都在自己的根中经过每个步骤、最终 fit 与 authored 准入修复映射，并返回带有迁移后文档 revision 的新 `CommentAnchor`。结构有效但未命中源文档的锚点会在 `anchors` 中保留；映射后跨度消失或颠倒的条目返回 `null`。只保存非 `null` 条目；没有锚点的线程加载后没有高亮。
 
-改动了文档的步骤，只通过它返回的 `mapRanges` 携带范围。`mapRanges` 按顺序接收仍在映射
-中的范围，并为每个范围返回一个范围或 `null`。步骤移到别的根中的范围，结果为 `null`。改动了文档却没有返回 `mapRanges` 的步骤，
-即使返回了 `mapSelection`，每个范围也都返回 `null`，因此范围不会落到别的块的文字上。原样
-返回文档的步骤保留全部范围。`migrateV54` 会精确映射范围。只改动
-元素属性、每个块和文字都留在原处的步骤，用 `mapRanges: ({ ranges }) => ranges` 保留范围。
+改动了文档的步骤，只通过它返回的 `mapRanges` 携带范围。`mapRanges` 按顺序接收仍在映射中的范围，并为每个范围返回一个范围或 `null`。步骤移到别的根中的范围，结果为 `null`。改动了文档却没有返回 `mapRanges` 的步骤，即使返回了 `mapSelection`，每个范围也都返回 `null`，因此范围不会落到别的块的文字上。原样返回文档的步骤保留全部范围。`migrateV54` 会精确映射范围。只改动元素属性、每个块和文字都留在原处的步骤，用 `mapRanges: ({ ranges }) => ranges` 保留范围。
 
 ### 导入评论标注
 
-加载包含 `comment`、`comment_*`、`comment_draft` 或 `commentTransient` 属性的文档前，运行
-`extractLegacyCommentRanges`。它返回的范围指向清理后的文档，所以把两者传给同一次
-`migrateDocument` 调用：
+加载包含 `comment`、`comment_*`、`comment_draft` 或 `commentTransient` 属性的文档前，运行 `extractLegacyCommentRanges`。它返回的范围指向清理后的文档，所以把两者传给同一次 `migrateDocument` 调用：
 
 ```ts
 import {
@@ -274,14 +262,7 @@ const migrated = migrateDocument(cleanDocument, {
 console.table(report);
 ```
 
-检查每一行报告后，把 `migrated.output` 与 `migrated.ranges` 中非 `null` 的条目一起保存为
-评论范围。每个线程得到一个范围。空文本、void 和行内元素边界不会拆分它；没有该标记的可见
-文字会拆分它，这个线程不会得到范围，并产生一行 `split-group` 报告，按顺序列出每一段的
-范围。要保留这样的线程，在调用 `migrateDocument` 之前为它的 ID 往 `ranges` 里加一个范围，
-例如从第一段的 `anchor` 到最后一段的 `focus`。媒体题注里的评论标记会被移除，并在媒体元素
-的路径上报告。线程的标记报告为 `reason` 是 `caption-text` 的 `invalid-range` 行；格式
-错误、匿名或仅草稿的标记，报告方式与正文中相同。提取器不会编造缺失的线程 ID。请离线运行；
-运行时插件不提供旧格式回退。
+检查每一行报告后，把 `migrated.output` 与 `migrated.anchors` 中非 `null` 的条目一起保存为 `CommentAnchors`。每个线程得到一个锚点。空文本、void 和行内元素边界不会拆分它；没有该标记的可见文字会拆分它，这个线程不会得到范围，并产生一行 `split-group` 报告，按顺序列出每一段的范围。要保留这样的线程，在调用 `migrateDocument` 之前为它的 ID 往 `ranges` 里加一个范围，例如从第一段的 `anchor` 到最后一段的 `focus`。媒体题注里的评论标记会被移除，并在媒体元素的路径上报告。线程的标记报告为 `reason` 是 `caption-text` 的 `invalid-range` 行；格式错误、匿名或仅草稿的标记，报告方式与正文中相同。提取器不会编造缺失的线程 ID。请离线运行；运行时插件不提供旧格式回退。
 
 ### 异步初始值
 

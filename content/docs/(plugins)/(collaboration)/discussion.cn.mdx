@@ -17,12 +17,12 @@ Discussion 是复制的 UI，用于在一个锚定 popover 中打开区块的评
 | 所有者 | 职责 |
 | --- | --- |
 | `platejs/authored` 和 `platejs/authored/react` | 在文档中保存拟议编辑及其身份，输出语义 change 属性，将它们分组为审阅卡片并决定它们，并提供精确 view 激活和卡片 hooks |
-| `platejs/comments` 和 `platejs/comments/react` | 管理评论记录、操作、映射范围、decoration、激活状态和 `useCommentThreadIndex` |
+| `platejs/comments` 和 `platejs/comments/react` | 管理评论记录、引用校验锚点、操作、decoration、激活状态、`resolveCommentChangeTarget` 和 `useCommentThreadIndex` |
 | 复制的 `user-directory` 项 | 提供 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory`，用于显示作者姓名和头像 |
 | 复制的 `suggestion` 项 | 配置 `AuthoredReactPlugin` 的内容属性，并组合 `SuggestionKit` |
 | 复制的 `discussion` 项 | 将 authored change 与可选评论 thread 关联，再渲染区块触发器、卡片和 Floating Discussion |
 
-应用把线程行存于自己的表，随每个文档版本保存 `api.ranges()`，通过 `UserDirectoryProvider` 提供作者资料，并通过 `initialState.mutate` 授权持久化写入。审阅 mark 保存在文档的 node 上，审阅记录保存在 document envelope 中。评论 thread 包含语义目标，通过 `attachment(id)` 读取当前位置；目标也可以是稳定的 authored change ID。
+应用把线程行存于自己的表，随每个文档版本保存 `api.anchors()`，通过 `UserDirectoryProvider` 提供作者资料，并通过 `initialState.mutate` 授权持久化写入。审阅 mark 保存在文档的 node 上，审阅记录保存在 document envelope 中。评论 thread 包含语义目标，通过 `attachment(id)` 读取当前位置；目标也可以是稳定的 authored change ID 与成员化身。
 
 ## 安装
 
@@ -36,13 +36,13 @@ npx shadcn@latest add https://platejs.org/r/discussion.json https://platejs.org/
 
 ## 用法
 
-将应用表中的线程行和随文档版本保存的范围传给 `CommentsPlugin`。`EditorKit` 包含复制的 `SuggestionKit`；较小的 kit 可以显式安装它。
+将应用表中的线程行和随文档版本保存的锚点传给 `CommentsPlugin`。`EditorKit` 包含复制的 `SuggestionKit`；较小的 kit 可以显式安装它。
 
 ```tsx title="components/editor/discussion-editor.tsx" showLineNumbers
 'use client';
 
 import type { InitialValue } from 'platejs';
-import type { CommentRanges, CommentThread } from 'platejs/comments';
+import type { CommentAnchors, CommentThread } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
@@ -58,13 +58,13 @@ import {
 
 export function DiscussionEditor({
   initialValue,
-  ranges,
+  anchors,
   threads,
   users,
   userId,
 }: {
   initialValue: InitialValue;
-  ranges: CommentRanges;
+  anchors: CommentAnchors;
   threads: readonly CommentThread[];
   users: Record<string, UserProfile>;
   userId: string;
@@ -74,7 +74,7 @@ export function DiscussionEditor({
       ...EditorKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
-        initialState: { initialComments: { ranges, threads } },
+        initialState: { initialComments: { anchors, threads } },
       }),
     ],
     initialValue,
@@ -167,9 +167,9 @@ if (result.status === 'applied') {
 
 ## 只读和静态渲染
 
-将 `initialComments` 传给各个新编辑器，范围须与文档值一起保存。只读 React 编辑器使用 `CommentsPlugin`；`EditorStatic` 使用 `BaseCommentsPlugin` 和复制的静态评论样式。每个编辑器绑定自己的附着位置和 suggestion view 状态，本地 undo stack 从空开始。
+将 `initialComments` 传给各个新编辑器，锚点须与文档值一起保存。只读 React 编辑器使用 `CommentsPlugin`；`EditorStatic` 使用 `BaseCommentsPlugin` 和复制的静态评论样式。每个编辑器绑定自己的附着位置和 suggestion view 状态，本地 undo stack 从空开始。
 
-保存时，将 `editor.plugin(CommentsPlugin).api.ranges()` 与 `editor.read.value()` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立范围、自动保存、历史目标关联和异步操作请参阅[评论](/docs/comment)，模式和 authored decision 请参阅[建议](/docs/suggestion)。
+保存时，将 `editor.plugin(CommentsPlugin).api.anchors()` 与 `editor.read.value()` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立锚点、自动保存、远程同步、历史目标关联和异步操作请参阅[评论](/cn/docs/comment#保存和加载)，模式和 authored decision 请参阅[建议](/cn/docs/suggestion)。
 
 ## API 参考
 

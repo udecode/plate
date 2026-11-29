@@ -346,6 +346,31 @@ export class RunPlaces {
     return null;
   }
 
+  /** Whether any inserted content in this run overlaps output interval `[from, to)`. */
+  hasAddedIn(from: number, to: number) {
+    const { alignment } = this;
+
+    if (!alignment || from >= to) return false;
+
+    let after = 0;
+
+    for (let pair = 0; pair < alignment.sections.length; pair += 2) {
+      countCoreWork('sectionsWalked');
+
+      const inserted = getDefined(alignment.sections[pair + 1]);
+      const length =
+        inserted < 0 ? getDefined(alignment.sections[pair]) : inserted;
+
+      if (inserted > 0 && after < to && from < after + length) {
+        return true;
+      }
+      after += length;
+      if (after >= to) return false;
+    }
+
+    return false;
+  }
+
   /** Whether the output removes content right after the run's stored start. */
   deletesAtStart() {
     const { alignment } = this;
@@ -673,6 +698,7 @@ type ListPlaces = Readonly<{
   added(position: number): Readonly<{ from: number; to: number }> | null;
   breaks(from: number, to: number): readonly ProjectionBreak[];
   dissolves(position: number): boolean;
+  hasAddedIn(from: number, to: number): boolean;
   hides(position: number): boolean;
   alignedIn(from: number, to: number): boolean;
   readers(low: number, high: number): readonly [number, number];
@@ -735,6 +761,13 @@ export class ContainerPlaces {
     const span = this.list.added(position - 1);
 
     return span ? { from: span.from + 1, to: span.to + 1 } : null;
+  }
+
+  hasAddedIn(from: number, to: number) {
+    const innerFrom = Math.max(0, from - 1);
+    const innerTo = Math.min(this.outputLength - 2, to - 1);
+
+    return innerFrom < innerTo && this.list.hasAddedIn(innerFrom, innerTo);
   }
 
   deletesAtStart() {

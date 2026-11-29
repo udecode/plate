@@ -2,6 +2,31 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-29-comments-v2-anchors-and-sync",
+      "href": "/registry/changelog/2026-11-29-comments-v2-anchors-and-sync.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Adopt quote-verified CommentAnchors, read-only commenting, incarnation-aware suggestion threads, and direct abortable AI comments",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "comment",
+        "comment-toolbar-button",
+        "discussion",
+        "export-toolbar-button",
+        "import-toolbar-button",
+        "use-chat"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-ai-safe-locked-clauses",
       "href": "/registry/changelog/2026-11-28-ai-safe-locked-clauses.json",
       "status": "draft",

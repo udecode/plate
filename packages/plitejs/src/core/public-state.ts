@@ -5382,7 +5382,7 @@ export const didCommitChangePersistedValue = (
 
 const DOCUMENT_REVISIONS = new WeakMap<object, string>();
 
-const fingerprintEditorDocumentValue = (
+export const fingerprintEditorDocumentValue = (
   value: Readonly<{
     children: readonly unknown[];
     meta?: Readonly<Record<string, unknown>>;

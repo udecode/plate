@@ -17,11 +17,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { type DecorationAttributes, type Value, NodeApi } from 'platejs';
-import type {
-  CommentMessage,
-  CommentMutationResult,
-  CommentThread,
-} from 'platejs/comments';
+import type { CommentMessage, CommentMutationResult } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -398,11 +394,7 @@ export function CommentThreadCard({
   if (!thread) return null;
 
   return (
-    <article
-      className="relative"
-      data-comment-thread={id}
-      data-status={thread.status}
-    >
+    <article className="relative" data-comment-thread={id}>
       {thread.messages.map((message, index) => (
         <CommentMessageRow
           canResolve={
@@ -436,7 +428,6 @@ export function CommentThreadCard({
           }
           resolved={thread.resolution !== null}
           showExcerpt={thread.target.type === 'range' && index === 0}
-          status={thread.status}
           threadLength={thread.messages.length}
         />
       ))}
@@ -474,7 +465,6 @@ function CommentMessageRow({
   interactionBlocked,
   resolved,
   showExcerpt,
-  status,
   threadLength,
 }: {
   canResolve: boolean;
@@ -491,7 +481,6 @@ function CommentMessageRow({
   onInteractionChange: (key: string, blocked: boolean) => void;
   resolved: boolean;
   showExcerpt: boolean;
-  status: CommentThread['status'];
   threadLength: number;
 }) {
   const { api: comments } = useEditor().plugin(CommentsPlugin);
@@ -544,9 +533,6 @@ function CommentMessageRow({
           </span>
           {message.editedAt && <span>(edited)</span>}
           {resolved && index === 0 && <span className="ms-1">Resolved</span>}
-          {status === 'draft' && index === 0 && (
-            <span className="ms-1">AI draft</span>
-          )}
         </div>
 
         {(mine || canResolve) && !editing && (

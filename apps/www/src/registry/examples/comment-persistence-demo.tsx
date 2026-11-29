@@ -2,7 +2,7 @@
 
 import type { InitialValue } from 'platejs';
 import type {
-  CommentRanges,
+  CommentAnchors,
   CommentsPluginState,
   CommentThread,
   SavedComments,
@@ -32,7 +32,7 @@ import {
 } from '@/registry/examples/values/comment-value';
 
 type Revision = {
-  commentRanges: CommentRanges;
+  commentAnchors: CommentAnchors;
   document: InitialValue;
 };
 
@@ -41,7 +41,7 @@ const initial = createCommentSnapshot();
 export default function CommentPersistenceDemo() {
   const [saved, setSaved] = React.useState<Revision | null>(null);
   const [loaded, setLoaded] = React.useState<Revision>({
-    commentRanges: initial.comments.ranges,
+    commentAnchors: initial.comments.anchors,
     document: initial.document,
   });
   const [preview, setPreview] = React.useState<{
@@ -90,7 +90,7 @@ export default function CommentPersistenceDemo() {
         CommentsPlugin.configure({
           initialState: {
             initialComments: {
-              ranges: loaded.commentRanges,
+              anchors: loaded.commentAnchors,
               threads: persistence.threads(),
             },
             mutate: persistence.mutate,
@@ -112,12 +112,12 @@ export default function CommentPersistenceDemo() {
               onClick={() => {
                 setSaved(
                   structuredClone({
-                    commentRanges: editor.plugin(CommentsPlugin).api.ranges(),
+                    commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
                     document: editor.read.value(),
                   })
                 );
                 setStatus(
-                  'Saved the document and its comment ranges in memory.'
+                  'Saved the document and its comment anchors in memory.'
                 );
               }}
               size="sm"
@@ -147,7 +147,7 @@ export default function CommentPersistenceDemo() {
                 setPreview(
                   structuredClone({
                     comments: {
-                      ranges: saved.commentRanges,
+                      anchors: saved.commentAnchors,
                       threads: persistence.threads(),
                     },
                     document: saved.document,

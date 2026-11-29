@@ -130,7 +130,7 @@ For each contiguous run of marked lines (plus one surrounding line on each side)
 
 ### Unified document and comment persistence
 
-Ink marks, saved copies, and digitized records live inside the Plate document value's record store. When your app supports handwritten comments or AI answers, persist the Plate document value and `CommentsPlugin` state (`{ document, comments: { ranges, threads } }`) atomically together so reloading never produces a comment without its digitized ink record or vice versa.
+Ink marks, saved copies, and digitized records live inside the Plate document value's record store. When your app supports handwritten comments or AI answers, persist the Plate document value and `CommentsPlugin` state (`{ document, comments: { anchors, threads } }`) atomically together so reloading never produces a comment without its digitized ink record or vice versa.
 
 ### Older beta peers
 

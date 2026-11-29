@@ -38,6 +38,13 @@ export const incarnationOf = ({
 }: Pick<MarkBase, 'at' | 'change' | 'inc'>) =>
   JSON.stringify(inc === undefined ? [change, at] : [change, inc]);
 
+/** Opaque per-change incarnation token safe for external persistence and APIs. */
+export const incarnationTokenOf = ({
+  at,
+  inc,
+}: Pick<MarkBase, 'at' | 'inc'>): string =>
+  inc === undefined ? `at:${at}` : `inc:${inc}`;
+
 export const linkOf = (
   join: Pick<MarkBase, 'at' | 'change' | 'inc'> & Readonly<{ key?: string }>
 ) =>

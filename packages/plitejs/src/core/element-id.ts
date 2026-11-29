@@ -8,7 +8,12 @@ import {
 } from './change/tokens';
 import type { DocumentAdmission } from './document-admission';
 import { withPropertyDraws } from './editor-schema';
-import { canonicalRecordJson } from './record-store';
+import {
+  canonicalRecordJson,
+  getValueRecords,
+  hasValueRecords,
+  showValueRecords,
+} from './record-store';
 import { assertValidElementId } from './reserved-element-id';
 import {
   type CompiledEditorSchema,
@@ -50,12 +55,30 @@ const withIdAt = (
   return { ...node, children };
 };
 
+const isFillElementId = (id: string) => /^fill\.\d+$/.test(id);
+
+export type ElementIdLoadMode = 'fill' | 'mint';
+
 export const loadElementIds = (
   schema: CompiledEditorSchema,
   incoming: EditorDocumentValue,
-  admission: DocumentAdmission | null
+  admission: DocumentAdmission | null,
+  options?: Readonly<{
+    mode?: ElementIdLoadMode;
+    nextId?: () => string | undefined;
+  }>
 ) => {
+  const mode = options?.mode ?? 'fill';
   const { descriptor } = getDefined(uniquePropertiesOf(schema).get('id'));
+  const nextId =
+    options?.nextId ??
+    (mode === 'mint'
+      ? () => {
+          const generated = descriptor.generate?.();
+
+          return typeof generated === 'string' ? generated : undefined;
+        }
+      : undefined);
   const reserved = new Set<string>();
   const standIns = new Set<string>();
   const sparesOf = (document: EditorDocumentValue) =>
@@ -108,7 +131,11 @@ export const loadElementIds = (
 
         if (id === undefined) return true;
         assertValidElementId(id, idAt(node, root, path));
-        if (!standIns.has(id) && !holders?.has(id)) {
+        if (
+          !standIns.has(id) &&
+          !holders?.has(id) &&
+          !(mode === 'mint' && isFillElementId(id))
+        ) {
           holders?.add(id);
           reserved.add(id);
 
@@ -118,6 +145,21 @@ export const loadElementIds = (
         return true;
       };
       const fillId = () => {
+        if (mode === 'mint' && nextId) {
+          let value = nextId();
+
+          while (value === undefined || reserved.has(value)) {
+            const candidate = nextId();
+
+            if (candidate === undefined) break;
+            value = candidate;
+          }
+          if (value !== undefined && !reserved.has(value)) {
+            reserved.add(value);
+
+            return value;
+          }
+        }
         while (reserved.has(`fill.${next}`)) next += 1;
         const value = `fill.${next}`;
 
@@ -126,40 +168,73 @@ export const loadElementIds = (
 
         return value;
       };
-      const lacking: Array<{ path: readonly number[]; root: string }> = [];
+      const lacking: Array<{
+        oldId: string | undefined;
+        path: readonly number[];
+        root: string;
+      }> = [];
       const spares = sparesOf(document);
       const sharedIds = spares?.sharedIds;
-      const hidden: Array<{ line: number; path: readonly number[] }> = [];
+      const hidden: Array<{
+        line: number;
+        oldId: string | undefined;
+        path: readonly number[];
+        shared: boolean;
+      }> = [];
 
       visitRootElements(document, (node, root, path) => {
-        if (lacks(node, held, root, path)) lacking.push({ path, root });
+        if (lacks(node, held, root, path)) {
+          lacking.push({ oldId: storedElementIdOf(node), path, root });
+        }
       });
       spares?.lines.forEach(({ built, node }, line) =>
         visitElements([node], (element, path) => {
           const elementId = storedElementIdOf(element);
-          const holders = built
-            ? null
-            : elementId !== undefined && sharedIds?.has(elementId)
-              ? spareHeld
-              : held;
+          const shared = Boolean(
+            !built && elementId !== undefined && sharedIds?.has(elementId)
+          );
+          const holders = built ? null : shared ? spareHeld : held;
 
           if (lacks(element, holders, null, path)) {
-            hidden.push({ line, path });
+            hidden.push({ line, oldId: elementId, path, shared });
           }
         })
       );
 
-      const renames = lacking.map((place) => ({ ...place, value: fillId() }));
+      const mintedShared = new Map<string, string>();
+      const renames = lacking.map(({ oldId, path, root }) => {
+        const value = fillId();
+
+        if (
+          mode === 'mint' &&
+          oldId !== undefined &&
+          sharedIds?.has(oldId) &&
+          isFillElementId(oldId) &&
+          !mintedShared.has(oldId)
+        ) {
+          mintedShared.set(oldId, value);
+        }
+
+        return { path, root, value };
+      });
+      const usedShared = new Set<string>();
       const spareRepair =
         hidden.length > 0
           ? (() => {
               const lines = getDefined(spares).lines.map(({ node }) => node);
 
-              for (const { line, path } of hidden) {
+              for (const { line, oldId, path, shared } of hidden) {
+                const sharedValue =
+                  shared && oldId !== undefined && !usedShared.has(oldId)
+                    ? mintedShared.get(oldId)
+                    : undefined;
+                if (sharedValue !== undefined && oldId !== undefined) {
+                  usedShared.add(oldId);
+                }
                 lines[line] = withIdAt(
                   getDefined(lines[line]),
                   path.slice(1),
-                  fillId()
+                  sharedValue ?? fillId()
                 );
               }
 
@@ -198,6 +273,20 @@ export const loadElementIds = (
         repaired = {
           change: repaired ? repaired.change.compose(change) : change,
           value: change.apply(spared),
+        };
+      }
+
+      if (
+        repaired &&
+        hasValueRecords(repaired.value) &&
+        repaired.value.records === undefined
+      ) {
+        repaired = {
+          change: repaired.change,
+          value: showValueRecords(
+            { ...repaired.value },
+            getValueRecords(repaired.value)
+          ),
         };
       }
 

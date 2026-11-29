@@ -5,6 +5,7 @@ export {
   type AuthoredChange,
   type AuthoredChangeDetails,
   type AuthoredChangeGroup,
+  type AuthoredChangeMember,
   type AuthoredChangesDelta,
   type AuthoredChangeKind,
   type AuthoredChangePart,

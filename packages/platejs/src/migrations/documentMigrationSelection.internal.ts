@@ -113,33 +113,54 @@ export const mapDetachedStepSelection = (
   );
 };
 
-const rangeText = (children: readonly Descendant[], range: Range) => {
+const rangeCoversContent = (
+  children: readonly Descendant[],
+  range: Range,
+  schema?: Pick<InternalEditorSchemaApi, 'isVoid'>
+): boolean => {
   const [start, end] = RangeApi.edges(range);
-  let text = '';
+  let covered = false;
   const visit = (nodes: readonly Descendant[], parent: readonly number[]) => {
+    if (covered) return;
     const first = PathApi.isCommon(parent, start.path)
       ? (start.path[parent.length] ?? 0)
       : 0;
 
     for (let index = first; index < nodes.length; index += 1) {
+      if (covered) return;
       const node = nodes[index];
       const path = [...parent, index];
 
       if (PathApi.isAfter(path, end.path)) return;
       if (ElementApi.isElement(node)) {
+        if (
+          schema?.isVoid(node) &&
+          !PathApi.isAncestor(path, start.path) &&
+          !PathApi.isAncestor(path, end.path) &&
+          !PathApi.equals(path, start.path) &&
+          !PathApi.equals(path, end.path)
+        ) {
+          covered = true;
+          return;
+        }
         visit(node.children, path);
       } else if (TextApi.isText(node)) {
-        text += node.text.slice(
-          PathApi.equals(path, start.path) ? start.offset : 0,
-          PathApi.equals(path, end.path) ? end.offset : node.text.length
-        );
+        const from = PathApi.equals(path, start.path) ? start.offset : 0;
+        const to = PathApi.equals(path, end.path)
+          ? end.offset
+          : node.text.length;
+
+        if (to > from) {
+          covered = true;
+          return;
+        }
       }
     }
   };
 
   visit(children, []);
 
-  return text;
+  return covered;
 };
 
 const isTextPoint = (children: readonly Descendant[], point: Point) => {
@@ -186,18 +207,22 @@ const rootHolding = (document: EditorDocumentValue, range: Range) => {
 
 export const savedRangeOrNull = (
   value: unknown,
-  document: EditorDocumentValue
+  document: EditorDocumentValue,
+  schema?: Pick<InternalEditorSchemaApi, 'isVoid'>
 ): Range | null => {
   const range = readDocumentRange(value, 'saved');
   const children = range && rootHolding(document, range);
 
-  return range && children && rangeText(children, range) !== '' ? range : null;
+  return range && children && rangeCoversContent(children, range, schema)
+    ? range
+    : null;
 };
 
 export const readCoveringRange = (
   value: unknown,
   document: EditorDocumentValue,
-  label: string
+  label: string,
+  schema?: Pick<InternalEditorSchemaApi, 'isVoid'>
 ): Range | null => {
   const range = readRange(value, label);
 
@@ -210,7 +235,7 @@ export const readCoveringRange = (
     );
   }
 
-  return rangeText(children, range) === '' ? null : range;
+  return rangeCoversContent(children, range, schema) ? range : null;
 };
 
 export const uncrossedRange = (source: Range, range: Range | null) =>
@@ -219,6 +244,42 @@ export const uncrossedRange = (source: Range, range: Range | null) =>
   SelectionApi.root(range) === SelectionApi.root(source)
     ? range
     : null;
+
+export const mapRangesThroughChange = (
+  schema: InternalEditorSchemaApi,
+  ranges: ReadonlyArray<Range | null>,
+  change: DocumentChange,
+  before: EditorDocumentValue,
+  after: EditorDocumentValue
+): ReadonlyArray<Range | null> => {
+  if (change.empty) return ranges;
+
+  return ranges.map((range) => {
+    if (!range) return null;
+    const mapped = mapDetachedSelectionThroughChange(
+      schema,
+      SelectionApi.text(range),
+      change,
+      before,
+      after,
+      SelectionApi.root(range) ?? 'main',
+      { association: 'backward', preferPositionMapping: true }
+    );
+    const nextRange =
+      mapped && SelectionApi.isText(mapped)
+        ? { anchor: mapped.anchor, focus: mapped.focus }
+        : null;
+    const uncrossed = uncrossedRange(range, nextRange);
+
+    if (!uncrossed) return null;
+
+    const children = rootHolding(after, uncrossed);
+
+    return children && rangeCoversContent(children, uncrossed, schema)
+      ? uncrossed
+      : null;
+  });
+};
 
 export const mapLiveRanges = <T>(
   ranges: ReadonlyArray<Range | null>,
@@ -242,7 +303,8 @@ export const mapStepRanges = (
   ranges: ReadonlyArray<Range | null>,
   mapRanges: DocumentMigrationStepResult['mapRanges'],
   change: () => DocumentChange,
-  after: EditorDocumentValue
+  after: EditorDocumentValue,
+  schema?: Pick<InternalEditorSchemaApi, 'isVoid'>
 ): ReadonlyArray<Range | null> => {
   const live = ranges.flatMap((range) => (range ? [range] : []));
 
@@ -262,7 +324,12 @@ export const mapStepRanges = (
   return mapLiveRanges(ranges, mapped, (range, value) =>
     uncrossedRange(
       range,
-      readCoveringRange(value, after, `Document migration step ${to} range`)
+      readCoveringRange(
+        value,
+        after,
+        `Document migration step ${to} range`,
+        schema
+      )
     )
   );
 };

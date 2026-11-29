@@ -25,10 +25,11 @@ For comments alongside proposed edits, see [Discussion](/docs/discussion).
 - Session undo and redo for successful local thread creation
 - Overlapping threads and comments spanning text segments
 - Document-level discovery for open, resolved, and unavailable conversations
-- Thread rows in your own tables, and plain ranges saved with each document revision
+- Thread rows in your own tables, and quote-verified `CommentAnchor` records saved with each document revision
+- Incremental remote sync via versioned `applyRemote({ upserts, deletes })`
 - App data on threads and messages
 - Comments under another author, such as an AI
-- Read-only review and static highlights
+- Read-only and preview-view commenting plus static highlights
 
 </PackageInfo>
 
@@ -48,13 +49,13 @@ npx shadcn@latest add https://platejs.org/r/basic-blocks.json https://platejs.or
 
 ### Add Kit
 
-Load thread rows from your tables and the ranges saved with the matching document revision:
+Load thread rows from your tables and the anchors saved with the matching document revision:
 
 ```tsx title="components/editor/comments-editor.tsx" showLineNumbers
 "use client";
 
 import type { InitialValue } from "platejs";
-import type { CommentRanges, CommentThread } from "platejs/comments";
+import type { CommentAnchors, CommentThread } from "platejs/comments";
 import { CommentsPlugin } from "platejs/comments/react";
 import { EditorRoot, useCreateEditor } from "platejs/react";
 
@@ -69,9 +70,9 @@ import {
   type UserProfile,
 } from "@/components/editor/user-directory";
 
-export function CommentsEditor({ value, ranges, threads, users, userId }: {
+export function CommentsEditor({ value, anchors, threads, users, userId }: {
   value: InitialValue;
-  ranges: CommentRanges;
+  anchors: CommentAnchors;
   threads: readonly CommentThread[];
   users: Record<string, UserProfile>;
   userId: string;
@@ -82,7 +83,7 @@ export function CommentsEditor({ value, ranges, threads, users, userId }: {
       ...LinkKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
-        initialState: { initialComments: { ranges, threads } },
+        initialState: { initialComments: { anchors, threads } },
       }),
     ],
     initialValue: value,
@@ -105,7 +106,7 @@ export function CommentsEditor({ value, ranges, threads, users, userId }: {
 }
 ```
 
-`initialComments` initializes each editor once. Pass the ranges saved with `value`, never ranges from another revision. Updating initial props does not replace the current records.
+`initialComments` initializes each editor once. Pass the `CommentAnchors` saved with `value` (or from an earlier revision whose blocks carry permanent element IDs and matching quotes). Updating initial props does not replace live records; push live remote updates with `api.applyRemote`.
 
 </Steps>
 
@@ -123,21 +124,21 @@ Drag a commented phrase, or cut it and paste it right away in the same editor, a
 
 ### Save, reload, and retry
 
-Save a snapshot, change the document or add a comment, then reload. The fresh editor loads the saved document and its ranges with the threads in the example's in-memory table, and starts an empty local undo stack. A thread created after the snapshot has no saved range, so it loads as unavailable. Open **All comments** to review resolved or unavailable conversations. The reply form simulates one failed send: the draft stays in place, and sending again adds the reply.
+Save a snapshot, change the document or add a comment, then reload. The fresh editor loads the saved document and its anchors with the threads in the example's in-memory table, and starts an empty local undo stack. A thread created after the snapshot has no saved anchor, so it loads as unavailable. Open **All comments** to review resolved or unavailable conversations. The reply form simulates one failed send: the draft stays in place, and sending again adds the reply.
 
 Choose **Preview saved version with current comments** to open the saved document with current conversations and that revision's targets. Threads created after the snapshot remain in the panel with unavailable targets.
 
 <ComponentPreview name="comment-persistence-demo" height="700px" />
 
-Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `status: 'applied'` as success. Preserve the rich-text input on rejection or an error, and block duplicate submissions while waiting. Configure persistence and authorization through `initialState.mutate`.
+Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `status: 'applied'` as success. Preserve the rich-text input on rejection, abort, or an error, and block duplicate submissions while waiting. Configure persistence and authorization through `initialState.mutate`.
 
 ### Read-only and static
 
-Open **All comments** in the read-only document to read, navigate, and reply. Document read-only prevents range creation and text edits. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. The static snapshot paints the same initial ranges without thread controls.
+Open **All comments** or select text and click **Comment** in a read-only view to read, navigate, create threads, and reply. Document read-only prevents text edits and keeps comment creation out of document undo history. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. The static snapshot paints the same initial anchors without thread controls.
 
 <ComponentPreview name="comment-review-demo" height="720px" />
 
-Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comment permissions remain an application decision; this example permits replies.
+Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comment permissions remain an application decision; this example permits new comments and replies.
 
 For static rendering, configure `BaseCommentsPlugin` with `commentDecorationAttributes` from the copied `comment-static` item, then pass the editor to `EditorStatic`. Install those items when adding a static view:
 
@@ -145,13 +146,13 @@ For static rendering, configure `BaseCommentsPlugin` with `commentDecorationAttr
 npx shadcn@latest add https://platejs.org/r/comment-static.json https://platejs.org/r/editor-static.json
 ```
 
-Each independently loaded editor needs the ranges saved with its document revision. Views of one model share that loaded data. Plain coordinates cannot identify edits that happened in a different document.
+Each independently loaded editor resolves `CommentAnchors` against its document revision. Views of one model share that loaded data. When a saved anchor comes from a different revision, Comments verifies the quote context before reattaching and leaves unmatched anchors unresolved rather than relocating them onto unrelated text.
 
 ## Integration
 
 ### Application data
 
-`CommentThread` contains conversation data and a semantic target: `{ type: 'range' }` or `{ type: 'change', id }`. It never contains a mapped `Range`. Message bodies use Plate `Value`; timestamps use ISO 8601 strings. `resolution` is `null` for an open thread, or `{ resolvedAt: string | null, userId: string | null }` for a resolved thread.
+`CommentThread` contains conversation data, optional monotonic `version?: number`, and a semantic target: `{ type: 'range' }` or `{ type: 'change', id, incarnation?, members? }`. It never contains a mapped `Range`. Message bodies use Plate `Value`; timestamps use ISO 8601 strings. `resolution` is `null` for an open thread, or `{ resolvedAt: string | null, userId: string | null }` for a resolved thread.
 
 Thread records and private anchors belong to the shared editor model. Each view reads its own placement: the same thread can have different ranges, or be unavailable, in different projections without copying its record or anchor.
 
@@ -173,14 +174,14 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 
 | Value | Meaning |
 | --- | --- |
-| `{ type: 'range', status: 'attached', range }` | Current mapped coverage is available |
+| `{ type: 'range', status: 'attached', range, elementId, quote }` | Current mapped coverage, start block ID, and live quote text are available |
 | `{ type: 'range', status: 'unavailable' }` | No range can be shown in this document projection |
-| `{ type: 'change', id }` | Locate the stable change ID through Authored |
+| `{ type: 'change', id, incarnation?, members? }` | Locate the authored change or member list through `resolveCommentChangeTarget` |
 | `null` | No thread exists for that ID |
 
-An unavailable attachment does not prove deletion. It can also mean that a projection hides the target or that a historical revision has no target for the thread. Keep conversation data visible independently of inline placement.
+An unavailable attachment does not prove deletion. It can also mean that a projection hides the target, a historical revision lacks the target, or an anchor is still waiting for collaborative hydration. Keep conversation data visible independently of inline placement.
 
-A thread on a suggestion keeps its `{ type: 'change', id }` target after the change stops being pending. Read `editor.plugin(AuthoredPlugin).read.outcome(id)` to tell whether the change is still pending, was accepted, rejected or both, or left with no verdict, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes.
+A thread on a suggestion keeps its `{ type: 'change', id, incarnation?, members? }` target after the change stops being pending. Call `resolveCommentChangeTarget(editor, target)` from `platejs/comments/react` (or `editor.plugin(AuthoredPlugin).read.outcome(id, incarnation?)`) to read whether the suggestion is `pending`, `accepted`, `rejected`, `contested`, or `deleted`, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes.
 
 A thread can sit in a named root, such as the text of a [board](/docs/board) note. The page's view reads it with the note's root on both points of its range. A note's view reads a thread in any other root, the page's included, as unavailable.
 
@@ -200,7 +201,7 @@ await comments.setData(threadId, { reactions: ["+1"] }, { messageId });
 await comments.setData(threadId, null);
 ```
 
-The `data` passed to `createThread` or `createDraft` belongs to the thread; its first message gets none. `setData` replaces the data of a published thread, or of one message when you pass `messageId`, and `null` removes it. It runs through `mutate` with the operation `'setData'` and stays outside document history. Replies, message edits and resolution keep the data a record already has. A value that is not a JSON object answers `invalid`, and `createDraft` returns `null` for it. A saved row or a record `mutate` returns with `data: null` reads as one without data, such as a nullable JSON column. A saved row whose `data` is any other value that is not a JSON object drops with an `'invalid-thread'` issue.
+The `data` passed to `createThread` belongs to the thread; its first message gets none. `setData` replaces the data of a thread, or of one message when you pass `messageId`, and `null` removes it. It runs through `mutate` with the operation `'setData'` and stays outside document history. Replies, message edits and resolution keep the data a record already has. A value that is not a JSON object answers `invalid`. A saved row or a record `mutate` returns with `data: null` reads as one without data, such as a nullable JSON column. A saved row whose `data` is any other value that is not a JSON object drops with an `'invalid-thread'` issue.
 
 ### Discover conversations
 
@@ -212,13 +213,13 @@ Only the mounted page resolves targets. **Show in document** works only for an a
 
 ### Save and load
 
-Comments keeps each conversation in two parts. The thread row holds what people wrote. Store it in your own tables and change it through `mutate`. The range is where the thread sits in the text, and it changes with the document. Save `api.ranges()` with each document revision:
+Comments keeps each conversation in two parts. The thread row holds what people wrote. Store it in your own tables and change it through `mutate`. The anchor describes where the thread sits using stable block IDs, character offsets, quote text with surrounding context, and the document revision. Save `api.anchors()` alongside the document revision:
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
 
 const revision = {
-  commentRanges: editor.plugin(CommentsPlugin).api.ranges(),
+  commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
   document: editor.read.value(),
   revisionId,
 };
@@ -228,72 +229,77 @@ await repository.put(revision, { ifMatch: previousRevision });
 
 In this example, `repository` is your application's storage adapter. It checks the expected revision before it commits.
 
-`ranges()` returns `CommentRanges`, a record of plain `Range` values keyed by thread ID. It includes published threads, creates and draft publishes still waiting on `mutate`, drafts whose publish threw, and orphans. Other local drafts, ranges that no longer resolve and threads on a suggestion have no entry; a suggestion's thread row keeps the change's ID instead. A thread whose text was deleted reads unavailable but keeps its entry, so text that comes back between its saved points attaches it again. Other content that lands between those points attaches it too. A range matches only the revision it was saved with.
+`anchors()` returns `CommentAnchors`, a record of `CommentAnchor` values keyed by thread ID. It includes live threads, creates still waiting on `mutate`, unresolved anchors awaiting content, and orphans. Threads on a suggestion have no entry; their thread row keeps the change ID and member metadata instead. When a live thread's text is deleted, `anchors()` preserves its last valid anchor so reloading or hydrating does not drop it.
 
-A range in a named root, such as the text of a board note, carries that root on both points. A page range carries none:
+An anchor in a named root, such as a board note, carries `root`. A page anchor omits `root`:
 
 ```ts
-editor.plugin(CommentsPlugin).api.ranges();
+editor.plugin(CommentsPlugin).api.anchors();
 // {
 //   t1: {
-//     anchor: { path: [0, 0], offset: 0 },
-//     focus: { path: [0, 0], offset: 5 },
+//     start: { elementId: "p0", offset: 0 },
+//     end: { elementId: "p0", offset: 5 },
+//     quote: { exact: "Alpha", suffix: " Beta" },
+//     revision: "rev_...",
 //   },
 //   t2: {
-//     anchor: { path: [0, 0, 0], offset: 0, root: "board:demo" },
-//     focus: { path: [0, 0, 0], offset: 4, root: "board:demo" },
+//     root: "board:demo",
+//     start: { elementId: "n0", offset: 0 },
+//     end: { elementId: "n0", offset: 4 },
+//     quote: { exact: "Note" },
+//     revision: "rev_...",
 //   },
 // }
 ```
 
-To load, create a fresh editor from `revision.document` with the same content plugins, and pass `{ threads, ranges: revision.commentRanges }` as `initialComments`, with `threads` read from your table. The pair has the type `SavedComments`.
+To load, create a fresh editor from `revision.document` with the same content plugins, and pass `{ threads, anchors: revision.commentAnchors }` as `initialComments`, with `threads` read from your table. The pair has the type `SavedComments`.
 
-When a schema migration upgrades the document, pass the revision's ranges as `ranges` to the same `migrateDocument` call and save the ranges it returns, as [Migrate comment ranges](/docs/editor#migrate-comment-ranges) shows.
+When loading against a matching revision, Comments resolves anchors by exact block ID and offset. Against a different revision, Comments verifies the quote context before reattaching (falling back from exact offset to the same block, then to a context-verified root search for quotes with at least two meaningful characters). Anchors with ephemeral `fill.*` IDs only reattach on an exact revision match; save permanent element IDs alongside `anchors()` for cross-revision resilience. Structurally valid anchors that do not match the current document remain unresolved and retry lazily when matching block IDs arrive or on document hydration (`replace`, `collaboration`, or `remote-yjs-import`).
+
+When a schema migration upgrades the document, pass the revision's anchors as `anchors` to the same `migrateDocument` call and save `output.document` and `anchors` together, as [Migrate comment anchors](/docs/editor#migrate-comment-anchors) shows.
 
 #### Load issues
 
-Comments admits each row on its own. A malformed or unpublished thread, a duplicate thread ID and a range outside the document each drop alone. `getSnapshot().issues` lists them as `CommentsLoadIssue` values, `{ code, id }`, with one `'orphan-range'` for each current orphan:
+Comments admits each row on its own. A malformed thread, a duplicate thread ID, and an invalid anchor payload each drop alone. `getSnapshot().issues` lists them as `CommentsLoadIssue` values, `{ code, id }`, with one `'orphan-anchor'` for each current orphan:
 
 | `code` | Meaning |
 | --- | --- |
-| `'invalid-thread'` | The thread row was malformed or unpublished and did not load |
+| `'invalid-thread'` | The thread row was malformed and did not load |
 | `'duplicate-thread'` | A second row reused a thread ID; the first row loaded |
-| `'invalid-range'` | The range was malformed, outside the document, across two roots or on a suggestion's thread |
-| `'orphan-range'` | A saved range has no loaded thread; it leaves `issues` when the orphan attaches or is discarded |
+| `'invalid-anchor'` | The anchor was malformed or attached to a suggestion's thread |
+| `'orphan-anchor'` | A saved anchor has no loaded thread; it leaves `issues` when the orphan attaches or is discarded |
 
-A load throws only when `threads` is not an array or `ranges` is not a record. Comments cannot tell a foreign document whose coordinates happen to be valid.
+A load throws only when `threads` is not an array or `anchors` is not a record.
 
-#### Orphan ranges
+#### Orphan anchors
 
-An orphan is a saved range with no loaded thread. It maps with the document, `ranges()` saves it again, and it paints nothing. A thread missing from one load, such as one whose query failed, keeps its range this way, and so does a create whose `mutate` threw. The orphan attaches when its thread loads through `replace` or a committed create.
+An orphan is a saved anchor with no loaded thread. It maps with the document (or waits in unresolved state), `anchors()` saves it again, and it paints nothing. A thread missing from one load, such as one whose query failed, keeps its anchor this way, and so does a create whose `mutate` threw. The orphan attaches when its thread arrives through `applyRemote` or a committed create.
 
-When your server says the thread was rejected or deleted, call `api.discardOrphan(id)`. It returns `'discarded'`, or `'not-orphan'` when the ID holds no orphan. A thrown `mutate` keeps the create's range as an orphan, because the server may have stored the create. The orphan is the create's own range, so an undo that restores its words restores the saved range too. A create that `mutate` rejects drops only the range that attempt added. An orphan an earlier attempt kept stays, so a retry the server rejects because it already stored the thread keeps its range.
-
-A draft whose publish threw keeps its range in `ranges()` while it stays a draft. Discarding a draft whose publish threw, or is still waiting on `mutate`, turns its range into an orphan. If that waiting publish is then rejected, or never reaches `mutate`, the orphan goes, unless an earlier publish of the draft threw. The server may have stored that earlier publish, so its range stays. `createDraft` returns `null` for an ID that holds an orphan, so an ID never has two saved ranges.
+When your server says the thread was rejected or deleted, call `api.discardOrphan(id)`. It returns `'discarded'`, or `'not-orphan'` when the ID holds no orphan. A thrown `mutate` keeps the create's anchor as an orphan, because the server may have stored the create. A create that `mutate` rejects drops only the anchor that attempt added. An orphan an earlier attempt kept stays, so a retry the server rejects because it already stored the thread keeps its anchor.
 
 #### Save on change
 
-Creating a comment changes no document value, so `EditorRoot`'s `onValueChange` alone misses it. An app that autosaves also schedules a save from `api.subscribeRanges(listener)`. The listener runs when a thread gains or loses its saved range or saves a different one, and never for document mapping:
+Creating a comment changes no document value, so `EditorRoot`'s `onValueChange` alone misses it. An app that autosaves also schedules a save from `api.subscribeAnchors(listener)`. The listener runs when a thread gains or loses its saved anchor or saves a different one, and never for document mapping:
 
 ```tsx
 import { CommentsPlugin } from "platejs/comments/react";
 import * as React from "react";
 
 React.useEffect(
-  () => editor.plugin(CommentsPlugin).api.subscribeRanges(scheduleSave),
+  () => editor.plugin(CommentsPlugin).api.subscribeAnchors(scheduleSave),
   [editor, scheduleSave]
 );
 ```
 
 #### Save on unmount
 
-Ranges stay readable in every React layout and passive effect cleanup when the editor unmounts. `ranges()` throws once the editor is destroyed. A queued save that runs after unmount must capture the revision in a cleanup:
+Anchors stay readable in every React layout and passive effect cleanup when the editor unmounts. `anchors()` throws once the editor is destroyed. A queued save that runs after unmount must capture the revision in a cleanup:
 
 ```tsx
 React.useEffect(
   () => () => {
     queueSave({
-      commentRanges: editor.plugin(CommentsPlugin).api.ranges(),
+      commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
       document: editor.read.value(),
     });
   },
@@ -303,42 +309,28 @@ React.useEffect(
 
 `scheduleSave` and `queueSave` are your application's save functions.
 
-For an explicit full-document import, construct the complete replacement editor
-with the imported document and comment threads and ranges before changing the mounted
-editor. Swap the editor instance only after construction succeeds, then merge
-imported author profiles with `useUserDirectory().mergeUsers(importedUsers)`.
-This keeps the previous document, comments, history, drafts and pending work intact
-when preparation fails.
+For an explicit full-document import, construct the complete replacement editor with the imported document, override any pre-configured `initialComments` to `null`, seed imported threads via `applyRemote({ upserts })` using `api.encodeAnchor(range)`, and swap the mounted editor instance only after preparation succeeds. Then merge imported author profiles with `useUserDirectory().mergeUsers(importedUsers)`.
 
 ```ts
 import { createEditor } from 'platejs';
+import { BaseCommentsPlugin } from 'platejs/comments';
 
 const candidate = createEditor({
   initialValue: importedDocument,
   plugins: [
     ...documentPlugins,
-    CommentsPlugin.configure({
+    BaseCommentsPlugin.configure({
       initialState: {
-        initialComments: importedComments,
+        initialComments: null,
       },
     }),
   ],
   userId: editor.userId,
 });
 
+candidate.plugin(BaseCommentsPlugin).api.applyRemote({ upserts });
 setEditor(candidate);
 ```
-
-`replace({ threads, ranges })` admits rows as a load does and stages every
-comment before atomic publication. It releases the prior attachments, clears drafts and the pending
-composer, and fences late mutation results. It does not invoke `mutate` or add
-comment history. Use it to prepare an authoritative snapshot against its
-matching detached document, never to apply one server mutation. Replacing the
-document and comments separately on a mounted editor is not atomic:
-rollback cannot restore cleared document history, comment drafts, pending
-composer state or retired mutation queues. Applications that must preserve the
-editor instance need one owner that can commit or discard all of those runtime
-resources together.
 
 Authored remains optional for ordinary range comments. Ordinary reload starts fresh local undo. `getThreads()` reads the live thread records; your tables keep their durable copy.
 
@@ -347,29 +339,34 @@ Authored remains optional for ordinary range comments. Ordinary reload starts fr
 Configure your application adapter through `CommentsPlugin.configure({ initialState: { mutate } })`. The callback receives a structurally valid `CommentMutationRequest` and returns a `CommentMutationDecision`, synchronously or through a promise:
 
 ```ts showLineNumbers
-import type { Range } from "platejs";
-import type { CommentOperation, CommentThread } from "platejs/comments";
+import type {
+  CommentAnchor,
+  CommentOperation,
+  CommentThread,
+} from "platejs/comments";
 
 export type CommentMutationRequest = Readonly<{
+  actorId: string;
+  anchor?: CommentAnchor;
   mutationId: string;
   operation: CommentOperation;
   previous: CommentThread | null;
   proposed: CommentThread | null;
-  range?: Range;
+  signal?: AbortSignal;
 }>;
 
 export type CommentMutationDecision =
-  | Readonly<{ status: 'commit'; thread: CommentThread | null }>
+  | Readonly<{ status: 'commit'; thread: CommentThread | null; version?: number }>
   | Readonly<{ code?: string; status: 'reject' }>;
 ```
 
-Authenticate the actor, authorize the operation, and persist it in your service before returning `{ status: 'commit', thread }`. Return the canonical approved record, or `thread: null` for deletion. The committed record preserves the proposed thread ID and target identity. Return `{ status: 'reject' }` with an optional `code` to deny a write. A create or draft publish also receives `range`, the range that `ranges()` saves for it. Use `mutationId` for idempotency and enforce cross-client compare-and-swap in your storage layer.
+Authenticate `actorId`, authorize `operation`, and persist it in your service before returning `{ status: 'commit', thread }`. Return the canonical approved record (with optional server-assigned monotonic `version`), or `thread: null` (with optional delete `version`) for deletion. The committed record preserves the proposed thread ID and full target identity. Return `{ status: 'reject' }` with an optional `code` to deny a write. A `createThread` request also receives `anchor`, the durable `CommentAnchor` serialized at submit time so your server can store and broadcast it without a document tree. Pass `signal` through to your transport; if the caller aborts before the server commits, the call resolves `{ status: 'aborted' }` and preserves composer input, whereas a server commit that already succeeded still applies locally without writing to undo history. Use `mutationId` for idempotency and echo correlation in `applyRemote`.
 
-Comments publishes only after commit. Rejection or a thrown error preserves the previous record and composer. Actions are serialized per thread; an editor or thread retired while work is pending can return `stale`. The default adapter commits locally. Hiding controls or setting document `readOnly` does not authorize comment writes.
+Comments publishes only after commit. Rejection, abort, or a thrown error preserves the previous record and composer. Actions are serialized per thread; an editor or thread retired while work is pending can return `stale`. The default adapter commits locally. Hiding controls or setting document `readOnly` does not authorize comment writes.
 
 ### Comment as another author
 
-Comments records each thread, draft, reply and resolution as the author of the editor or view the action runs through. To comment as someone other than the editor's user, such as an AI, run the action through a view that names that author:
+Comments records each thread, reply, edit, and resolution as the author of the editor or view the action runs through. To comment as someone other than the editor's user, such as an AI, run the action through a view that names that author:
 
 ```ts
 import { createEditorView } from "platejs";
@@ -379,55 +376,59 @@ const ai = createEditorView(editor, { authorId: "ai" });
 
 await ai.plugin(CommentsPlugin).api.createThread({
   body,
+  history: "skip",
   target: { range, type: "range" },
 });
 ```
 
-The new thread and its first message record `'ai'` as their `userId`. The editor and views without an `authorId` keep the editor's user. Add the author to `UserDirectoryProvider` so the comment UI shows its name. A view's author is a claim the client makes. `mutate` receives it in the proposed record, so check there that the signed-in user may write as that author.
+The new thread, its first message, and `request.actorId` record `'ai'`. The editor and views without an `authorId` keep the editor's user. Add the author to `UserDirectoryProvider` so the comment UI shows its name. A view's author is a client claim; check `request.actorId` inside `mutate` before persisting.
 
 ### Document history and versions
 
-Successful local thread creation joins the same session undo order as document
-edits. History waits for the configured mutation adapter before moving its
-branch. Undo removes the unchanged one-message thread; redo restores its saved
-target and canonical thread. A reply, edit, resolution, canonical replacement,
-rejected mutation, or storage error blocks that replay and keeps it at the
-history head, so the next document batch is never skipped. A thread created
-through a read-only view joins no undo order, because that view cannot commit.
+Successful local thread creation joins the same session undo order as document edits unless `history: 'skip'` is passed, the view is read-only, or the view uses `writePolicy: 'propose-only'`. History waits for the configured mutation adapter before moving its branch. Undo removes the unchanged one-message thread; redo restores its saved target and canonical thread (forwarding the replaying view's `actorId` to `mutate`). A reply, edit, resolution, rejected mutation, or storage error blocks that replay and keeps it at the history head, so the next document batch is never skipped. When `history: 'skip'` is set on a writable view, `withHistory` still runs inside an unrecorded update; on a read-only view, both history and `withHistory` are skipped.
 
 Resolve and reopen update conversation metadata outside document undo. Replies, message edits, and explicit message or thread deletion also stay outside document history. Undoing a text deletion can restore its highlight, but never recreates an explicitly deleted conversation.
 
-Accepting or rejecting a suggestion is a document action that can be undone. These decisions preserve its discussion, including messages and resolution. A change-targeted thread follows the same Authored change ID when the pending change becomes visible again.
+Accepting or rejecting a suggestion is a document action that can be undone. These decisions preserve its discussion, including messages and resolution. A change-targeted thread follows its authored change ID and recorded member incarnations across splits and verdicts.
 
-For a read-only version preview, load the current thread rows with the ranges saved for that exact document revision. This example reads `currentThreads` from your table:
+For a read-only version preview, load the current thread rows with the anchors saved for that exact document revision. This example reads `currentThreads` from your table:
 
 ```ts
 import type { SavedComments } from "platejs/comments";
 
 const initialComments: SavedComments = {
-  ranges: revision.commentRanges,
+  anchors: revision.commentAnchors,
   threads: currentThreads,
 };
 ```
 
-Open a fresh read-only editor with `revision.document` and this `initialComments`. Newer threads without a saved range are unavailable. A saved range whose thread has since been deleted loads as an orphan and paints nothing. Change targets can be located only when their IDs exist in that revision's Authored document.
+Open a fresh read-only editor with `revision.document` and this `initialComments`. Newer threads without a saved anchor are unavailable. A saved anchor whose thread has since been deleted loads as an orphan and paints nothing. Change targets can be located only when their IDs exist in that revision's Authored document.
 
-Restoring a version creates a new application revision under a document-head check. Keep the current thread rows, load only the selected revision's ranges, and open a fresh editor with empty local history. Local thread-creation undo is session-only and is not restored from saved ranges or `History.toJSON()`. See [History](/docs/history) for local undo.
+Restoring a version creates a new application revision under a document-head check. Keep the current thread rows, load only the selected revision's anchors, and open a fresh editor with empty local history. Local thread-creation undo is session-only and is not restored from saved anchors or `History.toJSON()`. See [History](/docs/history) for local undo.
 
-### Collaboration
+### Remote synchronization
 
-Independent editors can load the same saved revision and bind their own attachments. Real-time remote comment synchronization is not supported by this persistence API. Mutation results provide canonical records to the initiating editor.
+Push live server updates into a mounted editor with `api.applyRemote({ upserts, deletes })`:
 
-Saved range targets cannot be restored against a changed Yjs room baseline. A state vector alone does not map missed edits, and persisted local undo is not supported on Yjs admission. Your application must establish the exact saved baseline before admitting its targets.
+```ts
+comments.applyRemote({
+  upserts: [{ anchor, mutationId, thread }],
+  deletes: [{ id: deletedId, mutationId, version: 4 }],
+});
+```
+
+- **Monotonic versions and tombstones:** Assign an increasing integer `version` per thread on the server. `applyRemote` ignores stale upserts and stale deletes whose `version` is older than local state or a recorded delete tombstone.
+- **Echo reconciliation:** Include the initiating `mutationId` on echoed broadcasts. If the local `mutate` call is still in flight, `applyRemote` buffers the matching echo so local completion applies cleanly without tripping stale checks or breaking undo replay.
+- **Unresolved anchors during hydration:** If an upsert's anchor references blocks that have not yet arrived over Yjs or sync, Comments keeps the raw anchor and attaches it lazily as soon as its block IDs or document hydration arrive.
 
 ### Ownership
 
 | Owner | Responsibility |
 | --- | --- |
-| `platejs/comments` | Own records, actions, subscriptions, and private native range handles |
-| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, and `useCommentThreadIndex` |
+| `platejs/comments` | Own records, quote-verified anchors, versioned `applyRemote`, actions, subscriptions, and private native range handles |
+| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `resolveCommentChangeTarget`, and `useCommentThreadIndex` |
 | Copied `comment`, `comment-toolbar-button`, `user-directory`, and `discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, Floating Discussion, and document-level discovery |
-| Your application | Store thread rows, save ranges with each document revision, supply author profiles to `UserDirectoryProvider`, and authorize mutations |
+| Your application | Store thread rows, save `anchors()` with each document revision, broadcast incremental remote updates, supply author profiles to `UserDirectoryProvider`, and authorize mutations |
 
 Comment messages remain separate from document nodes and marks. A message edit notifies that thread's subscribers without resolving anchors or refreshing editor decorations. Author profiles live in the copied `UserDirectoryProvider` mounted above `EditorRoot`; read them with `useUser(id)` or `useUserDirectory()`, and merge profiles at runtime with `mergeUsers` when `writable` is `true`. Threads, replies and resolutions record the author of the view they run through, else the editor's `userId`, or the local user, `'local'`, when the editor has none.
 
@@ -446,7 +447,7 @@ import { BaseCommentsPlugin } from "platejs/comments";
 const editor = createEditor({
   plugins: [BaseParagraphPlugin, BaseCommentsPlugin.configure({
     initialState: {
-      initialComments: { ranges: revision.commentRanges, threads },
+      initialComments: { anchors: revision.commentAnchors, threads },
     },
   })],
   initialValue: revision.document,
@@ -482,79 +483,99 @@ const migrated = migrateDocument(cleanDocument, {
 console.table(report);
 ```
 
-Review every report row, then save `migrated.output` with the non-null entries of `migrated.ranges` as its `commentRanges`. A thread split by visible text without its mark gets no range and a `split-group` row that lists each part's range. The extractor never invents missing thread IDs. Run the migration offline; the runtime plugin has no legacy fallback. See [Migrate comment ranges](/docs/editor#migrate-comment-ranges).
+Review every report row, then save `migrated.output` together with the non-null entries of `migrated.anchors` as its `CommentAnchors`. A thread split by visible text without its mark gets no range and a `split-group` row that lists each part's range. The extractor never invents missing thread IDs. Run the migration offline; the runtime plugin has no legacy fallback. See [Migrate comment anchors](/docs/editor#migrate-comment-anchors).
 
 ## API Reference
 
 ### Plugins
 
-- `BaseCommentsPlugin` from `platejs/comments` owns headless data and range behavior.
-- `CommentsPlugin` and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions and an area-scoped index of unresolved threads.
+- `BaseCommentsPlugin` from `platejs/comments` owns headless data, quote-verified anchors, and versioned remote reconciliation.
+- `CommentsPlugin`, `useCommentThreadIndex`, and `resolveCommentChangeTarget` from `platejs/comments/react` add React view interactions, an area-scoped thread index, and incarnation-aware suggestion target resolution.
 
-### Data and ranges
+### Data and anchors
 
 | Method | Purpose |
 | --- | --- |
 | `api.getThreads()` | Read immutable semantic thread records |
 | `api.getThread(id)` | Read one stable record, or `undefined` |
-| `api.ranges()` | Read `CommentRanges` to save with this document revision; throws once the editor is destroyed |
-| `api.getSnapshot()` | Read stable thread IDs, visible IDs, draft IDs, pending input, and `issues` |
-| `api.discardOrphan(id)` | Remove a saved range with no loaded thread; return `'discarded'` or `'not-orphan'` |
-| `api.attachment(id)` | Read `CommentAttachment` in the calling view, or `null` when the thread is absent |
+| `api.anchors()` | Read `CommentAnchors` to save with this document revision; throws once the editor is destroyed |
+| `api.encodeAnchor(range)` | Encode a live view range into a durable `CommentAnchor`, or `null` when invalid or empty |
+| `api.applyRemote(update)` | Apply incremental versioned remote `{ upserts, deletes }` with `mutationId` echo reconciliation |
+| `api.getSnapshot()` | Read stable thread IDs, visible IDs, pending input, and `issues` |
+| `api.discardOrphan(id)` | Remove a saved anchor (live or unresolved) with no loaded thread; return `'discarded'` or `'not-orphan'` |
+| `api.attachment(id)` | Read `CommentAttachment` (`{ range, elementId, quote }` when attached) in the calling view, or `null` when the thread is absent |
 | `api.idsAt(location)` | Read unresolved IDs overlapping a location in the calling view, in record order. A location without a root is in the view's root |
 | `api.activeIds()` | Read active unresolved thread IDs owned by the calling view's presentation |
 | `api.setActive(ids)` | Select an ordered group for the calling view's presentation; use `[]` to clear it |
 | `api.subscribeActive(listener)` | Observe active thread ID changes for the calling view's presentation |
-| `api.subscribeSnapshot(listener)` | Observe any change to `getSnapshot()` (threads, visibility, drafts, pending input, or `issues`) |
+| `api.subscribeSnapshot(listener)` | Observe any change to `getSnapshot()` (threads, visibility, pending input, or `issues`) |
 | `api.subscribeAttachments(listener)` | Observe attachment mapping and projection changes in the calling view |
-| `api.subscribeRanges(listener)` | Observe a thread gaining, losing or replacing its saved range |
+| `api.subscribeAnchors(listener)` | Observe a thread gaining, losing, or replacing its saved anchor |
 
 ### Comment actions
 
 | Method | Purpose |
 | --- | --- |
-| `api.begin(range?)` | Capture input in the calling view; a caret expands to its text block |
+| `api.begin(range?)` | Capture input in the calling view (including read-only and preview views); a caret expands to its text block |
 | `api.pendingRange()` | Read the pending input's mapped range in the calling view |
 | `api.cancel()` | Close the pending composer and release its range. A `create` already sent from it still finishes |
-| `api.create(body)` | Publish the pending thread; await `CommentMutationResult<string>` |
-| `api.createThread(input)` | Publish a range or authored-change thread; await `CommentMutationResult<string>` |
-| `api.reply(id, body, options?)` | Append a message to an unresolved thread; `{ data }` sets the new message's app data |
-| `api.edit(id, messageId, body)` | Edit a message under adapter authorization |
-| `api.removeMessage(id, messageId)` | Remove a message; remove its thread when no messages remain |
-| `api.removeThread(id)` | Delete a thread under adapter authorization |
-| `api.setData(id, data, options?)` | Replace a published thread's app data, or a message's with `{ messageId }`; `null` removes it |
-| `api.resolve(id)` | Record canonical resolution actor and time |
-| `api.reopen(id)` | Clear resolution metadata |
-| `api.publishDraft(id)` | Commit a local draft through the mutation adapter |
-| `api.createDraft(input)` | Create a local unpublished draft; synchronously return `string` or `null` |
-| `api.discardDraft(id)` | Remove a local unpublished draft; synchronously return `boolean` |
+| `api.create(body, options?)` | Publish the pending thread (`operation: 'createThread'`); await `CommentMutationResult<string>` |
+| `api.createThread(input)` | Publish a range, element, or authored-change thread; await `CommentMutationResult<string>` |
+| `api.reply(id, body, options?)` | Append a message to an unresolved thread; `{ data, signal }` sets app data and cancellation |
+| `api.edit(id, messageId, body, options?)` | Edit a message under adapter authorization |
+| `api.removeMessage(id, messageId, options?)` | Remove a message; remove its thread when no messages remain |
+| `api.removeThread(id, options?)` | Delete a thread under adapter authorization |
+| `api.setData(id, data, options?)` | Replace a thread's app data, or a message's with `{ messageId }`; `null` removes it |
+| `api.resolve(id, options?)` | Record canonical resolution actor and time |
+| `api.reopen(id, options?)` | Clear resolution metadata |
 
-`createThread` and `createDraft` accept `CreateCommentThreadInput`:
+`createThread` accepts `CreateCommentThreadInput`:
 
 ```ts showLineNumbers
-import type { Range, Value } from "platejs";
-import type { CommentData } from "platejs/comments";
+import type { EditorUpdateTransaction, NamedRootKey, Range, Value } from "platejs";
+import type {
+  CommentChangeMember,
+  CommentData,
+  CommentThread,
+} from "platejs/comments";
 
 export type CreateCommentThreadInput = Readonly<{
   body: Value;
   data?: CommentData;
   excerpt?: string;
+  history?: 'record' | 'skip';
   id?: string;
+  signal?: AbortSignal;
   target:
     | Readonly<{ range: Range; type: 'range' }>
-    | Readonly<{ id: string; type: 'change' }>;
+    | Readonly<{
+        id: string;
+        occurrence?: number;
+        projection?: 'accepted' | 'proposed' | 'stored';
+        quote?: string;
+        root?: NamedRootKey;
+        type: 'element';
+      }>
+    | Readonly<{
+        id: string;
+        incarnation?: string;
+        members?: readonly CommentChangeMember[];
+        type: 'change';
+      }>;
+  withHistory?: (tx: EditorUpdateTransaction, thread: CommentThread) => void;
 }>;
 ```
 
-`CommentData` is a JSON object of `CommentDataValue` values: strings, finite numbers, booleans, `null`, arrays and nested objects. Creation requires a current user and a nonempty body. Range creation requires a noncollapsed range within one root. Comments supplies actors and timestamps, or accepts canonical values from the adapter.
+`CommentData` is a JSON object of `CommentDataValue` values: strings, finite numbers, booleans, `null`, arrays and nested objects. Creation requires a current user and a nonempty body. Range creation requires a noncollapsed range within one root; preview views lift valid spans back to stored coordinates and fail closed on built-only filler spans. Element targets locate a block by `id` (optionally narrowed by `quote`, `occurrence`, `projection`, and `root`) and create a `{ type: 'range' }` thread on it. Comments supplies actors and timestamps, or accepts canonical values from the adapter.
 
-Pass ranges from the calling view to `begin`, `createThread`, and `createDraft`. A range without a root is in that view's root, and the page's view also takes a range that names a note's root, as `ranges()` returns it. Their anchors capture that view's coordinates. Read `pendingRange()` and `attachment(id)` through the view that will consume them rather than reusing coordinates from another projection.
+Pass ranges from the calling view to `begin` and `createThread`. A range without a root is in that view's root, and the page's view also takes a range that names a note's root. Read `pendingRange()` and `attachment(id)` through the view that will consume them rather than reusing coordinates from another projection.
 
-`create` and `createThread` return `Promise<CommentMutationResult<string>>`. All other durable methods return `Promise<CommentMutationResult<undefined>>`. `begin`, `cancel`, `createDraft`, and `discardDraft` stay local.
+`create` and `createThread` return `Promise<CommentMutationResult<string>>`. All other durable methods return `Promise<CommentMutationResult<undefined>>`. `begin` and `cancel` stay local.
 
 ```ts
 export type CommentMutationResult<T = undefined> =
   | Readonly<{ status: 'applied'; value: T }>
+  | Readonly<{ status: 'aborted' }>
   | Readonly<{ status: 'invalid' }>
   | Readonly<{ code?: string; status: 'rejected' }>
   | Readonly<{ status: 'stale' }>;
@@ -570,7 +591,7 @@ if (result.status === "applied") {
 }
 ```
 
-Handle `invalid`, `rejected`, `stale`, and thrown errors without discarding input. The AI integration publishes completed generated comments as ordinary threads without an approval prompt; local draft operations do not require a separate approval step.
+Handle `aborted`, `invalid`, `rejected`, `stale`, and thrown errors without discarding input.
 
 ### Subscriptions
 
@@ -578,9 +599,9 @@ Handle `invalid`, `rejected`, `stale`, and thrown errors without discarding inpu
 
 Use `subscribeAttachments(listener)` through the exact view's API for its placement changes. Decorations read and observe that same view. Switching another view's projection does not switch this subscription's view. Unsubscribing releases the view observation without releasing shared conversation targets.
 
-`subscribeSnapshot(listener)` observes any change to `getSnapshot()`, including thread IDs, visible IDs, draft IDs, pending input, and `issues`. `subscribeActive(listener)` observes changes to the calling view presentation's `activeIds()`. `subscribeRanges` calls its listener when a thread ID enters or leaves `ranges()`, when an ID's saved range is replaced by another, such as a retried create on other words, and when the orphans in `issues` change. A create or draft publish wakes it when submitted, before `mutate` settles; a rejection, a removal, `discardOrphan` and `replace` wake it too. Document mapping never wakes it. Each method returns an unsubscribe function.
+`subscribeSnapshot(listener)` observes any change to `getSnapshot()`, including thread IDs, visible IDs, pending input, and `issues`. `subscribeActive(listener)` observes changes to the calling view presentation's `activeIds()`. `subscribeAnchors` calls its listener when a thread ID enters or leaves `anchors()`, when an ID's saved anchor is replaced by another, and when the orphans in `issues` change. A create wakes it when submitted, before `mutate` settles; a rejection, a removal, `discardOrphan`, and `applyRemote` wake it too. Document mapping never wakes it. Each method returns an unsubscribe function.
 
-A listener runs after its action's outcome is decided, except a `subscribeRanges` listener that a create or draft publish wakes, which runs before `mutate`. The action then checks again: when that listener destroyed the editor or retired the thread, `mutate` is never called and the action answers `stale`, and `request.range` is read after the listener, so an edit it made moves the range with the words. Any listener may throw or call any action. A synchronous throw goes to the editor's `lifecycleErrorSink`, later listeners still run, and the action still answers what landed. A notification means "read again", because a nested action can already have moved past it, so read `getThread`, `getSnapshot` and `attachment` for current state. An attachment or decoration listener that a Comments action wakes runs once every view has refreshed, so each view gives it the same locations. A listener added during a notification first runs on the next one, and a listener removed during it is skipped.
+A listener runs after its action's outcome is decided, except a `subscribeAnchors` listener that a create wakes, which runs before `mutate`. The action then checks again: when that listener destroyed the editor or retired the thread, `mutate` is never called and the action answers `stale`, and `request.anchor` is serialized after the listener so an edit it made updates the anchor with the words. Any listener may throw or call any action. A synchronous throw goes to the editor's `lifecycleErrorSink`, later listeners still run, and the action still answers what landed. A notification means "read again", because a nested action can already have moved past it, so read `getThread`, `getSnapshot`, and `attachment` for current state. An attachment or decoration listener that a Comments action wakes runs once every view has refreshed, so each view gives it the same locations. A listener added during a notification first runs on the next one, and a listener removed during it is skipped.
 
 ### Copied UI
 

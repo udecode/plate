@@ -53,7 +53,13 @@ import { completeContent } from './content-completion';
 import { ContentSlice as ContentSliceValue } from './content-slice';
 import { getPropertyDefault } from './default-storage';
 import {
+  type DocumentAdmission,
+  documentAdmissionPoint,
+  onlyDocumentAdmission,
+} from './document-admission';
+import {
   createCompiledDocumentFitterDelegate,
+  type FitDocumentOptions,
   type FitDocumentPositions,
   type FittedDocumentPositions,
 } from './document-fit';
@@ -81,7 +87,11 @@ import {
   type ElementOwnedRootIndex,
   type ElementOwnedRootIssue,
 } from './element-owned-root-index';
-import { getPluginRegistry, type PluginRegistry } from './plugin-registry';
+import {
+  getRegistryContributions,
+  getPluginRegistry,
+  type PluginRegistry,
+} from './plugin-registry';
 import { profileCoreDuration } from './profiling';
 import { matchesPropertyScalarKind } from './property-kind';
 import { verdictOf } from './property-validity';
@@ -388,13 +398,18 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
       document: EditorDocumentValue<V>;
       selection: NonNullable<Selection>;
     }>;
+    fitDocument: <TValue extends Value>(
+      value: EditorDocumentValue<TValue>,
+      options?: FitDocumentOptions
+    ) => EditorDocumentValue<V>;
     fitDocumentAndMapPositions: <TValue extends Value>(
       value: EditorDocumentValue<TValue>,
       options: FitDocumentPositions
     ) => FittedDocumentPositions<V>;
     /** Fit an external document and retain its committed semantic repairs. */
     fitDocumentWithReport: <TValue extends Value>(
-      value: EditorDocumentValue<TValue>
+      value: EditorDocumentValue<TValue>,
+      options?: FitDocumentOptions
     ) => EditorSchemaFitReport<V>;
     /** Validate one detached slice without applying destination grammar. */
     assertContentSliceForSchema: (
@@ -1183,6 +1198,36 @@ export const getInternalEditorSchemaFromApi = (
 export const getRepresentationEditorFromApi = (
   schemaApi: EditorStateSchemaApi
 ) => getDefined(REPRESENTATION_EDITOR_BY_API.get(schemaApi));
+
+/**
+ * Return a schema API view whose `fitDocument` always mints permanent element
+ * IDs while preserving every internal capability and WeakMap registration.
+ *
+ * @internal
+ */
+export const withMintingFitDocument = <V extends Value = Value>(
+  schemaApi: InternalEditorSchemaApi<V>
+): InternalEditorSchemaApi<V> => {
+  const wrapped = Object.freeze(
+    Object.create(schemaApi, {
+      fitDocument: {
+        configurable: false,
+        enumerable: true,
+        value: (input: EditorDocumentValue<V>) =>
+          schemaApi.fitDocument(input, { elementIds: 'mint' }),
+      },
+    })
+  ) as InternalEditorSchemaApi<V>;
+  const compiled = COMPILED_SCHEMA_BY_API.get(schemaApi);
+  const internal = INTERNAL_BY_API.get(schemaApi);
+  const representation = REPRESENTATION_EDITOR_BY_API.get(schemaApi);
+
+  if (compiled) COMPILED_SCHEMA_BY_API.set(wrapped, compiled);
+  if (internal) INTERNAL_BY_API.set(wrapped, internal);
+  if (representation) REPRESENTATION_EDITOR_BY_API.set(wrapped, representation);
+
+  return wrapped;
+};
 
 /** @internal */
 export const placeElementAt = (
@@ -3157,11 +3202,20 @@ export const createEditorSchema = <V extends Value = Value>(
     getVocabulary,
     indexConstructedRoot,
     isSetValuedProperty,
-    loadElementIds: (incoming) => {
+    loadElementIds: (incoming, mode = 'fill') => {
       const compiled = getDeclarativeSchema();
+      const registry = getRegistry();
+      const admission = registry?.contributions
+        ? onlyDocumentAdmission(
+            getRegistryContributions(registry, documentAdmissionPoint)
+          )
+        : (DETACHED_ADMISSIONS.get(registry) ?? null);
 
       return compiled?.reservedElementId && draws === null
-        ? loadElementIds(compiled, incoming, null)
+        ? loadElementIds(compiled, incoming, admission, {
+            mode,
+            nextId: generateReservedElementId,
+          })
         : null;
     },
     observeRootCanonicalization,
@@ -6560,15 +6614,22 @@ export const createEditorSchema = <V extends Value = Value>(
   return api;
 };
 
+const DETACHED_ADMISSIONS = new WeakMap<object, DocumentAdmission>();
+
 /** Create immutable schema authority that cannot read or retain a live editor. @internal */
 export const createDetachedEditorSchema = <V extends Value = Value>(
   schema: CompiledEditorSchema,
-  document?: EditorDocumentValue<V>
+  document?: EditorDocumentValue<V>,
+  admission?: DocumentAdmission | null
 ): InternalEditorSchemaApi<V> => {
   const registry = {
     schemaContributions: { compiled: schema },
     schemaRevision: schema.revision,
   } as PluginRegistry<any>;
+
+  if (admission) {
+    DETACHED_ADMISSIONS.set(registry, admission);
+  }
 
   return createEditorSchema<V>(
     () => {

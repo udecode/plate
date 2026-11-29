@@ -130,7 +130,7 @@ export function InkEditor() {
 
 ### 文档与评论联合持久化
 
-墨迹、保存的块副本和已数字化记录都保存在 Plate 文档值的记录存储中。若应用支持手写评论或 AI 回答，请将 Plate 文档值与 `CommentsPlugin` 状态（`{ document, comments: { ranges, threads } }`）一起原子化保存，避免刷新后出现评论与墨迹数字化状态不一致的情况。
+墨迹、保存的块副本和已数字化记录都保存在 Plate 文档值的记录存储中。若应用支持手写评论或 AI 回答，请将 Plate 文档值与 `CommentsPlugin` 状态（`{ document, comments: { anchors, threads } }`）一起原子化保存，避免刷新后出现评论与墨迹数字化状态不一致的情况。
 
 ### 旧版 beta 协作者
 

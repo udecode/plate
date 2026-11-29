@@ -2,15 +2,18 @@
 
 import { cn } from 'cn';
 import { MessageSquareTextIcon, MessagesSquareIcon } from 'lucide-react';
-import { createEditorView, getEditorRuntimeOwner, type Range } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { CommentsPlugin } from 'platejs/comments/react';
 import {
-  type Editor,
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
-} from 'platejs/react';
+  createEditorView,
+  getEditorRuntimeOwner,
+  type Range,
+  type Value,
+} from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import {
+  CommentsPlugin,
+  resolveCommentChangeTarget,
+} from 'platejs/comments/react';
+import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -65,15 +68,18 @@ const readCommentTarget = (
       : { status: 'unavailable' };
   }
   if (attachment?.type === 'change') {
-    const authored = editor.plugin(AuthoredPlugin);
-    if (!authored.installed) return { status: 'unavailable' };
-    const outcome = authored.read.outcome(attachment.id);
-    if (outcome !== 'pending') return { status: outcome ?? 'deleted' };
-    if (previewing) return { status: 'unavailable' };
-    const range = authored.read.change(attachment.id)?.ranges[0];
-    return range
-      ? { range, status: 'attached', type: 'change' }
-      : { status: 'unavailable' };
+    if (!editor.plugin(AuthoredPlugin).installed) {
+      return { status: 'unavailable' };
+    }
+    const resolved = resolveCommentChangeTarget(editor, attachment);
+    if (resolved.status === 'pending') {
+      if (previewing) return { status: 'unavailable' };
+      const range = resolved.ranges[0];
+      return range
+        ? { range, status: 'attached', type: 'change' }
+        : { status: 'unavailable' };
+    }
+    return { status: resolved.status };
   }
   return { status: 'unavailable' };
 };
@@ -81,13 +87,27 @@ const readCommentTarget = (
 const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
   if (target.status !== 'attached') return undefined;
   if (target.type === 'change') return target.range;
-  return editor.plugin(CommentsPlugin).api.ranges()[id];
+  const owner = getEditorRuntimeOwner(editor) as Editor;
+  const authored = owner.plugin(AuthoredPlugin);
+  const storedView =
+    authored.installed && authored.read.view().preview !== undefined
+      ? createEditorView(
+          owner as Editor<Value, readonly [typeof AuthoredPlugin]>,
+          {
+            authored: { intent: 'edit' },
+            readOnly: true,
+          }
+        )
+      : owner;
+  const attachment = storedView.plugin(CommentsPlugin).api.attachment(id);
+  return attachment?.type === 'range' && attachment.status === 'attached'
+    ? attachment.range
+    : undefined;
 };
 
 export function CommentToolbarButton() {
   const editor = useEditor();
   const comments = editor.plugin(CommentsPlugin);
-  const readOnly = useEditorReadOnly();
   const hasSelection = useEditorSelector(
     (innerEditor) => innerEditor.read.selection() !== null,
     { dependsOn: 'selection' }
@@ -97,7 +117,7 @@ export function CommentToolbarButton() {
 
   return (
     <ToolbarButton
-      disabled={readOnly || !hasSelection}
+      disabled={!hasSelection}
       onClick={() => comments.api.begin()}
       data-editor-prevent-overlay
       tooltip="Comment"
@@ -235,7 +255,7 @@ function AllCommentsDialog({
       .threadIds.toReversed()
       .filter((id) => {
         const thread = comments.getThread(id);
-        if (!thread || thread.status !== 'published') return false;
+        if (!thread) return false;
         if (filter === 'open') return thread.resolution === null;
         if (filter === 'resolved') return thread.resolution !== null;
         return true;

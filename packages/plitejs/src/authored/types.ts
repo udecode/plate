@@ -25,6 +25,8 @@ export type AuthoredChange = Readonly<{
   /** Optional structured metadata attached to this change incarnation. */
   data?: EditorJsonObject;
   id: string;
+  /** Opaque incarnation tokens currently pending for this change id. */
+  incarnations: readonly string[];
   kind: AuthoredChangeKind;
   /**
    * Where the change's marks sit in the stored document, read on any view:
@@ -117,6 +119,12 @@ export type AuthoredChangeGroup = Readonly<{
   createdAt: number;
   id: string;
   revision: number;
+}>;
+
+/** One member change of a suggestion card and its live opaque incarnation tokens. */
+export type AuthoredChangeMember = Readonly<{
+  id: string;
+  incarnations: readonly string[];
 }>;
 
 export type AuthoredQuery = Readonly<{

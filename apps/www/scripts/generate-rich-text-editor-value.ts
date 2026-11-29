@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createEditor } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
-import type { SavedComments } from 'platejs/comments';
+import { BaseCommentsPlugin, type SavedComments } from 'platejs/comments';
 
 import {
   richTextEditorComments,
@@ -12,7 +12,7 @@ import {
 } from '../src/registry/blocks/editor-ai/components/editor/rich-text-editor-value';
 import { BaseEditorKit } from '../src/registry/components/editor/plugins-static';
 
-const plugins = [...BaseEditorKit, AuthoredPlugin];
+const plugins = [...BaseEditorKit, AuthoredPlugin, BaseCommentsPlugin];
 
 // The saved document holds its suggestions, so the authors start from what
 // rejecting all of them leaves.
@@ -32,14 +32,13 @@ const withFixedNow = <T>(at: number, run: () => T): T => {
 };
 
 // Keep existing-text edits independent of the later suggested link insertion.
-const bob = createEditor({
-  plugins,
-  initialValue: { children: base },
-  userId: 'bob',
-});
-
-withFixedNow(1_789_665_010_637, () => {
-  bob.update((tx) => {
+const bob = withFixedNow(1_789_665_010_637, () => {
+  const current = createEditor({
+    plugins,
+    initialValue: { children: base },
+    userId: 'bob',
+  });
+  current.update((tx) => {
     const offset = 'Review and refine content seamlessly. Use  or to '.length;
 
     tx.authored.propose();
@@ -53,15 +52,16 @@ withFixedNow(1_789_665_010_637, () => {
       },
     });
   });
-});
-const charlie = createEditor({
-  plugins,
-  initialValue: bob.read.value(),
-  userId: 'charlie',
+  return current;
 });
 let overlapChangeId = '';
-withFixedNow(1_789_665_010_644, () => {
-  charlie.update((tx) => {
+const charlie = withFixedNow(1_789_665_010_644, () => {
+  const current = createEditor({
+    plugins,
+    initialValue: bob.read.value(),
+    userId: 'charlie',
+  });
+  current.update((tx) => {
     overlapChangeId = tx.authored.propose();
     tx.text.insert('overlapping ', {
       at: {
@@ -71,14 +71,15 @@ withFixedNow(1_789_665_010_644, () => {
       },
     });
   });
+  return current;
 });
-const editor = createEditor({
-  plugins,
-  initialValue: charlie.read.value(),
-  userId: 'alice',
-});
-withFixedNow(1_789_665_010_655, () => {
-  editor.update((tx) => {
+const editor = withFixedNow(1_789_665_010_655, () => {
+  const current = createEditor({
+    plugins,
+    initialValue: charlie.read.value(),
+    userId: 'alice',
+  });
+  current.update((tx) => {
     tx.authored.propose();
     tx.nodes.insert(
       {
@@ -97,24 +98,33 @@ withFixedNow(1_789_665_010_655, () => {
       at: { offset: 0, path: [3, 2] },
     });
   });
+  return current;
 });
 
-const threads = richTextEditorComments.threads.map((thread) =>
-  thread.id === 'discussion2'
-    ? { ...thread, target: { id: overlapChangeId, type: 'change' as const } }
+const threads = richTextEditorComments.threads.map((thread) => {
+  const { status: _status, ...rest } = thread as typeof thread & {
+    status?: string;
+  };
+  return thread.id === 'discussion2'
+    ? { ...rest, target: { id: overlapChangeId, type: 'change' as const } }
     : {
-        ...thread,
+        ...rest,
         target: { type: 'range' as const },
-      }
-);
+      };
+});
 
+const encode = editor.plugin(BaseCommentsPlugin).api.encodeAnchor;
+const discussion1 = encode({
+  anchor: { path: [3, 6, 0], offset: 0 },
+  focus: { path: [3, 7], offset: ' on many text segments'.length },
+});
+if (!discussion1) {
+  throw new Error('Failed to encode rich text editor discussion1 anchor');
+}
 const comments: SavedComments = {
   threads,
-  ranges: {
-    discussion1: {
-      anchor: { path: [3, 6, 0], offset: 0 },
-      focus: { path: [3, 7], offset: ' on many text segments'.length },
-    },
+  anchors: {
+    discussion1,
   },
 };
 

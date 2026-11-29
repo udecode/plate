@@ -29,7 +29,7 @@ React commits the component, and give them back when it unmounts or the editor
 is replaced.
 
 The replacement editor starts from the options you pass, so capture the old
-editor's document and comment ranges before you switch users. Thread rows come
+editor's document and comment anchors before you switch users. Thread rows come
 from your tables:
 
 ```tsx
@@ -41,7 +41,7 @@ const editor = useCreateEditor({
     ...plugins,
     CommentsPlugin.configure({
       initialState: {
-        initialComments: { ranges: snapshot.commentRanges, threads },
+        initialComments: { anchors: snapshot.commentAnchors, threads },
       },
     }),
   ],
@@ -50,7 +50,7 @@ const editor = useCreateEditor({
 
 const switchUser = (nextUserId: string) => {
   setSnapshot({
-    commentRanges: editor.plugin(CommentsPlugin).api.ranges(),
+    commentAnchors: editor.plugin(CommentsPlugin).api.anchors(),
     document: editor.read.value(),
   });
   setUserId(nextUserId);
@@ -58,8 +58,8 @@ const switchUser = (nextUserId: string) => {
 ```
 
 A comment change still waiting on `mutate` at the switch reaches your tables
-but not the new editor, which shows it after the next load. A create's range is
-in `ranges()` while it waits, so the new editor keeps it as an orphan until its
+but not the new editor, which shows it after the next load (or via `applyRemote`). A create's anchor is
+in `anchors()` while it waits, so the new editor keeps it as an orphan until its
 thread loads. The old editor lets go of its
 Yjs document when React commits the new one, so the new editor binds the same
 `rootName` in the same `Y.Doc`.

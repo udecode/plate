@@ -4,7 +4,11 @@ import {
   createEditor,
   type Value,
 } from 'platejs';
-import type { CommentThread, SavedComments } from 'platejs/comments';
+import {
+  BaseCommentsPlugin,
+  type CommentThread,
+  type SavedComments,
+} from 'platejs/comments';
 
 import { createCommentValue } from '@/registry/components/editor/comment';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
@@ -51,7 +55,6 @@ const commentThreads: CommentThread[] = [
     id: 'discussion1',
     createdAt: '2026-09-10T10:00:00.000Z',
     resolution: null,
-    status: 'published',
     excerpt: 'comments on many text segments',
     userId: 'charlie',
     target: { type: 'range' },
@@ -78,7 +81,6 @@ const commentThreads: CommentThread[] = [
     id: 'discussion2',
     createdAt: '2026-09-10T10:05:00.000Z',
     resolution: null,
-    status: 'published',
     excerpt: 'overlapping',
     userId: 'bob',
     target: { type: 'range' },
@@ -105,23 +107,29 @@ const commentThreads: CommentThread[] = [
 
 export const createCommentSnapshot = (document = commentValue) => {
   const fixture = createEditor({
-    plugins: [BaseHeadingPlugin, BaseLinkPlugin],
+    plugins: [BaseHeadingPlugin, BaseLinkPlugin, BaseCommentsPlugin],
     initialValue: document,
   });
+  const encode = fixture.plugin(BaseCommentsPlugin).api.encodeAnchor;
+  const discussion1 = encode({
+    anchor: { path: [1, 1, 0], offset: 0 },
+    focus: { path: [1, 2], offset: trailingText.indexOf('.') },
+  });
+  const discussion2 = encode({
+    anchor: { path: [1, 2], offset: trailingText.indexOf('overlapping') },
+    focus: {
+      path: [1, 2],
+      offset: trailingText.indexOf('overlapping') + 'overlapping'.length,
+    },
+  });
+  if (!discussion1 || !discussion2) {
+    throw new Error('Failed to encode comment demo anchors');
+  }
   const comments: SavedComments = {
     threads: commentThreads,
-    ranges: {
-      discussion1: {
-        anchor: { path: [1, 1, 0], offset: 0 },
-        focus: { path: [1, 2], offset: trailingText.indexOf('.') },
-      },
-      discussion2: {
-        anchor: { path: [1, 2], offset: trailingText.indexOf('overlapping') },
-        focus: {
-          path: [1, 2],
-          offset: trailingText.indexOf('overlapping') + 'overlapping'.length,
-        },
-      },
+    anchors: {
+      discussion1,
+      discussion2,
     },
   };
   return { document: fixture.read.value(), comments };

@@ -142,8 +142,8 @@ const imported = migrateDocument(legacyDocument, {
 
 `output` 只包含 `{ document, schema, selection? }`（`PersistedDocument`），可以直接持久化或传给
 `createEditor`。`applied` 是实际执行的目标版本升序列表，`source` 是经过验证的源版本。
-传入按 thread id 键控的 `ranges` 可把已保存的评论或标注 range 一并映射到最终文档；
-传入后结果还会包含 `ranges`，失效或折叠的 range 会映射为 `null`。
+传入按 thread id 键控的 `anchors`（`CommentAnchors`）或旧版 `ranges`（不可同时传入），可把已保存的评论目标一并映射到最终文档；
+传入后结果还会包含 `anchors`，将迁移后的目标编码为 `CommentAnchor`（保留未解析锚点，失效或折叠的 range 会映射为 `null`）。
 persisted envelope 始终按自身经验证的 schema 身份迁移；`source: number | 'current'` 为不含
 信封的原始文档提供回退版本。谱系不同、未来版本、指纹漂移、
 非 JSON 数据、无效步骤结果、没有步骤提升的已存储顶层字段或错误的最终输出都会报错。

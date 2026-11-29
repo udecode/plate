@@ -11,6 +11,7 @@ export type {
   AuthoredChange,
   AuthoredChangeDetails,
   AuthoredChangeGroup,
+  AuthoredChangeMember,
   AuthoredChangesDelta,
   AuthoredChangeKind,
   AuthoredChangePart,

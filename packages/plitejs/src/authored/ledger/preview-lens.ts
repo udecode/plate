@@ -1,6 +1,7 @@
 import type { DocumentIndex } from '../../core/change/document-index';
 import { jsonEqual } from '../../core/change/json';
 import { getRangeEndpointAssociations } from '../../core/change/range-association';
+import { coversContent } from '../../core/change/range-content';
 import type { CommandProjectionMap } from '../../core/command-document';
 import {
   type AuthoredLocationMap,
@@ -19,7 +20,7 @@ import type {
 } from '../../interfaces/editor';
 import { type Path, PathApi } from '../../interfaces/path';
 import { type Point, PointApi } from '../../interfaces/point';
-import { RangeApi } from '../../interfaces/range';
+import { type Range, RangeApi } from '../../interfaces/range';
 import {
   type NodeSelection,
   type Selection,
@@ -51,6 +52,12 @@ export type PreviewLens = Readonly<{
    * mapped, whichever way the preview leant then.
    */
   lastView: (selection: Selection, root: string) => Selection | undefined;
+  /**
+   * Pure range lift from a preview view to stored coordinates. Rejects
+   * collapsed, cross-root, built-content, empty-stored, or non-round-tripping
+   * ranges without mutating lens state.
+   */
+  liftRange: (range: Range, root: string) => Range | null;
   locations: (root: string) => AuthoredLocationMap;
   toView: (selection: Selection, root: string, leans?: boolean) => Selection;
 }>;
@@ -434,6 +441,78 @@ export const createPreviewLens = ({
     return view;
   };
 
+  const liftRange = (range: Range, root: string): Range | null => {
+    const anchorRoot = rootOf(range.anchor.root, root);
+    const focusRoot = rootOf(range.focus.root, root);
+
+    if (anchorRoot !== focusRoot || RangeApi.isCollapsed(range)) return null;
+
+    const at = anchorRoot;
+    const index = shownIndex(at);
+
+    if (!holds(index, range.anchor) || !holds(index, range.focus)) return null;
+
+    const backward = RangeApi.isBackward(range);
+    const [start, end] = RangeApi.edges(range);
+    const startPos = index.positionAt(start);
+    const endPos = index.positionAt(end);
+
+    if (
+      startPos >= endPos ||
+      map.added(at, startPos) !== null ||
+      map.added(at, endPos) !== null ||
+      map.hasAddedIn(at, startPos, endPos)
+    ) {
+      return null;
+    }
+
+    const lift = waysOf(at).toStored.point;
+    const sides = (point: Point, first: -1 | 1) => {
+      const near = lift(point, first);
+      const far = lift(point, first === 1 ? -1 : 1);
+
+      return far && near && PointApi.equals(far, near)
+        ? [near]
+        : [near, far].filter((side): side is Point => side !== null);
+    };
+    const starts = sides(start, 1);
+    const ends = sides(end, -1);
+    const stored = storedIndex(at);
+    const { toPreview } = waysOf(at);
+
+    for (const storedStart of starts) {
+      for (const storedEnd of ends) {
+        if (
+          !holds(stored, storedStart) ||
+          !holds(stored, storedEnd) ||
+          PointApi.compare(storedStart, storedEnd) >= 0
+        ) {
+          continue;
+        }
+
+        const storedFrom = stored.positionAt(storedStart);
+        const storedTo = stored.positionAt(storedEnd);
+
+        if (!coversContent(stored, storedFrom, storedTo, schema)) continue;
+
+        const candidate: Range = backward
+          ? { anchor: storedEnd, focus: storedStart }
+          : { anchor: storedStart, focus: storedEnd };
+        const projected = toPreview.range(candidate);
+
+        if (
+          projected &&
+          samePoint(projected.anchor, range.anchor, at) &&
+          samePoint(projected.focus, range.focus, at)
+        ) {
+          return candidate;
+        }
+      }
+    }
+
+    return null;
+  };
+
   return Object.freeze({
     fromView: (target, root) => {
       const view = plainSelectionOf(target, root);
@@ -445,6 +524,7 @@ export const createPreviewLens = ({
         : liftText(view, root);
     },
     lastView,
+    liftRange,
     locations: (root) => {
       const { toPreview } = waysOf(root);
       const index = storedIndex(root);

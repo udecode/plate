@@ -51,6 +51,7 @@ import {
   contextRecordOf,
   incarnationOf,
   incarnationOfLink,
+  incarnationTokenOf,
   linkOf,
   LANDED,
   META,
@@ -92,7 +93,10 @@ export type ReviewFacts = Readonly<{
     selfClock?: number
   ) => number;
   verdictOrderOf: (incarnation: string) => number | undefined;
-  verdictOf: (change: string) => Exclude<AuthoredOutcome, 'pending'> | null;
+  verdictOf: (
+    change: string,
+    incarnation?: string
+  ) => Exclude<AuthoredOutcome, 'pending'> | null;
   /** Whether any verdict is stored. */
   hasVerdicts: boolean;
   /** Whether a verdict, or one with `verdict`, names `incarnation`. */
@@ -621,7 +625,7 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
       maxLamport,
       maxLamportForVv,
       verdictOrderOf,
-      verdictOf: (change: string) => {
+      verdictOf: (change: string, incarnation?: string) => {
         countLedgerWork('verdictLookups');
 
         let latestHasOrder = false;
@@ -636,6 +640,11 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
           const record = parseVerdict(id, json);
 
           if (!record) continue;
+          if (incarnation !== undefined) {
+            if (incarnationTokenOf(record.member) !== incarnation) continue;
+            verdicts.add(record.verdict);
+            continue;
+          }
 
           const logical =
             record.order ?? eventOf(incarnationOf(record.member))?.lamport;

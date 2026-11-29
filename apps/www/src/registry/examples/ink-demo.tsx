@@ -45,7 +45,7 @@ type SavedInkDemoState = Readonly<{
 }>;
 
 const EMPTY_COMMENTS: SavedComments = {
-  ranges: {},
+  anchors: {},
   threads: [],
 };
 
@@ -175,7 +175,7 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
       VALUE_KEY,
       JSON.stringify({
         comments: {
-          ranges: comments.ranges(),
+          anchors: comments.anchors(),
           threads: comments.getThreads(),
         },
         document: editor.read.value(),
@@ -186,11 +186,11 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
   React.useEffect(() => {
     const comments = editor.plugin(CommentsPlugin).api;
     const stopThreads = comments.subscribeThreads(persist);
-    const stopRanges = comments.subscribeRanges(persist);
+    const stopAnchors = comments.subscribeAnchors(persist);
 
     return () => {
       stopThreads();
-      stopRanges();
+      stopAnchors();
     };
   }, [editor, persist]);
 

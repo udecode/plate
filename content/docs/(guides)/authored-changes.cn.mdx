@@ -210,7 +210,7 @@ const result = authored.update.decide({
 
 `at` 指的是 view 所显示文档中的位置。没有 preview 时就是存储文档，`at` 接受 node key、path、point 或 range。在 preview 上，`at` 接受 preview 所显示的 node（block 或其中某个文本）的 key 或 path。读取结果是该 node 所显示的存储内容上的 change，包括 preview 隐藏在其中的内容，以及 preview 去掉的每个外层元素上的 change，例如 preview 应用了待处理解除包裹的 quote。Preview 隐藏在 block 中两个文本之间的内容只出现在该 block 的读取结果中，不出现在任一文本的读取结果中。在 preview 上传入 point 或 range 会抛出 `platejs/authored` 导出的 `AuthoredPlaceError`，preview 中不存在的 key 什么也读不到。在 preview 省略的 content root 的 view 上，任何 key 和 path 都读不到内容。被合并的行会读取其两半之间的隐藏 block。除此之外，被 preview 隐藏的顶层 block，其 change 不会被任何 block 读到；要查看并决定这些 change，请切换到 `edit` 或 `propose` view。Preview 为补全文档而添加的顶层 block（例如唯一的 block 被删除时）什么也读不到。它在容器内添加的 block（例如 quote 中唯一的段落被删除时）可能读取它所替代的隐藏段落。一个 block 绝不会读取 view 仍然显示的外层元素的 change，例如 view 仍显示的 quote 的待处理解除包裹。带 `at` 的读取返回的页 `cursor` 只在 root 和 preview 相同的 view 上有效。
 
-每个 `AuthoredChange` 都有 `id`、`authorId`、`createdAt`、`kind`、当前 `ranges`，以及 `revision`；它随 change 的 mark 以及每类 mark 所覆盖的内容而变化，见下文。`ranges` 和 `details` 中的位置在每个 view 上都始终是存储文档中的位置。用 `change(id)` 读取单个 change。
+每个 `AuthoredChange` 都有 `id`、`authorId`、`createdAt`、`kind`、当前 `ranges`、排序后的活跃 `incarnations` 以及 `revision`；它随 change 的 mark 以及每类 mark 所覆盖的内容而变化，见下文。`ranges` 和 `details` 中的位置在每个 view 上都始终是存储文档中的位置。用 `change(id)` 读取单个 change。
 
 除了顶层 block 内部的拆分或合并，revision 都不包含 change 所在的位置，因此在它之前的编辑不会改变 revision。它的 `ranges` 可能在 revision 不变时移动，因此每次文档变更后请重新读取。合并、拆分、包裹或解除包裹的 revision 不包含其内部的文本和 leaf，因此在其中输入不会改变它；它随元素自身字段以及其内部元素的顺序和形状而变化。在顶层 block（例如 quote）内部，拆分或合并的 revision 还包含它在该 block 中的索引，因为决定会把它所在的行合并到前一个 block 中。索引只计算 block 的数量，不记录该行之前是哪一个 block。当它之前的 block 改变顺序，或其中一个被替换或改变类型后，之前读取的决定仍然有效，并会把该行合并进现在位于它之前的 block。落入顶层拆分或合并两半之间的 block 也不会改变 revision，之前读取的决定会把该行合并进这个 block。
 
@@ -252,7 +252,7 @@ if (card) {
 }
 ```
 
-`groups({ at })` 按文档顺序返回与 view 所显示文档某个位置相交的卡片摘要：`id`、`authorId`、`createdAt`、`changeCount` 和 `revision`。卡片 ID 是其中最早的 change，因此每个 peer 和每次重新加载都会给出相同的 ID。卡片拆分或合并时，或该 change 离开卡片时，ID 会改变。`groupOf(changeId)` 返回包含某个 change 的卡片。
+`groups({ at })` 按文档顺序返回与 view 所显示文档某个位置相交的卡片摘要：`id`、`authorId`、`createdAt`、`changeCount` 和 `revision`。卡片 ID 是其中最早的 change，因此每个 peer 和每次重新加载都会给出相同的 ID。卡片拆分或合并时，或该 change 离开卡片时，ID 会改变。`groupOf(changeId)` 返回包含某个 change 的卡片。`groupMembers(groupId)` 在不构建审阅 part 的情况下读取卡片当前的成员 ID 与活跃化身。
 
 `groupDetails(changeId, { limit })` 读取卡片显示的内容：按文档顺序的前 `limit` 个 change 及其 part；ID 不指向任何待处理 change 时返回 `null`。卡片中的任一 change 都能找到该卡片。不传 `limit` 时读取整张卡片，`limit` 不是正的安全整数时会抛出错误。一个 change 末尾的删除和下一个 change 开头与之相邻的插入，在两个节点互不相同、互不包含时读作一个 `replace` part，与 `details` 相同。位于读取范围内某个 change 所删除节点内部的删除读入该节点的 part，位于读取范围内某个 change 所插入节点内部的插入也是如此。位于被删除节点内部的插入保留自己的 part，而被删除节点的 part 仍包含插入的文本。`before` 相同且 `after` 也相同的多条属性变更读作一个不带位置的 part，因此两个不指名任何属性的移除也读作一个 part。卡片旁边的编辑可能改变其 part 的相邻关系而 revision 不变，因此卡片打开期间，每次文档变化后都要重新读取。
 
@@ -272,10 +272,10 @@ if (card) {
 
 ### Change 如何离开审阅
 
-change 不再待处理后，无论发生了什么，`read.change(id)` 都返回 `null`。要知道发生了什么，例如为某个建议上的评论 thread，请读取 `outcome(id)`：
+change 不再待处理后，无论发生了什么，`read.change(id)` 都返回 `null`。要知道发生了什么，例如为某个建议上的评论 thread，请读取 `outcome(id, incarnation?)`：
 
 ```tsx
-const outcome = authored.read.outcome(changeId);
+const outcome = authored.read.outcome(changeId, incarnation);
 ```
 
 | 结果 | 含义 |
@@ -288,7 +288,7 @@ const outcome = authored.read.outcome(changeId);
 
 该读取在每个 view、每个 peer 上以及重新加载后都给出相同结果，因为它读取的是存储文档的审阅 mark 和记录。在已决定的 ID 下写入会以该 ID 开始一个新 change，`outcome` 读取审阅者决定过的最新那个的裁决。两位审阅者在编辑器同步之前以不同方式决定同一建议时，结果为 `'contested'`。审阅者在作者仍在补充某个建议时拒绝它、随后又接受作者补充的内容时，结果也是如此。被决定的表格或行带走 change 时、`edit` view 的移除删除 change 时，或作者撤回 change 时，change 会在没有裁决的情况下离开审阅。撤回可能存储一个拒绝，此时读取为 `'rejected'`。
 
-裁决之后再次提议的 ID（例如 DOCX 重新导入时根据 Word 的修订编号再次生成的 ID），在新 change 没有裁决地离开审阅后，会读取之前的裁决。
+裁决之后再次提议的 ID（例如 DOCX 重新导入时根据 Word 的修订编号再次生成的 ID），在不传 `incarnation` 查询时，新 change 没有裁决地离开审阅后会读取之前的裁决。传入具体 `incarnation` 则只查询该化身：活跃时返回 `'pending'`，裁决后返回该次裁决，无裁决离开时返回 `null`。
 
 ## 保存文档
 
@@ -306,7 +306,7 @@ const restored = createEditor({
 
 用相同的内容插件和 schema 将版本加载到新 editor。加载过程会在发布 value 前验证审阅 mark、审阅记录和 document schema。`authored` node 属性和审阅记录交由编辑器管理。本地 undo 从空开始。
 
-如果安装了[评论](/docs/comment)，请把线程行保存在应用的表中，并将 `editor.plugin(CommentsPlugin).api.ranges()` 与文档和应用版本一起原子保存。在新 editor 中，把线程行和这些范围传给 `CommentsPlugin.configure({ initialState: { initialComments: { ranges, threads } } })`。实时 thread target 只包含语义身份，通过 `attachment(id)` 读取位置。接受、拒绝和撤销建议决定都会保留讨论；解决或重新打开 thread 不进入文档 undo。
+如果安装了[评论](/docs/comment)，请把线程行保存在应用的表中，并将 `editor.plugin(CommentsPlugin).api.anchors()` 与文档和应用版本一起原子保存。在新 editor 中，把线程行和这些锚点传给 `CommentsPlugin.configure({ initialState: { initialComments: { anchors, threads } } })`。实时 thread target 只包含语义身份，通过 `attachment(id)` 读取位置。接受、拒绝和撤销建议决定都会保留讨论；解决或重新打开 thread 不进入文档 undo。
 
 历史预览和恢复保留当前对话，并只使用所选版本可验证的目标。参阅[评论的历史版本](/cn/docs/comment#历史版本)。
 
@@ -403,8 +403,9 @@ Yjs binding 在一个 remote transaction 中应用 content、审阅 mark 和审�
 | `authored.read.changes(query?)`            | 按文档顺序分页读取待处理 change。                                      |
 | `authored.read.groups({ at })`             | 读取与 view 所显示文档某个位置相交的卡片摘要。                         |
 | `authored.read.groupOf(changeId)`          | 读取包含某个 change 的卡片；不存在时返回 `null`。                      |
+| `authored.read.groupMembers(groupId)`      | 在不构建审阅 part 的情况下读取卡片当前的成员 ID 与活跃化身；不存在时返回 `null`。 |
 | `authored.read.groupDetails(changeId, options?)` | 按审阅卡片的显示方式读取卡片的 change 和 part；不存在时返回 `null`。 |
-| `authored.read.outcome(id)`                | 读取 change 是待处理、已接受、已拒绝还是 `'contested'`；没有裁决地离开审阅时返回 `null`。 |
+| `authored.read.outcome(id, incarnation?)`  | 读取 change（或特定化身）是待处理、已接受、已拒绝还是 `'contested'`；没有裁决地离开审阅时返回 `null`。 |
 | `authored.read.gridLocked(node)`           | 读取表格是否作为建议删除等待，或持有待处理的行、列或格式建议。         |
 | `authored.read.reviewOf(node)`             | 读取存储 node 的待处理 mark，以及这些 mark 所格式化属性的已接受值。    |
 | `authored.update.decide(decision)`         | 接受或拒绝 change、卡片或 `{ action, all: true, authorId? }`；决定数组会一起决定。 |

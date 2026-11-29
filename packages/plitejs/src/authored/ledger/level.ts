@@ -1483,6 +1483,43 @@ export class Level {
     return span ? { from: start + span.from, to: start + span.to } : null;
   }
 
+  hasAddedIn(from: number, to: number): boolean {
+    if (!this.changed || from >= to || this.slots.size === 0) return false;
+
+    for (
+      let rank = this.headRank(
+        Math.min(
+          this.slots.search(OUTPUT_LENGTH, from, false),
+          this.slots.size - 1
+        )
+      );
+      rank < this.slots.size && this.slots.sumBefore(rank, OUTPUT_LENGTH) < to;
+    ) {
+      const slot = this.slots.at(rank);
+      const { run } = slot;
+      const output = this.slots.sumBefore(rank, OUTPUT_LENGTH);
+      const unchanged = run?.changed ? null : this.unchangedFrom(rank);
+
+      if (unchanged) {
+        rank = unchanged.end;
+        continue;
+      }
+
+      const length = run
+        ? run.outputLength
+        : getDefined(slot.measures[OUTPUT_LENGTH]);
+      const head = Math.max(from, output) - output;
+      const tail = Math.min(to, output + length) - output;
+
+      if (head < tail && run?.changed && placesAt(run).hasAddedIn(head, tail)) {
+        return true;
+      }
+      rank = this.endOf(rank);
+    }
+
+    return false;
+  }
+
   /**
    * The stored ranges the projected range `from` to `to` shows, with the
    * content it hides inside the blocks it shows, in the order it shows them,

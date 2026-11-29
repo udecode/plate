@@ -64,11 +64,8 @@ export default function SuggestionPersistenceDemo() {
               structuredClone({
                 document: editor.read.persisted(),
                 comments: {
-                  ranges: editor.plugin(CommentsPlugin).api.ranges(),
-                  threads: editor
-                    .plugin(CommentsPlugin)
-                    .api.getThreads()
-                    .filter((thread) => thread.status === 'published'),
+                  anchors: editor.plugin(CommentsPlugin).api.anchors(),
+                  threads: editor.plugin(CommentsPlugin).api.getThreads(),
                 },
               })
             );

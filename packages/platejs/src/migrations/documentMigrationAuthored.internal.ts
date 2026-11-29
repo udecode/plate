@@ -1,5 +1,6 @@
 import type {
   CompiledEditorSchema,
+  DocumentChange,
   EditorDocumentValue,
   NativeAuthoredDocumentCapability,
 } from '../facade';
@@ -12,6 +13,9 @@ export type DocumentMigrationAuthored = Readonly<{
     projection: 'accepted' | 'proposed'
   ) => ReturnType<NativeAuthoredDocumentCapability['projectDecided']>;
   repair: (document: EditorDocumentValue) => EditorDocumentValue;
+  repairWithChange: (
+    document: EditorDocumentValue
+  ) => Readonly<{ change: DocumentChange; document: EditorDocumentValue }>;
 }>;
 
 const authoredCapabilities = new WeakMap<object, DocumentMigrationAuthored>();
@@ -28,6 +32,8 @@ export const registerDocumentMigrationAuthoredCapability = (
       projectDecided: (document, projection) =>
         capability.projectDecided(document, projection, schema),
       repair: (document) => capability.repair(document, schema),
+      repairWithChange: (document) =>
+        capability.repairWithChange(document, schema, { elementIds: 'mint' }),
     })
   );
 };

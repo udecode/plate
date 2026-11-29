@@ -1,5 +1,6 @@
 'use client';
 
+import { createEditor } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
@@ -170,12 +171,35 @@ const value = [
 
 const commentText = 'highlighted words';
 
+const paginationBasePlugins = [
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  ...ListKit,
+  ...CalloutKit,
+  ...TableKit,
+  ...DndKit,
+  ...LinkKit,
+  ...DiscussionKit,
+];
+
+const paginationFixture = createEditor({
+  initialValue: value,
+  plugins: [...paginationBasePlugins, CommentsPlugin],
+  userId: 'ada',
+});
+const paginationValue = paginationFixture.read.value();
+
+const pagedAnchor = paginationFixture.plugin(CommentsPlugin).api.encodeAnchor({
+  anchor: { offset: 0, path: [1, 3] },
+  focus: { offset: commentText.length, path: [1, 3] },
+});
+if (!pagedAnchor) {
+  throw new Error('Failed to encode pagination demo anchor');
+}
+
 const initialComments: SavedComments = {
-  ranges: {
-    'paged-comment': {
-      anchor: { offset: 0, path: [1, 3] },
-      focus: { offset: commentText.length, path: [1, 3] },
-    },
+  anchors: {
+    'paged-comment': pagedAnchor,
   },
   threads: [
     {
@@ -191,7 +215,6 @@ const initialComments: SavedComments = {
         },
       ],
       resolution: null,
-      status: 'published',
       target: { type: 'range' },
       userId: 'ada',
     },
@@ -244,16 +267,9 @@ function PaginationToolbar() {
 
 export default function PaginationDemo() {
   const editor = useCreateEditor({
-    initialValue: value,
+    initialValue: paginationValue,
     plugins: [
-      ...BasicBlocksKit,
-      ...BasicMarksKit,
-      ...ListKit,
-      ...CalloutKit,
-      ...TableKit,
-      ...DndKit,
-      ...LinkKit,
-      ...DiscussionKit,
+      ...paginationBasePlugins,
       CommentsPlugin.configure({
         initialState: {
           initialComments,

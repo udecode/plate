@@ -4,6 +4,9 @@ import type {
   PluginPoint,
 } from '../interfaces/editor';
 import type { Descendant, Node } from '../interfaces/node';
+import type { DocumentChange } from './change/document-change';
+import type { DocumentAdmission } from './document-admission';
+import type { ElementIdLoadMode } from './element-id';
 import { definePluginPoint } from './plugin-point';
 import type { RecordOps } from './record-store';
 import type { CompiledEditorSchema } from './schema-compiler';
@@ -73,6 +76,8 @@ export type AuthoredBlocksProjection = Readonly<{
  * which nodes hold a pending line break.
  */
 export type NativeAuthoredDocumentCapability = Readonly<{
+  /** Document admission rules for reading and minting stored authored spares. */
+  admission?: DocumentAdmission;
   /**
    * Whether `node` holds a pending join or split of the break before it.
    * `mergeNodes` merges instead of removing an empty previous node when either
@@ -113,6 +118,12 @@ export type NativeAuthoredDocumentCapability = Readonly<{
     document: EditorDocumentValue,
     schema: CompiledEditorSchema
   ) => EditorDocumentValue;
+  /** Same as `repair`, returning the admitted change so callers can map ranges. */
+  repairWithChange: (
+    document: EditorDocumentValue,
+    schema: CompiledEditorSchema,
+    options?: Readonly<{ elementIds?: ElementIdLoadMode }>
+  ) => Readonly<{ change: DocumentChange; document: EditorDocumentValue }>;
   /**
    * A top-level block of `root` read from a shared room, with each container
    * in it that lacks a required child built from its unbuilt spare, which it

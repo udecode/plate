@@ -38,11 +38,10 @@ const commentIdsAt = (
   return fallbackId ? [fallbackId] : [];
 };
 
-/** Comment data and mapped ranges with interaction for the exact mounted view. */
+/** Comment data and mapped anchors with interaction for the exact mounted view. */
 export const CommentsPlugin = toReactPlugin(BaseCommentsPlugin).extend({
   api: ({ editor, api }) => ({
-    begin: (at: Range | null = editor.read.selection()) =>
-      !editor.read.view.isReadOnly() && api.begin(at),
+    begin: (at: Range | null = editor.read.selection()) => api.begin(at),
   }),
   shortcuts: {
     comment: {

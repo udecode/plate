@@ -200,7 +200,6 @@ export function ExportToolbarButton() {
         const users = userDirectory.getUsers();
 
         comments.api.getThreads().forEach((thread) => {
-          if (thread.status !== 'published') return;
           const attachment = comments.api.attachment(thread.id);
 
           if (

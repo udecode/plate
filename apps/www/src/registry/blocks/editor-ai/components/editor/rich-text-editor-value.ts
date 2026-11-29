@@ -7,6 +7,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       level: 1,
       type: 'heading',
+      id: 'fill.0',
       children: [
         {
           text: 'Welcome to the Plate Playground!',
@@ -15,6 +16,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.1',
       children: [
         {
           text: 'Experience a modern rich-text editor built with ',
@@ -22,6 +24,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: 'https://reactjs.org',
+          id: 'fill.2',
           children: [
             {
               text: 'React',
@@ -34,6 +37,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs',
+          id: 'fill.3',
           children: [
             {
               text: 'Explore the documentation',
@@ -48,6 +52,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       level: 2,
       type: 'heading',
+      id: 'fill.4',
       children: [
         {
           text: 'Collaborative Editing',
@@ -56,6 +61,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.5',
       children: [
         {
           text: 'Review and refine content seamlessly. Use ',
@@ -63,11 +69,12 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/suggestion',
+          id: 'lqrz0t5znena.0',
           authored: [
             {
               at: 1_789_665_010_655,
               author: 'alice',
-              change: '3eebfcc2-04a2-475e-9c41-c1375ad2b72c',
+              change: 'f4806c71-18e2-4960-849a-ed5082faa286',
               kind: 'insert',
             },
           ],
@@ -77,7 +84,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                 {
                   at: 1_789_665_010_655,
                   author: 'alice',
-                  change: '3eebfcc2-04a2-475e-9c41-c1375ad2b72c',
+                  change: 'f4806c71-18e2-4960-849a-ed5082faa286',
                   kind: 'insert',
                 },
               ],
@@ -90,7 +97,7 @@ export const richTextEditorValue: EditorDocumentValue = {
             {
               at: 1_789_665_010_655,
               author: 'alice',
-              change: '3eebfcc2-04a2-475e-9c41-c1375ad2b72c',
+              change: 'f4806c71-18e2-4960-849a-ed5082faa286',
               kind: 'insert',
             },
           ],
@@ -104,7 +111,7 @@ export const richTextEditorValue: EditorDocumentValue = {
             {
               at: 1_789_665_010_637,
               author: 'bob',
-              change: '8b7c7323-a04b-4eac-911c-f4b55fb69550',
+              change: '8018c3eb-6289-48aa-8c7e-0fe0102adabe',
               kind: 'delete',
             },
           ],
@@ -116,6 +123,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/comment',
+          id: 'fill.6',
           children: [
             {
               text: 'comments',
@@ -130,7 +138,7 @@ export const richTextEditorValue: EditorDocumentValue = {
             {
               at: 1_789_665_010_644,
               author: 'charlie',
-              change: '11ecbc4a-799d-4ffe-a1ed-d515e9e0c30b',
+              change: 'f7c3addd-a09c-4fb8-bbfa-ecdac71de758',
               kind: 'insert',
             },
           ],
@@ -144,6 +152,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       level: 2,
       type: 'heading',
+      id: 'fill.7',
       children: [
         {
           text: 'AI-Powered Editing',
@@ -152,6 +161,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.8',
       children: [
         {
           text: 'Boost your productivity with integrated ',
@@ -159,6 +169,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/ai',
+          id: 'fill.9',
           children: [
             {
               text: 'AI SDK',
@@ -188,6 +199,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       indent: 1,
       listType: 'bulleted',
       type: 'paragraph',
+      id: 'fill.10',
       children: [
         {
           text: 'Generate content (continue writing, summarize, explain)',
@@ -198,6 +210,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       indent: 1,
       listType: 'bulleted',
       type: 'paragraph',
+      id: 'fill.11',
       children: [
         {
           text: 'Edit existing text (improve, fix grammar, change tone)',
@@ -207,6 +220,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       level: 2,
       type: 'heading',
+      id: 'fill.12',
       children: [
         {
           text: 'Rich Content Editing',
@@ -215,6 +229,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.13',
       children: [
         {
           text: 'Structure your content with ',
@@ -222,6 +237,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/heading',
+          id: 'fill.14',
           children: [
             {
               text: 'headings',
@@ -234,6 +250,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/list',
+          id: 'fill.15',
           children: [
             {
               text: 'lists',
@@ -246,6 +263,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/blockquote',
+          id: 'fill.16',
           children: [
             {
               text: 'quotes',
@@ -258,6 +276,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/basic-marks',
+          id: 'fill.17',
           children: [
             {
               text: 'marks',
@@ -305,6 +324,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/autoformat',
+          id: 'fill.18',
           children: [
             {
               text: 'autoformatting',
@@ -317,6 +337,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/markdown',
+          id: 'fill.19',
           children: [
             {
               text: 'Markdown',
@@ -344,9 +365,11 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'blockquote',
+      id: 'fill.20',
       children: [
         {
           type: 'paragraph',
+          id: 'fill.21',
           children: [
             {
               text: 'Blockquotes can group paragraphs, quoted lists, and reply chains.',
@@ -355,6 +378,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'paragraph',
+          id: 'fill.22',
           children: [
             {
               text: 'Markdown blockquotes keep this nested structure instead of flattening it.',
@@ -365,6 +389,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           indent: 1,
           listType: 'bulleted',
           type: 'paragraph',
+          id: 'fill.23',
           children: [
             {
               text: 'Quoted list item inside the same container.',
@@ -373,9 +398,11 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'blockquote',
+          id: 'fill.24',
           children: [
             {
               type: 'paragraph',
+              id: 'fill.25',
               children: [
                 {
                   text: 'Nested blockquotes work here too.',
@@ -389,6 +416,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       language: 'javascript',
       type: 'codeBlock',
+      id: 'fill.26',
       children: [
         {
           text: "function hello() {\n  console.info('Code blocks are supported!');\n}",
@@ -397,6 +425,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.27',
       children: [
         {
           text: 'Create ',
@@ -404,6 +433,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/link',
+          id: 'fill.28',
           children: [
             {
               text: 'links',
@@ -416,6 +446,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/mention',
+          id: 'fill.29',
           children: [
             {
               text: '@mention',
@@ -429,6 +460,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           label: 'Alice',
           ref: 'alice',
           type: 'mention',
+          id: 'fill.30',
           children: [
             {
               text: '',
@@ -441,6 +473,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/emoji',
+          id: 'fill.31',
           children: [
             {
               text: 'emojis',
@@ -453,6 +486,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/slash-command',
+          id: 'fill.32',
           children: [
             {
               text: 'slash command',
@@ -467,6 +501,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       level: 3,
       type: 'heading',
+      id: 'fill.33',
       children: [
         {
           text: 'How Plate Compares',
@@ -475,6 +510,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.34',
       children: [
         {
           text: 'Plate offers many features out-of-the-box as free, open-source plugins.',
@@ -483,16 +519,20 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'table',
+      id: 'fill.35',
       children: [
         {
           type: 'tableRow',
+          id: 'fill.36',
           children: [
             {
               header: true,
               type: 'tableCell',
+              id: 'fill.37',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.38',
                   children: [
                     {
                       bold: true,
@@ -505,9 +545,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             {
               header: true,
               type: 'tableCell',
+              id: 'fill.39',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.40',
                   children: [
                     {
                       bold: true,
@@ -520,9 +562,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             {
               header: true,
               type: 'tableCell',
+              id: 'fill.41',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.42',
                   children: [
                     {
                       bold: true,
@@ -536,12 +580,15 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
+          id: 'fill.43',
           children: [
             {
               type: 'tableCell',
+              id: 'fill.44',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.45',
                   children: [
                     {
                       text: 'AI',
@@ -552,10 +599,12 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.46',
               children: [
                 {
                   textAlign: 'center',
                   type: 'paragraph',
+                  id: 'fill.47',
                   children: [
                     {
                       text: '✅',
@@ -566,9 +615,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.48',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.49',
                   children: [
                     {
                       text: 'Paid Extension',
@@ -581,12 +632,15 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
+          id: 'fill.50',
           children: [
             {
               type: 'tableCell',
+              id: 'fill.51',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.52',
                   children: [
                     {
                       text: 'Comments',
@@ -597,10 +651,12 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.53',
               children: [
                 {
                   textAlign: 'center',
                   type: 'paragraph',
+                  id: 'fill.54',
                   children: [
                     {
                       text: '✅',
@@ -611,9 +667,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.55',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.56',
                   children: [
                     {
                       text: 'Paid Extension',
@@ -626,12 +684,15 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
+          id: 'fill.57',
           children: [
             {
               type: 'tableCell',
+              id: 'fill.58',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.59',
                   children: [
                     {
                       text: 'Suggestions',
@@ -642,10 +703,12 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.60',
               children: [
                 {
                   textAlign: 'center',
                   type: 'paragraph',
+                  id: 'fill.61',
                   children: [
                     {
                       text: '✅',
@@ -656,9 +719,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.62',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.63',
                   children: [
                     {
                       text: 'Paid (Comments Pro)',
@@ -671,12 +736,15 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
+          id: 'fill.64',
           children: [
             {
               type: 'tableCell',
+              id: 'fill.65',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.66',
                   children: [
                     {
                       text: 'Emoji Picker',
@@ -687,10 +755,12 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.67',
               children: [
                 {
                   textAlign: 'center',
                   type: 'paragraph',
+                  id: 'fill.68',
                   children: [
                     {
                       text: '✅',
@@ -701,9 +771,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.69',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.70',
                   children: [
                     {
                       text: 'Paid Extension',
@@ -716,12 +788,15 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
+          id: 'fill.71',
           children: [
             {
               type: 'tableCell',
+              id: 'fill.72',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.73',
                   children: [
                     {
                       text: 'Table of Contents',
@@ -732,10 +807,12 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.74',
               children: [
                 {
                   textAlign: 'center',
                   type: 'paragraph',
+                  id: 'fill.75',
                   children: [
                     {
                       text: '✅',
@@ -746,9 +823,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.76',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.77',
                   children: [
                     {
                       text: 'Paid Extension',
@@ -761,12 +840,15 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
+          id: 'fill.78',
           children: [
             {
               type: 'tableCell',
+              id: 'fill.79',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.80',
                   children: [
                     {
                       text: 'Drag Handle',
@@ -777,10 +859,12 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.81',
               children: [
                 {
                   textAlign: 'center',
                   type: 'paragraph',
+                  id: 'fill.82',
                   children: [
                     {
                       text: '✅',
@@ -791,9 +875,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.83',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.84',
                   children: [
                     {
                       text: 'Paid Extension',
@@ -806,12 +892,15 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
+          id: 'fill.85',
           children: [
             {
               type: 'tableCell',
+              id: 'fill.86',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.87',
                   children: [
                     {
                       text: 'Collaboration (Yjs)',
@@ -822,10 +911,12 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.88',
               children: [
                 {
                   textAlign: 'center',
                   type: 'paragraph',
+                  id: 'fill.89',
                   children: [
                     {
                       text: '✅',
@@ -836,9 +927,11 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
+              id: 'fill.90',
               children: [
                 {
                   type: 'paragraph',
+                  id: 'fill.91',
                   children: [
                     {
                       text: 'Hocuspocus (OSS/Paid)',
@@ -854,6 +947,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       level: 3,
       type: 'heading',
+      id: 'fill.92',
       children: [
         {
           text: 'Images and Media',
@@ -862,6 +956,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.93',
       children: [
         {
           text: 'Embed rich media like images directly in your content. Supports ',
@@ -869,6 +964,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/media',
+          id: 'fill.94',
           children: [
             {
               text: 'Media uploads',
@@ -881,6 +977,7 @@ export const richTextEditorValue: EditorDocumentValue = {
         {
           type: 'link',
           url: '/docs/dnd',
+          id: 'fill.95',
           children: [
             {
               text: 'drag & drop',
@@ -897,6 +994,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       type: 'image',
       url: 'https://images.unsplash.com/photo-1712688930249-98e1963af7bd?q=80&w=600&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D',
       width: '75%',
+      id: 'fill.96',
       children: [
         {
           text: 'Images with captions provide context.',
@@ -907,6 +1005,7 @@ export const richTextEditorValue: EditorDocumentValue = {
       name: 'sample.pdf',
       type: 'file',
       url: 'https://s26.q4cdn.com/900411403/files/doc_downloads/test.pdf',
+      id: 'fill.97',
       children: [
         {
           text: '',
@@ -916,6 +1015,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       type: 'audio',
       url: 'https://samplelib.com/lib/preview/mp3/sample-3s.mp3',
+      id: 'fill.98',
       children: [
         {
           text: '',
@@ -925,6 +1025,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     {
       level: 3,
       type: 'heading',
+      id: 'fill.99',
       children: [
         {
           text: 'Table of Contents',
@@ -933,6 +1034,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'toc',
+      id: 'fill.100',
       children: [
         {
           text: '',
@@ -941,6 +1043,7 @@ export const richTextEditorValue: EditorDocumentValue = {
     },
     {
       type: 'paragraph',
+      id: 'fill.101',
       children: [
         {
           text: '',
@@ -955,7 +1058,6 @@ export const richTextEditorComments: SavedComments = {
     {
       id: 'discussion1',
       createdAt: '2026-09-14T18:18:51.315Z',
-      status: 'published',
       excerpt: 'comments',
       userId: 'charlie',
       target: {
@@ -998,11 +1100,10 @@ export const richTextEditorComments: SavedComments = {
     {
       id: 'discussion2',
       createdAt: '2026-09-14T18:23:51.315Z',
-      status: 'published',
       excerpt: 'overlapping',
       userId: 'bob',
       target: {
-        id: '11ecbc4a-799d-4ffe-a1ed-d515e9e0c30b',
+        id: 'f7c3addd-a09c-4fb8-bbfa-ecdac71de758',
         type: 'change',
       },
       messages: [
@@ -1040,15 +1141,21 @@ export const richTextEditorComments: SavedComments = {
       resolution: null,
     },
   ],
-  ranges: {
+  anchors: {
     discussion1: {
-      anchor: {
-        path: [3, 6, 0],
-        offset: 0,
+      end: {
+        elementId: 'fill.5',
+        offset: 156,
       },
-      focus: {
-        path: [3, 7],
-        offset: 22,
+      quote: {
+        exact: 'comments on many text segments',
+        prefix: ' removal. Discuss changes using ',
+        suffix: '. You can even have overlapping ',
+      },
+      revision: '16o2rvpmaf9jf',
+      start: {
+        elementId: 'fill.5',
+        offset: 126,
       },
     },
   },

@@ -77,6 +77,7 @@ import {
   type InternalEditorSchemaApi,
   withoutGeneration,
 } from '../core/editor-schema';
+import { loadElementIds } from '../core/element-id';
 import { notifyObservers } from '../core/lifecycle-error';
 import { definePlugin } from '../core/plugin';
 import {
@@ -179,6 +180,7 @@ import {
   type Occurrence,
   readAuthoredDetails,
   readAuthoredGroupDetails,
+  rangesOfOccurrences,
 } from './changes';
 import {
   type AuthoredComparisonImportResult,
@@ -221,6 +223,7 @@ import {
   eventRecordOf,
   incarnationOf,
   incarnationOfLink,
+  incarnationTokenOf,
   isMetaDataObject,
   type LandedRecord,
   landedOf,
@@ -309,6 +312,7 @@ import type {
   AuthoredChange,
   AuthoredChangeDetails,
   AuthoredChangeGroup,
+  AuthoredChangeMember,
   AuthoredChangesDelta,
   AuthoredDecision,
   AuthoredGroupDetails,
@@ -353,15 +357,22 @@ type AuthoredRead = {
   /** The card holding a pending change. */
   groupOf: (changeId: string) => AuthoredChangeGroup | null;
   /**
-   * How a change id stands in the review of the stored document, the same in
-   * every view, on every peer and after a reload. Pending while the stored
-   * document holds any of its marks. Otherwise the verdict on its decided
-   * incarnation proposed last, or contested when that incarnation holds both
-   * an accept and a reject. Null when the change left with no verdict, as when
-   * a decided table or row took it, an Editing removal deleted it or its
-   * author withdrew it, or when the document never held the id.
+   * The pending member changes of the card holding `changeId`, in document
+   * order, each with its live opaque incarnation tokens. Null when `changeId`
+   * names no pending change.
    */
-  outcome: (id: string) => AuthoredOutcome | null;
+  groupMembers: (changeId: string) => readonly AuthoredChangeMember[] | null;
+  /**
+   * How a change id (or one specific opaque incarnation token) stands in the
+   * review of the stored document, the same in every view, on every peer and
+   * after a reload. Pending while the stored document holds any of its marks.
+   * Otherwise the verdict on its decided incarnation proposed last (or that
+   * specific incarnation), or contested when that incarnation holds both an
+   * accept and a reject. Null when the change left with no verdict, as when a
+   * decided table or row took it, an Editing removal deleted it or its author
+   * withdrew it, or when the document never held the id.
+   */
+  outcome: (id: string, incarnation?: string) => AuthoredOutcome | null;
   /**
    * Whether a stored grid element, such as a table, takes no write that
    * reshapes it or sizes its rows and columns: it waits as a pending deletion
@@ -1790,12 +1801,123 @@ export const createAuthoredPlugin = (
       read: () => apply(decisionOn(editor, value, decisions, withdraws, token)),
     });
 
+  const groupMembersFor = (
+    editor: Editor,
+    changeId: string
+  ): readonly AuthoredChangeMember[] | null => {
+    const book = changesOf(editor, storedValue(editor));
+    const members: AuthoredChangeMember[] = [];
+
+    for (const id of book.idsFrom({ group: changeId })) {
+      const change = book.change(id);
+
+      if (!change) continue;
+      members.push(Object.freeze({ id, incarnations: change.incarnations }));
+    }
+
+    return members.length === 0 ? null : Object.freeze(members);
+  };
+
+  const outcomeFor = (
+    editor: Editor,
+    id: string,
+    incarnation?: string
+  ): AuthoredOutcome | null => {
+    const value = storedValue(editor);
+    const book = changesOf(editor, value);
+
+    if (incarnation !== undefined) {
+      if (
+        book
+          .occurrences(id)
+          .some(({ mark }) => incarnationTokenOf(mark) === incarnation)
+      ) {
+        return 'pending';
+      }
+
+      return factsOf(value).verdictOf(id, incarnation);
+    }
+
+    return book.change(id) ? 'pending' : factsOf(value).verdictOf(id);
+  };
+
+  const subscribeChangesFor = (
+    editor: Editor,
+    listener: (delta: AuthoredChangesDelta) => void
+  ) => {
+    if (isDocumentView(editor)) return () => {};
+
+    const runtime = getEditorRuntime(editor);
+    let publisher = PUBLISHERS.get(runtime);
+
+    if (!publisher) {
+      const ledger = ledgerOf(editor);
+      const listeners = new Set<(delta: AuthoredChangesDelta) => void>();
+
+      const sink = ledger.subscribe(storedValue(editor), previewModeOf(editor));
+      const publish = () =>
+        ledger.publish(
+          storedValue(editor),
+          sink,
+          previewModeOf(editor),
+          getEditorRuntimeRoot(editor)
+        );
+      let delivered = publish().delta;
+      const stop = runtime.subscribe(() => {
+        const { delta, ranks } = publish();
+        const fresh = delta !== delivered;
+        const blocks = ranks.flatMap((rank) => {
+          const key = editor.key([rank]);
+
+          return key ? [key] : [];
+        });
+
+        delivered = delta;
+        if (
+          blocks.length === 0 &&
+          (!fresh ||
+            (delta.changed.length === 0 &&
+              delta.groups.length === 0 &&
+              delta.removed.length === 0))
+        ) {
+          return;
+        }
+
+        const view: AuthoredChangesDelta = Object.freeze({
+          blocks: Object.freeze(blocks),
+          changed: fresh ? delta.changed : [],
+          groups: fresh ? delta.groups : [],
+          removed: fresh ? delta.removed : [],
+        });
+
+        notifyObservers(editor, listeners, 'snapshot-listener', (each) =>
+          each(view)
+        );
+      });
+
+      publisher = { ledger, listeners, sink, stop };
+      PUBLISHERS.set(runtime, publisher);
+    }
+
+    const { ledger, listeners, sink, stop } = publisher;
+
+    listeners.add(listener);
+
+    return () => {
+      if (!listeners.delete(listener) || listeners.size > 0) return;
+      stop();
+      ledger.unsubscribe(sink);
+      PUBLISHERS.delete(runtime);
+    };
+  };
+
   return definePlugin('authored', {
     dependencies: [authoredRecords],
     schema: authoredMarksSchema,
     contributions: [
       documentAdmissionPoint.of(authoredAdmission),
       authoredDocumentCapabilityPoint.of({
+        admission: authoredAdmission,
         claimsBreakBefore,
         pending: (document) =>
           indexAuthoredChanges(document as JsonEditorValue).changes.size,
@@ -1825,6 +1947,17 @@ export const createAuthoredPlugin = (
           ),
         repair: (document, schema) =>
           admitDocument(authoredAdmission, document, schema).document,
+        repairWithChange: (document, schema, repairOptions) =>
+          admitDocument(
+            authoredAdmission,
+            document,
+            schema,
+            repairOptions?.elementIds === 'mint' && schema.reservedElementId
+              ? loadElementIds(schema, document, authoredAdmission, {
+                  mode: 'mint',
+                })
+              : null
+          ),
         spareBlock,
         spareRoot,
       }),
@@ -1883,75 +2016,8 @@ export const createAuthoredPlugin = (
           subscribeEditorRefusals(editor, (refusal) => {
             if (isAuthoredRefusal(refusal)) listener(refusal);
           }),
-        subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) => {
-          if (isDocumentView(editor)) return () => {};
-
-          const runtime = getEditorRuntime(editor);
-          let publisher = PUBLISHERS.get(runtime);
-
-          if (!publisher) {
-            const ledger = ledgerOf(editor);
-            const listeners = new Set<(delta: AuthoredChangesDelta) => void>();
-
-            const sink = ledger.subscribe(
-              storedValue(editor),
-              previewModeOf(editor)
-            );
-            const publish = () =>
-              ledger.publish(
-                storedValue(editor),
-                sink,
-                previewModeOf(editor),
-                getEditorRuntimeRoot(editor)
-              );
-            let delivered = publish().delta;
-            const stop = runtime.subscribe(() => {
-              const { delta, ranks } = publish();
-              const fresh = delta !== delivered;
-              const blocks = ranks.flatMap((rank) => {
-                const key = editor.key([rank]);
-
-                return key ? [key] : [];
-              });
-
-              delivered = delta;
-              if (
-                blocks.length === 0 &&
-                (!fresh ||
-                  (delta.changed.length === 0 &&
-                    delta.groups.length === 0 &&
-                    delta.removed.length === 0))
-              ) {
-                return;
-              }
-
-              const view: AuthoredChangesDelta = Object.freeze({
-                blocks: Object.freeze(blocks),
-                changed: fresh ? delta.changed : [],
-                groups: fresh ? delta.groups : [],
-                removed: fresh ? delta.removed : [],
-              });
-
-              notifyObservers(editor, listeners, 'snapshot-listener', (each) =>
-                each(view)
-              );
-            });
-
-            publisher = { ledger, listeners, sink, stop };
-            PUBLISHERS.set(runtime, publisher);
-          }
-
-          const { ledger, listeners, sink, stop } = publisher;
-
-          listeners.add(listener);
-
-          return () => {
-            if (!listeners.delete(listener) || listeners.size > 0) return;
-            stop();
-            ledger.unsubscribe(sink);
-            PUBLISHERS.delete(runtime);
-          };
-        },
+        subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) =>
+          subscribeChangesFor(editor, listener),
       };
     },
     read: ({ editor }) => ({
@@ -2065,15 +2131,11 @@ export const createAuthoredPlugin = (
           ? null
           : readAuthoredGroupDetails(lookupOf(book), ids);
       },
+      groupMembers: (changeId: string) => groupMembersFor(editor, changeId),
       groupOf: (changeId: string) =>
         changesOf(editor, storedValue(editor)).groupOf(changeId),
-      outcome: (id: string) => {
-        const value = storedValue(editor);
-
-        return changesOf(editor, value).change(id)
-          ? 'pending'
-          : factsOf(value).verdictOf(id);
-      },
+      outcome: (id: string, incarnation?: string) =>
+        outcomeFor(editor, id, incarnation),
       groups: ({ at }: Readonly<{ at: Location | NodeKey }>) => {
         const book = changesOf(editor, storedValue(editor));
 
@@ -2468,13 +2530,51 @@ export const createAuthoredPlugin = (
 
       const stopAuthoredRuntime = registerAuthoredRuntime(owner, {
         authorOf,
+        changeBridge: (view) =>
+          Object.freeze({
+            change: (id: string, incarnation?: string) => {
+              const book = changesOf(view, storedValue(view));
+
+              if (incarnation === undefined) return book.change(id);
+
+              const matching = book
+                .occurrences(id)
+                .filter(({ mark }) => incarnationTokenOf(mark) === incarnation);
+
+              if (matching.length === 0) return null;
+
+              return Object.freeze({
+                id,
+                incarnations: Object.freeze([incarnation]),
+                ranges: rangesOfOccurrences(matching),
+              });
+            },
+            groupMembers: (changeId: string) => groupMembersFor(view, changeId),
+            groupOf: (changeId: string) =>
+              changesOf(view, storedValue(view)).groupOf(changeId),
+            outcome: (id: string, incarnation?: string) =>
+              outcomeFor(view, id, incarnation),
+            subscribeChanges: (listener: () => void) =>
+              subscribeChangesFor(view, () => listener()),
+          }),
         hasChangesAt: (view, _root, path) =>
           placeIds(
             view,
-            changesOf(view, storedValue(owner)),
+            changesOf(view, storedValue(view)),
             path,
             viewPlacesOf(view)
           ).length > 0,
+        liftRange: (view, root, range, explicitMode) => {
+          const mode = explicitMode ?? previewModeOf(view);
+
+          if (!mode) {
+            return storedRead(view, () =>
+              view.read.ranges.isEmpty(range) ? null : range
+            );
+          }
+
+          return ledger.lens(storedValue(view), mode).liftRange(range, root);
+        },
         mapToView: (view, root, value) => {
           const preview = previewModeOf(view);
 
@@ -2494,6 +2594,16 @@ export const createAuthoredPlugin = (
           if (commit.changes.createRoots.size > 0) {
             ledger.buildProjectionAccepted(storedValue(editor));
           }
+        },
+        readProjectedRoot: (view, mode, root) => {
+          const preview = ledger.preview(
+            storedValue(view),
+            mode
+          ) as EditorDocumentValue;
+
+          if (root === 'main') return preview.children;
+
+          return preview.roots?.[root] ?? null;
         },
         readStored: storedRead,
         readView: (view, read) => {

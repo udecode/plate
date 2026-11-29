@@ -168,10 +168,11 @@ const imported = migrateDocument(legacyDocument, {
 
 `output` contains `{ document, schema, selection? }` (`PersistedDocument`) and can be saved or
 passed to `createEditor`. `applied` lists the destination versions that ran, and
-`source` is the validated source version. Pass `ranges` (keyed by thread id) to
-map saved comment or annotation ranges through every step and the final fit;
-when supplied, the result also includes `ranges`, mapping removed or collapsed
-ranges to `null`. A persisted envelope always migrates from its verified schema
+`source` is the validated source version. Pass `anchors` (`CommentAnchors`) or legacy `ranges` (keyed by thread id, not both) to
+map saved comment targets through every step and the final fit;
+when supplied, the result also includes `anchors`, encoding migrated targets as
+`CommentAnchor` records (preserving unresolved anchors and mapping removed or collapsed
+ranges to `null`). A persisted envelope always migrates from its verified schema
 identity; `source: number | 'current'` supplies the fallback version for raw
 documents without an envelope. The runner rejects a different lineage, a future
 source, fingerprint drift, non-JSON data, invalid step results, a stored

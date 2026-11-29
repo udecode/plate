@@ -31,6 +31,7 @@ import {
 import {
   CommentsPlugin,
   type CommentThreadIndex,
+  resolveCommentChangeTarget,
   useCommentThreadIndex,
 } from 'platejs/comments/react';
 import {
@@ -800,13 +801,23 @@ function SuggestionDiscussionCard({
 
       <CommentComposer
         ariaLabel="Comment on suggestion"
-        onSubmit={(body) =>
-          comments.createThread({
+        onSubmit={(body) => {
+          const members =
+            authored.read.groupMembers(group.id)?.map((member) => ({
+              id: member.id,
+              incarnations: [...member.incarnations],
+            })) ?? [];
+
+          return comments.createThread({
             body,
             excerpt: descriptions[0] ?? 'Suggestion',
-            target: { id: group.id, type: 'change' },
-          })
-        }
+            target: {
+              id: group.id,
+              ...(members.length > 0 ? { members } : {}),
+              type: 'change',
+            },
+          });
+        }}
         placeholder="Reply..."
       />
     </article>
@@ -1052,13 +1063,19 @@ function DiscussionPopover({
           continue;
         }
         if (attachment?.type === 'change' && authored.installed) {
-          const range = authored.read.change(attachment.id)?.ranges[0];
-
-          if (
-            range &&
-            store.areaBlockIndexOf(RangeApi.start(range)) !== undefined
-          ) {
-            return { changeId: attachment.id, range };
+          const resolved = resolveCommentChangeTarget(current, attachment);
+          if (resolved.status === 'pending') {
+            for (const location of resolved.locations) {
+              if (
+                store.areaBlockIndexOf(RangeApi.start(location.range)) !==
+                undefined
+              ) {
+                return {
+                  changeId: location.changeId,
+                  range: location.range,
+                };
+              }
+            }
           }
         }
       }
@@ -1342,15 +1359,6 @@ function DiscussionPopover({
         open={open}
         onOpenChange={(nextOpen) => {
           if (nextOpen) return;
-          const { draftThreadIds } = comments.getSnapshot();
-          if (
-            activeItems.some(
-              (item) =>
-                item.kind === 'comment' && draftThreadIds.includes(item.id)
-            )
-          ) {
-            return;
-          }
 
           store.clearTarget();
           if (pending) comments.cancel();

@@ -995,6 +995,8 @@ const mapOf = (
       live(root)?.added(position) ?? null,
     breaks: (root: string, from: number, to: number) =>
       live(root)?.breaks(from, to) ?? [],
+    hasAddedIn: (root: string, from: number, to: number) =>
+      live(root)?.hasAddedIn(from, to) ?? false,
     change: () => {
       countCoreWork('projectionChanges');
       composed ??= createInternalDocumentChange(

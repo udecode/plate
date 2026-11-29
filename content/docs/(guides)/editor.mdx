@@ -245,44 +245,24 @@ const liftTitle: DocumentMigration = ({
   from different schema versions.
 </Callout>
 
-### Migrate comment ranges
+### Migrate comment anchors
 
-Comment ranges saved with a revision point into that revision's document. Pass
-them as `ranges` to the call that migrates the document, and save the result's
-`ranges` with its `output`. Here `readCommentRanges` reads the ranges your
-storage layer saved with the document:
+Comment anchors saved with a revision address blocks and quotes in that revision's document. Pass them as `anchors` to the call that migrates the document, and save the returned `anchors` alongside `output` (each migration mints permanent element IDs for blocks that lack one, so persist `output.document` and `anchors` together). Here `readCommentAnchors` reads the `CommentAnchors` your storage layer saved with the document:
 
 ```ts
-const { output, ranges } = migrateDocument(await readDocument(id), {
+const { anchors, output } = migrateDocument(await readDocument(id), {
+  anchors: await readCommentAnchors(id),
   migrations: EditorMigrations,
-  ranges: await readCommentRanges(id),
 });
 ```
 
-`ranges` is a record keyed by thread ID. A range in a nested root, such as a
-board note, names that root on both points, and a page range names none. Each
-range maps through every step and the final fit in its own root and keeps
-covering the same words. A range comes back `null` when the text it covered is
-gone or a step reverses its ends, and when the saved entry is not a range, names
-a root the document lacks, covers no text or points outside the document. Save
-no entry for it; its thread loads without a highlight.
+`anchors` is a record keyed by thread ID. Pass either `anchors` (`CommentAnchors`) or legacy `ranges` (from `extractLegacyCommentRanges`), never both together. Each resolved anchor maps through every step, the final fit, and any authored admission repair in its own root and returns a fresh `CommentAnchor` stamped with the migrated document's revision. A structurally valid V2 anchor that does not match the source document stays preserved in `anchors`; an anchor whose mapped span disappears or reverses returns `null`. Save only non-null entries; any thread without an anchor loads without a highlight.
 
-A step that changes the document carries ranges only through the `mapRanges`
-it returns. It receives the ranges still mapped, in order, and returns one
-range or `null` for each. A range the step moves to another root comes back
-`null`. A step that changes the document without `mapRanges`
-returns `null` for every range, even when it returns `mapSelection`, so no
-range lands on another block's words. A step that returns the document
-unchanged keeps every range. `migrateV54` maps ranges
-exactly. A step that changes only element properties, and leaves every block
-and text in place, keeps its ranges with `mapRanges: ({ ranges }) => ranges`.
+A step that changes the document carries ranges only through the `mapRanges` it returns. It receives the ranges still mapped, in order, and returns one range or `null` for each. A range the step moves to another root comes back `null`. A step that changes the document without `mapRanges` returns `null` for every range, even when it returns `mapSelection`, so no range lands on another block's words. A step that returns the document unchanged keeps every range. `migrateV54` maps ranges exactly. A step that changes only element properties, and leaves every block and text in place, keeps its ranges with `mapRanges: ({ ranges }) => ranges`.
 
 ### Import comment annotations
 
-Run `extractLegacyCommentRanges` before loading documents that contain
-`comment`, `comment_*`, `comment_draft`, or `commentTransient` properties. Its
-ranges point into the cleaned document, so pass both to one `migrateDocument`
-call:
+Run `extractLegacyCommentRanges` before loading documents that contain `comment`, `comment_*`, `comment_draft`, or `commentTransient` properties. Its ranges point into the cleaned document, so pass both to one `migrateDocument` call:
 
 ```ts
 import {
@@ -306,18 +286,7 @@ const migrated = migrateDocument(cleanDocument, {
 console.table(report);
 ```
 
-Review every report row, then save `migrated.output` with the non-null entries
-of `migrated.ranges` as its comment ranges. Each thread gets one range. Empty
-texts, voids and inline element edges never split it; visible text without the
-mark does, and that thread gets no range and a `split-group` row that lists
-each part's range in order. To keep such a thread, add one range for its ID to
-`ranges` before the `migrateDocument` call, such as from the first part's
-`anchor` to the last part's `focus`. Comment marks in a media caption are
-removed and reported at the media element's path. A thread's mark there is an
-`invalid-range` row whose `reason` is `caption-text`, and a malformed,
-anonymous or draft-only mark gets the row it gets in the document body. The
-extractor never invents missing thread IDs. Run it offline; the runtime plugin
-has no legacy fallback.
+Review every report row, then save `migrated.output` together with the non-null entries of `migrated.anchors` as its `CommentAnchors`. Each thread gets one anchor. Empty texts, voids and inline element edges never split it; visible text without the mark does, and that thread gets no range and a `split-group` row that lists each part's range in order. To keep such a thread, add one range for its ID to `ranges` before the `migrateDocument` call, such as from the first part's `anchor` to the last part's `focus`. Comment marks in a media caption are removed and reported at the media element's path. A thread's mark there is an `invalid-range` row whose `reason` is `caption-text`, and a malformed, anonymous or draft-only mark gets the row it gets in the document body. The extractor never invents missing thread IDs. Run it offline; the runtime plugin has no legacy fallback.
 
 ### Remote initial value
 

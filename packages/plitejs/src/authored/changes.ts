@@ -9,7 +9,7 @@ import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
 import { factsOf, marksOf } from './facts/facts';
-import { incarnationOf, readMeta } from './facts/records';
+import { incarnationOf, incarnationTokenOf, readMeta } from './facts/records';
 import { isCut } from './tree/cuts';
 import {
   type AuthoredMark,
@@ -464,21 +464,10 @@ export const decisionReadOf = (
       .sort()
   );
 
-/**
- * The change one id's occurrences make; `list` holds them in document order.
- *
- * @internal
- */
-export const changeOf = (
-  id: string,
-  list: readonly Occurrence[],
-  readOwnedRoots?: OwnedRootsReader,
-  records?: RecordStore
-): AuthoredChange => {
-  const writes = list.filter(({ mark }) => !writesNothing(mark));
-  const kinds = new Set(
-    (writes.length > 0 ? writes : list).map(({ mark }) => KINDS[mark.kind])
-  );
+/** @internal */
+export const rangesOfOccurrences = (
+  list: readonly Occurrence[]
+): readonly Range[] => {
   const ranges: Range[] = [];
   const { isCovered } = contentMarks(list);
   const covered = list.filter((occurrence) => !isCovered(occurrence));
@@ -501,15 +490,39 @@ export const changeOf = (
     }
   });
 
+  return Object.freeze(ranges);
+};
+
+/**
+ * The change one id's occurrences make; `list` holds them in document order.
+ *
+ * @internal
+ */
+export const changeOf = (
+  id: string,
+  list: readonly Occurrence[],
+  readOwnedRoots?: OwnedRootsReader,
+  records?: RecordStore
+): AuthoredChange => {
+  const writes = list.filter(({ mark }) => !writesNothing(mark));
+  const kinds = new Set(
+    (writes.length > 0 ? writes : list).map(({ mark }) => KINDS[mark.kind])
+  );
+  const ranges = rangesOfOccurrences(list);
+
   const data = readMeta(records, incarnationOf(list[0].mark));
+  const incarnations = Object.freeze([
+    ...new Set(list.map(({ mark }) => incarnationTokenOf(mark))),
+  ]);
 
   return Object.freeze({
     authorId: list[0].mark.author,
     createdAt: Math.min(...list.map(({ mark }) => mark.at)),
     ...(data !== undefined ? { data } : {}),
     id,
+    incarnations,
     kind: kinds.size === 1 ? [...kinds][0] : 'mixed',
-    ranges: Object.freeze(ranges),
+    ranges,
     revision: revisionOf(list, readOwnedRoots),
   });
 };

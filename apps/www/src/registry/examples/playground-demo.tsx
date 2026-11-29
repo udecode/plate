@@ -178,7 +178,6 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
         excerpt: 'comments',
         userId: 'charlie',
         resolution: null,
-        status: 'published',
         target: {
           type: 'range',
         },
@@ -207,7 +206,6 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
         excerpt: 'overlapping',
         userId: 'bob',
         resolution: null,
-        status: 'published',
         target: { id: overlapChangeId, type: 'change' },
         messages: [
           {
@@ -232,16 +230,21 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
     const commented = review.children[3].children.indexOf(
       paragraph.children[3]
     );
+    const encode = current.plugin(CommentsPlugin).api.encodeAnchor;
+    const discussion1 = encode({
+      anchor: { path: [3, commented, 0], offset: 0 },
+      focus: {
+        path: [3, commented + 1],
+        offset: discussionTail.text.indexOf(locale === 'cn' ? '。' : '.'),
+      },
+    });
+    if (!discussion1) {
+      throw new Error('Failed to encode playground demo anchor');
+    }
     const comments: SavedComments = {
       threads,
-      ranges: {
-        discussion1: {
-          anchor: { path: [3, commented, 0], offset: 0 },
-          focus: {
-            path: [3, commented + 1],
-            offset: discussionTail.text.indexOf(locale === 'cn' ? '。' : '.'),
-          },
-        },
+      anchors: {
+        discussion1,
       },
     };
 

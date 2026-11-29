@@ -10,7 +10,11 @@ import {
   type Range,
   RangeApi,
 } from '../../../core';
-import { subscribeSharedEditorViewState } from '../../../facade';
+import {
+  readAuthoredChangeBridge,
+  subscribeSharedEditorViewState,
+} from '../../../facade';
+import type { CommentTarget } from '../../../features/comments';
 import {
   type Editor,
   useEditor,
@@ -18,6 +22,136 @@ import {
   useEditorSelector,
 } from '../../core';
 import { CommentsPlugin } from './CommentsPlugin';
+
+/** Aggregated authored outcome of a change-targeted comment thread. */
+export type CommentChangeTargetStatus =
+  | 'accepted'
+  | 'contested'
+  | 'deleted'
+  | 'pending'
+  | 'rejected';
+
+/** Live resolution of a change-targeted comment thread against installed authored state. */
+export type ResolvedCommentChangeTarget = Readonly<{
+  /** First pending authored change ID covered by this thread, or `null` when none is pending. */
+  activeChangeId: string | null;
+  /** Current authored card/group ID holding `activeChangeId`, or `null` when not pending. */
+  groupId: string | null;
+  /** Primary target change ID stored on the thread. */
+  id: string;
+  /** Pending `(changeId, range)` placements across tracked members (empty when not pending). */
+  locations: ReadonlyArray<Readonly<{ changeId: string; range: Range }>>;
+  /** Stored ranges of pending tracked members (empty when not pending or authored plugin is absent). */
+  ranges: readonly Range[];
+  /** Aggregated review outcome across the target's incarnation or members. */
+  status: CommentChangeTargetStatus;
+}>;
+
+/**
+ * Resolve an incarnation- or member-aware `{ type: 'change' }` comment target
+ * against the editor's authored state without requiring a direct `platejs/authored`
+ * import.
+ */
+export const resolveCommentChangeTarget = (
+  editor: Editor,
+  target: Extract<CommentTarget, { type: 'change' }>
+): ResolvedCommentChangeTarget => {
+  const bridge = readAuthoredChangeBridge(editor);
+
+  if (!bridge) {
+    return Object.freeze({
+      activeChangeId: null,
+      groupId: null,
+      id: target.id,
+      locations: Object.freeze([]),
+      ranges: Object.freeze([]),
+      status: 'deleted',
+    });
+  }
+
+  const members =
+    target.members && target.members.length > 0
+      ? target.members
+      : [
+          {
+            id: target.id,
+            ...(target.incarnation !== undefined
+              ? { incarnations: [target.incarnation] }
+              : {}),
+          },
+        ];
+
+  let activeChangeId: string | null = null;
+  let hasAccepted = false;
+  let hasContested = false;
+  let hasPending = false;
+  let hasRejected = false;
+  const collectedRanges: Range[] = [];
+  const collectedLocations: Array<
+    Readonly<{ changeId: string; range: Range }>
+  > = [];
+
+  for (const member of members) {
+    const incarnations =
+      member.incarnations && member.incarnations.length > 0
+        ? member.incarnations
+        : [undefined];
+
+    for (const incarnation of incarnations) {
+      const outcome = bridge.outcome(member.id, incarnation);
+
+      if (outcome === 'pending') {
+        hasPending = true;
+        activeChangeId ??= member.id;
+        const memberRanges = bridge.change(member.id, incarnation)?.ranges;
+        if (memberRanges) {
+          for (const candidate of memberRanges) {
+            if (
+              !collectedRanges.some((existing) =>
+                RangeApi.equals(existing, candidate)
+              )
+            ) {
+              collectedRanges.push(candidate);
+              collectedLocations.push(
+                Object.freeze({ changeId: member.id, range: candidate })
+              );
+            }
+          }
+        }
+      } else if (outcome === 'contested') {
+        hasContested = true;
+      } else if (outcome === 'accepted') {
+        hasAccepted = true;
+      } else if (outcome === 'rejected') {
+        hasRejected = true;
+      }
+    }
+  }
+
+  const status: CommentChangeTargetStatus = hasPending
+    ? 'pending'
+    : hasContested || (hasAccepted && hasRejected)
+      ? 'contested'
+      : hasAccepted
+        ? 'accepted'
+        : hasRejected
+          ? 'rejected'
+          : 'deleted';
+  const groupId = activeChangeId
+    ? (bridge.groupOf(activeChangeId)?.id ?? null)
+    : null;
+  const ranges = Object.freeze(collectedRanges);
+  const locations = Object.freeze(collectedLocations);
+
+  return Object.freeze({
+    activeChangeId,
+    groupId,
+    id: target.id,
+    locations,
+    ranges,
+    status,
+  });
+};
 
 type AreaOwner = Readonly<{ path: Path; root?: NamedRootKey | undefined }>;
 
@@ -98,7 +232,7 @@ export type CommentThreadIndex = Readonly<{
   areaBlockIndexOf: (point: Point) => number | undefined;
   /** Unresolved range-attached thread IDs grouped by top-level block key in this area. */
   blockThreads: ReadonlyMap<NodeKey, readonly string[]>;
-  /** Unresolved change-attached thread IDs grouped by authored change ID. */
+  /** Unresolved change-attached thread IDs grouped by authored change or card ID. */
   changeThreads: ReadonlyMap<string, readonly string[]>;
   /** Top-level block keys in this area where each unresolved range thread appears. */
   threadBlocks: ReadonlyMap<string, readonly NodeKey[]>;
@@ -214,14 +348,29 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
     const threadBlocks = new Map<string, readonly NodeKey[]>();
     const changeThreads = new Map<string, string[]>();
 
+    const addChangeThread = (key: string, threadId: string) => {
+      const list = changeThreads.get(key);
+      if (list) {
+        if (!list.includes(threadId)) list.push(threadId);
+      } else {
+        changeThreads.set(key, [threadId]);
+      }
+    };
+
+    const bridge = readAuthoredChangeBridge(editor);
+
     for (const thread of comments.getThreads()) {
       if (thread.resolution) continue;
 
       if (thread.target.type === 'change') {
-        const list = changeThreads.get(thread.target.id) ?? [];
-
-        list.push(thread.id);
-        changeThreads.set(thread.target.id, list);
+        if (!bridge) {
+          addChangeThread(thread.target.id, thread.id);
+          continue;
+        }
+        const resolved = resolveCommentChangeTarget(editor, thread.target);
+        if (resolved.activeChangeId !== null) {
+          addChangeThread(resolved.activeChangeId, thread.id);
+        }
         continue;
       }
 
@@ -280,6 +429,10 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
         'authored',
         refresh
       );
+      const bridge = readAuthoredChangeBridge(editor);
+      const unsubscribeAuthoredChanges = bridge
+        ? bridge.subscribeChanges(refresh)
+        : () => {};
       const unsubscribeCommits = editor.subscribeCommit((commit) => {
         if (
           !commit ||
@@ -300,6 +453,7 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
         unsubscribeThreads();
         unsubscribeSnapshot();
         unsubscribeAuthored();
+        unsubscribeAuthoredChanges();
         unsubscribeCommits();
       };
     },

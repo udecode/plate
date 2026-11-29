@@ -13,8 +13,10 @@ import {
   type EditorStateField,
   type EditorStateSchemaApi,
   ElementApi,
+  fingerprintEditorDocumentValue,
   getEditorDocumentShapeIssueMessage,
   isEnvelopeInput,
+  MAIN_ROOT_KEY,
   type NativeAuthoredDocumentCapability,
   type PersistedDocument,
   type PersistedSelection,
@@ -27,7 +29,17 @@ import {
   type Selection,
   SelectionApi,
   snapshotEditorJsonValue,
+  withMintingFitDocument,
 } from '../facade';
+import {
+  buildCommentRootStream,
+  type CommentAnchor,
+  type CommentAnchors,
+  type CommentRootStream,
+  encodeCommentAnchor,
+  prepareCommentAnchor,
+  resolveCommentAnchor,
+} from '../internal/comments/comment-anchor.internal';
 import type { EditorApplicationSchema } from '../lib/editor/editorApplicationSchema';
 import { compilePlateEditorTarget } from '../lib/editor/withPlite';
 import {
@@ -39,6 +51,7 @@ import {
   isConcreteSelection,
   mapDetachedStepSelection,
   mapLiveRanges,
+  mapRangesThroughChange,
   mapStepRanges,
   readCoveringRange,
   resolveSelection,
@@ -79,17 +92,20 @@ export type DocumentMigrationSelectionContext = Readonly<{
 }>;
 
 /**
- * Saved ranges by thread id. A range's points name the root it covers, and a
- * point that names none is in the primary root.
+ * Legacy saved ranges by thread id (for migrating pre-V2 ranges such as
+ * `extractLegacyCommentRanges` output). A range's points name the root it
+ * covers, and a point that names none is in the primary root.
  */
 export type DocumentMigrationRanges = Readonly<Record<string, Range>>;
 
 /**
- * Migrated ranges by thread id; `null` when the text a range covered is gone,
- * a step put its ends in the opposite order, or the range collapsed, covers no
- * text or points outside the input document.
+ * Migrated V2 comment anchors by thread id; `null` when an input range or
+ * anchor collapsed, was invalid, or no longer covers content. Structurally
+ * valid unresolved V2 anchors are preserved unchanged.
  */
-export type MigratedDocumentRanges = Readonly<Record<string, Range | null>>;
+export type MigratedDocumentAnchors = Readonly<
+  Record<string, CommentAnchor | null>
+>;
 
 /** The ranges still mapped before a step, in order, each in the root it names. */
 export type DocumentMigrationRangesContext = Readonly<{
@@ -171,17 +187,18 @@ export type DocumentMigrations<
   version: TVersion;
 }>;
 
-/** The migrated envelope, plus the mapped ranges when `ranges` was passed. */
+/** The migrated envelope, plus migrated V2 `anchors` when `anchors` or `ranges` was passed. */
 export type DocumentMigrationResult<
-  TRanges extends DocumentMigrationRanges | undefined = undefined,
+  TComments extends CommentAnchors | DocumentMigrationRanges | undefined =
+    undefined,
 > = Readonly<{
   applied: readonly number[];
   output: PersistedDocument;
   source: number;
 }> &
-  (undefined extends TRanges
+  (undefined extends TComments
     ? unknown
-    : Readonly<{ ranges: MigratedDocumentRanges }>);
+    : Readonly<{ anchors: MigratedDocumentAnchors }>);
 
 type MigrationInput<TMigration> =
   TMigration extends DocumentMigration<infer TInput> ? TInput : never;
@@ -415,6 +432,7 @@ const completeDocument = (
   const fitted =
     isConcreteSelection(selection) || live.length > 0
       ? authority.schema.fitDocumentAndMapPositions(document, {
+          elementIds: 'mint',
           ranges: live,
           ...(isConcreteSelection(selection)
             ? {
@@ -425,16 +443,40 @@ const completeDocument = (
               }
             : {}),
         })
-      : { document: authority.schema.fitDocument(document), ranges: [] };
+      : {
+          document: authority.schema.fitDocument(document, {
+            elementIds: 'mint',
+          }),
+          ranges: [],
+        };
   const fittedSelection = isConcreteSelection(selection)
     ? fitted.selection
     : selection;
+  let mappedRanges: ReadonlyArray<Range | null> | undefined =
+    ranges &&
+    mapLiveRanges(ranges, fitted.ranges, (range, value) =>
+      readCoveringRange(
+        uncrossedRange(range, value ?? null),
+        fitted.document,
+        'Migrated range',
+        authority.schema
+      )
+    );
   // A migrated document loads, so its pending changes get the spares a load
-  // stores.
-  const repaired =
-    findDocumentMigrationAuthoredCapability(authority.target)?.repair(
-      fitted.document
-    ) ?? fitted.document;
+  // stores, and surviving comment ranges map across any admission repair.
+  const repairedResult = findDocumentMigrationAuthoredCapability(
+    authority.target
+  )?.repairWithChange(fitted.document);
+  const repaired = repairedResult?.document ?? fitted.document;
+  if (mappedRanges && repairedResult && !repairedResult.change.empty) {
+    mappedRanges = mapRangesThroughChange(
+      authority.schema,
+      mappedRanges,
+      repairedResult.change,
+      fitted.document,
+      repaired
+    );
+  }
   const completed = completePersistedDocumentFields(repaired, authority.fields);
   const resolved = resolveSelection(fittedSelection, completed);
 
@@ -447,15 +489,7 @@ const completeDocument = (
 
   return Object.freeze({
     document: completed,
-    ranges:
-      ranges &&
-      mapLiveRanges(ranges, fitted.ranges, (range, value) =>
-        readCoveringRange(
-          uncrossedRange(range, value ?? null),
-          completed,
-          'Migrated range'
-        )
-      ),
+    ranges: mappedRanges,
     ...(hasSelection ? { selection: resolved } : {}),
   });
 };
@@ -484,7 +518,11 @@ export const defineDocumentMigrations = <
     plugins: options.plugins,
     schema: options.schema,
   });
-  const schema = createDetachedEditorSchema(compiled.schema);
+  const schema = createDetachedEditorSchema(
+    compiled.schema,
+    undefined,
+    compiled.authored?.admission
+  );
   const current = schema.identity();
 
   if (
@@ -537,7 +575,10 @@ export const defineDocumentMigrations = <
       }
     )
   );
-  const target = Object.freeze({ schema }) satisfies DocumentMigrationTarget;
+  const migrationSchema = withMintingFitDocument(schema);
+  const target = Object.freeze({
+    schema: migrationSchema,
+  }) satisfies DocumentMigrationTarget;
   registerMigrationBindings(target, compiled.modelBindings, compiled.schema);
   if (compiled.authored) {
     registerDocumentMigrationAuthoredCapability(
@@ -613,23 +654,60 @@ const readEnvelopeSource = (
   return source;
 };
 
+const rootChildrenOf = (
+  document: EditorDocumentValue,
+  root: string | undefined
+): readonly Descendant[] | null => {
+  if (root === undefined || root === MAIN_ROOT_KEY) return document.children;
+  const { roots } = document;
+
+  return roots && Object.hasOwn(roots, root) ? (roots[root] ?? null) : null;
+};
+
+const streamForDocumentRoot = (
+  document: EditorDocumentValue,
+  schema: MigrationAuthority['schema'],
+  root: string | undefined,
+  cache: Map<string, CommentRootStream | null>
+): CommentRootStream | null => {
+  const key = root ?? MAIN_ROOT_KEY;
+  if (cache.has(key)) return cache.get(key) ?? null;
+  const children = rootChildrenOf(document, root);
+  const stream = children
+    ? buildCommentRootStream(children, {
+        isInline: (el) => schema.isInline(el),
+        isVoid: (el) => schema.isVoid(el),
+      })
+    : null;
+  cache.set(key, stream);
+
+  return stream;
+};
+
 /**
  * Convert one external document into the definition's exact current envelope,
- * mapping `ranges`, keyed by thread id, through every step and the final fit.
+ * mapping V2 `anchors` or legacy `ranges`, keyed by thread id, through every
+ * step, the final minting fit, and authored admission repair, emitting V2
+ * `anchors` stamped with the migrated document revision.
  *
  * A persisted envelope always migrates from its verified schema identity;
  * `source` supplies the version for raw legacy documents without an envelope.
  */
 export const migrateDocument = <
+  TAnchors extends CommentAnchors | undefined = undefined,
   TRanges extends DocumentMigrationRanges | undefined = undefined,
 >(
   input: unknown,
   options: Readonly<{
+    anchors?: TAnchors;
     migrations: DocumentMigrations;
     ranges?: TRanges;
     source?: number | 'current';
   }>
-): DocumentMigrationResult<TRanges> => {
+): DocumentMigrationResult<undefined extends TAnchors ? TRanges : TAnchors> => {
+  if (options.anchors !== undefined && options.ranges !== undefined) {
+    throw new Error('migrateDocument cannot accept both anchors and ranges.');
+  }
   const authority = readDefinition(options.migrations);
   const { migrations } = options;
   const current = authority.schema.identity();
@@ -689,10 +767,52 @@ export const migrateDocument = <
   }
 
   assertHistoricalSelection(authority.schema, selection, document);
-  const rangeEntries = options.ranges && Object.entries(options.ranges);
-  let ranges: ReadonlyArray<Range | null> | undefined = rangeEntries?.map(
-    ([, range]) => savedRangeOrNull(range, document)
-  );
+
+  const preservedUnresolved = new Map<string, CommentAnchor>();
+  let commentIds: string[] | undefined;
+  let ranges: ReadonlyArray<Range | null> | undefined;
+
+  if (options.anchors !== undefined) {
+    const anchorEntries = Object.entries(options.anchors);
+    const sourceRevision = fingerprintEditorDocumentValue(document);
+    const sourceStreams = new Map<string, CommentRootStream | null>();
+
+    commentIds = anchorEntries.map(([id]) => id);
+    ranges = anchorEntries.map(([id, raw]) => {
+      let validAnchor: CommentAnchor;
+      try {
+        validAnchor = prepareCommentAnchor(raw);
+      } catch {
+        return null;
+      }
+      const stream = streamForDocumentRoot(
+        document,
+        authority.schema,
+        validAnchor.root,
+        sourceStreams
+      );
+      const resolved = stream
+        ? resolveCommentAnchor(stream, validAnchor, {
+            allowTier3: true,
+            currentRevision: sourceRevision,
+            root: validAnchor.root,
+          })
+        : null;
+
+      if (resolved) return resolved.range;
+      // Preserve structurally valid unresolved V2 anchors instead of erasing them.
+      preservedUnresolved.set(id, validAnchor);
+
+      return null;
+    });
+  } else if (options.ranges !== undefined) {
+    const rangeEntries = Object.entries(options.ranges);
+
+    commentIds = rangeEntries.map(([id]) => id);
+    ranges = rangeEntries.map(([, range]) =>
+      savedRangeOrNull(range, document, authority.schema)
+    );
+  }
 
   for (const [to, migration] of chain) {
     const before = document;
@@ -791,7 +911,8 @@ export const migrateDocument = <
         ranges,
         result.mapRanges as DocumentMigrationStepResult['mapRanges'],
         changeOf,
-        document
+        document,
+        authority.schema
       );
     }
   }
@@ -823,16 +944,43 @@ export const migrateDocument = <
   ) as PersistedDocument;
 
   // A null prototype keeps a thread id such as "__proto__" as its own key.
-  const migratedRanges: Record<string, Range | null> = Object.create(null);
+  const migratedAnchors: Record<string, CommentAnchor | null> =
+    Object.create(null);
 
-  rangeEntries?.forEach(([id], index) => {
-    migratedRanges[id] = completed.ranges?.[index] ?? null;
-  });
+  if (commentIds) {
+    const outputRevision = fingerprintEditorDocumentValue(completed.document);
+    const outputStreams = new Map<string, CommentRootStream | null>();
+
+    commentIds.forEach((id, index) => {
+      const mapped = completed.ranges?.[index] ?? null;
+
+      if (mapped) {
+        const root = SelectionApi.root(mapped);
+        const stream = streamForDocumentRoot(
+          completed.document,
+          authority.schema,
+          root,
+          outputStreams
+        );
+
+        migratedAnchors[id] = stream
+          ? encodeCommentAnchor(stream, mapped, {
+              revision: outputRevision,
+              root,
+            })
+          : null;
+      } else {
+        migratedAnchors[id] = preservedUnresolved.get(id) ?? null;
+      }
+    });
+  }
 
   return Object.freeze({
     applied: Object.freeze(chain.map(([to]) => to)),
     output,
     source,
-    ...(rangeEntries ? { ranges: Object.freeze(migratedRanges) } : {}),
-  }) as DocumentMigrationResult<TRanges>;
+    ...(commentIds ? { anchors: Object.freeze(migratedAnchors) } : {}),
+  }) as DocumentMigrationResult<
+    undefined extends TAnchors ? TRanges : TAnchors
+  >;
 };

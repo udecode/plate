@@ -155,16 +155,11 @@ export function useEditorChat(
 
         void (async () => {
           if (signal.aborted) return;
-          let id: string | null = null;
-          const discard = () => {
-            if (id) comments.api.discardDraft(id);
-          };
           try {
             const parsed = markdownApi.parseSlice(aiComment.content);
 
             if (!parsed.ok) throw new Error(parsed.diagnostics[0].message);
-            id = comments.api.createDraft({
-              target: { range, type: 'range' },
+            const result = await comments.api.createThread({
               body: createCommentValue(aiComment.comment),
               data: {
                 requestedBy: editor.userId,
@@ -173,32 +168,21 @@ export function useEditorChat(
               excerpt: parsed.slice.content
                 .map((node) => NodeApi.string(node))
                 .join('\n'),
+              signal,
+              target: { range, type: 'range' },
             });
-            if (!id) {
-              console.warn('Could not create AI comment');
-              toast.error(
-                'Could not save AI comment. Try generating comments again.'
-              );
-              return;
-            }
-            signal.addEventListener('abort', discard, { once: true });
-            if (signal.aborted) {
-              discard();
-              return;
-            }
-            const result = await comments.api.publishDraft(id);
-            if (signal.aborted) return;
+            if (result.status === 'aborted') return;
             if (result.status !== 'applied') {
-              discard();
               console.warn('Could not publish AI comment');
               toast.error(
                 'Could not save AI comment. Try generating comments again.'
               );
               return;
             }
-            editor.plugin(CommentsPlugin).api.setActive([id]);
+            if (!signal.aborted) {
+              editor.plugin(CommentsPlugin).api.setActive([result.value]);
+            }
           } catch (error) {
-            discard();
             // The SDK does not await onData promises, so rejection must terminate here.
             if (!signal.aborted) {
               console.warn('Could not publish AI comment', error);
@@ -206,8 +190,6 @@ export function useEditorChat(
                 'Could not save AI comment. Try generating comments again.'
               );
             }
-          } finally {
-            signal.removeEventListener('abort', discard);
           }
         })();
       }

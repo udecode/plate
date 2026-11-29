@@ -1,7 +1,11 @@
 'use client';
 
 import { createEditor, type Value } from 'platejs';
-import type { CommentThread, SavedComments } from 'platejs/comments';
+import {
+  BaseCommentsPlugin,
+  type CommentThread,
+  type SavedComments,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
@@ -77,7 +81,6 @@ const threads: CommentThread[] = [
     userId: 'alice',
     createdAt: '2026-09-10T10:00:00.000Z',
     resolution: null,
-    status: 'published',
     excerpt: 'these overlapping',
     target: { type: 'range' },
     messages: [
@@ -94,7 +97,6 @@ const threads: CommentThread[] = [
     userId: 'bob',
     createdAt: '2026-09-10T10:01:00.000Z',
     resolution: null,
-    status: 'published',
     excerpt: 'overlapping comments',
     target: { type: 'range' },
     messages: [
@@ -110,17 +112,26 @@ const threads: CommentThread[] = [
   },
 ];
 
-const fixture = createEditor({ initialValue: value });
+const fixture = createEditor({
+  initialValue: value,
+  plugins: [BaseCommentsPlugin],
+});
+const encode = fixture.plugin(BaseCommentsPlugin).api.encodeAnchor;
+const firstAnchor = encode({
+  anchor: { path: [0, 0], offset: 5 },
+  focus: { path: [0, 0], offset: 22 },
+});
+const secondAnchor = encode({
+  anchor: { path: [0, 0], offset: 11 },
+  focus: { path: [0, 0], offset: 31 },
+});
+if (!firstAnchor || !secondAnchor) {
+  throw new Error('Failed to encode overlap demo anchors');
+}
 const initialComments: SavedComments = {
   threads,
-  ranges: {
-    [threads[0].id]: {
-      anchor: { path: [0, 0], offset: 5 },
-      focus: { path: [0, 0], offset: 22 },
-    },
-    [threads[1].id]: {
-      anchor: { path: [0, 0], offset: 11 },
-      focus: { path: [0, 0], offset: 31 },
-    },
+  anchors: {
+    [threads[0].id]: firstAnchor,
+    [threads[1].id]: secondAnchor,
   },
 };

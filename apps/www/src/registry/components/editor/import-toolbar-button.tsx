@@ -9,7 +9,11 @@ import {
   type EditorDocumentValue,
   type Range,
 } from 'platejs';
-import type { CommentThread } from 'platejs/comments';
+import {
+  BaseCommentsPlugin,
+  type CommentRemoteUpsert,
+  type CommentThread,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { DocxComment } from 'platejs/docx/import';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -130,9 +134,9 @@ const importDocxComments = (editor: Editor, source: readonly DocxComment[]) => {
     groups.set(root.id, group);
   });
 
+  const commentsApi = editor.plugin(CommentsPlugin).api;
   const users: Record<string, UserProfile> = {};
-  const threads: CommentThread[] = [];
-  const ranges: Record<string, Range> = {};
+  const upserts: CommentRemoteUpsert[] = [];
   let imported = 0;
 
   groups.forEach((group, rootId) => {
@@ -168,36 +172,33 @@ const importDocxComments = (editor: Editor, source: readonly DocxComment[]) => {
     }
     if (!range) return;
 
+    const encodedAnchor = commentsApi.encodeAnchor(range);
+    if (!encodedAnchor) return;
+
     const userId = docxCommentUser(root, users);
     const createdAt = timestamp(root.createdAt);
     const id = `word:${root.id}`;
+    const thread: CommentThread = Object.freeze({
+      createdAt,
+      excerpt: editor.read.text.string(target.range),
+      id,
+      messages: Object.freeze(messages),
+      resolution:
+        root.resolved === true
+          ? Object.freeze({ resolvedAt: null, userId: null })
+          : null,
+      target: Object.freeze({ type: 'range' }),
+      userId,
+    });
 
-    threads.push(
-      Object.freeze({
-        createdAt,
-        excerpt: editor.read.text.string(target.range),
-        id,
-        messages: Object.freeze(messages),
-        resolution:
-          root.resolved === true
-            ? Object.freeze({ resolvedAt: null, userId: null })
-            : null,
-        status: 'published',
-        target: Object.freeze({ type: 'range' }),
-        userId,
-      })
-    );
-    ranges[id] = range;
+    upserts.push(Object.freeze({ anchor: encodedAnchor, thread }));
     imported += messages.length;
   });
 
   return Object.freeze({
-    comments: Object.freeze({
-      ranges: Object.freeze(ranges),
-      threads: Object.freeze(threads),
-    }),
     imported,
     skipped: source.length - imported,
+    upserts: Object.freeze(upserts),
     users: Object.freeze(users),
   });
 };
@@ -216,10 +217,21 @@ export function ImportToolbarButton({
   const userDirectory = useUserDirectory();
   const markdownApi = editor.plugin(MarkdownPlugin).api;
   const commentsInstalled = editor.plugin(CommentsPlugin).installed;
-  const createImportedEditor = (initialValue: EditorDocumentValue) =>
+  const createImportedEditor = (
+    initialValue: EditorDocumentValue,
+    clearInitialComments = false
+  ) =>
     createEditor({
       initialValue,
-      plugins,
+      plugins:
+        clearInitialComments && commentsInstalled
+          ? [
+              ...plugins,
+              BaseCommentsPlugin.configure({
+                initialState: { initialComments: null },
+              }),
+            ]
+          : plugins,
       userId: model.userId,
     });
 
@@ -306,14 +318,14 @@ export function ImportToolbarButton({
       let importedEditor: Editor;
 
       try {
-        importedEditor = createImportedEditor(result.document);
+        importedEditor = createImportedEditor(result.document, true);
 
         if (commentsInstalled) {
           adopted = importDocxComments(importedEditor, result.comments);
 
           const comments = importedEditor.plugin(CommentsPlugin);
 
-          comments.api.replace(adopted.comments);
+          comments.api.applyRemote({ upserts: adopted.upserts });
         }
       } catch {
         if ('source' in result) result.source?.dispose();

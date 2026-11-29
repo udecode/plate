@@ -6,6 +6,7 @@ import mammoth from 'mammoth';
 import { type AuthoredMark, projectAuthoredDocument } from '../../../authored';
 import {
   ElementApi,
+  PointApi,
   TextApi,
   type Descendant,
   type EditorApplicationSchema,
@@ -15,11 +16,13 @@ import {
   type Path,
   type Point,
   type Range,
+  SelectionApi,
   type Value,
 } from '../../../core';
 import {
   type CompiledEditorSchema,
   type InternalEditorSchemaApi,
+  mapDetachedSelectionThroughChange,
   normalizeSetValues,
   type RuntimePluginReference,
 } from '../../../facade';
@@ -185,14 +188,24 @@ type DocxImportTarget<V extends Value> = Readonly<{
   ) => boolean;
   dom: DocxDomRealm;
   fitDocument: (document: EditorDocumentValue) => EditorDocumentValue<V>;
-  fitReportedDocument: (document: EditorDocumentValue) => Readonly<{
+  fitReportedDocument: (
+    document: EditorDocumentValue,
+    endpoints?: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>
+  ) => Readonly<{
+    commentRanges: ReadonlyMap<string, Range>;
     document: EditorDocumentValue<V>;
     repairs: readonly DocxSchemaRepairDiagnostic[];
   }>;
   hasElement: (type: string) => boolean;
   markerNonce: string;
-  /** `document` with the spares its pending changes need, as a load stores them. */
-  repairDocument: <D extends EditorDocumentValue>(document: D) => D;
+  /** `document` with the spares its pending changes need, mapping surviving comment ranges across admission repair. */
+  repairDocument: <D extends EditorDocumentValue>(
+    document: D,
+    commentRanges?: ReadonlyMap<string, Range>
+  ) => Readonly<{
+    commentRanges: ReadonlyMap<string, Range>;
+    document: D;
+  }>;
   schemaIdentity: EditorSchemaIdentity;
   toHtml: typeof mammoth.convertToHtml;
 }>;
@@ -277,7 +290,7 @@ const createMarkerNonce = () => {
 };
 
 const generatedKeysOf = (schema: CompiledEditorSchema) => {
-  const keys = { element: new Set<string>(), text: new Set<string>() };
+  const keys = { element: new Set<string>(['id']), text: new Set<string>() };
 
   for (const {
     descriptor,
@@ -290,6 +303,103 @@ const generatedKeysOf = (schema: CompiledEditorSchema) => {
   }
 
   return keys;
+};
+
+const pathKeyOf = (path: Path) => path.join('.');
+
+const coalesceAdjacentTextWithPoints = (
+  descendants: readonly Descendant[],
+  endpoints?: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>
+): Readonly<{
+  nodes: Descendant[];
+  ranges: Array<readonly [string, Range]>;
+}> => {
+  const leafMap = new Map<
+    string,
+    Readonly<{ offsetDelta: number; path: Path }>
+  >();
+
+  const visit = (
+    nodes: readonly Descendant[],
+    oldParent: Path,
+    newParent: Path
+  ): Descendant[] => {
+    const result: Descendant[] = [];
+
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index];
+      const oldPath = [...oldParent, index];
+
+      if (ElementApi.isElement(node)) {
+        const nextIndex = result.length;
+        const newPath = [...newParent, nextIndex];
+
+        result.push({
+          ...node,
+          children: visit(node.children, oldPath, newPath),
+        });
+        continue;
+      }
+
+      const previous = result.at(-1);
+
+      if (TextApi.isText(previous) && TextApi.isText(node)) {
+        const { text: previousText, ...previousProperties } = previous;
+        const { text, ...properties } = node;
+
+        if (dequal(previousProperties, properties)) {
+          const mergedPath = [...newParent, result.length - 1];
+
+          result[result.length - 1] = {
+            ...previous,
+            text: previousText + text,
+          };
+          leafMap.set(pathKeyOf(oldPath), {
+            offsetDelta: previousText.length,
+            path: mergedPath,
+          });
+          continue;
+        }
+      }
+
+      const nextIndex = result.length;
+      const newPath = [...newParent, nextIndex];
+
+      result.push(node);
+      leafMap.set(pathKeyOf(oldPath), { offsetDelta: 0, path: newPath });
+    }
+
+    return result;
+  };
+
+  const nodes = visit(descendants, [], []);
+  const ranges: Array<readonly [string, Range]> = [];
+
+  if (endpoints) {
+    const remapPoint = (point: Point): Point | null => {
+      const mapped = leafMap.get(pathKeyOf(point.path));
+
+      return mapped
+        ? {
+            ...(point.root === undefined ? {} : { root: point.root }),
+            offset: point.offset + mapped.offsetDelta,
+            path: mapped.path,
+          }
+        : null;
+    };
+
+    for (const [id, endpoint] of endpoints) {
+      if (!endpoint.start || !endpoint.end) continue;
+      const start = remapPoint(endpoint.start);
+      const end = remapPoint(endpoint.end);
+
+      if (start && end) {
+        ranges.push([id, { anchor: start, focus: end }]);
+      }
+    }
+  }
+
+  return { nodes, ranges };
 };
 
 const withoutKeys = (
@@ -356,27 +466,108 @@ const compileDocxImportTarget = <V extends Value>(
             }),
           dom,
           fitDocument: (document) =>
-            editorSchema.fitDocument(document) as EditorDocumentValue<V>,
-          fitReportedDocument: (document) => {
+            (editorSchema as InternalEditorSchemaApi).fitDocument(document, {
+              elementIds: 'mint',
+            }) as EditorDocumentValue<V>,
+          fitReportedDocument: (document, endpoints) => {
             // Revision projection splits text runs; merging them first keeps
-            // the report about schema repairs rather than projection artifacts.
-            const report = (
-              editorSchema as InternalEditorSchemaApi
-            ).fitDocumentWithReport({
+            // the report about schema repairs rather than projection artifacts,
+            // while remapping comment endpoints across merged leaves and fit.
+            const coalesced = coalesceAdjacentTextWithPoints(
+              document.children,
+              endpoints
+            );
+            const internalSchema = editorSchema as InternalEditorSchemaApi;
+            const inputDoc: EditorDocumentValue = {
               ...document,
-              children: coalesceAdjacentText(document.children),
+              children: coalesced.nodes as Value,
+            };
+            const commentRanges = new Map<string, Range>();
+
+            if (coalesced.ranges.length > 0) {
+              const fitted = internalSchema.fitDocumentAndMapPositions(
+                inputDoc,
+                {
+                  elementIds: 'mint',
+                  ranges: coalesced.ranges.map(([, range]) => range),
+                  report: true,
+                }
+              );
+
+              coalesced.ranges.forEach(([id], index) => {
+                const mapped = fitted.ranges[index];
+
+                if (mapped) commentRanges.set(id, mapped);
+              });
+
+              return Object.freeze({
+                commentRanges,
+                document: fitted.document as EditorDocumentValue<V>,
+                repairs: Object.freeze(
+                  (fitted.repairs ?? []).map(repairDiagnostic)
+                ),
+              });
+            }
+
+            const report = internalSchema.fitDocumentWithReport(inputDoc, {
+              elementIds: 'mint',
             });
 
             return Object.freeze({
+              commentRanges,
               document: report.document as EditorDocumentValue<V>,
               repairs: Object.freeze(report.repairs.map(repairDiagnostic)),
             });
           },
           hasElement: (type) => editorSchema.element(type) !== null,
           markerNonce: createMarkerNonce(),
-          repairDocument: (document) =>
-            (authored?.repair(document, compiled) ??
-              document) as typeof document,
+          repairDocument: <D extends EditorDocumentValue>(
+            document: D,
+            commentRanges?: ReadonlyMap<string, Range>
+          ) => {
+            if (!authored) {
+              return Object.freeze({
+                commentRanges: commentRanges ?? new Map<string, Range>(),
+                document,
+              });
+            }
+            const repaired = authored.repairWithChange(document, compiled, {
+              elementIds: 'mint',
+            });
+            const nextRanges = new Map<string, Range>();
+
+            if (commentRanges && commentRanges.size > 0) {
+              if (repaired.change.empty) {
+                commentRanges.forEach((range, id) => nextRanges.set(id, range));
+              } else {
+                const internalSchema = editorSchema as InternalEditorSchemaApi;
+
+                commentRanges.forEach((range, id) => {
+                  const mapped = mapDetachedSelectionThroughChange(
+                    internalSchema,
+                    SelectionApi.text(range),
+                    repaired.change,
+                    document,
+                    repaired.document,
+                    SelectionApi.root(range) ?? 'main',
+                    { association: 'backward', preferPositionMapping: true }
+                  );
+
+                  if (mapped && SelectionApi.isText(mapped)) {
+                    nextRanges.set(id, {
+                      anchor: mapped.anchor,
+                      focus: mapped.focus,
+                    });
+                  }
+                });
+              }
+            }
+
+            return Object.freeze({
+              commentRanges: nextRanges,
+              document: repaired.document as D,
+            });
+          },
           schemaIdentity: editorSchema.identity(),
           toHtml,
         });
@@ -1137,8 +1328,6 @@ const reviewNodes = (
 
   return nodes.flatMap(visit);
 };
-
-const pointKey = (point: Point) => `${point.path.join('.')}:${point.offset}`;
 
 const stripCommentMarkers = (
   nodes: readonly Descendant[],
@@ -2242,17 +2431,25 @@ const importBoundedDocx = async <V extends Value>(
     revisionIds,
     codec
   );
-  let stripped = stripCommentMarkers(
+  const proposedStripped = stripCommentMarkers(
     withoutBindingMarkers(proposedWithMarkers, codec),
     codec
   );
   let proposed: EditorDocumentValue<V>;
   let repairs: readonly DocxSchemaRepairDiagnostic[];
+  let resultCommentRanges: ReadonlyMap<string, Range>;
 
   try {
-    ({ document: proposed, repairs } = target.fitReportedDocument({
-      children: rootValue(stripped.nodes),
-    }));
+    const fittedProposed = target.fitReportedDocument(
+      { children: rootValue(proposedStripped.nodes) },
+      proposedStripped.endpoints
+    );
+
+    ({
+      commentRanges: resultCommentRanges,
+      document: proposed,
+      repairs,
+    } = fittedProposed);
   } catch {
     return failed(decodeFailure(), diagnostics);
   }
@@ -2266,18 +2463,22 @@ const importBoundedDocx = async <V extends Value>(
     );
 
     try {
-      const native = target.fitReportedDocument({
-        children: rootValue(reviewed.nodes),
-      });
-      const nativeDocument = target.repairDocument(native.document);
+      const native = target.fitReportedDocument(
+        { children: rootValue(reviewed.nodes) },
+        reviewed.endpoints
+      );
+      const nativeRepaired = target.repairDocument(
+        native.document,
+        native.commentRanges
+      );
 
       // A schema without review marks would keep deleted runs as live text.
-      if (!target.decidesTo(nativeDocument, proposed)) {
+      if (!target.decidesTo(nativeRepaired.document, proposed)) {
         throw new Error('Tracked revisions do not decide to the document.');
       }
-      resultDocument = nativeDocument;
+      resultDocument = nativeRepaired.document;
+      resultCommentRanges = nativeRepaired.commentRanges;
       ({ repairs } = native);
-      stripped = reviewed;
       if (
         review &&
         (review.bindings.size > 0 || review.records !== undefined)
@@ -2286,14 +2487,23 @@ const importBoundedDocx = async <V extends Value>(
           substituteBindings(reviewedWithMarkers, review, codec, diagnostics),
           codec
         );
-        const fitted = target.fitReportedDocument({
-          children: rootValue(restored.nodes),
-          ...(review.records === undefined ? {} : { records: review.records }),
-        });
+        const fitted = target.fitReportedDocument(
+          {
+            children: rootValue(restored.nodes),
+            ...(review.records === undefined
+              ? {}
+              : { records: review.records }),
+          },
+          restored.endpoints
+        );
+        const restoredRepaired = target.repairDocument(
+          fitted.document,
+          fitted.commentRanges
+        );
 
-        resultDocument = target.repairDocument(fitted.document);
+        resultDocument = restoredRepaired.document;
+        resultCommentRanges = restoredRepaired.commentRanges;
         ({ repairs } = fitted);
-        stripped = restored;
       }
     } catch {
       diagnostics.push({
@@ -2321,15 +2531,11 @@ const importBoundedDocx = async <V extends Value>(
     diagnostics.push(repair);
   }
   const importedComments = [...comments.values()].map((metadata) => {
-    const endpoint = stripped.endpoints.get(metadata.id);
-    let commentTarget: Readonly<{ range: Range }> | null = null;
-
-    if (endpoint?.start && endpoint.end) {
-      const range = { anchor: endpoint.start, focus: endpoint.end };
-
-      commentTarget =
-        pointKey(range.anchor) === pointKey(range.focus) ? null : { range };
-    }
+    const range = resultCommentRanges.get(metadata.id);
+    const commentTarget: Readonly<{ range: Range }> | null =
+      range && PointApi.compare(range.anchor, range.focus) < 0
+        ? { range }
+        : null;
     if (!commentTarget) {
       diagnostics.push({
         code: 'lossy-content',
