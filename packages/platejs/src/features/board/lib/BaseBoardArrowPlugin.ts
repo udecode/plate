@@ -83,15 +83,8 @@ export const BaseBoardArrowPlugin = definePlugin(BOARD_ARROW_TYPE, {
       },
     },
   }),
-  formats: ({ defineFormats }) =>
-    defineFormats({
-      markdown: {
-        encode: ({ encodeFlow, node }) => encodeFlow(node.children),
-      },
-    }),
   targetPlugins: [BaseParagraphPlugin, PLUGINS.heading],
-}).extend(({ schema: { type } }) => ({
-  update: ({ tx }) => {
+  update: ({ schema: { type }, tx }) => {
     const storedOf = (input: BoardArrowEndInput): BoardArrowEnd =>
       typeof input === 'string'
         ? { anchor: [0.5, 0.5], shape: input, x: 0, y: 0 }
@@ -220,6 +213,6 @@ export const BaseBoardArrowPlugin = definePlugin(BOARD_ARROW_TYPE, {
       ),
     };
   },
-}));
+});
 
 export type BoardArrowElement = ElementOf<typeof BaseBoardArrowPlugin>;

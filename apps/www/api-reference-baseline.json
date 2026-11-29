@@ -580,7 +580,6 @@
     ],
     "platejs/board": [
       "BoardArrowElement",
-      "BoardDefinition",
       "BoardElement",
       "BoardFrameElement",
       "BoardGeoElement",

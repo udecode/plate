@@ -99,13 +99,7 @@ export const BaseBoardImagePlugin = definePlugin('boardImage', {
       }
     ),
   }),
-}).extend(({ defineFormats }) => ({
-  formats: defineFormats({
-    markdown: {
-      encode: ({ encodeFlow, node }) => encodeFlow(node.children),
-    },
-  }),
-}));
+});
 
 /** A stored image shape: a board member holding at most one image or upload draft. */
 export type BoardImageElement = ElementOf<typeof BaseBoardImagePlugin>;

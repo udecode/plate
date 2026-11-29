@@ -7,12 +7,6 @@ export const BaseBoardNotePlugin = defineBoardShape('boardNote', {
   properties: {},
   size: BOARD_NOTE_SIZE,
   styles: BOARD_NOTE_STYLES,
-}).extend(({ defineFormats }) => ({
-  formats: defineFormats({
-    markdown: {
-      encode: ({ encodeFlow, node }) => encodeFlow(node.children),
-    },
-  }),
-}));
+});
 
 export type BoardNoteElement = ElementOf<typeof BaseBoardNotePlugin>;

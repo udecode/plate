@@ -4,7 +4,6 @@ import {
   type BlockInsertOptions,
   ContentSlice,
   definePlugin,
-  type DefinitionOf,
   editorCommands,
   editorReads,
   type Element,
@@ -1188,7 +1187,5 @@ export const BaseBoardPlugin = definePlugin('board', {
       },
     }),
   }));
-
-export type BoardDefinition = DefinitionOf<typeof BaseBoardPlugin>;
 
 export type BoardElement = ElementOf<typeof BaseBoardPlugin>;

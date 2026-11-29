@@ -18,12 +18,6 @@ export const BaseBoardGeoPlugin = defineBoardShape(BOARD_GEO_TYPE, {
   },
   size: BOARD_GEO_SIZE,
   styles: BOARD_GEO_STYLES,
-}).extend(({ defineFormats }) => ({
-  formats: defineFormats({
-    markdown: {
-      encode: ({ encodeFlow, node }) => encodeFlow(node.children),
-    },
-  }),
-}));
+});
 
 export type BoardGeoElement = ElementOf<typeof BaseBoardGeoPlugin>;

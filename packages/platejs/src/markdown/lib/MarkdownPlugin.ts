@@ -17,6 +17,7 @@ import {
 } from '../../core';
 import type { RuntimePluginReference } from '../../facade';
 import { getPlateNodeMappingContributions } from '../../internal/plugin/collectPlateNodeMappings';
+import { isPlateBlockContent } from '../../internal/plugin/compilePlateModel';
 import { getPluginStore } from '../../internal/plugin/pluginStore';
 import { readVSCodeLanguage } from '../../internal/utils/vscodeClipboard';
 import {
@@ -148,6 +149,24 @@ const toMarkdownBlocks = (
     paragraphType: runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph',
   });
 
+const unwrapClipboardObjectMembers = (
+  runtime: MarkdownRuntime,
+  nodes: readonly Descendant[],
+  state: EditorCoreStateView
+): readonly Descendant[] =>
+  nodes.flatMap((node) => {
+    if (
+      ElementApi.isElement(node) &&
+      !runtime.formats.encodeByType.has(node.type) &&
+      state.schema.isObject(node) &&
+      !isPlateBlockContent(state.schema, node)
+    ) {
+      return node.children;
+    }
+
+    return [node];
+  });
+
 const serializeMarkdownDataTransferSlice = (
   runtime: MarkdownRuntime,
   slice: ContentSlice,
@@ -156,7 +175,10 @@ const serializeMarkdownDataTransferSlice = (
   if (slice.openStart === 0 && slice.openEnd === 0) {
     const result = serializeMarkdownSliceWithRuntime(
       runtime,
-      toMarkdownBlocks(runtime, slice.content),
+      toMarkdownBlocks(
+        runtime,
+        unwrapClipboardObjectMembers(runtime, slice.content, state)
+      ),
       slice.roots
     );
 
@@ -166,7 +188,10 @@ const serializeMarkdownDataTransferSlice = (
   const serialize = (children: readonly Descendant[]) => {
     const result = serializeMarkdownSliceWithRuntime(
       runtime,
-      toMarkdownBlocks(runtime, children),
+      toMarkdownBlocks(
+        runtime,
+        unwrapClipboardObjectMembers(runtime, children, state)
+      ),
       slice.roots
     );
 

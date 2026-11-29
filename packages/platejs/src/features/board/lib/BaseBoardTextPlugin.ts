@@ -13,13 +13,7 @@ export const BaseBoardTextPlugin = defineBoardShape(BOARD_TEXT_TYPE, {
   },
   size: BOARD_TEXT_SIZE,
   styles: BOARD_TEXT_STYLES,
-}).extend(({ defineFormats }) => ({
-  formats: defineFormats({
-    markdown: {
-      encode: ({ encodeFlow, node }) => encodeFlow(node.children),
-    },
-  }),
-}));
+});
 
 /** Element type for a free-text shape on a board. */
 export type BoardTextElement = ElementOf<typeof BaseBoardTextPlugin>;
