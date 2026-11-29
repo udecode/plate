@@ -134,7 +134,9 @@ const isStrictPoint = (value: unknown): value is Point =>
   (value.offset as number) >= 0 &&
   isStrictPath(value.path) &&
   (value.root === undefined ||
-    (typeof value.root === 'string' && isDocumentRootKey(value.root)));
+    (typeof value.root === 'string' &&
+      value.root !== 'main' &&
+      isDocumentRootKey(value.root)));
 
 const isMarks = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isRecord(value);
@@ -217,6 +219,9 @@ export const SelectionApi = Object.freeze({
       value.kind === 'text' &&
       isStrictPoint(value.anchor) &&
       isStrictPoint(value.focus) &&
+      (value.anchor.root === undefined ||
+        value.focus.root === undefined ||
+        value.anchor.root === value.focus.root) &&
       (value.affinity === undefined ||
         value.affinity === 'backward' ||
         value.affinity === 'forward') &&

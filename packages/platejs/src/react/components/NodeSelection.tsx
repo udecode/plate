@@ -14,6 +14,7 @@ import {
   SelectionApi,
   type Descendant,
   type Element,
+  type NodeSelection,
   type Path,
   type NodeKey,
 } from '../../facade';
@@ -1014,10 +1015,15 @@ export function NodeSelectionDrag({
         (element.scrollWidth > element.clientWidth && y >= element.clientHeight)
       );
     };
+    const isViewNodeSelection = (
+      selection: ReturnType<typeof editor.read.runtime.snapshot>['selection']
+    ): selection is NodeSelection =>
+      SelectionApi.isNode(selection) &&
+      selection.root === editor.read.view.root();
     const onPointerDown = (event: PointerEvent) => {
       if (
         event.button === 2 &&
-        SelectionApi.isNode(editor.read.runtime.snapshot().selection) &&
+        isViewNodeSelection(editor.read.runtime.snapshot().selection) &&
         event.target instanceof ownerWindow.Element &&
         editable.contains(event.target)
       ) {
@@ -1234,7 +1240,7 @@ export function NodeSelectionDrag({
         return;
       }
       const { selection } = editor.read.runtime.snapshot();
-      if (!SelectionApi.isNode(selection)) return;
+      if (!isViewNodeSelection(selection)) return;
       const parent = PathApi.parent(selection.focusPath);
       if (
         selection.paths.some(

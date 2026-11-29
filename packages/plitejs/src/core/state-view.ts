@@ -3700,7 +3700,11 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
     }
     const cacheKey = `${lane}:${root}`;
     const previous = snapshots.get(cacheKey);
-    const selection = getCurrentSelection(editor);
+    const selection = getRootScopedSelection(
+      getCurrentSelection(editor),
+      getCurrentSelectionRoot(editor),
+      root
+    );
     const version = getVersion(editor);
     if (
       previous?.version === version &&
