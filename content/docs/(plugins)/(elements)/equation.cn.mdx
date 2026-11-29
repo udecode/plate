@@ -152,11 +152,12 @@ Registry 组件使用 KaTeX 渲染公式，并在弹出框中编辑源码。
 
 | 场景 | 行为 |
 |------|------|
-| 可编辑块级公式 | `math` 使用 display mode 选项调用 `katex.render`。 |
-| 可编辑行内公式 | `math` 以 inline mode 调用 `katex.render`，公式与周围文字同样大小。选中行内 void 节点且选区折叠时打开弹出框。 |
-| 弹出框输入 | 保留本地草稿。外部公式更新会替换该草稿。 |
-| `Enter` 或 Done | 以一个撤销批次提交草稿并关闭输入框。输入法组合中的 Enter 不会提交。 |
-| `Escape` 或在外部关闭 | 丢弃草稿，不写入文档。 |
+| 可编辑块级公式 | `math` 使用 display mode 选项调用 `katex.render`。选中块级公式后按 `Enter` 或点击它可打开源码弹出框。 |
+| 可编辑行内公式 | `math` 以 inline mode 调用 `katex.render`，公式与周围文字同样大小。选中行内 void 节点且选区折叠时，或点击它时打开弹出框。 |
+| 弹出框输入 | 保留本地草稿，输入时通过 KaTeX 实时预览并在行内提示语法错误，提交前不修改文档。外部公式更新会替换该草稿。 |
+| `Enter`、Done 或点击外部关闭 | 以一个撤销批次提交草稿并关闭输入框。输入法组合中的 Enter 不会提交，点击外部会保留被点击目标的焦点。 |
+| `Escape` | 丢弃草稿、恢复先前的预览而不写入文档，并将焦点返回编辑器。 |
+| 在空公式中按 `Backspace` | 移除空公式并将焦点返回编辑器。 |
 | 行内公式左右边缘的方向键 | 提交草稿，并将选区移出行内公式。 |
 | 静态渲染 | `math-static` 以与 `math` 相同的模式调用 `katex.renderToString`。 |
 
@@ -229,7 +230,7 @@ HTML 映射由公式插件负责。`editor.api.html.serialize` 和复制会把�
   <APIItem name="props" type="NodeProps<BlockEquationElement>" optional>
     公式节点属性
   </APIItem>
-  <APIItem name="options" type="NodeInsertNodesOptions" optional>
+  <APIItem name="options" type="NodeInsertOptions" optional>
     标准节点插入选项，例如 `at` 和 `select`
   </APIItem>
 </APIParameters>
@@ -246,7 +247,7 @@ HTML 映射由公式插件负责。`editor.api.html.serialize` 和复制会把�
     要插入的LaTeX表达式。如未提供则使用当前选中文本。
   </APIItem>
 </APIItem>
-<APIItem name="options" type="NodeInsertNodesOptions" optional>
+<APIItem name="options" type="NodeInsertOptions" optional>
   标准节点插入选项，例如 `at` 和 `select`
 </APIItem>
 </APIParameters>

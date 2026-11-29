@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "264ce238d455b1d4894aaa2f91aa734655f0859eb6d3beb82ed68b6c3cea6946",
+  "generation": "19b2341fa41f24f550f33ff5177dcb20ffdbf63988f21eec2618aea8e4c52b2a",
   "itemCount": 217,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "8a05e21a24775552a583ac4ad766268d6f61b3aed3ec437e5d0c01c3f9bc1a69",
@@ -400,8 +400,8 @@
     "r/markdown-to-editor-demo.json": "8e68bb0633f9071b891a020b6e12b974dfa31b499e7fbf2e3b2e8b6b11745854",
     "r/markdown.json": "004c17f8d1e0c6632a7b016961bb04347c0d0ed8889426db6bd65dae3c4bc5c3",
     "r/marker.json": "71fec76ba2e53ee33c0847f1d37781f9f5a8bdfabeb924fb915fc7c1cad9389f",
-    "r/math-static.json": "ece3930e45046fe2002e5682cf22db350451489039b56e2b3558df2193e44e13",
-    "r/math.json": "ec26826463aa8f36859c9d407ed870fad6abf6312cac1f9c029b27ddc8810063",
+    "r/math-static.json": "43f9cd702a7e86bdd27d60ef6438125268d352eee08d20199f6f8961a0d87c02",
+    "r/math.json": "22f8ab16374d05df128e2274a5e5d7b55ad9ff11629bd26e3bb7390e2884f3d9",
     "r/media-audio-static.json": "ef7e5f2de44663d6a834fa7629564acaf18a432977e558d4c3ca207ede5573b5",
     "r/media-audio.json": "ad23261d82e552d876fad054a941e35c3dd19d61085a92769f6f51c4f3a46d8b",
     "r/media-embed-static.json": "17b26c9f0193c6582587a52dc91ffeeccdbaea70e0daad5eb81d0da97244aaed",
@@ -618,8 +618,8 @@
     "rd/markdown-to-editor-demo.json": "95509510676fda0cac74b3f7e978788ff06eff039e81e57b34a0f29b21a50073",
     "rd/markdown.json": "004c17f8d1e0c6632a7b016961bb04347c0d0ed8889426db6bd65dae3c4bc5c3",
     "rd/marker.json": "71fec76ba2e53ee33c0847f1d37781f9f5a8bdfabeb924fb915fc7c1cad9389f",
-    "rd/math-static.json": "48a4192b3fcebddd8e0e13ac0e7ba5043c37ae279e9ab89cb35c4eb12a09b0c7",
-    "rd/math.json": "634bc39f25330dbe1245381cc13ed4e96d8b7de482db9b635a1375ddfe67da52",
+    "rd/math-static.json": "505bcaef2f752c45fee940ae0e708f9357d5529955f6d11b976588b1699fbf92",
+    "rd/math.json": "25ada2d2aa0a87c328e77ac0f97ad4c6c0b79fcd60e1aae5758017abcb8ba45d",
     "rd/media-audio-static.json": "f78874735a187663c39c4d7e1e1f1d6503b574aba86ee0c3b2c8b8e5d4d483ed",
     "rd/media-audio.json": "dffdd379b81f8fc3a63f9aa5393a3601062a4051e9d21d1ecca58540a19c2112",
     "rd/media-embed-static.json": "3acb2e1f72067196ee6b8d5080f2d51770e71bf7a0a0b63ebb5816705fec53a2",

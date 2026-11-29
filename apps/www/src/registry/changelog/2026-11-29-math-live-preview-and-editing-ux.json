@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-math-live-preview-and-editing-ux",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-math-live-preview-and-editing-ux.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add live KaTeX preview, syntax error feedback, outside-click save, and keyboard shortcuts to math UI",
+  "targets": [
+    {
+      "name": "math",
+      "files": ["apps/www/src/registry/components/editor/math.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "math-static",
+      "files": ["apps/www/src/registry/components/editor/math-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-math-live-katex-preview-syntax-b24898a7",
+      "kind": "fix",
+      "summary": "Add live KaTeX preview, syntax error feedback, outside-click save, and keyboard shortcuts to math UI",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["math", "math-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-math-live-preview-and-editing-ux",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

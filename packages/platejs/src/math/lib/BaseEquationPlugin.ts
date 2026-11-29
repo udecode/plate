@@ -6,16 +6,21 @@ import {
   type ElementOf,
   type HtmlMatcher,
   type HtmlPrepareDiagnosticInput,
+  inputRuleVeto,
+  locateAt,
   matchDelimitedInline,
   type NodeInsertOptions,
   type PluginFormatRegistry,
   type PluginReference,
-  type SelectionInputRuleContext,
   PLUGINS,
   property,
+  type SelectionInputRuleContext,
   txLocate,
-  locateAt,
 } from '../../core';
+import {
+  getCaretInline,
+  selectAfterInline,
+} from '../../internal/plugin/inlineInsertion';
 import { isHtmlBlockElement } from '../../lib/plugins/html/htmlDom';
 import {
   compileMatcher,
@@ -533,7 +538,9 @@ export const BaseEquationPlugin = definePlugin(PLUGINS.equation, {
       void: 'block',
     },
   },
-});
+}).extend(({ schema: { type } }) => ({
+  contributions: [inputRuleVeto.of({ element: type })],
+}));
 
 export const BaseInlineEquationPlugin = definePlugin(PLUGINS.inlineEquation, {
   formats: ({ defineFormats, schema: { type } }) =>
@@ -601,6 +608,7 @@ export const BaseInlineEquationPlugin = definePlugin(PLUGINS.inlineEquation, {
     },
   },
 }).extend(({ schema: { type } }) => ({
+  contributions: [inputRuleVeto.of({ element: type })],
   update: ({ tx }) => ({
     insert: txLocate(
       locateAt(1),
@@ -635,25 +643,6 @@ export const MathRules = (() => {
     priority?: number;
   };
 
-  const isEnabled = (
-    context: SelectionInputRuleContext,
-    enabled: CommonOptions['enabled']
-  ) => {
-    if (enabled && !enabled(context)) return false;
-
-    const equationPlugins = [
-      BaseEquationPlugin,
-      BaseInlineEquationPlugin,
-    ].filter((plugin) => context.editor.plugin(plugin).installed);
-
-    return (
-      equationPlugins.length === 0 ||
-      !context.editor.read.nodes.some({
-        type: equationPlugins,
-      })
-    );
-  };
-
   const blockRule = ({
     block = BaseParagraphPlugin,
     enabled,
@@ -672,7 +661,7 @@ export const MathRules = (() => {
       priority,
       enabled: (context) =>
         context.editor.plugin(BaseEquationPlugin).installed &&
-        isEnabled(context, enabled),
+        (!enabled || enabled(context)),
       apply: ({ editor, tx }, match) => {
         tx.nodes.remove({ at: match.path });
         tx.nodes.insert(
@@ -696,7 +685,7 @@ export const MathRules = (() => {
       priority,
       enabled: (context) =>
         context.editor.plugin(BaseInlineEquationPlugin).installed &&
-        isEnabled(context, enabled),
+        (!enabled || enabled(context)),
       resolve: (context) => {
         const match = matchDelimitedInline(context, {
           boundaryRe: INLINE_EQUATION_BOUNDARY_RE,
@@ -728,13 +717,19 @@ export const MathRules = (() => {
         } satisfies InlineMathMatch;
       },
       apply: ({ editor, tx }, match) => {
+        const { type } = editor.plugin(BaseInlineEquationPlugin).schema;
+
         tx.text.delete({ at: match.deleteRange });
         tx.selection.set(match.deleteRange.anchor);
         tx.nodes.insert({
           children: [{ text: '' }],
           latex: match.latex,
-          type: editor.plugin(BaseInlineEquationPlugin).schema.type,
+          type,
         });
+
+        const inlinePath = getCaretInline(tx, type);
+
+        if (inlinePath) selectAfterInline(tx, inlinePath);
       },
     });
 

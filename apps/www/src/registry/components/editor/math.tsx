@@ -4,7 +4,7 @@ import 'katex/dist/katex.min.css';
 import { cn } from 'cn';
 import katex, { type KatexOptions } from 'katex';
 import { CornerDownLeftIcon, RadicalIcon } from 'lucide-react';
-import { NodeApi } from 'platejs';
+import { ElementApi, NodeApi, PathApi } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { MathRules } from 'platejs/math';
 import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
@@ -29,23 +29,50 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
+const BLOCK_KATEX_OPTIONS: KatexOptions = {
+  displayMode: true,
+  errorColor: '#cc0000',
+  fleqn: false,
+  leqno: false,
+  output: 'htmlAndMathml',
+  strict: 'warn',
+  throwOnError: false,
+  trust: false,
+};
+
+const INLINE_KATEX_OPTIONS: KatexOptions = {
+  ...BLOCK_KATEX_OPTIONS,
+  displayMode: false,
+};
+
 function useEquation({
-  element,
   katexRef,
+  latex,
   options,
 }: {
-  element: { latex: string };
-  katexRef: React.RefObject<HTMLDivElement | null>;
-  options?: KatexOptions;
+  katexRef: React.RefObject<HTMLSpanElement | null>;
+  latex: string;
+  options: KatexOptions;
 }) {
   React.useEffect(() => {
     if (!katexRef.current) return;
 
-    katex.render(element.latex, katexRef.current, {
-      ...options,
-      throwOnError: false,
-    });
-  }, [element.latex, katexRef, options]);
+    katex.render(latex, katexRef.current, options);
+  }, [katexRef, latex, options]);
+}
+
+// The tolerant render paints the bad token red without saying what is wrong.
+function readParseError(latex: string, options: KatexOptions) {
+  if (latex.trim().length === 0) return null;
+
+  try {
+    katex.renderToString(latex, { ...options, throwOnError: true });
+    return null;
+  } catch (error) {
+    return error instanceof katex.ParseError
+      ? error.message.replace(/^KaTeX parse error: /, '')
+      : 'Invalid equation';
+  }
 }
 
 // Undo and redo restore a selection the user did not move into an equation, so
@@ -57,57 +84,206 @@ function useSelectedByUser() {
     selected && !editor.read.lastCommit()?.tags.includes('historic');
 }
 
+// The draft lives above the popover so the equation previews it while the
+// document keeps its stored source until a commit.
+function useEquationPopover({
+  isInline,
+  open,
+  setOpen,
+}: {
+  isInline: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const editor = useEditor();
+  const plugin = isInline ? InlineEquationPlugin : EquationPlugin;
+  const element = useElement(plugin);
+  const key = editor.key(element);
+  const [state, setState] = React.useState({
+    open,
+    source: element.latex,
+    value: element.latex,
+  });
+  const stale = state.source !== element.latex || state.open !== open;
+  const draft = stale ? element.latex : state.value;
+
+  if (stale) {
+    setState({ open, source: element.latex, value: element.latex });
+  }
+
+  // Closing focuses the editor, and that focus reaches the popover as an
+  // outside dismissal that must not save a discarded draft.
+  const settledRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (open) settledRef.current = false;
+  }, [open]);
+
+  const isWritable = () =>
+    !editor.read.view.isReadOnly() &&
+    !editor.read.nodes.elementReadOnly({ at: key });
+
+  const save = () => {
+    const current = editor.read.nodes.get(key);
+
+    if (
+      current &&
+      NodeApi.isElement(current[0]) &&
+      current[0].type === element.type &&
+      current[0].latex === element.latex &&
+      draft !== element.latex &&
+      isWritable()
+    ) {
+      editor
+        .plugin(plugin)
+        .update({ history: 'new-batch' })
+        .set({ latex: draft }, { at: current[1] });
+    }
+  };
+
+  const close = (commit: boolean, direction: 'after' | 'before' = 'after') => {
+    const current = editor.read.nodes.get(key);
+    settledRef.current = true;
+    setOpen(false);
+    // Move the selection before saving: undoing the save restores the
+    // selection from before it, and a caret inside an inline equation would
+    // reopen its input.
+    if (isInline) {
+      const point = editor.read.points[direction](element);
+      if (point) editor.update.selection.set(point);
+    } else if (current) {
+      editor.update.selection.setNodes([current[1]]);
+    }
+    if (commit) save();
+    editor.api.dom.focus();
+  };
+
+  // Arrow keys leave toward the visual edge, so right-to-left text swaps sides.
+  const leave = (edge: 'left' | 'right') => {
+    const node = editor.api.dom.resolveDOMNode(element);
+    const rtl = !!node && getComputedStyle(node).direction === 'rtl';
+
+    close(true, (edge === 'left') === rtl ? 'after' : 'before');
+  };
+
+  const remove = () => {
+    settledRef.current = true;
+    setOpen(false);
+    if (isWritable()) {
+      const point = isInline ? editor.read.points.before(element) : null;
+
+      if (point) editor.update.selection.set(point);
+      // Removing alone would drop the caret into a neighbor; the empty block
+      // equation turns into an empty default block holding the caret instead.
+      editor.update((tx) => {
+        const path = tx.nodes.get(key)?.[1];
+
+        if (!path) return;
+        if (!isInline) {
+          const block = tx.schema.createDefaultChild({
+            at: PathApi.next(path),
+          });
+
+          if (ElementApi.isElement(block)) {
+            tx.blocks.insert(block, { after: key, select: true });
+          }
+        }
+        tx.nodes.remove({ at: key });
+      });
+    }
+    editor.api.dom.focus();
+  };
+
+  // An outside press or focus leaving saves the draft and leaves the
+  // selection and focus where the user moved them.
+  const onOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && !settledRef.current) save();
+    setOpen(nextOpen);
+  };
+
+  return {
+    close,
+    draft,
+    leave,
+    onOpenChange,
+    remove,
+    setDraft: (value: string) =>
+      setState({ open, source: element.latex, value }),
+  };
+}
+
 export function EquationElement(
   props: EditorElementProps<typeof EquationPlugin> & {
     lineBreakBadge?: React.ReactNode;
   }
 ) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'text' });
+  const nodeSelected = useElementSelected({ mode: 'node' });
   const selectedByUser = useSelectedByUser();
   const [open, setOpen] = React.useState(() => selectedByUser(selected));
-  const katexRef = React.useRef<HTMLDivElement | null>(null);
-  const { lineBreakBadge } = props;
+  const popover = useEquationPopover({ isInline: false, open, setOpen });
+  const katexRef = React.useRef<HTMLSpanElement | null>(null);
+  const { element, lineBreakBadge } = props;
+  const latex = open ? popover.draft : element.latex;
+  const opensOnEnter = (selected || nodeSelected) && !open && !readOnly;
 
-  useEquation({
-    element: props.element,
-    katexRef,
-    options: {
-      displayMode: true,
-      errorColor: '#cc0000',
-      fleqn: false,
-      leqno: false,
-      macros: { '\\f': '#1f(#2)' },
-      output: 'htmlAndMathml',
-      strict: 'warn',
-      throwOnError: false,
-      trust: false,
-    },
-  });
+  useEquation({ katexRef, latex, options: BLOCK_KATEX_OPTIONS });
+
+  React.useEffect(() => {
+    const editable = editor.api.dom.editable();
+
+    if (!opensOnEnter || !editable) return undefined;
+
+    // Capture runs before the editor's own Enter, which would split around the
+    // equation instead of editing it.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || !isHotkey('enter', event)) return;
+      if (
+        nodeSelected
+          ? editor.read.selection.nodes().length !== 1
+          : !editor.read.selection.isCollapsed()
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(true);
+    };
+
+    editable.addEventListener('keydown', onKeyDown, true);
+
+    return () => editable.removeEventListener('keydown', onKeyDown, true);
+  }, [editor, nodeSelected, opensOnEnter]);
 
   return (
     <EditorElement className="my-1" {...props}>
-      <FloatingPopover open={open} onOpenChange={setOpen} modal={false}>
+      <FloatingPopover
+        open={open}
+        onOpenChange={popover.onOpenChange}
+        modal={false}
+      >
         <FloatingPopoverTrigger>
           <button
             aria-label={
-              props.element.latex.length > 0 ? 'Edit equation' : 'Add equation'
+              element.latex.length > 0 ? 'Edit equation' : 'Add equation'
             }
             className={cn(
               'group flex w-full cursor-pointer select-none items-center justify-center rounded-sm hover:bg-editor-primary/10 data-[selected=true]:bg-editor-primary/10',
-              props.element.latex.length === 0
-                ? 'bg-muted p-3 pe-9'
-                : 'px-2 py-1'
+              latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
             )}
             data-selected={selected}
             contentEditable={false}
             type="button"
           >
-            {props.element.latex.length > 0 ? (
+            {latex.length > 0 ? (
               <span ref={katexRef} dir="ltr" />
             ) : (
               <span className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
                 <RadicalIcon className="size-6 text-muted-foreground/80" />
-                <span>Add a Tex equation</span>
+                <span>Add a TeX equation</span>
               </span>
             )}
             {lineBreakBadge}
@@ -115,12 +291,16 @@ export function EquationElement(
         </FloatingPopoverTrigger>
 
         <EquationPopoverContent
+          draft={popover.draft}
+          isInline={false}
           open={open}
           placeholder={
             'f(x) = \\begin{cases}\n  x^2, &\\quad x > 0 \\\\\n  0, &\\quad x = 0 \\\\\n  -x^2, &\\quad x < 0\n\\end{cases}'
           }
-          isInline={false}
-          setOpen={setOpen}
+          setDraft={popover.setDraft}
+          onClose={popover.close}
+          onLeave={popover.leave}
+          onRemove={popover.remove}
         />
       </FloatingPopover>
 
@@ -133,7 +313,7 @@ export function InlineEquationElement(
   props: EditorElementProps<typeof InlineEquationPlugin>
 ) {
   const { element } = props;
-  const katexRef = React.useRef<HTMLDivElement | null>(null);
+  const katexRef = React.useRef<HTMLSpanElement | null>(null);
   const selected = useElementSelected({ mode: 'text' });
   const collapsedSelected = useElementSelected({ mode: 'collapsed' });
   const selectedByUser = useSelectedByUser();
@@ -157,41 +337,33 @@ export function InlineEquationElement(
     },
     [selected]
   );
+  const popover = useEquationPopover({ isInline: true, open, setOpen });
+  const latex = open ? popover.draft : element.latex;
 
-  useEquation({
-    element,
-    katexRef,
-    options: {
-      displayMode: false,
-      errorColor: '#cc0000',
-      fleqn: false,
-      leqno: false,
-      macros: { '\\f': '#1f(#2)' },
-      output: 'htmlAndMathml',
-      strict: 'warn',
-      throwOnError: false,
-      trust: false,
-    },
-  });
+  useEquation({ katexRef, latex, options: INLINE_KATEX_OPTIONS });
 
   return (
     <EditorElement
       {...props}
       className="mx-1 inline-block rounded-sm select-none"
     >
-      <FloatingPopover open={open} onOpenChange={setOpen} modal={false}>
+      <FloatingPopover
+        open={open}
+        onOpenChange={popover.onOpenChange}
+        modal={false}
+      >
         <FloatingPopoverTrigger>
           <button
             aria-label={
               element.latex.length > 0 ? 'Edit equation' : 'Add equation'
             }
             className={cn(
-              'relative after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%)+4px] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
+              'relative after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%+4px)] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
               'h-6',
               inlineSuggestionVariants({ on: 'parent' }),
-              ((element.latex.length > 0 && open) || selected) &&
+              ((latex.length > 0 && open) || selected) &&
                 'after:bg-editor-primary/15',
-              element.latex.length === 0 &&
+              latex.length === 0 &&
                 'text-muted-foreground after:bg-muted-foreground/10'
             )}
             contentEditable={false}
@@ -209,12 +381,12 @@ export function InlineEquationElement(
             <span
               ref={katexRef}
               className={cn(
-                element.latex.length === 0 && 'hidden',
+                latex.length === 0 && 'hidden',
                 'font-mono leading-none'
               )}
               dir="ltr"
             />
-            {element.latex.length === 0 && (
+            {latex.length === 0 && (
               <span>
                 <RadicalIcon className="me-1 inline-block h-[19px] w-4 py-[1.5px] align-text-bottom" />
                 New equation
@@ -225,9 +397,13 @@ export function InlineEquationElement(
 
         <EquationPopoverContent
           className="my-auto"
+          draft={popover.draft}
           open={open}
           placeholder="E = mc^2"
-          setOpen={setOpen}
+          setDraft={popover.setDraft}
+          onClose={popover.close}
+          onLeave={popover.leave}
+          onRemove={popover.remove}
           isInline
         />
       </FloatingPopover>
@@ -239,31 +415,36 @@ export function InlineEquationElement(
 
 function EquationPopoverContent({
   className,
+  draft,
   isInline,
+  onClose,
+  onLeave,
+  onRemove,
   open,
-  setOpen,
+  setDraft,
   ...props
 }: {
+  draft: string;
   isInline: boolean;
+  onClose: (commit: boolean) => void;
+  onLeave: (edge: 'left' | 'right') => void;
+  onRemove: () => void;
   open: boolean;
-  setOpen: (open: boolean) => void;
+  setDraft: (value: string) => void;
 } & TextareaAutosizeProps) {
-  const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const element = useElement(isInline ? InlineEquationPlugin : EquationPlugin);
-  const key = editor.key(element);
   const ref = React.useRef<HTMLTextAreaElement>(null);
-  const [draft, setDraft] = React.useState({
-    open,
-    source: element.latex,
-    value: element.latex,
-  });
-  const changedSource = draft.source !== element.latex || draft.open !== open;
-  const value = changedSource ? element.latex : draft.value;
-
-  if (changedSource) {
-    setDraft({ open, source: element.latex, value: element.latex });
-  }
+  const errorId = React.useId();
+  const parseError = React.useMemo(
+    () =>
+      open
+        ? readParseError(
+            draft,
+            isInline ? INLINE_KATEX_OPTIONS : BLOCK_KATEX_OPTIONS
+          )
+        : null,
+    [draft, isInline, open]
+  );
 
   React.useEffect(() => {
     if (!open) return undefined;
@@ -276,93 +457,83 @@ function EquationPopoverContent({
 
   if (readOnly) return null;
 
-  const close = (commit: boolean, direction: 'after' | 'before' = 'after') => {
-    const current = editor.read.nodes.get(key);
-    setOpen(false);
-    // Move the selection before saving: undoing the save restores the
-    // selection from before it, and a caret inside an inline equation would
-    // reopen its input.
-    if (isInline) {
-      const point = editor.read.points[direction](element);
-      if (point) editor.update.selection.set(point);
-    } else if (current) {
-      editor.update.selection.setNodes([current[1]]);
-    }
-    if (
-      commit &&
-      current &&
-      NodeApi.isElement(current[0]) &&
-      current[0].type === element.type &&
-      current[0].latex === element.latex &&
-      value !== element.latex &&
-      !editor.read.view.isReadOnly() &&
-      !editor.read.nodes.elementReadOnly({ at: key })
-    ) {
-      const plugin = isInline ? InlineEquationPlugin : EquationPlugin;
-      editor
-        .plugin(plugin)
-        .update({ history: 'new-batch' })
-        .set({ latex: value }, { at: current[1] });
-    }
-    editor.api.dom.focus();
-  };
-
   return (
     <FloatingPopoverContent
-      className="flex gap-2"
+      className={cn(
+        'flex-col gap-1.5 p-2',
+        isInline
+          ? 'w-[min(22rem,calc(100vw-2rem))]'
+          : 'w-[min(28rem,calc(100vw-2rem))]'
+      )}
       onFinalFocus={(event) => {
         if (isInline) event.preventDefault();
       }}
       onEscapeKeyDown={(event) => event.preventDefault()}
       contentEditable={false}
     >
-      <TextareaAutosize
-        ref={ref}
-        className={cn('max-h-[50vh] grow resize-none p-2 text-sm', className)}
-        dir="ltr"
-        value={value}
-        onChange={(event) =>
-          setDraft({
-            open,
-            source: element.latex,
-            value: event.currentTarget.value,
-          })
-        }
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (isHotkey('enter', event)) {
-            event.preventDefault();
-            close(true);
-          } else if (isHotkey('escape', event)) {
-            event.preventDefault();
-            close(false);
-          } else if (isInline) {
-            const { selectionEnd, selectionStart } = event.currentTarget;
-            const atLeftEdge =
-              selectionStart === 0 &&
-              selectionEnd === 0 &&
-              isHotkey('left', event);
-            const atRightEdge =
-              selectionStart === value.length &&
-              selectionEnd === value.length &&
-              isHotkey('right', event);
-
-            if (atLeftEdge || atRightEdge) {
+      <div className="flex items-start gap-2">
+        <TextareaAutosize
+          ref={ref}
+          aria-describedby={parseError ? errorId : undefined}
+          aria-invalid={parseError ? true : undefined}
+          className={cn(
+            'max-h-[50vh] min-h-8 min-w-0 grow resize-none rounded-md border border-input bg-transparent px-2 py-1.5 font-mono text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive/20',
+            className
+          )}
+          dir="ltr"
+          value={draft}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (isHotkey('enter', event)) {
               event.preventDefault();
-              const node = editor.api.dom.resolveDOMNode(element);
-              const rtl = !!node && getComputedStyle(node).direction === 'rtl';
+              onClose(true);
+            } else if (isHotkey('escape', event)) {
+              event.preventDefault();
+              onClose(false);
+            } else if (isHotkey('backspace', event) && draft === '') {
+              event.preventDefault();
+              onRemove();
+            } else if (isInline) {
+              const { selectionEnd, selectionStart } = event.currentTarget;
+              const atLeftEdge =
+                selectionStart === 0 &&
+                selectionEnd === 0 &&
+                isHotkey('left', event);
+              const atRightEdge =
+                selectionStart === draft.length &&
+                selectionEnd === draft.length &&
+                isHotkey('right', event);
 
-              close(true, atLeftEdge === rtl ? 'after' : 'before');
+              if (atLeftEdge || atRightEdge) {
+                event.preventDefault();
+                onLeave(atLeftEdge ? 'left' : 'right');
+              }
             }
-          }
-        }}
-        autoFocus
-        {...props}
-      />
-      <Button variant="secondary" className="px-3" onClick={() => close(true)}>
-        Done{' '}
-        <CornerDownLeftIcon className="size-3.5 [&:dir(rtl)]:-scale-x-100" />
-      </Button>
+          }}
+          autoFocus
+          {...props}
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0 gap-1.5"
+          onClick={() => onClose(true)}
+        >
+          Done
+          <CornerDownLeftIcon className="size-3.5 [&:dir(rtl)]:-scale-x-100" />
+        </Button>
+      </div>
+      {parseError && (
+        <p
+          id={errorId}
+          className="truncate px-0.5 text-xs text-destructive"
+          role="alert"
+          title={parseError}
+        >
+          {parseError}
+        </p>
+      )}
     </FloatingPopoverContent>
   );
 }

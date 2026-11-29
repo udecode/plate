@@ -228,6 +228,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-math-live-preview-and-editing-ux",
+      "href": "/registry/changelog/2026-11-29-math-live-preview-and-editing-ux.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Add live KaTeX preview, syntax error feedback, outside-click save, and keyboard shortcuts to math UI",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["math", "math-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-menu-ranking-and-combobox-anchor",
       "href": "/registry/changelog/2026-11-29-menu-ranking-and-combobox-anchor.json",
       "status": "draft",

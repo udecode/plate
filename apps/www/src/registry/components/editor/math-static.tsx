@@ -1,27 +1,33 @@
 import { cn } from 'cn';
 
 import 'katex/dist/katex.min.css';
-import katex from 'katex';
+import katex, { type KatexOptions } from 'katex';
 import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
+
+const BLOCK_KATEX_OPTIONS: KatexOptions = {
+  displayMode: true,
+  errorColor: '#cc0000',
+  fleqn: false,
+  leqno: false,
+  output: 'htmlAndMathml',
+  strict: 'warn',
+  throwOnError: false,
+  trust: false,
+};
+
+const INLINE_KATEX_OPTIONS: KatexOptions = {
+  ...BLOCK_KATEX_OPTIONS,
+  displayMode: false,
+};
 
 export function EquationElementStatic(
   props: EditorElementProps<typeof BaseEquationPlugin>
 ) {
   const { element } = props;
 
-  const html = katex.renderToString(element.latex, {
-    displayMode: true,
-    errorColor: '#cc0000',
-    fleqn: false,
-    leqno: false,
-    macros: { '\\f': '#1f(#2)' },
-    output: 'htmlAndMathml',
-    strict: 'warn',
-    throwOnError: false,
-    trust: false,
-  });
+  const html = katex.renderToString(element.latex, BLOCK_KATEX_OPTIONS);
 
   return (
     <EditorElement
@@ -61,7 +67,7 @@ export function EquationElementStatic(
             >
               <path d="M3 12h3.28a1 1 0 0 1 .948.684l2.298 7.934a.5.5 0 0 0 .96-.044L13.82 4.771A1 1 0 0 1 14.792 4H21" />
             </svg>
-            <div>Add a Tex equation</div>
+            <div>Add a TeX equation</div>
           </div>
         )}
       </div>
@@ -73,17 +79,7 @@ export function EquationElementStatic(
 export function InlineEquationElementStatic(
   props: EditorElementProps<typeof BaseInlineEquationPlugin>
 ) {
-  const html = katex.renderToString(props.element.latex, {
-    displayMode: false,
-    errorColor: '#cc0000',
-    fleqn: false,
-    leqno: false,
-    macros: { '\\f': '#1f(#2)' },
-    output: 'htmlAndMathml',
-    strict: 'warn',
-    throwOnError: false,
-    trust: false,
-  });
+  const html = katex.renderToString(props.element.latex, INLINE_KATEX_OPTIONS);
 
   return (
     <EditorElement
@@ -98,7 +94,7 @@ export function InlineEquationElementStatic(
     >
       <span
         className={cn(
-          'relative inline-block after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%)+4px] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
+          'relative inline-block after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%+4px)] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
           'h-6',
           props.element.latex.length === 0 &&
             'text-muted-foreground after:bg-muted-foreground/10'
