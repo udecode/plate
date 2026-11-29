@@ -1,8 +1,9 @@
 import {
   createInternalDocumentChange,
-  DocumentChange,
+  type DocumentChange,
   getInternalDocumentRootChange,
   valueRootIndex,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import type { DocumentIndex } from '../../core/change/document-index';
 import type { JsonRecord } from '../../core/change/json';
@@ -1190,7 +1191,7 @@ export const spareLinesOf = (
       });
 
       return {
-        change: DocumentChange.between(document, value, {
+        change: documentChangeBetween(document, value, {
           isSetValued: isAuthoredSetValued,
         }),
         containers: containers.map(({ path, root }) => ({ path, root })),

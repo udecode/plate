@@ -1,8 +1,9 @@
 import {
   createInternalDocumentChange,
-  DocumentChange,
+  type DocumentChange,
   getInternalDocumentChangeEntries,
   getInternalDocumentRootChange,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import { DocumentIndex } from '../../core/change/document-index';
 import { deepFreeze, jsonEqual, type JsonRecord } from '../../core/change/json';
@@ -820,7 +821,7 @@ const rootByRoot = (
         ([root]) => !childrenOf(other, root)
       )
     );
-  const lifecycle = DocumentChange.between(
+  const lifecycle = documentChangeBetween(
     {
       children: settled.children,
       roots: only(stored, settled),
@@ -848,7 +849,7 @@ export const decidedContentChange = (
     decided,
     (from, to) =>
       decidedAlignment(from, to, decision) ??
-      DocumentChange.between(from, to, { isSetValued: isAuthoredSetValued })
+      documentChangeBetween(from, to, { isSetValued: isAuthoredSetValued })
   );
 
 /**
@@ -885,7 +886,7 @@ export const diffedAcceptedChange = (
 ): DocumentChange => {
   const unstruck = deepFreeze(withoutStruck(stored, schema));
 
-  return DocumentChange.between(stored, unstruck, options).compose(
-    DocumentChange.between(unstruck, accepted, options)
+  return documentChangeBetween(stored, unstruck, options).compose(
+    documentChangeBetween(unstruck, accepted, options)
   );
 };

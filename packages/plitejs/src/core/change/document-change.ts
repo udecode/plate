@@ -102,20 +102,6 @@ import {
 
 export type { DocumentChangeJson, V4Place, V4PropDelta, V4Step };
 
-export type DocumentChangedRange = Readonly<{
-  fromAfter: number;
-  fromBefore: number;
-  /** `null` addresses the implicit primary root. */
-  root: string | null;
-  toAfter: number;
-  toBefore: number;
-}>;
-
-export type DocumentCorrection = (
-  value: JsonEditorValue,
-  changedRanges: readonly DocumentChangedRange[]
-) => JsonEditorValue;
-
 export {
   assertDocumentRootKey,
   assertNamedDocumentRootKey,
@@ -189,50 +175,6 @@ export const callStructuralCollectionMethod = (
   }
 
   return Reflect.apply(callback, collection, args);
-};
-
-export const readStructuralMap = (
-  value: unknown
-): ReadonlyArray<readonly [unknown, unknown]> | null => {
-  const entries = readStructuralCollection(value, ['get', 'has', 'keys']);
-
-  if (!entries || !isRecord(value)) return null;
-
-  try {
-    const keys = [
-      ...(callStructuralCollectionMethod(value, 'keys') as Iterable<unknown>),
-    ];
-    const absent = Symbol('document-change-map-probe');
-
-    if (
-      keys.length !== entries.length ||
-      callStructuralCollectionMethod(value, 'has', [absent]) !== false ||
-      callStructuralCollectionMethod(value, 'get', [absent]) !== undefined
-    ) {
-      return null;
-    }
-
-    return entries.map((entry, index) => {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        throw new TypeError('Invalid structural map entry.');
-      }
-
-      const key = entry[0];
-      const item = entry[1];
-
-      if (
-        !Object.is(keys[index], key) ||
-        callStructuralCollectionMethod(value, 'has', [key]) !== true ||
-        !Object.is(callStructuralCollectionMethod(value, 'get', [key]), item)
-      ) {
-        throw new TypeError('Inconsistent structural map.');
-      }
-
-      return [key, item] as const;
-    });
-  } catch {
-    return null;
-  }
 };
 
 export const readStructuralSet = (
@@ -550,9 +492,14 @@ type DocumentChangeState = {
   authoritative: boolean;
   externalOrigin: boolean;
   lazySteps: LazyV4Source | null;
+  readonly primaryClassification: DocumentChangeRootClassification | null;
   readonly projection: PositionProjection | null;
   readonly records: RecordOps;
   registerSteps: readonly V4RegisterStep[] | null;
+  readonly rootClassifications: ReadonlyMap<
+    string,
+    DocumentChangeRootClassification
+  >;
   steps: readonly V4Step[] | null;
 };
 
@@ -1225,10 +1172,13 @@ export const mapDocumentRangeReplacement = (
 export const getInternalDocumentChangeClassification = (
   change: DocumentChange,
   root: string
-) =>
-  root === 'main'
-    ? (change.primaryClassification ?? undefined)
-    : change.rootClassifications.get(root);
+) => {
+  const state = requireDocumentChangeState(change);
+
+  return root === 'main'
+    ? (state.primaryClassification ?? undefined)
+    : state.rootClassifications.get(root);
+};
 
 /**
  * Map through an internal sentinel-keyed root.
@@ -1379,10 +1329,12 @@ export function* getInternalDocumentChangeEntries(
 export function* getInternalDocumentChangeClassificationEntries(
   change: DocumentChange
 ): Generator<readonly [string, DocumentChangeRootClassification]> {
-  if (change.primaryClassification) {
-    yield ['main', change.primaryClassification];
+  const state = requireDocumentChangeState(change);
+
+  if (state.primaryClassification) {
+    yield ['main', state.primaryClassification];
   }
-  yield* change.rootClassifications;
+  yield* state.rootClassifications;
 }
 
 /** @internal */
@@ -1867,13 +1819,6 @@ export class DocumentChange {
   readonly createRoots: ReadonlySet<string>;
   /** Named roots deleted by this change. */
   readonly deleteRoots: ReadonlySet<string>;
-  /** Derived classification for the primary change. */
-  readonly primaryClassification: DocumentChangeRootClassification | null;
-  /** Derived classifications keyed only by named roots. */
-  readonly rootClassifications: ReadonlyMap<
-    string,
-    DocumentChangeRootClassification
-  >;
 
   readonly #state: DocumentChangeState;
 
@@ -1893,11 +1838,11 @@ export class DocumentChange {
     const roots = freezeReadonlyMap(
       [...(input.roots ?? [])].filter(([, change]) => !change.empty)
     );
-    this.primaryClassification =
+    const primaryClassification =
       primary && input.primaryClassification
         ? freezeRootClassification('primary', input.primaryClassification)
         : null;
-    this.rootClassifications = freezeReadonlyMap(
+    const rootClassifications = freezeReadonlyMap(
       [...(input.rootClassifications ?? [])]
         .map(([root, classification]) => {
           assertChangedRoot(root);
@@ -1936,9 +1881,11 @@ export class DocumentChange {
       authoritative: initialSteps !== null,
       externalOrigin: false,
       lazySteps: null,
+      primaryClassification,
       projection: input.unbound ? null : Object.freeze({ primary, roots }),
       records: records.size === 0 ? NO_RECORD_OPS : records,
       registerSteps: null,
+      rootClassifications,
       steps: initialSteps,
     };
     Object.freeze(this);
@@ -1950,14 +1897,8 @@ export class DocumentChange {
       #state in change ? change.#state : undefined;
   }
 
-  static between(
-    before: JsonEditorValue,
-    after: JsonEditorValue,
-    options: Readonly<{
-      isSetValued?: DocumentSetPropertyResolver;
-    }> = {}
-  ) {
-    return documentChangeBetween(before, after, options);
+  static between(before: JsonEditorValue, after: JsonEditorValue) {
+    return documentChangeBetween(before, after, {});
   }
 
   get empty() {
@@ -1992,13 +1933,14 @@ export class DocumentChange {
         Object.hasOwn(value, 'changes') ||
         Object.hasOwn(value, 'classifications') ||
         Object.hasOwn(value, 'primary') ||
+        Object.hasOwn(value, 'primaryClassification') ||
         Object.hasOwn(value, 'preserveEmptyRoots') ||
         Object.hasOwn(value, 'records') ||
+        Object.hasOwn(value, 'rootClassifications') ||
         Object.hasOwn(value, 'roots') ||
         !hasFunctions(value, [
           'apply',
           'compose',
-          'correct',
           'invert',
           'iterChangedRanges',
           'mapPosition',
@@ -2010,9 +1952,8 @@ export class DocumentChange {
 
       const createRoots = readStructuralSet(value.createRoots);
       const deleteRoots = readStructuralSet(value.deleteRoots);
-      const rootClassifications = readStructuralMap(value.rootClassifications);
 
-      if (!createRoots || !deleteRoots || !rootClassifications) {
+      if (!createRoots || !deleteRoots) {
         return false;
       }
 
@@ -2023,40 +1964,6 @@ export class DocumentChange {
       );
       const decoded = DocumentChange.fromJSON(advertised as DocumentChangeJson);
       const canonical = decoded.toJSON();
-      const { primaryClassification } = value;
-
-      if (primaryClassification !== null) {
-        if (!isRecord(primaryClassification)) {
-          return false;
-        }
-
-        const classification = freezeRootClassification(
-          'primary',
-          primaryClassification as DocumentChangeRootClassification
-        );
-
-        if (!jsonEqual(primaryClassification, classification)) return false;
-      }
-
-      const seenClassifications = new Set<string>();
-
-      for (const [root, classification] of rootClassifications) {
-        if (typeof root !== 'string') return false;
-        if (!decoded.deleteRoots.has(root)) assertNamedDocumentRootKey(root);
-
-        if (seenClassifications.has(root) || !isRecord(classification)) {
-          return false;
-        }
-
-        const canonicalClassification = freezeRootClassification(
-          root,
-          classification as DocumentChangeRootClassification
-        );
-
-        if (!jsonEqual(classification, canonicalClassification)) return false;
-
-        seenClassifications.add(root);
-      }
 
       return (
         jsonEqual(advertised, canonical) &&
@@ -2071,68 +1978,6 @@ export class DocumentChange {
 
   static fromJSON(json: DocumentChangeJson) {
     return documentChangeFromV4JSON(json);
-  }
-
-  /**
-   * Rebase two changes from the same value for pairwise convergence (first-wins
-   * on conflict, returning a compensating `a` so both replay orders reach the
-   * same document).
-   */
-  static transform(
-    a: DocumentChange,
-    b: DocumentChange,
-    value: JsonEditorValue,
-    options?: RebaseOptions
-  ) {
-    const lifecycle = lifecycleConflictOf(a, b, value);
-
-    if (lifecycle) {
-      throw new Error(
-        `Cannot transform concurrent root lifecycle changes for ${lifecycle.root}.`
-      );
-    }
-
-    const aSteps = tryV4StepsOf(a, value, options?.isSetValued);
-    const bSteps = tryV4StepsOf(b, value, options?.isSetValued);
-
-    if (aSteps !== null && bSteps !== null) {
-      const records = recordsRebasedOf(a, b);
-      const res = rebaseV4Changes(value, aSteps, bSteps, {
-        computeAfter: false,
-        gridSpec: options?.gridSpec,
-      });
-
-      if (res.ok && records.unequal.length === 0) {
-        let aOut = createV4DocumentChange(res.aPrime, {
-          records: records.first,
-        });
-        let bOut = createV4DocumentChange(res.bPrime, {
-          records: records.second,
-        });
-
-        if (!isUnboundV4DocumentChange(a) && !isUnboundV4DocumentChange(b)) {
-          const aAfter = a.apply(value);
-          const bAfter = b.apply(value);
-
-          aOut = bindV4DocumentChange(aOut, bAfter);
-          bOut = bindV4DocumentChange(bOut, aAfter);
-        }
-
-        return { a: aOut, b: bOut };
-      }
-
-      const aAfter = a.apply(value);
-      const bAfter = b.apply(value);
-
-      return {
-        a: DocumentChange.between(bAfter, aAfter),
-        b: DocumentChange.empty,
-      };
-    }
-
-    const transformed = transformInternalDocumentChange(a, b, value);
-
-    return { a: transformed.a, b: transformed.b };
   }
 
   /**
@@ -2309,32 +2154,6 @@ export class DocumentChange {
     }
 
     return composed;
-  }
-
-  /** Compose one transaction-wide structural correction into this change. */
-  correct(value: JsonEditorValue, correction: DocumentCorrection) {
-    const applied = deepFreeze(this.apply(value));
-    const changedRanges: DocumentChangedRange[] = [];
-
-    this.iterChangedRanges(
-      (root, fromBefore, toBefore, fromAfter, toAfter) => {
-        changedRanges.push({
-          fromAfter,
-          fromBefore,
-          root,
-          toAfter,
-          toBefore,
-        });
-      },
-      { base: value }
-    );
-
-    const corrected = correction(applied, Object.freeze(changedRanges));
-    const correctionChange = DocumentChange.between(applied, corrected);
-
-    return correctionChange.empty
-      ? this
-      : this.compose(correctionChange, value);
   }
 
   iterChangedRanges(
@@ -4382,4 +4201,67 @@ export const alignedDocumentChange = (
   attachLazyV4Steps(aligned, before, after);
 
   return aligned;
+};
+
+/**
+ * Internal pairwise convergence helper (first-wins on conflict, returning a
+ * compensating `a` so both replay orders reach the same document).
+ *
+ * @internal
+ */
+export const transformDocumentChanges = (
+  a: DocumentChange,
+  b: DocumentChange,
+  value: JsonEditorValue,
+  options?: RebaseOptions
+) => {
+  const lifecycle = lifecycleConflictOf(a, b, value);
+
+  if (lifecycle) {
+    throw new Error(
+      `Cannot transform concurrent root lifecycle changes for ${lifecycle.root}.`
+    );
+  }
+
+  const aSteps = tryV4StepsOf(a, value, options?.isSetValued);
+  const bSteps = tryV4StepsOf(b, value, options?.isSetValued);
+
+  if (aSteps !== null && bSteps !== null) {
+    const records = recordsRebasedOf(a, b);
+    const res = rebaseV4Changes(value, aSteps, bSteps, {
+      computeAfter: false,
+      gridSpec: options?.gridSpec,
+    });
+
+    if (res.ok && records.unequal.length === 0) {
+      let aOut = createV4DocumentChange(res.aPrime, {
+        records: records.first,
+      });
+      let bOut = createV4DocumentChange(res.bPrime, {
+        records: records.second,
+      });
+
+      if (!isUnboundV4DocumentChange(a) && !isUnboundV4DocumentChange(b)) {
+        const aAfter = a.apply(value);
+        const bAfter = b.apply(value);
+
+        aOut = bindV4DocumentChange(aOut, bAfter);
+        bOut = bindV4DocumentChange(bOut, aAfter);
+      }
+
+      return { a: aOut, b: bOut };
+    }
+
+    const aAfter = a.apply(value);
+    const bAfter = b.apply(value);
+
+    return {
+      a: DocumentChange.between(bAfter, aAfter),
+      b: DocumentChange.empty,
+    };
+  }
+
+  const transformed = transformInternalDocumentChange(a, b, value);
+
+  return { a: transformed.a, b: transformed.b };
 };

@@ -1,9 +1,10 @@
 import { classifyRootChange } from '../../core/change/classification';
 import {
   createInternalDocumentChange,
-  DocumentChange,
+  type DocumentChange,
   getInternalDocumentRootChange,
   valueRootNodes,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import {
   DocumentIndex,
@@ -954,7 +955,7 @@ class ModeProjection {
     }
     countLedgerWork('diffedCommits');
 
-    return DocumentChange.between(valueOf(from), valueOf(to), {
+    return documentChangeBetween(valueOf(from), valueOf(to), {
       isSetValued: isAuthoredSetValued,
     });
   }

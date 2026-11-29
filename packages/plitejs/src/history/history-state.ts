@@ -20,6 +20,7 @@ import {
   isInternalTextOnlyDocumentChange,
   transformInternalDocumentChange,
   valueRoot,
+  documentChangeBetween,
 } from '../core/change/document-change';
 import { jsonEqual, type JsonRecord } from '../core/change/json';
 import type { ChangeFacts } from '../core/change/record';
@@ -2107,17 +2108,17 @@ export const mappedOnto = <V extends Value>(
 ) => {
   if (!value) return null;
 
-  const change = DocumentChange.between(from, to, {
+  const change = documentChangeBetween(from, to, {
     isSetValued: historyReplaySchemaOf(editor).isSetValued,
   });
 
-  return change.empty
-    ? value
-    : addMapping(value, {
-        after: to,
-        change,
-        textOnly: isTextOnlyMapping(change),
-      });
+  if (change.empty) return value;
+
+  return addMapping(value, {
+    after: to,
+    change,
+    textOnly: isTextOnlyMapping(change),
+  });
 };
 
 export const rebaseOnto = <V extends Value>(

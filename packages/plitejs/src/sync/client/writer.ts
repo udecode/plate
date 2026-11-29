@@ -2,6 +2,7 @@ import {
   DocumentChange,
   type DocumentChangeJson,
   rebaseDocumentChange,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
@@ -236,7 +237,7 @@ const takenBackAt = (
   gridSpec?: GridSchemaSpec | null
 ): KeptReason | ShownBatch => {
   const rebase = rebaseDocumentChange(
-    DocumentChange.between(afterDecision, beforeBatch, { isSetValued }),
+    documentChangeBetween(afterDecision, beforeBatch, { isSetValued }),
     takeBack,
     afterDecision,
     {
@@ -583,7 +584,7 @@ export const createWriter = ({
     const tail = record.batches.flatMap((other) =>
       other.seq === batch.seq ? [] : [marked.get(other.seq) ?? other]
     );
-    const carried = DocumentChange.between(shown, document, { isSetValued });
+    const carried = documentChangeBetween(shown, document, { isSetValued });
     const takesThisBack = (other: SavedBatch): other is UnsentBatch =>
       other.state === 'saved' && other.takesBackSeq === batch.seq;
     const roomTakeBack =
@@ -690,7 +691,7 @@ export const createWriter = ({
           at,
           (fitting) =>
             crossChain(
-              DocumentChange.between(at, at, { isSetValued }),
+              documentChangeBetween(at, at, { isSetValued }),
               at,
               record.batches,
               {

@@ -9,6 +9,7 @@ import {
   DocumentChange,
   getV4Steps,
   withoutRetainedRecordSets,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
@@ -250,7 +251,7 @@ const showsIn = (editor: AnyEditor) => {
     }
 
     const target = withValueRecords({ ...document }, getValueRecords(document));
-    const change = DocumentChange.between(current, target, {
+    const change = documentChangeBetween(current, target, {
       isSetValued: setValuedIn(editor),
     });
 

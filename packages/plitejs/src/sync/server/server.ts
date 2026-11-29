@@ -6,6 +6,7 @@ import {
   DocumentChange,
   type DocumentChangeJson,
   getV4Steps,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import {
@@ -467,7 +468,7 @@ export const createSyncServer = <
 
   const serveFromHead = (room: LoadedRoom) => {
     const { editor, isSetValued, value } = room;
-    const change = DocumentChange.between(valueOf(editor), value, {
+    const change = documentChangeBetween(valueOf(editor), value, {
       isSetValued,
     });
 

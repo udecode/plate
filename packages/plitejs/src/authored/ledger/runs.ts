@@ -1,7 +1,7 @@
 import {
-  DocumentChange,
   getInternalDocumentRootChange,
   valueRootNodes,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import { DocumentIndex } from '../../core/change/document-index';
 import { deepFreeze, jsonEqual } from '../../core/change/json';
@@ -480,7 +480,7 @@ const localChange = (
         ? diffedAcceptedChange(from, to, context.schema.ownership, {
             isSetValued: context.isSetValued,
           })
-        : DocumentChange.between(from, to, {
+        : documentChangeBetween(from, to, {
             isSetValued: isAuthoredSetValued,
           });
     })

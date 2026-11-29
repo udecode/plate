@@ -126,7 +126,6 @@ export {
   findEndMatterLandingIndex,
   splitTopLevelEndMatter,
 } from '../core/slice-end-matter';
-export { getInternalDocumentChangeRootKeys } from '../core/change/document-change';
 export {
   assertDetachedSelectionSupported,
   mapDetachedSelectionThroughChange,

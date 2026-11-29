@@ -53,10 +53,6 @@ inline-wrap, root-lifecycle, and register operations) and `records` fields.
 `iterChangedRanges` reports `root: null` for the primary document and a string
 for a named root. Pass `{ base }` when calling it on a decoded v4 change.
 
-`DocumentChange.transform(a, b, value)` rebases two changes from the same value
-for pairwise convergence using first-wins conflict resolution (returning a
-compensating `a` on conflict so both replay orders reach the same document).
-
 ## Apply a stored or remote change
 
 ```javascript

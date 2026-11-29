@@ -10,7 +10,7 @@ import { type DraftStep, UNSCOPED_ORIGINS } from '../core/change/builder';
 import {
   applyDocumentChangeValue,
   createInternalDocumentChange,
-  DocumentChange,
+  type DocumentChange,
   filterDocumentChangeRoots,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRanges,
@@ -21,6 +21,7 @@ import {
   valueRootIndex,
   valueRootNodes,
   withDocumentChangeRecords,
+  documentChangeBetween,
 } from '../core/change/document-change';
 import {
   DocumentIndex,
@@ -1496,7 +1497,7 @@ const acceptOwn = (
       const settled = { children: result } as JsonEditorValue;
       const aligned =
         characterAlignedChange(stored, settled, settledBy(result)) ??
-        DocumentChange.between(stored, settled, {
+        documentChangeBetween(stored, settled, {
           isSetValued: isAuthoredSetValued,
         });
       const step = getDefined(

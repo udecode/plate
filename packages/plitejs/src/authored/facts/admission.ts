@@ -1,10 +1,11 @@
 import {
   createInternalDocumentChange,
-  DocumentChange,
+  type DocumentChange,
   getInternalDocumentChangeRanges,
   getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
   valueRootIndex,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import {
   type DocumentIndex,
@@ -376,7 +377,7 @@ const blocksChange = (
     )) {
       const step = getDefined(
         getInternalDocumentRootChange(
-          DocumentChange.between(
+          documentChangeBetween(
             { children: [before] },
             { children: [after] },
             { isSetValued: isAuthoredSetValued }
@@ -788,7 +789,7 @@ export const authoredAdmission: DocumentAdmission = {
 
     if (spared === base) return settled;
 
-    const spares = DocumentChange.between(base, spared, {
+    const spares = documentChangeBetween(base, spared, {
       isSetValued: isAuthoredSetValued,
     });
 

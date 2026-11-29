@@ -7,6 +7,7 @@ import {
   rebaseDocumentChange,
   unequalRecordPuts,
   valueRootIndex,
+  documentChangeBetween,
 } from '../../core/change/document-change';
 import { withInternalDocumentChangeStepFirstAt } from '../../core/change/replay-step-order';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
@@ -590,8 +591,8 @@ export const crossChain = (
 
       next.push(crossed);
       carried = sameDocument(target, after)
-        ? DocumentChange.between(after, after, { isSetValued })
-        : DocumentChange.between(after, target, { isSetValued });
+        ? documentChangeBetween(after, after, { isSetValued })
+        : documentChangeBetween(after, target, { isSetValued });
       before = after;
       continue;
     }
@@ -650,7 +651,7 @@ export const crossChain = (
 
       if (cleaned.value !== afterB) {
         rebasedB = cleaned.change;
-        rebasedA = DocumentChange.between(after, cleaned.value, {
+        rebasedA = documentChangeBetween(after, cleaned.value, {
           isSetValued,
         });
       }

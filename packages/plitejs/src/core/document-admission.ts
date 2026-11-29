@@ -6,7 +6,10 @@ import type {
 } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
 import { getDefined } from '../internal/get-defined';
-import { DocumentChange } from './change/document-change';
+import {
+  DocumentChange,
+  documentChangeBetween,
+} from './change/document-change';
 import type { DocumentIndex } from './change/document-index';
 import type { JsonEditorValue, JsonNode } from './change/tokens';
 import type { LoadElementIds } from './element-id';
@@ -172,7 +175,7 @@ export const withoutRepairOrphans = <V extends JsonEditorValue>(
 
   return {
     change: repaired.change.compose(
-      DocumentChange.between(repaired.value, value, { isSetValued })
+      documentChangeBetween(repaired.value, value, { isSetValued })
     ),
     value,
   };
