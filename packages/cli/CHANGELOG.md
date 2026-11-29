@@ -1,5 +1,36 @@
 # @platejs/cli
 
+## 54.0.0-beta.9
+
+### Patch Changes
+
+- [`84e1614`](https://github.com/udecode/plate/commit/84e1614bea549878eed2e23198d7a607f3fa1c35) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Narrow `plate generate` to emit exact `Value`, `Document`, named-root value types, and static `schema` handles without unreachable `Editor` / `Mutations` types or hardcoded `platejs/react` imports.
+  - Fix JSON property type printing across `Readonly` / utility aliases, `node_modules` declarations, `set`-of-`json` properties (`authored`), and application `schema.properties` handles while rejecting host/callable/deep types.
+  - Derive narrowed per-element text interfaces from `textAllowedByParentType` (for `contentMarks: false` blocks), emit `prefix` + `remainder` child tuples with fixed slot properties, and evaluate conditional targets with same-key union merging.
+  - Resolve ESM package entries via `mainFields: ['module', 'main']` without app-specific stubs, harden artifact locking and atomic backup swap/rollback, and trim `plate migrate new` to three files (`from.ts`, `to.ts`, `migration.ts`).
+
+- [`8ae1716`](https://github.com/udecode/plate/commit/8ae171652e3b9ec1010433cebf88b2fd8316bdc5) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Import `isNominalPluginDescriptor` from `platejs/compiler` when bundling editor entries in `plate generate`
+
+- [`8bcb16c`](https://github.com/udecode/plate/commit/8bcb16ca53c2036fd9e01c29d99e98be9b229998) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `--export <name>` to `plate migrate run` (default `EditorMigrations`) while keeping static single-export bundling.
+  - Allow mixed raw and persisted envelope files in one `plate migrate run --from <version>` run, matching `migrateDocument` raw-fallback behavior.
+  - Include `legacy` and `mapRanges` guidance in the `plate migrate new` migration template.
+
+- [`f41097b`](https://github.com/udecode/plate/commit/f41097b7f404d24d38217538c7eabda7d3c7760a) by [@zbeyens](https://github.com/zbeyens) – Update `plate codemod plite-to-plate` diagnostics for removed `plitejs/history` internal type re-exports (`CarriedRun`, `HistoryBatchJSON`, `HistoryControlTx`, `SerializedEditorSelection`)
+
+- [`bf9b87c`](https://github.com/udecode/plate/commit/bf9b87c35fc8b27c05ba7903d5d0413ea0cd76db) by [@zbeyens](https://github.com/zbeyens) – Update `plate codemod plite-to-plate` diagnostics for renamed `plitejs/react` `usePath` and removed `useElementPath`, `useOptionalElement`, `useContentRoot`, and renderer capability exports
+
+- [`29bcbd6`](https://github.com/udecode/plate/commit/29bcbd62fd52eae12183b302bcb3ebdecc40df9c) by [@zbeyens](https://github.com/zbeyens) – Update the `plite-to-plate` codemod to handle `definePluginCompartment` alongside legacy `definePluginSlot`.
+
+- [`3c2d532`](https://github.com/udecode/plate/commit/3c2d53236875b8f418d62e38a29889fe6c4748ee) by [@zbeyens](https://github.com/zbeyens) – Drop removed Yjs codemod mappings and keep `plitejs/sync` `sync` and `SyncPlugin` imports on `plitejs/sync` with a manual diagnostic in `plate codemod plite-to-plate`
+
+- [`4d4154c`](https://github.com/udecode/plate/commit/4d4154ce856834c94fba1788c66f634bde5286e8) by [@zbeyens](https://github.com/zbeyens) – Update the `plite-to-plate` codemod classification for the native-DOM pagination surface (`PaginationSurface`, `PaginationSurfaceProps`, `useTableRowPageBreak`) and remove retired `PagedEditorContent` and Pretext pagination symbols.
+
 ## 54.0.0-beta.8
 
 ### Minor Changes
