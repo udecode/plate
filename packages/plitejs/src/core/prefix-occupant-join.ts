@@ -2,6 +2,7 @@ import { node as getNode } from '../editor/node';
 import { NodeApi, PathApi, SelectionApi, TextApi } from '../interfaces';
 import {
   type AnyEditor as Editor,
+  type EditorCoreStateView,
   isBlock as editorIsBlock,
   isEmpty as editorIsEmpty,
 } from '../interfaces/editor';
@@ -15,13 +16,18 @@ import {
   type NodeList,
   rootNodesOf,
 } from './change/document-index';
-import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
+  getEditorSchema,
+} from './editor-runtime';
 import { getPluginContributions } from './plugin-registry';
 import { toPublicRoot } from './public-root';
 import {
   getActiveUpdateRoot,
   getChildList,
   getCurrentSelection,
+  getEditorChildrenRoot,
   getNodeKey,
   getUpdateStartSnapshot,
   withEditorUpdateRootScope,
@@ -62,7 +68,8 @@ const holdsOccupantText = (occupant: Element, joined: Element) =>
 export const joinKeepsPrefixOccupant = (
   editor: Editor,
   [occupant, path]: NodeEntry,
-  [joined, joinedPath]: NodeEntry
+  [joined, joinedPath]: NodeEntry,
+  state?: EditorCoreStateView
 ) => {
   const slot = path.at(-1);
 
@@ -81,10 +88,14 @@ export const joinKeepsPrefixOccupant = (
   }
 
   const schema = getEditorSchema(editor);
+  const stateSelection = state?.selection();
   const root =
+    (stateSelection ? SelectionApi.root(stateSelection) : undefined) ??
+    state?.view.root() ??
     getActiveUpdateRoot(editor) ??
+    getEditorChildrenRoot(editor) ??
     SelectionApi.root(getCurrentSelection(editor)) ??
-    'main';
+    getEditorRuntimeRoot(editor);
 
   return withEditorUpdateRootScope(editor, root, () => {
     const parent =

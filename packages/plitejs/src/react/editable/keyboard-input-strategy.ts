@@ -376,6 +376,11 @@ export const shouldDeferBackspaceToNativeInput = ({
       host: { isIOS, language },
     })) === 'beforeinput';
 
+const isKeyDownEventHandled = (event: ReactKeyboardEvent<HTMLDivElement>) =>
+  event.isDefaultPrevented() ||
+  Boolean(event.nativeEvent?.defaultPrevented) ||
+  event.isPropagationStopped();
+
 export const applyUserKeyDownHandler = ({
   editor,
   event,
@@ -386,7 +391,7 @@ export const applyUserKeyDownHandler = ({
   handler?: EditableKeyDownHandler;
 }): EditableKeyDownResult => {
   if (!handler) {
-    return keyDownUnhandled();
+    return isKeyDownEventHandled(event) ? keyDownHandled() : keyDownUnhandled();
   }
 
   // The custom event handler may return a boolean to specify whether the event
@@ -407,9 +412,7 @@ export const applyUserKeyDownHandler = ({
     );
   }
 
-  return event.isDefaultPrevented() || event.isPropagationStopped()
-    ? keyDownHandled()
-    : keyDownUnhandled();
+  return isKeyDownEventHandled(event) ? keyDownHandled() : keyDownUnhandled();
 };
 
 export const applyEditableKeyDown = ({
@@ -546,6 +549,8 @@ export const applyEditableKeyDown = ({
 
     if (
       !dropsNativeEdits(editor, readOnly) &&
+      !event.isDefaultPrevented() &&
+      !nativeEvent.defaultPrevented &&
       projectedSelection &&
       !isPliteViewSelectionCollapsed(projectedSelection) &&
       isPlainTextKeyboardInput(nativeEvent) &&
@@ -572,6 +577,8 @@ export const applyEditableKeyDown = ({
 
     if (
       !dropsNativeEdits(editor, readOnly) &&
+      !event.isDefaultPrevented() &&
+      !nativeEvent.defaultPrevented &&
       isEditableEditingEpochCommand(projectedCommand)
     ) {
       event.preventDefault();

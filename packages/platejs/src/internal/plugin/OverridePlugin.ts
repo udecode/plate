@@ -7,6 +7,7 @@ import {
   PathApi,
   RangeApi,
   SelectionApi,
+  withEditorUpdateRootScope,
   type Descendant,
   type Path,
   type Element,
@@ -14,6 +15,7 @@ import {
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
 import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import { definePlugin } from '../../lib/plugin/definePlugin';
+import type { StructuralRuleRead } from '../../lib/plugin/PluginDefinition';
 import { failInvariant } from '../failInvariant';
 import {
   getCompiledPlatePlugin,
@@ -50,50 +52,63 @@ export const OverridePlugin = definePlugin('override', {}).extend(
     const resolveStructuralRule = <TKey extends StructuralRuleKey>(
       key: TKey,
       node: Element,
-      path: Path
+      path: Path,
+      read: StructuralRuleRead,
+      root?: string
     ): StructuralRuleValue[TKey] | undefined => {
-      const typePlugin = getCompiledPlatePluginByType(editor, node.type);
+      const evaluate = (): StructuralRuleValue[TKey] | undefined => {
+        const typePlugin = getCompiledPlatePluginByType(editor, node.type);
 
-      for (const name of getPlateRuntime(editor).pluginCache.rules[key]) {
-        const plugin =
-          getCompiledPlatePlugin(editor, name) ??
-          failInvariant('Expected value to be defined');
+        for (const name of getPlateRuntime(editor).pluginCache.rules[key]) {
+          const plugin =
+            getCompiledPlatePlugin(editor, name) ??
+            failInvariant('Expected value to be defined');
 
-        if (plugin.name === typePlugin?.name) continue;
+          if (plugin.name === typePlugin?.name) continue;
 
-        const decision = getRuleDecision(plugin, key);
+          const decision = getRuleDecision(plugin, key);
 
-        if (typeof decision !== 'function') continue;
+          if (typeof decision !== 'function') continue;
 
-        const value = Reflect.apply(decision, undefined, [
+          const value = Reflect.apply(decision, undefined, [
+            {
+              ...createPluginContext(editor, plugin),
+              node,
+              path,
+              read,
+            },
+          ]) as StructuralRuleValue[TKey] | undefined;
+
+          if (value !== undefined) return value;
+        }
+
+        if (!typePlugin) return undefined;
+
+        const fallback = getRuleDecision(typePlugin, key);
+
+        if (typeof fallback !== 'function') {
+          return fallback as StructuralRuleValue[TKey] | undefined;
+        }
+
+        return Reflect.apply(fallback, undefined, [
           {
-            ...createPluginContext(editor, plugin),
+            ...createPluginContext(editor, typePlugin),
             node,
             path,
+            read,
           },
         ]) as StructuralRuleValue[TKey] | undefined;
+      };
 
-        if (value !== undefined) return value;
-      }
-
-      if (!typePlugin) return undefined;
-
-      const fallback = getRuleDecision(typePlugin, key);
-
-      if (typeof fallback !== 'function') {
-        return fallback as StructuralRuleValue[TKey] | undefined;
-      }
-
-      return Reflect.apply(fallback, undefined, [
-        {
-          ...createPluginContext(editor, typePlugin),
-          node,
-          path,
-        },
-      ]) as StructuralRuleValue[TKey] | undefined;
+      return root
+        ? withEditorUpdateRootScope(editor, root, evaluate)
+        : evaluate();
     };
-    const shouldRemoveEmptyMergeTarget = (node: Element, path: Path) =>
-      resolveStructuralRule('merge.removeEmpty', node, path) === true;
+    const shouldRemoveEmptyMergeTarget = (
+      node: Element,
+      path: Path,
+      read: StructuralRuleRead
+    ) => resolveStructuralRule('merge.removeEmpty', node, path, read) === true;
 
     return {
       commands: ({ around, handle }) => [
@@ -160,7 +175,13 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
           if (state.selection.isCollapsed() && state.nodes.isEmpty(blockNode)) {
             const action = runAction(
-              resolveStructuralRule('break.empty', blockNode, blockPath)
+              resolveStructuralRule(
+                'break.empty',
+                blockNode,
+                blockPath,
+                state,
+                selectionRoot
+              )
             );
 
             if (action !== null) return action;
@@ -182,14 +203,26 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             })() === '\n'
           ) {
             const action = runAction(
-              resolveStructuralRule('break.emptyLineEnd', blockNode, blockPath)
+              resolveStructuralRule(
+                'break.emptyLineEnd',
+                blockNode,
+                blockPath,
+                state,
+                selectionRoot
+              )
             );
 
             if (action !== null) return action;
           }
 
           const defaultAction = runAction(
-            resolveStructuralRule('break.default', blockNode, blockPath)
+            resolveStructuralRule(
+              'break.default',
+              blockNode,
+              blockPath,
+              state,
+              selectionRoot
+            )
           );
 
           if (defaultAction !== null) return defaultAction;
@@ -204,7 +237,9 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             resolveStructuralRule(
               'break.splitReset',
               startBlock[0],
-              startBlock[1]
+              startBlock[1],
+              state,
+              selectionRoot
             ) === true
           ) {
             const [, startBlockPath] = startBlock;
@@ -503,13 +538,19 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               if (
                 directSibling &&
                 !state.schema.isIsolating(directSibling[0]) &&
-                joinKeepsPrefixOccupant(editor, directSibling, block)
+                joinKeepsPrefixOccupant(editor, directSibling, block, state)
               ) {
                 return false;
               }
 
               const ruleTransaction = runDeleteAction(
-                resolveStructuralRule('delete.start', blockNode, blockPath),
+                resolveStructuralRule(
+                  'delete.start',
+                  blockNode,
+                  blockPath,
+                  state,
+                  selectionRoot
+                ),
                 blockNode,
                 blockPath
               );
@@ -530,7 +571,13 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               state.nodes.isEmpty(blockNode)
             ) {
               const ruleTransaction = runDeleteAction(
-                resolveStructuralRule('delete.empty', blockNode, blockPath),
+                resolveStructuralRule(
+                  'delete.empty',
+                  blockNode,
+                  blockPath,
+                  state,
+                  selectionRoot
+                ),
                 blockNode,
                 blockPath
               );
@@ -566,7 +613,11 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               ) &&
               PathApi.isSibling(previousPath, currentPath)
             ) {
-              return shouldRemoveEmptyMergeTarget(previousNode, previousPath);
+              return shouldRemoveEmptyMergeTarget(
+                previousNode,
+                previousPath,
+                state
+              );
             }
 
             return next();
@@ -586,7 +637,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             const text = NodeApi.string(node);
 
             if (
-              resolveStructuralRule('normalize.removeEmpty', node, path) ===
+              resolveStructuralRule('normalize.removeEmpty', node, path, tx) ===
                 true &&
               text.length === 0
             ) {

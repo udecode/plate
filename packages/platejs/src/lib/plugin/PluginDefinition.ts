@@ -9,6 +9,7 @@ import type {
   EditorCoreStateView,
   EditorDirectUpdate,
   EditorReadMethodTree,
+  EditorStateView,
   EditorUpdateTransaction,
   Editor as RuntimeEditor,
   Element,
@@ -553,6 +554,12 @@ export type StructuralRuleEditor = Omit<RuntimeEditor, 'plugin'> & {
   ): StructuralRulePluginPortal<P>;
 };
 
+/** Root-scoped editor read surface available while resolving a structural rule. */
+export type StructuralRuleRead = Pick<
+  EditorStateView,
+  'nodes' | 'schema' | 'selection' | 'text'
+>;
+
 export type StructuralRuleContext<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > = {
@@ -560,7 +567,16 @@ export type StructuralRuleContext<
   node: Element;
   path: Path;
   plugin: PluginReference<C['name']>;
-} & PluginBaseContext<C>;
+  read: StructuralRuleRead;
+} & Omit<PluginRuntimeContext<C>, 'read'> &
+  PluginAuthorSchemaField<C> &
+  Readonly<{
+    /**
+     * This plugin's state in the view a read state or transaction runs in: a
+     * reader for a read state, a writer for a transaction.
+     */
+    viewStoreOf: PluginViewStoreOf<C>;
+  }>;
 
 type StructuralRuleResolver<TAction, C extends AnyBasePluginDefinition> = {
   bivarianceHack(context: StructuralRuleContext<C>): TAction | undefined;

@@ -62,25 +62,24 @@ const convertDomEventToSyntheticEvent = (
   };
 };
 
-/** Check if an event is overridden by a handler. */
-const isEventHandled = <EventType extends Event | React.SyntheticEvent>(
-  event: EventType,
-  context: EditableHandlerContext,
-  handler?: (
-    event: EventType,
-    context: EditableHandlerContext
-  ) => boolean | void
-) => {
-  if (!handler) {
-    return false;
-  }
+const isHandledEventCancelled = (
+  event: Event | React.SyntheticEvent
+): boolean => {
+  if (
+    'isDefaultPrevented' in event &&
+    typeof event.isDefaultPrevented === 'function'
+  ) {
+    const { nativeEvent } = event as {
+      nativeEvent?: { defaultPrevented?: boolean };
+    };
 
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event, context);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
+    return (
+      event.isDefaultPrevented() ||
+      Boolean(nativeEvent?.defaultPrevented) ||
+      ('isPropagationStopped' in event &&
+        typeof event.isPropagationStopped === 'function' &&
+        event.isPropagationStopped())
+    );
   }
 
   if (
@@ -95,6 +94,30 @@ const isEventHandled = <EventType extends Event | React.SyntheticEvent>(
   // Native Event has no non-deprecated propagation-stopped getter.
   // oxlint-disable-next-line typescript/no-deprecated
   return domEvent.defaultPrevented || domEvent.cancelBubble;
+};
+
+/** Check if an event is overridden by a handler. */
+const isEventHandled = <EventType extends Event | React.SyntheticEvent>(
+  event: EventType,
+  context: EditableHandlerContext,
+  handler?: (
+    event: EventType,
+    context: EditableHandlerContext
+  ) => boolean | void
+): boolean | undefined => {
+  if (!handler) {
+    return undefined;
+  }
+
+  // The custom event handler may return a boolean to specify whether the event
+  // shall be treated as being handled or not.
+  const shouldTreatEventAsHandled = handler(event, context);
+
+  if (shouldTreatEventAsHandled != null) {
+    return shouldTreatEventAsHandled;
+  }
+
+  return isHandledEventCancelled(event) ? true : undefined;
 };
 
 /**
@@ -147,6 +170,7 @@ export function pipeHandler<K extends DOMHandlerProp>(
         ? convertDomEventToSyntheticEvent(event)
         : event;
 
+    let explicitlyUnhandled = false;
     const eventIsHandled = relevantPlugins.some((plugin) => {
       if (isEditOnly(view.read.view.isReadOnly(), plugin, 'on')) {
         return false;
@@ -158,20 +182,32 @@ export function pipeHandler<K extends DOMHandlerProp>(
 
       if (!pluginHandler) return false;
 
+      const cancelledBefore = isHandledEventCancelled(handledEvent);
       const shouldTreatEventAsHandled = pluginHandler({
         ...createPluginContext(view, plugin),
         event: handledEvent,
       });
 
       if (shouldTreatEventAsHandled != null) {
+        if (!shouldTreatEventAsHandled) {
+          explicitlyUnhandled = true;
+        }
+
         return shouldTreatEventAsHandled;
       }
 
-      return false;
+      return (
+        (!cancelledBefore || !explicitlyUnhandled) &&
+        isHandledEventCancelled(handledEvent)
+      );
     });
 
     if (eventIsHandled) return true;
 
-    return isEventHandled(handledEvent, context, propsHandler);
+    if (propsHandler) {
+      return isEventHandled(handledEvent, context, propsHandler);
+    }
+
+    return explicitlyUnhandled ? false : undefined;
   };
 }
