@@ -456,20 +456,55 @@ export type DraftStep = Readonly<{
   facts: ChangeFacts;
 }>;
 
+type DraftValidationCursor = {
+  canonical: boolean;
+  pendingSinceValidated: DocumentChange[];
+  sinceValidated: SinceValidated | null;
+  validationPending: boolean;
+};
+
+type DraftProjectionMark = {
+  hasRootLifecycle: boolean;
+  spanStart: number;
+};
+
+/**
+ * Single coherent cursor tracking applied step count, v4 recorder alignment,
+ * validation frontier, and projection/span markers on a `ChangeDraft`.
+ */
+type DraftCursor = {
+  projectionMark: DraftProjectionMark;
+  recordMark: number;
+  stepCount: number;
+  validationCursor: DraftValidationCursor;
+};
+
+/** Optional legacy provenance sidecar (`DraftFacts`, `NewLetters`). */
+type DraftProvenance = {
+  facts: DraftFacts | null;
+  letters: NewLetters;
+};
+
 /** @internal */
 export type DraftCheckpoint = Readonly<{
-  accumulatedHasRootLifecycle: boolean;
-  canonical: boolean;
   change: DocumentChange;
+  cursor: Readonly<{
+    projectionMark: Readonly<DraftProjectionMark>;
+    recordMark: number;
+    stepCount: number;
+    validationCursor: Readonly<{
+      canonical: boolean;
+      sinceValidated: SinceValidated | null;
+      validationPending: boolean;
+    }>;
+  }>;
   indexedAfter: ReadonlyMap<string, DocumentIndex>;
-  letters: NewLetters;
-  record: DraftFacts | null;
-  sinceValidated: SinceValidated | null;
-  spanStart: number;
+  provenance: Readonly<{
+    facts: DraftFacts | null;
+    letters: NewLetters;
+  }> | null;
   steps: readonly DraftStep[];
   v4: V4RecorderSnapshot;
-  v4StepMark: number;
-  validationPending: boolean;
 }>;
 
 /** @internal */
@@ -507,15 +542,23 @@ export const PREPARED_DOCUMENT_CHANGES = new WeakMap<
 /** Builds and applies canonical document steps against one immutable draft. */
 export class ChangeDraft {
   private accumulated: DocumentChange;
-  private accumulatedHasRootLifecycle = false;
   private pendingAccumulated: DocumentChange[] = [];
-  private pendingSinceValidated: DocumentChange[] = [];
   private readonly appliedSteps: DraftStep[] = [];
+  private cursor: DraftCursor = {
+    projectionMark: { hasRootLifecycle: false, spanStart: 0 },
+    recordMark: 0,
+    stepCount: 0,
+    validationCursor: {
+      canonical: true,
+      pendingSinceValidated: [],
+      sinceValidated: null,
+      validationPending: false,
+    },
+  };
+  private provenance: DraftProvenance | null = null;
   private stepComposition: CompositionStamp | null = null;
   private stepMove: DraftStepMove | null = null;
   private keepsLetters = false;
-  private marks: NewLetters = new Map();
-  private record: DraftFacts | null = null;
   private stepOrigin: DraftStepOrigin | null = null;
   private stepSource: DraftStepSource = 'command';
   private readonly assertCanonical?: (
@@ -523,9 +566,6 @@ export class ChangeDraft {
     change: DocumentChange
   ) => void;
   private readonly adoptCanonicalBaseline?: (value: JsonEditorValue) => void;
-  private canonical = true;
-  private sinceValidated: SinceValidated | null = null;
-  private validationPending = false;
   private readonly construct?: DocumentChangeConstructionPolicy;
   private current: JsonEditorValue;
   private readonly indexes = new Map<string, DocumentIndex>();
@@ -549,8 +589,6 @@ export class ChangeDraft {
   /** Whether a collaboration binding reads which letters are new or moved. */
   readonly tracksLetters: boolean;
   private readonly view?: () => boolean;
-  /** The first step after the last finalize, where a recording span starts. */
-  private spanStart = 0;
   private readonly runtimeCandidatesByChange = new WeakMap<
     DocumentChange,
     ReadonlyMap<string, readonly DocumentChangeRuntimeCandidate[]>
@@ -573,7 +611,6 @@ export class ChangeDraft {
   ) => void;
   private readonly validateRecordsOnlyChange?: (change: DocumentChange) => void;
   private readonly v4Recorder = new V4BuilderRecorder();
-  private v4RecordedStepMark = 0;
 
   constructor(
     value: JsonEditorValue,
@@ -650,7 +687,7 @@ export class ChangeDraft {
         attachV4Steps(accumulated, recorded);
       } else {
         attachLazyV4Steps(accumulated, this.source, this.current, {
-          authoritative: true,
+          fromBuilder: true,
           isSetValued: this.isSetValued,
         });
       }
@@ -732,28 +769,35 @@ export class ChangeDraft {
   private appendAccumulated(change: DocumentChange) {
     if (change.empty) return;
 
-    if (hasRootLifecycle(change)) this.accumulatedHasRootLifecycle = true;
+    if (hasRootLifecycle(change)) {
+      this.cursor.projectionMark.hasRootLifecycle = true;
+    }
     this.pendingAccumulated.push(change);
   }
 
   private getSinceValidated() {
-    if (!this.sinceValidated || this.pendingSinceValidated.length === 0) {
-      return this.sinceValidated;
+    const { validationCursor } = this.cursor;
+
+    if (
+      !validationCursor.sinceValidated ||
+      validationCursor.pendingSinceValidated.length === 0
+    ) {
+      return validationCursor.sinceValidated;
     }
 
-    const { before, change, indexedBefore } = this.sinceValidated;
+    const { before, change, indexedBefore } = validationCursor.sinceValidated;
     const list = change.empty
-      ? this.pendingSinceValidated
-      : [change, ...this.pendingSinceValidated];
+      ? validationCursor.pendingSinceValidated
+      : [change, ...validationCursor.pendingSinceValidated];
 
-    this.pendingSinceValidated = [];
-    this.sinceValidated = Object.freeze({
+    validationCursor.pendingSinceValidated = [];
+    validationCursor.sinceValidated = Object.freeze({
       before,
       change: composeChangesBalanced(list, before),
       indexedBefore,
     });
 
-    return this.sinceValidated;
+    return validationCursor.sinceValidated;
   }
 
   /** Canonical steps retain movement identity lost by composition. @internal */
@@ -843,26 +887,41 @@ export class ChangeDraft {
     return this.tracksLetters && !this.keepsLetters;
   }
 
+  private ensureProvenance(): DraftProvenance {
+    return (this.provenance ??= { facts: null, letters: new Map() });
+  }
+
   /** The letters a user wrote, in the draft's current document. @internal */
   get newLetters(): NewLetters {
-    return this.marks;
+    return this.provenance?.letters ?? new Map();
   }
 
   /** @internal */
   checkpoint(): DraftCheckpoint {
+    const { projectionMark, recordMark, stepCount, validationCursor } =
+      this.cursor;
+
     return {
-      accumulatedHasRootLifecycle: this.accumulatedHasRootLifecycle,
-      canonical: this.canonical,
       change: this.getAccumulated(),
+      cursor: {
+        projectionMark: { ...projectionMark },
+        recordMark,
+        stepCount,
+        validationCursor: {
+          canonical: validationCursor.canonical,
+          sinceValidated: this.getSinceValidated(),
+          validationPending: validationCursor.validationPending,
+        },
+      },
       indexedAfter: this.indexedAfter(),
-      letters: this.marks,
-      record: this.record?.clone() ?? null,
-      sinceValidated: this.getSinceValidated(),
-      spanStart: this.spanStart,
+      provenance: this.provenance
+        ? {
+            facts: this.provenance.facts?.clone() ?? null,
+            letters: this.provenance.letters,
+          }
+        : null,
       steps: [...this.appliedSteps],
       v4: this.v4Recorder.snapshot(),
-      v4StepMark: this.v4RecordedStepMark,
-      validationPending: this.validationPending,
     };
   }
 
@@ -875,30 +934,38 @@ export class ChangeDraft {
           v4Recorded: true,
         });
 
-    this.accumulatedHasRootLifecycle = checkpoint.accumulatedHasRootLifecycle;
     this.appliedSteps.length = 0;
     this.appliedSteps.push(...checkpoint.steps);
-    this.canonical = checkpoint.canonical;
-    this.marks = checkpoint.letters;
-    this.record = checkpoint.record?.clone() ?? null;
-    this.sinceValidated = checkpoint.sinceValidated;
-    this.pendingSinceValidated = [];
-    this.spanStart = checkpoint.spanStart;
-    this.validationPending = checkpoint.validationPending;
+    this.cursor = {
+      projectionMark: { ...checkpoint.cursor.projectionMark },
+      recordMark: checkpoint.cursor.recordMark,
+      stepCount: checkpoint.cursor.stepCount,
+      validationCursor: {
+        canonical: checkpoint.cursor.validationCursor.canonical,
+        pendingSinceValidated: [],
+        sinceValidated: checkpoint.cursor.validationCursor.sinceValidated,
+        validationPending: checkpoint.cursor.validationCursor.validationPending,
+      },
+    };
+    this.provenance = checkpoint.provenance
+      ? {
+          facts: checkpoint.provenance.facts?.clone() ?? null,
+          letters: checkpoint.provenance.letters,
+        }
+      : null;
     this.v4Recorder.restore(checkpoint.v4);
-    this.v4RecordedStepMark = checkpoint.v4StepMark;
 
     return step;
   }
 
   /** @internal */
   stepsSince(checkpoint: DraftCheckpoint | undefined): readonly DraftStep[] {
-    return this.appliedSteps.slice(checkpoint?.steps.length ?? 0);
+    return this.appliedSteps.slice(checkpoint?.cursor.stepCount ?? 0);
   }
 
   factsFor(change: DocumentChange): ChangeFacts {
     return sameRootChanges(change, this.getAccumulated())
-      ? (this.record?.facts() ?? NO_FACTS)
+      ? (this.provenance?.facts?.facts() ?? NO_FACTS)
       : UNKNOWN_FACTS;
   }
 
@@ -957,16 +1024,18 @@ export class ChangeDraft {
     change: DocumentChange,
     facts: ChangeFacts
   ) {
-    if (this.record?.unknown) return;
+    const currentFacts = this.provenance?.facts ?? null;
+
+    if (currentFacts?.unknown) return;
     if (facts.kind === 'unknown') {
-      (this.record ??= new DraftFacts()).forget();
+      (this.ensureProvenance().facts ??= new DraftFacts()).forget();
       return;
     }
 
     const lifecycle =
-      this.accumulatedHasRootLifecycle || hasRootLifecycle(change);
+      this.cursor.projectionMark.hasRootLifecycle || hasRootLifecycle(change);
 
-    if (!this.record && facts.roots.size === 0 && !lifecycle) return;
+    if (!currentFacts && facts.roots.size === 0 && !lifecycle) return;
 
     const prefix = getPrefix();
     const rebuilt = hasRootLifecycle(prefix, change)
@@ -974,13 +1043,15 @@ export class ChangeDraft {
       : new Set<string>();
 
     if (rebuilt.size > 0 && historyFollowsAllFacts()) {
-      (this.record ??= new DraftFacts()).forget();
+      (this.ensureProvenance().facts ??= new DraftFacts()).forget();
       return;
     }
-    if (rebuilt.size > 0) (this.record ??= new DraftFacts()).drop(rebuilt);
-    if (!this.record && facts.roots.size === 0) return;
+    if (rebuilt.size > 0) {
+      (this.ensureProvenance().facts ??= new DraftFacts()).drop(rebuilt);
+    }
+    if (!this.provenance?.facts && facts.roots.size === 0) return;
 
-    (this.record ??= new DraftFacts()).add(
+    (this.ensureProvenance().facts ??= new DraftFacts()).add(
       change,
       factsWithout(facts, rebuilt),
       (root) => getInternalDocumentRootChange(prefix, root)
@@ -994,7 +1065,7 @@ export class ChangeDraft {
    * @internal
    */
   beginSpan() {
-    this.spanStart = this.appliedSteps.length;
+    this.cursor.projectionMark.spanStart = this.cursor.stepCount;
   }
 
   private originOf(origin: DraftStepOrigin | undefined): DraftStepOrigin {
@@ -1046,19 +1117,23 @@ export class ChangeDraft {
   }
 
   private land(step: DraftStep) {
-    if (this.marks.size === 0 && !step.letters) {
+    const existingLetters = this.provenance?.letters;
+
+    if ((!existingLetters || existingLetters.size === 0) && !step.letters) {
       this.appliedSteps.push(step);
+      this.cursor.stepCount = this.appliedSteps.length;
       return;
     }
 
-    const marks = landMarks(this.marks, step);
+    const marks = landMarks(existingLetters ?? new Map(), step);
     const unlanded = step.letters && lettersBeyond(step.letters, marks);
 
     for (const [root, spans] of unlanded ?? []) {
       marks.set(root, mergeSpans([...(marks.get(root) ?? []), ...spans]));
     }
     this.appliedSteps.push(unlanded ? { ...step, letters: unlanded } : step);
-    this.marks = marks;
+    this.cursor.stepCount = this.appliedSteps.length;
+    this.ensureProvenance().letters = marks;
   }
 
   /**
@@ -1093,10 +1168,11 @@ export class ChangeDraft {
 
     if (spans.length === 0) return;
 
-    const marks = new Map(this.marks);
+    const provenance = this.ensureProvenance();
+    const marks = new Map(provenance.letters);
 
     marks.set(root, mergeSpans([...(marks.get(root) ?? []), ...spans]));
-    this.marks = marks;
+    provenance.letters = marks;
     this.appliedSteps[last] = {
       ...step,
       letters: new Map(step.letters).set(
@@ -1173,8 +1249,10 @@ export class ChangeDraft {
       fork.indexes.set(root, index);
       fork.sourceIndexes.set(root, index);
     }
-    fork.canonical = this.canonical;
-    fork.validationPending = this.validationPending;
+    fork.cursor.validationCursor.canonical =
+      this.cursor.validationCursor.canonical;
+    fork.cursor.validationCursor.validationPending =
+      this.cursor.validationCursor.validationPending;
     return fork;
   }
 
@@ -1190,7 +1268,9 @@ export class ChangeDraft {
    * @internal
    */
   requireValidation() {
-    if (this.hasAccumulated()) this.validationPending = true;
+    if (this.hasAccumulated()) {
+      this.cursor.validationCursor.validationPending = true;
+    }
   }
 
   /**
@@ -1202,7 +1282,7 @@ export class ChangeDraft {
     change: DocumentChange = this.classify(),
     options: Readonly<{ classify?: boolean }> = {}
   ): object {
-    if (!this.canonical) {
+    if (!this.cursor.validationCursor.canonical) {
       throw new Error('Cannot prepare a non-canonical document draft.');
     }
     const classifiedChange =
@@ -1227,7 +1307,7 @@ export class ChangeDraft {
         attachV4Steps(classifiedChange, recordedV4);
       } else {
         attachLazyV4Steps(classifiedChange, this.source, this.current, {
-          authoritative: true,
+          fromBuilder: true,
           isSetValued: this.isSetValued,
         });
       }
@@ -1241,7 +1321,7 @@ export class ChangeDraft {
         after: this.current,
         authority: this.preparationAuthority,
         before: this.source,
-        canonical: this.canonical,
+        canonical: this.cursor.validationCursor.canonical,
         change: classifiedChange,
         facts: this.factsFor(classifiedChange),
         steps: Object.freeze([...this.appliedSteps]),
@@ -1329,7 +1409,7 @@ export class ChangeDraft {
         this.v4Recorder.invalidate();
       }
     }
-    this.v4RecordedStepMark = this.v4Recorder.stepCount;
+    this.cursor.recordMark = this.v4Recorder.stepCount;
     this.current = payload.after;
 
     return Object.freeze({
@@ -1390,7 +1470,7 @@ export class ChangeDraft {
         copyV4StepsMetadata(change, classifiedChange);
         if (change === this.accumulated) {
           attachLazyV4Steps(classifiedChange, this.source, this.current, {
-            authoritative: true,
+            fromBuilder: true,
             isSetValued: this.isSetValued,
           });
         }
@@ -1488,8 +1568,8 @@ export class ChangeDraft {
     if (!attachedSteps && !classifiedChange.empty) {
       const recorded = options.v4Recorded ? this.v4Recorder.recorded : null;
       const recordedSlice =
-        recorded && recorded.length > this.v4RecordedStepMark
-          ? recorded.slice(this.v4RecordedStepMark)
+        recorded && recorded.length > this.cursor.recordMark
+          ? recorded.slice(this.cursor.recordMark)
           : null;
 
       if (recordedSlice) {
@@ -1568,12 +1648,12 @@ export class ChangeDraft {
         countCoreWork('relocations', relocations?.length ?? 0);
       }
     }
-    this.canonical = false;
+    this.cursor.validationCursor.canonical = false;
     this.current = current;
     if (!options.v4Recorded) {
       this.syncExternalV4Change(change, indexedBefore, indexedAfter);
     }
-    this.v4RecordedStepMark = this.v4Recorder.stepCount;
+    this.cursor.recordMark = this.v4Recorder.stepCount;
 
     return Object.freeze({
       after: current,
@@ -1591,8 +1671,8 @@ export class ChangeDraft {
   ): DocumentChangeStep {
     if (
       this.validateRecordsOnlyChange &&
-      this.canonical &&
-      !this.validationPending &&
+      this.cursor.validationCursor.canonical &&
+      !this.cursor.validationCursor.validationPending &&
       isInternalRecordsOnlyChange(change)
     ) {
       this.validateRecordsOnlyChange(change);
@@ -1662,7 +1742,8 @@ export class ChangeDraft {
 
     if (
       isInternalRecordsOnlyChange(bound) &&
-      (this.validateRecordsOnlyChange || !this.canonical)
+      (this.validateRecordsOnlyChange ||
+        !this.cursor.validationCursor.canonical)
     ) {
       this.validateRecordsOnlyChange?.(bound);
 
@@ -1673,7 +1754,12 @@ export class ChangeDraft {
   }
 
   applyPropertyWrites(change: DocumentChange): DocumentChangeStep {
-    if (!this.canonical || this.validationPending) return this.apply(change);
+    if (
+      !this.cursor.validationCursor.canonical ||
+      this.cursor.validationCursor.validationPending
+    ) {
+      return this.apply(change);
+    }
 
     const candidate = new ChangeDraft(this.current, {
       isSetValued: this.isSetValued,
@@ -1983,9 +2069,11 @@ export class ChangeDraft {
       validate?: boolean;
     }> = {}
   ): DocumentChangeStep | null {
+    const { validationCursor } = this.cursor;
+
     if (
-      this.canonical &&
-      (options.validate === false || !this.validationPending)
+      validationCursor.canonical &&
+      (options.validate === false || !validationCursor.validationPending)
     ) {
       return null;
     }
@@ -1993,8 +2081,10 @@ export class ChangeDraft {
     let constructionChange: DocumentChange | undefined;
     const drops: CarriedDrop[] = [];
 
-    if (!this.canonical && this.construct) {
-      const steps = this.appliedSteps.slice(this.spanStart);
+    if (!validationCursor.canonical && this.construct) {
+      const steps = this.appliedSteps.slice(
+        this.cursor.projectionMark.spanStart
+      );
       const sinceValidated = this.getSinceValidated();
       const input = sinceValidated
         ? { ...this.validationInput(), sinceValidated }
@@ -2028,7 +2118,7 @@ export class ChangeDraft {
           })
         : null;
 
-    this.spanStart = this.appliedSteps.length;
+    this.cursor.projectionMark.spanStart = this.cursor.stepCount;
 
     if (this.v4Recorder.active) {
       if (!step) {
@@ -2153,7 +2243,7 @@ export class ChangeDraft {
           }
         }
       }
-      this.v4RecordedStepMark = this.v4Recorder.stepCount;
+      this.cursor.recordMark = this.v4Recorder.stepCount;
     }
 
     // Composing the correction drops the classification of each root both
@@ -2173,19 +2263,19 @@ export class ChangeDraft {
 
     if (accumulated.empty) {
       this.current = this.source;
-      this.record = null;
+      this.provenance = null;
       this.appliedSteps.length = 0;
-      this.marks = new Map();
-      this.spanStart = 0;
-      this.accumulatedHasRootLifecycle = false;
+      this.cursor.stepCount = 0;
+      this.cursor.projectionMark.spanStart = 0;
+      this.cursor.projectionMark.hasRootLifecycle = false;
       if (this.recordV4) this.v4Recorder.resetTo([]);
-      this.v4RecordedStepMark = 0;
+      this.cursor.recordMark = 0;
       this.indexes.clear();
       for (const [root, index] of this.sourceIndexes) {
         this.indexes.set(root, index);
       }
       this.standValidated();
-      this.validationPending = false;
+      this.cursor.validationCursor.validationPending = false;
 
       if (!step) return null;
       const indexedAfter = new Map(step.indexedAfter);
@@ -2236,19 +2326,21 @@ export class ChangeDraft {
         this.validate?.(this.current, accumulated);
       }
       this.standValidated();
-      this.validationPending = false;
+      this.cursor.validationCursor.validationPending = false;
     } else {
-      this.canonical = true;
-      this.validationPending = true;
+      this.cursor.validationCursor.canonical = true;
+      this.cursor.validationCursor.validationPending = true;
     }
 
     return step;
   }
 
   private standValidated() {
-    this.canonical = true;
-    this.pendingSinceValidated = [];
-    this.sinceValidated = this.getAccumulated().empty
+    const { validationCursor } = this.cursor;
+
+    validationCursor.canonical = true;
+    validationCursor.pendingSinceValidated = [];
+    validationCursor.sinceValidated = this.getAccumulated().empty
       ? null
       : Object.freeze({
           before: this.current,
@@ -2258,9 +2350,11 @@ export class ChangeDraft {
   }
 
   private composeSinceValidated(change: DocumentChange) {
-    if (!this.sinceValidated || change.empty) return;
+    const { validationCursor } = this.cursor;
 
-    this.pendingSinceValidated.push(change);
+    if (!validationCursor.sinceValidated || change.empty) return;
+
+    validationCursor.pendingSinceValidated.push(change);
   }
 
   createRoots(entries: ReadonlyArray<readonly [string, readonly JsonNode[]]>) {
@@ -2411,7 +2505,7 @@ export class ChangeDraft {
     options: Readonly<{ preservesRepresentation?: boolean }> = {}
   ) {
     const document = this.getIndex(root);
-    const wasCanonical = this.canonical;
+    const wasCanonical = this.cursor.validationCursor.canonical;
     const change = moveNodeChange(document, path, newPath);
     const moved = this.movedRun(root, document, path, change);
 
@@ -2435,8 +2529,8 @@ export class ChangeDraft {
     );
 
     if (wasCanonical && options.preservesRepresentation) {
-      this.canonical = true;
-      this.validationPending = true;
+      this.cursor.validationCursor.canonical = true;
+      this.cursor.validationCursor.validationPending = true;
     }
 
     return step;

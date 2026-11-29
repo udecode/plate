@@ -517,7 +517,44 @@ type DocumentChangeInput = Readonly<{
   rootClassifications?: ReadonlyMap<string, DocumentChangeRootClassification>;
   /** Changes keyed only by named secondary roots. */
   roots?: ReadonlyMap<string, RootChange>;
+  /** Explicit v4 steps when constructed directly from steps. */
+  steps?: readonly V4Step[] | null;
+  /** True when the change carries no eager positional projection. */
+  unbound?: boolean;
 }>;
+
+/**
+ * Compact positional projection derived from a committed or bound change
+ * without retaining a `base` document pointer. Preserves unmerged sections
+ * for lock guards and detached ID-less migration diffs.
+ */
+type PositionProjection = Readonly<{
+  primary: RootChange | null;
+  roots: ReadonlyMap<string, RootChange>;
+}>;
+
+type LazyV4Source =
+  | Readonly<{
+      after: JsonEditorValue;
+      before: JsonEditorValue;
+      fromBuilder?: boolean;
+      isSetValued?: DocumentSetPropertyResolver;
+      kind: 'snapshot';
+    }>
+  | Readonly<{
+      compute: () => readonly V4Step[] | null;
+      kind: 'compute';
+    }>;
+
+type DocumentChangeState = {
+  authoritative: boolean;
+  externalOrigin: boolean;
+  lazySteps: LazyV4Source | null;
+  readonly projection: PositionProjection | null;
+  readonly records: RecordOps;
+  registerSteps: readonly V4RegisterStep[] | null;
+  steps: readonly V4Step[] | null;
+};
 
 type DocumentChangeRootState = Readonly<{
   primary: RootChange | null;
@@ -525,37 +562,41 @@ type DocumentChangeRootState = Readonly<{
   roots: ReadonlyMap<string, RootChange>;
 }>;
 
-const DOCUMENT_CHANGE_ROOTS = new WeakMap<
-  DocumentChange,
-  DocumentChangeRootState
->();
+const EMPTY_PROJECTION_ROOTS: ReadonlyMap<string, RootChange> =
+  freezeReadonlyMap([]);
 
-const DOCUMENT_CHANGE_V4_STEPS = new WeakMap<
-  DocumentChange,
-  readonly V4Step[]
->();
+let constructDocumentChange: (input?: DocumentChangeInput) => DocumentChange;
+let readDocumentChangeState: (
+  change: DocumentChange
+) => DocumentChangeState | undefined;
 
-const UNBOUND_V4_CHANGES = new WeakSet<DocumentChange>();
-
-const DOCUMENT_CHANGE_LAZY_V4 = new WeakMap<
-  DocumentChange,
-  Readonly<{
-    after: JsonEditorValue;
-    before: JsonEditorValue;
-    fromBuilder?: boolean;
-    isSetValued?: DocumentSetPropertyResolver;
-  }>
->();
-
-const getDocumentChangeRootState = (change: DocumentChange) => {
-  const state = DOCUMENT_CHANGE_ROOTS.get(change);
+const requireDocumentChangeState = (
+  change: DocumentChange
+): DocumentChangeState => {
+  const state = readDocumentChangeState(change);
 
   if (!state) throw new TypeError('Invalid DocumentChange instance.');
 
   return state;
 };
 
-let constructDocumentChange: (input?: DocumentChangeInput) => DocumentChange;
+const getDocumentChangeRootState = (
+  change: DocumentChange
+): DocumentChangeRootState => {
+  const state = requireDocumentChangeState(change);
+
+  return state.projection
+    ? {
+        primary: state.projection.primary,
+        records: state.records,
+        roots: state.projection.roots,
+      }
+    : {
+        primary: null,
+        records: state.records,
+        roots: EMPTY_PROJECTION_ROOTS,
+      };
+};
 
 export type DocumentChangeMapPositionOptions<TRoot extends string = string> =
   Readonly<{
@@ -572,16 +613,99 @@ export type DocumentChangeIterChangedRangesOptions = Readonly<{
   base?: JsonEditorValue;
 }>;
 
+/**
+ * Compact adjacent text steps and cancel exact insert-then-delete inverses on
+ * sequential v4 step lists (used by unbound `DocumentChange.compose`).
+ *
+ * @internal
+ */
+export const compactV4Steps = (steps: readonly V4Step[]): readonly V4Step[] => {
+  if (steps.length === 0) return [];
+
+  const out: V4Step[] = [];
+
+  for (const step of steps) {
+    if (step.op === 'insert_text' && step.text.length === 0) continue;
+    if (step.op === 'delete_text' && step.length === 0) continue;
+
+    const prev = out.at(-1);
+
+    if (
+      prev &&
+      prev.op === 'insert_text' &&
+      step.op === 'insert_text' &&
+      prev.target === step.target &&
+      step.offset === prev.offset + prev.text.length &&
+      jsonEqual(prev.marks ?? {}, step.marks ?? {})
+    ) {
+      out[out.length - 1] = { ...prev, text: prev.text + step.text };
+      continue;
+    }
+
+    if (
+      prev &&
+      prev.op === 'delete_text' &&
+      step.op === 'delete_text' &&
+      prev.target === step.target
+    ) {
+      if (step.offset === prev.offset) {
+        out[out.length - 1] = {
+          ...prev,
+          length: prev.length + step.length,
+        };
+        continue;
+      }
+      if (step.offset + step.length === prev.offset) {
+        out[out.length - 1] = {
+          ...prev,
+          length: prev.length + step.length,
+          offset: step.offset,
+        };
+        continue;
+      }
+    }
+
+    if (
+      prev &&
+      prev.op === 'insert_text' &&
+      step.op === 'delete_text' &&
+      prev.target === step.target &&
+      step.offset >= prev.offset &&
+      step.offset + step.length <= prev.offset + prev.text.length
+    ) {
+      const localStart = step.offset - prev.offset;
+      const localEnd = localStart + step.length;
+      const remaining =
+        prev.text.slice(0, localStart) + prev.text.slice(localEnd);
+
+      if (remaining.length === 0) {
+        out.pop();
+      } else {
+        out[out.length - 1] = { ...prev, text: remaining };
+      }
+      continue;
+    }
+
+    out.push(step);
+  }
+
+  return out;
+};
+
 /** @internal */
 export const isUnboundV4DocumentChange = (change: DocumentChange): boolean =>
-  UNBOUND_V4_CHANGES.has(change);
+  requireDocumentChangeState(change).projection === null;
 
 /** @internal */
 export const attachV4Steps = (
   change: DocumentChange,
   steps: readonly V4Step[]
 ): DocumentChange => {
-  DOCUMENT_CHANGE_V4_STEPS.set(change, Object.freeze([...steps]));
+  const state = requireDocumentChangeState(change);
+
+  state.steps = Object.freeze([...steps]);
+  state.lazySteps = null;
+  state.authoritative = true;
 
   return change;
 };
@@ -592,21 +716,20 @@ export const attachLazyV4Steps = (
   before: JsonEditorValue,
   after: JsonEditorValue,
   options: Readonly<{
-    authoritative?: boolean;
     fromBuilder?: boolean;
     isSetValued?: DocumentSetPropertyResolver;
   }> = {}
 ): DocumentChange => {
-  if (!DOCUMENT_CHANGE_V4_STEPS.has(change)) {
-    if (options.authoritative) {
-      DOCUMENT_CHANGE_LAZY_V4_COMPUTE.delete(change);
-    }
-    DOCUMENT_CHANGE_LAZY_V4.set(change, {
+  const state = requireDocumentChangeState(change);
+
+  if (state.steps === null) {
+    state.lazySteps = {
       after,
       before,
       fromBuilder: options.fromBuilder,
       isSetValued: options.isSetValued,
-    });
+      kind: 'snapshot',
+    };
   }
 
   return change;
@@ -615,78 +738,65 @@ export const attachLazyV4Steps = (
 /** @internal */
 export const getAttachedV4Steps = (
   change: DocumentChange
-): readonly V4Step[] | null => DOCUMENT_CHANGE_V4_STEPS.get(change) ?? null;
-
-const DOCUMENT_CHANGE_LAZY_V4_COMPUTE = new WeakMap<
-  DocumentChange,
-  () => readonly V4Step[] | null
->();
+): readonly V4Step[] | null => requireDocumentChangeState(change).steps;
 
 /** @internal */
-export const hasV4StepsSource = (change: DocumentChange): boolean =>
-  change.empty ||
-  DOCUMENT_CHANGE_V4_STEPS.has(change) ||
-  DOCUMENT_CHANGE_LAZY_V4_COMPUTE.has(change) ||
-  DOCUMENT_CHANGE_LAZY_V4.has(change);
+export const hasV4StepsSource = (change: DocumentChange): boolean => {
+  if (change.empty) return true;
+  const state = requireDocumentChangeState(change);
+
+  return state.steps !== null || state.lazySteps !== null;
+};
 
 /** @internal */
 export const attachLazyV4Compute = (
   change: DocumentChange,
   compute: () => readonly V4Step[] | null
 ): DocumentChange => {
-  if (!hasV4StepsSource(change)) {
-    DOCUMENT_CHANGE_LAZY_V4_COMPUTE.set(change, compute);
+  const state = requireDocumentChangeState(change);
+
+  if (!change.empty && state.steps === null && state.lazySteps === null) {
+    state.lazySteps = { compute, kind: 'compute' };
+    state.authoritative = true;
   }
 
   return change;
 };
 
-const DOCUMENT_CHANGE_REGISTER_STEPS = new WeakMap<
-  DocumentChange,
-  readonly V4RegisterStep[]
->();
-
-const EXTERNAL_ROOT_CHANGE_ORIGIN = new WeakSet<DocumentChange>();
-
 /** @internal */
 export const markExternalRootChangeOrigin = (
   change: DocumentChange
 ): DocumentChange => {
-  EXTERNAL_ROOT_CHANGE_ORIGIN.add(change);
+  requireDocumentChangeState(change).externalOrigin = true;
 
   return change;
 };
 
 /** @internal */
 export const isExternalRootChangeOrigin = (change: DocumentChange): boolean =>
-  EXTERNAL_ROOT_CHANGE_ORIGIN.has(change);
+  requireDocumentChangeState(change).externalOrigin;
 
 /** @internal */
 export const getV4RegisterSteps = (
   change: DocumentChange
 ): readonly V4RegisterStep[] => {
-  const direct = DOCUMENT_CHANGE_REGISTER_STEPS.get(change);
+  const state = requireDocumentChangeState(change);
 
-  if (direct !== undefined) return direct;
+  if (state.registerSteps !== null) return state.registerSteps;
+  if (state.steps === null) return [];
 
-  const steps = DOCUMENT_CHANGE_V4_STEPS.get(change);
-
-  if (!steps) return [];
-
-  return steps.filter(
+  return state.steps.filter(
     (step): step is V4RegisterStep => step.op === 'set_register'
   );
 };
 
 /** @internal */
 export const hasV4RegisterSteps = (change: DocumentChange): boolean => {
-  const direct = DOCUMENT_CHANGE_REGISTER_STEPS.get(change);
+  const state = requireDocumentChangeState(change);
 
-  if (direct !== undefined) return direct.length > 0;
+  if (state.registerSteps !== null) return state.registerSteps.length > 0;
 
-  const steps = DOCUMENT_CHANGE_V4_STEPS.get(change);
-
-  return steps?.some((step) => step.op === 'set_register') ?? false;
+  return state.steps?.some((step) => step.op === 'set_register') ?? false;
 };
 
 /** @internal */
@@ -702,16 +812,17 @@ export const filterDocumentChangeRegisterKeys = (
 
   if (keptReg.length === existingReg.length) return change;
 
-  const existingSteps = DOCUMENT_CHANGE_V4_STEPS.get(change);
+  const state = requireDocumentChangeState(change);
+  const existingSteps = state.steps;
   const filteredSteps = existingSteps
     ? existingSteps.filter(
         (step) => step.op !== 'set_register' || keepKey(step.id)
       )
     : null;
 
-  if (UNBOUND_V4_CHANGES.has(change)) {
+  if (state.projection === null) {
     return createV4DocumentChange(filteredSteps ?? [], {
-      records: getInternalDocumentChangeRecords(change),
+      records: state.records,
     });
   }
 
@@ -723,18 +834,20 @@ export const filterDocumentChangeRegisterKeys = (
       ),
       createRoots: change.createRoots,
       deleteRoots: change.deleteRoots,
-      records: getInternalDocumentChangeRecords(change),
+      records: state.records,
     }
   );
+  const nextState = requireDocumentChangeState(next);
 
   if (filteredSteps) {
-    DOCUMENT_CHANGE_V4_STEPS.set(next, Object.freeze(filteredSteps));
+    nextState.steps = Object.freeze(filteredSteps);
+    nextState.authoritative = state.authoritative;
     if (keptReg.length > 0) {
-      DOCUMENT_CHANGE_REGISTER_STEPS.set(next, Object.freeze(keptReg));
+      nextState.registerSteps = Object.freeze(keptReg);
     }
   } else {
     copyV4StepsMetadata(change, next);
-    DOCUMENT_CHANGE_REGISTER_STEPS.set(next, Object.freeze(keptReg));
+    nextState.registerSteps = Object.freeze(keptReg);
   }
 
   return next;
@@ -745,8 +858,11 @@ export const copyV4StepsMetadata = (
   from: DocumentChange,
   to: DocumentChange
 ) => {
-  if (EXTERNAL_ROOT_CHANGE_ORIGIN.has(from)) {
-    EXTERNAL_ROOT_CHANGE_ORIGIN.add(to);
+  const fromState = requireDocumentChangeState(from);
+  const toState = requireDocumentChangeState(to);
+
+  if (fromState.externalOrigin) {
+    toState.externalOrigin = true;
   }
 
   const stepFirstAt = getInternalDocumentChangeStepFirstAt(from);
@@ -755,71 +871,63 @@ export const copyV4StepsMetadata = (
     withInternalDocumentChangeStepFirstAt(to, stepFirstAt);
   }
 
-  const registerSteps = DOCUMENT_CHANGE_REGISTER_STEPS.get(from);
+  if (fromState.registerSteps !== null) {
+    toState.registerSteps = fromState.registerSteps;
+  }
 
-  if (registerSteps) DOCUMENT_CHANGE_REGISTER_STEPS.set(to, registerSteps);
-
-  const steps = DOCUMENT_CHANGE_V4_STEPS.get(from);
-
-  if (steps) {
-    DOCUMENT_CHANGE_V4_STEPS.set(to, steps);
+  if (fromState.steps !== null) {
+    toState.steps = fromState.steps;
+    toState.lazySteps = null;
+    toState.authoritative = fromState.authoritative;
     return;
   }
 
-  const lazyCompute = DOCUMENT_CHANGE_LAZY_V4_COMPUTE.get(from);
-
-  if (lazyCompute) {
-    DOCUMENT_CHANGE_LAZY_V4_COMPUTE.set(to, lazyCompute);
-    return;
+  if (fromState.lazySteps !== null) {
+    toState.lazySteps = fromState.lazySteps;
+    toState.authoritative = fromState.authoritative;
   }
-
-  const lazy = DOCUMENT_CHANGE_LAZY_V4.get(from);
-
-  if (lazy) DOCUMENT_CHANGE_LAZY_V4.set(to, lazy);
 };
 
 /** @internal */
 export const getV4Steps = (
   change: DocumentChange
 ): readonly V4Step[] | null => {
-  const existing = DOCUMENT_CHANGE_V4_STEPS.get(change);
+  const state = requireDocumentChangeState(change);
 
-  if (existing) return existing;
+  if (state.steps !== null) return state.steps;
 
   const mergeExplicitRegisters = (
     computed: readonly V4Step[]
   ): readonly V4Step[] => {
-    const explicit = DOCUMENT_CHANGE_REGISTER_STEPS.get(change);
-
-    if (explicit === undefined) return computed;
+    if (state.registerSteps === null) return computed;
 
     return [
       ...computed.filter((step) => step.op !== 'set_register'),
-      ...explicit,
+      ...state.registerSteps,
     ];
   };
 
-  const lazyCompute = DOCUMENT_CHANGE_LAZY_V4_COMPUTE.get(change);
+  const lazy = state.lazySteps;
 
-  if (lazyCompute) {
-    DOCUMENT_CHANGE_LAZY_V4_COMPUTE.delete(change);
+  if (!lazy) return null;
+
+  if (lazy.kind === 'compute') {
+    state.lazySteps = null;
     try {
-      const computed = lazyCompute();
+      const computed = lazy.compute();
 
       if (computed) {
         const frozen = Object.freeze([...mergeExplicitRegisters(computed)]);
 
-        DOCUMENT_CHANGE_V4_STEPS.set(change, frozen);
+        state.steps = frozen;
         return frozen;
       }
     } catch {
       return null;
     }
+
+    return null;
   }
-
-  const lazy = DOCUMENT_CHANGE_LAZY_V4.get(change);
-
-  if (!lazy) return null;
 
   try {
     if (lazy.fromBuilder) countV4BuilderFallbackDiff();
@@ -831,7 +939,8 @@ export const getV4Steps = (
       ),
     ]);
 
-    DOCUMENT_CHANGE_V4_STEPS.set(change, extracted);
+    state.steps = extracted;
+    state.lazySteps = null;
     return extracted;
   } catch {
     return null;
@@ -845,16 +954,14 @@ export const createV4DocumentChange = (
 ): DocumentChange => {
   const validated = assertV4Steps(steps);
   const { createRoots, deleteRoots } = v4RootLifecycle(validated);
-  const change = constructDocumentChange({
+
+  return constructDocumentChange({
     createRoots,
     deleteRoots,
     records: options.records ?? NO_RECORD_OPS,
+    steps: Object.freeze([...validated]),
+    unbound: true,
   });
-
-  DOCUMENT_CHANGE_V4_STEPS.set(change, Object.freeze([...validated]));
-  UNBOUND_V4_CHANGES.add(change);
-
-  return change;
 };
 
 /** @internal */
@@ -866,9 +973,11 @@ export const createRegisterDocumentChange = (
   const validated = assertV4Steps(steps) as readonly V4RegisterStep[];
   const frozen = Object.freeze([...validated]);
   const change = createInternalDocumentChange(new Map());
+  const state = requireDocumentChangeState(change);
 
-  DOCUMENT_CHANGE_REGISTER_STEPS.set(change, frozen);
-  DOCUMENT_CHANGE_V4_STEPS.set(change, frozen);
+  state.registerSteps = frozen;
+  state.steps = frozen;
+  state.authoritative = true;
 
   return change;
 };
@@ -879,25 +988,29 @@ export const bindV4DocumentChange = (
   base: JsonEditorValue,
   options?: Readonly<{ lookup?: ValueIdLookup }>
 ): DocumentChange => {
-  if (!UNBOUND_V4_CHANGES.has(change)) return change;
+  const state = requireDocumentChangeState(change);
 
-  const steps = DOCUMENT_CHANGE_V4_STEPS.get(change) ?? [];
+  if (state.projection !== null) return change;
+
+  const steps = state.steps ?? [];
   const lowered = lowerV4Steps(steps, base, change, options);
   const bound = createInternalDocumentChange(lowered.roots, {
     classifications: lowered.classifications,
     createRoots: lowered.createRoots,
     deleteRoots: lowered.deleteRoots,
-    records: getDocumentChangeRootState(change).records,
+    records: state.records,
   });
+  const boundState = requireDocumentChangeState(bound);
 
-  DOCUMENT_CHANGE_V4_STEPS.set(bound, steps);
+  boundState.steps = steps;
+  boundState.authoritative = true;
 
   const registerSteps = steps.filter(
     (step): step is V4RegisterStep => step.op === 'set_register'
   );
 
   if (registerSteps.length > 0) {
-    DOCUMENT_CHANGE_REGISTER_STEPS.set(bound, Object.freeze(registerSteps));
+    boundState.registerSteps = Object.freeze(registerSteps);
   }
 
   const stepFirstAt = getInternalDocumentChangeStepFirstAt(change);
@@ -1330,9 +1443,11 @@ export const withDocumentChangeRecords = (
   change: DocumentChange,
   records: RecordOps
 ) => {
-  if (getInternalDocumentChangeRecords(change) === records) return change;
-  if (UNBOUND_V4_CHANGES.has(change)) {
-    return createV4DocumentChange(DOCUMENT_CHANGE_V4_STEPS.get(change) ?? [], {
+  const state = requireDocumentChangeState(change);
+
+  if (state.records === records) return change;
+  if (state.projection === null) {
+    return createV4DocumentChange(state.steps ?? [], {
       records,
     });
   }
@@ -1760,6 +1875,8 @@ export class DocumentChange {
     DocumentChangeRootClassification
   >;
 
+  readonly #state: DocumentChangeState;
+
   private constructor(input: DocumentChangeInput = {}) {
     this.deleteRoots = freezeReadonlySet(input.deleteRoots ?? []);
     const assertChangedRoot = (root: string) => {
@@ -1813,20 +1930,24 @@ export class DocumentChange {
           return [set, freezeReadonlyMap(writes)] as const;
         })
     );
+    const initialSteps = input.steps ?? null;
 
-    DOCUMENT_CHANGE_ROOTS.set(
-      this,
-      Object.freeze({
-        primary,
-        records: records.size === 0 ? NO_RECORD_OPS : records,
-        roots,
-      })
-    );
+    this.#state = {
+      authoritative: initialSteps !== null,
+      externalOrigin: false,
+      lazySteps: null,
+      projection: input.unbound ? null : Object.freeze({ primary, roots }),
+      records: records.size === 0 ? NO_RECORD_OPS : records,
+      registerSteps: null,
+      steps: initialSteps,
+    };
     Object.freeze(this);
   }
 
   static {
     constructDocumentChange = (input) => new DocumentChange(input);
+    readDocumentChangeState = (change) =>
+      #state in change ? change.#state : undefined;
   }
 
   static between(
@@ -1840,17 +1961,17 @@ export class DocumentChange {
   }
 
   get empty() {
-    const state = getDocumentChangeRootState(this);
+    const state = this.#state;
 
-    if (UNBOUND_V4_CHANGES.has(this)) {
-      const steps = DOCUMENT_CHANGE_V4_STEPS.get(this) ?? [];
+    if (state.projection === null) {
+      const steps = state.steps ?? [];
 
       return steps.length === 0 && state.records.size === 0;
     }
 
     return (
-      state.primary === null &&
-      state.roots.size === 0 &&
+      state.projection.primary === null &&
+      state.projection.roots.size === 0 &&
       state.records.size === 0 &&
       this.createRoots.size === 0 &&
       this.deleteRoots.size === 0 &&
@@ -1860,10 +1981,7 @@ export class DocumentChange {
 
   /** Validate a document change without relying on constructor identity. */
   static isDocumentChange(value: unknown): value is DocumentChange {
-    if (
-      value instanceof DocumentChange &&
-      (UNBOUND_V4_CHANGES.has(value) || DOCUMENT_CHANGE_ROOTS.has(value))
-    ) {
+    if (value instanceof DocumentChange && #state in value) {
       return true;
     }
 
@@ -1992,7 +2110,7 @@ export class DocumentChange {
           records: records.second,
         });
 
-        if (!UNBOUND_V4_CHANGES.has(a) && !UNBOUND_V4_CHANGES.has(b)) {
+        if (!isUnboundV4DocumentChange(a) && !isUnboundV4DocumentChange(b)) {
           const aAfter = a.apply(value);
           const bAfter = b.apply(value);
 
@@ -2025,16 +2143,23 @@ export class DocumentChange {
   compose(other: DocumentChange, value?: JsonEditorValue): DocumentChange {
     if (this.empty) return other;
     if (other.empty) return this;
-    if (UNBOUND_V4_CHANGES.has(this) || UNBOUND_V4_CHANGES.has(other)) {
+    if (this.#state.projection === null || other.#state.projection === null) {
       const leftSteps = getV4Steps(this);
       const rightSteps = getV4Steps(other);
 
       if (leftSteps !== null && rightSteps !== null) {
-        return createV4DocumentChange([...leftSteps, ...rightSteps], {
-          records: composeRecordOps(
-            getInternalDocumentChangeRecords(this),
-            getInternalDocumentChangeRecords(other)
-          ),
+        const compacted = compactV4Steps([...leftSteps, ...rightSteps]);
+        const composedRecords = composeRecordOps(
+          this.#state.records,
+          other.#state.records
+        );
+
+        if (compacted.length === 0 && composedRecords.size === 0) {
+          return DocumentChange.empty;
+        }
+
+        return createV4DocumentChange(compacted, {
+          records: composedRecords,
         });
       }
       if (!value) {
@@ -2150,29 +2275,37 @@ export class DocumentChange {
       deleteRoots,
       records,
     });
+    const composedState = requireDocumentChangeState(composed);
     const combinedRegisters = [
       ...getV4RegisterSteps(this),
       ...getV4RegisterSteps(other),
     ];
 
     if (combinedRegisters.length > 0) {
-      DOCUMENT_CHANGE_REGISTER_STEPS.set(
-        composed,
-        Object.freeze(combinedRegisters)
-      );
+      composedState.registerSteps = Object.freeze(combinedRegisters);
     }
-    const leftImmediate = DOCUMENT_CHANGE_V4_STEPS.get(this);
-    const rightImmediate = DOCUMENT_CHANGE_V4_STEPS.get(other);
+    const leftImmediate = this.#state.steps;
+    const rightImmediate = other.#state.steps;
 
     if (leftImmediate && rightImmediate) {
-      attachV4Steps(composed, [...leftImmediate, ...rightImmediate]);
+      composedState.steps = Object.freeze([
+        ...leftImmediate,
+        ...rightImmediate,
+      ]);
+      composedState.authoritative =
+        this.#state.authoritative && other.#state.authoritative;
     } else if (hasV4StepsSource(this) && hasV4StepsSource(other)) {
-      DOCUMENT_CHANGE_LAZY_V4_COMPUTE.set(composed, () => {
-        const leftSteps = this.empty ? [] : getV4Steps(this);
-        const rightSteps = other.empty ? [] : getV4Steps(other);
+      composedState.lazySteps = {
+        compute: () => {
+          const leftSteps = this.empty ? [] : getV4Steps(this);
+          const rightSteps = other.empty ? [] : getV4Steps(other);
 
-        return leftSteps && rightSteps ? [...leftSteps, ...rightSteps] : null;
-      });
+          return leftSteps && rightSteps ? [...leftSteps, ...rightSteps] : null;
+        },
+        kind: 'compute',
+      };
+      composedState.authoritative =
+        hasAuthoritativeV4Source(this) && hasAuthoritativeV4Source(other);
     }
 
     return composed;
@@ -2214,13 +2347,13 @@ export class DocumentChange {
     ) => void,
     options: DocumentChangeIterChangedRangesOptions = {}
   ) {
-    if (UNBOUND_V4_CHANGES.has(this)) {
+    if (this.#state.projection === null) {
       if (!options.base) {
         throw new Error(
           'DocumentChange.iterChangedRanges requires options.base for an unbound v4 change.'
         );
       }
-      const steps = DOCUMENT_CHANGE_V4_STEPS.get(this) ?? [];
+      const steps = this.#state.steps ?? [];
       const lowered = lowerV4Steps(steps, options.base, this);
 
       for (const [root, change] of lowered.roots) {
@@ -2232,7 +2365,7 @@ export class DocumentChange {
     }
 
     if (options.base !== undefined) {
-      const steps = DOCUMENT_CHANGE_V4_STEPS.get(this);
+      const { steps } = this.#state;
 
       if (steps) {
         const lowered = lowerV4Steps(steps, options.base, this);
@@ -2266,13 +2399,13 @@ export class DocumentChange {
 
     const association = options.association === 'forward' ? 1 : -1;
 
-    if (UNBOUND_V4_CHANGES.has(this)) {
+    if (this.#state.projection === null) {
       if (!options.base) {
         throw new Error(
           'DocumentChange.mapPosition requires options.base for an unbound v4 change.'
         );
       }
-      const steps = DOCUMENT_CHANGE_V4_STEPS.get(this) ?? [];
+      const steps = this.#state.steps ?? [];
       const lowered = lowerV4Steps(steps, options.base, this);
       const change = lowered.roots.get(root);
 
@@ -2282,7 +2415,7 @@ export class DocumentChange {
     }
 
     if (options.base !== undefined) {
-      const steps = DOCUMENT_CHANGE_V4_STEPS.get(this);
+      const { steps } = this.#state;
 
       if (steps) {
         const lowered = lowerV4Steps(steps, options.base, this);
@@ -2302,9 +2435,9 @@ export class DocumentChange {
   }
 
   apply<T extends JsonEditorValue>(value: T): T {
-    if (UNBOUND_V4_CHANGES.has(this)) {
-      const steps = DOCUMENT_CHANGE_V4_STEPS.get(this) ?? [];
-      const recordOps = getInternalDocumentChangeRecords(this);
+    if (this.#state.projection === null) {
+      const steps = this.#state.steps ?? [];
+      const recordOps = this.#state.records;
       const hasRegisterSteps = steps.some((step) => step.op === 'set_register');
       const bound = bindV4DocumentChange(this, value);
       const applied = (
@@ -2387,16 +2520,15 @@ export const invertDocumentChangeWithMint = (
   value: JsonEditorValue,
   mintWriteId?: () => string
 ): DocumentChange => {
-  if (UNBOUND_V4_CHANGES.has(change)) {
-    const steps = DOCUMENT_CHANGE_V4_STEPS.get(change) ?? [];
+  const changeState = requireDocumentChangeState(change);
+
+  if (changeState.projection === null) {
+    const steps = changeState.steps ?? [];
 
     return createV4DocumentChange(
       invertV4Steps(value, steps, { mintWriteId }),
       {
-        records: invertRecordOps(
-          getValueRecords(value),
-          getInternalDocumentChangeRecords(change)
-        ),
+        records: invertRecordOps(getValueRecords(value), changeState.records),
       }
     );
   }
@@ -2460,81 +2592,91 @@ export const invertDocumentChangeWithMint = (
         )
       : null;
 
+  const invertedState = requireDocumentChangeState(inverted);
+
   if (invertedRegisters && invertedRegisters.length > 0) {
-    DOCUMENT_CHANGE_REGISTER_STEPS.set(inverted, invertedRegisters);
+    invertedState.registerSteps = invertedRegisters;
   }
 
-  const steps = DOCUMENT_CHANGE_V4_STEPS.get(change);
+  const { steps } = changeState;
 
-  if (steps || DOCUMENT_CHANGE_LAZY_V4_COMPUTE.has(change)) {
-    DOCUMENT_CHANGE_LAZY_V4_COMPUTE.set(inverted, () => {
-      const resolvedSteps = steps ?? getV4Steps(change);
+  if (steps || changeState.lazySteps?.kind === 'compute') {
+    invertedState.authoritative = changeState.authoritative;
+    invertedState.lazySteps = {
+      compute: () => {
+        const resolvedSteps = steps ?? getV4Steps(change);
 
-      if (!resolvedSteps) return null;
+        if (!resolvedSteps) return null;
 
-      const docOnlySteps = resolvedSteps.filter(
-        (step) => step.op !== 'set_register'
-      );
+        const docOnlySteps = resolvedSteps.filter(
+          (step) => step.op !== 'set_register'
+        );
 
-      if (docOnlySteps.length === 0) {
-        return invertedRegisters ?? [];
-      }
-
-      let localMap: Map<
-        string,
-        Readonly<{ path: readonly number[]; root: string }>
-      > | null = null;
-      const boundLookup = (id: string) => {
-        if (localMap === null) {
-          const built = new Map<
-            string,
-            Readonly<{ path: readonly number[]; root: string }>
-          >();
-          const collectIds = (
-            root: string,
-            node: JsonNode,
-            path: readonly number[]
-          ) => {
-            if (!isElementNode(node)) return;
-            if (typeof node.id === 'string' && node.id.length > 0) {
-              built.set(node.id, { path, root });
-            }
-            for (let i = 0; i < node.children.length; i += 1) {
-              collectIds(root, getDefined(node.children[i]), [...path, i]);
-            }
-          };
-
-          for (const [root, rootChange] of getInternalDocumentChangeEntries(
-            change
-          )) {
-            const docIndex = valueRootIndex(value, root);
-            const visitedTop = new Set<number>();
-
-            rootChange.iterChangedRanges((fromBefore, toBefore) => {
-              const ranges = docIndex.nodeRangesTouching(fromBefore, toBefore);
-
-              for (const entry of ranges) {
-                if (entry.path.length !== 1) continue;
-                const topIdx = getDefined(entry.path[0]);
-
-                if (visitedTop.has(topIdx)) continue;
-                visitedTop.add(topIdx);
-                collectIds(root, docIndex.node([topIdx]), [topIdx]);
-              }
-            });
-          }
-          localMap = built;
+        if (docOnlySteps.length === 0) {
+          return invertedRegisters ?? [];
         }
 
-        return localMap.get(id) ?? null;
-      };
+        let localMap: Map<
+          string,
+          Readonly<{ path: readonly number[]; root: string }>
+        > | null = null;
+        const boundLookup = (id: string) => {
+          if (localMap === null) {
+            const built = new Map<
+              string,
+              Readonly<{ path: readonly number[]; root: string }>
+            >();
+            const collectIds = (
+              root: string,
+              node: JsonNode,
+              path: readonly number[]
+            ) => {
+              if (!isElementNode(node)) return;
+              if (typeof node.id === 'string' && node.id.length > 0) {
+                built.set(node.id, { path, root });
+              }
+              for (let i = 0; i < node.children.length; i += 1) {
+                collectIds(root, getDefined(node.children[i]), [...path, i]);
+              }
+            };
 
-      return invertV4Steps(value, docOnlySteps, {
-        lookup: boundLookup,
-      });
-    });
+            for (const [root, rootChange] of getInternalDocumentChangeEntries(
+              change
+            )) {
+              const docIndex = valueRootIndex(value, root);
+              const visitedTop = new Set<number>();
+
+              rootChange.iterChangedRanges((fromBefore, toBefore) => {
+                const ranges = docIndex.nodeRangesTouching(
+                  fromBefore,
+                  toBefore
+                );
+
+                for (const entry of ranges) {
+                  if (entry.path.length !== 1) continue;
+                  const topIdx = getDefined(entry.path[0]);
+
+                  if (visitedTop.has(topIdx)) continue;
+                  visitedTop.add(topIdx);
+                  collectIds(root, docIndex.node([topIdx]), [topIdx]);
+                }
+              });
+            }
+            localMap = built;
+          }
+
+          return localMap.get(id) ?? null;
+        };
+
+        return invertV4Steps(value, docOnlySteps, {
+          lookup: boundLookup,
+        });
+      },
+      kind: 'compute',
+    };
   } else {
-    const lazy = DOCUMENT_CHANGE_LAZY_V4.get(change);
+    const lazy =
+      changeState.lazySteps?.kind === 'snapshot' ? changeState.lazySteps : null;
 
     if (lazy) {
       attachLazyV4Steps(inverted, lazy.after, lazy.before, {
@@ -2546,7 +2688,8 @@ export const invertDocumentChangeWithMint = (
       createRoots.length === 0 &&
       deleteRoots.size === 0
     ) {
-      DOCUMENT_CHANGE_V4_STEPS.set(inverted, invertedRegisters);
+      invertedState.steps = invertedRegisters;
+      invertedState.authoritative = true;
     }
   }
 
@@ -2625,24 +2768,28 @@ export const documentChangeBetween = (
     records,
   });
 
+  const createdState = requireDocumentChangeState(created);
+
   if (registerSteps.length > 0) {
-    DOCUMENT_CHANGE_REGISTER_STEPS.set(created, Object.freeze(registerSteps));
+    createdState.registerSteps = Object.freeze(registerSteps);
     if (
       changes.size === 0 &&
       createRoots.size === 0 &&
       deleteRoots.size === 0
     ) {
-      DOCUMENT_CHANGE_V4_STEPS.set(created, Object.freeze(registerSteps));
+      createdState.steps = createdState.registerSteps;
+      createdState.authoritative = true;
 
       return created;
     }
   }
 
-  DOCUMENT_CHANGE_LAZY_V4.set(created, {
+  createdState.lazySteps = {
     after,
     before,
     isSetValued: options.isSetValued,
-  });
+    kind: 'snapshot',
+  };
 
   return created;
 };
@@ -2790,9 +2937,7 @@ const hasUnresolvedV4NodeId = (steps: readonly V4Step[]): boolean =>
   );
 
 const hasAuthoritativeV4Source = (change: DocumentChange): boolean =>
-  change.empty ||
-  DOCUMENT_CHANGE_V4_STEPS.has(change) ||
-  DOCUMENT_CHANGE_LAZY_V4_COMPUTE.has(change);
+  change.empty || requireDocumentChangeState(change).authoritative;
 
 const tryReplayV4StepsOf = (
   change: DocumentChange,
@@ -2891,8 +3036,10 @@ const touchesRoot = (
     return true;
   }
 
-  if (UNBOUND_V4_CHANGES.has(change)) {
-    const steps = DOCUMENT_CHANGE_V4_STEPS.get(change) ?? [];
+  const state = requireDocumentChangeState(change);
+
+  if (state.projection === null) {
+    const steps = state.steps ?? [];
 
     for (const step of steps) {
       if (
@@ -3143,23 +3290,29 @@ const rebasedPair = (
       );
 
       if (nextAReg.length > 0) {
-        DOCUMENT_CHANGE_REGISTER_STEPS.set(rebasedA, Object.freeze(nextAReg));
+        const rebasedAState = requireDocumentChangeState(rebasedA);
+
+        rebasedAState.registerSteps = Object.freeze(nextAReg);
         if (
           aChanges.size === 0 &&
           a.createRoots.size === 0 &&
           a.deleteRoots.size === 0
         ) {
-          DOCUMENT_CHANGE_V4_STEPS.set(rebasedA, Object.freeze(nextAReg));
+          rebasedAState.steps = rebasedAState.registerSteps;
+          rebasedAState.authoritative = true;
         }
       }
       if (nextBReg.length > 0) {
-        DOCUMENT_CHANGE_REGISTER_STEPS.set(rebasedB, Object.freeze(nextBReg));
+        const rebasedBState = requireDocumentChangeState(rebasedB);
+
+        rebasedBState.registerSteps = Object.freeze(nextBReg);
         if (
           bChanges.size === 0 &&
           b.createRoots.size === 0 &&
           b.deleteRoots.size === 0
         ) {
-          DOCUMENT_CHANGE_V4_STEPS.set(rebasedB, Object.freeze(nextBReg));
+          rebasedBState.steps = rebasedBState.registerSteps;
+          rebasedBState.authoritative = true;
         }
       }
     }
@@ -3311,15 +3464,17 @@ const mayRebaseV4ForReplay = (
     return null;
   }
 
-  const cachedA = DOCUMENT_CHANGE_V4_STEPS.get(a);
-  const cachedB = DOCUMENT_CHANGE_V4_STEPS.get(b);
+  const aState = requireDocumentChangeState(a);
+  const bState = requireDocumentChangeState(b);
+  const cachedA = aState.steps ?? undefined;
+  const cachedB = bState.steps ?? undefined;
 
   if (cachedA && cachedB && !hasV4ReplayCandidateSteps(cachedA, cachedB)) {
     return null;
   }
 
-  const aUnbound = UNBOUND_V4_CHANGES.has(a);
-  const bUnbound = UNBOUND_V4_CHANGES.has(b);
+  const aUnbound = aState.projection === null;
+  const bUnbound = bState.projection === null;
 
   if (aUnbound || bUnbound) {
     const roots = new Set<string>();
@@ -3566,7 +3721,7 @@ const tryRebaseV4ForReplay = (
       ];
       let aPrime: DocumentChange;
 
-      if (UNBOUND_V4_CHANGES.has(a) || UNBOUND_V4_CHANGES.has(b)) {
+      if (isUnboundV4DocumentChange(a) || isUnboundV4DocumentChange(b)) {
         aPrime = bindV4DocumentChange(
           createV4DocumentChange(aPrimeSteps, { records: records.first }),
           afterB
@@ -3586,10 +3741,8 @@ const tryRebaseV4ForReplay = (
         );
         attachV4Steps(aPrime, aPrimeSteps);
         if (nextARegisters.length > 0) {
-          DOCUMENT_CHANGE_REGISTER_STEPS.set(
-            aPrime,
-            Object.freeze(nextARegisters)
-          );
+          requireDocumentChangeState(aPrime).registerSteps =
+            Object.freeze(nextARegisters);
         }
       }
 
@@ -3599,10 +3752,8 @@ const tryRebaseV4ForReplay = (
 
       attachV4Steps(bPrime, nextBRegisters);
       if (nextBRegisters.length > 0) {
-        DOCUMENT_CHANGE_REGISTER_STEPS.set(
-          bPrime,
-          Object.freeze(nextBRegisters)
-        );
+        requireDocumentChangeState(bPrime).registerSteps =
+          Object.freeze(nextBRegisters);
       }
       propagateDocumentStepFirstAt(a, b, aPrime);
 
@@ -4059,8 +4210,8 @@ export const transformInternalDocumentChange = (
           step.op === 'format_text' ||
           step.op === 'set_props'
       ) &&
-      !UNBOUND_V4_CHANGES.has(a) &&
-      !UNBOUND_V4_CHANGES.has(b)
+      !isUnboundV4DocumentChange(a) &&
+      !isUnboundV4DocumentChange(b)
     ) {
       let disjoint = true;
 
@@ -4228,7 +4379,7 @@ export const alignedDocumentChange = (
 
   const aligned = createInternalDocumentChange(changes, { classifications });
 
-  DOCUMENT_CHANGE_LAZY_V4.set(aligned, { after, before });
+  attachLazyV4Steps(aligned, before, after);
 
   return aligned;
 };
