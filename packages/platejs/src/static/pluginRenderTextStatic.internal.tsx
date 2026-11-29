@@ -1,4 +1,3 @@
-import { clsx } from 'clsx';
 import React from 'react';
 
 import { failInvariant } from '../internal/failInvariant';
@@ -8,12 +7,17 @@ import {
   getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../internal/plugin/isEditOnlyDisabled';
+import {
+  isMarkActive,
+  mergeNodeAttributes,
+} from '../internal/plugin/mergeNodeAttributes.internal';
 import type { Editor } from '../lib/editor/Editor';
 import type {
   AnyBasePlugin,
   AnyBasePluginPortal,
   AnyPluginBase,
 } from '../lib/plugin/BasePlugin';
+import { createPluginContext } from '../lib/plugin/createPluginContext.internal';
 import type { RenderTextProps } from '../lib/types/RenderTextProps';
 import { EditorText } from './components';
 import { getStaticMarkComponent } from './internal/staticPresentation';
@@ -33,7 +37,7 @@ export const pluginRenderTextStatic = (
     if (isEditOnly(true, plugin, 'render')) return children;
     const textKey = getCompiledPlateModelBinding(editor, plugin)?.propertyKey;
 
-    if (textKey && text[textKey]) {
+    if (textKey && isMarkActive(text, textKey)) {
       const component = getStaticMarkComponent(editor, plugin, 'text');
       const Component =
         component && typeof component !== 'string' ? component : undefined;
@@ -60,10 +64,7 @@ export const pluginRenderTextStatic = (
   };
 
 /** @see {@link RenderText} */
-export const pipeRenderTextStatic = (
-  editor: Editor,
-  { renderText: renderTextProp }: { renderText?: PliteRenderText } = {}
-): PliteRenderText => {
+export const pipeRenderTextStatic = (editor: Editor): PliteRenderText => {
   const renderTexts: PliteRenderText[] = [];
   const textPropsEntries: Array<{ key: string; plugin: AnyBasePlugin }> = [];
 
@@ -95,6 +96,7 @@ export const pipeRenderTextStatic = (
   return function render({ attributes: initialAttributes, ...props }) {
     let attributes = initialAttributes;
     let { children } = props;
+    const text = props.text as Record<string, unknown>;
 
     renderTexts.forEach((renderText) => {
       const newChildren = renderText({ ...props, children } as any);
@@ -105,26 +107,28 @@ export const pipeRenderTextStatic = (
     });
 
     textPropsEntries.forEach(({ key, plugin }) => {
-      if (props.text[key] && !isEditOnly(true, plugin, 'render')) {
-        const textAttributes = plugin.render.mark?.textAttributes;
-        const pluginTextProps =
-          typeof textAttributes === 'function'
-            ? textAttributes({ attributes, ...props, children } as any)
-            : (textAttributes ?? {});
+      if (!isMarkActive(text, key) || isEditOnly(true, plugin, 'render')) {
+        return;
+      }
 
-        attributes = {
-          ...attributes,
-          ...pluginTextProps,
-          ...(pluginTextProps.className && {
-            className: clsx(attributes?.className, pluginTextProps.className),
-          }),
-        };
+      const textAttributes = plugin.render.mark?.textAttributes;
+      const pluginTextProps =
+        typeof textAttributes === 'function'
+          ? textAttributes({
+              ...createPluginContext(editor, plugin),
+              ...props,
+              attributes,
+              children,
+            } as any)
+          : textAttributes;
+
+      if (pluginTextProps) {
+        attributes = mergeNodeAttributes(
+          attributes as unknown as Record<string, unknown>,
+          pluginTextProps as Record<string, unknown>
+        ) as unknown as typeof attributes;
       }
     });
-
-    if (renderTextProp) {
-      return renderTextProp({ attributes, ...props, children });
-    }
 
     const ctxProps = getRenderNodeStaticProps({
       editor,

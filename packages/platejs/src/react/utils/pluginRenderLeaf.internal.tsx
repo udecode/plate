@@ -1,69 +1,41 @@
 import React from 'react';
 
-import { type Path, PathApi, TextApi } from '../../facade';
 import {
   getCompiledPlateModelBinding,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import {
+  isMarkActive,
+  mergeNodeAttributes,
+} from '../../internal/plugin/mergeNodeAttributes.internal';
+import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { RenderLeafProps } from '../../lib';
-import { getPluginNodeClass } from '../../lib';
 import { type EditorNodeProps, EditorLeaf } from '../components/plate-nodes';
 import type { Editor } from '../editor/Editor';
 import { useOptionalEditorContext } from '../internal/plite-components';
 import { useEditorReadOnly } from '../plite-react';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
+import {
+  HARD_AFFINITY_SPACE,
+  HARD_AFFINITY_SPACER_STYLE,
+  isActiveHardAffinityBoundary,
+} from './hardAffinityBoundary.internal';
 
 type LeafRenderProps = EditorNodeProps & RenderLeafProps;
 
 export type RenderLeaf = (props: LeafRenderProps) => React.ReactElement<any>;
 
-const HARD_AFFINITY_SPACE = String.fromCodePoint(160);
-const HARD_AFFINITY_SPACER_STYLE = {
-  fontSize: 0,
-  lineHeight: 0,
-} as const;
-
-const isActiveHardAffinityBoundary = (
-  editor: Editor,
-  path: Path | undefined
-) => {
-  if (!path) return false;
-  const match = editor.read((state) => {
-    if (!state.selection.isCollapsed()) return undefined;
-
-    const selection = state.selection();
-    const focus = selection?.focus;
-
-    if (!focus) return undefined;
-
-    const selectedText = state.nodes.get(focus.path)?.[0];
-
-    return selectedText ? { focus, selectedText } : undefined;
-  });
-
-  if (!match || !TextApi.isText(match.selectedText)) return false;
-
-  if (!PathApi.equals(match.focus.path, path)) return false;
-
-  return (
-    match.focus.offset === 0 ||
-    match.focus.offset === match.selectedText.text.length
-  );
-};
-
 const getSimpleLeafAttributes = (
   props: LeafRenderProps,
   className?: string
 ) => {
-  const attributes = props.attributes ?? {};
+  const attributes = (props.attributes ?? {}) as Record<string, unknown>;
 
-  return {
-    ...attributes,
-    className:
-      [className, attributes.className].filter(Boolean).join(' ') || undefined,
-  };
+  if (!className) return attributes;
+
+  return mergeNodeAttributes({ className }, attributes);
 };
 
 /**
@@ -91,7 +63,7 @@ export const pluginRenderLeaf = (
     if (isEditOnly(readOnly, plugin, 'render')) return children;
     if (!leafKey && !options.assumeActive) return children;
 
-    if (options.assumeActive || (leafKey && leaf[leafKey])) {
+    if (options.assumeActive || (leafKey && isMarkActive(leaf, leafKey))) {
       const canUseSimpleLeaf =
         !Component &&
         getPlateRuntime(editor).pluginCache.inject.nodeProps.text.length ===

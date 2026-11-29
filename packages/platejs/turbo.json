@@ -9230,6 +9230,7 @@
         "source-hash:partition:core",
         "source-hash:partition:footnote",
         "source-hash:partition:standard-basic-nodes",
+        "source-hash:partition:standard-basic-styles",
         "source-hash:partition:standard-list",
         "source-hash:partition:static",
         "source-hash:partition:table",

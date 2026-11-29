@@ -3,12 +3,14 @@ import type React from 'react';
 
 import { getPlateRuntime } from '../../internal/plugin/compilePlateModel';
 import { getPluginRenderAttributes } from '../../internal/plugin/getPluginRenderAttributes';
+import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import { finalizeNodeAttributes } from '../../internal/plugin/mergeNodeAttributes.internal';
 import { pipeInjectNodeProps } from '../../internal/plugin/pipeInjectNodeProps';
-import {
-  type AnyBasePlugin,
-  type GetInjectNodePropsOptions,
-  type GetInjectNodePropsReturnType,
-  getPluginNodeClass,
+import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
+import type {
+  AnyBasePlugin,
+  GetInjectNodePropsOptions,
+  GetInjectNodePropsReturnType,
 } from '../../lib';
 import type { UnknownObject } from '../../lib/types/AnyObject';
 import type { Editor } from '../editor';
@@ -26,16 +28,7 @@ type RenderNodePropsInput = GetInjectNodePropsOptions & {
   style?: React.CSSProperties;
 };
 
-const deleteUndefinedAttributes = (attributes: UnknownObject) => {
-  Object.keys(attributes).forEach((key) => {
-    if (attributes[key] === undefined) {
-      delete attributes[key];
-    }
-  });
-};
-
 export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
-  disableInjectNodeProps,
   editor,
   plugin,
   pluginContext,
@@ -44,7 +37,6 @@ export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
 }: {
   editor: Editor;
   props: TProps;
-  disableInjectNodeProps?: boolean;
   plugin?: AnyBasePlugin | AnyResolvedPlugin;
   pluginContext?: UnknownObject;
   readOnly?: boolean;
@@ -54,10 +46,12 @@ export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
     : props.text
       ? getPlateRuntime(editor).pluginCache.inject.nodeProps.text
       : [];
-  const hasInjectNodeProps =
-    !disableInjectNodeProps && injectionNames.length > 0;
+  const isRenderEditOnly = Boolean(
+    plugin && isEditOnly(Boolean(readOnly), plugin, 'render')
+  );
+  const hasInjectNodeProps = injectionNames.length > 0;
   const canSkipPluginAttributes =
-    !hasInjectNodeProps && !plugin?.render.attributes;
+    !hasInjectNodeProps && (isRenderEditOnly || !plugin?.render.attributes);
   const resolvedPluginContext = pluginContext
     ? pluginContext
     : plugin
@@ -70,6 +64,9 @@ export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
           editor,
         };
   const { className } = props;
+  const pluginClassName = isRenderEditOnly
+    ? undefined
+    : getPluginNodeClass(plugin?.name);
 
   let newProps = {
     ...props,
@@ -79,58 +76,42 @@ export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
   if (canSkipPluginAttributes) {
     newProps = {
       ...newProps,
-      attributes: {
+      attributes: finalizeNodeAttributes({
         ...props.attributes,
         className:
-          clsx(
-            getPluginNodeClass(plugin?.name),
-            props.attributes?.className,
-            className
-          ) || undefined,
-      },
+          clsx(pluginClassName, props.attributes?.className, className) ||
+          undefined,
+      }),
     };
-
-    if (Object.keys(newProps.attributes?.style ?? {}).length === 0) {
-      delete newProps.attributes.style;
-    }
-
-    deleteUndefinedAttributes(newProps.attributes);
 
     return newProps;
   }
 
-  const pluginProps = getPluginRenderAttributes({
-    plugin,
-    props: newProps,
-  });
+  const pluginProps = isRenderEditOnly
+    ? {
+        ...newProps,
+        attributes: { ...props.attributes } as GetInjectNodePropsReturnType,
+      }
+    : getPluginRenderAttributes({
+        plugin,
+        props: newProps,
+      });
 
   newProps = {
     ...pluginProps,
     attributes: {
       ...pluginProps.attributes,
       className:
-        clsx(
-          getPluginNodeClass(plugin?.name),
-          pluginProps.attributes?.className,
-          className
-        ) || undefined,
+        clsx(pluginClassName, pluginProps.attributes?.className, className) ||
+        undefined,
     },
   };
 
   if (hasInjectNodeProps) {
-    newProps = pipeInjectNodeProps(
-      editor,
-      newProps,
-      (node) => editor.read.nodes.path(node),
-      readOnly
-    );
+    newProps = pipeInjectNodeProps(editor, newProps, readOnly);
   }
 
-  if (Object.keys(newProps.attributes?.style ?? {}).length === 0) {
-    delete newProps.attributes.style;
-  }
-
-  deleteUndefinedAttributes(newProps.attributes);
+  finalizeNodeAttributes(newProps.attributes);
 
   return newProps;
 };

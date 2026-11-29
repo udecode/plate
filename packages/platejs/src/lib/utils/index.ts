@@ -10,4 +10,3 @@ export * from './getInjectMatch';
 export * from './isDefined';
 export * from './isUrl';
 export * from './mergeDeepToNodes';
-export * from './pluginNodeClass';

@@ -1,4 +1,3 @@
-import { clsx } from 'clsx';
 import React from 'react';
 
 import type {
@@ -8,6 +7,8 @@ import type {
   TextOf,
   EditorSchemaSource,
 } from '../../facade';
+import { isHtmlVoidElementTag } from '../../internal/plugin/defaultElementTag';
+import { mergeNodeAttributes } from '../../internal/plugin/mergeNodeAttributes.internal';
 import type {
   AnyBasePluginDefinition,
   ElementWith,
@@ -24,27 +25,26 @@ import { useComposedRef } from '../internal/react-helpers';
 import type { EditableElementSlots } from '../plite-react';
 import type { AnyPluginContext, PluginContext } from '../plugin';
 
-const VOID_HTML_TAGS = new Set<keyof HTMLElementTagNameMap>([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'source',
-  'track',
-  'wbr',
-]);
-
 const getAttributeRef = (attributes: UnknownObject) =>
   (attributes as { ref?: React.Ref<HTMLElement> }).ref;
 
-export const isHtmlVoidElementTag = (tag: keyof HTMLElementTagNameMap) =>
-  VOID_HTML_TAGS.has(tag);
+const mergeElementNodeAttributes = (
+  baseAttributes: UnknownObject,
+  className: string | undefined,
+  style: React.CSSProperties | undefined,
+  ref: React.Ref<HTMLElement> | undefined
+) => {
+  const merged = mergeNodeAttributes(baseAttributes, {
+    className,
+    style: style as UnknownObject | undefined,
+  });
+
+  if (ref !== undefined) {
+    merged.ref = ref;
+  }
+
+  return merged;
+};
 
 type NodePropsDescriptor = EditorSchemaSource & PluginReference;
 
@@ -104,7 +104,7 @@ export type EditorNodeProps<C extends AnyBasePluginDefinition = never> =
     ref?: any;
   };
 
-export type EditorHTMLProps<
+type EditorHTMLProps<
   C extends AnyBasePluginDefinition = never,
   T extends
     | React.ComponentType<ElementRenderProps>
@@ -145,19 +145,13 @@ export const EditorElement = function EditorElement({
     };
     style?: React.CSSProperties;
   }) {
-  const attributes = {
-    ...props.attributes,
-    className:
-      clsx(
-        (props.attributes as { className?: string }).className,
-        props.className
-      ) || undefined,
-    ref: useComposedRef(ref, getAttributeRef(props.attributes)),
-    style: {
-      ...(props.attributes as { style?: React.CSSProperties }).style,
-      ...props.style,
-    },
-  };
+  const mergedRef = useComposedRef(ref, getAttributeRef(props.attributes));
+  const attributes = mergeElementNodeAttributes(
+    props.attributes,
+    props.className,
+    props.style,
+    mergedRef
+  );
 
   const inset =
     insetProp ?? props.plugin?.rules.selection?.affinity === 'directional';
@@ -278,19 +272,13 @@ export const EditorText = function EditorText({
     attributes: UnknownObject;
   }) &
   EditorHTMLProps<never, 'span'>) {
-  const attributes = {
-    ...props.attributes,
-    className:
-      clsx(
-        (props.attributes as { className?: string }).className,
-        props.className
-      ) || undefined,
-    ref: useComposedRef(ref, getAttributeRef(props.attributes)),
-    style: {
-      ...(props.attributes as { style?: React.CSSProperties }).style,
-      ...props.style,
-    },
-  };
+  const mergedRef = useComposedRef(ref, getAttributeRef(props.attributes));
+  const attributes = mergeElementNodeAttributes(
+    props.attributes,
+    props.className,
+    props.style,
+    mergedRef
+  );
 
   return <Tag {...attributes}>{children}</Tag>;
 } as unknown as <
@@ -338,19 +326,13 @@ export const EditorLeaf = function EditorLeaf({
     inset?: boolean;
   }) &
   EditorHTMLProps<never, 'span'>) {
-  const attributes = {
-    ...props.attributes,
-    className:
-      clsx(
-        (props.attributes as { className?: string }).className,
-        props.className
-      ) || undefined,
-    ref: useComposedRef(ref, getAttributeRef(props.attributes)),
-    style: {
-      ...(props.attributes as { style?: React.CSSProperties }).style,
-      ...props.style,
-    },
-  };
+  const mergedRef = useComposedRef(ref, getAttributeRef(props.attributes));
+  const attributes = mergeElementNodeAttributes(
+    props.attributes,
+    props.className,
+    props.style,
+    mergedRef
+  );
 
   const inset = insetProp ?? props.plugin?.rules.selection?.affinity === 'hard';
 

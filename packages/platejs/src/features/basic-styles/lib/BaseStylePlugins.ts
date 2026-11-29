@@ -65,7 +65,7 @@ const blockStyleUpdate =
         ...options,
         match: (node: Node, path: Path) =>
           ElementApi.isElement(node) &&
-          injectMatch(node, path) &&
+          injectMatch(node) &&
           !hasNonWritableAt(
             editor,
             SelectionApi.nodes([path], {
@@ -396,7 +396,9 @@ export const BaseLineHeightPlugin = definePlugin(PLUGINS.lineHeight, {
     }),
   inject: {
     isBlock: true,
-    nodeProps: {},
+    nodeProps: {
+      styleKey: 'lineHeight',
+    },
   },
   update: blockStyleUpdate<number>('lineHeight'),
 });

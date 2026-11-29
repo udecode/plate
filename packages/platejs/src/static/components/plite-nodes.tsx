@@ -1,4 +1,3 @@
-import { clsx } from 'clsx';
 import React from 'react';
 
 import type {
@@ -9,6 +8,8 @@ import type {
   TextOf,
   EditorSchemaSource,
 } from '../../facade';
+import { isHtmlVoidElementTag } from '../../internal/plugin/defaultElementTag';
+import { mergeNodeAttributes } from '../../internal/plugin/mergeNodeAttributes.internal';
 import type {
   AnyBasePluginDefinition,
   BasePluginContext,
@@ -86,13 +87,16 @@ const getNodeAttributes = <E extends HTMLElement>(
     ref,
     (props.attributes as { ref?: React.Ref<E> }).ref
   );
+  const merged = mergeNodeAttributes(props.attributes, {
+    className: props.className,
+    style: props.style as UnknownObject | undefined,
+  }) as MergedNodeAttributes<E>;
 
-  return {
-    ...props.attributes,
-    className: clsx(props.attributes.className, props.className) || undefined,
-    ...(mergedRef === undefined ? {} : { ref: mergedRef }),
-    style: { ...props.attributes.style, ...props.style },
-  };
+  if (mergedRef !== undefined) {
+    merged.ref = mergedRef;
+  }
+
+  return merged;
 };
 
 type NodePropsDescriptor = EditorSchemaSource & PluginReference;
@@ -178,20 +182,33 @@ export const EditorElement = function EditorElement({
     props,
     ref as React.Ref<HTMLDivElement>
   );
+  const style = attributes['data-editor-inline']
+    ? attributes.style
+    : ({
+        position: 'relative',
+        ...attributes.style,
+      } as React.CSSProperties);
+
+  if (isHtmlVoidElementTag(Tag)) {
+    return (
+      <div
+        data-editor-node="element"
+        data-editor-inline={attributes['data-editor-inline']}
+        {...attributes}
+        style={style}
+      >
+        <Tag />
+        {children}
+      </div>
+    );
+  }
 
   return (
     <Tag
       data-editor-node="element"
       data-editor-inline={attributes['data-editor-inline']}
       {...attributes}
-      style={
-        attributes['data-editor-inline']
-          ? attributes?.style
-          : {
-              position: 'relative',
-              ...attributes?.style,
-            }
-      }
+      style={style}
     >
       {children}
     </Tag>

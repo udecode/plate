@@ -4,14 +4,15 @@ import type React from 'react';
 import type { Path } from '../../facade';
 import { getPluginRenderAttributes } from '../../internal/plugin/getPluginRenderAttributes';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import { finalizeNodeAttributes } from '../../internal/plugin/mergeNodeAttributes.internal';
 import { pipeInjectNodeProps } from '../../internal/plugin/pipeInjectNodeProps';
-import {
-  type AnyPluginBase,
-  type AnyBasePluginPortal,
-  type Editor,
-  type GetInjectNodePropsOptions,
-  type GetInjectNodePropsReturnType,
-  getPluginNodeClass,
+import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
+import type {
+  AnyBasePluginPortal,
+  AnyPluginBase,
+  Editor,
+  GetInjectNodePropsOptions,
+  GetInjectNodePropsReturnType,
 } from '../../lib';
 import type {
   AnyBasePluginContext,
@@ -40,13 +41,12 @@ type StaticNodePropsInput = Partial<RenderNodeProps> &
 
 export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
   editor,
-  path,
   plugin,
   props,
 }: {
   editor: Editor;
   props: TProps;
-  /** Pre-computed path to avoid expensive node path lookup */
+  /** Pre-computed path kept on callers for static render context symmetry. */
   path?: Path;
   plugin?: AnyBasePluginPortal | AnyPluginBase;
 }): TProps & { attributes: GetInjectNodePropsReturnType } & (
@@ -72,7 +72,7 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
   const pluginProps = isRenderEditOnly
     ? {
         ...contextProps,
-        attributes: props.attributes ?? {},
+        attributes: { ...props.attributes } as GetInjectNodePropsReturnType,
       }
     : getPluginRenderAttributes({
         plugin,
@@ -92,12 +92,9 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
     },
   };
 
-  const newProps = pipeInjectNodeProps(
-    editor,
-    mergedProps,
-    path ? () => path : (node) => editor.read.nodes.path(node),
-    true
-  );
+  const newProps = pipeInjectNodeProps(editor, mergedProps, true);
+
+  finalizeNodeAttributes(newProps.attributes);
 
   if (newProps.style && Object.keys(newProps.style).length === 0) {
     newProps.style = undefined;

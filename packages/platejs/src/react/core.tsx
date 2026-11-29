@@ -86,8 +86,6 @@ export {
   EditorText,
   EditorLeaf,
   type EditorElementProps,
-  type EditorNodeProps,
-  type EditorHTMLProps,
   type EditorTextProps,
   type EditorLeafProps,
 } from './components/plate-nodes';

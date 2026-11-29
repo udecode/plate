@@ -1,12 +1,8 @@
-import { clsx } from 'clsx';
 import React from 'react';
 
 import {
-  type Path,
-  PathApi,
   setDOMTextSyncRendererCapability,
   setRetainedTextFlowRendererCapability,
-  TextApi,
 } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import {
@@ -15,50 +11,28 @@ import {
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import {
+  isMarkActive,
+  mergeNodeAttributes,
+} from '../../internal/plugin/mergeNodeAttributes.internal';
 import { createTextInjectionMatcher } from '../../internal/plugin/pluginInjectNodeProps';
+import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { EditOnlyConfig } from '../../lib';
 import { EditorLeaf } from '../components';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
 import type { RuntimeEditableProps } from '../internal/plite-components';
+import { useEditorReadOnly } from '../plite-react';
 import type { AnyResolvedPlugin } from '../plugin';
+import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
+import {
+  HARD_AFFINITY_SPACE,
+  HARD_AFFINITY_SPACER_STYLE,
+  isActiveHardAffinityBoundary,
+} from './hardAffinityBoundary.internal';
 import { type RenderLeaf, pluginRenderLeaf } from './pluginRenderLeaf.internal';
-
-const HARD_AFFINITY_SPACE = String.fromCodePoint(160);
-const HARD_AFFINITY_SPACER_STYLE = {
-  fontSize: 0,
-  lineHeight: 0,
-} as const;
-
-const isActiveHardAffinityBoundary = (
-  editor: Editor,
-  path: Path | undefined
-) => {
-  if (!path) return false;
-  const match = editor.read((state) => {
-    if (!state.selection.isCollapsed()) return undefined;
-
-    const selection = state.selection();
-    const focus = selection?.focus;
-
-    if (!focus) return undefined;
-
-    const selectedText = state.nodes.get(focus.path)?.[0];
-
-    return selectedText ? { focus, selectedText } : undefined;
-  });
-
-  if (!match || !TextApi.isText(match.selectedText)) return false;
-
-  if (!PathApi.equals(match.focus.path, path)) return false;
-
-  return (
-    match.focus.offset === 0 ||
-    match.focus.offset === match.selectedText.text.length
-  );
-};
 
 /** @see {@link RenderLeaf} */
 export const pipeRenderLeaf = (
@@ -117,7 +91,7 @@ export const pipeRenderLeaf = (
 
       if (canUseSimpleLeaf && leafKey) {
         const entry = {
-          className: plugin.name ? `editor-${plugin.name}` : undefined,
+          className: getPluginNodeClass(plugin.name),
           editOnly: plugin.editOnly,
           key: leafKey,
           selectionAffinity: plugin.rules.selection?.affinity,
@@ -188,24 +162,23 @@ export const pipeRenderLeaf = (
     const { attributes: initialAttributes, ...props } = nodeProps;
     const { editor, wrap } = usePlateRenderContext(modelEditor);
     useRedrawWithBlock();
+    const readOnly = useEditorReadOnly();
     let attributes = initialAttributes;
     let { children } = props;
-    const readOnly = editor.read.view.isReadOnly();
-    const { leaf } = props;
+    const leaf = props.leaf as Record<string, unknown>;
     let hasActiveSimpleRenderLeaf = false;
 
     for (const key in leaf) {
       if (!Object.hasOwn(leaf, key)) continue;
 
-      if (!hasActiveSimpleRenderLeaf && renderLeafEntryByKey.has(key)) {
+      if (renderLeafEntryByKey.has(key) && isMarkActive(leaf, key)) {
         hasActiveSimpleRenderLeaf = true;
+        break;
       }
-
-      if (hasActiveSimpleRenderLeaf) break;
     }
 
     const hasActiveComplexRenderLeaf = complexRenderLeafEntries.some(
-      ({ key }) => Boolean(leaf[key])
+      ({ key }) => isMarkActive(leaf, key)
     );
 
     if (hasActiveSimpleRenderLeaf) {
@@ -216,7 +189,7 @@ export const pipeRenderLeaf = (
         selectionAffinity,
         tag: Tag,
       } of renderLeafEntries) {
-        if (!leaf[key]) continue;
+        if (!isMarkActive(leaf, key)) continue;
 
         if (editOnly && isEditOnly(readOnly, { editOnly }, 'render')) {
           continue;
@@ -260,30 +233,33 @@ export const pipeRenderLeaf = (
 
     if (hasActiveComplexRenderLeaf) {
       for (const { key, renderLeaf: RenderLeaf } of complexRenderLeafEntries) {
-        if (!leaf[key]) continue;
+        if (!isMarkActive(leaf, key)) continue;
 
         children = <RenderLeaf {...(props as any)}>{children}</RenderLeaf>;
       }
     }
 
     leafAttributeEntries.forEach(({ key, plugin }) => {
-      if (props.leaf[key]) {
-        const leafAttributes = plugin.render.mark?.leafAttributes;
-        const pluginLeafProps =
-          typeof leafAttributes === 'function'
-            ? leafAttributes({ ...props, children } as any)
-            : (leafAttributes ?? {});
+      if (!isMarkActive(leaf, key) || isEditOnly(readOnly, plugin, 'render')) {
+        return;
+      }
 
-        attributes = {
-          ...attributes,
-          ...pluginLeafProps,
-          ...(pluginLeafProps.className && {
-            className: clsx(
-              (props as any).className,
-              pluginLeafProps.className
-            ),
-          }),
-        };
+      const leafAttributes = plugin.render.mark?.leafAttributes;
+      const pluginLeafProps =
+        typeof leafAttributes === 'function'
+          ? leafAttributes({
+              ...createPluginContext(editor, plugin),
+              ...props,
+              attributes,
+              children,
+            } as any)
+          : leafAttributes;
+
+      if (pluginLeafProps) {
+        attributes = mergeNodeAttributes(
+          attributes as unknown as Record<string, unknown>,
+          pluginLeafProps as Record<string, unknown>
+        ) as unknown as typeof attributes;
       }
     });
 
@@ -310,9 +286,9 @@ export const pipeRenderLeaf = (
     !isTextInjectionActive(marks) &&
     !complexRenderLeafEntries.some(
       ({ key, requiresModelTextSync }) =>
-        requiresModelTextSync && Boolean(marks[key])
+        requiresModelTextSync && isMarkActive(marks, key)
     ) &&
-    !leafAttributeEntries.some(({ key }) => Boolean(marks[key]));
+    !leafAttributeEntries.some(({ key }) => isMarkActive(marks, key));
 
   return setRetainedTextFlowRendererCapability(
     setDOMTextSyncRendererCapability(

@@ -3,6 +3,10 @@ import type {
   GetInjectNodePropsReturnType,
 } from '../../lib/plugin';
 import type { UnknownObject } from '../../lib/types/AnyObject';
+import {
+  finalizeNodeAttributes,
+  mergeNodeAttributes,
+} from './mergeNodeAttributes.internal';
 
 type RenderAttributesPlugin = {
   render: {
@@ -13,7 +17,7 @@ type RenderAttributesPlugin = {
 export const getPluginRenderAttributes = <
   TProps extends GetInjectNodePropsOptions & {
     attributes?: GetInjectNodePropsReturnType;
-    children: any;
+    children: unknown;
   },
 >({
   plugin,
@@ -35,19 +39,12 @@ export const getPluginRenderAttributes = <
               props: TProps
             ) => UnknownObject | undefined
           )(newProps)
-        : (plugin.render.attributes as UnknownObject)) ?? {};
+        : (plugin.render.attributes as UnknownObject)) ?? undefined;
 
-    newProps.attributes = {
-      ...newProps.attributes,
-      ...attributes,
-    };
+    newProps.attributes = mergeNodeAttributes(newProps.attributes, attributes);
   }
 
-  Object.keys(newProps.attributes).forEach((key) => {
-    if (newProps.attributes?.[key] === undefined) {
-      delete newProps.attributes?.[key];
-    }
-  });
+  finalizeNodeAttributes(newProps.attributes);
 
   return newProps;
 };

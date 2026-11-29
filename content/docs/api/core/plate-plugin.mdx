@@ -220,31 +220,20 @@ view.
 </APIItem>
 
 <APIItem name="inject" type="object">
-Defines how the plugin injects functionality into other plugins or the editor.
+Defines how the plugin injects props into matching nodes. Restrict element targets with the top-level `targetPlugins` field.
 
 <APISubList>
-<APISubListItem parent="inject" name="nodeProps" type="Record<string, any>" optional>
-Properties used by Plate to inject props into node components. Queries and
-transforms are pure synchronous functions and cannot call React hooks. A text
-injection with a transform, or one keyed on `text`, runs on every text, so
-typing in any text re-renders it. Set `textScope: 'nodeKey'` to run the injection only on text whose node key
-value is not null or undefined, as `AuthoredPlugin` does. A plugin that
-extends such a plugin and paints other text sets `textScope: 'all'`.
+<APISubListItem parent="inject" name="nodeProps" type="InjectNodeProps<D>" optional>
+Injects DOM attributes into matching element, text, or leaf nodes in compiled plugin order. Queries and transforms are pure synchronous functions and cannot call React hooks.
+
+- `nodeKey`: Node property name read from the element or text node (defaults to the plugin's compiled schema property key when declared).
+- `styleKey`: Explicit CSS style property written when the resolved value is defined. Inline styles are written only when `styleKey` is set.
+- `query`: Pure predicate receiving the plugin context, `nodeKey`, `styleKey`, and `nodeProps`.
+- `transformNodeValue`: Transforms the node property value before writing `styleKey` or passing `value` to `transformProps`.
+- `transformProps`: Returns extra DOM attributes merged into the node's `attributes` (`className` concatenates, `style` merges shallowly). Receives the accumulated `attributes` alongside per-plugin `props`.
+- `textScope`: A text injection with a transform, or one keyed on `text`, runs on every text node and re-renders it on edits. Set `textScope: 'nodeKey'` to run only on text nodes whose `nodeKey` is defined, as `AuthoredPlugin` does. A plugin extending such a plugin sets `textScope: 'all'` to paint other text.
 </APISubListItem>
 
-<APISubListItem parent="inject" name="excludePlugins" type="readonly (PluginReference | string)[]" optional>
-  An array of plugin names to exclude from node prop injection.
-</APISubListItem>
-
-<APISubListItem
-  parent="inject"
-  name="excludeBelowPlugins"
-  type="readonly (PluginReference | string)[]"
-  optional
->
-  An array of plugin names. Node prop injection will be excluded for any nodes
-  that are descendants of elements owned by these plugin names.
-</APISubListItem>
 <APISubListItem parent="inject" name="isBlock" type="boolean" optional>
   If true, only matches block elements. Used to restrict prop injection to
   block-level nodes.
@@ -255,9 +244,6 @@ If true, only matches element nodes. Used to restrict prop injection to element 
 </APISubListItem>
 <APISubListItem parent="inject" name="isLeaf" type="boolean" optional>
 If true, only matches leaf nodes. Used to restrict prop injection to leaf nodes.
-</APISubListItem>
-<APISubListItem parent="inject" name="maxLevel" type="number" optional>
-Maximum nesting level for node prop injection. Nodes deeper than this level will not receive injected props.
 </APISubListItem>
 </APISubList>
 </APIItem>
@@ -449,8 +435,11 @@ const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
 ```
 
 Attributes may contain `className`, `placeholder`, `style`, and primitive
-`aria-*` or `data-*` values. Refs and event handlers are rejected. Plate merges
-sources in compiled plugin order, cleans them up with the mounted view, and
+`aria-*` or `data-*` values. Reserved editor host attributes (`data-editor-node`,
+`data-editor-node-key`, `data-editor-path`, `data-editor-void`,
+`data-editor-inline`), refs, and event handlers are rejected. Plate merges
+sources in compiled plugin order, cleans them up with the mounted view, skips
+mounting the hook host when `editOnly.render` applies in a read-only view, and
 keeps publication and per-key subscriptions private. Use `decorate` for inline
 text ranges and components or slots for structure.
 </APISubListItem>
@@ -458,8 +447,10 @@ text ranges and components or slots for structure.
 Controls where a schema mark's primary `component` renders. `placement: 'leaf'`
 wraps every active leaf and is the default. `placement: 'text'` wraps the text
 node once and permits `leafComponent` as a secondary active-leaf renderer.
-`leafAttributes` and `textAttributes` add trusted attributes to their matching
-hosts.
+`leafAttributes` and `textAttributes` merge `className` and `style` onto their
+matching hosts in plugin order, receive the plugin context and accumulated
+`attributes`, activate for any value other than `undefined`, `null`, or `false`
+(including `0`), and honor `editOnly.render`.
 </APISubListItem>
 </APISubList>
 </APIItem>
@@ -656,27 +647,30 @@ Renders after a node's children inside its primary component.
 </APIItem>
 
 <APIItem name="editOnly" type="boolean | EditOnlyConfig" optional>
-Configures which plugin functionalities should only be active when the editor is not read-only.
+Configures which plugin functionalities are active only when the editor is not read-only.
 
 Can be either a boolean or an object configuration:
 
 ```ts
 type EditOnlyConfig = {
-  render?: boolean; // default: true
-  on?: boolean; // default: true
   inject?: boolean; // default: true
+  on?: boolean; // default: true
+  render?: boolean; // default: true
+  slots?: boolean; // default: true
 };
 ```
 
 When set to `true` (boolean):
 
-- `render`, `on`, and `inject.nodeProps` are only active when editor is not read-only
+- `render`, `slots`, `on`, and `inject.nodeProps` are active only when the editor is not read-only
+
+When `editOnly.render` suppresses an element plugin in a read-only view or static rendering, Plate renders a neutral fallback host (`div` for blocks, `span` for inline elements) that preserves `children`, declared named `contentRoots`, and non-`editOnly` wrapper slots.
 
 When set to an object:
 
 - Each property can be individually configured
 - Properties default to being edit-only (`true`)
-- Set a property to `false` to make it always active regardless of read-only state
+- Set a property to `false` to keep it active regardless of read-only state
 
 Examples:
 
@@ -684,7 +678,7 @@ Examples:
 // All supported features are edit-only
 editOnly: true;
 
-// render is always active, others follow default behavior
+// render stays active, others follow default behavior
 editOnly: {
   render: false;
 }

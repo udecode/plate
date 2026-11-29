@@ -1,4 +1,3 @@
-import { clsx } from 'clsx';
 import * as React from 'react';
 
 import {
@@ -8,17 +7,24 @@ import {
 import { failInvariant } from '../../internal/failInvariant';
 import {
   getCompiledPlateModelBinding,
+  getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import {
+  isMarkActive,
+  mergeNodeAttributes,
+} from '../../internal/plugin/mergeNodeAttributes.internal';
 import { createTextInjectionMatcher } from '../../internal/plugin/pluginInjectNodeProps';
+import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { AnyBasePlugin, RenderTextProps } from '../../lib';
-import { getPluginNodeClass } from '../../lib';
 import { EditorText } from '../components/plate-nodes';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
 import type { RuntimeEditableProps } from '../internal/plite-components';
+import { useEditorReadOnly } from '../plite-react';
+import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import { type RenderText, pluginRenderText } from './pluginRenderText.internal';
 
@@ -40,11 +46,6 @@ type TextAttributesEntry = {
   textKey: string;
 };
 
-const isTextMarkActive = (marks: Record<string, unknown>, textKey: string) =>
-  Object.hasOwn(marks, textKey) &&
-  marks[textKey] !== false &&
-  marks[textKey] !== undefined;
-
 /** @see {@link RenderText} */
 export const pipeRenderText = (
   modelEditor: Editor,
@@ -60,46 +61,54 @@ export const pipeRenderText = (
     plateRuntime.pluginCache.inject.nodeProps.text.length > 0;
   const isTextInjectionActive = createTextInjectionMatcher(modelEditor);
 
-  plateRuntime.pluginList.forEach((plugin) => {
+  plateRuntime.pluginCache.node.textRenderers.forEach((name) => {
+    const plugin =
+      getCompiledPlatePlugin(modelEditor, name) ??
+      failInvariant('Expected value to be defined');
     const binding = getCompiledPlateModelBinding(modelEditor, plugin);
+    const textKey =
+      binding?.propertyKey ?? failInvariant('Expected value to be defined');
+    const { component } = plugin;
+    const canUsePlainText =
+      (component === undefined || typeof component === 'string') &&
+      !plugin.render.attributes;
 
-    if (binding?.kind === 'mark' && binding.markPlacement === 'text') {
-      const { component } = plugin;
-      const canUsePlainText =
-        (component === undefined || typeof component === 'string') &&
-        !plugin.render.attributes;
+    if (canUsePlainText) {
+      const entry = {
+        className: getPluginNodeClass(plugin.name) || undefined,
+        plugin,
+        tag: typeof component === 'string' ? component : 'span',
+        textKey,
+      };
 
-      if (canUsePlainText) {
-        const entry = {
-          className: getPluginNodeClass(plugin.name) || undefined,
-          plugin,
-          tag: typeof component === 'string' ? component : 'span',
-          textKey:
-            binding.propertyKey ??
-            failInvariant('Expected value to be defined'),
-        };
+      simpleRenderTexts.push(entry);
+      simpleRenderTextByKey.set(entry.textKey, true);
+    } else {
+      const entry = {
+        requiresModelTextSync: Boolean(
+          (component && typeof component !== 'string') ||
+          plugin.render.attributes
+        ),
+        renderText: pluginRenderText(modelEditor, plugin),
+        textKey,
+      };
 
-        simpleRenderTexts.push(entry);
-        simpleRenderTextByKey.set(entry.textKey, true);
-      } else {
-        const entry = {
-          requiresModelTextSync: Boolean(
-            (component && typeof component !== 'string') ||
-            plugin.render.attributes
-          ),
-          renderText: pluginRenderText(modelEditor, plugin),
-          textKey:
-            binding.propertyKey ??
-            failInvariant('Expected value to be defined'),
-        };
-
-        renderTexts.push(entry);
-        renderTextByKey.set(entry.textKey, true);
-      }
+      renderTexts.push(entry);
+      renderTextByKey.set(entry.textKey, true);
     }
+  });
 
-    if (plugin.render.mark?.textAttributes && binding?.propertyKey) {
-      textAttributeEntries.push({ plugin, textKey: binding.propertyKey });
+  plateRuntime.pluginCache.node.textAttributeMarks.forEach((name) => {
+    const plugin =
+      getCompiledPlatePlugin(modelEditor, name) ??
+      failInvariant('Expected value to be defined');
+    const textKey = getCompiledPlateModelBinding(
+      modelEditor,
+      plugin
+    )?.propertyKey;
+
+    if (textKey) {
+      textAttributeEntries.push({ plugin, textKey });
     }
   });
 
@@ -135,8 +144,8 @@ export const pipeRenderText = (
     const { attributes: _attributes, ...props } = nodeProps;
     const { editor, wrap } = usePlateRenderContext(modelEditor);
     useRedrawWithBlock();
+    const readOnly = useEditorReadOnly();
     let { children } = props;
-    const readOnly = editor.read.view.isReadOnly();
     const text = props.text as Record<string, unknown>;
     let hasActiveSimpleRenderText = false;
     let hasActiveRenderText = false;
@@ -144,11 +153,19 @@ export const pipeRenderText = (
     for (const textKey in text) {
       if (!Object.hasOwn(text, textKey)) continue;
 
-      if (!hasActiveSimpleRenderText && simpleRenderTextByKey.has(textKey)) {
+      if (
+        !hasActiveSimpleRenderText &&
+        simpleRenderTextByKey.has(textKey) &&
+        isMarkActive(text, textKey)
+      ) {
         hasActiveSimpleRenderText = true;
       }
 
-      if (!hasActiveRenderText && renderTextByKey.has(textKey)) {
+      if (
+        !hasActiveRenderText &&
+        renderTextByKey.has(textKey) &&
+        isMarkActive(text, textKey)
+      ) {
         hasActiveRenderText = true;
       }
 
@@ -162,7 +179,7 @@ export const pipeRenderText = (
         tag: Tag,
         textKey,
       } of simpleRenderTexts) {
-        if (!isTextMarkActive(text, textKey)) continue;
+        if (!isMarkActive(text, textKey)) continue;
         if (isEditOnly(readOnly, plugin, 'render')) continue;
 
         children = <Tag className={className}>{children}</Tag>;
@@ -171,7 +188,7 @@ export const pipeRenderText = (
 
     if (hasActiveRenderText) {
       for (const { renderText: RenderText, textKey } of renderTexts) {
-        if (!isTextMarkActive(text, textKey)) continue;
+        if (!isMarkActive(text, textKey)) continue;
 
         children = <RenderText {...(props as any)}>{children}</RenderText>;
       }
@@ -181,20 +198,30 @@ export const pipeRenderText = (
       let { attributes } = textProps;
 
       textAttributeEntries.forEach(({ plugin, textKey }) => {
-        if (!isTextMarkActive(props.text, textKey)) return;
+        if (
+          !isMarkActive(text, textKey) ||
+          isEditOnly(readOnly, plugin, 'render')
+        ) {
+          return;
+        }
+
         const textAttributes = plugin.render.mark?.textAttributes;
         const pluginTextProps =
           typeof textAttributes === 'function'
-            ? textAttributes({ ...props, children } as any)
-            : (textAttributes ?? {});
+            ? textAttributes({
+                ...createPluginContext(editor, plugin),
+                ...props,
+                attributes,
+                children,
+              } as any)
+            : textAttributes;
 
-        attributes = {
-          ...attributes,
-          ...pluginTextProps,
-          ...(pluginTextProps.className && {
-            className: clsx(attributes.className, pluginTextProps.className),
-          }),
-        };
+        if (pluginTextProps) {
+          attributes = mergeNodeAttributes(
+            attributes as unknown as Record<string, unknown>,
+            pluginTextProps as Record<string, unknown>
+          ) as unknown as typeof attributes;
+        }
       });
 
       return { ...textProps, attributes, children };
@@ -224,11 +251,9 @@ export const pipeRenderText = (
     !isTextInjectionActive(marks) &&
     !renderTexts.some(
       ({ requiresModelTextSync, textKey }) =>
-        requiresModelTextSync && isTextMarkActive(marks, textKey)
+        requiresModelTextSync && isMarkActive(marks, textKey)
     ) &&
-    !textAttributeEntries.some(({ textKey }) =>
-      isTextMarkActive(marks, textKey)
-    );
+    !textAttributeEntries.some(({ textKey }) => isMarkActive(marks, textKey));
 
   return setRetainedTextFlowRendererCapability(
     setDOMTextSyncRendererCapability(

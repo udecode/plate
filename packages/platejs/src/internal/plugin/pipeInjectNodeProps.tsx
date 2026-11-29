@@ -1,6 +1,3 @@
-import { clsx } from 'clsx';
-
-import type { Element, Path, Text } from '../../facade';
 import type { Editor } from '../../lib/editor';
 import type {
   AnyPluginBase,
@@ -9,9 +6,10 @@ import type {
 } from '../../lib/plugin';
 import { getCompiledPlatePlugin, getPlateRuntime } from './compilePlateModel';
 import { isEditOnly } from './isEditOnlyDisabled';
+import { mergeNodeAttributes } from './mergeNodeAttributes.internal';
 import { pluginInjectNodeProps } from './pluginInjectNodeProps';
 
-/** Inject plugin props, editor. */
+/** Inject plugin props into node attributes in compiled plugin order. */
 export const pipeInjectNodeProps = <
   TNodeProps extends GetInjectNodePropsOptions & {
     attributes: GetInjectNodePropsReturnType;
@@ -19,7 +17,6 @@ export const pipeInjectNodeProps = <
 >(
   editor: Editor,
   nodeProps: TNodeProps,
-  getElementPath: (node: Element | Text) => Path | undefined,
   readOnly = false
 ) => {
   let attributes: TNodeProps['attributes'] & GetInjectNodePropsReturnType =
@@ -39,25 +36,19 @@ export const pipeInjectNodeProps = <
 
     if (isEditOnly(readOnly, plugin, 'inject')) return;
 
+    const currentNodeProps =
+      attributes === nodeProps.attributes
+        ? nodeProps
+        : { ...nodeProps, attributes };
     const newAttributes = pluginInjectNodeProps(
       editor,
       plugin,
-      nodeProps,
-      getElementPath
+      currentNodeProps
     );
 
     if (!newAttributes) return;
 
-    attributes = {
-      ...attributes,
-      ...newAttributes,
-      className:
-        clsx(attributes?.className, newAttributes.className) || undefined,
-      style: {
-        ...attributes?.style,
-        ...newAttributes.style,
-      },
-    };
+    attributes = mergeNodeAttributes(attributes, newAttributes);
   });
 
   return { ...nodeProps, attributes };

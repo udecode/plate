@@ -8,11 +8,20 @@ import {
   getCompiledPlatePluginByType,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
-import { getDefaultElementTag } from '../../internal/plugin/defaultElementTag';
+import {
+  getDefaultElementTag,
+  isHtmlVoidElementTag,
+} from '../../internal/plugin/defaultElementTag';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import {
+  finalizeNodeAttributes,
+  mergeNodeAttributes,
+} from '../../internal/plugin/mergeNodeAttributes.internal';
 import { pipeInjectNodeProps } from '../../internal/plugin/pipeInjectNodeProps';
-import { getPluginNodeClass, type RenderElementProps } from '../../lib';
-import { isHtmlVoidElementTag, EditorElement } from '../components';
+import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
+import type { RenderElementProps } from '../../lib';
+import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRoots.internal';
+import { EditorElement } from '../components';
 import type { Editor } from '../editor/Editor';
 import {
   BlockRedraw,
@@ -65,6 +74,23 @@ const getRenderedElementPath = (
   }
 
   return path;
+};
+
+const withOptionalPluginClass = (
+  attributes: RenderElementProps['attributes'],
+  pluginName: string,
+  isRenderEditOnly: boolean
+) => {
+  if (isRenderEditOnly) return attributes;
+
+  const pluginClass = getPluginNodeClass(pluginName);
+
+  if (!pluginClass) return attributes;
+
+  return mergeNodeAttributes(
+    { className: pluginClass },
+    attributes as unknown as Record<string, unknown>
+  ) as unknown as RenderElementProps['attributes'];
 };
 
 function FastElementWithPath({
@@ -124,16 +150,17 @@ function getFastInjectedAttributes({
     return attributes;
   }
 
-  return pipeInjectNodeProps(
-    editor,
-    {
-      attributes,
-      element,
-      path,
-    },
-    (node) => (node === element ? path : editor.read.nodes.path(node)),
-    readOnly
-  ).attributes;
+  return finalizeNodeAttributes(
+    pipeInjectNodeProps(
+      editor,
+      {
+        attributes,
+        element,
+        path,
+      },
+      readOnly
+    ).attributes
+  );
 }
 
 function FastElementBody({
@@ -157,8 +184,14 @@ function FastElementBody({
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
   const pluginContext = createPluginContext(editor, plugin.name);
-  const injectedAttributes = getFastInjectedAttributes({
+  const isRenderEditOnly = isEditOnly(readOnly, plugin, 'render');
+  const baseAttributes = withOptionalPluginClass(
     attributes,
+    plugin.name,
+    isRenderEditOnly
+  );
+  const injectedAttributes = getFastInjectedAttributes({
+    attributes: baseAttributes,
     editor,
     element,
     path,
@@ -171,22 +204,23 @@ function FastElementBody({
     injectedAttributes,
     renderedAttributes
   );
-
-  if (isEditOnly(readOnly, plugin, 'render')) return null;
+  const tag =
+    !isRenderEditOnly && typeof plugin.component === 'string'
+      ? plugin.component
+      : getDefaultElementTag(mergedAttributes);
 
   return (
     <EditorElement
       {...pluginContext}
-      as={
-        typeof plugin.component === 'string'
-          ? plugin.component
-          : getDefaultElementTag(attributes)
-      }
+      as={tag}
       attributes={mergedAttributes}
       element={element}
       slots={slots}
     >
       {children}
+      {isRenderEditOnly
+        ? renderFallbackContentRoots(editor, element, slots)
+        : null}
     </EditorElement>
   );
 }
@@ -265,8 +299,14 @@ function FastIntrinsicElementBody({
   const readOnly = useEditorReadOnly();
   const viewEditor = useEditorContext();
   const elementContext = createPluginContext(editor, plugin.name);
-  const injectedAttributes = getFastInjectedAttributes({
+  const isRenderEditOnly = isEditOnly(readOnly, plugin, 'render');
+  const baseAttributes = withOptionalPluginClass(
     attributes,
+    plugin.name,
+    isRenderEditOnly
+  );
+  const injectedAttributes = getFastInjectedAttributes({
+    attributes: baseAttributes,
     editor,
     element,
     path,
@@ -280,21 +320,24 @@ function FastIntrinsicElementBody({
     renderedAttributes
   );
 
-  if (isEditOnly(readOnly, plugin, 'render')) return null;
   let elementChildren = children;
 
   if (renderBelowNodes) {
     const nodeProps = {
       ...elementContext,
-      attributes: injectedAttributes,
+      attributes: mergedAttributes,
       children,
       element,
+      renderPath: path,
       slots,
     };
 
     getPlateRuntime(editor).pluginCache.slots.wrapNodeChildren.forEach(
       (name) => {
         const wrapperContext = createPluginContext(editor, name);
+
+        if (isEditOnly(readOnly, wrapperContext.plugin, 'slots')) return;
+
         const wrap = (
           wrapperContext.plugin.slots.wrapNodeChildren ??
           failInvariant('Expected value to be defined')
@@ -303,7 +346,7 @@ function FastIntrinsicElementBody({
           ...wrapperContext,
         });
 
-        if (wrap && !isEditOnly(readOnly, wrapperContext.plugin, 'slots')) {
+        if (wrap) {
           elementChildren = wrap({
             ...nodeProps,
             children: elementChildren,
@@ -313,6 +356,13 @@ function FastIntrinsicElementBody({
     );
   }
 
+  const fallbackRoots = isRenderEditOnly
+    ? renderFallbackContentRoots(editor, element, slots)
+    : null;
+  const effectiveTag: keyof HTMLElementTagNameMap = isRenderEditOnly
+    ? getDefaultElementTag(mergedAttributes)
+    : Tag;
+  const effectiveIsVoidTag = isRenderEditOnly ? false : isVoidTag;
   const isInline = Boolean(
     (mergedAttributes as { 'data-editor-inline'?: boolean })[
       'data-editor-inline'
@@ -330,16 +380,23 @@ function FastIntrinsicElementBody({
         },
   };
 
-  if (isVoidTag) {
+  if (effectiveIsVoidTag) {
     return React.createElement(
       'div',
       fastElementProps,
-      React.createElement(Tag, { contentEditable: false }),
+      React.createElement(effectiveTag, { contentEditable: false }),
       elementChildren
     );
   }
 
-  return React.createElement(Tag, fastElementProps, elementChildren);
+  return fallbackRoots
+    ? React.createElement(
+        effectiveTag,
+        fastElementProps,
+        elementChildren,
+        fallbackRoots
+      )
+    : React.createElement(effectiveTag, fastElementProps, elementChildren);
 }
 
 function PluginElementWithPath({
@@ -455,13 +512,6 @@ export const pipeRenderElement = (
         !plugin.render.attributes
       ) {
         const inset = plugin.rules.selection?.affinity === 'directional';
-        const attributes = {
-          ...props.attributes,
-          className:
-            [getPluginNodeClass(plugin.name), props.attributes.className]
-              .filter(Boolean)
-              .join(' ') || undefined,
-        };
         const Tag =
           typeof plugin.component === 'string'
             ? plugin.component
@@ -472,7 +522,7 @@ export const pipeRenderElement = (
         if (!inset && !hasBelowNodeWrappers) {
           return (
             <FastIntrinsicElement
-              attributes={attributes}
+              attributes={props.attributes}
               editor={editor}
               element={props.element}
               isVoidTag={isVoidTag}
@@ -489,7 +539,7 @@ export const pipeRenderElement = (
         if (!inset && hasBelowNodeWrappers) {
           return (
             <FastIntrinsicElement
-              attributes={attributes}
+              attributes={props.attributes}
               editor={editor}
               element={props.element}
               isVoidTag={isVoidTag}
@@ -506,7 +556,7 @@ export const pipeRenderElement = (
         if (!hasBelowNodeWrappers) {
           return (
             <FastElementWithPath
-              attributes={attributes}
+              attributes={props.attributes}
               editor={editor}
               element={props.element}
               plugin={plugin}

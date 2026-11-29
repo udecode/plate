@@ -7,6 +7,7 @@ import {
   getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
 import { getDefaultElementTag } from '../internal/plugin/defaultElementTag';
+import { isEditOnly } from '../internal/plugin/isEditOnlyDisabled';
 import type {
   AnyBasePluginPortal,
   AnyPluginBase,
@@ -19,6 +20,7 @@ import {
   getStaticElementComponent,
   getStaticSlot,
 } from './internal/staticPresentation';
+import { renderFallbackContentRoots } from './utils/fallbackContentRoots.internal';
 import { getRenderNodeStaticProps } from './utils/getRenderNodeStaticProps.internal';
 
 export type PliteRenderElement = (
@@ -84,6 +86,7 @@ export const pluginRenderElementStatic = (
 ): PliteRenderElement =>
   function render(initialNodeProps) {
     let nodeProps = initialNodeProps;
+    const isRenderEditOnly = isEditOnly(true, plugin, 'render');
     const nodeComponent = getStaticElementComponent(editor, plugin);
     const Component =
       nodeComponent && typeof nodeComponent !== 'string'
@@ -93,7 +96,6 @@ export const pluginRenderElementStatic = (
 
     let { children } = nodeProps;
 
-    // Intentional props accumulation pattern.
     nodeProps = getRenderNodeStaticProps({
       editor,
       path: nodeProps.path,
@@ -136,6 +138,13 @@ export const pluginRenderElementStatic = (
     let renderedNode: React.ReactNode = (
       <Element {...defaultProps} {...nodeProps}>
         {children}
+        {isRenderEditOnly
+          ? renderFallbackContentRoots(
+              editor,
+              nodeProps.element,
+              nodeProps.slots
+            )
+          : null}
 
         {renderStaticAfterNodeChildren(editor, {
           ...defaultProps,

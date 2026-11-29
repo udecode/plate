@@ -196,7 +196,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         ...(at === undefined ? {} : { at }),
         mode,
         match: (node, path) =>
-          injectMatch(node, path) && (!match || match(node, path)),
+          injectMatch(node) && (!match || match(node, path)),
       });
     };
 
@@ -523,7 +523,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         !element.indent ||
         element.listType ||
         element.type !== indentEditor.plugin(BaseParagraphPlugin).schema.type ||
-        !getInjectMatch(indentEditor, plugin)(element, path) ||
+        !getInjectMatch(indentEditor, plugin)(element) ||
         !state.points.isStart(selection.anchor, blockKey) ||
         hasNonWritableBlock(indentEditor, path, root)
       ) {

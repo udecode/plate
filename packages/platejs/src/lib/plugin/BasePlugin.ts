@@ -118,10 +118,8 @@ import type {
 
 export type AnyInjectNodeProps = BaseInjectProps & {
   query?: unknown;
-  transformClassName?: unknown;
   transformNodeValue?: unknown;
   transformProps?: unknown;
-  transformStyle?: unknown;
 };
 
 type ResolvePluginSchemaForRead<C extends AnyBasePluginDefinition> =
@@ -141,12 +139,9 @@ type InferPluginRead<C extends AnyBasePluginDefinition> =
     ? Extract<InferRead<C>, EditorReadMethodRecord>
     : InferRead<C>;
 type ErasedPluginInject = {
-  excludeBelowPlugins?: ReadonlyArray<PluginReference | string> | null;
-  excludePlugins?: ReadonlyArray<PluginReference | string> | null;
   isBlock?: boolean | null;
   isElement?: boolean | null;
   isLeaf?: boolean | null;
-  maxLevel?: number | null;
   nodeProps?: AnyInjectNodeProps | null;
 };
 /** @internal */
@@ -328,16 +323,17 @@ export type InjectNodeProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > = BaseInjectProps & {
   query?: (
-    options: NonNullable<NonNullable<InjectNodeProps>> &
-      BasePluginContext<C> & { nodeProps: GetInjectNodePropsOptions }
+    options: BasePluginContext<C> & {
+      nodeKey?: string;
+      nodeProps: GetInjectNodePropsOptions;
+      styleKey?: string;
+    }
   ) => boolean;
-  transformClassName?: (options: TransformOptions<C>) => string | undefined;
   transformNodeValue?: (options: TransformOptions<C>) => unknown;
   /** Pure render transform. React hooks are not supported. */
   transformProps?: (
     options: TransformOptions<C> & { props: GetInjectNodePropsReturnType }
   ) => UnknownObject | undefined;
-  transformStyle?: (options: TransformOptions<C>) => object;
 };
 
 type BaseRenderNodeProps<
@@ -352,7 +348,7 @@ type BaseRenderNodeProps<
   style?: object;
 };
 
-export type LeafStaticProps<
+type LeafStaticProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > =
   | ((
@@ -360,7 +356,7 @@ export type LeafStaticProps<
     ) => UnknownObject | undefined)
   | UnknownObject;
 
-export type NodeStaticProps<
+type NodeStaticProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > =
   | ((
@@ -1724,7 +1720,7 @@ export type ConfiguredBasePlugin<
 
 export type BasePlugins = AnyBasePlugin[];
 
-export type TextStaticProps<
+type TextStaticProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > =
   | ((

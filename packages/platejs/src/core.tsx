@@ -89,15 +89,12 @@ export type {
   HtmlPrepareDiagnosticInput,
   HtmlWrapperSpec,
   InjectNodeProps,
-  LeafStaticProps,
-  NodeStaticProps,
   PartialBasePlugin,
   PluginFormatContext,
   PluginFormatModelView,
   PluginFormatRegistry,
   PluginFormatSchemaView,
   PluginShortcutInput,
-  TextStaticProps,
   TransformOptions,
 } from './lib/plugin/BasePlugin';
 export type { HandlerReturnType } from './lib/plugin/HandlerReturnType';

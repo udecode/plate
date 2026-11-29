@@ -62,6 +62,7 @@ import type {
   PluginShortcutInput,
   RenderElementProps,
   RenderLeafProps,
+  RenderTextProps,
   WithAnyName,
 } from '../../lib';
 import type {
@@ -315,12 +316,12 @@ export type InjectNodeProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > = BaseInjectProps & {
   query?: (
-    context: NonNullable<InjectNodeProps<C>> &
-      PluginContext<C> & {
-        nodeProps: GetInjectNodePropsOptions;
-      }
+    context: PluginContext<C> & {
+      nodeKey?: string;
+      nodeProps: GetInjectNodePropsOptions;
+      styleKey?: string;
+    }
   ) => boolean;
-  transformClassName?: (context: TransformOptions<C>) => string | undefined;
   transformNodeValue?: (context: TransformOptions<C>) => unknown;
   /** Pure render transform. React hooks are not supported. */
   transformProps?: (
@@ -328,13 +329,20 @@ export type InjectNodeProps<
       props: GetInjectNodePropsReturnType;
     }
   ) => UnknownObject | undefined;
-  transformStyle?: (context: TransformOptions<C>) => React.CSSProperties;
 };
 
-type MarkNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> =
+type LeafMarkNodeProps<
+  C extends AnyBasePluginDefinition = BasePluginDefinition,
+> =
   | ((
       props: EditorNodeProps<C> & RenderLeafProps<Text, Text>
     ) => UnknownObject | undefined)
+  | UnknownObject;
+
+type TextMarkNodeProps<
+  C extends AnyBasePluginDefinition = BasePluginDefinition,
+> =
+  | ((props: EditorNodeProps<C> & RenderTextProps) => UnknownObject | undefined)
   | UnknownObject;
 
 /** Static attributes or a pure per-node callback. React hooks are not supported. */
@@ -457,16 +465,16 @@ type ReactRenderFields<C extends AnyBasePluginDefinition> = {
   attributes?: NodeAttributes<WithAnyName<C>>;
   mark?:
     | Readonly<{
-        leafAttributes?: MarkNodeProps<WithAnyName<C>>;
+        leafAttributes?: LeafMarkNodeProps<WithAnyName<C>>;
         leafComponent?: never;
         placement?: 'leaf';
-        textAttributes?: MarkNodeProps<WithAnyName<C>>;
+        textAttributes?: TextMarkNodeProps<WithAnyName<C>>;
       }>
     | Readonly<{
-        leafAttributes?: MarkNodeProps<WithAnyName<C>>;
+        leafAttributes?: LeafMarkNodeProps<WithAnyName<C>>;
         leafComponent?: NodeComponent;
         placement: 'text';
-        textAttributes?: MarkNodeProps<WithAnyName<C>>;
+        textAttributes?: TextMarkNodeProps<WithAnyName<C>>;
       }>;
   /**
    * Mounts one hook host per enabled plugin and view. Use React hooks here to

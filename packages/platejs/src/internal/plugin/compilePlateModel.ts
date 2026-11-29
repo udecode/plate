@@ -302,16 +302,9 @@ type ResolvedPluginTargetBinding = Readonly<{
 
 const compileResolvedPluginTargetBinding = (
   editor: Editor,
-  plugin: Pick<AnyBasePlugin, 'name' | 'targetPlugins'>
+  plugin: Pick<AnyBasePlugin, 'name' | 'targetPlugins'>,
+  publication?: PlateModelPublication
 ): ResolvedPluginTargetBinding => {
-  const owner = getPlateRuntimeOwner(editor);
-  let editorBindings = resolvedTargetBindings.get(owner);
-
-  if (!editorBindings) {
-    editorBindings = new WeakMap();
-    resolvedTargetBindings.set(owner, editorBindings);
-  }
-
   const installed = new Map(
     getCompiledPlatePluginList(editor).map((candidate) => [
       candidate.name,
@@ -369,14 +362,22 @@ const compileResolvedPluginTargetBinding = (
       plugins.map(
         (targetPlugin, index) =>
           getCandidateApplicationElementType(editor, targetPlugin) ??
-          getPlateModelPublication(editor)?.model.byName[targetPlugin.name]
-            ?.elementType ??
+          publication?.model.byName[targetPlugin.name]?.elementType ??
           authoredTypes[index]
       )
     ),
   });
 
-  editorBindings.set(plugin, binding);
+  if (publication) {
+    let publicationBindings = resolvedTargetBindings.get(publication);
+
+    if (!publicationBindings) {
+      publicationBindings = new WeakMap();
+      resolvedTargetBindings.set(publication, publicationBindings);
+    }
+
+    publicationBindings.set(plugin, binding);
+  }
 
   return binding;
 };
@@ -386,11 +387,14 @@ export const getResolvedPluginTargetBinding = (
   editor: Editor,
   plugin: Pick<AnyBasePlugin, 'name' | 'targetPlugins'>
 ): ResolvedPluginTargetBinding => {
-  const cached = resolvedTargetBindings
-    .get(getPlateRuntimeOwner(editor))
-    ?.get(plugin);
+  const publication = getPlateModelPublication(editor);
+  const cached = publication
+    ? resolvedTargetBindings.get(publication)?.get(plugin)
+    : undefined;
 
-  return cached ?? compileResolvedPluginTargetBinding(editor, plugin);
+  return (
+    cached ?? compileResolvedPluginTargetBinding(editor, plugin, publication)
+  );
 };
 
 const resolveReference = <const TPlugin extends PluginReference | string>(

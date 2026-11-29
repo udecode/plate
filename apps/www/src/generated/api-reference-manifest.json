@@ -455,7 +455,7 @@
           "kind": "type",
           "name": "BaseInjectProps",
           "runtime": false,
-          "signature": "type BaseInjectProps = {\n  /**\n   * Object whose keys are node values and values are classNames which will be\n   * extended.\n   */\n  classNames?: Record<string, string>;\n  /** Node key to map to the styles. */\n  nodeKey?: string;\n  /**\n   * Style key to override.\n   *\n   * @default nodeKey\n   */\n  styleKey?: string;\n  /**\n   * Text this injection runs on. `'nodeKey'` runs it, `query` and transforms\n   * included, only on text whose node key value is not null or undefined, and\n   * on every text when no node key resolves. `'all'` runs it on every text and\n   * overrides an inherited `'nodeKey'`. Elements are unaffected.\n   *\n   * @default 'all'\n   */\n  textScope?: 'all' | 'nodeKey';\n};",
+          "signature": "type BaseInjectProps = {\n  /** Node key to read from the rendered element or text node. */\n  nodeKey?: string;\n  /** CSS style property to set from the resolved node value. */\n  styleKey?: string;\n  /**\n   * Text this injection runs on. `'nodeKey'` runs it, `query` and transforms\n   * included, only on text whose node key value is not null or undefined, and\n   * on every text when no node key resolves. `'all'` runs it on every text and\n   * overrides an inherited `'nodeKey'`. Elements are unaffected.\n   *\n   * @default 'all'\n   */\n  textScope?: 'all' | 'nodeKey';\n};",
           "source": null,
           "typeParameters": []
         },
@@ -4371,12 +4371,12 @@
         },
         "platejs:getInjectMatch": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create a node predicate matching a plugin's `targetPlugins` and `inject`\nnode-kind filters (`isBlock`, `isElement`, `isLeaf`).",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "getInjectMatch",
           "runtime": true,
-          "signature": "getInjectMatch: (editor: Editor, plugin: Pick<AnyBasePlugin, 'inject' | 'name' | 'targetPlugins'>) => (node: Node$1, path?: Path) => boolean",
+          "signature": "getInjectMatch: (editor: Editor, plugin: InjectMatchPlugin) => (node: Node$1) => boolean",
           "source": null,
           "typeParameters": []
         },
@@ -4410,17 +4410,6 @@
           "name": "getLinkHref",
           "runtime": true,
           "signature": "getLinkHref: (url: string, { allowedSchemes }?: Readonly<{\n  allowedSchemes?: readonly string[];\n}>) => string | undefined",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:getPluginNodeClass": {
-          "aliases": [],
-          "documentation": "Return the CSS class used to mark Plate plugin-rendered nodes in HTML.",
-          "entrypoint": "platejs",
-          "kind": "function",
-          "name": "getPluginNodeClass",
-          "runtime": true,
-          "signature": "declare function getPluginNodeClass(type: string): string;\ndeclare function getPluginNodeClass(type?: string): string | undefined;",
           "source": null,
           "typeParameters": []
         },
@@ -4934,7 +4923,7 @@
           "kind": "type",
           "name": "InjectNodeProps",
           "runtime": false,
-          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (options: NonNullable<NonNullable<InjectNodeProps>> & BasePluginContext<C> & {\n    nodeProps: GetInjectNodePropsOptions;\n  }) => boolean;\n  transformClassName?: (options: TransformOptions<C>) => string | undefined;\n  transformNodeValue?: (options: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (options: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => UnknownObject | undefined;\n  transformStyle?: (options: TransformOptions<C>) => object;\n};",
+          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (options: BasePluginContext<C> & {\n    nodeKey?: string;\n    nodeProps: GetInjectNodePropsOptions;\n    styleKey?: string;\n  }) => boolean;\n  transformNodeValue?: (options: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (options: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => UnknownObject | undefined;\n};",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -5269,19 +5258,6 @@
           "signature": "type LeafPosition = Readonly<{\n  end: number;\n  isFirst?: true;\n  isLast?: true;\n  start: number;\n}>;",
           "source": null,
           "typeParameters": []
-        },
-        "platejs:LeafStaticProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "LeafStaticProps",
-          "runtime": false,
-          "signature": "type LeafStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = BasePluginDefinition"
-          ]
         },
         "platejs:LineHeightDefinition": {
           "aliases": [],
@@ -6283,19 +6259,6 @@
           "typeParameters": [
             "T extends Node = Node",
             "TType extends NodeTypeSelector | undefined = NodeTypeSelector | undefined"
-          ]
-        },
-        "platejs:NodeStaticProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "NodeStaticProps",
-          "runtime": false,
-          "signature": "type NodeStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderElementProps & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
         "platejs:NodeTarget": {
@@ -9358,19 +9321,6 @@
           "signature": "type TextSelection = Range & Readonly<{\n  /** Side of the focus point that survives edits at the same position. */\n  affinity?: SelectionAssociation;\n  kind: 'text';\n  /** Explicit properties for the next insertion at this collapsed selection. */\n  marks?: Readonly<Record<string, unknown>>;\n}>;",
           "source": null,
           "typeParameters": []
-        },
-        "platejs:TextStaticProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "TextStaticProps",
-          "runtime": false,
-          "signature": "type TextStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderTextProps) => UnknownObject | undefined) | UnknownObject;",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = BasePluginDefinition"
-          ]
         },
         "platejs:TextSubstitutionInputRuleConfig": {
           "aliases": [],
@@ -16901,7 +16851,7 @@
           "kind": "type",
           "name": "BaseInjectProps",
           "runtime": false,
-          "signature": "type BaseInjectProps = {\n  /**\n   * Object whose keys are node values and values are classNames which will be\n   * extended.\n   */\n  classNames?: Record<string, string>;\n  /** Node key to map to the styles. */\n  nodeKey?: string;\n  /**\n   * Style key to override.\n   *\n   * @default nodeKey\n   */\n  styleKey?: string;\n  /**\n   * Text this injection runs on. `'nodeKey'` runs it, `query` and transforms\n   * included, only on text whose node key value is not null or undefined, and\n   * on every text when no node key resolves. `'all'` runs it on every text and\n   * overrides an inherited `'nodeKey'`. Elements are unaffected.\n   *\n   * @default 'all'\n   */\n  textScope?: 'all' | 'nodeKey';\n};",
+          "signature": "type BaseInjectProps = {\n  /** Node key to read from the rendered element or text node. */\n  nodeKey?: string;\n  /** CSS style property to set from the resolved node value. */\n  styleKey?: string;\n  /**\n   * Text this injection runs on. `'nodeKey'` runs it, `query` and transforms\n   * included, only on text whose node key value is not null or undefined, and\n   * on every text when no node key resolves. `'all'` runs it on every text and\n   * overrides an inherited `'nodeKey'`. Elements are unaffected.\n   *\n   * @default 'all'\n   */\n  textScope?: 'all' | 'nodeKey';\n};",
           "source": null,
           "typeParameters": []
         },
@@ -19302,20 +19252,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:EditorHTMLProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorHTMLProps",
-          "runtime": false,
-          "signature": "type EditorHTMLProps<C extends AnyBasePluginDefinition = never, T extends React$1.ComponentType<ElementRenderProps> | keyof HTMLElementTagNameMap = 'div'> = EditorNodeProps<C> & {\n  /** HTML attributes to pass to the underlying HTML element */\n  attributes: React$1.PropsWithoutRef<T extends React$1.ComponentType<ElementRenderProps> ? React$1.ComponentProps<T> : T extends keyof HTMLElementTagNameMap ? React$1.JSX.IntrinsicElements[T] : never>;\n  as?: T;\n  /** Class to be merged with `attributes.className` */\n  className?: string;\n  /** Style to be merged with `attributes.style` */\n  style?: React$1.CSSProperties;\n};",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = never",
-            "T extends React$1.ComponentType<ElementRenderProps> | keyof HTMLElementTagNameMap = 'div'"
-          ]
-        },
         "platejs/react:EditorInstalledApiGroups": {
           "aliases": [],
           "documentation": "",
@@ -19543,19 +19479,6 @@
           "typeParameters": [
             "T extends Node",
             "TType extends NodeTypeSelector | undefined = NodeTypeSelector | undefined"
-          ]
-        },
-        "platejs/react:EditorNodeProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorNodeProps",
-          "runtime": false,
-          "signature": "type EditorNodeProps<C extends AnyBasePluginDefinition = never> = NodeContext<NoInfer<C>> & {\n  /**\n   * Optional ref to be merged with `attributes.ref`\n   *\n   * @default undefined\n   */\n  ref?: any;\n};",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = never"
           ]
         },
         "platejs/react:EditorNodesOptions": {
@@ -21609,12 +21532,12 @@
         },
         "platejs/react:getInjectMatch": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create a node predicate matching a plugin's `targetPlugins` and `inject`\nnode-kind filters (`isBlock`, `isElement`, `isLeaf`).",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "getInjectMatch",
           "runtime": true,
-          "signature": "getInjectMatch: (editor: Editor, plugin: Pick<AnyBasePlugin, 'inject' | 'name' | 'targetPlugins'>) => (node: Node$1, path?: Path) => boolean",
+          "signature": "getInjectMatch: (editor: Editor, plugin: InjectMatchPlugin) => (node: Node$1) => boolean",
           "source": null,
           "typeParameters": []
         },
@@ -21648,17 +21571,6 @@
           "name": "getLinkHref",
           "runtime": true,
           "signature": "getLinkHref: (url: string, { allowedSchemes }?: Readonly<{\n  allowedSchemes?: readonly string[];\n}>) => string | undefined",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:getPluginNodeClass": {
-          "aliases": [],
-          "documentation": "Return the CSS class used to mark Plate plugin-rendered nodes in HTML.",
-          "entrypoint": "platejs/react",
-          "kind": "function",
-          "name": "getPluginNodeClass",
-          "runtime": true,
-          "signature": "declare function getPluginNodeClass(type: string): string;\ndeclare function getPluginNodeClass(type?: string): string | undefined;",
           "source": null,
           "typeParameters": []
         },
@@ -22216,7 +22128,7 @@
           "kind": "type",
           "name": "InjectNodeProps",
           "runtime": false,
-          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (context: NonNullable<InjectNodeProps<C>> & PluginContext<C> & {\n    nodeProps: GetInjectNodePropsOptions;\n  }) => boolean;\n  transformClassName?: (context: TransformOptions<C>) => string | undefined;\n  transformNodeValue?: (context: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (context: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => UnknownObject | undefined;\n  transformStyle?: (context: TransformOptions<C>) => React$1.CSSProperties;\n};",
+          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (context: PluginContext<C> & {\n    nodeKey?: string;\n    nodeProps: GetInjectNodePropsOptions;\n    styleKey?: string;\n  }) => boolean;\n  transformNodeValue?: (context: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (context: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => UnknownObject | undefined;\n};",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -22584,19 +22496,6 @@
           "signature": "type LeafPosition = Readonly<{\n  end: number;\n  isFirst?: true;\n  isLast?: true;\n  start: number;\n}>;",
           "source": null,
           "typeParameters": []
-        },
-        "platejs/react:LeafStaticProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "LeafStaticProps",
-          "runtime": false,
-          "signature": "type LeafStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = BasePluginDefinition"
-          ]
         },
         "platejs/react:LineHeightDefinition": {
           "aliases": [],
@@ -23734,19 +23633,6 @@
           "typeParameters": [
             "T extends Node = Node",
             "TType extends NodeTypeSelector | undefined = NodeTypeSelector | undefined"
-          ]
-        },
-        "platejs/react:NodeStaticProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "NodeStaticProps",
-          "runtime": false,
-          "signature": "type NodeStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderElementProps & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
         "platejs/react:NodeTarget": {
@@ -27216,19 +27102,6 @@
           "signature": "type TextSelection = Range & Readonly<{\n  /** Side of the focus point that survives edits at the same position. */\n  affinity?: SelectionAssociation;\n  kind: 'text';\n  /** Explicit properties for the next insertion at this collapsed selection. */\n  marks?: Readonly<Record<string, unknown>>;\n}>;",
           "source": null,
           "typeParameters": []
-        },
-        "platejs/react:TextStaticProps": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "TextStaticProps",
-          "runtime": false,
-          "signature": "type TextStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderTextProps) => UnknownObject | undefined) | UnknownObject;",
-          "source": null,
-          "typeParameters": [
-            "C extends AnyBasePluginDefinition = BasePluginDefinition"
-          ]
         },
         "platejs/react:TextSubstitutionInputRuleConfig": {
           "aliases": [],

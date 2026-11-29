@@ -197,30 +197,20 @@ handler 使用 `keyDownCapture` 等名称。
 </APIItem>
 
 <APIItem name="inject" type="object">
-定义插件如何向其他插件或编辑器注入功能。
+定义插件如何向匹配的节点注入属性。需要限定目标元素时，使用顶层的 `targetPlugins` 字段。
 
 <APISubList>
-<APISubListItem parent="inject" name="nodeProps" type="Record<string, any>" optional>
-Plate 用于向任何节点组件注入 props 的属性。带 transform 或 node key 为 `text`
-的 text 注入会在每个 text 上运行，因此在任何 text 中输入都会重新渲染它。设置
-`textScope: 'nodeKey'` 可让该注入只在 node key 的值不为 null 或 undefined 的 text
-上运行，`AuthoredPlugin` 即是如此。扩展此类 plugin 并绘制其他 text 的 plugin
-应设置 `textScope: 'all'`。
+<APISubListItem parent="inject" name="nodeProps" type="InjectNodeProps<D>" optional>
+按编译后的插件顺序，向匹配的 element、text 或 leaf 节点注入 DOM 属性。query 和 transform 都是纯同步函数，不能调用 React hook。
+
+- `nodeKey`：从 element 或 text 节点读取的属性名（声明 schema 属性时默认使用该编译后的属性键）。
+- `styleKey`：显式指定的 CSS 样式键，仅在显式设置且解析值已定义时写入内联 `style`。
+- `query`：纯判断函数，接收插件上下文、`nodeKey`、`styleKey` 和 `nodeProps`。
+- `transformNodeValue`：在写入 `styleKey` 或传入 `transformProps` 之前转换节点属性值。
+- `transformProps`：返回要合并到节点 `attributes` 中的额外 DOM 属性（`className` 拼接，`style` 浅合并），并同时接收累积的 `attributes` 与当前插件的 `props`。
+- `textScope`：带 transform 或 node key 为 `text` 的 text 注入会在每个 text 上运行，输入时会触发重渲染。设置 `textScope: 'nodeKey'` 可仅在 `nodeKey` 值已定义的 text 上运行（如 `AuthoredPlugin`）；扩展该类插件并绘制其他 text 时可设置 `textScope: 'all'`。
 </APISubListItem>
 
-<APISubListItem parent="inject" name="excludePlugins" type="readonly (PluginReference | string)[]" optional>
-  排除节点属性注入的插件 descriptor 或动态 name 数组。
-</APISubListItem>
-
-<APISubListItem
-  parent="inject"
-  name="excludeBelowPlugins"
-  type="readonly (PluginReference | string)[]"
-  optional
->
-  插件 descriptor 或动态 name 数组。对于由这些插件拥有的元素后代节点，
-  将排除节点属性注入。
-</APISubListItem>
 <APISubListItem parent="inject" name="isBlock" type="boolean" optional>
   如果为 true，仅匹配块级元素。用于限制属性注入到块级节点。
 </APISubListItem>
@@ -230,9 +220,6 @@ Plate 用于向任何节点组件注入 props 的属性。带 transform 或 node
 </APISubListItem>
 <APISubListItem parent="inject" name="isLeaf" type="boolean" optional>
 如果为 true，仅匹配 leaf 节点。用于限制属性注入到 leaf 节点。
-</APISubListItem>
-<APISubListItem parent="inject" name="maxLevel" type="number" optional>
-节点属性注入的最大嵌套层级。超过此层级的节点不会接收注入的 props。
 </APISubListItem>
 </APISubList>
 </APIItem>
@@ -410,16 +397,20 @@ const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
 ```
 
 attribute 仅支持 `className`、`placeholder`、`style`，以及 primitive
-`aria-*` 或 `data-*` 值；ref 和 event handler 会被拒绝。Plate 按 compiled
-plugin order 合并 source，随 mounted view 清理，并把 publication 与 per-key
+`aria-*` 或 `data-*` 值；编辑器保留宿主属性（`data-editor-node`、
+`data-editor-node-key`、`data-editor-path`、`data-editor-void`、
+`data-editor-inline`）、ref 和 event handler 会被拒绝。Plate 按 compiled
+plugin order 合并 source，随 mounted view 清理，在只读视图且启用
+`editOnly.render` 时跳过挂载该 hook host，并把 publication 与 per-key
 subscription 保持为私有实现。inline text range 使用 `decorate`，结构使用
 component 或 slot。
 </APISubListItem>
 <APISubListItem parent="render" name="mark" type="object" optional>
 控制 schema mark 的主 `component` 渲染位置。`placement: 'leaf'` 包裹每个 active leaf，
 也是默认值。`placement: 'text'` 只包裹一次 text node，并允许使用 `leafComponent`
-作为第二个 active-leaf renderer。`leafAttributes` 和 `textAttributes` 为对应 host
-添加可信 attribute。
+作为第二个 active-leaf renderer。`leafAttributes` 和 `textAttributes` 按插件顺序把
+`className` 与 `style` 合并到对应 host，接收插件上下文与累积的 `attributes`，对除
+`undefined`、`null`、`false` 之外的所有值（包括 `0`）生效，并遵循 `editOnly.render`。
 </APISubListItem>
 </APISubList>
 </APIItem>
@@ -587,15 +578,18 @@ component 或 slot。
 
 ```ts
 type EditOnlyConfig = {
-  render?: boolean; // 默认: true
-  on?: boolean; // 默认: true
   inject?: boolean; // 默认: true
+  on?: boolean; // 默认: true
+  render?: boolean; // 默认: true
+  slots?: boolean; // 默认: true
 };
 ```
 
 当设置为 `true`（布尔值）时：
 
-- `render`、`on` 和 `inject.nodeProps` 仅在编辑器非只读时激活
+- `render`、`slots`、`on` 和 `inject.nodeProps` 仅在编辑器非只读时激活
+
+当 `editOnly.render` 在只读视图或静态渲染中抑制某个元素插件时，Plate 会渲染中性回退宿主（块级元素为 `div`，行内元素为 `span`），并保留 `children`、声明的命名 `contentRoots` 以及非 `editOnly` 的 wrapper slot。
 
 当设置为对象时：
 

@@ -18,11 +18,8 @@ import {
   isBoardSize,
 } from '../../../features/board/lib/boardShape.internal';
 import { boardTypesOf } from '../../../features/board/lib/boardTypes.internal';
-import {
-  type BasePluginInput,
-  type Editor,
-  getPluginNodeClass,
-} from '../../../lib';
+import { getPluginNodeClass } from '../../../internal/plugin/pluginNodeClass.internal';
+import type { BasePluginInput, Editor } from '../../../lib';
 import { EditorStatic } from '../../../static';
 import { loadStaticRenderer } from '../../../static/internal/loadStaticRenderer';
 import { getStaticRootView } from '../../../static/internal/staticDocumentView';

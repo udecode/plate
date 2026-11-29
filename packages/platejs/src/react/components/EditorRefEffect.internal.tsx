@@ -1,7 +1,9 @@
 import React from 'react';
 
+import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { useEditorContext } from '../internal/plite-components';
 import { usePublishPlateRenderedAttributes } from '../internal/rendered-attributes';
+import { useEditorReadOnly } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { useEditor } from '../stores';
@@ -53,9 +55,12 @@ export function ViewElementAttributesEffect({
   plugin: AnyResolvedPlugin;
   sourceOrder: number;
 }) {
+  const readOnly = useEditorReadOnly();
   const { useViewElementAttributes } = plugin.render;
 
-  if (!useViewElementAttributes) return null;
+  if (!useViewElementAttributes || isEditOnly(readOnly, plugin, 'render')) {
+    return null;
+  }
 
   return (
     <ViewElementAttributesHookProgram

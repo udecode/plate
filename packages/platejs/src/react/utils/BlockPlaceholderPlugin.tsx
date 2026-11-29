@@ -7,7 +7,7 @@ import { PLUGINS } from '../../utils';
 import type { Editor } from '../editor/Editor';
 import { PlateEditorPlaceholderContext } from '../internal/plate-context';
 import type { PliteReactEditor } from '../internal/plite-types';
-import { useEditorFocused, useEditorReadOnly } from '../plite-react';
+import { useEditorFocused } from '../plite-react';
 import { definePlugin } from '../plugin/definePlugin';
 import { usePluginStore } from '../stores';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
@@ -55,11 +55,9 @@ const getBlockPlaceholderTarget = (
     composing: boolean;
     focused: boolean;
     hasEditorPlaceholder: boolean;
-    readOnly: boolean;
   }>
 ): BlockPlaceholderTarget | null => {
   if (
-    view.readOnly ||
     view.composing ||
     !view.focused ||
     !viewEditor.read.selection() ||
@@ -139,7 +137,6 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
         ),
         focused: useEditorFocused(),
         hasEditorPlaceholder: React.use(PlateEditorPlaceholderContext),
-        readOnly: useEditorReadOnly(),
       };
       const target = useEditorSelector(
         viewEditor,

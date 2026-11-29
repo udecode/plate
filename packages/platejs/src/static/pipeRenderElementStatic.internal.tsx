@@ -14,14 +14,7 @@ import {
 } from './pluginRenderElementStatic.internal';
 import { getRenderNodeStaticProps } from './utils/getRenderNodeStaticProps.internal';
 
-export const pipeRenderElementStatic = (
-  editor: Editor,
-  {
-    renderElement: renderElementProp,
-  }: {
-    renderElement?: PliteRenderElement;
-  } = {}
-): PliteRenderElement =>
+export const pipeRenderElementStatic = (editor: Editor): PliteRenderElement =>
   function render(props) {
     const plugin = getCompiledPlatePluginByType(
       editor,
@@ -33,10 +26,6 @@ export const pipeRenderElementStatic = (
 
     if (plugin && binding?.kind === 'element') {
       return pluginRenderElementStatic(editor, plugin)(props);
-    }
-
-    if (renderElementProp) {
-      return renderElementProp(props);
     }
 
     const ctxProps = getRenderNodeStaticProps({

@@ -1,5 +1,3 @@
-import type React from 'react';
-
 import {
   type Descendant,
   ElementApi,
@@ -943,7 +941,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
   inject: {
     nodeProps: {
       transformProps: (context) => {
-        const { attributes, editor, element } = context;
+        const { editor, element } = context;
 
         if (!element) return undefined;
 
@@ -952,11 +950,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         if (!key) return undefined;
 
         return {
-          ref: getTableSelectionCellRef(
-            editor,
-            key,
-            attributes?.ref as React.Ref<HTMLElement> | undefined
-          ),
+          ref: getTableSelectionCellRef(editor, key),
         };
       },
     },

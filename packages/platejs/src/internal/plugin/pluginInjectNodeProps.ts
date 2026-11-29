@@ -1,4 +1,4 @@
-import type { Element, Path, Text } from '../../facade';
+import type { Element, Text } from '../../facade';
 import type { Editor } from '../../lib/editor';
 import type {
   GetInjectNodePropsOptions,
@@ -6,7 +6,6 @@ import type {
 } from '../../lib/plugin';
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
 import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
-import { getInjectMatch } from '../../lib/utils/getInjectMatch';
 import { isDefined } from '../../lib/utils/isDefined';
 import { failInvariant } from '../failInvariant';
 import {
@@ -14,6 +13,7 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from './compilePlateModel';
+import { matchesPluginInject } from './matchesPluginInject.internal';
 
 type InjectPlugin = Pick<AnyBasePlugin, 'inject' | 'name'>;
 
@@ -51,12 +51,9 @@ const getTextInjectionReach = (
   const nodeKey = getInjectNodeKey(editor, plugin);
   const scopeKey = getTextScopeKey(plugin, nodeKey);
   const hasQuery = typeof injectNodeProps.query === 'function';
-  const hasTransform = [
-    injectNodeProps.transformClassName,
-    injectNodeProps.transformNodeValue,
-    injectNodeProps.transformProps,
-    injectNodeProps.transformStyle,
-  ].some((transform) => typeof transform === 'function');
+  const hasTransform =
+    typeof injectNodeProps.transformNodeValue === 'function' ||
+    typeof injectNodeProps.transformProps === 'function';
 
   if (scopeKey && (hasQuery || hasTransform)) return { key: scopeKey };
   if (hasTransform || nodeKey === 'text') return 'all';
@@ -83,29 +80,16 @@ export const createTextInjectionMatcher = (editor: Editor) => {
 export const pluginInjectNodeProps = (
   editor: Editor,
   plugin: Pick<AnyBasePlugin, 'inject' | 'name' | 'targetPlugins'>,
-  nodeProps: GetInjectNodePropsOptions,
-  getElementPath: (node: Element | Text) => Path | undefined
+  nodeProps: GetInjectNodePropsOptions
 ): GetInjectNodePropsReturnType | undefined => {
-  const {
-    inject: { excludeBelowPlugins, maxLevel, nodeProps: injectNodeProps },
-  } = plugin;
-
+  const injectNodeProps = plugin.inject.nodeProps;
   const { element, text } = nodeProps;
-
   const node = element ?? text;
 
-  if (!node) return undefined;
-  if (!injectNodeProps) return undefined;
+  if (!node || !injectNodeProps) return undefined;
 
-  const {
-    classNames,
-    query,
-    styleKey: configuredStyleKey,
-    transformClassName,
-    transformNodeValue,
-    transformProps,
-    transformStyle,
-  } = injectNodeProps;
+  const { query, styleKey, transformNodeValue, transformProps } =
+    injectNodeProps;
   const nodeKey = getInjectNodeKey(editor, plugin);
   const textScopeKey = getTextScopeKey(plugin, nodeKey);
 
@@ -113,44 +97,34 @@ export const pluginInjectNodeProps = (
     return undefined;
   }
 
-  const styleKey = configuredStyleKey ?? nodeKey;
+  if (!matchesPluginInject(editor, plugin, node)) return undefined;
 
-  const injectMatch = getInjectMatch(editor, plugin);
-  const shouldResolvePathForMatch = !!(excludeBelowPlugins || maxLevel);
   const nodeValue = getNodeProp(node, nodeKey);
   const editorPluginContext = createPluginContext(editor, plugin.name);
+
+  if (typeof query === 'function') {
+    const queryResult = Reflect.apply(query, undefined, [
+      {
+        ...editorPluginContext,
+        nodeKey,
+        nodeProps,
+        styleKey,
+      },
+    ]);
+
+    if (!queryResult) return undefined;
+  }
+
+  if (typeof transformProps !== 'function' && !isDefined(nodeValue)) {
+    return undefined;
+  }
+
   const getTransformOptions = (value?: unknown) => ({
     ...nodeProps,
     ...editorPluginContext,
     nodeValue,
     value,
   });
-
-  const path = shouldResolvePathForMatch ? getElementPath(node) : undefined;
-
-  if (shouldResolvePathForMatch && !path) return undefined;
-
-  if (!injectMatch(node, path)) return undefined;
-
-  const queryResult =
-    typeof query === 'function'
-      ? Reflect.apply(query, undefined, [
-          {
-            classNames,
-            ...editorPluginContext,
-            nodeKey,
-            nodeProps,
-            styleKey,
-          },
-        ])
-      : undefined;
-
-  if (typeof query === 'function' && !queryResult) return undefined;
-
-  // early return if there is no reason to inject props
-  if (typeof transformProps !== 'function' && !isDefined(nodeValue)) {
-    return undefined;
-  }
 
   const value =
     typeof transformNodeValue === 'function'
@@ -162,27 +136,12 @@ export const pluginInjectNodeProps = (
 
   let newProps: GetInjectNodePropsReturnType = {};
   const nodeValueKey = getNodePropClassValue(nodeValue);
-  const valueKey = getNodePropClassValue(value);
 
   if (element && nodeKey && nodeValueKey) {
     newProps.className = `editor-${nodeKey}-${nodeValueKey}`;
   }
-  if (
-    (nodeValueKey && classNames?.[nodeValueKey]) ||
-    typeof transformClassName === 'function'
-  ) {
-    newProps.className =
-      typeof transformClassName === 'function'
-        ? Reflect.apply(transformClassName, undefined, [transformOptions])
-        : valueKey
-          ? classNames?.[valueKey]
-          : undefined;
-  }
-  if (styleKey) {
-    newProps.style =
-      typeof transformStyle === 'function'
-        ? Reflect.apply(transformStyle, undefined, [transformOptions])
-        : { [styleKey]: value };
+  if (styleKey && isDefined(value)) {
+    newProps.style = { [styleKey]: value };
   }
   if (typeof transformProps === 'function') {
     newProps =

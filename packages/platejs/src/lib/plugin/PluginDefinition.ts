@@ -192,18 +192,9 @@ type PluginAuthorSchemaField<C extends AnyBasePluginDefinition> = [
   : Readonly<{ schema: PluginAuthorSchemaView<C> }>;
 
 export type BaseInjectProps = {
-  /**
-   * Object whose keys are node values and values are classNames which will be
-   * extended.
-   */
-  classNames?: Record<string, string>;
-  /** Node key to map to the styles. */
+  /** Node key to read from the rendered element or text node. */
   nodeKey?: string;
-  /**
-   * Style key to override.
-   *
-   * @default nodeKey
-   */
+  /** CSS style property to set from the resolved node value. */
   styleKey?: string;
   /**
    * Text this injection runs on. `'nodeKey'` runs it, `query` and transforms
@@ -226,18 +217,12 @@ export type PluginBase<
   /** Plugins that must be installed before this plugin. */
   dependencies: InferDependencies<C>;
   inject: Nullable<{
-    /** Plugins whose element children are excluded. */
-    excludeBelowPlugins?: ReadonlyArray<PluginReference | string>;
-    /** Plugins whose elements are excluded. */
-    excludePlugins?: ReadonlyArray<PluginReference | string>;
     /** Whether to filter blocks */
     isBlock?: boolean;
     /** Whether to filter elements */
     isElement?: boolean;
     /** Whether to filter leaves */
     isLeaf?: boolean;
-    /** Filter nodes with path above this level. */
-    maxLevel?: number;
   }>;
   /** Initial value used to create this plugin's editor-local store. */
   initialState: InferPluginStoreState<C>;
@@ -304,7 +289,7 @@ export type PluginBase<
    *
    * - If `true` (boolean):
    *
-   *   - `render`, `on`, and `inject.nodeProps` are active only when the
+   *   - `render`, `on`, `inject.nodeProps`, and `slots` are active only when the
    *       editor is NOT read-only.
    * - If an object ({@link EditOnlyConfig}): Allows fine-grained control:
    *
@@ -314,6 +299,8 @@ export type PluginBase<
    *       always be active.
    *   - `inject` (for `inject.nodeProps`): Edit-only by default (true if not
    *       specified). Set to `false` to always be active.
+   *   - `slots`: Edit-only by default (true if not specified). Set to `false` to
+   *       always be active.
    */
   editOnly?: EditOnlyConfig | boolean;
   /**

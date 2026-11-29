@@ -1,4 +1,3 @@
-import { clsx } from 'clsx';
 import React from 'react';
 
 import { failInvariant } from '../internal/failInvariant';
@@ -8,6 +7,10 @@ import {
   getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../internal/plugin/isEditOnlyDisabled';
+import {
+  isMarkActive,
+  mergeNodeAttributes,
+} from '../internal/plugin/mergeNodeAttributes.internal';
 import type {
   AnyBasePlugin,
   AnyBasePluginPortal,
@@ -15,6 +18,7 @@ import type {
   Editor,
   StaticRenderLeafProps as RenderLeafProps,
 } from '../lib';
+import { createPluginContext } from '../lib/plugin/createPluginContext.internal';
 import { EditorLeaf } from './components';
 import { getStaticMarkComponent } from './internal/staticPresentation';
 import { getRenderNodeStaticProps } from './utils/getRenderNodeStaticProps.internal';
@@ -33,7 +37,7 @@ export const pluginRenderLeafStatic = (
     if (isEditOnly(true, plugin, 'render')) return children;
     const leafKey = getCompiledPlateModelBinding(editor, plugin)?.propertyKey;
 
-    if (leafKey && leaf[leafKey]) {
+    if (leafKey && isMarkActive(leaf, leafKey)) {
       const component = getStaticMarkComponent(editor, plugin, 'leaf');
       const Component =
         component && typeof component !== 'string' ? component : undefined;
@@ -59,10 +63,7 @@ export const pluginRenderLeafStatic = (
     return children;
   };
 
-export const pipeRenderLeafStatic = (
-  editor: Editor,
-  { renderLeaf: renderLeafProp }: { renderLeaf?: PliteRenderLeaf } = {}
-): PliteRenderLeaf => {
+export const pipeRenderLeafStatic = (editor: Editor): PliteRenderLeaf => {
   const renderLeafs: PliteRenderLeaf[] = [];
   const leafPropsEntries: Array<{ key: string; plugin: AnyBasePlugin }> = [];
 
@@ -94,6 +95,7 @@ export const pipeRenderLeafStatic = (
   return function render({ attributes: initialAttributes, ...props }) {
     let attributes = initialAttributes;
     let { children } = props;
+    const leaf = props.leaf as Record<string, unknown>;
 
     renderLeafs.forEach((renderLeaf) => {
       const newChildren = renderLeaf({ ...props, children } as any);
@@ -104,26 +106,28 @@ export const pipeRenderLeafStatic = (
     });
 
     leafPropsEntries.forEach(({ key, plugin }) => {
-      if (props.leaf[key] && !isEditOnly(true, plugin, 'render')) {
-        const leafAttributes = plugin.render.mark?.leafAttributes;
-        const pluginLeafProps =
-          typeof leafAttributes === 'function'
-            ? leafAttributes({ ...props, children } as any)
-            : (leafAttributes ?? {});
+      if (!isMarkActive(leaf, key) || isEditOnly(true, plugin, 'render')) {
+        return;
+      }
 
-        attributes = {
-          ...attributes,
-          ...pluginLeafProps,
-          ...(pluginLeafProps.className && {
-            className: clsx(attributes?.className, pluginLeafProps.className),
-          }),
-        };
+      const leafAttributes = plugin.render.mark?.leafAttributes;
+      const pluginLeafProps =
+        typeof leafAttributes === 'function'
+          ? leafAttributes({
+              ...createPluginContext(editor, plugin),
+              ...props,
+              attributes,
+              children,
+            } as any)
+          : leafAttributes;
+
+      if (pluginLeafProps) {
+        attributes = mergeNodeAttributes(
+          attributes as unknown as Record<string, unknown>,
+          pluginLeafProps as Record<string, unknown>
+        );
       }
     });
-
-    if (renderLeafProp) {
-      return renderLeafProp({ attributes, ...props, children });
-    }
 
     const ctxProps = getRenderNodeStaticProps({
       editor,

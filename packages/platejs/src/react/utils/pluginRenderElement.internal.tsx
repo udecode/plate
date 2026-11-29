@@ -7,6 +7,7 @@ import { getPlateRuntime } from '../../internal/plugin/compilePlateModel';
 import { getDefaultElementTag } from '../../internal/plugin/defaultElementTag';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import type { RenderElementProps } from '../../lib';
+import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRoots.internal';
 import { type EditorNodeProps, EditorElement } from '../components';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
@@ -44,10 +45,9 @@ function ElementContent({
 
   useClaimEditableDOMCommit();
 
-  if (isEditOnly(readOnly, plugin, 'render')) return null;
-
+  const isRenderEditOnly = isEditOnly(readOnly, plugin, 'render');
   const { children: _children } = props;
-  const Component = plugin.component;
+  const Component = isRenderEditOnly ? undefined : plugin.component;
   const Element =
     typeof Component === 'string'
       ? (EditorElement as any)
@@ -74,6 +74,9 @@ function ElementContent({
   getPlateRuntime(editor).pluginCache.slots.wrapNodeChildren.forEach((name) => {
     const wrapperContext = createPluginContext(editor, name);
     const { plugin: innerPlugin } = wrapperContext;
+
+    if (isEditOnly(readOnly, innerPlugin, 'slots')) return;
+
     const renderBelow =
       innerPlugin.slots.wrapNodeChildren ??
       failInvariant('Expected value to be defined');
@@ -81,7 +84,7 @@ function ElementContent({
 
     const wrap = renderBelow({ ...wrapperProps, ...wrapperContext });
 
-    if (wrap && !isEditOnly(readOnly, innerPlugin, 'slots')) {
+    if (wrap) {
       children = wrap({ ...wrapperProps, children });
     }
   });
@@ -92,6 +95,9 @@ function ElementContent({
   let component: React.ReactNode = (
     <Element {...defaultProps} {...nodeProps}>
       {children}
+      {isRenderEditOnly
+        ? renderFallbackContentRoots(editor, nodeProps.element, nodeProps.slots)
+        : null}
 
       <AfterNodeChildren {...defaultProps} {...nodeProps} />
     </Element>
@@ -100,6 +106,9 @@ function ElementContent({
   getPlateRuntime(editor).pluginCache.slots.wrapNode.forEach((name) => {
     const wrapperContext = createPluginContext(editor, name);
     const { plugin: innerPlugin2 } = wrapperContext;
+
+    if (isEditOnly(readOnly, innerPlugin2, 'slots')) return;
+
     const renderAbove =
       innerPlugin2.slots.wrapNode ??
       failInvariant('Expected value to be defined');
@@ -111,7 +120,6 @@ function ElementContent({
 
     if (typeof renderAbove !== 'function') {
       if (renderAbove.match && !renderAbove.match(matchProps)) return;
-      if (isEditOnly(readOnly, innerPlugin2, 'slots')) return;
 
       const wrapperProps = { ...nodeProps, renderPath: _path };
       const InnerComponent = renderAbove.component;
@@ -128,7 +136,7 @@ function ElementContent({
 
     const wrap = renderAbove({ ...wrapperProps, ...wrapperContext });
 
-    if (wrap && !isEditOnly(readOnly, innerPlugin2, 'slots')) {
+    if (wrap) {
       component = wrap({ ...wrapperProps, children: component });
     }
   });

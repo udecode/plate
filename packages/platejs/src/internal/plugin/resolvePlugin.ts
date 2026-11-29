@@ -596,17 +596,6 @@ const finalizeResolvedPlugin = <P extends AnyBasePlugin>(
   editor: Editor,
   plugin: P
 ): P => {
-  const { nodeProps } = plugin.inject;
-
-  if (nodeProps?.nodeKey && nodeProps.styleKey === undefined) {
-    plugin.inject = {
-      ...plugin.inject,
-      nodeProps: {
-        ...nodeProps,
-        styleKey: nodeProps.nodeKey,
-      },
-    };
-  }
   (plugin as { targetPlugins: AnyBasePlugin['targetPlugins'] }).targetPlugins =
     Object.freeze([...plugin.targetPlugins]);
   validatePlugin(editor, plugin);

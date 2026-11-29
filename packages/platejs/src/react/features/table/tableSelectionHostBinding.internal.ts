@@ -2,7 +2,6 @@ import type React from 'react';
 
 import type { NodeKey } from '../../../core';
 import type { Editor } from '../../editor';
-import { composeRefs } from '../../internal/react-helpers';
 
 type SelectionHostState = Readonly<{
   anchorKey: NodeKey | null;
@@ -16,7 +15,6 @@ type HostBinding = {
   key: NodeKey;
   ref: React.RefCallback<HTMLElement>;
   selected: boolean;
-  sourceRef: React.Ref<HTMLElement> | undefined;
 };
 
 type TableSelectionHostController = {
@@ -100,13 +98,12 @@ const detachHost = (
 
 export const getTableSelectionCellRef = (
   editor: Editor,
-  key: NodeKey,
-  sourceRef: React.Ref<HTMLElement> | undefined
+  key: NodeKey
 ): React.RefCallback<HTMLElement> => {
   const controller = getController(editor);
   const existing = controller.bindings.get(key);
 
-  if (existing && existing.sourceRef === sourceRef) return existing.ref;
+  if (existing) return existing.ref;
 
   const binding: HostBinding = {
     anchor: false,
@@ -115,7 +112,6 @@ export const getTableSelectionCellRef = (
     key,
     ref: null as unknown as React.RefCallback<HTMLElement>,
     selected: false,
-    sourceRef,
   };
   const bindHost: React.RefCallback<HTMLElement> = (element) => {
     if (!element) return undefined;
@@ -133,7 +129,7 @@ export const getTableSelectionCellRef = (
     return () => detachHost(controller, binding, element);
   };
 
-  binding.ref = composeRefs(sourceRef, bindHost);
+  binding.ref = bindHost;
   controller.bindings.set(key, binding);
 
   return binding.ref;
