@@ -8,6 +8,10 @@ import type {
 } from '../../../features/table';
 import { useEditor, useEditorReadOnly, useEditorSelector } from '../../core';
 import { bindPointerSession } from '../../utils/bindPointerSession.internal';
+import {
+  getContentTableRows,
+  measureTableColumnWidths,
+} from './measureTableColumnWidths.internal';
 import { TablePlugin } from './TablePlugin';
 
 /** Logical column or row handle passed to `useTableResize`. */
@@ -91,16 +95,28 @@ export const useTableResize = ({
       let target: TableResizeTarget;
 
       if (isRow) {
-        const contentRows = Array.from(table.rows).filter(
-          (row) => !row.hasAttribute('data-editor-root-chrome-ignore')
-        );
+        const contentRows = getContentTableRows(table);
         const height =
           contentRows[handle.rowIndex]?.getBoundingClientRect().height;
 
         if (!height) return false;
         target = { height, rowIndex: handle.rowIndex };
       } else {
-        target = { colIndex: handle.colIndex };
+        const tablePlugin = editor.plugin(TablePlugin);
+        const columnCount = tablePlugin.api.columnWidths(currentElement).length;
+        const storedWidths = currentElement.columnWidths;
+        const needsMeasuredWidths =
+          tablePlugin.store.get().defaultTableWidth === null &&
+          (!storedWidths ||
+            storedWidths.length < columnCount ||
+            storedWidths.some((size) => size === null));
+        const measured = needsMeasuredWidths
+          ? measureTableColumnWidths(table, columnCount)
+          : undefined;
+
+        target = measured
+          ? { colIndex: handle.colIndex, widths: measured }
+          : { colIndex: handle.colIndex };
       }
       cancelRef.current?.();
 

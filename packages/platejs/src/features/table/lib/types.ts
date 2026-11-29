@@ -11,12 +11,14 @@ import type {
   TableRowElement,
 } from './BaseTablePlugin';
 
+/** Visual border styling for one side of a table cell. */
 export type TableCellBorder = Readonly<{
   color?: string;
   style?: string;
   width?: number;
 }>;
 
+/** Per-edge border configuration stored on a table cell. */
 export type TableCellBorders = Readonly<{
   /** Only the last row cells have a bottom border. */
   bottom?: TableCellBorder;
@@ -26,30 +28,90 @@ export type TableCellBorders = Readonly<{
   top?: TableCellBorder;
 }>;
 
+/** Physical edge direction of a cell border. */
 export type BorderDirection = 'bottom' | 'left' | 'right' | 'top';
 
+/** Target pointing to a table, row, or cell node. */
 export type TableNodeTarget = NodeTarget<
   TableElement | TableRowElement | TableCellElement
 >;
 
+/** Target pointing to a table cell node. */
 export type TableCellTarget = NodeTarget<TableCellElement>;
 
+/** Common target option accepted by table read and update methods. */
 export type TableTargetOptions = {
   at?: NodeSelection | TableNodeTarget;
 };
 
+/** Options for reading cell metadata via `read.cell`. */
+export type TableCellReadOptions = {
+  at?: TableCellTarget;
+};
+
+/** Options for creating or inserting a table via `update.insert` / `update.upsert`. */
 export type TableCreateOptions = {
   columns?: number;
   header?: boolean;
   rows?: number;
 };
 
+/** Options for inserting a row or column via `update.insertRow` / `update.insertColumn`. */
 export type TableAxisInsertOptions = TableTargetOptions & {
   before?: boolean;
   header?: boolean;
   select?: boolean;
 };
 
+/** Options for duplicating a row or column via `update.duplicateRow` / `update.duplicateColumn`. */
+export type TableAxisDuplicateOptions = TableTargetOptions & {
+  select?: boolean;
+};
+
+/** Options for moving a logical row or column via `update.moveRow` / `update.moveColumn` and their `read.canMove*` checks. */
+export type TableAxisMoveOptions = {
+  at?: TableNodeTarget;
+  from?: number;
+  to: 'next' | 'previous' | number;
+};
+
+/** Options for reading header state via `read.header`. */
+export type TableHeaderOptions = TableTargetOptions & {
+  scope: 'cell' | 'column' | 'row';
+};
+
+/** Options for toggling or setting header cells via `update.toggleHeader`. */
+export type TableToggleHeaderOptions = TableHeaderOptions & {
+  header?: boolean;
+};
+
+/** Options for distributing table column widths via `update.distributeColumns`. */
+export type TableDistributeColumnsOptions = {
+  at?: TableNodeTarget;
+  /** Target total width in pixels, or `null` / omitted to clear explicit widths to fluid equal columns. */
+  width?: number | null;
+};
+
+/** Options for setting or clearing cell background color via `update.setCellBackground`. */
+export type TableCellBackgroundOptions = TableTargetOptions & {
+  color: string | null;
+};
+
+/** Target edge group for border mutations. */
+export type TableBorderTarget = BorderDirection | 'all' | 'outer';
+
+/** Options for setting or clearing cell borders via `update.setBorders`. */
+export type TableSetBordersOptions = TableTargetOptions & {
+  border: TableBorderTarget;
+  value: TableCellBorder | null;
+};
+
+/** Options for toggling cell borders via `update.toggleBorders`. */
+export type TableToggleBordersOptions = TableTargetOptions & {
+  border: BorderDirection | 'none' | 'outer';
+};
+
+/** Inclusive 0-based grid rectangle bounds for a table selection. */
 export type TableSelectionBounds = Readonly<{
   maxCol: number;
   maxRow: number;
@@ -57,6 +119,7 @@ export type TableSelectionBounds = Readonly<{
   minRow: number;
 }>;
 
+/** Resolved table cell selection returned by `read.selection`. */
 export type TableSelection = Readonly<{
   anchor: NodeKey;
   bounds: TableSelectionBounds;
@@ -68,8 +131,10 @@ export type TableSelection = Readonly<{
   tableKey: NodeKey;
 }>;
 
+/** Fully defaulted border values returned by `read.cell`. */
 export type TableResolvedCellBorder = Readonly<Required<TableCellBorder>>;
 
+/** Fully resolved edge borders for a table cell. */
 export type TableResolvedCellBorders = Readonly<{
   bottom: TableResolvedCellBorder;
   left?: TableResolvedCellBorder;
@@ -77,6 +142,7 @@ export type TableResolvedCellBorders = Readonly<{
   top?: TableResolvedCellBorder;
 }>;
 
+/** Resolved geometry, span, and border metadata for a single table cell. */
 export type TableCellInfo = Readonly<{
   borders: TableResolvedCellBorders;
   col: number;
@@ -88,16 +154,23 @@ export type TableCellInfo = Readonly<{
   size: Readonly<{ minHeight: number; width: number }>;
 }>;
 
+/** Tri-state border visibility across a selection (`true`, `false`, or `'mixed'`). */
 export type TableBorderState = boolean | 'mixed';
 
+/** Map of border visibility states returned by `read.borders`. */
 export type TableBorderStates = Readonly<
   Record<BorderDirection | 'none' | 'outer', TableBorderState>
 >;
 
-/** The boundary being resized; row height is measured by the host surface. */
+/** The boundary being resized; row height and fluid column widths are measured by the host surface. */
 export type TableResizeTarget =
-  | { colIndex: number; height?: never; rowIndex?: never }
-  | { colIndex?: never; height: number; rowIndex: number };
+  | {
+      colIndex: number;
+      height?: never;
+      rowIndex?: never;
+      widths?: readonly number[];
+    }
+  | { colIndex?: never; height: number; rowIndex: number; widths?: never };
 
 /** Single column width entry in a table resize payload. */
 export type TableColumnResize = Readonly<{
@@ -156,12 +229,3 @@ export type TableSelectOptions =
       rowIndex?: never;
       scope: 'cell' | 'column' | 'row' | 'table';
     };
-
-/** Options for moving a logical column via `update.moveColumn` or checking via `read.canMoveColumn`. */
-export type TableMoveColumnOptions = {
-  at?: TableNodeTarget;
-  from?: number;
-  to: 'next' | 'previous' | number;
-};
-
-export type TableBorderTarget = BorderDirection | 'all' | 'outer';

@@ -260,11 +260,13 @@ if (selected) {
 | `table.read.selection(options?)` | `TableSelection \| null` | 精确的单元格成员、方向、表格身份与边界。 |
 | `table.read.cell(options?)` | `TableCellInfo \| null` | 单个单元格的节点条目、逻辑坐标、跨度、边框与尺寸。 |
 | `table.read.borders(options?)` | `TableBorderStates \| null` | 将 `top`、`right`、`bottom`、`left`、`none`、`outer` 汇总为 `true \| false \| 'mixed'`。 |
+| `table.read.header(options)` | `boolean \| 'mixed' \| null` | 读取目标 `cell`、`row` 或 `column` 范围内的表头状态；不在表格内时返回 `null`。 |
 | `table.read.canMerge(options?)` | `boolean` | 当前策略与视图权限是否允许合并完整覆盖跨度的矩形多单元格目标。 |
 | `table.read.canSplit(options?)` | `boolean` | 当前策略与视图权限是否允许拆分一个跨行或跨列单元格。 |
 | `table.read.canMoveColumn(options)` | `boolean` | 当前是否允许在不跨越 `colSpan > 1` 单元格且符合审核限制的前提下移动逻辑列 `from`（或当前单列选区）到 `to`（锁定插件在更新时单独校验）。 |
+| `table.read.canMoveRow(options)` | `boolean` | 当前是否允许在不跨越 `rowSpan > 1` 单元格且符合审核限制的前提下移动逻辑行 `from`（或当前单行选区）到 `to`（锁定插件在更新时单独校验）。 |
 
-读取选项使用 `TableTargetOptions`，但 `cell` 使用 `{ at?: TableCellTarget }`，`canMoveColumn` 使用 `TableMoveColumnOptions`。
+读取选项使用 `TableTargetOptions`，但 `cell` 使用 `TableCellReadOptions`，`header` 使用 `TableHeaderOptions`，`canMoveColumn` 与 `canMoveRow` 使用 `TableAxisMoveOptions`。
 
 `TableSelection` 包含 `table`、`tableKey`、`cells`、`anchor`、`focus`、`bounds`、`rectangular` 和可选的 `root`。`table` 与 `cells` 是当前文档中的元素条目；`tableKey`、`anchor` 和 `focus` 为 `NodeKey`。`rectangular` 表示选区完整覆盖一个矩形区域及其单元格跨度。
 
@@ -281,15 +283,21 @@ if (selected) {
 | `table.update.select(options)` | `TableSelectOptions` | 按 `{ scope, at? }`、`{ colIndex, at? }`、`{ rowIndex, at? }` 或 `{ anchor, focus }` 设置标准单元格 `NodeSelection` 并自动补全跨度。 |
 | `table.update.insertColumn(options?)` | `TableAxisInsertOptions` | 在逻辑列边界插入列。 |
 | `table.update.insertRow(options?)` | `TableAxisInsertOptions` | 在逻辑行边界插入行。 |
-| `table.update.moveColumn(options)` | `TableMoveColumnOptions` | 移动单个逻辑列（`from?`、`to: 'previous' \| 'next' \| number`）并原子重排 `columnWidths`。 |
+| `table.update.duplicateColumn(options?)` | `TableAxisDuplicateOptions` | 在目标列之后复制列并原子扩展 `columnWidths`。 |
+| `table.update.duplicateRow(options?)` | `TableAxisDuplicateOptions` | 在目标行之后复制行。 |
+| `table.update.moveColumn(options)` | `TableAxisMoveOptions` | 移动单个逻辑列（`from?`、`to: 'previous' \| 'next' \| number`）并原子重排 `columnWidths`。 |
+| `table.update.moveRow(options)` | `TableAxisMoveOptions` | 在不跨越 `rowSpan > 1` 单元格的前提下移动单个逻辑行（`from?`、`to: 'previous' \| 'next' \| number`）。 |
 | `table.update.removeColumn(options?)` | `TableTargetOptions` | 删除目标列；没有剩余列时删除表格。 |
 | `table.update.removeRow(options?)` | `TableTargetOptions` | 删除目标行；没有剩余行时删除表格。 |
 | `table.update.remove(options?)` | `TableTargetOptions` | 删除所在表格。 |
+| `table.update.clearCells(options?)` | `TableTargetOptions` | 将目标单元格重置为空默认段落而不抢占选区。 |
+| `table.update.toggleHeader(options)` | `TableToggleHeaderOptions` | 切换或设置目标 `cell`、`row` 或 `column` 范围内的 `header` 状态。 |
+| `table.update.distributeColumns(options?)` | `TableDistributeColumnsOptions` | 按 `width` 平均分配列宽，或通过 `width: null` 清除 `columnWidths` 恢复流式自适应。 |
 | `table.update.merge(options?)` | `TableTargetOptions` | 合并完整的矩形选区。 |
 | `table.update.split(options?)` | `TableTargetOptions` | 拆分一个跨行或跨列单元格。 |
-| `table.update.setCellBackground(options)` | `{ at?, color: string \| null }` | 为精确选中的单元格设置或清除背景。 |
-| `table.update.setBorders(options)` | `{ at?, border, value: TableCellBorder \| null }` | 替换或清除边框格式。 |
-| `table.update.toggleBorders(options)` | `{ at?, border }` | 统一切换边框状态。 |
+| `table.update.setCellBackground(options)` | `TableCellBackgroundOptions` | 为精确选中的单元格设置或清除背景。 |
+| `table.update.setBorders(options)` | `TableSetBordersOptions` | 替换或清除边框格式。 |
+| `table.update.toggleBorders(options)` | `TableToggleBordersOptions` | 统一切换边框状态，同时保留自定义颜色与样式。 |
 | `table.update.resize(options)` | `TableResizeOptions` | 调整列宽（`{ at?, columns }`）或单行高度（`{ at?, rowIndex, height }`）。 |
 
 `TableCreateOptions` 包含 `rows`、`columns` 和 `header`。行列数必须为正安全整数；`header: true` 将首行设为表头。位置参数为 `BlockInsertOptions`：`at` 指定精确插入位置，`after` 或 `before` 指定当前文档中的块，三者只能选一个；可加 `select`，`replaceEmpty` 只能与 `after` 一起使用或在不指定位置时使用。省略位置时，表格插入在当前所在的表格或块之后。

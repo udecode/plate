@@ -1,0 +1,82 @@
+export const getContentTableRows = (
+  table: HTMLTableElement
+): HTMLTableRowElement[] =>
+  Array.from(table.rows).filter(
+    (row) =>
+      row.closest('table') === table &&
+      !row.hasAttribute('data-editor-root-chrome-ignore')
+  );
+
+/**
+ * Measures rendered pixel widths for each logical column of a table.
+ * Prefers direct `<col>` elements (excluding `[data-table-control-col]`),
+ * then falls back to single-column cell rects in direct table rows.
+ */
+export const measureTableColumnWidths = (
+  table: HTMLTableElement,
+  columnCount: number
+): number[] | undefined => {
+  if (columnCount <= 0) return undefined;
+
+  const colgroup = Array.from(table.children).find(
+    (child): child is HTMLTableColElement => child.tagName === 'COLGROUP'
+  );
+
+  if (colgroup) {
+    const contentCols = Array.from(colgroup.children).filter(
+      (child): child is HTMLTableColElement =>
+        child.tagName === 'COL' && !child.hasAttribute('data-table-control-col')
+    );
+
+    if (contentCols.length === columnCount) {
+      const colWidths = contentCols.map(
+        (col) => col.getBoundingClientRect().width
+      );
+
+      if (colWidths.every((width) => Number.isFinite(width) && width > 0)) {
+        return colWidths;
+      }
+    }
+  }
+
+  const widths = new Array<number | undefined>(columnCount);
+  const rows = getContentTableRows(table);
+  const occupied: boolean[][] = [];
+
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+    const row = rows[rowIndex];
+    const cells = Array.from(row.cells).filter(
+      (cell) => !cell.hasAttribute('data-table-control-col')
+    );
+    let col = 0;
+
+    for (const cell of cells) {
+      while (occupied[rowIndex]?.[col]) col += 1;
+      const colSpan = Math.max(1, cell.colSpan || 1);
+      const rowSpan = Math.max(1, cell.rowSpan || 1);
+
+      for (let r = rowIndex; r < rowIndex + rowSpan; r++) {
+        occupied[r] ??= [];
+        for (let c = col; c < col + colSpan; c++) {
+          occupied[r][c] = true;
+        }
+      }
+
+      if (colSpan === 1 && col < columnCount && widths[col] === undefined) {
+        const { width } = cell.getBoundingClientRect();
+
+        if (Number.isFinite(width) && width > 0) {
+          widths[col] = width;
+        }
+      }
+
+      col += colSpan;
+    }
+
+    if (widths.every((width) => width !== undefined)) {
+      return widths;
+    }
+  }
+
+  return widths.every((width) => width !== undefined) ? widths : undefined;
+};

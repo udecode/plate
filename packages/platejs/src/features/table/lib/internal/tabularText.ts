@@ -16,6 +16,11 @@ export const serializeTabSeparated = (rows: ReadonlyArray<readonly string[]>) =>
     )
     .join('\n')}\n`;
 
+export const serializePlainTable = (rows: ReadonlyArray<readonly string[]>) =>
+  rows
+    .map((row) => row.map((field) => field.replaceAll('\n', ' ')).join('\t'))
+    .join('\n');
+
 const readQuotedField = (text: string, start: number) => {
   let value = '';
   let index = start + 1;

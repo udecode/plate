@@ -1,11 +1,13 @@
 import type React from 'react';
 
 import {
+  type Descendant,
   ElementApi,
   Hotkeys,
   type NodeKey,
   NodeApi,
   PathApi,
+  PointApi,
   RangeApi,
   SelectionApi,
   TextApi,
@@ -93,28 +95,131 @@ const writeTableSelection = (
 
 const getTableAnchorPoint = (
   view: TableSelectionView,
-  anchor: TableSelectionView['anchor']
+  anchor: TableSelectionView['anchor'],
+  edge: 'end' | 'start' = 'start'
 ) => {
-  const [text, path] = NodeApi.first(anchor.cell, []);
+  const [text, path] =
+    edge === 'end'
+      ? NodeApi.last(anchor.cell, [])
+      : NodeApi.first(anchor.cell, []);
 
   return TextApi.isText(text)
     ? {
-        offset: 0,
+        offset: edge === 'end' ? text.text.length : 0,
         path: view.tablePath.concat(anchor.path, path),
         ...(view.root === undefined ? {} : { root: view.root }),
       }
     : undefined;
 };
 
+const pickVerticalTargetByCaretX = (
+  editor: Editor,
+  view: TableSelectionView,
+  anchor: TableSelectionView['anchor'],
+  reverse: boolean,
+  caretX: number | undefined
+): TableSelectionView['anchor'] | null | undefined => {
+  if (caretX === undefined || anchor.colSpan <= 1) {
+    return getTableSelectionNeighbor(
+      view.context,
+      anchor,
+      reverse ? 'above' : 'below'
+    );
+  }
+
+  const targetRow = reverse ? anchor.row - 1 : anchor.row + anchor.rowSpan;
+
+  if (targetRow < 0 || targetRow >= view.grid.height) return undefined;
+
+  const seen = new Set<TableSelectionView['anchor']>();
+  const candidates: Array<TableSelectionView['anchor']> = [];
+
+  for (let { col } = anchor; col < anchor.col + anchor.colSpan; col++) {
+    const slot = view.grid.slots[targetRow]?.[col];
+
+    if (slot && !seen.has(slot)) {
+      seen.add(slot);
+      candidates.push(slot);
+    }
+  }
+
+  if (candidates.length <= 1) {
+    return (
+      candidates[0] ??
+      getTableSelectionNeighbor(
+        view.context,
+        anchor,
+        reverse ? 'above' : 'below'
+      )
+    );
+  }
+
+  let best: TableSelectionView['anchor'] | undefined;
+  let bestDistance = Number.POSITIVE_INFINITY;
+
+  for (const candidate of candidates) {
+    const domNode = editor.api.dom.resolveDOMNode(candidate.cell);
+    const rect = domNode?.getBoundingClientRect?.();
+
+    if (!rect || rect.width <= 0) continue;
+    const distance =
+      caretX < rect.left
+        ? rect.left - caretX
+        : caretX > rect.right
+          ? caretX - rect.right
+          : 0;
+
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = candidate;
+      if (distance === 0) break;
+    }
+  }
+
+  return (
+    best ??
+    getTableSelectionNeighbor(view.context, anchor, reverse ? 'above' : 'below')
+  );
+};
+
+const findOutsideTablePoint = (
+  tx: {
+    children: () => readonly Descendant[];
+    root: (name: string) => readonly Descendant[];
+  },
+  view: TableSelectionView,
+  reverse: boolean
+) => {
+  const rootNode = {
+    children: view.root === undefined ? tx.children() : tx.root(view.root),
+    type: '__table_root__',
+  };
+  const texts = [...NodeApi.texts(rootNode)];
+  const nextTablePath = PathApi.next(view.tablePath);
+  const text = reverse
+    ? texts.reverse().find(([, path]) => PathApi.isBefore(path, view.tablePath))
+    : texts.find(([, path]) => !PathApi.isBefore(path, nextTablePath));
+
+  if (!text) return undefined;
+
+  return {
+    offset: reverse ? text[0].text.length : 0,
+    path: text[1],
+    ...(view.root === undefined ? {} : { root: view.root }),
+  };
+};
+
 const moveTableSelection = (
   editor: Editor,
   {
     at,
+    caretX,
     edge,
     fromOneCell,
     reverse,
   }: {
     at?: Parameters<typeof readTableSelection>[1]['at'];
+    caretX?: number;
     edge?: 'bottom' | 'left' | 'right' | 'top';
     fromOneCell?: boolean;
     reverse?: boolean;
@@ -153,10 +258,12 @@ const moveTableSelection = (
       return;
     }
 
-    const target = getTableSelectionNeighbor(
-      view.context,
+    const target = pickVerticalTargetByCaretX(
+      editor,
+      view,
       view.anchor,
-      reverse ? 'above' : 'below'
+      Boolean(reverse),
+      caretX
     );
 
     if (target) {
@@ -167,24 +274,9 @@ const moveTableSelection = (
       return;
     }
 
-    const rootNode = {
-      children: view.root === undefined ? tx.children() : tx.root(view.root),
-      type: '__table_root__',
-    };
-    const texts = [...NodeApi.texts(rootNode)];
-    const nextTablePath = PathApi.next(view.tablePath);
-    const text = reverse
-      ? texts
-          .reverse()
-          .find(([, path]) => PathApi.isBefore(path, view.tablePath))
-      : texts.find(([, path]) => !PathApi.isBefore(path, nextTablePath));
+    const point = findOutsideTablePoint(tx, view, Boolean(reverse));
 
-    if (!text) return;
-    const point = {
-      offset: reverse ? text[0].text.length : 0,
-      path: text[1],
-      ...(view.root === undefined ? {} : { root: view.root }),
-    };
+    if (!point) return;
 
     tx.selection.set({ anchor: point, focus: point });
     handled = true;
@@ -206,6 +298,32 @@ const selectAllTable = (editor: Editor) => {
       currentView?.tablePath ?? tx.nodes.above({ type: BaseTablePlugin })?.[1];
 
     if (!tablePath) return;
+
+    if (
+      currentView &&
+      !currentView.selectsCells &&
+      currentView.anchors.length === 1 &&
+      selection &&
+      RangeApi.isRange(selection)
+    ) {
+      const cellPath = currentView.tablePath.concat(currentView.anchor.path);
+      const cellRange = tx.ranges.get(cellPath);
+
+      if (cellRange && !RangeApi.isCollapsed(cellRange)) {
+        const [selStart, selEnd] = RangeApi.edges(selection);
+        const [cellStart, cellEnd] = RangeApi.edges(cellRange);
+
+        if (
+          !PointApi.equals(selStart, cellStart) ||
+          !PointApi.equals(selEnd, cellEnd)
+        ) {
+          tx.selection.set(cellRange);
+          handled = true;
+          return;
+        }
+      }
+    }
+
     const range = tx.ranges.get(tablePath);
 
     if (!range) return;
@@ -215,6 +333,19 @@ const selectAllTable = (editor: Editor) => {
       currentView.anchors.length === currentView.context.grid.anchors.length;
 
     if ((selection && RangeApi.equals(selection, range)) || allCellsSelected) {
+      const outerTable = tx.nodes.above({
+        at: tablePath,
+        type: BaseTablePlugin,
+      });
+
+      if (outerTable) {
+        handled = tx.plugin(BaseTablePlugin).select({
+          at: outerTable[1],
+          scope: 'table',
+        });
+        return;
+      }
+
       const documentRange = tx.ranges.get([]);
 
       if (documentRange) tx.selection.set(documentRange);
@@ -233,14 +364,47 @@ const selectAllTable = (editor: Editor) => {
 
 const tabTable = (editor: Editor, reverse = false) =>
   editor.update((tx) => {
-    const selection = tx.selection();
     const view = readTableSelection(tx, {
       cellTypes: [editor.plugin(BaseTableCellPlugin).schema.type],
       tableType: editor.plugin(BaseTablePlugin).schema.type,
     });
 
-    if (selection && (view?.anchors.length ?? 0) > 1) {
-      tx.selection.collapse({ edge: 'end' });
+    if (view && (view.anchors.length > 1 || view.selectsCells)) {
+      const target = getTableSelectionNeighbor(
+        view.context,
+        view.anchor,
+        reverse ? 'previous' : 'next'
+      );
+
+      if (target) {
+        const point = getTableAnchorPoint(
+          view,
+          target,
+          reverse ? 'end' : 'start'
+        );
+
+        if (point) tx.selection.set(point);
+
+        return true;
+      }
+      if (reverse) {
+        const point = getTableAnchorPoint(view, view.anchor, 'start');
+
+        if (point) tx.selection.set(point);
+
+        return true;
+      }
+
+      const inserted = tx.plugin(BaseTablePlugin).insertRow({
+        at: view.tablePath.concat(view.anchor.path),
+        select: true,
+      });
+
+      if (!inserted) {
+        const point = getTableAnchorPoint(view, view.anchor, 'end');
+
+        if (point) tx.selection.set(point);
+      }
 
       return true;
     }
@@ -529,7 +693,14 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         if (hasAdjacentBlock({ ...context, reverse })) return false;
         if (!shouldMove({ ...context, reverse })) return false;
 
-        return moveTableSelection(editor, { reverse });
+        const caretRects = Array.from(
+          editor.api.dom
+            .resolveDOMRange({ anchor: context.point, focus: context.point })
+            ?.getClientRects?.() ?? []
+        ).filter((rect) => rect.height > 0);
+        const caretX = caretRects.at(-1)?.left;
+
+        return moveTableSelection(editor, { caretX, reverse });
       };
       const isNodeRtl = (node: unknown) => {
         if (!ElementApi.isElement(node)) return false;
@@ -606,6 +777,93 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         }
 
         return false;
+      }
+
+      const isPlainKey =
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.nativeEvent?.isComposing;
+
+      if (hasSelectedCells && isPlainKey && event.key === 'Escape') {
+        const view = readInternalSelection(editor);
+        const point = view && getTableAnchorPoint(view, view.focus, 'end');
+
+        if (point) editor.update.selection.set(point);
+        event.preventDefault();
+        event.stopPropagation();
+
+        return true;
+      }
+
+      if (hasSelectedCells && isPlainKey && event.key === 'Enter') {
+        const view = readInternalSelection(editor);
+        const point = view && getTableAnchorPoint(view, view.anchor, 'end');
+
+        if (point) editor.update.selection.set(point);
+        event.preventDefault();
+        event.stopPropagation();
+
+        return true;
+      }
+
+      if (
+        hasSelectedCells &&
+        (Hotkeys.isMoveUpward(event) || Hotkeys.isMoveDownward(event))
+      ) {
+        const reverse = Hotkeys.isMoveUpward(event);
+
+        editor.update((tx) => {
+          const view = readTableSelection(tx, {
+            cellTypes: [cellType],
+            tableType: editor.plugin(BaseTablePlugin).schema.type,
+          });
+
+          if (!view) return;
+          const targetRow = reverse
+            ? view.bounds.minRow - 1
+            : view.bounds.maxRow + 1;
+          const neighbor =
+            targetRow >= 0 && targetRow < view.grid.height
+              ? view.grid.slots[targetRow]?.[view.anchor.col]
+              : undefined;
+
+          if (neighbor) {
+            const point = getTableAnchorPoint(
+              view,
+              neighbor,
+              reverse ? 'end' : 'start'
+            );
+
+            if (point) tx.selection.set(point);
+            return;
+          }
+
+          const outside = findOutsideTablePoint(tx, view, reverse);
+
+          if (outside) {
+            tx.selection.set({ anchor: outside, focus: outside });
+            return;
+          }
+
+          const boundaryAnchor = reverse
+            ? view.anchors[0]
+            : view.anchors.at(-1);
+          const fallback =
+            boundaryAnchor &&
+            getTableAnchorPoint(
+              view,
+              boundaryAnchor,
+              reverse ? 'start' : 'end'
+            );
+
+          if (fallback) tx.selection.set(fallback);
+        });
+        event.preventDefault();
+        event.stopPropagation();
+
+        return true;
       }
 
       if (

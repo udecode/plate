@@ -1,5 +1,5 @@
 import type { Descendant } from '../../../../core';
-import type { TableCellBorder, TableCellBorders } from '../BaseTablePlugin';
+import type { TableCellBorder, TableCellBorders } from '../types';
 
 type TableCellSpan = {
   readonly colSpan?: number;

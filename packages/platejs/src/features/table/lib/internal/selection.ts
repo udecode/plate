@@ -405,9 +405,13 @@ export const readTableSelection = (
     !PointApi.isPoint(requested)
       ? requested
       : null;
-  const directCell = directTarget
-    ? state.nodes.get(directTarget, { match: isCell })
+  const directElement = directTarget
+    ? state.nodes.get(directTarget, { match: ElementApi.isElement })
     : null;
+  const directCell: ElementEntry<TableCellElement> | null =
+    directElement && isCell(directElement[0])
+      ? [directElement[0], directElement[1]]
+      : null;
 
   if (directCell && directTarget) {
     const anchorTableEntry = state.nodes.above({
@@ -477,6 +481,104 @@ export const readTableSelection = (
         version: snapshot.version,
       })
     );
+  }
+
+  if (directElement && directTarget && directElement[0].type !== tableType) {
+    const anchorTableEntry = state.nodes.above({
+      at: directTarget,
+      type: tableType,
+    });
+
+    if (
+      anchorTableEntry &&
+      directElement[1].length === anchorTableEntry[1].length + 1
+    ) {
+      const [table, tablePath] = anchorTableEntry;
+      const rowIndex = directElement[1].at(-1);
+      const selection = state.ranges.get(directTarget);
+      const root = selection
+        ? SelectionApi.root(selection)
+        : state.nodes.get(tablePath)?.[0] === table
+          ? state.view.root()
+          : undefined;
+      const crossMainRoot =
+        root === undefined && state.view.root() !== undefined;
+      const context = crossMainRoot
+        ? createDetachedTableContext(table, tablePath)
+        : (createTableContext(state, tablePath, root) ??
+          failInvariant('Expected value to be defined'));
+      const ownRowAnchors =
+        rowIndex === undefined
+          ? []
+          : (context.grid.anchorsByRow[rowIndex] ?? []);
+      const rowAnchors =
+        ownRowAnchors.length > 0
+          ? ownRowAnchors
+          : rowIndex === undefined
+            ? []
+            : Array.from(
+                new Set(
+                  (context.grid.slots[rowIndex] ?? []).filter(
+                    (candidate): candidate is TableGridAnchor => !!candidate
+                  )
+                )
+              );
+
+      if (rowAnchors.length === 0) return publish(null);
+
+      const bounds =
+        getTableSelectionBounds(rowAnchors) ??
+        failInvariant('Expected value to be defined');
+      const covered = getAnchorsWithinBounds(context, bounds);
+      const anchors =
+        expansion === 'span-closure' ? covered.anchors : rowAnchors;
+      const complete =
+        covered.complete && covered.anchors.length === anchors.length;
+      const cellEntries = anchors.map(
+        (cell): ElementEntry<TableCellElement> => [
+          cell.cell,
+          tablePath.concat(cell.path),
+        ]
+      );
+      const keyAt = (node: Element, path: Path) =>
+        (crossMainRoot
+          ? state.key(node)
+          : state.key(root === undefined ? path : { offset: 0, path, root })) ??
+        failInvariant('Expected node key to be defined');
+      const cellKeys = Object.freeze(
+        cellEntries.map(([cell, path]) => keyAt(cell, path))
+      );
+      const cellKeySet = new Set(cellKeys);
+      const anchor = anchors[0];
+      const focus = anchors.at(-1) ?? anchor;
+
+      return publish(
+        Object.freeze({
+          anchor,
+          anchors: Object.freeze(anchors),
+          bounds: Object.freeze(bounds),
+          cellKeys,
+          cellEntries: Object.freeze(cellEntries),
+          complete,
+          context,
+          focus,
+          grid: context.grid,
+          hasCellKey: (key: NodeKey) => cellKeySet.has(key),
+          ...(root === undefined ? {} : { root }),
+          selection:
+            selection ??
+            SelectionApi.nodes([directElement[1]], {
+              mode: 'object',
+              ...(root === undefined ? {} : { root }),
+            }),
+          selectsCells: anchors.length > 1,
+          table,
+          tableKey: keyAt(table, tablePath),
+          tablePath,
+          version: snapshot.version,
+        })
+      );
+    }
   }
 
   const selection = RangeApi.isRange(location)

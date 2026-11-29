@@ -351,16 +351,24 @@ export const resizeTableColumnSizes = (
     }
   );
 
+  const adjacentWidth =
+    currentColumnWidths[index] ?? currentColumnWidths[index - 1];
+
   if (
     initialTableWidth === undefined ||
     !Number.isFinite(initialTableWidth) ||
     initialTableWidth <= 0
   ) {
+    if (
+      currentColumnWidths.some((size) => size !== null) &&
+      adjacentWidth !== null &&
+      adjacentWidth !== undefined
+    ) {
+      sizes[index] = adjacentWidth;
+    }
+
     return sizes;
   }
-
-  const adjacentWidth =
-    currentColumnWidths[index] ?? currentColumnWidths[index - 1];
 
   if (adjacentWidth !== null && adjacentWidth !== undefined) {
     sizes[index] = adjacentWidth;
@@ -641,6 +649,21 @@ const planInsertRow = (
   const operations: MutableOperation[] = [];
   const newCells: Array<{ cell: RuntimeTableCellElement; col: number }> = [];
 
+  const isColumnHeaderInBody = (col: number, excludeRow: number) => {
+    let sawOtherRow = false;
+
+    for (let rowIndex = 0; rowIndex < context.grid.height; rowIndex++) {
+      if (rowIndex === excludeRow) continue;
+      const slot = context.grid.slots[rowIndex]?.[col];
+
+      if (!slot) continue;
+      sawOtherRow = true;
+      if (!cellIsHeader(slot.cell)) return false;
+    }
+
+    return sawOtherRow;
+  };
+
   for (const anchor of affected) {
     if (anchor.row + anchor.rowSpan - 1 >= insertRow && !firstRow) {
       operations.push(
@@ -650,7 +673,12 @@ const planInsertRow = (
     }
 
     const sourceRow = context.table.children[anchor.row] as TableRowElement;
-    const header = intent.header ?? rowIsHeader(sourceRow);
+    const sourceRowIsFullHeader = rowIsHeader(sourceRow);
+    const header =
+      intent.header ??
+      (sourceRowIsFullHeader && !intent.before
+        ? isColumnHeaderInBody(anchor.col, anchor.row)
+        : cellIsHeader(anchor.cell));
     const cell = cloneMutableCell(
       intent.createCell({
         col: anchor.col,

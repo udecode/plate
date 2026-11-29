@@ -262,11 +262,13 @@ In the reference below, `table` is `editor.plugin(TablePlugin)`. Public table ty
 | `table.read.selection(options?)` | `TableSelection \| null` | Exact cell membership, direction, table identity, and bounds. |
 | `table.read.cell(options?)` | `TableCellInfo \| null` | One cell's entry, logical coordinates, spans, borders, and size. |
 | `table.read.borders(options?)` | `TableBorderStates \| null` | Aggregate `top`, `right`, `bottom`, `left`, `none`, and `outer` as `true \| false \| 'mixed'`. |
+| `table.read.header(options)` | `boolean \| 'mixed' \| null` | Header state across the targeted `cell`, `row`, or `column` scope, or `null` outside a table. |
 | `table.read.canMerge(options?)` | `boolean` | Whether a span-complete rectangular multi-cell target can merge under the current policy and view permissions. |
 | `table.read.canSplit(options?)` | `boolean` | Whether one spanning cell can split under the current policy and view permissions. |
 | `table.read.canMoveColumn(options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
+| `table.read.canMoveRow(options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 
-Read options are `TableTargetOptions`, except `cell` (`{ at?: TableCellTarget }`) and `canMoveColumn` (`TableMoveColumnOptions`).
+Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), and `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`).
 
 `TableSelection` contains `table`, `tableKey`, `cells`, `anchor`, `focus`, `bounds`, `rectangular`, and optional `root`. `table` and `cells` are live element entries; `tableKey`, `anchor`, and `focus` are `NodeKey` values. `rectangular` indicates complete rectangular span coverage.
 
@@ -283,15 +285,21 @@ Every table update returns `boolean`: `true` for an accepted change, `false` for
 | `table.update.select(options)` | `TableSelectOptions` | Set a canonical cell `NodeSelection` by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
 | `table.update.insertColumn(options?)` | `TableAxisInsertOptions` | Insert at a logical column boundary. |
 | `table.update.insertRow(options?)` | `TableAxisInsertOptions` | Insert at a logical row boundary. |
-| `table.update.moveColumn(options)` | `TableMoveColumnOptions` | Move one logical column (`from?`, `to: 'previous' \| 'next' \| number`) and permute `columnWidths` atomically. |
+| `table.update.duplicateColumn(options?)` | `TableAxisDuplicateOptions` | Duplicate targeted columns after their trailing boundary and slice `columnWidths` atomically. |
+| `table.update.duplicateRow(options?)` | `TableAxisDuplicateOptions` | Duplicate targeted rows after their trailing boundary. |
+| `table.update.moveColumn(options)` | `TableAxisMoveOptions` | Move one logical column (`from?`, `to: 'previous' \| 'next' \| number`) and permute `columnWidths` atomically. |
+| `table.update.moveRow(options)` | `TableAxisMoveOptions` | Move one logical row (`from?`, `to: 'previous' \| 'next' \| number`) without crossing `rowSpan > 1`. |
 | `table.update.removeColumn(options?)` | `TableTargetOptions` | Remove targeted columns; remove the table when none remain. |
 | `table.update.removeRow(options?)` | `TableTargetOptions` | Remove targeted rows; remove the table when none remain. |
 | `table.update.remove(options?)` | `TableTargetOptions` | Remove the containing table. |
+| `table.update.clearCells(options?)` | `TableTargetOptions` | Reset targeted cells to an empty default paragraph without stealing selection. |
+| `table.update.toggleHeader(options)` | `TableToggleHeaderOptions` | Toggle or set `header` across the targeted `cell`, `row`, or `column` scope. |
+| `table.update.distributeColumns(options?)` | `TableDistributeColumnsOptions` | Distribute columns evenly across `width` or clear `columnWidths` to fluid auto sizing (`width: null`). |
 | `table.update.merge(options?)` | `TableTargetOptions` | Merge a complete rectangular selection. |
 | `table.update.split(options?)` | `TableTargetOptions` | Split one spanning cell. |
-| `table.update.setCellBackground(options)` | `{ at?, color: string \| null }` | Set or clear backgrounds on exact selected cells. |
-| `table.update.setBorders(options)` | `{ at?, border, value: TableCellBorder \| null }` | Replace or clear border formatting. |
-| `table.update.toggleBorders(options)` | `{ at?, border }` | Toggle a border predicate uniformly. |
+| `table.update.setCellBackground(options)` | `TableCellBackgroundOptions` | Set or clear backgrounds on exact selected cells. |
+| `table.update.setBorders(options)` | `TableSetBordersOptions` | Replace or clear border formatting. |
+| `table.update.toggleBorders(options)` | `TableToggleBordersOptions` | Toggle a border predicate uniformly while preserving custom color and style. |
 | `table.update.resize(options)` | `TableResizeOptions` | Resize columns (`{ at?, columns }`) or one row (`{ at?, rowIndex, height }`). |
 
 `TableCreateOptions` contains `rows`, `columns`, and `header`. Counts must be positive safe integers. `header: true` makes the first row a header row. The placement is `BlockInsertOptions`. Pass one of `at` for exact insertion, or `after` or `before` for a live block target. `select` works with every placement, and `replaceEmpty` only with `after` or no placement. Without explicit placement, insertion follows the containing table or block.
