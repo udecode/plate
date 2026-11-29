@@ -95,6 +95,48 @@ export const elementSplitOutput =
   (schema: CompiledEditorSchema | null) => (key: string, value: unknown) =>
     isSplitOutput(schema, { [key]: value }, key);
 
+const resolveCarriedProperty = (
+  schema: CompiledEditorSchema,
+  place: FormerPlace | null,
+  node: StoredNode,
+  key: string,
+  requiredPlacement?: 'text'
+): CompiledSchemaProperty | null => {
+  if (!place) return null;
+  if (requiredPlacement && placementOf(node) !== requiredPlacement) {
+    return null;
+  }
+
+  const { document } = place;
+  const entry = document.nodeStartingAt(place.at);
+
+  if (entry?.from !== place.at) return null;
+
+  const former = document.node(entry.path);
+  const formerPlacement = placementOf(former);
+
+  if (
+    (requiredPlacement && formerPlacement !== requiredPlacement) ||
+    !Object.hasOwn(former, key) ||
+    !jsonEqual(former[key], node[key])
+  ) {
+    return null;
+  }
+
+  const ancestors: StoredNode[] = [];
+
+  for (let depth = entry.path.length - 1; depth > 0; depth -= 1) {
+    ancestors.push(document.node(entry.path.slice(0, depth)));
+  }
+
+  return resolveCompiledSchemaProperty(
+    schema,
+    formerPlacement,
+    key,
+    toCompiledNodeContext(former, ancestors, place.root)
+  );
+};
+
 /**
  * Whether `node` may drop `key` where it stands now, because it carried the
  * value from `place`: the node there held the same value, and that value was
@@ -108,35 +150,11 @@ export const carriesDefault = (
   node: StoredNode,
   key: string
 ) => {
-  if (!place) return false;
-
-  const { document } = place;
-  const entry = document.nodeStartingAt(place.at);
-
-  if (entry?.from !== place.at) return false;
-
-  const former = document.node(entry.path);
-
-  if (!Object.hasOwn(former, key) || !jsonEqual(former[key], node[key])) {
-    return false;
-  }
-
-  const ancestors: StoredNode[] = [];
-
-  for (let depth = entry.path.length - 1; depth > 0; depth -= 1) {
-    ancestors.push(document.node(entry.path.slice(0, depth)));
-  }
-
-  const property = resolveCompiledSchemaProperty(
-    schema,
-    placementOf(former),
-    key,
-    toCompiledNodeContext(former, ancestors, place.root)
-  );
+  const property = resolveCarriedProperty(schema, place, node, key);
 
   return (
     property !== null &&
-    unwrittenAs(property.descriptor, former[key]) === 'left-out'
+    unwrittenAs(property.descriptor, node[key]) === 'left-out'
   );
 };
 
@@ -153,35 +171,7 @@ export const carriesContentMark = (
   node: StoredNode,
   key: string
 ) => {
-  if (!place || placementOf(node) !== 'text') return false;
-
-  const { document } = place;
-  const entry = document.nodeStartingAt(place.at);
-
-  if (entry?.from !== place.at) return false;
-
-  const former = document.node(entry.path);
-
-  if (
-    placementOf(former) !== 'text' ||
-    !Object.hasOwn(former, key) ||
-    !jsonEqual(former[key], node[key])
-  ) {
-    return false;
-  }
-
-  const ancestors: StoredNode[] = [];
-
-  for (let depth = entry.path.length - 1; depth > 0; depth -= 1) {
-    ancestors.push(document.node(entry.path.slice(0, depth)));
-  }
-
-  const property = resolveCompiledSchemaProperty(
-    schema,
-    'text',
-    key,
-    toCompiledNodeContext(former, ancestors, place.root)
-  );
+  const property = resolveCarriedProperty(schema, place, node, key, 'text');
 
   return property !== null && property.role === 'content';
 };
