@@ -16,6 +16,13 @@ import {
 import { DecoratedTextString, TextString } from './text-string';
 import { ZeroWidthString } from './zero-width-string';
 
+const PLACEHOLDER_CONTAINER_STYLE: CSSProperties = {
+  display: 'inline-block',
+  maxWidth: '100%',
+  verticalAlign: 'top',
+  width: '100%',
+};
+
 const PLACEHOLDER_ANCHOR_STYLE: CSSProperties = {
   display: 'inline-block',
   maxWidth: '100%',
@@ -268,11 +275,16 @@ export const renderEmptyTextLeaf = ({
   );
   const content = placeholderNode ? (
     <span
-      data-editor-placeholder-anchor="true"
-      style={PLACEHOLDER_ANCHOR_STYLE}
+      data-editor-placeholder-container="true"
+      style={PLACEHOLDER_CONTAINER_STYLE}
     >
-      {zeroWidthString}
-      {placeholderNode}
+      <span
+        data-editor-placeholder-anchor="true"
+        style={PLACEHOLDER_ANCHOR_STYLE}
+      >
+        {zeroWidthString}
+        {placeholderNode}
+      </span>
     </span>
   ) : (
     zeroWidthString

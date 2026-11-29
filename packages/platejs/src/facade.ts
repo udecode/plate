@@ -322,6 +322,7 @@ export {
   isAuthoredFormatOnlyPropertyWrite,
   isDocumentView,
   isProposeOnlyView,
+  projectEditorViewCommit,
   fingerprintEditorDocumentValue,
   liftAuthoredRange,
   liftAuthoredViewRange,

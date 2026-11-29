@@ -181,6 +181,11 @@
       "2026-07-24-collaboration-runtime",
       "2025-11-20-biome-ultracite"
     ],
+    "prompt-editor": [
+      "2026-11-29-prompt-editor-placeholder-min-height",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-21-prompt-editor"
+    ],
     "ai-api": [
       "2026-11-28-ai-safe-locked-clauses",
       "2026-11-20-ai-command-tool-results",
@@ -803,10 +808,6 @@
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
-    ],
-    "prompt-editor": [
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-21-prompt-editor"
     ],
     "link-static": [
       "2026-11-28-link-toolbar-redesign",

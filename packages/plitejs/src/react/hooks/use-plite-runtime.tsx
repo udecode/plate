@@ -656,16 +656,13 @@ function RuntimeModelCommitSubscriber({
       });
     };
 
-    const unsubscribe = subscribePublishedCommits(runtime, (commit) => {
-      deliverCommit(commit);
-    });
-    const latestCommit = editorGetLastCommit(runtime);
-
-    if (latestCommit && latestCommit.version > lastVersionRef.current) {
-      deliverCommit(latestCommit);
-    }
-
-    return unsubscribe;
+    return subscribePublishedCommits(
+      runtime,
+      (commit) => {
+        deliverCommit(commit);
+      },
+      { catchUpFromVersion: lastVersionRef.current }
+    );
   }, [baseline, handleSelectorChange, runtime]);
 
   return null;

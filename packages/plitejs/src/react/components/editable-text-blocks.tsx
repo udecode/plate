@@ -1591,12 +1591,14 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     },
     [onComposingTopLevelKeyChange, resolveComposingTopLevelKey]
   );
-  const [placeholderHeight, setPlaceholderHeight] = React.useState<
-    number | null
-  >(null);
   const placeholderResizeObserverRef = React.useRef<ResizeObserver | null>(
     null
   );
+  const placeholderAttachmentRef = React.useRef<{
+    container: HTMLElement | null;
+    editor: typeof editor;
+    placeholderElement: HTMLElement;
+  } | null>(null);
   const selectedViewportPaths = useSelectionPaths(viewportPlan != null);
   const topLevelNodeKeys = useRootNodeKeys();
   const editableRootRef = React.useCallback(
@@ -1709,40 +1711,76 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     }
   }, [editor, selectedViewportPaths, topLevelNodeKeys, viewportPlan]);
 
+  const detachPlaceholderAttachment = React.useCallback(() => {
+    placeholderResizeObserverRef.current?.disconnect();
+    placeholderResizeObserverRef.current = null;
+    const attachment = placeholderAttachmentRef.current;
+
+    if (!attachment) return;
+
+    placeholderAttachmentRef.current = null;
+    attachment.container?.style.removeProperty('min-height');
+    if (
+      EDITOR_TO_PLACEHOLDER_ELEMENT.get(attachment.editor) ===
+      attachment.placeholderElement
+    ) {
+      EDITOR_TO_PLACEHOLDER_ELEMENT.delete(attachment.editor);
+    }
+  }, []);
   const placeholderValue = usePlaceholderValue(placeholder);
   const placeholderRef = React.useCallback(
     (placeholderElement: HTMLElement | null) => {
-      placeholderResizeObserverRef.current?.disconnect();
-      placeholderResizeObserverRef.current = null;
+      detachPlaceholderAttachment();
 
       if (!placeholderElement || !placeholderValue) {
-        EDITOR_TO_PLACEHOLDER_ELEMENT.delete(editor);
-        setPlaceholderHeight(null);
         return;
       }
 
       EDITOR_TO_PLACEHOLDER_ELEMENT.set(editor, placeholderElement);
-      const measure = () => {
-        const nextHeight = placeholderElement.getBoundingClientRect().height;
-        setPlaceholderHeight(nextHeight > 0 ? nextHeight : null);
-      };
 
-      measure();
-      if (typeof ResizeObserver !== 'undefined') {
-        placeholderResizeObserverRef.current = new ResizeObserver(measure);
-        placeholderResizeObserverRef.current.observe(placeholderElement);
+      const container = disableDefaultStyles
+        ? null
+        : placeholderElement.closest<HTMLElement>(
+            '[data-editor-placeholder-container="true"]'
+          );
+
+      if (container) {
+        const measure = () => {
+          const nextHeight = placeholderElement.getBoundingClientRect().height;
+
+          if (nextHeight > 0) {
+            container.style.minHeight = `${nextHeight}px`;
+          } else {
+            container.style.removeProperty('min-height');
+          }
+        };
+
+        measure();
+        if (typeof ResizeObserver !== 'undefined') {
+          placeholderResizeObserverRef.current = new ResizeObserver(measure);
+          placeholderResizeObserverRef.current.observe(placeholderElement);
+        }
       }
+
+      placeholderAttachmentRef.current = {
+        container,
+        editor,
+        placeholderElement,
+      };
     },
-    [editor, placeholderValue]
+    [
+      detachPlaceholderAttachment,
+      disableDefaultStyles,
+      editor,
+      placeholderValue,
+    ]
   );
 
   React.useEffect(
     () => () => {
-      placeholderResizeObserverRef.current?.disconnect();
-      placeholderResizeObserverRef.current = null;
-      EDITOR_TO_PLACEHOLDER_ELEMENT.delete(editor);
+      detachPlaceholderAttachment();
     },
-    [editor]
+    [detachPlaceholderAttachment]
   );
   useIsomorphicLayoutEffect(() => {
     const document =
@@ -1756,10 +1794,6 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       inactiveSelectionStore
     );
   }, [inactiveSelectionStore]);
-  const rootStyle =
-    placeholderHeight && !disableDefaultStyles
-      ? { minHeight: placeholderHeight, ...style }
-      : style;
   const handleBlurCapture = React.useCallback<
     React.FocusEventHandler<HTMLDivElement>
   >(
@@ -1891,7 +1925,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             ref={editableRootRef}
             scrollSelectionIntoView={scrollSelectionIntoView}
             spellCheck={spellCheck}
-            style={rootStyle}
+            style={style}
           >
             {viewportPlan && (
               <EditableCoverageMaterializer

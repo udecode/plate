@@ -13,7 +13,10 @@ import {
   setEditorDOMScrollElement,
   subscribeEditorDOMScope,
 } from '../../dom/internal';
-import { getViewFollowTarget } from '../../editor-runtime-view';
+import {
+  getViewFollowTarget,
+  isMountedPresentationWrapper,
+} from '../../editor-runtime-view';
 
 type DOMScopeEditor = {
   api: {
@@ -51,6 +54,7 @@ const isUnmountedNonFollowingView = (editor: DOMScopeEditor) =>
   editor !== getEditorRuntimeOwner(editor) &&
   !hasMountedDOMRoot(editor) &&
   !EDITOR_TO_DOM_ROOT.has(editor) &&
+  !isMountedPresentationWrapper(editor) &&
   !getViewFollowTarget(editor);
 
 /** Return the mounted editor root element. */

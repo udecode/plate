@@ -1758,6 +1758,61 @@ const projectViewCommit = <V extends Value>(
   return projected;
 };
 
+export type ProjectedEditorViewCommit<V extends Value = Value> = {
+  commit: EditorCommit<V>;
+  getBeforeSnapshot: () => EditorSnapshot<V>;
+  getSnapshot: () => EditorSnapshot<V>;
+};
+
+export const projectEditorViewCommit = <V extends Value>(
+  editor: Editor<V>,
+  sourceChange: EditorCommit<V>
+): ProjectedEditorViewCommit<V> => {
+  const runtime = hasEditorRuntime(editor) ? getEditorRuntime(editor) : null;
+  const viewState = runtime ? VIEW_STATES.get(runtime) : undefined;
+
+  if (!viewState) {
+    let beforeSnapshot: EditorSnapshot<V> | undefined;
+    let snapshot: EditorSnapshot<V> | undefined;
+
+    return {
+      commit: sourceChange,
+      getBeforeSnapshot: () =>
+        (beforeSnapshot ??= getEditorCommitSnapshot(
+          sourceChange,
+          MAIN_ROOT_KEY,
+          'before'
+        )),
+      getSnapshot: () =>
+        (snapshot ??= getEditorCommitSnapshot(
+          sourceChange,
+          MAIN_ROOT_KEY,
+          'after'
+        )),
+    };
+  }
+
+  const owner = getEditorRuntimeOwner(editor) as Editor<V>;
+  const projected = projectViewCommit(
+    owner,
+    viewState,
+    () => editor,
+    sourceChange
+  );
+  let beforeSnapshot: EditorSnapshot<V> | undefined;
+
+  return {
+    commit: projected.commit,
+    getBeforeSnapshot: () =>
+      (beforeSnapshot ??= withViewSnapshot(
+        getEditorCommitSnapshot(projected.commit, viewState.root, 'before'),
+        viewState,
+        viewState.root
+      )),
+    getSnapshot: projected.getSnapshot,
+  };
+};
+
 const notifyViewCommitListener = <V extends Value>(
   editor: Editor<V>,
   viewState: ViewState,
@@ -2661,9 +2716,17 @@ export const withMountedPresentation: WithMountedPresentation = <
   );
 
   MOUNTED_PRESENTATIONS.set(mounted, { mountedIn, presentation });
+  if (!nested) {
+    MOUNTED_PRESENTATION_WRAPPERS.add(view);
+  }
 
   return mounted;
 };
+
+const MOUNTED_PRESENTATION_WRAPPERS = new WeakSet<object>();
+
+export const isMountedPresentationWrapper = (editor: object) =>
+  MOUNTED_PRESENTATION_WRAPPERS.has(editor);
 
 export const getCarriedMount = (editor: object) =>
   MOUNTED_PRESENTATIONS.get(editor);

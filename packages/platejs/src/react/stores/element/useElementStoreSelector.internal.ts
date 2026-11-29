@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { sameResult } from '../../../facade';
+import { useIsomorphicLayoutEffect } from '../../internal/react-helpers';
 import type {
   ElementStoreState,
   useElementStoreContext,
@@ -12,6 +13,17 @@ export function useElementStoreSelector<K extends 'element' | 'path', T>(
   selector: (input: ElementStoreState[K]) => T,
   equalityFn: (left: T, right: T) => boolean = sameResult
 ): T | undefined {
+  const committedRef = React.useRef<{
+    hasCommitted: boolean;
+    input: ElementStoreState[K] | null;
+    key: K;
+    runtime: NonNullable<typeof context>['runtime'] | null;
+  }>({
+    hasCommitted: false,
+    input: null,
+    key,
+    runtime: null,
+  });
   const cacheRef = React.useRef<{
     hasValue: boolean;
     input: ElementStoreState[K] | null;
@@ -29,8 +41,21 @@ export function useElementStoreSelector<K extends 'element' | 'path', T>(
   });
   const subscribe = React.useCallback(
     (onStoreChange: () => void) =>
-      context?.runtime.subscribe(onStoreChange) ?? (() => {}),
-    [context]
+      context?.runtime.subscribe(() => {
+        const committed = committedRef.current;
+
+        if (
+          committed.hasCommitted &&
+          committed.runtime === context.runtime &&
+          committed.key === key &&
+          Object.is(committed.input, context.runtime.getState()[key] ?? null)
+        ) {
+          return;
+        }
+
+        onStoreChange();
+      }) ?? (() => {}),
+    [context, key]
   );
   const getSnapshot = React.useCallback(() => {
     const runtime = context?.runtime ?? null;
@@ -77,5 +102,21 @@ export function useElementStoreSelector<K extends 'element' | 'path', T>(
     return nextValue;
   }, [context, equalityFn, key, selector]);
 
-  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const snapshot = React.useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getSnapshot
+  );
+  const renderedInput = context?.runtime.getState()[key] ?? null;
+
+  useIsomorphicLayoutEffect(() => {
+    committedRef.current = {
+      hasCommitted: true,
+      input: renderedInput,
+      key,
+      runtime: context?.runtime ?? null,
+    };
+  }, [context, key, renderedInput]);
+
+  return snapshot;
 }

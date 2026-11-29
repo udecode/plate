@@ -63,6 +63,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-prompt-editor-placeholder-min-height",
+      "href": "/registry/changelog/2026-11-29-prompt-editor-placeholder-min-height.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Remove !important min-height workaround from prompt-editor",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["prompt-editor"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-ai-safe-locked-clauses",
       "href": "/registry/changelog/2026-11-28-ai-safe-locked-clauses.json",
       "status": "draft",

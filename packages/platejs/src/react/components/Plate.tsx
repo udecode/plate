@@ -12,9 +12,9 @@ import type {
 import {
   didCommitChangePersistedValue,
   getCommitDocumentValue,
-  getEditorCommitSnapshot,
   isDocumentView,
   isRootSelectionChanged,
+  projectEditorViewCommit,
   runEditorObserver,
   SelectionApi,
   subscribePublishedCommits,
@@ -168,12 +168,9 @@ function PlateEditorObservers({
 
     const mountedRoot = editor.read((state) => state.view.root()) ?? 'main';
 
-    const observeCommit = (
-      commit: EditorCommit,
-      mainSnapshot?: EditorCommitContext['snapshot']
-    ) => {
-      if (commit.version <= lastVersionRef.current) return;
-      lastVersionRef.current = commit.version;
+    const observeCommit = (sourceCommit: EditorCommit) => {
+      if (sourceCommit.version <= lastVersionRef.current) return;
+      lastVersionRef.current = sourceCommit.version;
 
       const {
         onCommit: innerOnCommit,
@@ -184,10 +181,9 @@ function PlateEditorObservers({
         return;
       }
 
-      const snapshot =
-        mountedRoot === 'main' && mainSnapshot
-          ? mainSnapshot
-          : getEditorCommitSnapshot(commit, mountedRoot, 'after');
+      const projected = projectEditorViewCommit(editor, sourceCommit);
+      const { commit } = projected;
+      const snapshot = projected.getSnapshot();
       const valueChanged = didCommitChangePersistedValue(editor, commit);
       const context = { commit, editor, snapshot };
 
@@ -220,7 +216,7 @@ function PlateEditorObservers({
         innerOnSelectionChange &&
         isRootSelectionChanged(mountedRoot, commit) &&
         !SelectionApi.equals(
-          getEditorCommitSnapshot(commit, mountedRoot, 'before').selection,
+          projected.getBeforeSnapshot().selection,
           snapshot.selection
         )
       ) {
@@ -238,19 +234,13 @@ function PlateEditorObservers({
       }
     };
 
-    const unsubscribe = subscribePublishedCommits(
+    return subscribePublishedCommits(
       editor,
-      (commit, snapshot) => {
-        observeCommit(commit, snapshot);
-      }
+      (commit) => {
+        observeCommit(commit);
+      },
+      { catchUpFromVersion: lastVersionRef.current }
     );
-    const latestCommit = editor.read.lastCommit();
-
-    if (latestCommit && latestCommit.version > lastVersionRef.current) {
-      observeCommit(latestCommit);
-    }
-
-    return unsubscribe;
   }, [editor, observerBaseline]);
 
   return null;

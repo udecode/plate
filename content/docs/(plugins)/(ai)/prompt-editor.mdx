@@ -170,7 +170,6 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 ## Limits
 
 - The field fires no `input` event while the user types, so a form `onInput` listener never runs for it. Read changes through `onChange`.
-- A class that changes the field's minimum height needs `!`, such as `min-h-24!`, because the editable sets an inline minimum height while the placeholder shows.
 - AI Elements clears the field whenever it clears its own text area. That includes a send the app refuses without the provider and a failed send with it.
 
 ## API Reference

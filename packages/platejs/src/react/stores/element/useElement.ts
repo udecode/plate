@@ -1,6 +1,6 @@
 import type { Element, ElementOf, EditorSchemaSource } from '../../../facade';
 import type { PluginReference } from '../../../lib';
-import { useElementContext } from './useElementStore';
+import { useElementValue } from './useElementStore';
 
 export type ElementDescriptor = EditorSchemaSource & PluginReference;
 
@@ -16,7 +16,7 @@ export function useElement<const TPlugin extends ElementDescriptor>(
 /** Get the current element and fail when the requested provider is absent. */
 export function useElement(plugin?: ElementDescriptor): Element {
   const scope = plugin?.name;
-  const value = useElementContext(scope)?.element;
+  const value = useElementValue(scope);
 
   if (!value) {
     throw new Error(

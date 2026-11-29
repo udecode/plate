@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-prompt-editor-placeholder-min-height",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-prompt-editor-placeholder-min-height.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Remove !important min-height workaround from prompt-editor",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": ["apps/www/src/registry/components/editor/prompt-editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-prompt-editor-remove-important-min-height-ec9e3779",
+      "kind": "fix",
+      "summary": "Remove !important min-height workaround from prompt-editor",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-prompt-editor-placeholder-min-height",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
