@@ -90,19 +90,14 @@ export {
   type EditorRootAreas,
   useEditorRootAreas,
 } from './hooks/use-editor-root-areas';
-export { useElement, useOptionalElement } from './hooks/use-element';
-export { useElementPath } from './hooks/use-element-path';
+export { useElement } from './hooks/use-element';
+export { usePath } from './hooks/use-element-path';
 export {
   type UseElementSelectedMode,
   type UseElementSelectedOptions,
   useElementSelected,
 } from './hooks/use-element-selected';
 export { useChildRoot } from './hooks/use-plite-child-root';
-export {
-  type ContentRootController,
-  type UseContentRootOptions,
-  useContentRoot,
-} from './hooks/use-plite-content-root';
 export { useCreateEditor } from './hooks/use-editor';
 export { useDropIndicator } from './hooks/use-drop-indicator';
 export {
@@ -110,11 +105,6 @@ export {
   useEditableClip,
 } from './hooks/use-editable-clip';
 export { useClaimEditableDOMCommit } from './hooks/use-claim-editable-dom-commit';
-export {
-  type DOMTextSyncRendererCapabilityContext,
-  setDOMTextSyncRendererCapability,
-  setRetainedTextFlowRendererCapability,
-} from './dom-text-sync';
 export {
   type EditorHistoryController,
   type EditorHistoryFocusPolicy,

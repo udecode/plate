@@ -6,15 +6,13 @@ import type { EditorContextValue } from '../plugin/with-react';
  * A React context for sharing the editor object.
  */
 
-export const EditorContext = createContext<EditorContextValue<any> | null>(
-  null
-);
+export const EditorContext = createContext<EditorContextValue | null>(null);
 
 /**
  * Get the current editor object from the React context.
  */
 
-export const useEditorContext = (): EditorContextValue<any> => {
+export const useEditorContext = (): EditorContextValue => {
   const editor = useOptionalEditorContext();
 
   if (!editor) {
@@ -27,5 +25,5 @@ export const useEditorContext = (): EditorContextValue<any> => {
 };
 
 /** Get the current editor object when a provider is mounted. */
-export const useOptionalEditorContext = (): EditorContextValue<any> | null =>
+export const useOptionalEditorContext = (): EditorContextValue | null =>
   useContext(EditorContext);

@@ -904,6 +904,7 @@ export const PLATE_FACADE_DIFFS = {
       'useElement',
       'useModelEditor',
       'useOptionalEditor',
+      'usePath',
       'useRootEditor',
       'useSetStateField',
       'useStateFieldValue',
@@ -911,14 +912,10 @@ export const PLATE_FACADE_DIFFS = {
     dropped: [
       'EditorPlaceholder',
       'EditorReadOnlyProvider',
-      'setDOMTextSyncRendererCapability',
-      'setRetainedTextFlowRendererCapability',
       'useClaimEditableDOMCommit',
       'useCommand',
       'useEditorContext',
-      'useElementPath',
       'useOptionalEditorContext',
-      'useOptionalElement',
     ],
   },
   'platejs/react/virtualized': {

@@ -12,7 +12,7 @@ export const ElementContext = createContext<{
  * Get the current element.
  */
 
-export const useElement = <TElement extends Element = Element>(): TElement => {
+export const useElement = (): Element => {
   const context = useContext(ElementContext);
 
   if (!context) {
@@ -21,11 +21,11 @@ export const useElement = <TElement extends Element = Element>(): TElement => {
     );
   }
 
-  return context.element as TElement;
+  return context.element;
 };
 
 /**
  * Get the current element, or return null if not inside `renderElement`.
  */
-export const useOptionalElement = <TElement extends Element = Element>() =>
-  (useContext(ElementContext)?.element ?? null) as TElement | null;
+export const useOptionalElement = (): Element | null =>
+  useContext(ElementContext)?.element ?? null;

@@ -143,7 +143,7 @@ export type EditorContextValue<V extends Value = Value> = Omit<
     ((
       policy: EditorUpdatePolicy,
       fn: (
-        tx: EditorUpdateTransaction<V, any>,
+        tx: EditorUpdateTransaction<V>,
         context: EditorUpdateContext<Editor<V>>
       ) => void
     ) => void);

@@ -56,7 +56,7 @@ type DeferredCallbackPayload = {
   change?: EditorCommit;
 };
 
-type ContextEditor = EditorContextValue<any>;
+type ContextEditor = EditorContextValue;
 
 export interface InternalEditorSelectorOptions<T = unknown> {
   deferred?: boolean;

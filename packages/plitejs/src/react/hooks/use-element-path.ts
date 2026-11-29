@@ -21,13 +21,13 @@ type PathSelection<T> =
   | Readonly<{ found: true; value: T }>;
 
 /** Subscribe to the live path for the current rendered element. */
-export function useElementPath(): Path | null;
+export function usePath(): Path | null;
 /** Subscribe to a derived path value for the current rendered element. */
-export function useElementPath<T>(
+export function usePath<T>(
   selector: (path: Path) => T,
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | null;
-export function useElementPath<T>(
+export function usePath<T>(
   selector?: (path: Path) => T,
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | Path | null {

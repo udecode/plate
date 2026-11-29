@@ -437,6 +437,11 @@ export {
   type EditorSelectorSubscribeOptions,
 } from '../core/selector-store';
 export { isGeckoDOMHost } from './dom-host-engine';
+export {
+  type DOMTextSyncRendererCapabilityContext,
+  setDOMTextSyncRendererCapability,
+  setRetainedTextFlowRendererCapability,
+} from './dom-text-sync';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';
 export { isBoundToSharedRoom } from '../core/shared-room';
 export { withPliteReactPreservedSelection } from './update-policy';

@@ -63,6 +63,17 @@ it.
 Get whether the active editor (from `useEditor()`) is read-only. Respects
 explicit `EditorReadOnlyProvider` overrides.
 
+#### `EditorReadOnlyProvider`
+
+Share an explicit `readOnly` override with shell components that render outside
+a concrete `EditorRoot` or override an enclosing `EditorRoot`'s read-only state.
+
+```tsx
+<EditorReadOnlyProvider readOnly>
+  <Toolbar />
+</EditorReadOnlyProvider>
+```
+
 #### `useEditorSelector<T>(selector, options?): T`
 
 #### `useEditorSelector<T, TEditor>(editor, selector, options?): T`
@@ -389,6 +400,29 @@ It returns `{ isPrimaryForRoot, nestedView, standaloneRoots }`:
 - `nestedView(root)` returns the mounted view of a nested content root inside
   `editor`'s editing area, or `null` when none is mounted there.
 
+#### `useEditorEditableElement(editor, root?): HTMLElement | null`
+
+Subscribe to the mounted editable DOM element for `editor`, or for `root` when
+passed. Returns `null` during server rendering or before the editable mounts.
+
+#### `useEditorRootElement(editor): HTMLElement | null`
+
+Subscribe to the mounted DOM root element for `editor`. Returns `null` during
+server rendering or when no editable host is mounted for `editor`.
+
+#### `useEditorScrollElement(editor): HTMLElement | null`
+
+Subscribe to the registered scroll container element for `editor` (the same
+element returned by `editor.api.dom.scroll()`).
+
+#### `useEditorScrollElementRef(editor, options?): (element: HTMLElement | null) => void`
+
+Create a ref callback that registers the scroll container element for `editor`,
+such as a scrolling `<main>` ancestor. Every editor of the document reads that
+container from `editor.api.dom.scroll()`, and virtualized editables follow its
+scroll. Pass `{ fallback: true }` so the registration applies only while no
+other scroll element is registered.
+
 #### `useRootChrome(root?, options?): RootChromeController`
 
 Create root chrome props for mouse interaction outside the editable content,
@@ -402,13 +436,6 @@ return <div {...chrome.props}>{children}</div>;
 
 Pass `selection: 'end'` for chrome that should place the caret at the end of a
 root when clicked.
-
-#### `useContentRoot(element?, options?): ContentRootController`
-
-Resolve a schema-owned child content root and its chrome controller.
-
-Use this inside an element renderer for editable voids or nested editor
-surfaces.
 
 #### `useChildRoot(element?, slot?): RootKey`
 
@@ -483,14 +510,14 @@ Use these inside rendered editor content or node-local UI.
 
 Get the current element object inside an element renderer.
 
-#### `useElementPath(): Path | null`
+#### `usePath(): Path | null`
 
-#### `useElementPath<T>(selector, options?): T`
+#### `usePath<T>(selector, options?): T | null`
 
 Subscribe to the current path of the rendered element, or to a value derived
-from it. Use this only for UI that displays or derives live path state during
-render. Event handlers should usually call `editor.read.nodes.path(element)`
-and return early when it is not mounted.
+from it. Returns `null` outside an element renderer. Use this only for UI that
+displays or derives live path state during render. Event handlers should usually
+call `editor.read.nodes.path(element)` and return early when it is not mounted.
 
 Without a selector, the hook compares paths with `PathApi.equals`. With one, it
 compares results by value, as [Selector results](hooks#selector-results)
@@ -552,13 +579,19 @@ const clip = useEditableClip({ editableRef });
 const hidden = clip(element.getClientRects()).length === 0;
 ```
 
+#### `useDropIndicator(): DropIndicator | null`
+
+Subscribe to the active view's block drop indicator while a block drag hovers an
+admitted edge. Returns the target key, edge, axis, and viewport line to paint,
+or `null` when no drop target is active.
+
 ## Selector results
 
 A selector hook runs its selector again after each commit it listens to. When
 the call passes no `equalityFn`, the hook compares the new result with the
 earlier one. When both hold the same contents, it returns the earlier result
 and the component does not render again. So a selector may return an object
-or a list. This applies to `useEditorSelector`, `useElementPath` with a
+or a list. This applies to `useEditorSelector`, `usePath` with a
 selector, and `useStateFieldValue`.
 
 - Lists and plain objects compare by their contents, with `Object.is` for

@@ -29,7 +29,6 @@ import { Button, Icon, Toolbar } from './components';
 import type {
   BadgeElement,
   ButtonElement,
-  CustomEditor,
   CustomElement,
   LinkElement,
   ParagraphElement,
@@ -344,7 +343,7 @@ const renderElement = (props: RenderElementProps<CustomElement>) => {
   }
 };
 
-const isLinkActive = (editor: CustomEditor): boolean =>
+const isLinkActive = (editor: Editor): boolean =>
   editor.read.nodes.some({
     match: (n) => NodeApi.isElement(n) && n.type === 'link',
   });

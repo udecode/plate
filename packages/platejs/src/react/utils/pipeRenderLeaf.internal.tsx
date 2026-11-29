@@ -1,7 +1,13 @@
 import { clsx } from 'clsx';
 import React from 'react';
 
-import { type Path, PathApi, TextApi } from '../../facade';
+import {
+  type Path,
+  PathApi,
+  setDOMTextSyncRendererCapability,
+  setRetainedTextFlowRendererCapability,
+  TextApi,
+} from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import {
   getCompiledPlateModelBinding,
@@ -16,10 +22,6 @@ import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
 import type { RuntimeEditableProps } from '../internal/plite-components';
-import {
-  setDOMTextSyncRendererCapability,
-  setRetainedTextFlowRendererCapability,
-} from '../plite-react';
 import type { AnyResolvedPlugin } from '../plugin';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import { type RenderLeaf, pluginRenderLeaf } from './pluginRenderLeaf.internal';

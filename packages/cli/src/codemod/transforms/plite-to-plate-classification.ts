@@ -231,8 +231,6 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'CommandDispatcher is Plite-only; call editor.update or editor.tf directly in Plate.',
   'plitejs/react#CommandFocusPolicy':
     'CommandFocusPolicy is Plite-only; manage focus explicitly with editor.api.dom.focus() in Plate.',
-  'plitejs/react#DOMTextSyncRendererCapabilityContext':
-    'Low-level Plite renderer capability API is not exported by platejs/react.',
   'plitejs/react#EditorPlaceholder':
     'EditorPlaceholder is Plite-only; pass placeholder prop to EditorContent or render custom placeholder JSX.',
   'plitejs/react#EditorReadOnlyProvider':
@@ -243,18 +241,12 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'EditorRuntimeSelectorOptions is Plite-only; use UseEditorSelectorOptions from platejs/react.',
   'plitejs/react#UseCommandOptions':
     'UseCommandOptions is Plite-only; call editor.update or editor.tf directly in Plate.',
-  'plitejs/react#setDOMTextSyncRendererCapability':
-    'Low-level Plite renderer capability API is not exported by platejs/react.',
-  'plitejs/react#setRetainedTextFlowRendererCapability':
-    'Low-level Plite renderer capability API is not exported by platejs/react.',
   'plitejs/react#useClaimEditableDOMCommit':
     'useClaimEditableDOMCommit is Plite-only low-level DOM API.',
   'plitejs/react#useCommand':
     'useCommand is Plite-only (binds focus policy + command dispatch); migrate to editor.update / editor.tf.',
-  'plitejs/react#useElementPath':
-    'useElementPath returns undefined outside a rendered element, whereas platejs/react usePath throws; switch to usePath only inside element components.',
-  'plitejs/react#useOptionalElement':
-    'useOptionalElement is Plite-only; use useElement inside element components.',
+  'plitejs/react#usePath':
+    'plitejs/react usePath returns null outside a rendered element, whereas platejs/react usePath throws; migrate to platejs/react usePath only inside element components.',
   'plitejs/sync#SyncPlugin':
     'SyncPlugin in platejs/sync is a runtime plugin value (not Plite SyncPlugin type); use typeof SyncPlugin from platejs/sync.',
   'plitejs/sync#sync':
@@ -305,22 +297,38 @@ export const REMOVED_PLITE_REACT_DIAGNOSTICS: Readonly<Record<string, string>> =
       'ViewSourcePhase was removed from plitejs/react and platejs/react as unused.',
     ViewSourceStatus:
       'ViewSourceStatus was removed from plitejs/react and platejs/react as unused.',
+    ContentRootController:
+      'ContentRootController was removed with useContentRoot; use slots.contentRoot, useChildRoot, and useRootChrome.',
+    DOMTextSyncRendererCapabilityContext:
+      'DOMTextSyncRendererCapabilityContext moved out of public plitejs/react; Plate renderers wire text sync automatically.',
     EditorNodeSelectorContext:
       'EditorNodeSelectorContext was removed from plitejs/react; use useElementSelector or useEditorSelector with { nodeKey } in platejs/react.',
     EditorTextSelectorContext:
       'EditorTextSelectorContext was removed from plitejs/react; use useEditorSelector with { nodeKey } in platejs/react.',
+    UseContentRootOptions:
+      'UseContentRootOptions was removed with useContentRoot; use slots.contentRoot, useChildRoot, and useRootChrome.',
+    setDOMTextSyncRendererCapability:
+      'setDOMTextSyncRendererCapability moved out of public plitejs/react; Plate renderers wire text sync automatically.',
+    setRetainedTextFlowRendererCapability:
+      'setRetainedTextFlowRendererCapability moved out of public plitejs/react; Plate renderers wire text flow automatically.',
     useAnnotation:
       'useAnnotation was removed from plitejs/react and platejs/react; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.',
     useAnnotations:
       'useAnnotations was removed from plitejs/react and platejs/react; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.',
     useAnnotationStore:
       'useAnnotationStore was removed from plitejs/react and platejs/react; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.',
+    useContentRoot:
+      'useContentRoot was removed from plitejs/react and platejs/react; use slots.contentRoot, useChildRoot, and useRootChrome.',
     useEditorSelection:
       'useEditorSelection was removed from plitejs/react and platejs/react; use useEditorSelector((editor) => editor.read.selection(), { dependsOn: "selection" }).',
+    useElementPath:
+      'useElementPath was renamed to usePath in plitejs/react (nullable outside a rendered element); platejs/react usePath throws outside an element component.',
     useNodeSelector:
       'useNodeSelector was removed from plitejs/react; migrate to useElementSelector or useEditorSelector with { nodeKey } in platejs/react.',
     useOptionalEditorReadOnly:
       'useOptionalEditorReadOnly was removed from plitejs/react; use useEditorReadOnly from platejs/react (returns false outside providers, or true under an empty controller).',
+    useOptionalElement:
+      'useOptionalElement was removed from plitejs/react; use useElement inside element components.',
     useTextSelector:
       'useTextSelector was removed from plitejs/react; migrate to useEditorSelector with { nodeKey } in platejs/react.',
   };

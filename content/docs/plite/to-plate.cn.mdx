@@ -297,7 +297,7 @@ const editor = useCreateEditor({
 | `EditorPlaceholder` | `EditorContent` 的 `placeholder`，空块使用 `BlockPlaceholderPlugin` | Plate 没有 `renderPlaceholder`。 |
 | `EditorRoot` | `EditorRoot` | Plate 的 `EditorRoot` 没有 `decorations` 或 `root` 属性。请通过插件的 `decorate` 添加装饰，并在 `EditorContent` 上设置 `root`。 |
 | `EditorReadOnlyProvider` | `EditorRoot` 或 `EditorContent` 上的 `readOnly` | |
-| `useClaimEditableDOMCommit`、`setDOMTextSyncRendererCapability`、`setRetainedTextFlowRendererCapability` | 无 | Plate 的渲染器会为每个插件组件调用它们。 |
+| `useClaimEditableDOMCommit` | 无 | Plate 的渲染器会为插件组件协调 DOM 提交。 |
 
 ### Hooks
 
@@ -308,9 +308,8 @@ const editor = useCreateEditor({
 | `useEditorFocused`、`useEditorComposing`、`useEditorReadOnly` | 同名 | 调用方式相同。Plate 读取当前选中的编辑区域。 |
 | `useStateFieldValue(field, options)`、`useSetStateField(field)` | 同名 | 绑定到 Plate 的 `useEditor()`，支持被动 `EditorProvider` 目标。 |
 | `useEditorHistory(options)` | `useEditorHistory(options)` | 选项相同。 |
-| `useElement<MyElement>()` | `useElement(MyPlugin)` | 不带参数的 `useElement()` 仍返回最近的元素，在元素组件之外会抛出错误。 |
-| `useElementPath(selector?, options?)` | `usePath(selector?, options?)` | Plate 在元素组件中使用 `usePath()`，并支持可选的路径选择器与 `equalityFn`。 |
-| `useOptionalElement()` | 无 | 在元素插件的组件中调用 `useElement()`。 |
+| `useElement()` | `useElement(MyPlugin)` | 不带参数的 `useElement()` 返回最近的元素并在元素组件之外抛出错误；传入插件可推断精确元素类型。 |
+| `usePath(selector?, options?)` | `usePath(selector?, options?)` | Plite 在元素渲染器之外返回 `null`，Plate 在元素组件之外抛出错误；两者都支持可选的路径选择器与 `equalityFn`。 |
 | `useEditorEditableElement(editor)` | `useEditorEditableElement(editor)` | 由 `platejs/react` 原样重新导出。Plate 还提供 `useEditableRef()`（挂载时不重新渲染）。 |
 | `useRootEditor(root, options)` | `useRootEditor(root, options)` | 返回该根对应的 Plate React `Editor`。 |
 
@@ -327,7 +326,7 @@ const editor = useCreateEditor({
 | `Editor`、`Plugin`、`DefinitionOf`、`PluginPortal`、`PluginReference`、`BlockInsertOptions` | 同名 | Plate 的版本使用 Plate 的插件和编辑器类型参数；Plite 的状态字段或原生 Plite 插件可传入 `createEditor({ plugins })`，但不满足 Plate 自身的 `PluginReference` 或 `PluginPortal`。 |
 | `TransferPlugin` 类型 | `typeof TransferPlugin` | Plate 的 `TransferPlugin` 是核心插件值。 |
 | `ReactPlugin` | `RuntimeReactPlugin` | |
-| `CommandDispatcher`、`CommandFocusPolicy`、`UseCommandOptions`、`EditorReadOnlyProviderProps`、`DOMTextSyncRendererCapabilityContext` | 无 | `useCommand`、`EditorReadOnlyProvider` 和 `setDOMTextSyncRendererCapability` 的配套类型。 |
+| `CommandDispatcher`、`CommandFocusPolicy`、`UseCommandOptions`、`EditorReadOnlyProviderProps` | 无 | `useCommand` 和 `EditorReadOnlyProvider` 的配套类型。 |
 
 ### DOM
 

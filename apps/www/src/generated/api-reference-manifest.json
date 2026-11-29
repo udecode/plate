@@ -17616,17 +17616,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:ContentRootController": {
-          "aliases": [],
-          "documentation": "Resolved child root and chrome controller for nested editable content.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ContentRootController",
-          "runtime": false,
-          "signature": "type ContentRootController = {\n  chrome: RootChromeController;\n  root: NamedRootKey;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:ContentSlice": {
           "aliases": [
             "ContentSlice$1"
@@ -28064,28 +28053,6 @@
           "name": "useComposedRef",
           "runtime": true,
           "signature": "useComposedRef: <T>(...refs: Array<PossibleRef<T>>) => (node: T | null) => (() => void) | undefined",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:useContentRoot": {
-          "aliases": [],
-          "documentation": "Resolve a schema-owned child content root and its root chrome controller.",
-          "entrypoint": "platejs/react",
-          "kind": "function",
-          "name": "useContentRoot",
-          "runtime": true,
-          "signature": "declare function useContentRoot(element?: Element | null, options?: UseContentRootOptions): ContentRootController;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:UseContentRootOptions": {
-          "aliases": [],
-          "documentation": "Options for resolving a schema-owned child content root.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "UseContentRootOptions",
-          "runtime": false,
-          "signature": "type UseContentRootOptions = UseRootChromeOptions & {\n  /** Select one schema `contentRoots` slot. Optional for single-slot elements. */\n  slot?: string;\n};",
           "source": null,
           "typeParameters": []
         },

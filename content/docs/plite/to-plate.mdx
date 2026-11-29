@@ -311,7 +311,7 @@ them. Every other value keeps its binding, as
 | `EditorPlaceholder` | `placeholder` on `EditorContent`, or `BlockPlaceholderPlugin` for empty blocks | Plate has no `renderPlaceholder`. |
 | `EditorRoot` | `EditorRoot` | Plate's `EditorRoot` has no `decorations` or `root` prop. Decorate through a plugin's `decorate`, and set `root` on `EditorContent`. |
 | `EditorReadOnlyProvider` | `readOnly` on `EditorRoot` or `EditorContent` | |
-| `useClaimEditableDOMCommit`, `setDOMTextSyncRendererCapability`, `setRetainedTextFlowRendererCapability` | None | Plate's renderers call them for every plugin component. |
+| `useClaimEditableDOMCommit` | None | Plate's renderers coordinate DOM commits for plugin components. |
 
 ### Hooks
 
@@ -322,9 +322,8 @@ them. Every other value keeps its binding, as
 | `useEditorFocused`, `useEditorComposing`, `useEditorReadOnly` | The same names | The calls are the same. Plate reads the selected editing area. |
 | `useStateFieldValue(field, options)`, `useSetStateField(field)` | The same names | Rebound to Plate's `useEditor()`, including passive `EditorProvider` targets. |
 | `useEditorHistory(options)` | `useEditorHistory(options)` | The options are the same. |
-| `useElement<MyElement>()` | `useElement(MyPlugin)` | `useElement()` without arguments still returns the nearest element, and throws outside an element component. |
-| `useElementPath(selector?, options?)` | `usePath(selector?, options?)` | Plate uses `usePath()` inside element components and supports optional path selectors and `equalityFn`. |
-| `useOptionalElement()` | None | Call `useElement()` inside an element plugin's component. |
+| `useElement()` | `useElement(MyPlugin)` | `useElement()` without arguments returns the nearest element and throws outside an element component; passing a plugin narrows the return type. |
+| `usePath(selector?, options?)` | `usePath(selector?, options?)` | Plite returns `null` outside an element renderer; Plate throws outside an element component. Both accept optional path selectors and `equalityFn`. |
 | `useEditorEditableElement(editor)` | `useEditorEditableElement(editor)` | Re-exported identically by `platejs/react`. Plate also offers `useEditableRef()` (returns a ref without rerendering on mount). |
 | `useRootEditor(root, options)` | `useRootEditor(root, options)` | Returns Plate's React `Editor` for the root. |
 
@@ -341,7 +340,7 @@ them. Every other value keeps its binding, as
 | `Editor`, `Plugin`, `DefinitionOf`, `PluginPortal`, `PluginReference`, `BlockInsertOptions` | The same names | Plate's take Plate's plugin and editor type parameters; a Plite state field or raw Plite plugin works in `createEditor({ plugins })` even though it does not satisfy Plate's own `PluginReference` or `PluginPortal`. |
 | `TransferPlugin` type | `typeof TransferPlugin` | Plate's `TransferPlugin` is the core plugin value. |
 | `ReactPlugin` | `RuntimeReactPlugin` | |
-| `CommandDispatcher`, `CommandFocusPolicy`, `UseCommandOptions`, `EditorReadOnlyProviderProps`, `DOMTextSyncRendererCapabilityContext` | None | Companion types of `useCommand`, `EditorReadOnlyProvider`, and `setDOMTextSyncRendererCapability`. |
+| `CommandDispatcher`, `CommandFocusPolicy`, `UseCommandOptions`, `EditorReadOnlyProviderProps` | None | Companion types of `useCommand` and `EditorReadOnlyProvider`. |
 
 ### DOM
 

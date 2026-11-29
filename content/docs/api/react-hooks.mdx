@@ -81,6 +81,11 @@ Get whether the editor is currently handling a composition session.
 Get whether the editor is focused. Use this for toolbar UI, not for
 every rendered node in a large document.
 
+#### `useFocusedLast(): boolean`
+
+Subscribe to whether this editor was the last focused editor in its owning
+document, including focus inside its toolbar chrome.
+
 #### `useEditorReadOnly(): boolean`
 
 Get whether the current editor is read-only.
@@ -189,6 +194,31 @@ setTitle("Q3 Launch Brief", { history: "new-batch", tags: "title-input" });
 The setter writes through `editor.update` and preserves DOM selection by
 default. Pass the editor's typed update policy when the app needs history or
 additional tags; the hook appends its selection-preservation tags.
+
+#### `usePluginStore(plugin, key | selector, ...args)`
+
+Subscribe to one plugin state field, named selector, or derived selector
+callback on the active editor or an explicit editor passed as the first
+argument.
+
+```tsx
+const streaming = usePluginStore(AIChatPlugin, "streaming");
+const mode = usePluginStore(editor, AIChatPlugin, (state) => state.mode);
+```
+
+#### `useViewStore(plugin, selector)`
+
+Select from a plugin's per-view store for the nearest editor's view. Writes in
+another view do not run this selector.
+
+```tsx
+const open = useViewStore(DetailsPlugin, (state) => state.openKeys.has(key));
+```
+
+#### `useSelectionFragmentProp(options?)`
+
+Read a shared property value across the blocks in the current selection
+fragment, re-evaluating on selection and document commits.
 
 #### `useEditorHistory(options?): EditorHistoryController`
 
@@ -425,6 +455,29 @@ It returns `{ isPrimaryForRoot, nestedView, standaloneRoots }`:
 - `nestedView(root)` returns the mounted view of a nested content root inside
   `editor`'s editing area, or `null` when none is mounted there.
 
+#### `useEditorEditableElement(editor, root?): HTMLElement | null`
+
+Subscribe to the mounted editable DOM element for `editor`, or for `root` when
+passed. Returns `null` during server rendering or before the editable mounts.
+
+#### `useEditorRootElement(editor): HTMLElement | null`
+
+Subscribe to the mounted DOM root element for `editor`. Returns `null` during
+server rendering or when no editable host is mounted for `editor`.
+
+#### `useEditorScrollElement(editor): HTMLElement | null`
+
+Subscribe to the registered scroll container element for `editor` (the same
+element returned by `editor.api.dom.scroll()`).
+
+#### `useEditorScrollElementRef(editor, options?): (element: HTMLElement | null) => void`
+
+Create a ref callback that registers the scroll container element for `editor`,
+such as a scrolling `<main>` ancestor. Every editor of the document reads that
+container from `editor.api.dom.scroll()`, and virtualized editables follow its
+scroll. Pass `{ fallback: true }` so the registration applies only while no
+other scroll element is registered.
+
 #### `useRootChrome(root?, options?): RootChromeController`
 
 Create root chrome props for mouse interaction outside the editable content,
@@ -438,13 +491,6 @@ return <div {...chrome.props}>{children}</div>;
 
 Pass `selection: 'end'` for chrome that should place the caret at the end of a
 root when clicked.
-
-#### `useContentRoot(element?, options?): ContentRootController`
-
-Resolve a schema-owned child content root and its chrome controller.
-
-Use this inside an element renderer for editable voids or nested editor
-surfaces.
 
 #### `useChildRoot(element?, slot?): RootKey`
 
@@ -463,8 +509,9 @@ Get the current element object inside an element renderer.
 
 #### `useElementSelected(options?: UseElementSelectedOptions): boolean`
 
-Subscribe to whether the current element, or an explicit element path,
-matches the current selection. Pass `{ at: path }` to watch an explicit path.
+Subscribe to whether the current element, or an explicit element target,
+matches the current selection. Pass `{ at: path }` or `{ at: nodeKey }` to
+watch an explicit element.
 
 | Mode | True when |
 | --- | --- |
@@ -576,6 +623,12 @@ const hidden = lines.length === 0;
 
 Cuts made before the next `await` share one read of the visible area, and the
 hook reads no layout until you cut.
+
+#### `useDropIndicator(): DropIndicator | null`
+
+Subscribe to the active view's block drop indicator while a block drag hovers an
+admitted edge. Returns the target key, edge, axis, and viewport line to paint,
+or `null` when no drop target is active.
 
 ## Selector results
 

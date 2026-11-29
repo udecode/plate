@@ -6,7 +6,7 @@ import {
   type RenderLeafProps,
   EditorRoot,
   useEditor,
-  useElementPath,
+  usePath,
   useCreateEditor,
   useRootEditor,
 } from 'plitejs/react';
@@ -193,7 +193,7 @@ const SyncedBlock = ({
   slots,
 }: RenderElementProps<SyncedBlockElement>) => {
   const editor = useEditor();
-  const path = useElementPath();
+  const path = usePath();
   const bodyRoot = element.childRoots.body;
   const isOriginal = element.copyId === 'original';
 

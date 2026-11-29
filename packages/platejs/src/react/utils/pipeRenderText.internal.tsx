@@ -1,6 +1,10 @@
 import { clsx } from 'clsx';
 import * as React from 'react';
 
+import {
+  setDOMTextSyncRendererCapability,
+  setRetainedTextFlowRendererCapability,
+} from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import {
   getCompiledPlateModelBinding,
@@ -15,10 +19,6 @@ import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
 import type { RuntimeEditableProps } from '../internal/plite-components';
-import {
-  setDOMTextSyncRendererCapability,
-  setRetainedTextFlowRendererCapability,
-} from '../plite-react';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import { type RenderText, pluginRenderText } from './pluginRenderText.internal';
 

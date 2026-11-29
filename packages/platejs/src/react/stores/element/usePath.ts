@@ -2,9 +2,11 @@ import React from 'react';
 
 import type { Path } from '../../../facade';
 import { PathApi, sameResult } from '../../../facade';
-import { useElementPath, useOptionalElement } from '../../plite-react';
+import { usePlitePath } from '../../plite-react';
 import { useElementStoreContext } from './useElementStore';
 import { useElementStoreSelector } from './useElementStoreSelector.internal';
+
+type BoxedPathValue<T> = Readonly<{ value: T }>;
 
 /** Subscribe to the live path for the nearest rendered element. */
 export function usePath(): Path;
@@ -17,10 +19,15 @@ export function usePath<T>(
   selector?: (path: Path) => T,
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | Path {
-  const hasPliteElement = useOptionalElement() !== null;
   const context = useElementStoreContext();
   const customEqualityFn = options?.equalityFn;
-  const project = React.useCallback(
+  const projectPlite = React.useCallback(
+    (path: Path): BoxedPathValue<T | Path> => ({
+      value: selector ? selector(path) : path,
+    }),
+    [selector]
+  );
+  const projectStored = React.useCallback(
     (path: Path): T | Path => (selector ? selector([...path]) : [...path]),
     [selector]
   );
@@ -36,15 +43,21 @@ export function usePath<T>(
     },
     [customEqualityFn, selector]
   );
-  const live = useElementPath(project, { equalityFn: equal });
+  const equalBoxed = React.useCallback(
+    (left: BoxedPathValue<T | Path>, right: BoxedPathValue<T | Path>) =>
+      equal(left.value, right.value),
+    [equal]
+  );
+  const live = usePlitePath(projectPlite, { equalityFn: equalBoxed });
+  const hasPliteElement = live !== null;
   const stored = useElementStoreSelector(
     hasPliteElement ? null : context,
     'path',
-    project,
+    projectStored,
     equal
   );
 
-  if (hasPliteElement) return live as T | Path;
+  if (hasPliteElement) return live.value;
   if (context?.runtime.getState().path) return stored as T | Path;
 
   throw new Error('usePath() must be used inside a rendered element provider.');

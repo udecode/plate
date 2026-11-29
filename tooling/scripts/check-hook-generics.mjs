@@ -22,6 +22,7 @@ const HOOK_NAME = /^use[A-Z]/u;
 const CREATION_NAMES = new Set(['createEditor']);
 
 export const SCHEMALESS_VALUE_GENERICS = new Set([
+  'packages/plitejs/src/create-editor.ts#createEditor#V',
   'packages/plitejs/src/react/hooks/use-editor.ts#useCreateEditor#V',
   'packages/plitejs/src/react/plugin/with-react.ts#createEditor#V',
 ]);
@@ -284,11 +285,12 @@ export function findHookGenerics({
   return { findings, problems };
 }
 
-const clientEntrypoints = (repoRoot, paths) =>
+const publicEntrypoints = (repoRoot, paths) =>
   getPublicEntrypointRuntimeRows()
     .filter(
       ({ packageName, runtime }) =>
-        PACKAGES.has(packageName) && runtime === 'client'
+        PACKAGES.has(packageName) &&
+        (runtime === 'client' || runtime === 'headless' || runtime === 'ssr')
     )
     .map(({ specifier }) => {
       const mapped = paths[specifier]?.[0];
@@ -311,7 +313,7 @@ const readCompilerOptions = (repoRoot) => {
 const main = () => {
   const repoRoot = path.resolve(import.meta.dirname, '../..');
   const compilerOptions = readCompilerOptions(repoRoot);
-  const entrypoints = clientEntrypoints(repoRoot, compilerOptions.paths ?? {});
+  const entrypoints = publicEntrypoints(repoRoot, compilerOptions.paths ?? {});
   const { findings, problems } = findHookGenerics({
     compilerOptions,
     entrypoints,
@@ -319,7 +321,7 @@ const main = () => {
   });
 
   if (entrypoints.length === 0) {
-    problems.push('no client entrypoints found for plitejs or platejs');
+    problems.push('no public entrypoints found for plitejs or platejs');
   }
   if (problems.length > 0) {
     console.error(problems.join('\n'));

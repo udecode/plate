@@ -75,7 +75,7 @@ into archaeology.
 | Slate 0.x transform helper calls                  | `editor.update.<group>.<method>()` for one write, or `editor.update((tx) => tx.*...)` for grouped writes |
 | `Editor.*` reads that inspect the current editor  | `editor.read.<group>.<method>()` for one read, or `editor.read((state) => state.*...)` for grouped reads |
 | Pure node, point, path, range, and text helpers   | `NodeApi`, `ElementApi`, `PointApi`, `PathApi`, `RangeApi`, and `TextApi` from `plitejs`                 |
-| `ReactEditor.*` DOM bridge calls                  | `editor.api.dom.*`, `editor.api.react.*`, or renderer hooks such as `useElementPath()`                   |
+| `ReactEditor.*` DOM bridge calls                  | `editor.api.dom.*`, `editor.api.react.*`, or renderer hooks such as `usePath()`                          |
 | `useSlate`, `useSlateStatic`                      | `useEditor()` and `useEditorSelector(...)`                                                               |
 | `useSelected`, `useFocused`, `useReadOnly`        | `useElementSelected(...)`, `useEditorFocused()`, and `useEditorReadOnly()`                               |
 | `onChange(value)` as the primary persistence hook | `onValueChange({ value })`, or `editor.read.value()` for the full document                               |
@@ -419,14 +419,14 @@ if (!path || !root) return;
 editor.api.dom.focus();
 ```
 
-Inside an element renderer, prefer `useElementPath()` when the component must
+Inside an element renderer, prefer `usePath()` when the component must
 render path-derived UI.
 
 ```tsx
-import { useElementPath } from "plitejs/react";
+import { usePath } from "plitejs/react";
 
 const BlockToolbarAnchor = () => {
-  const path = useElementPath();
+  const path = usePath();
 
   return <span data-path={path?.join(".")} />;
 };

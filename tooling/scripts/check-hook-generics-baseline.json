@@ -1,8 +1,3 @@
 {
-  "hook-generics": {
-    "packages/plitejs/src/react/hooks/use-element.ts": [
-      "export const useElement = <TElement extends Element = Element>(): TElement => {",
-      "export const useOptionalElement = <TElement extends Element = Element>() =>"
-    ]
-  }
+  "hook-generics": {}
 }

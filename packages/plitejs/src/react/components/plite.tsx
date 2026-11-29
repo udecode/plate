@@ -518,9 +518,7 @@ export const EditorRuntimeView = <
               decorations as ReadonlyArray<DecorationSource<unknown>> | null
             }
           >
-            <EditorContext
-              value={reactEditor as unknown as EditorContextValue<any>}
-            >
+            <EditorContext value={reactEditor as unknown as EditorContextValue}>
               <ElementContext value={null}>
                 <PliteEditingAreaContext value={false}>
                   <ExplicitReadOnlyOverrideContext
