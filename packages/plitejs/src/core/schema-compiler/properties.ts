@@ -7,8 +7,8 @@ import type {
 import { getDefined } from '../../internal/get-defined';
 import { jsonEqual } from '../change/json';
 import { freezeMap } from '../freeze-collections';
-import { matchesPropertyScalarKind } from '../property-kind';
 import { canonicalJson, stableStringify } from './canonical';
+import { matchesPropertyScalarKind } from './property-kind';
 import { canonicalTarget, matchesCompiledSchemaTarget } from './targets';
 import {
   assertName,

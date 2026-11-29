@@ -4,7 +4,7 @@ import type {
   PluginReference,
 } from '../interfaces/editor';
 import type { SchemaPluginsOf } from '../interfaces/schema';
-import { definePlugin } from './plugin';
+import { definePlugin } from './plugin-definition';
 import type { EditorSchemaPluginProvider } from './schema-source.internal';
 
 declare const PLUGIN_COMPARTMENT: unique symbol;

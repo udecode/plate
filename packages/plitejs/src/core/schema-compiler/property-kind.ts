@@ -1,8 +1,8 @@
-import type { EditorJsonValue } from '../interfaces/json';
+import type { EditorJsonValue } from '../../interfaces/json';
 import type {
   PropertyValueDescriptor,
   PropertyValueKind,
-} from '../interfaces/schema';
+} from '../../interfaces/schema';
 
 const PROPERTY_VALUE_KINDS = new Set<string>([
   'boolean',

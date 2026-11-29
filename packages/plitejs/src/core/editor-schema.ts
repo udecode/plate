@@ -103,7 +103,6 @@ import {
   type PluginRegistry,
 } from './plugin-registry';
 import { profileCoreDuration } from './profiling';
-import { matchesPropertyScalarKind } from './property-kind';
 import { verdictOf } from './property-validity';
 import {
   evaluateSchemaCanWrap,
@@ -133,6 +132,7 @@ import {
   toCompiledTargetContext,
   unwrittenAs,
 } from './schema-compiler';
+import { matchesPropertyScalarKind } from './schema-compiler/property-kind';
 import {
   createEditorSchemaValidationError,
   EditorSchemaValidationError,

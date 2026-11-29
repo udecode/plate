@@ -1,0 +1,452 @@
+import type {
+  AnyEditor as Editor,
+  PluginApiFactoryContext,
+  PluginApiMap,
+  PluginDefinitionInput,
+  PluginPoint,
+  PluginReference,
+} from '../interfaces/editor';
+import { getDefined } from '../internal/get-defined';
+import {
+  getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
+  type InternalCompiledPluginPublicationEntry,
+} from './editor-runtime';
+import {
+  assertSynchronousLifecycleResult,
+  CANONICAL_PLUGINS,
+  getInstalledPluginApi,
+  getPluginState,
+  isPlugin,
+  PLUGIN_PORTAL_FACTORIES,
+  type PluginPortalFactory,
+  type PluginRecord,
+  type PluginRuntimeDefinition,
+  resolveInstalledPlugin,
+} from './plugin-definition';
+import { createPluginUpdateProxy } from './plugin-dispatch';
+import {
+  getConfiguredPluginRegistry,
+  getPluginRegistry,
+  getRegistryContributions,
+  type PluginRegistry,
+} from './plugin-registry';
+import { toPublicRoot } from './public-root';
+
+const PLUGIN_PORTAL_CANDIDATES = new WeakMap<
+  object,
+  ReadonlyMap<PluginReference, PluginPortalFactory>
+>();
+export const CANDIDATE_PLUGIN_APIS = new WeakMap<
+  Editor,
+  ReadonlyMap<PluginReference, PluginApiMap>
+>();
+
+export const createPluginApiFactoryContext = <TEditor extends Editor>(
+  editor: TEditor,
+  registry: PluginRegistry<TEditor>
+) =>
+  Object.freeze({
+    editor: editor as PluginApiFactoryContext<TEditor>['editor'],
+    getContributions: <TValue>(point: PluginPoint<TValue>) =>
+      getRegistryContributions(registry, point),
+    root: toPublicRoot(getEditorRuntimeRoot(editor)),
+  }) satisfies PluginApiFactoryContext<TEditor>;
+
+export const resolvePluginApi = <TEditor extends Editor>(
+  plugin: PluginRuntimeDefinition,
+  context?: PluginApiFactoryContext<TEditor>
+) => {
+  if (plugin.api !== undefined && !context) {
+    throw new Error(
+      `Editor plugin "${plugin.name}" API factory requires a candidate context.`
+    );
+  }
+
+  if (plugin.api === undefined) return Object.freeze({});
+  const api = getDefined(plugin.api as PluginDefinitionInput<TEditor>['api'])(
+    getDefined(context)
+  );
+
+  assertSynchronousLifecycleResult(api, `Editor plugin "${plugin.name}" API`);
+
+  if (!api || typeof api !== 'object' || Array.isArray(api)) {
+    throw new Error(
+      `Editor plugin "${plugin.name}" API must return an object.`
+    );
+  }
+
+  return Object.freeze({
+    [plugin.name]: Object.freeze({ ...api }),
+  });
+};
+
+/**
+ * Make exact author descriptors available while an owning compiler evaluates
+ * callbacks before publication has produced installed records.
+ *
+ * @internal
+ */
+export const withPluginPortalCandidates = <T>(
+  editor: Editor,
+  entries: ReadonlyArray<
+    Readonly<{
+      createPortal: NonNullable<
+        InternalCompiledPluginPublicationEntry['createPortal']
+      >;
+      descriptor: PluginReference;
+      sources?: readonly PluginReference[];
+    }>
+  >,
+  run: () => T
+): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const previous = PLUGIN_PORTAL_CANDIDATES.get(owner);
+  const candidates = new Map(previous);
+
+  for (const entry of entries) {
+    for (const descriptor of [entry.descriptor, ...(entry.sources ?? [])]) {
+      const existing = candidates.get(descriptor);
+
+      if (existing && existing !== entry.createPortal) {
+        throw new Error(
+          `Editor plugin descriptor "${descriptor.name}" has multiple candidate portal owners.`
+        );
+      }
+      candidates.set(descriptor, entry.createPortal);
+    }
+  }
+  PLUGIN_PORTAL_CANDIDATES.set(owner, candidates);
+
+  try {
+    return run();
+  } finally {
+    if (previous) {
+      PLUGIN_PORTAL_CANDIDATES.set(owner, previous);
+    } else {
+      PLUGIN_PORTAL_CANDIDATES.delete(owner);
+    }
+  }
+};
+
+export const createPluginUpdatePortal = (
+  editor: Editor,
+  pluginName: string,
+  expectedPlugin?: PluginReference
+): unknown =>
+  createPluginUpdateProxy({
+    editor,
+    resolveOwner: () => {
+      if (
+        expectedPlugin &&
+        getCandidatePluginApi(editor, expectedPlugin) === undefined &&
+        resolveInstalledPlugin(editor, expectedPlugin) === undefined
+      ) {
+        throw new Error(
+          `Editor plugin "${pluginName}" descriptor is no longer installed.`
+        );
+      }
+
+      return pluginName;
+    },
+  });
+
+/** Associate an owner-specific portal projection with one nominal descriptor. */
+export const setPluginPortalFactory = (
+  descriptor: PluginReference,
+  createPortal: PluginPortalFactory
+) => {
+  if (!isPlugin(descriptor)) {
+    throw new Error(
+      'Editor plugin portal factories require a shared nominal descriptor.'
+    );
+  }
+  const existing = PLUGIN_PORTAL_FACTORIES.get(descriptor);
+
+  if (existing && existing !== createPortal) {
+    throw new Error(
+      `Editor plugin descriptor "${descriptor.name}" has multiple portal owners.`
+    );
+  }
+  PLUGIN_PORTAL_FACTORIES.set(descriptor, createPortal);
+};
+
+/**
+ * Read an API map while a detached candidate is compiling.
+ *
+ * @internal
+ */
+export const getCandidatePluginApi = (
+  editor: Editor,
+  plugin: PluginReference
+) =>
+  CANONICAL_PLUGINS.has(plugin)
+    ? CANDIDATE_PLUGIN_APIS.get(getEditorRuntimeOwner(editor))?.get(plugin)
+    : undefined;
+
+/**
+ * Read one API group resolved earlier in the active candidate.
+ *
+ * @internal
+ */
+export const getCandidateEditorApiValue = (
+  editor: Editor,
+  name: string
+): unknown => {
+  const candidateApis = CANDIDATE_PLUGIN_APIS.get(
+    getEditorRuntimeOwner(editor)
+  );
+
+  if (!candidateApis) return undefined;
+  for (const api of candidateApis.values()) {
+    if (Object.hasOwn(api, name)) return api[name];
+  }
+
+  return undefined;
+};
+
+const resolveEditorApiCapability = (capabilities: readonly unknown[]) => {
+  if (capabilities.length === 1) {
+    return capabilities[0];
+  }
+
+  if (
+    capabilities.every(
+      (capability) =>
+        typeof capability === 'object' &&
+        capability !== null &&
+        !Array.isArray(capability)
+    )
+  ) {
+    return Object.freeze(Object.assign({}, ...capabilities));
+  }
+
+  return capabilities.at(-1);
+};
+
+/**
+ * Resolve plugin APIs against a root-scoped editor view.
+ *
+ * @internal
+ */
+export const createEditorViewPluginApis = <TEditor extends Editor>(
+  editor: TEditor,
+  source: Editor
+): Pick<TEditor, 'api' | 'plugin'> => {
+  let cachedRegistry: PluginRegistry | undefined;
+  let cachedConfiguredRegistry:
+    | ReturnType<typeof getConfiguredPluginRegistry>
+    | undefined;
+  let cachedRecords: ReadonlyMap<string, PluginRecord> | undefined;
+  let cachedConfigurationRevision = -1;
+  let apiGroups = new Map<string, unknown[]>();
+  let descriptorApis = new Map<PluginReference, PluginApiMap>();
+
+  const refresh = () => {
+    const registry = getPluginRegistry(source);
+    const configuredRegistry = getConfiguredPluginRegistry(source);
+    const { records } = getPluginState(getEditorRuntimeOwner(source));
+    // Read the revision directly: building the compiled configuration sorts
+    // every plugin, and plugin portals refresh on every lookup.
+    const { configurationRevision } = configuredRegistry;
+
+    if (
+      registry === cachedRegistry &&
+      configuredRegistry === cachedConfiguredRegistry &&
+      records === cachedRecords &&
+      configurationRevision === cachedConfigurationRevision
+    ) {
+      return;
+    }
+
+    const previousRegistry = cachedRegistry;
+    const previousConfiguredRegistry = cachedConfiguredRegistry;
+    const previousRecords = cachedRecords;
+    const previousConfigurationRevision = cachedConfigurationRevision;
+    const previousApiGroups = apiGroups;
+    const previousDescriptorApis = descriptorApis;
+
+    cachedRegistry = registry;
+    cachedConfiguredRegistry = configuredRegistry;
+    cachedRecords = records;
+    cachedConfigurationRevision = configurationRevision;
+    apiGroups = new Map();
+    descriptorApis = new Map();
+
+    try {
+      for (const descriptor of registry.dependencyOrder) {
+        if (registry.plugins.get(descriptor.name)?.descriptor !== descriptor) {
+          continue;
+        }
+        const record = records.get(descriptor.name);
+
+        if (!record || record.descriptor !== descriptor) continue;
+
+        const pluginApi =
+          record.definition.api === undefined
+            ? {}
+            : resolvePluginApi(
+                record.definition,
+                createPluginApiFactoryContext(
+                  editor,
+                  registry as PluginRegistry<TEditor>
+                )
+              );
+
+        descriptorApis.set(descriptor, pluginApi);
+
+        for (const [name, value] of Object.entries(pluginApi)) {
+          const values = apiGroups.get(name) ?? [];
+
+          values.push(...(Array.isArray(value) ? value : [value]));
+          apiGroups.set(name, values);
+        }
+      }
+    } catch (error) {
+      cachedRegistry = previousRegistry;
+      cachedConfiguredRegistry = previousConfiguredRegistry;
+      cachedRecords = previousRecords;
+      cachedConfigurationRevision = previousConfigurationRevision;
+      apiGroups = previousApiGroups;
+      descriptorApis = previousDescriptorApis;
+      throw error;
+    }
+  };
+  const resolveValue = (installedName: string, installedApi: PluginApiMap) => {
+    const capability = installedApi[installedName];
+
+    if (capability === undefined) {
+      throw new Error(
+        `Editor plugin "${installedName}" does not expose an API.`
+      );
+    }
+
+    return capability;
+  };
+  const createPortal = (
+    requested: PluginReference,
+    enforceIdentity: boolean
+  ) => {
+    const candidatePortal = PLUGIN_PORTAL_CANDIDATES.get(
+      getEditorRuntimeOwner(source)
+    )?.get(requested);
+
+    if (candidatePortal) {
+      return candidatePortal(editor, requested);
+    }
+    const registered =
+      getPluginRegistry(source).pluginsByDescriptor.get(requested);
+    const record = registered
+      ? getPluginState(getEditorRuntimeOwner(source)).records.get(
+          registered.name
+        )
+      : undefined;
+    const authoredPortal = PLUGIN_PORTAL_FACTORIES.get(requested);
+
+    if (authoredPortal) {
+      return authoredPortal(editor, requested);
+    }
+    if (record?.createPortal && record.descriptor === requested) {
+      return record.createPortal(editor, requested);
+    }
+    const installedName = requested.name;
+    const installedAtCreation =
+      getCandidatePluginApi(editor, requested) !== undefined ||
+      resolveInstalledPlugin(source, requested) !== undefined;
+    const update = createPluginUpdatePortal(
+      editor,
+      installedName,
+      enforceIdentity ? requested : undefined
+    );
+    const assertCurrentDescriptor = () => {
+      if (
+        enforceIdentity &&
+        getCandidatePluginApi(editor, requested) === undefined &&
+        resolveInstalledPlugin(source, requested) === undefined
+      ) {
+        throw new Error(
+          installedAtCreation
+            ? `Editor plugin "${installedName}" descriptor is no longer installed.`
+            : `Editor plugin "${installedName}" is not installed on this editor.`
+        );
+      }
+    };
+
+    return Object.freeze({
+      get installed() {
+        return (
+          getCandidatePluginApi(editor, requested) !== undefined ||
+          resolveInstalledPlugin(source, requested) !== undefined
+        );
+      },
+      get api() {
+        const candidateApi = getCandidatePluginApi(editor, requested);
+
+        if (candidateApi) return resolveValue(installedName, candidateApi);
+
+        assertCurrentDescriptor();
+        refresh();
+        const installed =
+          getPluginRegistry(source).plugins.get(installedName)?.descriptor;
+
+        if (!installed) {
+          throw new Error(
+            `Editor plugin "${installedName}" is not installed on this editor.`
+          );
+        }
+        return resolveValue(
+          installedName,
+          descriptorApis.get(installed) ??
+            getInstalledPluginApi(editor, installedName) ??
+            {}
+        );
+      },
+      get read() {
+        assertCurrentDescriptor();
+        const capability = Reflect.get(editor.read, installedName);
+
+        if (capability === undefined) {
+          throw new Error(
+            `Editor plugin "${installedName}" does not expose read methods.`
+          );
+        }
+
+        return capability;
+      },
+      get update() {
+        assertCurrentDescriptor();
+        return update;
+      },
+    });
+  };
+  const api = new Proxy(Object.create(null) as Record<string, unknown>, {
+    get(_target, property) {
+      if (typeof property !== 'string') return undefined;
+      const candidateValue = getCandidateEditorApiValue(editor, property);
+
+      if (candidateValue !== undefined) return candidateValue;
+
+      refresh();
+      const values = apiGroups.get(property);
+
+      return values?.length ? resolveEditorApiCapability(values) : undefined;
+    },
+  }) as TEditor['api'];
+  const pluginPortal = ((plugin: PluginReference) => {
+    if (!isPlugin(plugin)) {
+      throw new TypeError(
+        'Editor plugin lookup requires a descriptor created by definePlugin.'
+      );
+    }
+    const candidateApi = getCandidatePluginApi(editor, plugin);
+
+    if (candidateApi) {
+      return createPortal(plugin, true);
+    }
+    refresh();
+
+    return createPortal(plugin, true);
+  }) as unknown as TEditor['plugin'];
+
+  return Object.freeze({ api, plugin: pluginPortal });
+};

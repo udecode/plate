@@ -1,0 +1,1694 @@
+import type {
+  AnyEditor as Editor,
+  PluginReference,
+  PluginApiMap,
+  PluginCandidateContext,
+  PluginCommandContext,
+  PluginDefinitionInput,
+  PluginPoint,
+  PluginReadContext,
+  EditorDocumentValue,
+  EditorSchemaDocumentValue,
+  PluginInput,
+  PluginReconfigureOptions,
+  EditorStateField,
+  ValueOf,
+} from '../interfaces/editor';
+import type { EditorSchemaIdentity } from '../interfaces/schema';
+import { getDefined } from '../internal/get-defined';
+import {
+  getAuthoredUpdateView,
+  readAuthoredView,
+  withAuthoredUpdateView,
+} from './authored-runtime';
+import { ChangeDraft } from './change/builder';
+import { DocumentChange } from './change/document-change';
+import { createCommandRegistration } from './command-definition';
+import { registerCommandInRegistry } from './command-registry';
+import { getEditorCommitSnapshot } from './commit';
+import {
+  documentAdmissionPoint,
+  onlyDocumentAdmission,
+  repairLoadedDocument,
+} from './document-admission';
+import {
+  EDITOR_STRUCTURE_FIELDS,
+  type EditorRecordIssue,
+  readDocumentRecord,
+  rejectEditorRecord,
+} from './document-shape';
+import { getEditorLifetime } from './editor-lifetime';
+import {
+  getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
+  getEditorSchema,
+  type InternalCompiledPluginPublicationEntry,
+  type InternalPluginPublicationEntry,
+  type StagedPluginInstall,
+} from './editor-runtime';
+import {
+  createEditorSchema,
+  type InternalEditorSchemaApi,
+} from './editor-schema';
+import { loadElementIds } from './element-id';
+import { runEditorObserver } from './lifecycle-error';
+import {
+  getPluginCompartmentInput,
+  getPluginCompartmentOwner,
+} from './plugin-compartment';
+import {
+  allocatePluginRecordStamp,
+  assertNoUnsupportedSlots,
+  assertSynchronousLifecycleResult,
+  canonicalizePlugin,
+  createAuthoredPluginInput,
+  getInstalledPluginRecords,
+  getPluginLookupReferences,
+  getPluginState,
+  isPlugin,
+  normalizePluginInput,
+  PluginPublicationError,
+  type PluginRecord,
+  type PluginState,
+  reportPluginLifecycleError,
+} from './plugin-definition';
+import {
+  areEqualPluginOwnerSets,
+  claimInstallRoots,
+  collectOwnedPluginNames,
+  createPluginRecord,
+  expandPluginInput,
+  getRegisteredPlugin,
+  getValidationStateWithoutReplacements,
+  isSameInstalledPlugin,
+  resolveAndValidatePluginGraph,
+  resolveLatestPluginEntries,
+  resolvePluginOrder,
+  samePluginRecords,
+} from './plugin-graph';
+import {
+  acquirePluginRecords,
+  activatePluginRecord,
+  deactivatePluginRecord,
+  flushAfterAcquisition,
+  isEditorClosingOrDestroyed,
+  runPluginAfterPublish,
+} from './plugin-lifecycle';
+import { getPluginContributionValue } from './plugin-point';
+import {
+  CANDIDATE_PLUGIN_APIS,
+  createPluginApiFactoryContext,
+  resolvePluginApi,
+} from './plugin-portals';
+import {
+  assertCanMutatePlugins,
+  createPluginRegistry,
+  finalizeMergedPluginRegistryApiGroups,
+  finalizePluginRegistry,
+  getConfiguredPluginRegistry,
+  getPluginContributions,
+  getPluginRegistry,
+  getRegistryContributions,
+  isPluginPublicationActive,
+  type PluginRegistry,
+  type PublishedConfiguredPluginRegistry,
+  publishConfiguredPluginRegistry,
+  runWithCandidatePluginRegistry,
+  runWithPluginPublicationGuard,
+  registerApiGroupInRegistry,
+  registerCommitListenerInRegistry,
+  registerEffectTypeInRegistry,
+  registerPluginContributionInRegistry,
+  registerNodeChangeListenerInRegistry,
+  registerCorrectionInRegistry,
+  registerStateFieldDescriptorInRegistry,
+  registerStateGroupInRegistry,
+  registerTextChangeListenerInRegistry,
+  registerTransactionChangeListenerInRegistry,
+  registerTxGroupInRegistry,
+  validateConfiguredPluginRegistry,
+} from './plugin-registry';
+import {
+  activateStateField,
+  getEditorDocumentValue,
+  hasOpenDraft,
+  loadOpenedRecords,
+  runTrustedUpdate,
+  stagePluginCandidate,
+  withTransactionSpecDraftRead,
+} from './public-state';
+import { createReadRegistration } from './read-definition';
+import { registerReadInRegistry } from './read-registry';
+import {
+  constructCanonicalDocumentChange,
+  constructLoadedDocumentChange,
+} from './representation';
+import {
+  areEditorSchemaIdentitiesEqual,
+  createEditorSchemaContract,
+  type CompiledEditorSchema,
+  type EditorSchemaContract,
+  type SchemaSides,
+} from './schema-compiler';
+import { registerSchemaContribution } from './schema-contribution-registry';
+import { EditorSchemaValidationError } from './schema-validation';
+
+let nextDynamicPluginPublication = 0;
+
+const getPluginSlotId = (pluginName: string, slot: string) =>
+  `${pluginName}:${slot}`;
+
+const rejectMigratedDocument = (issue: EditorRecordIssue): never => {
+  if (issue.kind === 'field' && issue.field === 'meta') {
+    throw new Error(
+      'Schema migrations cannot replace editor state-field metadata.'
+    );
+  }
+  return rejectEditorRecord('Schema migration result')(issue);
+};
+
+const registerPluginApiSlots = <TEditor extends Editor>(
+  registry: PluginRegistry<TEditor>,
+  api: PluginApiMap | null
+) => {
+  const cleanups: Array<() => void> = [];
+
+  for (const [name, value] of Object.entries(api ?? {})) {
+    const values = Array.isArray(value) ? value : [value];
+
+    for (const innerValue of values) {
+      cleanups.push(registerApiGroupInRegistry(registry, name, innerValue));
+    }
+  }
+
+  return cleanups;
+};
+
+const registerPluginSlots = <TEditor extends Editor>(
+  editor: TEditor,
+  record: PluginRecord,
+  registry: PluginRegistry<TEditor>
+) => {
+  const { definition: plugin } = record;
+  const cleanups: Array<() => void> = [];
+  const registerSlots = (slots: PluginDefinitionInput<TEditor>) => {
+    assertNoUnsupportedSlots(plugin);
+    const commandContext: PluginCommandContext<TEditor> = Object.freeze({
+      around: (command, handler) =>
+        createCommandRegistration(command, 'around', handler),
+      handle: (command, handler) =>
+        createCommandRegistration(command, 'handle', handler),
+    });
+
+    for (const registration of slots.commands?.(commandContext) ?? []) {
+      cleanups.push(
+        registerCommandInRegistry(registry.commands, registration, plugin.name)
+      );
+    }
+    const readContext: PluginReadContext<TEditor> = Object.freeze({
+      around: (read, handler) => createReadRegistration(read, handler),
+    });
+
+    for (const registration of slots.readMiddleware?.(readContext) ?? []) {
+      cleanups.push(registerReadInRegistry(registry.reads, registration));
+    }
+
+    for (const [sourceIndex, contribution] of (
+      slots.contributions ?? []
+    ).entries()) {
+      cleanups.push(
+        registerPluginContributionInRegistry(
+          registry,
+          contribution.point,
+          Object.freeze({
+            owner: plugin,
+            sourceIndex,
+            value: getPluginContributionValue(contribution),
+          })
+        )
+      );
+    }
+
+    for (const field of slots.stateFields ?? []) {
+      cleanups.push(
+        registerStateFieldDescriptorInRegistry(registry, plugin.name, field)
+      );
+    }
+
+    for (const type of slots.effectTypes ?? []) {
+      cleanups.push(registerEffectTypeInRegistry(registry, plugin.name, type));
+    }
+
+    if (slots.schema) {
+      if (typeof slots.schema === 'function') {
+        throw new Error(
+          `Editor plugin "${plugin.name}" schema factory was not normalized.`
+        );
+      }
+      cleanups.push(
+        registerSchemaContribution(
+          registry.schemaContributions,
+          plugin.name,
+          slots.schema
+        )
+      );
+    }
+
+    for (const [index, correction] of (slots.corrections ?? []).entries()) {
+      cleanups.push(
+        registerCorrectionInRegistry(
+          registry,
+          getPluginSlotId(plugin.name, `corrections.${index}`),
+          correction
+        )
+      );
+    }
+
+    if (slots.on?.commit) {
+      cleanups.push(
+        registerCommitListenerInRegistry(registry, (commit) =>
+          runEditorObserver(
+            editor,
+            'commit-listener',
+            () =>
+              slots.on?.commit?.({
+                commit,
+                editor,
+                snapshot: getEditorCommitSnapshot(
+                  commit,
+                  getEditorRuntimeRoot(editor)
+                ),
+              }),
+            plugin.name
+          )
+        )
+      );
+    }
+
+    if (slots.on?.nodeChange) {
+      cleanups.push(
+        registerNodeChangeListenerInRegistry(registry, (context) =>
+          runEditorObserver(
+            editor,
+            'node-change-listener',
+            () => slots.on?.nodeChange?.({ ...context, editor }),
+            plugin.name
+          )
+        )
+      );
+    }
+
+    if (slots.on?.textChange) {
+      cleanups.push(
+        registerTextChangeListenerInRegistry(registry, (context) =>
+          runEditorObserver(
+            editor,
+            'text-change-listener',
+            () => slots.on?.textChange?.({ ...context, editor }),
+            plugin.name
+          )
+        )
+      );
+    }
+
+    if (slots.on?.transactionChange) {
+      cleanups.push(
+        registerTransactionChangeListenerInRegistry(registry, (context) =>
+          slots.on?.transactionChange?.({
+            ...context,
+            editor,
+          })
+        )
+      );
+    }
+
+    if (slots.read) {
+      cleanups.push(
+        registerStateGroupInRegistry(
+          registry,
+          plugin.name,
+          plugin.name,
+          (state, readEditor) =>
+            getDefined(slots.read)({ editor: readEditor, state })
+        )
+      );
+    }
+
+    if (slots.update) {
+      cleanups.push(
+        registerTxGroupInRegistry(
+          registry,
+          plugin.name,
+          plugin.name,
+          (tx, updateEditor, context) =>
+            getDefined(slots.update)({
+              context: Object.freeze({
+                afterCommit(handler) {
+                  context.afterCommit(({ commit, snapshot }) => {
+                    handler({
+                      commit,
+                      editor: updateEditor,
+                      snapshot,
+                    });
+                  });
+                },
+              }),
+              editor: updateEditor,
+              tx,
+            })
+        )
+      );
+    }
+  };
+
+  try {
+    registerSlots(plugin as unknown as PluginDefinitionInput<TEditor>);
+  } catch (error) {
+    for (const cleanup of cleanups.slice().reverse()) {
+      cleanup();
+    }
+
+    throw error;
+  }
+
+  return cleanups;
+};
+
+type PluginPublicationOptions = PluginReconfigureOptions &
+  Readonly<{
+    expectedSchema?: EditorSchemaIdentity;
+    /** Initial construction publishes the fitted candidate document. */
+    initializeDocument?: boolean;
+    initialPublication?: boolean;
+    validateDocument?: boolean;
+  }>;
+
+const loadsInitialValue = (options: PluginPublicationOptions) =>
+  options.initialPublication === true && !options.initializeDocument;
+
+const classifyCandidatePublicationDocument = (
+  editor: Editor,
+  schema: ReturnType<typeof createEditorSchema>,
+  current: EditorDocumentValue,
+  document: EditorDocumentValue
+) => {
+  const change = DocumentChange.between(current, document);
+  const builder = new ChangeDraft(current, {
+    assertCanonical: (candidate, accumulated) => {
+      if (
+        !constructCanonicalDocumentChange(editor, candidate, accumulated, {
+          before: current,
+          displacement: 'none',
+          schema,
+        }).empty
+      ) {
+        throw new EditorSchemaValidationError(
+          'Editor schema migration must return a canonical document. Use next.fitDocument(document) to fit external content.'
+        );
+      }
+    },
+    indexConstructedRoot: schema.indexConstructedRoot,
+    isSetValued: (node, key, context) =>
+      schema.isSetValuedProperty(node, key, context),
+    validate: (candidate) => {
+      schema.assertDocument(candidate);
+    },
+  });
+
+  builder.applyCanonical(change);
+
+  return Object.freeze({
+    change: builder.classify(),
+    document,
+  });
+};
+
+const fitCandidatePublicationDocument = (
+  editor: Editor,
+  schema: ReturnType<typeof createEditorSchema>,
+  current: EditorDocumentValue,
+  input: EditorDocumentValue
+) =>
+  classifyCandidatePublicationDocument(
+    editor,
+    schema,
+    current,
+    schema.fitDocumentRaw(input)
+  );
+
+const buildConfiguredRegistry = <TEditor extends Editor>(
+  editor: TEditor,
+  previousRegistry: PluginRegistry<TEditor>,
+  previousCurrentRegistry: PluginRegistry<TEditor>,
+  previousRecords: ReadonlyMap<string, PluginRecord>,
+  nextRecords: ReadonlyMap<string, PluginRecord>,
+  orderedRecords: readonly PluginRecord[],
+  resolvedApis: Map<string, PluginApiMap>,
+  options: PluginPublicationOptions = {}
+) => {
+  const registry = createPluginRegistry<TEditor>({
+    configurationRevision: previousRegistry.configurationRevision + 1,
+    schemaRevision: previousCurrentRegistry.schemaRevision,
+    stateFieldIdentities: previousRegistry.stateFieldIdentities,
+  });
+  const cleanups: Array<() => void> = [];
+  const dependencyOrder: PluginReference[] = [];
+
+  try {
+    for (const record of orderedRecords) {
+      const registered = getRegisteredPlugin(record, nextRecords);
+
+      registry.plugins.set(record.descriptor.name, registered);
+      for (const reference of getPluginLookupReferences(record)) {
+        const known = registry.pluginsByDescriptor.get(reference);
+
+        if (known && known.descriptor !== registered.descriptor) {
+          throw new Error(
+            `Editor plugin source reference "${reference.name}" resolves to multiple installed descriptors.`
+          );
+        }
+        registry.pluginsByDescriptor.set(reference, registered);
+      }
+      dependencyOrder.push(record.descriptor);
+      cleanups.push(
+        ...registerPluginSlots(record.editor as TEditor, record, registry)
+      );
+    }
+    registry.dependencyOrder = dependencyOrder;
+  } catch (error) {
+    for (const cleanup of cleanups.toReversed()) cleanup();
+    throw error;
+  }
+
+  const mergedWithoutApis = validateConfiguredPluginRegistry(
+    editor,
+    registry,
+    previousCurrentRegistry.schemaContributions,
+    { incrementRevisionOnSchemaChange: true }
+  );
+  const previousIdentity =
+    previousCurrentRegistry.schemaContributions.compiled?.identity ?? null;
+  const nextIdentity =
+    mergedWithoutApis.schemaContributions.compiled?.identity ?? null;
+  const declarativeSchemaChanged = !areEditorSchemaIdentitiesEqual(
+    previousIdentity,
+    nextIdentity
+  );
+
+  registry.schemaRevision = mergedWithoutApis.schemaRevision;
+
+  const candidateApis = new Map<PluginReference, PluginApiMap>();
+
+  CANDIDATE_PLUGIN_APIS.set(getEditorRuntimeOwner(editor), candidateApis);
+
+  try {
+    for (const record of orderedRecords) {
+      if (record.definition.api === undefined) {
+        for (const reference of getPluginLookupReferences(record)) {
+          candidateApis.set(reference, record.api ?? {});
+        }
+        continue;
+      }
+
+      const { definition, descriptor } = record;
+      const api = resolvePluginApi(
+        definition,
+        createPluginApiFactoryContext(
+          record.editor as TEditor,
+          mergedWithoutApis
+        )
+      );
+
+      resolvedApis.set(descriptor.name, api);
+      for (const reference of getPluginLookupReferences(record)) {
+        candidateApis.set(reference, api);
+      }
+      cleanups.push(...registerPluginApiSlots(registry, api));
+    }
+
+    const candidate = finalizePluginRegistry(registry);
+    const mergedCandidate = finalizeMergedPluginRegistryApiGroups(
+      editor,
+      mergedWithoutApis,
+      candidate
+    );
+    const schema: InternalEditorSchemaApi<ValueOf<TEditor>> =
+      createEditorSchema<ValueOf<TEditor>>(
+        () => editor,
+        () => mergedCandidate
+      );
+
+    if (
+      options.expectedSchema &&
+      !areEditorSchemaIdentitiesEqual(options.expectedSchema, schema.identity())
+    ) {
+      throw new Error(
+        `Persisted document schema ${JSON.stringify(
+          options.expectedSchema
+        )} does not match current schema ${JSON.stringify(schema.identity())}.`
+      );
+    }
+    let documentChange = DocumentChange.empty;
+
+    if (options.validateDocument !== false) {
+      if (loadsInitialValue(options)) {
+        loadOpenedRecords(editor, mergedCandidate.schemaContributions.compiled);
+        const loaded = getEditorDocumentValue(editor);
+        const { compiled } = mergedCandidate.schemaContributions;
+        const admission = onlyDocumentAdmission(
+          getRegistryContributions(mergedCandidate, documentAdmissionPoint)
+        );
+        const repair = repairLoadedDocument(
+          admission,
+          loaded,
+          compiled,
+          loadElementIds(compiled, loaded, admission)
+        );
+
+        documentChange = repair
+          ? repair.change.compose(
+              constructLoadedDocumentChange(editor, repair.value, schema)
+            )
+          : constructLoadedDocumentChange(editor, loaded, schema);
+      } else {
+        const currentDocument = getEditorDocumentValue(editor);
+        const removesPlugin = [...previousRegistry.plugins.keys()].some(
+          (name) => !registry.plugins.has(name)
+        );
+        const effectivePluginChange =
+          removesPlugin ||
+          orderedRecords.some((record) => {
+            if (getPluginCompartmentOwner(record.descriptor) !== undefined) {
+              return false;
+            }
+            const previous = previousRecords.get(record.descriptor.name);
+
+            return (
+              !previous ||
+              previous.descriptor !== record.descriptor ||
+              previous.definition !== record.definition ||
+              previous.editor !== record.editor
+            );
+          });
+
+        if (!declarativeSchemaChanged) {
+          schema.assertDocument(currentDocument);
+        }
+
+        const runsMigration =
+          declarativeSchemaChanged ||
+          (Boolean(options.migrate) && effectivePluginChange);
+
+        if (runsMigration) {
+          if (
+            !declarativeSchemaChanged &&
+            options.migrate &&
+            readAuthoredView(getAuthoredUpdateView(editor))?.intent ===
+              'propose'
+          ) {
+            throw new Error(
+              'Equal-schema plugin migration cannot run in Suggesting mode.'
+            );
+          }
+
+          const inputDocument = options.migrate
+            ? (() => {
+                const document = Object.freeze({
+                  children: currentDocument.children,
+                  ...(currentDocument.roots
+                    ? { roots: currentDocument.roots }
+                    : {}),
+                });
+                const migrated = readDocumentRecord(
+                  options.migrate({ document, next: schema }),
+                  EDITOR_STRUCTURE_FIELDS,
+                  rejectMigratedDocument
+                ) as EditorSchemaDocumentValue;
+
+                return {
+                  children: migrated.children,
+                  ...(currentDocument.meta !== undefined
+                    ? { meta: currentDocument.meta }
+                    : {}),
+                  ...(migrated.roots !== undefined
+                    ? { roots: migrated.roots }
+                    : {}),
+                };
+              })()
+            : currentDocument;
+          const { compiled } = mergedCandidate.schemaContributions;
+          const admission = onlyDocumentAdmission(
+            getRegistryContributions(mergedCandidate, documentAdmissionPoint)
+          );
+          const ids = options.initializeDocument
+            ? loadElementIds(compiled, inputDocument, admission)
+            : null;
+
+          if (options.initializeDocument && !options.migrate) {
+            const fittedDocument = ids
+              ? ids.withStandInIds(() => schema.fitDocumentRaw(inputDocument))
+              : schema.fitDocumentRaw(inputDocument);
+            const repair = repairLoadedDocument(
+              admission,
+              fittedDocument,
+              compiled,
+              ids
+            );
+
+            documentChange = classifyCandidatePublicationDocument(
+              editor,
+              schema,
+              currentDocument,
+              repair ? repair.value : fittedDocument
+            ).change;
+          } else {
+            const fitted = options.migrate
+              ? classifyCandidatePublicationDocument(
+                  editor,
+                  schema,
+                  currentDocument,
+                  inputDocument
+                )
+              : fitCandidatePublicationDocument(
+                  editor,
+                  schema,
+                  currentDocument,
+                  inputDocument
+                );
+
+            if (!options.migrate && !fitted.change.empty) {
+              throw new EditorSchemaValidationError(
+                'Editor schema reconfiguration requires an explicit migration when the current document is not canonical under the candidate schema.'
+              );
+            }
+
+            // A new schema can make the document's pending changes need what a
+            // load repairs, such as spare blocks, even when its bytes still fit.
+            const repair = repairLoadedDocument(
+              admission,
+              fitted.document,
+              compiled,
+              null
+            );
+
+            documentChange = repair
+              ? classifyCandidatePublicationDocument(
+                  editor,
+                  schema,
+                  currentDocument,
+                  repair.value
+                ).change
+              : fitted.change;
+          }
+        }
+      }
+    }
+
+    validatePlugins(orderedRecords, mergedCandidate, schema);
+
+    return Object.freeze({
+      configured: candidate,
+      documentChange,
+      merged: mergedCandidate,
+      schema,
+    });
+  } finally {
+    CANDIDATE_PLUGIN_APIS.delete(getEditorRuntimeOwner(editor));
+  }
+};
+
+const createPluginCandidateContext = <TEditor extends Editor>(
+  editor: TEditor,
+  plugin: PluginReference,
+  registry: PluginRegistry<TEditor>,
+  schema: InternalEditorSchemaApi<ValueOf<TEditor>>
+) =>
+  Object.freeze({
+    ...createPluginApiFactoryContext(editor, registry),
+    name: plugin.name,
+    schema,
+  }) satisfies PluginCandidateContext<TEditor>;
+
+const validatePlugins = <TEditor extends Editor>(
+  records: readonly PluginRecord[],
+  registry: PluginRegistry<TEditor>,
+  schema: InternalEditorSchemaApi<ValueOf<TEditor>>
+) => {
+  for (const record of records) {
+    const { definition, descriptor } = record;
+    const runtimeFields = definition as PluginDefinitionInput<TEditor>;
+
+    if (!runtimeFields.validate) continue;
+
+    assertSynchronousLifecycleResult(
+      // oxlint-disable-next-line typescript/no-confusing-void-expression -- Runtime plugins can violate their declared void contract with a Promise; this guard rejects that actual value.
+      runtimeFields.validate(
+        createPluginCandidateContext(
+          record.editor as TEditor,
+          descriptor,
+          registry,
+          schema
+        )
+      ),
+      `Editor plugin "${descriptor.name}" validation`
+    );
+  }
+};
+
+export type PreparedPluginPublication = Readonly<{
+  afterPublish: () => void;
+  beforePublish: () => void;
+  commit: () => void;
+  configurationChanged: boolean;
+  documentChange: DocumentChange;
+  finalize: () => void;
+  handUninstalls: (stagedInOrder: readonly StagedPluginInstall[]) => void;
+  rollback: () => void;
+  schemaCompilation: () => PreparedEditorSchemaCompilation;
+  schemaContract: () => EditorSchemaContract;
+  schemas: SchemaSides;
+  stage: (beforeActivate?: () => void) => void;
+  validateDocument: (value: EditorDocumentValue) => void;
+  withCandidateRegistry: <TResult>(fn: () => TResult) => TResult;
+}>;
+
+export type PreparedEditorSchemaCompilation = Readonly<{
+  contributions: <TValue>(
+    point: PluginPoint<TValue>
+  ) => ReadonlyArray<Readonly<TValue>>;
+  fields: ReadonlyArray<EditorStateField<any>>;
+  schema: import('./schema-compiler').CompiledEditorSchema;
+}>;
+
+const createNoopPublication = (
+  editor: Editor,
+  schema: CompiledEditorSchema,
+  options: PluginPublicationOptions
+): PreparedPluginPublication => {
+  let phase: 'cancelled' | 'finalized' | 'prepared' | 'published' = 'prepared';
+  let documentChange = DocumentChange.empty;
+
+  if (options.expectedSchema) {
+    const current = getEditorSchema(editor).identity();
+
+    if (!areEditorSchemaIdentitiesEqual(options.expectedSchema, current)) {
+      throw new Error(
+        `Persisted document schema ${JSON.stringify(
+          options.expectedSchema
+        )} does not match current schema ${JSON.stringify(current)}.`
+      );
+    }
+  }
+
+  if (loadsInitialValue(options) && options.validateDocument !== false) {
+    loadOpenedRecords(editor, schema);
+    const loaded = getEditorDocumentValue(editor);
+
+    const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
+
+    editorSchema.assertDocument(loaded);
+    const repair = repairLoadedDocument(
+      null,
+      loaded,
+      schema,
+      loadElementIds(schema, loaded, null)
+    );
+
+    documentChange = repair
+      ? repair.change.compose(
+          constructLoadedDocumentChange(editor, repair.value)
+        )
+      : constructLoadedDocumentChange(editor, loaded);
+  }
+
+  return Object.freeze({
+    afterPublish() {},
+    beforePublish() {},
+    commit() {
+      if (phase === 'prepared') phase = 'published';
+    },
+    configurationChanged: false,
+    documentChange,
+    finalize() {
+      if (phase === 'published') phase = 'finalized';
+    },
+    handUninstalls() {},
+    rollback() {
+      if (phase === 'prepared' || phase === 'published') phase = 'cancelled';
+    },
+    schemaCompilation: () =>
+      Object.freeze({
+        contributions: <TValue>(point: PluginPoint<TValue>) =>
+          getPluginContributions(editor, point),
+        fields: Object.freeze(
+          [...getPluginRegistry(editor).stateFields.values()].map(
+            ({ field }) => field
+          )
+        ),
+        schema,
+      }),
+    stage(beforeActivate?: () => void) {
+      beforeActivate?.();
+    },
+    schemaContract: () => createEditorSchemaContract(schema),
+    schemas: Object.freeze({ after: schema, before: schema }),
+    validateDocument() {},
+    withCandidateRegistry: <TResult>(fn: () => TResult) => fn(),
+  });
+};
+
+const createInstallUninstall = (
+  editor: Editor,
+  rootNames: readonly string[],
+  installedRecords: ReadonlyMap<string, PluginRecord>
+) => {
+  let liveRootNames = rootNames;
+  let running = false;
+
+  return (options?: PluginReconfigureOptions | null) => {
+    if (liveRootNames.length === 0 || running) return;
+    running = true;
+
+    try {
+      const currentState = getPluginState(editor);
+      const isInstalledRecord = (name: string) =>
+        isSameInstalledPlugin(
+          currentState.records.get(name),
+          installedRecords.get(name)
+        );
+      const currentRootNames = liveRootNames.filter(isInstalledRecord);
+      const ownedNames = collectOwnedPluginNames(
+        currentState,
+        currentRootNames
+      );
+      const removableRecords = getInstalledPluginRecords(
+        currentState,
+        [...new Set([...currentRootNames, ...ownedNames])].filter(
+          isInstalledRecord
+        )
+      );
+
+      if (removableRecords.length === 0) {
+        liveRootNames = [];
+        return;
+      }
+
+      const removalInput = removableRecords.map(({ descriptor }) =>
+        canonicalizePlugin({
+          enabled: false,
+          name: descriptor.name,
+        })
+      );
+      const removalKey = `editor.unextend:${(nextDynamicPluginPublication += 1)}`;
+
+      runTrustedUpdate(editor, () => {
+        stagePluginCandidate(
+          editor,
+          removalKey,
+          removalInput,
+          () => {
+            liveRootNames = [];
+          },
+          undefined,
+          options ?? {}
+        );
+      });
+    } finally {
+      running = false;
+    }
+  };
+};
+
+const prepareRecordPublication = <TEditor extends Editor>(
+  editor: TEditor,
+  state: PluginState,
+  previousRegistry: PluginRegistry<TEditor>,
+  previousRecords: Map<string, PluginRecord>,
+  nextRecords: Map<string, PluginRecord>,
+  nextOrder: number,
+  activatedRecords: readonly PluginRecord[],
+  deactivatedRecords: readonly PluginRecord[],
+  options: PluginPublicationOptions = {}
+): PreparedPluginPublication => {
+  if (samePluginRecords(previousRecords, nextRecords)) {
+    return createNoopPublication(
+      editor,
+      getPluginRegistry(editor).schemaContributions.compiled,
+      options
+    );
+  }
+
+  const previousCurrentRegistry = getPluginRegistry(editor);
+  let candidate!: PluginRegistry<TEditor>;
+  let mergedCandidate!: PluginRegistry<TEditor>;
+  let candidateDocumentChange = DocumentChange.empty;
+  let validateCandidateDocument: (value: EditorDocumentValue) => void = () => {
+    throw new Error('Editor plugin candidate schema is not prepared.');
+  };
+  const resolvedApis = new Map<string, PluginApiMap>();
+  const orderedRecords = resolveAndValidatePluginGraph(nextRecords);
+
+  runWithPluginPublicationGuard(editor, () => {
+    const built = buildConfiguredRegistry(
+      editor,
+      previousRegistry,
+      previousCurrentRegistry,
+      previousRecords,
+      nextRecords,
+      orderedRecords,
+      resolvedApis,
+      options
+    );
+
+    candidate = built.configured;
+    mergedCandidate = built.merged;
+    candidateDocumentChange = built.documentChange;
+    const nextSchema: InternalEditorSchemaApi<ValueOf<TEditor>> = built.schema;
+
+    validateCandidateDocument = (value) => {
+      nextSchema.assertDocument(value);
+    };
+  });
+  const previousFactoryApis = new Map<PluginRecord, PluginApiMap | null>();
+
+  for (const record of nextRecords.values()) {
+    if (record.definition.api !== undefined) {
+      previousFactoryApis.set(record, record.api);
+    }
+  }
+  const installResolvedApis = () => {
+    for (const record of nextRecords.values()) {
+      if (record.definition.api === undefined) continue;
+
+      record.api = resolvedApis.get(record.descriptor.name) ?? null;
+    }
+  };
+  const restorePreviousApis = () => {
+    for (const [record, api] of previousFactoryApis) record.api = api;
+  };
+  const previousNextOrder = state.nextOrder;
+  const appliedDraftFieldDisposals: Array<() => void> = [];
+  const stagedActivationRecords: PluginRecord[] = [];
+  const candidateApis = new Map<PluginReference, PluginApiMap>();
+
+  for (const record of nextRecords.values()) {
+    const api =
+      record.definition.api === undefined
+        ? (record.api ?? {})
+        : (resolvedApis.get(record.descriptor.name) ?? {});
+
+    for (const reference of getPluginLookupReferences(record)) {
+      candidateApis.set(reference, api);
+    }
+  }
+  const rollbackStagedActivations = () => {
+    const errors: Array<{ cause: unknown; record: PluginRecord }> = [];
+
+    for (const record of stagedActivationRecords.toReversed()) {
+      for (const cause of deactivatePluginRecord(record, 'rollback')) {
+        errors.push({ cause, record });
+      }
+    }
+    stagedActivationRecords.length = 0;
+
+    return errors;
+  };
+  const reportRollbackErrors = (
+    errors: ReadonlyArray<{ cause: unknown; record: PluginRecord }>
+  ) => {
+    for (const { cause, record } of errors) {
+      reportPluginLifecycleError(
+        record.editor,
+        record.descriptor.name,
+        'cleanup',
+        cause
+      );
+    }
+  };
+  let ownsDraftFields = false;
+  let staged = false;
+  const stageFields = (beforeActivate?: () => void) => {
+    if (staged) return;
+    if (phase !== 'prepared') {
+      throw new Error('Editor plugin fields must stage before publication.');
+    }
+
+    ownsDraftFields = true;
+    try {
+      runWithPluginPublicationGuard(editor, () => {
+        for (const record of activatedRecords) {
+          for (const field of record.definition.stateFields ?? []) {
+            const rollback = activateStateField(editor, field);
+
+            appliedDraftFieldDisposals.push(rollback);
+          }
+        }
+      });
+      const owner = getEditorRuntimeOwner(editor);
+
+      CANDIDATE_PLUGIN_APIS.set(owner, candidateApis);
+      try {
+        runWithCandidatePluginRegistry(
+          editor,
+          { configured: candidate, current: mergedCandidate },
+          () => {
+            beforeActivate?.();
+            withTransactionSpecDraftRead(editor, () => {
+              for (const record of activatedRecords) {
+                try {
+                  activatePluginRecord(record.editor, record);
+                  stagedActivationRecords.push(record);
+                } catch (error) {
+                  const rollbackErrors = rollbackStagedActivations();
+
+                  if (error instanceof PluginPublicationError) {
+                    throw new PluginPublicationError(
+                      error.pluginName,
+                      error.cause,
+                      [
+                        ...error.rollbackErrors,
+                        ...rollbackErrors.map(({ cause }) => cause),
+                      ]
+                    );
+                  }
+                  throw error;
+                }
+              }
+            });
+          }
+        );
+      } finally {
+        CANDIDATE_PLUGIN_APIS.delete(owner);
+      }
+      staged = true;
+    } catch (error) {
+      reportRollbackErrors(rollbackStagedActivations());
+      for (const rollback of appliedDraftFieldDisposals.toReversed()) {
+        rollback();
+      }
+      appliedDraftFieldDisposals.length = 0;
+      ownsDraftFields = false;
+      throw error;
+    }
+  };
+  const disposeDraftFields = () => {
+    if (!ownsDraftFields) return;
+    ownsDraftFields = false;
+    for (const rollback of appliedDraftFieldDisposals.toReversed()) rollback();
+  };
+  let phase: 'cancelled' | 'finalized' | 'prepared' | 'published' = 'prepared';
+  let afterPublishCalled = false;
+  let beforePublishCalled = false;
+  let registryPublication: PublishedConfiguredPluginRegistry | null = null;
+
+  const runGuardedRollback = (fn: () => void) => {
+    if (isPluginPublicationActive(editor)) {
+      fn();
+      return;
+    }
+    runWithPluginPublicationGuard(editor, fn);
+  };
+
+  const rollbackPublication = () => {
+    if (phase === 'prepared') {
+      runGuardedRollback(() => {
+        reportRollbackErrors(rollbackStagedActivations());
+      });
+      disposeDraftFields();
+      phase = 'cancelled';
+      return;
+    }
+    if (phase !== 'published' || !registryPublication) return;
+
+    registryPublication.rollback(() => {
+      reportRollbackErrors(rollbackStagedActivations());
+      restorePreviousApis();
+      state.records = previousRecords;
+      state.nextOrder = previousNextOrder;
+    });
+    disposeDraftFields();
+    phase = 'cancelled';
+  };
+
+  const publication = Object.freeze({
+    beforePublish() {
+      if (phase !== 'published' || beforePublishCalled) return;
+      beforePublishCalled = true;
+
+      runWithPluginPublicationGuard(editor, () => {
+        withTransactionSpecDraftRead(editor, () => {
+          for (const record of activatedRecords) {
+            const { activation } = record;
+            if (!activation?.active) continue;
+            activation.beforePublishCalled = true;
+            try {
+              for (const callback of activation.beforePublishCallbacks) {
+                assertSynchronousLifecycleResult(
+                  callback(),
+                  `Editor plugin "${record.descriptor.name}" before-publish callback`
+                );
+              }
+              activation.beforePublishCallbacks = [];
+            } catch (error) {
+              throw new PluginPublicationError(
+                record.descriptor.name,
+                error,
+                rollbackStagedActivations().map(({ cause }) => cause),
+                'beforePublish'
+              );
+            }
+          }
+        });
+        if (getEditorLifetime(editor) !== 'live') return;
+        try {
+          acquirePluginRecords(editor, activatedRecords);
+        } catch (error) {
+          const failure = error as PluginPublicationError;
+
+          getPluginState(editor).afterAcquisition = [];
+          throw new PluginPublicationError(
+            failure.pluginName,
+            failure.cause,
+            rollbackStagedActivations().map(({ cause }) => cause),
+            'acquire'
+          );
+        }
+      });
+    },
+    commit() {
+      if (phase !== 'prepared') return;
+      if (!staged) {
+        throw new Error(
+          'Editor plugin publication must stage fields before commit.'
+        );
+      }
+
+      if (
+        getConfiguredPluginRegistry(editor) !== previousRegistry ||
+        getPluginRegistry(editor) !== previousCurrentRegistry
+      ) {
+        runGuardedRollback(() => {
+          reportRollbackErrors(rollbackStagedActivations());
+        });
+        disposeDraftFields();
+        phase = 'cancelled';
+        throw new Error(
+          'Editor plugin publication is stale and cannot be committed.'
+        );
+      }
+
+      try {
+        registryPublication = publishConfiguredPluginRegistry(
+          editor,
+          candidate,
+          () => {
+            installResolvedApis();
+            state.records = nextRecords;
+            state.nextOrder = nextOrder;
+          },
+          mergedCandidate
+        );
+        phase = 'published';
+      } catch (error) {
+        runGuardedRollback(() => {
+          reportRollbackErrors(rollbackStagedActivations());
+        });
+        restorePreviousApis();
+        state.records = previousRecords;
+        state.nextOrder = previousNextOrder;
+        disposeDraftFields();
+        phase = 'cancelled';
+        throw error;
+      }
+    },
+    configurationChanged: true,
+    documentChange: candidateDocumentChange,
+    finalize() {
+      if (phase !== 'published' || !registryPublication) return;
+
+      registryPublication.finalize(() => {
+        ownsDraftFields = false;
+        appliedDraftFieldDisposals.length = 0;
+        stagedActivationRecords.length = 0;
+        for (const record of deactivatedRecords.toReversed()) {
+          const reason = nextRecords.has(record.descriptor.name)
+            ? 'replace'
+            : 'remove';
+
+          for (const cause of deactivatePluginRecord(record, reason)) {
+            reportPluginLifecycleError(
+              record.editor,
+              record.descriptor.name,
+              'cleanup',
+              cause
+            );
+          }
+        }
+      });
+      phase = 'finalized';
+    },
+    handUninstalls(stagedInOrder: readonly StagedPluginInstall[]) {
+      if (phase !== 'finalized') {
+        throw new Error(
+          'Editor plugin uninstalls exist only after publication.'
+        );
+      }
+      const claimed = new Set<string>();
+
+      for (const { input, onPublished } of stagedInOrder) {
+        const names = claimInstallRoots(
+          input,
+          previousRecords,
+          nextRecords,
+          claimed
+        );
+
+        onPublished?.(createInstallUninstall(editor, names, nextRecords));
+      }
+    },
+    afterPublish() {
+      if (phase !== 'finalized' || afterPublishCalled) return;
+      afterPublishCalled = true;
+
+      flushAfterAcquisition(editor);
+      for (const record of activatedRecords) {
+        if (isEditorClosingOrDestroyed(editor)) {
+          break;
+        }
+        runPluginAfterPublish(record.editor, record);
+      }
+    },
+    rollback() {
+      rollbackPublication();
+    },
+    schemaCompilation() {
+      if (phase !== 'prepared') {
+        throw new Error('Editor plugin candidate schema is not prepared.');
+      }
+      return Object.freeze({
+        contributions: <TValue>(point: PluginPoint<TValue>) =>
+          getRegistryContributions(mergedCandidate, point),
+        fields: Object.freeze(
+          [...mergedCandidate.stateFields.values()].map(({ field }) => field)
+        ),
+        schema: mergedCandidate.schemaContributions.compiled,
+      });
+    },
+    stage(beforeActivate?: () => void) {
+      stageFields(beforeActivate);
+    },
+    schemaContract() {
+      if (phase !== 'prepared') {
+        throw new Error('Editor plugin candidate schema is not prepared.');
+      }
+      return createEditorSchemaContract(
+        mergedCandidate.schemaContributions.compiled
+      );
+    },
+    schemas: Object.freeze({
+      after: mergedCandidate.schemaContributions.compiled,
+      before: previousCurrentRegistry.schemaContributions.compiled,
+    }),
+    validateDocument(value: EditorDocumentValue) {
+      validateCandidateDocument(value);
+    },
+    withCandidateRegistry<TResult>(fn: () => TResult): TResult {
+      return phase === 'prepared'
+        ? runWithCandidatePluginRegistry(
+            editor,
+            { configured: candidate, current: mergedCandidate },
+            fn
+          )
+        : fn();
+    },
+  });
+
+  return publication;
+};
+
+export const prepareScopedPluginPublication = <TEditor extends Editor>(
+  editor: TEditor,
+  entries: readonly InternalPluginPublicationEntry[],
+  options: PluginPublicationOptions = {}
+): PreparedPluginPublication => {
+  const configurationEditor = getEditorRuntimeOwner(editor) as TEditor;
+  const state = getPluginState(configurationEditor);
+  const previousRegistry = getConfiguredPluginRegistry(configurationEditor);
+  const previousRecords = state.records;
+  const compiledEntries = entries.map((entry) =>
+    'descriptor' in entry
+      ? entry
+      : getDefined(createAuthoredPluginInput(entry.plugin, entry.editor))
+  );
+  const entriesByReference = new Map<
+    PluginReference,
+    InternalCompiledPluginPublicationEntry
+  >();
+
+  for (const entry of compiledEntries) {
+    if (!isPlugin(entry.descriptor)) {
+      throw new Error(
+        'Editor plugin publication requires shared nominal descriptors.'
+      );
+    }
+    if (entry.definition.name !== entry.descriptor.name) {
+      throw new Error(
+        `Editor plugin definition "${entry.definition.name}" cannot back descriptor "${entry.descriptor.name}".`
+      );
+    }
+    const previous = previousRecords.get(entry.descriptor.name);
+
+    if (previous && entry.definition.enabled !== false) {
+      const previousOwner = getPluginCompartmentOwner(previous.descriptor);
+      const nextOwner = getPluginCompartmentOwner(entry.descriptor);
+
+      if (
+        (previousOwner !== undefined || nextOwner !== undefined) &&
+        previousOwner !== nextOwner
+      ) {
+        throw new Error(
+          `Editor plugin compartment "${entry.descriptor.name}" conflicts with another compartment identity.`
+        );
+      }
+    }
+    for (const reference of getPluginLookupReferences(entry)) {
+      const known = entriesByReference.get(reference);
+
+      if (known && known.descriptor !== entry.descriptor) {
+        throw new Error(
+          `Editor plugin source reference "${reference.name}" resolves to multiple descriptors.`
+        );
+      }
+      entriesByReference.set(reference, entry);
+    }
+  }
+  const expanded = new Set<PluginReference>();
+  const latest = resolveLatestPluginEntries(
+    compiledEntries.flatMap((entry) =>
+      expandPluginInput(
+        entry,
+        entry.editor ??
+          state.records.get(entry.descriptor.name)?.editor ??
+          configurationEditor,
+        entriesByReference,
+        { kind: 'explicit' },
+        new Set(),
+        expanded
+      )
+    )
+  );
+  const explicitReplacementNames = [
+    ...new Set(compiledEntries.map(({ descriptor }) => descriptor.name)),
+  ];
+  const disabledNames = new Set(
+    compiledEntries
+      .filter(({ definition }) => definition.enabled === false)
+      .map(({ descriptor }) => descriptor.name)
+  );
+  const replacedNames = collectOwnedPluginNames(
+    state,
+    explicitReplacementNames
+  );
+  const nextByName = new Map(
+    latest.entries.map((entry) => [entry.descriptor.name, entry])
+  );
+  const equivalentReplacement =
+    disabledNames.size === 0 &&
+    replacedNames.length === nextByName.size &&
+    replacedNames.every((name) => {
+      const previous = previousRecords.get(name);
+      const next = nextByName.get(name);
+
+      return Boolean(
+        previous &&
+        next &&
+        previous.editor === next.editor &&
+        previous.explicit === next.explicit &&
+        previous.definition === next.definition &&
+        previous.descriptor === next.descriptor
+      );
+    });
+
+  if (equivalentReplacement) {
+    return createNoopPublication(
+      editor,
+      getPluginRegistry(editor).schemaContributions.compiled,
+      options
+    );
+  }
+  const validationState = getValidationStateWithoutReplacements(
+    state,
+    replacedNames
+  );
+  const orderedEntries = resolvePluginOrder(validationState, latest.entries);
+  const latestByName = new Map(
+    latest.entries.map((entry) => [entry.descriptor.name, entry])
+  );
+  const nextRecords = new Map(previousRecords);
+  const replacedNameSet = new Set(replacedNames);
+
+  for (const name of replacedNames) nextRecords.delete(name);
+  for (const name of disabledNames) {
+    if (replacedNameSet.has(name)) continue;
+    const retained = nextRecords.get(name);
+
+    if (retained) {
+      nextRecords.set(name, { ...retained, explicit: false });
+    }
+  }
+
+  let { nextOrder } = state;
+  const installedRecords = orderedEntries.flatMap((orderedEntry) => {
+    const { descriptor } = orderedEntry;
+    const entry = getDefined(latestByName.get(descriptor.name));
+    const previous = previousRecords.get(descriptor.name);
+    const previousOrder = previous?.order;
+
+    if (
+      previous &&
+      previous.descriptor !== descriptor &&
+      !replacedNameSet.has(descriptor.name)
+    ) {
+      throw new Error(
+        `Editor plugin "${descriptor.name}" has multiple descriptor identities in the same configuration.`
+      );
+    }
+
+    if (
+      previous &&
+      previous.editor === entry.editor &&
+      previous.definition === entry.definition &&
+      previous.descriptor === descriptor &&
+      previous.createPortal === entry.createPortal
+    ) {
+      const requiredBy = new Set([...previous.requiredBy, ...entry.requiredBy]);
+      const slotOwners = new Set([...previous.slotOwners, ...entry.slotOwners]);
+      const explicit =
+        (previous.explicit && !disabledNames.has(descriptor.name)) ||
+        entry.explicit;
+
+      if (
+        explicit === previous.explicit &&
+        areEqualPluginOwnerSets(previous.requiredBy, requiredBy) &&
+        areEqualPluginOwnerSets(previous.slotOwners, slotOwners)
+      ) {
+        nextRecords.set(descriptor.name, previous);
+
+        return [];
+      }
+      const retained = {
+        ...previous,
+        explicit,
+        requiredBy: Object.freeze(requiredBy),
+        slotOwners: Object.freeze(slotOwners),
+        stamp:
+          explicit && !previous.explicit
+            ? allocatePluginRecordStamp()
+            : previous.stamp,
+      } satisfies PluginRecord;
+
+      nextRecords.set(descriptor.name, retained);
+
+      return [];
+    }
+    const order = previousOrder ?? nextOrder;
+
+    if (previousOrder === undefined) nextOrder += 1;
+    const record = createPluginRecord(entry, order);
+
+    nextRecords.set(descriptor.name, record);
+
+    return [record];
+  });
+  const requiredBy = new Map<string, Set<string>>();
+  const slotOwners = new Map<string, Set<string>>();
+  const nextRecordsByReference = new Map<PluginReference, PluginRecord>();
+
+  for (const record of nextRecords.values()) {
+    for (const reference of getPluginLookupReferences(record)) {
+      nextRecordsByReference.set(reference, record);
+    }
+  }
+
+  for (const record of nextRecords.values()) {
+    for (const dependency of record.definition.dependencies ?? []) {
+      const dependencyRecord = nextRecordsByReference.get(dependency);
+
+      if (!dependencyRecord) continue;
+      const dependencyName = dependencyRecord.descriptor.name;
+      const owners = requiredBy.get(dependencyName) ?? new Set<string>();
+
+      owners.add(record.descriptor.name);
+      requiredBy.set(dependencyName, owners);
+    }
+    const compartmentInput = getPluginCompartmentInput(record.descriptor);
+
+    if (!compartmentInput) continue;
+    for (const slotDescriptor of normalizePluginInput(compartmentInput)) {
+      const slotEntry =
+        entriesByReference.get(slotDescriptor) ??
+        createAuthoredPluginInput(slotDescriptor, record.editor);
+
+      if (!slotEntry) continue;
+      for (const entry of expandPluginInput(
+        slotEntry,
+        record.editor,
+        entriesByReference,
+        {
+          kind: 'slot',
+          owner: record.descriptor.name,
+        }
+      )) {
+        const retained = nextRecords.get(entry.descriptor.name);
+
+        if (!retained || retained.descriptor !== entry.descriptor) continue;
+        for (const owner of entry.slotOwners) {
+          const owners =
+            slotOwners.get(entry.descriptor.name) ?? new Set<string>();
+
+          owners.add(owner);
+          slotOwners.set(entry.descriptor.name, owners);
+        }
+      }
+    }
+  }
+  for (const [name, record] of nextRecords) {
+    const dependencyOwners = new Set(requiredBy.get(name));
+    const currentSlotOwners = new Set(slotOwners.get(name));
+
+    if (
+      areEqualPluginOwnerSets(record.requiredBy, dependencyOwners) &&
+      areEqualPluginOwnerSets(record.slotOwners, currentSlotOwners)
+    ) {
+      continue;
+    }
+    nextRecords.set(name, {
+      ...record,
+      requiredBy: Object.freeze(dependencyOwners),
+      slotOwners: Object.freeze(currentSlotOwners),
+    });
+  }
+  const deactivatedRecords = [...previousRecords.values()].filter((record) => {
+    const next = nextRecords.get(record.descriptor.name);
+
+    return (
+      !next ||
+      next.editor !== record.editor ||
+      next.definition !== record.definition ||
+      next.descriptor !== record.descriptor
+    );
+  });
+
+  return prepareRecordPublication(
+    configurationEditor,
+    state,
+    previousRegistry,
+    previousRecords,
+    nextRecords,
+    nextOrder,
+    installedRecords,
+    deactivatedRecords,
+    options
+  );
+};
+
+export const preparePluginPublication = (
+  editor: Editor,
+  input: PluginInput
+): PreparedPluginPublication =>
+  prepareScopedPluginPublication(
+    editor,
+    normalizePluginInput(input).map((plugin) =>
+      getDefined(createAuthoredPluginInput(plugin, editor))
+    )
+  );
+
+/**
+ * Initial construction is the only publication allowed to fill root defaults.
+ *
+ * @internal
+ */
+export const prepareInitialPluginPublication = (
+  editor: Editor,
+  input: PluginInput,
+  initializeDocument: boolean,
+  expectedSchema?: EditorSchemaIdentity
+): PreparedPluginPublication =>
+  prepareScopedPluginPublication(
+    editor,
+    normalizePluginInput(input).map((plugin) =>
+      getDefined(createAuthoredPluginInput(plugin, editor))
+    ),
+    {
+      ...(expectedSchema ? { expectedSchema } : {}),
+      initialPublication: true,
+      initializeDocument,
+    }
+  );
+
+const INSTALL_REFUSAL =
+  'editor.install cannot run while an editor update or read is open. Call it after the update or read returns, change a plugin compartment inside an update with tx.plugins.reconfigure, or list a plugin another plugin needs in its dependencies.';
+const UNINSTALL_REFUSAL =
+  'The uninstall that editor.install returned cannot run while an editor update or read is open. Call it after the update or read returns, and pass migrate to convert the content the plugin leaves in the commit that removes it.';
+
+const assertNoOpenDraft = (editor: Editor, message: string) => {
+  if (hasOpenDraft(getEditorRuntimeOwner(editor))) throw new Error(message);
+};
+
+export const extendEditor = (
+  editor: Editor,
+  input: PluginInput,
+  options: PluginReconfigureOptions = {}
+): ReturnType<Editor['install']> => {
+  assertCanMutatePlugins(editor, 'install', {
+    checkOpenDraft: () => assertNoOpenDraft(editor, INSTALL_REFUSAL),
+  });
+
+  let cleanup: ReturnType<Editor['install']> = () => {};
+  const key = `editor.install:${(nextDynamicPluginPublication += 1)}`;
+
+  withAuthoredUpdateView(getEditorRuntimeOwner(editor), editor, () => {
+    runTrustedUpdate(editor, () => {
+      stagePluginCandidate(
+        editor,
+        key,
+        input,
+        (nextCleanup) => {
+          cleanup = nextCleanup;
+        },
+        editor,
+        options
+      );
+    });
+  });
+
+  return (uninstallOptions) => {
+    if (isEditorClosingOrDestroyed(editor)) {
+      return;
+    }
+    assertNoOpenDraft(editor, UNINSTALL_REFUSAL);
+    withAuthoredUpdateView(getEditorRuntimeOwner(editor), editor, () => {
+      cleanup(uninstallOptions);
+    });
+  };
+};

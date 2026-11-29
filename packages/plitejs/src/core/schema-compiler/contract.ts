@@ -1,11 +1,11 @@
 import { cloneFrozen } from '../clone';
-import { isPropertyValueKind } from '../property-kind';
 import { isEditorJsonValue } from '../value-codec';
 import {
   declaredContractBehavior,
   readEditorSchemaIdentity,
 } from './canonical';
 import { computeSchemaFingerprint } from './fingerprint';
+import { isPropertyValueKind } from './property-kind';
 import { stripCompiledEditorSchemaRuntimeValidations } from './runtime-bindings';
 import {
   targetCombinationIsSatisfiable,
