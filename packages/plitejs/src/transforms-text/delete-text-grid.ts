@@ -169,7 +169,8 @@ export const shareGridCellOrNone = (
 
 const scopeOf = (
   startLevels: readonly GridLevel[],
-  endLevels: readonly GridLevel[]
+  endLevels: readonly GridLevel[],
+  canUseGrid?: (path: Path) => boolean
 ): GridScope => {
   let cell: Path | null = null;
   let shared = 0;
@@ -185,8 +186,12 @@ const scopeOf = (
 
   const below = cell?.length ?? 0;
   const outermostGrid = (levels: readonly GridLevel[]) =>
-    levels.find((level) => level.role === 'grid' && level.path.length > below)
-      ?.path ?? null;
+    levels.find(
+      (level) =>
+        level.role === 'grid' &&
+        level.path.length > below &&
+        (!canUseGrid || canUseGrid(level.path))
+    )?.path ?? null;
   const startGrid = outermostGrid(startLevels);
   const endGrid = outermostGrid(endLevels);
 
@@ -370,10 +375,11 @@ export const planGridSteps = (
   const plan = (start: Point, end: Point): GridSafeStep[] | null => {
     const { grid } = scopeOf(
       readLevels(editor, schema, start.path),
-      readLevels(editor, schema, end.path)
+      readLevels(editor, schema, end.path),
+      (path) => isEditablePath(editor, path)
     );
 
-    if (!grid || !isEditablePath(editor, grid)) return null;
+    if (!grid) return null;
 
     const gridStart = readTextEdge(editor, grid, 'start');
     const gridEnd = readTextEdge(editor, grid, 'end');

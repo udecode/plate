@@ -19,7 +19,7 @@ import {
   type TableGridAnchor,
   type TableGridProblem,
 } from './grid';
-import { getColSpan, getRowSpan, setSpan } from './tableCellHtml';
+import { setSpan } from './tableCellHtml';
 
 type MutableDescendant = MutableElement | Text;
 type TableMutationTransaction = Omit<
@@ -138,11 +138,6 @@ export type TableMutationDiagnostic =
       kind: 'missing-anchor';
     }>
   | Readonly<{
-      cellKeys: readonly string[];
-      kind: 'invalid-selection';
-      reason: 'duplicate-key' | 'empty' | 'non-rectangular' | 'unknown-key';
-    }>
-  | Readonly<{
       kind: 'invalid-table';
       problems: readonly TableGridProblem[];
       reason: 'repair-stalled';
@@ -196,19 +191,6 @@ type RemoveTableIntent = Readonly<{
   kind: 'remove-table';
 }>;
 
-type MergeIntent = Readonly<{
-  cellKeys: readonly string[];
-  createCell: TableCellFactory;
-  kind: 'merge';
-}>;
-
-type SplitIntent = TableTarget &
-  Readonly<{
-    createCell: TableCellFactory;
-    kind: 'split';
-    rowType: string;
-  }>;
-
 type RepairIntent = Readonly<{
   createCell: TableCellFactory;
   createRow?: (row: number) => TableRowElement;
@@ -219,12 +201,10 @@ type RepairIntent = Readonly<{
 export type TableIntent =
   | InsertColumnIntent
   | InsertRowIntent
-  | MergeIntent
   | RemoveColumnIntent
   | RemoveRowIntent
   | RemoveTableIntent
-  | RepairIntent
-  | SplitIntent;
+  | RepairIntent;
 
 type MutableOperation =
   | {
@@ -294,20 +274,6 @@ const missingAnchor = (target: TableTarget): TableMutationDiagnostic =>
     ...(target.anchorKey ? { anchorKey: target.anchorKey } : {}),
     ...(target.anchorPath ? { anchorPath: freezePath(target.anchorPath) } : {}),
     kind: 'missing-anchor' as const,
-  });
-
-const invalidSelection = (
-  cellKeys: readonly string[],
-  reason: TableMutationDiagnostic extends infer T
-    ? T extends { kind: 'invalid-selection'; reason: infer R }
-      ? R
-      : never
-    : never
-): TableMutationDiagnostic =>
-  deepFreeze({
-    cellKeys: [...cellKeys],
-    kind: 'invalid-selection' as const,
-    reason,
   });
 
 const targetAnchor = (
@@ -897,201 +863,6 @@ const planRemoveRow = (
   });
 };
 
-const nodeHasContent = (node: Descendant): boolean => {
-  if (typeof node.text === 'string') {
-    return node.text.length > 0;
-  }
-
-  return (
-    Array.isArray(node.children) &&
-    (node.children as readonly Descendant[]).some(nodeHasContent)
-  );
-};
-
-const planMerge = (
-  context: TableContext,
-  intent: MergeIntent
-): TableMutationPlan | TableMutationDiagnostic => {
-  if (intent.cellKeys.length === 0) {
-    return invalidSelection(intent.cellKeys, 'empty');
-  }
-  if (new Set(intent.cellKeys).size !== intent.cellKeys.length) {
-    return invalidSelection(intent.cellKeys, 'duplicate-key');
-  }
-
-  const requested = intent.cellKeys.map((key) => context.grid.byKey.get(key));
-
-  if (requested.some((anchor) => !anchor)) {
-    return invalidSelection(intent.cellKeys, 'unknown-key');
-  }
-
-  const anchors = requested as TableGridAnchor[];
-  const minRow = Math.min(...anchors.map(({ row }) => row));
-  const maxRow = Math.max(
-    ...anchors.map(({ row, rowSpan }) => row + rowSpan - 1)
-  );
-  const minCol = Math.min(...anchors.map(({ col }) => col));
-  const maxCol = Math.max(
-    ...anchors.map(({ col, colSpan }) => col + colSpan - 1)
-  );
-  const closure = new Set<TableGridAnchor>();
-
-  for (let row = minRow; row <= maxRow; row++) {
-    for (let col = minCol; col <= maxCol; col++) {
-      const anchor = context.grid.slots[row]?.[col];
-
-      if (anchor) closure.add(anchor);
-    }
-  }
-
-  if (
-    closure.size !== anchors.length ||
-    anchors.some((anchor) => !closure.has(anchor))
-  ) {
-    return invalidSelection(intent.cellKeys, 'non-rectangular');
-  }
-
-  const ordered = context.grid.anchors.filter((anchor) => closure.has(anchor));
-  const first = ordered[0];
-  const content = ordered.flatMap(({ cell }) =>
-    cell.children.some(nodeHasContent) ? cloneDeep(cell.children) : []
-  );
-  const fallback = intent.createCell({
-    children: content,
-    col: minCol,
-    header: cellIsHeader(first.cell),
-    row: minRow,
-    sourceRow: context.table.children[minRow] as TableRowElement,
-  });
-  const merged = cloneMutableCell({
-    ...fallback,
-    ...first.cell,
-    children: content.length > 0 ? content : fallback.children,
-  });
-
-  setSpan(merged, 'colSpan', maxCol - minCol + 1);
-  setSpan(merged, 'rowSpan', maxRow - minRow + 1);
-
-  const operations: MutableOperation[] = [];
-  const selectedByRow = new Map<number, Set<number>>();
-
-  for (const anchor of ordered) {
-    const indexes = selectedByRow.get(anchor.row) ?? new Set<number>();
-
-    indexes.add(anchor.cellIndex);
-    selectedByRow.set(anchor.row, indexes);
-  }
-
-  for (const [rowIndex, indexes] of [...selectedByRow].sort(
-    ([left], [right]) => right - left
-  )) {
-    const row = context.table.children[rowIndex] as TableRowElement;
-    const children: RuntimeTableCellElement[] = (
-      row.children as readonly TableCellElement[]
-    ).filter((_, index) => !indexes.has(index));
-
-    if (rowIndex === first.row) {
-      const insertionIndex = (row.children as readonly TableCellElement[])
-        .slice(0, first.cellIndex)
-        .filter((_, index) => !indexes.has(index)).length;
-
-      children.splice(insertionIndex, 0, merged);
-    }
-
-    operations.push({
-      children,
-      kind: 'replace-children',
-      path: absolutePath(context, [rowIndex]),
-    });
-  }
-
-  return planWithSelection(context, operations, {
-    edge: 'end',
-    key: first.key,
-    row: first.row,
-    col: first.col,
-  });
-};
-
-const planSplit = (
-  context: TableContext,
-  intent: SplitIntent
-): TableMutationPlan | TableMutationDiagnostic => {
-  const selected = targetAnchor(context, intent);
-
-  if (!selected) return missingAnchor(intent);
-  const colSpan = getColSpan(selected.cell);
-  const rowSpan = getRowSpan(selected.cell);
-
-  if (colSpan === 1 && rowSpan === 1) return freezePlan([]);
-
-  const operations: MutableOperation[] = [];
-
-  for (
-    let rowIndex = selected.row;
-    rowIndex < selected.row + rowSpan;
-    rowIndex++
-  ) {
-    const row = context.table.children[rowIndex] as TableRowElement | undefined;
-    const existing: RuntimeTableCellElement[] = row
-      ? [...(row.children as readonly TableCellElement[])]
-      : [];
-    const rowAnchors = context.grid.anchorsByRow[rowIndex] ?? [];
-    const insertionIndex =
-      rowIndex === selected.row
-        ? selected.cellIndex
-        : (rowAnchors.find((anchor) => anchor.col >= selected.col)?.cellIndex ??
-          existing.length);
-    const cells: RuntimeTableCellElement[] = [];
-
-    for (let colOffset = 0; colOffset < colSpan; colOffset++) {
-      if (rowIndex === selected.row && colOffset === 0) {
-        const first = cloneMutableCell(selected.cell);
-
-        setSpan(first, 'colSpan', 1);
-        setSpan(first, 'rowSpan', 1);
-        cells.push(first);
-      } else {
-        cells.push(
-          intent.createCell({
-            col: selected.col + colOffset,
-            header: cellIsHeader(selected.cell),
-            row: rowIndex,
-            sourceRow: row,
-          })
-        );
-      }
-    }
-
-    if (rowIndex === selected.row) {
-      existing.splice(insertionIndex, 1, ...cells);
-    } else {
-      existing.splice(insertionIndex, 0, ...cells);
-    }
-
-    if (row) {
-      operations.push({
-        children: existing,
-        kind: 'replace-children',
-        path: absolutePath(context, [rowIndex]),
-      });
-    } else {
-      operations.push({
-        kind: 'insert-node',
-        node: { children: cells, type: intent.rowType },
-        path: absolutePath(context, [rowIndex]),
-      });
-    }
-  }
-
-  return planWithSelection(context, operations, {
-    edge: 'end',
-    key: selected.key,
-    row: selected.row,
-    col: selected.col,
-  });
-};
-
 type PreparedTableRepair = Readonly<{
   context: TableContext;
   kind: 'prepared-repair';
@@ -1328,9 +1099,6 @@ export const planTableMutation = (
     case 'insert-row': {
       return planInsertRow(context, intent);
     }
-    case 'merge': {
-      return planMerge(context, intent);
-    }
     case 'remove-column': {
       return planRemoveColumn(context, intent);
     }
@@ -1344,9 +1112,6 @@ export const planTableMutation = (
     }
     case 'repair': {
       return planRepair(context, intent);
-    }
-    case 'split': {
-      return planSplit(context, intent);
     }
   }
 

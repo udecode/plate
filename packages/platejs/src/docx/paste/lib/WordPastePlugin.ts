@@ -495,7 +495,7 @@ const cleanWordSlice = (
       return { ...table, children };
     }
     if (tableCellType && node.type === tableCellType) {
-      const { borders: _borders, size: _size, ...cell } = node;
+      const { borders: _borders, ...cell } = node;
 
       return { ...cell, children };
     }

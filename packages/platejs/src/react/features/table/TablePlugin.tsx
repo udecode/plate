@@ -265,7 +265,9 @@ const tabTable = (editor: Editor, reverse = false) =>
     const targetEntry = target && view.context.entryAt(target.row, target.col);
 
     if (targetEntry) {
-      const point = tx.points.start(targetEntry[1]);
+      const point = reverse
+        ? tx.points.end(targetEntry[1])
+        : tx.points.start(targetEntry[1]);
 
       if (point) tx.selection.set(point);
 
@@ -532,10 +534,28 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
 
         return moveTableSelection(editor, { reverse });
       };
+      const isNodeRtl = (node: unknown) => {
+        if (!ElementApi.isElement(node)) return false;
+        const host = editor.api.dom.resolveDOMNode(node);
+
+        return (
+          !!host &&
+          host.ownerDocument.defaultView?.getComputedStyle(host).direction ===
+            'rtl'
+        );
+      };
+      const tableNodeForSelection = () => {
+        const currentView = read.selection();
+
+        if (currentView) return currentView.table[0];
+
+        return editor.read.nodes.above({ type: BaseTablePlugin })?.[0];
+      };
+      const tableRtl = isNodeRtl(tableNodeForSelection());
       const edges = {
         'shift+down': 'bottom',
-        'shift+left': 'left',
-        'shift+right': 'right',
+        'shift+left': tableRtl ? 'right' : 'left',
+        'shift+right': tableRtl ? 'left' : 'right',
         'shift+up': 'top',
       } as const;
       const shouldMoveSingleCell = (key: keyof typeof edges) => {
@@ -545,11 +565,16 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
 
         const { blockPath, cellPath, point } = context;
 
-        if (key === 'shift+left') {
-          return editor.read.points.isStart(point, cellPath);
-        }
-        if (key === 'shift+right') {
-          return editor.read.points.isEnd(point, cellPath);
+        if (key === 'shift+left' || key === 'shift+right') {
+          const blockNode = editor.read.nodes.get(blockPath)?.[0];
+          const blockRtl = isNodeRtl(blockNode);
+          const checkEnd =
+            (key === 'shift+right' && !blockRtl) ||
+            (key === 'shift+left' && blockRtl);
+
+          return checkEnd
+            ? editor.read.points.isEnd(point, cellPath)
+            : editor.read.points.isStart(point, cellPath);
         }
 
         const reverse = key === 'shift+up';
@@ -561,33 +586,44 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         return shouldMove({ blockPath, point, reverse });
       };
 
-      if (
-        // oxlint-disable-next-line typescript/no-deprecated -- [P1 local-invariant] Safari IME exposes composition code 229 through which when cell selection is active.
-        event.which === 229 &&
-        (read.selection()?.cells.length ?? 0) > 1
-      ) {
-        editor.update.selection.collapse({ edge: 'end' });
-
-        return true;
-      }
-
       const selectedNodes = editor.read.selection.nodes();
       const cellType = editor.plugin(BaseTableCellPlugin).schema.type;
-
-      if (
+      const hasSelectedCells =
         selectedNodes.length > 0 &&
         selectedNodes.every(
           ([node]) => ElementApi.isElement(node) && node.type === cellType
-        ) &&
+        );
+
+      if (
+        // oxlint-disable-next-line typescript/no-deprecated -- [P1 local-invariant] Safari IME exposes composition code 229 through which when cell selection is active.
+        event.which === 229 &&
+        (hasSelectedCells || (read.selection()?.cells.length ?? 0) > 1)
+      ) {
+        if (hasSelectedCells) {
+          const endCellPath = selectedNodes.at(-1)?.[1];
+          const point = endCellPath && editor.read.points.end(endCellPath);
+
+          if (point) editor.update.selection.set(point);
+        } else {
+          editor.update.selection.collapse({ edge: 'end' });
+        }
+
+        return false;
+      }
+
+      if (
+        hasSelectedCells &&
         (Hotkeys.isMoveBackward(event) || Hotkeys.isMoveForward(event))
       ) {
-        const reverse = Hotkeys.isMoveBackward(event);
+        const toStart = tableRtl
+          ? Hotkeys.isMoveForward(event)
+          : Hotkeys.isMoveBackward(event);
         const cellPath = (
-          reverse ? selectedNodes[0] : selectedNodes.at(-1)
+          toStart ? selectedNodes[0] : selectedNodes.at(-1)
         )?.[1];
         const point =
           cellPath &&
-          (reverse
+          (toStart
             ? editor.read.points.start(cellPath)
             : editor.read.points.end(cellPath));
 
@@ -650,7 +686,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
   inject: {
     nodeProps: {
       transformProps: (context) => {
-        const { editor, element } = context;
+        const { attributes, editor, element } = context;
 
         if (!element) return undefined;
 
@@ -662,11 +698,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
           ref: getTableSelectionCellRef(
             editor,
             key,
-            (
-              context as typeof context & {
-                attributes?: { ref?: React.Ref<HTMLElement> };
-              }
-            ).attributes?.ref
+            attributes?.ref as React.Ref<HTMLElement> | undefined
           ),
         };
       },

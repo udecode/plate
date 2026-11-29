@@ -10,9 +10,10 @@ import { useEditor, useEditorReadOnly, useEditorSelector } from '../../core';
 import { bindPointerSession } from '../../utils/bindPointerSession.internal';
 import { TablePlugin } from './TablePlugin';
 
+/** Logical column or row handle passed to `useTableResize`. */
 export type TableResizeHandle =
-  | { edge: 'bottom'; rowIndex: number }
-  | Exclude<TableResizeTarget, { edge: 'bottom' }>;
+  | { colIndex: number; rowIndex?: never }
+  | { colIndex?: never; rowIndex: number };
 
 /**
  * Starts a table resize from a primary pointer on the supplied table.
@@ -22,11 +23,13 @@ export type TableResizeHandle =
  * Returns false when the handle cannot start a resize.
  */
 export const useTableResize = ({
+  containerRef,
   element,
   tableRef,
   onResize,
   onResizeEnd,
 }: {
+  containerRef?: React.RefObject<HTMLElement | null>;
   element: TableElement;
   tableRef: React.RefObject<HTMLTableElement | null>;
   onResize: (resize: TableResize) => void;
@@ -61,6 +64,7 @@ export const useTableResize = ({
   return React.useCallback(
     (event: React.PointerEvent<HTMLElement>, handle: TableResizeHandle) => {
       const table = tableRef.current;
+      const container = containerRef?.current ?? table;
       const ownerWindow = table?.ownerDocument.defaultView;
       const key = editor.key(element);
       const currentElement = key
@@ -73,7 +77,9 @@ export const useTableResize = ({
         event.button !== 0 ||
         !event.isPrimary ||
         !table?.isConnected ||
-        !table.contains(event.currentTarget) ||
+        !container?.isConnected ||
+        container.ownerDocument !== table.ownerDocument ||
+        !container.contains(event.currentTarget) ||
         !ownerWindow ||
         !key ||
         !currentElement
@@ -81,9 +87,10 @@ export const useTableResize = ({
         return false;
       }
 
+      const isRow = 'rowIndex' in handle && handle.rowIndex !== undefined;
       let target: TableResizeTarget;
 
-      if (handle.edge === 'bottom') {
+      if (isRow) {
         const contentRows = Array.from(table.rows).filter(
           (row) => !row.hasAttribute('data-editor-root-chrome-ignore')
         );
@@ -91,9 +98,9 @@ export const useTableResize = ({
           contentRows[handle.rowIndex]?.getBoundingClientRect().height;
 
         if (!height) return false;
-        target = { ...handle, height };
+        target = { height, rowIndex: handle.rowIndex };
       } else {
-        target = handle;
+        target = { colIndex: handle.colIndex };
       }
       cancelRef.current?.();
 
@@ -101,8 +108,15 @@ export const useTableResize = ({
       const resize = editor
         .plugin(TablePlugin)
         .api.createResize(currentElement, target);
+      const isRtl =
+        !isRow && ownerWindow.getComputedStyle(table).direction === 'rtl';
       const position = (pointer: Pick<PointerEvent, 'clientX' | 'clientY'>) =>
-        handle.edge === 'bottom' ? pointer.clientY : pointer.clientX;
+        isRow ? pointer.clientY : pointer.clientX;
+      const deltaFor = (pointer: Pick<PointerEvent, 'clientX' | 'clientY'>) => {
+        const raw = position(pointer) - initialPosition;
+
+        return isRtl ? -raw : raw;
+      };
       const initialPosition = position(event);
       const isCurrent = () =>
         !editor.read.view.isReadOnly() &&
@@ -116,17 +130,17 @@ export const useTableResize = ({
         pointerId: event.pointerId,
         isCurrent,
         onMove: (pointer) => {
-          callbacks.onResize(resize(position(pointer) - initialPosition));
+          callbacks.onResize(resize(deltaFor(pointer)));
         },
         onEnd: (pointer) => {
           cancelRef.current = null;
           try {
             if (pointer) {
-              const delta = position(pointer) - initialPosition;
+              const delta = deltaFor(pointer);
               if (delta !== 0) {
                 editor
                   .plugin(TablePlugin)
-                  .update.resize({ at: key, resize: resize(delta) });
+                  .update.resize({ at: key, ...resize(delta) });
               }
             }
           } finally {
@@ -139,6 +153,6 @@ export const useTableResize = ({
 
       return true;
     },
-    [editor, element, readOnly, tableRef]
+    [containerRef, editor, element, readOnly, tableRef]
   );
 };

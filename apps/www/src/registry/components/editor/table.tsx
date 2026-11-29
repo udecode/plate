@@ -234,12 +234,29 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
     previewHandleKeyRef.current = null;
     paintIndicator(hoverIndicatorRef, null);
   }, [columnsResizable]);
+  const paintLogicalIndicator = React.useCallback(
+    (ref: React.RefObject<HTMLDivElement | null>, logicalOffset: number) => {
+      const wrapper = wrapperRef.current;
+      const table = tableRef.current;
+      const isRtl =
+        !!table &&
+        table.ownerDocument.defaultView?.getComputedStyle(table).direction ===
+          'rtl';
+
+      paintIndicator(
+        ref,
+        isRtl && wrapper ? wrapper.clientWidth - logicalOffset : logicalOffset
+      );
+    },
+    []
+  );
   const beginResize = useTableResize({
+    containerRef: wrapperRef,
     element: props.element,
     tableRef,
     onResizeEnd: clearResize,
     onResize: (resize) => {
-      if (resize.edge === 'bottom') {
+      if ('rowIndex' in resize && resize.rowIndex !== undefined) {
         overrideRowSize(resize.rowIndex, resize.height);
         return;
       }
@@ -252,7 +269,7 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
           .reduce((total, width) => total + width, 0) +
         first.width;
 
-      paintIndicator(
+      paintLogicalIndicator(
         deferColumnResize ? dragIndicatorRef : hoverIndicatorRef,
         offset
       );
@@ -306,9 +323,7 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
       if (
         !beginResize(
           event,
-          direction === 'bottom'
-            ? { edge: 'bottom', rowIndex }
-            : { edge: 'right', colIndex }
+          direction === 'bottom' ? { rowIndex } : { colIndex }
         )
       ) {
         return;
@@ -338,7 +353,7 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
         );
       }
       paintIndicator(hoverIndicatorRef, null);
-      paintIndicator(
+      paintLogicalIndicator(
         deferColumnResize ? dragIndicatorRef : hoverIndicatorRef,
         controlColumnWidth +
           baseColSizes
@@ -351,6 +366,7 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
       beginResize,
       controlColumnWidth,
       deferColumnResize,
+      paintLogicalIndicator,
       setRowHeightOverrides,
     ]
   );
@@ -591,7 +607,7 @@ function TableFloatingToolbarContent({
             <ToolbarGroup>
               <ToolbarButton
                 onClick={() => {
-                  editor.update.nodes.remove({ at: element });
+                  editor.plugin(TablePlugin).update.remove({ at: element });
                   editor.api.dom.focus();
                 }}
                 tooltip="Delete table"

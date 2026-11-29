@@ -289,9 +289,7 @@ Every table update returns `boolean`: `true` for an accepted change, `false` for
 | `table.update.setCellBackground(options)` | `{ at?, color: string \| null }` | Set or clear backgrounds on exact selected cells. |
 | `table.update.setBorders(options)` | `{ at?, border, value: TableCellBorder \| null }` | Replace or clear border formatting. |
 | `table.update.toggleBorders(options)` | `{ at?, border }` | Toggle a border predicate uniformly. |
-| `table.update.resize(options)` | `TableResizeOptions` | Commit `{ at?, resize }`. |
-| `table.update.setColumnWidth(options)` | `TableColumnWidthOptions` | Set `{ at?, colIndex, width }`. |
-| `table.update.setRowHeight(options)` | `TableRowHeightOptions` | Set `{ at?, rowIndex, height }`. |
+| `table.update.resize(options)` | `TableResizeOptions` | Resize columns (`{ at?, columns }`) or one row (`{ at?, rowIndex, height }`). |
 
 `TableCreateOptions` contains `rows`, `columns`, and `header`. Counts must be positive safe integers. `header: true` makes the first row a header row. The placement is `BlockInsertOptions`. Pass one of `at` for exact insertion, or `after` or `before` for a live block target. `select` works with every placement, and `replaceEmpty` only with `after` or no placement. Without explicit placement, insertion follows the containing table or block.
 
@@ -307,6 +305,6 @@ Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback
 
 ### `useTableResize`
 
-Import from `platejs/table/react` and call `useTableResize({ element, tableRef, onResize, onResizeEnd })`. The returned function accepts a pointer event and `TableResizeHandle`. Bottom handles supply `rowIndex`; the hook measures the starting height.
+Import from `platejs/table/react` and call `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`. The returned function accepts a pointer event and `TableResizeHandle` (`{ colIndex }` or `{ rowIndex }`). Row handles measure the starting height from the table DOM; horizontal drags negate delta automatically in RTL tables.
 
 Render `onResize` previews locally and clear overrides in `onResizeEnd`. Primary pointer release commits once. Cancellation, window blur, read-only changes, table replacement, and unmount discard the gesture.

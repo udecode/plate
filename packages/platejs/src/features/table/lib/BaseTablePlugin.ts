@@ -4,7 +4,6 @@ import {
   ContentSlice,
   DebugPlugin,
   definePlugin,
-  type DefinitionOf,
   type Descendant,
   type DocxBorder,
   type DocxTableCell,
@@ -23,7 +22,6 @@ import {
   type Path,
   PathApi,
   PLUGINS,
-  PointApi,
   property,
   type Range,
   RangeApi,
@@ -48,7 +46,7 @@ import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateMod
 import { isPlainTextPasteTarget } from '../../../lib/plugins/dom/isPlainTextPasteTarget.internal';
 import {
   createDetachedTableContext,
-  type createTableContext,
+  createTableContext,
   type TableContext,
 } from './internal/context';
 import {
@@ -99,78 +97,13 @@ import type {
   TableCellBorders,
   TableCellInfo,
   TableCellTarget,
-  TableColumnWidthOptions,
   TableCreateOptions,
   TableResize,
   TableResizeOptions,
   TableResizeTarget,
-  TableRowHeightOptions,
   TableSelection,
   TableTargetOptions,
 } from './types';
-
-const clampTableSelection = (
-  tableType: string,
-  selection: Range,
-  state: Pick<EditorStateView<any, any>, 'nodes' | 'points' | 'selection'>
-) => {
-  if (
-    !state.selection.isAcrossBlocks({
-      at: selection,
-      type: tableType,
-    })
-  ) {
-    return selection;
-  }
-
-  const [selectionStart, selectionEnd] = RangeApi.edges(selection);
-  const rootStart = state.points.start([]);
-  const rootEnd = state.points.end([]);
-
-  const coversRoot =
-    !!rootStart &&
-    !!rootEnd &&
-    PointApi.equals(selectionStart, rootStart) &&
-    PointApi.equals(selectionEnd, rootEnd);
-
-  if (coversRoot) return selection;
-
-  const anchorTable = state.nodes.block({
-    at: selection.anchor,
-    type: tableType,
-  });
-  let { focus } = selection;
-
-  if (anchorTable) {
-    const [, path] = anchorTable;
-
-    focus =
-      (RangeApi.isBackward(selection)
-        ? state.points.start(path)
-        : state.points.end(path)) ?? focus;
-  } else {
-    const focusTable = state.nodes.block({
-      at: selection.focus,
-      type: tableType,
-    });
-
-    if (focusTable) {
-      const [, path] = focusTable;
-
-      if (RangeApi.isBackward(selection)) {
-        const start = state.points.start(path);
-
-        if (start) focus = state.points.before(start) ?? start;
-      } else {
-        focus = state.points.end(path) ?? focus;
-      }
-    }
-  }
-
-  return focus && !PointApi.equals(focus, selection.focus)
-    ? { ...selection, focus }
-    : selection;
-};
 
 type LiveTableEntry = Readonly<{ node: Element; path: Path }>;
 
@@ -1527,10 +1460,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
     /**
      * Captures table sizes and returns a pure delta-to-preview calculation.
      * Interior boundaries preserve the adjacent columns' combined width.
-     * The left boundary exchanges first-column width for table indentation.
      * Commit the result with `update.resize`; previews never change the editor.
-     * Throws a `RangeError` for every edge while the table waits as a pending
-     * deletion or holds a pending row, column or format change.
+     * Throws a `RangeError` for every boundary while the table waits as a
+     * pending deletion or holds a pending row, column or format change.
      */
     createResize: (table: TableElement, target: TableResizeTarget) => {
       const authored = editor.plugin(AuthoredPlugin);
@@ -1544,29 +1476,35 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
       const minimum = isPositiveFiniteNumber(minColumnWidth)
         ? minColumnWidth
         : 1;
-      const widths =
-        target.edge === 'bottom'
-          ? []
-          : getResolvedColumnWidths(editor, table, store.get());
-      const marginLeft = table.marginLeft ?? 0;
-      const index = target.edge === 'right' ? target.colIndex : 0;
 
-      if (target.edge === 'bottom') {
-        if (
-          !Number.isSafeInteger(target.rowIndex) ||
-          target.rowIndex < 0 ||
-          target.rowIndex >= table.children.length ||
-          !isPositiveFiniteNumber(target.height)
-        ) {
+      if ('rowIndex' in target && target.rowIndex !== undefined) {
+        const { height, rowIndex } = target;
+
+        if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) {
           throw new TypeError(
-            'Table resize requires a valid row and positive height.'
+            'Table resize requires a non-negative integer row index.'
           );
         }
-      } else if (
-        !Number.isSafeInteger(index) ||
-        index < 0 ||
-        index >= widths.length
-      ) {
+        if (!isPositiveFiniteNumber(height)) {
+          throw new TypeError('Table resize requires a positive row height.');
+        }
+        if (rowIndex >= table.children.length) {
+          throw new RangeError('Table resize requires an existing row.');
+        }
+
+        return (delta: number): TableResize => {
+          if (!Number.isFinite(delta)) {
+            throw new TypeError('Table resize delta must be finite.');
+          }
+
+          return { height: Math.max(1, height + delta), rowIndex };
+        };
+      }
+
+      const widths = getResolvedColumnWidths(editor, table, store.get());
+      const index = target.colIndex;
+
+      if (!Number.isSafeInteger(index) || index < 0 || index >= widths.length) {
         throw new RangeError('Table resize requires an existing column.');
       }
 
@@ -1574,30 +1512,8 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         if (!Number.isFinite(delta)) {
           throw new TypeError('Table resize delta must be finite.');
         }
-        if (target.edge === 'bottom') {
-          return { ...target, height: Math.max(1, target.height + delta) };
-        }
 
         const initial = widths[index];
-
-        if (target.edge === 'left') {
-          const nextMarginLeft = Math.max(
-            0,
-            Math.min(
-              marginLeft + delta,
-              marginLeft + initial - Math.min(minimum, initial)
-            )
-          );
-
-          return {
-            columns: [
-              { colIndex: 0, width: initial + marginLeft - nextMarginLeft },
-            ],
-            edge: 'left',
-            marginLeft: nextMarginLeft,
-          };
-        }
-
         const adjacent = widths[index + 1];
         const width = Math.max(
           Math.min(minimum, initial),
@@ -1616,7 +1532,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               ? []
               : [{ colIndex: index + 1, width: initial + adjacent - width }]),
           ],
-          edge: 'right',
         };
       };
     },
@@ -1844,6 +1759,16 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             cellTypes: [editor.plugin(BaseTableCellPlugin).schema.type],
             tableType: context.schema.type,
           });
+        const resolveTableEntry = (at?: TableTargetOptions['at']) => {
+          if (at !== undefined && !SelectionApi.isNode(at)) {
+            const direct = tx.nodes.get(at, { type: BaseTableSchemaPlugin });
+
+            if (direct) return direct;
+          }
+          const view = selectionView({ at });
+
+          return view ? ([view.table, view.tablePath] as const) : null;
+        };
         const applyMutation = (
           tableContext: NonNullable<ReturnType<typeof createTableContext>>,
           intent: TableIntent
@@ -2214,10 +2139,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             locateAt(0),
             (options: TableTargetOptions = {}): boolean => {
               if (tx.view.isReadOnly()) return false;
-              const view = selectionView(options);
+              const entry = resolveTableEntry(options.at);
+              const tableContext = entry && createTableContext(tx, entry[1]);
 
-              return view
-                ? applyMutation(view.context, { kind: 'remove-table' })
+              return tableContext
+                ? applyMutation(tableContext, { kind: 'remove-table' })
                 : false;
             }
           ),
@@ -2442,43 +2368,66 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           ),
           resize: txLocate(
             locateAt(0),
-            ({ at, resize }: TableResizeOptions): boolean => {
-              if (tx.view.isReadOnly()) return false;
-              const view = selectionView({ at });
+            (options: TableResizeOptions): boolean => {
+              if ('rowIndex' in options && options.rowIndex !== undefined) {
+                const { at, height, rowIndex } = options;
 
-              if (!view) return false;
-              const node = view.table;
-              const path = view.tablePath;
-
-              if (resize.edge === 'bottom') {
-                if (
-                  !Number.isSafeInteger(resize.rowIndex) ||
-                  resize.rowIndex < 0 ||
-                  resize.rowIndex >= node.children.length ||
-                  !isPositiveFiniteNumber(resize.height)
-                ) {
+                if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) {
                   throw new TypeError(
-                    'Table resize requires a valid row and positive height.'
+                    'Table row index must be a non-negative safe integer.'
                   );
                 }
-                const row = node.children[resize.rowIndex];
+                if (!isPositiveFiniteNumber(height)) {
+                  throw new TypeError(
+                    'Table row height must be a positive finite number.'
+                  );
+                }
+                if (tx.view.isReadOnly()) return false;
+                const entry = resolveTableEntry(at);
 
-                if (ElementApi.isElement(row) && row.height === resize.height) {
+                if (!entry) return false;
+                const [node, path] = entry;
+                const row = node.children[rowIndex];
+
+                if (!ElementApi.isElement(row)) {
+                  if (rowIndex >= node.children.length) {
+                    throw new RangeError(
+                      'Table row index exceeds the last table row.'
+                    );
+                  }
+
                   return false;
                 }
-                tx.nodes.set(
-                  { height: resize.height },
-                  { at: [...path, resize.rowIndex] }
-                );
+                if (row.height === height) return false;
+                tx.nodes.set({ height }, { at: [...path, rowIndex] });
 
                 return true;
               }
-              if (resize.columns.length === 0) {
+
+              const { at, columns } = options;
+
+              if (!Array.isArray(columns) || columns.length === 0) {
                 throw new TypeError(
                   'Horizontal table resize requires at least one column.'
                 );
               }
+              for (const { colIndex, width } of columns) {
+                if (!Number.isSafeInteger(colIndex) || colIndex < 0) {
+                  throw new TypeError(
+                    'Table column index must be a non-negative safe integer.'
+                  );
+                }
+                if (!isPositiveFiniteNumber(width)) {
+                  throw new TypeError(
+                    'Table column width must be a positive finite number.'
+                  );
+                }
+              }
+              if (tx.view.isReadOnly()) return false;
+              const entry = resolveTableEntry(at);
 
+              if (!entry) return false;
+              const [node, path] = entry;
               const columnCount = compileTableGrid(node).width;
               const current = getTableColumnSizes(node);
               const columnWidths = Array.from(
@@ -2486,112 +2435,19 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 (_, index): number | null => current?.[index] ?? null
               );
 
-              for (const { colIndex, width } of resize.columns) {
-                if (
-                  !Number.isSafeInteger(colIndex) ||
-                  colIndex < 0 ||
-                  colIndex >= columnCount ||
-                  !isPositiveFiniteNumber(width)
-                ) {
-                  throw new TypeError(
-                    'Table resize requires existing columns and positive widths.'
+              for (const { colIndex, width } of columns) {
+                if (colIndex >= columnCount) {
+                  throw new RangeError(
+                    'Table column index exceeds the last table column.'
                   );
                 }
                 columnWidths[colIndex] = width;
               }
-              if (
-                resize.edge === 'left' &&
-                (!Number.isFinite(resize.marginLeft) || resize.marginLeft < 0)
-              ) {
-                throw new TypeError(
-                  'Table resize margin must be non-negative and finite.'
-                );
-              }
-              const marginChanged =
-                resize.edge === 'left' &&
-                (node.marginLeft ?? 0) !== resize.marginLeft;
               const widthsChanged =
                 JSON.stringify(current ?? []) !== JSON.stringify(columnWidths);
 
-              if (!marginChanged && !widthsChanged) return false;
-              tx.nodes.set(
-                {
-                  columnWidths,
-                  ...(resize.edge === 'left'
-                    ? { marginLeft: resize.marginLeft }
-                    : {}),
-                },
-                { at: path }
-              );
-
-              return true;
-            }
-          ),
-          setColumnWidth: txLocate(
-            locateAt(0),
-            ({ at, colIndex, width }: TableColumnWidthOptions): boolean => {
-              if (!Number.isSafeInteger(colIndex) || colIndex < 0) {
-                throw new TypeError(
-                  'Table column index must be a non-negative safe integer.'
-                );
-              }
-              if (!isPositiveFiniteNumber(width)) {
-                throw new TypeError(
-                  'Table column width must be a positive finite number.'
-                );
-              }
-              if (tx.view.isReadOnly()) return false;
-              const view = selectionView({ at });
-
-              if (!view) return false;
-              const columnCount = view.context.grid.width;
-
-              if (colIndex >= columnCount) {
-                throw new RangeError(
-                  'Table column index exceeds the last table column.'
-                );
-              }
-              const current = getTableColumnSizes(view.table);
-              const columnWidths: Array<number | null> = Array.from(
-                { length: columnCount },
-                (_, index): number | null => current?.[index] ?? null
-              );
-
-              if (columnWidths[colIndex] === width) return false;
-              columnWidths[colIndex] = width;
-              tx.nodes.set({ columnWidths }, { at: view.tablePath });
-
-              return true;
-            }
-          ),
-          setRowHeight: txLocate(
-            locateAt(0),
-            ({ at, height, rowIndex }: TableRowHeightOptions): boolean => {
-              if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) {
-                throw new TypeError(
-                  'Table row index must be a non-negative safe integer.'
-                );
-              }
-              if (!isPositiveFiniteNumber(height)) {
-                throw new TypeError(
-                  'Table row height must be a positive finite number.'
-                );
-              }
-              if (tx.view.isReadOnly()) return false;
-              const view = selectionView({ at });
-              const row = view?.table.children[rowIndex];
-
-              if (!view || !ElementApi.isElement(row)) {
-                if (view && rowIndex >= view.table.children.length) {
-                  throw new RangeError(
-                    'Table row index exceeds the last table row.'
-                  );
-                }
-
-                return false;
-              }
-              if (row.height === height) return false;
-              tx.nodes.set({ height }, { at: [...view.tablePath, rowIndex] });
+              if (!widthsChanged) return false;
+              tx.nodes.set({ columnWidths }, { at: path });
 
               return true;
             }
@@ -2921,34 +2777,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           }
 
           return next();
-        }),
-        around(editorCommands.select, ({ input, state, next }) =>
-          next({
-            ...input,
-            target: RangeApi.isRange(input.target)
-              ? clampTableSelection(context.schema.type, input.target, state)
-              : input.target,
-          })
-        ),
-        around(editorCommands.setSelection, ({ input, state, next }) => {
-          const selection = state.selection();
-
-          if (!selection || SelectionApi.isNode(selection)) return next();
-
-          const nextSelection = { ...selection, ...input.props };
-          const clamped = clampTableSelection(
-            context.schema.type,
-            nextSelection,
-            state
-          );
-
-          return next({
-            ...input,
-            props:
-              clamped === nextSelection
-                ? input.props
-                : { ...input.props, focus: clamped.focus },
-          });
         }),
         handle(editorCommands.delete, ({ input, state }) => {
           const selection = state.selection();
@@ -3306,7 +3134,5 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
       ],
     };
   });
-
-export type TableDefinition = DefinitionOf<typeof BaseTablePlugin>;
 
 export type { TableCellBorder, TableCellBorders } from './types';

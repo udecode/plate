@@ -11,6 +11,18 @@ export function TableElementStatic({
   children,
   ...props
 }: EditorElementProps<typeof BaseTablePlugin>) {
+  const columnWidths = Array.isArray(props.element.columnWidths)
+    ? props.element.columnWidths
+    : undefined;
+  const hasExplicitWidths = Boolean(
+    columnWidths?.some((width) => typeof width === 'number' && width > 0)
+  );
+  const totalWidth =
+    hasExplicitWidths &&
+    columnWidths?.every((width) => typeof width === 'number' && width > 0)
+      ? columnWidths.reduce<number>((sum, width) => sum + (width ?? 0), 0)
+      : null;
+
   return (
     <EditorElement
       {...props}
@@ -19,9 +31,26 @@ export function TableElementStatic({
     >
       <div className="group/table relative w-fit">
         <table
-          className="ms-px me-0 table h-px table-fixed border-collapse"
-          style={{ borderCollapse: 'collapse', width: '100%' }}
+          className="me-0 table h-px table-fixed border-collapse"
+          style={{
+            borderCollapse: 'collapse',
+            width: totalWidth ? `${totalWidth}px` : '100%',
+          }}
         >
+          {hasExplicitWidths && columnWidths && (
+            <colgroup>
+              {columnWidths.map((width, index) => (
+                <col
+                  key={index}
+                  style={
+                    typeof width === 'number' && width > 0
+                      ? { width: `${width}px` }
+                      : undefined
+                  }
+                />
+              ))}
+            </colgroup>
+          )}
           <tbody className="min-w-full">{children}</tbody>
         </table>
       </div>
@@ -70,8 +99,6 @@ export function TableCellElementStatic(
       style={
         {
           '--cellBackground': element.backgroundColor,
-          maxWidth: size.width || 240,
-          minWidth: size.width || 120,
         } as React.CSSProperties
       }
       attributes={{
@@ -81,7 +108,7 @@ export function TableCellElementStatic(
       }}
     >
       <div
-        className="relative z-20 box-border h-full px-4 py-2"
+        className="relative z-20 box-border h-full px-3 py-2"
         style={{ minHeight: size.minHeight }}
       >
         {props.children}

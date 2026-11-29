@@ -96,42 +96,30 @@ export type TableBorderStates = Readonly<
 
 /** The boundary being resized; row height is measured by the host surface. */
 export type TableResizeTarget =
-  | { edge: 'bottom'; height: number; rowIndex: number }
-  | { edge: 'left' }
-  | { colIndex: number; edge: 'right' };
+  | { colIndex: number; height?: never; rowIndex?: never }
+  | { colIndex?: never; height: number; rowIndex: number };
 
-export type TableResize =
-  | Readonly<{ edge: 'bottom'; height: number; rowIndex: number }>
-  | Readonly<{
-      columns: readonly [TableColumnResize, ...TableColumnResize[]];
-      edge: 'left';
-      marginLeft: number;
-    }>
-  | Readonly<{
-      columns: readonly [TableColumnResize, ...TableColumnResize[]];
-      edge: 'right';
-    }>;
-
+/** Single column width entry in a table resize payload. */
 export type TableColumnResize = Readonly<{
   colIndex: number;
   width: number;
 }>;
 
-export type TableResizeOptions = {
-  at?: TableNodeTarget;
-  resize: TableResize;
-};
+/** Logical column or row resize payload committed through `update.resize`. */
+export type TableResize =
+  | Readonly<{
+      columns: readonly [TableColumnResize, ...TableColumnResize[]];
+      height?: never;
+      rowIndex?: never;
+    }>
+  | Readonly<{
+      columns?: never;
+      height: number;
+      rowIndex: number;
+    }>;
 
-export type TableColumnWidthOptions = {
-  at?: TableNodeTarget;
-  colIndex: number;
-  width: number;
-};
-
-export type TableRowHeightOptions = {
-  at?: TableNodeTarget;
-  height: number;
-  rowIndex: number;
-};
+/** Options for `update.resize`. */
+export type TableResizeOptions = TableResize &
+  Readonly<{ at?: TableNodeTarget }>;
 
 export type TableBorderTarget = BorderDirection | 'all' | 'outer';

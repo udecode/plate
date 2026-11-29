@@ -287,9 +287,7 @@ if (selected) {
 | `table.update.setCellBackground(options)` | `{ at?, color: string \| null }` | 为精确选中的单元格设置或清除背景。 |
 | `table.update.setBorders(options)` | `{ at?, border, value: TableCellBorder \| null }` | 替换或清除边框格式。 |
 | `table.update.toggleBorders(options)` | `{ at?, border }` | 统一切换边框状态。 |
-| `table.update.resize(options)` | `TableResizeOptions` | 提交 `{ at?, resize }`。 |
-| `table.update.setColumnWidth(options)` | `TableColumnWidthOptions` | 设置 `{ at?, colIndex, width }`。 |
-| `table.update.setRowHeight(options)` | `TableRowHeightOptions` | 设置 `{ at?, rowIndex, height }`。 |
+| `table.update.resize(options)` | `TableResizeOptions` | 调整列宽（`{ at?, columns }`）或单行高度（`{ at?, rowIndex, height }`）。 |
 
 `TableCreateOptions` 包含 `rows`、`columns` 和 `header`。行列数必须为正安全整数；`header: true` 将首行设为表头。位置参数为 `BlockInsertOptions`：`at` 指定精确插入位置，`after` 或 `before` 指定当前文档中的块，三者只能选一个；可加 `select`，`replaceEmpty` 只能与 `after` 一起使用或在不指定位置时使用。省略位置时，表格插入在当前所在的表格或块之后。
 
@@ -305,6 +303,6 @@ if (selected) {
 
 ### `useTableResize`
 
-从 `platejs/table/react` 导入并调用 `useTableResize({ element, tableRef, onResize, onResizeEnd })`。返回的函数接受指针事件和 `TableResizeHandle`。底边手柄提供 `rowIndex`，由 hook 测量起始高度。
+从 `platejs/table/react` 导入并调用 `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`。返回的函数接受指针事件和 `TableResizeHandle`（`{ colIndex }` 或 `{ rowIndex }`）。行手柄会从表格 DOM 测量起始高度；在 RTL 表格中横向拖动会自动取反增量。
 
 在本地渲染 `onResize` 的预览，并在 `onResizeEnd` 清除覆盖值。主指针释放时提交一次；取消操作、窗口失焦、只读状态变化、表格替换或组件卸载都会丢弃当前手势。

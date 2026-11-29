@@ -716,6 +716,9 @@ export type EditOnlyConfig = {
 };
 
 export type GetInjectNodePropsOptions = {
+  /** Existing injected attributes passed from the element renderer, including `ref`. */
+  attributes?: GetInjectNodePropsReturnType;
+
   /** Existing className. */
   className?: string;
 
