@@ -24,7 +24,11 @@ import {
   promoteSpecNodeKeyOverlay,
   type SpecNodeKeyOverlay,
 } from '../utils/node-keys';
-import { enterAnchorScope } from './anchor-state';
+import {
+  type AnchorScope,
+  enterAnchorScope,
+  NOOP_ANCHOR_SCOPE_EXIT,
+} from './anchor-state';
 import type { ChangeDraft, DocumentChangeStep } from './change/builder';
 import {
   DocumentChange,
@@ -595,7 +599,7 @@ export const createTransactionSpecContext = (
     draftEpoch: parent?.draftEpoch ?? 0,
     baseCaret: caret,
     caret,
-    exitAnchorScope: () => {},
+    exitAnchorScope: NOOP_ANCHOR_SCOPE_EXIT,
     id: {},
     kind: 'spec',
     mutationVersion: getMutationVersion(editor),
@@ -623,8 +627,9 @@ export const createTransactionSpecContext = (
 
 export const disposeTransactionSpecContext = (
   editor: Editor,
-  context: TransactionSpecContext
-) => {
+  context: TransactionSpecContext,
+  options?: Readonly<{ takeDraftAnchors?: boolean }>
+): AnchorScope | undefined => {
   const owner = getEditorRuntimeOwner(editor);
 
   closeScopedTransactionAnchors(context.snapshot);
@@ -635,7 +640,13 @@ export const disposeTransactionSpecContext = (
     throw new Error('Transaction spec contexts must close in stack order.');
   }
 
-  context.exitAnchorScope();
+  let survivingDraftAnchors: AnchorScope | undefined;
+
+  if (options?.takeDraftAnchors && context.exitAnchorScope.takeSurviving) {
+    survivingDraftAnchors = context.exitAnchorScope.takeSurviving();
+  } else {
+    context.exitAnchorScope();
+  }
   contexts.pop();
   if (contexts.length === 0) {
     syncActiveSpecKeyOverlay(owner);
@@ -644,6 +655,8 @@ export const disposeTransactionSpecContext = (
   } else {
     syncActiveSpecKeyOverlay(owner);
   }
+
+  return survivingDraftAnchors;
 };
 
 export const hasOpenDraft = (owner: Editor) => {

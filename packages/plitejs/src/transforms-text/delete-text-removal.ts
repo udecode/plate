@@ -1,4 +1,4 @@
-import { createAnchor } from '../core/anchor';
+import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
 import { applyBuiltDocumentChange } from '../core/public-state';
 import { nodes as getNodes } from '../editor/nodes';
@@ -75,7 +75,7 @@ export const deletePathTarget = (
   select: boolean
 ) => {
   const fallbackAnchor = target.fallbackPoint
-    ? createAnchor(editor, target.fallbackPoint, {
+    ? createScopedAnchor(editor, target.fallbackPoint, {
         association: target.fallbackAssociation,
         deletion: 'nearest',
       })
@@ -245,24 +245,27 @@ export const removeDeleteContents = (editor: Editor, plan: DeleteRangePlan) => {
     PathApi.isCommon(path, plan.end.path)
   );
   const pathAnchors = deleteMatchPaths.map((path) =>
-    createAnchor(editor, path, {
+    createScopedAnchor(editor, path, {
       association: 'forward',
       deletion: 'drop',
     })
   );
   const endChain = readAncestorsClosingAtEnd(editor, plan).map((path) =>
-    createAnchor(editor, path, { association: 'forward', deletion: 'drop' })
+    createScopedAnchor(editor, path, {
+      association: 'forward',
+      deletion: 'drop',
+    })
   );
-  const startAnchor = createAnchor(editor, plan.start, {
+  const startAnchor = createScopedAnchor(editor, plan.start, {
     association: 'backward',
     deletion: 'nearest',
   });
-  const endAnchor = createAnchor(editor, plan.end, {
+  const endAnchor = createScopedAnchor(editor, plan.end, {
     association: 'forward',
     deletion: 'nearest',
   });
   const startBlockAnchor = plan.startJoinBlockPath
-    ? createAnchor(editor, plan.startJoinBlockPath, {
+    ? createScopedAnchor(editor, plan.startJoinBlockPath, {
         association: 'forward',
         deletion: 'drop',
       })

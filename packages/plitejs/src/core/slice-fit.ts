@@ -37,7 +37,7 @@ import {
   prepareRemoval,
 } from '../transforms-text/delete-text';
 import { getDefaultInsertLocation } from '../utils';
-import { createAnchor } from './anchor';
+import { createScopedAnchor } from './anchor';
 import type { ChangeDraft, DocumentChangeStep } from './change/builder';
 import { DocumentIndex } from './change/document-index';
 import type { JsonEditorValue } from './change/tokens';
@@ -763,7 +763,7 @@ const prepareGridSliceRemoval = (
 };
 
 const finalizeBeforeSliceFit = (editor: Editor, landing: Point) => {
-  const anchor = createAnchor(editor, landing, {
+  const anchor = createScopedAnchor(editor, landing, {
     association: 'backward',
     deletion: 'nearest',
   });

@@ -9,7 +9,7 @@ node selection. Plugins cannot add selection kinds.
 
 ```typescript
 type EditorSelection = TextSelection | NodeSelection;
-type Selection<TSelection extends SelectionValue = SelectionValue> =
+type Selection<TSelection extends EditorSelection = EditorSelection> =
   | TSelection
   | null;
 ```
@@ -78,7 +78,7 @@ create or move the targets.
 
 Compare complete text or node selection values.
 
-#### `SelectionApi.isSelection(value: unknown) => value is SelectionValue`
+#### `SelectionApi.isSelection(value: unknown) => value is EditorSelection`
 
 Strictly check either built-in serializable selection shape. This predicate
 does not verify whether its points or paths exist in a document.
@@ -132,6 +132,6 @@ or exact node path against its document root.
 In Plite React, node selection is model-only: `selection()` still exposes its
 active model range while the editor remains focused and the native browser
 selection has no range. See
-[Keyboard-Selectable Content](../../concepts/16-selection-and-dom#keyboard-selectable-content)
+[Object elements with editable children](../../concepts/16-selection-and-dom#object-elements-with-editable-children)
 for asset focus, child-content navigation, and deletion.
 

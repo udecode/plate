@@ -175,7 +175,7 @@ import type {
 import type { Descendant } from './interfaces/node';
 import { type Range, RangeApi } from './interfaces/range';
 import type { EditorSchemaIdentity } from './interfaces/schema';
-import { SelectionApi, type SelectionValue } from './interfaces/selection';
+import { SelectionApi, type EditorSelection } from './interfaces/selection';
 import { getDefined } from './internal/get-defined';
 import { withImplicitRangeRoot } from './internal/root-location';
 
@@ -1030,7 +1030,7 @@ const createUniqueReadTable = (): ViewGroupTable<EditorStateUniqueApi> => ({
 
 const createSelectionReadParts = <V extends Value>(
   editor: Editor,
-  baseSelection: EditorStateSelectionApi<SelectionValue, V>,
+  baseSelection: EditorStateSelectionApi<EditorSelection, V>,
   viewState: ViewState,
   getScopedState: () => EditorCoreStateView<V>
 ) => {
@@ -1062,10 +1062,10 @@ const createSelectionReadParts = <V extends Value>(
       editor,
       getScopedState(),
       semanticSelection()
-    )) as EditorStateSelectionApi<SelectionValue, V>['nodes'];
+    )) as EditorStateSelectionApi<EditorSelection, V>['nodes'];
 
   const members: ViewGroupTable<
-    Omit<EditorStateSelectionApi<SelectionValue, V>, never>
+    Omit<EditorStateSelectionApi<EditorSelection, V>, never>
   > = {
     contains: valuePolicy((target: NodeTarget) =>
       doesSelectionContain(

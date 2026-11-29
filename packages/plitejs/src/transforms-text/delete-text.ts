@@ -1,4 +1,4 @@
-import { createAnchor } from '../core/anchor';
+import { createScopedAnchor } from '../core/anchor';
 import { jsonEqual } from '../core/change/json';
 import { refuseTextWriteInStruck } from '../core/content-landing';
 import { getEditorSchema } from '../core/editor-runtime';
@@ -2305,14 +2305,20 @@ const applyAt = (
     const { plan } = prepared;
     const nearest = plan.landing
       ? null
-      : createAnchor(editor, target.start, {
+      : createScopedAnchor(editor, target.start, {
           association: 'backward',
           deletion: 'nearest',
         });
-    const landing = removeGridSteps(editor, plan, (range) =>
-      removePlainRange(editor, range, target.voids)
-    );
-    const caret = landing ?? nearest?.release();
+    let landing: Point | null;
+    let fallback: Point | null | undefined;
+    try {
+      landing = removeGridSteps(editor, plan, (range) =>
+        removePlainRange(editor, range, target.voids)
+      );
+    } finally {
+      fallback = nearest?.release();
+    }
+    const caret = landing ?? fallback;
 
     if (writesSelection && caret) {
       tx.setSelection(SelectionApi.text({ anchor: caret, focus: caret }));

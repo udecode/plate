@@ -48,6 +48,7 @@ import {
   type SpecNodeKeyOverlay,
 } from '../utils/node-keys';
 import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
+import type { AnchorScopeExit } from './anchor-state';
 import type { ChangeDraft } from './change/builder';
 import type { DocumentChange } from './change/document-change';
 import { DocumentIndex, type NodeList } from './change/document-index';
@@ -362,7 +363,7 @@ export type TransactionSpecContext = {
   depth: number;
   documentState: Record<string, unknown> | undefined;
   draftEpoch: number;
-  exitAnchorScope: () => void;
+  exitAnchorScope: AnchorScopeExit;
   id: object;
   isCommandFrame?: boolean;
   kind: 'spec' | 'update';
@@ -653,6 +654,24 @@ export const getActiveEditorUpdateIds = (editor: Editor): readonly object[] => {
   for (const id of applied) ids.add(id);
 
   return [...ids];
+};
+
+export const registerScopedTransactionAnchor = (
+  editor: Editor,
+  anchor: { release: () => void }
+): (() => void) => {
+  const owner = getEditorRuntimeOwner(editor);
+  const context = peekOwnerStore(owner)?.draft.specContexts.at(-1);
+
+  if (!context) return () => {};
+
+  const { scopedAnchors } = context.snapshot;
+
+  scopedAnchors.add(anchor);
+
+  return () => {
+    scopedAnchors.delete(anchor);
+  };
 };
 
 export const closeScopedTransactionAnchors = (

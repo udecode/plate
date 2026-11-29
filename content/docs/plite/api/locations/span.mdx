@@ -21,6 +21,6 @@ type Span = readonly [Path, Path];
 
 ### Check methods
 
-#### `SpanApi.isSpan(value: unknown) => value is Span`
+#### `LocationApi.isSpan(value: unknown) => value is Span`
 
-Check if a `value` implements the `Span` interface.
+Check if a `value` is a two-path `Span` tuple.

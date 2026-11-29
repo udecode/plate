@@ -17,7 +17,6 @@ import {
   SelectionApi,
   type EditorSelection,
   type Selection,
-  type SelectionValue,
 } from '../interfaces/selection';
 import {
   isDocumentRootKey,
@@ -85,7 +84,7 @@ const hasOnlyKeys = (
 };
 
 const assertBuiltInSelection: (
-  selection: SelectionValue
+  selection: EditorSelection
 ) => asserts selection is EditorSelection = (selection) => {
   if (selection.kind === 'text') {
     if (!SelectionApi.isText(selection)) {
@@ -212,7 +211,7 @@ const TEXT_SELECTION_PERSISTENCE = {
     return value as unknown as EditorJsonValue;
   },
   version: 1,
-} satisfies EditorValuePersistence<SelectionValue>;
+} satisfies EditorValuePersistence<EditorSelection>;
 
 const NODE_SELECTION_PERSISTENCE = {
   decode(value) {
@@ -316,7 +315,7 @@ const NODE_SELECTION_PERSISTENCE = {
     },
   },
   version: 5,
-} satisfies EditorValuePersistence<SelectionValue>;
+} satisfies EditorValuePersistence<EditorSelection>;
 
 const getSelectionPersistence = (kind: string) => {
   if (kind === 'text') return TEXT_SELECTION_PERSISTENCE;
@@ -685,7 +684,7 @@ const FROZEN_NODE_SELECTION_RANGES = new WeakMap<
 
 const computeNodeSelectionRange = (
   editor: Editor,
-  selection: Extract<SelectionValue, { kind: 'node' }>,
+  selection: Extract<EditorSelection, { kind: 'node' }>,
   documentValue: EditorDocumentValue
 ): Range | null => {
   const ranges = getSelectionRanges(editor, selection, documentValue);
@@ -792,7 +791,7 @@ export const assertSelectionSupported = (
       isRecord(selection) &&
       (selection.kind === 'text' || selection.kind === 'node')
     ) {
-      assertBuiltInSelection(selection as SelectionValue);
+      assertBuiltInSelection(selection as EditorSelection);
     }
     if (isRecord(selection) && typeof selection.kind === 'string') {
       throw new Error(`Unsupported editor selection kind "${selection.kind}".`);
@@ -890,7 +889,7 @@ export const isValidEditorSelection = (
 };
 
 export const mapSelectionWithContext = (
-  selection: SelectionValue,
+  selection: EditorSelection,
   context: EditorSelectionMapContext,
   options: RangeMappingOptions = {}
 ): Selection => {

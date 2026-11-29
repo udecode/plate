@@ -468,7 +468,7 @@ predicates as `editor.read.selection`: `contains(target)`,
 `isWithinBlock(options?)`, `isAcrossBlocks(options?)`,
 `isAtBlockStart(options?)`, and `isAtBlockEnd(options?)`.
 
-#### `tx.selection.set(target: Location | null)`
+#### `tx.selection.set(target: EditorSelection | Location | null)`
 
 Set the selection to a new target.
 
@@ -511,7 +511,7 @@ Options:
 
 #### `tx.selection.move(options?)`
 
-Move the selection by offset, character, word, line, or block.
+Move the selection by offset, character, word, or line.
 
 Options:
 

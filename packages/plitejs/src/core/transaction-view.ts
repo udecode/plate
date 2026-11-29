@@ -498,10 +498,18 @@ const mergeTransactionGroup = (read: unknown, update: unknown) => {
   }
 
   const origin = copyOwnDescriptors(update, Object.create(null));
-  const group = copyOwnDescriptors(
-    origin,
-    copyOwnDescriptors(read, Object.create(null))
-  );
+  const group = Object.create(null) as Record<PropertyKey, unknown>;
+
+  for (const key of Reflect.ownKeys(read)) {
+    if (Object.hasOwn(origin, key)) continue;
+
+    const descriptor = Object.getOwnPropertyDescriptor(read, key);
+
+    if (descriptor) {
+      Object.defineProperty(group, key, descriptor);
+    }
+  }
+  copyOwnDescriptors(origin, group);
 
   return { group, origin };
 };

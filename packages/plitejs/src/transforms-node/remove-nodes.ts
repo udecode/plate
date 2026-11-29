@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import {
   applyBuiltDocumentChange,
   getChildren,
@@ -133,10 +134,10 @@ export const removeNodes = ((
     const selection =
       options.at === undefined ? getCurrentSelection(editor) : null;
     const selectionAnchor = SelectionApi.isText(selection)
-      ? editor.anchor(selection, { deletion: 'nearest' })
+      ? createScopedAnchor(editor, selection, { deletion: 'nearest' })
       : null;
     const pathAnchors = entries.map(([, path]) =>
-      editor.anchor(path, {
+      createScopedAnchor(editor, path, {
         association: 'forward',
         deletion: 'drop',
       })

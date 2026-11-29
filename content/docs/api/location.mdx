@@ -36,24 +36,17 @@ current path. Pure location utilities continue to accept structural locations.
 
 Check if a value implements the `Location` interface.
 
+#### `LocationApi.isSpan(value: unknown) => value is Span`
+
+Check if a value is a two-path `Span` tuple.
+
 ## Span
 
 A `Span` identifies its endpoints with two node paths. Unlike a `Range`, it
 does not store text offsets.
 
-
 ```typescript
 type Span = readonly [Path, Path];
 ```
 
-
-- [Static methods](/docs/api/location#span)
-  - [Check methods](/docs/api/location#span)
-
-### Static methods
-
-### Check methods
-
-#### `SpanApi.isSpan(value: unknown) => value is Span`
-
-Check if a `value` implements the `Span` interface.
+Use `LocationApi.isSpan(value)` to check whether an unknown value is a `Span`.

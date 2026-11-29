@@ -44,7 +44,7 @@ import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
-import { SelectionApi, type SelectionValue } from '../interfaces/selection';
+import { type EditorSelection, SelectionApi } from '../interfaces/selection';
 import { TextApi } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import { lawCheckEnabled } from '../internal/law-check';
@@ -77,9 +77,12 @@ import {
   clearStagedAnchorHistory,
   commitAnchorTransaction,
   enterAnchorScope,
+  getAnchorStateValue,
   hasScopedAnchorListeners,
+  NOOP_ANCHOR_SCOPE_EXIT,
   notifyAnchorChanges,
   prepareAnchorPublication,
+  promoteDraftAnchorScope,
   rebuildUnderAnchors,
   suspendAnchorScopes,
 } from './anchor-state';
@@ -1305,10 +1308,16 @@ export const commitRecordedDraft = (
     snapshot.records
   ) as EditorDocumentValue;
   const inFrame = storedToWritten !== undefined;
+  const hasScopedListeners = hasScopedAnchorListeners(editor);
   const anchorChange =
-    inFrame || !hasScopedAnchorListeners(editor)
-      ? undefined
-      : recorded.anchorChange;
+    inFrame || !hasScopedListeners ? undefined : recorded.anchorChange;
+  const preserveScopeForRewrite = !anchorChange && hasScopedListeners;
+  const preservedBeforeDraft = preserveScopeForRewrite
+    ? getAnchorStateValue(editor)
+    : undefined;
+  const draftAtBase = snapshot.builder.change.empty && !frontier;
+  const preservedAtBase =
+    preserveScopeForRewrite && (preservedBeforeDraft === base || draftAtBase);
 
   if (anchorChange) {
     const written = snapshot.builder.value;
@@ -1321,7 +1330,7 @@ export const commitRecordedDraft = (
       recorded.indexedAfter,
       { runtimePaths: false }
     );
-  } else {
+  } else if (!preserveScopeForRewrite) {
     context.exitAnchorScope();
     context.exitAnchorScope = enterAnchorScope(editor, base);
   }
@@ -1368,8 +1377,34 @@ export const commitRecordedDraft = (
     );
   };
 
-  if (anchorChange) rebuildUnderAnchors(editor, base, applyRecorded);
-  else applyRecorded();
+  if (anchorChange) {
+    rebuildUnderAnchors(editor, base, applyRecorded);
+  } else if (preserveScopeForRewrite && !preservedAtBase) {
+    const exitScratch = enterAnchorScope(editor, base);
+
+    try {
+      applyRecorded();
+    } finally {
+      exitScratch();
+    }
+    if (
+      preservedBeforeDraft &&
+      preservedBeforeDraft !== snapshot.builder.value
+    ) {
+      const fallbackChange = DocumentChange.between(
+        preservedBeforeDraft,
+        snapshot.builder.value
+      );
+
+      if (!fallbackChange.empty) {
+        notifyAnchorChanges(editor, fallbackChange, undefined, {
+          runtimePaths: false,
+        });
+      }
+    }
+  } else {
+    applyRecorded();
+  }
   snapshot.builder.beginSpan();
   moveDraftTracks(snapshot, plainBuilder, snapshot.builder, plainToRecorded);
   const landedSpans =
@@ -2324,7 +2359,7 @@ export const storeCaret = (editor: Editor, caret: SettledCaret) => {
   }
 };
 
-const setSelectionValue = (
+const setEditorSelection = (
   editor: Editor,
   selection: Selection,
   root: string
@@ -2630,7 +2665,7 @@ export const setCurrentSelection = (
     getEditorDocumentValue(owner),
     targetRoot
   );
-  setSelectionValue(owner, selection, targetRoot);
+  setEditorSelection(owner, selection, targetRoot);
   bumpMutationVersion(owner);
   clearSnapshotCache(owner);
   markTransactionChanged(owner);
@@ -3070,7 +3105,7 @@ export const resolveCommandImplicitTarget = (
   const hadTypedRecord = DRAFT_TYPED_MARKS.has(context);
   const typedRecord = DRAFT_TYPED_MARKS.get(context) ?? null;
 
-  setSelectionValue(owner, normalizedTarget, targetRoot);
+  setEditorSelection(owner, normalizedTarget, targetRoot);
 
   const placed = placeInDraft(
     owner,
@@ -3112,7 +3147,7 @@ export const hasActiveTransactionDocumentChange = (editor: Editor): boolean =>
 /** @internal */
 export const setSpeculativeTransactionSelection = (
   editor: Editor,
-  selection: Range | SelectionValue,
+  selection: Range | EditorSelection,
   options?: Readonly<{ requiresDocumentChange?: boolean }>
 ): boolean => {
   const owner = getEditorRuntimeOwner(editor);
@@ -3121,7 +3156,7 @@ export const setSpeculativeTransactionSelection = (
 
   if (!context || !snapshot) return false;
 
-  const selectionValue: SelectionValue = SelectionApi.isSelection(selection)
+  const selectionValue: EditorSelection = SelectionApi.isSelection(selection)
     ? selection
     : SelectionApi.text(selection);
   let explicitRoot: ReturnType<typeof SelectionApi.root>;
@@ -3170,7 +3205,7 @@ export const setSpeculativeTransactionSelection = (
   const hadTypedRecord = DRAFT_TYPED_MARKS.has(context);
   const typedRecord = DRAFT_TYPED_MARKS.get(context) ?? null;
 
-  setSelectionValue(owner, normalizedTarget, targetRoot);
+  setEditorSelection(owner, normalizedTarget, targetRoot);
 
   const placed = placeInDraft(
     owner,
@@ -4912,7 +4947,7 @@ const createEditorUpdateDraftContext = (
     depth: 0,
     documentState: copyDocumentState(documentState),
     draftEpoch: 0,
-    exitAnchorScope: () => {},
+    exitAnchorScope: NOOP_ANCHOR_SCOPE_EXIT,
     id: {},
     baseCaret: caret,
     caret,
@@ -5314,7 +5349,18 @@ export const runEditorTransaction = <R>(
           for (const restore of snapshot.runtimeIndexRollbacks.values()) {
             restore();
           }
-          disposeTransactionSpecContext(editor, draftContext);
+          const survivingDraftAnchors = disposeTransactionSpecContext(
+            editor,
+            draftContext,
+            { takeDraftAnchors: !options.speculative }
+          );
+          if (survivingDraftAnchors) {
+            promoteDraftAnchorScope(
+              editor,
+              survivingDraftAnchors,
+              getEditorDocumentValue(editor)
+            );
+          }
           publishTypedMarks(editor, draftContext);
           withoutUpdateTagContext(editor, () =>
             options.onAdmission?.(admitted)
@@ -5570,85 +5616,112 @@ export const runEditorTransaction = <R>(
             afterValue,
             afterSnapshot,
             canonicalChanges,
+            canonicalIndexes,
             change,
             publications,
           } = prepared;
-          disposeTransactionSpecContext(editor, draftContext);
-
-          withPluginPublicationRollback(pluginPublication, () => {
-            profileCoreDuration('transaction-publish-draft', () =>
-              publishTransactionDraft(editor, draftContext, draftRoots)
-            );
-          });
-          if (draftContext.specKeyOverlay) {
-            promoteSpecNodeKeyOverlay(store.owner, draftContext.specKeyOverlay);
-          }
-          profileCoreDuration('set-version', () => {
-            setVersion(editor, snapshot.previousVersion + 1);
-          });
-          if (!change.changes.empty) {
-            store.editedVersion = snapshot.previousVersion + 1;
-          }
-
-          profileCoreDuration('transaction-commit-snapshot', () => {
-            setCachedSnapshot(editor, afterSnapshot, MAIN_ROOT_KEY);
-            const retainedRoots = new Set([
-              ...visitRootNames(snapshot.baseSnapshots),
-              ...visitRootNames(snapshot.rootIndexes),
-            ]);
-
-            for (const root of retainedRoots) {
-              if (root === MAIN_ROOT_KEY || !Object.hasOwn(draftRoots, root)) {
-                continue;
-              }
-              const previousRootSnapshot = snapshot.baseSnapshots.get(root);
-              const rootSnapshot =
-                getTransactionRunnerHost().getCurrentRootSnapshot(
-                  editor,
-                  root,
-                  previousRootSnapshot,
-                  snapshot.rootIndexes.get(root) ?? previousRootSnapshot?.index
-                );
-
-              setCachedSnapshot(editor, rootSnapshot, root);
-            }
-            const committedMain =
-              lazyRootOf(afterSnapshot, 'children') ?? afterSnapshot.children;
-
-            store.roots = withRoot(
-              getTransactionRunnerHost().getEditorDocumentRoots(editor),
-              MAIN_ROOT_KEY,
-              committedMain
-            );
-            if (getCurrentChildrenRoot(editor) === MAIN_ROOT_KEY) {
-              store.children = committedMain;
-            }
-          });
-
-          committed = change;
-          COMMIT_DOCUMENT_VALUE_SOURCES.set(change, {
+          const survivingDraftAnchors = disposeTransactionSpecContext(
             editor,
-            fields: new Map(getStateFieldIdentityMap(editor)),
-            meta: getDocumentState(editor),
-            records: getEditorDocumentRecords(editor),
-            roots: getTransactionRunnerHost().getEditorDocumentRoots(editor),
-          });
-          const { owner } = store;
-
-          advanceStoredRootDirectory(
-            owner,
-            () =>
-              rootsThatCanMoveHolders(
-                canonicalChanges,
-                snapshot.reason === 'replace',
-                afterValue,
-                beforeValue.roots
-              ),
-            {
-              change: snapshot.builder.change,
-              directory: snapshot.rootDirectory,
-            }
+            draftContext,
+            { takeDraftAnchors: true }
           );
+          if (survivingDraftAnchors) {
+            anchorPublication?.adoptDraft(
+              survivingDraftAnchors,
+              afterValue,
+              canonicalIndexes
+            );
+          }
+
+          const { owner } = store;
+          let anchorsPublished = false;
+          try {
+            withPluginPublicationRollback(pluginPublication, () => {
+              profileCoreDuration('transaction-publish-draft', () =>
+                publishTransactionDraft(editor, draftContext, draftRoots)
+              );
+            });
+            if (draftContext.specKeyOverlay) {
+              promoteSpecNodeKeyOverlay(
+                store.owner,
+                draftContext.specKeyOverlay
+              );
+            }
+            profileCoreDuration('set-version', () => {
+              setVersion(editor, snapshot.previousVersion + 1);
+            });
+            if (!change.changes.empty) {
+              store.editedVersion = snapshot.previousVersion + 1;
+            }
+
+            profileCoreDuration('transaction-commit-snapshot', () => {
+              setCachedSnapshot(editor, afterSnapshot, MAIN_ROOT_KEY);
+              const retainedRoots = new Set([
+                ...visitRootNames(snapshot.baseSnapshots),
+                ...visitRootNames(snapshot.rootIndexes),
+              ]);
+
+              for (const root of retainedRoots) {
+                if (
+                  root === MAIN_ROOT_KEY ||
+                  !Object.hasOwn(draftRoots, root)
+                ) {
+                  continue;
+                }
+                const previousRootSnapshot = snapshot.baseSnapshots.get(root);
+                const rootSnapshot =
+                  getTransactionRunnerHost().getCurrentRootSnapshot(
+                    editor,
+                    root,
+                    previousRootSnapshot,
+                    snapshot.rootIndexes.get(root) ??
+                      previousRootSnapshot?.index
+                  );
+
+                setCachedSnapshot(editor, rootSnapshot, root);
+              }
+              const committedMain =
+                lazyRootOf(afterSnapshot, 'children') ?? afterSnapshot.children;
+
+              store.roots = withRoot(
+                getTransactionRunnerHost().getEditorDocumentRoots(editor),
+                MAIN_ROOT_KEY,
+                committedMain
+              );
+              if (getCurrentChildrenRoot(editor) === MAIN_ROOT_KEY) {
+                store.children = committedMain;
+              }
+            });
+
+            committed = change;
+            COMMIT_DOCUMENT_VALUE_SOURCES.set(change, {
+              editor,
+              fields: new Map(getStateFieldIdentityMap(editor)),
+              meta: getDocumentState(editor),
+              records: getEditorDocumentRecords(editor),
+              roots: getTransactionRunnerHost().getEditorDocumentRoots(editor),
+            });
+
+            advanceStoredRootDirectory(
+              owner,
+              () =>
+                rootsThatCanMoveHolders(
+                  canonicalChanges,
+                  snapshot.reason === 'replace',
+                  afterValue,
+                  beforeValue.roots
+                ),
+              {
+                change: snapshot.builder.change,
+                directory: snapshot.rootDirectory,
+              }
+            );
+            anchorPublication?.publish();
+            anchorsPublished = true;
+          } catch (error) {
+            if (!anchorsPublished) anchorPublication?.rollback();
+            throw error;
+          }
           store.commits.deferredDrains += 1;
           deferredDrainEntered = true;
           store.commits.publishingCommits += 1;
@@ -5656,7 +5729,6 @@ export const runEditorTransaction = <R>(
             withoutUpdateTagContext(editor, () =>
               options.onAdmission?.(admitted)
             );
-            anchorPublication?.publish();
             let publishError: Readonly<{ value: unknown }> | null = null;
 
             for (const publishPrepared of publications) {
@@ -6157,329 +6229,343 @@ export const replaceTransformedSnapshot = (
             representationSelection.focus,
           ]).map(({ path }) => path)
         : [];
+    const previousReason = transaction?.reason;
     if (transaction) {
+      transaction.reason = 'replace';
       transaction.protectedInlineSpacerPaths.set(
         selectedRoot,
         protectedInlineSpacerPaths
       );
     }
 
-    const fittedRoots: Record<string, readonly Descendant[]> = {
-      [MAIN_ROOT_KEY]: fitted.children,
-      ...fitted.roots,
-    };
-    const currentRoots =
-      getTransactionRunnerHost().getEditorDocumentRoots(editor);
+    try {
+      const fittedRoots: Record<string, readonly Descendant[]> = {
+        [MAIN_ROOT_KEY]: fitted.children,
+        ...fitted.roots,
+      };
+      const currentRoots =
+        getTransactionRunnerHost().getEditorDocumentRoots(editor);
 
-    const createdRoots: Array<readonly [string, readonly JsonNode[]]> = [];
-    const modifiedRootChanges = new Map<string, RootChange>();
+      const createdRoots: Array<readonly [string, readonly JsonNode[]]> = [];
+      const modifiedRootChanges = new Map<string, RootChange>();
 
-    for (const root of Object.keys(fittedRoots).sort((left, right) =>
-      left === MAIN_ROOT_KEY
-        ? -1
-        : right === MAIN_ROOT_KEY
-          ? 1
-          : left.localeCompare(right)
-    )) {
-      if (replacedRoot !== undefined && root !== replacedRoot) continue;
-      const mapsSelection =
-        root === selectedRoot &&
-        !!selectedInputChildren &&
-        !!representationSelection;
+      for (const root of Object.keys(fittedRoots).sort((left, right) =>
+        left === MAIN_ROOT_KEY
+          ? -1
+          : right === MAIN_ROOT_KEY
+            ? 1
+            : left.localeCompare(right)
+      )) {
+        if (replacedRoot !== undefined && root !== replacedRoot) continue;
+        const mapsSelection =
+          root === selectedRoot &&
+          !!selectedInputChildren &&
+          !!representationSelection;
 
-      if (mapsSelection) {
-        applyTransactionSpec(
-          editor,
-          createRootFitTransactionSpec(
+        if (mapsSelection) {
+          applyTransactionSpec(
             editor,
-            root,
-            selectedInputChildren,
-            representationSelection
+            createRootFitTransactionSpec(
+              editor,
+              root,
+              selectedInputChildren,
+              representationSelection
+            )
+          );
+          continue;
+        }
+
+        const builder = getActiveDocumentChangeBuilder(editor);
+        const nextChildren = (readNamedRootChildren(fittedRoots, root) ??
+          []) as readonly JsonNode[];
+
+        if (
+          root !== MAIN_ROOT_KEY &&
+          !Object.hasOwn(builder.value.roots ?? {}, root)
+        ) {
+          createdRoots.push([root, nextChildren]);
+          continue;
+        }
+
+        const rootChange = reconcileRootChangeWithoutIdMutation(
+          builder.getIndex(root),
+          nextChildren
+        );
+
+        if (rootChange.empty) continue;
+        modifiedRootChanges.set(root, rootChange);
+      }
+
+      if (createdRoots.length > 0) {
+        applyDocumentChangeStep(
+          editor,
+          getActiveDocumentChangeBuilder(editor).createRoots(createdRoots)
+        );
+      }
+      if (modifiedRootChanges.size > 0) {
+        applyDocumentChangeStep(
+          editor,
+          getActiveDocumentChangeBuilder(editor).apply(
+            createInternalDocumentChange(modifiedRootChanges),
+            { origin: 'slice' }
           )
         );
-        continue;
       }
 
-      const builder = getActiveDocumentChangeBuilder(editor);
-      const nextChildren = (readNamedRootChildren(fittedRoots, root) ??
-        []) as readonly JsonNode[];
+      finalizeWithoutOrphanedRoots(editor);
 
-      if (
-        root !== MAIN_ROOT_KEY &&
-        !Object.hasOwn(builder.value.roots ?? {}, root)
-      ) {
-        createdRoots.push([root, nextChildren]);
-        continue;
-      }
+      const removedRoots =
+        replacedRoot === undefined
+          ? Object.keys(currentRoots)
+              .sort()
+              .filter(
+                (root) =>
+                  root !== MAIN_ROOT_KEY &&
+                  !Object.hasOwn(fittedRoots, root) &&
+                  Object.hasOwn(
+                    getTransactionRunnerHost().getEditorDocumentRoots(editor),
+                    root
+                  )
+              )
+          : [];
 
-      const rootChange = reconcileRootChangeWithoutIdMutation(
-        builder.getIndex(root),
-        nextChildren
-      );
-
-      if (rootChange.empty) continue;
-      modifiedRootChanges.set(root, rootChange);
-    }
-
-    if (createdRoots.length > 0) {
-      applyDocumentChangeStep(
-        editor,
-        getActiveDocumentChangeBuilder(editor).createRoots(createdRoots)
-      );
-    }
-    if (modifiedRootChanges.size > 0) {
-      applyDocumentChangeStep(
-        editor,
-        getActiveDocumentChangeBuilder(editor).apply(
-          createInternalDocumentChange(modifiedRootChanges),
-          { origin: 'slice' }
-        )
-      );
-    }
-
-    finalizeWithoutOrphanedRoots(editor);
-
-    const removedRoots =
-      replacedRoot === undefined
-        ? Object.keys(currentRoots)
-            .sort()
-            .filter(
-              (root) =>
-                root !== MAIN_ROOT_KEY &&
-                !Object.hasOwn(fittedRoots, root) &&
-                Object.hasOwn(
-                  getTransactionRunnerHost().getEditorDocumentRoots(editor),
-                  root
-                )
-            )
-        : [];
-
-    if (removedRoots.length > 0) {
-      applyDocumentChangeStep(
-        editor,
-        getActiveDocumentChangeBuilder(editor).deleteRoots(removedRoots)
-      );
-    }
-
-    if (replacedRoot === undefined) {
-      const { legacySharedMeta, localMeta } =
-        deserializeLocalAndLegacySharedMeta(editor, fitted.meta);
-
-      const previousMeta = getDocumentState(editor) ?? {};
-
-      for (const key of new Set([
-        ...Object.keys(previousMeta),
-        ...Object.keys(localMeta),
-      ])) {
-        setStateValueByKey(editor, key, getOwnStateValue(localMeta, key));
-      }
-      // Records are never removed while a room is live, since content a peer
-      // writes at the same time can still name them, so a replacement's
-      // records add to the editor's.
-      const inputRecords = hasValueRecords(snapshotInput)
-        ? getValueRecords(snapshotInput)
-        : EMPTY_RECORD_STORE;
-
-      if (hasValueRecords(snapshotInput)) {
-        const allOps = recordOpsBetween(
-          getEditorDocumentRecords(editor),
-          inputRecords
+      if (removedRoots.length > 0) {
+        applyDocumentChangeStep(
+          editor,
+          getActiveDocumentChangeBuilder(editor).deleteRoots(removedRoots)
         );
-        const records = recordPutsOf(
-          allOps.has(V4_REGISTER_SET)
-            ? filterRecordOps(allOps, (set) => set !== V4_REGISTER_SET)
-            : allOps
-        );
+      }
 
-        if (records.size > 0) {
-          applyDocumentChange(
-            editor,
-            createInternalDocumentChange(new Map(), { records })
+      if (replacedRoot === undefined) {
+        const { legacySharedMeta, localMeta } =
+          deserializeLocalAndLegacySharedMeta(editor, fitted.meta);
+
+        const previousMeta = getDocumentState(editor) ?? {};
+
+        for (const key of new Set([
+          ...Object.keys(previousMeta),
+          ...Object.keys(localMeta),
+        ])) {
+          setStateValueByKey(editor, key, getOwnStateValue(localMeta, key));
+        }
+        // Records are never removed while a room is live, since content a peer
+        // writes at the same time can still name them, so a replacement's
+        // records add to the editor's.
+        const inputRecords = hasValueRecords(snapshotInput)
+          ? getValueRecords(snapshotInput)
+          : EMPTY_RECORD_STORE;
+
+        if (hasValueRecords(snapshotInput)) {
+          const allOps = recordOpsBetween(
+            getEditorDocumentRecords(editor),
+            inputRecords
           );
-        }
-      }
+          const records = recordPutsOf(
+            allOps.has(V4_REGISTER_SET)
+              ? filterRecordOps(allOps, (set) => set !== V4_REGISTER_SET)
+              : allOps
+          );
 
-      const activeSnapshot = getTransactionSnapshot(editor);
-      const inputSharedVer = getRecordSetVersion(inputRecords, V4_REGISTER_SET);
-      const hasExplicitSharedRecords =
-        hasValueRecords(snapshotInput) &&
-        ((isRecord(snapshotInput.records) &&
-          Object.hasOwn(snapshotInput.records, V4_REGISTER_SET)) ||
-          inputSharedVer !== null);
-      const installedFields = getStateFieldMap(editor);
-      const currentRawSharedVer = getRecordSetVersion(
-        getValueRecords(getActiveDocumentChangeBuilder(editor).value),
-        V4_REGISTER_SET
-      );
-
-      if (activeSnapshot) {
-        for (const field of installedFields.values()) {
-          if (field.collab !== 'shared') continue;
-
-          const beforeEntry = readRecord(currentRawSharedVer, field.key);
-          const inputEntry = readRecord(inputSharedVer, field.key);
-          const hasInputRegister =
-            isRecord(inputEntry) &&
-            typeof inputEntry.encoded === 'string' &&
-            typeof inputEntry.writeId === 'string';
-
-          if (hasInputRegister) {
-            const decoded = cloneFrozen(
-              field.deserialize(JSON.parse(inputEntry.encoded as string))
-            );
-
-            stageSharedFieldWrite(editor, activeSnapshot, field, decoded, {
-              replaceFromAbsent: beforeEntry === undefined,
-              sourceWriteId: inputEntry.writeId as string,
-            });
-            continue;
-          }
-
-          if (Object.hasOwn(legacySharedMeta, field.key)) {
-            stageSharedFieldWrite(
+          if (records.size > 0) {
+            applyDocumentChange(
               editor,
-              activeSnapshot,
-              field,
-              cloneFrozen(legacySharedMeta[field.key])
+              createInternalDocumentChange(new Map(), { records })
             );
-            continue;
-          }
-
-          const outerContexts = peekOwnerStore(editor)?.draft.specContexts;
-          const hasOuterStaged =
-            outerContexts?.some(
-              (frame) =>
-                frame.snapshot !== activeSnapshot &&
-                frame.snapshot.stagedSharedFields.has(field.key)
-            ) ?? false;
-
-          if (beforeEntry !== undefined || hasOuterStaged) {
-            stageSharedFieldWrite(
-              editor,
-              activeSnapshot,
-              field,
-              resolveStateFieldInitial(field),
-              { clearRegister: true }
-            );
-          } else {
-            activeSnapshot.stagedSharedFields.delete(field.key);
           }
         }
-      }
 
-      const identityFields = getStateFieldIdentityMap(editor);
-      const uninstalledLegacyKeys = Object.keys(legacySharedMeta).filter(
-        (key) => installedFields.get(key)?.collab !== 'shared'
-      );
+        const activeSnapshot = getTransactionSnapshot(editor);
+        const inputSharedVer = getRecordSetVersion(
+          inputRecords,
+          V4_REGISTER_SET
+        );
+        const hasExplicitSharedRecords =
+          hasValueRecords(snapshotInput) &&
+          ((isRecord(snapshotInput.records) &&
+            Object.hasOwn(snapshotInput.records, V4_REGISTER_SET)) ||
+            inputSharedVer !== null);
+        const installedFields = getStateFieldMap(editor);
+        const currentRawSharedVer = getRecordSetVersion(
+          getValueRecords(getActiveDocumentChangeBuilder(editor).value),
+          V4_REGISTER_SET
+        );
 
-      if (hasExplicitSharedRecords || uninstalledLegacyKeys.length > 0) {
-        const allSharedKeys = new Set([
-          ...(hasExplicitSharedRecords
-            ? [
-                ...recordSetIds(currentRawSharedVer),
-                ...recordSetIds(inputSharedVer),
-              ]
-            : []),
-          ...uninstalledLegacyKeys,
-        ]);
+        if (activeSnapshot) {
+          for (const field of installedFields.values()) {
+            if (field.collab !== 'shared') continue;
 
-        const stageRawRegister = (
-          key: string,
-          rawEncoded: string | null,
-          replaceFromAbsent: boolean,
-          sourceWriteId?: string
-        ) => {
-          if (activeSnapshot) {
-            activeSnapshot.stagedSharedFields.set(key, {
-              baselineValue: undefined,
-              compare: Object.is,
-              key,
-              rawEncoded,
-              ...(replaceFromAbsent ? { replaceFromAbsent: true } : {}),
-              ...(sourceWriteId !== undefined ? { sourceWriteId } : {}),
-              value: undefined,
-            });
-            bumpMutationVersion(editor);
-            markTransactionChanged(editor);
-          } else {
-            applyRecordChange(
-              editor,
-              createRegisterDocumentChange([
-                {
-                  after: rawEncoded,
-                  id: key,
-                  op: 'set_register',
-                  set: V4_REGISTER_SET,
-                  writeId:
-                    sourceWriteId !== undefined &&
-                    !isBoundToSharedRoom(editor) &&
-                    replaceFromAbsent
-                      ? sourceWriteId
-                      : getCompiledEditorSchema(editor).elementIdMint.next(),
-                },
-              ])
-            );
-          }
-        };
+            const beforeEntry = readRecord(currentRawSharedVer, field.key);
+            const inputEntry = readRecord(inputSharedVer, field.key);
+            const hasInputRegister =
+              isRecord(inputEntry) &&
+              typeof inputEntry.encoded === 'string' &&
+              typeof inputEntry.writeId === 'string';
 
-        for (const key of [...allSharedKeys].sort()) {
-          if (installedFields.get(key)?.collab === 'shared') continue;
+            if (hasInputRegister) {
+              const decoded = cloneFrozen(
+                field.deserialize(JSON.parse(inputEntry.encoded as string))
+              );
 
-          const beforeEntry = readRecord(currentRawSharedVer, key);
-          const afterEntry = hasExplicitSharedRecords
-            ? readRecord(inputSharedVer, key)
-            : undefined;
+              stageSharedFieldWrite(editor, activeSnapshot, field, decoded, {
+                replaceFromAbsent: beforeEntry === undefined,
+                sourceWriteId: inputEntry.writeId as string,
+              });
+              continue;
+            }
 
-          if (
-            isRecord(afterEntry) &&
-            typeof afterEntry.encoded === 'string' &&
-            typeof afterEntry.writeId === 'string'
-          ) {
-            if (areEditorJsonValuesEqual(beforeEntry, afterEntry)) continue;
-            stageRawRegister(
-              key,
-              afterEntry.encoded,
-              beforeEntry === undefined,
-              afterEntry.writeId
-            );
-            continue;
-          }
+            if (Object.hasOwn(legacySharedMeta, field.key)) {
+              stageSharedFieldWrite(
+                editor,
+                activeSnapshot,
+                field,
+                cloneFrozen(legacySharedMeta[field.key])
+              );
+              continue;
+            }
 
-          if (Object.hasOwn(legacySharedMeta, key)) {
-            const field = identityFields.get(key);
+            const outerContexts = peekOwnerStore(editor)?.draft.specContexts;
+            const hasOuterStaged =
+              outerContexts?.some(
+                (frame) =>
+                  frame.snapshot !== activeSnapshot &&
+                  frame.snapshot.stagedSharedFields.has(field.key)
+              ) ?? false;
 
-            if (field?.collab === 'shared') {
-              const legacyValue = legacySharedMeta[key];
-              const initialValue = resolveStateFieldInitial(field);
-
-              if (!stateFieldValuesEqual(field, legacyValue, initialValue)) {
-                const encoded = canonicalRecordJson(
-                  field.serialize(legacyValue)
-                );
-
-                if (!isRecord(beforeEntry) || beforeEntry.encoded !== encoded) {
-                  stageRawRegister(key, encoded, beforeEntry === undefined);
-                }
-                continue;
-              }
+            if (beforeEntry !== undefined || hasOuterStaged) {
+              stageSharedFieldWrite(
+                editor,
+                activeSnapshot,
+                field,
+                resolveStateFieldInitial(field),
+                { clearRegister: true }
+              );
+            } else {
+              activeSnapshot.stagedSharedFields.delete(field.key);
             }
           }
+        }
 
-          if (
-            (hasExplicitSharedRecords ||
-              Object.hasOwn(legacySharedMeta, key)) &&
-            beforeEntry !== undefined
-          ) {
-            stageRawRegister(key, null, false);
+        const identityFields = getStateFieldIdentityMap(editor);
+        const uninstalledLegacyKeys = Object.keys(legacySharedMeta).filter(
+          (key) => installedFields.get(key)?.collab !== 'shared'
+        );
+
+        if (hasExplicitSharedRecords || uninstalledLegacyKeys.length > 0) {
+          const allSharedKeys = new Set([
+            ...(hasExplicitSharedRecords
+              ? [
+                  ...recordSetIds(currentRawSharedVer),
+                  ...recordSetIds(inputSharedVer),
+                ]
+              : []),
+            ...uninstalledLegacyKeys,
+          ]);
+
+          const stageRawRegister = (
+            key: string,
+            rawEncoded: string | null,
+            replaceFromAbsent: boolean,
+            sourceWriteId?: string
+          ) => {
+            if (activeSnapshot) {
+              activeSnapshot.stagedSharedFields.set(key, {
+                baselineValue: undefined,
+                compare: Object.is,
+                key,
+                rawEncoded,
+                ...(replaceFromAbsent ? { replaceFromAbsent: true } : {}),
+                ...(sourceWriteId !== undefined ? { sourceWriteId } : {}),
+                value: undefined,
+              });
+              bumpMutationVersion(editor);
+              markTransactionChanged(editor);
+            } else {
+              applyRecordChange(
+                editor,
+                createRegisterDocumentChange([
+                  {
+                    after: rawEncoded,
+                    id: key,
+                    op: 'set_register',
+                    set: V4_REGISTER_SET,
+                    writeId:
+                      sourceWriteId !== undefined &&
+                      !isBoundToSharedRoom(editor) &&
+                      replaceFromAbsent
+                        ? sourceWriteId
+                        : getCompiledEditorSchema(editor).elementIdMint.next(),
+                  },
+                ])
+              );
+            }
+          };
+
+          for (const key of [...allSharedKeys].sort()) {
+            if (installedFields.get(key)?.collab === 'shared') continue;
+
+            const beforeEntry = readRecord(currentRawSharedVer, key);
+            const afterEntry = hasExplicitSharedRecords
+              ? readRecord(inputSharedVer, key)
+              : undefined;
+
+            if (
+              isRecord(afterEntry) &&
+              typeof afterEntry.encoded === 'string' &&
+              typeof afterEntry.writeId === 'string'
+            ) {
+              if (areEditorJsonValuesEqual(beforeEntry, afterEntry)) continue;
+              stageRawRegister(
+                key,
+                afterEntry.encoded,
+                beforeEntry === undefined,
+                afterEntry.writeId
+              );
+              continue;
+            }
+
+            if (Object.hasOwn(legacySharedMeta, key)) {
+              const field = identityFields.get(key);
+
+              if (field?.collab === 'shared') {
+                const legacyValue = legacySharedMeta[key];
+                const initialValue = resolveStateFieldInitial(field);
+
+                if (!stateFieldValuesEqual(field, legacyValue, initialValue)) {
+                  const encoded = canonicalRecordJson(
+                    field.serialize(legacyValue)
+                  );
+
+                  if (
+                    !isRecord(beforeEntry) ||
+                    beforeEntry.encoded !== encoded
+                  ) {
+                    stageRawRegister(key, encoded, beforeEntry === undefined);
+                  }
+                  continue;
+                }
+              }
+            }
+
+            if (
+              (hasExplicitSharedRecords ||
+                Object.hasOwn(legacySharedMeta, key)) &&
+              beforeEntry !== undefined
+            ) {
+              stageRawRegister(key, null, false);
+            }
           }
         }
-      }
 
-      getTransactionRunnerHost()
-        .getActiveUpdateView(editor)
-        .annotations.set(documentReplacement, true);
+        getTransactionRunnerHost()
+          .getActiveUpdateView(editor)
+          .annotations.set(documentReplacement, true);
+      }
+    } catch (error) {
+      if (transaction && previousReason !== undefined) {
+        transaction.reason = previousReason;
+      }
+      throw error;
     }
-    if (transaction) transaction.reason = 'replace';
 
     const mappedInputSelection = representationSelection
       ? getCurrentSelection(editor)

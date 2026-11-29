@@ -219,7 +219,6 @@ export type {
   EditorReplaceChildrenOptions,
   EditorReplaceNodeOptions,
   EditorSelectionBlockOptions,
-  EditorSelectionTargetOptions,
   EditorSchemaGetProperty,
   EditorSchemaPropertyReadOptions,
   EditorSchemaReadProperty,

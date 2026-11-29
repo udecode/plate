@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import {
@@ -138,7 +139,7 @@ export const liftNodes = ((
       const pathAnchors = Array.from(
         getNodes(editor, { at: target, match, mode, voids }),
         ([, path]) =>
-          editor.anchor(path, {
+          createScopedAnchor(editor, path, {
             association: 'forward',
             deletion: 'drop',
           })
@@ -176,7 +177,7 @@ export const liftNodes = ((
       const pathAnchors = Array.from(
         getNodes(editor, { at: target, match, mode, voids }),
         ([, path]) =>
-          editor.anchor(path, {
+          createScopedAnchor(editor, path, {
             association: 'forward',
             deletion: 'drop',
           })
@@ -218,8 +219,12 @@ export const liftNodes = ((
       editor,
       options.at !== undefined
     );
-    const anchor = editor.anchor(target.anchor, { deletion: 'drop' });
-    const focus = editor.anchor(target.focus, { deletion: 'drop' });
+    const anchor = createScopedAnchor(editor, target.anchor, {
+      deletion: 'drop',
+    });
+    const focus = createScopedAnchor(editor, target.focus, {
+      deletion: 'drop',
+    });
 
     try {
       for (

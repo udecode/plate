@@ -76,7 +76,7 @@ const searchEffects = definePlugin('searchEffects', {
 
 Advanced library code can install descriptor-based read middleware and grouped transaction, commit, node, or text listeners through `on`. Diagnostic tooling can configure the debug value scrubber.
 
-Pure data helpers live on namespaces such as `ElementApi`, `NodeApi`, `PathApi`, `PointApi`, `RangeApi`, `SpanApi`, and `TextApi`. Inside a live editor, prefer `editor.read.<group>.<method>()` for one-shot reads, grouped `state.*` reads for custom read logic, `editor.update.<group>.<method>()` for one-shot writes, and grouped `tx.*` writes for composed commands. Plugin `read` factories return callable method trees built once per configuration; methods read live state when invoked.
+Pure data helpers live on namespaces such as `ElementApi`, `LocationApi`, `NodeApi`, `PathApi`, `PointApi`, `RangeApi`, `SelectionApi`, and `TextApi`. Inside a live editor, prefer `editor.read.<group>.<method>()` for one-shot reads, grouped `state.*` reads for custom read logic, `editor.update.<group>.<method>()` for one-shot writes, and grouped `tx.*` writes for composed commands. Plugin `read` factories return callable method trees built once per configuration; methods read live state when invoked.
 
 DOM, React, history, hyperscript, pagination, diff, and testing APIs live on explicit `plitejs/*` subpaths. There is no public `/internal` entrypoint.
 

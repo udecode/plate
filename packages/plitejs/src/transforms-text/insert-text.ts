@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import { jsonEqual } from '../core/change/json';
 import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
 import {
@@ -682,11 +683,11 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
               return;
             }
 
-            const startAnchor = editor.anchor(start, {
+            const startAnchor = createScopedAnchor(editor, start, {
               association: 'backward',
               deletion: 'nearest',
             });
-            const endAnchor = editor.anchor(end, {
+            const endAnchor = createScopedAnchor(editor, end, {
               association: 'forward',
               deletion: 'nearest',
             });

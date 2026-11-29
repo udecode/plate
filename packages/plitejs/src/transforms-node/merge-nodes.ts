@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import { MAIN_ROOT_KEY } from '../core/public-root';
@@ -214,7 +215,7 @@ export const mergeNodes = ((
       const anchors = Array.from(
         getNodes(editor, { at, match, mode, voids }),
         ([, path]) =>
-          editor.anchor(path, {
+          createScopedAnchor(editor, path, {
             association: 'forward',
             deletion: 'drop',
           })
@@ -256,7 +257,7 @@ export const mergeNodes = ((
         const mergedByRangeRemoval = Boolean(
           startNode && endNode && !PathApi.equals(startNode[1], endNode[1])
         );
-        const pointAnchor = editor.anchor(end, {
+        const pointAnchor = createScopedAnchor(editor, end, {
           association: 'forward',
           deletion: 'nearest',
         });
@@ -352,7 +353,7 @@ export const mergeNodes = ((
     });
 
     const emptyAnchor = emptyAncestor
-      ? editor.anchor(emptyAncestor[1], {
+      ? createScopedAnchor(editor, emptyAncestor[1], {
           association: 'forward',
           deletion: 'drop',
         })

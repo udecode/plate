@@ -5,6 +5,7 @@ import {
   type NodeKey,
   type Path,
 } from '../..';
+import { getEditorRuntimeRoot } from '../../core/editor-runtime';
 import { isDOMElement, isDOMText } from '../../dom';
 import {
   getPliteStringLength,
@@ -14,12 +15,26 @@ import {
   resolveDOMTextFlowOffset,
 } from '../../dom/internal';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
+import { MAIN_ROOT_KEY } from '../root-key';
 import {
   type Editor,
   getPathByNodeKey as editorGetPathByNodeKey,
   range as editorRange,
 } from './runtime-editor-api';
 import { readRuntimeText } from './runtime-live-state';
+
+export const withViewPointRoot = (editor: Editor, point: Point): Point => {
+  const root = getEditorRuntimeRoot(editor);
+
+  return root !== MAIN_ROOT_KEY && point.root === undefined
+    ? { ...point, root }
+    : point;
+};
+
+export const withViewRangeRoot = (editor: Editor, range: Range): Range => ({
+  anchor: withViewPointRoot(editor, range.anchor),
+  focus: withViewPointRoot(editor, range.focus),
+});
 
 const resolvePliteTextPointFromDOMPoint = (
   editor: Editor,
@@ -46,10 +61,10 @@ const resolvePliteTextPointFromDOMPoint = (
         if (!currentPath || !PathApi.equals(currentPath, path)) return null;
       }
 
-      return {
+      return withViewPointRoot(editor, {
         path,
         offset: Math.max(0, Math.min(editorNode.text.length, flowEntry.offset)),
-      };
+      });
     }
   }
   const anchorElement = isDOMText(anchorNode)
@@ -91,10 +106,10 @@ const resolvePliteTextPointFromDOMPoint = (
   );
 
   if (textFlowOffset != null) {
-    return {
+    return withViewPointRoot(editor, {
       path,
       offset: Math.max(0, Math.min(editorNode.text.length, textFlowOffset)),
-    };
+    });
   }
 
   if (!isDOMText(anchorNode)) {
@@ -111,7 +126,7 @@ const resolvePliteTextPointFromDOMPoint = (
         Math.min(editorNode.text.length, offset + anchorOffset)
       );
 
-      return { path, offset: nextOffset };
+      return withViewPointRoot(editor, { path, offset: nextOffset });
     }
 
     offset += getPliteStringLength(string);
@@ -177,7 +192,7 @@ export const resolvePliteRangeFromDOMSelection = (
     const end = Math.max(domSelection.anchorOffset, domSelection.focusOffset);
 
     if (start === 0 && end >= editorElement.childNodes.length) {
-      return editorRange(editor, []);
+      return withViewRangeRoot(editor, editorRange(editor, []));
     }
   }
 
@@ -185,7 +200,7 @@ export const resolvePliteRangeFromDOMSelection = (
   const editorText = editorElement.textContent?.replace(/\uFEFF/g, '') ?? '';
 
   if (selectedText && selectedText === editorText) {
-    return editorRange(editor, []);
+    return withViewRangeRoot(editor, editorRange(editor, []));
   }
 
   return null;

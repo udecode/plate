@@ -62,7 +62,7 @@ export const LocationApi: Readonly<LocationInterface> = Object.freeze({
   },
 
   isSpan(at: unknown): at is Span {
-    return Array.isArray(at) && Array.isArray(at[0]);
+    return Array.isArray(at) && at.length === 2 && at.every(PathApi.isPath);
   },
 });
 
@@ -72,18 +72,3 @@ export const LocationApi: Readonly<LocationInterface> = Object.freeze({
  */
 
 export type Span = readonly [Path, Path];
-
-export interface SpanInterface {
-  /**
-   * Check if a value implements the `Span` interface.
-   */
-  isSpan: (value: unknown) => value is Span;
-}
-
-export const SpanApi: Readonly<SpanInterface> = Object.freeze({
-  isSpan(value: unknown): value is Span {
-    return (
-      Array.isArray(value) && value.length === 2 && value.every(PathApi.isPath)
-    );
-  },
-});

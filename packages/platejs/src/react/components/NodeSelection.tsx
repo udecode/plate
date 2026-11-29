@@ -26,6 +26,64 @@ const EDITOR_ELEMENT_SELECTOR = '[data-editor-node="element"]';
 const START_ATTRIBUTE = 'data-node-selection-start';
 const DRAG_START_DISTANCE = 4;
 
+const resolveDeepActiveElement = (
+  root: Document | ShadowRoot
+): globalThis.Element | null => {
+  let active: globalThis.Element | null = root.activeElement;
+
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+
+  return active;
+};
+
+const hasExternalFocus = (
+  editable: HTMLElement,
+  ownerDocument: Document,
+  ownerWindow: Window
+): boolean => {
+  const rootNode = editable.getRootNode();
+  let active: globalThis.Element | null =
+    'activeElement' in rootNode
+      ? resolveDeepActiveElement(rootNode as Document | ShadowRoot)
+      : null;
+
+  if (!active) {
+    active = resolveDeepActiveElement(ownerDocument);
+  }
+
+  if (
+    !active ||
+    active === ownerDocument.body ||
+    active === ownerDocument.documentElement
+  ) {
+    try {
+      const frame = ownerWindow.frameElement;
+      const parentDoc = frame?.ownerDocument;
+
+      if (parentDoc) {
+        const parentActive = resolveDeepActiveElement(parentDoc);
+
+        if (
+          parentActive &&
+          parentActive !== frame &&
+          parentActive !== parentDoc.body &&
+          parentActive !== parentDoc.documentElement
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      // Cross-origin frame access is denied.
+    }
+
+    return false;
+  }
+
+  return active !== editable && !containsShadowAware(editable, active);
+};
+
 const isEditableElementFocused = (element: globalThis.Element) => {
   const frameDocument =
     'contentDocument' in element
@@ -839,7 +897,11 @@ export function NodeSelectionDrag({
         primaryButtonHeld,
         start: captureStart(point, candidates, contentOrigin(editableRect)),
       };
-      editable.setPointerCapture(pointerId);
+      try {
+        editable.setPointerCapture?.(pointerId);
+      } catch {
+        // Synthetic or already-released pointers cannot be captured.
+      }
       candidateObserver.observe(editable, {
         childList: true,
         subtree: true,
@@ -906,7 +968,14 @@ export function NodeSelectionDrag({
       }
       finishFrame = ownerWindow.requestAnimationFrame(() => {
         finishFrame = undefined;
+        if (!editable.isConnected) return;
         if (editor.read.lastCommit() !== committedChange) return;
+        if (
+          !isEditableElementFocused(editable) &&
+          hasExternalFocus(editable, ownerDocument, ownerWindow)
+        ) {
+          return;
+        }
         editable.focus({ preventScroll: true });
         clearNodeSelectionDOMSelection(editable, clearOwnedRoot);
 
@@ -1081,7 +1150,7 @@ export function NodeSelectionDrag({
         // Taking capture from the pressed element makes that element lose it.
         (event.type === 'lostpointercapture' &&
           event.target !== editable &&
-          editable.hasPointerCapture(event.pointerId))
+          editable.hasPointerCapture?.(event.pointerId))
       ) {
         return;
       }
@@ -1138,8 +1207,8 @@ export function NodeSelectionDrag({
       const pointerId = gesture?.pointerId;
       gesture = undefined;
       areaPress = undefined;
-      if (pointerId !== undefined && editable.hasPointerCapture(pointerId)) {
-        editable.releasePointerCapture(pointerId);
+      if (pointerId !== undefined && editable.hasPointerCapture?.(pointerId)) {
+        editable.releasePointerCapture?.(pointerId);
       }
     };
 

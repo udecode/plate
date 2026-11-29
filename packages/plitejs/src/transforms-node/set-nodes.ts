@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import {
@@ -242,7 +243,7 @@ export const setNodes = ((
         // set that won't get normalized away
         return;
       }
-      const rangeAnchor = editor.anchor(at, {
+      const rangeAnchor = createScopedAnchor(editor, at, {
         association: 'inward',
         deletion: 'nearest',
       });

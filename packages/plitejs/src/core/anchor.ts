@@ -2,7 +2,6 @@ import type {
   BaseEditor,
   AnyEditor as Editor,
   EditorDocumentValue,
-  NamedRootKey,
   RootKey,
   NodeKey,
   EditorAnchorApi,
@@ -13,11 +12,35 @@ import { PointApi, type Point } from '../interfaces/point';
 import { RangeApi, type Range } from '../interfaces/range';
 import type { Text } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
-import {
-  assertDocumentRootKey,
-  readDocumentRootChildren,
-} from '../internal/root-location';
+import { assertDocumentRootKey } from '../internal/root-location';
 import { getNodeKeyForNode } from '../utils/node-keys';
+import { createDocumentViewAnchor } from './anchor-document-view';
+import {
+  changeCoversSourceRange,
+  mapAnchorEndpoints,
+  mapAnchorPosition,
+} from './anchor-map';
+import {
+  ANCHOR_RUNTIME_IDS,
+  ANCHOR_STORED_RESOLVERS,
+  type Anchor,
+  type AnchorAssociation,
+  type AnchorDeletionPolicy,
+  type AnchorOptions,
+  type AnchorValue,
+  type HistoryRangeAnchor,
+  type RangeAnchorAssociation,
+  type ReadonlyAnchor,
+  assertAnchorView,
+  cloneAnchorValue,
+  getAnchorRuntimeId,
+  hasRoot,
+  indexedRoot,
+  pointRoot,
+  resolveStoredAnchor,
+  rootNodes,
+  withPublicPointRoot,
+} from './anchor-shared';
 import {
   type AnchorChangeContext,
   type AnchorRestoreTag,
@@ -63,26 +86,13 @@ import {
   getInternalDocumentRootChange,
   getV4Steps,
   isLoweredV4DocumentChange,
-  mapDocumentRangeReplacement,
   valueRootIndex,
 } from './change/document-change';
 import { DocumentIndex, nodeAtPath } from './change/document-index';
 import { jsonEqual } from './change/json';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { coversContent } from './change/range-content';
-import {
-  isElementNode,
-  type JsonEditorValue,
-  type JsonNode,
-} from './change/tokens';
-import { elementStreamLength, isTextBearingElement } from './change/v4/apply';
-import {
-  findElementInIndexRanges,
-  locateV4StreamPointInIndex,
-  mapV4StreamPoints,
-  resolveV4StreamPoint,
-  type V4StreamPoint,
-} from './change/v4/map-point';
+import type { JsonEditorValue, JsonNode } from './change/tokens';
 import {
   assertNoDocumentViewRead,
   getDocumentViewDocument,
@@ -94,6 +104,7 @@ import {
   getEditorRuntimeRoot,
   getEditorSchema,
 } from './editor-runtime';
+import { registerScopedTransactionAnchor } from './owner-store';
 import {
   assertPublicLocationRoot,
   assertPublicRootKey,
@@ -106,42 +117,17 @@ import {
   withEditorRootChildren,
 } from './public-state';
 
-export type AnchorValue = Path | Point | Range;
-export type AnchorAssociation = 'backward' | 'forward';
-export type RangeAnchorAssociation = AnchorAssociation | 'inward' | 'outward';
-export type AnchorDeletionPolicy = 'drop' | 'nearest';
-
-/** Stored range snapshot paired with its document value for exact history effect rebasing. */
-export type HistoryRangeAnchor = Readonly<{
-  association: RangeAnchorAssociation;
-  deletion: AnchorDeletionPolicy;
-  range: Range;
-  root?: NamedRootKey;
-  value: JsonEditorValue;
-  voidTypes?: readonly string[];
-}>;
-
-const anchorOwnerOf = (editor: Editor): object =>
-  isDocumentView(editor)
-    ? (getDocumentViewDocument(editor) ?? getEditorRuntime(editor))
-    : getEditorRuntimeOwner(editor);
-const ANCHOR_RUNTIME_IDS = new WeakMap<object, number>();
-const ANCHOR_STORED_RESOLVERS = new WeakMap<object, () => AnchorValue | null>();
-
-/** The runtime ID that history's anchor records name this anchor by. */
-export const getAnchorRuntimeId = (anchor: object) =>
-  ANCHOR_RUNTIME_IDS.get(anchor) ?? null;
-
-/**
- * Resolve an anchor in stored document coordinates regardless of the capture
- * view's authored preview mode.
- */
-export const resolveStoredAnchor = <TValue extends AnchorValue>(
-  anchor: ReadonlyAnchor<TValue>
-): TValue | null => {
-  const resolver = ANCHOR_STORED_RESOLVERS.get(anchor);
-
-  return resolver ? (resolver() as TValue | null) : anchor.resolve();
+export {
+  getAnchorRuntimeId,
+  resolveStoredAnchor,
+  type Anchor,
+  type AnchorAssociation,
+  type AnchorDeletionPolicy,
+  type AnchorOptions,
+  type AnchorValue,
+  type HistoryRangeAnchor,
+  type RangeAnchorAssociation,
+  type ReadonlyAnchor,
 };
 
 const readStoredAnchorValue = (editor: Editor): JsonEditorValue => {
@@ -234,103 +220,43 @@ export const mapHistoryAnchor = (
     saved.range.anchor.root !== undefined,
     saved.range.focus.root !== undefined,
   ] as const;
-
-  const v4Steps = getAuthoritativeV4Steps(change);
-  let v4Mapped: ReadonlyArray<Point | null> | null = null;
-  let v4RangeDeleted = false;
-  let v4AllResolved = false;
-
-  if (v4Steps && v4Steps.length > 0) {
-    const located: V4StreamPoint[] = [];
-
-    for (const pt of endpoints) {
-      const hit = locateV4StreamPointInIndex(beforeDocument, root, pt);
-
-      if (!hit) break;
-      located.push(hit);
-    }
-
-    if (located.length === 2) {
-      const result = mapV4StreamPoints(
-        v4Steps,
-        located,
-        associations.map((assoc) => ({
-          deletion: saved.deletion,
-          insertAssociation: assoc,
-          splitAssociation: assoc,
-        })),
-        saved.value
-      );
-
-      v4RangeDeleted = result.rangeDeleted;
-      v4Mapped = result.points.map((mappedPoint, index) => {
-        if (!mappedPoint) return null;
-
-        const resolved = resolveV4StreamPoint(
-          nextValue,
-          root,
-          mappedPoint,
-          mappedPoint.id === located[index].id
-            ? endpoints[index].path.slice(0, -1)
-            : undefined
+  const rootOption = saved.root ? { root: saved.root } : {};
+  const { mappedPoints, replacement, v4AllResolved, v4RangeDeleted } =
+    mapAnchorEndpoints<Point>({
+      associations,
+      beforeDocument,
+      beforeValue: saved.value,
+      change,
+      deletion: saved.deletion,
+      endpoints,
+      fallbackPoint: (index) => {
+        const mappedPos = mapAnchorPosition(
+          change,
+          index === 0 ? beforeAnchorPos : beforeFocusPos,
+          associations[index],
+          saved.deletion,
+          rootOption.root
         );
+
+        if (mappedPos == null) return null;
+
+        const resolved = afterDocument.pointAt(mappedPos, associations[index]);
 
         return resolved
           ? withPublicPointRoot(resolved, root, includeRoots[index])
           : null;
-      });
-      v4AllResolved = v4Mapped.every((entry) => entry !== null);
-    }
-  }
-
-  const replacement =
-    saved.deletion === 'nearest' &&
-    !wasCollapsed &&
-    (!v4AllResolved || v4RangeDeleted)
-      ? mapDocumentRangeReplacement(
-          change,
-          root,
-          beforeAnchorPos,
-          beforeFocusPos,
-          associations
-        )
-      : null;
-
-  const rootOption = saved.root ? { root: saved.root } : {};
-  const mappedPoints = endpoints.map((pt, index) => {
-    if (replacement) {
-      const resolved = afterDocument.pointAt(
-        replacement[index],
-        associations[index]
-      );
-
-      return resolved
-        ? withPublicPointRoot(resolved, root, includeRoots[index])
-        : null;
-    }
-    if (v4Mapped) {
-      const mapped = v4Mapped[index];
-
-      if (mapped !== null) return mapped;
-      if (saved.deletion === 'drop') return null;
-    }
-
-    const mappedPos = mapAnchorPosition(
-      change,
-      index === 0 ? beforeAnchorPos : beforeFocusPos,
-      associations[index],
-      saved.deletion,
-      rootOption.root
-    );
-
-    if (mappedPos == null) return null;
-
-    const resolved = afterDocument.pointAt(mappedPos, associations[index]);
-
-    return resolved
-      ? withPublicPointRoot(resolved, root, includeRoots[index])
-      : null;
-  });
+      },
+      getAfterDocument: () => afterDocument,
+      includeRoots,
+      nextValue,
+      root,
+      sourceFrom: beforeAnchorPos,
+      sourceTo: beforeFocusPos,
+      targetWasExpanded: !wasCollapsed,
+      useChangedRangesOptimization: false,
+      v4Steps: getAuthoritativeV4Steps(change),
+      wrapPoint: (point) => point,
+    });
 
   const mappedAnchor = mappedPoints[0];
   const mappedFocus = mappedPoints[1];
@@ -445,20 +371,6 @@ export const restoreHistoryAnchor = (
   );
 };
 
-const assertAnchorView = (editor: Editor, root: string, view?: Editor) => {
-  if (!view) return;
-  const viewRoot = getEditorRuntimeRoot(view);
-  if (
-    getEditorRuntimeOwner(view) !== getEditorRuntimeOwner(editor) ||
-    (isDocumentView(editor) && anchorOwnerOf(view) !== anchorOwnerOf(editor)) ||
-    (viewRoot !== root && viewRoot !== 'main')
-  ) {
-    throw new Error(
-      "Resolve an anchor in a view of the same editor, in the anchor's root or the page."
-    );
-  }
-};
-
 /** @internal */
 export const createEditorAnchorApi = (
   getEditor: () => Editor
@@ -483,46 +395,6 @@ export const createEditorAnchorApi = (
   };
 };
 
-export type AnchorOptions<
-  TValue extends AnchorValue,
-  TRoot extends RootKey = RootKey,
-> = Readonly<{
-  association?: TValue extends Range
-    ? RangeAnchorAssociation
-    : AnchorAssociation;
-  deletion: AnchorDeletionPolicy;
-  root?: NamedRootKey<TRoot>;
-}>;
-
-/**
- * An anchor as a reader that does not own it sees it: the same handle as its
- * owner's `Anchor`, without `release()`.
- */
-export interface ReadonlyAnchor<TValue extends AnchorValue> {
-  readonly association: TValue extends Range
-    ? RangeAnchorAssociation
-    : AnchorAssociation;
-  readonly deletion: AnchorDeletionPolicy;
-  readonly kind: TValue extends Range
-    ? 'range'
-    : TValue extends Point
-      ? 'point'
-      : 'path';
-  readonly root: NamedRootKey | undefined;
-  /**
-   * Resolve in the view that captured this anchor, or as `view` reads it.
-   * `view` must be a view of the same editor whose root is the anchor's root
-   * or the page.
-   */
-  resolve(view?: Editor): TValue | null;
-}
-
-export interface Anchor<
-  TValue extends AnchorValue,
-> extends ReadonlyAnchor<TValue> {
-  release(): TValue | null;
-}
-
 type PointState = {
   includeRoot: boolean;
   point: Point;
@@ -543,15 +415,6 @@ const pathOfNodeKey = (editor: Editor, root: string, nodeKey: NodeKey) =>
   withEditorRootChildren(editor, root, () =>
     getEditorRuntime(editor).getPathByNodeKey(nodeKey)
   );
-
-const rootNodes = (value: JsonEditorValue, root: string) =>
-  readDocumentRootChildren(value, root) ?? [];
-
-const hasRoot = (value: JsonEditorValue, root: string) =>
-  root === 'main' || Object.hasOwn(value.roots ?? {}, root);
-
-const indexedRoot = (value: JsonEditorValue, root: string) =>
-  DocumentIndex.fromValue(rootNodes(value, root));
 
 const readValue = (editor: Editor) =>
   getEditorDocumentValue(editor) as JsonEditorValue;
@@ -636,70 +499,8 @@ const toViewValue = (
   return anchor && focus ? { ...value, anchor, focus } : null;
 };
 
-const pointRoot = (point: Point, fallback: RootKey) => point.root ?? fallback;
-
-const withPublicPointRoot = (
-  point: Point,
-  root: RootKey,
-  includeRoot: boolean
-): Point => ({
-  offset: point.offset,
-  path: [...point.path],
-  ...(includeRoot ? { root } : {}),
-});
-
 const isTextNode = (node: JsonNode): node is JsonNode & Text =>
   typeof node.text === 'string';
-
-const mapAnchorPosition = (
-  change: DocumentChange,
-  position: number,
-  association: -1 | 1,
-  deletion: AnchorDeletionPolicy,
-  root?: string
-) => {
-  const mapOptions = {
-    association:
-      association === -1 ? ('backward' as const) : ('forward' as const),
-    ...(root && root !== 'main' ? { root } : {}),
-  };
-  const tracked = change.mapPosition(position, {
-    ...mapOptions,
-    track: 'around',
-  });
-
-  return tracked !== null || deletion === 'drop'
-    ? tracked
-    : change.mapPosition(position, mapOptions);
-};
-
-const changeCoversSourceRange = (
-  change: DocumentChange,
-  root: string,
-  from: number,
-  to: number
-) => {
-  if (from === to) return false;
-
-  const changed: Array<readonly [number, number]> = [];
-  getInternalDocumentRootChange(change, root)?.iterChangedRanges(
-    (changedFrom, changedTo) => {
-      if (changedTo > from && changedFrom < to) {
-        changed.push([changedFrom, changedTo]);
-      }
-    }
-  );
-  changed.sort((left, right) => left[0] - right[0]);
-
-  let coveredTo = from;
-  for (const [changedFrom, changedTo] of changed) {
-    if (changedFrom > coveredTo) return false;
-    coveredTo = Math.max(coveredTo, changedTo);
-    if (coveredTo >= to) return true;
-  }
-
-  return false;
-};
 
 const mapTextOffset = (
   source: JsonNode & Text,
@@ -749,8 +550,7 @@ const createPointState = (
   value: JsonEditorValue,
   point: Point,
   root: RootKey,
-  document = indexedRoot(value, root),
-  resolveNodeKey = true
+  document = indexedRoot(value, root)
 ): PointState => {
   const localPoint = { offset: point.offset, path: [...point.path] };
 
@@ -759,23 +559,7 @@ const createPointState = (
   return {
     includeRoot: point.root !== undefined,
     point: localPoint,
-    nodeKey: resolveNodeKey ? nodeKeyAt(editor, root, point.path) : null,
-  };
-};
-
-const cloneAnchorValue = (
-  anchorValue: AnchorValue | null
-): AnchorValue | null => {
-  if (anchorValue == null) return null;
-  if (LocationApi.isPath(anchorValue)) return [...anchorValue];
-  if (PointApi.isPoint(anchorValue)) {
-    return { ...anchorValue, path: [...anchorValue.path] };
-  }
-
-  return {
-    ...anchorValue,
-    anchor: { ...anchorValue.anchor, path: [...anchorValue.anchor.path] },
-    focus: { ...anchorValue.focus, path: [...anchorValue.focus.path] },
+    nodeKey: nodeKeyAt(editor, root, point.path),
   };
 };
 
@@ -785,12 +569,16 @@ export function createAnchor<TValue extends AnchorValue>(
   value: TValue,
   options: Omit<AnchorOptions<TValue>, 'root'> & Readonly<{ root?: RootKey }>,
   runtimeId?: number,
-  explicitRoot?: string
+  explicitRoot?: string,
+  onRelease?: () => void
 ): Anchor<TValue> {
   const viewEditor = editor as Editor;
+
+  if (isDocumentView(viewEditor)) {
+    return createDocumentViewAnchor(viewEditor, value, options, explicitRoot);
+  }
+
   const runtimeEditor = getEditorRuntimeOwner(viewEditor);
-  const documentViewDocument = getDocumentViewDocument(viewEditor);
-  const documentView = documentViewDocument !== undefined;
   const kind = LocationApi.isPath(value)
     ? 'path'
     : PointApi.isPoint(value)
@@ -810,9 +598,7 @@ export function createAnchor<TValue extends AnchorValue>(
     explicitRoot ??
     firstPoint?.root ??
     options.root ??
-    (documentView
-      ? getEditorRuntimeRoot(viewEditor)
-      : getEditorUpdateRoot(viewEditor));
+    getEditorUpdateRoot(viewEditor);
   assertDocumentRootKey(root);
 
   if (rawRangeValue && pointRoot(rawRangeValue.focus, root) !== root) {
@@ -821,21 +607,17 @@ export function createAnchor<TValue extends AnchorValue>(
 
   const association =
     options.association ?? (kind === 'range' ? 'inward' : 'forward');
-  const capturedValue = documentView
-    ? rawCapturedValue
-    : mapFromAuthoredView(
-        viewEditor,
-        root,
-        rawCapturedValue,
-        association,
-        options.deletion
-      );
+  const capturedValue = mapFromAuthoredView(
+    viewEditor,
+    root,
+    rawCapturedValue,
+    association,
+    options.deletion
+  );
   const pathValue = kind === 'path' ? (capturedValue as Path | null) : null;
   const pointValue = kind === 'point' ? (capturedValue as Point | null) : null;
   const rangeValue = kind === 'range' ? (capturedValue as Range | null) : null;
-  let sourceValue = documentViewDocument
-    ? (documentViewDocument as unknown as JsonEditorValue)
-    : readStoredAnchorValue(viewEditor);
+  let sourceValue = readStoredAnchorValue(viewEditor);
   let released = false;
   let current: AnchorValue | null =
     pathValue?.length === 0 && !hasRoot(sourceValue, root)
@@ -847,40 +629,24 @@ export function createAnchor<TValue extends AnchorValue>(
     root
   );
   const readStored = <T>(read: () => T): T =>
-    documentView
-      ? read()
-      : withEditorDocumentProjection(runtimeEditor, undefined, read);
-  let pathNodeKey =
-    pathValue && !documentView
-      ? readStored(() => {
-          try {
-            return nodeKeyAt(runtimeEditor, root, pathValue);
-          } catch {
-            return null;
-          }
-        })
-      : null;
+    withEditorDocumentProjection(runtimeEditor, undefined, read);
+  let pathNodeKey = pathValue
+    ? readStored(() => {
+        try {
+          return nodeKeyAt(runtimeEditor, root, pathValue);
+        } catch {
+          return null;
+        }
+      })
+    : null;
   const pathMode =
     pathValue?.length === 0
       ? 'root'
-      : pathValue &&
-          (documentView
-            ? (() => {
-                try {
-                  sourceDocument.nodeRange(pathValue);
-                  return false;
-                } catch {
-                  return true;
-                }
-              })()
-            : !pathNodeKey)
+      : pathValue && !pathNodeKey
         ? 'boundary'
         : 'node';
   let pathBoundaryParentNodeKey =
-    pathMode === 'boundary' &&
-    pathValue &&
-    pathValue.length > 1 &&
-    !documentView
+    pathMode === 'boundary' && pathValue && pathValue.length > 1
       ? readStored(() => {
           try {
             return nodeKeyAt(runtimeEditor, root, pathValue.slice(0, -1));
@@ -907,8 +673,7 @@ export function createAnchor<TValue extends AnchorValue>(
             sourceValue,
             pointValue,
             root,
-            sourceDocument,
-            !documentView
+            sourceDocument
           ),
         ]
       : rangeValue
@@ -918,16 +683,14 @@ export function createAnchor<TValue extends AnchorValue>(
               sourceValue,
               rangeValue.anchor,
               root,
-              sourceDocument,
-              !documentView
+              sourceDocument
             ),
             createPointState(
               runtimeEditor,
               sourceValue,
               rangeValue.focus,
               root,
-              sourceDocument,
-              !documentView
+              sourceDocument
             ),
           ]
         : []
@@ -1626,210 +1389,76 @@ export function createAnchor<TValue extends AnchorValue>(
         context?.replace === true || !isLoweredV4DocumentChange(change)
           ? null
           : getV4Steps(change);
-      let v4Mapped: ReadonlyArray<MappedPoint | null> | null = null;
-      let v4RangeDeleted = false;
-      let v4AllResolved = false;
-
-      if (v4Steps && v4Steps.length > 0) {
-        const located: V4StreamPoint[] = [];
-
-        for (const state of pointStates) {
-          const hit = locateV4StreamPointInIndex(
-            beforeDocument,
-            root,
-            state.point
-          );
-
-          if (!hit) break;
-          located.push(hit);
-        }
-
-        if (located.length === pointStates.length) {
-          let cachedChangedRanges: ReturnType<
-            DocumentIndex['changedChildren']
-          > | null = null;
-          const getChangedRanges = () => {
-            cachedChangedRanges ??=
-              beforeDocument.changedChildren(nextDocument());
-
-            return cachedChangedRanges;
-          };
-          const lookupBeforeLength = (targetId: string): number | undefined => {
-            for (let i = 0; i < located.length; i += 1) {
-              if (located[i].id !== targetId) continue;
-
-              const host = beforeDocument.find(
-                pointStates[i].point.path.slice(0, -1)
-              );
-
-              if (host && isElementNode(host) && isTextBearingElement(host)) {
-                return elementStreamLength(host);
-              }
-            }
-
-            const hit = findElementInIndexRanges(
-              beforeDocument,
-              getChangedRanges().map(([from, to]) => [from, to] as const),
-              targetId
-            );
-
-            return hit && isTextBearingElement(hit.node)
-              ? elementStreamLength(hit.node)
-              : undefined;
-          };
-          const result = mapV4StreamPoints(
-            v4Steps,
-            located,
-            associations.map((assoc) => ({
-              deletion: options.deletion,
-              insertAssociation: assoc,
-              splitAssociation: assoc,
-            })),
-            sourceValue,
-            lookupBeforeLength
-          );
-
-          v4RangeDeleted = result.rangeDeleted;
-          v4Mapped = result.points.map((mappedPoint, index) => {
-            if (!mappedPoint) return null;
-
+      const { mappedPoints, replacement, v4AllResolved, v4RangeDeleted } =
+        mapAnchorEndpoints<MappedPoint>({
+          associations,
+          beforeDocument,
+          beforeValue: sourceValue,
+          change,
+          deletion: options.deletion,
+          endpoints: pointStates.map((state) => state.point),
+          fallbackPoint: (index) => {
             const state = pointStates[index];
-            const afterDoc = nextDocument();
-            const findInAfter = (targetId: string) => {
-              const ranges = getChangedRanges();
-              const beforeTop = state.point.path[0];
-
-              if (
-                beforeTop !== undefined &&
-                mappedPoint.id === located[index].id
-              ) {
-                let delta = 0;
-                let insideChanged = false;
-
-                for (const [bFrom, bTo, aFrom, aTo] of ranges) {
-                  if (bTo <= beforeTop) {
-                    delta += aTo - aFrom - (bTo - bFrom);
-                  } else if (bFrom <= beforeTop) {
-                    insideChanged = true;
-                    break;
-                  }
-                }
-
-                if (!insideChanged) {
-                  const shiftedPath = [
-                    beforeTop + delta,
-                    ...state.point.path.slice(1, -1),
-                  ];
-                  const shifted = afterDoc.find(shiftedPath);
-
-                  if (
-                    shifted &&
-                    isElementNode(shifted) &&
-                    shifted.id === targetId
-                  ) {
-                    return { node: shifted, path: shiftedPath };
-                  }
-                }
-              }
-
-              return findElementInIndexRanges(
-                afterDoc,
-                ranges.map((range) => [range[2], range[3]] as const),
-                targetId
+            const read = () =>
+              resolveMappedPoint(
+                state,
+                change,
+                getSourceDocument(),
+                nextDocument(),
+                associations[index],
+                context?.replace === true,
+                context
               );
-            };
-            const resolved = resolveV4StreamPoint(
-              nextValue,
-              root,
-              mappedPoint,
-              mappedPoint.id === located[index].id
-                ? state.point.path.slice(0, -1)
-                : undefined,
-              findInAfter
+            if (!context) return read();
+            const mapped = context.memoize(
+              JSON.stringify([
+                'point',
+                root,
+                state.point.path,
+                state.point.offset,
+                state.nodeKey,
+                state.includeRoot,
+                associations[index],
+                options.deletion,
+              ]),
+              read
             );
 
-            if (!resolved) return null;
-
-            const runtimePath = runtimePathOf(state.nodeKey, context);
+            return mapped
+              ? {
+                  ...mapped,
+                  point: withPublicPointRoot(
+                    mapped.point,
+                    root,
+                    state.includeRoot
+                  ),
+                }
+              : null;
+          },
+          getAfterDocument: nextDocument,
+          includeRoots: pointStates.map((state) => state.includeRoot),
+          nextValue,
+          root,
+          sourceFrom,
+          sourceTo,
+          targetWasExpanded,
+          useChangedRangesOptimization: true,
+          v4Steps,
+          wrapPoint: (point, index) => {
+            const runtimePath = runtimePathOf(
+              pointStates[index].nodeKey,
+              context
+            );
 
             return {
-              point: withPublicPointRoot(resolved, root, state.includeRoot),
+              point,
               runtimeStable:
-                runtimePath !== null &&
-                PathApi.equals(resolved.path, runtimePath),
+                runtimePath !== null && PathApi.equals(point.path, runtimePath),
             };
-          });
-          v4AllResolved = v4Mapped.every((entry) => entry !== null);
-        }
-      }
-
-      const replacement =
-        kind === 'range' &&
-        options.deletion === 'nearest' &&
-        targetWasExpanded &&
-        (!v4AllResolved || v4RangeDeleted)
-          ? mapDocumentRangeReplacement(
-              change,
-              root,
-              sourceFrom,
-              sourceTo,
-              associations as readonly [-1 | 1, -1 | 1]
-            )
-          : null;
-
-      const mappedPoints = pointStates.map((state, index) => {
-        if (replacement) {
-          const point = nextDocument().pointAt(
-            replacement[index],
-            associations[index]
-          );
-          if (!point) return null;
-          const runtimePath = runtimePathOf(state.nodeKey, context);
-          return {
-            point: withPublicPointRoot(point, root, state.includeRoot),
-            runtimeStable:
-              runtimePath !== null && PathApi.equals(point.path, runtimePath),
-          };
-        }
-        if (v4Mapped) {
-          const mapped = v4Mapped[index];
-
-          if (mapped !== null) return mapped;
-          if (options.deletion === 'drop') return null;
-        }
-        const read = () =>
-          resolveMappedPoint(
-            state,
-            change,
-            getSourceDocument(),
-            nextDocument(),
-            associations[index],
-            context?.replace === true,
-            context
-          );
-        if (!context) return read();
-        const mapped = context.memoize(
-          JSON.stringify([
-            'point',
-            root,
-            state.point.path,
-            state.point.offset,
-            state.nodeKey,
-            state.includeRoot,
-            associations[index],
-            options.deletion,
-          ]),
-          read
-        );
-        return mapped
-          ? {
-              ...mapped,
-              point: withPublicPointRoot(mapped.point, root, state.includeRoot),
-            }
-          : null;
-      });
+          },
+        });
       const sourceRangeWasDeleted = (() => {
-        if (!targetWasExpanded) return false;
+        if (!targetWasExpanded || replacement !== null) return false;
         if (v4RangeDeleted) return true;
 
         const afterDocument = nextDocument();
@@ -1951,165 +1580,194 @@ export function createAnchor<TValue extends AnchorValue>(
     }
   };
 
-  const subscription = documentView
-    ? {
-        isShadowed: () => false,
-        runtimeId: undefined,
-        unsubscribe() {},
-      }
-    : subscribeAnchorState(
-        runtimeEditor,
-        {
-          begin() {
-            checkpoints.push({
-              current: cloneAnchorValue(current),
-              pointStates,
-              pathBoundaryParentNodeKey,
-              pathNodeKey,
-            });
-          },
-          change(context) {
-            mapTo(context.after, context.change, context);
-          },
-          changedSinceBegin: () =>
-            !jsonEqual(getDefined(checkpoints.at(-1)).current, current),
-          prepareCommit() {
-            const next = {
-              current,
-              pathBoundaryParentNodeKey,
-              pathNodeKey,
-              pointStates,
-              sourceValue,
-            };
+  const subscription = subscribeAnchorState(
+    runtimeEditor,
+    {
+      begin() {
+        checkpoints.push({
+          current: cloneAnchorValue(current),
+          pointStates,
+          pathBoundaryParentNodeKey,
+          pathNodeKey,
+        });
+      },
+      change(context) {
+        mapTo(context.after, context.change, context);
+      },
+      changedSinceBegin: () =>
+        !jsonEqual(getDefined(checkpoints.at(-1)).current, current),
+      prepareCommit() {
+        const next = {
+          current,
+          pathBoundaryParentNodeKey,
+          pathNodeKey,
+          pointStates,
+          sourceValue,
+        };
 
-            return () => {
-              ({
-                current,
-                pathBoundaryParentNodeKey,
-                pathNodeKey,
-                pointStates,
-                sourceValue,
-              } = next);
-              checkpoints.length = 0;
-            };
-          },
-          commit(innerValue) {
-            if (innerValue) mapTo(innerValue);
-            checkpoints.length = 0;
-          },
-          discard(innerValue2) {
-            const checkpoint = checkpoints.pop();
+        return () => {
+          ({
+            current,
+            pathBoundaryParentNodeKey,
+            pathNodeKey,
+            pointStates,
+            sourceValue,
+          } = next);
+          checkpoints.length = 0;
+        };
+      },
+      commit(innerValue) {
+        if (innerValue) mapTo(innerValue);
+        checkpoints.length = 0;
+      },
+      discard(innerValue2) {
+        const checkpoint = checkpoints.pop();
 
-            if (checkpoint) {
-              ({
-                current,
-                pathBoundaryParentNodeKey,
-                pathNodeKey,
-                pointStates,
-              } = checkpoint);
-              sourceValue = innerValue2;
-              return;
-            }
+        if (checkpoint) {
+          ({ current, pathBoundaryParentNodeKey, pathNodeKey, pointStates } =
+            checkpoint);
+          sourceValue = innerValue2;
+          return;
+        }
 
-            // An anchor created inside an aborted transaction cannot safely retain a
-            // location that only existed in the discarded draft.
-            current = null;
-            pathNodeKey = null;
-            pathBoundaryParentNodeKey = null;
-            pointStates = [];
-            sourceValue = innerValue2;
-          },
-          fallback: isFallback,
-          handle: () => anchor as ReadonlyCommitAnchor,
-          ...(options.deletion === 'nearest'
-            ? {
-                history: {
-                  capture: appendHistoryRecovery,
-                  restore: restoreHistoryRecovery,
-                },
-              }
-            : {}),
-          ...(options.deletion === 'nearest' && kind === 'range'
-            ? {
-                move: {
-                  span(document, documentValue) {
-                    return readMappedTo(
-                      documentValue as unknown as JsonEditorValue,
-                      () =>
-                        current &&
-                        pointStates.map((state) =>
-                          document.positionAt(state.point)
-                        )
-                    );
-                  },
-                  place(document, documentValue, first, second) {
-                    const sides = getRangeEndpointAssociations(
-                      first.forward[0] <= second.forward[0]
-                        ? 'forward'
-                        : 'backward',
-                      association
-                    );
-                    const [anchor, focus] = [first, second].map(
-                      (place, index) => {
-                        const point = document.pointAt(
-                          ...(sides[index] === 1
-                            ? place.forward
-                            : place.backward)
-                        );
-                        const includeRoot =
-                          pointStates[index]?.includeRoot ?? false;
+        // An anchor created inside an aborted transaction cannot safely retain a
+        // location that only existed in the discarded draft.
+        current = null;
+        pathNodeKey = null;
+        pathBoundaryParentNodeKey = null;
+        pointStates = [];
+        sourceValue = innerValue2;
+      },
+      fallback: isFallback,
+      handle: () => anchor as ReadonlyCommitAnchor,
+      ...(options.deletion === 'nearest'
+        ? {
+            history: {
+              capture: appendHistoryRecovery,
+              restore: restoreHistoryRecovery,
+            },
+          }
+        : {}),
+      ...(options.deletion === 'nearest' && kind === 'range'
+        ? {
+            move: {
+              span(document, documentValue) {
+                return readMappedTo(
+                  documentValue as unknown as JsonEditorValue,
+                  () =>
+                    current &&
+                    pointStates.map((state) => document.positionAt(state.point))
+                );
+              },
+              place(document, documentValue, first, second) {
+                const sides = getRangeEndpointAssociations(
+                  first.forward[0] <= second.forward[0]
+                    ? 'forward'
+                    : 'backward',
+                  association
+                );
+                const [anchor, focus] = [first, second].map((place, index) => {
+                  const point = document.pointAt(
+                    ...(sides[index] === 1 ? place.forward : place.backward)
+                  );
+                  const includeRoot = pointStates[index]?.includeRoot ?? false;
 
-                        return (
-                          point && withPublicPointRoot(point, root, includeRoot)
-                        );
-                      }
-                    );
+                  return point && withPublicPointRoot(point, root, includeRoot);
+                });
 
-                    if (!anchor || !focus) return false;
-                    sourceValue = documentValue;
-                    pointStates = [anchor, focus].map((point) =>
-                      createPointState(
-                        runtimeEditor,
-                        sourceValue,
-                        point,
-                        root,
-                        document
-                      )
-                    );
-                    current = { anchor, focus };
+                if (!anchor || !focus) return false;
+                sourceValue = documentValue;
+                pointStates = [anchor, focus].map((point) =>
+                  createPointState(
+                    runtimeEditor,
+                    sourceValue,
+                    point,
+                    root,
+                    document
+                  )
+                );
+                current = { anchor, focus };
 
-                    return true;
-                  },
-                },
-              }
-            : {}),
-          nodeKeys: () => {
-            if (current === null) return [];
-            if (kind === 'path') {
-              const nodeKey =
-                pathMode === 'node' ? pathNodeKey : pathBoundaryParentNodeKey;
+                return true;
+              },
+            },
+          }
+        : {}),
+      nodeKeys: () => {
+        if (current === null) return [];
+        if (kind === 'path') {
+          const nodeKey =
+            pathMode === 'node' ? pathNodeKey : pathBoundaryParentNodeKey;
 
-              return nodeKey ? [nodeKey] : [];
-            }
+          return nodeKey ? [nodeKey] : [];
+        }
 
-            return pointStates.flatMap((state) =>
-              state.nodeKey ? [state.nodeKey] : []
-            );
-          },
-          root,
-        },
-        () =>
-          withEditorDocumentProjection(runtimeEditor, undefined, () =>
-            readValue(runtimeEditor)
-          ) as unknown as EditorDocumentValue,
-        runtimeId
-      );
+        return pointStates.flatMap((state) =>
+          state.nodeKey ? [state.nodeKey] : []
+        );
+      },
+      onDiscard() {
+        if (released) return;
+        released = true;
+        current = null;
+        subscription.unsubscribe();
+      },
+      onPromote(nextRuntimeId, committedValue) {
+        ANCHOR_RUNTIME_IDS.set(anchor, nextRuntimeId);
+        sourceValue = committedValue;
+        if (current === null) return;
+        withEditorDocumentProjection(runtimeEditor, undefined, () => {
+          if (kind === 'path') {
+            const path = current as Path;
+
+            pathNodeKey =
+              pathMode === 'node'
+                ? (() => {
+                    try {
+                      return nodeKeyAt(runtimeEditor, root, path);
+                    } catch {
+                      return null;
+                    }
+                  })()
+                : null;
+            pathBoundaryParentNodeKey =
+              pathMode === 'boundary' && path.length > 1
+                ? (() => {
+                    try {
+                      return nodeKeyAt(runtimeEditor, root, path.slice(0, -1));
+                    } catch {
+                      return null;
+                    }
+                  })()
+                : null;
+          } else {
+            const doc = getAnchorRootIndex(runtimeEditor, committedValue, root);
+
+            pointStates = pointStates.map((state) => ({
+              ...state,
+              nodeKey: (() => {
+                try {
+                  doc.positionAt(state.point);
+                  return nodeKeyAt(runtimeEditor, root, state.point.path);
+                } catch {
+                  return null;
+                }
+              })(),
+            }));
+          }
+        });
+      },
+      root,
+    },
+    () =>
+      withEditorDocumentProjection(runtimeEditor, undefined, () =>
+        readValue(runtimeEditor)
+      ) as unknown as EditorDocumentValue,
+    runtimeId
+  );
 
   const resolveRawValue = (): TValue | null => {
     if (released) return null;
-    if (documentView) {
-      return cloneAnchorValue(current) as TValue | null;
-    }
 
     return withEditorDocumentProjection(runtimeEditor, undefined, () => {
       const innerValue3 =
@@ -2135,43 +1793,68 @@ export function createAnchor<TValue extends AnchorValue>(
     deletion: options.deletion,
     kind,
     release() {
-      if (!documentView) assertNoDocumentViewRead(runtimeEditor);
+      assertNoDocumentViewRead(runtimeEditor);
       const resolved = this.resolve();
 
       if (!released) {
         released = true;
         current = null;
+        onRelease?.();
         subscription.unsubscribe();
       }
 
       return resolved;
     },
     resolve(view?: Editor) {
-      if (!documentView && (!view || !isDocumentView(view))) {
+      if (!view || !isDocumentView(view)) {
         assertNoDocumentViewRead(runtimeEditor);
       }
       if (released) return null;
       assertAnchorView(viewEditor, root, view);
       const raw = resolveRawValue();
 
-      return documentView
-        ? raw
-        : (toViewValue(
-            runtimeEditor,
-            root,
-            view ?? viewEditor,
-            raw
-          ) as TValue | null);
+      return toViewValue(
+        runtimeEditor,
+        root,
+        view ?? viewEditor,
+        raw
+      ) as TValue | null;
     },
     root: toPublicRoot(root),
   }) as Anchor<TValue>;
   ANCHOR_STORED_RESOLVERS.set(anchor, () => {
-    if (!documentView) assertNoDocumentViewRead(runtimeEditor);
+    assertNoDocumentViewRead(runtimeEditor);
 
     return resolveRawValue();
   });
   if (subscription.runtimeId !== undefined) {
     ANCHOR_RUNTIME_IDS.set(anchor, subscription.runtimeId);
   }
+  return anchor;
+}
+
+/**
+ * Create a temporary transaction-scoped anchor for internal transforms.
+ * Registers into the active transaction's `scopedAnchors` so caught inner
+ * throws inside a committing outer update never promote or leak the handle.
+ */
+export function createScopedAnchor<TValue extends AnchorValue>(
+  editor: BaseEditor<any, any>,
+  value: TValue,
+  options: Omit<AnchorOptions<TValue>, 'root'> & Readonly<{ root?: RootKey }>
+): Anchor<TValue> {
+  let unregister: (() => void) | undefined;
+  const anchor = createAnchor(
+    editor,
+    value,
+    options,
+    undefined,
+    undefined,
+    () => {
+      unregister?.();
+    }
+  );
+  unregister = registerScopedTransactionAnchor(editor as Editor, anchor);
+
   return anchor;
 }

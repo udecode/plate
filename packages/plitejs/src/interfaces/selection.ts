@@ -45,12 +45,10 @@ export type NodeSelection = Readonly<{
     | Readonly<{ mode: 'object'; paths: readonly [Path] }>
   );
 
-export type SelectionValue = NodeSelection | TextSelection;
-
 export type EditorSelection = NodeSelection | TextSelection;
 
 export type Selection<
-  TSelection extends SelectionValue = SelectionValue,
+  TSelection extends EditorSelection = EditorSelection,
 > = TSelection | null;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -205,7 +203,7 @@ export const SelectionApi = Object.freeze({
       hasExactPath(value.paths, value.focusPath)
     );
   },
-  isSelection(value: unknown): value is SelectionValue {
+  isSelection(value: unknown): value is EditorSelection {
     if (!isRecord(value) || typeof value.kind !== 'string') return false;
     if (value.kind === 'node') return SelectionApi.isNode(value);
     if (value.kind === 'text') return SelectionApi.isText(value);

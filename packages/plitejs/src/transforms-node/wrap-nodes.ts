@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
   contentPaths,
@@ -110,7 +111,7 @@ export const wrapNodes = ((
       const anchors = Array.from(
         getNodes(editor, { at: target, match, mode, voids: entersVoids }),
         ([, path]) =>
-          editor.anchor(path, {
+          createScopedAnchor(editor, path, {
             association: 'forward',
             deletion: 'drop',
           })
@@ -145,18 +146,18 @@ export const wrapNodes = ((
       const wasBackward = RangeApi.isBackward(target);
       const selectionAnchor =
         options.at == null
-          ? editor.anchor(target, {
+          ? createScopedAnchor(editor, target, {
               association: 'inward',
               deletion: 'nearest',
             })
           : null;
       const blockAnchors = fitting
         .map((plan) => ({
-          parentAnchor: editor.anchor(plan.parentPath, {
+          parentAnchor: createScopedAnchor(editor, plan.parentPath, {
             association: 'forward',
             deletion: 'drop',
           }),
-          rangeAnchor: editor.anchor(plan.range, {
+          rangeAnchor: createScopedAnchor(editor, plan.range, {
             association: 'inward',
             deletion: 'nearest',
           }),
@@ -445,7 +446,7 @@ export const wrapNodes = ((
 
     if (split && LocationApi.isRange(target)) {
       const [start, end] = RangeApi.edges(target);
-      const rangeAnchor = editor.anchor(target, {
+      const rangeAnchor = createScopedAnchor(editor, target, {
         association: 'inward',
         deletion: 'nearest',
       });

@@ -3,7 +3,7 @@ import {
   type Range,
   RangeApi,
   type Selection,
-  type SelectionValue,
+  type EditorSelection,
   SelectionApi,
 } from '../..';
 import {
@@ -133,7 +133,7 @@ export const subscribeSelectionOnlyDOMExport = ({
   syncDOMSelectionToEditor,
 }: {
   addSelectorEventListener: AddSelectorEventListener;
-  getDOMSelectionProjection?: (selection: SelectionValue) => Range | null;
+  getDOMSelectionProjection?: (selection: EditorSelection) => Range | null;
   getModelSelection?: () => Selection;
   inputController: EditableInputController;
   scheduleDOMExport: ScheduleDOMExport;

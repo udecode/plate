@@ -124,6 +124,8 @@ export type AnchorStateListener = {
   history?: AnchorHistoryListener;
   move?: AnchorMoveListener;
   nodeKeys: () => readonly NodeKey[];
+  onDiscard?: () => void;
+  onPromote?: (runtimeId: number, committedValue: EditorDocumentValue) => void;
   prepareCommit: () => () => void;
   root: string;
 };
@@ -185,10 +187,18 @@ type ActiveAnchorState = {
 };
 
 const ACTIVE_ANCHORS = new WeakMap<object, ActiveAnchorState>();
-type AnchorScope = {
+export type AnchorScope = {
   kind: 'draft' | 'prepared' | 'published';
+  requestedRuntimeIds?: WeakMap<AnchorStateListener, number>;
   state: ActiveAnchorState;
 };
+export type AnchorScopeExit = (() => void) & {
+  takeSurviving: () => AnchorScope | undefined;
+};
+
+export const NOOP_ANCHOR_SCOPE_EXIT: AnchorScopeExit = Object.assign(() => {}, {
+  takeSurviving: () => undefined,
+});
 const ANCHOR_SCOPES = new WeakMap<object, AnchorScope[]>();
 const ANCHOR_STATE_WORK_OBSERVERS = new WeakMap<
   Editor,
@@ -248,12 +258,13 @@ const getActiveAnchorState = (editor: object) =>
   ANCHOR_SCOPES.get(editor)?.at(-1)?.state ?? ACTIVE_ANCHORS.get(editor);
 
 const createActiveAnchorState = (
-  value: EditorDocumentValue
+  value: EditorDocumentValue,
+  indexes = new Map<string, DocumentIndex>()
 ): ActiveAnchorState => ({
   activeTransaction: null,
   fallbackListeners: new Map(),
   historyListeners: 0,
-  indexes: new Map(),
+  indexes,
   listenerNodeKeys: new Map(),
   listeners: new Set(),
   listenersByNodeKey: new Map(),
@@ -418,11 +429,30 @@ const pushAnchorScope = (editor: Editor, scope: AnchorScope) => {
 };
 
 /** Isolate live anchors created while building a non-publishing transaction. */
-export const enterAnchorScope = (editor: Editor, value: EditorDocumentValue) =>
-  pushAnchorScope(editor, {
+export const enterAnchorScope = (
+  editor: Editor,
+  value: EditorDocumentValue
+): AnchorScopeExit => {
+  const scope: AnchorScope = {
     kind: 'draft',
     state: createActiveAnchorState(value),
+  };
+  const exit = pushAnchorScope(editor, scope);
+  const discard = () => {
+    exit();
+    for (const listener of [...scope.state.listeners]) {
+      listener.onDiscard?.();
+    }
+  };
+
+  return Object.assign(discard, {
+    takeSurviving() {
+      exit();
+
+      return scope.state.listeners.size > 0 ? scope : undefined;
+    },
   });
+};
 
 export const rebuildUnderAnchors = (
   editor: Editor,
@@ -1182,6 +1212,62 @@ const applyAnchorChange = (
   return { after, afterIndexes, before, beforeIndexes };
 };
 
+const allocateAnchorRuntimeId = (
+  editor: Editor,
+  state: ActiveAnchorState,
+  reused?: number
+) =>
+  reused !== undefined &&
+  reused <= (ANCHOR_RUNTIME_ID.get(editor) ?? 0) &&
+  ![state, ACTIVE_ANCHORS.get(editor)].some((held) =>
+    held?.listenersByRuntimeId.has(reused)
+  )
+    ? reused
+    : (() => {
+        const id = (ANCHOR_RUNTIME_ID.get(editor) ?? 0) + 1;
+
+        if (id > 0x7f_ff_ff_ff) {
+          throw new Error('Anchor runtime identity space is exhausted.');
+        }
+        ANCHOR_RUNTIME_ID.set(editor, id);
+
+        return id;
+      })();
+
+export const promoteDraftAnchorScope = (
+  editor: Editor,
+  draftScope: AnchorScope,
+  committedValue: EditorDocumentValue,
+  committedIndexes?: Map<string, DocumentIndex>,
+  targetState?: ActiveAnchorState
+) => {
+  if (draftScope.kind !== 'draft' || draftScope.state.listeners.size === 0) {
+    return;
+  }
+
+  const publishedState =
+    targetState ??
+    ACTIVE_ANCHORS.get(editor) ??
+    createActiveAnchorState(
+      committedValue,
+      committedIndexes ? new Map(committedIndexes) : new Map()
+    );
+  const listeners = [...draftScope.state.listeners];
+
+  for (const listener of listeners) {
+    const reused = draftScope.requestedRuntimeIds?.get(listener);
+    const runtimeId = allocateAnchorRuntimeId(editor, publishedState, reused);
+
+    listener.onPromote?.(runtimeId, publishedState.value);
+    addAnchorListener(publishedState, listener, runtimeId);
+  }
+  draftScope.state = publishedState;
+  draftScope.kind = 'published';
+  if (publishedState.listeners.size > 0) {
+    ACTIVE_ANCHORS.set(editor, publishedState);
+  }
+};
+
 export const subscribeAnchorState = (
   editor: Editor,
   listener: AnchorStateListener,
@@ -1196,22 +1282,12 @@ export const subscribeAnchorState = (
   const runtimeId =
     scoped?.kind === 'draft'
       ? undefined
-      : reused !== undefined &&
-          reused <= (ANCHOR_RUNTIME_ID.get(editor) ?? 0) &&
-          ![state, ACTIVE_ANCHORS.get(editor)].some((held) =>
-            held?.listenersByRuntimeId.has(reused)
-          )
-        ? reused
-        : (() => {
-            const id = (ANCHOR_RUNTIME_ID.get(editor) ?? 0) + 1;
+      : allocateAnchorRuntimeId(editor, state, reused);
 
-            if (id > 0x7f_ff_ff_ff) {
-              throw new Error('Anchor runtime identity space is exhausted.');
-            }
-            ANCHOR_RUNTIME_ID.set(editor, id);
-
-            return id;
-          })();
+  if (scoped?.kind === 'draft' && reused !== undefined) {
+    scoped.requestedRuntimeIds ??= new WeakMap();
+    scoped.requestedRuntimeIds.set(listener, reused);
+  }
 
   addAnchorListener(state, listener, runtimeId);
   if (!scoped) ACTIVE_ANCHORS.set(editor, state);
@@ -1685,6 +1761,14 @@ export const prepareAnchorPublication = (
   };
   const work: AnchorStateWork[] = [];
   let additions: AnchorScope | undefined;
+  let adoptedDraft:
+    | {
+        committedIndexes?: Map<string, DocumentIndex>;
+        committedValue: EditorDocumentValue;
+        prepared: Map<AnchorStateListener, () => void>;
+        scope: AnchorScope;
+      }
+    | undefined;
   const discardAdditions = () => {
     if (!additions || additions.kind !== 'prepared') return;
     for (const listener of additions.state.listeners) {
@@ -1703,6 +1787,25 @@ export const prepareAnchorPublication = (
     const next = state && { indexes: state.indexes, value: state.value };
     succeeded = true;
     return {
+      adoptDraft(
+        scope: AnchorScope,
+        committedValue: EditorDocumentValue,
+        committedIndexes?: Map<string, DocumentIndex>
+      ) {
+        if (scope.kind !== 'draft' || scope.state.listeners.size === 0) return;
+
+        const prepared = new Map<AnchorStateListener, () => void>();
+
+        for (const listener of scope.state.listeners) {
+          prepared.set(listener, listener.prepareCommit());
+        }
+        adoptedDraft = {
+          committedIndexes,
+          committedValue,
+          prepared,
+          scope,
+        };
+      },
       initialize(value: EditorDocumentValue, run: () => void) {
         if (additions) {
           throw new Error(
@@ -1781,8 +1884,30 @@ export const prepareAnchorPublication = (
             ACTIVE_ANCHORS.set(editor, additions.state);
           }
         }
+        if (adoptedDraft) {
+          const { committedIndexes, committedValue, prepared, scope } =
+            adoptedDraft;
+
+          adoptedDraft = undefined;
+          for (const [listener, publishPrepared] of prepared) {
+            if (scope.state.listeners.has(listener)) publishPrepared();
+          }
+          promoteDraftAnchorScope(
+            editor,
+            scope,
+            committedValue,
+            committedIndexes,
+            state ?? ACTIVE_ANCHORS.get(editor)
+          );
+        }
       },
       rollback() {
+        if (adoptedDraft) {
+          for (const listener of [...adoptedDraft.scope.state.listeners]) {
+            listener.onDiscard?.();
+          }
+          adoptedDraft = undefined;
+        }
         COMMIT_ANCHOR_HISTORY.delete(commit);
         discardAdditions();
       },

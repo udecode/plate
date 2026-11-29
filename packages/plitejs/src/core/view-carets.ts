@@ -16,7 +16,7 @@ import {
   type Selection,
   type SelectionAssociation,
   SelectionApi,
-  type SelectionValue,
+  type EditorSelection,
 } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
 import { readDocumentRootChildren } from '../internal/root-location';
@@ -123,7 +123,7 @@ export type MovedBookmark = Readonly<{
   generation: number;
   presentation: ViewPresentation;
   root: string;
-  selection: SelectionValue | null;
+  selection: EditorSelection | null;
 }>;
 
 export type CarriedCarets = Readonly<{
@@ -463,7 +463,7 @@ const keyPoint = (lens: KeyLens, point: Point): KeyedPoint | null => {
  * `fallback` as the point it becomes once every node it selects is removed.
  */
 export const keyBookmark = (
-  selection: SelectionValue,
+  selection: EditorSelection,
   root: string,
   generation: number,
   lens: KeyLens,
@@ -508,7 +508,7 @@ export const keyBookmark = (
 };
 
 export const nodeFallbackPoint =
-  (children: () => readonly Descendant[], selection: SelectionValue) =>
+  (children: () => readonly Descendant[], selection: EditorSelection) =>
   (): Point => ({
     offset: 0,
     path:
@@ -531,7 +531,7 @@ export const resolveBookmarkFallback = (lens: KeyLens, bookmark: Bookmark) =>
 export const resolveBookmark = (
   lens: KeyLens,
   { selection }: Bookmark
-): SelectionValue | null => {
+): EditorSelection | null => {
   if (selection.kind === 'text') {
     const anchor = resolvePoint(lens, selection.anchor);
     const focus = resolvePoint(lens, selection.focus);
@@ -585,7 +585,7 @@ export type BookStep = Readonly<{
   deletedRoots: Iterable<string>;
   keys: (root: string) => Readonly<{ after: KeyLens; before: KeyLens }>;
   /** Maps a selection in `root` as the step maps the live selection. */
-  map: (selection: SelectionValue, root: string) => Selection;
+  map: (selection: EditorSelection, root: string) => Selection;
   roots: Iterable<readonly [root: string, change: RootChange]>;
 }>;
 
@@ -598,7 +598,7 @@ const mapBookmark = (
   keys: Readonly<{ after: KeyLens; before: KeyLens }>,
   map: BookStep['map']
 ): Bookmark | null => {
-  const mapOrNull = (selection: SelectionValue | null) =>
+  const mapOrNull = (selection: EditorSelection | null) =>
     selection && map(selection, root);
   const selection = resolveBookmark(keys.before, bookmark);
 
@@ -680,7 +680,7 @@ export const settlePlacement = (
   placement: Placement,
   generation: number,
   capture: (
-    selection: SelectionValue,
+    selection: EditorSelection,
     root: string,
     generation: number
   ) => Bookmark | null
@@ -980,7 +980,7 @@ const draftLens = (editor: Editor, root: string): KeyLens =>
 const keyInDraft = (
   editor: Editor,
   value: () => EditorDocumentValue,
-  selection: SelectionValue,
+  selection: EditorSelection,
   root: string,
   generation: number
 ) =>
@@ -1200,7 +1200,7 @@ export const resolveParkedCaret = (view: Editor): Selection => {
 
 export const keepBookmark = (
   view: Editor,
-  selection: SelectionValue,
+  selection: EditorSelection,
   receipt: number,
   gestureLastKeep: number | null
 ) => {

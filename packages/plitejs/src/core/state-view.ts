@@ -53,9 +53,9 @@ import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import {
+  type EditorSelection,
   type NodeSelection,
   SelectionApi,
-  type SelectionValue,
 } from '../interfaces/selection';
 import type { Text } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
@@ -603,13 +603,15 @@ const assertPathShape = (path: Path) => {
 
 const assertLocationPathShape = (location: Location | Span) => {
   if (LocationApi.isSpan(location)) {
-    assertPathShape(location[0]);
-    assertPathShape(location[1]);
     return;
   }
 
   if (PathApi.isPath(location)) {
     return;
+  }
+
+  if (Array.isArray(location)) {
+    throw new Error('Got non-numeric path index');
   }
 
   if (LocationApi.isPoint(location)) {
@@ -2834,7 +2836,7 @@ export const getStateView = <
           return SelectionApi.isNode(selection) ? selection.mode : null;
         },
         nodes: selectionNodes as EditorStateSelectionApi<
-          SelectionValue,
+          EditorSelection,
           V
         >['nodes'],
         ranges: () =>
@@ -2844,7 +2846,7 @@ export const getStateView = <
             getEditorDocumentValue(editor)
           ),
         value: () => getCurrentSelection(editor),
-      }) satisfies EditorStateSelectionApi<SelectionValue, V>
+      }) satisfies EditorStateSelectionApi<EditorSelection, V>
     );
     const findNode = (
       options: EditorNodesReadOptions<PliteNode> = {}
@@ -4084,7 +4086,7 @@ export const initializePublicState = <
   store.baseFocused = false;
   setEditorMaxLength(editor, options.maxLength);
   store.modelReadOnly = options.readOnly ?? false;
-  const initialSelectionValue =
+  const initialEditorSelection =
     options.initialSelection !== undefined &&
     options.initialSelection !== null &&
     options.initialSelection !== 'start' &&
@@ -4092,18 +4094,18 @@ export const initializePublicState = <
       ? options.initialSelection
       : null;
   if (
-    initialSelectionValue !== null &&
-    !SelectionApi.isSelection(initialSelectionValue)
+    initialEditorSelection !== null &&
+    !SelectionApi.isSelection(initialEditorSelection)
   ) {
-    assertSelectionSupported(editor, initialSelectionValue);
+    assertSelectionSupported(editor, initialEditorSelection);
   }
   const initialSelectionRoot =
-    initialSelectionValue !== null
-      ? (SelectionApi.root(initialSelectionValue) ?? MAIN_ROOT_KEY)
+    initialEditorSelection !== null
+      ? (SelectionApi.root(initialEditorSelection) ?? MAIN_ROOT_KEY)
       : MAIN_ROOT_KEY;
   setSelectionStateCaret(
     editor,
-    bootstrapCaret(initialSelectionRoot, initialSelectionValue)
+    bootstrapCaret(initialSelectionRoot, initialEditorSelection)
   );
   initializeListenerState(editor);
   store.lastCommit = null;

@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import {
   applyBuiltDocumentChange,
   runEditorTransaction,
@@ -76,12 +77,12 @@ export const moveNodes = ((editor: Editor, options: NodeMoveNodesOptions) => {
     const entries = Array.from(getNodes(editor, { at, match, mode, voids }));
 
     refuseMemberCrossingNodes(editor, at, entries);
-    const toAnchor = editor.anchor(to, {
+    const toAnchor = createScopedAnchor(editor, to, {
       association: 'forward',
       deletion: 'nearest',
     });
     const pathAnchors = entries.map(([, path]) =>
-      editor.anchor(path, {
+      createScopedAnchor(editor, path, {
         association: 'forward',
         deletion: 'drop',
       })

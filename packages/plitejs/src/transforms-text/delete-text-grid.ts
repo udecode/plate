@@ -1,4 +1,4 @@
-import { type Anchor, createAnchor } from '../core/anchor';
+import { type Anchor, createScopedAnchor } from '../core/anchor';
 import type { ChildRun } from '../core/change/root-change';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
@@ -604,16 +604,19 @@ export const removeGridSteps = (
 ): Point | null => {
   const { landing, steps } = plan;
   const anchorPoint = (point: Point) =>
-    createAnchor(editor, point, {
+    createScopedAnchor(editor, point, {
       association: 'backward',
       deletion: 'nearest',
     });
   const anchorPath = (path: Path) =>
-    createAnchor(editor, path, { association: 'forward', deletion: 'drop' });
+    createScopedAnchor(editor, path, {
+      association: 'forward',
+      deletion: 'drop',
+    });
   const targets = steps.map((step): AnchoredStep =>
     step.kind === 'range'
       ? {
-          at: createAnchor(editor, step.at, {
+          at: createScopedAnchor(editor, step.at, {
             association: 'inward',
             deletion: 'nearest',
           }),

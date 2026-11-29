@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import {
@@ -243,7 +244,7 @@ const insertNodesRuntime = (
         at = at.anchor;
       } else {
         const [, end] = RangeApi.edges(at);
-        const pointAnchor = editor.anchor(end, {
+        const pointAnchor = createScopedAnchor(editor, end, {
           association: 'forward',
           deletion: 'nearest',
         });

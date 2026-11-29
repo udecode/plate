@@ -1,3 +1,4 @@
+import { createScopedAnchor } from '../core/anchor';
 import { dispatchCommand } from '../core/command-registry';
 import { type DeleteCommand, editorCommands } from '../core/editor-commands';
 import {
@@ -47,13 +48,13 @@ export const deleteNodeSelection = (
         })
       : undefined;
     const previousAnchor = previousPoint
-      ? editor.anchor(previousPoint, {
+      ? createScopedAnchor(editor, previousPoint, {
           association: 'backward',
           deletion: 'nearest',
         })
       : null;
     const nextAnchor = nextPoint
-      ? editor.anchor(nextPoint, {
+      ? createScopedAnchor(editor, nextPoint, {
           association: 'forward',
           deletion: 'nearest',
         })

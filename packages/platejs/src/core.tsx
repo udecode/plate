@@ -16,7 +16,6 @@ export {
   PointApi,
   RangeApi,
   SelectionApi,
-  SpanApi,
   TextApi,
   authoredVeto,
   createEditorView,

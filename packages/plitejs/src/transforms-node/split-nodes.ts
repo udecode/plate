@@ -1,4 +1,4 @@
-import type { Anchor } from '../core/anchor';
+import { type Anchor, createScopedAnchor } from '../core/anchor';
 import { valueRootIndex } from '../core/change/document-change';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
@@ -106,7 +106,7 @@ const deleteRange = (editor: Editor, range: Range): Point | null => {
   const preserveEndPoint =
     Boolean(editorVoid(editor, { at: start, mode: 'highest' })) ||
     Boolean(endBlock && editorIsStart(editor, end, endBlock[1]));
-  const endAnchor = editor.anchor(end, {
+  const endAnchor = createScopedAnchor(editor, end, {
     association: 'forward',
     deletion: 'nearest',
   });
@@ -374,7 +374,7 @@ const runSplitNodes = (
       const beforeAnchor = profileCoreDuration(
         'split-nodes-before-anchor',
         () =>
-          editor.anchor(splitPoint, {
+          createScopedAnchor(editor, splitPoint, {
             association: 'backward',
             deletion: 'nearest',
           })
@@ -437,7 +437,7 @@ const runSplitNodes = (
             )
           : null;
         afterAnchor = profileCoreDuration('split-nodes-after-anchor', () =>
-          editor.anchor(textEndForwardPoint ?? splitPoint, {
+          createScopedAnchor(editor, textEndForwardPoint ?? splitPoint, {
             association: 'forward',
             deletion: 'nearest',
           })

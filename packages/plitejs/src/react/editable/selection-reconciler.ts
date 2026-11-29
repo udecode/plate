@@ -6,7 +6,15 @@ import {
   useRef,
 } from 'react';
 
-import { NodeApi, PathApi, type Range, RangeApi, SelectionApi } from '../..';
+import {
+  NodeApi,
+  PathApi,
+  type Point,
+  PointApi,
+  type Range,
+  RangeApi,
+  SelectionApi,
+} from '../..';
 import { tripleClickedBlock } from '../../core/editor-commands';
 import {
   containsShadowAware,
@@ -94,6 +102,8 @@ import {
 import {
   resolvePliteRangeFromDOMSelection,
   resolvePliteRangeFromDOMTextRange,
+  withViewPointRoot,
+  withViewRangeRoot,
 } from './selection-dom-range';
 import {
   shouldSkipDOMSelection,
@@ -456,10 +466,13 @@ export const applyEditableClick = ({
       }
     }
 
-    const start = readTextEdge(editor, path, 'start');
-    const end = readTextEdge(editor, path, 'end');
+    const rawStart = readTextEdge(editor, path, 'start');
+    const rawEnd = readTextEdge(editor, path, 'end');
 
-    if (!start || !end) return;
+    if (!rawStart || !rawEnd) return;
+
+    const start = withViewPointRoot(editor, rawStart);
+    const end = withViewPointRoot(editor, rawEnd);
 
     const startVoid = editorVoid(editor, { at: start });
     const endVoid = editorVoid(editor, { at: end });
@@ -470,7 +483,7 @@ export const applyEditableClick = ({
       PathApi.equals(startVoid[1], endVoid[1]) &&
       !isEditableControlTarget(event.target, event.currentTarget)
     ) {
-      const range = editorRange(editor, start);
+      const range = withViewRangeRoot(editor, editorRange(editor, start));
       selectThenFocusUnlessMoved(editor, () =>
         editor.update((tx) => {
           tx.selection.set(range);
@@ -556,6 +569,16 @@ export const applyEditableMouseDown = ({
   return modelTargetOwnsSelection;
 };
 
+const readTextEdgeInView = (
+  editor: ReactRuntimeEditor,
+  path: readonly number[],
+  edge: 'end' | 'start'
+) => {
+  const edgePoint = readTextEdge(editor, [...path], edge);
+
+  return edgePoint ? withViewPointRoot(editor, edgePoint) : null;
+};
+
 // A range end between two blocks, such as Firefox's (editor, 2) for a selection
 // to the end of the second block, also names the end of the block before it.
 const readEndOfBlockBefore = (
@@ -583,7 +606,137 @@ const readEndOfBlockBefore = (
 
   const path = resolvePliteNodePath(editor, node);
 
-  return path ? readTextEdge(editor, path, 'end') : null;
+  return path ? readTextEdgeInView(editor, path, 'end') : null;
+};
+
+// A range start between two blocks, at (editor, index of the block), also names
+// the start of that block.
+const readStartOfBlockAt = (
+  editor: ReactRuntimeEditor,
+  target: StaticRange
+) => {
+  const { startContainer, startOffset } = target;
+  const after = isDOMElement(startContainer)
+    ? startContainer.childNodes[startOffset]
+    : null;
+
+  if (!isDOMElement(after) || !after.hasAttribute('data-editor-node')) {
+    return null;
+  }
+
+  const node = ReactEditor.resolveNode(editor, after);
+
+  if (!node || !NodeApi.isElement(node) || editorIsInline(editor, node)) {
+    return null;
+  }
+
+  const path = resolvePliteNodePath(editor, node);
+
+  return path ? readTextEdgeInView(editor, path, 'start') : null;
+};
+
+const equivalentExpandedBoundaryPoints = (
+  editor: ReactRuntimeEditor,
+  point: Point
+): Point[] => {
+  const equivalents: Point[] = [point];
+
+  if (point.path.length > 1) {
+    const parentPath = point.path.slice(0, -1);
+    const childIndex = point.path.at(-1);
+    if (childIndex === undefined) return equivalents;
+    const parent = editorHasPath(editor, parentPath)
+      ? NodeApi.get(editor, parentPath)
+      : null;
+
+    if (parent && NodeApi.isElement(parent)) {
+      const leaf = parent.children[childIndex];
+
+      if (leaf && NodeApi.isText(leaf)) {
+        if (point.offset === leaf.text.length) {
+          const nextSibling = parent.children[childIndex + 1];
+
+          if (nextSibling && NodeApi.isText(nextSibling)) {
+            equivalents.push(
+              withViewPointRoot(editor, {
+                offset: 0,
+                path: [...parentPath, childIndex + 1],
+              })
+            );
+          }
+        }
+        if (point.offset === 0 && childIndex > 0) {
+          const prevSibling = parent.children[childIndex - 1];
+
+          if (prevSibling && NodeApi.isText(prevSibling)) {
+            equivalents.push(
+              withViewPointRoot(editor, {
+                offset: prevSibling.text.length,
+                path: [...parentPath, childIndex - 1],
+              })
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const voidEntry = editorVoid(editor, { at: point });
+
+  if (voidEntry) {
+    const voidStart = readTextEdgeInView(editor, voidEntry[1], 'start');
+    const voidEnd = readTextEdgeInView(editor, voidEntry[1], 'end');
+
+    if (voidStart) equivalents.push(voidStart);
+    if (voidEnd) equivalents.push(voidEnd);
+  }
+
+  return equivalents;
+};
+
+const isAdjacentNextBlockZeroEndSpelling = (
+  editor: ReactRuntimeEditor,
+  targetRange: StaticRange,
+  selEnd: Point,
+  candEnd: Point
+) => {
+  if (
+    isDOMText(targetRange.endContainer) ||
+    candEnd.offset !== 0 ||
+    getPointRoot(selEnd) !== getPointRoot(candEnd) ||
+    !PointApi.isBefore(selEnd, candEnd)
+  ) {
+    return false;
+  }
+  if (
+    !editorHasPath(editor, selEnd.path) ||
+    !editorHasPath(editor, candEnd.path)
+  ) {
+    return false;
+  }
+
+  const selLeaf = NodeApi.get(editor, selEnd.path);
+
+  if (!NodeApi.isText(selLeaf) || selEnd.offset !== selLeaf.text.length) {
+    return false;
+  }
+  if (
+    editorVoid(editor, { at: selEnd }) ||
+    editorVoid(editor, { at: candEnd })
+  ) {
+    return false;
+  }
+
+  let count = 0;
+
+  for (const _ of NodeApi.texts(editor, {
+    from: selEnd.path,
+    to: candEnd.path,
+  })) {
+    if ((count += 1) > 2) return false;
+  }
+
+  return count === 2;
 };
 
 export const syncSelectionForBeforeInput = ({
@@ -702,7 +855,7 @@ export const syncSelectionForBeforeInput = ({
   ) {
     return {
       native: nextNative,
-      selection: {
+      selection: withViewRangeRoot(editor, {
         anchor: {
           offset: pendingNativeTextInputRepairOffset,
           path: [...pendingNativeTextInputRepairPath],
@@ -711,7 +864,7 @@ export const syncSelectionForBeforeInput = ({
           offset: pendingNativeTextInputRepairOffset,
           path: [...pendingNativeTextInputRepairPath],
         },
-      },
+      }),
     };
   }
 
@@ -765,13 +918,14 @@ export const syncSelectionForBeforeInput = ({
       domSelectionBelongsToEditor &&
       targetRangeBelongsToEditor
     ) {
-      const range =
+      const rawRange =
         textHostRange ??
         (nodeMapDirty
           ? null
           : ReactEditor.resolveRange(editor, targetRange, {
               exactMatch: false,
             }));
+      const range = rawRange ? withViewRangeRoot(editor, rawRange) : null;
       const staleBackwardInsertTextTargetRange =
         type === 'insertText' &&
         range &&
@@ -810,31 +964,56 @@ export const syncSelectionForBeforeInput = ({
         didUseBeforeInputTargetRange = true;
       }
 
-      const covers = (candidate: Range) =>
-        !!nextSelection &&
-        (RangeApi.equals(nextSelection, candidate) ||
+      const covers = (candidate: Range) => {
+        if (!nextSelection) return false;
+        if (
+          RangeApi.equals(nextSelection, candidate) ||
           RangeApi.equals(nextSelection, {
             anchor: candidate.focus,
             focus: candidate.anchor,
-          }));
-      const endOfBlockBefore =
-        shouldUseTargetRange &&
-        nextSelection &&
-        RangeApi.isExpanded(nextSelection) &&
-        !covers(range)
-          ? readEndOfBlockBefore(editor, targetRange)
-          : null;
+          })
+        ) {
+          return true;
+        }
+        if (
+          !RangeApi.isExpanded(nextSelection) ||
+          !RangeApi.isExpanded(candidate)
+        ) {
+          return false;
+        }
+
+        const [selStart, selEnd] = RangeApi.edges(nextSelection);
+        const [candStart, candEnd] = RangeApi.edges(candidate);
+        const startCandidates = equivalentExpandedBoundaryPoints(
+          editor,
+          candStart
+        );
+        const startOfBlock = readStartOfBlockAt(editor, targetRange);
+
+        if (startOfBlock) startCandidates.push(startOfBlock);
+        if (!startCandidates.some((pt) => PointApi.equals(pt, selStart))) {
+          return false;
+        }
+
+        const endCandidates = equivalentExpandedBoundaryPoints(editor, candEnd);
+        const endOfBlock = readEndOfBlockBefore(editor, targetRange);
+
+        if (endOfBlock) endCandidates.push(endOfBlock);
+
+        return (
+          endCandidates.some((pt) => PointApi.equals(pt, selEnd)) ||
+          isAdjacentNextBlockZeroEndSpelling(
+            editor,
+            targetRange,
+            selEnd,
+            candEnd
+          )
+        );
+      };
 
       // A target range has no direction, so one that covers the current
       // selection keeps that selection and its direction.
-      if (
-        shouldUseTargetRange &&
-        !covers(range) &&
-        !(
-          endOfBlockBefore &&
-          covers({ anchor: range.anchor, focus: endOfBlockBefore })
-        )
-      ) {
+      if (shouldUseTargetRange && !covers(range)) {
         nextNative = false;
         nativeBlocker = 'target-range-selection-import';
 
@@ -871,13 +1050,14 @@ export const syncSelectionForBeforeInput = ({
     domSelection &&
     domSelectionBelongsToEditor
   ) {
-    const range =
+    const rawRange =
       resolvePliteRangeFromDOMSelection(editor, domSelection, editorElement) ??
       (IS_NODE_MAP_DIRTY.get(editor)
         ? null
         : ReactEditor.resolveRange(editor, domSelection, {
             exactMatch: false,
           }));
+    const range = rawRange ? withViewRangeRoot(editor, rawRange) : null;
     const pendingNativeTextInputRepairOwnsSelection =
       !!pendingNativeTextInputRepairPathKey &&
       !!pendingNativeTextInputRepairPath &&
@@ -946,7 +1126,7 @@ export const syncSelectionForBeforeInput = ({
       nextNative = native;
       const repairOffset =
         pendingNativeTextInputRepairOffset ?? range.anchor.offset;
-      nextSelection = {
+      nextSelection = withViewRangeRoot(editor, {
         anchor: {
           offset: repairOffset,
           path: [...pendingNativeTextInputRepairPath],
@@ -955,7 +1135,7 @@ export const syncSelectionForBeforeInput = ({
           offset: repairOffset,
           path: [...pendingNativeTextInputRepairPath],
         },
-      };
+      });
     } else if (
       range &&
       (!nextSelection || !RangeApi.equals(nextSelection, range))
@@ -981,11 +1161,12 @@ export const syncSelectionForBeforeInput = ({
     domSelectionBelongsToEditor &&
     !IS_NODE_MAP_DIRTY.get(editor)
   ) {
-    const range =
+    const rawRange =
       resolvePliteRangeFromDOMSelection(editor, domSelection, editorElement) ??
       ReactEditor.resolveRange(editor, domSelection, {
         exactMatch: false,
       });
+    const range = rawRange ? withViewRangeRoot(editor, rawRange) : null;
 
     if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {
       nextNative = false;
@@ -1010,7 +1191,10 @@ export const syncSelectionForBeforeInput = ({
 
     if (firstText) {
       const [, path] = firstText;
-      const range = editorRange(editor, { path, offset: 0 });
+      const range = withViewRangeRoot(
+        editor,
+        editorRange(editor, { path, offset: 0 })
+      );
       writePliteViewSelection(editor, null, {
         place: () => {
           editor.update((tx) => {

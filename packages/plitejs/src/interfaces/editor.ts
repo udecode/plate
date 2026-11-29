@@ -111,7 +111,6 @@ import type {
   NodeSelection,
   NodeSelectionMode,
   Selection,
-  SelectionValue,
 } from './selection';
 import { SelectionApi } from './selection';
 import type {
@@ -893,7 +892,7 @@ export type EditorStateValueApi<V extends Value = Value> =
 
 /** Canonical selection or document-edge keyword accepted in persisted documents and editor options. */
 export type PersistedSelection<
-  TSelection extends SelectionValue = SelectionValue,
+  TSelection extends EditorSelection = EditorSelection,
 > = Selection<TSelection> | 'end' | 'start';
 
 /** Application persistence envelope for one complete external document. */
@@ -930,11 +929,6 @@ export type EditorUpdateValueApi<V extends Value = Value> =
     replace: (input: SnapshotInput<V>) => void;
   };
 
-export type EditorSelectionTargetOptions = {
-  /** The range the query tests in place of the selection. */
-  at?: TextTarget | null;
-};
-
 export type EditorSelectionSetNodesOptions = Readonly<
   {
     /** `object` picks one object itself; defaults to `block`. */
@@ -950,13 +944,15 @@ export type EditorSelectionSetNodesOptions = Readonly<
   )
 >;
 
-export type EditorSelectionBlockOptions = EditorSelectionTargetOptions & {
+export type EditorSelectionBlockOptions = {
+  /** The range the query tests in place of the selection. */
+  at?: TextTarget | null;
   match?: NodeMatch<Element>;
   type?: NodeTypeSelector;
 };
 
 export type EditorStateSelectionApi<
-  TSelection extends SelectionValue = SelectionValue,
+  TSelection extends EditorSelection = EditorSelection,
   V extends Value = Value,
 > = (() => Range | null) & {
   contains: (target: NodeTarget) => boolean;
@@ -1056,11 +1052,11 @@ type EditorSelectionLocation =
 
 /** What a selection write takes: a selection, or a path, point or range to select. */
 export type EditorSelectionTarget<
-  TSelection extends SelectionValue = SelectionValue,
+  TSelection extends EditorSelection = EditorSelection,
 > = TSelection | EditorSelectionLocation;
 
 export type EditorTransactionSelectionApi<
-  TSelection extends SelectionValue = SelectionValue,
+  TSelection extends EditorSelection = EditorSelection,
   V extends Value = Value,
 > = EditorStateSelectionApi<TSelection, V> & {
   collapse: (options?: SelectionCollapseOptions) => void;
@@ -1976,8 +1972,8 @@ export type EditorElementSlicePolicy = Readonly<{
 
 declare const editorSelectionCapability: unique symbol;
 
-type EditorSelectionCapability<TSelection extends SelectionValue> =
-  SelectionValue extends TSelection
+type EditorSelectionCapability<TSelection extends EditorSelection> =
+  EditorSelection extends TSelection
     ? {}
     : Readonly<{
         /**
@@ -1990,7 +1986,7 @@ type EditorSelectionCapability<TSelection extends SelectionValue> =
 
 export type EditorCoreStateView<
   V extends Value = Value,
-  TSelection extends SelectionValue = SelectionValue,
+  TSelection extends EditorSelection = EditorSelection,
 > = {
   /**
    * Read the primary document children without cloning the full serializable
@@ -2041,7 +2037,7 @@ export type EditorCoreStateView<
 export type EditorStateView<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
-> = EditorCoreStateView<V, EditorSelection> &
+> = EditorCoreStateView<V> &
   EditorInstalledReadGroups<V, TPlugins> &
   EditorSelectionCapability<EditorSelection> & {
     /**
@@ -2061,7 +2057,7 @@ export type EditorStateView<
 
 export type EditorCoreUpdateTransaction<
   V extends Value = Value,
-  TSelection extends SelectionValue = SelectionValue,
+  TSelection extends EditorSelection = EditorSelection,
 > = Omit<
   EditorCoreStateView<V, TSelection>,
   | 'marks'
@@ -2100,7 +2096,7 @@ export type EditorCoreUpdateTransaction<
 export type EditorUpdateTransaction<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
-> = EditorCoreUpdateTransaction<V, EditorSelection> & {
+> = EditorCoreUpdateTransaction<V> & {
   /** Dispatch a typed semantic command inside this active update. */
   command: EditorCommandDispatch<BaseEditor<V, TPlugins>>;
   /**
@@ -2118,7 +2114,7 @@ export type EditorUpdateTransaction<
 export type EditorTransactionSpecBuilder<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
-> = Omit<EditorCoreUpdateTransaction<V, EditorSelection>, 'plugins' | 'key'> &
+> = Omit<EditorCoreUpdateTransaction<V>, 'plugins' | 'key'> &
   Readonly<{
     /**
      * Return the key for a node or location in this draft. A node the draft
@@ -2137,7 +2133,7 @@ export type EditorTransactionSpecBuilder<
 export type EditorReadMethods<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
-> = Omit<EditorCoreStateView<V, EditorSelection>, 'key'> &
+> = Omit<EditorCoreStateView<V>, 'key'> &
   EditorInstalledReadGroups<V, TPlugins>;
 
 export type EditorRead<
@@ -2240,7 +2236,7 @@ export type EditorCoreUpdateMethods<
   >;
   selection: EditorDirectMethods<
     Pick<
-      EditorTransactionSelectionApi<EditorSelection>,
+      EditorTransactionSelectionApi,
       'collapse' | 'move' | 'set' | 'setNodes' | 'setPoint'
     >
   >;
@@ -2475,7 +2471,7 @@ export type CreateEditorOptions<
   plugins?: TPlugins;
   /** Stable logical identity for this editor instance. */
   id?: string;
-  initialSelection?: PersistedSelection<EditorSelection>;
+  initialSelection?: PersistedSelection;
   initialValue?: InitialValue<V>;
   /**
    * Receives errors the editor catches so they cannot stop it: throws from

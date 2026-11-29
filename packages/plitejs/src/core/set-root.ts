@@ -6,7 +6,7 @@ import {
   type NodeSelection,
   type Selection,
   SelectionApi,
-  type SelectionValue,
+  type EditorSelection,
   type TextSelection,
 } from '../interfaces/selection';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
@@ -23,7 +23,7 @@ type Settled<T> = T & { readonly [settled]: true };
 
 export type SettledCaret = Readonly<{
   root: string;
-  selection: Settled<SelectionValue> | null;
+  selection: Settled<EditorSelection> | null;
   inSetRoot: boolean;
   /**
    * Counts runs of text selections in one top-level block. A placed write into
@@ -64,13 +64,13 @@ export const NO_CARET: SettledCaret = Object.freeze({
   inSetRoot: false,
 });
 
-const brand = (selection: SelectionValue) =>
-  selection as Settled<SelectionValue>;
+const brand = (selection: EditorSelection) =>
+  selection as Settled<EditorSelection>;
 
 const isSetRoot = (site: SetSite, root: string) =>
   site.schema.isSetRoot(root, site);
 
-const memberOf = (selection: SelectionValue | null): number | null => {
+const memberOf = (selection: EditorSelection | null): number | null => {
   if (!selection) return null;
   if (SelectionApi.isNode(selection)) {
     const slot = selection.paths[0][0];
@@ -104,7 +104,10 @@ const memberEdge = (
   return { offset: edge === 'start' ? 0 : node.text.length, path };
 };
 
-const memberSelection = (root: string, slot: number): Settled<SelectionValue> =>
+const memberSelection = (
+  root: string,
+  slot: number
+): Settled<EditorSelection> =>
   brand(
     SelectionApi.nodes([[slot]], {
       mode: 'block',
@@ -117,7 +120,7 @@ const clampToMember = (
   root: string,
   selection: Range,
   slot: number
-): Settled<SelectionValue> => {
+): Settled<EditorSelection> => {
   const document = valueRootIndex(site.value(), root);
   const start = memberEdge(document, slot, 'start');
   const end = memberEdge(document, slot, 'end');
@@ -139,7 +142,7 @@ const clampToMember = (
   const focus = clamp(selection.focus);
 
   if (anchor === selection.anchor && focus === selection.focus) {
-    return brand(selection as SelectionValue);
+    return brand(selection as EditorSelection);
   }
   const { marks: _marks, ...rest } = selection as Range & {
     marks?: unknown;
@@ -149,14 +152,14 @@ const clampToMember = (
   return brand(
     (RangeApi.isCollapsed(clamped)
       ? { ...selection, anchor, focus }
-      : clamped) as SelectionValue
+      : clamped) as EditorSelection
   );
 };
 
 const keepNodeMember = (
   selection: NodeSelection,
   member: number | null
-): Settled<SelectionValue> => {
+): Settled<EditorSelection> => {
   if (selection.paths.every((path) => path.length === 1)) {
     return brand(selection);
   }
@@ -194,7 +197,7 @@ const settleText = (
   selection: TextSelection,
   member: number | null,
   law: SettleLaw
-): Settled<SelectionValue> => {
+): Settled<EditorSelection> => {
   const anchorSlot = selection.anchor.path[0];
   const focusSlot = selection.focus.path[0];
 
@@ -220,7 +223,7 @@ const settleText = (
 const nextSession = (
   previous: SettledCaret,
   root: string,
-  selection: SelectionValue | null
+  selection: EditorSelection | null
 ) => {
   if (!previous.selection && !selection) return previous.session;
   const sameRun =
@@ -242,7 +245,7 @@ export const settleCaret = (
 ): SettledCaret => {
   const { root } = write;
   const written = write.selection ?? null;
-  const sessionOf = (selection: SelectionValue | null) =>
+  const sessionOf = (selection: EditorSelection | null) =>
     law === 'carry' ? previous.session : nextSession(previous, root, selection);
 
   if (!written) {
