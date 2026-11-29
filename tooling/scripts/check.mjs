@@ -943,6 +943,9 @@ export const steps = [
             !file.startsWith('apps/www/public/r/'))
       ),
     key: [],
+    // Next.js generates apps/www/next-env.d.ts (gitignored), which has no
+    // platejs entrypoint imports and cannot make a pass stale.
+    ignoredReads: ['apps/www/next-env.d.ts'],
   },
   {
     name: 'registry-icons',
