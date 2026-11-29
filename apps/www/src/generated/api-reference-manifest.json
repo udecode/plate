@@ -24,17 +24,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:AffinityEdgeNodes": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "AffinityEdgeNodes",
-          "runtime": false,
-          "signature": "type AffinityEdgeNodes = [NodeEntry<Element$1 | Text$1>, NodeEntry<Element$1 | Text$1>] | [NodeEntry<Element$1 | Text$1>, null] | [null, NodeEntry<Element$1 | Text$1>];",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:AffinityPlugin": {
           "aliases": [],
           "documentation": "",
@@ -42,18 +31,7 @@
           "kind": "const",
           "name": "AffinityPlugin",
           "runtime": true,
-          "signature": "AffinityPlugin: BasePlugin<Readonly<{\n  readonly update: AffinityPluginUpdate;\n  readonly name: \"affinity\";\n  readonly commands: true;\n}>> & Readonly<Record<never, never>>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:AffinityPluginUpdate": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "AffinityPluginUpdate",
-          "runtime": false,
-          "signature": "type AffinityPluginUpdate = {\n  setSelection: TxDeclaredMethod<(edgeNodes: AffinityEdgeNodes, affinity: 'backward' | 'forward') => void>;\n};",
+          "signature": "AffinityPlugin: BasePlugin<Readonly<{\n  readonly name: \"affinity\";\n  readonly commands: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -188,17 +166,6 @@
           "name": "AnchorValue",
           "runtime": false,
           "signature": "type AnchorValue = Path | Point | Range;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:AnyObject": {
-          "aliases": [],
-          "documentation": "Dynamic object whose values are intentionally unchecked. Prefer `UnknownObject` for narrowing.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "AnyObject",
-          "runtime": false,
-          "signature": "type AnyObject = Record<string, any>;",
           "source": null,
           "typeParameters": []
         },
@@ -1125,17 +1092,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:createHotkey": {
-          "aliases": [],
-          "documentation": "Create a platform-aware hotkey checker.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "createHotkey",
-          "runtime": true,
-          "signature": "createHotkey: (key: string) => (event: KeyboardEventLike) => boolean",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:createMarkInputRule": {
           "aliases": [],
           "documentation": "Create an inline mark input rule triggered by closing delimiters.",
@@ -1187,7 +1143,7 @@
           "kind": "type",
           "name": "DebugErrorType",
           "runtime": false,
-          "signature": "type DebugErrorType = (string & {}) | 'DEFAULT' | 'OVERRIDE_MISSING' | 'PLUGIN_DEPENDENCY_MISSING' | 'PLUGIN_MISSING' | 'USE_CREATE_PLUGIN' | 'USE_ELEMENT_CONTEXT';",
+          "signature": "type DebugErrorType = 'DEFAULT' | 'INVALID_PLUGIN' | (string & {});",
           "source": null,
           "typeParameters": []
         },
@@ -1198,7 +1154,7 @@
           "kind": "const",
           "name": "DebugPlugin",
           "runtime": true,
-          "signature": "DebugPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"debug\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly isProduction: boolean;\n    readonly logger: {\n      readonly error?: LogFunction | undefined;\n      readonly info?: LogFunction | undefined;\n      readonly log?: LogFunction | undefined;\n      readonly warn?: LogFunction | undefined;\n    };\n    readonly logLevel: LogLevel;\n    readonly throwErrors: boolean;\n  };\n}> & Readonly<{\n  api: {\n    readonly error: (message: unknown, type?: DebugErrorType, details?: unknown) => void;\n    readonly info: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly log: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly warn: (message: string, type?: DebugErrorType, details?: unknown) => void;\n  };\n}>>",
+          "signature": "DebugPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"debug\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly logger: {\n      readonly error?: LogFunction | undefined;\n      readonly info?: LogFunction | undefined;\n      readonly log?: LogFunction | undefined;\n      readonly warn?: LogFunction | undefined;\n    };\n    readonly logLevel: LogLevel;\n    readonly throwErrors: boolean;\n  };\n}> & Readonly<{\n  api: {\n    readonly error: (message: unknown, type?: DebugErrorType, details?: unknown) => void;\n    readonly info: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly log: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly warn: (message: string, type?: DebugErrorType, details?: unknown) => void;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -1209,7 +1165,7 @@
           "kind": "type",
           "name": "DebugPluginState",
           "runtime": false,
-          "signature": "type DebugPluginState = {\n  isProduction: boolean;\n  logger: Partial<Record<LogLevel, LogFunction>>;\n  logLevel: LogLevel;\n  throwErrors: boolean;\n};",
+          "signature": "type DebugPluginState = {\n  logger: Partial<Record<LogLevel, LogFunction>>;\n  logLevel: LogLevel;\n  throwErrors: boolean;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -1948,7 +1904,7 @@
           "kind": "type",
           "name": "DomPluginState",
           "runtime": false,
-          "signature": "type DomPluginState = {\n  /** Bare DataTransfer subtype for internal fragment payloads. */\n  clipboardFormatKey: string | null;\n  /** Choose the first or last matching change as the scroll target. */\n  scrollMode: ScrollMode;\n  /** Change map; true enables scrolling for that canonical change kind. */\n  scrollChanges: AutoScrollChangesMap;\n  /** Options passed to scrollIntoView. */\n  scrollOptions: ScrollIntoViewOptions;\n};",
+          "signature": "type DomPluginState = {\n  /** Choose the first or last matching change as the scroll target. */\n  scrollMode: ScrollMode;\n  /** Change map; true enables scrolling for that canonical change kind. */\n  scrollChanges: AutoScrollChangesMap;\n  /** Options passed to scrollIntoView. */\n  scrollOptions: ScrollIntoViewOptions;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -4417,39 +4373,6 @@
             "E"
           ]
         },
-        "platejs:ElementStateApi": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ElementStateApi",
-          "runtime": false,
-          "signature": "type ElementStateApi = {\n  isEmpty: (element: Element$1) => boolean;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:ElementStateDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ElementStateDefinition",
-          "runtime": false,
-          "signature": "type ElementStateDefinition = DefinitionOf<typeof ElementStatePlugin>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:ElementStatePlugin": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "ElementStatePlugin",
-          "runtime": true,
-          "signature": "ElementStatePlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"elementState\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  api: {\n    readonly isEmpty: (element: Element$1) => boolean;\n  };\n}>>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:ElementWith": {
           "aliases": [],
           "documentation": "Element narrowed to schema properties contributed by one or more owners.\nThe second generic marks exact authored local IDs known to be present.",
@@ -4585,7 +4508,7 @@
           "kind": "type",
           "name": "GetInjectNodePropsOptions",
           "runtime": false,
-          "signature": "type GetInjectNodePropsOptions = {\n  /** Existing injected attributes passed from the element renderer, including `ref`. */\n  attributes?: GetInjectNodePropsReturnType;\n  /** Existing className. */\n  className?: string;\n  /** Style value or className key. */\n  element?: Element$1;\n  /** Current node path when the node is rendered with path context. */\n  path?: Path;\n  /** Existing style. */\n  style?: AnyObject;\n  /** Style value or className key. */\n  text?: Text$1;\n};",
+          "signature": "type GetInjectNodePropsOptions = {\n  /** Existing injected attributes passed from the element renderer, including `ref`. */\n  attributes?: GetInjectNodePropsReturnType;\n  /** Existing className. */\n  className?: string;\n  /** Style value or className key. */\n  element?: Element$1;\n  /** Current node path when the node is rendered with path context. */\n  path?: Path;\n  /** Existing style. */\n  style?: object;\n  /** Style value or className key. */\n  text?: Text$1;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -4596,7 +4519,7 @@
           "kind": "type",
           "name": "GetInjectNodePropsReturnType",
           "runtime": false,
-          "signature": "type GetInjectNodePropsReturnType = AnyObject & {\n  className?: string;\n  style?: AnyObject;\n};",
+          "signature": "type GetInjectNodePropsReturnType = UnknownObject & {\n  className?: string;\n  style?: object;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -5058,19 +4981,6 @@
             "P extends AnyBasePluginDefinition"
           ]
         },
-        "platejs:InferPluginReadGroups": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InferPluginReadGroups",
-          "runtime": false,
-          "signature": "type InferPluginReadGroups<P extends AnyBasePluginDefinition> = { readonly [TName in P['name']]: InferRead<P>; };",
-          "source": null,
-          "typeParameters": [
-            "P extends AnyBasePluginDefinition"
-          ]
-        },
         "platejs:InferPluginStoreState": {
           "aliases": [],
           "documentation": "",
@@ -5082,19 +4992,6 @@
           "source": null,
           "typeParameters": [
             "P"
-          ]
-        },
-        "platejs:InferPluginUpdateGroups": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InferPluginUpdateGroups",
-          "runtime": false,
-          "signature": "type InferPluginUpdateGroups<P extends AnyBasePluginDefinition> = { readonly [TName in P['name']]: InferUpdate<P>; };",
-          "source": null,
-          "typeParameters": [
-            "P extends AnyBasePluginDefinition"
           ]
         },
         "platejs:InferRead": {
@@ -5169,7 +5066,7 @@
           "kind": "type",
           "name": "InjectNodeProps",
           "runtime": false,
-          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (options: NonNullable<NonNullable<InjectNodeProps>> & BasePluginContext<C> & {\n    nodeProps: GetInjectNodePropsOptions;\n  }) => boolean;\n  transformClassName?: (options: TransformOptions<C>) => string | undefined;\n  transformNodeValue?: (options: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (options: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => AnyObject | undefined;\n  transformStyle?: (options: TransformOptions<C>) => AnyObject;\n};",
+          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (options: NonNullable<NonNullable<InjectNodeProps>> & BasePluginContext<C> & {\n    nodeProps: GetInjectNodePropsOptions;\n  }) => boolean;\n  transformClassName?: (options: TransformOptions<C>) => string | undefined;\n  transformNodeValue?: (options: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (options: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => UnknownObject | undefined;\n  transformStyle?: (options: TransformOptions<C>) => object;\n};",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -5505,39 +5402,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:isNominalPluginDescriptor": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "isNominalPluginDescriptor",
-          "runtime": true,
-          "signature": "isNominalPluginDescriptor: (value: unknown) => value is NominalPluginReference",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:isPluginElementClass": {
-          "aliases": [],
-          "documentation": "Return true when an editor element boundary carries the plugin node class.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "isPluginElementClass",
-          "runtime": true,
-          "signature": "isPluginElementClass: (element: HTMLElement, type: string) => boolean",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:isPluginNodeClass": {
-          "aliases": [],
-          "documentation": "Return true when the element carries the plugin node class.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "isPluginNodeClass",
-          "runtime": true,
-          "signature": "isPluginNodeClass: (element: HTMLElement, type: string) => boolean",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:isUrl": {
           "aliases": [],
           "documentation": "Loosely validate whether a value is a URL string.",
@@ -5611,7 +5475,7 @@
           "kind": "type",
           "name": "LeafStaticProps",
           "runtime": false,
-          "signature": "type LeafStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & StaticRenderLeafProps) => AnyObject | undefined) | AnyObject;",
+          "signature": "type LeafStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -6634,7 +6498,7 @@
           "kind": "type",
           "name": "NodeStaticProps",
           "runtime": false,
-          "signature": "type NodeStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderElementProps & StaticRenderLeafProps) => AnyObject | undefined) | AnyObject;",
+          "signature": "type NodeStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderElementProps & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -7320,19 +7184,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:PluginOwnUpdate": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "PluginOwnUpdate",
-          "runtime": false,
-          "signature": "type PluginOwnUpdate<P extends AnyBasePluginDefinition> = Editor$1<Value, readonly [InstalledPlatePlugin<Value, AnyBasePluginDefinition>]>['update'] & Editor$1<Value, readonly [OwnInstalledPlatePlugin<P>]>['update'];",
-          "source": null,
-          "typeParameters": [
-            "P extends AnyBasePluginDefinition"
-          ]
-        },
         "platejs:PluginPoint": {
           "aliases": [],
           "documentation": "",
@@ -7471,7 +7322,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly elementState: 'elementState';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -9806,7 +9657,7 @@
           "kind": "type",
           "name": "TextStaticProps",
           "runtime": false,
-          "signature": "type TextStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderTextProps) => AnyObject | undefined) | AnyObject;",
+          "signature": "type TextStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderTextProps) => UnknownObject | undefined) | UnknownObject;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -10450,19 +10301,6 @@
           "typeParameters": [
             "TOptions",
             "TNode extends Descendant = Descendant"
-          ]
-        },
-        "platejs:WithRequiredName": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "WithRequiredName",
-          "runtime": false,
-          "signature": "type WithRequiredName<P = {}> = (P extends {\n  name: string;\n} ? P : never) | {\n  name: string;\n};",
-          "source": null,
-          "typeParameters": [
-            "P = {}"
           ]
         },
         "platejs/ai:AIDraftActionResult": {
@@ -12920,6 +12758,17 @@
           "name": "EditorSchemaContractRoot",
           "runtime": false,
           "signature": "type EditorSchemaContractRoot = Readonly<{\n  content: EditorSchemaContractContentProgram;\n  name: string | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:isNominalPluginDescriptor": {
+          "aliases": [],
+          "documentation": "Return true when `value` is a nominal Plate plugin descriptor created by `definePlugin`.",
+          "entrypoint": "platejs/compiler",
+          "kind": "const",
+          "name": "isNominalPluginDescriptor",
+          "runtime": true,
+          "signature": "isNominalPluginDescriptor: (value: unknown) => value is NominalPluginReference",
           "source": null,
           "typeParameters": []
         },
@@ -16844,17 +16693,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:AffinityEdgeNodes": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "AffinityEdgeNodes",
-          "runtime": false,
-          "signature": "type AffinityEdgeNodes = [NodeEntry<Element$1 | Text$1>, NodeEntry<Element$1 | Text$1>] | [NodeEntry<Element$1 | Text$1>, null] | [null, NodeEntry<Element$1 | Text$1>];",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:AffinityPlugin": {
           "aliases": [],
           "documentation": "",
@@ -16862,18 +16700,7 @@
           "kind": "const",
           "name": "AffinityPlugin",
           "runtime": true,
-          "signature": "AffinityPlugin: BasePlugin<Readonly<{\n  readonly update: AffinityPluginUpdate;\n  readonly name: \"affinity\";\n  readonly commands: true;\n}>> & Readonly<Record<never, never>>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:AffinityPluginUpdate": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "AffinityPluginUpdate",
-          "runtime": false,
-          "signature": "type AffinityPluginUpdate = {\n  setSelection: TxDeclaredMethod<(edgeNodes: AffinityEdgeNodes, affinity: 'backward' | 'forward') => void>;\n};",
+          "signature": "AffinityPlugin: BasePlugin<Readonly<{\n  readonly name: \"affinity\";\n  readonly commands: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -17008,17 +16835,6 @@
           "name": "AnchorValue",
           "runtime": false,
           "signature": "type AnchorValue = Path | Point | Range;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:AnyObject": {
-          "aliases": [],
-          "documentation": "Dynamic object whose values are intentionally unchecked. Prefer `UnknownObject` for narrowing.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "AnyObject",
-          "runtime": false,
-          "signature": "type AnyObject = Record<string, any>;",
           "source": null,
           "typeParameters": []
         },
@@ -18081,17 +17897,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:createHotkey": {
-          "aliases": [],
-          "documentation": "Create a platform-aware hotkey checker.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "createHotkey",
-          "runtime": true,
-          "signature": "createHotkey: (key: string) => (event: KeyboardEventLike) => boolean",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:createMarkInputRule": {
           "aliases": [],
           "documentation": "Create an inline mark input rule triggered by closing delimiters.",
@@ -18143,7 +17948,7 @@
           "kind": "type",
           "name": "DebugErrorType",
           "runtime": false,
-          "signature": "type DebugErrorType = (string & {}) | 'DEFAULT' | 'OVERRIDE_MISSING' | 'PLUGIN_DEPENDENCY_MISSING' | 'PLUGIN_MISSING' | 'USE_CREATE_PLUGIN' | 'USE_ELEMENT_CONTEXT';",
+          "signature": "type DebugErrorType = 'DEFAULT' | 'INVALID_PLUGIN' | (string & {});",
           "source": null,
           "typeParameters": []
         },
@@ -18154,7 +17959,7 @@
           "kind": "const",
           "name": "DebugPlugin",
           "runtime": true,
-          "signature": "DebugPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"debug\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly isProduction: boolean;\n    readonly logger: {\n      readonly error?: LogFunction | undefined;\n      readonly info?: LogFunction | undefined;\n      readonly log?: LogFunction | undefined;\n      readonly warn?: LogFunction | undefined;\n    };\n    readonly logLevel: LogLevel;\n    readonly throwErrors: boolean;\n  };\n}> & Readonly<{\n  api: {\n    readonly error: (message: unknown, type?: DebugErrorType, details?: unknown) => void;\n    readonly info: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly log: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly warn: (message: string, type?: DebugErrorType, details?: unknown) => void;\n  };\n}>>",
+          "signature": "DebugPlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"debug\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly logger: {\n      readonly error?: LogFunction | undefined;\n      readonly info?: LogFunction | undefined;\n      readonly log?: LogFunction | undefined;\n      readonly warn?: LogFunction | undefined;\n    };\n    readonly logLevel: LogLevel;\n    readonly throwErrors: boolean;\n  };\n}> & Readonly<{\n  api: {\n    readonly error: (message: unknown, type?: DebugErrorType, details?: unknown) => void;\n    readonly info: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly log: (message: string, type?: DebugErrorType, details?: unknown) => void;\n    readonly warn: (message: string, type?: DebugErrorType, details?: unknown) => void;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -18165,7 +17970,7 @@
           "kind": "type",
           "name": "DebugPluginState",
           "runtime": false,
-          "signature": "type DebugPluginState = {\n  isProduction: boolean;\n  logger: Partial<Record<LogLevel, LogFunction>>;\n  logLevel: LogLevel;\n  throwErrors: boolean;\n};",
+          "signature": "type DebugPluginState = {\n  logger: Partial<Record<LogLevel, LogFunction>>;\n  logLevel: LogLevel;\n  throwErrors: boolean;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -18930,7 +18735,7 @@
           "kind": "type",
           "name": "DomPluginState",
           "runtime": false,
-          "signature": "type DomPluginState = {\n  /** Bare DataTransfer subtype for internal fragment payloads. */\n  clipboardFormatKey: string | null;\n  /** Choose the first or last matching change as the scroll target. */\n  scrollMode: ScrollMode;\n  /** Change map; true enables scrolling for that canonical change kind. */\n  scrollChanges: AutoScrollChangesMap;\n  /** Options passed to scrollIntoView. */\n  scrollOptions: ScrollIntoViewOptions;\n};",
+          "signature": "type DomPluginState = {\n  /** Choose the first or last matching change as the scroll target. */\n  scrollMode: ScrollMode;\n  /** Change map; true enables scrolling for that canonical change kind. */\n  scrollChanges: AutoScrollChangesMap;\n  /** Options passed to scrollIntoView. */\n  scrollOptions: ScrollIntoViewOptions;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -21867,39 +21672,6 @@
             "E"
           ]
         },
-        "platejs/react:ElementStateApi": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ElementStateApi",
-          "runtime": false,
-          "signature": "type ElementStateApi = {\n  isEmpty: (element: Element$1) => boolean;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:ElementStateDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ElementStateDefinition",
-          "runtime": false,
-          "signature": "type ElementStateDefinition = DefinitionOf<typeof ElementStatePlugin>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:ElementStatePlugin": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "ElementStatePlugin",
-          "runtime": true,
-          "signature": "ElementStatePlugin: BasePlugin<Readonly<{}> & Readonly<{\n  name: \"elementState\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  api: {\n    readonly isEmpty: (element: Element$1) => boolean;\n  };\n}>>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:ElementWith": {
           "aliases": [],
           "documentation": "Element narrowed to schema properties contributed by one or more owners.\nThe second generic marks exact authored local IDs known to be present.",
@@ -22197,7 +21969,7 @@
           "kind": "type",
           "name": "GetInjectNodePropsOptions",
           "runtime": false,
-          "signature": "type GetInjectNodePropsOptions = {\n  /** Existing injected attributes passed from the element renderer, including `ref`. */\n  attributes?: GetInjectNodePropsReturnType;\n  /** Existing className. */\n  className?: string;\n  /** Style value or className key. */\n  element?: Element$1;\n  /** Current node path when the node is rendered with path context. */\n  path?: Path;\n  /** Existing style. */\n  style?: AnyObject;\n  /** Style value or className key. */\n  text?: Text$1;\n};",
+          "signature": "type GetInjectNodePropsOptions = {\n  /** Existing injected attributes passed from the element renderer, including `ref`. */\n  attributes?: GetInjectNodePropsReturnType;\n  /** Existing className. */\n  className?: string;\n  /** Style value or className key. */\n  element?: Element$1;\n  /** Current node path when the node is rendered with path context. */\n  path?: Path;\n  /** Existing style. */\n  style?: object;\n  /** Style value or className key. */\n  text?: Text$1;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -22208,7 +21980,7 @@
           "kind": "type",
           "name": "GetInjectNodePropsReturnType",
           "runtime": false,
-          "signature": "type GetInjectNodePropsReturnType = AnyObject & {\n  className?: string;\n  style?: AnyObject;\n};",
+          "signature": "type GetInjectNodePropsReturnType = UnknownObject & {\n  className?: string;\n  style?: object;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -22714,19 +22486,6 @@
             "P extends AnyBasePluginDefinition"
           ]
         },
-        "platejs/react:InferPluginReadGroups": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InferPluginReadGroups",
-          "runtime": false,
-          "signature": "type InferPluginReadGroups<P extends AnyBasePluginDefinition> = { readonly [TName in P['name']]: InferRead<P>; };",
-          "source": null,
-          "typeParameters": [
-            "P extends AnyBasePluginDefinition"
-          ]
-        },
         "platejs/react:InferPluginStoreState": {
           "aliases": [],
           "documentation": "",
@@ -22738,19 +22497,6 @@
           "source": null,
           "typeParameters": [
             "P"
-          ]
-        },
-        "platejs/react:InferPluginUpdateGroups": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InferPluginUpdateGroups",
-          "runtime": false,
-          "signature": "type InferPluginUpdateGroups<P extends AnyBasePluginDefinition> = { readonly [TName in P['name']]: InferUpdate<P>; };",
-          "source": null,
-          "typeParameters": [
-            "P extends AnyBasePluginDefinition"
           ]
         },
         "platejs/react:InferRead": {
@@ -22825,7 +22571,7 @@
           "kind": "type",
           "name": "InjectNodeProps",
           "runtime": false,
-          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (context: NonNullable<InjectNodeProps<C>> & PluginContext<C> & {\n    nodeProps: GetInjectNodePropsOptions;\n  }) => boolean;\n  transformClassName?: (context: TransformOptions<C>) => string | undefined;\n  transformNodeValue?: (context: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (context: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => AnyObject | undefined;\n  transformStyle?: (context: TransformOptions<C>) => CSSStyleDeclaration;\n};",
+          "signature": "type InjectNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = BaseInjectProps & {\n  query?: (context: NonNullable<InjectNodeProps<C>> & PluginContext<C> & {\n    nodeProps: GetInjectNodePropsOptions;\n  }) => boolean;\n  transformClassName?: (context: TransformOptions<C>) => string | undefined;\n  transformNodeValue?: (context: TransformOptions<C>) => unknown;\n  /** Pure render transform. React hooks are not supported. */\n  transformProps?: (context: TransformOptions<C> & {\n    props: GetInjectNodePropsReturnType;\n  }) => UnknownObject | undefined;\n  transformStyle?: (context: TransformOptions<C>) => React$1.CSSProperties;\n};",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -23172,39 +22918,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:isNominalPluginDescriptor": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "isNominalPluginDescriptor",
-          "runtime": true,
-          "signature": "isNominalPluginDescriptor: (value: unknown) => value is NominalPluginReference",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:isPluginElementClass": {
-          "aliases": [],
-          "documentation": "Return true when an editor element boundary carries the plugin node class.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "isPluginElementClass",
-          "runtime": true,
-          "signature": "isPluginElementClass: (element: HTMLElement, type: string) => boolean",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:isPluginNodeClass": {
-          "aliases": [],
-          "documentation": "Return true when the element carries the plugin node class.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "isPluginNodeClass",
-          "runtime": true,
-          "signature": "isPluginNodeClass: (element: HTMLElement, type: string) => boolean",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:isUrl": {
           "aliases": [],
           "documentation": "Loosely validate whether a value is a URL string.",
@@ -23313,7 +23026,7 @@
           "kind": "type",
           "name": "LeafStaticProps",
           "runtime": false,
-          "signature": "type LeafStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & StaticRenderLeafProps) => AnyObject | undefined) | AnyObject;",
+          "signature": "type LeafStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -23916,7 +23629,7 @@
           "kind": "const",
           "name": "NavigationFeedbackPlugin",
           "runtime": true,
-          "signature": "NavigationFeedbackPlugin: Plugin<Readonly<{\n  readonly name: \"navigation\";\n  readonly initialState: {\n    readonly duration: number;\n  };\n  readonly api: {\n    /** Flash one live element in this mounted view without changing the document or selection. */\n    flashTarget: ({ key, attributes, duration }: NavigationFlashTargetOptions) => boolean;\n    /** Clear this mounted view's feedback, returning whether a target was active. */\n    clear: () => boolean;\n  };\n  readonly dependencies: readonly [PluginReference$1<\"dom\"> & PluginDependency<Readonly<{\n    name: \"dom\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", AutoScrollApi & DOMApi & {\n    clipboard: DOMClipboardApi;\n  }>> & Readonly<Record<\"update\", DomPluginUpdate>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly activate: true;\n    readonly on: true;\n    readonly initialState: {\n      readonly clipboardFormatKey: string | null;\n      readonly scrollMode: ScrollMode;\n      readonly scrollChanges: {\n        readonly properties?: boolean | undefined;\n        readonly structure?: boolean | undefined;\n        readonly text?: boolean | undefined;\n      };\n      readonly scrollOptions: boolean | {\n        readonly behavior?: ScrollBehavior;\n        readonly block?: ScrollLogicalPosition;\n        readonly boundary?: Element | ((parent: Element) => boolean) | null;\n        readonly inline?: ScrollLogicalPosition;\n        readonly scrollMargin?: ScrollMargin;\n        readonly scrollMode?: 'always' | 'if-needed';\n        readonly skipOverflowHiddenElements?: boolean;\n      };\n    };\n    readonly update: DomPluginUpdate;\n    readonly name: \"dom\";\n    readonly api: AutoScrollApi & DOMApi & {\n      clipboard: DOMClipboardApi;\n    };\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly render: true;\n}>>",
+          "signature": "NavigationFeedbackPlugin: Plugin<Readonly<{\n  readonly name: \"navigation\";\n  readonly initialState: {\n    readonly duration: number;\n  };\n  readonly api: {\n    /** Flash one live element in this mounted view without changing the document or selection. */\n    flashTarget: ({ key, attributes, duration }: NavigationFlashTargetOptions) => boolean;\n    /** Clear this mounted view's feedback, returning whether a target was active. */\n    clear: () => boolean;\n  };\n  readonly dependencies: readonly [PluginReference$1<\"dom\"> & PluginDependency<Readonly<{\n    name: \"dom\";\n  }> & Readonly<{\n    __pluginWritableProperties: never;\n  }> & Readonly<Record<\"api\", AutoScrollApi & DOMApi & {\n    clipboard: DOMClipboardApi;\n  }>> & Readonly<Record<\"update\", DomPluginUpdate>> & Readonly<Record<never, never>>> & Pick<BasePlugin<Readonly<{\n    readonly activate: true;\n    readonly on: true;\n    readonly initialState: {\n      readonly scrollMode: ScrollMode;\n      readonly scrollChanges: {\n        readonly properties?: boolean | undefined;\n        readonly structure?: boolean | undefined;\n        readonly text?: boolean | undefined;\n      };\n      readonly scrollOptions: boolean | {\n        readonly behavior?: ScrollBehavior;\n        readonly block?: ScrollLogicalPosition;\n        readonly boundary?: Element | ((parent: Element) => boolean) | null;\n        readonly inline?: ScrollLogicalPosition;\n        readonly scrollMargin?: ScrollMargin;\n        readonly scrollMode?: 'always' | 'if-needed';\n        readonly skipOverflowHiddenElements?: boolean;\n      };\n    };\n    readonly update: DomPluginUpdate;\n    readonly name: \"dom\";\n    readonly api: AutoScrollApi & DOMApi & {\n      clipboard: DOMClipboardApi;\n    };\n  }>> & Readonly<Record<never, never>>, \"~schema.plugins\">];\n  readonly render: true;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -23982,7 +23695,7 @@
           "kind": "type",
           "name": "NodeAttributes",
           "runtime": false,
-          "signature": "type NodeAttributes<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: EditorNodeProps<C> & RenderElementProps<ElementWith<C>> & RenderLeafProps<Text, Text>) => AnyObject | undefined) | AnyObject;",
+          "signature": "type NodeAttributes<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: EditorNodeProps<C> & RenderElementProps<ElementWith<C>> & RenderLeafProps<Text, Text>) => UnknownObject | undefined) | UnknownObject;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -24459,7 +24172,7 @@
           "kind": "type",
           "name": "NodeStaticProps",
           "runtime": false,
-          "signature": "type NodeStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderElementProps & StaticRenderLeafProps) => AnyObject | undefined) | AnyObject;",
+          "signature": "type NodeStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderElementProps & StaticRenderLeafProps) => UnknownObject | undefined) | UnknownObject;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -25243,19 +24956,6 @@
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
         },
-        "platejs/react:PluginOwnUpdate": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "PluginOwnUpdate",
-          "runtime": false,
-          "signature": "type PluginOwnUpdate<P extends AnyBasePluginDefinition> = Editor$1<Value, readonly [InstalledPlatePlugin<Value, AnyBasePluginDefinition>]>['update'] & Editor$1<Value, readonly [OwnInstalledPlatePlugin<P>]>['update'];",
-          "source": null,
-          "typeParameters": [
-            "P extends AnyBasePluginDefinition"
-          ]
-        },
         "platejs/react:PluginPoint": {
           "aliases": [],
           "documentation": "",
@@ -25391,7 +25091,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly elementState: 'elementState';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -28025,7 +27725,7 @@
           "kind": "type",
           "name": "TextStaticProps",
           "runtime": false,
-          "signature": "type TextStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderTextProps) => AnyObject | undefined) | AnyObject;",
+          "signature": "type TextStaticProps<C extends AnyBasePluginDefinition = BasePluginDefinition> = ((props: BaseRenderNodeProps<C> & RenderTextProps) => UnknownObject | undefined) | UnknownObject;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -29272,19 +28972,6 @@
           "typeParameters": [
             "TOptions",
             "TNode extends Descendant = Descendant"
-          ]
-        },
-        "platejs/react:WithRequiredName": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "WithRequiredName",
-          "runtime": false,
-          "signature": "type WithRequiredName<P = {}> = (P extends {\n  name: string;\n} ? P : never) | {\n  name: string;\n};",
-          "source": null,
-          "typeParameters": [
-            "P = {}"
           ]
         },
         "platejs/react:WrapContentProps": {

@@ -1614,7 +1614,8 @@ function verifyIsolatedPackedConsumer({
           "import { equal as runtimeEqual } from 'node:assert/strict';",
           ...(runtimeProofs.includes('plate-plugin')
             ? [
-                "import { createEditor as createPlateProofEditor, isNominalPluginDescriptor as isPlateProofPlugin } from 'platejs';",
+                "import { createEditor as createPlateProofEditor } from 'platejs';",
+                "import { isNominalPluginDescriptor as isPlateProofPlugin } from 'platejs/compiler';",
               ]
             : []),
           "runtimeEqual(typeof globalThis.document, 'undefined');",

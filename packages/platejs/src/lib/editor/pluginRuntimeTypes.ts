@@ -2985,21 +2985,6 @@ type PluginReadStateForInstalledDefinitions<D> = PluginEditorStateView<
 export type PluginReadState<P extends AnyBasePluginDefinition> =
   PluginReadStateForInstalledDefinitions<InstalledRuntimePluginDefinitions<P>>;
 
-type OwnInstalledPlatePlugin<P> = {
-  name: 'installed-plugins';
-} & RuntimePluginTypeProvider<
-  RuntimePluginCapabilities<{
-    update: Materialize<
-      MergeObjectIntersection<
-        InferUpdateGroup<
-          OwnInferencePluginDefinition<P>,
-          InstalledPluginDefinition<P>
-        >
-      >
-    >;
-  }>
->;
-
 /** Read methods exposed directly by one plugin portal. */
 export type PluginReadCapability<P extends AnyBasePluginDefinition> =
   PluginRead<Extract<OwnInferencePluginDefinition<P>, AnyBasePluginDefinition>>;
@@ -3047,13 +3032,6 @@ export type PluginDirectUpdate<
   P extends AnyBasePluginDefinition,
   S = P,
 > = EditorDirectUpdate<PluginUpdateMethods<P, S>>;
-
-export type PluginOwnUpdate<P extends AnyBasePluginDefinition> =
-  RuntimeBaseEditor<
-    Value,
-    readonly [InstalledPlatePlugin<Value, AnyBasePluginDefinition>]
-  >['update'] &
-    RuntimeBaseEditor<Value, readonly [OwnInstalledPlatePlugin<P>]>['update'];
 
 /**
  * Editor projection for definitions already lowered by `InferPlugins`.

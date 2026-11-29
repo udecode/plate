@@ -10,6 +10,7 @@ import {
   type AnyBasePluginPortal,
   type Editor,
   type GetInjectNodePropsOptions,
+  type GetInjectNodePropsReturnType,
   getPluginNodeClass,
 } from '../../lib';
 import type {
@@ -18,20 +19,20 @@ import type {
 } from '../../lib/plugin/BasePlugin';
 import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import type { BasePluginDefinition } from '../../lib/plugin/PluginDefinition';
-import type { AnyObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/AnyObject';
 
 type RenderNodeProps<C extends BasePluginDefinition = BasePluginDefinition> =
   (0 extends 1 & C ? AnyBasePluginContext : BasePluginContext<C>) & {
-    attributes?: AnyObject;
+    attributes?: GetInjectNodePropsReturnType;
     className?: string;
-    nodeProps?: AnyObject;
+    nodeProps?: UnknownObject;
     style?: React.CSSProperties;
   };
 
 type StaticNodePropsInput = Partial<RenderNodeProps> &
   GetInjectNodePropsOptions &
   Record<string, unknown> & {
-    attributes?: AnyObject;
+    attributes?: GetInjectNodePropsReturnType;
     children: React.ReactNode;
     className?: string;
     style?: React.CSSProperties;
@@ -48,7 +49,7 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
   /** Pre-computed path to avoid expensive node path lookup */
   path?: Path;
   plugin?: AnyBasePluginPortal | AnyPluginBase;
-}): TProps & { attributes: AnyObject } & (
+}): TProps & { attributes: GetInjectNodePropsReturnType } & (
     | RenderNodeProps<any>
     | { api: Editor['api']; editor: Editor }
   ) => {

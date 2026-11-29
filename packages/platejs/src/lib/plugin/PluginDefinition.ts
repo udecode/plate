@@ -27,7 +27,7 @@ import type {
   RuntimePluginDependencyReferenceFor,
   RuntimePluginInstalledCapabilitiesOf,
 } from '../../facade';
-import type { AnyObject } from '../types/AnyObject';
+import type { UnknownObject } from '../types/AnyObject';
 import type { Nullable } from '../types/Nullable';
 import type {
   InferPluginAdditionalSchemaPropertyHandles,
@@ -729,15 +729,15 @@ export type GetInjectNodePropsOptions = {
   path?: Path;
 
   /** Existing style. */
-  style?: AnyObject;
+  style?: object;
 
   /** Style value or className key. */
   text?: Text;
 };
 
-export type GetInjectNodePropsReturnType = AnyObject & {
+export type GetInjectNodePropsReturnType = UnknownObject & {
   className?: string;
-  style?: AnyObject;
+  style?: object;
 };
 
 export type InferName<P> = P extends { name: infer N } ? N : never;
@@ -995,14 +995,6 @@ export type PluginViewStoreOf<
   ): PluginViewStoreReader<C>;
 };
 
-export type InferPluginReadGroups<P extends AnyBasePluginDefinition> = {
-  readonly [TName in P['name']]: InferRead<P>;
-};
-
-export type InferPluginUpdateGroups<P extends AnyBasePluginDefinition> = {
-  readonly [TName in P['name']]: InferUpdate<P>;
-};
-
 export type InferOwnRead<P extends AnyBasePluginDefinition> = InferRead<P>;
 
 export type InferOwnUpdate<P extends AnyBasePluginDefinition> = InferUpdate<P>;
@@ -1027,7 +1019,3 @@ export type WithAnyName<
     : string extends C['name']
       ? C
       : Omit<C, 'name'> & { name: string };
-
-export type WithRequiredName<P = {}> =
-  | (P extends { name: string } ? P : never)
-  | { name: string };

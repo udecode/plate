@@ -465,41 +465,6 @@ editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
 `string`，而游离输入（`ElementIn`、`InitialValue`）与元素守卫
 （`ElementApi.isElement`）保持 `id` 为可选。
 
-### `ElementStatePlugin`
-
-在 Plate 之上扩展 Plate 编辑器行为。
-
-`ElementStatePlugin` 提供
-`editor.plugin(ElementStatePlugin).api.isEmpty(element)`。它检查元素自身的属性状态，而不是文本内容。默认只忽略
-`type`、核心保留的元素 `id` 和通过 `role: "metadata"`
-声明的已编译元素属性；任何其他属性都表示该元素带有状态。
-
-```tsx
-const elementState = editor.plugin(ElementStatePlugin);
-
-elementState.api.isEmpty({
-  children: [{ text: "" }],
-  type: "paragraph",
-}); // true
-
-elementState.api.isEmpty({
-  children: [{ text: "" }],
-  listType: "bulleted",
-  type: "paragraph",
-}); // false
-
-const CustomMetadataPlugin = definePlugin("customMetadata", {
-  schema: {
-    properties: {
-      customId: schema.elementProperty(property.string(), {
-        role: "metadata",
-        target: target.group("block"),
-      }),
-    },
-  },
-});
-```
-
 ### DOM 操作
 
 使用 `editor.api.dom` 进行 DOM 查询、焦点和剪贴板插入操作，使用 `editor.update.dom`

@@ -60,7 +60,6 @@ export type {
   BlockInsertOptions,
   BlockUpsertOptions,
   NodeInsertOptions,
-  PluginOwnUpdate,
   PluginReadState,
   PluginState,
   PluginTransaction,
@@ -134,9 +133,7 @@ export type {
   InferOwnApi,
   InferOwnRead,
   InferOwnUpdate,
-  InferPluginReadGroups,
   InferPluginStoreState,
-  InferPluginUpdateGroups,
   InferRead,
   InferSelectors,
   InferTargetPlugins,
@@ -164,7 +161,6 @@ export type {
   StructuralRuleEditor,
   StructuralRuleContext,
   WithAnyName,
-  WithRequiredName,
 } from './lib/plugin/PluginDefinition';
 export { definePlugin } from './lib/plugin/definePlugin';
 export * from './lib/plugins/HistoryPlugin';
@@ -186,17 +182,13 @@ export type {
   ScrollIntoViewTarget,
   ScrollMode,
 } from './lib/plugins/dom/DOMPlugin';
-export * from './lib/plugins/element-state/index';
 export { HtmlPlugin } from './lib/plugins/html/HtmlPlugin';
 export * from './lib/plugins/input-rules/index';
 export * from './lib/plugins/paragraph/index';
 export type {
-  AnyObject,
   ElementContentRootSlot,
   Nullable,
   UnknownObject,
 } from './lib/types/index';
 export * from './lib/utils/index';
 export * from './utils/index';
-
-export { isNominalPluginDescriptor } from './internal/utils/mergePlugins';

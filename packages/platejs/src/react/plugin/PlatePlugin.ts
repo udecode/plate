@@ -82,7 +82,7 @@ import type {
   InferPluginSchema,
   InferPluginSchemaContribution,
 } from '../../lib/plugin/pluginSchemaModel.internal';
-import type { AnyObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/AnyObject';
 import type { Nullable } from '../../lib/types/Nullable';
 import type { EditorNodeProps } from '../components';
 import type {
@@ -324,15 +324,15 @@ export type InjectNodeProps<
     context: TransformOptions<C> & {
       props: GetInjectNodePropsReturnType;
     }
-  ) => AnyObject | undefined;
-  transformStyle?: (context: TransformOptions<C>) => CSSStyleDeclaration;
+  ) => UnknownObject | undefined;
+  transformStyle?: (context: TransformOptions<C>) => React.CSSProperties;
 };
 
 type MarkNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> =
   | ((
       props: EditorNodeProps<C> & RenderLeafProps<Text, Text>
-    ) => AnyObject | undefined)
-  | AnyObject;
+    ) => UnknownObject | undefined)
+  | UnknownObject;
 
 /** Static attributes or a pure per-node callback. React hooks are not supported. */
 export type NodeAttributes<
@@ -342,8 +342,8 @@ export type NodeAttributes<
       props: EditorNodeProps<C> &
         RenderElementProps<ElementWith<C>> &
         RenderLeafProps<Text, Text>
-    ) => AnyObject | undefined)
-  | AnyObject;
+    ) => UnknownObject | undefined)
+  | UnknownObject;
 
 export type UseViewElementAttributes<
   C extends AnyBasePluginDefinition = BasePluginDefinition,

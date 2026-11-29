@@ -1,5 +1,8 @@
-import type { GetInjectNodePropsOptions } from '../../lib/plugin';
-import type { AnyObject } from '../../lib/types/AnyObject';
+import type {
+  GetInjectNodePropsOptions,
+  GetInjectNodePropsReturnType,
+} from '../../lib/plugin';
+import type { UnknownObject } from '../../lib/types/AnyObject';
 
 type RenderAttributesPlugin = {
   render: {
@@ -9,7 +12,7 @@ type RenderAttributesPlugin = {
 
 export const getPluginRenderAttributes = <
   TProps extends GetInjectNodePropsOptions & {
-    attributes?: AnyObject;
+    attributes?: GetInjectNodePropsReturnType;
     children: any;
   },
 >({
@@ -18,16 +21,21 @@ export const getPluginRenderAttributes = <
 }: {
   props: TProps;
   plugin?: RenderAttributesPlugin;
-}): TProps & { attributes: AnyObject } => {
-  const newProps = { ...props, attributes: { ...props.attributes } };
+}): TProps & { attributes: GetInjectNodePropsReturnType } => {
+  const newProps = {
+    ...props,
+    attributes: { ...props.attributes } as GetInjectNodePropsReturnType,
+  };
 
   if (plugin?.render.attributes) {
     const attributes =
       (typeof plugin.render.attributes === 'function'
         ? (
-            plugin.render.attributes as (props: TProps) => AnyObject | undefined
+            plugin.render.attributes as (
+              props: TProps
+            ) => UnknownObject | undefined
           )(newProps)
-        : (plugin.render.attributes as AnyObject)) ?? {};
+        : (plugin.render.attributes as UnknownObject)) ?? {};
 
     newProps.attributes = {
       ...newProps.attributes,

@@ -25,7 +25,6 @@ export {
   TextApi,
   transfer,
   txLocate,
-  txSelection,
 } from 'plitejs';
 export type {
   Anchor,
@@ -250,7 +249,6 @@ export type { AuthoredProjectionDiagnostic } from 'plitejs';
 export {
   canPlaceBlocksAtPath,
   landNodePropertiesAt,
-  placeElementAt,
   vetoesWrite,
   containsCompleteEditorSchema,
   claimsHistoryReplay,

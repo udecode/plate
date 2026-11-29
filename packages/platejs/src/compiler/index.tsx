@@ -12,4 +12,5 @@ export {
 } from 'plitejs/compiler';
 
 export { compileEditor, type EditorCompilation } from './compileEditor';
+export { isNominalPluginDescriptor } from '../internal/utils/mergePlugins';
 export type { EditorPropertyTypes } from '../lib/editor/pluginRuntimeTypes';

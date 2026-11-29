@@ -15,10 +15,7 @@ import {
   type RuntimePluginsFromTuple,
 } from '../../lib/editor/withPlite';
 import type { Editor } from './Editor';
-import {
-  getPlateCorePlugins,
-  ReactDOMPlugin,
-} from './getPlateCorePlugins.internal';
+import { getPlateCorePlugins } from './getPlateCorePlugins.internal';
 
 /** @internal */
 export type PlateReactEditorResult<
@@ -214,18 +211,13 @@ const createPlateEditor = (
         REACT_EDITOR_OPTION_KEYS
       );
   const corePlugins = getPlateCorePlugins();
-  const basePlugins =
-    clipboardFormatKey === undefined
-      ? corePlugins
-      : [
-          ...corePlugins,
-          ReactDOMPlugin.configure({
-            initialState: { clipboardFormatKey },
-          }),
-        ];
 
   return buildEditor(
-    { ...rest, plugins: [...basePlugins, ...plugins] },
+    {
+      ...rest,
+      clipboardFormatKey,
+      plugins: [...corePlugins, ...plugins],
+    },
     dormant
   );
 };

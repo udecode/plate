@@ -3,7 +3,6 @@ import type { DefinitionOf } from '../plugin';
 import { AffinityPlugin } from './affinity';
 import { DebugPlugin } from './debug';
 import { DOMPlugin } from './dom';
-import { ElementStatePlugin } from './element-state';
 import { HistoryPlugin } from './HistoryPlugin';
 import { HtmlPlugin } from './html';
 import { InputRulesPlugin } from './input-rules/InputRulesPlugin';
@@ -12,7 +11,6 @@ import { TransferPlugin } from './TransferPlugin';
 
 export type CorePlugins = readonly [
   typeof DebugPlugin,
-  typeof ElementStatePlugin,
   typeof DOMPlugin,
   typeof HistoryPlugin,
   typeof TransferPlugin,
@@ -25,7 +23,6 @@ export type CorePlugins = readonly [
 
 export const getCorePlugins = (): CorePlugins => [
   DebugPlugin,
-  ElementStatePlugin,
   DOMPlugin,
   HistoryPlugin,
   TransferPlugin,

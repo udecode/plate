@@ -8,10 +8,8 @@ import type {
   HistoryStateApi,
   HistoryTxApi,
 } from '../../history/plite-history.internal';
-import type { AffinityPluginUpdate } from '../plugins/affinity/AffinityPlugin';
 import type { DebugApi } from '../plugins/debug/DebugPlugin';
 import type { DomApi, DomPluginUpdate } from '../plugins/dom/DOMPlugin';
-import type { ElementStateApi } from '../plugins/element-state/ElementStatePlugin';
 import type { HtmlApi } from '../plugins/html/htmlTypes';
 
 /**
@@ -19,10 +17,7 @@ import type { HtmlApi } from '../plugins/html/htmlTypes';
  * editor. Public plugin definitions remain inferred from their descriptors.
  */
 export type CoreEditorCapabilityDefinition =
-  | Readonly<{
-      name: 'affinity';
-      update: AffinityPluginUpdate;
-    }>
+  | Readonly<{ name: 'affinity' }>
   | Readonly<{
       api: DebugApi;
       name: 'debug';
@@ -31,10 +26,6 @@ export type CoreEditorCapabilityDefinition =
       api: DomApi;
       name: 'dom';
       update: DomPluginUpdate;
-    }>
-  | Readonly<{
-      api: ElementStateApi;
-      name: 'elementState';
     }>
   | Readonly<{
       api: HistoryApi;
@@ -58,7 +49,6 @@ export type CoreEditorCapabilityDefinition =
 export type CoreEditorApi<V extends Value = Value> = Readonly<{
   debug: DebugApi;
   dom: DomApi;
-  elementState: ElementStateApi;
   history: HistoryApi;
   html: HtmlApi<V>;
   transfer: TransferApi;
@@ -70,13 +60,11 @@ export type CoreEditorRead = Readonly<{
 }>;
 
 export type CoreEditorTransaction = Readonly<{
-  affinity: AffinityPluginUpdate;
   dom: DomPluginUpdate;
   history: HistoryTxApi & HistoryStateApi;
 }>;
 
 export type CoreEditorUpdate = Readonly<{
-  affinity: AffinityPluginUpdate;
   dom: DomPluginUpdate;
   history: HistoryTxApi;
 }>;

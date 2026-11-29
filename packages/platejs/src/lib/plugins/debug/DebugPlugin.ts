@@ -1,14 +1,7 @@
 import { definePlugin } from '../../plugin/definePlugin';
 import type { DefinitionOf } from '../../plugin/PluginDefinition';
 
-export type DebugErrorType =
-  | (string & {})
-  | 'DEFAULT'
-  | 'OVERRIDE_MISSING'
-  | 'PLUGIN_DEPENDENCY_MISSING'
-  | 'PLUGIN_MISSING'
-  | 'USE_CREATE_PLUGIN'
-  | 'USE_ELEMENT_CONTEXT';
+export type DebugErrorType = 'DEFAULT' | 'INVALID_PLUGIN' | (string & {});
 
 export type LogLevel = 'error' | 'info' | 'log' | 'warn';
 
@@ -26,14 +19,12 @@ export type DebugApi = {
 };
 
 export type DebugPluginState = {
-  isProduction: boolean;
   logger: Partial<Record<LogLevel, LogFunction>>;
   logLevel: LogLevel;
   throwErrors: boolean;
 };
 
 const initialState: DebugPluginState = {
-  isProduction: process.env.NODE_ENV === 'production',
   logger: {
     error: (message, type, details) => {
       console.error(`${type ? `[${type}] ` : ''}${message}`, details);
@@ -48,7 +39,7 @@ const initialState: DebugPluginState = {
       console.warn(`${type ? `[${type}] ` : ''}${message}`, details);
     },
   },
-  logLevel: process.env.NODE_ENV === 'production' ? 'error' : 'log',
+  logLevel: 'error',
   throwErrors: true,
 };
 
@@ -72,11 +63,8 @@ export const DebugPlugin = definePlugin('debug', {
       type?: DebugErrorType,
       details?: unknown
     ) => {
-      if (process.env.NODE_ENV === 'production') return;
-
       const state = store.get();
 
-      if (state.isProduction && level === 'log') return;
       if (logLevels.indexOf(level) <= logLevels.indexOf(state.logLevel)) {
         if (level === 'error' && state.throwErrors) {
           throw new EditorError(message, type);

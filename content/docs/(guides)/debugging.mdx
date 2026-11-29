@@ -45,8 +45,7 @@ const editor = createEditor({
 
 Seed the `DebugPlugin` store with these fields:
 
-- `isProduction`: Set to `true` to disable logging in production environments.
-- `logLevel`: Set the minimum log level (`'error'`, `'warn'`, `'info'`, or `'log'`).
+- `logLevel`: Set the minimum log level (`'error'`, `'warn'`, `'info'`, or `'log'`; default: `'error'`).
 - `logger`: Provide custom logging functions for each log level.
 - `throwErrors`: Set to `true` to throw errors instead of logging them (default: `true`).
 
@@ -57,7 +56,6 @@ const editor = createEditor({
   plugins: [
     DebugPlugin.configure({
       initialState: {
-        isProduction: process.env.NODE_ENV === 'production',
         logLevel: 'info',
         logger: {
           error: (message, type, details) => {
@@ -93,7 +91,7 @@ To log errors instead of throwing them, set `throwErrors` to `false` in the conf
 ### Best practices
 
 1. Use appropriate log levels for different types of messages.
-2. In production, set `isProduction` to `true` to disable non-essential logging.
+2. Keep `logLevel: 'error'` in production to suppress non-error logging.
 3. Use custom loggers to integrate with your preferred logging service.
 4. Include relevant details when logging to make debugging easier.
 5. Use error types to categorize and handle different error scenarios.

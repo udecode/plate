@@ -1,9 +1,8 @@
 import React from 'react';
 
-import type { Element, NodeKey, Path } from '../../facade';
+import { type Element, NodeApi, type NodeKey, type Path } from '../../facade';
 import { getCompiledPlatePlugin } from '../../internal/plugin/compilePlateModel';
 import type { DefinitionOf } from '../../lib/plugin/PluginDefinition';
-import { ElementStatePlugin } from '../../lib/plugins/element-state/ElementStatePlugin';
 import { PLUGINS } from '../../utils';
 import type { Editor } from '../editor/Editor';
 import { PlateEditorPlaceholderContext } from '../internal/plate-context';
@@ -31,6 +30,22 @@ type BlockPlaceholderTarget = Readonly<{
   nodeKey: NodeKey;
   placeholder: string;
 }>;
+
+const isElementStateEmpty = (editor: Editor, element: Element) =>
+  !NodeApi.hasProps(element, {
+    ignore: (key) => {
+      if (key === 'type') return true;
+      if (typeof element.type !== 'string') return false;
+
+      return (
+        editor.read.schema.property({
+          key,
+          placement: 'element',
+          type: element.type,
+        })?.role === 'metadata'
+      );
+    },
+  });
 
 const getBlockPlaceholderTarget = (
   editor: Editor,
@@ -66,8 +81,7 @@ const getBlockPlaceholderTarget = (
   const isEditorPlaceholderState =
     children.length === 1 &&
     viewEditor.read.nodes.isEmpty(firstNode) &&
-    (view.hasEditorPlaceholder ||
-      editor.plugin(ElementStatePlugin).api.isEmpty(firstNode));
+    (view.hasEditorPlaceholder || isElementStateEmpty(editor, firstNode));
   const placeholderPlugin = Object.keys(state.placeholders).find((name) => {
     const descriptor = getCompiledPlatePlugin(editor, name);
     const pluginSchema = descriptor

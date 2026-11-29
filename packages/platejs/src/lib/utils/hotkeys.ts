@@ -59,9 +59,7 @@ const WINDOWS_HOTKEYS: Record<string, HotkeySpec> = {
   redo: ['ctrl+y', 'ctrl+shift+z'],
 };
 
-/** Create a platform-aware hotkey checker. */
-
-export const createHotkey = (key: string) => {
+const createHotkey = (key: string) => {
   const generic = HOTKEYS[key];
   const apple = APPLE_HOTKEYS[key];
   const windows = WINDOWS_HOTKEYS[key];

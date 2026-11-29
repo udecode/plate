@@ -19,7 +19,6 @@ export const PLUGINS = {
   debug: 'debug',
   dnd: 'dnd',
   dom: 'dom',
-  elementState: 'elementState',
   equation: 'equation',
   excalidraw: 'excalidraw',
   exitBreak: 'exitBreak',

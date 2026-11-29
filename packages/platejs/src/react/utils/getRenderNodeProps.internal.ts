@@ -7,9 +7,10 @@ import { pipeInjectNodeProps } from '../../internal/plugin/pipeInjectNodeProps';
 import {
   type AnyBasePlugin,
   type GetInjectNodePropsOptions,
+  type GetInjectNodePropsReturnType,
   getPluginNodeClass,
 } from '../../lib';
-import type { AnyObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/AnyObject';
 import type { Editor } from '../editor';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
@@ -19,13 +20,13 @@ import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
  * node type.
  */
 type RenderNodePropsInput = GetInjectNodePropsOptions & {
-  attributes: AnyObject;
+  attributes: GetInjectNodePropsReturnType;
   children: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
 };
 
-const deleteUndefinedAttributes = (attributes: AnyObject) => {
+const deleteUndefinedAttributes = (attributes: UnknownObject) => {
   Object.keys(attributes).forEach((key) => {
     if (attributes[key] === undefined) {
       delete attributes[key];
@@ -45,7 +46,7 @@ export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
   props: TProps;
   disableInjectNodeProps?: boolean;
   plugin?: AnyBasePlugin | AnyResolvedPlugin;
-  pluginContext?: AnyObject;
+  pluginContext?: UnknownObject;
   readOnly?: boolean;
 }) => {
   const injectionNames = props.element

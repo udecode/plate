@@ -89,6 +89,7 @@ import type { AnyBasePlugin } from '../plugin/BasePlugin';
 import { createPlatePluginPortal } from '../plugin/createPluginContext.internal';
 import type { InferEnabled, PluginReference } from '../plugin/PluginDefinition';
 import type { InternalPluginDefinitionOf } from '../plugin/pluginDefinitionLookup.internal';
+import { setPlateClipboardFormatKey } from '../plugins/dom/clipboardFormatKey.internal';
 import { getCorePlugins } from '../plugins/getCorePlugins.internal';
 import type { BasePluginInput, Editor } from './Editor';
 import {
@@ -867,6 +868,7 @@ export { readEditorOptions };
 type BuildEditorOptions<TEditor extends Editor> = EditorOptions<
   readonly RuntimePluginReference[]
 > & {
+  clipboardFormatKey?: string;
   initialValue?:
     | ((context: { editor: TEditor }) => InitialValue)
     | InitialValue;
@@ -879,6 +881,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
   dormant = false
 ): Editor => {
   const {
+    clipboardFormatKey,
     id,
     initialValue,
     initialSelection,
@@ -909,6 +912,9 @@ export const buildEditor = <TEditor extends Editor = Editor>(
   };
 
   defineEditorUser(editor, editorUserId);
+  if (clipboardFormatKey !== undefined) {
+    setPlateClipboardFormatKey(editor, clipboardFormatKey);
+  }
   const pluginInputs = partitionPluginInputs(plugins);
   let prepared: ReturnType<typeof prepareInitialPlatePlugins> | undefined;
 

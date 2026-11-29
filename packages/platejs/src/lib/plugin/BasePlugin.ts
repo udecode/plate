@@ -47,7 +47,7 @@ import type {
   StaticRenderLeafProps,
   RenderTextProps,
 } from '../types';
-import type { AnyObject } from '../types/AnyObject';
+import type { UnknownObject } from '../types/AnyObject';
 import type { Nullable } from '../types/Nullable';
 import type {
   BasePluginDependencyDescriptors,
@@ -337,8 +337,8 @@ export type InjectNodeProps<
   /** Pure render transform. React hooks are not supported. */
   transformProps?: (
     options: TransformOptions<C> & { props: GetInjectNodePropsReturnType }
-  ) => AnyObject | undefined;
-  transformStyle?: (options: TransformOptions<C>) => AnyObject;
+  ) => UnknownObject | undefined;
+  transformStyle?: (options: TransformOptions<C>) => object;
 };
 
 type BaseRenderNodeProps<
@@ -347,10 +347,10 @@ type BaseRenderNodeProps<
   0 extends 1 & C ? AnyBasePluginContext : BasePluginContext<C>,
   'slots'
 > & {
-  attributes?: AnyObject;
+  attributes?: UnknownObject;
   className?: string;
-  nodeProps?: AnyObject;
-  style?: AnyObject;
+  nodeProps?: UnknownObject;
+  style?: object;
 };
 
 export type LeafStaticProps<
@@ -358,16 +358,16 @@ export type LeafStaticProps<
 > =
   | ((
       props: BaseRenderNodeProps<C> & StaticRenderLeafProps
-    ) => AnyObject | undefined)
-  | AnyObject;
+    ) => UnknownObject | undefined)
+  | UnknownObject;
 
 export type NodeStaticProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > =
   | ((
       props: BaseRenderNodeProps<C> & RenderElementProps & StaticRenderLeafProps
-    ) => AnyObject | undefined)
-  | AnyObject;
+    ) => UnknownObject | undefined)
+  | UnknownObject;
 
 export type {
   HtmlAttributes,
@@ -1722,8 +1722,10 @@ export type BasePlugins = AnyBasePlugin[];
 export type TextStaticProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > =
-  | ((props: BaseRenderNodeProps<C> & RenderTextProps) => AnyObject | undefined)
-  | AnyObject;
+  | ((
+      props: BaseRenderNodeProps<C> & RenderTextProps
+    ) => UnknownObject | undefined)
+  | UnknownObject;
 
 export type TransformOptions<
   C extends AnyBasePluginDefinition = BasePluginDefinition,

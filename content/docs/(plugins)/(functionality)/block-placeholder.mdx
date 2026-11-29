@@ -132,9 +132,8 @@ The plugin shows a placeholder only when every gate passes.
 | Query | `query({ editor, node, path, ...ctx })` returns `true`. |
 
 The default `query` returns `true` for root blocks only. The whole-editor guard
-uses `editor.plugin(ElementStatePlugin).api.isEmpty`, so only `type` and
-compiled element properties declared with `role: "metadata"` are treated as
-pristine metadata. When the editor content has a `placeholder`, that placeholder
+checks the element's own properties and treats only `type` and compiled element
+properties declared with `role: "metadata"` as pristine metadata. When the editor content has a `placeholder`, that placeholder
 covers any single empty block, a list item included, so the block placeholder
 stays hidden and only one placeholder shows.
 

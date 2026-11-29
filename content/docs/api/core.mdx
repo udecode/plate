@@ -547,42 +547,6 @@ collision policy. Readers type every returned element's `id` as `string`, while
 detached inputs (`ElementIn`, `InitialValue`) and element guards
 (`ElementApi.isElement`) keep `id` optional.
 
-### `ElementStatePlugin`
-
-Extend editor behavior.
-
-`ElementStatePlugin` exposes
-`editor.plugin(ElementStatePlugin).api.isEmpty(element)`. It checks the
-element's own props, not its text content. By default, only `type`, core's
-reserved element `id`, and compiled element properties declared with
-`role: "metadata"` are ignored; any other prop means the element carries state.
-
-```tsx
-const elementState = editor.plugin(ElementStatePlugin);
-
-elementState.api.isEmpty({
-  children: [{ text: "" }],
-  type: "paragraph",
-}); // true
-
-elementState.api.isEmpty({
-  children: [{ text: "" }],
-  listType: "bulleted",
-  type: "paragraph",
-}); // false
-
-const CustomMetadataPlugin = definePlugin("customMetadata", {
-  schema: {
-    properties: {
-      customId: schema.elementProperty(property.string(), {
-        role: "metadata",
-        target: target.group("block"),
-      }),
-    },
-  },
-});
-```
-
 ### DOM operations
 
 Use `editor.api.dom` for DOM queries, focus, and clipboard insertion, and

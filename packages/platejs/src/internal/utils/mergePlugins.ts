@@ -278,6 +278,7 @@ const hasStringIdentity = (value: object): value is NominalPluginReference => {
   );
 };
 
+/** Return true when `value` is a nominal Plate plugin descriptor created by `definePlugin`. */
 export const isNominalPluginDescriptor = (
   value: unknown
 ): value is NominalPluginReference =>

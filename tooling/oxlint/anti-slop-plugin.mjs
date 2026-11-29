@@ -104,26 +104,11 @@ const isJsxIntrinsicElementsDictionary = (node) => {
   return false;
 };
 
-const isNamedTypeAlias = (node, name) => {
-  let current = node.parent;
-
-  while (current !== null && current.type !== 'Program') {
-    if (current.type === 'TSTypeAliasDeclaration' && current.id.name === name) {
-      return true;
-    }
-
-    current = current.parent;
-  }
-
-  return false;
-};
-
 const shouldSuppressUnsafeDictionary = ({ data, node }) =>
   data?.value === 'unknown' ||
   isTypeAssertionAnnotation(node) ||
   isAnyConditionalFallback(node) ||
-  isJsxIntrinsicElementsDictionary(node) ||
-  isNamedTypeAlias(node, 'AnyObject');
+  isJsxIntrinsicElementsDictionary(node);
 
 const wrapContext = (context, shouldSuppress) => {
   const descriptors = Object.getOwnPropertyDescriptors(context);
@@ -163,7 +148,7 @@ const rules = {
   'no-unsafe-dictionary-type': refineRule(
     upstreamPlugin.rules['no-unsafe-dictionary-type'],
     shouldSuppressUnsafeDictionary,
-    'Disallow unchecked open dictionary contracts while preserving type-safe unknown values, local runtime assertions, explicit any propagation, the explicitly unchecked AnyObject alias, and JSX host declarations.'
+    'Disallow unchecked open dictionary contracts while preserving type-safe unknown values, local runtime assertions, explicit any propagation, and JSX host declarations.'
   ),
 };
 

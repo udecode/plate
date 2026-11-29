@@ -18,6 +18,7 @@ import {
   txLocate,
 } from '../../../facade';
 import { definePlugin } from '../../plugin';
+import { getPlateClipboardFormatKey } from './clipboardFormatKey.internal';
 import { plateDOMPlugin } from './plateDOMPlugin.internal';
 
 const AUTO_SCROLL = new WeakMap<object, boolean>();
@@ -43,8 +44,6 @@ export type AutoScrollApi = {
 };
 
 export type DomPluginState = {
-  /** Bare DataTransfer subtype for internal fragment payloads. */
-  clipboardFormatKey: string | null;
   /** Choose the first or last matching change as the scroll target. */
   scrollMode: ScrollMode;
   /** Change map; true enables scrolling for that canonical change kind. */
@@ -72,7 +71,6 @@ export type DomApi = AutoScrollApi &
 export type ScrollMode = 'first' | 'last';
 
 const initialState: DomPluginState = {
-  clipboardFormatKey: null,
   scrollMode: 'last',
   scrollChanges: {
     structure: true,
@@ -244,9 +242,9 @@ export const DOMPlugin = definePlugin('dom', {
   }),
 })
   .extend(plateDOMPlugin)
-  .extend(({ store }) => ({
+  .extend(() => ({
     activate({ editor }) {
-      const clipboardFormatKey = store.get('clipboardFormatKey');
+      const clipboardFormatKey = getPlateClipboardFormatKey(editor);
 
       if (clipboardFormatKey) {
         setDOMClipboardFormatKey(editor, clipboardFormatKey);

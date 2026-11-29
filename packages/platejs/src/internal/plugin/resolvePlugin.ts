@@ -720,7 +720,7 @@ export const validatePlugin = (
       `Invalid plugin '${
         (plugin as { name: string }).name
       }', use definePlugin.`,
-      'USE_CREATE_PLUGIN'
+      'INVALID_PLUGIN'
     );
   }
 };

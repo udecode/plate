@@ -131,8 +131,8 @@ const bundleEditor = (entryPath: string) => {
     sourcemap: false,
     stdin: {
       contents: `import * as editorModule from 'plate:editor';
-import { compileEditor } from 'platejs/compiler';
-import { isNominalPluginDescriptor, schema as plateSchema } from 'platejs';
+import { compileEditor, isNominalPluginDescriptor } from 'platejs/compiler';
+import { schema as plateSchema } from 'platejs';
 
 const entryLabel = ${JSON.stringify(`Plate editor entry "${entryPath}"`)};
 const exports = Object.entries(editorModule);

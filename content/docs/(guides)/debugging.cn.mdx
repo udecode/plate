@@ -45,8 +45,7 @@ const editor = createEditor({
 
 在 `DebugPlugin` store 中设置以下初始字段：
 
-- `isProduction`：设置为 `true` 以在生产环境中禁用日志记录。
-- `logLevel`：设置最小日志级别（`'error'`、`'warn'`、`'info'` 或 `'log'`）。
+- `logLevel`：设置最小日志级别（`'error'`、`'warn'`、`'info'` 或 `'log'`；默认：`'error'`）。
 - `logger`：为每个日志级别提供自定义日志记录函数。
 - `throwErrors`：设置为 `true` 以抛出错误而不是记录它们（默认：`true`）。
 
@@ -57,7 +56,6 @@ const editor = createEditor({
   plugins: [
     DebugPlugin.configure({
       initialState: {
-        isProduction: process.env.NODE_ENV === 'production',
         logLevel: 'info',
         logger: {
           error: (message, type, details) => {
@@ -93,7 +91,7 @@ try {
 ### 最佳实践
 
 1. 为不同类型的消息使用适当的日志级别。
-2. 在生产环境中，将 `isProduction` 设置为 `true` 以禁用非必要的日志记录。
+2. 在生产环境中保持 `logLevel: 'error'` 以抑制非错误日志记录。
 3. 使用自定义日志记录器与您首选的日志记录服务集成。
 4. 在记录时包含相关详细信息，以便于调试。
 5. 使用错误类型来分类和处理不同的错误场景。
