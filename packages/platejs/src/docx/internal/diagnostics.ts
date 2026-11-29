@@ -1,9 +1,5 @@
 import type { Path } from '../../core';
-import type {
-  DocxDiagnostic,
-  DocxErrorDiagnostic,
-  DocxWarningDiagnostic,
-} from './types';
+import type { DocxDiagnostic, DocxWarningDiagnostic } from './types';
 
 const NON_BLOCKING_LOSSY_FEATURES: ReadonlySet<string> = new Set([
   'document-metadata',
@@ -39,28 +35,6 @@ export const isDocxExportContentLoss = (
       return false;
     }
   }
-};
-
-/** Promote lossy warning diagnostics to error severity for `lossPolicy: 'reject'`. */
-export const promoteDocxContentLoss = (
-  diagnostics: readonly DocxDiagnostic[]
-): readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]] | null => {
-  const firstLossIndex = diagnostics.findIndex(isDocxExportContentLoss);
-
-  if (firstLossIndex === -1) return null;
-
-  const promoted = diagnostics.map((diagnostic) =>
-    isDocxExportContentLoss(diagnostic)
-      ? ({ ...diagnostic, severity: 'error' } as DocxErrorDiagnostic)
-      : diagnostic
-  );
-  const primary = promoted[firstLossIndex] as DocxErrorDiagnostic;
-
-  return Object.freeze([
-    primary,
-    ...promoted.slice(0, firstLossIndex),
-    ...promoted.slice(firstLossIndex + 1),
-  ]);
 };
 
 export const docxUnsupportedContent = (

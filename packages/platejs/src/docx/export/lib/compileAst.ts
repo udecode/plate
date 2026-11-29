@@ -1001,6 +1001,7 @@ const indexStoryTree = (
 type StoryCompileResult = Readonly<{
   blocks: PendingBlock[];
   diagnostics: DocxDiagnostic[];
+  footnotes: readonly PendingFootnote[];
   mainBlockRecords: ReadonlyMap<number, MainBlockRenderRecord>;
   renderedRoots: ReadonlySet<string>;
   textSpans: readonly TextSpanRecord[];
@@ -2404,7 +2405,7 @@ const compileStorySync = (
 
   const topRoots = new Set<string>();
   const mainOccurrence = nextOccurrence(MAIN_ROOT_KEY);
-  const blocks = compileBlockList(
+  const rawBlocks = compileBlockList(
     storyDocument.children,
     MAIN_ROOT_KEY,
     [],
@@ -2413,8 +2414,55 @@ const compileStorySync = (
     baseView,
     topRoots
   );
+  const extractedFootnotes =
+    storyName === 'body'
+      ? extractMainStoryFootnotes(rawBlocks, diagnostics)
+      : { blocks: rawBlocks, footnotes: [] as readonly PendingFootnote[] };
+  const { blocks } = extractedFootnotes;
 
   const emittedReviewRuns = new Set<ReviewRun>();
+
+  const recordFootnoteReviewRuns = (items: readonly PendingBlock[]) => {
+    const walkInlines = (inlines: readonly PendingInline[]) => {
+      for (const inline of inlines) {
+        if (
+          (inline.kind === 'text' ||
+            inline.kind === 'inlineEquation' ||
+            inline.kind === 'lineBreak' ||
+            inline.kind === 'inlineImage' ||
+            inline.kind === 'footnoteReference') &&
+          inline.reviewRun
+        ) {
+          emittedReviewRuns.add(inline.reviewRun);
+        } else if (inline.kind === 'link') {
+          walkInlines(inline.children);
+        }
+      }
+    };
+
+    for (const block of items) {
+      for (const r of block.roots) {
+        if (r !== MAIN_ROOT_KEY) renderedRoots.add(r);
+      }
+      if (block.kind === 'paragraph') {
+        walkInlines(block.children);
+      } else if (block.kind === 'blockImage' && block.caption) {
+        walkInlines(block.caption);
+      } else if (block.kind === 'blockquote') {
+        recordFootnoteReviewRuns(block.children);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            recordFootnoteReviewRuns(cell.children);
+          }
+        }
+      }
+    }
+  };
+
+  for (const fn of extractedFootnotes.footnotes) {
+    recordFootnoteReviewRuns(fn.blocks);
+  }
 
   // Post-pass over actually emitted blocks to collect renderedRoots, textSpans, and mainBlockRecords.
   const collectEmitted = (
@@ -2423,6 +2471,13 @@ const compileStorySync = (
     containerRoots: ReadonlySet<string>
   ) => {
     for (const block of blockList) {
+      if (block.kind === 'footnoteDefinition') {
+        for (const r of block.roots) {
+          if (r !== MAIN_ROOT_KEY) renderedRoots.add(r);
+        }
+        recordFootnoteReviewRuns(block.children);
+        continue;
+      }
       const activeMain = block.mainBlockIndex ?? enclosingMainBlock;
       const mergedRoots = new Set<string>([...containerRoots, ...block.roots]);
 
@@ -2537,8 +2592,6 @@ const compileStorySync = (
         recordInlines(block.caption);
       } else if (block.kind === 'blockquote') {
         collectEmitted(block.children, activeMain, mergedRoots);
-      } else if (block.kind === 'footnoteDefinition') {
-        collectEmitted(block.children, undefined, mergedRoots);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
           for (const cell of row.cells) {
@@ -2606,6 +2659,7 @@ const compileStorySync = (
   return {
     blocks,
     diagnostics,
+    footnotes: extractedFootnotes.footnotes,
     mainBlockRecords,
     renderedRoots,
     textSpans,
@@ -3026,6 +3080,12 @@ const resolveInlinesAsync = async (
             ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
           });
         } else {
+          diagnostics.push(
+            docxLossyContent({
+              feature: 'footnote',
+              message: `Footnote reference "${inline.ref}" has no matching definition in the document body and was exported as plain text.`,
+            })
+          );
           out.push({
             kind: 'text',
             marks: { script: 'sup' },
@@ -3196,6 +3256,12 @@ const resolveBlocksAsync = async (
         break;
       }
       case 'footnoteDefinition': {
+        diagnostics.push(
+          docxLossyContent({
+            feature: 'footnote',
+            message: `Unreferenced footnote definition "${block.ref}" was flattened into body paragraphs.`,
+          })
+        );
         const children = await resolveBlocksAsync(
           block.children,
           options,
@@ -3204,6 +3270,7 @@ const resolveBlocksAsync = async (
 
         out.push(
           {
+            ...common,
             children: [{ kind: 'text', text: block.ref }],
             kind: 'paragraph',
           },
@@ -3369,7 +3436,8 @@ type PendingFootnote = Readonly<{
 const POSITIVE_INT_REF_RE = /^[1-9]\d*$/;
 
 const extractMainStoryFootnotes = (
-  blocks: readonly PendingBlock[]
+  blocks: readonly PendingBlock[],
+  diagnostics: DocxDiagnostic[]
 ): Readonly<{
   blocks: PendingBlock[];
   footnotes: readonly PendingFootnote[];
@@ -3406,6 +3474,7 @@ const extractMainStoryFootnotes = (
   const referencedDefs = new Set<
     Extract<PendingBlock, { kind: 'footnoteDefinition' }>
   >();
+  const refCounts = new Map<string, number>();
   const footnotes: PendingFootnote[] = [];
 
   const allocateId = (ref: string): number => {
@@ -3432,6 +3501,17 @@ const extractMainStoryFootnotes = (
         const def = defByRef.get(inline.ref);
 
         if (def) {
+          const priorCount = refCounts.get(inline.ref) ?? 0;
+
+          refCounts.set(inline.ref, priorCount + 1);
+          if (priorCount === 1) {
+            diagnostics.push(
+              docxLossyContent({
+                feature: 'footnote',
+                message: `Footnote "${inline.ref}" was referenced multiple times and exported as separate Word footnotes.`,
+              })
+            );
+          }
           const id = allocateId(inline.ref);
 
           inline.id = id;
@@ -3548,7 +3628,6 @@ export const compileDocxDocument = async (
     mainStory.mainBlockRecords,
     diagnostics
   );
-  const extractedFootnotes = extractMainStoryFootnotes(mainStory.blocks);
 
   const pendingCommentStories = anchoredComments.map((entry) => ({
     ...entry,
@@ -3567,13 +3646,13 @@ export const compileDocxDocument = async (
 
   const resolveOptions = { allowRemoteImages, signal };
   const resolvedBlocks = await resolveBlocksAsync(
-    extractedFootnotes.blocks,
+    mainStory.blocks,
     resolveOptions,
     diagnostics
   );
   const resolvedFootnotes: CompiledFootnote[] = [];
 
-  for (const entry of extractedFootnotes.footnotes) {
+  for (const entry of mainStory.footnotes) {
     const blocks = await resolveBlocksAsync(
       entry.blocks,
       resolveOptions,

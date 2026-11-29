@@ -501,6 +501,7 @@ export const readWordStory = (
   // Maps open Word bookmark IDs to verified review binding IDs.
   const activeBookmarks = new Map<string, string>();
   let sawHiddenText = false;
+  let sawDroppedSymbol = false;
   let sawImage = false;
   let sawEquationSimplified = false;
   let sawNameValPrefix = false;
@@ -802,6 +803,7 @@ export const readWordStory = (
           emittedVisibleInRun = true;
         } else {
           droppedSymbolInRun = true;
+          sawDroppedSymbol = true;
         }
         continue;
       }
@@ -1334,11 +1336,15 @@ export const readWordStory = (
       };
 
       if (resolved.isBlockquote) {
+        const quoteProps: DocxImportBlockProps | undefined = props?.list
+          ? { list: props.list }
+          : undefined;
+
         return {
           ...(bindings ? { bindingIds: bindings } : {}),
           children: [paragraphBlock],
           kind: 'blockquote',
-          ...(props ? { props } : {}),
+          ...(quoteProps ? { props: quoteProps } : {}),
           revisions,
         };
       }
@@ -1376,15 +1382,79 @@ export const readWordStory = (
       // Track active vertical merge anchor cells by grid column index.
       const activeVMerge = new Map<number, MutableCell>();
 
-      for (const child of xmlChildElements(tbl)) {
-        if (
-          isWordElement(child, 'bookmarkStart') ||
-          isWordElement(child, 'bookmarkEnd')
-        ) {
-          handleBookmarkElement(child);
-          continue;
+      let sawTableStructuralRevision = false;
+
+      const recordTableStructuralRevision = () => {
+        if (sawTableStructuralRevision) return;
+        sawTableStructuralRevision = true;
+        diagnostics.push(
+          docxLossyContent({
+            feature: 'tracked-revision',
+            message:
+              'DOCX table row or cell tracked revisions cannot be preserved losslessly.',
+            part,
+          })
+        );
+      };
+
+      const walkTableChildren = (
+        parent: XmlElement,
+        targetLocal: 'tc' | 'tr',
+        onItem: (item: XmlElement) => void
+      ) => {
+        for (const child of xmlChildElements(parent)) {
+          if (
+            isWordElement(child, 'bookmarkStart') ||
+            isWordElement(child, 'bookmarkEnd')
+          ) {
+            handleBookmarkElement(child);
+            continue;
+          }
+          if (isWordElement(child, targetLocal)) {
+            onItem(child);
+            continue;
+          }
+          if (isWordElement(child, 'sdt')) {
+            const sdtContent = wordChild(child, 'sdtContent');
+
+            if (sdtContent) {
+              walkTableChildren(sdtContent, targetLocal, onItem);
+            }
+            continue;
+          }
+          if (
+            isWordElement(child, 'customXml') ||
+            isWordElement(child, 'smartTag')
+          ) {
+            walkTableChildren(child, targetLocal, onItem);
+            continue;
+          }
+          if (isWordElement(child, 'ins') || isWordElement(child, 'moveTo')) {
+            recordTableStructuralRevision();
+            walkTableChildren(child, targetLocal, onItem);
+            continue;
+          }
+          if (isWordElement(child, 'del') || isWordElement(child, 'moveFrom')) {
+            recordTableStructuralRevision();
+            continue;
+          }
+          if (child.uri === MC_NS && child.local === 'AlternateContent') {
+            const branch =
+              xmlChildElements(child).find(
+                (n) => n.uri === MC_NS && n.local === 'Fallback'
+              ) ??
+              xmlChildElements(child).find(
+                (n) => n.uri === MC_NS && n.local === 'Choice'
+              );
+
+            if (branch) {
+              walkTableChildren(branch, targetLocal, onItem);
+            }
+          }
         }
-        if (!isWordElement(child, 'tr')) continue;
+      };
+
+      walkTableChildren(tbl, 'tr', (child) => {
         const tblPrEx = wordChild(child, 'tblPrEx');
 
         if (readWordShading(wordChild(tblPrEx, 'shd')).kind !== 'unset') {
@@ -1395,15 +1465,7 @@ export const readWordStory = (
         const cells: MutableCell[] = [];
         let colIndex = 0;
 
-        for (const cellEl of xmlChildElements(child)) {
-          if (
-            isWordElement(cellEl, 'bookmarkStart') ||
-            isWordElement(cellEl, 'bookmarkEnd')
-          ) {
-            handleBookmarkElement(cellEl);
-            continue;
-          }
-          if (!isWordElement(cellEl, 'tc')) continue;
+        walkTableChildren(child, 'tc', (cellEl) => {
           const tcPr = wordChild(cellEl, 'tcPr');
 
           if (readWordShading(wordChild(tcPr, 'shd')).kind !== 'unset') {
@@ -1423,7 +1485,7 @@ export const readWordStory = (
               if (anchor) {
                 anchor.rowSpan += 1;
                 colIndex += colSpan;
-                continue;
+                return;
               }
             }
           }
@@ -1450,10 +1512,10 @@ export const readWordStory = (
           }
           cells.push(cell);
           colIndex += colSpan;
-        }
+        });
 
         rowData.push({ cells, header: rowHeader });
-      }
+      });
 
       const rows: WordTableRow[] = rowData.map((row) => ({
         cells: row.cells.map((cell): WordTableCell => ({
@@ -1583,6 +1645,16 @@ export const readWordStory = (
     // Merge adjacent blockquote blocks that share revision state and are not listed.
     const merged: WordBlockNode[] = [];
 
+    const sameBindings = (
+      left: readonly string[] | undefined,
+      right: readonly string[] | undefined
+    ): boolean => {
+      if (!left?.length && !right?.length) return true;
+      if (!left || !right || left.length !== right.length) return false;
+
+      return left.every((id, index) => id === right[index]);
+    };
+
     for (const block of rawBlocks) {
       const prev = merged.at(-1);
 
@@ -1591,7 +1663,8 @@ export const readWordStory = (
         block.kind === 'blockquote' &&
         !prev.props?.list &&
         !block.props?.list &&
-        sameRevisions(prev.revisions, block.revisions)
+        sameRevisions(prev.revisions, block.revisions) &&
+        sameBindings(prev.bindingIds, block.bindingIds)
       ) {
         merged[merged.length - 1] = {
           ...prev,
@@ -1614,6 +1687,17 @@ export const readWordStory = (
         feature: 'hidden-text',
         impact: 'lossy',
         message: 'DOCX hidden text was omitted.',
+        part,
+      })
+    );
+  }
+  if (sawDroppedSymbol) {
+    diagnostics.push(
+      docxUnsupportedContent({
+        action: 'dropped',
+        feature: 'symbol',
+        impact: 'lossy',
+        message: 'DOCX symbol glyph could not be mapped to Unicode text.',
         part,
       })
     );

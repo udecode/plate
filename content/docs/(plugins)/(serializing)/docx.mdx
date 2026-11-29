@@ -19,9 +19,10 @@ Use `WordPastePlugin` for clipboard content. Use `importDocx` and `exportDocx` f
 </PackageInfo>
 
 <Callout type="info" title="Client boundary">
-  Paste, file import, and file download use browser APIs. Keep those operations
-  in client code. `exportDocx` compiles the editor AST directly to OOXML without
-  React or a browser DOM, so it also runs on the server.
+  Clipboard paste (`WordPastePlugin`) and browser file downloads use browser
+  APIs. Keep those operations in client code. Both `importDocx` and `exportDocx`
+  read and write OOXML directly without React or a browser DOM, so both run on
+  the server as well as in the browser.
 </Callout>
 
 ## Kit usage
@@ -79,7 +80,7 @@ Inside a mounted React control, get that complete editor with
 view, whose root and authored view belong to that view.
 
 ```bash
-npm install platejs jszip mammoth
+npm install platejs jszip
 ```
 
 ```tsx title="components/editor/import-docx.tsx"
@@ -113,7 +114,9 @@ An expected file, package, limit, or decode failure returns `{ ok: false, diagno
 
 ### Lossy files
 
-`importDocx` rejects content loss by default. Import leaves out images, footnotes, endnotes, headers and footers that hold content, and the box of a checkbox that no installed HTML mapping decodes. A text box keeps its text when the file also draws it in VML that the converter reads, and is reported either way. Each of these losses fails the import with an error diagnostic, and the result is `ok: false`. So does markup that the HTML sanitizer removes along with content a reader would see, a comment without a complete range, or a tracked revision that the installed plugins cannot keep. Set `lossPolicy: "allow"` to import the rest of the file and receive the same losses as warnings:
+`importDocx` rejects content loss by default. Import resolves package parts through Open Packaging Conventions relationships (regardless of part filename) and decodes WordprocessingML directly through installed `formats.docx` plugin mappings.
+
+Import omits embedded images, endnotes, headers and footers that hold content, hidden text (`w:vanish` and `w:webHidden`), footnotes when footnote plugins are not installed, and checkboxes or block elements (`heading`, `link`, `table`, `blockquote`, `horizontalRule`) whose plugins are not installed. A text box keeps its visible text when DrawingML or VML exposes it and still reports an `unsupported-content` diagnostic. Each of these losses fails strict import (`ok: false`), as do comments without a complete range, unsupported math constructs, or tracked revisions that installed plugins cannot keep. Set `lossPolicy: "allow"` to import the rest of the file and receive the same losses as warnings:
 
 ```tsx
 const result = await importDocx(file, {
@@ -122,7 +125,7 @@ const result = await importDocx(file, {
 });
 ```
 
-An attribute or style that an HTML mapping loses warns under both policies and never fails the import. It returns a `property-dropped` warning whose `feature` names what was lost, such as `data-editor-html-list-type` or `listStart`, and whose `count` is the number of runs, paragraphs, or cells that lost it. A loss whose mapping names no attribute or model property is counted by its message, so links refused for different destinations warn once each. A link keeps its label when the sanitizer refuses its destination. Unless that destination could run script, the link warns the same way. For example, a numbered Word list imported without the list plugin keeps its text as paragraphs and reports its list attributes this way. When two installed marks cannot share the same text, schema fitting keeps one and returns a lossy `schema-repair` diagnostic instead, which follows the loss policy.
+An attribute or formatting property that import cannot represent warns under both policies and never fails the import. It returns a `property-dropped` warning whose `feature` names what was lost, such as `font-size`, `font-family`, `background-color`, or `list`, and whose `count` is the number of runs, paragraphs, or cells affected. When a link destination is refused by the navigation URL policy, the link keeps its label text and reports `impact: "lossless"` if the destination could run script, or a warning otherwise. When schema fitting drops one property between two exclusive marks (`resolve-exclusive-property`), import returns a warning-only `schema-repair` diagnostic without failing strict import.
 
 ```tsx
 for (const diagnostic of result.diagnostics) {
@@ -132,27 +135,13 @@ for (const diagnostic of result.diagnostics) {
 }
 ```
 
-Import keeps a run's direct underline, yellow highlight, text color and background color, and a paragraph's direct center, right, end or justified alignment. Each needs its plugin installed: underline, highlight, font color, font background color or text align. Word's other named highlight colors import as a background color in the color Word draws. When a run has a highlight and shading, the highlight wins and the shading counts as dropped. A color or shading of `auto` reads as unset. A run with no text color imports with none, even on a dark background of its own. A theme color or patterned shading counts as dropped. When a paragraph's only text is Word symbols (`w:sym`), its alignment and the colors of those runs each count as dropped.
+Import evaluates Word style inheritance (`docDefaults`, `styles.xml` `basedOn` chains, and direct `pPr`/`rPr`) and keeps supported marks and alignment: bold, italic, underline, strikethrough, code, kbd, subscript, superscript, yellow highlight, text color, background color, and paragraph center, right, end, or justified alignment when their plugins are installed. Word's other named highlight colors import as a background color in the color Word draws. When a run has both highlight and shading, the highlight wins and the shading counts as dropped. A color or shading of `auto` reads as unset. A theme color or patterned shading counts as dropped. Unsupported properties inherited from a custom Word style or set directly on a run or paragraph (such as font size, font family, caps, small caps, double strike, character spacing, line spacing, non-list indent, or a mark whose plugin is not installed) return one `property-dropped` warning per feature with a count.
 
-A background that is not the run's own does not import. A paragraph's own shading, a cell, row or table fill, a fill from the table style the table names, a filled text box and a page background each count as a dropped `background-color`. A page background counts even when Word's settings hide it. Every fill a table style sets counts, even for a part of the table that the table's look settings turn off. A run color whose contrast ratio against white is below 1.5:1 imports only when the run carries its own background or yellow highlight. Otherwise it counts as a dropped `text-color`, whether or not import finds a fill behind it, so white text on a dark fill that is not the run's own never comes back as white on white. Without the font background color or highlight plugin, a light color on the run's own background still imports while that background counts as dropped, so such text can show white on white.
+A background that is not the run's own does not import. A paragraph's own shading, a cell, row, or table fill, a custom table style fill, a filled text box, and a page background each count as a dropped `background-color`. A run color whose contrast ratio against white is below 1.5:1 imports only when the run carries its own background or yellow highlight; otherwise it counts as a dropped `text-color` so white text on a dark fill never becomes white on white.
 
-When any part of the file, a picture included, holds a character reference that is not a decimal or hex number up to U+10FFFF, such as `&#example;`, import keeps no text or background color from that file. Each color it drops counts as a dropped `text-color` or `background-color`. Import ignores one with four characters or fewer between `#` and `;`, such as `&#abcd;`.
+Every `unsupported-content` diagnostic declares `impact`. A `lossless` diagnostic never fails import; it reports markup that import unwrapped while keeping visible text, such as `w:customXml`, smart tags, content controls, or script-capable link destinations.
 
-Direct font size, font, caps, small caps, double strike, character spacing, line spacing, and an indent that is not zero on a paragraph outside a numbered list each return one `property-dropped` warning per feature, with a count. So does a mark or style that import carries when no installed plugin reads it, such as underline without the underline plugin. A Word `Quote` paragraph imported without the blockquote plugin keeps its paragraphs and returns a lossy `unsupported-content` diagnostic with `action: "unwrapped"`, which follows the loss policy. Import ignores a style map stored in the file at `mammoth/style-map`, which Word never writes. When that map holds a rule, import returns one `property-dropped` warning with `feature: "style-map"`. A rule is any line that is not blank and does not start with `#`. Mammoth copies an `includeEmbeddedStyleMap` key on `Object.prototype` over Plate's option, and a crafted file imported earlier can set that key. While it is set, import refuses a file whose stored map holds a rule, with a `decode-failed` error for `mammoth/style-map`.
-
-Every `unsupported-content` diagnostic declares `impact`. A `lossless` one never fails the import. It reports markup that import removed or unwrapped while keeping what a reader sees, such as a smart tag, a content control, a link destination that could run script, or a `<style>` element that a mapping added. One `lossless` report still loses content. Import leaves out the text inside a custom XML element.
-
-Import neither keeps nor reports:
-
-- formatting that a Word style sets, such as a style's color, highlight, font size or alignment;
-- direct formatting other than what this section names, such as shadow or emboss;
-- hidden text, which imports as ordinary text;
-- a header or footer part whose name does not start with `word/header` or `word/footer`;
-- headings, links, and tables imported without their plugins, which become plain text.
-
-A footnote or endnote reference with its own mark, such as `*`, leaves that mark in the text. Import leaves notes out of the text only for a note kind it reports. It reports a kind only from a part named `word/footnotes.xml` or `word/endnotes.xml`. Notes in a part under another name stay in the text with their markers and without a report. When the file also holds a default-named part of that kind with notes in it, import leaves the renamed part's notes out too, under the default-named part's report. Import reports a file entry whose name starts with `word/header` or `word/footer` but is not XML, such as a picture, as a lost header or footer. An empty header or footer paragraph counts as content when it sets a border, shading, or numbering. The setting can come from the paragraph, its style, or the document defaults, and it counts even when it draws nothing, such as a border of `none`. A checkbox also loses any label text that Word stores in the same `w:t` element as its box, under the same report.
-
-The converter's own messages, such as one about a symbol it cannot convert, return as `converter-message` warnings and never fail the import.
+Word footnotes resolved through the document's `footnotes` relationship import as `footnoteReference` and `footnoteDefinition` nodes when both footnote plugins are installed, and report a lossy `unsupported-content` diagnostic (`feature: "footnote"`) when they are absent or when unreferenced footnote content remains. Endnotes always report as dropped content unless the endnotes part holds only empty Word separator notes. Empty header or footer paragraphs count as content when they set a border, shading, or numbering.
 
 ### Retain the source for later export
 
@@ -254,7 +243,7 @@ A review file contains what Word displays: text, comments, and tracked revisions
 
 ### Define DOCX mappings
 
-Plugins own their Word export through `formats.docx` inside `defineFormats`. Declare `{ encode }` to emit typed OOXML blocks, inlines, run marks, or block properties, or `{ dropped }` when a plugin has no native Word form:
+Plugins own their Word export and import through `formats.docx` inside `defineFormats`. Declare `{ encode }` to emit typed OOXML blocks, inlines, run marks, or block properties, `{ decode }` (with `node` for elements or `mark` for marks) to read WordprocessingML IR back into Plate nodes, or `{ dropped }` when a plugin has no native Word form:
 
 ```ts
 import { definePlugin, property, schema, target } from 'platejs';
@@ -344,7 +333,7 @@ If an exact check fails, `exportDocx` regenerates the complete document body. It
 - headers and footers from a document with one section, including their images and hyperlinks;
 - non-linked custom document properties.
 
-The regenerated package has its own core document properties. It omits source body XML, body-only parts such as footnotes and body images, and headers and footers from a document with multiple sections. It also omits the source core and extended properties and the package thumbnail: the core properties, such as the author, title and creation date, the extended properties, which count pages and words and hold details such as the company name, and the thumbnail, which pictures the body. A custom property linked to body text (`linkTarget`) is omitted on regenerated export, and `docProps/custom.xml` is omitted when no non-linked custom properties remain. Diagnostics report why the source was rewritten and identify each omitted source part.
+The regenerated package has its own core document properties and regenerates `word/footnotes.xml` from the editor's footnote nodes. It omits source body XML, body-only parts such as endnotes and body images, and headers and footers from a document with multiple sections. It also omits the source core and extended properties and the package thumbnail: the core properties, such as the author, title and creation date, the extended properties, which count pages and words and hold details such as the company name, and the thumbnail, which pictures the body. A custom property linked to body text (`linkTarget`) is omitted on regenerated export, and `docProps/custom.xml` is omitted when no non-linked custom properties remain. Diagnostics report why the source was rewritten and identify each omitted source part.
 
 When regeneration is required, omitted `comments` means that no comments are generated. Pass the current app-owned comment set explicitly to retain comments after an edit. Imported comment ranges are not relocated automatically.
 
@@ -381,14 +370,15 @@ Equations export as Word math built from KaTeX's MathML, with `katex` loaded laz
 
 | Content                                                            | Behavior                                                                                                    |
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Paragraphs, headings, supported marks and properties               | Decode through the installed HTML mappings and export directly to OOXML through installed `formats.docx` mappings |
+| Paragraphs, headings, supported marks and properties               | Decode and export directly to OOXML through installed `formats.docx` mappings                               |
 | Lists, links, bookmarks, rows, cells, and spans                    | Preserve supported semantic structure; omit Word layout details with diagnostics                            |
+| Footnotes                                                          | Export `footnoteReference` and `footnoteDefinition` nodes to `word/footnotes.xml` and import relationship-resolved footnotes back when footnote plugins are installed; report dropped footnotes when absent |
 | Tracked revisions                                                  | Preserve supported insert, delete, move, run-property, and paragraph-property changes when `plugins` include `AuthoredPlugin`; otherwise flatten with a `lossy-content` warning |
 | Main-body comments                                                 | Preserve rich bodies, ranges, author/date metadata, durable IDs, replies, and resolved state when present   |
 | Embedded images during import                                      | Omit the resource and return a `resource-omitted` diagnostic                                                |
 | Links and images during export                                     | Write absolute navigation-safe links and PNG, JPEG, GIF, or BMP images; report removed destinations and omitted images |
 | Single-section headers and footers                                 | Keep safe closed source subgraphs during source-aware export; do not map them into the editor document. Import reports one that holds content as dropped |
-| Multiple-section headers and footers, footnotes, and endnotes      | Inspect and bound their package parts; omit them from edited source-aware output with diagnostics. Import reports them as dropped content, except a part that draws nothing, such as one that holds only Word's separator notes or an empty styled paragraph |
+| Multiple-section headers and footers, and endnotes                 | Inspect and bound their package parts; omit them from edited source-aware output with diagnostics. Import reports them as dropped content, except a part that draws nothing, such as one that holds only Word's separator notes or an empty styled paragraph |
 | Fields, text boxes, shapes, charts, SmartArt, and embedded objects | Keep reachable plain text when conversion exposes it; report unsupported or omitted content                 |
 | Plate named roots and metadata                                     | Emitted named roots export text, comments, and tracked revisions without a `named-root` warning (without review-part bookmark round-trip); unrendered named roots and document metadata are omitted with a `lossy-content` warning and kept in authored JSON |
 | Equations                                                          | Export as Word math, or as TeX inside a Word equation when the converter does not cover the notation. Import reads Word math into `equation` and `inlineEquation` nodes, with TeX rebuilt from the equation's structure, or into TeX text when those plugins are not installed. A display equation that shares its paragraph with a comment, tracked change or text, or sits in a list item or an indented paragraph, imports inline |

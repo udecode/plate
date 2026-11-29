@@ -1137,15 +1137,17 @@ export const buildOoxmlDocx = async (
         xml: el('w:sz', { 'w:val': authorSizeHalfPt }),
       });
     }
+    const authorBg = parseCssColorToHex(marks?.backgroundColor);
+
     if (marks?.highlight) {
       const customBg = parseCssColorToHex(styles?.highlight?.backgroundColor);
 
-      if (customBg) {
+      if (customBg && !authorBg) {
         slots.push({
           key: 'shd',
           xml: el('w:shd', { 'w:fill': customBg, 'w:val': 'clear' }),
         });
-      } else {
+      } else if (!customBg) {
         slots.push({
           key: 'highlight',
           xml: el('w:highlight', { 'w:val': 'yellow' }),
@@ -1155,8 +1157,6 @@ export const buildOoxmlDocx = async (
     if (marks?.underline) {
       slots.push({ key: 'u', xml: el('w:u', { 'w:val': 'single' }) });
     }
-    const authorBg = parseCssColorToHex(marks?.backgroundColor);
-
     if (authorBg) {
       slots.push({
         key: 'shd',
@@ -1755,6 +1755,7 @@ export const buildOoxmlDocx = async (
     const tblPrChildren: XmlChild[] = [
       el('w:tblW', { 'w:w': totalTableWidth, 'w:type': 'dxa' }),
       el('w:jc', { 'w:val': 'center' }),
+      el('w:tblCellSpacing', { 'w:type': 'dxa', 'w:w': '0' }),
       table.marginLeftPx !== undefined && table.marginLeftPx > 0
         ? el('w:tblInd', {
             'w:w': pixelToTwip(table.marginLeftPx),
@@ -1801,7 +1802,6 @@ export const buildOoxmlDocx = async (
               'w:val': 'single',
             }),
           ]),
-      el('w:tblCellSpacing', { 'w:type': 'dxa', 'w:w': '0' }),
       el('w:tblCellMar', undefined, [
         el('w:top', { 'w:type': 'dxa', 'w:w': Math.round(cellMargin / 2) }),
         el('w:left', { 'w:type': 'dxa', 'w:w': cellMargin }),
@@ -2920,17 +2920,6 @@ export const buildOoxmlDocx = async (
     compiled.reviewBindings.length > 0 ||
     compiled.reviewRecords !== undefined
   ) {
-    documentRels.push({
-      id: 'rIdReview',
-      target: '../customXml/item1.xml',
-      type: `${NS.r}/customXml`,
-    });
-    extraOverrides.push({
-      contentType:
-        'application/vnd.openxmlformats-officedocument.customXmlProperties+xml',
-      partName: '/customXml/itemProps1.xml',
-    });
-
     const documentRelsXmlForFp = buildRelationshipsXml(documentRels);
     const xmlDoc = parseXmlTree(documentXml);
     const xmlStyles = parseXmlTree(stylesXml);
@@ -2951,39 +2940,60 @@ export const buildOoxmlDocx = async (
         (path) => mediaFiles.get(path)
       )
     );
-    const reviewPart: ReviewPart = {
-      bindings: compiled.reviewBindings.map(({ name, nodes }) => ({
-        fingerprint: fingerprints.get(name) ?? '',
-        name,
-        nodes,
-      })),
-      ...(compiled.reviewRecords === undefined
-        ? {}
-        : { records: compiled.reviewRecords }),
-      version: 1,
-    };
+    const filteredBindings = compiled.reviewBindings.flatMap(
+      ({ name, nodes }) => {
+        const fingerprint = fingerprints.get(name);
 
-    reviewItemXml = xmlDocument(
-      el('review', { xmlns: REVIEW_PART_NAMESPACE }, JSON.stringify(reviewPart))
+        return fingerprint === undefined ? [] : [{ fingerprint, name, nodes }];
+      }
     );
-    reviewItemPropsXml = xmlDocument(
-      el(
-        'ds:datastoreItem',
-        { 'ds:itemID': REVIEW_ITEM_ID, 'xmlns:ds': NS.customXml },
-        [
-          el('ds:schemaRefs', undefined, [
-            el('ds:schemaRef', { 'ds:uri': REVIEW_PART_NAMESPACE }),
-          ]),
-        ]
-      )
-    );
-    reviewItemRelsXml = buildRelationshipsXml([
-      {
-        id: 'rId1',
-        target: 'itemProps1.xml',
-        type: `${NS.r}/customXmlProps`,
-      },
-    ]);
+
+    if (filteredBindings.length > 0 || compiled.reviewRecords !== undefined) {
+      documentRels.push({
+        id: 'rIdReview',
+        target: '../customXml/item1.xml',
+        type: `${NS.r}/customXml`,
+      });
+      extraOverrides.push({
+        contentType:
+          'application/vnd.openxmlformats-officedocument.customXmlProperties+xml',
+        partName: '/customXml/itemProps1.xml',
+      });
+
+      const reviewPart: ReviewPart = {
+        bindings: filteredBindings,
+        ...(compiled.reviewRecords === undefined
+          ? {}
+          : { records: compiled.reviewRecords }),
+        version: 1,
+      };
+
+      reviewItemXml = xmlDocument(
+        el(
+          'review',
+          { xmlns: REVIEW_PART_NAMESPACE },
+          JSON.stringify(reviewPart)
+        )
+      );
+      reviewItemPropsXml = xmlDocument(
+        el(
+          'ds:datastoreItem',
+          { 'ds:itemID': REVIEW_ITEM_ID, 'xmlns:ds': NS.customXml },
+          [
+            el('ds:schemaRefs', undefined, [
+              el('ds:schemaRef', { 'ds:uri': REVIEW_PART_NAMESPACE }),
+            ]),
+          ]
+        )
+      );
+      reviewItemRelsXml = buildRelationshipsXml([
+        {
+          id: 'rId1',
+          target: 'itemProps1.xml',
+          type: `${NS.r}/customXmlProps`,
+        },
+      ]);
+    }
   }
 
   const documentRelsXml = buildRelationshipsXml(documentRels);

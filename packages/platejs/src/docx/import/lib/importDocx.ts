@@ -552,13 +552,21 @@ const compileDocxImportTarget = <V extends Value>(
             if (markKey) {
               const mark = declaration.mark as keyof DocxRunMarks;
               const list = markDecoders.get(mark) ?? [];
-
-              list.push({
+              const existingIndex = list.findIndex(
+                (entry) => entry.owner === owner && entry.key === markKey
+              );
+              const nextEntry: MarkDecoderEntry = {
                 decode: declaration.decode as MarkDecoderEntry['decode'],
                 key: markKey,
                 mark,
                 owner,
-              });
+              };
+
+              if (existingIndex === -1) {
+                list.push(nextEntry);
+              } else {
+                list[existingIndex] = nextEntry;
+              }
               markDecoders.set(mark, list);
               continue;
             }
@@ -570,11 +578,20 @@ const compileDocxImportTarget = <V extends Value>(
               : targetKey;
 
           if (propertyKey && ownedPropertyKeys.includes(propertyKey)) {
-            propertyDecoders.push({
+            const existingIndex = propertyDecoders.findIndex(
+              (entry) => entry.owner === owner && entry.key === propertyKey
+            );
+            const nextEntry: PropertyDecoderEntry = {
               decode: declaration.decode as PropertyDecoderEntry['decode'],
               key: propertyKey,
               owner,
-            });
+            };
+
+            if (existingIndex === -1) {
+              propertyDecoders.push(nextEntry);
+            } else {
+              propertyDecoders[existingIndex] = nextEntry;
+            }
           }
         }
 
@@ -773,7 +790,15 @@ const compileDocxImportTarget = <V extends Value>(
                 if (props.align !== undefined && decoded === props.align) {
                   claimedAlign = true;
                 }
-                if (props.list !== undefined) {
+                if (
+                  props.list !== undefined &&
+                  (decoder.key === 'listType' ||
+                    decoder.key === 'listStyle' ||
+                    decoder.key === 'listId' ||
+                    decoder.key === 'listRestart' ||
+                    decoder.key === 'listLevels' ||
+                    decoder.key === 'checked')
+                ) {
                   claimedList = true;
                 }
               }
@@ -1030,14 +1055,19 @@ const compileDocxImportTarget = <V extends Value>(
                   continue;
                 }
                 const decoder = elementDecoders.get('link');
+                let decodedLinkChildren: Descendant[] | undefined;
+                const getLinkChildren = () => {
+                  decodedLinkChildren ??= decodeWordInlines(inline.children);
+
+                  return decodedLinkChildren;
+                };
 
                 if (decoder) {
                   const ctx = readFormatContext(decoder.owner);
-                  const linkChildren = decodeWordInlines(inline.children);
                   const decoded = decoder.decode({
                     ...ctx,
                     decodeBlocks: (items) => decodeIrBlocks(items),
-                    decodeInlines: () => linkChildren,
+                    decodeInlines: () => getLinkChildren(),
                     node: {
                       children: [],
                       kind: 'link',
@@ -1068,7 +1098,7 @@ const compileDocxImportTarget = <V extends Value>(
                     part,
                   })
                 );
-                const unwrapped = decodeWordInlines(inline.children);
+                const unwrapped = getLinkChildren();
 
                 out.push(...unwrapped);
                 lastTextLeaf = unwrapped.findLast((n) => TextApi.isText(n));
@@ -1322,6 +1352,19 @@ const compileDocxImportTarget = <V extends Value>(
 
               if (block.kind === 'table') {
                 const decoder = elementDecoders.get('table');
+                const cachedCells = new Map<object, Descendant[]>();
+                const getCellChildren = (cell: {
+                  children: readonly WordBlockNode[];
+                }) => {
+                  let decodedCell = cachedCells.get(cell);
+
+                  if (!decodedCell) {
+                    decodedCell = decodeWordBlocks(cell.children, false);
+                    cachedCells.set(cell, decodedCell);
+                  }
+
+                  return decodedCell;
+                };
 
                 if (decoder) {
                   const cellDecoded = new Map<
@@ -1332,10 +1375,7 @@ const compileDocxImportTarget = <V extends Value>(
                     cells: row.cells.map((cell) => {
                       const marker: DocxImportBlock[] = [];
 
-                      cellDecoded.set(
-                        marker,
-                        decodeWordBlocks(cell.children, false)
-                      );
+                      cellDecoded.set(marker, getCellChildren(cell));
 
                       return {
                         children: marker,
@@ -1373,9 +1413,7 @@ const compileDocxImportTarget = <V extends Value>(
                   })
                 );
                 const unwrapped = block.rows.flatMap((row) =>
-                  row.cells.flatMap((cell) =>
-                    decodeWordBlocks(cell.children, false)
-                  )
+                  row.cells.flatMap((cell) => getCellChildren(cell))
                 );
 
                 pushDecoded(unwrapped, block);
@@ -2384,6 +2422,16 @@ const importBoundedDocx = <V extends Value>(
       });
 
       diagnostics.push(...noteStory.diagnostics);
+      if (noteStory.revisions.length > 0) {
+        diagnostics.push(
+          docxLossyContent({
+            feature: 'tracked-revision',
+            message:
+              'Tracked revisions inside DOCX footnotes were flattened into proposed text.',
+            part: parts.footnotesPart,
+          })
+        );
+      }
       const noteDropped = new Map<string, { count: number; message: string }>();
 
       for (const [feature, count] of noteStory.droppedProperties) {
@@ -2427,8 +2475,8 @@ const importBoundedDocx = <V extends Value>(
     );
 
     if (
-      unreferencedNotes.some((note) =>
-        xmlPartHoldsNotes({ root: note.element }, styleIndex.mayParagraphDraw)
+      unreferencedNotes.some(
+        (note) => !isEmptyXmlStory(note.element, styleIndex.mayParagraphDraw)
       )
     ) {
       diagnostics.push({

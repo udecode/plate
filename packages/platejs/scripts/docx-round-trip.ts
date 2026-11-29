@@ -361,12 +361,17 @@ const blockEquationArb = fc.constantFrom(...LATEX_EXPRESSIONS).map((latex) => ({
 }));
 
 const singleBlockArb: fc.Arbitrary<Descendant[]> = fc.oneof(
-  { arbitrary: paragraphBlockArb.map((b) => [b as Descendant]), weight: 5 },
-  { arbitrary: headingBlockArb.map((b) => [b as Descendant]), weight: 3 },
-  { arbitrary: blockquoteBlockArb.map((b) => [b as Descendant]), weight: 2 },
+  { arbitrary: paragraphBlockArb.map((b): Descendant[] => [b]), weight: 5 },
+  { arbitrary: headingBlockArb.map((b): Descendant[] => [b]), weight: 3 },
+  { arbitrary: blockquoteBlockArb.map((b): Descendant[] => [b]), weight: 2 },
   { arbitrary: listBlockGroupArb, weight: 3 },
-  { arbitrary: tableBlockArb.map((b) => [b as Descendant]), weight: 2 },
-  { arbitrary: blockEquationArb.map((b) => [b as Descendant]), weight: 2 },
+  {
+    arbitrary: tableBlockArb.map((b): Descendant[] => [
+      b as unknown as Descendant,
+    ]),
+    weight: 2,
+  },
+  { arbitrary: blockEquationArb.map((b): Descendant[] => [b]), weight: 2 },
   {
     arbitrary: fc
       .constant(null)
@@ -463,16 +468,22 @@ const withDomDisabled = async <T>(fn: () => Promise<T>): Promise<T> => {
   const savedDomParser = g.DOMParser;
   const savedHtmlElement = g.HTMLElement;
   const savedNode = g.Node;
+  const savedDocument = g.document;
+  const savedWindow = g.window;
 
   g.DOMParser = undefined;
   g.HTMLElement = undefined;
   g.Node = undefined;
+  g.document = undefined;
+  g.window = undefined;
   try {
     return await fn();
   } finally {
     g.DOMParser = savedDomParser;
     g.HTMLElement = savedHtmlElement;
     g.Node = savedNode;
+    g.document = savedDocument;
+    g.window = savedWindow;
   }
 };
 
@@ -767,7 +778,6 @@ const checkAuthoredReviewRoundTrip = async (
 
         const imported = await importDocx(exported.blob, {
           lossPolicy: 'reject',
-          mode: 'review',
           plugins: [...REVIEW_PLUGINS],
         });
 

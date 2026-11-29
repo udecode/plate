@@ -202,10 +202,16 @@ const nextRelationshipId = (document: XmlDocument, prefix: string): string => {
   return `${prefix}${index}`;
 };
 
+const relativeTargetFromWordDocument = (targetPart: string): string =>
+  targetPart.startsWith('word/')
+    ? targetPart.slice('word/'.length)
+    : `../${targetPart}`;
+
 const appendRelationship = (
   document: XmlDocument,
   relationship: DocxRelationship,
-  id: string
+  id: string,
+  targetOverride?: string
 ) => {
   const root = relationshipRoot(document);
   const element = xmlCreateElement(
@@ -214,7 +220,7 @@ const appendRelationship = (
     [
       xmlAttr('Id', id),
       xmlAttr('Type', relationship.type),
-      xmlAttr('Target', relationship.target),
+      xmlAttr('Target', targetOverride ?? relationship.target),
     ]
   );
 
@@ -301,10 +307,15 @@ const copyTitlePageFlag = (
 
 const copyEvenOddFlag = (
   sourceEntries: ReadonlyMap<string, Uint8Array>,
+  sourceMainPart: string,
   generatedEntries: ReadonlyMap<string, Uint8Array>,
   replacements: Map<string, Uint8Array>
 ) => {
-  const source = sourceEntries.get('word/settings.xml');
+  const settingsRel = readRelationships(sourceEntries, sourceMainPart).find(
+    (rel) => !rel.external && /\/settings$/i.test(rel.type)
+  );
+  const sourceSettingsPart = settingsRel?.targetPart ?? 'word/settings.xml';
+  const source = sourceEntries.get(sourceSettingsPart);
   const generated = generatedEntries.get('word/settings.xml');
 
   if (!(source && generated)) return false;
@@ -319,8 +330,18 @@ const copyEvenOddFlag = (
     return true;
   }
   const flag = xmlCreateElement('w:evenAndOddHeaders', WORD_NAMESPACE);
+  const anchor = xmlChildElements(generatedDocument.root).find(
+    (el) =>
+      el.local === 'compat' ||
+      el.local === 'decimalSymbol' ||
+      el.local === 'listSeparator'
+  );
 
-  xmlAppendChild(generatedDocument.root, flag);
+  if (anchor) {
+    xmlInsertBefore(generatedDocument.root, flag, anchor);
+  } else {
+    xmlAppendChild(generatedDocument.root, flag);
+  }
   replacements.set(
     'word/settings.xml',
     encodeXml(serializeXmlTree(generatedDocument))
@@ -362,17 +383,19 @@ const sanitizeCustomPropertiesXml = (bytes: Uint8Array): Uint8Array | null => {
 };
 
 const collectRegeneratedMainParts = (
-  sourceEntries: ReadonlyMap<string, Uint8Array>
+  sourceEntries: ReadonlyMap<string, Uint8Array>,
+  sourceMainPart: string
 ): Set<string> => {
   const regenerated = new Set<string>([
     '[Content_Types].xml',
     '_rels/.rels',
-    'word/_rels/document.xml.rels',
+    sourceMainPart,
+    relationshipPartFor(sourceMainPart),
   ]);
 
   const queue: string[] = [];
 
-  for (const rel of readRelationships(sourceEntries, 'word/document.xml')) {
+  for (const rel of readRelationships(sourceEntries, sourceMainPart)) {
     if (!rel.targetPart) continue;
     if (docxMainPartOnEdit(rel.type) === 'regenerate') {
       queue.push(rel.targetPart);
@@ -603,11 +626,12 @@ export const preserveDocxSource = async (
     }
   }
 
-  const sourceDocumentSource = sourcePackage.entries.get('word/document.xml');
+  const sourceMainPart = sourcePackage.mainDocumentPart;
+  const sourceMainRelsPart = relationshipPartFor(sourceMainPart);
+  const sourceDocumentSource = sourcePackage.entries.get(sourceMainPart);
   const generatedDocumentSource = generatedEntries.get('word/document.xml');
-  const sourceDocumentRelationshipsSource = sourcePackage.entries.get(
-    'word/_rels/document.xml.rels'
-  );
+  const sourceDocumentRelationshipsSource =
+    sourcePackage.entries.get(sourceMainRelsPart);
   const generatedDocumentRelationshipsSource = generatedEntries.get(
     'word/_rels/document.xml.rels'
   );
@@ -627,7 +651,7 @@ export const preserveDocxSource = async (
     const generatedSections = wordElements(generatedDocument, 'sectPr');
     const headerFooterRelationships = readRelationships(
       sourcePackage.entries,
-      'word/document.xml'
+      sourceMainPart
     ).filter((relationship) => /\/(?:header|footer)$/.test(relationship.type));
 
     if (sourceSections.length !== 1 || generatedSections.length !== 1) {
@@ -672,7 +696,7 @@ export const preserveDocxSource = async (
 
         if (!relationship?.targetPart) {
           diagnose(
-            relationship?.target ?? sourceId ?? 'word/document.xml',
+            relationship?.target ?? sourceId ?? sourceMainPart,
             'unreachable'
           );
           continue;
@@ -700,7 +724,12 @@ export const preserveDocxSource = async (
           'rIdSource'
         );
 
-        appendRelationship(generatedDocumentRelationships, relationship, id);
+        appendRelationship(
+          generatedDocumentRelationships,
+          relationship,
+          id,
+          relativeTargetFromWordDocument(relationship.targetPart)
+        );
         const referenceType = wordAttr(reference, 'type');
         const clone = xmlCreateElement(`w:${reference.local}`, WORD_NAMESPACE, [
           ...(referenceType
@@ -726,6 +755,7 @@ export const preserveDocxSource = async (
         copyTitlePageFlag(sourceSections[0], generatedSections[0]);
         const evenAndOdd = copyEvenOddFlag(
           sourcePackage.entries,
+          sourceMainPart,
           generatedEntries,
           replacements
         );
@@ -798,7 +828,8 @@ export const preserveDocxSource = async (
   for (const [part, value] of replacements) generatedZip.file(part, value);
 
   const regeneratedMainParts = collectRegeneratedMainParts(
-    sourcePackage.entries
+    sourcePackage.entries,
+    sourceMainPart
   );
 
   for (const part of sourcePackage.entries.keys()) {

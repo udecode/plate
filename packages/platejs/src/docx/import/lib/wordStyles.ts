@@ -723,12 +723,11 @@ export const createWordStyleIndex = (
           );
         } else {
           // Even structural styles can set vanish/webHidden.
-          const hidden =
-            toggleState(wordChild(style.rPr, 'vanish')) ??
-            toggleState(wordChild(style.rPr, 'webHidden'));
+          const vanish = toggleState(wordChild(style.rPr, 'vanish'));
+          const webHidden = toggleState(wordChild(style.rPr, 'webHidden'));
 
-          if (hidden !== undefined) {
-            mergedStyleRun.hidden = hidden;
+          if (vanish !== undefined || webHidden !== undefined) {
+            mergedStyleRun.hidden = Boolean(vanish || webHidden);
           }
         }
       }
@@ -808,12 +807,11 @@ export const createWordStyleIndex = (
       } else if (style.semantic === undefined && style.rPr) {
         format = mergeRunFormat(format, readRunPr(style.rPr, true), false);
       } else if (style.rPr) {
-        const hidden =
-          toggleState(wordChild(style.rPr, 'vanish')) ??
-          toggleState(wordChild(style.rPr, 'webHidden'));
+        const vanish = toggleState(wordChild(style.rPr, 'vanish'));
+        const webHidden = toggleState(wordChild(style.rPr, 'webHidden'));
 
-        if (hidden !== undefined) {
-          format.hidden = hidden;
+        if (vanish !== undefined || webHidden !== undefined) {
+          format.hidden = Boolean(vanish || webHidden);
         }
       }
     }

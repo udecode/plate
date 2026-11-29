@@ -19,8 +19,8 @@ description: 粘贴 Word 内容、导入受限的 DOCX 文件，并导出显式�
 </PackageInfo>
 
 <Callout type="info" title="客户端边界">
-  粘贴、文件导入和下载使用浏览器 API，请在客户端代码中执行。`exportDocx` 直接把编辑器
-  AST 编译为 OOXML，不依赖 React 或浏览器 DOM，因此也可以在服务端运行。
+  剪贴板粘贴（`WordPastePlugin`）和浏览器文件下载使用浏览器 API，请在客户端代码中执行。
+  `importDocx` 和 `exportDocx` 直接读写 OOXML，不依赖 React 或浏览器 DOM，因此两者都可以在服务端和浏览器中运行。
 </Callout>
 
 ## Kit 用法
@@ -77,7 +77,7 @@ Word 粘贴会省略隐藏文字、从 Excel 复制的表格中的隐藏行、�
 `useEditor()` 返回 provider 选中的已挂载命令视图，其根和 authored view 属于该视图。
 
 ```bash
-npm install platejs jszip mammoth
+npm install platejs jszip
 ```
 
 ```tsx title="components/editor/import-docx.tsx"
@@ -111,7 +111,9 @@ export async function importFile(file: File) {
 
 ### 有损文件
 
-`importDocx` 默认拒绝内容损失。导入会省略图片、脚注、尾注、含有内容的页眉和页脚，以及没有已安装 HTML mapping 解码的复选框的方框。文本框只有在文件同时以转换器能读取的 VML 绘制它时才保留文字，且两种情况都会报告。上述每种损失都会使导入失败并返回错误 diagnostic，结果为 `ok: false`。HTML 清理器连同读者可见内容一起移除的标记、没有完整范围的批注，以及已安装插件无法保留的修订也是如此。设置 `lossPolicy: "allow"` 可以导入文件的其余内容，并以警告形式接收相同的损失：
+`importDocx` 默认拒绝内容损失。导入通过 Open Packaging Conventions 关系解析包部件（不受部件文件名限制），并通过已安装的 `formats.docx` 插件映射直接解码 WordprocessingML。
+
+导入会省略嵌入图片、尾注、含有内容的页眉和页脚、隐藏文字（`w:vanish` 和 `w:webHidden`）、未安装脚注插件时的脚注，以及未安装对应插件的复选框或块元素（`heading`、`link`、`table`、`blockquote`、`horizontalRule`）。DrawingML 或 VML 暴露文本时，文本框会保留可见文字，并同时报告 `unsupported-content` diagnostic。上述每种损失都会使严格导入失败（`ok: false`）；没有完整范围的批注、不支持的公式写法，以及已安装插件无法保留的修订也是如此。设置 `lossPolicy: "allow"` 可以导入文件的其余内容，并以警告形式接收相同的损失：
 
 ```tsx
 const result = await importDocx(file, {
@@ -120,7 +122,7 @@ const result = await importDocx(file, {
 });
 ```
 
-HTML mapping 丢失的属性或样式在两种策略下都只返回警告，不会使导入失败。它返回一个 `property-dropped` 警告，其 `feature` 指出丢失了什么，例如 `data-editor-html-list-type` 或 `listStart`，`count` 是丢失它的 run、段落或单元格数量。mapping 未指明属性或模型属性的损失按消息计数，因此目标地址不同的被拒链接各自发出一个警告。清理器拒绝链接的目标地址时，链接会保留文字。除非该地址可能运行脚本，否则链接会以同样方式发出警告。例如，未安装列表插件时导入的 Word 编号列表会以段落保留文字，并以这种方式报告其列表属性。如果两个已安装的 mark 不能用于同一段文字，schema 适配会保留其中一个，并改为返回有损的 `schema-repair` diagnostic，它遵循损失策略。
+导入无法表示的属性或格式在两种策略下都只返回警告，不会使导入失败。它返回一个 `property-dropped` 警告，其 `feature` 指出丢失了什么（例如 `font-size`、`font-family`、`background-color` 或 `list`），`count` 是受影响的 run、段落或单元格数量。导航 URL 策略拒绝链接目标时，链接会保留文字；若该目标可能运行脚本则报告 `impact: "lossless"`，否则返回警告。当 schema 适配在两个互斥 mark 之间丢弃其中一个属性（`resolve-exclusive-property`）时，导入仅返回警告级别的 `schema-repair` diagnostic，不会使严格导入失败。
 
 ```tsx
 for (const diagnostic of result.diagnostics) {
@@ -130,27 +132,13 @@ for (const diagnostic of result.diagnostics) {
 }
 ```
 
-导入通过已安装的下划线、突出显示、字体颜色、字体背景色和文本对齐插件，保留 run 的直接下划线、黄色突出显示、文字颜色和背景色，以及段落的直接居中、右对齐、末端对齐或两端对齐。Word 的其他命名突出显示颜色会以 Word 绘制的颜色导入为背景色。run 同时有突出显示和底纹时，突出显示优先，底纹计为丢失。`auto` 颜色或底纹视为未设置。没有文字颜色的 run 导入时也没有文字颜色，即使它自身的背景是深色。主题颜色或带图案的底纹计为丢失。段落的文本只有 Word 符号（`w:sym`）时，它的对齐方式和这些 run 的颜色各计为丢失。
+导入会计算 Word 样式继承（`docDefaults`、`styles.xml` `basedOn` 链与直接 `pPr`/`rPr`），并在安装对应插件时保留支持的 mark 和对齐方式：粗体、斜体、下划线、删除线、行内代码、键盘键、下标、上标、黄色突出显示、文字颜色、背景色，以及段落的居中、右对齐、末端对齐或两端对齐。Word 的其他命名突出显示颜色会以 Word 绘制的颜色导入为背景色。run 同时有突出显示和底纹时，突出显示优先，底纹计为丢失。`auto` 颜色或底纹视为未设置。主题颜色或带图案的底纹计为丢失。来自自定义 Word 样式继承或直接设置在 run/段落上的不支持属性（例如字号、字体、全部大写、小型大写、双删除线、字符间距、行距、非列表缩进，或未安装插件的 mark），按功能各返回一条带计数的 `property-dropped` 警告。
 
-不属于 run 自身的背景不会导入。段落自身的底纹、单元格、行或表格的填充、表格所指定的表格样式的填充、有填充的文本框以及页面背景各计为一次丢失的 `background-color`。即使 Word 的设置隐藏了页面背景，它也会计入。表格样式设置的每一处填充都会计入，即使表格的外观设置关闭了该部分。与白色的对比度低于 1.5:1 的 run 颜色，只有在 run 带有自己的背景或黄色突出显示时才会导入。否则无论导入是否在其后找到填充，它都计为丢失的 `text-color`，因此不属于 run 自身的深色填充上的白色文字不会变成白底白字。没有字体背景色或突出显示插件时，run 自身背景上的浅色仍会导入，而该背景计为丢失，因此这类文字可能显示为白底白字。
+不属于 run 自身的背景不会导入。段落自身的底纹、单元格/行/表格填充、自定义表格样式填充、有填充的文本框以及页面背景各计为一次丢失的 `background-color`。与白色的对比度低于 1.5:1 的 run 颜色，只有在 run 带有自己的背景或黄色突出显示时才会导入；否则计为丢失的 `text-color`，以免深色背景上的白色文字变成白底白字。
 
-文件的任一部分（包括图片）含有不是 U+10FFFF 以内十进制或十六进制数字的字符引用（例如 `&#example;`）时，导入不保留该文件中的任何文字颜色或背景色。每个被丢弃的颜色各计为一次丢失的 `text-color` 或 `background-color`。导入会忽略 `#` 与 `;` 之间不超过四个字符的此类引用，例如 `&#abcd;`。
+每个 `unsupported-content` diagnostic 都声明 `impact`。`lossless` diagnostic 不会使导入失败，它报告导入展开并保留了读者可见文字的标记，例如 `w:customXml`、智能标记、内容控件或可能运行脚本的链接目标地址。
 
-直接字号、字体、全部大写、小型大写、双删除线、字符间距、行距，以及编号列表之外段落中不为零的缩进，各按功能返回一个带计数的 `property-dropped` 警告。导入携带的 mark 或样式在没有已安装插件读取时也是如此，例如未安装下划线插件时的下划线。未安装引用块插件时导入的 Word `Quote` 段落会保留其段落，并返回一个带 `action: "unwrapped"` 的有损 `unsupported-content` diagnostic，它遵循损失策略。导入会忽略文件中存放在 `mammoth/style-map` 的样式映射，Word 从不写入它。该映射含有规则时，导入返回一个 `feature: "style-map"` 的 `property-dropped` 警告。规则是任何不为空白且不以 `#` 开头的行。Mammoth 会把 `Object.prototype` 上的 `includeEmbeddedStyleMap` 键复制到 Plate 的选项之上，而之前导入的精心构造的文件可以设置这个键。该键存在时，导入会拒绝其存储映射含有规则的文件，并为 `mammoth/style-map` 返回 `decode-failed` 错误。
-
-每个 `unsupported-content` diagnostic 都声明 `impact`。`lossless` 的 diagnostic 不会使导入失败。它报告导入移除或展开、但保留了读者可见内容的标记，例如智能标记、内容控件、可能运行脚本的链接目标地址，或 mapping 添加的 `<style>` 元素。有一种 `lossless` 报告仍会丢失内容。导入会省略自定义 XML 元素中的文字。
-
-导入既不保留也不报告以下内容：
-
-- Word 样式设置的格式，例如样式的颜色、突出显示、字号或对齐方式；
-- 本节所列之外的直接格式，例如阴影或浮凸；
-- 隐藏文字，会作为普通文字导入；
-- 名称不以 `word/header` 或 `word/footer` 开头的页眉或页脚部件；
-- 未安装对应插件时导入的标题、链接和表格，会变成纯文字。
-
-带有自定义标记的脚注或尾注引用，例如 `*`，会把该标记留在文字中。导入只对它报告的注释种类从文字中省略注释。它只根据名为 `word/footnotes.xml` 或 `word/endnotes.xml` 的部件报告该种类。其他名称部件中的注释会连同标记留在文字中，且不会报告。如果文件中还有同一种类、含有注释的默认名称部件，导入也会省略重命名部件中的注释，并归入默认名称部件的报告。对于名称以 `word/header` 或 `word/footer` 开头但不是 XML 的文件条目，例如图片，导入会将其报告为丢失的页眉或页脚。空的页眉或页脚段落只要设置了边框、底纹或编号，就算作内容。该设置可以来自段落本身、其样式或文档默认值，即使它不绘制任何内容也算，例如值为 `none` 的边框。复选框还会丢失 Word 存放在与方框同一个 `w:t` 元素中的标签文字，归入同一条报告。
-
-转换器自身的消息，例如关于无法转换的符号的消息，以 `converter-message` 警告返回，不会使导入失败。
+通过文档 `footnotes` 关系解析的 Word 脚注在同时安装脚注引用与定义插件时会导入为 `footnoteReference` 和 `footnoteDefinition` 节点；未安装对应插件或存在未引用的脚注内容时，返回有损的 `unsupported-content` diagnostic（`feature: "footnote"`）。尾注在部件不仅含空分隔线注释时始终报告为丢失内容。空的页眉或页脚段落只要设置了边框、底纹或编号，就算作内容。
 
 ### 保留源文件用于后续导出
 
@@ -252,7 +240,7 @@ Review 文件包含 Word 显示的内容：文本、批注，以及带作者信�
 
 ### 定义 DOCX 映射
 
-插件在 `defineFormats` 中通过 `formats.docx` 负责自身的 Word 导出。声明 `{ encode }` 以输出类型化的 OOXML block、inline、run mark 或 block 属性；没有原生 Word 形式时声明 `{ dropped }`：
+插件在 `defineFormats` 中通过 `formats.docx` 负责自身的 Word 导出与导入。声明 `{ encode }` 以输出类型化的 OOXML block、inline、run mark 或 block 属性，声明 `{ decode }`（element 搭配 `node`，mark 搭配 `mark`）将 WordprocessingML IR 读回 Plate 节点，没有原生 Word 形式时声明 `{ dropped }`：
 
 ```ts
 import { definePlugin, property, schema, target } from 'platejs';
@@ -342,7 +330,7 @@ blockquote 中的标题、列表、表格或其他块会在原位置导出，但
 - 单节文档的页眉和页脚，以及它们引用的图片和超链接；
 - 未链接到正文的自定义文档属性。
 
-重新生成的包带有自己的核心文档属性，并省略 source 正文 XML、只由正文引用的部件（例如脚注和正文图片）、多节文档的页眉和页脚，以及 source 的核心属性、扩展属性和包缩略图：作者、标题和创建日期等核心属性，统计页数和字数、也包含公司名称等信息的扩展属性，以及展示正文的缩略图。重新生成导出时会省略链接到正文文本的自定义属性（`linkTarget`）；若不再剩余未链接的自定义属性，则一并省略 `docProps/custom.xml`。Diagnostic 会说明 source 被重写的原因，并标识每个被省略的 source 部件。
+重新生成的包带有自己的核心文档属性，并根据编辑器的脚注节点重新生成 `word/footnotes.xml`。它会省略 source 正文 XML、只由正文引用的部件（例如尾注和正文图片）、多节文档的页眉和页脚，以及 source 的核心属性、扩展属性和包缩略图：作者、标题和创建日期等核心属性，统计页数和字数、也包含公司名称等信息的扩展属性，以及展示正文的缩略图。重新生成导出时会省略链接到正文文本的自定义属性（`linkTarget`）；若不再剩余未链接的自定义属性，则一并省略 `docProps/custom.xml`。Diagnostic 会说明 source 被重写的原因，并标识每个被省略的 source 部件。
 
 需要重新生成时，省略 `comments` 表示不生成批注。编辑后若要保留批注，请显式传入应用持有的当前批注。导入的批注范围不会自动重定位。
 
@@ -379,14 +367,15 @@ blockquote 的每个段落使用 Word 的 `Quote` 段落样式。行内代码和
 
 | 内容                                          | 行为                                                                       |
 | --------------------------------------------- | -------------------------------------------------------------------------- |
-| 段落、标题、支持的 mark 和 property           | 通过已安装的 HTML mapping 解码，并通过已安装的 `formats.docx` 映射直接导出为 OOXML |
+| 段落、标题、支持的 mark 和 property           | 通过已安装的 `formats.docx` 映射直接解码并导出为 OOXML                     |
 | 列表、链接、书签、行、单元格和 span           | 保留支持的语义结构；省略 Word 布局细节并返回 diagnostic                    |
+| 脚注                                          | 将 `footnoteReference` 和 `footnoteDefinition` 节点导出到 `word/footnotes.xml`，并在安装脚注插件时按关系导回；未安装插件时报告丢失脚注 |
 | Tracked revision                              | `plugins` 包含 `AuthoredPlugin` 时保留支持的 insert、delete、move、run-property 和 paragraph-property change；否则展平并返回 `lossy-content` 警告 |
 | 主文档批注                                    | 存在时保留富文本正文、范围、作者/日期、durable ID、回复和 resolved 状态    |
 | 导入中的嵌入图片                              | 省略资源并返回 `resource-omitted` diagnostic                               |
 | 导出中的链接和图片                            | 写入绝对且满足导航下限的链接，以及 PNG、JPEG、GIF 或 BMP 图片；报告被移除的目标和被省略的图片 |
 | 单节文档的页眉和页脚                          | 使用 source 导出时保留安全且闭合的子图，但不映射到编辑器文档。导入时把含有内容的页眉或页脚报告为丢失的内容 |
-| 多节页眉和页脚、脚注和尾注                    | 检查并限制对应包部件；编辑 source 后省略并返回 diagnostic。导入时报告为丢失的内容，不绘制任何内容的部件除外，例如只含 Word 分隔线注释或只含一个空的带样式段落的部件 |
+| 多节页眉和页脚与尾注                          | 检查并限制对应包部件；编辑 source 后省略并返回 diagnostic。导入时报告为丢失的内容，不绘制任何内容的部件除外，例如只含 Word 分隔线注释或只含一个空的带样式段落的部件 |
 | 字段、文本框、形状、图表、SmartArt 和嵌入对象 | 转换可访问时保留纯文本，否则报告不支持或省略的内容                         |
 | Plate 命名根和元数据                          | 已输出的命名根会导出文本、批注和修订且不报 `named-root` 警告（不做审阅部件书签往返）；未输出的命名根和文档元数据会被省略并返回 `lossy-content` 警告，保存在 authored JSON 中 |
 | 公式                                          | 导出为 Word 公式；转换器不支持该写法时，把 TeX 放进 Word 公式。导入时把 Word 公式读成 `equation` 和 `inlineEquation` 节点，TeX 由公式结构重建；未安装这两个插件时读成 TeX 文本。与批注、修订或文字同处一段，或位于列表项、缩进段落中的行间公式读成行内公式 |
