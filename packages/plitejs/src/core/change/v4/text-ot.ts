@@ -39,9 +39,12 @@ export type V4TextStep = Extract<
 >;
 
 export type V4RebaseOptions = Readonly<{
+  canRemoveEmptyParent?: boolean;
+  computeAfter?: boolean;
   formatConflictWinner?: 'a' | 'b';
   gridSpec?: GridSchemaSpec | null;
   insertTieBreak?: 'a' | 'b';
+  keepEqualEdits?: boolean;
 }>;
 
 const propDeltaOf = (step: V4PropDelta): V4PropDelta => ({

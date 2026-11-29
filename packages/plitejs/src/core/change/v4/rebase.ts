@@ -3,8 +3,10 @@ import {
   getRecordSetVersion,
   getValueRecords,
   readRecord,
+  withValueRecords,
 } from '../../record-store';
 import { countCoreWork } from '../../work';
+import { rootIndexOf } from '../document-index';
 import { cloneJson, isRecord, jsonEqual, type JsonRecord } from '../json';
 import { visitRootNames } from '../lazy-root';
 import {
@@ -18,8 +20,10 @@ import {
   applyV4Steps,
   elementStreamLength,
   isTextBearingElement,
+  toV4TextStream,
 } from './apply';
 import { canonicalizeRebasedGrids } from './grid';
+import { getValueIdLookup } from './lower';
 import {
   isTextStep,
   stripFixedPropsFromDelta,
@@ -1732,6 +1736,35 @@ export const transformV4StepPair = (
       return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
     }
 
+    if (
+      options?.keepEqualEdits &&
+      options.insertTieBreak === undefined &&
+      a.op === 'insert_text' &&
+      b.op === 'insert_text' &&
+      a.offset === b.offset &&
+      a.offset > 0
+    ) {
+      const targetInfo = doc.elements.get(a.target);
+
+      if (targetInfo && isTextBearingElement(targetInfo.node)) {
+        const leftUnit = toV4TextStream(targetInfo.node.children).units[
+          a.offset - 1
+        ];
+
+        if (leftUnit?.kind === 'char') {
+          const aMatchesLeft = jsonEqual(leftUnit.marks, a.marks ?? {});
+          const bMatchesLeft = jsonEqual(leftUnit.marks, b.marks ?? {});
+
+          if (bMatchesLeft && !aMatchesLeft) {
+            return transformSameTargetTextPair(a, b, {
+              ...options,
+              insertTieBreak: 'b',
+            });
+          }
+        }
+      }
+    }
+
     return transformSameTargetTextPair(a, b, options);
   }
 
@@ -2107,6 +2140,7 @@ const transformDocFreePair = (
   options?: V4RebaseOptions
 ): Readonly<{
   aPrime: readonly V4Step[];
+  bOutcome: V4StepOutcome;
   bPrime: readonly V4Step[];
 }> | null => {
   if (a.op === 'set_props' || b.op === 'set_props') {
@@ -2120,22 +2154,27 @@ const transformDocFreePair = (
         aPrime: isEmptyPropDelta(rem)
           ? []
           : [{ ...rem, id: a.id, op: 'set_props' }],
+        bOutcome: 'applied',
         bPrime: [b],
       };
     }
 
-    return { aPrime: [a], bPrime: [b] };
+    return { aPrime: [a], bOutcome: 'applied', bPrime: [b] };
   }
 
   if (isTextStep(a) && isTextStep(b)) {
-    if (a.target !== b.target) return { aPrime: [a], bPrime: [b] };
+    if (a.target !== b.target) {
+      return { aPrime: [a], bOutcome: 'applied', bPrime: [b] };
+    }
 
     const pair = transformSameTargetTextPair(a, b, options);
 
-    return pair.ok ? { aPrime: pair.aPrime, bPrime: pair.bPrime } : null;
+    return pair.ok
+      ? { aPrime: pair.aPrime, bOutcome: pair.bOutcome, bPrime: pair.bPrime }
+      : null;
   }
 
-  return { aPrime: [a], bPrime: [b] };
+  return { aPrime: [a], bOutcome: 'applied', bPrime: [b] };
 };
 
 const rebaseDocFreeArrays = (
@@ -2144,23 +2183,42 @@ const rebaseDocFreeArrays = (
   options?: V4RebaseOptions
 ): Readonly<{
   aPrime: readonly V4Step[];
+  bOutcomes: readonly V4StepOutcome[];
   bPrime: readonly V4Step[];
 }> | null => {
-  if (aSteps.length === 0) return { aPrime: [], bPrime: bSteps };
-  if (bSteps.length === 0) return { aPrime: aSteps, bPrime: [] };
+  if (aSteps.length === 0) {
+    return {
+      aPrime: [],
+      bOutcomes: bSteps.map(() => 'applied' as const),
+      bPrime: bSteps,
+    };
+  }
+  if (bSteps.length === 0) {
+    return { aPrime: aSteps, bOutcomes: [], bPrime: [] };
+  }
   if (aSteps.length === 1 && bSteps.length === 1) {
-    return transformDocFreePair(
+    const res = transformDocFreePair(
       getDefined(aSteps[0]),
       getDefined(bSteps[0]),
       options
     );
+
+    if (!res) return null;
+
+    return {
+      aPrime: res.aPrime,
+      bOutcomes: [res.bOutcome],
+      bPrime: res.bPrime,
+    };
   }
 
   let curA: readonly V4Step[] = aSteps;
   const bPrime: V4Step[] = [];
+  const bOutcomes: V4StepOutcome[] = [];
 
   for (const bStep of bSteps) {
     let curB: readonly V4Step[] = [bStep];
+    let hadSatisfied = false;
     const nextA: V4Step[] = [];
 
     for (const aStep of curA) {
@@ -2170,19 +2228,37 @@ const rebaseDocFreeArrays = (
       }
       const res =
         curB.length === 1
-          ? transformDocFreePair(aStep, getDefined(curB[0]), options)
+          ? (() => {
+              const single = transformDocFreePair(
+                aStep,
+                getDefined(curB[0]),
+                options
+              );
+
+              return single
+                ? {
+                    aPrime: single.aPrime,
+                    bOutcomes: [single.bOutcome],
+                    bPrime: single.bPrime,
+                  }
+                : null;
+            })()
           : rebaseDocFreeArrays([aStep], curB, options);
 
       if (!res) return null;
+      if (res.bOutcomes.includes('satisfied')) hadSatisfied = true;
       nextA.push(...res.aPrime);
       curB = res.bPrime;
     }
 
     curA = nextA;
     bPrime.push(...curB);
+    bOutcomes.push(
+      curB.length > 0 ? 'applied' : hadSatisfied ? 'satisfied' : 'applied'
+    );
   }
 
-  return { aPrime: curA, bPrime };
+  return { aPrime: curA, bOutcomes, bPrime };
 };
 
 /**
@@ -2197,6 +2273,7 @@ export const rebaseDocFreeV4Steps = (
   options?: V4RebaseOptions
 ): Readonly<{
   aPrime: readonly V4Step[];
+  bOutcomes: readonly V4StepOutcome[];
   bPrime: readonly V4Step[];
 }> | null => {
   if (!aSteps.every(isDocFreeStep) || !bSteps.every(isDocFreeStep)) {
@@ -2204,6 +2281,377 @@ export const rebaseDocFreeV4Steps = (
   }
 
   return rebaseDocFreeArrays(aSteps, bSteps, options);
+};
+
+const MAX_ROOT_WINDOW_SPAN = 16;
+
+type ScopedRootPlan = Readonly<{
+  gapIds: readonly string[];
+  runs: ReadonlyArray<Readonly<{ end: number; start: number }>>;
+  shift: number;
+}>;
+
+type ScopedRebasePlan = Readonly<{
+  aSteps: readonly V4Step[];
+  bSteps: readonly V4Step[];
+  plans: ReadonlyMap<string, ScopedRootPlan>;
+  scopedBase: JsonEditorValue;
+}>;
+
+const collectSubtreeIdsInto = (node: JsonNode, out: Set<string>) => {
+  if (!isElementNode(node)) return;
+  if (typeof node.id === 'string' && node.id.length > 0) out.add(node.id);
+  for (const child of node.children) collectSubtreeIdsInto(child, out);
+};
+
+const shiftStepsRootIndices = (
+  steps: readonly V4Step[],
+  shifts: ReadonlyMap<string, number>,
+  sign: 1 | -1
+): readonly V4Step[] => {
+  let anyShift = false;
+
+  for (const shift of shifts.values()) {
+    if (shift !== 0) {
+      anyShift = true;
+      break;
+    }
+  }
+  if (!anyShift) return steps;
+
+  return steps.map((step) => {
+    if (
+      (step.op === 'insert_node' || step.op === 'move_node') &&
+      'root' in step.to
+    ) {
+      const shift = shifts.get(step.to.root) ?? 0;
+
+      if (shift !== 0) {
+        return {
+          ...step,
+          to: { ...step.to, index: step.to.index + sign * shift },
+        };
+      }
+    }
+
+    return step;
+  });
+};
+
+const tryScopeBaseForV4Rebase = (
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[]
+): ScopedRebasePlan | null => {
+  const lookup = getValueIdLookup(base);
+
+  if (!lookup) return null;
+
+  const createdIds = new Set<string>();
+  const referencedIds = new Set<string>();
+  const rootTargets = new Map<string, number[]>();
+
+  const scanSteps = (steps: readonly V4Step[]) => {
+    for (const step of steps) {
+      if (step.op === 'create_root' || step.op === 'delete_root') return false;
+      if (step.op === 'insert_node') {
+        collectSubtreeIdsInto(step.node, createdIds);
+        if ('root' in step.to) {
+          let list = rootTargets.get(step.to.root);
+
+          if (!list) {
+            list = [];
+            rootTargets.set(step.to.root, list);
+          }
+          list.push(step.to.index);
+        } else if (!createdIds.has(step.to.id)) {
+          referencedIds.add(step.to.id);
+        }
+        continue;
+      }
+      if (step.op === 'split_node') {
+        if (!createdIds.has(step.id)) referencedIds.add(step.id);
+        if (step.newId.length > 0) createdIds.add(step.newId);
+        continue;
+      }
+      if (step.op === 'wrap_inline') {
+        if (!createdIds.has(step.target)) referencedIds.add(step.target);
+        collectSubtreeIdsInto(step.node, createdIds);
+        continue;
+      }
+      if (step.op === 'move_node') {
+        if (!createdIds.has(step.id)) referencedIds.add(step.id);
+        if ('root' in step.to) {
+          let list = rootTargets.get(step.to.root);
+
+          if (!list) {
+            list = [];
+            rootTargets.set(step.to.root, list);
+          }
+          list.push(step.to.index);
+        } else if (!createdIds.has(step.to.id)) {
+          referencedIds.add(step.to.id);
+        }
+        continue;
+      }
+      for (const id of referencedElementIds(step)) {
+        if (!createdIds.has(id)) referencedIds.add(id);
+      }
+    }
+
+    return true;
+  };
+
+  if (!scanSteps(aSteps) || !scanSteps(bSteps)) return null;
+
+  const touchedIndicesByRoot = new Map<string, Set<number>>();
+
+  for (const id of referencedIds) {
+    const loc = lookup(id);
+
+    if (!loc || loc.path.length === 0) return null;
+    let set = touchedIndicesByRoot.get(loc.root);
+
+    if (!set) {
+      set = new Set<number>();
+      touchedIndicesByRoot.set(loc.root, set);
+    }
+    set.add(getDefined(loc.path[0]));
+  }
+
+  const allRoots = new Set<string>([
+    ...touchedIndicesByRoot.keys(),
+    ...rootTargets.keys(),
+  ]);
+
+  if (allRoots.size === 0) return null;
+
+  const plans = new Map<string, ScopedRootPlan>();
+  const shifts = new Map<string, number>();
+  const scopedRootChildren = new Map<string, JsonNode[]>();
+  let gapSeq = 0;
+
+  for (const root of allRoots) {
+    if (root !== 'main' && !base.roots?.[root]) return null;
+    const index =
+      root === 'main'
+        ? rootIndexOf(base, 'children')
+        : rootIndexOf(base.roots ?? {}, root);
+
+    const idSet = touchedIndicesByRoot.get(root);
+    const rootToList = rootTargets.get(root);
+
+    const nodes: JsonNode[] = [];
+
+    if (!rootToList || rootToList.length === 0) {
+      const sorted = [...(idSet ?? [])].sort((left, right) => left - right);
+
+      if (sorted.length === 0) continue;
+      const runs: Array<{ end: number; start: number }> = [];
+      const gapIds: string[] = [];
+
+      for (const blockIdx of sorted) {
+        if (blockIdx < 0 || blockIdx >= index.size) return null;
+        const lastRun = runs.at(-1);
+
+        if (lastRun && blockIdx === lastRun.end) {
+          lastRun.end = blockIdx + 1;
+        } else {
+          if (lastRun) {
+            const gapId = `\0v4-gap:${gapSeq}`;
+
+            gapSeq += 1;
+            gapIds.push(gapId);
+            nodes.push({
+              children: [{ text: '' }],
+              id: gapId,
+              type: '\0v4-gap',
+            });
+          }
+          runs.push({ end: blockIdx + 1, start: blockIdx });
+        }
+        const child = index.child(blockIdx);
+
+        if (!child) return null;
+        nodes.push(child);
+      }
+
+      plans.set(root, { gapIds, runs, shift: 0 });
+      shifts.set(root, 0);
+    } else {
+      let remCount = 0;
+      let insCount = 0;
+
+      for (const step of aSteps) {
+        if (step.op === 'remove_node' || step.op === 'join_nodes') {
+          remCount += 1;
+        } else if (step.op === 'insert_node' || step.op === 'split_node') {
+          insCount += 1;
+        }
+      }
+      for (const step of bSteps) {
+        if (step.op === 'remove_node' || step.op === 'join_nodes') {
+          remCount += 1;
+        } else if (step.op === 'insert_node' || step.op === 'split_node') {
+          insCount += 1;
+        }
+      }
+
+      let minIdx = index.size;
+      let maxIdx = -1;
+
+      if (idSet) {
+        for (const i of idSet) {
+          if (i < minIdx) minIdx = i;
+          if (i > maxIdx) maxIdx = i;
+        }
+      }
+      for (const toIdx of rootToList) {
+        const low = Math.max(0, Math.min(index.size, toIdx - insCount - 1));
+
+        if (low < minIdx) minIdx = low;
+        const high = Math.min(index.size - 1, toIdx + remCount + 1);
+
+        if (high > maxIdx) maxIdx = high;
+      }
+      if (minIdx > index.size) minIdx = 0;
+      const windowEnd =
+        maxIdx >= minIdx ? Math.min(index.size, maxIdx + 1) : minIdx;
+
+      if (windowEnd - minIdx > MAX_ROOT_WINDOW_SPAN) return null;
+
+      for (let i = minIdx; i < windowEnd; i += 1) {
+        const child = index.child(i);
+
+        if (!child) return null;
+        nodes.push(child);
+      }
+      plans.set(root, {
+        gapIds: [],
+        runs: [{ end: windowEnd, start: minIdx }],
+        shift: minIdx,
+      });
+      shifts.set(root, minIdx);
+    }
+    scopedRootChildren.set(root, nodes);
+  }
+
+  const namedRoots: Record<string, readonly JsonNode[]> = {};
+  let hasNamed = false;
+
+  for (const [root, children] of scopedRootChildren) {
+    if (root === 'main') continue;
+    namedRoots[root] = children;
+    hasNamed = true;
+  }
+
+  let scopedBase: JsonEditorValue = {
+    children: scopedRootChildren.get('main') ?? [],
+    ...(hasNamed ? { roots: namedRoots } : {}),
+  };
+  const baseRecords = getValueRecords(base);
+
+  if (Object.keys(baseRecords).length > 0) {
+    scopedBase = withValueRecords(scopedBase, baseRecords);
+  }
+
+  return {
+    aSteps: shiftStepsRootIndices(aSteps, shifts, -1),
+    bSteps: shiftStepsRootIndices(bSteps, shifts, -1),
+    plans,
+    scopedBase,
+  };
+};
+
+const spliceScopedAfterIntoBase = (
+  base: JsonEditorValue,
+  scopedAfter: JsonEditorValue,
+  plans: ReadonlyMap<string, ScopedRootPlan>
+): JsonEditorValue | null => {
+  const spliceRoot = (
+    fullChildren: readonly JsonNode[],
+    scopedChildren: readonly JsonNode[],
+    plan: ScopedRootPlan
+  ): readonly JsonNode[] | null => {
+    const pieces: JsonNode[][] = [[]];
+    let expectedGap = 0;
+
+    for (const node of scopedChildren) {
+      if (
+        expectedGap < plan.gapIds.length &&
+        isElementNode(node) &&
+        node.id === plan.gapIds[expectedGap]
+      ) {
+        pieces.push([]);
+        expectedGap += 1;
+        continue;
+      }
+      getDefined(pieces.at(-1)).push(node);
+    }
+
+    if (
+      expectedGap !== plan.gapIds.length ||
+      pieces.length !== plan.runs.length
+    ) {
+      return null;
+    }
+
+    const out: JsonNode[] = [];
+    let cursor = 0;
+
+    for (let i = 0; i < plan.runs.length; i += 1) {
+      const run = getDefined(plan.runs[i]);
+
+      if (run.start > cursor) {
+        out.push(...fullChildren.slice(cursor, run.start));
+      }
+      out.push(...getDefined(pieces[i]));
+      cursor = run.end;
+    }
+    if (cursor < fullChildren.length) {
+      out.push(...fullChildren.slice(cursor));
+    }
+
+    return out;
+  };
+
+  let nextMain = base.children;
+  const mainPlan = plans.get('main');
+
+  if (mainPlan) {
+    const spliced = spliceRoot(base.children, scopedAfter.children, mainPlan);
+
+    if (!spliced) return null;
+    nextMain = spliced;
+  }
+
+  let nextRoots: Record<string, readonly JsonNode[]> | undefined = base.roots
+    ? { ...base.roots }
+    : undefined;
+
+  for (const [root, plan] of plans) {
+    if (root === 'main') continue;
+    const baseRoot = base.roots?.[root] ?? [];
+    const scopedRoot = scopedAfter.roots?.[root] ?? [];
+    const spliced = spliceRoot(baseRoot, scopedRoot, plan);
+
+    if (!spliced) return null;
+    nextRoots ??= {};
+    nextRoots[root] = spliced;
+  }
+
+  let result: JsonEditorValue = {
+    ...base,
+    children: nextMain,
+    ...(nextRoots !== undefined ? { roots: nextRoots } : {}),
+  };
+  const afterRecords = getValueRecords(scopedAfter);
+
+  if (afterRecords !== getValueRecords(base)) {
+    result = withValueRecords(result, afterRecords);
+  }
+
+  return result;
 };
 
 /**
@@ -2218,10 +2666,12 @@ export const rebaseV4Changes = (
   bSteps: readonly V4Step[],
   options?: V4RebaseOptions
 ): V4RebaseResult => {
+  const skipAfter = options?.computeAfter === false;
+
   if (aSteps.length === 0) {
     return {
       aPrime: [],
-      after: applyV4Steps(base, bSteps),
+      after: skipAfter ? base : applyV4Steps(base, bSteps),
       bOutcomes: bSteps.map(() => 'applied' as const),
       bPrime: bSteps,
       ok: true,
@@ -2230,19 +2680,38 @@ export const rebaseV4Changes = (
   if (bSteps.length === 0) {
     return {
       aPrime: aSteps,
-      after: applyV4Steps(base, aSteps),
+      after: skipAfter ? base : applyV4Steps(base, aSteps),
       bOutcomes: [],
       bPrime: [],
       ok: true,
     };
   }
 
-  let curA: readonly V4Step[] = aSteps;
+  if (skipAfter && !options?.gridSpec && !options?.keepEqualEdits) {
+    const docFree = rebaseDocFreeV4Steps(aSteps, bSteps, options);
+
+    if (docFree) {
+      return {
+        aPrime: docFree.aPrime,
+        after: base,
+        bOutcomes: docFree.bOutcomes,
+        bPrime: docFree.bPrime,
+        ok: true,
+      };
+    }
+  }
+
+  const scoped = tryScopeBaseForV4Rebase(base, aSteps, bSteps);
+  const workBase = scoped ? scoped.scopedBase : base;
+  const workA = scoped ? scoped.aSteps : aSteps;
+  const workB = scoped ? scoped.bSteps : bSteps;
+
+  let curA: readonly V4Step[] = workA;
   const bPrime: V4Step[] = [];
   const bOutcomes: V4StepOutcome[] = [];
-  let rowBase = base;
+  let rowBase = workBase;
 
-  for (const bStep of bSteps) {
+  for (const bStep of workB) {
     const res = transformStepArrays(rowBase, curA, [bStep], options);
 
     if (!res.ok) return res;
@@ -2258,38 +2727,75 @@ export const rebaseV4Changes = (
     rowBase = applyV4Steps(rowBase, [bStep]);
   }
 
-  const afterA = applyV4Steps(base, aSteps);
-  const after = applyV4Steps(afterA, bPrime);
+  let finalA: readonly V4Step[] = curA;
+  let finalB: readonly V4Step[] = bPrime;
+  let workAfter: JsonEditorValue = workBase;
 
   if (options?.gridSpec) {
+    const afterA = applyV4Steps(workBase, workA);
+    const merged = applyV4Steps(afterA, bPrime);
     const canonical = canonicalizeRebasedGrids({
       aPrime: curA,
-      aSteps,
+      aSteps: workA,
       afterA,
       afterB: rowBase,
-      base,
+      base: workBase,
       bPrime,
-      bSteps,
+      bSteps: workB,
       gridSpec: options.gridSpec,
-      merged: after,
+      merged,
     });
 
     if (!canonical.ok) return canonical;
+    finalA = canonical.aPrime;
+    finalB = canonical.bPrime;
+    workAfter = canonical.after;
+  } else if (!skipAfter) {
+    const afterA = applyV4Steps(workBase, workA);
 
-    return {
-      aPrime: canonical.aPrime,
-      after: canonical.after,
-      bOutcomes,
-      bPrime: canonical.bPrime,
-      ok: true,
-    };
+    workAfter = applyV4Steps(afterA, bPrime);
+  }
+
+  if (scoped) {
+    const shifts = new Map<string, number>();
+
+    for (const [root, plan] of scoped.plans) {
+      shifts.set(root, plan.shift);
+    }
+    finalA = shiftStepsRootIndices(finalA, shifts, 1);
+    finalB = shiftStepsRootIndices(finalB, shifts, 1);
+    if (!skipAfter) {
+      workAfter =
+        spliceScopedAfterIntoBase(base, workAfter, scoped.plans) ??
+        applyV4Steps(applyV4Steps(base, aSteps), finalB);
+    }
   }
 
   return {
-    aPrime: curA,
-    after,
+    aPrime: finalA,
+    after: workAfter,
     bOutcomes,
-    bPrime,
+    bPrime: finalB,
     ok: true,
   };
 };
+
+export {
+  hasV4ReplayCandidateSteps,
+  rebaseV4ForReplay as resolveV4Replay,
+  resolveV4HistoryStepsInternal as resolveV4HistorySteps,
+  type ReplayPieceProps,
+  type V4HistoryStepResolveInput,
+  type V4HistoryStepResolveResult,
+  type V4ReplayRebaseOptions as V4ReplaySchema,
+  type V4ReplayRebaseResult,
+  type ValidateReplayChildren,
+} from './resolve-batch';
+
+export type V4RebasePolicy =
+  | (V4RebaseOptions & Readonly<{ mode?: 'escalate' }>)
+  | (V4RebaseOptions &
+      Readonly<{
+        mode: 'resolve';
+        schema?: import('./resolve-batch').V4ReplayRebaseOptions;
+      }>);

@@ -1,10 +1,6 @@
 {
   "why": "These files work out from positions what a change moved, split, joined or wrapped, and which restored letters an undo step typed. Element ids replace the block guesses and the letter guesses wait for a design of their own, so this code never grows in net.",
-  "rebaseOwners": [
-    "packages/plitejs/src/core/change/v4/rebase.ts",
-    "packages/plitejs/src/core/change/v4/replay-rebase.ts",
-    "packages/plitejs/src/history/v4-history-rebase.ts"
-  ],
+  "rebaseOwners": ["packages/plitejs/src/core/change/v4/rebase.ts"],
   "files": [
     "packages/plitejs/src/core/change/carried-projection.ts",
     "packages/plitejs/src/core/change/carried-run.ts",
@@ -32,8 +28,8 @@
     "packages/plitejs/src/core/change/v4/extract.ts": "It extracts ID-keyed v4 steps between two snapshots by matching permanent element ids. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/invert.ts": "It inverts closed ID-addressed v4 steps against the pre-state by element id. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/lower.ts": "It lowers ID-addressed v4 steps sparsely into private RootChange sections using the snapshot element id lookup. It works out no move, split, join or wrap from positions.",
-    "packages/plitejs/src/core/change/v4/rebase.ts": "It transforms and rebases closed 14-op ID-addressed v4 step batches in a 2D OT diamond directly by element id and explicit step op. It works out no move, split, join or wrap from positions.",
-    "packages/plitejs/src/core/change/v4/replay-rebase.ts": "It rebases ID-addressed v4 history replay conflicts (join over removal, edits targeting removed elements, join across peer wrap, and overlapping inline wraps) by permanent element id and declarative schema validation; only non-authoritative extracted diffs check exact wrapped unit equivalence or fallback deletion exemptions.",
+    "packages/plitejs/src/core/change/v4/rebase.ts": "It is the sole ID-addressed v4 rebase owner (Tier 1 14 x 14 OT diamond with touched-block scoping and Tier 2 batch resolution). It works out no move, split, join or wrap from positions.",
+    "packages/plitejs/src/core/change/v4/resolve-batch.ts": "Private Tier 2 batch-resolution stage imported exclusively by core/change/v4/rebase.ts. It resolves ID-addressed batch conflicts by permanent element id and declarative schema validation.",
     "packages/plitejs/src/core/change/v4/text-ot.ts": "It performs UTF-16 1D text, mark, and inline-wrap operational transformation inside a single ID-addressed text-bearing element. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/types.ts": "It defines and validates the closed 14-op ID-addressed v4 step schema and property delta helpers. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/history/history-first-write.ts": "It keeps a session step's first write and the redo freeze, and splices a withdrawn step out of the undo list by its identity. It works out no move, split, join or wrap.",
@@ -45,6 +41,6 @@
     "packages/plitejs/src/history/history-step-id.ts": "It attaches step ids, facts and carry programs to history batches and freezes snapshots. It works out no move, split, join, wrap or restored letter from positions.",
     "packages/plitejs/src/history/history-store.ts": "It stores and publishes per-editor history stacks and transaction drafts. It works out no move, split, join, wrap or restored letter from positions.",
     "packages/plitejs/src/history/history-superseded-effects.ts": "It tracks, coalesces, forwards and filters history effect keys superseded by skipped or remote state-field commits. It works out no move, split, join, wrap or restored letter from positions.",
-    "packages/plitejs/src/history/v4-history-rebase.ts": "It rebases selective undo and redo batches directly through closed ID-addressed v4 steps, remints compacted foreign IDs, and maps text carets via v4 text offsets. It works out no move, split, join, wrap or restored letter from positions."
+    "packages/plitejs/src/history/history-v4-adapters.ts": "It provides non-rebase v4 history adapters (live ID collection, restored-history foreign ID reminting, format-tail splitting, and v4 text caret mapping) and delegates all rebasing to core/change/v4/rebase.ts."
   }
 }

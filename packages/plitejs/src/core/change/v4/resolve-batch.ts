@@ -1,4 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
+import { rootIndexOf } from '../document-index';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import { lazyRootOf, visitRootNames } from '../lazy-root';
 import type {
@@ -4514,7 +4515,9 @@ export const rebaseV4ForReplay = (
     bSteps.every(isFilterableReplayStep)
   ) {
     const scoped = scopedValueForSteps(base, aSteps, bSteps, touchedRoots);
-    const rebased = rebaseV4Changes(scoped, aSteps, bSteps);
+    const rebased = rebaseV4Changes(scoped, aSteps, bSteps, {
+      computeAfter: false,
+    });
 
     if (rebased.ok) {
       if (rebased.bPrime.length === 0) return { kind: 'drop-all' };
@@ -4595,4 +4598,1420 @@ export const rebaseV4ForReplay = (
   }
 
   return null;
+};
+
+// --- Unified Tier 2 History Step Resolution (folded from v4-history-rebase.ts) ---
+
+const collectHistorySubtreeIds = (node: JsonNode, into: Set<string>) => {
+  if (!isElementNode(node)) return;
+  if (typeof node.id === 'string' && node.id.length > 0) into.add(node.id);
+  for (const child of node.children) collectHistorySubtreeIds(child, into);
+};
+
+const indexHistoryElements = (
+  value: JsonEditorValue
+): Map<string, JsonElementNode> => {
+  const map = new Map<string, JsonElementNode>();
+  const walk = (nodes: readonly JsonNode[]) => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (typeof node.id === 'string' && node.id.length > 0) {
+        map.set(node.id, node);
+      }
+      walk(node.children);
+    }
+  };
+
+  walk(value.children);
+  if (value.roots) {
+    for (const root of visitRootNames(value.roots)) {
+      walk(value.roots[root]);
+    }
+  }
+
+  return map;
+};
+
+const stepMutatedIds = (step: V4Step): readonly string[] => {
+  switch (step.op) {
+    case 'insert_text':
+    case 'delete_text':
+    case 'format_text':
+    case 'wrap_inline': {
+      return [step.target];
+    }
+    case 'unwrap_inline': {
+      return [step.parent, step.id];
+    }
+    case 'set_props':
+    case 'split_node': {
+      return [step.id];
+    }
+    case 'join_nodes': {
+      return [step.target, step.source];
+    }
+    case 'insert_node': {
+      return 'id' in step.to ? [step.to.id] : [];
+    }
+    default: {
+      return [];
+    }
+  }
+};
+
+const filterUntouchedMovesForRemovedIds = (
+  base: JsonEditorValue,
+  stepDocSteps: readonly V4Step[],
+  editDocSteps: readonly V4Step[]
+): readonly V4Step[] => {
+  const removedIds = new Set<string>();
+
+  for (const step of stepDocSteps) {
+    if (step.op === 'remove_node') removedIds.add(step.id);
+  }
+  if (removedIds.size === 0) return editDocSteps;
+
+  const movedRemovedIds = new Set<string>();
+
+  for (const step of editDocSteps) {
+    if (step.op === 'move_node' && removedIds.has(step.id)) {
+      movedRemovedIds.add(step.id);
+    }
+  }
+  if (movedRemovedIds.size === 0) return editDocSteps;
+
+  const byId = indexHistoryElements(base);
+  const droppable = new Set<string>();
+
+  for (const movedId of movedRemovedIds) {
+    const node = byId.get(movedId);
+    const subtree = new Set<string>([movedId]);
+
+    if (node) collectHistorySubtreeIds(node, subtree);
+
+    let blocked = false;
+
+    for (const step of stepDocSteps) {
+      if (
+        step.op === 'move_node' &&
+        step.id !== movedId &&
+        subtree.has(step.id) &&
+        !removedIds.has(step.id)
+      ) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    for (const step of editDocSteps) {
+      if (step.op === 'move_node' && step.id === movedId) continue;
+      for (const mutated of stepMutatedIds(step)) {
+        if (subtree.has(mutated)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) break;
+      if (
+        step.op === 'move_node' &&
+        'id' in step.to &&
+        subtree.has(step.to.id)
+      ) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) droppable.add(movedId);
+  }
+
+  if (droppable.size === 0) return editDocSteps;
+
+  return editDocSteps.filter(
+    (step) => !(step.op === 'move_node' && droppable.has(step.id))
+  );
+};
+
+const wrapsAcrossPeerSplit = (
+  editDocSteps: readonly V4Step[],
+  stepDocSteps: readonly V4Step[]
+): boolean => {
+  const splitIds = new Set<string>();
+
+  for (const step of editDocSteps) {
+    if (step.op === 'split_node') splitIds.add(step.id);
+  }
+  if (splitIds.size === 0) return false;
+
+  const insertedWrappers = new Set<string>();
+
+  for (const step of stepDocSteps) {
+    if (
+      step.op === 'insert_node' &&
+      'id' in step.to &&
+      splitIds.has(step.to.id) &&
+      typeof step.node.id === 'string'
+    ) {
+      insertedWrappers.add(step.node.id);
+    }
+  }
+  if (insertedWrappers.size === 0) return false;
+
+  let movedIntoWrapper = 0;
+
+  for (const step of stepDocSteps) {
+    if (
+      step.op === 'move_node' &&
+      'id' in step.to &&
+      insertedWrappers.has(step.to.id)
+    ) {
+      movedIntoWrapper += 1;
+    }
+  }
+
+  return movedIntoWrapper >= 2;
+};
+
+const tryRelocatedTextDeleteRebase = (
+  base: JsonEditorValue,
+  editDocSteps: readonly V4Step[],
+  stepDocSteps: readonly V4Step[],
+  editAfter: JsonEditorValue,
+  stepAfter: JsonEditorValue
+): Readonly<{
+  editDoc: readonly V4Step[];
+  stepDoc: readonly V4Step[];
+}> | null => {
+  let targetDel: Extract<V4Step, { op: 'delete_text' }> | null = null;
+
+  for (const s of stepDocSteps) {
+    if (s.op === 'delete_text') {
+      if (targetDel !== null) return null;
+      targetDel = s;
+    } else if (s.op !== 'format_text') {
+      return null;
+    }
+  }
+  if (!targetDel) return null;
+  for (const s of stepDocSteps) {
+    if (
+      s.op === 'format_text' &&
+      (s.target !== targetDel.target ||
+        s.offset < targetDel.offset ||
+        s.offset + s.length > targetDel.offset + targetDel.length)
+    ) {
+      return null;
+    }
+  }
+  const delIdx = editDocSteps.findIndex(
+    (s) =>
+      s.op === 'delete_text' &&
+      s.target === targetDel.target &&
+      s.offset === targetDel.offset &&
+      s.length === targetDel.length
+  );
+
+  if (delIdx === -1) return null;
+
+  const baseHost = indexHistoryElements(base).get(targetDel.target);
+
+  if (!baseHost || !isTextBearingElement(baseHost)) return null;
+
+  const units = toV4TextStream(baseHost.children).units.slice(
+    targetDel.offset,
+    targetDel.offset + targetDel.length
+  );
+
+  if (
+    units.length !== targetDel.length ||
+    units.some((u) => u.kind !== 'char')
+  ) {
+    return null;
+  }
+
+  const firstMarks = units[0]?.kind === 'char' ? units[0].marks : {};
+
+  if (
+    !units.every((u) => u.kind === 'char' && jsonEqual(u.marks, firstMarks))
+  ) {
+    return null;
+  }
+
+  const deletedText = units
+    .map((u) => (u.kind === 'char' ? u.ch : ''))
+    .join('');
+
+  let insIdx = editDocSteps.findIndex(
+    (s, i) =>
+      i !== delIdx &&
+      s.op === 'insert_text' &&
+      s.text === deletedText &&
+      jsonEqual(s.marks ?? {}, firstMarks) &&
+      (s.target !== targetDel.target || s.offset !== targetDel.offset)
+  );
+  let companionFmtIdx = -1;
+
+  if (insIdx === -1) {
+    for (let i = 0; i < editDocSteps.length; i += 1) {
+      if (i === delIdx) continue;
+      const s = editDocSteps[i];
+
+      if (
+        s?.op !== 'insert_text' ||
+        s.text !== deletedText ||
+        (s.target === targetDel.target && s.offset === targetDel.offset)
+      ) {
+        continue;
+      }
+      const nextStep = editDocSteps[i + 1];
+
+      if (
+        nextStep?.op === 'format_text' &&
+        nextStep.target === s.target &&
+        nextStep.offset === s.offset &&
+        nextStep.length === s.text.length &&
+        jsonEqual({ ...s.marks, ...nextStep.set }, firstMarks)
+      ) {
+        insIdx = i;
+        companionFmtIdx = i + 1;
+        break;
+      }
+    }
+  }
+
+  if (insIdx === -1) return null;
+
+  const insStep = editDocSteps[insIdx];
+
+  if (insStep?.op !== 'insert_text') return null;
+
+  const destTarget = insStep.target;
+  let destOffset = insStep.offset;
+
+  for (
+    let i = Math.max(insIdx, companionFmtIdx) + 1;
+    i < editDocSteps.length;
+    i += 1
+  ) {
+    const later = editDocSteps[i];
+
+    if (!later) continue;
+    if (later.op === 'insert_text' && later.target === destTarget) {
+      if (later.offset <= destOffset) destOffset += later.text.length;
+    } else if (later.op === 'delete_text' && later.target === destTarget) {
+      if (later.offset + later.length <= destOffset) {
+        destOffset -= later.length;
+      } else if (later.offset < destOffset + targetDel.length) {
+        return null;
+      }
+    } else if (
+      later.op === 'split_node' ||
+      later.op === 'join_nodes' ||
+      later.op === 'remove_node'
+    ) {
+      return null;
+    }
+  }
+
+  const nextStepDoc: readonly V4Step[] = [
+    {
+      length: targetDel.length,
+      offset: destOffset,
+      op: 'delete_text',
+      target: destTarget,
+    },
+  ];
+  const nextEditDoc = editDocSteps.filter(
+    (_, i) => i !== delIdx && i !== insIdx && i !== companionFmtIdx
+  );
+
+  try {
+    const viaEdit = applyV4Steps(editAfter, nextStepDoc);
+    const viaStep = applyV4Steps(stepAfter, nextEditDoc);
+
+    if (
+      !jsonEqual(viaEdit.children, viaStep.children) ||
+      !jsonEqual(viaEdit.roots ?? {}, viaStep.roots ?? {})
+    ) {
+      return null;
+    }
+
+    return { editDoc: nextEditDoc, stepDoc: nextStepDoc };
+  } catch {
+    return null;
+  }
+};
+
+const valueRoot = (
+  value: JsonEditorValue,
+  root: string
+): readonly JsonNode[] =>
+  root === 'main' ? value.children : (value.roots?.[root] ?? []);
+
+const valueRootIndex = (value: JsonEditorValue, root: string) =>
+  root === 'main'
+    ? rootIndexOf(value, 'children')
+    : rootIndexOf(value.roots ?? {}, root);
+
+const locateElementById = (
+  value: JsonEditorValue,
+  targetId: string
+): Readonly<{ path: readonly number[]; root: string }> | null => {
+  const lookup = getValueIdLookup(value);
+
+  if (lookup) {
+    const found = lookup(targetId);
+
+    if (found) return found;
+  }
+
+  const scan = (
+    nodes: readonly JsonNode[],
+    prefix: readonly number[]
+  ): readonly number[] | null => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+
+      if (!isElementNode(node)) continue;
+      const path = [...prefix, i];
+
+      if (node.id === targetId) return path;
+      const nested = scan(node.children, path);
+
+      if (nested) return nested;
+    }
+
+    return null;
+  };
+
+  const mainPath = scan(value.children, []);
+
+  if (mainPath) return { path: mainPath, root: 'main' };
+
+  if (value.roots) {
+    for (const root of visitRootNames(value.roots)) {
+      const nodes = value.roots[root];
+
+      if (!nodes) continue;
+      const rootPath = scan(nodes, []);
+
+      if (rootPath) return { path: rootPath, root };
+    }
+  }
+
+  return null;
+};
+
+const rightAfterPlace = (
+  doc: JsonEditorValue,
+  targetId: string,
+  sourceId: string
+): V4Place | null => {
+  const targetLoc = locateElementById(doc, targetId);
+  const sourceLoc = locateElementById(doc, sourceId);
+
+  if (!targetLoc || !sourceLoc || targetLoc.root !== sourceLoc.root) {
+    return null;
+  }
+
+  const targetParentPath = targetLoc.path.slice(0, -1);
+  const sourceParentPath = sourceLoc.path.slice(0, -1);
+  const targetIdx = targetLoc.path.at(-1);
+  const sourceIdx = sourceLoc.path.at(-1);
+
+  if (targetIdx === undefined || sourceIdx === undefined) return null;
+
+  const sameParent =
+    targetParentPath.length === sourceParentPath.length &&
+    targetParentPath.every((n, i) => n === sourceParentPath[i]);
+
+  if (sameParent && sourceIdx === targetIdx + 1) return null;
+
+  const destIndex =
+    sameParent && sourceIdx < targetIdx ? targetIdx : targetIdx + 1;
+
+  if (targetParentPath.length === 0) {
+    return { index: destIndex, root: targetLoc.root };
+  }
+
+  const parentNode = valueRootIndex(doc, targetLoc.root).node(targetParentPath);
+
+  if (
+    !isElementNode(parentNode) ||
+    typeof parentNode.id !== 'string' ||
+    parentNode.id.length === 0
+  ) {
+    return null;
+  }
+
+  return { id: parentNode.id, index: destIndex };
+};
+
+const elementParentIdIn = (doc: JsonEditorValue, id: string): string | null => {
+  const loc = locateElementById(doc, id);
+
+  if (!loc || loc.path.length <= 1) return null;
+
+  const parent = valueRootIndex(doc, loc.root).node(loc.path.slice(0, -1));
+
+  return isElementNode(parent) && typeof parent.id === 'string'
+    ? parent.id
+    : null;
+};
+
+const isEmptyTextSubtree = (node: JsonElementNode): boolean =>
+  node.children.every((child) =>
+    isElementNode(child)
+      ? isEmptyTextSubtree(child)
+      : typeof child.text === 'string' && child.text.length === 0
+  );
+
+const tryRelocatedRestoreOnDeletedTarget = (
+  base: JsonEditorValue,
+  editDocSteps: readonly V4Step[],
+  editAfter: JsonEditorValue,
+  stepDocSteps: readonly V4Step[],
+  stepAfter: JsonEditorValue,
+  isSetValued: DocumentSetPropertyResolver
+): Readonly<{
+  editDoc: readonly V4Step[];
+  stepDoc: readonly V4Step[];
+}> | null => {
+  const editRemoved = new Set<string>();
+
+  for (const s of editDocSteps) {
+    if (s.op === 'remove_node') editRemoved.add(s.id);
+    else if (s.op !== 'move_node') return null;
+  }
+  if (editRemoved.size !== 1) return null;
+
+  const [deletedTargetId] = editRemoved;
+
+  if (!deletedTargetId) return null;
+  if (
+    !stepDocSteps.every(
+      (s) =>
+        s.op === 'remove_node' ||
+        s.op === 'insert_text' ||
+        s.op === 'delete_text'
+    )
+  ) {
+    return null;
+  }
+
+  const baseById = indexHistoryElements(base);
+  const targetInStepAfter =
+    indexHistoryElements(stepAfter).get(deletedTargetId);
+
+  if (!targetInStepAfter || !isTextBearingElement(targetInStepAfter)) {
+    return null;
+  }
+  const desiredUnits = toV4TextStream(targetInStepAfter.children).units;
+
+  if (
+    desiredUnits.length === 0 ||
+    !desiredUnits.every((u) => u.kind === 'char')
+  ) {
+    return null;
+  }
+  const desiredText = desiredUnits
+    .map((u) => (u.kind === 'char' ? u.ch : ''))
+    .join('');
+
+  // Find a unique node in editAfter that step removes whose text contains the
+  // desired text that step was restoring into deletedTargetId.
+  const afterById = indexHistoryElements(editAfter);
+  let carrierId: string | null = null;
+  let carrierText = '';
+  let matchIdx = -1;
+
+  for (const s of stepDocSteps) {
+    if (s.op !== 'remove_node') continue;
+    const node = afterById.get(s.id);
+
+    if (!node || !isTextBearingElement(node)) continue;
+    const { units } = toV4TextStream(node.children);
+
+    if (!units.every((u) => u.kind === 'char')) continue;
+    const text = units.map((u) => (u.kind === 'char' ? u.ch : '')).join('');
+    const idx = text.indexOf(desiredText);
+
+    if (idx !== -1 && text.length > desiredText.length) {
+      if (carrierId !== null) return null;
+      carrierId = s.id;
+      carrierText = text;
+      matchIdx = idx;
+    }
+  }
+  if (!carrierId || matchIdx === -1) return null;
+
+  const baseTarget = baseById.get(deletedTargetId);
+
+  if (!baseTarget || !isTextBearingElement(baseTarget)) return null;
+
+  const stepRemoveCount = stepDocSteps.filter(
+    (s) => s.op === 'remove_node'
+  ).length;
+  const stepEditsCarrier = stepDocSteps.some(
+    (s) =>
+      (s.op === 'delete_text' || s.op === 'insert_text') &&
+      s.target === carrierId
+  );
+
+  if (stepRemoveCount < 2 && !stepEditsCarrier) return null;
+
+  const nextStepDoc: V4Step[] = [];
+
+  for (const s of stepDocSteps) {
+    if (s.op === 'remove_node') {
+      if (s.id === carrierId) {
+        const suffixStart = matchIdx + desiredText.length;
+
+        if (suffixStart < carrierText.length) {
+          nextStepDoc.push({
+            length: carrierText.length - suffixStart,
+            offset: suffixStart,
+            op: 'delete_text',
+            target: carrierId,
+          });
+        }
+        if (matchIdx > 0) {
+          nextStepDoc.push({
+            length: matchIdx,
+            offset: 0,
+            op: 'delete_text',
+            target: carrierId,
+          });
+        }
+      } else if (afterById.has(s.id)) {
+        nextStepDoc.push(s);
+      }
+    } else if (
+      s.target !== deletedTargetId &&
+      s.target !== carrierId &&
+      afterById.has(s.target)
+    ) {
+      nextStepDoc.push(s);
+    }
+  }
+
+  try {
+    const viaEdit = applyV4Steps(editAfter, nextStepDoc);
+    const nextEditDoc = extractV4Between(stepAfter, viaEdit, { isSetValued });
+    const viaStep = applyV4Steps(stepAfter, nextEditDoc);
+
+    if (
+      !jsonEqual(viaEdit.children, viaStep.children) ||
+      !jsonEqual(viaEdit.roots ?? {}, viaStep.roots ?? {})
+    ) {
+      return null;
+    }
+
+    return { editDoc: nextEditDoc, stepDoc: nextStepDoc };
+  } catch {
+    return null;
+  }
+};
+
+const tryHistoryEscalationRebase = (
+  reason: string,
+  base: JsonEditorValue,
+  editDocSteps: readonly V4Step[],
+  editAfter: JsonEditorValue,
+  stepDocSteps: readonly V4Step[],
+  stepAfter: JsonEditorValue,
+  isSetValued: DocumentSetPropertyResolver,
+  canRemoveEmptyParent = false
+): Readonly<{
+  editDoc: readonly V4Step[];
+  stepDoc: readonly V4Step[];
+}> | null => {
+  if (
+    reason !== 'not-adjacent' &&
+    reason !== 'move-conflict' &&
+    reason !== 'target-deleted' &&
+    reason !== 'dropped-moves'
+  ) {
+    return null;
+  }
+
+  const baseById = indexHistoryElements(base);
+  const editInsertedTextTargets = new Set<string>();
+  const editRemovedIds = new Set<string>();
+  const editInsertedNonEmptyNodeIds = new Set<string>();
+
+  for (const s of editDocSteps) {
+    if (s.op === 'insert_text') editInsertedTextTargets.add(s.target);
+    else if (s.op === 'remove_node') {
+      editRemovedIds.add(s.id);
+      const removedNode = baseById.get(s.id);
+
+      if (removedNode) collectHistorySubtreeIds(removedNode, editRemovedIds);
+    } else if (
+      s.op === 'insert_node' &&
+      !isEmptyTextSubtree(s.node) &&
+      typeof s.node.id === 'string'
+    ) {
+      editInsertedNonEmptyNodeIds.add(s.node.id);
+    }
+  }
+
+  const stepRemovedIds = new Set<string>();
+
+  for (const s of stepDocSteps) {
+    if (s.op === 'remove_node') stepRemovedIds.add(s.id);
+  }
+
+  const hasUnwrapConflict =
+    !stepDocSteps.some((s) => s.op === 'insert_node') &&
+    stepDocSteps.some((s) => {
+      if (s.op !== 'move_node') return false;
+      const oldParent = elementParentIdIn(base, s.id);
+
+      return (
+        oldParent !== null &&
+        stepRemovedIds.has(oldParent) &&
+        elementParentIdIn(editAfter, s.id) !== oldParent
+      );
+    });
+
+  const simpleEdit = editDocSteps.every(
+    (s) =>
+      s.op === 'remove_node' ||
+      s.op === 'move_node' ||
+      s.op === 'insert_text' ||
+      s.op === 'delete_text' ||
+      s.op === 'format_text' ||
+      s.op === 'set_props'
+  );
+  const preservePeerTextInRemoved =
+    (reason === 'target-deleted' || reason === 'not-adjacent') &&
+    editInsertedTextTargets.size > 0 &&
+    simpleEdit &&
+    stepDocSteps.some(
+      (s) => s.op === 'remove_node' && editInsertedTextTargets.has(s.id)
+    ) &&
+    stepDocSteps.every(
+      (s) =>
+        s.op === 'join_nodes' ||
+        s.op === 'remove_node' ||
+        s.op === 'delete_text' ||
+        s.op === 'format_text'
+    );
+
+  if (reason === 'target-deleted') {
+    const pureRemoteDelete =
+      editDocSteps.length > 0 &&
+      editDocSteps.every((s) => s.op === 'remove_node') &&
+      stepDocSteps.some(
+        (s) => s.op === 'remove_node' && editRemovedIds.has(s.id)
+      ) &&
+      stepDocSteps.every(
+        (s) =>
+          s.op === 'remove_node' ||
+          s.op === 'insert_text' ||
+          s.op === 'delete_text' ||
+          s.op === 'format_text'
+      );
+    const pureRemovalOrDeleteStep =
+      editRemovedIds.size > 0 &&
+      simpleEdit &&
+      stepDocSteps.every((s) => {
+        if (
+          s.op === 'join_nodes' ||
+          s.op === 'remove_node' ||
+          s.op === 'delete_text' ||
+          s.op === 'format_text' ||
+          s.op === 'set_props'
+        ) {
+          return true;
+        }
+        if (s.op === 'move_node') {
+          const oldParent = elementParentIdIn(base, s.id);
+
+          return oldParent !== null && stepRemovedIds.has(oldParent);
+        }
+
+        return false;
+      });
+    const editOnlyMovesRemovedWrappers =
+      editDocSteps.length > 0 &&
+      editDocSteps.every(
+        (s) => s.op === 'move_node' && stepRemovedIds.has(s.id)
+      ) &&
+      !stepDocSteps.some((s) => s.op === 'insert_node');
+
+    if (
+      !pureRemoteDelete &&
+      !pureRemovalOrDeleteStep &&
+      !editOnlyMovesRemovedWrappers &&
+      !preservePeerTextInRemoved &&
+      !hasUnwrapConflict
+    ) {
+      return null;
+    }
+  }
+
+  if (reason === 'move-conflict' && !hasUnwrapConflict) return null;
+
+  if (reason === 'not-adjacent') {
+    if (!stepDocSteps.some((s) => s.op === 'join_nodes')) return null;
+    if (
+      editDocSteps.some(
+        (s) =>
+          s.op !== 'move_node' &&
+          s.op !== 'remove_node' &&
+          s.op !== 'insert_text' &&
+          s.op !== 'delete_text' &&
+          s.op !== 'format_text' &&
+          s.op !== 'set_props'
+      )
+    ) {
+      return null;
+    }
+  }
+
+  // Never discard text, newly inserted non-empty blocks, or blocks moved into a
+  // wrapper the step removes (unless the moved block is itself removed by step).
+  const afterById = indexHistoryElements(editAfter);
+
+  for (const id of stepRemovedIds) {
+    const afterNode = afterById.get(id);
+
+    if (!afterNode) continue;
+
+    const baseNode = baseById.get(id);
+    const baseSub = new Set<string>();
+
+    if (baseNode) collectHistorySubtreeIds(baseNode, baseSub);
+
+    const afterSub = new Set<string>();
+
+    collectHistorySubtreeIds(afterNode, afterSub);
+    for (const subId of afterSub) {
+      if (
+        (editInsertedTextTargets.has(subId) &&
+          !(preservePeerTextInRemoved && subId === id)) ||
+        editInsertedNonEmptyNodeIds.has(subId)
+      ) {
+        return null;
+      }
+      if (!baseSub.has(subId) && !stepRemovedIds.has(subId)) {
+        const intruder = afterById.get(subId);
+
+        if (intruder && !isEmptyTextSubtree(intruder)) {
+          return null;
+        }
+      }
+    }
+  }
+
+  let cur = editAfter;
+  const nextStepDoc: V4Step[] = [];
+  const removedByStep = new Set<string>();
+  const skippedJoinedSourceLen = new Map<string, number>();
+
+  try {
+    for (const s of stepDocSteps) {
+      const liveIds = indexHistoryElements(cur);
+
+      if (s.op === 'move_node') {
+        const oldParent = elementParentIdIn(base, s.id);
+
+        if (
+          oldParent &&
+          stepRemovedIds.has(oldParent) &&
+          elementParentIdIn(cur, s.id) !== oldParent
+        ) {
+          // Concurrent edit already lifted this node out of the wrapper we remove.
+          continue;
+        }
+        if (!liveIds.has(s.id)) {
+          if (editRemovedIds.has(s.id)) continue;
+          return null;
+        }
+        cur = applyV4Steps(cur, [s]);
+        nextStepDoc.push(s);
+        continue;
+      }
+
+      if (s.op === 'join_nodes') {
+        const hasTarget = liveIds.has(s.target);
+        const hasSource = liveIds.has(s.source);
+
+        if (!hasTarget || !hasSource) {
+          if (!hasSource && editRemovedIds.has(s.source)) {
+            const src = baseById.get(s.source);
+
+            if (src && isEmptyTextSubtree(src)) continue;
+            if (src && isTextBearingElement(src) && hasTarget) {
+              const srcLen = elementStreamLength(src);
+              const targetNode = liveIds.get(s.target);
+              const targetLen =
+                targetNode && isTextBearingElement(targetNode)
+                  ? elementStreamLength(targetNode)
+                  : -1;
+              const deletesJoinedSuffix = stepDocSteps.some(
+                (other) =>
+                  other.op === 'delete_text' &&
+                  other.target === s.target &&
+                  other.offset === targetLen &&
+                  other.length === srcLen
+              );
+
+              if (deletesJoinedSuffix) {
+                skippedJoinedSourceLen.set(s.target, srcLen);
+                continue;
+              }
+            }
+          }
+          if (stepRemovedIds.has(s.target)) {
+            if (!hasTarget && editRemovedIds.has(s.target) && hasSource) {
+              const sourceNode = liveIds.get(s.source);
+              const sourceSub = new Set<string>();
+
+              if (sourceNode) collectHistorySubtreeIds(sourceNode, sourceSub);
+              for (const subId of sourceSub) {
+                if (
+                  editInsertedTextTargets.has(subId) ||
+                  editInsertedNonEmptyNodeIds.has(subId)
+                ) {
+                  return null;
+                }
+              }
+              const rem: V4Step = { id: s.source, op: 'remove_node' };
+
+              cur = applyV4Steps(cur, [rem]);
+              nextStepDoc.push(rem);
+              for (const subId of sourceSub) removedByStep.add(subId);
+              continue;
+            }
+            if (!hasSource && editRemovedIds.has(s.source)) {
+              continue;
+            }
+          }
+          return null;
+        }
+        const moveTo = rightAfterPlace(cur, s.target, s.source);
+
+        if (moveTo) {
+          const srcParentId = elementParentIdIn(cur, s.source);
+          const dstParentId = 'id' in moveTo ? moveTo.id : null;
+          const emptiesSrcParent =
+            srcParentId !== null &&
+            srcParentId !== dstParentId &&
+            (liveIds.get(srcParentId)?.children.length ?? 0) === 1;
+          const moveStep: V4Step = {
+            id: s.source,
+            op: 'move_node',
+            to: moveTo,
+          };
+
+          cur = applyV4Steps(cur, [moveStep]);
+          nextStepDoc.push(moveStep);
+          cur = applyV4Steps(cur, [s]);
+          nextStepDoc.push(s);
+          if (emptiesSrcParent && srcParentId) {
+            if (!canRemoveEmptyParent) return null;
+            const remEmpty: V4Step = { id: srcParentId, op: 'remove_node' };
+
+            cur = applyV4Steps(cur, [remEmpty]);
+            nextStepDoc.push(remEmpty);
+          }
+          continue;
+        }
+        cur = applyV4Steps(cur, [s]);
+        nextStepDoc.push(s);
+        continue;
+      }
+
+      if (s.op === 'remove_node') {
+        if (!liveIds.has(s.id)) {
+          if (editRemovedIds.has(s.id) || removedByStep.has(s.id)) continue;
+          return null;
+        }
+        if (preservePeerTextInRemoved && editInsertedTextTargets.has(s.id)) {
+          const baseNode = baseById.get(s.id);
+
+          if (!baseNode || !isTextBearingElement(baseNode)) return null;
+          const baseLen = elementStreamLength(baseNode);
+
+          if (baseLen > 0) {
+            const textDel: V4Step = {
+              length: baseLen,
+              offset: 0,
+              op: 'delete_text',
+              target: s.id,
+            };
+            const targetEdits = editDocSteps.filter(
+              (es) =>
+                (es.op === 'insert_text' ||
+                  es.op === 'delete_text' ||
+                  es.op === 'format_text') &&
+                es.target === s.id
+            );
+            const rebased = rebaseV4Changes(base, targetEdits, [textDel], {
+              computeAfter: false,
+            });
+
+            if (!rebased.ok) return null;
+            for (const piece of rebased.bPrime) {
+              cur = applyV4Steps(cur, [piece]);
+              nextStepDoc.push(piece);
+            }
+          } else {
+            // Peer typed into an empty block that undo was removing: join it
+            // into a surviving text-bearing sibling so peer text and the step stay.
+            const loc = locateElementById(cur, s.id);
+
+            if (!loc) return null;
+            const parentNodes =
+              loc.path.length === 1
+                ? valueRoot(cur, loc.root)
+                : (() => {
+                    const p = valueRootIndex(cur, loc.root).node(
+                      loc.path.slice(0, -1)
+                    );
+
+                    return isElementNode(p) ? p.children : [];
+                  })();
+            const myIdx = loc.path.at(-1) ?? -1;
+            const sibling = parentNodes.find(
+              (child, idx) =>
+                idx !== myIdx &&
+                isElementNode(child) &&
+                typeof child.id === 'string' &&
+                !stepRemovedIds.has(child.id) &&
+                isTextBearingElement(child)
+            );
+
+            if (
+              !sibling ||
+              !isElementNode(sibling) ||
+              typeof sibling.id !== 'string'
+            ) {
+              return null;
+            }
+            const siblingId = sibling.id;
+            const joinMove = rightAfterPlace(cur, siblingId, s.id);
+
+            if (joinMove) {
+              const mv: V4Step = { id: s.id, op: 'move_node', to: joinMove };
+
+              cur = applyV4Steps(cur, [mv]);
+              nextStepDoc.push(mv);
+            }
+            const jn: V4Step = {
+              op: 'join_nodes',
+              source: s.id,
+              target: siblingId,
+            };
+
+            cur = applyV4Steps(cur, [jn]);
+            nextStepDoc.push(jn);
+          }
+          continue;
+        }
+        const remNode = liveIds.get(s.id);
+        const remSub = new Set<string>();
+
+        if (remNode) collectHistorySubtreeIds(remNode, remSub);
+        cur = applyV4Steps(cur, [s]);
+        nextStepDoc.push(s);
+        for (const subId of remSub) removedByStep.add(subId);
+        continue;
+      }
+
+      if (
+        s.op === 'delete_text' &&
+        skippedJoinedSourceLen.get(s.target) === s.length
+      ) {
+        const targetNode = liveIds.get(s.target);
+
+        if (
+          targetNode &&
+          isTextBearingElement(targetNode) &&
+          s.offset === elementStreamLength(targetNode)
+        ) {
+          skippedJoinedSourceLen.delete(s.target);
+          continue;
+        }
+      }
+
+      if (
+        (s.op === 'insert_text' ||
+          s.op === 'delete_text' ||
+          s.op === 'format_text' ||
+          s.op === 'wrap_inline') &&
+        !liveIds.has(s.target)
+      ) {
+        if (editRemovedIds.has(s.target)) continue;
+        return null;
+      }
+
+      if (
+        s.op === 'unwrap_inline' &&
+        (!liveIds.has(s.id) || !liveIds.has(s.parent))
+      ) {
+        if (editRemovedIds.has(s.id) || editRemovedIds.has(s.parent)) continue;
+        return null;
+      }
+
+      if (
+        (s.op === 'set_props' || s.op === 'split_node') &&
+        !liveIds.has(s.id)
+      ) {
+        if (editRemovedIds.has(s.id)) continue;
+        return null;
+      }
+
+      cur = applyV4Steps(cur, [s]);
+      nextStepDoc.push(s);
+    }
+
+    const nextEditDoc = extractV4Between(stepAfter, cur, { isSetValued });
+    const viaStep = applyV4Steps(stepAfter, nextEditDoc);
+
+    if (
+      !jsonEqual(cur.children, viaStep.children) ||
+      !jsonEqual(cur.roots ?? {}, viaStep.roots ?? {})
+    ) {
+      return null;
+    }
+
+    return { editDoc: nextEditDoc, stepDoc: nextStepDoc };
+  } catch {
+    return null;
+  }
+};
+
+export type V4HistoryStepResolveInput = Readonly<{
+  base: JsonEditorValue;
+  canRemoveEmptyParent: boolean;
+  editAfter: JsonEditorValue;
+  editDocSteps: readonly V4Step[];
+  editRegSteps: ReadonlyArray<import('./types').V4RegisterStep>;
+  exact: boolean;
+  isSetValued: DocumentSetPropertyResolver;
+  stepAfter: JsonEditorValue;
+  stepDocSteps: readonly V4Step[];
+  stepRegSteps: ReadonlyArray<import('./types').V4RegisterStep>;
+}>;
+
+export type V4HistoryStepResolveResult = Readonly<{
+  nextEditSteps: readonly V4Step[];
+  nextStepSteps: readonly V4Step[];
+}>;
+
+const lookupElementFast = (
+  base: JsonEditorValue,
+  id: string
+): JsonElementNode | null => {
+  const lookup = getValueIdLookup(base);
+
+  if (lookup) {
+    const loc = lookup(id);
+
+    if (!loc) return null;
+    const rootIdx = valueRootIndex(base, loc.root);
+
+    try {
+      const node = rootIdx.node(loc.path);
+
+      return isElementNode(node) ? node : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return indexHistoryElements(base).get(id) ?? null;
+};
+
+export const resolveV4HistoryStepsInternal = (
+  input: V4HistoryStepResolveInput
+): V4HistoryStepResolveResult | null => {
+  const {
+    base,
+    canRemoveEmptyParent,
+    editAfter,
+    editDocSteps,
+    editRegSteps,
+    exact,
+    isSetValued,
+    stepAfter,
+    stepDocSteps,
+    stepRegSteps,
+  } = input;
+
+  // Synthetic same-place same-content ID swap retargeting
+  if (editDocSteps.length === 2) {
+    const rem = editDocSteps.find((s) => s.op === 'remove_node');
+    const ins = editDocSteps.find((s) => s.op === 'insert_node');
+
+    if (
+      rem?.op === 'remove_node' &&
+      ins?.op === 'insert_node' &&
+      typeof ins.node.id === 'string'
+    ) {
+      const oldNode = lookupElementFast(base, rem.id);
+
+      if (
+        oldNode &&
+        oldNode.type === ins.node.type &&
+        jsonEqual(oldNode.children, ins.node.children) &&
+        stepDocSteps.some((s) => s.op === 'remove_node' && s.id === rem.id)
+      ) {
+        const replacementId = ins.node.id;
+        const rewrittenStep: V4Step[] = stepDocSteps.map((s) =>
+          s.op === 'remove_node' && s.id === rem.id
+            ? { id: replacementId, op: 'remove_node' }
+            : s
+        );
+
+        try {
+          const viaEdit = applyV4Steps(editAfter, rewrittenStep);
+          const nextEdit = extractV4Between(stepAfter, viaEdit, {
+            isSetValued,
+          });
+          const viaStep = applyV4Steps(stepAfter, nextEdit);
+
+          if (
+            jsonEqual(viaEdit.children, viaStep.children) &&
+            jsonEqual(viaEdit.roots ?? {}, viaStep.roots ?? {})
+          ) {
+            return {
+              nextEditSteps: [...nextEdit, ...editRegSteps],
+              nextStepSteps: [...rewrittenStep, ...stepRegSteps],
+            };
+          }
+        } catch {
+          // Fall through to normal rebase.
+        }
+      }
+    }
+  }
+
+  let nextStepRegs: ReadonlyArray<import('./types').V4RegisterStep> =
+    stepRegSteps;
+  let nextEditRegs: ReadonlyArray<import('./types').V4RegisterStep> =
+    editRegSteps;
+
+  if (editRegSteps.length > 0 || stepRegSteps.length > 0) {
+    let regRebase: ReturnType<typeof rebaseV4Changes>;
+
+    try {
+      regRebase = rebaseV4Changes(base, editRegSteps, stepRegSteps, {
+        computeAfter: false,
+      });
+    } catch {
+      return null;
+    }
+
+    if (!regRebase.ok) return null;
+    nextEditRegs = regRebase.aPrime.filter(
+      (item): item is import('./types').V4RegisterStep =>
+        item.op === 'set_register'
+    );
+    nextStepRegs = regRebase.bPrime.filter(
+      (item): item is import('./types').V4RegisterStep =>
+        item.op === 'set_register'
+    );
+  }
+
+  const filteredEditDoc = filterUntouchedMovesForRemovedIds(
+    base,
+    stepDocSteps,
+    editDocSteps
+  );
+  const droppedMoves = filteredEditDoc.length !== editDocSteps.length;
+
+  const bothRemovedIds = new Set<string>();
+
+  for (const s of editDocSteps) {
+    if (
+      s.op === 'remove_node' &&
+      stepDocSteps.some((st) => st.op === 'remove_node' && st.id === s.id)
+    ) {
+      bothRemovedIds.add(s.id);
+    }
+  }
+  const effectiveStepDoc =
+    bothRemovedIds.size > 0
+      ? stepDocSteps.filter((s) => {
+          if (
+            (s.op === 'insert_text' ||
+              s.op === 'delete_text' ||
+              s.op === 'format_text') &&
+            bothRemovedIds.has(s.target)
+          ) {
+            return false;
+          }
+          if (s.op === 'set_props' && bothRemovedIds.has(s.id)) {
+            return false;
+          }
+
+          return true;
+        })
+      : stepDocSteps;
+
+  let nextStepDoc: readonly V4Step[] = effectiveStepDoc;
+  let nextEditDoc: readonly V4Step[] = filteredEditDoc;
+
+  if (filteredEditDoc.length > 0 || effectiveStepDoc.length > 0) {
+    if (wrapsAcrossPeerSplit(filteredEditDoc, effectiveStepDoc)) return null;
+
+    const relocated = tryRelocatedTextDeleteRebase(
+      base,
+      filteredEditDoc,
+      effectiveStepDoc,
+      editAfter,
+      stepAfter
+    );
+
+    if (relocated) {
+      nextEditDoc = relocated.editDoc;
+      nextStepDoc = relocated.stepDoc;
+    } else {
+      let docRebase: ReturnType<typeof rebaseV4Changes>;
+
+      try {
+        docRebase = rebaseV4Changes(base, filteredEditDoc, effectiveStepDoc, {
+          computeAfter: false,
+          formatConflictWinner: 'a',
+          insertTieBreak: exact ? 'a' : 'b',
+        });
+      } catch {
+        return null;
+      }
+
+      if (!docRebase.ok) {
+        const recovered =
+          tryHistoryEscalationRebase(
+            docRebase.reason,
+            base,
+            editDocSteps,
+            editAfter,
+            effectiveStepDoc,
+            stepAfter,
+            isSetValued,
+            canRemoveEmptyParent
+          ) ??
+          (docRebase.reason === 'target-deleted'
+            ? tryRelocatedRestoreOnDeletedTarget(
+                base,
+                editDocSteps,
+                editAfter,
+                effectiveStepDoc,
+                stepAfter,
+                isSetValued
+              )
+            : null);
+
+        if (!recovered) return null;
+        nextEditDoc = recovered.editDoc;
+        nextStepDoc = recovered.stepDoc;
+      } else {
+        nextEditDoc = docRebase.aPrime;
+        nextStepDoc = docRebase.bPrime;
+
+        const editRemovedTextNodes = new Set<string>();
+
+        for (const s of editDocSteps) {
+          if (s.op === 'remove_node') editRemovedTextNodes.add(s.id);
+        }
+        if (editRemovedTextNodes.size > 0) {
+          const deletedTexts = new Set<string>();
+
+          for (const s of effectiveStepDoc) {
+            if (s.op === 'remove_node' && editRemovedTextNodes.has(s.id)) {
+              const node = lookupElementFast(base, s.id);
+
+              if (node && isTextBearingElement(node)) {
+                const { units } = toV4TextStream(node.children);
+
+                if (units.length > 0 && units.every((u) => u.kind === 'char')) {
+                  deletedTexts.add(
+                    units.map((u) => (u.kind === 'char' ? u.ch : '')).join('')
+                  );
+                }
+              }
+            }
+          }
+          if (deletedTexts.size > 0) {
+            const matchesDeletedText = (text: string): boolean => {
+              for (const deleted of deletedTexts) {
+                if (deleted === text || deleted.includes(text)) return true;
+              }
+
+              return false;
+            };
+            const stripped = nextStepDoc.filter(
+              (s) => !(s.op === 'insert_text' && matchesDeletedText(s.text))
+            );
+
+            if (stripped.length !== nextStepDoc.length) {
+              try {
+                const viaEdit = applyV4Steps(editAfter, stripped);
+                const nextA = extractV4Between(stepAfter, viaEdit, {
+                  isSetValued,
+                });
+                const viaStep = applyV4Steps(stepAfter, nextA);
+
+                if (
+                  jsonEqual(viaEdit.children, viaStep.children) &&
+                  jsonEqual(viaEdit.roots ?? {}, viaStep.roots ?? {})
+                ) {
+                  nextStepDoc = stripped;
+                  nextEditDoc = nextA;
+                }
+              } catch {
+                // Keep original rebased steps when stripping does not converge.
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let nextStepSteps: readonly V4Step[] = [...nextStepDoc, ...nextStepRegs];
+  let nextEditSteps: readonly V4Step[] = [...nextEditDoc, ...nextEditRegs];
+
+  if (droppedMoves) {
+    let ok = false;
+
+    try {
+      const viaEdit = applyV4Steps(editAfter, nextStepSteps);
+      const viaStep = applyV4Steps(stepAfter, nextEditSteps);
+
+      ok =
+        jsonEqual(viaEdit.children, viaStep.children) &&
+        jsonEqual(viaEdit.roots ?? {}, viaStep.roots ?? {});
+    } catch {
+      ok = false;
+    }
+
+    if (!ok) {
+      const recovered = tryHistoryEscalationRebase(
+        'dropped-moves',
+        base,
+        editDocSteps,
+        editAfter,
+        stepDocSteps,
+        stepAfter,
+        isSetValued
+      );
+
+      if (!recovered) return null;
+      nextStepDoc = recovered.stepDoc;
+      nextEditDoc = recovered.editDoc;
+      nextStepSteps = [...nextStepDoc, ...nextStepRegs];
+      nextEditSteps = [...nextEditDoc, ...nextEditRegs];
+    }
+  }
+
+  return {
+    nextEditSteps,
+    nextStepSteps,
+  };
 };

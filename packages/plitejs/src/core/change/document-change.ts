@@ -42,6 +42,7 @@ import {
 import type { ReadBack } from './read-back';
 import {
   getInternalDocumentChangeStepFirstAt,
+  hasInternalDocumentChangeStepFirstAt,
   propagateRootStepFirstAt,
   withInternalDocumentChangeStepFirstAt,
   withRootChangeStepFirstAt,
@@ -67,13 +68,19 @@ import { applyV4RegisterSteps } from './v4/apply';
 import { extractRegisterSteps, extractV4Between } from './v4/extract';
 import type { GridSchemaSpec } from './v4/grid';
 import { invertV4RegisterSteps, invertV4Steps } from './v4/invert';
-import { getValueIdLookup, lowerV4Steps, type ValueIdLookup } from './v4/lower';
-import { rebaseV4Changes } from './v4/rebase';
+import {
+  getValueIdLookup,
+  lowerV4Steps,
+  type ValueElementLocation,
+  type ValueIdLookup,
+} from './v4/lower';
 import {
   hasV4ReplayCandidateSteps,
-  rebaseV4ForReplay,
+  rebaseV4Changes,
+  resolveV4HistorySteps,
+  resolveV4Replay,
   type ValidateReplayChildren,
-} from './v4/replay-rebase';
+} from './v4/rebase';
 import type { V4EscalationReason, V4StepOutcome } from './v4/text-ot';
 import {
   assertV4Steps,
@@ -1990,43 +1997,42 @@ export class DocumentChange {
       );
     }
 
-    if (allElementsHaveIds(value)) {
-      const aSteps = tryV4StepsOf(a, value, options?.isSetValued);
-      const bSteps = tryV4StepsOf(b, value, options?.isSetValued);
+    const aSteps = tryV4StepsOf(a, value, options?.isSetValued);
+    const bSteps = tryV4StepsOf(b, value, options?.isSetValued);
 
-      if (aSteps !== null && bSteps !== null) {
-        const records = recordsRebasedOf(a, b);
-        const res = rebaseV4Changes(value, aSteps, bSteps, {
-          gridSpec: options?.gridSpec,
+    if (aSteps !== null && bSteps !== null) {
+      const records = recordsRebasedOf(a, b);
+      const res = rebaseV4Changes(value, aSteps, bSteps, {
+        computeAfter: false,
+        gridSpec: options?.gridSpec,
+      });
+
+      if (res.ok && records.unequal.length === 0) {
+        let aOut = createV4DocumentChange(res.aPrime, {
+          records: records.first,
+        });
+        let bOut = createV4DocumentChange(res.bPrime, {
+          records: records.second,
         });
 
-        if (res.ok && records.unequal.length === 0) {
-          let aOut = createV4DocumentChange(res.aPrime, {
-            records: records.first,
-          });
-          let bOut = createV4DocumentChange(res.bPrime, {
-            records: records.second,
-          });
+        if (!UNBOUND_V4_CHANGES.has(a) && !UNBOUND_V4_CHANGES.has(b)) {
+          const aAfter = a.apply(value);
+          const bAfter = b.apply(value);
 
-          if (!UNBOUND_V4_CHANGES.has(a) && !UNBOUND_V4_CHANGES.has(b)) {
-            const aAfter = a.apply(value);
-            const bAfter = b.apply(value);
-
-            aOut = bindV4DocumentChange(aOut, bAfter);
-            bOut = bindV4DocumentChange(bOut, aAfter);
-          }
-
-          return { a: aOut, b: bOut };
+          aOut = bindV4DocumentChange(aOut, bAfter);
+          bOut = bindV4DocumentChange(bOut, aAfter);
         }
 
-        const aAfter = a.apply(value);
-        const bAfter = b.apply(value);
-
-        return {
-          a: DocumentChange.between(bAfter, aAfter),
-          b: DocumentChange.empty,
-        };
+        return { a: aOut, b: bOut };
       }
+
+      const aAfter = a.apply(value);
+      const bAfter = b.apply(value);
+
+      return {
+        a: DocumentChange.between(bAfter, aAfter),
+        b: DocumentChange.empty,
+      };
     }
 
     const transformed = transformInternalDocumentChange(a, b, value);
@@ -2717,27 +2723,58 @@ type RebaseOptions = Readonly<{
   }>;
 }>;
 
-const nodesHaveIds = (nodes: readonly JsonNode[]): boolean => {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    if (typeof node.id !== 'string' || node.id.length === 0) return false;
-    if (!nodesHaveIds(node.children)) return false;
+const touchedTopBlocksHaveIds = (
+  change: DocumentChange,
+  base: JsonEditorValue
+): boolean => {
+  if (change.empty) return true;
+
+  for (const [root] of getInternalDocumentChangeEntries(change)) {
+    if (root !== 'main' && !base.roots?.[root]) continue;
+    const ranges = getInternalDocumentChangeRanges(change, root);
+
+    if (ranges.length === 0) continue;
+    const docIndex = valueRootIndex(base, root);
+    const checked = new Set<number>();
+
+    for (const [from, to] of ranges) {
+      for (const entry of docIndex.nodeRangesTouching(from, to)) {
+        if (entry.path.length !== 1) continue;
+        const topIdx = getDefined(entry.path[0]);
+
+        if (checked.has(topIdx)) continue;
+        checked.add(topIdx);
+        if (nodeHasMissingId(docIndex.node([topIdx]))) return false;
+      }
+    }
   }
 
   return true;
 };
 
-const allElementsHaveIds = (value: JsonEditorValue): boolean => {
-  if (!nodesHaveIds(value.children)) return false;
-  if (value.roots) {
-    for (const root of visitRootNames(value.roots)) {
-      const nodes = value.roots[root];
+const hasImplicitMissingRoot = (
+  base: JsonEditorValue,
+  steps: readonly V4Step[]
+): boolean => {
+  const createdRoots = new Set<string>();
 
-      if (nodes && !nodesHaveIds(nodes)) return false;
+  for (const step of steps) {
+    if (step.op === 'create_root') {
+      createdRoots.add(step.root);
+      continue;
+    }
+    if (
+      (step.op === 'insert_node' || step.op === 'move_node') &&
+      'root' in step.to &&
+      step.to.root !== 'main' &&
+      !createdRoots.has(step.to.root) &&
+      !Object.hasOwn(base.roots ?? {}, step.to.root)
+    ) {
+      return true;
     }
   }
 
-  return true;
+  return false;
 };
 
 const tryV4StepsOf = (
@@ -2745,11 +2782,17 @@ const tryV4StepsOf = (
   base: JsonEditorValue,
   isSetValued?: DocumentSetPropertyResolver
 ): readonly V4Step[] | null => {
+  if (!touchedTopBlocksHaveIds(change, base)) return null;
+
   const existing = getV4Steps(change);
 
-  if (existing !== null) return existing;
+  if (existing !== null) {
+    return hasImplicitMissingRoot(base, existing) ? null : existing;
+  }
   try {
-    return extractV4Between(base, change.apply(base), { isSetValued });
+    const steps = extractV4Between(base, change.apply(base), { isSetValued });
+
+    return hasImplicitMissingRoot(base, steps) ? null : steps;
   } catch {
     return null;
   }
@@ -2968,7 +3011,7 @@ const lifecycleConflictOf = (
       // `delete_root × delete_root`) converge in `rebaseV4Changes`; asymmetric
       // races (`create × edit`, `delete × edit`, `create × delete`) and
       // non-empty concurrent root creations still conflict here.
-      if (value && allElementsHaveIds(value)) {
+      if (value) {
         const aCreates = a.createRoots.has(root);
         const bCreates = b.createRoots.has(root);
         const aDeletes = a.deleteRoots.has(root);
@@ -3110,7 +3153,9 @@ const rebasedPair = (
   const bRegisters = getV4RegisterSteps(b);
 
   if (aRegisters.length > 0 || bRegisters.length > 0) {
-    const regRebase = rebaseV4Changes(value, aRegisters, bRegisters);
+    const regRebase = rebaseV4Changes(value, aRegisters, bRegisters, {
+      computeAfter: false,
+    });
 
     if (regRebase.ok) {
       const nextAReg = regRebase.aPrime.filter(
@@ -3173,39 +3218,38 @@ export const rebaseDocumentChange = (
     return { kind: 'record', records: records.unequal };
   }
 
-  if (allElementsHaveIds(value)) {
-    const aSteps = tryV4StepsOf(a, value, options.isSetValued);
-    const bSteps = tryV4StepsOf(b, value, options.isSetValued);
+  const aSteps = tryV4StepsOf(a, value, options.isSetValued);
+  const bSteps = tryV4StepsOf(b, value, options.isSetValued);
 
-    if (aSteps !== null && bSteps !== null) {
-      const res = rebaseV4Changes(value, aSteps, bSteps, {
-        gridSpec: options.gridSpec,
-      });
+  if (aSteps !== null && bSteps !== null) {
+    const res = rebaseV4Changes(value, aSteps, bSteps, {
+      computeAfter: false,
+      gridSpec: options.gridSpec,
+    });
 
-      if (!res.ok) {
-        if (res.reason === 'root-conflict') {
-          const conflictingRoot =
-            [
-              ...a.createRoots,
-              ...a.deleteRoots,
-              ...b.createRoots,
-              ...b.deleteRoots,
-            ][0] ?? 'main';
+    if (!res.ok) {
+      if (res.reason === 'root-conflict') {
+        const conflictingRoot =
+          [
+            ...a.createRoots,
+            ...a.deleteRoots,
+            ...b.createRoots,
+            ...b.deleteRoots,
+          ][0] ?? 'main';
 
-          return { kind: 'root-lifecycle', root: conflictingRoot };
-        }
-
-        return { kind: 'v4-escalation', reason: res.reason };
+        return { kind: 'root-lifecycle', root: conflictingRoot };
       }
 
-      return {
-        a: createV4DocumentChange(res.aPrime, { records: records.first }),
-        b: createV4DocumentChange(res.bPrime, { records: records.second }),
-        bOutcomes: res.bOutcomes,
-        keptWrap: null,
-        kind: 'pair',
-      };
+      return { kind: 'v4-escalation', reason: res.reason };
     }
+
+    return {
+      a: createV4DocumentChange(res.aPrime, { records: records.first }),
+      b: createV4DocumentChange(res.bPrime, { records: records.second }),
+      bOutcomes: res.bOutcomes,
+      keptWrap: null,
+      kind: 'pair',
+    };
   }
 
   return { kind: 'pair', ...rebasedPair(a, b, value, options, records) };
@@ -3258,7 +3302,7 @@ const touchingTopBlocksHaveIds = (
 
       if (checked.has(topIdx)) continue;
       checked.add(topIdx);
-      if (!nodesHaveIds([docIndex.node([topIdx])])) return false;
+      if (nodeHasMissingId(docIndex.node([topIdx]))) return false;
     }
   }
 
@@ -3358,7 +3402,7 @@ const mayRebaseV4ForReplay = (
     for (const root of roots) {
       const nodes = root === 'main' ? value.children : value.roots?.[root];
 
-      if (nodes && !nodesHaveIds(nodes)) return null;
+      if (nodes?.some(nodeHasMissingId)) return null;
     }
 
     return roots;
@@ -3490,7 +3534,9 @@ const tryRebaseV4ForReplay = (
   let nextBRegisters: readonly V4RegisterStep[] = bRegisters;
 
   if (aRegisters.length > 0 || bRegisters.length > 0) {
-    const regRebase = rebaseV4Changes(value, aRegisters, bRegisters);
+    const regRebase = rebaseV4Changes(value, aRegisters, bRegisters, {
+      computeAfter: false,
+    });
 
     if (!regRebase.ok) return null;
     nextARegisters = regRebase.aPrime.filter(
@@ -3522,20 +3568,14 @@ const tryRebaseV4ForReplay = (
     return allDocIds.has(id);
   };
 
-  const rebasedV4 = rebaseV4ForReplay(
-    value,
-    aDocSteps,
-    bDocSteps,
-    touchedRoots,
-    {
-      aStepsAuthoritative,
-      canContain: replay.canContain,
-      hasIdInDoc,
-      isSetValued: options.isSetValued,
-      pieceProps: replay.pieceProps,
-      validateChildren: replay.validateChildren,
-    }
-  );
+  const rebasedV4 = resolveV4Replay(value, aDocSteps, bDocSteps, touchedRoots, {
+    aStepsAuthoritative,
+    canContain: replay.canContain,
+    hasIdInDoc,
+    isSetValued: options.isSetValued,
+    pieceProps: replay.pieceProps,
+    validateChildren: replay.validateChildren,
+  });
 
   if (!rebasedV4) return null;
 
@@ -3663,6 +3703,341 @@ const tryRebaseV4ForReplay = (
   }
 };
 
+const rebindChangeNodeKeys = (
+  target: DocumentChange,
+  source: DocumentChange
+): DocumentChange => {
+  const elementKeys: Parameters<RootChange['collectInsertedNodeKeys']>[0] =
+    new Map();
+  const textKeysByParent: Parameters<RootChange['collectInsertedNodeKeys']>[1] =
+    new Map();
+
+  for (const [, rootChange] of getInternalDocumentChangeEntries(source)) {
+    rootChange.collectInsertedNodeKeys(elementKeys, textKeysByParent);
+  }
+  if (elementKeys.size === 0 && textKeysByParent.size === 0) return target;
+
+  let result = target;
+
+  for (const [root, rootChange] of getInternalDocumentChangeEntries(target)) {
+    const rebound = rootChange.applyNodeKeysById(elementKeys, textKeysByParent);
+
+    if (rebound !== rootChange) {
+      result = withInternalDocumentRootChange(result, root, rebound);
+    }
+  }
+
+  if (result !== target) {
+    copyV4StepsMetadata(target, result);
+  }
+
+  return result;
+};
+
+const sparseLookupForRebase = (
+  targetValue: JsonEditorValue,
+  appliedChange: DocumentChange,
+  otherChange: DocumentChange
+): ValueIdLookup => {
+  let localMap: Map<string, ValueElementLocation> | null = null;
+
+  return (id) => {
+    if (localMap === null) {
+      const built = new Map<string, ValueElementLocation>();
+      const collectIds = (
+        root: string,
+        node: JsonNode,
+        path: readonly number[]
+      ) => {
+        if (!isElementNode(node)) return;
+        if (typeof node.id === 'string' && node.id.length > 0) {
+          built.set(node.id, { path, root });
+        }
+        for (let i = 0; i < node.children.length; i += 1) {
+          const child = node.children[i];
+
+          if (child) collectIds(root, child, [...path, i]);
+        }
+      };
+      const collectTouched = (
+        root: string,
+        docIndex: DocumentIndex,
+        visitedTop: Set<number>,
+        from: number,
+        to: number
+      ) => {
+        const clampedFrom = Math.max(0, Math.min(from, docIndex.length));
+        const clampedTo = Math.max(clampedFrom, Math.min(to, docIndex.length));
+
+        for (const entry of docIndex.nodeRangesTouching(
+          clampedFrom,
+          clampedTo
+        )) {
+          if (entry.path.length !== 1) continue;
+          const topIdx = entry.path[0];
+
+          if (topIdx === undefined || visitedTop.has(topIdx)) continue;
+          visitedTop.add(topIdx);
+          collectIds(root, docIndex.node([topIdx]), [topIdx]);
+        }
+      };
+      const roots = new Set([
+        ...getInternalDocumentChangeRootKeys(appliedChange),
+        ...getInternalDocumentChangeRootKeys(otherChange),
+      ]);
+
+      for (const root of roots) {
+        const docIndex = valueRootIndex(targetValue, root);
+        const visitedTop = new Set<number>();
+        const appliedRoot = getInternalDocumentRootChange(appliedChange, root);
+        const otherRoot = getInternalDocumentRootChange(otherChange, root);
+
+        appliedRoot?.iterChangedRanges((_fB, _tB, fromAfter, toAfter) => {
+          collectTouched(root, docIndex, visitedTop, fromAfter, toAfter);
+        });
+        otherRoot?.iterChangedRanges((fromBefore, toBefore) => {
+          const mappedFrom = appliedRoot
+            ? appliedRoot.mapPos(fromBefore, -1)
+            : fromBefore;
+          const mappedTo = appliedRoot
+            ? appliedRoot.mapPos(toBefore, 1)
+            : toBefore;
+
+          if (mappedFrom === null || mappedTo === null) return;
+          collectTouched(
+            root,
+            docIndex,
+            visitedTop,
+            Math.min(mappedFrom, mappedTo),
+            Math.max(mappedFrom, mappedTo)
+          );
+        });
+      }
+      localMap = built;
+    }
+
+    return localMap.get(id) ?? null;
+  };
+};
+
+const hasHistoryRootLifecycleConflict = (
+  edit: DocumentChange,
+  step: DocumentChange
+): boolean => {
+  if (
+    edit.createRoots.size === 0 &&
+    edit.deleteRoots.size === 0 &&
+    step.createRoots.size === 0 &&
+    step.deleteRoots.size === 0
+  ) {
+    return false;
+  }
+
+  const editRoots = new Set([
+    ...edit.createRoots,
+    ...edit.deleteRoots,
+    ...getInternalDocumentChangeRootKeys(edit),
+  ]);
+  const stepRoots = new Set([
+    ...step.createRoots,
+    ...step.deleteRoots,
+    ...getInternalDocumentChangeRootKeys(step),
+  ]);
+
+  for (const root of [...edit.createRoots, ...edit.deleteRoots]) {
+    if (stepRoots.has(root)) return true;
+  }
+  for (const root of [...step.createRoots, ...step.deleteRoots]) {
+    if (editRoots.has(root)) return true;
+  }
+
+  return false;
+};
+
+/** @internal */
+export const resolveV4HistoryDocumentChange = (
+  base: JsonEditorValue,
+  edit: DocumentChange,
+  editAfter: JsonEditorValue,
+  step: DocumentChange,
+  stepAfter: JsonEditorValue,
+  isSetValued: DocumentSetPropertyResolver,
+  exact = false,
+  canRemoveEmptyParent = false
+): Readonly<{ a: DocumentChange; b: DocumentChange }> | null => {
+  if (hasHistoryRootLifecycleConflict(edit, step)) return null;
+
+  const isExternalYjs =
+    isExternalRootChangeOrigin(edit) ||
+    hasInternalDocumentChangeStepFirstAt(edit);
+
+  if (isExternalYjs) {
+    const attachedStepFast = getV4Steps(step);
+
+    if (
+      !attachedStepFast ||
+      attachedStepFast.length === 0 ||
+      !attachedStepFast.every((item) => item.op === 'format_text')
+    ) {
+      return null;
+    }
+  }
+
+  const attachedEdit = getV4Steps(edit);
+  const attachedStep = getV4Steps(step);
+
+  let editRawSteps: readonly V4Step[];
+  let stepRawSteps: readonly V4Step[];
+
+  try {
+    editRawSteps =
+      attachedEdit ??
+      (edit.empty ? [] : extractV4Between(base, editAfter, { isSetValued }));
+    stepRawSteps =
+      attachedStep ??
+      (step.empty ? [] : extractV4Between(base, stepAfter, { isSetValued }));
+  } catch {
+    return null;
+  }
+
+  const editRegSteps = getV4RegisterSteps(edit);
+  const stepRegSteps = getV4RegisterSteps(step);
+  const editDocSteps = editRawSteps.filter(
+    (item) => item.op !== 'set_register'
+  );
+  const stepDocSteps = stepRawSteps.filter(
+    (item) => item.op !== 'set_register'
+  );
+
+  if (
+    !edit.empty &&
+    editDocSteps.length === 0 &&
+    editRegSteps.length === 0 &&
+    getInternalDocumentChangeRecords(edit).size === 0
+  ) {
+    return null;
+  }
+
+  if (isExternalYjs && !editDocSteps.every((s) => s.op === 'format_text')) {
+    return null;
+  }
+
+  const resolved = resolveV4HistorySteps({
+    base,
+    canRemoveEmptyParent,
+    editAfter,
+    editDocSteps,
+    editRegSteps,
+    exact,
+    isSetValued,
+    stepAfter,
+    stepDocSteps,
+    stepRegSteps,
+  });
+
+  if (!resolved) return null;
+
+  const records = {
+    first: getInternalDocumentChangeRecords(edit),
+    second: getInternalDocumentChangeRecords(step),
+  };
+
+  try {
+    const b = rebindChangeNodeKeys(
+      bindV4DocumentChange(
+        createV4DocumentChange(resolved.nextStepSteps, {
+          records: records.second,
+        }),
+        editAfter,
+        { lookup: sparseLookupForRebase(editAfter, edit, step) }
+      ),
+      step
+    );
+    const a = rebindChangeNodeKeys(
+      bindV4DocumentChange(
+        createV4DocumentChange(resolved.nextEditSteps, {
+          records: records.first,
+        }),
+        stepAfter,
+        { lookup: sparseLookupForRebase(stepAfter, step, edit) }
+      ),
+      edit
+    );
+
+    return { a, b };
+  } catch {
+    return null;
+  }
+};
+
+const tryRebaseV4DirectInternal = (
+  a: DocumentChange,
+  b: DocumentChange,
+  value: JsonEditorValue,
+  options: RebaseOptions & Readonly<{ keepRecordWrites?: boolean }>,
+  records: Readonly<{ first: RecordOps; second: RecordOps }>
+): RebasedPair | null => {
+  if (
+    options.replay ||
+    options.crossedMoves ||
+    options.keepEqualInserts ||
+    options.keepEqualMoves ||
+    a.createRoots.size > 0 ||
+    a.deleteRoots.size > 0 ||
+    b.createRoots.size > 0 ||
+    b.deleteRoots.size > 0 ||
+    isExternalRootChangeOrigin(a) ||
+    isExternalRootChangeOrigin(b)
+  ) {
+    return null;
+  }
+
+  if (!hasAuthoritativeV4Source(a) || !hasAuthoritativeV4Source(b)) {
+    return null;
+  }
+
+  const aSteps = getV4Steps(a);
+  const bSteps = getV4Steps(b);
+
+  if (aSteps === null || bSteps === null) return null;
+  if (aSteps.length === 0 && bSteps.length === 0) return null;
+
+  try {
+    const res = rebaseV4Changes(value, aSteps, bSteps, {
+      computeAfter: false,
+      gridSpec: options.gridSpec,
+      keepEqualEdits: options.keepEqualEdits,
+    });
+
+    if (!res.ok) return null;
+
+    const aAfter = a.apply(value);
+    const bAfter = b.apply(value);
+    const boundA = rebindChangeNodeKeys(
+      bindV4DocumentChange(
+        createV4DocumentChange(res.aPrime, { records: records.first }),
+        bAfter,
+        { lookup: sparseLookupForRebase(bAfter, b, a) }
+      ),
+      a
+    );
+    const boundB = rebindChangeNodeKeys(
+      bindV4DocumentChange(
+        createV4DocumentChange(res.bPrime, { records: records.second }),
+        aAfter,
+        { lookup: sparseLookupForRebase(aAfter, a, b) }
+      ),
+      b
+    );
+
+    propagateDocumentStepFirstAt(a, b, boundA);
+
+    return { a: boundA, b: boundB, keptWrap: null };
+  } catch {
+    return null;
+  }
+};
+
 /** @internal */
 export const transformInternalDocumentChange = (
   a: DocumentChange,
@@ -3685,7 +4060,9 @@ export const transformInternalDocumentChange = (
       }
     : recordsRebasedOf(a, b);
 
-  const rebasedV4 = tryRebaseV4ForReplay(a, b, value, options, records);
+  const rebasedV4 =
+    tryRebaseV4ForReplay(a, b, value, options, records) ??
+    tryRebaseV4DirectInternal(a, b, value, options, records);
 
   if (rebasedV4) return rebasedV4;
 

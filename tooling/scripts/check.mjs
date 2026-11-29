@@ -663,7 +663,7 @@ export const steps = [
       'packages/plitejs/scripts/v4-intent-oracle.ts',
       'packages/plitejs/src/core/change/v4/',
       'packages/plitejs/src/sync/server/v4-take-back.ts',
-      'packages/plitejs/src/history/v4-history-rebase.ts'
+      'packages/plitejs/src/history/history-v4-adapters.ts'
     ),
     key: [],
   },

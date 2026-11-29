@@ -62,7 +62,7 @@ import {
   rebaseCarriedFormatViaLetters,
   splitV4FormatTail,
   tryV4HistoryRebase,
-} from './v4-history-rebase';
+} from './history-v4-adapters';
 
 export { historyReplaySchemaOf };
 type RecordedHistoryReplay<T extends JsonEditorValue> = Readonly<{

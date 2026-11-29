@@ -47,8 +47,10 @@ export type ValueElementLocation = Readonly<{
 }>;
 
 export type ValueIdLookup = (id: string) => ValueElementLocation | null;
+export type RootSourceIdLookup = (id: string) => readonly number[] | null;
 
 const VALUE_ID_LOOKUPS = new WeakMap<JsonEditorValue, ValueIdLookup>();
+const ROOT_SOURCE_ID_LOOKUPS = new WeakMap<object, RootSourceIdLookup>();
 const COLD_ID_MAPS = new WeakMap<
   JsonEditorValue,
   Map<string, ValueElementLocation>
@@ -65,9 +67,53 @@ export const registerValueIdLookup = (
   VALUE_ID_LOOKUPS.set(value, lookup);
 };
 
+/**
+ * Attach an O(log N) element ID lookup to an indexed root `DocumentIndex` so
+ * snapshots sharing that root never retain per-version value/record tables.
+ */
+export const registerRootSourceIdLookup = (
+  source: object,
+  lookup: RootSourceIdLookup
+) => {
+  ROOT_SOURCE_ID_LOOKUPS.set(source, lookup);
+};
+
 export const getValueIdLookup = (
   value: JsonEditorValue
-): ValueIdLookup | undefined => VALUE_ID_LOOKUPS.get(value);
+): ValueIdLookup | undefined => {
+  const direct = VALUE_ID_LOOKUPS.get(value);
+
+  if (direct) return direct;
+
+  const mainSource = lazyRootOf(value, 'children');
+  const mainLookup = mainSource && ROOT_SOURCE_ID_LOOKUPS.get(mainSource);
+
+  if (!mainLookup) return undefined;
+
+  const rootLookups: Array<readonly [string, RootSourceIdLookup]> = [
+    ['main', mainLookup],
+  ];
+
+  if (value.roots) {
+    for (const root of visitRootNames(value.roots)) {
+      const rootSource = lazyRootOf(value.roots, root);
+      const rootLookup = rootSource && ROOT_SOURCE_ID_LOOKUPS.get(rootSource);
+
+      if (!rootLookup) return undefined;
+      rootLookups.push([root, rootLookup]);
+    }
+  }
+
+  return (id) => {
+    for (const [root, lookup] of rootLookups) {
+      const path = lookup(id);
+
+      if (path) return { path, root };
+    }
+
+    return null;
+  };
+};
 
 const coldLookupFor = (value: JsonEditorValue): ValueIdLookup => {
   let map = COLD_ID_MAPS.get(value);
@@ -541,13 +587,50 @@ const lowerSingleStepSparselyOnIndex = (
       }
 
       const range = docIndex.nodeRange(loc.path);
-      const beforeInner = DocumentIndex.fromValue(beforeChildren);
-      const afterInner = DocumentIndex.fromValue(afterChildren);
+      let prefix = 0;
+
+      while (
+        prefix < beforeChildren.length &&
+        prefix < afterChildren.length &&
+        jsonEqual(beforeChildren[prefix], afterChildren[prefix])
+      ) {
+        prefix += 1;
+      }
+
+      let suffix = 0;
+
+      while (
+        suffix < beforeChildren.length - prefix &&
+        suffix < afterChildren.length - prefix &&
+        jsonEqual(
+          beforeChildren[beforeChildren.length - 1 - suffix],
+          afterChildren[afterChildren.length - 1 - suffix]
+        )
+      ) {
+        suffix += 1;
+      }
+
+      const beforeSlice = beforeChildren.slice(
+        prefix,
+        beforeChildren.length - suffix
+      );
+      const afterSlice = afterChildren.slice(
+        prefix,
+        afterChildren.length - suffix
+      );
+      const embedAt =
+        prefix === 0
+          ? range.from + 1
+          : prefix < beforeChildren.length
+            ? docIndex.nodeRange([...loc.path, prefix]).from
+            : range.to - 1;
+      const beforeInner = DocumentIndex.fromValue(beforeSlice);
+      const afterInner = DocumentIndex.fromValue(afterSlice);
       const local = RootChange.betweenWhole(beforeInner, afterInner);
 
       return {
         afterNode: { ...node, children: afterChildren },
-        change: local.embed(docIndex.length, range.from + 1),
+        change: local.embed(docIndex.length, embedAt),
         nodePath: loc.path,
         root: loc.root,
       };

@@ -42,6 +42,7 @@ import {
   isDeferredPreparedDocumentSlice,
   type JsonNode,
 } from './change/tokens';
+import { registerRootSourceIdLookup } from './change/v4/lower';
 import { isStructurallyImmutable } from './clone';
 import {
   admitRoot,
@@ -541,6 +542,14 @@ const register = (
   const registry = registryOf(editor, lane);
 
   for (const key of registryKeysOf(children)) registry.set(key, index);
+  if (lane === 'stored' && children instanceof DocumentIndex) {
+    registerRootSourceIdLookup(children, (id) => {
+      const topology = uniqueTopologyOf(editor, index, children);
+      const first = topology && topologyHolding(topology, 'id', id)?.all()[0];
+
+      return first ? first.path : null;
+    });
+  }
 };
 
 /** @internal */

@@ -77,7 +77,7 @@ import {
 import {
   collectLiveElementIds,
   remintForeignRestoredV4Change,
-} from './v4-history-rebase';
+} from './history-v4-adapters';
 
 export const isHistorySchemaIdentity = (
   value: unknown
