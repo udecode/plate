@@ -111,6 +111,16 @@ Ordinary domain code reads the node's field directly. Generic code can inspect a
 
 Set `role: 'metadata'` on a property placement when the value is bookkeeping that must not make a node meaningfully nonempty or appear in content-only serialization. Set `contentMarks: false` on a text-admitting element (default `true`) to reject `role: 'content'` formatting marks inside that element while keeping `role: 'metadata'` text properties valid; void and non-text-admitting elements reject `contentMarks` at compile time. Property lifecycle policy decides whether a value survives a type change; defaults and target checks still apply.
 
+## Read-only elements
+
+Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Query the compiled flag with `editor.read.schema.isReadOnly(element)`.
+
+- **Full-ancestor refusal:** Text input, line and block breaks (including `tx.break.exit`), slice edits, `tx.blocks.*`, and `NodeSelection` deletions refuse writes inside a `readOnly` element, any of its descendants, or any `contentRoots` owned by a `readOnly` element. Sibling inserts, duplicates, and exits beside a `readOnly` block inside a writable parent remain allowed, as does whole-block deletion from outside.
+- **Marks:** Expanded mark commands (`tx.marks.{add,remove,toggle}`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes (`tx.marks.{add,remove,toggle,set}`) refuse inside `readOnly` subtrees.
+- **Read-only inlines:** Backspace, Delete, cut, typing, Return, and paste refuse whenever the caret or either selection edge sits inside a `readOnly` inline. Backspace or Delete from adjacent text outside the inline removes the inline whole, and a selection that strictly surrounds both edges replaces it whole.
+
+Schema `readOnly` is an editing refusal (no-op or leaf skip) rather than an authorization boundary. Low-level structural transforms (`tx.nodes.*`), history, and remote sync still update the document; use `LockPlugin` for commit-time write locks.
+
 ## Validate a document
 
 ```ts

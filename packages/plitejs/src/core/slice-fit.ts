@@ -477,6 +477,10 @@ const placeSliceFitRange = <V extends Value>(
     );
   }
 
+  if (!insertionBoundary && refusesReadOnlyWrite(editor, range)) {
+    return false;
+  }
+
   if (!insertionBoundary && !options?.hanging) {
     range = state.ranges.unhang(range, { voids: options?.voids });
     if (childrenAt === undefined) {

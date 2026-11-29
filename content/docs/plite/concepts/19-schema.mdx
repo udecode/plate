@@ -297,6 +297,16 @@ predicate. The descriptor identity and `validationVersion` contribute to schema
 identity; function identity does not. The validator receives untrusted
 `unknown` input and narrows it to the declared property type.
 
+## Read-only elements
+
+Set `readOnly: true` on an element declaration to prevent editing commands from mutating its interior, its descendants, or any `contentRoots` it owns. Query the compiled flag with `editor.read.schema.isReadOnly(element)`.
+
+- **Full-ancestor refusal:** Text input, breaks (`tx.break.{insert,insertSoft,exit}`), slice replacement and deletion, `NodeSelection` deletion, and all `tx.blocks.*` methods refuse writes whose target sits inside a `readOnly` element, ancestor, or owner root. Inserting, duplicating, or exiting beside a `readOnly` block inside a writable parent still works, as does removing a whole `readOnly` block from its writable parent.
+- **Marks:** Expanded `tx.marks.{add,remove,toggle}` calls skip text leaves inside `readOnly` ancestors while still updating writable leaves in the same selection. Collapsed pending mark writes (`tx.marks.{add,remove,toggle,set}`) refuse inside `readOnly` subtrees.
+- **Read-only inlines:** Backspace, Delete, cut, typing, Return, and paste change nothing when the caret or either selection edge sits inside a `readOnly` inline. Backspace or Delete from adjacent text outside the inline removes it whole, and a selection strictly surrounding both edges replaces it whole.
+
+Schema `readOnly` is a semantic editing refusal (no-op or leaf skip), not an access-control boundary. Low-level structural transforms (`tx.nodes.*`), history, and remote sync still apply updates to the stored tree.
+
 ## Unknown vocabulary
 
 Complete schemas default to `unknown: "reject"`. Use `"preserve"` only when the
