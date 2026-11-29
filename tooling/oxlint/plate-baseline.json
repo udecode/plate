@@ -127,9 +127,6 @@
   },
   "plate/mock-spreads-module": {},
   "plate/no-as-never": {
-    "packages/platejs/src/docx/import/lib/importDocx.ts": [
-      "{ arrayBuffer, buffer: arrayBuffer as never },"
-    ],
     "packages/platejs/src/internal/plugin/getPlateDecorationSources.ts": [
       "? attributes({"
     ],
