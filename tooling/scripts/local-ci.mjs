@@ -502,10 +502,10 @@ const recordRecurrences = (tip) => {
   }
 };
 
-const privateOriginTip = (tip) => {
+const privateOriginTip = (tip, options) => {
   if (!isSplit(main)) return null;
   return (
-    pairedCommit(main, tip) ??
+    pairedCommit(main, tip, options) ??
     (git(main, [
       `--git-dir=${join(main, PRIVATE_DIR)}`,
       'rev-parse',
@@ -548,9 +548,7 @@ const changedFilesBetween = (fromTip, toTip, fromPrivate, toPrivate) => {
   return [...files];
 };
 
-// Fetches next in both halves and returns its tip.
-const fetchNext = () => {
-  must(main, ['fetch', '--quiet', 'origin', 'next']);
+const fetchPrivateNext = () => {
   node(main, [
     'tooling/scripts/git-private.mjs',
     'fetch',
@@ -558,6 +556,12 @@ const fetchNext = () => {
     'origin',
     'next',
   ]);
+};
+
+// Fetches next in both halves and returns its tip.
+const fetchNext = () => {
+  must(main, ['fetch', '--quiet', 'origin', 'next']);
+  fetchPrivateNext();
   return must(main, ['rev-parse', 'origin/next']);
 };
 
@@ -751,6 +755,8 @@ const run = async (args) => {
     }
     const passing = new Set(result.passed);
     const results = keepFailedResults(logs, name, checkStarted);
+    const initialPrivateTip = privateTip;
+    let refreshedPrivate = false;
     for (const failed of [...result.failed, ...result.interrupted]) {
       const interrupted = result.interrupted.includes(failed);
       const failures = interrupted
@@ -780,22 +786,39 @@ const run = async (args) => {
         emit({ ...event, ...reportRed(event) });
         continue;
       }
+      // land.mjs pushes public next before its Lands-With companion in
+      // plate-private, so a run that starts mid-push can check a split pair.
+      // Refresh plate-private before blaming tip.
+      if (!option('--ref') && isSplit(main) && !refreshedPrivate) {
+        refreshedPrivate = true;
+        fetchPrivateNext();
+        const latestPrivate = privateOriginTip(tip, { fresh: true });
+        if (latestPrivate && latestPrivate !== privateTip) {
+          privateTip = latestPrivate;
+        }
+      }
+      const privateAdvanced = privateTip !== initialPrivateTip;
       const files = [...new Set(failing.map((key) => failures.get(key).file))];
       const failedFilesRerun =
-        files.length > 0 && files.every(Boolean)
+        !privateAdvanced && files.length > 0 && files.every(Boolean)
           ? rerunCommand(failed, files)
           : null;
       const aloneName = runId(
         tip,
         failedFilesRerun ? `${failed}-failed` : `${failed}-alone`
       );
-      resetToTip(tip, privateTip);
+      try {
+        resetToTip(tip, privateTip);
+        if (privateAdvanced) privateTip = privateHead();
+      } catch (error) {
+        return brokenAt(tip, error);
+      }
       const aloneStarted = Date.now();
       const alone = failedFilesRerun
         ? shell(logs, aloneName, failedFilesRerun)
         : check(logs, aloneName, [failed], { full });
       const { ok } = alone;
-      if (ok && interrupted) {
+      if (ok && (interrupted || privateAdvanced)) {
         passing.add(failed);
         continue;
       }
@@ -814,6 +837,7 @@ const run = async (args) => {
         emit({ ...event, ...(dry ? {} : { wake: true, ...report(event) }) });
         continue;
       }
+      if (privateAdvanced) next.privateTip = privateTip;
       // The search starts from the last commit this step passed on, so a
       // step can find its culprit while other steps keep next from going green.
       const from = option('--green') ?? state.passed?.[failed] ?? green;

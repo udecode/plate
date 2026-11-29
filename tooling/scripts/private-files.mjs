@@ -339,7 +339,7 @@ const findPairs = (root, shas) => {
  * whose Lands-With line names the rev or its nearest first-parent ancestor),
  * otherwise that landed commit. A rev with no match is absent from the map.
  */
-export const pairedCommits = (root, revs) => {
+export const pairedCommits = (root, revs, { fresh = false } = {}) => {
   const paired = new Map();
   if (!isSplit(root)) return paired;
   const shas = objectIds(
@@ -348,7 +348,7 @@ export const pairedCommits = (root, revs) => {
   );
   const key = (sha) => `${root}\0${sha}`;
   const unknown = [...new Set(shas.values())].filter(
-    (sha) => !knownPairs.has(key(sha))
+    (sha) => fresh || !knownPairs.has(key(sha))
   );
   const found = findPairs(root, unknown);
   for (const sha of unknown) knownPairs.set(key(sha), found.get(sha) ?? null);
@@ -360,8 +360,8 @@ export const pairedCommits = (root, revs) => {
   return paired;
 };
 
-export const pairedCommit = (root, rev) =>
-  pairedCommits(root, [rev]).get(rev) ?? null;
+export const pairedCommit = (root, rev, options) =>
+  pairedCommits(root, [rev], options).get(rev) ?? null;
 
 /**
  * The plate-private commit that a landing onto `base`, a udecode/plate rev,
