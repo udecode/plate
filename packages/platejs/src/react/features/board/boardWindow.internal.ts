@@ -1,6 +1,6 @@
 import { isImeConfirmKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
 
-const OPEN_POPUP =
+export const OPEN_POPUP =
   '[aria-expanded="true"], [popover], [role="dialog"], [role="listbox"], [role="menu"], dialog';
 
 export type BoardWindowHandlers = Readonly<{

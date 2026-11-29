@@ -24,6 +24,7 @@ import type {
   BoardViewCore,
 } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
+import { OPEN_POPUP } from './boardWindow.internal';
 
 const TOOL_KEYS: Readonly<Record<string, BoardTool>> = {
   a: 'arrow',
@@ -65,9 +66,6 @@ const RESTACK_KEYS: Readonly<Record<string, BoardRestackDirection>> = {
 
 const TOOLBAR_CONTROLS =
   'a[href], button, input:not([type="hidden"]), select, textarea';
-
-const OPEN_POPUP =
-  '[aria-expanded="true"], [popover], [role="dialog"], [role="listbox"], [role="menu"], dialog';
 
 const TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
   'email',
