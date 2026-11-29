@@ -44,12 +44,13 @@ function toDOMRectReadOnly(
   rect: ViewportRect | undefined,
   view: (Window & typeof globalThis) | null | undefined
 ): DOMRectReadOnly {
+  if (!rect) return EMPTY_RECT;
+
   const Rect = view?.DOMRectReadOnly ?? globalThis.DOMRectReadOnly;
 
   if (Rect?.fromRect) {
-    return rect ? Rect.fromRect(rect) : Rect.fromRect();
+    return Rect.fromRect(rect);
   }
-  if (!rect) return EMPTY_RECT;
 
   return {
     ...rect,

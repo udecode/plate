@@ -1,5 +1,5 @@
 {
-  "generation": "d8999ebd5cc8233a3f707047b332d2b86303739b4f75d77bb01a0d39e2f009da",
+  "generation": "13cdd72a54ae3c272add1dc50093276bac1fedd8f6bb711bf0290f943b464a56",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -757,7 +757,10 @@
           },
           "name": "inline-combobox",
           "title": "Inline Combobox",
-          "type": "registry:component"
+          "type": "registry:component",
+          "registryDependencies": [
+            "@plate/use-visible-anchor"
+          ]
         },
         {
           "dependencies": [
@@ -9103,7 +9106,10 @@
           },
           "name": "inline-combobox",
           "title": "Inline Combobox",
-          "type": "registry:component"
+          "type": "registry:component",
+          "registryDependencies": [
+            "@plate/use-visible-anchor"
+          ]
         },
         {
           "dependencies": [

@@ -719,6 +719,9 @@
         "cn",
         "diff-match-patch-ts@^0.6.0"
       ],
+      "registryDependencies": [
+        "https://platejs.org/r/use-visible-anchor.json"
+      ],
       "files": [
         {
           "path": "src/registry/components/editor/inline-combobox.tsx",

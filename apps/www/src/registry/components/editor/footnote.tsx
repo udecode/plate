@@ -628,6 +628,26 @@ export function FootnoteCombobox({ editableRef }: EditableSiblingProps) {
   );
 }
 
+const footnoteMatchBand = (
+  ref: string,
+  text: string | undefined,
+  lowerQuery: string
+) => {
+  const lowerRef = ref.toLowerCase();
+
+  if (lowerRef === lowerQuery) return 0;
+  if (lowerRef.startsWith(lowerQuery)) return 1;
+  if (lowerRef.includes(lowerQuery)) return 2;
+
+  const lowerText = text?.toLowerCase() ?? '';
+
+  if (!lowerText.includes(lowerQuery)) return null;
+
+  return lowerText.split(/\s+/).some((word) => word.startsWith(lowerQuery))
+    ? 3
+    : 4;
+};
+
 function FootnoteComboboxContent() {
   const { read: footnoteApi } = useEditor().plugin(FootnotePlugin);
   const query = useInlineComboboxQuery().trim();
@@ -651,12 +671,20 @@ function FootnoteComboboxContent() {
     !footnotes.some(
       ({ ref }) => ref.toLowerCase() === proposedRef.toLowerCase()
     );
-  const filteredFootnotes = footnotes.filter(
-    ({ ref, text = '' }) =>
-      !query ||
-      ref.toLowerCase().includes(lowerQuery) ||
-      text.toLowerCase().includes(lowerQuery)
-  );
+  const filteredFootnotes = lowerQuery
+    ? footnotes
+        .flatMap((footnote) => {
+          const band = footnoteMatchBand(
+            footnote.ref,
+            footnote.text,
+            lowerQuery
+          );
+
+          return band === null ? [] : [{ band, footnote }];
+        })
+        .sort((a, b) => a.band - b.band)
+        .map(({ footnote }) => footnote)
+    : footnotes;
 
   return (
     <InlineComboboxContent className="my-1.5 w-72">

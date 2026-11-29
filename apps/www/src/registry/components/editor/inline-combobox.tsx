@@ -24,12 +24,12 @@ import {
 } from 'platejs/combobox/react';
 import {
   useComposedRef,
-  useEditableClip,
   useEditor,
-  useEditorEditableElement,
   useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
+
+import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 type AnchorRectCache = {
   editable: HTMLDivElement | null;
@@ -42,7 +42,6 @@ type InlineComboboxContextValue = {
   anchorKey: string | null;
   anchorRectCacheRef: React.RefObject<AnchorRectCache | null>;
   box: UseComboboxReturn;
-  clipped: boolean;
   editableRef: React.RefObject<HTMLDivElement | null>;
   invalidatedByScrollRef: React.RefObject<boolean>;
   itemCount: number;
@@ -143,65 +142,99 @@ type RankedOption = {
   keywords?: readonly string[];
 };
 
+type Word = {
+  folded: string;
+  nonAscii: boolean;
+  raw: string;
+};
+
+const COMBINING_MARKS = /\p{M}+/gu;
+const NON_ASCII = /[^\p{ASCII}]/u;
+
 const collator = new Intl.Collator(undefined, {
   sensitivity: 'base',
   usage: 'search',
 });
 
-const sameText = (a: string, b: string) => collator.compare(a, b) === 0;
+const foldWord = (word: string) =>
+  word.normalize('NFD').replace(COMBINING_MARKS, '').toUpperCase();
 
-const toWords = (text: string) => text.trim().split(/\s+/);
+const toWords = (text: string): Word[] =>
+  text
+    .trim()
+    .split(/\s+/)
+    .map((raw) => {
+      const nonAscii = NON_ASCII.test(raw);
 
-const sameWords = (text: string, words: readonly string[]) => {
-  const textWords = toWords(text);
+      return {
+        folded: nonAscii ? foldWord(raw) : raw.toUpperCase(),
+        nonAscii,
+        raw,
+      };
+    });
 
-  return (
-    textWords.length === words.length &&
-    words.every((word, i) => sameText(textWords[i], word))
-  );
-};
+const sameWord = (a: Word, b: Word) =>
+  (a.folded.length > 0 && a.folded === b.folded) ||
+  ((a.nonAscii || b.nonAscii) && collator.compare(a.raw, b.raw) === 0);
 
-const startsWithWords = (text: string, words: readonly string[]) => {
-  const textWords = toWords(text);
-  const last = words.length - 1;
+const startsWithWord = (candidate: Word, query: Word) =>
+  (query.folded.length > 0 && candidate.folded.startsWith(query.folded)) ||
+  ((candidate.nonAscii || query.nonAscii) &&
+    collator.compare(candidate.raw.slice(0, query.raw.length), query.raw) ===
+      0);
 
-  return words.every((word, i) => {
+const sameWords = (textWords: readonly Word[], queryWords: readonly Word[]) =>
+  textWords.length === queryWords.length &&
+  queryWords.every((word, i) => sameWord(textWords[i], word));
+
+const startsWithWords = (
+  textWords: readonly Word[],
+  queryWords: readonly Word[]
+) => {
+  const last = queryWords.length - 1;
+
+  return queryWords.every((word, i) => {
     const textWord = textWords[i];
 
     return (
       textWord !== undefined &&
-      sameText(i === last ? textWord.slice(0, word.length) : textWord, word)
+      (i === last ? startsWithWord(textWord, word) : sameWord(textWord, word))
     );
   });
 };
 
-const matchesWords = (text: string, words: readonly string[]) => {
-  const textWords = toWords(text);
-  const last = words.length - 1;
+const matchesWords = (
+  textWords: readonly Word[],
+  queryWords: readonly Word[]
+) => {
+  const last = queryWords.length - 1;
 
-  return words.every((word, i) =>
+  return queryWords.every((word, i) =>
     textWords.some((textWord) =>
-      sameText(i === last ? textWord.slice(0, word.length) : textWord, word)
+      i === last ? startsWithWord(textWord, word) : sameWord(textWord, word)
     )
   );
 };
 
 const matchBand = (
   { group, keywords = [], label }: RankedOption,
-  words: readonly string[]
+  queryWords: readonly Word[]
 ) => {
-  if (
-    sameWords(label, words) ||
-    keywords.some((keyword) => sameWords(keyword, words))
-  ) {
-    return 0;
-  }
-  if (matchesWords(label, words)) {
-    return startsWithWords(label, words) ? 1 : 2;
-  }
-  if (keywords.some((keyword) => matchesWords(keyword, words))) return 3;
+  const labelWords = toWords(label);
 
-  return group !== undefined && matchesWords(group, words) ? 3 : null;
+  if (sameWords(labelWords, queryWords)) return 0;
+
+  const keywordWords = keywords.map(toWords);
+
+  if (keywordWords.some((words) => sameWords(words, queryWords))) return 0;
+  if (matchesWords(labelWords, queryWords)) {
+    return startsWithWords(labelWords, queryWords) ? 1 : 2;
+  }
+  if (keywordWords.some((words) => matchesWords(words, queryWords))) return 3;
+
+  return group !== undefined && matchesWords(toWords(group), queryWords)
+    ? 3
+    : null;
 };
 
 /**
@@ -229,17 +262,6 @@ const rankOptions = <T extends RankedOption>(
     .sort((a, b) => a.band - b.band)
     .map(({ option }) => option);
 };
-
-const EMPTY_RECT = Object.freeze({
-  bottom: 0,
-  height: 0,
-  left: 0,
-  right: 0,
-  top: 0,
-  width: 0,
-  x: 0,
-  y: 0,
-});
 
 // The popup's DOM holds the option order, because `rankOptions` can reorder
 // already-mounted keyed items on any query without remounting them.
@@ -569,7 +591,6 @@ const InlineCombobox = ({
       anchorKey,
       anchorRectCacheRef,
       box,
-      clipped,
       editableRef,
       invalidatedByScrollRef,
       itemCount: items.count,
@@ -585,7 +606,6 @@ const InlineCombobox = ({
     [
       anchorKey,
       box,
-      clipped,
       editableRef,
       effectiveActiveId,
       items.count,
@@ -611,12 +631,10 @@ const InlineComboboxContent = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => {
   const editor = useEditor();
-  const mountedEditable = useEditorEditableElement(editor);
   const {
     anchorKey,
     anchorRectCacheRef,
     box,
-    clipped,
     editableRef,
     invalidatedByScrollRef,
     match,
@@ -625,20 +643,10 @@ const InlineComboboxContent = ({
     registerContent,
     setClipped,
   } = useInlineComboboxContext();
-  const clip = useEditableClip({ editableRef });
   const listboxRef = React.useRef<HTMLDivElement | null>(null);
   const [prevOpen, setPrevOpen] = React.useState(open);
   const [hasAnchorRect, setHasAnchorRect] = React.useState(false);
-  const [contextVersion, setContextVersion] = React.useState(0);
-  const [selfScrolls, setSelfScrolls] = React.useState(false);
-  const boundEditableRef = React.useRef<HTMLDivElement | null | undefined>(
-    undefined
-  );
-  const boundContextRef = React.useRef<Element | undefined>(undefined);
-  const triggerRebind = React.useCallback(
-    () => setContextVersion((version) => version + 1),
-    []
-  );
+  const hasAnchorRectRef = React.useRef(false);
 
   if (open !== prevOpen) {
     setPrevOpen(open);
@@ -662,6 +670,7 @@ const InlineComboboxContent = ({
     getAnchorRectRef.current = getAnchorRect;
     openRef.current = open;
     anchorKeyRef.current = anchorKey;
+    if (!open) hasAnchorRectRef.current = false;
   });
 
   // Register before `useFloating` so scroll/resize invalidate the cached rect
@@ -725,6 +734,66 @@ const InlineComboboxContent = ({
     };
   }, [anchorRectCacheRef, editableRef, invalidatedByScrollRef, open]);
 
+  const measureAnchor = React.useCallback((): readonly DOMRectReadOnly[] => {
+    if (!openRef.current) return [];
+
+    const currentEditable = editableRef.current;
+
+    if (
+      anchorRectCacheRef.current &&
+      anchorRectCacheRef.current.editable !== currentEditable
+    ) {
+      anchorRectCacheRef.current = null;
+      invalidatedByScrollRef.current = false;
+    }
+
+    const liveRect = getAnchorRectRef.current();
+    const cached =
+      !liveRect &&
+      anchorKeyRef.current &&
+      anchorRectCacheRef.current?.key === anchorKeyRef.current
+        ? anchorRectCacheRef.current.rect
+        : null;
+    const rect = liveRect ?? cached;
+
+    if (rect) {
+      if (liveRect && anchorKeyRef.current) {
+        anchorRectCacheRef.current = {
+          editable: currentEditable,
+          key: anchorKeyRef.current,
+          rect: liveRect,
+        };
+      }
+
+      hasAnchorRectRef.current = true;
+      setHasAnchorRect((prev) => (prev ? prev : true));
+
+      return [rect];
+    }
+
+    hasAnchorRectRef.current = false;
+    setHasAnchorRect((prev) => (prev ? false : prev));
+
+    return [];
+  }, [anchorRectCacheRef, editableRef, invalidatedByScrollRef]);
+
+  // Keep unmeasured first-open ticks logically open (parked off-screen) while
+  // scroll-invalidated null ticks flip `clipped` so Enter stops activating.
+  const keepUnmeasuredShown = React.useCallback(
+    () => !hasAnchorRectRef.current && !invalidatedByScrollRef.current,
+    [invalidatedByScrollRef]
+  );
+
+  const { anchor, hidden: clipped } = useVisibleAnchor({
+    editableRef,
+    keepShown: keepUnmeasuredShown,
+    measure: open ? measureAnchor : null,
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    setClipped(clipped);
+  }, [clipped, setClipped]);
+
   const { context, floatingStyles, isPositioned, refs, update } =
     useFloating<VirtualElement>({
       middleware: [
@@ -749,163 +818,9 @@ const InlineComboboxContent = ({
       },
     });
 
-  React.useLayoutEffect(() => {
-    void contextVersion;
-    void mountedEditable;
-
-    const editable = editableRef.current;
-    const scrolls =
-      !!editable?.isConnected &&
-      (selfScrolls ||
-        editable.scrollHeight > editable.clientHeight ||
-        editable.scrollWidth > editable.clientWidth);
-    const contextElement = editable?.isConnected
-      ? (scrolls && editable.firstElementChild) || editable
-      : undefined;
-    let rebindQueued = false;
-
-    boundContextRef.current = contextElement;
-
-    refs.setPositionReference({
-      contextElement,
-      getBoundingClientRect: () => {
-        if (!openRef.current) {
-          setClipped((prev) => (prev ? false : prev));
-
-          return EMPTY_RECT;
-        }
-
-        const currentEditable = editableRef.current;
-
-        if (
-          !rebindQueued &&
-          currentEditable?.isConnected &&
-          (!contextElement ||
-            !contextElement.isConnected ||
-            (contextElement !== currentEditable &&
-              contextElement !== currentEditable.firstElementChild))
-        ) {
-          rebindQueued = true;
-          triggerRebind();
-        }
-
-        const liveRect = getAnchorRectRef.current();
-        const cached =
-          !liveRect &&
-          anchorKeyRef.current &&
-          anchorRectCacheRef.current?.key === anchorKeyRef.current &&
-          anchorRectCacheRef.current.editable === currentEditable
-            ? anchorRectCacheRef.current.rect
-            : null;
-        const rect = liveRect ?? cached;
-
-        if (rect) {
-          if (liveRect && anchorKeyRef.current) {
-            anchorRectCacheRef.current = {
-              editable: currentEditable,
-              key: anchorKeyRef.current,
-              rect: liveRect,
-            };
-          }
-
-          const [visible] = clip([rect]);
-          const nextClipped = !visible;
-
-          if (visible) {
-            invalidatedByScrollRef.current = false;
-          }
-
-          setHasAnchorRect((prev) => (prev ? prev : true));
-          setClipped((prev) => (prev === nextClipped ? prev : nextClipped));
-
-          return rect;
-        }
-
-        setHasAnchorRect((prev) => (prev ? false : prev));
-        if (invalidatedByScrollRef.current) {
-          setClipped((prev) => (prev ? prev : true));
-        }
-
-        return EMPTY_RECT;
-      },
-    });
-  }, [
-    anchorRectCacheRef,
-    clip,
-    contextVersion,
-    editableRef,
-    invalidatedByScrollRef,
-    mountedEditable,
-    open,
-    refs,
-    selfScrolls,
-    setClipped,
-    triggerRebind,
-  ]);
-
   useIsomorphicLayoutEffect(() => {
-    const { current } = editableRef;
-
-    if (boundEditableRef.current === undefined) {
-      boundEditableRef.current = current;
-
-      return;
-    }
-    if (current !== boundEditableRef.current) {
-      boundEditableRef.current = current;
-      anchorRectCacheRef.current = null;
-      invalidatedByScrollRef.current = false;
-      setSelfScrolls(false);
-      triggerRebind();
-    }
-  });
-
-  React.useEffect(() => {
-    if (!open || contextVersion < 0) return undefined;
-
-    void mountedEditable;
-
-    const editable = editableRef.current;
-    const boundContext = boundContextRef.current;
-
-    if (!editable?.isConnected || !boundContext) return undefined;
-
-    const onScroll =
-      boundContext === editable ? () => setSelfScrolls(true) : null;
-
-    if (onScroll) {
-      editable.addEventListener('scroll', onScroll, {
-        once: true,
-        passive: true,
-      });
-    }
-
-    const view = editable.ownerDocument.defaultView;
-    const observer =
-      (boundContext !== editable || selfScrolls) && view?.MutationObserver
-        ? new view.MutationObserver(() => {
-            const nextContext = editable.firstElementChild ?? editable;
-
-            if (nextContext !== boundContext) {
-              triggerRebind();
-            }
-          })
-        : null;
-
-    observer?.observe(editable, { childList: true });
-
-    return () => {
-      if (onScroll) editable.removeEventListener('scroll', onScroll);
-      observer?.disconnect();
-    };
-  }, [
-    contextVersion,
-    editableRef,
-    mountedEditable,
-    open,
-    selfScrolls,
-    triggerRebind,
-  ]);
+    refs.setPositionReference(anchor);
+  }, [anchor, refs]);
 
   React.useLayoutEffect(() => {
     if (open) update();

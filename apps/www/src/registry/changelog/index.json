@@ -192,6 +192,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-menu-ranking-and-combobox-anchor",
+      "href": "/registry/changelog/2026-11-29-menu-ranking-and-combobox-anchor.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix Unicode prefix ranking, rank footnote combobox matches, and reuse useVisibleAnchor in InlineCombobox",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["inline-combobox", "footnote", "use-visible-anchor"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-native-sync-collaboration-ui",
       "href": "/registry/changelog/2026-11-29-native-sync-collaboration-ui.json",
       "status": "draft",

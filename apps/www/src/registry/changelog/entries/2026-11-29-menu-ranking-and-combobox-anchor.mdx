@@ -1,0 +1,14 @@
+---
+id: 2026-11-29-menu-ranking-and-combobox-anchor
+date: 2026-11-29
+status: draft
+kind: fix
+summary: 'Fix Unicode prefix ranking, rank footnote combobox matches, and reuse useVisibleAnchor in InlineCombobox'
+change: { 'type': 'source', 'date': '2026-11-29', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-29-inline-combobox-fix-unicode-prefix-ranking-a7c3ce8d","kind":"fix","migrationNotes":[]} -->
+
+- **`inline-combobox`**, **`footnote`**, **`use-visible-anchor`**: Fix partial Unicode prefix matching (`ß`/`ss` and combining accents) in `rankOptions`, rank exact and prefix footnote refs ahead of body-text hits in `FootnoteCombobox`, reuse `useVisibleAnchor` in `InlineComboboxContent`, and avoid throwing on empty rects in `useVisibleAnchor`.

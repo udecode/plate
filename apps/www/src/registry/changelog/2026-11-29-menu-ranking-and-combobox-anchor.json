@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-menu-ranking-and-combobox-anchor",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-menu-ranking-and-combobox-anchor.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix Unicode prefix ranking, rank footnote combobox matches, and reuse useVisibleAnchor in InlineCombobox",
+  "targets": [
+    {
+      "name": "inline-combobox",
+      "files": ["apps/www/src/registry/components/editor/inline-combobox.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-visible-anchor",
+      "files": ["apps/www/src/registry/hooks/use-visible-anchor.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-hooks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-inline-combobox-fix-unicode-prefix-ranking-a7c3ce8d",
+      "kind": "fix",
+      "summary": "Fix partial Unicode prefix matching (`ß`/`ss` and combining accents) in `rankOptions`, rank exact and prefix footnote refs ahead of body-text hits in `FootnoteCombobox`, reuse `useVisibleAnchor` in `InlineComboboxContent`, and avoid throwing on empty rects in `useVisibleAnchor`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["inline-combobox", "footnote", "use-visible-anchor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-menu-ranking-and-combobox-anchor",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
