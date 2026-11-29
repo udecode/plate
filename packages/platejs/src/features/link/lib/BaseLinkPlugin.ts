@@ -412,6 +412,19 @@ export const BaseLinkPlugin = definePlugin('link', {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, node }) =>
+          node.url
+            ? {
+                children: encodeInlines(),
+                kind: 'link',
+                url: node.url,
+              }
+            : {
+                children: encodeInlines(),
+                kind: 'inlineGroup',
+              },
+      },
       plainText: {
         encode: ({ children, node }) =>
           !node.url || children === node.url

@@ -6,6 +6,9 @@ import {
   definePlugin,
   type DefinitionOf,
   type Descendant,
+  type DocxBorder,
+  type DocxTableCell,
+  type DocxTableRow,
   editorCommands,
   editorReads,
   type Editor,
@@ -932,6 +935,67 @@ const getResolvedColumnWidths = (
 };
 
 /** Enables support for tables. */
+const toDocxBorderStyle = (style: string | undefined): DocxBorder['style'] => {
+  switch (style?.trim().toLowerCase()) {
+    case 'dashed': {
+      return 'dashed';
+    }
+    case 'dotted': {
+      return 'dotted';
+    }
+    case 'double': {
+      return 'double';
+    }
+    case 'none': {
+      return 'none';
+    }
+    case 'solid':
+    case 'single': {
+      return 'single';
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+const toDocxCellBorder = (
+  border: TableCellBorder | undefined
+): DocxBorder | undefined => {
+  if (!border) return undefined;
+  const style = toDocxBorderStyle(border.style);
+  const sizePt =
+    typeof border.width === 'number' && Number.isFinite(border.width)
+      ? border.width * 0.75
+      : undefined;
+
+  return {
+    ...(border.color ? { color: border.color } : {}),
+    ...(sizePt === undefined ? {} : { sizePt }),
+    ...(style === undefined ? {} : { style }),
+  };
+};
+
+const toDocxCellBorders = (
+  borders: unknown
+): DocxTableCell['borders'] | undefined => {
+  if (!borders || typeof borders !== 'object') return undefined;
+  const source = borders as TableCellBorders;
+  const bottom = toDocxCellBorder(source.bottom);
+  const left = toDocxCellBorder(source.left);
+  const right = toDocxCellBorder(source.right);
+  const top = toDocxCellBorder(source.top);
+
+  if (!(bottom || left || right || top)) return undefined;
+
+  return {
+    ...(bottom ? { bottom } : {}),
+    ...(left ? { left } : {}),
+    ...(right ? { right } : {}),
+    ...(top ? { top } : {}),
+  };
+};
+
 const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
   dependencies: [BaseTableRowPlugin],
   initialState,
@@ -950,6 +1014,95 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeBlocks, node, schema: formatSchema }) => {
+          const rows: DocxTableRow[] = [];
+
+          for (const rowChild of node.children) {
+            if (!ElementApi.isElement(rowChild)) continue;
+            const rowStructure = formatSchema.element(rowChild.type)?.structure;
+
+            if (rowStructure?.kind !== 'grid' || rowStructure.role !== 'row') {
+              continue;
+            }
+
+            const cells: DocxTableCell[] = [];
+
+            for (const cellChild of rowChild.children) {
+              if (!ElementApi.isElement(cellChild)) continue;
+              const cellStructure = formatSchema.element(
+                cellChild.type
+              )?.structure;
+
+              if (
+                cellStructure?.kind !== 'grid' ||
+                cellStructure.role !== 'cell'
+              ) {
+                continue;
+              }
+              const colSpan =
+                typeof cellChild.colSpan === 'number'
+                  ? getColSpan({ colSpan: cellChild.colSpan })
+                  : 1;
+              const rowSpan =
+                typeof cellChild.rowSpan === 'number'
+                  ? getRowSpan({ rowSpan: cellChild.rowSpan })
+                  : 1;
+              const borders = toDocxCellBorders(cellChild.borders);
+
+              cells.push({
+                ...(typeof cellChild.backgroundColor === 'string' &&
+                cellChild.backgroundColor.trim()
+                  ? { backgroundColor: cellChild.backgroundColor }
+                  : {}),
+                ...(borders ? { borders } : {}),
+                children: encodeBlocks(cellChild.children),
+                ...(colSpan > 1 ? { colSpan } : {}),
+                ...(cellChild.header === true ? { header: true } : {}),
+                ...(rowSpan > 1 ? { rowSpan } : {}),
+              });
+            }
+
+            const minHeightPx =
+              typeof rowChild.height === 'number' &&
+              Number.isFinite(rowChild.height) &&
+              rowChild.height > 0
+                ? rowChild.height
+                : undefined;
+
+            rows.push({
+              cells,
+              ...(cells.length > 0 && cells.every((cell) => cell.header)
+                ? { header: true }
+                : {}),
+              ...(minHeightPx === undefined ? {} : { minHeightPx }),
+            });
+          }
+
+          if (rows.length === 0) return null;
+
+          const sizes = getTableColumnSizes(node);
+          const columnWidthsPx =
+            sizes &&
+            sizes.length > 0 &&
+            sizes.every((size) => size !== null && size > 0)
+              ? sizes.map((size) => size as number)
+              : undefined;
+          const marginLeftPx =
+            typeof node.marginLeft === 'number' &&
+            Number.isFinite(node.marginLeft) &&
+            node.marginLeft > 0
+              ? node.marginLeft
+              : undefined;
+
+          return {
+            ...(columnWidthsPx ? { columnWidthsPx } : {}),
+            kind: 'table',
+            ...(marginLeftPx === undefined ? {} : { marginLeftPx }),
+            rows,
+          };
+        },
+      },
       plainText: {
         encode: ({ node }) =>
           node.children

@@ -410,6 +410,39 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeBlocks, node }) => {
+          const columns = node.children.filter((child): child is Element =>
+            ElementApi.isElement(child)
+          );
+
+          if (columns.length === 0) return null;
+          const weights = columns.map((column) =>
+            isPositiveFiniteNumber(column.width) ? column.width : 1
+          );
+          const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+          const basisWidthPx = 624;
+          const columnWidthsPx = weights.map((weight) =>
+            totalWeight > 0
+              ? (weight / totalWeight) * basisWidthPx
+              : basisWidthPx / columns.length
+          );
+
+          return {
+            borders: 'none',
+            columnWidthsPx,
+            kind: 'table',
+            rows: [
+              {
+                cells: columns.map((column, index) => ({
+                  children: encodeBlocks(column.children),
+                  widthPx: columnWidthsPx[index],
+                })),
+              },
+            ],
+          };
+        },
+      },
       html: {
         decode: ({ preserve }) => {
           preserve('data-column-group');

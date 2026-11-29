@@ -17,6 +17,23 @@ const isJsonRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** Stores an Excalidraw scene in a void block. */
 export const BaseExcalidrawPlugin = definePlugin(PLUGINS.excalidraw, {
+  formats: ({ defineFormats }) =>
+    defineFormats({
+      docx: {
+        encode: ({ report }) => {
+          report({
+            action: 'dropped',
+            code: 'unsupported-content',
+            feature: 'excalidraw',
+            impact: 'lossy',
+            message:
+              'Word does not support Excalidraw drawings; the drawing was omitted.',
+          });
+
+          return null;
+        },
+      },
+    }),
   schema: {
     element: {
       properties: {

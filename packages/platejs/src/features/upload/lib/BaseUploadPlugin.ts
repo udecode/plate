@@ -517,6 +517,9 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
   component: () => null,
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: () => null,
+      },
       html: {
         decode: () => undefined,
         encode: () => null,

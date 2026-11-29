@@ -385,6 +385,18 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
     }),
     formats: ({ defineFormats, schema: { type } }) =>
       defineFormats({
+        docx: {
+          encode: ({ encodeBlocks, node }) => ({
+            children: [
+              {
+                children: [{ kind: 'text', text: node.ref ?? '' }],
+                kind: 'paragraph',
+              },
+              ...encodeBlocks(),
+            ],
+            kind: 'group',
+          }),
+        },
         html: {
           priority: 70,
           match: [
@@ -667,6 +679,13 @@ export const BaseFootnotePlugin = withStaticReuseKey(
     dependencies: [BaseFootnoteDefinitionPlugin],
     formats: ({ defineFormats, schema: { type } }) =>
       defineFormats({
+        docx: {
+          encode: ({ node }) => ({
+            kind: 'text',
+            marks: { script: 'sup' },
+            text: `[${node.ref ?? ''}]`,
+          }),
+        },
         html: {
           priority: 10,
           match: [

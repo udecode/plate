@@ -212,12 +212,35 @@ const decodeTextStyle = (
   return isDocsDefault(value, docsDefaults(context, key)) ? undefined : value;
 };
 
+const FONT_SIZE_PT_RE = /^(\d+(?:\.\d+)?|\.\d+)\s*(pt|px|em|rem)?$/i;
+
+const parseFontSizePt = (value: string): number | undefined => {
+  const match = FONT_SIZE_PT_RE.exec(value.trim());
+
+  if (!match) return undefined;
+  const amount = Number.parseFloat(match[1]);
+
+  if (!Number.isFinite(amount) || amount <= 0) return undefined;
+  const unit = (match[2] ?? 'pt').toLowerCase();
+
+  if (unit === 'px') return amount * 0.75;
+  if (unit === 'em' || unit === 'rem') return amount * 12;
+
+  return amount;
+};
+
 export const BaseFontBackgroundColorPlugin = definePlugin(
   PLUGINS.backgroundColor,
   {
     schema: { mark: property.string() },
     formats: ({ defineFormats }) =>
       defineFormats({
+        docx: {
+          encode: ({ value }) =>
+            typeof value === 'string' && value.trim().length > 0
+              ? { backgroundColor: value }
+              : null,
+        },
         html: {
           prepareDocument: markDocsPaste,
           decode: (context) => decodeTextStyle(context, 'backgroundColor'),
@@ -242,6 +265,12 @@ export const BaseFontColorPlugin = definePlugin(PLUGINS.color, {
   schema: { mark: property.string() },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) =>
+          typeof value === 'string' && value.trim().length > 0
+            ? { color: value }
+            : null,
+      },
       html: {
         prepareDocument: markDocsPaste,
         decode: (context) => decodeTextStyle(context, 'color'),
@@ -265,6 +294,12 @@ export const BaseFontFamilyPlugin = definePlugin(PLUGINS.fontFamily, {
   schema: { mark: property.string() },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) =>
+          typeof value === 'string' && value.trim().length > 0
+            ? { fontFamily: value }
+            : null,
+      },
       html: {
         prepareDocument: markDocsPaste,
         decode: (context) => decodeTextStyle(context, 'fontFamily'),
@@ -288,6 +323,14 @@ export const BaseFontSizePlugin = definePlugin(PLUGINS.fontSize, {
   schema: { mark: property.string() },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => {
+          const fontSizePt =
+            typeof value === 'string' ? parseFontSizePt(value) : undefined;
+
+          return fontSizePt === undefined ? null : { fontSizePt };
+        },
+      },
       html: {
         prepareDocument: markDocsPaste,
         decode: (context) => decodeTextStyle(context, 'fontSize'),
@@ -324,6 +367,10 @@ export const BaseLineHeightPlugin = definePlugin(PLUGINS.lineHeight, {
   targetPlugins: [BaseParagraphPlugin],
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) =>
+          isLineHeight(value) ? { lineHeight: value } : null,
+      },
       html: {
         decode: ({ element, report }) => {
           const text = element.style.lineHeight;
@@ -364,6 +411,9 @@ export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
   targetPlugins: [BaseParagraphPlugin],
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (isAlignment(value) ? { align: value } : null),
+      },
       html: {
         decode: ({ element }) =>
           isAlignment(element.style.textAlign)

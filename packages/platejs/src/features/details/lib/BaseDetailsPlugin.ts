@@ -179,6 +179,18 @@ export const BaseDetailsSummaryPlugin = definePlugin(PLUGINS.detailsSummary, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, key, node }) => {
+          const bookmark = node.level ? key() : undefined;
+
+          return {
+            ...(bookmark === undefined ? {} : { bookmark }),
+            children: encodeInlines(),
+            kind: 'paragraph',
+            ...(node.level ? { style: `Heading${node.level}` as const } : {}),
+          };
+        },
+      },
       html: {
         decode: ({ element }) => {
           const heading = element.firstElementChild;
@@ -314,6 +326,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
   }),
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeBlocks }) => ({
+          children: encodeBlocks(),
+          kind: 'group',
+        }),
+      },
       html: {
         prepareDocument: ({ document }) => {
           for (const details of document.body.querySelectorAll('details')) {

@@ -314,6 +314,9 @@ export const BaseBoldPlugin = definePlugin(PLUGINS.bold, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (value ? { bold: true } : null),
+      },
       html: {
         decode: ({ element }) => decodeBold(element),
         encode: ({ value }) => (value ? { tag: 'strong' } : null),
@@ -332,6 +335,9 @@ export const BaseCodePlugin = definePlugin(PLUGINS.code, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (value ? { code: true } : null),
+      },
       html: {
         decode: ({ element }) => {
           const blockAbove = findHtmlParentElement(element, 'P');
@@ -363,6 +369,9 @@ export const BaseHighlightPlugin = definePlugin(PLUGINS.highlight, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (value ? { highlight: true } : null),
+      },
       html: {
         decode: () => true,
         encode: ({ value }) => (value ? { tag: 'mark' } : null),
@@ -382,6 +391,9 @@ export const BaseItalicPlugin = definePlugin(PLUGINS.italic, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (value ? { italic: true } : null),
+      },
       html: {
         decode: ({ element }) => decodeItalic(element),
         encode: ({ value }) => (value ? { tag: 'em' } : null),
@@ -400,6 +412,9 @@ export const BaseKbdPlugin = definePlugin(PLUGINS.kbd, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (value ? { kbd: true } : null),
+      },
       html: {
         decode: () => true,
         encode: ({ value }) => (value ? { tag: 'kbd' } : null),
@@ -419,6 +434,10 @@ export const BaseScriptPlugin = definePlugin(PLUGINS.script, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) =>
+          value === 'sub' || value === 'sup' ? { script: value } : null,
+      },
       html: {
         decode: ({ element }) =>
           element.tagName === 'SUB' || element.style.verticalAlign === 'sub'
@@ -453,6 +472,9 @@ export const BaseStrikethroughPlugin = definePlugin(PLUGINS.strikethrough, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (value ? { strikethrough: true } : null),
+      },
       html: {
         decode: ({ element }) =>
           decodeTextDecoration(element, 'line-through', STRIKETHROUGH_TAGS),
@@ -477,6 +499,9 @@ export const BaseUnderlinePlugin = definePlugin(PLUGINS.underline, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ value }) => (value ? { underline: true } : null),
+      },
       html: {
         decode: ({ element }) =>
           decodeTextDecoration(element, 'underline', UNDERLINE_TAGS),

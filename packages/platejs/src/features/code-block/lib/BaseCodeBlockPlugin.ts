@@ -221,6 +221,15 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
   component: 'pre',
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, node }) => ({
+          children: encodeInlines(),
+          ...(node.language ? { codeLanguage: node.language } : {}),
+          isCodeBlock: true,
+          kind: 'paragraph',
+          preserveWhitespace: true,
+        }),
+      },
       html: {
         decode: ({ element, preserve, report }) => {
           if (element.querySelector('math')) {

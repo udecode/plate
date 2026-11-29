@@ -7,6 +7,7 @@ import {
   ElementApi,
   type ElementOf,
   type InsertDataInputRuleReadContext,
+  NodeApi,
   PathApi,
   PLUGINS,
   type Point,
@@ -99,6 +100,30 @@ export const BaseMediaEmbedPlugin = definePlugin(PLUGINS.mediaEmbed, {
 
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, node }) => {
+          const destination = node.sourceUrl || node.url;
+
+          if (!destination) return null;
+          const linkParagraph = {
+            children: [
+              {
+                children: [{ kind: 'text' as const, text: destination }],
+                kind: 'link' as const,
+                url: destination,
+              },
+            ],
+            kind: 'paragraph' as const,
+          };
+
+          return NodeApi.string(node).length > 0
+            ? [
+                linkParagraph,
+                { children: encodeInlines(), kind: 'paragraph' as const },
+              ]
+            : linkParagraph;
+        },
+      },
       html: [
         {
           decode: ({ element, preserve, report }) => {

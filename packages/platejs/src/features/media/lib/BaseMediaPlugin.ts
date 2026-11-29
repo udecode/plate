@@ -15,6 +15,7 @@ import {
   type ElementWith,
   type BlockInsertOptions,
   type BlockUpsertOptions,
+  NodeApi,
   PathApi,
   type PluginTransaction,
   PLUGINS,
@@ -439,6 +440,28 @@ export const BaseAudioPlugin = definePlugin(PLUGINS.audio, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, node }) => {
+          if (!node.url) return null;
+          const linkParagraph = {
+            children: [
+              {
+                children: [{ kind: 'text' as const, text: node.url }],
+                kind: 'link' as const,
+                url: node.url,
+              },
+            ],
+            kind: 'paragraph' as const,
+          };
+
+          return NodeApi.string(node).length > 0
+            ? [
+                linkParagraph,
+                { children: encodeInlines(), kind: 'paragraph' as const },
+              ]
+            : linkParagraph;
+        },
+      },
       html: [
         {
           decode: ({ element }) => {
@@ -524,6 +547,30 @@ export const BaseFilePlugin = definePlugin(PLUGINS.file, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, node }) => {
+          if (!node.url) return null;
+          const linkParagraph = {
+            children: [
+              {
+                children: [
+                  { kind: 'text' as const, text: node.name || node.url },
+                ],
+                kind: 'link' as const,
+                url: node.url,
+              },
+            ],
+            kind: 'paragraph' as const,
+          };
+
+          return NodeApi.string(node).length > 0
+            ? [
+                linkParagraph,
+                { children: encodeInlines(), kind: 'paragraph' as const },
+              ]
+            : linkParagraph;
+        },
+      },
       plainText: {
         encode: ({ children, node }) => {
           const label = children || node.name || node.url;
@@ -559,6 +606,30 @@ export const BaseVideoPlugin = definePlugin(PLUGINS.video, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, node }) => {
+          const destination = node.sourceUrl || node.url;
+
+          if (!destination) return null;
+          const linkParagraph = {
+            children: [
+              {
+                children: [{ kind: 'text' as const, text: destination }],
+                kind: 'link' as const,
+                url: destination,
+              },
+            ],
+            kind: 'paragraph' as const,
+          };
+
+          return NodeApi.string(node).length > 0
+            ? [
+                linkParagraph,
+                { children: encodeInlines(), kind: 'paragraph' as const },
+              ]
+            : linkParagraph;
+        },
+      },
       html: [
         {
           decode: ({ element, preserve, report }) => {

@@ -54,6 +54,18 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, key, node }) => {
+          const bookmark = key();
+
+          return {
+            ...(bookmark === undefined ? {} : { bookmark }),
+            children: encodeInlines(),
+            kind: 'paragraph',
+            style: `Heading${node.level}`,
+          };
+        },
+      },
       html: {
         decode: ({ element, registry }) =>
           element.parentElement?.tagName === 'SUMMARY' &&

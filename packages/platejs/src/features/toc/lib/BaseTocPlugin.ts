@@ -51,10 +51,6 @@ export const readTocHeadings = ({
 };
 
 export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
-  formats: ({ defineFormats, schema: { type } }) =>
-    defineFormats({
-      markdown: { tag: type },
-    }),
   read: ({ editor, state }) => ({
     headings: () => readTocHeadings({ editor, state }),
   }),
@@ -64,6 +60,40 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
       void: 'block',
     },
   },
-});
+}).extend(({ defineFormats, schema: { type } }) => ({
+  formats: defineFormats({
+    docx: {
+      encode: ({ readPlugin }) => {
+        const headings = readPlugin().headings();
+
+        if (headings.length === 0) {
+          return {
+            children: [
+              {
+                kind: 'text',
+                placeholder: 'toc',
+                text: 'Create a heading to display the table of contents.',
+              },
+            ],
+            kind: 'paragraph',
+          };
+        }
+
+        return headings.map((heading) => ({
+          children: [
+            {
+              children: [{ kind: 'text', text: heading.title }],
+              kind: 'link',
+              url: `#${heading.key}`,
+            },
+          ],
+          indentPx: (heading.level - 1) * 24,
+          kind: 'paragraph',
+        }));
+      },
+    },
+    markdown: { tag: type },
+  }),
+}));
 
 export type TocDefinition = DefinitionOf<typeof BaseTocPlugin>;

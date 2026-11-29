@@ -4,6 +4,7 @@ import {
   definePlugin,
   type DefinitionOf,
   type ElementOf,
+  NodeApi,
   PLUGINS,
   property,
   schema,
@@ -160,6 +161,37 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
   },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines, node }) => {
+          if (typeof node.url !== 'string' || node.url.length === 0) {
+            return null;
+          }
+          const widthPx =
+            typeof node.width === 'number' &&
+            Number.isFinite(node.width) &&
+            node.width > 0
+              ? node.width
+              : typeof node.width === 'string' &&
+                  /^\d+(?:\.\d+)?px$/i.test(node.width.trim())
+                ? Number.parseFloat(node.width)
+                : node.naturalWidth;
+          const heightPx =
+            widthPx !== undefined && node.naturalWidth && node.naturalHeight
+              ? Math.round((widthPx / node.naturalWidth) * node.naturalHeight)
+              : node.naturalHeight;
+          const caption =
+            NodeApi.string(node).length > 0 ? encodeInlines() : undefined;
+
+          return {
+            ...(node.alt ? { alt: node.alt } : {}),
+            ...(caption ? { caption } : {}),
+            ...(heightPx === undefined ? {} : { heightPx }),
+            kind: 'blockImage',
+            url: node.url,
+            ...(widthPx === undefined ? {} : { widthPx }),
+          };
+        },
+      },
       plainText: {
         encode: ({ children, node }) => {
           const label = children || node.alt || node.title || node.url;

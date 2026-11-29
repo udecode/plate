@@ -129,6 +129,30 @@ const clampToIndentMax = (
   return Math.min(level, max);
 };
 
+const unitToPx = (amount: number, unit: string): number => {
+  switch (unit.trim().toLowerCase()) {
+    case 'pt': {
+      return amount * (4 / 3);
+    }
+    case 'em':
+    case 'rem': {
+      return amount * 16;
+    }
+    case 'in': {
+      return amount * 96;
+    }
+    case 'cm': {
+      return (amount * 96) / 2.54;
+    }
+    case 'mm': {
+      return (amount * 96) / 25.4;
+    }
+    default: {
+      return amount;
+    }
+  }
+};
+
 /** Schema, commands, shortcuts, and HTML codec for block margin indentation. */
 export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
   contributions: [formatting.of({ block: ['indent'] })],
@@ -397,6 +421,17 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
   },
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ pluginState, value }) => {
+          if (!isPositiveSafeInteger(value)) return null;
+          const offsetPx = unitToPx(
+            pluginState.offset ?? 24,
+            pluginState.unit ?? 'px'
+          );
+
+          return offsetPx > 0 ? { indentPx: value * offsetPx } : null;
+        },
+      },
       html: {
         decode: ({ element, pluginState, preserve, registry }) => {
           const dataIndent = element.dataset.indent;

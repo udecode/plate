@@ -19,6 +19,12 @@ const readDateText = (text: string) => {
 export const BaseDatePlugin = definePlugin(PLUGINS.date, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ node }) => ({
+          kind: 'text',
+          text: node.value,
+        }),
+      },
       markdown: {
         tag: type,
         decode: ({ node, readTagAttributes }) => {

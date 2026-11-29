@@ -4,6 +4,12 @@ import { definePlugin, type DefinitionOf } from '../../plugin';
 export const BaseParagraphPlugin = definePlugin('paragraph', {
   formats: ({ defineFormats }) =>
     defineFormats({
+      docx: {
+        encode: ({ encodeInlines }) => ({
+          children: encodeInlines(),
+          kind: 'paragraph',
+        }),
+      },
       html: {
         decode: ({ element }) =>
           element.style.fontFamily === 'Consolas' ? undefined : {},

@@ -47,6 +47,12 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
   }),
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      docx: {
+        encode: ({ node }) => ({
+          kind: 'text',
+          text: `@${node.label ?? node.ref}`,
+        }),
+      },
       plainText: {
         encode: ({ node }) => `@${node.label ?? node.ref}`,
       },
