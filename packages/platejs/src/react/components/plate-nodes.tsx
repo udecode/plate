@@ -25,6 +25,12 @@ import { useComposedRef } from '../internal/react-helpers';
 import type { EditableElementSlots } from '../plite-react';
 import type { AnyPluginContext, PluginContext } from '../plugin';
 
+type MergedNodeAttributes = UnknownObject & {
+  className?: string;
+  ref?: React.Ref<HTMLElement>;
+  style?: React.CSSProperties;
+};
+
 const getAttributeRef = (attributes: UnknownObject) =>
   (attributes as { ref?: React.Ref<HTMLElement> }).ref;
 
@@ -33,11 +39,11 @@ const mergeElementNodeAttributes = (
   className: string | undefined,
   style: React.CSSProperties | undefined,
   ref: React.Ref<HTMLElement> | undefined
-) => {
+): MergedNodeAttributes => {
   const merged = mergeNodeAttributes(baseAttributes, {
     className,
     style: style as UnknownObject | undefined,
-  });
+  }) as MergedNodeAttributes;
 
   if (ref !== undefined) {
     merged.ref = ref;
