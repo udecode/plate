@@ -944,7 +944,12 @@ export const createPliteDecorationManager = <E>(
   ) => {
     const next = compileAll(state, snapshot, inputs);
 
-    if (!next) return [] as readonly NodeKey[];
+    if (!next) {
+      return {
+        affected: [] as readonly NodeKey[],
+        ok: false,
+      };
+    }
 
     const affected = new Set<NodeKey>([
       ...state.snapshot.bucketsByOutputKey.keys(),
@@ -953,7 +958,10 @@ export const createPliteDecorationManager = <E>(
 
     state.snapshot = next;
 
-    return [...affected];
+    return {
+      affected: [...affected] as readonly NodeKey[],
+      ok: true,
+    };
   };
 
   const refreshInputs = (
@@ -1351,27 +1359,27 @@ export const createPliteDecorationManager = <E>(
     input: DecorationRefresh,
     snapshot = editorGetSnapshot(runtimeEditor)
   ): boolean => {
-    if (input.nodeKeys === 'all') {
-      const previousSnapshot = state.snapshot;
-      const changedKeys = refreshAll(state, snapshot);
-      const ok = state.snapshot !== previousSnapshot;
+    const { generation } = state;
 
-      if (ok) {
+    if (input.nodeKeys === 'all') {
+      const result = refreshAll(state, snapshot);
+
+      if (result.ok) {
         recordSourceRefreshed(state, snapshot.version, 'all');
-      } else {
+      } else if (state.generation === generation) {
         state.refreshedAtVersion = -1;
         state.refreshedKeysAtVersion = null;
       }
-      publishMergedBuckets(changedKeys);
+      publishMergedBuckets(result.affected);
 
-      return ok;
+      return result.ok;
     }
 
     const result = refreshInputs(state, snapshot, input.nodeKeys);
 
     if (result.ok) {
       recordSourceRefreshed(state, snapshot.version, input.nodeKeys);
-    } else {
+    } else if (state.generation === generation) {
       state.refreshedAtVersion = -1;
       state.refreshedKeysAtVersion = null;
     }
@@ -1394,20 +1402,11 @@ export const createPliteDecorationManager = <E>(
       const cleanup = observe({
         editor,
         refresh: (input) => {
-          if (
-            destroyed ||
-            !mounted ||
-            observationGeneration !== state.observationGeneration
-          ) {
-            return;
+          const ok = flushObserverRefresh(state, input, observationGeneration);
+
+          if (ok && input.nodeKeys === 'all') {
+            refreshedSynchronously = true;
           }
-          refreshedSynchronously = true;
-          queueSourceRefresh(
-            editorGetSnapshot(runtimeEditor),
-            [state],
-            input.nodeKeys === 'all' ? undefined : input.nodeKeys
-          );
-          flushSourceRefresh(state);
         },
       });
 
@@ -1530,7 +1529,9 @@ export const createPliteDecorationManager = <E>(
           const refreshedSynchronously = startObservation(created);
 
           if (created.cleanup && !refreshedSynchronously) {
-            refreshAll(created, snapshot, getInputs());
+            const refreshed = refreshAll(created, snapshot, getInputs());
+
+            if (refreshed.ok) prunePendingSourceKeys(created, 'all');
           }
         }
 
@@ -1561,7 +1562,10 @@ export const createPliteDecorationManager = <E>(
         (!definition.observe || (mounted && current.cleanup)) &&
         !refreshedSynchronously
       ) {
-        refreshAll(current, snapshot, getInputs()).forEach((nodeKey) => {
+        const refreshed = refreshAll(current, snapshot, getInputs());
+
+        if (refreshed.ok) prunePendingSourceKeys(current, 'all');
+        refreshed.affected.forEach((nodeKey) => {
           affected.add(nodeKey);
         });
       }
@@ -1621,41 +1625,123 @@ export const createPliteDecorationManager = <E>(
     pendingRefresh = undefined;
   };
 
-  const flushSourceRefresh = (state: DecorationSourceState<E>) => {
+  const activeObserverFrames = new Map<
+    DecorationSourceState<E>,
+    Array<{ covered: Set<NodeKey> | 'all' }>
+  >();
+
+  const createObserverFrame = (): { covered: Set<NodeKey> | 'all' } => ({
+    covered: new Set<NodeKey>(),
+  });
+
+  const prunePendingSourceKeys = (
+    state: DecorationSourceState<E>,
+    nodeKeys: readonly NodeKey[] | 'all'
+  ) => {
     const pending = pendingRefresh;
     const request = pending?.sources.get(state);
 
     if (!pending || !request) return;
-    pending.sources.delete(state);
-    let ok = true;
-    if (
-      !destroyed &&
-      mounted &&
-      state.generation === request.generation &&
-      pending.snapshot.version === editorGetSnapshot(runtimeEditor).version
-    ) {
-      ok = refreshState(
-        state,
-        { nodeKeys: request.inputKeys ? [...request.inputKeys] : 'all' },
-        pending.snapshot
-      );
+    if (nodeKeys === 'all') {
+      pending.sources.delete(state);
+    } else if (request.inputKeys !== null) {
+      const remaining = new Set(request.inputKeys);
+
+      for (const key of nodeKeys) remaining.delete(key);
+      if (remaining.size === 0) {
+        pending.sources.delete(state);
+      } else {
+        pending.sources.set(state, {
+          generation: state.generation,
+          inputKeys: remaining,
+        });
+      }
     }
     if (pendingRefresh === pending && pending.sources.size === 0) {
       clearPendingRefresh();
     }
+  };
+
+  const flushObserverRefresh = (
+    state: DecorationSourceState<E>,
+    input: DecorationRefresh,
+    observationGeneration: number
+  ): boolean => {
     if (
-      !ok &&
+      destroyed ||
+      !mounted ||
+      observationGeneration !== state.observationGeneration
+    ) {
+      return false;
+    }
+
+    const snapshot = editorGetSnapshot(runtimeEditor);
+    const priorPending = pendingRefresh;
+    const priorRequest = priorPending?.sources.get(state);
+    const priorStartedAt =
+      priorRequest && priorPending ? priorPending.startedAt : undefined;
+    state.generation += 1;
+    const { generation } = state;
+
+    // Keep prior deferred typing keys aligned with this generation so an
+    // observer push on other keys (or a throwing push) cannot drop them.
+    if (priorRequest && priorPending) {
+      priorPending.sources.set(state, {
+        generation,
+        inputKeys: priorRequest.inputKeys,
+      });
+    }
+
+    const frame = createObserverFrame();
+    const frames = activeObserverFrames.get(state) ?? [];
+    frames.push(frame);
+    activeObserverFrames.set(state, frames);
+
+    let ok = false;
+    try {
+      ok = refreshState(state, input, snapshot);
+    } finally {
+      frames.pop();
+      if (frames.length === 0) activeObserverFrames.delete(state);
+    }
+
+    if (ok) {
+      for (const enclosing of frames) {
+        if (input.nodeKeys === 'all' || enclosing.covered === 'all') {
+          enclosing.covered = 'all';
+        } else {
+          for (const key of input.nodeKeys) enclosing.covered.add(key);
+        }
+      }
+      if (pendingRefresh?.snapshot.version === snapshot.version) {
+        prunePendingSourceKeys(state, input.nodeKeys);
+      }
+
+      return true;
+    }
+
+    const { covered } = frame;
+
+    if (
       !destroyed &&
       mounted &&
-      state.generation === request.generation
+      observationGeneration === state.observationGeneration &&
+      state.generation !== generation &&
+      editorGetSnapshot(runtimeEditor).version === snapshot.version &&
+      covered !== 'all'
     ) {
-      queueSourceRefresh(
-        pending.snapshot,
-        [state],
-        request.inputKeys ? [...request.inputKeys] : undefined
-      );
-      schedulePendingRefresh();
+      const remaining =
+        input.nodeKeys === 'all'
+          ? undefined
+          : input.nodeKeys.filter((key) => !covered.has(key));
+
+      if (remaining === undefined || remaining.length > 0) {
+        queueSourceRefresh(snapshot, [state], remaining, priorStartedAt);
+        schedulePendingRefresh();
+      }
     }
+
+    return false;
   };
 
   const flushPendingRefresh = () => {
@@ -1678,7 +1764,7 @@ export const createPliteDecorationManager = <E>(
         }
         if (state.generation !== request.generation) continue;
         if (request.inputKeys === null) {
-          for (const nodeKey of refreshAll(state, pending.snapshot)) {
+          for (const nodeKey of refreshAll(state, pending.snapshot).affected) {
             affectedNodeKeys.add(nodeKey);
           }
         } else {
@@ -1702,23 +1788,27 @@ export const createPliteDecorationManager = <E>(
   const queueSourceRefresh = (
     snapshot: EditorSnapshot,
     states: ReadonlyArray<DecorationSourceState<E>>,
-    inputKeys: readonly NodeKey[] | undefined
+    inputKeys: readonly NodeKey[] | undefined,
+    startedAt?: number
   ) => {
     if (states.length === 0) return;
     pendingRefresh ??= {
       snapshot,
       sources: new Map(),
-      startedAt: performance.now(),
+      startedAt: startedAt ?? performance.now(),
     };
     const pending = pendingRefresh;
 
+    if (startedAt !== undefined && startedAt < pending.startedAt) {
+      pending.startedAt = startedAt;
+    }
     pending.snapshot = snapshot;
     for (const state of states) {
       const previous = pending.sources.get(state);
       const keys =
         previous?.inputKeys === null || inputKeys === undefined
           ? null
-          : (previous?.inputKeys ?? new Set<NodeKey>());
+          : new Set<NodeKey>(previous?.inputKeys);
 
       inputKeys?.forEach((key) => keys?.add(key));
       state.generation += 1;
@@ -1920,7 +2010,10 @@ export const createPliteDecorationManager = <E>(
             return;
           }
 
-          refreshAll(state, snapshot, getInputs()).forEach((nodeKey) => {
+          const refreshed = refreshAll(state, snapshot, getInputs());
+
+          if (refreshed.ok) prunePendingSourceKeys(state, 'all');
+          refreshed.affected.forEach((nodeKey) => {
             affected.add(nodeKey);
           });
         });
