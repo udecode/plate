@@ -145,7 +145,7 @@ export function useBasicEditor() {
 | 插件访问            | 将已安装 API 发布到 `editor.api[name]`，并通过 `editor.plugin(Plugin)` 解析描述符拥有的 portal。                       |
 | Core plugins        | 解析 core plugins，并用相同 name 的自定义插件替换 core plugins。                                                               |
 | Normalization guard | 包装 `normalizeNode`，让 `editor.api.shouldNormalizeNode(entry)` 可以跳过一次 normalization。                                  |
-| 初始值              | 除非 `skipInitialization` 为 `true`，否则通过运行时 update 路径初始化 value 和 selection。                                     |
+| 初始值              | 通过运行时 update 路径初始化 value 和 selection；省略 `initialValue` 时从 schema 的默认 root 内容开始。                       |
 
 `initialValue` 接受 Plate value 或同步返回 value 的函数。远程数据应在创建编辑器前加载。解码器需要已编译的插件模型时，使用回调形式。
 

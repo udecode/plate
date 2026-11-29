@@ -285,15 +285,13 @@ console.table(report);
 
 ### 异步初始值
 
-如果需要异步获取初始值（例如从 API），可以使用 `skipInitialization` 选项，并在数据就绪后用一次 `editor.update(...)` 初始化内容：
+如果需要异步获取初始值（例如从 API），省略 `initialValue`，并在数据就绪后用一次 `editor.update(...)` 替换内容：
 
 ```tsx
 function AsyncEditor() {
   const [initialValue, setInitialValue] = React.useState();
   const [loading, setLoading] = React.useState(true);
-  const editor = useCreateEditor({
-    skipInitialization: true,
-  });
+  const editor = useCreateEditor();
 
   React.useEffect(() => {
     // 模拟异步获取
@@ -680,15 +678,15 @@ if (holder) {
 
 ### 规范化
 
-控制编辑器是否在初始化时规范化其内容：
+当已有内容可能不符合当前 schema 时，在创建编辑器后运行 schema 修复：
 
 ```ts
-const editor = createEditor({
-  shouldNormalizeEditor: true,
-});
+const editor = createEditor({ initialValue });
+
+editor.update.value.repair();
 ```
 
-对于大型文档（如 playground 值），规范化可能需要几十毫秒。
+对于大型文档（如 playground 值），修复可能需要几十毫秒。
 
 ### 初始选区
 

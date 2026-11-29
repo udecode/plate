@@ -22,10 +22,11 @@ hooks for rendered nodes, and geometry hooks for anchored floating UI.
 Create one component-owned editor. A change of `id`, of the user that `userId`
 names or of an entry in the optional dependency list creates a replacement
 editor from that render's options; other option changes keep the current
-editor. A missing, empty or `'local'` `userId` all name the local user. Pass `enabled: false`
-while the session that supplies `userId` loads. Plugins take outside
-resources, such as a Yjs document, when React commits the component, and give
-them back when it unmounts, the editor is replaced or `enabled` turns off.
+editor. A missing, empty or `'local'` `userId` all name the local user. Mount
+the component that calls `useCreateEditor` only after the session that supplies
+`userId` loads. Plugins take outside resources, such as a Yjs document, when
+React commits the component, and give them back when it unmounts or the editor
+is replaced.
 
 The replacement editor starts from the options you pass, so capture the old
 editor's document and comment ranges before you switch users. Thread rows come

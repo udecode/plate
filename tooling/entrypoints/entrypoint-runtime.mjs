@@ -71,7 +71,7 @@ export const createClientRuntimeProofSource = (rows) => {
     '      }',
     '      const peerPlugins = (peers as readonly object[]).flatMap((peer) => Object.values(peer).filter(isRuntimeProofPlugin)) as BasePluginInput[];',
     '',
-    '      createRuntimeProofEditor({ plugins: [...plugins, ...peerPlugins], skipInitialization: true });',
+    '      createRuntimeProofEditor({ plugins: [...plugins, ...peerPlugins] });',
     '    }',
     '',
     "    const marker = document.createElement('meta');",

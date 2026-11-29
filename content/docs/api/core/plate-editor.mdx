@@ -153,7 +153,7 @@ The headless `createEditor` performs the shared setup:
 | Plugin access       | Publishes installed APIs under `editor.api[name]` and resolves descriptor-owned portals through `editor.plugin(Plugin)`.                            |
 | Core plugins        | Resolves core plugins and replaces core plugins with custom plugins that share the same name.                                                        |
 | Normalization guard | Wraps `normalizeNode` so `editor.api.shouldNormalizeNode(entry)` can skip a normalization pass.                                                      |
-| Initial value       | Initializes the value and selection through the runtime update path unless `skipInitialization` is `true`.                                           |
+| Initial value       | Initializes the value and selection through the runtime update path; omit `initialValue` to start from the schema's default root content.             |
 
 `initialValue` accepts a Plate value or a synchronous function that returns one.
 Load remote data before constructing the editor. Use the callback form when a

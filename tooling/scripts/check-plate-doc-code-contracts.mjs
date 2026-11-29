@@ -111,12 +111,12 @@ const makerOptionKeySources = {
   plate: {
     exportName: 'EDITOR_OPTION_KEYS',
     file: 'packages/platejs/src/lib/editor/withPlite.ts',
-    label: "Plate's createEditor",
+    label: "Plate's headless createEditor",
   },
-  plateHook: {
-    exportName: 'USE_CREATE_EDITOR_OPTION_KEYS',
+  plateReact: {
+    exportName: 'REACT_EDITOR_OPTION_KEYS',
     file: 'packages/platejs/src/react/editor/withPlate.ts',
-    label: "Plate's useCreateEditor",
+    label: "Plate's React createEditor or useCreateEditor",
   },
   plite: {
     exportName: 'EDITOR_OPTION_KEYS',
@@ -134,12 +134,12 @@ const importedMakers = [
   {
     exportedName: 'createEditor',
     modulePattern: /^platejs\/react$/,
-    set: 'plate',
+    set: 'plateReact',
   },
   {
     exportedName: 'useCreateEditor',
     modulePattern: /^platejs\/react$/,
-    set: 'plateHook',
+    set: 'plateReact',
   },
   { exportedName: 'createEditor', modulePattern: /^plitejs$/, set: 'plite' },
   {
@@ -179,8 +179,8 @@ const loadsMakerModule = (node) => {
 };
 const widestSetByPageLibrary = {
   plate: {
-    createEditor: 'plate',
-    useCreateEditor: 'plateHook',
+    createEditor: 'plateReact',
+    useCreateEditor: 'plateReact',
   },
   plite: {
     createEditor: 'pliteReact',

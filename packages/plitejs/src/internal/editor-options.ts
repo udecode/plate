@@ -31,24 +31,6 @@ export type CheckedEditorOptions<TOptions, TAllowed> =
         ]: TOptions[K];
       }>;
 
-/**
- * TypeScript reports a call that more than three overloads refuse with the
- * last overload's error, and `Parameters`, `call` and `apply` read the last
- * overload, which in headless `createEditor` takes this type.
- *
- * @internal
- */
-export type UnknownEditorOptionTarget<TOptions, TAllowed> =
-  UnknownEditorOptionKeys<TOptions, TAllowed> extends never
-    ? TOptions extends TAllowed
-      ? TOptions
-      : TAllowed
-    : TOptions &
-        `Unknown editor option '${Extract<
-          UnknownEditorOptionKeys<TOptions, TAllowed>,
-          number | string
-        >}'`;
-
 /** @internal */
 export const EDITOR_OPTION_KEYS = {
   id: true,

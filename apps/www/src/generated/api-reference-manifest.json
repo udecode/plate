@@ -1186,11 +1186,9 @@
           "kind": "function",
           "name": "createEditor",
           "runtime": true,
-          "signature": "declare function createEditor<const TSchema extends EditorApplicationSchema | undefined = undefined>(options?: CreateEditorOptions<readonly [], TSchema>): Editor<Value, readonly [], readonly [], TSchema>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference$1[] = readonly [], const TSchema extends EditorApplicationSchema | undefined = undefined>(options: CreateEditorOptions<TPlugins, TSchema> & {\n  plugins: TPlugins;\n}): Editor<Value, RuntimePluginsFromTuple<TPlugins>, PlatePluginsFromTuple<TPlugins>, TSchema>;",
+          "signature": "declare function createEditor(options?: CreateEditorOptions<readonly [], undefined>): HeadlessEditorResult<readonly [], undefined>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference$1[], const TSchema extends EditorApplicationSchema | undefined>(options: RequiredPluginHeadlessEditorOptions<TPlugins, TSchema> & {\n  schema: TSchema;\n}): HeadlessEditorResult<TPlugins, TSchema>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference$1[]>(options: RequiredPluginHeadlessEditorOptions<TPlugins, undefined> & {\n  schema?: undefined;\n}): HeadlessEditorResult<TPlugins, undefined>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference$1[]>(options: RequiredPluginHeadlessEditorOptions<TPlugins, EditorApplicationSchema | undefined>): HeadlessEditorResult<TPlugins, EditorApplicationSchema | undefined>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference$1[]>(options: CreateEditorOptions<TPlugins> & {\n  plugins: TPlugins;\n}): HeadlessEditorResult<TPlugins, EditorApplicationSchema | undefined>;\ndeclare function createEditor<const TSchema extends EditorApplicationSchema | undefined>(options: RequiredSchemaHeadlessEditorOptions<TSchema>): HeadlessEditorResult<readonly [], TSchema>;\ndeclare function createEditor(options: CreateEditorOptions | undefined): HeadlessEditorResult<readonly [], undefined>;",
           "source": null,
-          "typeParameters": [
-            "const TSchema extends EditorApplicationSchema | undefined = undefined"
-          ]
+          "typeParameters": []
         },
         "platejs:CreateEditorOptions": {
           "aliases": [],
@@ -1199,10 +1197,10 @@
           "kind": "type",
           "name": "CreateEditorOptions",
           "runtime": false,
-          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference$1[] = readonly [], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  /**\n   * Complete editor document, persisted document envelope, or primary-root\n   * array shorthand. Persisted envelopes must match the compiled current\n   * schema identity.\n   *\n   * Omit this option to start from the schema's default primary-root child.\n   */\n  initialValue?: ((context: {\n    editor: InternalBaseEditorWithInstalledPlugins<Value, InferBaseEditorPlugins$1<BasePluginInput[]>, InferBaseEditorSchemaPlugins<BasePluginInput[]>>;\n  }) => InitialValue) | InitialValue;\n  /**\n   * Array of plugins to be loaded into the editor. Plugins extend the editor's\n   * functionality and define custom behavior.\n   */\n  plugins?: TPlugins;\n  schema?: TSchema;\n};",
+          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference$1[] = readonly PluginReference$1[], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  /**\n   * Array of plugins to be loaded into the editor. Plugins extend the editor's\n   * functionality and define custom behavior.\n   */\n  plugins?: TPlugins;\n  schema?: TSchema;\n} & HeadlessEditorCallbacks<readonly [], EditorApplicationSchema | undefined>;",
           "source": null,
           "typeParameters": [
-            "TPlugins extends readonly PluginReference$1[] = readonly []",
+            "TPlugins extends readonly PluginReference$1[] = readonly PluginReference$1[]",
             "TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined"
           ]
         },
@@ -1734,7 +1732,7 @@
           "kind": "type",
           "name": "DocxNodeMapping",
           "runtime": false,
-          "signature": "type DocxNodeMapping<D extends AnyBasePluginDefinition> = string extends D['name'] ? DocxElementNodeMapping<D> | DocxPropertyNodeMapping<string, true> : PluginFormatHasElement<D> extends true ? DocxElementNodeMapping<D> : [PluginFormatElementPropertyKey<D>] extends [never] ? never : DocxPropertyNodeMapping<PluginFormatElementPropertyKey<D>, IsUnion$1<PluginFormatElementPropertyKey<D>> extends false ? true : D['name'] extends PluginFormatElementPropertyKey<D> ? true : false>;",
+          "signature": "type DocxNodeMapping<D extends AnyBasePluginDefinition> = string extends D['name'] ? DocxElementNodeMapping<D> | DocxPropertyNodeMapping<string, true> : PluginFormatHasElement<D> extends true ? DocxElementNodeMapping<D> : [PluginFormatElementPropertyKey<D>] extends [never] ? never : DocxPropertyNodeMapping<PluginFormatElementPropertyKey<D>, IsUnion$2<PluginFormatElementPropertyKey<D>> extends false ? true : D['name'] extends PluginFormatElementPropertyKey<D> ? true : false>;",
           "source": null,
           "typeParameters": [
             "D extends AnyBasePluginDefinition"
@@ -4088,19 +4086,6 @@
           "typeParameters": [
             "V extends Value",
             "TPlugin"
-          ]
-        },
-        "platejs:EditorValueFromOptions": {
-          "aliases": [],
-          "documentation": "Editor value inferred from installed schema or initial data.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorValueFromOptions",
-          "runtime": false,
-          "signature": "type EditorValueFromOptions<TOptions> = [SchemaPluginsOf<PluginsFromOptions<TOptions>>] extends [never] ? InitialValueFromOptions<TOptions> : EditorValueFromPlugins<PluginsFromOptions<TOptions>>;",
-          "source": null,
-          "typeParameters": [
-            "TOptions"
           ]
         },
         "platejs:EditorValueFromPlugins": {
@@ -7394,7 +7379,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly aiChat: 'aiChat';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly elementState: 'elementState';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly navigationFeedback: 'navigationFeedback';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly aiChat: 'aiChat';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly elementState: 'elementState';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -7533,19 +7518,6 @@
           "source": null,
           "typeParameters": [
             "TState extends object = object"
-          ]
-        },
-        "platejs:PluginsFromOptions": {
-          "aliases": [],
-          "documentation": "Plugin tuple inferred from a `createEditor` options object.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "PluginsFromOptions",
-          "runtime": false,
-          "signature": "type PluginsFromOptions<TOptions> = TOptions extends {\n  plugins: infer TPlugins extends readonly unknown[];\n} ? TPlugins : readonly [];",
-          "source": null,
-          "typeParameters": [
-            "TOptions"
           ]
         },
         "platejs:PluginShortcutInput": {
@@ -17603,11 +17575,9 @@
           "kind": "function",
           "name": "createEditor",
           "runtime": true,
-          "signature": "declare function createEditor<const TSchema extends EditorApplicationSchema | undefined = undefined>(options?: CreateEditorOptions<readonly [], TSchema>): Editor<Value, readonly [], readonly [], TSchema>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference[] = readonly [], const TSchema extends EditorApplicationSchema | undefined = undefined>(options: CreateEditorOptions<TPlugins, TSchema> & {\n  plugins: TPlugins;\n}): Editor<Value, RuntimePluginsFromTuple<TPlugins>, PlatePluginsFromTuple<TPlugins>, TSchema>;",
+          "signature": "declare function createEditor(options?: CreateEditorOptions<readonly [], undefined>): PlateReactEditorResult<readonly [], undefined>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference[], const TSchema extends EditorApplicationSchema | undefined>(options: RequiredPluginCreateEditorOptions<TPlugins, TSchema> & {\n  schema: TSchema;\n}): PlateReactEditorResult<TPlugins, TSchema>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference[]>(options: RequiredPluginCreateEditorOptions<TPlugins, undefined> & {\n  schema?: undefined;\n}): PlateReactEditorResult<TPlugins, undefined>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference[]>(options: RequiredPluginCreateEditorOptions<TPlugins, EditorApplicationSchema | undefined>): PlateReactEditorResult<TPlugins, EditorApplicationSchema | undefined>;\ndeclare function createEditor<const TPlugins extends readonly PluginReference[]>(options: CreateEditorOptions<TPlugins> & {\n  plugins: TPlugins;\n}): PlateReactEditorResult<TPlugins, EditorApplicationSchema | undefined>;\ndeclare function createEditor<const TSchema extends EditorApplicationSchema | undefined>(options: RequiredSchemaCreateEditorOptions<TSchema>): PlateReactEditorResult<readonly [], TSchema>;\ndeclare function createEditor(options: CreateEditorOptions | undefined): PlateReactEditorResult<readonly [], undefined>;",
           "source": null,
-          "typeParameters": [
-            "const TSchema extends EditorApplicationSchema | undefined = undefined"
-          ]
+          "typeParameters": []
         },
         "platejs/react:CreateEditorOptions": {
           "aliases": [],
@@ -17616,10 +17586,10 @@
           "kind": "type",
           "name": "CreateEditorOptions",
           "runtime": false,
-          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference[] = readonly PluginInput[], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /**\n   * Bare `DataTransfer` subtype for Plate's internal fragment payload.\n   *\n   * Plate writes and reads `application/${clipboardFormatKey}`.\n   */\n  clipboardFormatKey?: string;\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  initialValue?: ((context: {\n    editor: Editor<Value, TPlugins, PlatePluginsFromTuple<TPlugins>, TSchema>;\n  }) => InitialValue) | InitialValue;\n  plugins?: TPlugins;\n  schema?: TSchema;\n};",
+          "signature": "type CreateEditorOptions<TPlugins extends readonly PluginReference[] = readonly PluginReference[], TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {\n  /**\n   * Bare `DataTransfer` subtype for Plate's internal fragment payload.\n   *\n   * Plate writes and reads `application/${clipboardFormatKey}`.\n   */\n  clipboardFormatKey?: string;\n  /** Stable logical identity for the created editor. */\n  id?: string;\n  plugins?: TPlugins;\n  schema?: TSchema;\n} & PlateReactEditorCallbacks<readonly [], EditorApplicationSchema | undefined>;",
           "source": null,
           "typeParameters": [
-            "TPlugins extends readonly PluginReference[] = readonly PluginInput[]",
+            "TPlugins extends readonly PluginReference[] = readonly PluginReference[]",
             "TSchema extends EditorApplicationSchema | undefined = EditorApplicationSchema | undefined"
           ]
         },
@@ -18150,7 +18120,7 @@
           "kind": "type",
           "name": "DocxNodeMapping",
           "runtime": false,
-          "signature": "type DocxNodeMapping<D extends AnyBasePluginDefinition> = string extends D['name'] ? DocxElementNodeMapping<D> | DocxPropertyNodeMapping<string, true> : PluginFormatHasElement<D> extends true ? DocxElementNodeMapping<D> : [PluginFormatElementPropertyKey<D>] extends [never] ? never : DocxPropertyNodeMapping<PluginFormatElementPropertyKey<D>, IsUnion$1<PluginFormatElementPropertyKey<D>> extends false ? true : D['name'] extends PluginFormatElementPropertyKey<D> ? true : false>;",
+          "signature": "type DocxNodeMapping<D extends AnyBasePluginDefinition> = string extends D['name'] ? DocxElementNodeMapping<D> | DocxPropertyNodeMapping<string, true> : PluginFormatHasElement<D> extends true ? DocxElementNodeMapping<D> : [PluginFormatElementPropertyKey<D>] extends [never] ? never : DocxPropertyNodeMapping<PluginFormatElementPropertyKey<D>, IsUnion$2<PluginFormatElementPropertyKey<D>> extends false ? true : D['name'] extends PluginFormatElementPropertyKey<D> ? true : false>;",
           "source": null,
           "typeParameters": [
             "D extends AnyBasePluginDefinition"
@@ -20974,19 +20944,6 @@
           "typeParameters": [
             "V extends Value",
             "TPlugin"
-          ]
-        },
-        "platejs/react:EditorValueFromOptions": {
-          "aliases": [],
-          "documentation": "Editor value inferred from installed schema or initial data.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorValueFromOptions",
-          "runtime": false,
-          "signature": "type EditorValueFromOptions<TOptions> = [SchemaPluginsOf<PluginsFromOptions<TOptions>>] extends [never] ? InitialValueFromOptions<TOptions> : EditorValueFromPlugins<PluginsFromOptions<TOptions>>;",
-          "source": null,
-          "typeParameters": [
-            "TOptions"
           ]
         },
         "platejs/react:EditorValueFromPlugins": {
@@ -24774,7 +24731,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly aiChat: 'aiChat';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly elementState: 'elementState';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly navigationFeedback: 'navigationFeedback';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly aiChat: 'aiChat';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly elementState: 'elementState';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -24913,19 +24870,6 @@
           "source": null,
           "typeParameters": [
             "TState extends object = object"
-          ]
-        },
-        "platejs/react:PluginsFromOptions": {
-          "aliases": [],
-          "documentation": "Plugin tuple inferred from a `createEditor` options object.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "PluginsFromOptions",
-          "runtime": false,
-          "signature": "type PluginsFromOptions<TOptions> = TOptions extends {\n  plugins: infer TPlugins extends readonly unknown[];\n} ? TPlugins : readonly [];",
-          "source": null,
-          "typeParameters": [
-            "TOptions"
           ]
         },
         "platejs/react:PluginShortcutInput": {
@@ -28166,12 +28110,12 @@
         },
         "platejs/react:useCreateEditor": {
           "aliases": [],
-          "documentation": "Creates a Plate editor for the component lifetime.\n\nThe editor is memoized by `id`, `userId`, `enabled` and `deps`. Plugins\ntake resources outside the editor, such as a Yjs document, when React\ncommits the component, and give them back when it unmounts or the editor is\nreplaced.\n\nExamples:\n\n```ts\nconst editor = useCreateEditor({\n  plugins: [ParagraphPlugin, HeadingPlugin],\n  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello world!' }] }],\n});\n\n// Editor with custom dependencies\nconst editor = useCreateEditor(\n  {\n    plugins: [ParagraphPlugin],\n    enabled,\n  },\n  [enabled]\n); // Re-create when enabled changes\n\n// Name the schema only when persisted or collaborative state needs lineage.\nconst persistedEditor = useCreateEditor({\n  schema: { id: 'acme-document', version: 1 },\n});\n```\n\nA change of `id`, or of the user that `userId` names, creates a new editor\nfrom the options of that render; a missing, empty or `'local'` `userId` all\nname the local user. The old editor's unsaved document and comments are\ndropped, so pass them in as the new editor's initial value and comments.",
+          "documentation": "Creates a Plate editor for the component lifetime.\n\nThe editor is memoized by `id`, `userId` and `deps`. Plugins take resources\noutside the editor, such as a Yjs document, when React commits the\ncomponent, and give them back when it unmounts or the editor is replaced.\n\nExamples:\n\n```ts\nconst editor = useCreateEditor({\n  plugins: [ParagraphPlugin, HeadingPlugin],\n  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello world!' }] }],\n});\n\n// Editor with custom dependencies\nconst editor = useCreateEditor(\n  {\n    plugins: [ParagraphPlugin],\n    initialValue,\n  },\n  [documentKey]\n); // Re-create when documentKey changes\n\n// Name the schema only when persisted or collaborative state needs lineage.\nconst persistedEditor = useCreateEditor({\n  schema: { id: 'acme-document', version: 1 },\n});\n```\n\nA change of `id`, or of the user that `userId` names, creates a new editor\nfrom the options of that render; a missing, empty or `'local'` `userId` all\nname the local user. The old editor's unsaved document and comments are\ndropped, so pass them in as the new editor's initial value and comments.",
           "entrypoint": "platejs/react",
           "kind": "function",
           "name": "useCreateEditor",
           "runtime": true,
-          "signature": "declare function useCreateEditor(options?: undefined, deps?: React$1.DependencyList): UseCreateEditorResult<readonly [], undefined>;\ndeclare function useCreateEditor<const TSchema extends EditorApplicationSchema | undefined = undefined, TEnabled extends boolean | undefined = undefined>(options: CreateEditorOptions<readonly [], TSchema> & UseCreateEditorEnabledOption<TEnabled>, deps?: React$1.DependencyList): UseCreateEditorReturn<TEnabled, UseCreateEditorResult<readonly [], TSchema>>;\ndeclare function useCreateEditor<const TPlugins extends readonly PluginReference[] = readonly [], const TSchema extends EditorApplicationSchema | undefined = undefined, TEnabled extends boolean | undefined = undefined>(options: CreateEditorOptions<TPlugins, TSchema> & UseCreateEditorEnabledOption<TEnabled> & {\n  plugins: TPlugins;\n}, deps?: React$1.DependencyList): UseCreateEditorReturn<TEnabled, UseCreateEditorResult<TPlugins, TSchema>>;\ndeclare function useCreateEditor(options: (CreateEditorOptions & {\n  enabled?: true;\n}) | undefined, deps?: React$1.DependencyList): UseCreateEditorResult<readonly [], undefined>;\ndeclare function useCreateEditor(options: (CreateEditorOptions & {\n  enabled?: boolean;\n}) | undefined, deps?: React$1.DependencyList): UseCreateEditorResult<readonly [], undefined> | null;",
+          "signature": "declare function useCreateEditor(options?: CreateEditorOptions<readonly [], undefined>, deps?: React$1.DependencyList): PlateReactEditorResult<readonly [], undefined>;\ndeclare function useCreateEditor<const TPlugins extends readonly PluginReference[], const TSchema extends EditorApplicationSchema | undefined>(options: RequiredPluginCreateEditorOptions<TPlugins, TSchema> & {\n  schema: TSchema;\n}, deps?: React$1.DependencyList): PlateReactEditorResult<TPlugins, TSchema>;\ndeclare function useCreateEditor<const TPlugins extends readonly PluginReference[]>(options: RequiredPluginCreateEditorOptions<TPlugins, undefined> & {\n  schema?: undefined;\n}, deps?: React$1.DependencyList): PlateReactEditorResult<TPlugins, undefined>;\ndeclare function useCreateEditor<const TPlugins extends readonly PluginReference[]>(options: RequiredPluginCreateEditorOptions<TPlugins, EditorApplicationSchema | undefined>, deps?: React$1.DependencyList): PlateReactEditorResult<TPlugins, EditorApplicationSchema | undefined>;\ndeclare function useCreateEditor<const TPlugins extends readonly PluginReference[]>(options: CreateEditorOptions<TPlugins> & {\n  plugins: TPlugins;\n}, deps?: React$1.DependencyList): PlateReactEditorResult<TPlugins, EditorApplicationSchema | undefined>;\ndeclare function useCreateEditor<const TSchema extends EditorApplicationSchema | undefined>(options: RequiredSchemaCreateEditorOptions<TSchema>, deps?: React$1.DependencyList): PlateReactEditorResult<readonly [], TSchema>;\ndeclare function useCreateEditor(options: CreateEditorOptions | undefined, deps?: React$1.DependencyList): PlateReactEditorResult<readonly [], undefined>;",
           "source": null,
           "typeParameters": []
         },
@@ -29645,7 +29589,7 @@
           "kind": "const",
           "name": "createEditorFromFixture",
           "runtime": true,
-          "signature": "createEditorFromFixture: (fixture: TestEditorFixture) => Editor<Value>",
+          "signature": "createEditorFromFixture: (fixture: TestEditorFixture) => Editor",
           "source": null,
           "typeParameters": []
         },

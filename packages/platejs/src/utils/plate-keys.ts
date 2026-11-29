@@ -49,7 +49,6 @@ export const PLUGINS = {
   markdown: 'markdown',
   mediaEmbed: 'mediaEmbed',
   mention: 'mention',
-  navigationFeedback: 'navigationFeedback',
   override: 'override',
   paragraph: 'paragraph',
   script: 'script',

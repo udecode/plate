@@ -129,12 +129,7 @@ export type {
   TxMethodDeclarations,
   TxOnlyMethod,
 } from './core/tx-only';
-export {
-  compileEditorSchemaContract,
-  createEditor,
-  type PluginsFromOptions,
-  type EditorValueFromOptions,
-} from './create-editor';
+export { compileEditorSchemaContract, createEditor } from './create-editor';
 export { createEditorView } from './editor-runtime-view';
 export { isEditor } from './interfaces/editor';
 export type {

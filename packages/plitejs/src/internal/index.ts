@@ -183,6 +183,7 @@ export {
   createDormantEditor,
   initializePluginEntries,
   initializePlugins,
+  type PluginsFromOptions,
 } from '../create-editor';
 export { isAuthorId } from '../core/authored-document-capability';
 export {

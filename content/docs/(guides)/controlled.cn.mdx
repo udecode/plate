@@ -16,19 +16,17 @@ Plate 不是普通的受控文本输入。编辑器拥有内容、选择、历�
 | 持久化编辑。 | `<EditorRoot onValueChange>` 或 `<EditorRoot onCommit>`。 |
 | 从编辑器外部替换内容。 | `editor.update((tx) => tx.value.replace({ children: value }))`。 |
 | 恢复初始内容。 | `editor.update((tx) => tx.value.replace({ children: initialValue }))`。 |
-| 延迟初始化。 | `skipInitialization: true` 加一次显式 `editor.update(...)`。 |
+| 延迟初始化。 | 省略 `initialValue` 加一次显式 `editor.update(...)`。 |
 
 ### 延迟初始化
 
-当协作层、多步骤加载器或异步请求拥有启动时机时，使用 `skipInitialization`。数据准备好后，用一次事务替换内容并设置选择。完整文档替换只对当前输入执行 schema 适配。历史持久化数据必须先通过 `migrateDocument` 转换，再进入替换事务。
+当协作层、多步骤加载器或异步请求拥有启动时机时，省略 `initialValue`。数据准备好后，用一次事务替换内容并设置选择。完整文档替换只对当前输入执行 schema 适配。历史持久化数据必须先通过 `migrateDocument` 转换，再进入替换事务。
 
 ```tsx
 function AsyncControlledEditor() {
   const [initialValue, setInitialValue] = React.useState();
   const [loading, setLoading] = React.useState(true);
-  const editor = useCreateEditor({
-    skipInitialization: true,
-  });
+  const editor = useCreateEditor();
 
   React.useEffect(() => {
     // 模拟异步获取

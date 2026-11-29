@@ -42,13 +42,11 @@ import {
   type PersistedDocument,
   type PersistedSelection,
   type SnapshotInput,
-  type EditorTransactionSpecBuilder,
   type Value,
   getCompiledEditorSchemaFromApi,
   getPluginSlotInput,
   mapSemanticUpdateMethodArguments,
   projectEditorView,
-  repairEditorValue,
   setEditorStateViewTransform,
   setEditorTransactionViewTransform,
 } from '../../facade';
@@ -89,20 +87,10 @@ import {
 } from '../../internal/utils/mergePlugins';
 import type { AnyBasePlugin } from '../plugin/BasePlugin';
 import { createPlatePluginPortal } from '../plugin/createPluginContext.internal';
-import type { PluginReference } from '../plugin/PluginDefinition';
-import {
-  type CorePluginDefinition,
-  type CorePlugins,
-  getCorePlugins,
-} from '../plugins/getCorePlugins.internal';
-import type {
-  InferPlugins,
-  InferRuntimePlugins,
-  Editor,
-  BasePluginInput,
-  InternalBaseEditorWithInstalledPlugins,
-  MergeInstalledPluginDefinitions,
-} from './Editor';
+import type { InferEnabled, PluginReference } from '../plugin/PluginDefinition';
+import type { InternalPluginDefinitionOf } from '../plugin/pluginDefinitionLookup.internal';
+import { getCorePlugins } from '../plugins/getCorePlugins.internal';
+import type { BasePluginInput, Editor } from './Editor';
 import {
   type EditorApplicationSchema,
   type EditorSchemaIdentity,
@@ -111,15 +99,6 @@ import {
 import { defineEditorUser, resolveEditorUserId } from './editorUser.internal';
 
 type PlateSchemaDescriptor = PluginReference;
-
-type InferBaseEditorPlugins<TPlugins extends readonly unknown[]> =
-  MergeInstalledPluginDefinitions<
-    InferRuntimePlugins<CorePlugins>,
-    InferRuntimePlugins<TPlugins>
-  >;
-
-type InferBaseEditorSchemaPlugins<TPlugins extends readonly unknown[]> =
-  MergeInstalledPluginDefinitions<CorePluginDefinition, InferPlugins<TPlugins>>;
 
 const hasPlateSchemaDescriptorShape = (
   value: unknown
@@ -327,7 +306,7 @@ const readPlateInitialValue = (
     const envelope = readPersistedEnvelope(value);
     const document = envelope.document as { children?: unknown } | null;
 
-    if (!Array.isArray(document?.children) || document.children.length === 0) {
+    if (!Array.isArray(document?.children)) {
       throw new Error(EMPTY_INITIAL_VALUE);
     }
 
@@ -639,7 +618,7 @@ const installPlateRuntimePlugins = (
   plugins: readonly RuntimePluginReference[],
   userPlugins: readonly BasePluginInput[],
   initialization?: Readonly<{
-    initialize?: (tx: EditorTransactionSpecBuilder<Value, any>) => void;
+    initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput;
   }>,
   schema?: EditorApplicationSchema
@@ -657,29 +636,13 @@ const installPlateRuntimePlugins = (
     );
 
     withCompiledPlateModelCandidate(editor, configuration.model, () => {
+      restoreModelAccessors = installPlateModelAccessors(editor);
       initializePluginEntries<RuntimeEditor<any, any>>(
         editor,
         configuration.entries,
         {
-          initialize: initialization?.initialize
-            ? (tx) => {
-                restoreModelAccessors ??= installPlateModelAccessors(editor);
-                (
-                  initialization.initialize ??
-                  failInvariant('Expected value to be defined')
-                )(tx);
-              }
-            : undefined,
-          initialValue: initialization?.initialValue
-            ? () => {
-                restoreModelAccessors ??= installPlateModelAccessors(editor);
-
-                return (
-                  initialization.initialValue ??
-                  failInvariant('Expected value to be defined')
-                )();
-              }
-            : undefined,
+          initialSelection: initialization?.initialSelection,
+          initialValue: initialization?.initialValue,
         }
       );
     });
@@ -687,8 +650,6 @@ const installPlateRuntimePlugins = (
     restoreModelAccessors?.();
     throw error;
   }
-
-  if (!restoreModelAccessors) installPlateModelAccessors(editor);
 };
 
 export type EditorOptions<
@@ -699,15 +660,6 @@ export type EditorOptions<
    * generated id.
    */
   id?: string;
-  /**
-   * Receives errors the editor catches so they cannot stop it: throws from
-   * plugin lifecycle observers, history replays and their handlers,
-   * data-transfer formats, external text adapters and pagination, and reports
-   * from the `renderElement` check. With no sink, each one goes to
-   * `reportError` as one `Error` that names its source, or to `console.error`
-   * where `reportError` does not exist.
-   */
-  lifecycleErrorSink?: EditorLifecycleErrorSink<RuntimeEditor<any, any>>;
   /**
    * The user this editor writes and comments as, recorded as the author of
    * authored changes. Without a `userId`, the editor writes as the local user,
@@ -740,26 +692,6 @@ export type EditorOptions<
    * persisted `initialValue` saved, or with no caret.
    */
   initialSelection?: PersistedSelection;
-  /**
-   * When `true`, normalizes the `initialValue` passed to the editor. This is
-   * useful when adding normalization rules to already existing content or when
-   * the initial value might not conform to the current schema.
-   *
-   * Note: Normalization may take time for large documents.
-   *
-   * @default false
-   */
-  shouldNormalizeEditor?: boolean;
-  /**
-   * When `true`, skips `initialValue`, selection, and normalization.
-   * Useful when the editor state is managed externally (e.g., with Yjs
-   * collaboration) or when you want to manually control the initialization
-   * process. A later complete `editor.update.value.replace(...)` accepts only
-   * current-schema input and applies normal schema fitting.
-   *
-   * @default false
-   */
-  skipInitialization?: boolean;
 };
 
 const assertNoPlatePluginInput = (
@@ -938,6 +870,7 @@ type BuildEditorOptions<TEditor extends Editor> = EditorOptions<
   initialValue?:
     | ((context: { editor: TEditor }) => InitialValue)
     | InitialValue;
+  lifecycleErrorSink?: EditorLifecycleErrorSink<TEditor>;
 };
 
 /** @internal */
@@ -954,12 +887,17 @@ export const buildEditor = <TEditor extends Editor = Editor>(
     plugins = [],
     readOnly,
     schema,
-    shouldNormalizeEditor,
-    skipInitialization,
     userId,
   } = options;
   const editorUserId = resolveEditorUserId(userId);
-  const runtimeOptions = { id, lifecycleErrorSink, maxLength, readOnly };
+  const runtimeOptions = {
+    id,
+    lifecycleErrorSink: lifecycleErrorSink as
+      | EditorLifecycleErrorSink
+      | undefined,
+    maxLength,
+    readOnly,
+  };
   const editor = (dormant
     ? createDormantEditor(runtimeOptions)
     : createPliteEditor(runtimeOptions)) as unknown as Editor;
@@ -992,12 +930,11 @@ export const buildEditor = <TEditor extends Editor = Editor>(
           : undefined,
         pluginInputs.runtime,
         userPlugins,
-        skipInitialization
-          ? undefined
+        initialValue === undefined
+          ? initialSelection === undefined
+            ? undefined
+            : { initialSelection }
           : {
-              initialize: shouldNormalizeEditor
-                ? () => repairEditorValue(editor)
-                : undefined,
               initialValue: () =>
                 resolveBaseInitialValue(editor, {
                   initialSelection,
@@ -1331,14 +1268,68 @@ export const compilePlateEditor = (
   >
 ): EditorCompilation => compilePlateEditorTarget(options).artifact;
 
-export type CreateEditorOptions<
-  TPlugins extends readonly RuntimePluginReference[] = readonly [],
-  TSchema extends EditorApplicationSchema | undefined =
-    | EditorApplicationSchema
-    | undefined,
-> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {
-  /** Stable logical identity for the created editor. */
-  id?: string;
+type IsUnion<T, U = T> = T extends unknown
+  ? [U] extends [T]
+    ? false
+    : true
+  : false;
+
+type PluginSlotTag<P> =
+  P extends Readonly<{ name: infer TName extends string }>
+    ? [InferEnabled<InternalPluginDefinitionOf<P>>] extends [false]
+      ? `${TName}:disabled`
+      : TName
+    : P;
+
+type GuaranteedTupleElements<T extends readonly unknown[]> =
+  T extends readonly [infer Head, ...infer Tail]
+    ? IsUnion<PluginSlotTag<Head>> extends true
+      ? GuaranteedTupleElements<Tail>
+      : readonly [Head, ...GuaranteedTupleElements<Tail>]
+    : readonly [];
+
+type GuaranteedBranchPlugins<T extends readonly unknown[]> =
+  number extends T['length'] ? T : GuaranteedTupleElements<T>;
+
+type CommonPluginElement<
+  TPlugins extends readonly unknown[],
+  TElement = TPlugins[number],
+> = TElement extends unknown
+  ? (
+      TPlugins extends readonly unknown[]
+        ? [TElement] extends [GuaranteedBranchPlugins<TPlugins>[number]]
+          ? true
+          : false
+        : never
+    ) extends true
+    ? TElement
+    : never
+  : never;
+
+/** @internal */
+export type GuaranteedPlugins<
+  TPlugins extends readonly RuntimePluginReference[],
+> =
+  IsUnion<TPlugins> extends true
+    ? [CommonPluginElement<TPlugins>] extends [never]
+      ? readonly []
+      : ReadonlyArray<CommonPluginElement<TPlugins>>
+    : GuaranteedBranchPlugins<TPlugins>;
+
+type HeadlessEditorResult<
+  TPlugins extends readonly RuntimePluginReference[],
+  TSchema extends EditorApplicationSchema | undefined,
+> = Editor<
+  Value,
+  RuntimePluginsFromTuple<GuaranteedPlugins<TPlugins>>,
+  PlatePluginsFromTuple<GuaranteedPlugins<TPlugins>>,
+  TSchema
+>;
+
+type HeadlessEditorCallbacks<
+  TPlugins extends readonly RuntimePluginReference[],
+  TSchema extends EditorApplicationSchema | undefined,
+> = {
   /**
    * Complete editor document, persisted document envelope, or primary-root
    * array shorthand. Persisted envelopes must match the compiled current
@@ -1348,20 +1339,58 @@ export type CreateEditorOptions<
    */
   initialValue?:
     | ((context: {
-        editor: InternalBaseEditorWithInstalledPlugins<
-          Value,
-          InferBaseEditorPlugins<BasePluginInput[]>,
-          InferBaseEditorSchemaPlugins<BasePluginInput[]>
-        >;
+        editor: HeadlessEditorResult<TPlugins, TSchema>;
       }) => InitialValue)
     | InitialValue;
+  /**
+   * Receives errors the editor catches so they cannot stop it: throws from
+   * plugin lifecycle observers, history replays and their handlers,
+   * data-transfer formats, external text adapters and pagination, and reports
+   * from the `renderElement` check. With no sink, each one goes to
+   * `reportError` as one `Error` that names its source, or to `console.error`
+   * where `reportError` does not exist.
+   */
+  lifecycleErrorSink?: EditorLifecycleErrorSink<
+    HeadlessEditorResult<TPlugins, TSchema>
+  >;
+};
+
+export type CreateEditorOptions<
+  TPlugins extends readonly RuntimePluginReference[] =
+    readonly RuntimePluginReference[],
+  TSchema extends EditorApplicationSchema | undefined =
+    | EditorApplicationSchema
+    | undefined,
+> = Partial<Omit<EditorOptions<TPlugins>, 'id' | 'plugins' | 'schema'>> & {
+  /** Stable logical identity for the created editor. */
+  id?: string;
   /**
    * Array of plugins to be loaded into the editor. Plugins extend the editor's
    * functionality and define custom behavior.
    */
   plugins?: TPlugins;
   schema?: TSchema;
-};
+} & HeadlessEditorCallbacks<readonly [], EditorApplicationSchema | undefined>;
+
+type RequiredSchemaHeadlessEditorOptions<
+  TSchema extends EditorApplicationSchema | undefined,
+> = Omit<
+  CreateEditorOptions<readonly [], TSchema>,
+  'initialValue' | 'lifecycleErrorSink' | 'plugins' | 'schema'
+> & {
+  plugins?: undefined;
+  schema: TSchema;
+} & HeadlessEditorCallbacks<readonly [], TSchema>;
+
+type RequiredPluginHeadlessEditorOptions<
+  TPlugins extends readonly RuntimePluginReference[],
+  TSchema extends EditorApplicationSchema | undefined,
+> = Omit<
+  CreateEditorOptions<TPlugins, TSchema>,
+  'initialValue' | 'lifecycleErrorSink' | 'plugins'
+> & {
+  plugins: TPlugins;
+} & HeadlessEditorCallbacks<TPlugins, TSchema>;
 
 /** @internal */
 export const EDITOR_OPTION_KEYS = {
@@ -1373,8 +1402,6 @@ export const EDITOR_OPTION_KEYS = {
   plugins: true,
   readOnly: true,
   schema: true,
-  shouldNormalizeEditor: true,
-  skipInitialization: true,
   userId: true,
 } satisfies Record<keyof CreateEditorOptions, true>;
 
@@ -1452,24 +1479,45 @@ export type RuntimePluginsFromTuple<TPlugins extends readonly unknown[]> = [
  * @see `createEditor` from `platejs/react` for the React version.
  * @see {@link useCreateEditor} for a memoized React version.
  */
-export function createEditor<
-  const TSchema extends EditorApplicationSchema | undefined = undefined,
->(
-  options?: CreateEditorOptions<readonly [], TSchema>
-): Editor<Value, readonly [], readonly [], TSchema>;
-export function createEditor<
-  const TPlugins extends readonly RuntimePluginReference[] = readonly [],
-  const TSchema extends EditorApplicationSchema | undefined = undefined,
->(
-  options: CreateEditorOptions<TPlugins, TSchema> & { plugins: TPlugins }
-): Editor<
-  Value,
-  RuntimePluginsFromTuple<TPlugins>,
-  PlatePluginsFromTuple<TPlugins>,
-  TSchema
->;
 export function createEditor(
-  options: CreateEditorOptions<readonly RuntimePluginReference[]> = {}
-): unknown {
+  options?: CreateEditorOptions<readonly [], undefined>
+): HeadlessEditorResult<readonly [], undefined>;
+export function createEditor<
+  const TPlugins extends readonly RuntimePluginReference[],
+  const TSchema extends EditorApplicationSchema | undefined,
+>(
+  options: RequiredPluginHeadlessEditorOptions<TPlugins, TSchema> & {
+    schema: TSchema;
+  }
+): HeadlessEditorResult<TPlugins, TSchema>;
+export function createEditor<
+  const TPlugins extends readonly RuntimePluginReference[],
+>(
+  options: RequiredPluginHeadlessEditorOptions<TPlugins, undefined> & {
+    schema?: undefined;
+  }
+): HeadlessEditorResult<TPlugins, undefined>;
+export function createEditor<
+  const TPlugins extends readonly RuntimePluginReference[],
+>(
+  options: RequiredPluginHeadlessEditorOptions<
+    TPlugins,
+    EditorApplicationSchema | undefined
+  >
+): HeadlessEditorResult<TPlugins, EditorApplicationSchema | undefined>;
+export function createEditor<
+  const TPlugins extends readonly RuntimePluginReference[],
+>(
+  options: CreateEditorOptions<TPlugins> & { plugins: TPlugins }
+): HeadlessEditorResult<TPlugins, EditorApplicationSchema | undefined>;
+export function createEditor<
+  const TSchema extends EditorApplicationSchema | undefined,
+>(
+  options: RequiredSchemaHeadlessEditorOptions<TSchema>
+): HeadlessEditorResult<readonly [], TSchema>;
+export function createEditor(
+  options: CreateEditorOptions | undefined
+): HeadlessEditorResult<readonly [], undefined>;
+export function createEditor(options: CreateEditorOptions = {}): unknown {
   return buildEditor(readEditorOptions(options, EDITOR_OPTION_KEYS));
 }

@@ -1035,12 +1035,28 @@ interface PluginMethods<
     ) => WithValidatedShortcuts<C, PluginConfiguration<C>, TShortcuts>
   ): ConfiguredPlugin<C>;
   configure<const TShortcuts extends Shortcuts>(
+    config: Omit<PluginConfiguration<C>, 'enabled' | 'shortcuts'> &
+      Readonly<{
+        apply?: never;
+        enabled: false;
+        shortcuts: ValidatedShortcuts<C, TShortcuts>;
+      }>
+  ): ConfiguredPlugin<
+    MergePluginStageContribution<C, Readonly<{ enabled: false }>>
+  >;
+  configure<const TShortcuts extends Shortcuts>(
     config: Omit<PluginConfiguration<C>, 'shortcuts'> &
       Readonly<{
         apply?: never;
         shortcuts: ValidatedShortcuts<C, TShortcuts>;
       }>
   ): ConfiguredPlugin<C>;
+  configure(
+    config: Omit<PluginConfiguration<C>, 'enabled' | 'shortcuts'> &
+      Readonly<{ apply?: never; enabled: false; shortcuts?: never }>
+  ): ConfiguredPlugin<
+    MergePluginStageContribution<C, Readonly<{ enabled: false }>>
+  >;
   configure(
     config: Omit<PluginConfiguration<C>, 'shortcuts'> &
       Readonly<{ apply?: never; shortcuts?: never }>

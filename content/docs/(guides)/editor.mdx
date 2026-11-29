@@ -769,15 +769,15 @@ const editor = createEditor({
 
 ### Normalization
 
-Control whether the editor should normalize its content on initialization:
+Run schema repair after creation when existing content may not match the current schema:
 
 ```ts
-const editor = createEditor({
-  shouldNormalizeEditor: true,
-});
+const editor = createEditor({ initialValue });
+
+editor.update.value.repair();
 ```
 
-Normalization may take a few dozen milliseconds for large documents, such as the playground value.
+Repair may take a few dozen milliseconds for large documents, such as the playground value.
 
 ### Initial selection
 

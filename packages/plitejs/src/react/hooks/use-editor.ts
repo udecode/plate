@@ -5,8 +5,9 @@ import {
   useMemo,
 } from 'react';
 
-import type { PluginsFromOptions, EditorValueFromOptions, Value } from '../..';
+import type { EditorValueFromPlugins, Value } from '../..';
 import { createEditorOwner, type EditorOwner } from '../../core/editor-owner';
+import type { PluginsFromOptions } from '../../create-editor';
 import {
   type CheckedEditorOptions,
   readEditorOptions,
@@ -34,26 +35,37 @@ const HOOK_DEP_KEYS = {
  * editor must be created outside React ownership.
  */
 export function useCreateEditor(
-  options?: undefined,
+  options?: CreateEditorOptions,
   deps?: DependencyList
 ): Editor;
 
 export function useCreateEditor<
-  const TOptions extends CreateEditorOptions<any, readonly unknown[]> & {
-    plugins: readonly unknown[];
-  },
+  const TOptions extends CreateEditorOptions<Value, readonly unknown[]>,
 >(
-  options: CheckedEditorOptions<TOptions, CreateEditorOptions>,
+  options: CheckedEditorOptions<
+    TOptions,
+    CreateEditorOptions<Value, readonly unknown[]>
+  >,
   deps?: DependencyList
-): Editor<EditorValueFromOptions<TOptions>, PluginsFromOptions<TOptions>>;
+): Editor<
+  EditorValueFromPlugins<PluginsFromOptions<TOptions>>,
+  PluginsFromOptions<TOptions>
+>;
 
 export function useCreateEditor<
-  V extends Value = Value,
-  const TPlugins extends readonly unknown[] = readonly [],
+  V extends Value,
+  const TPlugins extends readonly unknown[],
 >(
-  options: CreateEditorOptions<V, TPlugins>,
+  options: CreateEditorOptions<V, TPlugins> & {
+    plugins: TPlugins;
+  },
   deps?: DependencyList
 ): Editor<V, TPlugins>;
+
+export function useCreateEditor<V extends Value>(
+  options: CreateEditorOptions<V>,
+  deps?: DependencyList
+): Editor<V>;
 
 export function useCreateEditor(
   options: CreateEditorOptions<Value, readonly unknown[]> | undefined,

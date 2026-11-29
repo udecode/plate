@@ -22,7 +22,7 @@ reset, and externally owned loading.
 | Persist edits. | `<EditorRoot onValueChange>` or `<EditorRoot onCommit>`. |
 | Replace content from outside the editor. | `editor.update((tx) => tx.value.replace({ children: value }))`. |
 | Restore initial content. | `editor.update((tx) => tx.value.replace({ children: initialValue }))`. |
-| Delay initialization. | `skipInitialization: true` plus an explicit `editor.update(...)`. |
+| Delay initialization. | Omit `initialValue` and run an explicit `editor.update(...)`. |
 
 <Steps>
 
@@ -237,21 +237,19 @@ export function AsyncEditor() {
 
 ### Initialize manually
 
-Use `skipInitialization` when another system owns the startup moment, such as
-collaboration or a multi-step loader. A complete replacement runs configured
+Omit `initialValue` when another system owns the document after startup, such
+as collaboration or a multi-step loader. A complete replacement runs configured
 schema fitting against current input. Convert historical persisted data with
 `migrateDocument` before the replacement transaction.
 
-```tsx title="components/manual-init-editor.tsx" showLineNumbers {8,13-18}
+```tsx title="components/manual-init-editor.tsx" showLineNumbers {7,12-17}
 import * as React from 'react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
 export function ManualInitEditor() {
-  const editor = useCreateEditor({
-    skipInitialization: true,
-  });
+  const editor = useCreateEditor();
 
   React.useEffect(() => {
     void fetch('/api/document')

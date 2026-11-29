@@ -103,6 +103,7 @@ import {
   mapSelectionThroughChange,
 } from './core/selection-protocol';
 import type { InternalEditorUpdateOptions } from './core/update-policy';
+import { snapshotEditorJsonValue } from './core/value-codec';
 import type {
   AnyEditor,
   CreateEditorOptions,
@@ -122,7 +123,6 @@ import type {
   EditorValueFromPlugins,
   PersistedSelection,
   PluginsOf,
-  SchemaPluginsOf,
   Location,
   SnapshotInput,
   ValueOf,
@@ -133,7 +133,6 @@ import {
   type CheckedEditorOptions,
   EDITOR_OPTION_KEYS,
   readEditorOptions,
-  type UnknownEditorOptionTarget,
 } from './internal/editor-options';
 
 let nextEditorId = 0;
@@ -161,53 +160,16 @@ const armSchemaBootstrap = (editor: AnyEditor) => {
   SCHEMA_BOOTSTRAP_CLEANUPS.set(editor, cleanup);
 };
 
-/** Plugin tuple inferred from a `createEditor` options object. */
+/**
+ * Plugin tuple inferred from a `createEditor` options object.
+ *
+ * @internal
+ */
 export type PluginsFromOptions<TOptions> = TOptions extends {
-  plugins: infer TPlugins extends readonly unknown[];
+  readonly plugins: infer TPlugins extends readonly unknown[];
 }
   ? TPlugins
   : readonly [];
-
-type ReadonlyJson<T> = T extends (...args: any[]) => unknown
-  ? T
-  : T extends string
-    ? string
-    : T extends number
-      ? number
-      : T extends boolean
-        ? boolean
-        : T extends ReadonlyArray<infer TItem>
-          ? ReadonlyArray<ReadonlyJson<TItem>>
-          : T extends object
-            ? { readonly [TKey in keyof T]: ReadonlyJson<T[TKey]> }
-            : T;
-
-type InitialValueFromOptions<TOptions> = TOptions extends {
-  initialValue: infer TInitialValue;
-}
-  ? (
-      TInitialValue extends { document: { children: infer TChildren } }
-        ? TChildren
-        : TInitialValue extends { children: infer TChildren }
-          ? TChildren
-          : TInitialValue
-    ) extends infer TChildren
-    ? TChildren extends unknown[]
-      ? TChildren extends Value
-        ? TChildren
-        : Value
-      : ReadonlyJson<TChildren> extends infer V extends Value
-        ? V
-        : Value
-    : Value
-  : Value;
-
-/** Editor value inferred from installed schema or initial data. */
-export type EditorValueFromOptions<TOptions> = [
-  SchemaPluginsOf<PluginsFromOptions<TOptions>>,
-] extends [never]
-  ? InitialValueFromOptions<TOptions>
-  : EditorValueFromPlugins<PluginsFromOptions<TOptions>>;
 
 const createEditorId = () => `editor-${(nextEditorId += 1)}`;
 
@@ -292,12 +254,14 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
       // Load and validate the initial document and selection under the
       // candidate schema before any plugin activates.
       if (options.initialValue) {
+        const resolvedSnapshot = options.initialValue();
+
         initializeEditorSchemaSnapshot(
           editor,
-          options.initialValue(),
+          resolvedSnapshot,
           options.selectionOverride
         );
-        validatePublishedDocument(true, true);
+        validatePublishedDocument(!isEnvelopeInput(resolvedSnapshot), true);
       } else {
         const mappedSelection = adoptInitialDocumentChange(
           editor,
@@ -306,10 +270,46 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
         );
         if (options.initialSelection !== undefined) {
           const selection = options.initialSelection;
+          const explicitSelection =
+            selection !== null && selection !== 'start' && selection !== 'end'
+              ? selection
+              : null;
+
+          if (explicitSelection !== null) {
+            if (!SelectionApi.isSelection(explicitSelection)) {
+              assertSelectionSupported(editor, explicitSelection);
+            }
+            if (!SelectionApi.isNode(explicitSelection)) {
+              if (
+                explicitSelection.anchor.root !== explicitSelection.focus.root
+              ) {
+                throw new Error(
+                  'Cannot target multiple editor roots in one range.'
+                );
+              }
+              if (explicitSelection.marks !== undefined) {
+                snapshotEditorJsonValue(
+                  explicitSelection.marks,
+                  'editor selection'
+                );
+              }
+            }
+          }
+
           const selectedRoot =
-            typeof selection === 'object' && selection !== null
-              ? (SelectionApi.root(selection) ?? MAIN_ROOT_KEY)
+            explicitSelection !== null
+              ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
               : MAIN_ROOT_KEY;
+
+          if (explicitSelection !== null && selectedRoot !== MAIN_ROOT_KEY) {
+            const { roots } = getEditorDocumentValue(editor);
+
+            if (!roots || !Object.hasOwn(roots, selectedRoot)) {
+              throw new Error(
+                'Initial selection cannot be mapped through schema fitting.'
+              );
+            }
+          }
 
           initializeEditorSchemaSelection(
             editor,
@@ -675,24 +675,23 @@ export const initializePluginEntries = <TEditor extends AnyEditor>(
   );
 };
 
-type NoPluginsEditorOptions<V extends Value = Value> = Omit<
-  CreateEditorOptions<V>,
-  'plugins'
-> & {
-  plugins?: never;
-};
-
 /**
  * Create a mutable Plite editor with schema, command, query, state, and
  * plugin runtime APIs installed.
  */
+export function createEditor(options?: CreateEditorOptions): Editor;
+
 export function createEditor<
-  const TOptions extends CreateEditorOptions<any, readonly unknown[]> & {
-    plugins: readonly unknown[];
-  },
+  const TOptions extends CreateEditorOptions<Value, readonly unknown[]>,
 >(
-  options: CheckedEditorOptions<TOptions, CreateEditorOptions>
-): Editor<EditorValueFromOptions<TOptions>, PluginsFromOptions<TOptions>>;
+  options: CheckedEditorOptions<
+    TOptions,
+    CreateEditorOptions<Value, readonly unknown[]>
+  >
+): Editor<
+  EditorValueFromPlugins<PluginsFromOptions<TOptions>>,
+  PluginsFromOptions<TOptions>
+>;
 
 export function createEditor<
   V extends Value,
@@ -703,20 +702,12 @@ export function createEditor<
   }
 ): Editor<V, TPlugins>;
 
-export function createEditor<
-  const TOptions extends NoPluginsEditorOptions<any>,
->(
-  options: CheckedEditorOptions<TOptions, CreateEditorOptions>
-): Editor<EditorValueFromOptions<TOptions>>;
-
-export function createEditor<V extends Value = Value>(
-  options?: NoPluginsEditorOptions<V>
+export function createEditor<V extends Value>(
+  options?: CreateEditorOptions<V>
 ): Editor<V>;
 
-export function createEditor<
-  const TOptions extends Partial<Record<keyof CreateEditorOptions, unknown>>,
->(
-  options?: UnknownEditorOptionTarget<TOptions, NoPluginsEditorOptions>
+export function createEditor(
+  options?: CreateEditorOptions<Value, readonly unknown[]>
 ): Editor;
 
 export function createEditor<

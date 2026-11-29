@@ -1611,7 +1611,7 @@ function verifyIsolatedPackedConsumer({
                 (_, peerIndex) =>
                   `...Object.values(packageExport${index}Peer${peerIndex}).filter(isPlateProofPlugin)`
               )
-              .join(', ')}], skipInitialization: true });`,
+              .join(', ')}] });`,
           ]
         : []),
     ]),

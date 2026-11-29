@@ -133,7 +133,7 @@ export const createTestEditor = async <
   ]
 > => {
   const { componentProps = {}, debug = false } = harnessOptions;
-  const editor = createEditor(options as any) as unknown as ReactTestEditor<
+  const editor = createEditor(options) as unknown as ReactTestEditor<
     TPlugins,
     TSchema
   >;

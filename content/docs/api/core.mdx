@@ -64,15 +64,6 @@ Creates a new `Editor` with the supplied plugins and configuration. To render an
     Application schema policy and optional named persisted lineage. Omit `root`
     for the standard paragraph root. Supply `id` and `version` together.
   </APIItem>
-  <APIItem name="shouldNormalizeEditor" type="boolean" optional>
-    When `true`, it normalizes the `initialValue` passed to the editor.
-    - **Default:** `false`
-  </APIItem>
-  <APIItem name="skipInitialization" type="boolean" optional>
-    When `true`, skips `initialValue`, selection and normalization, such as
-    when Yjs collaboration manages the document.
-    - **Default:** `false`
-  </APIItem>
   <APIItem name="lifecycleErrorSink" type="(error: EditorLifecycleError) => void" optional>
     Receives errors that the editor catches so they cannot stop it: throws
     from plugin lifecycle observers, `EditorRoot` callbacks, history replays
@@ -238,14 +229,8 @@ Creates a memoized Plate editor for React components.
 
 <API name="useCreateEditor">
 <APIParameters>
-  <APIItem name="options" type="CreateEditorOptions & { enabled?: boolean }" optional>
-    Configuration options for creating the Plate editor. All options from `createEditor` are supported, plus:
-    <APISubList>
-      <APISubListItem parent="options" name="enabled" type="boolean" optional>
-        Whether the editor should be created. When `false`, returns `null`.
-        - **Default:** `true`
-      </APISubListItem>
-    </APISubList>
+  <APIItem name="options" type="CreateEditorOptions" optional>
+    Configuration options for creating the Plate editor. Accepts the same options as React `createEditor`.
   </APIItem>
   <APIItem name="deps" type="React.DependencyList" optional>
     Additional dependencies for the useMemo hook.
@@ -253,8 +238,8 @@ Creates a memoized Plate editor for React components.
   </APIItem>
 </APIParameters>
 
-<APIReturns type="Editor | null">
-  A memoized Plate editor instance. Returns `null` if `enabled` is `false`.
+<APIReturns type="Editor">
+  A memoized Plate editor instance. Conditionally render the component that calls `useCreateEditor` when editor creation depends on a flag or loaded data.
 </APIReturns>
 </API>
 

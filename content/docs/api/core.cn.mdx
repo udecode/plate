@@ -50,14 +50,6 @@ description: \platejs 的 API 参考文档。
     应用 schema policy 和可选的命名持久化谱系。省略 `root` 时使用标准段落 root。
     `id` 和 `version` 必须一起提供。
   </APIItem>
-  <APIItem name="shouldNormalizeEditor" type="boolean" optional>
-    当 `true` 时，将规范化传递给 `editor` 的初始 `value`。
-    - **默认值:** `false`
-  </APIItem>
-  <APIItem name="skipInitialization" type="boolean" optional>
-    当 `true` 时，跳过 `initialValue`、选区和规范化，例如文档由 Yjs 协作管理时。
-    - **默认值:** `false`
-  </APIItem>
   <APIItem name="lifecycleErrorSink" type="(error: EditorLifecycleError) => void" optional>
     接收编辑器捕获的错误，使其不会中断编辑器：插件 lifecycle 观察者、`EditorRoot`
     回调、history replay 及其 handler、data-transfer format、external text

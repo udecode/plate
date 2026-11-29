@@ -1,9 +1,15 @@
-import type { InitialValue, RuntimePluginReference, Value } from '../../facade';
+import type {
+  EditorLifecycleErrorSink,
+  InitialValue,
+  RuntimePluginReference,
+  Value,
+} from '../../facade';
 import type { EditorApplicationSchema } from '../../lib';
 import {
   buildEditor,
   EDITOR_OPTION_KEYS,
   type EditorOptions as HeadlessEditorOptions,
+  type GuaranteedPlugins,
   type PlatePluginsFromTuple,
   readEditorOptions,
   type RuntimePluginsFromTuple,
@@ -14,12 +20,49 @@ import {
   ReactDOMPlugin,
 } from './getPlateCorePlugins.internal';
 
-type PluginInput = RuntimePluginReference;
+/** @internal */
+export type PlateReactEditorResult<
+  TPlugins extends readonly RuntimePluginReference[],
+  TSchema extends EditorApplicationSchema | undefined,
+> = Editor<
+  Value,
+  RuntimePluginsFromTuple<GuaranteedPlugins<TPlugins>>,
+  PlatePluginsFromTuple<GuaranteedPlugins<TPlugins>>,
+  TSchema
+>;
 
-export type { InferEditorPlugins } from './Editor';
+type PlateReactEditorCallbacks<
+  TPlugins extends readonly RuntimePluginReference[],
+  TSchema extends EditorApplicationSchema | undefined,
+> = {
+  /**
+   * Complete editor document, persisted document envelope, or primary-root
+   * array shorthand. Persisted envelopes must match the compiled current
+   * schema identity.
+   *
+   * Omit this option to start from the schema's default primary-root child.
+   */
+  initialValue?:
+    | ((context: {
+        editor: PlateReactEditorResult<TPlugins, TSchema>;
+      }) => InitialValue)
+    | InitialValue;
+  /**
+   * Receives errors the editor catches so they cannot stop it: throws from
+   * plugin lifecycle observers, history replays and their handlers,
+   * data-transfer formats, external text adapters and pagination, and reports
+   * from the `renderElement` check. With no sink, each one goes to
+   * `reportError` as one `Error` that names its source, or to `console.error`
+   * where `reportError` does not exist.
+   */
+  lifecycleErrorSink?: EditorLifecycleErrorSink<
+    PlateReactEditorResult<TPlugins, TSchema>
+  >;
+};
 
 export type CreateEditorOptions<
-  TPlugins extends readonly RuntimePluginReference[] = readonly PluginInput[],
+  TPlugins extends readonly RuntimePluginReference[] =
+    readonly RuntimePluginReference[],
   TSchema extends EditorApplicationSchema | undefined =
     | EditorApplicationSchema
     | undefined,
@@ -34,30 +77,37 @@ export type CreateEditorOptions<
   clipboardFormatKey?: string;
   /** Stable logical identity for the created editor. */
   id?: string;
-  initialValue?:
-    | ((context: {
-        editor: Editor<
-          Value,
-          TPlugins,
-          PlatePluginsFromTuple<TPlugins>,
-          TSchema
-        >;
-      }) => InitialValue)
-    | InitialValue;
   plugins?: TPlugins;
   schema?: TSchema;
-};
+} & PlateReactEditorCallbacks<readonly [], EditorApplicationSchema | undefined>;
 
-const REACT_EDITOR_OPTION_KEYS = {
+/** @internal */
+export type RequiredSchemaCreateEditorOptions<
+  TSchema extends EditorApplicationSchema | undefined,
+> = Omit<
+  CreateEditorOptions<readonly [], TSchema>,
+  'initialValue' | 'lifecycleErrorSink' | 'plugins' | 'schema'
+> & {
+  plugins?: undefined;
+  schema: TSchema;
+} & PlateReactEditorCallbacks<readonly [], TSchema>;
+
+/** @internal */
+export type RequiredPluginCreateEditorOptions<
+  TPlugins extends readonly RuntimePluginReference[],
+  TSchema extends EditorApplicationSchema | undefined,
+> = Omit<
+  CreateEditorOptions<TPlugins, TSchema>,
+  'initialValue' | 'lifecycleErrorSink' | 'plugins'
+> & {
+  plugins: TPlugins;
+} & PlateReactEditorCallbacks<TPlugins, TSchema>;
+
+/** @internal */
+export const REACT_EDITOR_OPTION_KEYS = {
   ...EDITOR_OPTION_KEYS,
   clipboardFormatKey: true,
 } satisfies Record<keyof CreateEditorOptions, true>;
-
-/** @internal */
-export const USE_CREATE_EDITOR_OPTION_KEYS = {
-  ...REACT_EDITOR_OPTION_KEYS,
-  enabled: true,
-} satisfies Record<keyof CreateEditorOptions | 'enabled', true>;
 
 /**
  * Creates a Plate editor (React version).
@@ -100,22 +150,45 @@ export const USE_CREATE_EDITOR_OPTION_KEYS = {
  * @see {@link useCreateEditor} for a memoized version in React components.
  * @see `createEditor` from `platejs` for an editor without React.
  */
+export function createEditor(
+  options?: CreateEditorOptions<readonly [], undefined>
+): PlateReactEditorResult<readonly [], undefined>;
 export function createEditor<
-  const TSchema extends EditorApplicationSchema | undefined = undefined,
+  const TPlugins extends readonly RuntimePluginReference[],
+  const TSchema extends EditorApplicationSchema | undefined,
 >(
-  options?: CreateEditorOptions<readonly [], TSchema>
-): Editor<Value, readonly [], readonly [], TSchema>;
+  options: RequiredPluginCreateEditorOptions<TPlugins, TSchema> & {
+    schema: TSchema;
+  }
+): PlateReactEditorResult<TPlugins, TSchema>;
 export function createEditor<
-  const TPlugins extends readonly RuntimePluginReference[] = readonly [],
-  const TSchema extends EditorApplicationSchema | undefined = undefined,
+  const TPlugins extends readonly RuntimePluginReference[],
 >(
-  options: CreateEditorOptions<TPlugins, TSchema> & { plugins: TPlugins }
-): Editor<
-  Value,
-  RuntimePluginsFromTuple<TPlugins>,
-  PlatePluginsFromTuple<TPlugins>,
-  TSchema
->;
+  options: RequiredPluginCreateEditorOptions<TPlugins, undefined> & {
+    schema?: undefined;
+  }
+): PlateReactEditorResult<TPlugins, undefined>;
+export function createEditor<
+  const TPlugins extends readonly RuntimePluginReference[],
+>(
+  options: RequiredPluginCreateEditorOptions<
+    TPlugins,
+    EditorApplicationSchema | undefined
+  >
+): PlateReactEditorResult<TPlugins, EditorApplicationSchema | undefined>;
+export function createEditor<
+  const TPlugins extends readonly RuntimePluginReference[],
+>(
+  options: CreateEditorOptions<TPlugins> & { plugins: TPlugins }
+): PlateReactEditorResult<TPlugins, EditorApplicationSchema | undefined>;
+export function createEditor<
+  const TSchema extends EditorApplicationSchema | undefined,
+>(
+  options: RequiredSchemaCreateEditorOptions<TSchema>
+): PlateReactEditorResult<readonly [], TSchema>;
+export function createEditor(
+  options: CreateEditorOptions | undefined
+): PlateReactEditorResult<readonly [], undefined>;
 
 export function createEditor(options: unknown = {}): unknown {
   return createPlateEditor(options, false);

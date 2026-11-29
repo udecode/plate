@@ -1,20 +1,22 @@
 import {
   type CreateEditorOptions as CoreCreateEditorOptions,
   definePlugin,
-  type PluginPortal,
-  type PluginReference,
-  type PluginsFromOptions,
   type EditorLifecycleErrorSink,
   type EditorUpdateContext,
   type EditorUpdatePolicy,
   type EditorUpdateTransaction,
-  type EditorValueFromOptions,
+  type EditorValueFromPlugins,
+  type PluginPortal,
+  type PluginReference,
   transfer,
   type TransferApi,
   type TransferPlugin,
   type Value,
 } from '../..';
-import { createEditorFromResolved } from '../../create-editor';
+import {
+  createEditorFromResolved,
+  type PluginsFromOptions,
+} from '../../create-editor';
 import type { DOMEditorOptions, DOMPlugin, DOMPluginTypes } from '../../dom';
 import { dom } from '../../dom';
 import {
@@ -162,18 +164,36 @@ export const REACT_EDITOR_OPTION_KEYS = {
   clipboardFormatKey: true,
 } satisfies Record<keyof CreateEditorOptions, true>;
 
-export function createEditor<
-  const TOptions extends CreateEditorOptions<any, readonly unknown[]> & {
-    plugins: readonly unknown[];
-  },
->(
-  options: CheckedEditorOptions<TOptions, CreateEditorOptions>
-): Editor<EditorValueFromOptions<TOptions>, PluginsFromOptions<TOptions>>;
+export function createEditor(options?: CreateEditorOptions): Editor;
 
 export function createEditor<
-  V extends Value = Value,
-  const TPlugins extends readonly unknown[] = readonly [],
->(options?: CreateEditorOptions<V, TPlugins>): Editor<V, TPlugins>;
+  const TOptions extends CreateEditorOptions<Value, readonly unknown[]>,
+>(
+  options: CheckedEditorOptions<
+    TOptions,
+    CreateEditorOptions<Value, readonly unknown[]>
+  >
+): Editor<
+  EditorValueFromPlugins<PluginsFromOptions<TOptions>>,
+  PluginsFromOptions<TOptions>
+>;
+
+export function createEditor<
+  V extends Value,
+  const TPlugins extends readonly unknown[],
+>(
+  options: CreateEditorOptions<V, TPlugins> & {
+    plugins: TPlugins;
+  }
+): Editor<V, TPlugins>;
+
+export function createEditor<V extends Value>(
+  options?: CreateEditorOptions<V>
+): Editor<V>;
+
+export function createEditor(
+  options?: CreateEditorOptions<Value, readonly unknown[]>
+): Editor;
 
 /**
  * Creates a React editor with the React bridge installed before custom

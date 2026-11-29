@@ -1941,6 +1941,12 @@ interface BasePluginMethods<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
 > {
   configure(
+    config: Omit<BasePluginConfiguration<C>, 'enabled'> &
+      Readonly<{ enabled: false }>
+  ): ConfiguredBasePlugin<
+    MergeBasePluginStageContribution<C, Readonly<{ enabled: false }>>
+  >;
+  configure(
     config:
       | BasePluginConfiguration<C>
       | ((context: BasePluginContext<C>) => BasePluginConfiguration<C>)
