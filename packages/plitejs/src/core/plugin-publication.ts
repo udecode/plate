@@ -573,7 +573,17 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       } else {
         const currentDocument = getEditorDocumentValue(editor);
         const removesPlugin = [...previousRegistry.plugins.keys()].some(
-          (name) => !registry.plugins.has(name)
+          (name) => {
+            if (registry.plugins.has(name)) {
+              return false;
+            }
+            const previous = previousRecords.get(name);
+
+            return (
+              !previous ||
+              getPluginCompartmentOwner(previous.descriptor) === undefined
+            );
+          }
         );
         const effectivePluginChange =
           removesPlugin ||

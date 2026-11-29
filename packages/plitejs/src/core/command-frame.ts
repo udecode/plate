@@ -70,7 +70,12 @@ import { type DraftSpan, settleDraftTrack } from './draft-track';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
 import { topologyHolding } from './identity-owner';
 import { combineHistoryGroupingIntent } from './native-grouping-input';
-import { getOwnerStore, peekOwnerStore } from './owner-store';
+import {
+  assertStagedPluginReconfigurationCompatible,
+  getOwnerStore,
+  mergeStagedPluginReconfiguration,
+  peekOwnerStore,
+} from './owner-store';
 import { MAIN_ROOT_KEY } from './public-root';
 import {
   advanceSnapshotIndex,
@@ -1662,6 +1667,13 @@ export const runInEditorCommandFrame = (
       const track = frame.lastSpecLanding;
       const spans = track && recorded && settleDraftTrack(track);
 
+      for (const [key, candidate] of snapshot.pluginReconfigurations) {
+        assertStagedPluginReconfigurationCompatible(
+          outer.snapshot.pluginReconfigurations,
+          key,
+          candidate
+        );
+      }
       if (track && spans?.length) landing = { root: track.root, spans };
       // Effects name places in the frame's document, so they map to the
       // document the update commits. The state they reduced, like any state the
@@ -1741,7 +1753,11 @@ export const runInEditorCommandFrame = (
       }
       for (const tag of snapshot.tags) outer.snapshot.tags.add(tag);
       for (const [key, candidate] of snapshot.pluginReconfigurations) {
-        outer.snapshot.pluginReconfigurations.set(key, candidate);
+        mergeStagedPluginReconfiguration(
+          outer.snapshot.pluginReconfigurations,
+          key,
+          candidate
+        );
         outer.changed = true;
       }
       typedAfter = getTypedMarks(editor);

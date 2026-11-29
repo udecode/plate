@@ -248,6 +248,47 @@ export type TransactionAfterCommitHandler =
     }>
   | Readonly<{ beforeListeners: boolean; ended: () => void; kind: 'ended' }>;
 
+export type StagedPluginReconfiguration = Readonly<{
+  compartment?: PluginCompartment;
+  editor?: Editor;
+  input: PluginInput;
+  migrate?: PluginReconfigureOptions['migrate'];
+  onPublished?: (uninstall: ReturnType<Editor['install']>) => void;
+}>;
+
+export const assertStagedPluginReconfigurationCompatible = (
+  target: ReadonlyMap<string, StagedPluginReconfiguration>,
+  key: string,
+  candidate: StagedPluginReconfiguration
+) => {
+  const existing = target.get(key);
+
+  if (
+    existing &&
+    (existing.compartment !== undefined ||
+      candidate.compartment !== undefined) &&
+    existing.compartment !== candidate.compartment
+  ) {
+    throw new Error(
+      `Editor plugin compartment "${key}" conflicts with another compartment identity.`
+    );
+  }
+  if (existing?.migrate && candidate.migrate) {
+    throw new Error(
+      'One editor update cannot stage multiple schema migration callbacks.'
+    );
+  }
+};
+
+export const mergeStagedPluginReconfiguration = (
+  target: Map<string, StagedPluginReconfiguration>,
+  key: string,
+  candidate: StagedPluginReconfiguration
+) => {
+  assertStagedPluginReconfigurationCompatible(target, key, candidate);
+  target.set(key, candidate);
+};
+
 export type TransactionSnapshot = {
   activeChange: {
     change: DocumentChange;
@@ -277,16 +318,7 @@ export type TransactionSnapshot = {
     toFrame: (selection: Selection) => Selection;
   }> | null;
   implicitTargetResolved: boolean;
-  pluginReconfigurations: Map<
-    string,
-    Readonly<{
-      compartment?: PluginCompartment;
-      editor?: Editor;
-      input: PluginInput;
-      migrate?: PluginReconfigureOptions['migrate'];
-      onPublished?: (uninstall: ReturnType<Editor['install']>) => void;
-    }>
-  >;
+  pluginReconfigurations: Map<string, StagedPluginReconfiguration>;
   previousSnapshot: EditorSnapshot | null;
   previousVersion: number;
   protectedInlineSpacerPaths: Map<string, Path[]>;

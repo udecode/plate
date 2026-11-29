@@ -397,6 +397,7 @@ import {
   peekOwnerStore,
   type ResolvedNodeTargetOptions,
   rootsOfValue,
+  mergeStagedPluginReconfiguration,
   rootSourceOf,
   savesMetaKey,
   savesStateKey,
@@ -3330,7 +3331,7 @@ export const stagePluginCandidate = (
 ) => {
   const owner = getEditorRuntimeOwner(editor);
 
-  assertCanMutatePlugins(owner, 'reconfigure');
+  assertCanMutatePlugins(editor, 'reconfigure');
   const snapshot = getTransactionSnapshot(owner);
 
   if (!snapshot) {
@@ -3339,24 +3340,8 @@ export const stagePluginCandidate = (
     );
   }
 
-  const existing = snapshot.pluginReconfigurations.get(key);
-
-  if (
-    existing &&
-    (existing.compartment !== undefined || compartment !== undefined) &&
-    existing.compartment !== compartment
-  ) {
-    throw new Error(
-      `Editor plugin compartment "${key}" conflicts with another compartment identity.`
-    );
-  }
-  if (existing?.migrate && options.migrate) {
-    throw new Error(
-      'One editor update cannot stage multiple schema migration callbacks.'
-    );
-  }
-
-  snapshot.pluginReconfigurations.set(
+  mergeStagedPluginReconfiguration(
+    snapshot.pluginReconfigurations,
     key,
     Object.freeze({
       compartment,
