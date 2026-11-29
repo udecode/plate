@@ -957,8 +957,7 @@
         "platejs",
         "use-file-picker@2.1.2",
         "sonner",
-        "diff-match-patch-ts@^0.6.0",
-        "files-sdk@^3.2.0"
+        "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
         "https://platejs.org/r/upload.json",
@@ -2677,7 +2676,6 @@
     {
       "name": "editor-plugins-static",
       "dependencies": [
-        "files-sdk@^3.2.0",
         "platejs"
       ],
       "registryDependencies": [
@@ -4236,8 +4234,7 @@
       "description": "Browser-local uploads for demos and disposable editors.",
       "dependencies": [
         "platejs",
-        "diff-match-patch-ts@^0.6.0",
-        "files-sdk@^3.2.0"
+        "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
         "https://platejs.org/r/upload.json"
@@ -4307,7 +4304,6 @@
         "ai@^6.0.0",
         "diff-match-patch-ts@^0.6.0",
         "fastest-levenshtein@1.0.16",
-        "files-sdk@^3.2.0",
         "remark-parse@^11.0.0",
         "remark-stringify@^11.0.0",
         "unified@^11.0.5"

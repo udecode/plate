@@ -837,6 +837,120 @@ export const tryExternalYjsCarriedFormat = (
   return movedAcrossElements ? mapped : null;
 };
 
+const collectInsertedNodeIds = (node: JsonNode, ids: Set<string>): void => {
+  if (!isElementNode(node)) return;
+  if (typeof node.id === 'string' && node.id.length > 0) ids.add(node.id);
+  for (const child of node.children) collectInsertedNodeIds(child, ids);
+};
+
+const stepElementTargets = (step: V4Step): readonly string[] | null => {
+  switch (step.op) {
+    case 'delete_text':
+    case 'format_text':
+    case 'insert_text': {
+      return [step.target];
+    }
+    case 'remove_node':
+    case 'set_props':
+    case 'split_node': {
+      return [step.id];
+    }
+    case 'join_nodes': {
+      return [step.source, step.target];
+    }
+    case 'insert_node': {
+      return 'id' in step.to ? [step.to.id] : null;
+    }
+    case 'move_node': {
+      return 'id' in step.to ? [step.id, step.to.id] : null;
+    }
+    default: {
+      return null;
+    }
+  }
+};
+
+const tryV4AbsorbDeletedRebase = (
+  base: JsonEditorValue,
+  edit: DocumentChange,
+  editAfter: JsonEditorValue,
+  step: DocumentChange
+): V4HistoryRebaseResult | null => {
+  if (
+    edit.createRoots.size > 0 ||
+    edit.deleteRoots.size > 0 ||
+    getInternalDocumentChangeRecords(edit).size > 0
+  ) {
+    return null;
+  }
+
+  const editSteps = getV4Steps(edit);
+  const stepSteps = getV4Steps(step);
+
+  if (!editSteps || editSteps.length === 0 || !stepSteps) return null;
+
+  const removedIds = new Set<string>();
+
+  for (const candidate of stepSteps) {
+    if (candidate.op === 'remove_node') removedIds.add(candidate.id);
+  }
+  if (removedIds.size === 0) return null;
+
+  const parentOf = new Map<string, string | null>();
+  const walk = (nodes: readonly JsonNode[], parentId: string | null) => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      const id =
+        typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
+      if (id) parentOf.set(id, parentId);
+      walk(node.children, id ?? parentId);
+    }
+  };
+  walk(base.children, null);
+  if (base.roots) {
+    for (const root of visitRootNames(base.roots)) {
+      const children = readNamedRootChildren(base.roots, root);
+      if (children) walk(children, null);
+    }
+  }
+
+  const isUnderRemoved = (id: string) => {
+    let cursor: string | null | undefined = id;
+
+    while (cursor) {
+      if (removedIds.has(cursor)) return true;
+      cursor = parentOf.get(cursor);
+    }
+
+    return false;
+  };
+
+  const createdIds = new Set<string>();
+
+  for (const editStep of editSteps) {
+    const targets = stepElementTargets(editStep);
+
+    if (
+      !targets ||
+      targets.some((id) => !createdIds.has(id) && !isUnderRemoved(id))
+    ) {
+      return null;
+    }
+    if (editStep.op === 'insert_node') {
+      collectInsertedNodeIds(editStep.node, createdIds);
+    }
+  }
+
+  const rebound = bindV4DocumentChange(
+    createV4DocumentChange(stepSteps, {
+      records: getInternalDocumentChangeRecords(step),
+    }),
+    editAfter
+  );
+
+  return { a: DocumentChange.empty, b: rebound };
+};
+
 export const tryV4HistoryRebase = (
   base: JsonEditorValue,
   edit: DocumentChange,
@@ -845,8 +959,12 @@ export const tryV4HistoryRebase = (
   stepAfter: JsonEditorValue,
   isSetValued: DocumentSetPropertyResolver,
   exact = false,
-  canRemoveEmptyParent = false
+  canRemoveEmptyParent = false,
+  absorbDeleted = false
 ): V4HistoryRebaseResult | null =>
+  (absorbDeleted
+    ? tryV4AbsorbDeletedRebase(base, edit, editAfter, step)
+    : null) ??
   tryExternalYjsCarriedFormat(
     base,
     edit,

@@ -13,6 +13,13 @@ const HISTORY_TAGS = [
   'history-skip',
 ] as const satisfies readonly EditorUpdateTag[];
 
+/**
+ * Internal tag for local `history: 'skip'` draft completions whose mutations
+ * stay inside nodes an undo step deletes, so undoing the draft removes its
+ * completed content whole instead of salvaging it into a sibling block.
+ */
+export const HISTORY_ABSORB_DELETED_TAG = 'history-absorb-deleted';
+
 const HISTORY_TAG_SET = new Set<EditorUpdateTag>(HISTORY_TAGS);
 
 const AUTO_HISTORY_BREAK_UPDATES = new WeakSet<object>();

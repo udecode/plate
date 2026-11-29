@@ -640,8 +640,7 @@ const mapHead = <V extends Value>(
     const propagated = buildPropagatedMapping(
       mappedNextBase,
       mapped.rest,
-      mapping.supersededEffectKeys,
-      undefined
+      mapping
     );
 
     if (propagated) next = addMapping<V>(next, propagated);
@@ -2234,6 +2233,7 @@ export const queueHistoryMapping = <V extends Value>(
   change: DocumentChange,
   after: EditorDocumentValue<V>,
   skipped: Readonly<{
+    absorbDeleted?: boolean;
     before: EditorDocumentValue<V>;
     facts: ChangeFacts;
     otherWriter?: boolean;
@@ -2254,9 +2254,7 @@ export const queueHistoryMapping = <V extends Value>(
   const mapping = buildQueuedHistoryMapping(
     after,
     change,
-    false,
-    skipped.facts,
-    supersededEffectKeys,
+    skipped,
     isTextOnlyMapping(change)
   );
   const commit: HistoryCommitSlice<V> = {

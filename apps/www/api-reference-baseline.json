@@ -1517,19 +1517,6 @@
     ],
     "platejs/toc": ["BaseTocPlugin", "Heading", "TocDefinition"],
     "platejs/toc/react": ["TocPlugin"],
-    "platejs/upload": [
-      "UPLOAD_FILE_TYPES",
-      "UPLOAD_KINDS",
-      "UploadAdmissionError",
-      "UploadElement",
-      "UploadFailure",
-      "UploadFileType",
-      "UploadKind",
-      "UploadRule",
-      "UploadRules",
-      "UploadTaskState"
-    ],
-    "platejs/upload/react": ["UploadDefinition"],
     "platejs/yjs": [
       "YjsAdmissionStatus",
       "YjsAwarenessChange",

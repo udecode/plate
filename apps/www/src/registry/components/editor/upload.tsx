@@ -72,15 +72,9 @@ const showUploadFailure = (failure: UploadFailure) => {
         );
         return;
       }
-      case 'too-few-files': {
-        toast.error(
-          `Select at least ${failure.minFiles} ${failure.fileType} file${failure.minFiles === 1 ? '' : 's'}.`
-        );
-        return;
-      }
       case 'too-many-files': {
         toast.error(
-          `Select at most ${failure.maxFiles}${failure.fileType ? ` ${failure.fileType}` : ''} file${failure.maxFiles === 1 ? '' : 's'}.`
+          `Upload at most ${failure.maxFiles}${failure.kind ? ` ${failure.kind}` : ''} file${failure.maxFiles === 1 ? '' : 's'}.`
         );
         return;
       }
@@ -88,8 +82,7 @@ const showUploadFailure = (failure: UploadFailure) => {
   }
 
   switch (failure.code) {
-    case 'missing-client':
-    case 'missing-url-resolver':
+    case 'missing-upload':
     case 'missing-destination': {
       toast.error('File uploads are not configured.');
       break;
@@ -99,8 +92,7 @@ const showUploadFailure = (failure: UploadFailure) => {
       break;
     }
     case 'completion-error':
-    case 'upload-error':
-    case 'resolver-error': {
+    case 'upload-error': {
       toast.error(
         failure.error instanceof Error
           ? failure.error.message
@@ -247,52 +239,36 @@ export const UploadKit = [
   UploadPlugin.configure({
     component: UploadElement,
     initialState: {
-      client,
-      getUrl: ({ key }) => {
-        const url = new URL(endpoint, window.location.origin);
-        url.searchParams.set('op', 'download');
-        url.searchParams.set('key', key);
-        return url.href;
-      },
       maxFiles: 5,
       onError: showUploadFailure,
       rules: {
         audio: {
-          kind: 'audio',
+          accept: ['audio/*'],
           maxBytes: 8 * 1024 * 1024,
           maxFiles: 1,
-          minFiles: 1,
         },
-        blob: {
-          kind: 'file',
+        file: {
+          accept: ['.pdf', '.txt', '.md', '.csv', '.docx'],
           maxBytes: 8 * 1024 * 1024,
-          maxFiles: 1,
-          minFiles: 1,
+          maxFiles: 3,
         },
         image: {
-          kind: 'image',
+          accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
           maxBytes: 4 * 1024 * 1024,
           maxFiles: 3,
-          minFiles: 1,
-        },
-        pdf: {
-          kind: 'file',
-          maxBytes: 4 * 1024 * 1024,
-          maxFiles: 1,
-          minFiles: 1,
-        },
-        text: {
-          kind: 'file',
-          maxBytes: 64 * 1024,
-          maxFiles: 1,
-          minFiles: 1,
         },
         video: {
-          kind: 'video',
+          accept: ['video/*'],
           maxBytes: 16 * 1024 * 1024,
           maxFiles: 1,
-          minFiles: 1,
         },
+      },
+      upload: async (file, { onProgress, signal }) => {
+        const { key } = await client.upload(file, { onProgress, signal });
+        const url = new URL(endpoint, window.location.origin);
+        url.searchParams.set('op', 'download');
+        url.searchParams.set('key', key);
+        return url.href;
       },
     },
   }),

@@ -291,6 +291,7 @@ export {
   visitDocumentChangeSections,
 } from '../core/change-sections';
 export { skipHistoryIfOnlyProperties } from '../core/history-skip';
+export { HISTORY_ABSORB_DELETED_TAG } from '../core/update-policy';
 export { mapSemanticUpdateMethodArguments } from '../core/semantic-update-method';
 export { getSelectionDOMRange } from '../core/selection-protocol';
 export {

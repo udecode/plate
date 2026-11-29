@@ -1,4 +1,5 @@
 import { BaseUploadPlugin } from '../../../features/upload/lib/BaseUploadPlugin';
+import { classifyUploadFile } from '../../../features/upload/lib/uploadRules.internal';
 import type { DefinitionOf } from '../../core';
 import { toReactPlugin } from '../../core';
 
@@ -11,7 +12,7 @@ const carriesFiles = (dataTransfer: DataTransfer | null) =>
  * consumed without an upload.
  */
 export const UploadPlugin = toReactPlugin(BaseUploadPlugin).extend(
-  ({ schema: { type } }) => {
+  ({ schema: { type }, store }) => {
     const fileDropBlock = { children: [{ text: '' }], kind: 'file', type };
 
     return {
@@ -32,8 +33,15 @@ export const UploadPlugin = toReactPlugin(BaseUploadPlugin).extend(
         drop: ({ editor, event }) => {
           if (!carriesFiles(event.dataTransfer)) return undefined;
 
+          const droppedFiles = Array.from(event.dataTransfer.files);
+          const rules = store.get('rules');
+          const drafts = droppedFiles.map((file) => ({
+            children: [{ text: '' }],
+            kind: classifyUploadFile(file, rules) ?? 'file',
+            type,
+          }));
           const target = editor.api.dom.drag.resolveTarget(event, {
-            files: fileDropBlock,
+            files: drafts.length > 0 ? drafts : fileDropBlock,
           });
 
           editor.api.dom.drag.indicate(null);
@@ -57,4 +65,5 @@ export const UploadPlugin = toReactPlugin(BaseUploadPlugin).extend(
   }
 );
 
+/** Definition type inferred from `UploadPlugin`. */
 export type UploadDefinition = DefinitionOf<typeof UploadPlugin>;

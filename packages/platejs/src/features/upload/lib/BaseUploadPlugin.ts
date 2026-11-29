@@ -1,9 +1,3 @@
-import type {
-  AggregateProgress,
-  UploadCallOptions,
-  UploadOutcome,
-} from 'files-sdk/client';
-
 import {
   createEditorView,
   defineEffect,
@@ -11,11 +5,17 @@ import {
   documentReplacement,
   EditorSchemaValidationError,
   ElementApi,
+  locateAt,
+  type NamedRootKey,
   type Node,
   NodeApi,
   PathApi,
   PLUGINS,
+  property,
+  SelectionApi,
   TextApi,
+  transferVeto,
+  txLocate,
   type BlockInsertOptions,
   type Descendant,
   type Editor,
@@ -30,10 +30,6 @@ import {
   type NodeKey,
   type Path,
   type Point,
-  property,
-  transferVeto,
-  txLocate,
-  locateAt,
 } from '../../../core';
 import { domCommands } from '../../../dom/plite-dom.internal';
 import {
@@ -43,10 +39,11 @@ import {
   getActiveEditorTransaction,
   getAuthoredUpdateView,
   getEditorCommitNode,
-  hasNonWritableAt,
   getEditorRuntimeRootKeys,
   getSnapshotVersion,
   getViewAuthor,
+  hasNonWritableAt,
+  HISTORY_ABSORB_DELETED_TAG,
   isEditorPublishingCommit,
   readAuthoredView,
   registerEditorTransactionGuard,
@@ -60,60 +57,77 @@ import { getCaretAnchor } from '../../../internal/plugin/insertionAnchor';
 import { pastedUploadFiles } from '../../../internal/plugin/pastedUploadFiles';
 import { UPLOAD_COMMIT_TAG } from '../../../internal/plugin/uploadDrafts';
 import { createZustandStore } from '../../../lib/libs/zustand';
-import { lookup } from './mimeTypes.internal';
+import {
+  classifyUploadFile,
+  DEFAULT_UPLOAD_RULES,
+  isUploadKind,
+  refusedWhateverFollows,
+  resolveRuleAccept,
+  UPLOAD_KINDS,
+  type UploadKindConstraint,
+  validateUploadConfiguration,
+  validateUploadFiles,
+} from './uploadRules.internal';
 
-export const UPLOAD_FILE_TYPES = [
-  'image',
-  'video',
-  'audio',
-  'pdf',
-  'text',
-  'blob',
-] as const;
+export { UPLOAD_KINDS };
 
-export const UPLOAD_KINDS = ['audio', 'file', 'image', 'video'] as const;
-
-export type UploadFileType = (typeof UPLOAD_FILE_TYPES)[number];
+/** Destination media kind carried by an upload draft element. */
 export type UploadKind = (typeof UPLOAD_KINDS)[number];
 
+/** Byte transfer progress reported by an upload handler. */
+export type UploadProgress = Readonly<{
+  fraction: number;
+  loaded: number;
+  total: number;
+}>;
+
+/** Progress and cancellation hooks passed to an upload handler. */
+export type UploadHandlerOptions = Readonly<{
+  onProgress: (progress: UploadProgress) => void;
+  signal: AbortSignal;
+}>;
+
+/** Uploads one browser file and resolves to its durable URL. */
+export type UploadHandler = (
+  file: File,
+  options: UploadHandlerOptions
+) => Promise<string>;
+
+/** Per-kind file validation limits and HTML `accept` allowlist. */
 export type UploadRule = {
-  kind: UploadKind;
+  accept?: readonly string[];
   maxBytes?: number;
   maxFiles?: number;
-  minFiles?: number;
 };
 
-export type UploadRules = Partial<Record<UploadFileType, UploadRule>>;
+/** Upload validation rules keyed by destination media kind. */
+export type UploadRules = Partial<Record<UploadKind, UploadRule>>;
 
+/** Admission failure emitted before any upload draft is committed. */
 export type UploadAdmissionError =
   | Readonly<{
-      allowedTypes: readonly UploadFileType[];
       code: 'unsupported-file-type';
       files: readonly File[];
+      kind?: UploadKind;
     }>
   | Readonly<{
       code: 'file-too-large';
-      fileType: UploadFileType;
       files: readonly File[];
+      kind: UploadKind;
       maxBytes: number;
     }>
   | Readonly<{
-      code: 'too-few-files';
-      fileType: UploadFileType;
-      files: readonly File[];
-      minFiles: number;
-    }>
-  | Readonly<{
       code: 'too-many-files';
-      fileType: UploadFileType | null;
       files: readonly File[];
+      kind: UploadKind | null;
       maxFiles: number;
     }>;
 
+/** Failure reported to `onError` across admission, placement, upload, and completion. */
 export type UploadFailure =
   | (UploadAdmissionError & Readonly<{ phase: 'admission' }>)
   | Readonly<{
-      code: 'missing-client' | 'missing-url-resolver';
+      code: 'missing-upload';
       files: readonly File[];
       phase: 'configuration';
     }>
@@ -140,22 +154,23 @@ export type UploadFailure =
       file: File;
       key: NodeKey;
       phase: 'result';
-      result: UploadOutcome;
+      url: unknown;
     }>
   | Readonly<{
-      code: 'completion-error' | 'resolver-error';
+      code: 'completion-error';
       error: unknown;
       file: File;
       key: NodeKey;
       phase: 'result';
-      result: UploadOutcome;
+      url: string;
     }>;
 
+/** Live status snapshot exposed by an upload task. */
 export type UploadTaskState =
-  | Readonly<{ progress: AggregateProgress; status: 'uploading' }>
+  | Readonly<{ progress: UploadProgress; status: 'uploading' }>
   | Readonly<{
       failure: Extract<UploadFailure, { phase: 'result' | 'upload' }>;
-      progress: AggregateProgress;
+      progress: UploadProgress;
       status: 'failed';
     }>;
 
@@ -166,19 +181,13 @@ export type UploadTask = Readonly<{
   subscribe: (listener: () => void) => () => void;
 }>;
 
-/** The Files SDK capability Plate needs to complete one admitted browser file. */
-export type UploadClient = Readonly<{
-  upload: (file: File, options?: UploadCallOptions) => Promise<UploadOutcome>;
-}>;
-
-/** Configures upload admission and resolves SDK outcomes to document URLs. */
+/** Configures upload admission, validation rules, and the upload handler. */
 export type UploadPluginState = {
-  client: UploadClient | null;
-  getUrl: ((file: UploadOutcome) => string) | null;
   maxFiles: number;
   onError: ((failure: UploadFailure) => void) | null;
   rules: UploadRules;
   tasks: Partial<Record<NodeKey, UploadTask>>;
+  upload: UploadHandler | null;
 };
 
 /** Fill a live draft slot or insert drafts beside a block. */
@@ -187,9 +196,10 @@ export type UploadSubmitOptions =
       after?: never;
       at?: never;
       before?: never;
+      kind?: never;
       replaceEmpty?: never;
     })
-  | ({ slot?: never } & BlockInsertOptions);
+  | ({ kind?: UploadKind; slot?: never } & BlockInsertOptions);
 
 /** Limits the batch `admit` checks to the one upload kind a caller's drafts take. */
 export type UploadAdmitOptions = Readonly<{
@@ -216,22 +226,12 @@ export type UploadRefusal = Readonly<{
   failure: Extract<UploadFailure, { phase: 'admission' | 'configuration' }>;
 }>;
 
-const defaultRules = {
-  audio: { kind: 'audio' },
-  blob: { kind: 'file' },
-  image: { kind: 'image' },
-  pdf: { kind: 'file' },
-  text: { kind: 'file' },
-  video: { kind: 'video' },
-} satisfies UploadRules;
-
 const initialState: UploadPluginState = {
-  client: null,
-  getUrl: null,
   maxFiles: Number.POSITIVE_INFINITY,
   onError: null,
-  rules: defaultRules,
+  rules: DEFAULT_UPLOAD_RULES,
   tasks: {},
+  upload: null,
 };
 
 type AdmissionMark = Readonly<{
@@ -269,192 +269,6 @@ type PastedPicture = PreparedUpload &
     caption: readonly Descendant[];
     properties: Readonly<Record<string, unknown>>;
   }>;
-
-const isUploadFileType = (value: string): value is UploadFileType =>
-  (UPLOAD_FILE_TYPES as readonly string[]).includes(value);
-
-const isUploadKind = (value: unknown): value is UploadKind =>
-  typeof value === 'string' &&
-  (UPLOAD_KINDS as readonly string[]).includes(value);
-
-const assertPositiveInteger = (value: unknown, name: string) => {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw new Error(`${name} must be a positive integer.`);
-  }
-};
-
-const validateConfiguration = (state: Readonly<UploadPluginState>) => {
-  if (state.maxFiles !== Number.POSITIVE_INFINITY) {
-    assertPositiveInteger(state.maxFiles, 'Upload maxFiles');
-  }
-
-  for (const [fileType, rule] of Object.entries(state.rules)) {
-    if (!isUploadFileType(fileType) || !rule || typeof rule !== 'object') {
-      throw new Error(`Invalid upload rule "${fileType}".`);
-    }
-    if (!isUploadKind(rule.kind)) {
-      throw new Error(`Upload rule "${fileType}" has an invalid kind.`);
-    }
-    if (rule.minFiles !== undefined) {
-      assertPositiveInteger(
-        rule.minFiles,
-        `Upload rule "${fileType}" minFiles`
-      );
-    }
-    if (rule.maxFiles !== undefined) {
-      assertPositiveInteger(
-        rule.maxFiles,
-        `Upload rule "${fileType}" maxFiles`
-      );
-    }
-    if (
-      rule.maxBytes !== undefined &&
-      (!Number.isFinite(rule.maxBytes) || rule.maxBytes <= 0)
-    ) {
-      throw new Error(
-        `Upload rule "${fileType}" maxBytes must be a positive finite number.`
-      );
-    }
-    if (
-      rule.minFiles !== undefined &&
-      rule.maxFiles !== undefined &&
-      rule.minFiles > rule.maxFiles
-    ) {
-      throw new Error(
-        `Upload rule "${fileType}" minFiles cannot exceed maxFiles.`
-      );
-    }
-  }
-};
-
-const classifyFile = (
-  file: File,
-  allowedTypes: ReadonlySet<UploadFileType>
-): UploadFileType | undefined => {
-  const mimeType = file.type || lookup(file.name);
-
-  if (!mimeType) return allowedTypes.has('blob') ? 'blob' : undefined;
-
-  const candidate =
-    mimeType.toLowerCase() === 'application/pdf'
-      ? 'pdf'
-      : mimeType.split('/')[0];
-
-  if (isUploadFileType(candidate) && allowedTypes.has(candidate)) {
-    return candidate;
-  }
-
-  return allowedTypes.has('blob') ? 'blob' : undefined;
-};
-
-const validateFiles = (
-  files: readonly File[],
-  state: Readonly<UploadPluginState>
-) => {
-  if (files.length > state.maxFiles) {
-    return {
-      error: {
-        code: 'too-many-files',
-        fileType: null,
-        files,
-        maxFiles: state.maxFiles,
-      } satisfies UploadAdmissionError,
-      fileTypes: null,
-    } as const;
-  }
-
-  const allowedTypes = Object.keys(state.rules).filter(isUploadFileType);
-  const allowedTypeSet = new Set(allowedTypes);
-  const filesByType = new Map<UploadFileType, File[]>();
-  const fileTypes = new Map<File, UploadFileType>();
-
-  for (const file of files) {
-    const fileType = classifyFile(file, allowedTypeSet);
-
-    if (!fileType) {
-      return {
-        error: {
-          allowedTypes,
-          code: 'unsupported-file-type',
-          files: [file],
-        } satisfies UploadAdmissionError,
-        fileTypes: null,
-      } as const;
-    }
-
-    const typeFiles = filesByType.get(fileType) ?? [];
-    typeFiles.push(file);
-    filesByType.set(fileType, typeFiles);
-    fileTypes.set(file, fileType);
-  }
-
-  for (const [fileType, typeFiles] of filesByType) {
-    const rule = state.rules[fileType];
-    if (!rule) {
-      return {
-        error: {
-          allowedTypes,
-          code: 'unsupported-file-type',
-          files: typeFiles,
-        } satisfies UploadAdmissionError,
-        fileTypes: null,
-      } as const;
-    }
-
-    if (rule.minFiles !== undefined && typeFiles.length < rule.minFiles) {
-      return {
-        error: {
-          code: 'too-few-files',
-          fileType,
-          files: typeFiles,
-          minFiles: rule.minFiles,
-        } satisfies UploadAdmissionError,
-        fileTypes: null,
-      } as const;
-    }
-    if (rule.maxFiles !== undefined && typeFiles.length > rule.maxFiles) {
-      return {
-        error: {
-          code: 'too-many-files',
-          fileType,
-          files: typeFiles,
-          maxFiles: rule.maxFiles,
-        } satisfies UploadAdmissionError,
-        fileTypes: null,
-      } as const;
-    }
-    const { maxBytes } = rule;
-    if (maxBytes === undefined) continue;
-
-    const largeFile = typeFiles.find((file) => file.size > maxBytes);
-
-    if (largeFile) {
-      return {
-        error: {
-          code: 'file-too-large',
-          fileType,
-          files: [largeFile],
-          maxBytes,
-        } satisfies UploadAdmissionError,
-        fileTypes: null,
-      } as const;
-    }
-  }
-
-  return { error: null, fileTypes } as const;
-};
-
-const refusedWhateverFollows = (
-  count: number,
-  types: ReadonlySet<UploadFileType>,
-  rule: UploadRule,
-  maxFiles: number
-) =>
-  count > maxFiles ||
-  (maxFiles === Number.POSITIVE_INFINITY &&
-    types.size === 1 &&
-    count >= (rule.minFiles ?? 0) &&
-    count > (rule.maxFiles ?? Number.POSITIVE_INFINITY));
 
 const lowBytes = (text: string) => {
   const bytes = new Uint8Array(text.length);
@@ -500,19 +314,19 @@ type DraftRecord = {
 
 type PreparedUpload = Readonly<{
   file: File;
-  kind: UploadKind;
   key: NodeKey;
+  kind: UploadKind;
+  url?: string;
 }>;
 
 type Batch = Readonly<{
   authored: EditorViewOptions['authored'];
   authorId: string | undefined;
-  client: UploadClient;
-  getUrl: (file: UploadOutcome) => string;
+  upload: UploadHandler | null;
   uploads: ReadonlyArray<PreparedUpload | PastedPicture>;
 }>;
 
-/** Owns persisted upload drafts and editor-lifetime Files SDK requests. */
+/** Owns persisted upload drafts and editor-lifetime upload tasks. */
 export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
   component: () => null,
   formats: ({ defineFormats }) =>
@@ -543,6 +357,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
     },
   },
   selectors: {
+    accept: (state, kind: UploadKind) => resolveRuleAccept(state.rules, kind),
     task: (state, key: NodeKey) => state.tasks[key],
   },
 })
@@ -716,13 +531,21 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
       upload: PreparedUpload,
       record: DraftRecord,
       admittedVersion: number,
-      { client, getUrl }: Pick<Batch, 'client' | 'getUrl'>,
+      uploadHandler: UploadHandler | null,
       owner: typeof editor
     ) => {
       const controller = new AbortController();
+      const initialProgress =
+        upload.url === undefined
+          ? Object.freeze({ fraction: 0, loaded: 0, total: 0 })
+          : Object.freeze({
+              fraction: 1,
+              loaded: upload.file.size,
+              total: upload.file.size,
+            });
       const state = createZustandStore<UploadTaskState>(
         Object.freeze({
-          progress: Object.freeze({ fraction: 0, loaded: 0, total: 0 }),
+          progress: initialProgress,
           status: 'uploading',
         })
       );
@@ -768,57 +591,70 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
 
       void (async () => {
         if (closed() || !owns()) return;
-        let result: UploadOutcome;
+        let rawUrl: unknown = upload.url;
 
-        try {
-          result = await client.upload(upload.file, {
-            signal: controller.signal,
-            onProgress: (progress) => {
-              if (!owns() || !Number.isFinite(progress.fraction)) return;
-              const previous = state.get('progress');
-              if (
-                previous.fraction === progress.fraction &&
-                previous.loaded === progress.loaded &&
-                previous.total === progress.total
-              ) {
-                return;
-              }
-              state.set(
-                'state',
-                Object.freeze({
-                  progress: Object.freeze({ ...progress }),
-                  status: 'uploading',
-                })
-              );
-            },
-          });
-        } catch (error) {
-          fail({
-            code: 'upload-error',
-            error,
-            file: upload.file,
-            key: upload.key,
-            phase: 'upload',
-          });
-          return;
+        if (rawUrl === undefined) {
+          if (!uploadHandler) {
+            fail({
+              code: 'upload-error',
+              error: new Error('Upload handler is not configured.'),
+              file: upload.file,
+              key: upload.key,
+              phase: 'upload',
+            });
+            return;
+          }
+
+          try {
+            rawUrl = await uploadHandler(upload.file, {
+              signal: controller.signal,
+              onProgress: (progress) => {
+                if (!owns() || !Number.isFinite(progress.fraction)) return;
+                const previous = state.get('progress');
+                if (
+                  previous.fraction === progress.fraction &&
+                  previous.loaded === progress.loaded &&
+                  previous.total === progress.total
+                ) {
+                  return;
+                }
+                state.set(
+                  'state',
+                  Object.freeze({
+                    progress: Object.freeze({
+                      fraction: progress.fraction,
+                      loaded: progress.loaded,
+                      total: progress.total,
+                    }),
+                    status: 'uploading',
+                  })
+                );
+              },
+            });
+          } catch (error) {
+            fail({
+              code: 'upload-error',
+              error,
+              file: upload.file,
+              key: upload.key,
+              phase: 'upload',
+            });
+            return;
+          }
         }
 
         if (!owns()) return;
-        let url: string;
-        try {
-          url = getUrl(result);
-        } catch (error) {
+        if (typeof rawUrl !== 'string') {
           fail({
-            code: 'resolver-error',
-            error,
+            code: 'invalid-url',
             file: upload.file,
             key: upload.key,
             phase: 'result',
-            result,
+            url: rawUrl,
           });
           return;
         }
-        if (!owns()) return;
+        const url = rawUrl;
 
         let dimensions:
           | { naturalHeight: number; naturalWidth: number }
@@ -857,38 +693,44 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               file: upload.file,
               key: upload.key,
               phase: 'result',
-              result,
+              url,
             });
             return;
           }
 
-          owner.update({ history: 'skip', tags: UPLOAD_COMMIT_TAG }, (tx) => {
-            const entry = tx.nodes.get(upload.key);
-            if (
-              records.get(upload.key)?.task !== task ||
-              !entry ||
-              !NodeApi.isElement(entry[0]) ||
-              entry[0].type !== type ||
-              entry[0].kind !== upload.kind
-            ) {
-              return;
-            }
+          owner.update(
+            {
+              history: 'skip',
+              tags: [UPLOAD_COMMIT_TAG, HISTORY_ABSORB_DELETED_TAG],
+            },
+            (tx) => {
+              const entry = tx.nodes.get(upload.key);
+              if (
+                records.get(upload.key)?.task !== task ||
+                !entry ||
+                !NodeApi.isElement(entry[0]) ||
+                entry[0].type !== type ||
+                entry[0].kind !== upload.kind
+              ) {
+                return;
+              }
 
-            const kept = record.picture;
+              const kept = record.picture;
 
-            tx.nodes.set(
-              { ...kept?.properties, ...normalized },
-              { at: upload.key, voids: true }
-            );
-            tx.nodes.unset('kind', { at: upload.key, voids: true });
-            if (
-              kept?.caption.some(
-                (child) => !TextApi.isText(child) || child.text !== ''
-              )
-            ) {
-              tx.nodes.replaceChildren(kept.caption, { at: upload.key });
+              tx.nodes.set(
+                { ...kept?.properties, ...normalized },
+                { at: upload.key, voids: true }
+              );
+              tx.nodes.unset('kind', { at: upload.key, voids: true });
+              if (
+                kept?.caption.some(
+                  (child) => !TextApi.isText(child) || child.text !== ''
+                )
+              ) {
+                tx.nodes.replaceChildren(kept.caption, { at: upload.key });
+              }
             }
-          });
+          );
 
           // A write the editor refuses or drops leaves the draft in place.
           if (owns()) {
@@ -908,7 +750,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             file: upload.file,
             key: upload.key,
             phase: 'result',
-            result,
+            url,
           });
         }
       })();
@@ -966,73 +808,54 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                 ? record.picture
                 : undefined;
           owner ??= createOwnerView(admission.authorId, admission.authored);
-          startTask(upload, record, waiting.admittedVersion, admission, owner);
+          startTask(
+            upload,
+            record,
+            waiting.admittedVersion,
+            admission.upload,
+            owner
+          );
         });
       }
     };
-    const writerWithWork = (updateEditor: Editor, files: readonly File[]) => {
+    const writerFor = (updateEditor: Editor) => {
       const writer = getAuthoredUpdateView(updateEditor);
       const authored = readAuthoredView(writer);
 
       return closed() ||
-        files.length === 0 ||
         updateEditor.read.view.isReadOnly() ||
         (authored && 'preview' in authored)
         ? undefined
         : { authored, authorId: getViewAuthor(writer) };
     };
+    const writerWithWork = (updateEditor: Editor, files: readonly File[]) =>
+      files.length === 0 ? undefined : writerFor(updateEditor);
     const refusal = (failure: UploadRefusal['failure']): UploadRefusal => ({
       failure,
     });
     const check = (
       files: readonly File[],
-      requireKind?: Readonly<{ files: readonly File[]; kind: UploadKind }>
+      constraint?: UploadKindConstraint
     ) => {
       const state = store.get();
+      const validation = validateUploadFiles(files, state, constraint);
 
-      if (requireKind) {
-        const fileTypes = Object.keys(state.rules).filter(isUploadFileType);
-        const allowed = new Set(fileTypes);
-        const others = requireKind.files.filter((file) => {
-          const fileType = classifyFile(file, allowed);
-
-          return !fileType || state.rules[fileType]?.kind !== requireKind.kind;
-        });
-
-        if (others.length > 0) {
-          return refusal({
-            allowedTypes: fileTypes.filter(
-              (fileType) => state.rules[fileType]?.kind === requireKind.kind
-            ),
-            code: 'unsupported-file-type',
-            files: others,
-            phase: 'admission',
-          });
-        }
-      }
-
-      const validation = validateFiles(files, state);
       if (validation.error) {
         return refusal({ ...validation.error, phase: 'admission' });
       }
-      const { client, getUrl } = state;
-      if (!client || !getUrl) {
+      const { upload } = state;
+      if (!upload) {
         return refusal({
-          code: client ? 'missing-url-resolver' : 'missing-client',
+          code: 'missing-upload',
           files,
           phase: 'configuration',
         });
       }
 
-      const uploads = files.map((file) => {
-        const fileType = validation.fileTypes.get(file);
-        const rule = fileType ? state.rules[fileType] : undefined;
-        if (!fileType || !rule) {
-          throw new Error('Validated upload file requires a configured rule.');
-        }
-
-        return { file, kind: rule.kind };
-      });
+      const uploads = files.map((file, index) => ({
+        file,
+        kind: validation.kinds[index],
+      }));
 
       for (const { kind } of uploads) {
         if (!destination(kind)) {
@@ -1045,7 +868,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
         }
       }
 
-      return { client, getUrl, uploads };
+      return { upload, uploads };
     };
 
     return {
@@ -1059,7 +882,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           };
         });
         closed = () => !taken;
-        beforePublish(() => validateConfiguration(store.get()));
+        beforePublish(() => validateUploadConfiguration(store.get()));
         onCleanup(
           registerEditorTransactionGuard(editor, ({ commit, effects }) => {
             const given = new Set<NodeKey>();
@@ -1112,6 +935,10 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
         onCleanup(() => revokeWhere(() => true));
       },
       api: () => ({
+        /** Effective HTML `accept` tokens for `kind`, or `null` when that kind is omitted from `rules`. */
+        accept: (kind: UploadKind): readonly string[] | null =>
+          resolveRuleAccept(store.get('rules'), kind),
+        /** Abort and clear any in-flight or failed upload task on the draft at `key`. */
         cancel: (key: NodeKey) => {
           const active = getActiveEditorTransaction(editor);
 
@@ -1174,13 +1001,10 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           };
           const admitting = () => {
             const settings = store.get();
-            const { client, getUrl, rules } = settings;
+            const { rules, upload } = settings;
 
-            return !keepsPictures() &&
-              client &&
-              getUrl &&
-              Object.values(rules).some((rule) => rule?.kind === 'image')
-              ? { client, getUrl, settings }
+            return !keepsPictures() && upload && rules.image !== undefined
+              ? { settings, upload }
               : undefined;
           };
           const hasLocalUrl = (picture: Element) =>
@@ -1223,16 +1047,35 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             return next();
           }
 
+          const rawTargetRoot =
+            state.view.root() ?? SelectionApi.root(state.selection());
+          const targetRoot: NamedRootKey | undefined =
+            rawTargetRoot && rawTargetRoot !== 'main'
+              ? rawTargetRoot
+              : undefined;
+          const readTargetBlocks = (
+            view: Readonly<{
+              nodes: Readonly<{ children: (at: Path) => readonly Node[] }>;
+              root: (root: NamedRootKey) => readonly Node[];
+            }>
+          ) =>
+            targetRoot === undefined
+              ? view.nodes.children([])
+              : view.root(targetRoot);
+
+          const beforeBlocks = readTargetBlocks(state);
           const known = new Set<NodeKey>();
 
-          for (const [picture, path] of state.nodes.entries({
-            at: [],
-            type: pictureType,
-          })) {
-            const key = hasLocalUrl(picture) ? state.key(path) : null;
-            if (key) known.add(key);
+          for (const block of beforeBlocks) {
+            for (const [picture] of NodeApi.elements(block)) {
+              if (picture.type !== pictureType || !hasLocalUrl(picture)) {
+                continue;
+              }
+              const key = state.key(picture);
+              if (key) known.add(key);
+            }
           }
-          const before = new Set(state.nodes.children([]));
+          const before = new Set(beforeBlocks);
           const roots = new Set(getEditorRuntimeRootKeys(editor));
           const pasted = next();
 
@@ -1243,23 +1086,22 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             const admission = admitting();
             if (!admission) return;
 
-            const { client, getUrl, settings } = admission;
+            const { settings, upload } = admission;
             const { rules } = settings;
-            const allowedTypes = new Set(
-              Object.keys(rules).filter(isUploadFileType)
-            );
+            const imageRule = rules.image;
+            if (!imageRule) return;
+
             const suggestingLosesPaste = getEditorRuntimeRootKeys(editor).some(
               (root) => !roots.has(root)
             );
-            const blocks = tx.nodes.children([]);
+            const blocks = readTargetBlocks(tx);
             const stale = () => {
-              const now = tx.nodes.children([]);
+              const now = readTargetBlocks(tx);
               const current = store.get();
 
               return (
                 keepsPictures() ||
-                current.client !== client ||
-                current.getUrl !== getUrl ||
+                current.upload !== upload ||
                 current.maxFiles !== settings.maxFiles ||
                 current.rules !== rules ||
                 (now !== blocks &&
@@ -1331,68 +1173,78 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                 throw error;
               }
             };
-            const candidates: Array<[Element, Path]> = [];
+            const candidates: Array<
+              Readonly<{ key: NodeKey; node: Element; path: Path }>
+            > = [];
 
             blocks.forEach((block, index) => {
               if (before.has(block)) return;
-              for (const [picture, path] of tx.nodes.entries({
-                at: [index],
-                type: pictureType,
-              })) {
-                const key = hasLocalUrl(picture) ? tx.key(path) : null;
-                if (key && !known.has(key)) candidates.push([picture, path]);
-              }
-            });
-
-            const placeable = candidates.flatMap(([node, path]) => {
-              const properties: Record<string, unknown> = {};
-              const draftProperties: Record<string, unknown> = {};
-
-              for (const [key, value] of Object.entries(node)) {
-                if (key === 'children' || key === 'type' || key === 'url') {
+              for (const [picture, relPath] of NodeApi.elements(block)) {
+                if (picture.type !== pictureType || !hasLocalUrl(picture)) {
                   continue;
                 }
-                if (
-                  [
-                    'alt',
-                    'naturalHeight',
-                    'naturalWidth',
-                    'title',
-                    'width',
-                  ].includes(key)
-                ) {
-                  properties[key] = value;
-                } else {
-                  draftProperties[key] = value;
+                const key = tx.key(picture);
+                if (key && !known.has(key)) {
+                  candidates.push({
+                    key,
+                    node: picture,
+                    path: [index, ...relPath],
+                  });
                 }
               }
-
-              const draft = createDraft(draftProperties);
-
-              if (
-                !draft ||
-                !canPlaceBlocksAtPath(tx.schema, path, [draft], {
-                  removing: path.slice(-1),
-                  root: tx.view.root(),
-                }) ||
-                captionOwnsContentRoot(node)
-              ) {
-                return [];
-              }
-
-              return [
-                {
-                  caption: node.children,
-                  draft,
-                  path,
-                  properties,
-                  url: String(node.url),
-                },
-              ];
             });
+
+            const placeable = candidates.flatMap(
+              ({ key: pictureKey, node, path }) => {
+                const properties: Record<string, unknown> = {};
+                const draftProperties: Record<string, unknown> = {};
+
+                for (const [key, value] of Object.entries(node)) {
+                  if (key === 'children' || key === 'type' || key === 'url') {
+                    continue;
+                  }
+                  if (
+                    [
+                      'alt',
+                      'naturalHeight',
+                      'naturalWidth',
+                      'title',
+                      'width',
+                    ].includes(key)
+                  ) {
+                    properties[key] = value;
+                  } else {
+                    draftProperties[key] = value;
+                  }
+                }
+
+                const draft = createDraft(draftProperties);
+
+                if (
+                  !draft ||
+                  !canPlaceBlocksAtPath(tx.schema, path, [draft], {
+                    removing: path.slice(-1),
+                    root: targetRoot,
+                  }) ||
+                  captionOwnsContentRoot(node)
+                ) {
+                  return [];
+                }
+
+                return [
+                  {
+                    caption: node.children,
+                    draft,
+                    path,
+                    pictureKey,
+                    properties,
+                    url: String(node.url),
+                  },
+                ];
+              }
+            );
             const pictures: Array<(typeof placeable)[number] & { file: File }> =
               [];
-            const types = new Set<UploadFileType>();
 
             for (const picture of placeable) {
               if (
@@ -1404,17 +1256,13 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               }
 
               const file = readPicture(picture.url);
-              const fileType = file && classifyFile(file, allowedTypes);
-              const rule = fileType ? rules[fileType] : undefined;
-              if (!file || !fileType || rule?.kind !== 'image') continue;
+              if (!file || !classifyUploadFile(file, rules, 'image')) continue;
 
-              types.add(fileType);
               pictures.push({ ...picture, file });
               if (
                 refusedWhateverFollows(
                   pictures.length,
-                  types,
-                  rule,
+                  imageRule,
                   settings.maxFiles
                 )
               ) {
@@ -1424,10 +1272,11 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
 
             if (pictures.length === 0) return;
 
-            const validation = validateFiles(
-              pictures.map(({ file }) => file),
-              settings
-            );
+            const files = pictures.map(({ file }) => file);
+            const validation = validateUploadFiles(files, settings, {
+              indices: files.map((_, index) => index),
+              kind: 'image',
+            });
 
             if (stale()) return;
             if (validation.error) {
@@ -1442,31 +1291,32 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
 
             const selection = tx.selection();
             const holds = (path: Path, point: Point) =>
-              point.root === tx.view.root() &&
-              PathApi.isAncestor(path, point.path);
+              point.root === targetRoot && PathApi.isAncestor(path, point.path);
             const caretPicture = pictures.find(
               ({ path }) =>
                 selection &&
                 (holds(path, selection.anchor) || holds(path, selection.focus))
             );
-            const swapped = pictures.flatMap(
-              ({ caption, draft, file, path, properties }) => {
-                if (!tx.nodes.replace(draft, { at: path })) return [];
-                const key = tx.key(path);
-                if (!key) {
-                  throw new Error(
-                    'Upload insertion did not retain its node identity.'
-                  );
-                }
+            let caretSwappedKey: NodeKey | undefined;
+            const swapped = pictures.flatMap((picture) => {
+              const { caption, draft, file, pictureKey, properties } = picture;
 
-                return [
-                  { caption, file, key, kind: 'image' as const, properties },
-                ];
+              if (!tx.nodes.replace(draft, { at: pictureKey })) return [];
+              const key = tx.key(draft);
+              if (!key) {
+                throw new Error(
+                  'Upload insertion did not retain its node identity.'
+                );
               }
-            );
+              if (picture === caretPicture) caretSwappedKey = key;
 
-            if (caretPicture) {
-              const start = tx.points.start(caretPicture.path);
+              return [
+                { caption, file, key, kind: 'image' as const, properties },
+              ];
+            });
+
+            if (caretSwappedKey) {
+              const start = tx.points.start(caretSwappedKey);
               if (start) tx.selection.set(start);
             }
             bind(
@@ -1475,8 +1325,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               {
                 authored: readAuthoredView(writer),
                 authorId: getViewAuthor(writer),
-                client,
-                getUrl,
+                upload,
                 uploads: swapped,
               },
               'yield'
@@ -1526,7 +1375,12 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
 
             const batch = check(
               files,
-              options.kind && { files, kind: options.kind }
+              options.kind
+                ? {
+                    indices: files.map((_, index) => index),
+                    kind: options.kind,
+                  }
+                : undefined
             );
             if ('failure' in batch) {
               const { failure } = batch;
@@ -1535,7 +1389,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               return batch;
             }
 
-            const { client, getUrl, uploads } = batch;
+            const { upload, uploads } = batch;
             let filled = false;
 
             return {
@@ -1612,7 +1466,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                 bind(
                   tx.effects,
                   afterCommit,
-                  { ...writer, client, getUrl, uploads: prepared },
+                  { ...writer, upload, uploads: prepared },
                   'yield'
                 );
                 filled = true;
@@ -1620,6 +1474,84 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             };
           }
         ),
+        /**
+         * Retry a failed upload task on the live draft at `key` without
+         * re-running batch admission. Reuses the already-uploaded URL when
+         * only editor completion failed.
+         */
+        retry: txLocate(
+          ([key], place): [NodeKey] | null => {
+            const placed = place.location(key);
+
+            return placed === null ? null : [placed];
+          },
+          (key: NodeKey): boolean => {
+            const writer = writerFor(updateEditor);
+            if (!writer) return false;
+
+            const record = records.get(key);
+            const task = record?.task;
+            if (!task) return false;
+
+            const snapshot = task.state.get();
+            if (snapshot.status !== 'failed') return false;
+
+            const draft = tx.nodes.get(key)?.[0];
+            if (
+              !draft ||
+              draftKind(draft) !== task.kind ||
+              !tx.nodes.isContent(draft) ||
+              hasNonWritableAt(updateEditor, key)
+            ) {
+              return false;
+            }
+
+            const reusableUrl =
+              snapshot.failure.code === 'completion-error'
+                ? snapshot.failure.url
+                : undefined;
+            const state = store.get();
+            const { file } = task.resource;
+
+            if (reusableUrl === undefined && !state.upload) {
+              refuse(tx.effects, afterCommit, {
+                code: 'missing-upload',
+                files: [file],
+                phase: 'configuration',
+              });
+              return true;
+            }
+            if (!destination(task.kind)) {
+              refuse(tx.effects, afterCommit, {
+                code: 'missing-destination',
+                files: [file],
+                kind: task.kind,
+                phase: 'configuration',
+              });
+              return true;
+            }
+
+            bind(
+              tx.effects,
+              afterCommit,
+              {
+                ...writer,
+                upload: state.upload,
+                uploads: [
+                  {
+                    file,
+                    key,
+                    kind: task.kind,
+                    ...(reusableUrl === undefined ? {} : { url: reusableUrl }),
+                  },
+                ],
+              },
+              'replace'
+            );
+            return true;
+          }
+        ),
+        /** Validate and insert drafts for `input`, or fill an existing draft slot. */
         submit: txLocate(
           (args, place) => {
             const [, { after, at, before, slot } = {}] = args;
@@ -1653,19 +1585,25 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               return false;
             }
 
+            const explicitKind = 'kind' in options ? options.kind : undefined;
             const reject = (failure: UploadFailure) => {
               refuse(tx.effects, afterCommit, failure);
               return true;
             };
             const refuseDoesNotFit = () =>
               reject({ code: 'does-not-fit', files, phase: 'placement' });
-            const batch = check(
-              files,
-              slotKind && { files: files.slice(0, 1), kind: slotKind }
-            );
+            const constraint: UploadKindConstraint | undefined = slotKind
+              ? { indices: [0], kind: slotKind }
+              : explicitKind
+                ? {
+                    indices: files.map((_, index) => index),
+                    kind: explicitKind,
+                  }
+                : undefined;
+            const batch = check(files, constraint);
             if ('failure' in batch) return reject(batch.failure);
 
-            const { client, getUrl, uploads } = batch;
+            const { upload, uploads } = batch;
 
             const prepared: PreparedUpload[] = [];
             const prepareInserted = (
@@ -1685,9 +1623,9 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               });
             if (slot) {
               prepared.push({ ...uploads[0], key: slot });
-              const additional = uploads.slice(1).map((upload) => ({
-                ...upload,
-                element: tx.schema.create(type, { kind: upload.kind }),
+              const additional = uploads.slice(1).map((item) => ({
+                ...item,
+                element: tx.schema.create(type, { kind: item.kind }),
               }));
 
               if (additional.length > 0) {
@@ -1701,12 +1639,12 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                 prepared.push(...prepareInserted(additional));
               }
             } else {
-              const elements = uploads.map((upload) => ({
-                ...upload,
-                element: tx.schema.create(type, { kind: upload.kind }),
+              const elements = uploads.map((item) => ({
+                ...item,
+                element: tx.schema.create(type, { kind: item.kind }),
               }));
               const nodes = elements.map(({ element }) => element);
-              const { slot: _slot, ...insertOptions } = options;
+              const { kind: _kind, slot: _slot, ...insertOptions } = options;
               let inserted: readonly NodeKey[] | undefined;
 
               if (
@@ -1739,7 +1677,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             bind(
               tx.effects,
               afterCommit,
-              { ...writer, client, getUrl, uploads: prepared },
+              { ...writer, upload, uploads: prepared },
               slot ? 'replace' : 'yield'
             );
             return true;
@@ -1782,4 +1720,5 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
     };
   });
 
+/** Persisted upload draft element inferred from `BaseUploadPlugin`. */
 export type UploadElement = ElementOf<typeof BaseUploadPlugin>;

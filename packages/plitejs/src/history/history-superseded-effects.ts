@@ -9,6 +9,7 @@ import type { Batch } from './history';
 import { copyBatchMeta } from './history-step-id';
 
 export type SupersededPendingMapping<V extends Value> = Readonly<{
+  absorbDeleted?: true;
   after: EditorDocumentValue<V>;
   change: DocumentChange;
   textOnly: boolean;
@@ -165,16 +166,19 @@ export const buildDropMapping = <V extends Value>(
 export const buildPropagatedMapping = <V extends Value>(
   after: EditorDocumentValue<V>,
   change: DocumentChange,
-  supersededEffectKeys?: ReadonlySet<string>,
-  crossing?: ChangeFacts
+  source: Pick<
+    SupersededPendingMapping<V>,
+    'absorbDeleted' | 'supersededEffectKeys'
+  >
 ): SupersededPendingMapping<V> | null => {
+  const { absorbDeleted, supersededEffectKeys } = source;
   if (change.empty && !supersededEffectKeys) return null;
 
   return {
+    ...(absorbDeleted ? { absorbDeleted } : {}),
     after,
     change,
     textOnly: false,
-    ...(crossing && !change.empty ? { crossing } : {}),
     ...(supersededEffectKeys ? { supersededEffectKeys } : {}),
   };
 };
@@ -182,19 +186,27 @@ export const buildPropagatedMapping = <V extends Value>(
 export const buildQueuedHistoryMapping = <V extends Value>(
   after: EditorDocumentValue<V>,
   change: DocumentChange,
-  crosses: boolean,
-  facts: ChangeFacts,
-  supersededEffectKeys: ReadonlySet<string> | undefined,
+  skipped: Readonly<{
+    absorbDeleted?: boolean;
+    facts: ChangeFacts;
+    supersededEffectKeys?: ReadonlySet<string>;
+  }>,
   textOnly: boolean
-): SupersededPendingMapping<V> =>
-  Object.freeze({
+): SupersededPendingMapping<V> => {
+  const supersededEffectKeys =
+    skipped.supersededEffectKeys && skipped.supersededEffectKeys.size > 0
+      ? skipped.supersededEffectKeys
+      : undefined;
+
+  return Object.freeze({
+    ...(skipped.absorbDeleted ? { absorbDeleted: true as const } : {}),
     after,
     ...(change.empty ? {} : { anchors: true as const }),
     change,
     ...(supersededEffectKeys ? { supersededEffectKeys } : {}),
-    textOnly: !supersededEffectKeys && textOnly,
-    ...(crosses ? { crossing: facts } : {}),
+    textOnly: !supersededEffectKeys && !skipped.absorbDeleted && textOnly,
   });
+};
 
 export const forwardedSupersededMapping = <V extends Value>(
   from: Readonly<{

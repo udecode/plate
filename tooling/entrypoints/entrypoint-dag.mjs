@@ -192,7 +192,6 @@ const publicFeatureEntrypoints = Object.fromEntries([
     name,
     headless(
       directory(`features/${name}`, ['core', ...dependencies], [], {
-        ...(name === 'upload' ? { peerDependencies: ['files-sdk'] } : {}),
         ...runtimeProofPeersOf(name, ''),
         runtimeProof: 'plate-plugin',
       })

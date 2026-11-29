@@ -71,8 +71,8 @@ export type DOMDropTargetInput = Readonly<{
 export type DOMDropTargetOptions = Readonly<{
   /** Copy instead of move; defaults to the input's modifier. */
   copy?: boolean;
-  /** The block dropped files become; resolves a files drop. */
-  files?: EditorElement;
+  /** The block or blocks dropped files become; resolves a files drop. */
+  files?: EditorElement | readonly EditorElement[];
   /** Source view of `nodes` or `range`; defaults to the drag session's. */
   from?: AnyEditor;
   nodes?: readonly NodeKey[];
@@ -708,20 +708,24 @@ export const resolveDOMDropTarget = (
   if (!options.files && !nodes) return null;
 
   const types = input.dataTransfer ? Array.from(input.dataTransfer.types) : [];
-  const fileBlock = options.files;
-  const fileFit = fileBlock
-    ? Array.from(
-        {
-          length: Math.max(
-            1,
-            Array.from(input.dataTransfer?.items ?? []).filter(
-              (item) => item.kind === 'file'
-            ).length
-          ),
-        },
-        () => fileBlock
-      )
-    : null;
+  const filesOption = options.files;
+  const fileFit = Array.isArray(filesOption)
+    ? filesOption.length > 0
+      ? filesOption
+      : null
+    : filesOption
+      ? Array.from(
+          {
+            length: Math.max(
+              1,
+              Array.from(input.dataTransfer?.items ?? []).filter(
+                (item) => item.kind === 'file'
+              ).length
+            ),
+          },
+          () => filesOption
+        )
+      : null;
   // Resolving a caret point walks the document, so only the fallbacks pay for it.
   let point: Point | null | undefined;
   const pointOf = () => {

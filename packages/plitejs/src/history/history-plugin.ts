@@ -122,6 +122,7 @@ import {
 } from '../core/schema-validation';
 import { createEditorEffect } from '../core/transaction-values';
 import {
+  HISTORY_ABSORB_DELETED_TAG,
   type InternalEditorUpdateOptions,
   type SpeculativeUpdate,
   updateBreaksAutomaticHistory,
@@ -1577,10 +1578,14 @@ const createHistoryPlugin = <
           queuePendingHistoryReplayMapping(editor, changes, after);
         }
         if (!changes.empty || supersededEffectKeys) {
+          const otherWriter = commit.tags.includes('collaboration');
+
           queueHistoryMapping(editor, changes, after, {
+            absorbDeleted:
+              !otherWriter && commit.tags.includes(HISTORY_ABSORB_DELETED_TAG),
             before,
             facts,
-            otherWriter: commit.tags.includes('collaboration'),
+            otherWriter,
             supersededEffectKeys,
           });
         }

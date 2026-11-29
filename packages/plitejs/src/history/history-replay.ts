@@ -779,6 +779,7 @@ const holdsOnly = (change: DocumentChange, root: string) =>
   [...getInternalDocumentChangeEntries(change)].every(([key]) => key === root);
 
 type HistoryMapping<T extends JsonEditorValue> = Readonly<{
+  absorbDeleted?: true;
   after: T;
   change: DocumentChange;
   textOnly: boolean;
@@ -1026,7 +1027,8 @@ const mapOneReplay = <T extends JsonEditorValue>(
           recorded.after,
           schema.isSetValued,
           false,
-          rules.canRemoveEmptyParent === true
+          rules.canRemoveEmptyParent === true,
+          mapping.absorbDeleted && replay.direction === 'undo'
         )
       : null;
 

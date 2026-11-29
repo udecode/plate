@@ -5,90 +5,62 @@ import {
   ImagePlugin,
   VideoPlugin,
 } from 'platejs/media/react';
-import type { UploadClient } from 'platejs/upload';
+import type { UploadHandler } from 'platejs/upload';
 import { UploadPlugin } from 'platejs/upload/react';
 
 export const createBrowserUploadKit = () => {
   let delayMs = 0;
   let disposal = new AbortController();
-  const urls = new Map<string, string>();
   const objectUrls = new Set<string>();
   const isAllowedUrl = (url: string) => objectUrls.has(url) || isUrl(url);
-  const client: UploadClient = {
-    upload: async (file, options) => {
-      const signal = options?.signal
-        ? AbortSignal.any([options.signal, disposal.signal])
-        : disposal.signal;
-      signal.throwIfAborted();
+  const upload: UploadHandler = async (file, options) => {
+    const signal = AbortSignal.any([options.signal, disposal.signal]);
+    signal.throwIfAborted();
 
-      const key = crypto.randomUUID();
-      const type = file.type || 'application/octet-stream';
-      const reportProgress = (
-        fraction: number,
-        status: 'success' | 'uploading'
-      ) => {
-        const loaded = Math.round(file.size * fraction);
+    const reportProgress = (fraction: number) => {
+      options.onProgress({
+        fraction,
+        loaded: Math.round(file.size * fraction),
+        total: file.size,
+      });
+    };
+    const uploadDelayMs = delayMs;
 
-        options?.onProgress?.({ fraction, loaded, total: file.size }, [
-          {
-            file,
-            key,
-            loaded,
-            name: file.name,
-            progress: fraction,
-            size: file.size,
-            status,
-            total: file.size,
-            type,
-          },
-        ]);
-      };
-      const uploadDelayMs = delayMs;
+    if (uploadDelayMs > 0) {
+      reportProgress(0);
+      await new Promise<void>((resolve, reject) => {
+        const startedAt = performance.now();
+        const interval = window.setInterval(() => {
+          reportProgress(
+            Math.min((performance.now() - startedAt) / uploadDelayMs, 0.99)
+          );
+        }, 100);
+        const timeout = window.setTimeout(() => {
+          cleanup();
+          resolve();
+        }, uploadDelayMs);
+        const abort = () => {
+          cleanup();
+          // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Reject with the caller's AbortSignal.reason, as fetch does.
+          reject(signal.reason);
+        };
+        const cleanup = () => {
+          window.clearInterval(interval);
+          window.clearTimeout(timeout);
+          signal.removeEventListener('abort', abort);
+        };
 
-      if (uploadDelayMs > 0) {
-        reportProgress(0, 'uploading');
-        await new Promise<void>((resolve, reject) => {
-          const startedAt = performance.now();
-          const interval = window.setInterval(() => {
-            reportProgress(
-              Math.min((performance.now() - startedAt) / uploadDelayMs, 0.99),
-              'uploading'
-            );
-          }, 100);
-          const timeout = window.setTimeout(() => {
-            cleanup();
-            resolve();
-          }, uploadDelayMs);
-          const abort = () => {
-            cleanup();
-            // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Reject with the caller's AbortSignal.reason, as fetch does.
-            reject(signal.reason);
-          };
-          const cleanup = () => {
-            window.clearInterval(interval);
-            window.clearTimeout(timeout);
-            signal.removeEventListener('abort', abort);
-          };
+        signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) abort();
+      });
+    }
 
-          signal.addEventListener('abort', abort, { once: true });
-          if (signal.aborted) abort();
-        });
-      }
+    signal.throwIfAborted();
+    const url = URL.createObjectURL(file);
+    objectUrls.add(url);
+    reportProgress(1);
 
-      signal.throwIfAborted();
-      const url = URL.createObjectURL(file);
-      urls.set(key, url);
-      objectUrls.add(url);
-
-      reportProgress(1, 'success');
-
-      return {
-        contentType: type,
-        key,
-        lastModified: file.lastModified,
-        size: file.size,
-      };
-    },
+    return url;
   };
 
   return {
@@ -96,8 +68,7 @@ export const createBrowserUploadKit = () => {
       disposal.abort();
       // React StrictMode disposes and then reuses the same kit.
       disposal = new AbortController();
-      for (const url of urls.values()) URL.revokeObjectURL(url);
-      urls.clear();
+      for (const url of objectUrls) URL.revokeObjectURL(url);
       objectUrls.clear();
     },
     setSimulatedDelayMs: (value: number) => {
@@ -110,13 +81,7 @@ export const createBrowserUploadKit = () => {
       FilePlugin.configure({ initialState: { isUrl: isAllowedUrl } }),
       UploadPlugin.configure({
         initialState: {
-          client,
-          getUrl: ({ key }) => {
-            const url = urls.get(key);
-            if (!url) throw new Error('Missing playground upload URL.');
-
-            return url;
-          },
+          upload,
         },
       }),
     ],

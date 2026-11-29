@@ -597,7 +597,6 @@
     "diff-match-patch-ts": "^0.6.0",
     "fast-check": "^3.23.2",
     "fastest-levenshtein": "1.0.16",
-    "files-sdk": "3.2.0",
     "html-to-vdom": "^0.7.0",
     "jszip": "^3.10.1",
     "juice": "^11.0.1",
@@ -634,7 +633,6 @@
     "color-name": "^2.0.0",
     "diff-match-patch-ts": "^0.6.0",
     "fastest-levenshtein": "1.0.16",
-    "files-sdk": "^3.2.0",
     "html-to-vdom": "^0.7.0",
     "jszip": "^3.10.1",
     "juice": "^11.0.1",
@@ -680,9 +678,6 @@
       "optional": true
     },
     "fastest-levenshtein": {
-      "optional": true
-    },
-    "files-sdk": {
       "optional": true
     },
     "html-to-vdom": {
