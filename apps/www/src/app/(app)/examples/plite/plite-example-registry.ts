@@ -69,7 +69,6 @@ export const EXAMPLE_NAMES_AND_PATHS = [
   ['Search Highlighting', 'search-highlighting'],
   ['Shadow DOM', 'shadow-dom'],
   ['Styling', 'styling'],
-  ['Sync Collaboration', 'sync-collaboration'],
   ['Synced Blocks', 'synced-blocks'],
   ['Tables', 'tables'],
   ['Yjs Collaboration', 'yjs-collaboration'],

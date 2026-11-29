@@ -467,23 +467,6 @@ export const entrypointDags = {
           runtimeProof: 'plate-static-html',
         })
       ),
-      sync: headless(directory('sync', ['core'], ['plitejs/sync'])),
-      'sync/server': headless(
-        directory('sync/server', [], ['plitejs/sync/server'])
-      ),
-      'sync/cloudflare': headless(
-        directory('sync/cloudflare', [], ['plitejs/sync/cloudflare'])
-      ),
-      'sync/react': client(
-        directory(
-          'sync/react',
-          ['core', 'react-core', 'sync'],
-          ['plitejs/sync/react'],
-          {
-            peerDependencies: ['react'],
-          }
-        )
-      ),
       testing: headless(directory('testing', [], ['plitejs/testing'])),
       ...rootFeatureEntrypoints,
       ...publicFeatureEntrypoints,
@@ -545,10 +528,6 @@ export const entrypointDags = {
         'markdown',
         'math',
         'math/react',
-        'sync',
-        'sync/cloudflare',
-        'sync/react',
-        'sync/server',
         'tabbable',
         'tabbable/react',
         'testing',
@@ -598,13 +577,19 @@ export const entrypointDags = {
       ),
       root: headless(root()),
       'sync-wire': headless(privateDirectory('sync/wire', ['root'])),
-      sync: headless(directory('sync', ['root', 'sync-wire'])),
-      'sync/server': headless(directory('sync/server', ['root', 'sync-wire'])),
+      sync: headless(privateDirectory('sync', ['root', 'sync-wire'])),
+      'sync/server': headless(
+        privateDirectory('sync/server', ['root', 'sync-wire'])
+      ),
       'sync/cloudflare': headless(
-        directory('sync/cloudflare', ['root', 'sync-wire', 'sync/server'])
+        privateDirectory('sync/cloudflare', [
+          'root',
+          'sync-wire',
+          'sync/server',
+        ])
       ),
       'sync/react': client(
-        directory('sync/react', ['root', 'react', 'sync'], [], {
+        privateDirectory('sync/react', ['root', 'react', 'sync'], [], {
           peerDependencies: ['react'],
         })
       ),

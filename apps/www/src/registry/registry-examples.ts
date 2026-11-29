@@ -384,7 +384,7 @@ export const examples: Registry['items'] = [
   {
     dependencies: ['platejs'],
     description:
-      'Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.',
+      'Two-peer Yjs collaboration with cursors, reconnect, schema guards, and history.',
     files: [
       {
         path: 'examples/collaboration-demo.tsx',

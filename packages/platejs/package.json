@@ -323,26 +323,6 @@
       "import": "./dist/static/index.js",
       "default": "./dist/static/index.js"
     },
-    "./sync": {
-      "types": "./dist/sync/index.d.ts",
-      "import": "./dist/sync/index.js",
-      "default": "./dist/sync/index.js"
-    },
-    "./sync/server": {
-      "types": "./dist/sync/server/index.d.ts",
-      "import": "./dist/sync/server/index.js",
-      "default": "./dist/sync/server/index.js"
-    },
-    "./sync/cloudflare": {
-      "types": "./dist/sync/cloudflare/index.d.ts",
-      "import": "./dist/sync/cloudflare/index.js",
-      "default": "./dist/sync/cloudflare/index.js"
-    },
-    "./sync/react": {
-      "types": "./dist/sync/react/index.d.ts",
-      "import": "./dist/sync/react/index.js",
-      "default": "./dist/sync/react/index.js"
-    },
     "./tabbable": {
       "types": "./dist/tabbable/index.d.ts",
       "import": "./dist/tabbable/index.js",
@@ -467,10 +447,6 @@
     "lint:partition:standard-list": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs standard-list",
     "lint:partition:standard-list-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs standard-list-react",
     "lint:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs static",
-    "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync",
-    "lint:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-cloudflare",
-    "lint:partition:sync-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-react",
-    "lint:partition:sync-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-server",
     "lint:partition:tabbable": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs tabbable",
     "lint:partition:tabbable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs tabbable-react",
     "lint:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs table",
@@ -541,7 +517,6 @@
     "test:partition:standard-list": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs standard-list",
     "test:partition:standard-list-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs standard-list-react",
     "test:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs static",
-    "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync",
     "test:partition:tabbable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs tabbable-react",
     "test:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table",
     "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",

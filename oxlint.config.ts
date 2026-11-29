@@ -166,13 +166,6 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/react/plite-react.ts',
   'packages/platejs/src/react/virtualized.tsx',
   'packages/platejs/src/static/internal/plite-react.ts',
-  'packages/platejs/src/sync/SyncPlugin.ts',
-  'packages/platejs/src/sync/cloudflare/index.ts',
-  'packages/platejs/src/sync/index.ts',
-  'packages/platejs/src/sync/react/SyncReactPlugin.tsx',
-  'packages/platejs/src/sync/react/hooks.ts',
-  'packages/platejs/src/sync/react/index.tsx',
-  'packages/platejs/src/sync/server/index.ts',
   'packages/platejs/src/testing/index.ts',
   'packages/platejs/src/yjs/index.tsx',
   'packages/platejs/src/yjs/react/YjsPlugin.tsx',
@@ -190,7 +183,7 @@ const isPlateReactOwnedEntrypoint = (
 
   return (
     entrypoint.externalDependencies.some((dependency) =>
-      /^(?:plitejs\/(?:react|pagination\/react|sync\/react))$/u.test(dependency)
+      /^(?:plitejs\/(?:react|pagination\/react))$/u.test(dependency)
     ) ||
     entrypoint.dependencies.some((dependency) =>
       isPlateReactOwnedEntrypoint(dependency, nextVisiting)
@@ -405,7 +398,7 @@ const config = defineConfig({
                 message: 'The platejs root cannot depend on React.',
               },
               {
-                regex: '^plitejs/(?:react|pagination/react|sync/react)(?:/|$)',
+                regex: '^plitejs/(?:react|pagination/react)(?:/|$)',
                 message:
                   'The platejs root cannot depend on a Plite React entrypoint.',
               },

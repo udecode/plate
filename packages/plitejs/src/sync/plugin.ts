@@ -11,8 +11,8 @@ import { refuseWritePolicy } from '../core/view-presentation';
 import { isProposeOnlyView } from '../editor-runtime-view';
 import type { AnyEditor } from '../interfaces/editor';
 import {
-  consumeReopenWriter,
   getSyncPersistenceDrivers,
+  readReopenWriter,
   rememberReopenWriter,
   resolveSyncPersistence,
   type SyncPersistenceMode,
@@ -124,7 +124,7 @@ const statusOfClient = (client: SyncClient): SyncStatus => {
   const s = client.state();
   const connection: SyncConnectionState = s.offline
     ? 'offline'
-    : s.stalled || s.stopped !== null
+    : s.stalled
       ? 'stalled'
       : s.joined
         ? 'connected'
@@ -188,7 +188,7 @@ const resolveActor = (
 };
 
 /**
- * Headless plugin that connects an editor to a collaborative v4 sync
+ * Headless Plite plugin that connects an editor to a collaborative v4 sync
  * room with durable outbox persistence, kept-conflict recovery, IME-safe
  * remote landing, and ephemeral remote cursor presence.
  */
@@ -367,7 +367,7 @@ export const sync = (options: SyncPluginOptions) => {
         persistence,
         `${options.room}:${actor}`
       );
-      const reopen = consumeReopenWriter(options.room, actor);
+      const reopen = readReopenWriter(options.room, actor);
 
       void openSyncClient({
         actor,
@@ -381,11 +381,6 @@ export const sync = (options: SyncPluginOptions) => {
       })
         .then((openedClient) => {
           if (closed) {
-            rememberReopenWriter(
-              options.room,
-              actor,
-              openedClient.state().writer
-            );
             openedClient.destroy();
 
             return;
@@ -394,6 +389,11 @@ export const sync = (options: SyncPluginOptions) => {
           client = openedClient;
           opening = false;
           unregisterOpeningGuard();
+          rememberReopenWriter(
+            options.room,
+            actor,
+            openedClient.state().writer
+          );
 
           stopClientSub = openedClient.subscribe(syncSnapshots);
           stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
@@ -443,11 +443,8 @@ export const sync = (options: SyncPluginOptions) => {
           }
         );
         stopPerPeerSubs.clear();
-        if (client) {
-          rememberReopenWriter(options.room, actor, client.state().writer);
-          client.destroy();
-          client = null;
-        }
+        client?.destroy();
+        client = null;
         controllers.delete(owner);
         if (ACTIVE_CONTROLLERS.get(owner) === controller) {
           ACTIVE_CONTROLLERS.delete(owner);

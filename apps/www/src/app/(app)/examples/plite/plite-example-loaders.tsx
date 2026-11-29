@@ -117,9 +117,6 @@ export const pliteExampleComponents = {
     () => import('./_examples/shadow-dom')
   ),
   styling: createPliteExampleLoader(() => import('./_examples/styling')),
-  'sync-collaboration': createPliteExampleLoader(
-    () => import('./_examples/sync-collaboration')
-  ),
   'synced-blocks': createPliteExampleLoader(
     () => import('./_examples/synced-blocks')
   ),

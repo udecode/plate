@@ -366,22 +366,12 @@ export const rememberReopenWriter = (
   recentWriterByRoomActor.set(reopenKeyOf(room, actor), writer);
 };
 
-/** Reads and consumes the most recently closed writer ID for `(room, actor)` to serialize StrictMode remounts without blocking concurrent tabs. */
-export const consumeReopenWriter = (
+/** Reads the most recent writer ID for `(room, actor)` to serialize StrictMode remounts. */
+export const readReopenWriter = (
   room: string,
   actor: string
-): string | undefined => {
-  const key = reopenKeyOf(room, actor);
-  const writer = recentWriterByRoomActor.get(key);
+): string | undefined => recentWriterByRoomActor.get(reopenKeyOf(room, actor));
 
-  if (writer !== undefined) {
-    recentWriterByRoomActor.delete(key);
-  }
-
-  return writer;
-};
-
-/** Outbox persistence driver mode for the sync plugin (`'indexeddb'` or `'memory'`). */
 export type SyncPersistenceMode = 'indexeddb' | 'memory';
 
 export const resolveSyncPersistence = (

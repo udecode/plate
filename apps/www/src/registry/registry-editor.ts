@@ -704,7 +704,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     dependencies: ['platejs'],
-    description: 'Copied sync selection highlights, carets, and labels.',
+    description: 'Copied Yjs selection highlights, carets, and labels.',
     files: [
       {
         path: 'components/editor/remote-cursor-overlay.tsx',
@@ -712,29 +712,11 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/collaboration' }],
+      docs: [{ route: '/docs/yjs' }],
       examples: ['collaboration-demo'],
     },
     name: 'remote-cursor-overlay',
     title: 'Remote Cursor Overlay',
-    type: 'registry:component',
-  },
-  {
-    dependencies: ['platejs'],
-    description:
-      'Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.',
-    files: [
-      {
-        path: 'components/editor/sync-review.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/collaboration' }],
-      examples: ['collaboration-demo'],
-    },
-    name: 'sync-review',
-    title: 'Sync Review',
     type: 'registry:component',
   },
   {

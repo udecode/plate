@@ -190,10 +190,6 @@ const fitsIn =
   (before, change) => {
     try {
       editor.read.schema.assertDocument(before);
-
-      const after = change.apply(before);
-
-      if (after.children.length === 0) return false;
       createEditorDocumentChangeBuilder(editor, before).applyCanonical(
         bindV4DocumentChange(change, before)
       );

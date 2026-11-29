@@ -1313,15 +1313,12 @@
     {
       "name": "remote-cursor-overlay",
       "title": "Remote Cursor Overlay",
-      "description": "Copied sync selection highlights, carets, and labels.",
+      "description": "Copied Yjs selection highlights, carets, and labels.",
       "dependencies": [
         "platejs",
         "cn",
-        "diff-match-patch-ts@^0.6.0"
-      ],
-      "registryDependencies": [
-        "https://platejs.org/r/user-directory.json",
-        "avatar"
+        "diff-match-patch-ts@^0.6.0",
+        "yjs@>=13.6.30"
       ],
       "files": [
         {
@@ -1333,40 +1330,7 @@
       "meta": {
         "docs": [
           {
-            "route": "/docs/collaboration"
-          }
-        ],
-        "examples": [
-          "collaboration-demo"
-        ]
-      },
-      "type": "registry:component"
-    },
-    {
-      "name": "sync-review",
-      "title": "Sync Review",
-      "description": "Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.",
-      "dependencies": [
-        "platejs",
-        "cn",
-        "diff-match-patch-ts@^0.6.0"
-      ],
-      "registryDependencies": [
-        "alert",
-        "badge",
-        "button"
-      ],
-      "files": [
-        {
-          "path": "src/registry/components/editor/sync-review.tsx",
-          "type": "registry:component",
-          "target": "@components/editor/sync-review.tsx"
-        }
-      ],
-      "meta": {
-        "docs": [
-          {
-            "route": "/docs/collaboration"
+            "route": "/docs/yjs"
           }
         ],
         "examples": [
@@ -5898,18 +5862,17 @@
     },
     {
       "name": "collaboration-demo",
-      "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
+      "description": "Two-peer Yjs collaboration with cursors, reconnect, schema guards, and history.",
       "dependencies": [
         "platejs",
-        "diff-match-patch-ts@^0.6.0"
+        "diff-match-patch-ts@^0.6.0",
+        "yjs@>=13.6.30"
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/remote-cursor-overlay.json",
-        "https://platejs.org/r/sync-review.json",
-        "https://platejs.org/r/user-directory.json",
         "alert",
         "badge",
         "button",

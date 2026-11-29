@@ -53,7 +53,7 @@ import { EditorRoot, EditorContent, useCreateEditor } from 'plitejs/react';
 import { EditorRoot, EditorContent, useCreateEditor } from 'platejs/react';
 ```
 
-Plate 以相同的绑定重新导出 Plite 的文档模型。除第 11 节列出的值之外，只需修改导入路径：`plitejs` 改为 `platejs`，`plitejs/<entrypoint>` 改为 `platejs/<entrypoint>`。`editor.read`、`editor.update`、`tx`、`NodeApi` 和其余文档 API 的用法不变。`platejs/diff`、`platejs/hyperscript`、`platejs/pagination`、`platejs/sync/cloudflare`、`platejs/sync/server`、`platejs/testing`、`platejs/yjs` 和 `platejs/yjs/react` 完整重新导出对应的 Plite 入口。
+Plate 以相同的绑定重新导出 Plite 的文档模型。除第 11 节列出的值之外，只需修改导入路径：`plitejs` 改为 `platejs`，`plitejs/<entrypoint>` 改为 `platejs/<entrypoint>`。`editor.read`、`editor.update`、`tx`、`NodeApi` 和其余文档 API 的用法不变。`platejs/diff`、`platejs/hyperscript`、`platejs/pagination`、`platejs/testing`、`platejs/yjs` 和 `platejs/yjs/react` 完整重新导出对应的 Plite 入口。
 
 `useCreateEditor`、`useEditor()` 和 `useOptionalEditor()` 在 Plite 和 Plate 中使用相同的名称和语义；Plate 版本接受 Plate 插件与选项，并返回 Plate 的 React `Editor`。
 
@@ -359,14 +359,3 @@ const editor = useCreateEditor({
 | 来自 `plitejs/authored` 的 `authored({ authorId })` | 把来自 `platejs/authored` 的 `AuthoredPlugin` 加入 `plugins` | 作者是编辑器的 `userId`，或 `createEditorView` 创建的视图的 `authorId`。 |
 | `authoredRecords` | 无 | `AuthoredPlugin` 会安装它。 |
 | `AuthoredPlugin` 类型 | `typeof AuthoredPlugin` | Plate 的 `AuthoredPlugin` 是插件值。 |
-
-### 协同同步
-
-`platejs/sync/server` 和 `platejs/sync/cloudflare` 原样重新导出对应的 Plite 入口。`platejs/sync` 移除了原生 `sync` 工厂函数，改由 `SyncPlugin` 绑定编辑器的 `userId`；`platejs/sync/react` 提供 `SyncReactPlugin`，并将同步 hooks 重新绑定到 Plate 的 `useOptionalEditor()`，从而同时支持 `EditorRoot` 和 `EditorController`。
-
-| Plite | Plate | 说明 |
-| --- | --- | --- |
-| 来自 `plitejs/sync` 的 `sync(options)` | 来自 `platejs/sync` 的 `SyncPlugin.create(options)`，或来自 `platejs/sync/react` 的 `SyncReactPlugin.create(options)` | Plate 移除了 `sync`，并从编辑器的 `userId`（或视图的 `authorId`）自动读取 `actor`。 |
-| 来自 `plitejs/sync` 的 `SyncPlugin` 类型 | 来自 `platejs/sync` 的 `SyncPlugin` 工厂值 | Plate 的 `SyncPlugin` 是支持 `.create()`、`.map()` 和 `.require()` 的无头插件工厂。 |
-| 来自 `plitejs/sync` 的 `SyncPluginOptions` | 来自 `platejs/sync` 的 `SyncPluginOptions` | 省略了 `actor`，由 `createEditor({ userId })` 提供。 |
-| 来自 `plitejs/sync/react` 的 `useSyncStatus`、`useSyncKept`、`useSyncRemoteCursorIds`、`useSyncRemoteCursor`、`useSyncRemoteCursorGeometry`、`UseSyncRemoteCursorGeometryOptions` | 来自 `platejs/sync/react` 的同名导出 | 重新绑定到 Plate 的 `useOptionalEditor()`，支持显式传入 `editor`、在 `EditorRoot` 内或在 `EditorController` 内调用。 |

@@ -1611,92 +1611,10 @@ type BasePluginStageObject<C extends AnyBasePluginDefinition> = Omit<
   ) => object;
 };
 
-/** @internal */
-export type BasePluginShortcutRecord = Record<
+type BasePluginShortcutRecord = Record<
   string,
   EditorShortcut | null | undefined
 >;
-
-/** @internal */
-export type InternalBasePluginAuthorState<C extends AnyBasePluginDefinition> =
-  InferPluginStoreState<C> extends infer TState extends object ? TState : {};
-
-/** @internal */
-export type InternalBasePluginAuthorRead<C extends AnyBasePluginDefinition> =
-  PluginReadMethodTree<C>;
-
-/** @internal */
-export type InternalBasePluginAuthorStageKeys<
-  C extends AnyBasePluginDefinition,
-> = keyof BasePluginStageObject<C>;
-
-/** @internal */
-export type InternalBasePluginAuthorStageInput<
-  C extends AnyBasePluginDefinition,
-  TKeys extends InternalBasePluginAuthorStageKeys<C>,
-  S extends object,
-  TApi extends object,
-  TRead extends InternalBasePluginAuthorRead<C>,
-  TSelectors extends PluginSelectors<InternalBasePluginAuthorState<C>>,
-  TUpdate extends object,
-  TConflictNames extends readonly string[],
-  TEnabled extends boolean,
-  TTargetPlugins extends ReadonlyArray<PluginReference | string>,
-  TShortcuts extends BasePluginShortcutRecord,
-> = BasePluginStageInput<
-  C,
-  TKeys,
-  S,
-  TApi,
-  TRead,
-  TSelectors,
-  TUpdate,
-  TConflictNames,
-  TEnabled,
-  TTargetPlugins,
-  TShortcuts
->;
-
-/** @internal */
-export type InternalBasePluginAuthorStageCompatibility<
-  C extends AnyBasePluginDefinition,
-  S extends object,
-  TApi extends object,
-  TRead extends object,
-  TSelectors extends object,
-  TUpdate extends object,
-> = PluginCompatibilityArguments<
-  BasePluginStageCompatibility<C, S, TApi, TRead, TSelectors, TUpdate>
->;
-
-/** @internal */
-export type InternalBasePluginAuthorExtension<
-  TSource,
-  C extends AnyBasePluginDefinition,
-  TKeys extends PropertyKey,
-  S extends object,
-  TApi extends object,
-  TRead extends object,
-  TSelectors extends object,
-  TUpdate extends object,
-  TConflictNames extends readonly string[],
-  TEnabled extends boolean,
-  TTargetPlugins extends ReadonlyArray<PluginReference | string>,
-> = BasePlugin<
-  BasePluginStageDefinition<
-    C,
-    TKeys,
-    S,
-    TApi,
-    TRead,
-    TSelectors,
-    TUpdate,
-    TConflictNames,
-    TEnabled,
-    TTargetPlugins
-  >
-> &
-  RuntimePluginTypeProviderOf<TSource>;
 
 type BasePluginStageConflictInput<TNames extends readonly string[]> = {
   readonly [TIndex in keyof TNames]: (
@@ -1712,7 +1630,7 @@ type BasePluginStageInput<
   S extends object,
   TApi extends object,
   TRead extends PluginReadMethodTree<C>,
-  TSelectors extends PluginSelectors<InternalBasePluginAuthorState<C>>,
+  TSelectors extends PluginSelectors<InferPluginStoreState<C>>,
   TUpdate extends object,
   TConflictNames extends readonly string[],
   TEnabled extends boolean,
@@ -1735,7 +1653,7 @@ type BasePluginStageInput<
         state: PluginReadState<C>;
       }
     ) => TRead;
-    selectors?: TSelectors & PluginSelectors<InternalBasePluginAuthorState<C>>;
+    selectors?: TSelectors & PluginSelectors<InferPluginStoreState<C>>;
     shortcuts?: PluginShortcutInput<C, TShortcuts>;
     targetPlugins?: TTargetPlugins;
     update?: (
@@ -2039,8 +1957,7 @@ interface BasePluginMethods<
     S extends object = {},
     const TApi extends object = {},
     const TRead extends PluginReadMethodTree<C> = {},
-    const TSelectors extends PluginSelectors<InternalBasePluginAuthorState<C>> =
-      {},
+    const TSelectors extends PluginSelectors<InferPluginStoreState<C>> = {},
     const TUpdate extends object = {},
     const TConflictNames extends readonly string[] = readonly [],
     const TEnabled extends boolean = boolean,
@@ -2100,8 +2017,7 @@ interface BasePluginMethods<
     S extends object = {},
     const TApi extends object = {},
     const TRead extends PluginReadMethodTree<C> = {},
-    const TSelectors extends PluginSelectors<InternalBasePluginAuthorState<C>> =
-      {},
+    const TSelectors extends PluginSelectors<InferPluginStoreState<C>> = {},
     const TUpdate extends object = {},
     const TConflictNames extends readonly string[] = readonly [],
     const TEnabled extends boolean = boolean,

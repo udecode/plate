@@ -15,10 +15,6 @@ export default defineDirectPackageConfig(
       'pagination/react': 'src/pagination/react.tsx',
       'react/index': 'src/react/index.ts',
       'react/virtualized': 'src/react/virtualized.tsx',
-      'sync/index': 'src/sync/index.ts',
-      'sync/server/index': 'src/sync/server/index.ts',
-      'sync/cloudflare/index': 'src/sync/cloudflare/index.ts',
-      'sync/react/index': 'src/sync/react/index.ts',
       'testing/index': 'src/testing/index.ts',
       'yjs/index': 'src/yjs/index.ts',
       'yjs/react/index': 'src/yjs/react/index.ts',
@@ -41,18 +37,6 @@ export default defineDirectPackageConfig(
       {
         entry: 'dist/pagination/index.js',
         forbiddenPackages: ['react', 'react-dom'],
-      },
-      {
-        entry: 'dist/sync/index.js',
-        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
-      },
-      {
-        entry: 'dist/sync/server/index.js',
-        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
-      },
-      {
-        entry: 'dist/sync/cloudflare/index.js',
-        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
     ],
   }
