@@ -3,13 +3,11 @@ import type {
   Ancestor,
   Editor,
   Node,
-  Point,
   Range,
   RootKey,
   NodeKey,
   Text,
 } from '../..';
-import type { TextDiff } from './diff-text';
 import type { Key } from './key';
 
 type AnyPluginEditor = Editor<any, any>;
@@ -25,14 +23,6 @@ export type InputTarget = Readonly<{
 }>;
 
 export type OpenedInput = InputTarget | 'sealed';
-
-export type Action = {
-  at?: Point | Range;
-  deletes?: boolean;
-  rebuildsLine?: boolean;
-  run: () => void;
-  target: OpenedInput;
-};
 
 /**
  * Two weak maps that allow us rebuild a path given a node. They are populated
@@ -93,11 +83,6 @@ export const EDITOR_TO_USER_SELECTION = new WeakMap<
  * Weak maps for saving pending state on composition stage.
  */
 
-export const EDITOR_TO_SCHEDULE_FLUSH = new WeakMap<
-  AnyPluginEditor,
-  () => void
->();
-
 export const EDITOR_TO_PENDING_INSERTION_MARKS = new WeakMap<
   AnyPluginEditor,
   Partial<Text> | null
@@ -106,30 +91,6 @@ export const EDITOR_TO_PENDING_INSERTION_MARKS = new WeakMap<
 export const EDITOR_TO_USER_MARKS = new WeakMap<
   AnyPluginEditor,
   Partial<Text> | null
->();
-
-/**
- * Android input handling specific weak-maps
- */
-
-export const EDITOR_TO_PENDING_DIFFS = new WeakMap<
-  AnyPluginEditor,
-  TextDiff[]
->();
-
-export const EDITOR_TO_PENDING_ACTION = new WeakMap<
-  AnyPluginEditor,
-  Action | null
->();
-
-export const EDITOR_TO_PENDING_SELECTION = new WeakMap<
-  AnyPluginEditor,
-  Range | null
->();
-
-export const EDITOR_TO_FORCE_RENDER = new WeakMap<
-  AnyPluginEditor,
-  () => void
 >();
 
 /**

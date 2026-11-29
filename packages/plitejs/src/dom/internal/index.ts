@@ -173,7 +173,11 @@ export type {
   PliteStringCoordinatePlacement,
 } from '../plugin/dom-geometry';
 export { TRIPLE_CLICK } from '../utils/constants';
-export type { StringDiff, TextDiff } from '../utils/diff-text';
+export type {
+  PendingDocumentChange,
+  StringDiff,
+  TextDiff,
+} from '../utils/diff-text';
 export {
   applyStringDiff,
   mergeStringDiffs,
@@ -181,6 +185,9 @@ export {
   normalizeRange,
   normalizeStringDiff,
   targetRange,
+  transformPendingPoint,
+  transformPendingRange,
+  transformTextDiff,
   verifyDiffState,
 } from '../utils/diff-text';
 export {
@@ -201,14 +208,9 @@ export {
   EDITOR_TO_DOM_ROOT,
   EDITOR_TO_DOM_SCOPE_LISTENERS,
   EDITOR_TO_DOM_SCROLL,
-  EDITOR_TO_FORCE_RENDER,
   EDITOR_TO_KEY_TO_ELEMENT,
-  EDITOR_TO_PENDING_ACTION,
-  EDITOR_TO_PENDING_DIFFS,
   EDITOR_TO_PENDING_INSERTION_MARKS,
-  EDITOR_TO_PENDING_SELECTION,
   EDITOR_TO_PLACEHOLDER_ELEMENT,
-  EDITOR_TO_SCHEDULE_FLUSH,
   EDITOR_TO_USER_MARKS,
   EDITOR_TO_USER_SELECTION,
   EDITOR_TO_WINDOW,

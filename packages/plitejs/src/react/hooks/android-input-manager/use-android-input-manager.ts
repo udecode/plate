@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
-import { EDITOR_TO_SCHEDULE_FLUSH } from '../../../dom/internal';
 import type { EditableDOMRuntime } from '../../editable/editable-dom-runtime';
 import type { ReactRuntimeEditor } from '../../plugin/react-editor';
 import { useEditorContext } from '../use-editor-context';
@@ -18,6 +17,7 @@ type UseAndroidInputManagerOptions = Omit<
 export const useAndroidInputManagerForEditor = (
   editor: ReactRuntimeEditor,
   {
+    forceRender,
     inputController,
     onDOMSelectionChange,
     receivedUserInput,
@@ -30,18 +30,23 @@ export const useAndroidInputManagerForEditor = (
 ) => {
   const inputManager = useMemo(
     () =>
-      createAndroidInputManager({
-        editor,
-        inputController,
-        onDOMSelectionChange,
-        receivedUserInput,
-        rebuildLine,
-        runPaste,
-        scheduleOnDOMSelectionChange,
-        scheduleTask,
-      }),
+      enabled
+        ? createAndroidInputManager({
+            editor,
+            forceRender,
+            inputController,
+            onDOMSelectionChange,
+            receivedUserInput,
+            rebuildLine,
+            runPaste,
+            scheduleOnDOMSelectionChange,
+            scheduleTask,
+          })
+        : null,
     [
       editor,
+      enabled,
+      forceRender,
       inputController,
       onDOMSelectionChange,
       receivedUserInput,
@@ -53,23 +58,24 @@ export const useAndroidInputManagerForEditor = (
   );
 
   useIsomorphicLayoutEffect(() => {
-    if (!enabled) return undefined;
+    if (!inputManager) return undefined;
 
-    EDITOR_TO_SCHEDULE_FLUSH.set(editor, inputManager.scheduleFlush);
+    const stopCommits = editor.subscribeCommit(inputManager.handleCommit);
 
     return () => {
-      inputManager.prepareDOMTeardown();
-      if (EDITOR_TO_SCHEDULE_FLUSH.get(editor) === inputManager.scheduleFlush) {
-        EDITOR_TO_SCHEDULE_FLUSH.delete(editor);
+      try {
+        inputManager.prepareDOMTeardown();
+      } finally {
+        stopCommits();
       }
     };
-  }, [editor, enabled, inputManager]);
+  }, [editor, inputManager]);
 
   useEffect(() => {
-    if (enabled) inputManager.flush();
-  }, [enabled, inputManager]);
+    inputManager?.flush();
+  }, [inputManager]);
 
-  return enabled ? inputManager : null;
+  return inputManager;
 };
 
 export const useAndroidInputManager = (

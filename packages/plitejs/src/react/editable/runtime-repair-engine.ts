@@ -2,7 +2,6 @@ import { useCallback, useMemo, useReducer, useRef } from 'react';
 
 import { SelectionApi, type Selection } from '../..';
 import { getPlacementGeneration } from '../../core/view-carets';
-import { EDITOR_TO_FORCE_RENDER } from '../../dom/internal';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
@@ -77,16 +76,6 @@ export const useRuntimeRepairEngine = ({
       syncDOMSelectionToEditor,
     ]
   );
-
-  useIsomorphicLayoutEffect(() => {
-    EDITOR_TO_FORCE_RENDER.set(editor, forceRender);
-
-    return runtime.installDisposable('force-render', () => {
-      if (EDITOR_TO_FORCE_RENDER.get(editor) === forceRender) {
-        EDITOR_TO_FORCE_RENDER.delete(editor);
-      }
-    });
-  }, [editor, forceRender, runtime]);
 
   useIsomorphicLayoutEffect(() => {
     const focusEditor = pendingFocusEditorAfterRenderRef.current;

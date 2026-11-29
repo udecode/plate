@@ -49,7 +49,6 @@ import {
   void as editorVoid,
 } from '../../interfaces/editor';
 import { failInvariant } from '../../internal/fail-invariant';
-import type { TextDiff } from '../utils/diff-text';
 import {
   closestShadowAware,
   containsShadowAware,
@@ -87,8 +86,6 @@ import {
   EDITOR_TO_DOM_SCROLL,
   EDITOR_TO_KEY_TO_ELEMENT,
   EDITOR_TO_RUNTIME_ID_TO_KEY,
-  EDITOR_TO_PENDING_DIFFS,
-  EDITOR_TO_SCHEDULE_FLUSH,
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
   IS_NODE_MAP_DIRTY,
@@ -524,20 +521,6 @@ export interface DOMEditorClipboardInterface {
 }
 
 export interface DOMEditorInterface {
-  /**
-   * Android text-repair internal: return pending text diffs.
-   */
-  androidPendingDiffs: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: EditorType<V, TPlugins>
-  ) => TextDiff[] | undefined;
-
-  /**
-   * Android text-repair internal: flush pending diffs and end composition.
-   */
-  androidScheduleFlush: <V extends Value, TPlugins extends readonly unknown[]>(
-    editor: EditorType<V, TPlugins>
-  ) => void;
-
   /**
    * Blur the editor.
    */
@@ -1571,12 +1554,6 @@ const isTargetInsideVoid = <
 };
 
 const DOMEditorImpl: DOMEditorInterface = {
-  androidPendingDiffs: (editor) => EDITOR_TO_PENDING_DIFFS.get(editor),
-
-  androidScheduleFlush: (editor) => {
-    EDITOR_TO_SCHEDULE_FLUSH.get(editor)?.();
-  },
-
   blur: (editor) => {
     supersedeFocusRequest(editor);
     setEditorFocused(editor, false);
@@ -3449,11 +3426,6 @@ const rangeFor = (
 
 /** DOM translation, selection, focus, and clipboard operations for an editor. */
 export const DOMEditor: DOMEditorInterface = {
-  androidPendingDiffs: (editor) =>
-    DOMEditorImpl.androidPendingDiffs(reachView(editor)),
-  androidScheduleFlush: (editor) => {
-    DOMEditorImpl.androidScheduleFlush(reachView(editor));
-  },
   blur: (editor) => {
     DOMEditorImpl.blur(reachView(editor));
   },

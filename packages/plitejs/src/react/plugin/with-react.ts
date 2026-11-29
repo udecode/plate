@@ -19,11 +19,7 @@ import {
 } from '../../create-editor';
 import type { DOMEditorOptions, DOMPlugin, DOMPluginTypes } from '../../dom';
 import { dom } from '../../dom';
-import {
-  DOMEditor,
-  EDITOR_TO_PENDING_SELECTION,
-  findEditorDOMRootRuntime,
-} from '../../dom/internal';
+import { DOMEditor } from '../../dom/internal';
 import {
   type CheckedEditorOptions,
   EDITOR_OPTION_KEYS,
@@ -85,16 +81,6 @@ const createReactPlugin = <const TDOMPlugin extends DOMPlugin>(
   definePlugin('react', {
     api: ({ editor }) => createReactApi(editor),
     dependencies: [domPlugin, transfer()],
-    on: {
-      commit(context) {
-        if (
-          context.commit.changed.hasAny('text') &&
-          findEditorDOMRootRuntime(context.editor)?.isAndroidHost
-        ) {
-          EDITOR_TO_PENDING_SELECTION.delete(context.editor);
-        }
-      },
-    },
   });
 
 /** React plugin backed by one exact DOM dependency. */

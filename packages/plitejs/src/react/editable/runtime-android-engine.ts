@@ -23,10 +23,12 @@ export const usePublishedAndroidInputManager = ({
 };
 
 export const useRuntimeAndroidEngine = ({
+  forceRender,
   onDOMSelectionChange,
   runtime,
   scheduleOnDOMSelectionChange,
 }: {
+  forceRender?: () => void;
   onDOMSelectionChange: RuntimeSelectionChangeHandler;
   runtime: EditableDOMRuntime;
   scheduleOnDOMSelectionChange: RuntimeSelectionChangeHandler;
@@ -34,6 +36,7 @@ export const useRuntimeAndroidEngine = ({
   const rebuildLine = useRebuildLine(runtime.editor);
   const inputManager = useAndroidInputManager(
     {
+      forceRender,
       inputController: runtime.inputController,
       onDOMSelectionChange,
       rebuildLine,

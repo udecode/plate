@@ -26,7 +26,6 @@ import {
   next as editorNext,
 } from '../../interfaces/editor';
 import { readDocumentRootChildren } from '../../internal/root-location';
-import { EDITOR_TO_PENDING_DIFFS } from './weak-maps';
 
 export type StringDiff = {
   start: number;
@@ -356,9 +355,9 @@ const mapPointThroughChange = (
 export function transformPendingPoint(
   editor: EditorType,
   point: Point,
-  context: PendingDocumentChange
+  context: PendingDocumentChange,
+  pendingDiffs?: readonly TextDiff[]
 ): Point | null {
-  const pendingDiffs = EDITOR_TO_PENDING_DIFFS.get(editor);
   const textDiff = pendingDiffs?.find(({ path }) =>
     PathApi.equals(path, point.path)
   );
@@ -417,9 +416,15 @@ export function transformPendingPoint(
 export function transformPendingRange(
   editor: EditorType,
   range: Range,
-  context: PendingDocumentChange
+  context: PendingDocumentChange,
+  pendingDiffs?: readonly TextDiff[]
 ): Range | null {
-  const anchor = transformPendingPoint(editor, range.anchor, context);
+  const anchor = transformPendingPoint(
+    editor,
+    range.anchor,
+    context,
+    pendingDiffs
+  );
   if (!anchor) {
     return null;
   }
@@ -428,7 +433,12 @@ export function transformPendingRange(
     return { anchor, focus: anchor };
   }
 
-  const focus = transformPendingPoint(editor, range.focus, context);
+  const focus = transformPendingPoint(
+    editor,
+    range.focus,
+    context,
+    pendingDiffs
+  );
   if (!focus) {
     return null;
   }

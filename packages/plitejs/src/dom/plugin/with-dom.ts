@@ -3,24 +3,11 @@ import {
   type EditorCommit,
   type Plugin,
   type PluginApiFactoryContext,
-  type EditorTransactionChangeContext,
-  LocationApi,
   type Editor as EditorType,
 } from '../..';
 import { readMountedRootViewEditors } from '../../core/root-target';
 import {
-  type TextDiff,
-  transformPendingPoint,
-  transformPendingRange,
-  transformTextDiff,
-} from '../utils/diff-text';
-import {
   EDITOR_TO_KEY_TO_ELEMENT,
-  EDITOR_TO_PENDING_ACTION,
-  EDITOR_TO_PENDING_DIFFS,
-  EDITOR_TO_PENDING_INSERTION_MARKS,
-  EDITOR_TO_PENDING_SELECTION,
-  EDITOR_TO_SCHEDULE_FLUSH,
   EDITOR_TO_USER_MARKS,
   EDITOR_TO_USER_SELECTION,
   IS_NODE_MAP_DIRTY,
@@ -46,17 +33,14 @@ const clearUserSelectionRef = (editor: EditorType) => {
   EDITOR_TO_USER_SELECTION.delete(editor);
 };
 
+const clearUserMarks = (editor: EditorType) => {
+  EDITOR_TO_USER_MARKS.delete(editor);
+};
+
 const handleDOMCommit = (editor: EditorType, commit: EditorCommit) => {
   if (commit.changed.hasAny('marks')) {
-    EDITOR_TO_SCHEDULE_FLUSH.get(editor)?.();
-
-    if (
-      !EDITOR_TO_PENDING_INSERTION_MARKS.get(editor) &&
-      EDITOR_TO_PENDING_DIFFS.get(editor)?.length
-    ) {
-      EDITOR_TO_PENDING_INSERTION_MARKS.set(editor, null);
-    }
-    EDITOR_TO_USER_MARKS.delete(editor);
+    clearUserMarks(editor);
+    readMountedRootViewEditors(editor).forEach(clearUserMarks);
   }
 
   if (!commit.selectionChanged) return;
@@ -65,44 +49,7 @@ const handleDOMCommit = (editor: EditorType, commit: EditorCommit) => {
   readMountedRootViewEditors(editor).forEach(clearUserSelectionRef);
 };
 
-const handleDOMTransactionChange = (
-  editor: EditorType,
-  context: EditorTransactionChangeContext
-) => {
-  const transformPendingState = (runtimeEditor: EditorType) => {
-    const pendingDiffs = EDITOR_TO_PENDING_DIFFS.get(runtimeEditor);
-
-    if (pendingDiffs?.length) {
-      const transformed = pendingDiffs
-        .map((textDiff) => transformTextDiff(textDiff, context, runtimeEditor))
-        .filter(Boolean) as TextDiff[];
-
-      EDITOR_TO_PENDING_DIFFS.set(runtimeEditor, transformed);
-    }
-
-    const pendingSelection = EDITOR_TO_PENDING_SELECTION.get(runtimeEditor);
-    if (pendingSelection) {
-      EDITOR_TO_PENDING_SELECTION.set(
-        runtimeEditor,
-        transformPendingRange(runtimeEditor, pendingSelection, context)
-      );
-    }
-
-    const pendingAction = EDITOR_TO_PENDING_ACTION.get(runtimeEditor);
-    if (pendingAction?.at) {
-      const at = LocationApi.isPoint(pendingAction.at)
-        ? transformPendingPoint(runtimeEditor, pendingAction.at, context)
-        : transformPendingRange(runtimeEditor, pendingAction.at, context);
-
-      EDITOR_TO_PENDING_ACTION.set(
-        runtimeEditor,
-        at ? { ...pendingAction, at } : null
-      );
-    }
-  };
-
-  transformPendingState(editor);
-  readMountedRootViewEditors(editor).forEach(transformPendingState);
+const handleDOMTransactionChange = (editor: EditorType) => {
   IS_NODE_MAP_DIRTY.set(editor, true);
 };
 
@@ -197,7 +144,7 @@ export function dom(options: DOMEditorOptions = {}): DOMPlugin {
         handleDOMCommit(editor, commit);
       },
       transactionChange(context) {
-        handleDOMTransactionChange(context.editor, context);
+        handleDOMTransactionChange(context.editor);
       },
     },
   });

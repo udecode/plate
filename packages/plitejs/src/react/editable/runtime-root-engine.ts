@@ -241,12 +241,6 @@ export const useEditableRootRuntime = ({
     runtime,
   });
 
-  useRuntimeAndroidEngine({
-    onDOMSelectionChange,
-    runtime,
-    scheduleOnDOMSelectionChange,
-  });
-
   const { syncDOMSelectionToEditor } = useEditableSelectionReconciler({
     viewportBackedSelection,
     runtime,
@@ -302,6 +296,12 @@ export const useEditableRootRuntime = ({
     runtime,
     scrollSelectionIntoView,
     syncDOMSelectionToEditor,
+  });
+  useRuntimeAndroidEngine({
+    forceRender: repairRuntime.forceRender,
+    onDOMSelectionChange,
+    runtime,
+    scheduleOnDOMSelectionChange,
   });
   useDecorationDOMRepairBridge({
     requestEditableRepair: repairRuntime.requestEditableRepair,

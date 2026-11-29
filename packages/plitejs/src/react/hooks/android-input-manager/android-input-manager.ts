@@ -2,6 +2,7 @@ import type { DebouncedFunc } from 'lodash';
 import type { RefObject } from 'react';
 
 import {
+  type EditorCommit,
   LocationApi,
   type NodeKey,
   NodeApi,
@@ -12,6 +13,7 @@ import {
   RangeApi,
   TextApi,
 } from '../../..';
+import { getEditorCommitValue } from '../../../core/commit';
 import { hasNonWritableAt } from '../../../core/non-writable';
 import { subscribeEditorRefusals } from '../../../core/refusal';
 import { setShownSelectionAsView } from '../../../core/view-carets';
@@ -19,11 +21,7 @@ import { isDOMElement, isDOMSelection, isDOMText } from '../../../dom';
 import {
   applyStringDiff,
   type DOMPhaseScheduler,
-  EDITOR_TO_FORCE_RENDER,
-  EDITOR_TO_PENDING_ACTION,
-  EDITOR_TO_PENDING_DIFFS,
   EDITOR_TO_PENDING_INSERTION_MARKS,
-  EDITOR_TO_PENDING_SELECTION,
   EDITOR_TO_PLACEHOLDER_ELEMENT,
   EDITOR_TO_USER_MARKS,
   isDOMSyncMutation,
@@ -33,8 +31,13 @@ import {
   normalizePoint,
   normalizeRange,
   normalizeStringDiff,
+  type PendingDocumentChange,
   type StringDiff,
   targetRange,
+  type TextDiff,
+  transformPendingPoint,
+  transformPendingRange,
+  transformTextDiff,
   verifyDiffState,
 } from '../../../dom/internal';
 import type { OpenedInput } from '../../../dom/utils/weak-maps';
@@ -123,8 +126,17 @@ const typedTextNeedsInsertTextCommand = (
   );
 };
 
+type Action = {
+  at?: Point | Range;
+  deletes?: boolean;
+  rebuildsLine?: boolean;
+  run: () => void;
+  target: OpenedInput;
+};
+
 export type CreateAndroidInputManagerOptions = {
   editor: ReactRuntimeEditor;
+  forceRender?: () => void;
   inputController: EditableInputController;
   receivedUserInput: RefObject<boolean>;
   /** Remount a line whose DOM the browser changed out from under React. */
@@ -147,6 +159,7 @@ export type AndroidInputManager = {
   hasPendingChanges: () => boolean;
   isFlushing: () => boolean | 'action';
 
+  handleCommit: (commit: EditorCommit) => void;
   handleUserSelect: (range: Range | null) => void;
   handleDOMBeforeInput: (
     event: InputEvent,
@@ -160,6 +173,7 @@ export type AndroidInputManager = {
 
 export function createAndroidInputManager({
   editor,
+  forceRender,
   inputController,
   receivedUserInput,
   rebuildLine,
@@ -175,6 +189,9 @@ export function createAndroidInputManager({
   let cancelSelectionFlush: (() => void) | null = null;
 
   let idCounter = 0;
+  let pendingDiffs: TextDiff[] = [];
+  let pendingAction: Action | null = null;
+  let pendingSelection: Range | null = null;
   const diffTargets = new Map<number, OpenedInput>();
   let insertPositionHint: StringDiff | null | false = false;
 
@@ -188,12 +205,12 @@ export function createAndroidInputManager({
     });
 
   const applyPendingSelection = () => {
-    const pendingSelection = EDITOR_TO_PENDING_SELECTION.get(editor);
-    EDITOR_TO_PENDING_SELECTION.delete(editor);
+    const nextSelection = pendingSelection;
+    pendingSelection = null;
 
-    if (pendingSelection) {
+    if (nextSelection) {
       const selection = readRuntimeSelectionRange(editor);
-      const normalized = normalizeRange(editor, pendingSelection);
+      const normalized = normalizeRange(editor, nextSelection);
 
       if (
         normalized &&
@@ -205,8 +222,8 @@ export function createAndroidInputManager({
   };
 
   const performAction = () => {
-    const action = EDITOR_TO_PENDING_ACTION.get(editor);
-    EDITOR_TO_PENDING_ACTION.delete(editor);
+    const action = pendingAction;
+    pendingAction = null;
     if (!action) {
       return;
     }
@@ -264,7 +281,7 @@ export function createAndroidInputManager({
       (hasEdgeInReadOnlyInline(editor, at) || hasNonWritableAt(editor, at)) &&
       (refused || editor.read.children() === beforeChildren)
     ) {
-      EDITOR_TO_PENDING_SELECTION.delete(editor);
+      pendingSelection = null;
       scheduleOnDOMSelectionChange.cancel();
       onDOMSelectionChange.cancel();
 
@@ -347,7 +364,7 @@ export function createAndroidInputManager({
     let restoreSelection = true;
 
     while (true) {
-      const diff = EDITOR_TO_PENDING_DIFFS.get(editor)?.[0];
+      const diff = pendingDiffs[0];
       if (!diff) break;
       const pendingMarks = EDITOR_TO_PENDING_INSERTION_MARKS.get(editor);
 
@@ -381,24 +398,16 @@ export function createAndroidInputManager({
         isDuplicateRecentEchoText
       ) {
         inputController.state.recentTextInputRepairEcho = null;
-        EDITOR_TO_PENDING_DIFFS.set(
-          editor,
-          EDITOR_TO_PENDING_DIFFS.get(editor)?.filter(
-            ({ id }) => id !== diff.id
-          ) ?? []
-        );
+        pendingDiffs = pendingDiffs.filter(({ id }) => id !== diff.id);
+        diffTargets.delete(diff.id);
         continue;
       }
 
       const opened = diffTargets.get(diff.id);
 
       if (opened !== undefined && !inputTargetLive(editor, opened)) {
-        EDITOR_TO_PENDING_DIFFS.set(
-          editor,
-          EDITOR_TO_PENDING_DIFFS.get(editor)?.filter(
-            ({ id }) => id !== diff.id
-          ) ?? []
-        );
+        pendingDiffs = pendingDiffs.filter(({ id }) => id !== diff.id);
+        diffTargets.delete(diff.id);
         const lineKey = editorGetNodeKey(editor, diff.path.slice(0, -1));
 
         if (lineKey) rebuildLine?.(lineKey);
@@ -437,12 +446,8 @@ export function createAndroidInputManager({
 
       // Remove diff only after we have applied it to account for it when transforming
       // pending ranges.
-      EDITOR_TO_PENDING_DIFFS.set(
-        editor,
-        EDITOR_TO_PENDING_DIFFS.get(editor)?.filter(
-          ({ id }) => id !== diff.id
-        ) ?? []
-      );
+      pendingDiffs = pendingDiffs.filter(({ id }) => id !== diff.id);
+      diffTargets.delete(diff.id);
 
       const editRefused =
         (Boolean(diff.diff.text) || diff.diff.end > diff.diff.start) &&
@@ -450,9 +455,8 @@ export function createAndroidInputManager({
 
       if (editRefused) {
         if (diff.diff.text) {
-          EDITOR_TO_PENDING_ACTION.delete(editor);
+          pendingAction = null;
         }
-        const pendingSelection = EDITOR_TO_PENDING_SELECTION.get(editor);
         const keepsPendingCaret =
           !diff.diff.text &&
           !!pendingSelection &&
@@ -462,7 +466,7 @@ export function createAndroidInputManager({
 
         if (!keepsPendingCaret) {
           scheduleSelectionChange = false;
-          EDITOR_TO_PENDING_SELECTION.delete(editor);
+          pendingSelection = null;
           scheduleOnDOMSelectionChange.cancel();
           onDOMSelectionChange.cancel();
         }
@@ -472,13 +476,13 @@ export function createAndroidInputManager({
         if (lineKey) rebuildLine?.(lineKey);
       } else if (!verifyDiffState(editor, diff)) {
         scheduleSelectionChange = false;
-        EDITOR_TO_PENDING_ACTION.delete(editor);
+        pendingAction = null;
         EDITOR_TO_USER_MARKS.delete(editor);
         flushing = 'action';
 
         // Ensure we don't restore the pending user (dom) selection
         // since the document and dom state do not match.
-        EDITOR_TO_PENDING_SELECTION.delete(editor);
+        pendingSelection = null;
         scheduleOnDOMSelectionChange.cancel();
         onDOMSelectionChange.cancel();
         endNativeMoveHold(inputController);
@@ -490,7 +494,7 @@ export function createAndroidInputManager({
     const selection = restoreSelection ? selectionAnchor?.release() : null;
     if (
       selection &&
-      !EDITOR_TO_PENDING_SELECTION.get(editor) &&
+      !pendingSelection &&
       (!readRuntimeSelectionRange(editor) ||
         !RangeApi.equals(
           selection,
@@ -569,8 +573,6 @@ export function createAndroidInputManager({
     getSelectionChangeOrigin(inputController.state) === 'native-user';
 
   const storeDiff = (path: Path, diff: StringDiff, inputType?: string) => {
-    const pendingDiffs = EDITOR_TO_PENDING_DIFFS.get(editor) ?? [];
-    EDITOR_TO_PENDING_DIFFS.set(editor, pendingDiffs);
     if (pendingDiffs.length === 0) diffTargets.clear();
 
     const inputTarget = openInputTarget(editor);
@@ -771,7 +773,7 @@ export function createAndroidInputManager({
       insertPositionHint = false;
     }
 
-    EDITOR_TO_PENDING_SELECTION.delete(editor);
+    pendingSelection = null;
     scheduleOnDOMSelectionChange.cancel();
     onDOMSelectionChange.cancel();
     endNativeMoveHold(inputController);
@@ -780,13 +782,13 @@ export function createAndroidInputManager({
       flush();
     }
 
-    EDITOR_TO_PENDING_ACTION.set(editor, {
+    pendingAction = {
       at,
       deletes,
       rebuildsLine,
       run,
       target: openInputTarget(editor),
-    });
+    };
 
     // COMPAT: When deleting before a non-contenteditable element chrome only fires a beforeinput,
     // (no input) and doesn't perform any dom mutations. Without a flush timeout we would never flush
@@ -957,8 +959,7 @@ export function createAndroidInputManager({
         start: start.offset,
         end: end.offset,
       };
-      const pendingDiffs = EDITOR_TO_PENDING_DIFFS.get(editor);
-      const relevantPendingDiffs = pendingDiffs?.find((change) =>
+      const relevantPendingDiffs = pendingDiffs.find((change) =>
         PathApi.equals(change.path, path)
       );
       const diffs = relevantPendingDiffs
@@ -1142,9 +1143,6 @@ export function createAndroidInputManager({
         }
         return;
       }
-      case 'insertCompositionText':
-      case 'deleteCompositionText':
-      case 'insertFromComposition':
       case 'insertFromDrop':
       case 'insertFromPaste':
       case 'insertFromYank':
@@ -1351,16 +1349,83 @@ export function createAndroidInputManager({
     }
   };
 
-  const hasPendingAction = () => !!EDITOR_TO_PENDING_ACTION.get(editor);
+  const hasPendingAction = () => pendingAction !== null;
 
-  const hasPendingDiffs = () => !!EDITOR_TO_PENDING_DIFFS.get(editor)?.length;
+  const hasPendingDiffs = () => pendingDiffs.length > 0;
 
   const hasPendingChanges = () => hasPendingAction() || hasPendingDiffs();
 
   const isFlushing = () => flushing;
 
+  const handleCommit = (commit: EditorCommit) => {
+    const viewRoot = editor.read.view.root();
+
+    if (
+      !commit.changes.empty &&
+      (pendingDiffs.length > 0 ||
+        pendingSelection !== null ||
+        pendingAction?.at)
+    ) {
+      const changeContext: PendingDocumentChange = {
+        after: getEditorCommitValue(commit, 'after'),
+        before: getEditorCommitValue(commit, 'before'),
+        change: commit.changes,
+      };
+      const previousDiffs = pendingDiffs;
+
+      if (pendingDiffs.length > 0) {
+        pendingDiffs = pendingDiffs
+          .map((textDiff) => transformTextDiff(textDiff, changeContext, editor))
+          .filter((textDiff): textDiff is TextDiff => textDiff !== null);
+      }
+
+      if (pendingSelection) {
+        pendingSelection = transformPendingRange(
+          editor,
+          pendingSelection,
+          changeContext,
+          previousDiffs
+        );
+      }
+
+      if (pendingAction?.at) {
+        const at = LocationApi.isPoint(pendingAction.at)
+          ? transformPendingPoint(
+              editor,
+              pendingAction.at,
+              changeContext,
+              previousDiffs
+            )
+          : transformPendingRange(
+              editor,
+              pendingAction.at,
+              changeContext,
+              previousDiffs
+            );
+
+        pendingAction = at ? { ...pendingAction, at } : null;
+      }
+    }
+
+    if (!flushing && commit.changed.has('text', viewRoot)) {
+      pendingSelection = null;
+    }
+
+    if (commit.changed.has('marks', viewRoot)) {
+      scheduleFlush();
+
+      if (
+        !EDITOR_TO_PENDING_INSERTION_MARKS.get(editor) &&
+        pendingDiffs.length > 0
+      ) {
+        EDITOR_TO_PENDING_INSERTION_MARKS.set(editor, null);
+      }
+      EDITOR_TO_USER_MARKS.delete(editor);
+    }
+  };
+
   const handleUserSelect = (range: Range | null) => {
-    EDITOR_TO_PENDING_SELECTION.set(editor, range);
+    pendingSelection = range;
 
     cancelSelectionFlush?.();
     cancelSelectionFlush = null;
@@ -1399,7 +1464,6 @@ export function createAndroidInputManager({
 
   const handleInput = (target?: DOMInputRepairTarget | null) => {
     if (target?.insert) {
-      const pendingDiffs = EDITOR_TO_PENDING_DIFFS.get(editor) ?? [];
       const pendingDiff = pendingDiffs.findLast(
         (candidate) =>
           PathApi.equals(candidate.path, target.path) &&
@@ -1410,8 +1474,9 @@ export function createAndroidInputManager({
       if (pendingDiff && pendingDiffs.length === 1) {
         // The verified root receipt owns this insert. A stored insert diff is
         // paired only with the no-op caret action scheduled above.
-        EDITOR_TO_PENDING_DIFFS.set(editor, []);
-        EDITOR_TO_PENDING_ACTION.delete(editor);
+        pendingDiffs = [];
+        diffTargets.clear();
+        pendingAction = null;
         insertPositionHint = false;
         updatePlaceholderVisibility();
 
@@ -1497,7 +1562,7 @@ export function createAndroidInputManager({
     ) {
       // Cause a re-render to restore the dom state if we encounter tracked mutations without
       // a corresponding pending action.
-      EDITOR_TO_FORCE_RENDER.get(editor)?.();
+      forceRender?.();
     }
   };
 
@@ -1512,6 +1577,7 @@ export function createAndroidInputManager({
 
     isFlushing,
 
+    handleCommit,
     handleUserSelect,
     handleDOMBeforeInput,
     handleKeyDown,
