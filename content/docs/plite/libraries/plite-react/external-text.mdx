@@ -17,23 +17,27 @@ and cannot paint individual decoration ranges inside its input.
 
 ## Supported model
 
-The block's compiled schema must permit exactly one direct Text:
+The block's compiled schema must be a non-void, non-inline, non-atomic text-only block with `min: 1`:
 
 ```ts
 import { defineEditorSchema, schema } from "plitejs";
 
 const sourceSchema = defineEditorSchema("sourceSchema", {
   elements: {
-    source: { content: schema.content.text({ min: 1, max: 1 }) },
+    source: { content: schema.content.text({ min: 1 }) },
   },
   root: schema.content.type("source"),
 });
 ```
 
-The live block must also contain one Text and must not be inline, void, or
-atomic. Newlines stay in that Text. Whole-Text properties survive offset edits;
-rich children and partial marks use native Plite rendering instead. The slot
-rejects unsupported content before mounting an adapter.
+Newlines stay in the block's Text. Whole-Text properties survive offset edits.
+The adapter mounts whenever the live block holds one plain Text outside
+Suggesting mode and has no pending authored changes (or in authored previews,
+where it mounts read-only). When the live block holds multiple Text leaves,
+partial marks, or pending authored changes, or when the view enters Suggesting
+mode, `slots.externalText` falls back to native Plite rendering through
+`fallback` and remounts the adapter once the block returns to a single plain
+Text. Invalid block schemas fail before mounting an adapter.
 
 ## Render slot
 
@@ -45,7 +49,11 @@ stable across renders.
   renderElement={({ attributes, element, slots }) =>
     element.type === "source" ? (
       <pre {...attributes}>
-        {slots.externalText({ adapter, ariaLabel: "Source text" })}
+        {slots.externalText({
+          adapter,
+          ariaLabel: "Source text",
+          fallback: (children) => <code>{children}</code>,
+        })}
       </pre>
     ) : (
       <p {...attributes}>{slots.children()}</p>
@@ -56,7 +64,8 @@ stable across renders.
 
 Choose exactly one projection per element. In the external branch, do not read
 `children` or call `slots.children()`. Plite mounts a labelled, noneditable host
-with no hidden duplicate of the canonical text.
+with no hidden duplicate of the canonical text, and passes live native children
+into `fallback` only when the block falls back.
 
 `ariaLabel` is required and nonempty. The adapter labels its actual input from
 the host. An adapter's `TConfig` determines the `config` option's type; config
@@ -72,6 +81,7 @@ DOM and returns an `ExternalTextView<TConfig>`:
 | `update({ changes, state })` | Apply exact patches and the supplied canonical state without dispatching another edit. |
 | `focus()` | Install the delivered `state.selection`, then focus the local input. |
 | `offsetAt?({ edge, x })` | Optional. Return the offset nearest client `x` on the first (`'start'`) or last (`'end'`) visual line, or `null`. Plite asks before ArrowUp or ArrowDown enters the view, then writes the selection itself. Read layout only: never dispatch, change text or selection, focus, scroll, or run deferred layout work. Without it, the caret enters at the first or last offset. |
+| `scrollIntoView?(selection)` | Optional. Scroll the adapter's internal scroller so `{ anchor, focus }` is visible and return the revealed range's viewport `DOMRect` (or `null` / `void`). Plite owns outer ancestor scrolling and applies `scrollMargin` and `scrollMode` for `editor.api.dom.scrollIntoView`. |
 | `destroy()` | Release every local listener and resource and remove the adapter's DOM. |
 
 `state` contains `text`, `version`, `selection`, `readOnly`, `decorations`, and
@@ -111,11 +121,15 @@ invalid, and read-only edits without changing the document.
 | `history("undo" \| "redo")` | Use the installed Plite history plugin. Returns `false` when no history action applies. |
 | `yieldKey(event)` | Offer a keydown the view declined to the `EditorContent`'s `onKeyDown`. Call it from the view's own keydown listener, after every local handler passed on the key. Plite drops the key when something prevents its default or stops its propagation before the editor root. It refuses keys a text input uses natively: composing and modifier keys, typing, Enter without Ctrl or Meta, Tab, navigation and deletion keys, select-all, clipboard, undo and redo, and on Apple hosts Control with a letter, the quote key or Enter. It also refuses every key while the editor or the element is read-only, during an authored preview, or while any part of the selection is outside this Text. |
 
-Versioned actions return `{ status: "applied" | "stale" | "read-only" }`.
-`dispatch` returns `stale` when the editor refuses the edit, such as one
-Suggesting cannot record, and resets the view to `state.text` before it returns.
-Adapters disable independent undo stacks and never dispatch from `mount`,
-`update`, `focus`, or `destroy` callbacks.
+`dispatch`, `select`, `navigateOut`, and `deleteOut` return `void`. Plite owns
+canonical rollback: when a mutating action (`dispatch` or `deleteOut`) or a
+read-only `composition("start")` is stale, read-only, or refused, or when the
+block turns read-only during composition, Plite synchronously calls
+`view.update({ changes: null, state })` before returning (except for non-reentrant
+calls from `offsetAt` or another lifecycle callback). Adapters do not perform
+their own fallback reset, disable independent undo stacks, and never dispatch
+from `mount`, `update`, `focus`, `offsetAt`, `scrollIntoView`, or `destroy`
+callbacks.
 
 When the view held focus as a yielded key arrived, focus follows the selection
 once React commits the handler's change, so after a shortcut that moves the

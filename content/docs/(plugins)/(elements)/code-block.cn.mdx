@@ -86,7 +86,7 @@ Word 导出使用 `docx-export.tsx` 中自己的样式表为代码着色，它�
 
 ## 大型代码块
 
-`CodeBlockKit` 将代码保留在原生编辑器 DOM 中。当单个代码块的文本或语法标记使 DOM 变得昂贵时，请显式使用 `CodeBlockCodeMirrorElement`。Plate 仍然拥有规范文本、选择、历史记录、装饰和协作状态；CodeMirror 只拥有代码块挂载后的 DOM 和输入界面。当 view 处于建议模式或代码块持有待处理建议时，`CodeBlockCodeMirrorElement` 会切回原生渲染以显示并编辑建议标记，待建议决定后再切回 CodeMirror。
+`CodeBlockKit` 将代码保留在原生编辑器 DOM 中。当单个代码块的文本或语法标记使 DOM 变得昂贵时，请显式使用 `CodeBlockCodeMirrorElement`。Plate 仍然拥有规范文本、选择、历史记录、装饰和协作状态；CodeMirror 只拥有代码块挂载后的 DOM 和输入界面。`slots.externalText` 会在建议模式或存在待处理建议时自动通过 `fallback` 切回原生渲染，在建议预览中保持只读 CodeMirror，并在 `PlateStatic` 中复用同一 `fallback` 输出。
 
 ### 原生 Plate DOM
 
@@ -105,7 +105,7 @@ Word 导出使用 `docx-export.tsx` 中自己的样式表为代码着色，它�
 `config: { language }`。此可选入口需要 `@codemirror/language`、
 `@codemirror/state` 和 `@codemirror/view`。
 
-`extensions` 配置主题、搜索与编辑命令；`loadLanguage(language)` 返回语言扩展或
+`extensions` 配置主题、自动换行（`EditorView.lineWrapping`，支持按视觉行上下移动和列对齐进入）、搜索与编辑命令；`FindKit`（`FindBar`）和 `editor.api.dom.scrollIntoView` 也会将匹配滚动到粘性工具栏下方。`loadLanguage(language)` 返回语言扩展或
 对应的 Promise。配置变更和卸载会使过期加载失效。不要启用 CodeMirror 历史扩展，
 撤销与重做由编辑器共享历史管理。组件中的 Tab 使用两个空格缩进行，Enter 根据语法缩进。
 

@@ -494,9 +494,10 @@ equality. Resolved element content exposes `allowedElementTypes`, `allowsText`,
 `allowsUnknownElements`, cardinality, and its canonical default.
 
 Those compiled content facts also guard React projections. For example,
-`slots.externalText` accepts only a non-void block whose resolved content and
-live value contain exactly one direct Text. The renderer cannot opt an invalid
-schema into that runtime.
+`slots.externalText` accepts only a non-void, text-only block whose resolved
+content has `min: 1`, and falls back to native rendering through `fallback`
+when the live block holds multiple Text leaves or authored suggestions. The
+renderer cannot opt an invalid schema into that runtime.
 
 Use `schema.handle.element(...)` and `schema.handle.property(...)` when the
 schema is known. The raw property query is for property keys discovered at

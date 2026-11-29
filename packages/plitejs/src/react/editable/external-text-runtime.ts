@@ -168,10 +168,19 @@ const isNativeTextKey = (event: KeyboardEvent, appleHost: boolean) => {
   if (/^[a-z]$/i.test(key)) return COMMAND_KEYS.has(key.toLowerCase());
   return COMMAND_CODES.has(code);
 };
-const IGNORED_REGISTRATION = Object.freeze({
-  destroy: () => undefined,
-  update: () => undefined,
-});
+const addClaim = (map: Map<NodeKey, Set<symbol>>, key: NodeKey) => {
+  const token = Symbol('external-text-claim');
+  const set = map.get(key);
+  if (set) set.add(token);
+  else map.set(key, new Set([token]));
+
+  return () => {
+    const current = map.get(key);
+    if (!current) return;
+    current.delete(token);
+    if (current.size === 0) map.delete(key);
+  };
+};
 const sameSelection = (
   a: ExternalTextSelectionState | null,
   b: ExternalTextSelectionState | null
@@ -243,11 +252,11 @@ const normalizeChanges = (
 export class ExternalTextRuntime {
   private readonly entries = new Map<NodeKey, Entry>();
   private readonly byText = new Map<NodeKey, Entry>();
-  private projectionSnapshot: {
-    root: Element;
-    projections: Map<string, HTMLElement[]>;
-    native: Set<string>;
-  } | null = null;
+  private readonly detachedVersions = new Map<NodeKey, number>();
+  private readonly externalElementClaims = new Map<NodeKey, Set<symbol>>();
+  private readonly externalFallbackClaims = new Map<NodeKey, Set<symbol>>();
+  private readonly externalTextClaims = new Map<NodeKey, Set<symbol>>();
+  private readonly nativeClaims = new Map<NodeKey, Set<symbol>>();
   private decorations: PliteDecorationStore | null = null;
   private focused: Entry | null = null;
   private tabbingBackward: Entry | null = null;
@@ -280,12 +289,43 @@ export class ExternalTextRuntime {
     return { ...this.counters, viewCount: this.entries.size };
   }
 
-  invalidateProjections() {
-    this.projectionSnapshot = null;
+  detachedVersion(elementKey: NodeKey) {
+    return this.detachedVersions.get(elementKey) ?? 0;
+  }
+
+  claimExternalProjection(elementKey: NodeKey, textKey: NodeKey) {
+    const releaseElement = addClaim(this.externalElementClaims, elementKey);
+    const releaseText = addClaim(this.externalTextClaims, textKey);
+
+    return () => {
+      releaseElement();
+      releaseText();
+    };
+  }
+
+  claimExternalFallback(nodeKeys: readonly NodeKey[]) {
+    const releases = nodeKeys.map((nodeKey) =>
+      addClaim(this.externalFallbackClaims, nodeKey)
+    );
+
+    return () => {
+      releases.forEach((release) => release());
+    };
+  }
+
+  claimNativeProjection(nodeKey: NodeKey) {
+    return addClaim(this.nativeClaims, nodeKey);
   }
 
   assertNativeProjection(nodeKey: NodeKey) {
-    if (this.retains(nodeKey)) failTextProjectionConflict();
+    if (
+      this.retains(nodeKey) ||
+      (this.externalTextClaims.get(nodeKey)?.size ?? 0) > 0 ||
+      ((this.externalFallbackClaims.get(nodeKey)?.size ?? 0) > 0 &&
+        (this.nativeClaims.get(nodeKey)?.size ?? 0) > 1)
+    ) {
+      failTextProjectionConflict();
+    }
   }
 
   register<TConfig>({
@@ -310,34 +350,9 @@ export class ExternalTextRuntime {
     }
     const root = host.closest('[data-editor="true"]');
     if (!root) failTextProjectionConflict();
-    if (!this.projectionSnapshot || this.projectionSnapshot.root !== root) {
-      const projections = new Map<string, HTMLElement[]>();
-      const native = new Set<string>();
-      for (const projection of root.querySelectorAll<HTMLElement>(
-        '[data-editor-external-text-path]'
-      )) {
-        this.counters.validationVisits += 1;
-        const path = projection.dataset.editorExternalTextPath ?? '';
-        const siblings = projections.get(path);
-        if (siblings) siblings.push(projection);
-        else projections.set(path, [projection]);
-      }
-      for (const text of root.querySelectorAll<HTMLElement>(
-        '[data-editor-node="text"][data-editor-node-key]'
-      )) {
-        this.counters.validationVisits += 1;
-        native.add(text.dataset.editorNodeKey ?? '');
-      }
-      this.projectionSnapshot = { root, projections, native };
-    }
-    const projections =
-      this.projectionSnapshot.projections.get(binding.path.join(',')) ?? [];
-    const nativeText = this.projectionSnapshot.native.has(binding.textKey);
-
-    if (projections.length > 1 && projections[0] !== host) {
-      return IGNORED_REGISTRATION;
-    }
-    if (projections.length !== 1 || nativeText) {
+    const externalCount = this.externalElementClaims.get(elementKey)?.size ?? 0;
+    const nativeCount = this.nativeClaims.get(binding.textKey)?.size ?? 0;
+    if (externalCount > 1 || nativeCount > 0) {
       failTextProjectionConflict();
     }
     const entry: Entry = {
@@ -514,16 +529,24 @@ export class ExternalTextRuntime {
       try {
         binding = readExternalTextBinding(editor, entry.elementKey);
       } catch {
-        this.remove(entry);
+        this.detach(entry);
         continue;
       }
       if (!binding) {
-        this.remove(entry);
+        this.detach(entry);
         continue;
       }
-      let changes = projection.changes.get(binding.textKey) ?? EMPTY;
+      const alreadySynced =
+        !entry.origin && entry.sourceVersion === binding.snapshot.version;
+      const snapshotAhead =
+        !entry.origin && binding.snapshot.version !== commit.version;
+      let changes = alreadySynced
+        ? EMPTY
+        : (projection.changes.get(binding.textKey) ?? EMPTY);
       const structural =
-        projection.changes.get(binding.textKey) === null ||
+        (!alreadySynced &&
+          (snapshotAhead ||
+            projection.changes.get(binding.textKey) === null)) ||
         binding.textKey !== entry.textKey;
       if (binding.textKey !== entry.textKey) {
         this.byText.delete(entry.textKey);
@@ -567,7 +590,7 @@ export class ExternalTextRuntime {
             entry.elementKey
           );
         } catch {
-          this.remove(entry);
+          this.detach(entry);
           continue;
         }
         // A source can publish its mapped bucket before the commit fence delivers text.
@@ -638,9 +661,14 @@ export class ExternalTextRuntime {
     if (this.entries.size === 0) return null;
     const viewRoot = toInternalRoot(this.runtime.editor.read.view.root());
     if (
-      (PointApi.isPoint(target) && toInternalRoot(target.root) !== viewRoot) ||
+      (PointApi.isPoint(target) &&
+        target.root !== undefined &&
+        toInternalRoot(target.root) !== viewRoot) ||
       (RangeApi.isRange(target) &&
-        toInternalRoot(SelectionApi.root(target)) !== viewRoot)
+        ((target.anchor.root !== undefined &&
+          toInternalRoot(target.anchor.root) !== viewRoot) ||
+          (target.focus.root !== undefined &&
+            toInternalRoot(target.focus.root) !== viewRoot)))
     ) {
       return null;
     }
@@ -654,8 +682,7 @@ export class ExternalTextRuntime {
       ? findEntry(target)
       : PointApi.isPoint(target)
         ? findEntry(target.path)
-        : (findEntry(RangeApi.start(target).path) ??
-          findEntry(target.focus.path));
+        : (findEntry(target.focus.path) ?? findEntry(target.anchor.path));
     if (!entry?.active || entry.invalid || !entry.view) return null;
     if (entry.sourceVersion !== snapshot.version) this.refresh(entry);
     if (!entry.active || entry.invalid || !entry.view) return null;
@@ -679,14 +706,18 @@ export class ExternalTextRuntime {
       const offset = clamp(target.offset);
       selection = { anchor: offset, focus: offset };
     } else {
+      const normalizedTarget: Range = {
+        anchor: { offset: target.anchor.offset, path: target.anchor.path },
+        focus: { offset: target.focus.offset, path: target.focus.path },
+      };
       const local: Range = {
         anchor: { path: binding.textPath, offset: 0 },
         focus: { path: binding.textPath, offset: max },
       };
-      const clipped = RangeApi.intersection(target, local);
+      const clipped = RangeApi.intersection(normalizedTarget, local);
       if (!clipped) return null;
       const [start, end] = RangeApi.edges(clipped);
-      const backward = RangeApi.isBackward(target);
+      const backward = RangeApi.isBackward(normalizedTarget);
       selection = {
         anchor: clamp(backward ? end.offset : start.offset),
         focus: clamp(backward ? start.offset : end.offset),
@@ -756,7 +787,6 @@ export class ExternalTextRuntime {
   }
 
   destroy() {
-    this.invalidateProjections();
     this.clearBackwardExit();
     for (const entry of [...this.entries.values()]) this.remove(entry);
   }
@@ -776,7 +806,11 @@ export class ExternalTextRuntime {
       ) {
         return;
       }
-      this.runtime.focusTarget();
+      const owner = getEditorRuntimeOwner(this.runtime.editor);
+      const targetRoot = readRuntimeSelection(owner)
+        ? getEditorSelectionRoot(this.runtime.editor)
+        : toInternalRoot(this.runtime.editor.read.view.root());
+      this.runtime.resolveRootRuntime(targetRoot)?.focusTarget();
     });
   }
 
@@ -1013,11 +1047,11 @@ export class ExternalTextRuntime {
     try {
       binding = readExternalTextBinding(this.runtime.editor, entry.elementKey);
     } catch {
-      this.remove(entry);
+      this.detach(entry);
       return;
     }
     if (!binding) {
-      this.remove(entry);
+      this.detach(entry);
       return;
     }
     const state = this.readState(entry, binding);
@@ -1108,8 +1142,20 @@ export class ExternalTextRuntime {
     }
   }
 
+  private detach(entry: Entry) {
+    const { host } = entry;
+    const hadFocus = entry.active && holdsFocusIn(host);
+    this.detachedVersions.set(
+      entry.elementKey,
+      (this.detachedVersions.get(entry.elementKey) ?? 0) + 1
+    );
+    this.remove(entry);
+    if (hadFocus) {
+      this.handOffFocusAfterUnmount(host);
+    }
+  }
+
   private remove(entry: Entry) {
-    this.invalidateProjections();
     if (!entry.active) return;
     entry.active = false;
     this.entries.delete(entry.elementKey);
@@ -1192,7 +1238,7 @@ export class ExternalTextRuntime {
     try {
       binding = readExternalTextBinding(this.runtime.editor, entry.elementKey);
     } catch {
-      this.remove(entry);
+      this.detach(entry);
       this.stale(entry);
       return false;
     }

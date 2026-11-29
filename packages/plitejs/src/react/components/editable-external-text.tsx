@@ -26,8 +26,10 @@ import type { ReactRuntimeEditor } from '../plugin/react-editor';
 
 type EditableExternalTextProjection = Readonly<{
   childKeys: readonly NodeKey[] | null;
+  detachedVersion: number;
   eligible: boolean;
   path: Path | null;
+  textKey: NodeKey | null;
 }>;
 
 const sameNodeKeys = (
@@ -44,23 +46,38 @@ const sameProjection = (
   a: EditableExternalTextProjection,
   b: EditableExternalTextProjection
 ) =>
+  a.detachedVersion === b.detachedVersion &&
   a.eligible === b.eligible &&
+  a.textKey === b.textKey &&
   (a.path === b.path ||
     (!!a.path && !!b.path && PathApi.equals(a.path, b.path))) &&
   sameNodeKeys(a.childKeys, b.childKeys);
 
 const readProjection = (
   editor: ReactRuntimeEditor,
-  elementKey: NodeKey
+  elementKey: NodeKey,
+  detachedVersion: number
 ): EditableExternalTextProjection => {
   const snapshot = getSnapshot(editor);
   const path = snapshot.index.pathOf(elementKey);
   if (!path) {
-    return { childKeys: null, eligible: false, path: null };
+    return {
+      childKeys: null,
+      detachedVersion,
+      eligible: false,
+      path: null,
+      textKey: null,
+    };
   }
   const element = editor.read.nodes.get(path)?.[0];
   if (!NodeApi.isElement(element)) {
-    return { childKeys: null, eligible: false, path: null };
+    return {
+      childKeys: null,
+      detachedVersion,
+      eligible: false,
+      path: null,
+      textKey: null,
+    };
   }
 
   let eligible =
@@ -78,7 +95,13 @@ const readProjection = (
   }
 
   if (eligible) {
-    return { childKeys: null, eligible: true, path };
+    return {
+      childKeys: null,
+      detachedVersion,
+      eligible: true,
+      path,
+      textKey: snapshot.index.keyAt([...path, 0]) ?? null,
+    };
   }
 
   const childKeys: NodeKey[] = [];
@@ -86,7 +109,7 @@ const readProjection = (
     const childKey = snapshot.index.keyAt([...path, index]);
     if (childKey) childKeys.push(childKey);
   }
-  return { childKeys, eligible: false, path };
+  return { childKeys, detachedVersion, eligible: false, path, textKey: null };
 };
 
 /** The stable noneditable host owns no canonical Text DOM and unmounts cleanly on fallback. */
@@ -96,15 +119,20 @@ const EditableExternalTextHost = <TConfig,>({
   config,
   elementKey,
   elementPath,
+  remountVersion,
+  textKey,
 }: {
   adapter: ExternalTextAdapter<TConfig>;
   ariaLabel: string;
   config: TConfig;
   elementKey: NodeKey;
   elementPath: Path;
+  remountVersion: number;
+  textKey: NodeKey | null;
 }) => {
   const runtime = useEditableDOMRuntime();
   const host = useRef<HTMLSpanElement>(null);
+  const releaseClaimRef = useRef<(() => void) | null>(null);
   const registration = useRef<{
     destroy: () => void;
     update: (config: TConfig) => void;
@@ -112,8 +140,33 @@ const EditableExternalTextHost = <TConfig,>({
 
   useClaimEditableDOMCommit();
   useInsertionEffect(() => {
-    runtime?.externalText.invalidateProjections();
-  });
+    if (!runtime || !textKey) return undefined;
+    releaseClaimRef.current?.();
+    releaseClaimRef.current = runtime.externalText.claimExternalProjection(
+      elementKey,
+      textKey
+    );
+
+    return () => {
+      releaseClaimRef.current?.();
+      releaseClaimRef.current = null;
+    };
+  }, [elementKey, runtime, textKey]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!runtime || !textKey) return undefined;
+    if (!releaseClaimRef.current) {
+      releaseClaimRef.current = runtime.externalText.claimExternalProjection(
+        elementKey,
+        textKey
+      );
+    }
+
+    return () => {
+      releaseClaimRef.current?.();
+      releaseClaimRef.current = null;
+    };
+  }, [elementKey, runtime, textKey]);
 
   useIsomorphicLayoutEffect(() => {
     const hostElement = host.current;
@@ -138,8 +191,8 @@ const EditableExternalTextHost = <TConfig,>({
         runtime.externalText.handOffFocusAfterUnmount(hostElement);
       }
     };
-    // Config updates share the mounted view; only its adapter or owner replaces it.
-  }, [adapter, elementKey, runtime]);
+    // Config updates share the mounted view; only its adapter, owner, or detached remount replaces it.
+  }, [adapter, elementKey, remountVersion, runtime]);
   useIsomorphicLayoutEffect(() => {
     registration.current?.update(config);
   });
@@ -174,6 +227,7 @@ export const EditableExternalText = <TConfig,>({
   renderFallbackChildren: (childKeys: readonly NodeKey[]) => ReactNode;
 }) => {
   const editor = useEditorContext();
+  const runtime = useEditableDOMRuntime();
   const hasAuthored = hasAuthoredRuntime(editor);
   const dependsOn = useMemo(
     () =>
@@ -184,12 +238,32 @@ export const EditableExternalText = <TConfig,>({
   );
   const projection = useEditorSelector(
     (current) =>
-      readProjection(current as unknown as ReactRuntimeEditor, elementKey),
+      readProjection(
+        current as unknown as ReactRuntimeEditor,
+        elementKey,
+        runtime?.externalText.detachedVersion(elementKey) ?? 0
+      ),
     {
       dependsOn,
       equalityFn: sameProjection,
     }
   );
+
+  const fallbackChildKeys =
+    projection.path && !projection.eligible ? projection.childKeys : null;
+
+  useIsomorphicLayoutEffect(() => {
+    if (!runtime || !fallbackChildKeys || fallbackChildKeys.length === 0) {
+      return undefined;
+    }
+    const release =
+      runtime.externalText.claimExternalFallback(fallbackChildKeys);
+    for (const childKey of fallbackChildKeys) {
+      runtime.externalText.assertNativeProjection(childKey);
+    }
+
+    return release;
+  }, [fallbackChildKeys, runtime]);
 
   if (!projection.path) return null;
 
@@ -201,6 +275,8 @@ export const EditableExternalText = <TConfig,>({
         config={config}
         elementKey={elementKey}
         elementPath={projection.path}
+        remountVersion={projection.detachedVersion}
+        textKey={projection.textKey}
       />
     );
   }

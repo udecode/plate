@@ -893,12 +893,14 @@ const usePliteNodeRefBinding = (
   nodeKey: NodeKey | null,
   options: {
     editorNode?: Descendant | null;
+    skipNativeClaim?: boolean;
   } = {}
 ) => {
   const editableRuntime = useContext(EditableDOMRuntimeContext);
   const nodeRef = useRef<Node | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const providedEditorNode = options.editorNode ?? null;
+  const skipNativeClaim = options.skipNativeClaim ?? false;
 
   const cleanupBinding = useCallback(() => {
     cleanupRef.current?.();
@@ -925,15 +927,32 @@ const usePliteNodeRefBinding = (
       });
       if (!detachNode) return;
 
+      const releaseNativeClaim =
+        !skipNativeClaim &&
+        isDOMHTMLElement(nextNode) &&
+        nextNode.getAttribute('data-editor-node') === 'text'
+          ? editableRuntime?.externalText.claimNativeProjection(nodeKey)
+          : undefined;
       editableRuntime?.renderContract.noteBind(nodeKey);
       cleanupRef.current = () => {
+        releaseNativeClaim?.();
         editableRuntime?.restorePrunedLineBeforeUnbind();
         detachNode();
         editableRuntime?.renderContract.noteBind(nodeKey);
       };
+      if (releaseNativeClaim) {
+        editableRuntime?.externalText.assertNativeProjection(nodeKey);
+      }
       editableRuntime?.requestSelectionExportAfterDOMCommit();
     },
-    [cleanupBinding, editableRuntime, editor, providedEditorNode, nodeKey]
+    [
+      cleanupBinding,
+      editableRuntime,
+      editor,
+      providedEditorNode,
+      nodeKey,
+      skipNativeClaim,
+    ]
   );
 
   useIsomorphicLayoutEffect(() => {
@@ -980,12 +999,14 @@ export const usePliteNodeRef = (
   nodeKey: NodeKey | null,
   options: {
     editorNode?: Descendant | null;
+    skipNativeClaim?: boolean;
   } = {}
 ) => {
   const editor = useContext(EditorContext);
 
   return usePliteNodeRefBinding(editor, nodeKey, {
     editorNode: options.editorNode,
+    skipNativeClaim: options.skipNativeClaim,
   });
 };
 

@@ -493,6 +493,20 @@ const readEdgeLineOffset = (
   };
 };
 
+const SERIALIZED_DECORATION_STYLES = new WeakMap<object, string>();
+
+const serializeDecorationStyle = (ownerDocument: Document, style: object) => {
+  const cached = SERIALIZED_DECORATION_STYLES.get(style);
+  if (cached !== undefined) return cached;
+  const element = ownerDocument.createElement('span');
+
+  Object.assign(element.style, style);
+  const { cssText } = element.style;
+  SERIALIZED_DECORATION_STYLES.set(style, cssText);
+
+  return cssText;
+};
+
 const decorationAttributes = (
   ownerDocument: Document,
   decoration: ExternalTextDecoration
@@ -504,10 +518,8 @@ const decorationAttributes = (
     if (value !== undefined) attributes[name] = String(value);
   }
   if (style) {
-    const element = ownerDocument.createElement('span');
-
-    Object.assign(element.style, style);
-    if (element.style.cssText) attributes.style = element.style.cssText;
+    const cssText = serializeDecorationStyle(ownerDocument, style);
+    if (cssText) attributes.style = cssText;
   }
 
   return {
@@ -1119,6 +1131,48 @@ export function createCodeMirrorAdapter({
               ? startCoords
               : (view.coordsAtPos(to, -1) ?? startCoords);
 
+          const scrollerVisibleTop = scrollerRect.top + scroller.clientTop;
+          const scrollerVisibleBottom =
+            scrollerVisibleTop + scroller.clientHeight;
+          const scrollerVisibleLeft = scrollerRect.left + scroller.clientLeft;
+          const scrollerVisibleRight =
+            scrollerVisibleLeft + scroller.clientWidth;
+
+          if (
+            startCoords &&
+            endCoords &&
+            scroller.scrollHeight > scroller.clientHeight + 1
+          ) {
+            const topEdge = Math.min(startCoords.top, endCoords.top);
+            const bottomEdge = Math.max(startCoords.bottom, endCoords.bottom);
+            const matchHeight = Math.max(1, bottomEdge - topEdge);
+            const focusCoords = focus >= anchor ? endCoords : startCoords;
+            const targetTop =
+              matchHeight > scroller.clientHeight ? focusCoords.top : topEdge;
+            const targetBottom =
+              matchHeight > scroller.clientHeight
+                ? focusCoords.bottom
+                : bottomEdge;
+            const targetHeight = Math.max(1, targetBottom - targetTop);
+
+            if (
+              targetTop < scrollerVisibleTop ||
+              targetBottom > scrollerVisibleBottom
+            ) {
+              scroller.scrollTop = Math.max(
+                0,
+                scroller.scrollTop +
+                  (targetTop - scrollerVisibleTop) -
+                  Math.max(0, (scroller.clientHeight - targetHeight) / 2)
+              );
+              startCoords = view.coordsAtPos(from, 1);
+              endCoords =
+                to === from
+                  ? startCoords
+                  : (view.coordsAtPos(to, -1) ?? startCoords);
+            }
+          }
+
           if (
             startCoords &&
             endCoords &&
@@ -1126,18 +1180,18 @@ export function createCodeMirrorAdapter({
           ) {
             const leftEdge = Math.min(startCoords.left, endCoords.left);
             const rightEdge = Math.max(startCoords.right, endCoords.right);
-            if (leftEdge < scrollerRect.left) {
+            if (leftEdge < scrollerVisibleLeft) {
               scroller.scrollLeft = Math.max(
                 0,
-                scroller.scrollLeft - (scrollerRect.left - leftEdge) - 16
+                scroller.scrollLeft - (scrollerVisibleLeft - leftEdge) - 16
               );
               startCoords = view.coordsAtPos(from, 1);
               endCoords =
                 to === from
                   ? startCoords
                   : (view.coordsAtPos(to, -1) ?? startCoords);
-            } else if (rightEdge > scrollerRect.right) {
-              scroller.scrollLeft += rightEdge - scrollerRect.right + 16;
+            } else if (rightEdge > scrollerVisibleRight) {
+              scroller.scrollLeft += rightEdge - scrollerVisibleRight + 16;
               startCoords = view.coordsAtPos(from, 1);
               endCoords =
                 to === from

@@ -142,14 +142,16 @@ it while it loads, as
 
 ## External text views
 
-Use `slots.externalText({ adapter, ariaLabel, config? })` for a non-void block
-whose schema and value contain exactly one direct Text. Plite owns the value,
+Use `slots.externalText({ adapter, ariaLabel, config?, fallback? })` for a
+non-void, text-only block whose schema has `min: 1`. Plite owns the value,
 selection, history, and remote changes. The adapter owns its DOM and local input.
 
 Do not read `children` in the external branch: native children are lazy, and
-each element may have only one text projection. Rich children and partial marks
-remain on the native path. No fixed height or document virtualization is
-required.
+each element may have only one text projection. When the block holds multiple
+Text leaves, partial marks, or pending authored changes, or when the view is in
+Suggesting mode, the slot renders live native children through `fallback` and
+remounts the adapter once the block returns to a single plain Text. No fixed
+height or document virtualization is required.
 
 See [External Text Views](external-text) for the adapter protocol and the
 [raw example](/examples/plite/external-text) for a textarea demonstration.

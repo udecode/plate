@@ -14,6 +14,16 @@ import {
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { getSnapshot } from './runtime-editor-api';
 
+type StructuralExternalTextBinding = {
+  element: Element;
+  path: Path;
+  snapshot: EditorSnapshot;
+  staticReadOnly?: boolean;
+  text: Text;
+  textKey: NodeKey;
+  textPath: Path;
+};
+
 type ExternalTextBinding = {
   element: Element;
   path: Path;
@@ -24,10 +34,10 @@ type ExternalTextBinding = {
   textPath: Path;
 };
 
-// Same-root views share canonical facts, never DOM or view-local read-only state.
+// Same-root views share structural canonical facts, never DOM or view-local read-only state.
 const BINDINGS = new WeakMap<
   EditorSnapshot,
-  Map<NodeKey, ExternalTextBinding>
+  Map<NodeKey, StructuralExternalTextBinding>
 >();
 
 export const failTextProjectionConflict: () => never = () => {
@@ -62,37 +72,58 @@ export const assertExternalTextSchema = (
 export const readExternalTextBinding = (
   editor: ReactRuntimeEditor,
   elementKey: NodeKey
-) => {
+): ExternalTextBinding | null => {
   const snapshot = getSnapshot(editor);
   const dynamicReadOnly = hasNonWritableContributors(editor);
-  const bindings = dynamicReadOnly ? undefined : BINDINGS.get(snapshot);
-  const cached = bindings?.get(elementKey);
-  if (cached) return cached;
-  const path = snapshot.index.pathOf(elementKey);
-  if (!path) return null;
-  const element = editor.read.nodes.get(path)?.[0];
-  if (!NodeApi.isElement(element)) return null;
-  assertExternalTextSchema(editor, element);
-  if (element.children.length !== 1) return null;
-  const textPath = [...path, 0] as Path;
-  const textKey = snapshot.index.keyAt(textPath);
-  if (!textKey) return null;
-  const text = element.children[0];
-  if (!TextApi.isText(text)) return null;
-  const binding = {
-    element,
-    path,
-    readOnly: dynamicReadOnly
-      ? hasNonWritableAt(editor, textPath)
-      : !!editor.read.nodes.elementReadOnly({ at: textPath }),
-    snapshot,
-    text,
-    textKey,
-    textPath,
-  };
-  if (!dynamicReadOnly) {
-    if (bindings) bindings.set(elementKey, binding);
-    else BINDINGS.set(snapshot, new Map([[elementKey, binding]]));
+  let bindings = BINDINGS.get(snapshot);
+  let structural = bindings?.get(elementKey);
+
+  if (!structural) {
+    const path = snapshot.index.pathOf(elementKey);
+    if (!path) return null;
+    const element = editor.read.nodes.get(path)?.[0];
+    if (!NodeApi.isElement(element)) return null;
+    assertExternalTextSchema(editor, element);
+    if (element.children.length !== 1) return null;
+    const textPath = [...path, 0] as Path;
+    const textKey = snapshot.index.keyAt(textPath);
+    if (!textKey) return null;
+    const text = element.children[0];
+    if (!TextApi.isText(text)) return null;
+    structural = {
+      element,
+      path,
+      snapshot,
+      text,
+      textKey,
+      textPath,
+    };
+    if (!bindings) {
+      bindings = new Map();
+      BINDINGS.set(snapshot, bindings);
+    }
+    bindings.set(elementKey, structural);
   }
-  return binding;
+
+  let readOnly: boolean;
+  if (dynamicReadOnly) {
+    readOnly = hasNonWritableAt(editor, structural.textPath);
+  } else {
+    if (structural.staticReadOnly === undefined) {
+      structural.staticReadOnly = !!editor.read.nodes.elementReadOnly({
+        at: structural.textPath,
+      });
+    }
+    readOnly = structural.staticReadOnly;
+  }
+
+  return {
+    element: structural.element,
+    path: structural.path,
+    readOnly,
+    snapshot: structural.snapshot,
+    text: structural.text,
+    textKey: structural.textKey,
+    textPath: structural.textPath,
+  };
 };

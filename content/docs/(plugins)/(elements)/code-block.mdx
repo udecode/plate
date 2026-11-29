@@ -95,7 +95,7 @@ Change those too when you change the light values.
 `CodeBlockCodeMirrorElement` explicitly when one code block can contain enough
 text or syntax tokens to make that DOM expensive. Plate still owns the
 canonical text, selection, history, decorations, and collaboration state;
-CodeMirror owns the block's mounted DOM, input surface, and incremental syntax parser. While the view is in Suggesting mode or the block holds pending suggestions, `CodeBlockCodeMirrorElement` renders natively so suggestion marks stay editable and visible, then returns to CodeMirror once those suggestions are decided.
+CodeMirror owns the block's mounted DOM, input surface, and incremental syntax parser. `slots.externalText` switches automatically to the `fallback` native renderer while the view is in Suggesting mode or the block holds pending suggestions, keeps CodeMirror mounted read-only in authored previews, and renders the `fallback` code block in `PlateStatic`.
 
 ### Native Plate DOM
 
@@ -172,7 +172,9 @@ This choice is never automatic. Do not switch renderers at a character
 threshold, and do not combine a block adapter with whole-document
 virtualization.
 
-CodeMirror search (`Mod+F`) finds offscreen code. Browser page Find can inspect
+`FindKit` (`FindBar`) and `editor.api.dom.scrollIntoView` scroll matches inside
+scrollable and tall CodeMirror blocks below sticky headers. CodeMirror search
+(`Mod+F`) also searches inside the active block. Browser page Find can inspect
 only the mounted viewport DOM. The copy button and print layout use the full
 canonical code; printing temporarily renders every line.
 
@@ -200,11 +202,12 @@ const adapter = createCodeMirrorAdapter({
 ```
 
 The optional entrypoint requires `@codemirror/language`, `@codemirror/state`
-and `@codemirror/view`. `extensions` configures presentation, search and native
-editing commands. `loadLanguage(language)` returns a CodeMirror extension or
-a promise for one; obsolete loads are ignored after configuration changes or
-disposal. Omit it for plain text. Keep CodeMirror history extensions disabled:
-undo and redo use the editor's shared history.
+and `@codemirror/view`. `extensions` configures presentation, line wrapping
+(`EditorView.lineWrapping`, including visual-row vertical navigation and column
+entry), search and native editing commands. `loadLanguage(language)` returns a
+CodeMirror extension or a promise for one; obsolete loads are ignored after
+configuration changes or disposal. Omit it for plain text. Keep CodeMirror
+history extensions disabled: undo and redo use the editor's shared history.
 
 Plate-authored text, selection, configuration, and decoration transactions
 bypass CodeMirror transaction filters so local extensions cannot veto canonical

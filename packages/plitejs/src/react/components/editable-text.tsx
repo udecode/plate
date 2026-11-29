@@ -4,6 +4,7 @@ import React, {
   type Ref,
   useCallback,
   useContext,
+  useInsertionEffect,
   useRef,
 } from 'react';
 
@@ -349,6 +350,32 @@ const RenderEditableText = ({
   const scope = useContext(TextRenderScopeContext);
   const readOnly = useInheritedReadOnly();
   const contentRef = useRef<EditableTextContent>(null);
+  const releaseNativeClaimRef = useRef<(() => void) | null>(null);
+  const shouldPreClaimNative =
+    !!runtime && !!nodeKey && (scope === 'paged' || !renderText);
+  useInsertionEffect(() => {
+    if (!shouldPreClaimNative) return undefined;
+    releaseNativeClaimRef.current?.();
+    releaseNativeClaimRef.current =
+      runtime.externalText.claimNativeProjection(nodeKey);
+
+    return () => {
+      releaseNativeClaimRef.current?.();
+      releaseNativeClaimRef.current = null;
+    };
+  }, [nodeKey, runtime, shouldPreClaimNative]);
+  useIsomorphicLayoutEffect(() => {
+    if (!shouldPreClaimNative) return undefined;
+    if (!releaseNativeClaimRef.current) {
+      releaseNativeClaimRef.current =
+        runtime.externalText.claimNativeProjection(nodeKey);
+    }
+
+    return () => {
+      releaseNativeClaimRef.current?.();
+      releaseNativeClaimRef.current = null;
+    };
+  }, [nodeKey, runtime, shouldPreClaimNative]);
   useIsomorphicLayoutEffect(() => {
     contentRef.current?.defer();
   });
@@ -606,9 +633,11 @@ const BoundEditableText = ({
       nodeKey: selectorNodeKey,
     }
   );
+  const scope = useContext(TextRenderScopeContext);
   const resolvedNodeKey = boundText.nodeKey;
   const boundRef = usePliteNodeRef(resolvedNodeKey, {
     editorNode: boundText.editorNode,
+    skipNativeClaim: scope === 'paged' || !props.renderText,
   });
   const decorations = usePliteDecorationEntries(resolvedNodeKey);
 
@@ -661,7 +690,11 @@ const DecoratedEditableText = ({
   zeroWidth?: ZeroWidthOptions;
 }) => {
   const editor = useEditorContext();
-  const boundRef = usePliteNodeRef(nodeKey, { editorNode });
+  const scope = useContext(TextRenderScopeContext);
+  const boundRef = usePliteNodeRef(nodeKey, {
+    editorNode,
+    skipNativeClaim: scope === 'paged' || !props.renderText,
+  });
   const decorations = usePliteDecorationEntries(nodeKey);
   const { text: currentText } = readTextByKey(editor, nodeKey);
   const resolvedMarks = currentText ? getTextMarks(currentText) : marks;

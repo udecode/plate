@@ -1,4 +1,10 @@
-import React, { useCallback, useContext, useMemo, useRef } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+} from 'react';
 
 import { type NodeKey, NodeApi, type Path, type Text as TextNode } from '../..';
 import {
@@ -1851,6 +1857,34 @@ export const EditableTextFlow = ({
   recordPliteReactRender({ id: nodeKeys[0] ?? null, kind: 'text' });
   // A nested renderer can remount this flow without updating the root fence.
   useClaimEditableDOMCommit();
+  const releaseNativeClaimsRef = useRef<(() => void) | null>(null);
+  const acquireNativeClaims = useCallback(() => {
+    if (!editableRuntime) return;
+    releaseNativeClaimsRef.current?.();
+    const releases = nodeKeys.map((nodeKey) =>
+      editableRuntime.externalText.claimNativeProjection(nodeKey)
+    );
+    releaseNativeClaimsRef.current = () => {
+      releases.forEach((release) => release());
+    };
+  }, [editableRuntime, nodeKeys]);
+  const releaseNativeClaims = useCallback(() => {
+    releaseNativeClaimsRef.current?.();
+    releaseNativeClaimsRef.current = null;
+  }, []);
+
+  useInsertionEffect(() => {
+    acquireNativeClaims();
+
+    return releaseNativeClaims;
+  }, [acquireNativeClaims, releaseNativeClaims]);
+  useIsomorphicLayoutEffect(() => {
+    if (!releaseNativeClaimsRef.current) {
+      acquireNativeClaims();
+    }
+
+    return releaseNativeClaims;
+  }, [acquireNativeClaims, releaseNativeClaims]);
   useIsomorphicLayoutEffect(() => {
     entriesRef.current = entries;
   }, [entries]);
