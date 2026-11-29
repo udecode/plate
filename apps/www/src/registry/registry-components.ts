@@ -4,61 +4,20 @@ import { registryFeatures } from './registry-features';
 
 const registryApi: Registry['items'] = [
   {
-    dependencies: [
-      '@ai-sdk/gateway@3',
-      'platejs',
-      'ai@6',
-      'dedent@1.0.0',
-      'zod',
-    ],
+    dependencies: ['@ai-sdk/gateway@4', 'ai@7', 'zod'],
     files: [
       {
         path: 'app/api/ai/command/route.ts',
         target: 'app/api/ai/command/route.ts',
         type: 'registry:file',
       },
-      {
-        path: 'app/api/ai/command/utils.ts',
-        target: 'app/api/ai/command/utils.ts',
-        type: 'registry:file',
-      },
-      {
-        path: 'app/api/ai/command/prompt/common.ts',
-        target: 'app/api/ai/command/prompt/common.ts',
-        type: 'registry:file',
-      },
-      {
-        path: 'app/api/ai/command/prompt/getChooseToolPrompt.ts',
-        target: 'app/api/ai/command/prompt/getChooseToolPrompt.ts',
-        type: 'registry:file',
-      },
-      {
-        path: 'app/api/ai/command/prompt/getCommentPrompt.ts',
-        target: 'app/api/ai/command/prompt/getCommentPrompt.ts',
-        type: 'registry:file',
-      },
-      {
-        path: 'app/api/ai/command/prompt/getEditPrompt.ts',
-        target: 'app/api/ai/command/prompt/getEditPrompt.ts',
-        type: 'registry:file',
-      },
-      {
-        path: 'app/api/ai/command/prompt/getEditTablePrompt.ts',
-        target: 'app/api/ai/command/prompt/getEditTablePrompt.ts',
-        type: 'registry:file',
-      },
-      {
-        path: 'app/api/ai/command/prompt/getGeneratePrompt.ts',
-        target: 'app/api/ai/command/prompt/getGeneratePrompt.ts',
-        type: 'registry:file',
-      },
     ],
     name: 'ai-api',
-    registryDependencies: ['@plate/copilot-api', '@plate/editor-static'],
+    registryDependencies: ['@plate/copilot-api'],
     type: 'registry:file',
   },
   {
-    dependencies: ['@ai-sdk/gateway@3', 'ai@6'],
+    dependencies: ['@ai-sdk/gateway@4', 'ai@7'],
     files: [
       {
         path: 'app/api/ai/copilot/route.ts',
@@ -70,7 +29,7 @@ const registryApi: Registry['items'] = [
     type: 'registry:file',
   },
   {
-    dependencies: ['@ai-sdk/gateway@3', 'ai@6', 'zod'],
+    dependencies: ['@ai-sdk/gateway@4', 'ai@7', 'zod'],
     description:
       'API route that reads handwritten ink passage images into structured document edits, comments, and answers.',
     files: [
@@ -158,7 +117,9 @@ export const registryComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['@ai-sdk/react@3', 'platejs', 'ai@6', 'sonner'],
+    dependencies: ['@ai-sdk/react@4', 'ai@7', 'platejs', 'sonner'],
+    description:
+      'Inline Ask AI chat that streams AI drafts, suggestions and comments into the editor.',
     files: [
       {
         path: 'components/editor/use-chat.ts',
@@ -166,6 +127,45 @@ export const registryComponents: Registry['items'] = [
       },
     ],
     name: 'use-chat',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['platejs'],
+    description:
+      'Shared AI route, gateway key, model and visibility filter for every AI request.',
+    files: [
+      {
+        path: 'components/editor/ai-config.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'ai-config',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['platejs'],
+    description:
+      'Placeholder card that keeps pending or untrusted remote media from loading.',
+    files: [
+      {
+        path: 'components/editor/inert-remote-media.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'inert-remote-media',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['@ai-sdk/mcp@2', 'platejs'],
+    description:
+      'Registers editor agent tools on the browser WebMCP context and an in-memory one for in-app agents.',
+    files: [
+      {
+        path: 'components/editor/webmcp.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'webmcp',
     type: 'registry:component',
   },
 ];

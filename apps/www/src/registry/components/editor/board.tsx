@@ -87,6 +87,11 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
+  isInertRemoteMedia,
+  isPendingRemoteMediaNode,
+  PendingRemoteMediaCard,
+} from '@/registry/components/editor/inert-remote-media';
+import {
   Toolbar,
   ToolbarButton,
   ToolbarGroup,
@@ -1180,6 +1185,22 @@ export function BoardImageElement(
     child.type === image.schema.type
       ? (child as ImageElement)
       : undefined;
+  // The shape and its image each carry their own pending marks.
+  const pendingPicture = useEditorSelector(
+    (current) => {
+      const node = current.read.nodes.get([...path, 0])?.[0];
+
+      return (
+        ElementApi.isElement(node) &&
+        isPendingRemoteMediaNode(current, node, current.userId)
+      );
+    },
+    { dependsOn: { nodeKey: editor.key(element) } }
+  );
+  const inert =
+    !!picture &&
+    (pendingPicture ||
+      isInertRemoteMedia(editor, picture.url, props.attributes, editor.userId));
 
   return (
     <BoardShape
@@ -1191,7 +1212,13 @@ export function BoardImageElement(
     >
       {picture
         ? slots.contentBoundary({
-            children: (
+            children: inert ? (
+              <PendingRemoteMediaCard
+                className="absolute inset-0 bg-background"
+                label="Pending image"
+                url={picture.url}
+              />
+            ) : (
               // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] The shape draws the document-owned runtime URL across its box, outside any Next loader.
               <img
                 alt={picture.alt}

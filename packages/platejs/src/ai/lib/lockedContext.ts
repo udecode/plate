@@ -40,13 +40,13 @@ export type HasEditableAISelectionRefs = Readonly<{
 
 /** Options for serializing a multi-block AI edit context with locked placeholders. */
 export type SerializeAIEditContextOptions = Readonly<{
-  filter?: EditorVisibilityFilter;
+  filter: EditorVisibilityFilter;
   lockedBlocks?: readonly AILockedBlockRef[];
 }>;
 
 /** Options for serializing the active AI selection to Markdown. */
 export type SerializeAISelectionMarkdownOptions = Readonly<{
-  filter?: EditorVisibilityFilter;
+  filter: EditorVisibilityFilter;
   includeSelectionMarkers?: boolean;
 }>;
 
@@ -58,6 +58,59 @@ const getSerializeProjection = (editor: Editor) =>
   editor.plugin(AuthoredPlugin).installed
     ? ({ projection: 'proposed' } as const)
     : {};
+
+const collectChildRootKeys = (nodes: readonly Descendant[]): Set<string> => {
+  const keys = new Set<string>();
+  const visit = (node: Descendant) => {
+    if (!ElementApi.isElement(node)) return;
+
+    const { childRoots } = node as { childRoots?: Record<string, unknown> };
+
+    if (childRoots && typeof childRoots === 'object') {
+      for (const value of Object.values(childRoots)) {
+        if (typeof value === 'string') keys.add(value);
+      }
+    }
+
+    for (const child of node.children) {
+      visit(child);
+    }
+  };
+
+  for (const node of nodes) {
+    visit(node);
+  }
+
+  return keys;
+};
+
+const buildSerializeDocument = (editor: Editor, nodes: readonly Element[]) => {
+  const value = editor.read.value();
+  const root = editor.read.view.root();
+  const referencedRootKeys = collectChildRootKeys(nodes);
+  let roots: Record<string, Element[]> | undefined;
+
+  if (referencedRootKeys.size > 0 && value.roots) {
+    for (const key of referencedRootKeys) {
+      if (!Object.hasOwn(value.roots, key)) continue;
+
+      const rootNodes = value.roots[key];
+
+      if (rootNodes) {
+        roots ??= {};
+        roots[key] = [...rootNodes];
+      }
+    }
+  }
+
+  return {
+    children: [...nodes],
+    ...(value.records && (root === undefined || root === 'main')
+      ? { records: value.records }
+      : {}),
+    ...(roots ? { roots } : {}),
+  };
+};
 
 const getSelectedTableCells = (editor: Editor) => {
   const tablePlugin = editor.plugin(BaseTablePlugin);
@@ -148,11 +201,8 @@ const serializeUnlockedRun = (
 ): string => {
   if (nodes.length === 0) return '';
 
-  const { records } = editor.read.value();
   const result = editor.plugin(MarkdownPlugin).api.serialize({
-    document: records
-      ? { children: [...nodes], records }
-      : { children: [...nodes] },
+    document: buildSerializeDocument(editor, nodes),
     lossPolicy: 'allow',
     ...getSerializeProjection(editor),
   });
@@ -173,9 +223,9 @@ const serializeUnlockedRun = (
  */
 export const serializeAIEditContext = (
   editor: Editor,
-  options: SerializeAIEditContextOptions = {}
+  options: SerializeAIEditContextOptions
 ): SerializedAIEditContext => {
-  const filter = options.filter ?? 'allow-all';
+  const { filter } = options;
   const root = editor.read.view.root();
   const { entries } = resolveAISelectedBlocks(editor);
   const providedByPath = new Map(
@@ -321,11 +371,8 @@ const unescapeSelectionMarkers = (
 
   if (!visibleVoid) return output;
 
-  const { records } = editor.read.value();
   const result = editor.plugin(MarkdownPlugin).api.serialize({
-    document: records
-      ? { children: [visibleVoid], records }
-      : { children: [visibleVoid] },
+    document: buildSerializeDocument(editor, [visibleVoid]),
     lossPolicy: 'allow',
     ...getSerializeProjection(editor),
   });
@@ -354,9 +401,9 @@ const unescapeSelectionMarkers = (
  */
 export const serializeAISelectionMarkdown = (
   editor: Editor,
-  options: SerializeAISelectionMarkdownOptions = {}
+  options: SerializeAISelectionMarkdownOptions
 ): string => {
-  const { filter = 'allow-all', includeSelectionMarkers = false } = options;
+  const { filter, includeSelectionMarkers = false } = options;
   const root = editor.read.view.root();
   const entries = [...editor.read.nodes.blocks()].filter(([, blockPath]) =>
     isPathVisible(editor, filter, blockPath, root)
@@ -417,11 +464,8 @@ export const serializeAISelectionMarkdown = (
 
   if (visibleBlocks.length === 0) return '';
 
-  const { records } = editor.read.value();
   const result = editor.plugin(MarkdownPlugin).api.serialize({
-    document: records
-      ? { children: visibleBlocks, records }
-      : { children: visibleBlocks },
+    document: buildSerializeDocument(editor, visibleBlocks),
     lossPolicy: 'allow',
     ...getSerializeProjection(editor),
   });

@@ -551,22 +551,11 @@
       "WithAnyName",
       "WithRequiredName"
     ],
-    "platejs/ai": ["AIChatRequestRefs", "AIToolName"],
     "platejs/ai/react": [
-      "AIChatAdapter",
-      "AIChatDefinition",
-      "AIChatNodeSnapshot",
-      "AIChatPlugin",
-      "AIChatPluginState",
-      "AIMode",
       "CopilotCompleteOptions",
       "CopilotDefinition",
       "CopilotPlugin",
-      "CopilotPluginState",
-      "EditorPrompt",
-      "EditorPromptParams",
-      "getAIChatCommandEditor",
-      "TableCellUpdate"
+      "CopilotPluginState"
     ],
     "platejs/authored": [
       "AuthoredChangeKind",

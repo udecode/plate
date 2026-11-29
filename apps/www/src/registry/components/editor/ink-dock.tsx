@@ -32,6 +32,7 @@ import type {
   InkDigitizeMeaning,
   InkDigitizeReading,
 } from '@/registry/app/api/ai/ink-digitize/ink-digitize-route';
+import { getAIConfig } from '@/registry/components/editor/ai-config';
 import {
   classifyInkToolKind,
   getInkBrushPrefs,
@@ -51,7 +52,6 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { AI_SETTINGS_OPEN_EVENT } from '@/registry/components/editor/settings-dialog';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
-import { AIChatTransportPlugin } from '@/registry/components/editor/use-chat';
 import {
   canDigitizeInk,
   confirmInkDigitizeWithComments,
@@ -69,6 +69,15 @@ import {
 } from '@/registry/lib/ink-digitize';
 
 const DIGITIZE_ENDPOINT = '/api/ai/ink-digitize';
+
+const readAIConfig = () => {
+  const { apiKey, model } = getAIConfig();
+
+  return {
+    apiKey: apiKey.trim(),
+    model: model.trim() || 'google/gemini-3.8-flash',
+  };
+};
 const SIZE_NAMES = [
   ['Small', 'S'],
   ['Medium', 'M'],
@@ -697,20 +706,6 @@ export function InkDock() {
     };
   }, [closeFlyout, editableRef, flyoutOpen, pill]);
 
-  const readAiConfig = React.useCallback(() => {
-    const chatPlugin = editor.plugin(AIChatTransportPlugin);
-    const body = chatPlugin.installed
-      ? (chatPlugin.store.get().chatOptions?.body ?? {})
-      : {};
-    const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-    const model =
-      typeof body.model === 'string' && body.model.trim().length > 0
-        ? body.model.trim()
-        : 'google/gemini-3.8-flash';
-
-    return { apiKey, model };
-  }, [editor]);
-
   const runDigitize = React.useCallback(
     async (
       ids: readonly string[],
@@ -723,7 +718,7 @@ export function InkDock() {
         return;
       }
 
-      const { apiKey, model } = readAiConfig();
+      const { apiKey, model } = readAIConfig();
 
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -857,7 +852,7 @@ export function InkDock() {
         });
       }
     },
-    [closeSession, editor, lockToken, owner, readAiConfig]
+    [closeSession, editor, lockToken, owner]
   );
 
   const runDigitizeAll = React.useCallback(() => {
@@ -910,7 +905,7 @@ export function InkDock() {
 
     if (!instruction || !target) return;
 
-    const { apiKey, model } = readAiConfig();
+    const { apiKey, model } = readAIConfig();
 
     setSession({
       kind: 'confirm',

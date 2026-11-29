@@ -286,6 +286,26 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
+    dependencies: ['@ai-sdk/react@4', '@ai-sdk/mcp@2', 'ai@7', 'platejs'],
+    files: [
+      {
+        path: 'components/editor/agent-chat.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'agent-chat',
+    registryDependencies: ['@plate/ai-api'],
+    type: 'registry:component',
+    description:
+      'Sidebar agent chat that reads and edits the document through WebMCP editor tools.',
+    title: 'Agent Chat',
+    meta: {
+      docs: [{ route: '/docs/ai', title: 'AI' }],
+      examples: ['ai-demo'],
+      label: 'New',
+    },
+  },
+  {
     dependencies: ['platejs'],
     files: [
       {
@@ -676,7 +696,7 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['@ai-sdk/react@3', 'ai@6', 'platejs'],
+    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/copilot.tsx',

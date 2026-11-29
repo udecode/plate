@@ -5,10 +5,7 @@
   "description": "A toolbar button for accessing AI features.",
   "dependencies": [
     "platejs",
-    "@ai-sdk/react@^3.0.0",
-    "ai@^6.0.0",
     "diff-match-patch-ts@^0.6.0",
-    "fastest-levenshtein@1.0.16",
     "remark-parse@^11.0.0",
     "remark-stringify@^11.0.0",
     "unified@^11.0.5"
@@ -19,7 +16,7 @@
   "files": [
     {
       "path": "src/registry/components/editor/ai-toolbar-button.tsx",
-      "content": "'use client';\n\nimport { AIChatPlugin } from 'platejs/ai/react';\nimport { useEditor } from 'platejs/react';\nimport * as React from 'react';\n\nimport { ToolbarButton } from '@/registry/components/editor/toolbar';\n\nexport function AIToolbarButton(\n  props: React.ComponentProps<typeof ToolbarButton>\n) {\n  const { api } = useEditor().plugin(AIChatPlugin);\n\n  return (\n    <ToolbarButton\n      {...props}\n      onClick={() => {\n        api.show();\n      }}\n    />\n  );\n}\n",
+      "content": "'use client';\n\nimport { AIPlugin } from 'platejs/ai/react';\nimport { useEditor } from 'platejs/react';\nimport * as React from 'react';\n\nimport { ToolbarButton } from '@/registry/components/editor/toolbar';\n\nexport function AIToolbarButton(\n  props: React.ComponentProps<typeof ToolbarButton>\n) {\n  const { api } = useEditor().plugin(AIPlugin);\n\n  return (\n    <ToolbarButton\n      {...props}\n      onClick={() => {\n        api.show();\n      }}\n    />\n  );\n}\n",
       "type": "registry:component",
       "target": "@components/editor/ai-toolbar-button.tsx"
     }

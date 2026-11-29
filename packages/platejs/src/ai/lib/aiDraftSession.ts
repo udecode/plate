@@ -130,8 +130,10 @@ const isLockRefusalRecord = (record: unknown): boolean => {
 
 const stripMarkdownSyntax = (input: string): string =>
   input
+    .replaceAll(/<\/?[a-zA-Z][\w-]*(?:\s+[^>]*)?\/?>/g, '')
     .replaceAll(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replaceAll(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replaceAll(/^\s{0,3}(?:---+|\*\*\*+|___+)\s*$/gm, '')
     .replaceAll(/^\s{0,3}(?:#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)/gm, '')
     .replaceAll(/(\*\*|__|~~|`)/g, '')
     .replaceAll(/(^|[^\w])\*([^*]+)\*(?=[^\w]|$)/g, '$1$2')
@@ -609,7 +611,6 @@ export const createAIDraftSession = (
       }
     }
 
-    const { records } = editor.read.value();
     const preparedRuns = sourceRuns.map((sourceRun, index) => {
       const answerRun = answerRuns[index] ?? [];
 
@@ -619,11 +620,8 @@ export const createAIDraftSession = (
 
       const sourceNodes = projectBlocksForRoot(editor, pinnedRoot, sourceRun);
       const serialized = markdownPlugin.api.serialize({
-        document: records
-          ? { children: sourceNodes, records }
-          : { children: sourceNodes },
+        document: { children: sourceNodes },
         lossPolicy: 'allow',
-        projection: 'proposed',
       });
       const reparsed = serialized.ok
         ? markdownPlugin.api.parseSlice(serialized.data, {
@@ -865,14 +863,10 @@ export const createAIDraftSession = (
         ? baselineSourceNodes
         : projectBlocksForRoot(editor, pinnedRoot, ordered);
     const markdownPlugin = editor.plugin(MarkdownPlugin);
-    const { records } = editor.read.value();
     const serializedSource = markdownPlugin.installed
       ? markdownPlugin.api.serialize({
-          document: records
-            ? { children: sourceNodes, records }
-            : { children: sourceNodes },
+          document: { children: sourceNodes },
           lossPolicy: 'allow',
-          projection: 'proposed',
         })
       : null;
     const reparsed =
@@ -972,7 +966,7 @@ export const createAIDraftSession = (
         if (coversWholeBlocks) {
           const minimal = applyMinimalTextBlockEdits(
             tx,
-            sourceNodes,
+            targetEntries.map(([node]) => node),
             targetEntries.map(([, path]) => path),
             fitted
           );
@@ -1074,6 +1068,20 @@ export const createAIDraftSession = (
       : 'p';
 
     const updateResult = rootView.update.result((tx) => {
+      const selectEndOfInserted = (firstPath: Path, count: number) => {
+        if (count <= 0) return;
+
+        const lastPath: Path = [
+          ...firstPath.slice(0, -1),
+          (firstPath.at(-1) ?? 0) + count - 1,
+        ];
+        const endPoint = tx.points.end(lastPath) ?? tx.points.end(firstPath);
+
+        if (endPoint) {
+          tx.selection.set({ anchor: endPoint, focus: endPoint });
+        }
+      };
+
       tx.history.newBatch();
 
       if (applyMode === 'replace') {
@@ -1101,6 +1109,7 @@ export const createAIDraftSession = (
               }),
               { at: { anchor, focus } }
             );
+            selectEndOfInserted(first[1], landed.length);
 
             return true;
           }
@@ -1133,6 +1142,7 @@ export const createAIDraftSession = (
           );
 
           tx.nodes.replace(landed, { at: path });
+          selectEndOfInserted(path, landed.length);
 
           return true;
         }
@@ -1143,15 +1153,18 @@ export const createAIDraftSession = (
             kind: 'kept',
           })
         );
+        const insertAt = PathApi.next(path);
 
-        tx.nodes.insert(landed, { at: PathApi.next(path) });
+        tx.nodes.insert(landed, { at: insertAt });
+        selectEndOfInserted(insertAt, landed.length);
 
         return true;
       }
 
-      tx.nodes.insert(cloneDeep(sanitized.nodes), {
-        at: [rootView.read.children().length],
-      });
+      const insertAt: Path = [rootView.read.children().length];
+
+      tx.nodes.insert(cloneDeep(sanitized.nodes), { at: insertAt });
+      selectEndOfInserted(insertAt, sanitized.nodes.length);
 
       return true;
     });
@@ -1469,7 +1482,32 @@ export const createAIDraftSession = (
       }
 
       if (entry && isPathVisible(rootView, filter, entry[1], pinnedRoot)) {
-        appendBlockTexts(entry[0], entry[1]);
+        const startPath = entry[1];
+        const parentPath = startPath.slice(0, -1);
+        const startIndex = startPath.at(-1) ?? 0;
+        const parentEntry =
+          parentPath.length === 0
+            ? null
+            : rootView.read.nodes.get(parentPath, {
+                match: ElementApi.isElement,
+              });
+        const siblings = parentEntry
+          ? parentEntry[0].children
+          : rootView.read.children();
+
+        for (let index = startIndex; index < siblings.length; index += 1) {
+          const sibling = siblings[index];
+
+          if (!ElementApi.isElement(sibling)) continue;
+
+          const siblingPath = [...parentPath, index];
+
+          if (!isPathVisible(rootView, filter, siblingPath, pinnedRoot)) {
+            continue;
+          }
+
+          appendBlockTexts(sibling, siblingPath);
+        }
       }
     } else if (capturedSelection && RangeApi.isExpanded(capturedSelection)) {
       const [clipStart, clipEnd] = RangeApi.edges(capturedSelection);
@@ -1570,7 +1608,12 @@ export const createAIDraftSession = (
 
     if (!anchor || !focus) return null;
 
-    return { anchor, focus };
+    return pinnedRoot !== undefined
+      ? {
+          anchor: { ...anchor, root: pinnedRoot },
+          focus: { ...focus, root: pinnedRoot },
+        }
+      : { anchor, focus };
   };
 
   const discard = () => {

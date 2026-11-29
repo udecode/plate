@@ -20,7 +20,7 @@ import { hasNonWritableAt, subscribeSharedEditorViewState } from '../../facade';
 import { markInnerWrapNodeChildren } from '../../internal/plugin/plateRuntime';
 import { type MarkdownSerializeResult, MarkdownPlugin } from '../../markdown';
 import { type Editor, definePlugin } from '../../react/core';
-import { AIChatPlugin } from './AIChatPlugin';
+import { AIPlugin } from './AIPlugin';
 
 const nonSpaceRegex = /^\s*(\S)/;
 const cjkCharRegex =
@@ -477,16 +477,15 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
     async function triggerImmediately(commandEditor: Editor) {
       const { completeOptions, getPrompt, isLoading, triggerQuery } =
         context.store.get();
-      const aiChat = context.editor.plugin(AIChatPlugin);
-      const chatStatus = aiChat.installed
-        ? aiChat.store.get('chat')?.status
-        : undefined;
+      const ai = context.editor.plugin(AIPlugin);
+      const aiState = ai.installed ? ai.store.get() : undefined;
 
       if (
         !isWritable() ||
         isLoading ||
-        chatStatus === 'submitted' ||
-        chatStatus === 'streaming' ||
+        aiState?.status === 'streaming' ||
+        aiState?.status === 'reviewing' ||
+        aiState?.open === true ||
         !triggerQuery?.({ editor: commandEditor })
       ) {
         return false;

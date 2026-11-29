@@ -147,35 +147,33 @@ export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
 
 将 `LockKit` 与 `AIKit`、`MarkdownKit` 和 `SuggestionKit` 组合使用，可让 AI 绕过锁定条款与锁定单元格，只改写未锁定的正文与表格单元格。
 
-- **文档改写：** `AIChatPlugin` 为选中的锁定区块分配请求级 `<Locked ref="lN" />` 占位符，在流式生成期间缓存结果，完成后通过 `editor.api.markdown.parsePlaceholders` 在 Markdown AST 阶段解析占位符，并在单次可审阅提案中仅改写占位符之间的未锁定区块。若模型丢弃、重排、重复或篡改占位符，`AIChatPlugin` 会拒绝应用并设置 `refusalMessage`。
-- **全锁定选区：** 当选中的所有区块或单元格均处于锁定状态时，强制 `edit` 操作会在发送网络请求前直接拒绝；摘要与解释（`generate`）仍可在不修改编辑器的前提下读取锁定文本。
-- **锁定表格单元格：** 多单元格 AI 表格编辑会从 `<CellRef>` 占位符中排除锁定单元格，并在预览和接受时实时复检可写性。若单元格在请求途中被锁定，`accept` 会将其从暂存草稿中移除、刷新预览，并保持菜单打开以展示拒绝提示。
+- **文档改写：** 客户端使用 `serializeAIEditContext(editor, { filter })` 序列化选区，为每个选中的锁定区块分配请求级 `<Locked ref="lN" />` 占位符（`LOCKED_BLOCK_PLACEHOLDER_TAG`）并收集只读摘要。`AIPlugin` 通过内部的 `createAIDraftSession` 缓存流式响应，完成后调用 `editor.api.markdown.parsePlaceholders` 在 Markdown AST 阶段解析占位符，并在单次可审阅提案中仅改写占位符之间的未锁定区块。若模型丢弃、重排、重复或篡改占位符，`finish()` 返回 `{ status: 'refused', refusal }`，界面通过 `AIPlugin` store 的 `error` 展示错误。
+- **全锁定选区：** 当选中的所有区块或单元格均处于锁定或隐藏状态时，`hasEditableAISelection(editor, { filter })` 在发送网络请求前直接返回 `false`。摘要与解释（`generate`）请求使用 `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers: true })` 读取锁定文本，不修改编辑器。
+- **锁定表格单元格：** 多单元格 AI 表格编辑向 `editor.plugin(AIPlugin).api.start(...)` 传入固定的 `tableCells` 白名单，并在 `pushTableCell` 中实时复检可写性。若单元格已锁定或在请求途中被锁定，`pushTableCell` 返回 `{ status: 'refused', refusal }`，不改动锁定单元格。
 
-自定义服务端 AI 路由可将 `BaseLockKit`、`BaseFieldKit` 与 `BaseEditorKit` 组合，并调用 `platejs/ai` 提供的共享辅助函数：
+自定义内联 AI 集成直接在客户端的活动编辑器上读取并序列化锁定选区：
 
 ```ts
-import { createEditor } from 'platejs';
 import {
+  LOCKED_BLOCK_PLACEHOLDER_TAG,
   hasEditableAISelection,
   serializeAIEditContext,
   serializeAISelectionMarkdown,
 } from 'platejs/ai';
 
-import { BaseFieldKit } from '@/components/editor/field-static';
-import { BaseLockKit } from '@/components/editor/lock-static';
-import { BaseEditorKit } from '@/components/editor/plugins-static';
+const filter = 'allow-all';
 
-const editor = createEditor({
-  initialSelection,
-  initialValue: children,
-  plugins: [...BaseEditorKit, ...BaseLockKit, ...BaseFieldKit],
-});
+if (hasEditableAISelection(editor, { filter })) {
+  const { lockedContext, markdown, refs } = serializeAIEditContext(editor, {
+    filter,
+  });
 
-const canEdit = hasEditableAISelection(editor, refs);
-const { lockedContext, markdown } = serializeAIEditContext(editor, {
-  lockedBlocks: refs.lockedBlocks,
-});
+  // `markdown` 用 `<Locked ref="lN" />`（`LOCKED_BLOCK_PLACEHOLDER_TAG`）替换锁定区块，
+  // `refs` 直接传给 `AIPlugin.api.start({ lockedBlocks: refs, ... })`。
+}
+
 const selectionMarkdown = serializeAISelectionMarkdown(editor, {
+  filter,
   includeSelectionMarkers: true,
 });
 ```

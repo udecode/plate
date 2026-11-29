@@ -688,6 +688,7 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'ai-demo',
       registryDependencies: [
+        '@plate/agent-chat',
         '@plate/ai',
         '@plate/discussion',
         '@plate/editor',

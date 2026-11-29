@@ -380,7 +380,10 @@ export const sanitizeRemoteMediaNodes = (
 ): Readonly<{ nodes: Descendant[]; removedUrls: readonly string[] }> => {
   const removedUrls: string[] = [];
 
-  const sanitizeList = (items: readonly Descendant[]): Descendant[] => {
+  const sanitizeList = (
+    items: readonly Descendant[]
+  ): Readonly<{ changed: boolean; nodes: Descendant[] }> => {
+    let changed = false;
     const output: Descendant[] = [];
 
     for (const item of items) {
@@ -395,6 +398,7 @@ export const sanitizeRemoteMediaNodes = (
       );
 
       if (disallowed.length > 0) {
+        changed = true;
         removedUrls.push(...disallowed);
 
         if (
@@ -408,7 +412,7 @@ export const sanitizeRemoteMediaNodes = (
           item,
           allowRemoteMediaUrl
         ) as Record<string, unknown>;
-        const nextChildren = sanitizeList(item.children);
+        const nextChildren = sanitizeList(item.children).nodes;
 
         output.push({
           ...sanitizedRecord,
@@ -418,9 +422,11 @@ export const sanitizeRemoteMediaNodes = (
         continue;
       }
 
-      const nextChildren = sanitizeList(item.children);
+      const childrenResult = sanitizeList(item.children);
 
-      if (nextChildren.length === 0 && item.children.length > 0) {
+      if (childrenResult.nodes.length === 0 && item.children.length > 0) {
+        changed = true;
+
         if (item.children.every((child) => ElementApi.isElement(child))) {
           continue;
         }
@@ -429,17 +435,22 @@ export const sanitizeRemoteMediaNodes = (
         continue;
       }
 
-      output.push({
-        ...item,
-        children: nextChildren,
-      });
+      if (childrenResult.changed) {
+        changed = true;
+        output.push({
+          ...item,
+          children: childrenResult.nodes,
+        });
+      } else {
+        output.push(item);
+      }
     }
 
-    return output;
+    return { changed, nodes: output };
   };
 
   return {
-    nodes: sanitizeList(nodes),
+    nodes: sanitizeList(nodes).nodes,
     removedUrls: [...new Set(removedUrls)],
   };
 };

@@ -257,24 +257,16 @@ export const entrypointDags = {
           ],
           [],
           {
-            peerDependencies: ['fastest-levenshtein'],
+            peerDependencies: [],
           }
         )
       ),
       'ai/react': client(
         directory(
           'ai/react',
-          [
-            'ai',
-            'authored',
-            'core',
-            'markdown',
-            'react-core',
-            'standard/list',
-            'table',
-          ],
+          ['ai', 'authored', 'core', 'markdown', 'react-core', 'table'],
           [],
-          { peerDependencies: ['@ai-sdk/react', 'ai', 'react'] }
+          { peerDependencies: ['react'] }
         )
       ),
       authored: headless(directory('authored', ['core'], ['plitejs/authored'])),

@@ -25,10 +25,10 @@ export async function POST(req: NextRequest) {
   try {
     const result = await generateText({
       abortSignal: req.signal,
+      instructions: system,
       maxOutputTokens: 50,
       model: gateway(model.includes('/') ? model : `openai/${model}`),
       prompt,
-      system,
       temperature: 0.7,
     });
 

@@ -74,8 +74,10 @@ For a shared application credential, authenticate and authorize each request, en
 ### Installation
 
 ```bash
-npm install platejs @ai-sdk/react ai fastest-levenshtein remark-parse remark-stringify unified
+npm install platejs remark-parse remark-stringify unified
 ```
+
+Install `ai` and `@ai-sdk/gateway` when copying the server completion route.
 
 ### Add plugins
 
@@ -137,9 +139,11 @@ const plugins = [
 - `renderGhostText`: The React component used to display the suggestion inline.
 
 The plugin cancels pending work on Stop, dismissal, readonly transitions, and
-last-view teardown. Late responses cannot publish a suggestion or clear a newer
-request. `GhostText` strips Markdown for display; accepted text uses the original
-completion so inline formatting is preserved.
+last-view teardown. It also suppresses triggers while `AIPlugin` is installed
+with its menu open or its status set to `'streaming'` or `'reviewing'`. Late
+responses cannot publish a suggestion or clear a newer request. `GhostText`
+strips Markdown for display; accepted text uses the original completion so
+inline formatting is preserved.
 - `shortcuts`: Defines keyboard shortcuts for interacting with Copilot suggestions.
 
 ### Add API route
@@ -256,14 +260,15 @@ export async function POST(req: NextRequest) {
   }
 
   const result = await generateText({
+    abortSignal: req.signal,
+    instructions: system,
+    maxOutputTokens: 50,
     model: aiProvider(model),
     prompt,
-    system,
-    maxTokens: 50,
     temperature: 0.7,
   });
 
-  return NextResponse.json(result);
+  return NextResponse.json({ text: result.text });
 }
 ```
 

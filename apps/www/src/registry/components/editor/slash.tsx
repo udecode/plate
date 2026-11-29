@@ -34,7 +34,7 @@ import {
   BaseParagraphPlugin,
   type PluginTransaction,
 } from 'platejs';
-import { AIChatPlugin } from 'platejs/ai/react';
+import { AIPlugin } from 'platejs/ai/react';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
 import { BaseDatePlugin } from 'platejs/date';
@@ -133,10 +133,10 @@ const groups: Group[] = [
       {
         focusEditor: false,
         icon: <SparklesIcon />,
-        isAvailable: (editor) => editor.plugin(AIChatPlugin).installed,
+        isAvailable: (editor) => editor.plugin(AIPlugin).installed,
         label: 'AI',
         onClick: (editor) => {
-          const ai = editor.plugin(AIChatPlugin);
+          const ai = editor.plugin(AIPlugin);
 
           if (!ai.installed || editor.read.view.isReadOnly()) return;
 

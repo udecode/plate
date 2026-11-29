@@ -69,11 +69,7 @@ export const editorComponents: Registry['items'] = [
       label: 'New',
     },
     name: 'ai-menu',
-    registryDependencies: [
-      '@plate/comment',
-      '@plate/editor',
-      '@plate/use-chat',
-    ],
+    registryDependencies: ['@plate/comment', '@plate/editor'],
     title: 'AI Menu',
     type: 'registry:component',
   },
@@ -1278,6 +1274,51 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     name: 'paragraph-static',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['class-variance-authority', 'radix-ui'],
+    description: 'Chat message bubble primitive for the agent sidebar.',
+    files: [
+      { path: 'components/editor/bubble.tsx', type: 'registry:component' },
+    ],
+    name: 'bubble',
+    title: 'Bubble',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['class-variance-authority', 'radix-ui'],
+    description:
+      'Inline tool and status marker primitive for the agent sidebar.',
+    files: [
+      { path: 'components/editor/marker.tsx', type: 'registry:component' },
+    ],
+    name: 'marker',
+    title: 'Marker',
+    type: 'registry:component',
+  },
+  {
+    dependencies: [],
+    description: 'Chat message layout primitive for the agent sidebar.',
+    files: [
+      { path: 'components/editor/message.tsx', type: 'registry:component' },
+    ],
+    name: 'message',
+    title: 'Message',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['@shadcn/react'],
+    description:
+      'Auto-scrolling chat viewport primitive for the agent sidebar.',
+    files: [
+      {
+        path: 'components/editor/message-scroller.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'message-scroller',
+    title: 'Message Scroller',
     type: 'registry:component',
   },
 ];

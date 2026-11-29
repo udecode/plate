@@ -1,14 +1,48 @@
 'use client';
 
-import { type UIMessage, DefaultChatTransport } from 'ai';
-import { createEditorView, NodeApi } from 'platejs';
-import { AIChatPlugin, useAIChat } from 'platejs/ai/react';
+import { useChat } from '@ai-sdk/react';
+import {
+  type ChatStatus,
+  type ChatTransport,
+  type UIMessage,
+  type UIMessageChunk,
+  DefaultChatTransport,
+} from 'ai';
+import {
+  type Element,
+  ElementApi,
+  type Path,
+  RangeApi,
+  createEditorView,
+} from 'platejs';
+import {
+  type AIDraftActionResult,
+  type AIDraftMode,
+  type AILockedBlockRef,
+  hasEditableAISelection,
+  serializeAIEditContext,
+  serializeAISelectionMarkdown,
+} from 'platejs/ai';
+import { AIPlugin } from 'platejs/ai/react';
+import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { MarkdownPlugin } from 'platejs/markdown';
-import { useEditor, usePluginStore } from 'platejs/react';
+import {
+  type Editor,
+  useEditor,
+  useEditorReadOnly,
+  useIsomorphicLayoutEffect,
+  usePluginStore,
+} from 'platejs/react';
+import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
 import { toast } from 'sonner';
 
+import {
+  aiVisibilityFilter,
+  getAIConfig,
+  isAIVisiblePath,
+  serializeAIVisibleMarkdown,
+} from '@/registry/components/editor/ai-config';
 import { createCommentValue } from '@/registry/components/editor/comment';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
 
@@ -18,181 +52,739 @@ export const aiUser: UserProfile = {
   avatarUrl: 'https://api.dicebear.com/9.x/bottts/svg?seed=ai',
 };
 
-export type AIChatTransportPluginState = {
-  chatOptions: { api: string; body: Record<string, unknown> };
-};
-const initialState: AIChatTransportPluginState = {
-  chatOptions: { api: '/api/ai/command', body: {} },
+/** What one inline Ask AI request does with the document. */
+export type InlineAIIntent = 'comment' | 'edit' | 'generate' | 'table';
+
+type BlockRef = { markdown: string; ref: string };
+
+type TableChunk =
+  | { markdown: string; ref: string; status: 'streaming' }
+  | { status: 'finished' };
+
+type CommentChunk =
+  | {
+      blockRef: string;
+      comment: string;
+      content: string;
+      model?: string;
+      status: 'streaming';
+    }
+  | { status: 'finished' };
+
+type InlineAIMessage = UIMessage<
+  unknown,
+  { 'ai-intent': InlineAIIntent; comment: CommentChunk; table: TableChunk }
+>;
+
+type InlineAIRun = {
+  comments: AbortController;
+  editor: Editor;
+  finished: boolean;
+  intent: InlineAIIntent;
+  previewStarted: boolean;
+  previewTimer: ReturnType<typeof setTimeout> | null;
+  prompt: string;
+  text: string;
 };
 
-export const AIChatTransportPlugin = AIChatPlugin.extend({
-  initialState: { ...initialState, authorId: aiUser.id },
-}).extend(({ store }) => {
-  let api: string | undefined;
-  let transport: DefaultChatTransport<UIMessage> | undefined;
+type InlineAIRequest =
+  | Readonly<{ error: string; ok: false }>
+  | Readonly<{
+      ctx: Readonly<{
+        blocks?: BlockRef[];
+        intent: InlineAIIntent;
+        lockedContext?: string;
+        markdown?: string;
+        prompt: string;
+        selectionMarkdown?: string;
+        tableCells?: BlockRef[];
+      }>;
+      lockedBlocks?: readonly AILockedBlockRef[];
+      mode: AIDraftMode;
+      ok: true;
+      tableCells?: readonly AILockedBlockRef[];
+    }>;
 
-  return {
-    api: () => ({
-      transport: () => {
-        const options = store.get('chatOptions');
-        if (!transport || options.api !== api) {
-          ({ api } = options);
-          transport = new DefaultChatTransport<UIMessage>({
-            api,
-            body: () => store.get('chatOptions').body,
-          });
+/** The inline Ask AI controller that `AIKit` provides to its menu. */
+export type InlineAIChat = Readonly<{
+  /** The intent of the latest request, or `null` before the first one. */
+  intent: InlineAIIntent | null;
+  /** `submitted` until the first chunk arrives, then `streaming`. */
+  status: ChatStatus;
+  /** The latest error or refusal, shown in the menu. */
+  error: string | null;
+  /** Discards the latest output and sends its prompt again. */
+  reload: () => boolean;
+  /** Stops the request and closes the menu. */
+  reset: () => void;
+  /** Stops the request and keeps what already landed for review. */
+  stop: () => void;
+  /** Sends `prompt` about the current selection; `false` when refused. */
+  submit: (
+    prompt: string,
+    options?: Readonly<{ editor?: Editor; intent?: InlineAIIntent }>
+  ) => boolean;
+}>;
+
+/** Provided by `AIKit` around each editor root. */
+export const InlineAIChatContext = React.createContext<InlineAIChat | null>(
+  null
+);
+
+const isBusy = (status: ChatStatus) =>
+  status === 'submitted' || status === 'streaming';
+
+const elementEntries = (
+  nodes: readonly unknown[],
+  basePath: Path
+): Array<readonly [Element, Path]> => {
+  const entries: Array<readonly [Element, Path]> = [];
+
+  nodes.forEach((node, index) => {
+    if (ElementApi.isElement(node)) entries.push([node, [...basePath, index]]);
+  });
+
+  return entries;
+};
+
+const isSelecting = (editor: Editor) => {
+  const selection = editor.read.selection();
+
+  return (
+    (!!selection && RangeApi.isExpanded(selection)) ||
+    editor.read.selection.nodes().length > 0
+  );
+};
+
+const selectedTableCells = (editor: Editor) => {
+  const table = editor.plugin(BaseTablePlugin);
+
+  return table.installed ? (table.read.selection()?.cells ?? []) : [];
+};
+
+const blockRefOf = (editor: Editor, node: Element) =>
+  typeof node.id === 'string' ? node.id : String(editor.key(node) ?? '');
+
+/** The visible blocks a comment request reviews: the selected ones, or all. */
+const commentBlocks = (editor: Editor): BlockRef[] => {
+  const selection = editor.read.selection();
+  const selectedNodes = editor.read.selection.nodes();
+  let entries: Array<readonly [Element, Path]>;
+
+  if (selectedNodes.length > 0) {
+    entries = selectedNodes.flatMap(([node, path]) =>
+      ElementApi.isElement(node) ? [[node, path] as const] : []
+    );
+  } else if (selection && RangeApi.isExpanded(selection)) {
+    const selectedBlocks = [...editor.read.nodes.blocks({ at: selection })];
+
+    entries =
+      selectedBlocks.length > 0
+        ? selectedBlocks
+        : elementEntries(editor.read.children(), []);
+  } else {
+    entries = elementEntries(editor.read.children(), []);
+  }
+
+  const collect = (
+    items: ReadonlyArray<readonly [Element, Path]>
+  ): BlockRef[] =>
+    items.flatMap((entry) => {
+      const markdown = serializeAIVisibleMarkdown(editor, [entry]);
+
+      if (markdown) {
+        return [{ markdown, ref: blockRefOf(editor, entry[0]) }];
+      }
+
+      const childEntries = elementEntries(entry[0].children, entry[1]);
+
+      return childEntries.length > 0 ? collect(childEntries) : [];
+    });
+
+  return collect(entries);
+};
+
+const resolveIntent = (
+  editor: Editor,
+  requested: InlineAIIntent | undefined
+): InlineAIIntent => {
+  if (requested === 'comment' || requested === 'generate') return requested;
+  if (
+    editor.plugin(AuthoredPlugin).installed &&
+    selectedTableCells(editor).length > 1
+  ) {
+    return 'table';
+  }
+  if (requested === 'edit' || isSelecting(editor)) return 'edit';
+
+  return 'generate';
+};
+
+/**
+ * Builds the inline command context on the client from the visible document,
+ * so the route never rebuilds an editor.
+ */
+const buildInlineRequest = (
+  editor: Editor,
+  prompt: string,
+  requested: InlineAIIntent | undefined
+): InlineAIRequest => {
+  const intent = resolveIntent(editor, requested);
+  const filter = aiVisibilityFilter;
+
+  try {
+    if (intent === 'comment') {
+      if (!editor.plugin(CommentsPlugin).installed) {
+        return { error: 'AI comments need the comments plugin.', ok: false };
+      }
+
+      const blocks = commentBlocks(editor);
+
+      if (blocks.length === 0) {
+        return { error: 'There is nothing visible to comment on.', ok: false };
+      }
+
+      return { ctx: { blocks, intent, prompt }, mode: 'detached', ok: true };
+    }
+
+    if (intent === 'table') {
+      const lockedBlocks: AILockedBlockRef[] = [];
+      const tableCells: BlockRef[] = [];
+
+      selectedTableCells(editor).forEach(([cell, path], index) => {
+        if (!isAIVisiblePath(editor, path)) return;
+
+        const ref = `c${index + 1}`;
+        const cellRef = { path, ref };
+
+        if (
+          !hasEditableAISelection(editor, { filter, tableCells: [cellRef] })
+        ) {
+          return;
         }
-        return transport;
+
+        lockedBlocks.push(cellRef);
+        tableCells.push({
+          markdown: serializeAIVisibleMarkdown(
+            editor,
+            elementEntries(cell.children, path)
+          ),
+          ref,
+        });
+      });
+
+      if (
+        !hasEditableAISelection(editor, { filter, tableCells: lockedBlocks })
+      ) {
+        return { error: 'AI cannot edit the selected cells.', ok: false };
+      }
+
+      return {
+        ctx: { intent, prompt, tableCells },
+        mode: 'suggestion',
+        ok: true,
+        tableCells: lockedBlocks,
+      };
+    }
+
+    if (intent === 'edit') {
+      if (!hasEditableAISelection(editor, { filter })) {
+        return {
+          error: 'AI cannot edit this selection: it is locked or hidden.',
+          ok: false,
+        };
+      }
+
+      const edit = serializeAIEditContext(editor, { filter });
+
+      return {
+        ctx: {
+          intent,
+          ...(edit.lockedContext ? { lockedContext: edit.lockedContext } : {}),
+          prompt,
+          selectionMarkdown: edit.markdown,
+        },
+        lockedBlocks: edit.refs,
+        // Without suggestions, the edit previews as a draft that replaces the
+        // selection on accept.
+        mode: editor.plugin(AuthoredPlugin).installed
+          ? 'suggestion'
+          : 'detached',
+        ok: true,
+      };
+    }
+
+    const block = editor.read.nodes.block();
+    const selectionMarkdown = isSelecting(editor)
+      ? serializeAISelectionMarkdown(editor, {
+          filter,
+          includeSelectionMarkers: true,
+        })
+      : block
+        ? serializeAIVisibleMarkdown(editor, [block])
+        : '';
+    const markdown = serializeAIVisibleMarkdown(
+      editor,
+      elementEntries(editor.read.children(), [])
+    );
+
+    return {
+      ctx: {
+        intent,
+        ...(markdown ? { markdown } : {}),
+        prompt,
+        ...(selectionMarkdown ? { selectionMarkdown } : {}),
       },
-    }),
-  };
-});
+      mode: 'detached',
+      ok: true,
+    };
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error ? error.message : 'Could not read the document.',
+      ok: false,
+    };
+  }
+};
 
-export type ToolName = 'comment' | 'edit' | 'generate';
+const REFUSAL_MESSAGES: Record<string, string> = {
+  'authored-not-installed': 'AI suggestions need the suggestion plugin.',
+  'block-locked': 'The AI tried to change a locked block.',
+  'read-only': 'The editor is read-only.',
+  'remote-media-denied':
+    'The AI output linked remote media, so it was removed.',
+};
 
-export type TComment = {
-  comment: {
+const describeResult = (result: AIDraftActionResult): string | null => {
+  if (result.status === 'applied' || result.status === 'aborted') return null;
+  if (result.status === 'empty') return 'The AI returned nothing to add.';
+  if (result.status === 'stale') {
+    return 'The document changed while the AI was writing. Try again.';
+  }
+
+  const reason =
+    typeof result.refusal === 'object' &&
+    result.refusal !== null &&
+    'reason' in result.refusal &&
+    typeof result.refusal.reason === 'string'
+      ? result.refusal.reason
+      : '';
+
+  return REFUSAL_MESSAGES[reason] ?? 'The AI output could not be applied.';
+};
+
+const describeError = (error: Error) => {
+  try {
+    const parsed: unknown = JSON.parse(error.message);
+
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'error' in parsed &&
+      typeof parsed.error === 'string'
+    ) {
+      return parsed.error;
+    }
+  } catch {
+    // Not a JSON error body.
+  }
+
+  return error.message || 'The AI request failed.';
+};
+
+const clearPreviewTimer = (run: InlineAIRun | null) => {
+  if (!run?.previewTimer) return;
+
+  clearTimeout(run.previewTimer);
+  run.previewTimer = null;
+};
+
+const flushRunPreview = (run: InlineAIRun) => {
+  clearPreviewTimer(run);
+
+  if (run.finished || run.comments.signal.aborted) return;
+
+  const ai = run.editor.plugin(AIPlugin);
+
+  if (ai.installed && ai.store.get('status') === 'streaming') {
+    ai.api.set(run.text);
+  }
+};
+
+const scheduleRunPreview = (run: InlineAIRun) => {
+  if (!run.previewStarted) {
+    run.previewStarted = true;
+    flushRunPreview(run);
+
+    return;
+  }
+
+  if (!run.previewTimer) {
+    run.previewTimer = setTimeout(() => {
+      run.previewTimer = null;
+      flushRunPreview(run);
+    }, 32);
+  }
+};
+
+const createComment = (
+  run: InlineAIRun,
+  item: Readonly<{
     blockRef: string;
     comment: string;
     content: string;
-  } | null;
-  status: 'finished' | 'streaming';
-  model?: string;
-};
+    model?: string;
+  }>
+) => {
+  const current = run.editor;
+  const range = current
+    .plugin(AIPlugin)
+    .api.findCommentRange({ blockRef: item.blockRef, content: item.content });
 
-export type TTableCellUpdate = {
-  cellUpdate: {
-    content: string;
-    ref: string;
-  } | null;
-  status: 'finished' | 'streaming';
-};
+  if (!range) {
+    console.warn('No range found for AI comment');
 
-export type MessageDataPart = {
-  toolName: ToolName;
-  comment: TComment;
-  table: TTableCellUpdate;
-};
+    return;
+  }
 
-export type ChatMessage = UIMessage<unknown, MessageDataPart>;
+  const { signal } = run.comments;
+  const root = current.read.view.root();
+  const comments = createEditorView(current, {
+    authorId: aiUser.id,
+    ...(root !== undefined ? { root } : {}),
+  }).plugin(CommentsPlugin);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
-const isStreamStatus = (value: unknown): value is 'finished' | 'streaming' =>
-  value === 'finished' || value === 'streaming';
-const isComment = (value: unknown): value is TComment =>
-  isRecord(value) &&
-  isStreamStatus(value.status) &&
-  (value.model === undefined || typeof value.model === 'string') &&
-  (value.comment === null ||
-    (isRecord(value.comment) &&
-      typeof value.comment.blockRef === 'string' &&
-      typeof value.comment.comment === 'string' &&
-      typeof value.comment.content === 'string'));
+  void (async () => {
+    try {
+      const result = await comments.api.createThread({
+        body: createCommentValue(item.comment),
+        data: {
+          ...(item.model ? { model: item.model } : {}),
+          requestedBy: current.userId,
+        },
+        excerpt: current.read.text.string(range),
+        history: 'skip',
+        signal,
+        target: { range, type: 'range' },
+      });
 
-export function useEditorChat(
-  editableRef: React.RefObject<HTMLElement | null>
-) {
-  const editor = useEditor();
-  const authorId = usePluginStore(AIChatPlugin, 'authorId');
-  const comments = React.useMemo(
-    () =>
-      (authorId === null
-        ? editor
-        : createEditorView(editor, { authorId })
-      ).plugin(CommentsPlugin),
-    [authorId, editor]
-  );
-  const { api: transportApi } = editor.plugin(AIChatTransportPlugin);
-  const transport = usePluginStore(AIChatTransportPlugin, () =>
-    transportApi.transport()
-  );
-  const chat = usePluginStore(AIChatPlugin, 'chat');
-  const toolName = usePluginStore(AIChatPlugin, 'toolName');
-  const markdownApi = editor.plugin(MarkdownPlugin).api;
+      if (result.status === 'aborted') return;
+      if (result.status !== 'applied') {
+        toast.error(
+          'Could not save AI comment. Try generating comments again.'
+        );
 
-  React.useEffect(() => {
-    if (
-      toolName === 'comment' &&
-      chat?.status === 'ready' &&
-      chat.messages.length > 0
-    ) {
-      // Completed streams can still have comment saves awaiting persistence.
-      editor.plugin(AIChatPlugin).store.set({ open: false });
+        return;
+      }
+      if (!signal.aborted) {
+        current.plugin(CommentsPlugin).api.setActive([result.value]);
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        console.warn('Could not publish AI comment', error);
+        toast.error(
+          'Could not save AI comment. Try generating comments again.'
+        );
+      }
     }
-  }, [chat?.messages.length, chat?.status, editor, toolName]);
+  })();
+};
 
-  useAIChat({
-    editableRef,
+/**
+ * Runs inline Ask AI for the editor root it mounts in: builds the request
+ * context on the client, starts the `AIPlugin` draft session before sending,
+ * and lands the streamed text, table cells and comments.
+ */
+export function useInlineAIChat(): InlineAIChat {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const editorRef = React.useRef(editor);
+  const runRef = React.useRef<InlineAIRun | null>(null);
+  const [intent, setIntent] = React.useState<InlineAIIntent | null>(null);
+  const aiStatus = usePluginStore(AIPlugin, 'status');
+  const sessionError = usePluginStore(AIPlugin, 'error');
+
+  useIsomorphicLayoutEffect(() => {
+    editorRef.current = editor;
+  });
+
+  const [transport] = React.useState(() => {
+    const http = new DefaultChatTransport<InlineAIMessage>({
+      body: () => {
+        const { apiKey, model } = getAIConfig();
+
+        return { apiKey: apiKey || undefined, model: model || undefined };
+      },
+      prepareSendMessagesRequest: ({
+        body,
+        id,
+        messageId,
+        messages,
+        trigger,
+      }) => ({
+        api: getAIConfig().api,
+        body: { ...body, id, messageId, messages, trigger },
+      }),
+    });
+    const observed: ChatTransport<InlineAIMessage> = {
+      reconnectToStream: (options) => http.reconnectToStream(options),
+      sendMessages: async (options) => {
+        const owner = runRef.current;
+        const stream = await http.sendMessages(options);
+
+        return stream.pipeThrough(
+          new TransformStream<UIMessageChunk, UIMessageChunk>({
+            transform: (chunk, controller) => {
+              controller.enqueue(chunk);
+
+              if (
+                chunk.type !== 'text-delta' ||
+                !owner ||
+                runRef.current !== owner ||
+                (owner.intent !== 'edit' && owner.intent !== 'generate')
+              ) {
+                return;
+              }
+
+              const ai = owner.editor.plugin(AIPlugin);
+
+              if (ai.store.get('status') !== 'streaming') return;
+
+              owner.text += chunk.delta;
+              scheduleRunPreview(owner);
+            },
+          })
+        );
+      },
+    };
+
+    return observed;
+  });
+
+  const chat = useChat<InlineAIMessage>({
     transport,
-    onData: (data, signal) => {
-      if (data.type === 'data-comment' && isComment(data.data)) {
-        const commentData = data.data;
+    onData: (part) => {
+      const run = runRef.current;
 
-        if (commentData.status === 'finished') {
-          editor.update.selection.set(null);
+      if (!run || run.comments.signal.aborted || run.finished) return;
+      if (part.type === 'data-table' && part.data.status === 'streaming') {
+        const result = run.editor.plugin(AIPlugin).api.pushTableCell({
+          markdown: part.data.markdown,
+          ref: part.data.ref,
+        });
 
-          return;
+        if (result.status === 'refused') {
+          console.warn('AI table cell refused', result.refusal);
         }
 
-        const aiComment = commentData.comment;
-
-        if (aiComment == null) {
-          throw new Error('Streaming comment data requires a comment');
-        }
-
-        const range = editor.plugin(AIChatPlugin).read.commentRange(aiComment);
-
-        if (!range) {
-          console.warn('No range found for AI comment');
-          return;
-        }
-
-        if (!comments.installed) {
-          console.warn('AI comments require CommentsPlugin');
-          return;
-        }
-
-        void (async () => {
-          if (signal.aborted) return;
-          try {
-            const parsed = markdownApi.parseSlice(aiComment.content);
-
-            if (!parsed.ok) throw new Error(parsed.diagnostics[0].message);
-            const result = await comments.api.createThread({
-              body: createCommentValue(aiComment.comment),
-              data: {
-                requestedBy: editor.userId,
-                ...(commentData.model && { model: commentData.model }),
-              },
-              excerpt: parsed.slice.content
-                .map((node) => NodeApi.string(node))
-                .join('\n'),
-              signal,
-              target: { range, type: 'range' },
-            });
-            if (result.status === 'aborted') return;
-            if (result.status !== 'applied') {
-              console.warn('Could not publish AI comment');
-              toast.error(
-                'Could not save AI comment. Try generating comments again.'
-              );
-              return;
-            }
-            if (!signal.aborted) {
-              editor.plugin(CommentsPlugin).api.setActive([result.value]);
-            }
-          } catch (error) {
-            // The SDK does not await onData promises, so rejection must terminate here.
-            if (!signal.aborted) {
-              console.warn('Could not publish AI comment', error);
-              toast.error(
-                'Could not save AI comment. Try generating comments again.'
-              );
-            }
-          }
-        })();
+        return;
+      }
+      if (part.type === 'data-comment' && part.data.status === 'streaming') {
+        createComment(run, part.data);
       }
     },
+    onError: (caught) => {
+      const run = runRef.current;
+
+      if (!run || run.comments.signal.aborted || run.finished) return;
+
+      run.editor.plugin(AIPlugin).api.setError(describeError(caught));
+    },
+    onFinish: ({ isAbort, isError }) => {
+      const run = runRef.current;
+
+      if (!run || run.comments.signal.aborted || isAbort || isError) return;
+
+      clearPreviewTimer(run);
+      run.finished = true;
+
+      const ai = run.editor.plugin(AIPlugin);
+
+      if (run.intent === 'comment') {
+        // Comment threads land as they stream; the menu has nothing to review.
+        ai.api.reset();
+
+        return;
+      }
+      if (run.intent === 'table') {
+        // Each cell already landed as a suggestion. Finishing would treat the
+        // empty text stream as the edit and withdraw them.
+        if (ai.store.get('status') === 'streaming') {
+          ai.api.setError('The AI did not update any cell.');
+        }
+
+        return;
+      }
+
+      ai.api.set(run.text);
+
+      const message = describeResult(ai.api.finish());
+
+      if (message) ai.api.setError(message);
+    },
   });
+
+  const chatRef = React.useRef(chat);
+
+  useIsomorphicLayoutEffect(() => {
+    chatRef.current = chat;
+  });
+
+  // Closing or stopping the session in the plugin (Escape, Discard, another
+  // menu) ends the request with it.
+  React.useEffect(() => {
+    const run = runRef.current;
+
+    if (!isBusy(chat.status) || aiStatus === 'streaming' || run?.finished) {
+      return;
+    }
+    if (run?.intent === 'table' && aiStatus === 'reviewing') return;
+
+    run?.comments.abort();
+    clearPreviewTimer(run);
+    void chat.stop();
+  }, [aiStatus, chat]);
+
+  // Transitioning the view to read-only retires any active stream and fences
+  // pending comment writes.
+  React.useEffect(() => {
+    if (!readOnly) return;
+
+    const run = runRef.current;
+
+    clearPreviewTimer(run);
+    if (run && !run.comments.signal.aborted) {
+      run.comments.abort();
+    }
+    if (isBusy(chatRef.current.status)) {
+      void chatRef.current.stop();
+    }
+
+    const ai = editorRef.current.plugin(AIPlugin);
+
+    if (ai.installed && ai.store.get('status') === 'streaming') {
+      ai.api.stop();
+    }
+  }, [readOnly]);
+
+  // Unmounting or replacing the editor root retires any in-flight request.
+  React.useEffect(
+    () => () => {
+      clearPreviewTimer(runRef.current);
+      runRef.current?.comments.abort();
+      void chatRef.current.stop();
+
+      const ai = editorRef.current.plugin(AIPlugin);
+
+      if (ai.installed && ai.store.get('status') === 'streaming') {
+        ai.api.reset();
+      }
+    },
+    [editor]
+  );
+
+  const submit: InlineAIChat['submit'] = (prompt, options) => {
+    const text = prompt.trim();
+    const targetEditor = options?.editor ?? editor;
+    const ai = targetEditor.plugin(AIPlugin);
+
+    if (!text || !ai.installed || targetEditor.read.view.isReadOnly()) {
+      return false;
+    }
+
+    const previous = runRef.current;
+
+    if (previous && !previous.comments.signal.aborted && !previous.finished) {
+      clearPreviewTimer(previous);
+      previous.comments.abort();
+      void chat.stop();
+    }
+
+    const request = buildInlineRequest(targetEditor, text, options?.intent);
+
+    if (!request.ok) {
+      ai.api.setError(request.error);
+
+      return false;
+    }
+
+    runRef.current = {
+      comments: new AbortController(),
+      editor: targetEditor,
+      finished: false,
+      intent: request.ctx.intent,
+      previewStarted: false,
+      previewTimer: null,
+      prompt: text,
+      text: '',
+    };
+    ai.api.start({
+      authorId: aiUser.id,
+      filter: aiVisibilityFilter,
+      mode: request.mode,
+      ...(request.lockedBlocks ? { lockedBlocks: request.lockedBlocks } : {}),
+      ...(request.tableCells ? { tableCells: request.tableCells } : {}),
+    });
+    setIntent(request.ctx.intent);
+    chat.clearError();
+    chat.setMessages([]);
+    void chat.sendMessage(
+      { text },
+      { body: { ctx: request.ctx, mode: 'inline' } }
+    );
+
+    return true;
+  };
+
+  const stop = () => {
+    const run = runRef.current;
+
+    clearPreviewTimer(run);
+    run?.comments.abort();
+    void chat.stop();
+
+    const ai = (run?.editor ?? editor).plugin(AIPlugin);
+
+    if (!ai.installed || ai.store.get('status') !== 'streaming') return;
+
+    if (run && (run.intent === 'edit' || run.intent === 'generate')) {
+      ai.api.set(run.text);
+    }
+
+    const result = ai.api.stop();
+
+    if (result.status === 'refused' || result.status === 'stale') {
+      const message = describeResult(result);
+
+      if (message) ai.api.setError(message);
+    }
+  };
+
+  return {
+    error: sessionError,
+    intent,
+    reload: () => {
+      const run = runRef.current;
+
+      if (!run) return false;
+
+      const ai = run.editor.plugin(AIPlugin);
+
+      if (ai.installed && ai.store.get('status') === 'reviewing') {
+        ai.api.discard();
+      }
+
+      return submit(run.prompt, { editor: run.editor, intent: run.intent });
+    },
+    reset: () => {
+      stop();
+      runRef.current = null;
+      setIntent(null);
+      chat.setMessages([]);
+      editor.plugin(AIPlugin).api.reset();
+    },
+    status: chat.status,
+    stop,
+    submit,
+  };
 }

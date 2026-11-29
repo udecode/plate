@@ -40,7 +40,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 
-import { AIChatTransportPlugin } from './use-chat';
+import { getAIConfig, setAIConfig } from './ai-config';
 
 type Model = {
   label: string;
@@ -227,10 +227,12 @@ export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 export function SettingsDialog() {
   const editor = useEditor();
 
-  const [tempModel, setTempModel] = React.useState(DEFAULT_MODEL);
-  const [tempKeys, setTempKeys] = React.useState<Record<string, string>>({
-    aiGatewayApiKey: '',
-  });
+  const [tempModel, setTempModel] = React.useState(
+    () => models.find((m) => m.value === getAIConfig().model) ?? DEFAULT_MODEL
+  );
+  const [tempKeys, setTempKeys] = React.useState<Record<string, string>>(
+    () => ({ aiGatewayApiKey: getAIConfig().apiKey })
+  );
   const [showKey, setShowKey] = React.useState<Record<string, boolean>>({});
   const [open, setOpen] = React.useState(false);
   const [openModel, setOpenModel] = React.useState(false);
@@ -248,22 +250,10 @@ export function SettingsDialog() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const chatPlugin = editor.plugin(AIChatTransportPlugin);
-
-    if (chatPlugin.installed) {
-      const chatOptions = chatPlugin.store.get().chatOptions ?? {};
-
-      chatPlugin.store.set({
-        chatOptions: {
-          ...chatOptions,
-          body: {
-            ...chatOptions.body,
-            apiKey: tempKeys.aiGatewayApiKey,
-            model: tempModel.value,
-          },
-        },
-      });
-    }
+    setAIConfig({
+      apiKey: tempKeys.aiGatewayApiKey,
+      model: tempModel.value,
+    });
 
     setOpen(false);
 

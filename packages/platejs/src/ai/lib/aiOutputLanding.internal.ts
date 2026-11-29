@@ -412,10 +412,13 @@ export const textEdits = (before: string, after: string) => {
   return edits;
 };
 
-export const withoutText = (node: Descendant): Descendant =>
-  TextApi.isText(node)
-    ? { ...node, text: '' }
-    : { ...node, children: node.children.map(withoutText) };
+export const withoutText = (node: Descendant): Descendant => {
+  if (TextApi.isText(node)) return { ...node, text: '' };
+
+  const { id: _id, ...rest } = node;
+
+  return { ...rest, children: node.children.map(withoutText) };
+};
 
 /**
  * Each list item's list as the order its list first appears in, since every

@@ -202,8 +202,8 @@ callback on the active editor or an explicit editor passed as the first
 argument.
 
 ```tsx
-const streaming = usePluginStore(AIChatPlugin, "streaming");
-const mode = usePluginStore(editor, AIChatPlugin, (state) => state.mode);
+const status = usePluginStore(AIPlugin, "status");
+const mode = usePluginStore(editor, AIPlugin, (state) => state.mode);
 ```
 
 #### `useViewStore(plugin, selector)`

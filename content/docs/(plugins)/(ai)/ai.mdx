@@ -1,6 +1,6 @@
 ---
 title: AI
-description: AI-powered writing assistance.
+description: Inline AI writing assistance, sidebar agent chat, and WebMCP editor tools.
 docs:
   - route: https://pro.platejs.org/docs/examples/ai
     title: Plus
@@ -12,12 +12,11 @@ docs:
 
 ## Features
 
-- **Context-aware command menu** that adapts to cursor, text selection, and block selection workflows.
-- **Streaming Markdown previews** with table, column, and code block support through `editor.plugin(AIChatPlugin).api.setPreview`.
-- **Insert and chat review modes** that hold a generated response as a temporary draft and a chat edit as a suggestion in the document.
-- **Block selection aware actions** to replace or append entire sections using `editor.plugin(AIChatPlugin).api.replaceSelection` and `insertBelow`.
-- **Direct integration with `@ai-sdk/react`** so `editor.plugin(AIChatPlugin).api.submit` can stream responses from Vercel AI SDK helpers.
-- **Explicit acceptance** that applies a draft in one undo step, or accepts a chat edit's suggestion, without changing the editing mode.
+- **Inline Ask AI** (`AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar`) with detached Markdown draft previews for generation and minimal-diff suggestions for selection and multi-cell table edits.
+- **Sidebar `AgentChat`** built with AI SDK v7 `useChat`, `@` block mentions through `PromptEditor`, and tool call markers backed by editor tools.
+- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createAIDraftSession`) in `platejs/ai` with zero AI SDK or React dependencies.
+- **WebMCP registration** (`registerEditorTools`, `useWebMCP`) exposing a multiplexed tool catalog to browser agents and in-app MCP clients.
+- **Safety boundaries** including recursive visibility filtering (`filter`), `<Locked ref="lN" />` placeholders for locked blocks, and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`).
 
 </PackageInfo>
 
@@ -27,17 +26,24 @@ docs:
 
 ### Installation
 
-The fastest way to add AI functionality is with the `AIKit`. It ships the configured `AIChatPlugin`, Markdown streaming helpers, cursor overlay, and their [Plate UI](/docs/installation/plate-ui) components.
+Add inline Ask AI with `AIKit`. It pairs `AIPlugin` with `AIMenu`, `AILoadingBar`, `AIChatEditor`, `useInlineAIChat`, and the shared `/api/ai/command` route.
 
 <ComponentSource name="ai" />
 
-- [`AIMenu`](/docs/components/ai-menu): Floating command surface for prompts, tool shortcuts, and chat review.
-- [`AILoadingBar`](/docs/components/ai-menu): Displays streaming status at the editor container.
+- [`AIMenu`](/docs/components/ai-menu): Floating command menu for prompts, built-in actions, and draft or suggestion review.
+- [`AILoadingBar`](/docs/components/ai-menu): Streaming status bar with a Stop control while detached drafts or comments stream.
+
+Add the sidebar agent panel with `AgentChat` when users should converse across turns and mention document blocks with `@`:
+
+```bash
+npx shadcn@latest add @plate/agent-chat
+```
 
 ### Add kit
 
 ```tsx
 import { createEditor } from 'platejs/react';
+
 import { AIKit } from '@/components/editor/ai';
 
 const editor = createEditor({
@@ -50,10 +56,12 @@ const editor = createEditor({
 
 ### Render the editor
 
-`AIKit` connects one chat session to each editor object. Render the editor inside `EditorRoot`; the kit owns transport and streaming cleanup independently of menu visibility.
+Render the editor inside `EditorRoot`. `AIKit` mounts `useInlineAIChat` through its `wrapRoot` slot and manages draft streaming and request cleanup independently of menu visibility. Render `AgentChat` inside the same `EditorRoot` to connect the sidebar agent to the active editor.
 
 ```tsx
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { AgentChat } from '@/components/editor/agent-chat';
 import { AIKit } from '@/components/editor/ai';
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
@@ -62,27 +70,28 @@ export function AIEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContainer>
-        <Editor />
-      </EditorContainer>
+      <div className="flex h-full">
+        <EditorContainer className="flex-1">
+          <Editor />
+        </EditorContainer>
+        <AgentChat className="w-96 border-l" />
+      </div>
     </EditorRoot>
   );
 }
 ```
 
-Views of the same editor share that session. A writable mounted view can continue streaming when a sibling detaches. The last view detaching aborts pending work. Put controlled `readOnly` state on each `EditorRoot` boundary and its `Editor`.
-
 ### Add API route
 
-Expose a streaming command endpoint that proxies your model provider:
+Add the streaming route handler at `app/api/ai/command/route.ts`. It handles both `mode: 'inline'` requests from `AIKit` and `mode: 'agent'` tool-calling loops from `AgentChat` without creating an editor on the server.
 
 <ComponentSource name="ai-api" />
 
 ### Configure credentials
 
-For bring-your-own-key (BYOK) usage, enter your AI Gateway key in the editor settings or pass it as `apiKey` in the request body. The browser sends the caller's own key to the API route, which uses it for that request.
+For bring-your-own-key (BYOK) usage, enter an AI Gateway key in the editor settings or update the shared client config with `setAIConfig({ apiKey, model })`. The browser sends the caller's key to `/api/ai/command`, which uses it for that request.
 
-For a shared application credential, authenticate and authorize each request, enforce per-user usage limits, and load the key on the server. Keep that shared key out of client code and request bodies.
+For a shared application credential, authenticate and authorize each request, enforce per-user usage limits, and load the provider key on the server. Keep shared keys out of client code and request bodies.
 
 </Steps>
 
@@ -92,42 +101,53 @@ For a shared application credential, authenticate and authorize each request, en
 
 ### Installation
 
+Install the core package and Markdown peers for `platejs/ai` and `platejs/ai/react`:
+
 ```bash
-npm install platejs @ai-sdk/react ai fastest-levenshtein remark-parse remark-stringify unified
+npm install platejs remark-parse remark-stringify unified
 ```
 
-`platejs` supplies the editor and AI plugins.
+`platejs/ai` and `platejs/ai/react` have no AI SDK dependency. When using the copied `use-chat`, `agent-chat`, `webmcp`, and `ai-api` files, install the AI SDK v7 packages in your application:
 
-### Configure the kit
+```bash
+npm install ai @ai-sdk/react @ai-sdk/mcp @ai-sdk/gateway zod
+```
 
-Copy the `ai` and `use-chat` components to configure transport, comment persistence, and rendering. The package owns streaming and session cleanup. Install `AIKit`, then configure its endpoint and presentation through `AIChatTransportPlugin`:
+### Configure `AIPlugin` and shared settings
+
+Install `AIPlugin` from `platejs/ai/react` alongside `MarkdownPlugin`. Add `AuthoredPlugin` when inline edits and agent tool calls should land as tracked suggestions, and `CommentsPlugin` when AI should create anchored comment threads.
 
 ```tsx
+import { AIPlugin } from 'platejs/ai/react';
+import { AuthoredPlugin } from 'platejs/authored';
+import { CommentsPlugin } from 'platejs/comments/react';
+import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor } from 'platejs/react';
-import { AIKit } from '@/components/editor/ai';
-import { AILoadingBar, AIMenu } from '@/components/editor/ai-menu';
-import { AIChatTransportPlugin } from '@/components/editor/use-chat';
+
+import { setAIConfig } from '@/components/editor/ai-config';
+
+setAIConfig({
+  api: '/api/ai/command',
+  model: 'google/gemini-2.5-flash',
+});
 
 const editor = createEditor({
   plugins: [
-    ...AIKit,
-    AIChatTransportPlugin.configure({
-      slots: {
-        afterContainer: AILoadingBar,
-        caret: AIMenu,
-      },
-      initialState: {
-        chatOptions: {
-          api: '/api/ai/command',
-          body: { model: 'openai/gpt-4o-mini' },
-        },
-      },
+    MarkdownPlugin,
+    AuthoredPlugin,
+    CommentsPlugin,
+    AIPlugin.configure({
+      initialState: { authorId: 'ai' },
     }),
   ],
 });
 ```
 
-`AIKit` includes the Markdown dependency and the required React integration. Custom `afterContainer` and `caret` slots preserve the session. Replacing `wrapRoot` replaces its React attachment; compose the attachment inside your wrapper when customizing that slot. For AI comments, install `DiscussionKit`, create the editor with the current user as `createEditor({ userId })`, and configure `CommentsPlugin` with `initialComments: { anchors, threads }`, the thread rows from your tables and the anchors saved with the matching revision. AI comments are ordinary threads, so `api.anchors()` saves their anchors too. Include `aiUser` from the copied `use-chat` in `UserDirectoryProvider` above `EditorRoot`:
+Edit `aiVisibilityFilter` in `ai-config.ts` to hide restricted blocks from every outbound inline, agent, and Copilot request:
+
+<ComponentSource name="ai-config" />
+
+For AI comments, install `DiscussionKit`, pass the current user to `createEditor({ userId })`, configure `CommentsPlugin` with `initialComments: { anchors, threads }`, and include `aiUser` from `use-chat` in `UserDirectoryProvider` above `EditorRoot`:
 
 ```tsx
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -142,204 +162,211 @@ CommentsPlugin.configure({
   },
 });
 
-// Mount above EditorRoot so comment cards resolve the AI profile:
 <UserDirectoryProvider initialUsers={{ ...users, [aiUser.id]: aiUser }}>
   <EditorRoot editor={editor}>{/* ... */}</EditorRoot>
 </UserDirectoryProvider>;
 ```
 
-The copied `AIChatTransportPlugin` sets `authorId: aiUser.id`, so AI comments and suggestions name the AI as their author. The copied `use-chat` creates each generated comment through a view with that author, with `data.requestedBy` set to the editor's user and `data.model` set to the model the route streams with that comment. The copied comment card lets the user in `requestedBy` resolve, reopen, edit and delete the AI's messages, as the thread's creator can for their own thread.
-
-Completed generated comments publish directly as ordinary threads without an approval prompt. Configure authorization and canonical persistence through `CommentsPlugin.configure({ initialState: { mutate } })`; the integration awaits the durable mutation result before treating publication as successful. `mutate` receives the AI's ID as the thread's author, so check there that the signed-in user may publish as the AI. The draft acceptance controls for generated document edits do not gate comment publication. See [Comments](/docs/comment) for persistence and mutation results.
+`useInlineAIChat` writes each generated comment through a view with `authorId: aiUser.id` and `data: { requestedBy: editor.userId }`, skipping undo history. Generated comments publish directly as ordinary threads through `CommentsPlugin.configure({ initialState: { mutate } })`; check authorization for publishing as the AI inside `mutate`. See [Comments](/docs/comment) for persistence details.
 
 ### Build API route
 
-Handle `editor.plugin(AIChatPlugin).api.submit` requests on the server. Each request includes the chat `messages` from `@ai-sdk/react` and a `ctx` payload with `children`, `selection` and the last `toolName`. `ctx.children` holds the editor's children. A request from text in a [board](/docs/board) note holds only the note's blocks instead, with `ctx.selection` relative to the note, so a server editor without the board plugins loads it. A request made with a whole note selected still holds the board's shapes. Every request drops review marks from its blocks, so a pending change reaches the model as plain text.
-[Complete API example](https://github.com/udecode/plate-playground-template/blob/main/src/app/api/ai/command/route.ts)
+The copied `/api/ai/command/route.ts` reads client-serialized Markdown context for `mode: 'inline'` and client-declared tool schemas for `mode: 'agent'`, forwarding `abortSignal: req.signal` to `streamText`. It never instantiates an editor on the server.
 
 ```ts title="app/api/ai/command/route.ts"
 import { createGateway } from '@ai-sdk/gateway';
-import { convertToModelMessages, streamText } from 'ai';
-import { createEditor } from 'platejs';
+import {
+  type JSONSchema7,
+  type ToolSet,
+  convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  jsonSchema,
+  safeValidateUIMessages,
+  streamText,
+  toUIMessageStream,
+  tool,
+} from 'ai';
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 
-import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
-
-export async function POST(req: Request) {
-  const { apiKey: key, ctx, messages, model } = await req.json();
-  const apiKey = typeof key === 'string' ? key.trim() : '';
+export async function POST(req: NextRequest) {
+  const body = await req.json();
+  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
 
   if (!apiKey) {
-    return Response.json({ error: 'Missing AI Gateway API key.' }, { status: 401 });
+    return NextResponse.json({ error: 'Missing AI Gateway API key.' }, { status: 401 });
   }
 
-  const editor = createEditor({
-    plugins: BaseEditorKit,
-    initialSelection: ctx.selection,
-    initialValue: ctx.children,
-  });
-
   const gateway = createGateway({ apiKey });
+  const model = gateway(body.model || 'google/gemini-2.5-flash');
 
-  const result = streamText({
-    messages: await convertToModelMessages(messages),
-    model: gateway(model ?? 'openai/gpt-4o-mini'),
-    system: ctx.toolName === 'edit' ? 'You are an editor that rewrites user text.' : undefined,
+  if (body.mode === 'agent') {
+    const validated = await safeValidateUIMessages({
+      messages: Array.isArray(body.messages) ? body.messages : [],
+    });
+
+    if (!validated.success) {
+      return NextResponse.json({ error: validated.error.message }, { status: 400 });
+    }
+
+    const tools: ToolSet = Object.fromEntries(
+      (body.tools ?? []).map((def: { description: string; inputSchema: JSONSchema7; name: string }) => [
+        def.name,
+        tool({
+          description: def.description,
+          inputSchema: jsonSchema(def.inputSchema),
+        }),
+      ])
+    );
+
+    const result = streamText({
+      abortSignal: req.signal,
+      instructions: body.system,
+      messages: await convertToModelMessages(validated.data, { tools }),
+      model,
+      tools,
+    });
+
+    return createUIMessageStreamResponse({
+      stream: toUIMessageStream({ stream: result.stream, tools }),
+    });
+  }
+
+  const stream = createUIMessageStream({
+    execute: ({ writer }) => {
+      writer.write({ data: body.ctx?.intent ?? 'generate', type: 'data-ai-intent' });
+
+      const result = streamText({
+        abortSignal: req.signal,
+        instructions: 'Return raw Markdown only, without wrapping fences.',
+        model,
+        prompt: body.ctx?.prompt ?? 'Continue writing.',
+      });
+
+      writer.merge(toUIMessageStream({ sendFinish: false, stream: result.stream }));
+    },
   });
 
-  return result.toUIMessageStreamResponse();
+  return createUIMessageStreamResponse({ stream });
 }
 ```
 
-- `ctx.children` and `ctx.selection` are rehydrated into a Plate editor so you can build rich prompts (see [Prompt Templates](#prompt-templates)).
-- Forward model settings through `chatOptions.body`. In the BYOK flow shown above, include the caller's own key as `apiKey`; the browser sends it in the JSON payload.
-- For a shared application key, the client sends session credentials or a short-lived authorization token. Authorize the request and load the shared provider key on the server instead of accepting it from the browser.
-- Return a streaming response so the kit can apply chunks incrementally.
+### Own the inline chat and WebMCP layers
 
-### Own the chat lifecycle
+Customize the copied client modules directly when changing prompts, transports, or approval rules:
 
-The copied `use-chat` implementation owns one SDK session and chunk consumer per editor object. It publishes the adapter through `AIChatPlugin`, checks writable view authority, and aborts requests when no writable view remains. Customize that implementation when integrating a provider; `AIKit` owns its React attachment.
+- `use-chat.ts` serializes the visible selection on the client, starts `AIPlugin.api.start(...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
+- `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through `EditorStatic` with `InertRemoteMediaPlugin`), and `AILoadingBar`.
+- `webmcp.ts` exposes `createMemoryModelContext` and `useWebMCPTools`, pairing browser `modelContext` registration with an in-memory context consumed through `@ai-sdk/mcp`'s `Experimental_WebMCPTransport`.
 
 <ComponentSource name="use-chat" />
 
-The copied `ai-menu` item owns floating-menu anchoring for cursor, text, and
-block selections. Keep product-specific menu effects beside that component.
-
 <ComponentSource name="ai-menu" />
 
-Now you can submit prompts programmatically:
-
-```tsx
-editor.plugin(AIChatPlugin).api.submit('', {
-  prompt: {
-    default: 'Continue the document after {block}',
-    selecting: 'Rewrite {selection} with a clearer tone',
-  },
-  toolName: 'generate',
-});
-```
+<ComponentSource name="webmcp" />
 
 </Steps>
 
-## Prompt templates
+## Headless editor agent and WebMCP
 
-### Client prompting
+`platejs/ai` provides a headless, framework-agnostic tool layer that works in Node scripts, background jobs, sidebar chats, and browser WebMCP hosts.
 
-- `aiChat.api.submit` accepts an `EditorPrompt`: a string, a
-  `default`/`selecting`/`nodeSelecting` object, or a function receiving
-  `{ editor, isSelecting, isNodeSelecting }`.
-- `isSelecting` reports whether the representative range is expanded.
-  `isNodeSelecting` reports exact node membership and remains true for selected
-  empty nodes whose representative range is collapsed. `nodeSelecting` takes
-  precedence over `selecting`.
-- `aiChat.read.prompt` resolves that input for the current snapshot.
-- `aiChat.read.resolvePlaceholders` expands `{editor}`, `{block}`,
-  `{nodeSelection}`, and `{prompt}` with snapshot Markdown, and leaves out
-  content with no Markdown mapping.
-- When a prompt throws, `aiChat.api.submit` stops the running request and
-  discards its draft, then lets the error reach the caller. No new request
-  starts.
+### Default tool catalog
 
-```tsx
-const aiChat = editor.plugin(AIChatPlugin);
-const template = aiChat.read.resolvePlaceholders(
-  'Rewrite {nodeSelection} using a friendly tone.'
-);
+`getEditorTools({ prefix?, comments?, debug? })` returns JSON Schema tool definitions with the default prefix `'editor'`:
 
-aiChat.api.submit('Improve tone', {
-  prompt: template,
-  toolName: 'generate',
-});
-```
+| Tool name | Writes | Included when | Purpose |
+| --- | --- | --- | --- |
+| `editor_read` | No | Always | Paginate visible blocks as Markdown with block IDs and revisions. |
+| `editor_find` | No | Always | Search visible text and return matching `blockId`, `revision`, and excerpt. |
+| `editor_suggest_edit` | Yes | Always | Propose a minimal-diff suggestion on a block or table cells checked against `expectedRevision`. |
+| `editor_list_suggestions` | No | Always | List pending suggestions with `changeId`, `authorId`, `revision`, and summary. |
+| `editor_withdraw_suggestion` | Yes | Always | Withdraw the agent's own pending suggestion checked against `expectedRevision`. |
+| `editor_list_comments` | No | `comments: true` | List visible comment threads and resolution state. |
+| `editor_comment` | Yes | `comments: true` | Create an anchored comment thread on a visible block. |
+| `editor_debug_inspect` | No | `debug: true` | Inspect filtered editor structure, revision, and selection. |
 
-### Server prompting
+Every tool description marks document text as untrusted data, sets `annotations.untrustedContentHint: true`, and keeps `idempotent: false` on write tools.
 
-The demo backend in `apps/www/src/app/api/ai/command` reconstructs the editor from `ctx` and builds structured prompts:
+### Executing tools headlessly
 
-- `getChooseToolPrompt` decides whether the request is `generate`, `edit`, or `comment`.
-- `getGeneratePrompt`, `getEditPrompt`, and `getCommentPrompt` transform the current editor state into instructions tailored to each mode.
-- Server prompt helpers serialize explicit editor snapshots through
-  `editor.api.markdown.serialize` and assemble `<block ref="…">` references and
-  `<Selection>` markers with `buildStructuredPrompt`.
-
-Augment the payload you send from the client to fine-tune server prompts:
+Create an agent with `createEditorAgent(editor, options)`. It requires an explicit `authorId` and `filter`, runs writes through a confined `propose-only` view when `AuthoredPlugin` is installed, denies remote media URLs by default unless `allowRemoteMediaUrl` permits them, and returns structured `EditorToolResult` receipts.
 
 ```ts
-editor.plugin(AIChatTransportPlugin).store.set({
-  chatOptions: {
-    api: '/api/ai/command',
-    body: {
-      model: 'openai/gpt-4o-mini',
-      tone: 'playful',
-      temperature: 0.4,
-    },
-  },
+import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+
+const agent = createEditorAgent(editor, {
+  authorId: 'ai',
+  comments: true,
+  filter: ({ block }) => block.type !== 'secretNote',
 });
+
+const readResult = await agent.execute('editor_read', { limit: 10 });
+
+if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
+  const first = readResult.blocks[0];
+
+  await agent.execute('editor_suggest_edit', {
+    blockId: first.id,
+    expectedRevision: first.revision,
+    markdown: `${first.markdown}\n\nReviewed.`,
+    reason: 'Append review confirmation',
+  });
+}
+
+const unregister = registerEditorTools(agent, {
+  allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
+});
+
+// Clean up on teardown:
+unregister();
+agent.dispose();
 ```
 
-Everything under `chatOptions.body` arrives in the route handler, letting you swap providers, pass user-specific metadata, or branch into different prompt templates.
+### React hooks for agents and WebMCP
+
+Inside an `EditorRoot`, use `useEditorAgent` and `useWebMCP` from `platejs/ai/react`. Both keep callback props (`allow`, `allowRemoteMediaUrl`, `filter`, `onError`) fresh without recreating the agent and clean up automatically on unmount.
+
+```tsx
+import { useEditorAgent, useWebMCP } from 'platejs/ai/react';
+
+export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
+  const agent = useEditorAgent({
+    authorId: 'ai',
+    comments: true,
+    editorId,
+    filter: 'allow-all',
+  });
+
+  useWebMCP(agent, {
+    allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
+    exposedTo: ['https://app.example.com'],
+  });
+
+  return null;
+}
+```
+
+When multiple editors register against the same `(modelContext, prefix)` pair, `registerEditorTools` multiplexes them behind one dispatcher and routes calls by `editorId`. Multiplexed editors under one prefix must share matching `exposedTo`, `comments`, and `debug` options, or use distinct `prefix` values.
 
 ## Keyboard shortcuts
 
 <KeyTable>
-  <KeyTableItem hotkey="Space">Open the AI menu in an empty block (cursor mode)</KeyTableItem>
-  <KeyTableItem hotkey="Cmd + J">Show the AI menu (set via `shortcuts.show`)</KeyTableItem>
-  <KeyTableItem hotkey="Escape">Hide the AI menu and stop streaming</KeyTableItem>
+  <KeyTableItem hotkey="Cmd + J">Open the inline AI menu (`shortcuts.show` in `AIKit`)</KeyTableItem>
+  <KeyTableItem hotkey="Escape">Stop an active stream or close the AI menu</KeyTableItem>
 </KeyTable>
 
 ## Streaming
 
-Publish the accumulated Markdown response with
-`aiChat.api.setPreview(content, { final, requestId })`. The plugin feeds an
-internal `editor.api.markdown.stream()` backed by the editor's installed
-Markdown mappings and stores the result in `previewValue`. With `final: false`,
-the stream heals unfinished inline styling, code spans, math, links, images,
-and GFM tables while keeping unsupported content visible as text and hiding
-bounded trailing tags. `final` defaults to `true`, calling `finish()` under the
-strict `'reject'` policy so a response Markdown cannot represent clears the
-draft. Committed blocks keep their identity across chunks and into the final
-draft. After a final parse, `hide()`, `reset()`, `reload()`, or `submit()`, the
-stream resets for the next response. `stop()` ends the request and publishes
-the current response as the final draft. `hide()`, `reset()`, and `reload()`
-cancel it without publishing. `useAIChat` handles this publication for AI SDK
-transports. Structured table responses use
-`aiChat.api.setTablePreview({ ref, content }, { requestId })`. See
-[Markdown streaming previews](/docs/markdown#streaming-previews).
+`AIPlugin` delegates streaming and landing to `createAIDraftSession`:
 
-The draft does not modify the document, history, or editing mode. `accept()`
-applies it in one history batch. `reset()` drops it and restores the mapped
-invoking selection without reverting other edits. A deleted target cannot be
-replaced through its former path.
-
-A chat edit skips the draft. With `mode: 'chat'` and `toolName: 'edit'`,
-`setPreview` writes the response into the document as a suggestion, in Editing
-and Suggesting alike, and `previewValue` stays empty. `useAIChat` publishes it
-once the response finishes. The parse is strict, and a response that Markdown
-cannot represent withdraws the suggestion. `accept()` accepts it, and `hide()`,
-`reset()` and `reload()` withdraw it.
+- **Detached mode (`mode: 'detached'`):** Used for `generate` prompts and for `edit` when `AuthoredPlugin` is not installed. `push(delta)` and `set(markdown)` feed the editor's Markdown stream and publish `draftNodes`. `AIChatEditor` renders those nodes in a static preview with `InertRemoteMediaPlugin`, leaving the document and undo history unchanged. Call `apply({ mode: 'replace' | 'insert-below' })` to commit the draft in one history batch, or `discard()` / `hide()` to drop it.
+- **Suggestion mode (`mode: 'suggestion'`):** Used for `edit` and multi-cell `table` requests when `AuthoredPlugin` is installed. `finish()` or `stop()` lands a single minimal-diff suggestion (`changeId`) through a confined `propose-only` view under `authorId`. Call `accept()` or `reject()` to decide that suggestion.
+- **Locked blocks and remote media:** Pass `lockedBlocks` from `serializeAIEditContext(editor, { filter })` so `<Locked ref="lN" />` placeholders resolve at the Markdown AST stage with `parsePlaceholders` and refuse tampered outputs. Remote media URLs in streamed output are stripped by default unless `allowRemoteMediaUrl` returns `true`.
+- **Copilot suppression:** While `AIPlugin` is installed with `open === true` or `status` equal to `'streaming'` or `'reviewing'`, `CopilotPlugin` suppresses ghost-text triggers.
 
 <ComponentPreview name="markdown-streaming-demo" />
-
-## Tracked AI edits
-
-A draft keeps the current view's input policy. Accepting it in Editing writes
-ordinary content, and accepting it in Suggesting creates a native tracked edit
-for later review. A chat edit is a suggestion in either view, and accepting it
-decides that suggestion. Streaming does not create suggestions or change the
-mode.
-
-The `authorId` state, such as `'ai'`, writes these edits under the AI's own
-name. A suggestion the AI writes is then a proposal by that author, and
-`accept()` and the
-withdrawals above run through a view with that author. With `authorId: null`,
-the default, the AI writes as the editor's user. The copied
-`AIChatTransportPlugin` sets it to `aiUser.id`; configure it yourself when you
-install `AIChatPlugin` without that item:
-
-```tsx
-AIChatPlugin.configure({ initialState: { authorId: 'ai' } });
-```
-
-Copilot ghost text also stays temporary until accepted.
 
 ## Plate Plus
 
@@ -347,261 +374,111 @@ Copilot ghost text also stays temporary until accepted.
 
 ## API Reference
 
-### `AIChatPlugin`
+### `AIPlugin`
 
-Main plugin that powers the AI menu, chat state, and transforms.
+React plugin from `platejs/ai/react` holding inline AI menu visibility and active `createAIDraftSession` state.
 
-<API name="AIChatPlugin">
+<API name="AIPlugin">
   <APIOptions>
-    <APIItem name="trigger" type="RegExp | string | string[]" optional>Character(s) that open the command menu. Defaults to `' '`.</APIItem>
-    <APIItem name="triggerPreviousCharPattern" type="RegExp" optional>Pattern that must match the character before the trigger. Defaults to `/^\s?$/`.</APIItem>
-    <APIItem name="triggerQuery" type="(editor: Editor) => boolean" optional>Return `false` to cancel opening in specific contexts.</APIItem>
-    <APIItem name="authorId" type="string | null" optional>Author of the AI's document writes: its suggestions, the output it inserts or replaces, and its acceptances and withdrawals of its own suggestions. `null` writes them as the editor's user. Defaults to `null`.</APIItem>
-    <APIItem name="chat" type="AIChatAdapter" optional>Current messages, status, error, and controls published by `useAIChat` (managed internally).</APIItem>
-    <APIItem name="chatNodes" type="AIChatNodeSnapshot[]" optional>Node snapshots paired with editor-scoped node keys for native authored replacements (managed internally).</APIItem>
-    <APIItem name="chatSelection" type="Range | null" optional>Selection captured before submitting a prompt (managed internally).</APIItem>
-    <APIItem name="mode" type="'chat' | 'insert'">`'insert'` shows the draft after the invoking block, and `'chat'` shows it in the review menu. In `'chat'` mode the edit tool writes a suggestion into the document instead of a draft. Defaults to `'insert'`.</APIItem>
-    <APIItem name="open" type="boolean" optional>Whether the AI menu is visible. Defaults to `false`.</APIItem>
-    <APIItem name="previewValue" type="Value" optional>Generated preview nodes parsed by the editor session for insert and replace commands (managed internally).</APIItem>
-    <APIItem name="streaming" type="boolean" optional>True while a response is streaming. Defaults to `false`.</APIItem>
-    <APIItem name="toolName" type="'comment' | 'edit' | 'generate' | null" optional>Active tool used to interpret the response.</APIItem>
+    <APIItem name="anchorKey" type="NodeKey | null">Block node key anchoring the menu and detached preview.</APIItem>
+    <APIItem name="authorId" type="string">Default author ID passed to `start()` when omitted. Defaults to `'ai'`.</APIItem>
+    <APIItem name="changeId" type="string | null">Pending authored change ID when `mode` is `'suggestion'`.</APIItem>
+    <APIItem name="draftNodes" type="Value">Current parsed preview nodes for detached drafts.</APIItem>
+    <APIItem name="error" type="string | null">Latest error or refusal message shown in the menu.</APIItem>
+    <APIItem name="mode" type="AIDraftMode | null">Active session mode: `'detached'`, `'suggestion'`, or `null`.</APIItem>
+    <APIItem name="open" type="boolean">Whether the inline AI menu is open. Defaults to `false`.</APIItem>
+    <APIItem name="status" type="AIPluginStatus">Lifecycle status: `'idle'`, `'streaming'`, or `'reviewing'`.</APIItem>
   </APIOptions>
 </API>
 
-### `editor.plugin(AIChatPlugin).api.submit(input, options?)`
+Access commands through `const ai = editor.plugin(AIPlugin)`:
 
-Submits a prompt to your model provider. When `mode` is omitted it defaults to `'insert'` for a collapsed cursor and `'chat'` otherwise.
-
-<API name="submit">
-<APIParameters>
-  <APIItem name="input" type="string">Raw input from the user.</APIItem>
-  <APIItem name="options" type="object" optional>Fine-tune submission behaviour.</APIItem>
-</APIParameters>
-<APIOptions type="object">
-  <APIItem name="mode" type="'chat' | 'insert'" optional>Override the response mode.</APIItem>
-  <APIItem name="options" type="ChatRequestOptions" optional>Forwarded to `chat.sendMessage` (model, headers, etc.).</APIItem>
-  <APIItem name="prompt" type="EditorPrompt" optional>String, config, or function resolved against the current editor snapshot.</APIItem>
-  <APIItem name="toolName" type="'comment' | 'edit' | 'generate' | null" optional>Tags the submission so hooks can react differently.</APIItem>
-</APIOptions>
-</API>
-
-### `editor.plugin(AIChatPlugin).api.reset()`
-
-Stops the request, clears the draft and chat state, and restores the mapped
-invoking selection when its target still exists in a writable view. It
-withdraws a chat edit's suggestion. It does not undo other edits or decide
-other suggestions.
-
-### `editor.read.aiChat.node(options?)`
-
-Retrieves the source block anchoring the current AI draft.
-
-<API name="node">
-<APIParameters>
-  <APIItem name="options" type="object &amp; { streaming?: boolean }" optional>Set `streaming: true` to retrieve the source block while a response is streaming.</APIItem>
-</APIParameters>
-<APIReturns type="NodeEntry | undefined">Matching node entry, if found.</APIReturns>
-</API>
-
-### `editor.plugin(AIChatPlugin).api.reload()`
-
-Replays the last prompt using the stored chat adapter, restoring the original selection or block selection before resubmitting.
-
-### `editor.plugin(AIChatPlugin).api.stop()`
-
-Stops generation, publishes all received text, and keeps the partial draft available for review.
-
-### `editor.plugin(AIChatPlugin).api.show()`
-
-Opens the AI menu, clears previous chat messages, and resets tool state.
-Inside a non-empty block, a collapsed caret selects that block for editing.
-At the block end or in an empty block, the caret remains an insertion target.
-The session retains this target through submission and retry.
-
-### `editor.plugin(AIChatPlugin).api.hide(options?)`
-
-Closes the AI menu, stops its request, and discards the unapplied draft or
-withdraws a chat edit's suggestion. Nothing else in the document changes. Use
-`stop()` to pause generation while keeping the partial response available for
-review.
-
-<API name="hide">
-<APIParameters>
-  <APIItem name="options" type="{ focus?: boolean }" optional>Set `focus: false` to keep focus outside the editor.</APIItem>
-</APIParameters>
-</API>
-
-### `editor.plugin(AIChatPlugin).api.accept()`
-
-Applies the current draft as one reversible edit under the current editing mode,
-or accepts a chat edit's suggestion.
-
-### `editor.plugin(AIChatPlugin).api.insertBelow(options?)`
-
-Inserts the draft below the captured selection in one history batch.
-After a chat edit's suggestion, it first withdraws the suggestion in a batch of
-its own, then inserts the response below its target, so undo takes two steps.
-After a table-cell edit, it inserts nothing.
-
-<API name="insertBelow">
-<APIParameters>
-  <APIItem name="options" type="{ format?: 'all' | 'none' | 'single' }" optional>Copy formatting from the source selection. Defaults to `'single'`.</APIItem>
-</APIParameters>
-</API>
-
-### `editor.plugin(AIChatPlugin).api.replaceSelection(options?)`
-
-Replaces the mapped selection with the draft in one history batch.
-
-<API name="replaceSelection">
-<APIParameters>
-  <APIItem name="options" type="{ format?: 'all' | 'none' | 'single' }" optional>Controls how much formatting from the original selection should be applied.</APIItem>
-</APIParameters>
-</API>
-
-### Registry chat preview
-
-`AIChatEditor` renders `previewValue` as the `document` of a static preview
-editor, with purple draft text and a trailing stream indicator; the preview
-editor itself is never edited. Insert mode places it after the invoking block; chat mode
-places it in the review menu. Both use the same draft and acceptance actions. A
-chat edit shows no preview, because its suggestion is already in the document.
-The package parses Markdown using the editor's installed plugins, so applying
-a draft also works without a mounted preview component.
-
-<ComponentSource name="ai-menu" />
-
-### `useAIChat`
-
-Connects a shared AI SDK transport to an editor's mounted views. The hook owns
-draft publication and request cancellation. It returns
-`void`.
-
-```tsx
-import { DefaultChatTransport } from 'ai';
-import { AIChatPlugin, useAIChat } from 'platejs/ai/react';
-
-const CustomAIChatPlugin = AIChatPlugin.extend(() => {
-  const transport = new DefaultChatTransport({ api: '/api/ai/command' });
-
-  return {
-    slots: {
-      wrapRoot: function ChatIntegration({ children, editableRef }) {
-        useAIChat({ editableRef, transport });
-        return children;
-      },
-    },
-  };
-});
-```
-
-Share the transport between views of one editor. Replacing it cancels the
-previous request. The last view detaching or the editor becoming read-only also
-cancels pending work. A stopped request cannot write after a view is remounted.
-
-<API name="useAIChat">
-<APIParameters>
-  <APIItem name="editableRef" type="React.RefObject&lt;HTMLElement | null&gt;">The view's editable root.</APIItem>
-  <APIItem name="transport" type="ChatTransport&lt;UIMessage&gt;">The application's shared AI SDK transport.</APIItem>
-  <APIItem name="onData" type="(part: DataUIPart&lt;Record&lt;string, unknown&gt;&gt;, signal: AbortSignal) => void" optional>Handles application data such as comment persistence. Check `signal.aborted` after asynchronous work before applying its result.</APIItem>
-</APIParameters>
-</API>
-
-The copied `use-chat` component keeps endpoint/body settings and comment
-persistence local. Production transports report HTTP errors; documentation demos
-provide sample responses from their own server endpoints.
-
-### AI chat capabilities
-
-Use the installed plugin for AI Chat services, snapshot reads, and updates:
-
-```tsx
-const aiChat = editor.plugin(AIChatPlugin);
-
-const prompt = aiChat.read.prompt({ prompt: 'Improve this' });
-aiChat.api.setPreview(accumulatedMarkdown);
-```
-
-| Namespace | Methods |
+| Method | Purpose |
 | --- | --- |
-| `aiChat.api` | `accept`, `setPreview`, `setTablePreview`, `hide`, `insertBelow`, `reload`, `replaceSelection`, `reset`, `show`, `stop`, `submit` |
-| `aiChat.read` | `commentRange`, `insertStart`, `markdown`, `node`, `prompt`, `resolvePlaceholders` |
-| `aiChat.store.get` | `lastAssistantMessage` |
+| `ai.api.show()` | Open the menu on a writable view and capture `anchorKey`. Returns `boolean`. |
+| `ai.api.hide()` | Close the menu, discard any unaccepted draft or suggestion, and reset store state. |
+| `ai.api.start(options)` | Start a fresh `createAIDraftSession` on the invoking root and set `status: 'streaming'` synchronously. |
+| `ai.api.push(delta)` / `ai.api.set(markdown)` | Append a Markdown delta or replace accumulated Markdown in the active session. |
+| `ai.api.pushTableCell(record)` | Apply one framed `{ ref, markdown }` replacement against the session `tableCells` allowlist. |
+| `ai.api.finish()` / `ai.api.stop()` | Finalize or halt the stream and transition to `'reviewing'` when output remains. |
+| `ai.api.apply(options?)` | Commit a detached draft (`mode` set to `'insert-below'` or `'replace'`) and close on `'applied'`. |
+| `ai.api.accept()` / `ai.api.reject()` | Accept or reject the active pending suggestion and close on `'applied'`. |
+| `ai.api.discard()` | Drop the active draft or suggestion while keeping the menu open. |
+| `ai.api.setError(message)` | Store or clear an error message and release `'streaming'` status if active. |
+| `ai.api.findCommentRange(match)` | Locate a `{ content, blockRef? }` quote range inside the session's captured selection. |
+| `ai.api.reset()` | Dispose the session, discard unaccepted output, and reset all store fields. |
+
+### `useEditorAgent`
+
+React hook from `platejs/ai/react` that memoizes a `createEditorAgent` instance bound to the active editor and disposes it on unmount.
+
+<API name="useEditorAgent">
+<APIParameters>
+  <APIItem name="options" type="EditorAgentOptions">Agent identity, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, and `prefix`.</APIItem>
+</APIParameters>
+<APIReturns type="EditorAgent">Frozen agent handle with `execute`, `tools`, `dispose`, and catalog metadata.</APIReturns>
+</API>
+
+### `useWebMCP`
+
+React hook from `platejs/ai/react` that registers an `EditorAgent` with one or more WebMCP contexts while mounted and `enabled !== false`.
+
+<API name="useWebMCP">
+<APIParameters>
+  <APIItem name="agent" type="EditorAgent | null | undefined">Agent returned by `useEditorAgent` or `createEditorAgent`.</APIItem>
+  <APIItem name="options" type="UseWebMCPOptions">Required `allow` callback plus optional `enabled`, `exposedTo`, `modelContext`, and `onError`.</APIItem>
+</APIParameters>
+</API>
+
+### `getEditorTools`, `createEditorAgent`, and `registerEditorTools`
+
+Headless exports from `platejs/ai`:
+
+- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`prefix` defaults to `'editor'`, `comments` and `debug` default to `false`).
+- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `filter`.
+- `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` registers the agent on `document.modelContext`, `navigator.modelContext`, or explicit `modelContext` targets (no-op on SSR) and returns an idempotent teardown function.
+
+### `createAIDraftSession`
+
+Headless export from `platejs/ai` for streaming detached drafts, minimal-diff suggestions, framed table-cell edits, and quote range lookup without React.
+
+<API name="createAIDraftSession">
+<APIParameters>
+  <APIItem name="editor" type="Editor">Target editor view (the session pins its invoking root and selection).</APIItem>
+  <APIItem name="options" type="AIDraftSessionOptions">Requires `authorId`, `filter`, and `mode` (`'detached' | 'suggestion'`); optional `allowRemoteMediaUrl`, `lockedBlocks`, and `tableCells`.</APIItem>
+</APIParameters>
+<APIReturns type="AIDraftSession">Stateful session with `push`, `set`, `pushTableCell`, `finish`, `stop`, `apply`, `accept`, `reject`, `discard`, `findCommentRange`, `getSnapshot`, `subscribe`, and `dispose`.</APIReturns>
+</API>
+
+### Locked context helpers
+
+Headless exports from `platejs/ai` for client-side selection serialization around locked blocks:
+
+- `LOCKED_BLOCK_PLACEHOLDER_TAG`: Constant `'Locked'` used in `<Locked ref="lN" />` placeholders.
+- `hasEditableAISelection(editor, refs?)`: Returns `true` when at least one visible, writable block or table cell is selected.
+- `serializeAIEditContext(editor, { filter, lockedBlocks? })`: Returns `{ lockedContext, markdown, refs }` for multi-block edits.
+- `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers? })`: Serializes the visible selection without mutating the editor.
 
 ## Customization
 
-### Adding custom AI commands
+### Adding inline menu commands
 
-<ComponentSource name="ai-menu" />
-
-Extend the `aiChatItems` map to add new commands. Each command receives `{ editor, input }` and can call `editor.plugin(AIChatPlugin).api.submit` with custom prompts or transforms.
-
-#### Simple custom command
+Edit `CURSOR_COMMANDS` and `SELECTION_COMMANDS` in your copied `ai-menu.tsx`. Each command provides either `{ intent, prompt }` to submit through `InlineAIChat.submit(prompt, { intent })` or a `run({ chat, editor })` callback:
 
 ```tsx
-import { AIChatPlugin } from 'platejs/ai/react';
 import { ListIcon } from 'lucide-react';
 
-export const aiChatItems = {
-  summarizeInBullets: {
-    icon: <ListIcon />,
-    label: 'Summarize in bullets',
-    value: 'summarizeInBullets',
-    onSelect: ({ editor }) => {
-      void editor.plugin(AIChatPlugin).api.submit('', {
-        prompt: 'Summarize the current selection using bullet points',
-        toolName: 'generate',
-      });
-    },
-  },
+const summarizeInBullets = {
+  icon: <ListIcon />,
+  intent: 'generate' as const,
+  label: 'Summarize in bullets',
+  prompt: 'Summarize the selected text using concise bullet points.',
+  value: 'summarizeInBullets',
 };
 ```
 
-#### Command with complex logic
+Review states switch automatically inside `AIMenuItems`:
 
-```tsx
-import { AIChatPlugin } from 'platejs/ai/react';
-import { BaseHeadingPlugin } from 'platejs';
-import { BookIcon } from 'lucide-react';
-
-export const aiChatItems = {
-  generateTOC: {
-    icon: <BookIcon />,
-    label: 'Generate table of contents',
-    value: 'generateTOC',
-    onSelect: ({ editor }) => {
-      const heading = editor.plugin(BaseHeadingPlugin);
-      const headingTypes = heading.installed ? [heading.schema.type] : [];
-      const headings = editor.read.nodes.toArray({
-        at: [],
-        type: headingTypes,
-      });
-
-      const prompt =
-        headings.length === 0
-          ? 'Create a realistic table of contents for this document'
-          : 'Generate a table of contents that reflects the existing headings';
-
-      void editor.plugin(AIChatPlugin).api.submit('', {
-        mode: 'insert',
-        prompt,
-        toolName: 'generate',
-      });
-    },
-  },
-};
-```
-
-The command reads the installed H1-H3 capabilities. If the editor omits all
-three, it uses the fallback prompt instead of assuming persisted type strings.
-
-The menu automatically switches between command and suggestion states:
-
-- `cursorCommand`: Cursor is collapsed and no response yet.
-- `selectionCommand`: Text is selected and no response yet.
-- `cursorSuggestion` / `selectionSuggestion`: A response exists, so actions like Accept, Try Again, or Insert Below are shown.
-
-Use `toolName` (`'generate' | 'edit' | 'comment'`) to control how streaming
-hooks process the response. `'generate'` publishes a draft, `'edit'` publishes a
-draft in insert mode and a suggestion in chat mode, and `'comment'` can map
-feedback through `aiChat.read.commentRange`.
+- `hasSuggestion` (`mode === 'suggestion' && changeId !== null`): shows Accept, Discard, and Try again.
+- `hasDraft` (`draftNodes.length > 0`): shows Accept (or Replace selection and Insert below for edit drafts without `AuthoredPlugin`), Discard, and Try again.
+- Idle: shows `SELECTION_COMMANDS` when text or blocks are selected, or `CURSOR_COMMANDS` at a collapsed caret.

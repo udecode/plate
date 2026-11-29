@@ -417,7 +417,7 @@ See [Collaboration](/docs/yjs) for setup.
 
 ### `AuthoredPlugin`
 
-Import `AuthoredPlugin` from `platejs/authored` for headless editors, or `AuthoredReactPlugin` from `platejs/authored/react` for mounted React views. `AuthoredPlugin` records each change as the author of the view that writes it, else as the Plate editor's `userId`, or as the local user, `'local'`, when the editor has none. It takes no options. `AIChatPlugin` depends on `AuthoredPlugin`, and `AuthoredReactPlugin` adds React pointer interaction and view state on top of it.
+Import `AuthoredPlugin` from `platejs/authored` for headless editors, or `AuthoredReactPlugin` from `platejs/authored/react` for mounted React views. `AuthoredPlugin` records each change as the author of the view that writes it, else as the Plate editor's `userId`, or as the local user, `'local'`, when the editor has none. It takes no options. `AIPlugin` and `createEditorAgent` use `AuthoredPlugin` when installed to land suggestions through a `propose-only` view, and `AuthoredReactPlugin` adds React pointer interaction and view state on top of it.
 
 ### Transaction, reads, and updates
 

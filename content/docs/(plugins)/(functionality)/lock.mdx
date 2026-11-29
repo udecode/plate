@@ -147,35 +147,33 @@ export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
 
 Pair `LockKit` with `AIKit`, `MarkdownKit`, and `SuggestionKit` to let AI edit unlocked prose and unlocked table cells around locked clauses without touching locked content.
 
-- **Document rewrites:** `AIChatPlugin` binds each selected locked block to a request-local `<Locked ref="lN" />` placeholder, buffers streaming responses until completion, parses placeholders at the Markdown AST stage with `editor.api.markdown.parsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `AIChatPlugin` refuses the response and sets `refusalMessage`.
-- **All-locked selections:** Forced `edit` actions refuse before sending a network request when every selected block or table cell is locked. Summarize and explain (`generate`) requests serialize locked text without mutating the editor.
-- **Locked table cells:** Multi-cell AI table edits omit locked cells from `<CellRef>` placeholders and revalidate cell writability on both preview and accept. If a cell becomes locked in flight, `accept` removes it from the staged table draft, refreshes the preview, and keeps the menu open with a refusal message.
+- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { filter })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response in its `createAIDraftSession`, parses placeholders at the Markdown AST stage with `editor.api.markdown.parsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
+- **All-locked selections:** `hasEditableAISelection(editor, { filter })` returns `false` before sending a network request when every selected block or table cell is locked or hidden. Summarize and explain (`generate`) requests serialize locked text with `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers: true })` without mutating the editor.
+- **Locked table cells:** Multi-cell AI table edits pass a pinned `tableCells` allowlist to `editor.plugin(AIPlugin).api.start(...)` and revalidate cell writability in `pushTableCell`. If a cell is locked or becomes locked in flight, `pushTableCell` returns `{ status: 'refused', refusal }` without modifying the locked cell.
 
-Custom server AI routes compose `BaseLockKit` and `BaseFieldKit` alongside `BaseEditorKit` and call the shared `platejs/ai` helpers:
+Custom inline AI integrations read and serialize locked selections on the client directly from the active editor:
 
 ```ts
-import { createEditor } from 'platejs';
 import {
+  LOCKED_BLOCK_PLACEHOLDER_TAG,
   hasEditableAISelection,
   serializeAIEditContext,
   serializeAISelectionMarkdown,
 } from 'platejs/ai';
 
-import { BaseFieldKit } from '@/components/editor/field-static';
-import { BaseLockKit } from '@/components/editor/lock-static';
-import { BaseEditorKit } from '@/components/editor/plugins-static';
+const filter = 'allow-all';
 
-const editor = createEditor({
-  initialSelection,
-  initialValue: children,
-  plugins: [...BaseEditorKit, ...BaseLockKit, ...BaseFieldKit],
-});
+if (hasEditableAISelection(editor, { filter })) {
+  const { lockedContext, markdown, refs } = serializeAIEditContext(editor, {
+    filter,
+  });
 
-const canEdit = hasEditableAISelection(editor, refs);
-const { lockedContext, markdown } = serializeAIEditContext(editor, {
-  lockedBlocks: refs.lockedBlocks,
-});
+  // `markdown` replaces each locked block with `<Locked ref="lN" />`
+  // (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and `refs` passes directly to `AIPlugin.api.start({ lockedBlocks: refs, ... })`.
+}
+
 const selectionMarkdown = serializeAISelectionMarkdown(editor, {
+  filter,
   includeSelectionMarkers: true,
 });
 ```

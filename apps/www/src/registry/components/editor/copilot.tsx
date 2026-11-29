@@ -1,9 +1,10 @@
 'use client';
 
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor, useElement, usePluginStore } from 'platejs/react';
 import * as React from 'react';
+
+import { serializeAIVisibleMarkdown } from './ai-config';
 
 export function GhostText() {
   const editor = useEditor();
@@ -67,15 +68,14 @@ export const CopilotKit = [
 
         if (!contextEntry) return '';
 
-        const result = editor.plugin(MarkdownPlugin).api.serialize({
-          document: { children: [contextEntry[0]] },
-        });
+        // Skips a block the AI visibility filter hides, and its hidden parts.
+        const context = serializeAIVisibleMarkdown(editor, [contextEntry]);
 
-        if (!result.ok) throw new Error(result.diagnostics[0].message);
+        if (!context) return '';
 
         return `Continue the text up to the next punctuation mark:
   """
-  ${result.data}
+  ${context}
   """`;
       },
     },

@@ -74,8 +74,10 @@ Copilot 需要一个服务器端 API 端点来与 AI 模型通信。添加预配
 ### 安装
 
 ```bash
-npm install platejs @ai-sdk/react ai fastest-levenshtein remark-parse remark-stringify unified
+npm install platejs remark-parse remark-stringify unified
 ```
+
+复制服务端补全路由时，再安装 `ai` 和 `@ai-sdk/gateway`。
 
 ### 添加插件
 
@@ -135,6 +137,8 @@ const plugins = [
   - `onFinish`: 插件保存建议后调用此回调。示例拒绝应用约定的 `0` 响应。
 - `debounceDelay`: 用户停止输入后自动触发建议的延迟时间（毫秒）。
 - `renderGhostText`: 用于内联显示建议的 React 组件。
+
+Stop、关闭操作、只读切换和最后一个视图卸载都会取消待处理请求。安装了 `AIPlugin` 且其菜单处于打开状态，或其状态为 `'streaming'` 或 `'reviewing'` 时，Copilot 也会暂停触发。过期响应不能发布建议或清除新请求。`GhostText` 仅在显示时去除 Markdown；接受补全时写入原始补全文本，保留行内格式。
 - `shortcuts`: 定义与 Copilot 建议交互的键盘快捷键。
 
 ### 添加 API 路由
@@ -150,13 +154,12 @@ const plugins = [
 系统提示词定义了 AI 的角色和行为。修改 `completeOptions` 中的 `body.system` 属性：
 
 ```tsx
-CopilotPlugin.extend(({ api }) => ({
+CopilotPlugin.configure({
   initialState: {
     completeOptions: {
       api: '/api/ai/copilot',
       body: {
-        system: {
-          system: `您是一个高级 AI 写作助手，类似于 VSCode Copilot，但适用于通用文本。您的任务是根据给定上下文预测并生成文本的下一部分。
+        system: `您是一个高级 AI 写作助手，类似于 VSCode Copilot，但适用于通用文本。您的任务是根据给定上下文预测并生成文本的下一部分。
 
 规则：
 - 自然地继续文本直到下一个标点符号（., ,, ;, :, ? 或 !）。
@@ -167,13 +170,12 @@ CopilotPlugin.extend(({ api }) => ({
 - 关键：始终以标点符号结尾。
 - 关键：避免开始新块。不要使用块格式化如 >, #, 1., 2., - 等。建议应继续在与上下文相同的块中。
 - 如果未提供上下文或无法生成延续，返回 "0" 而不解释。`,
-        },
       },
       // ... 其他选项
     },
-    // ... 其他插件选项
+    // ... 其他插件状态
   },
-})),
+});
 ```
 
 ### 用户提示词
@@ -251,21 +253,22 @@ export async function POST(req: NextRequest) {
   }
 
   const result = await generateText({
+    abortSignal: req.signal,
+    instructions: system,
+    maxOutputTokens: 50,
     model: aiProvider(model),
     prompt,
-    system,
-    maxTokens: 50,
     temperature: 0.7,
   });
 
-  return NextResponse.json(result);
+  return NextResponse.json({ text: result.text });
 }
 ```
 
 在 `CopilotPlugin` 中配置模型：
 
 ```tsx
-CopilotPlugin.extend(({ api }) => ({
+CopilotPlugin.configure({
   initialState: {
     completeOptions: {
       api: '/api/ai/copilot',
@@ -277,7 +280,7 @@ CopilotPlugin.extend(({ api }) => ({
     },
     // ... 其他选项
   },
-})),
+});
 ```
 
 更多 AI provider 和模型，请参阅 [Vercel AI SDK 文档](https://sdk.vercel.ai/providers/ai-sdk-providers)。
@@ -287,28 +290,33 @@ CopilotPlugin.extend(({ api }) => ({
 控制何时自动触发建议：
 
 ```tsx
-CopilotPlugin.extend(({ api }) => ({
+import { BaseParagraphPlugin } from 'platejs';
+
+CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }) => {
       // 仅在段落块中触发
-      const block = editor.api.block();
-      if (!block || block[0].type !== 'paragraph') return false;
+      const block = editor.read.nodes.block();
+      const paragraph = editor.plugin(BaseParagraphPlugin);
+      if (!block || block[0].type !== paragraph.schema.type) return false;
+
       // 标准检查
-      return editor.selection && 
-             !editor.api.isExpanded() && 
-             editor.api.isAtEnd();
+      return (
+        editor.read.selection.isCollapsed() &&
+        editor.read.selection.isAtBlockEnd()
+      );
     },
     autoTriggerQuery: ({ editor }) => {
       // 自动触发的自定义条件
-      const block = editor.api.block();
+      const block = editor.read.nodes.block();
       if (!block) return false;
-      const text = editor.api.string(block[0]);
+      const text = editor.read.text.string(block[1]);
       // 在疑问词后触发
       return /\b(what|how|why|when|where)\s*$/i.test(text);
     },
     // ... 其他选项
   },
-})),
+});
 ```
 
 ### 安全考虑

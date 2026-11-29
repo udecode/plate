@@ -8,6 +8,10 @@ import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
 import { CaptionStatic, getMediaTextAlign } from './caption-static';
+import {
+  isInertRemoteMedia,
+  PendingRemoteMediaCard,
+} from './inert-remote-media';
 
 export function MediaEmbedElementStatic(
   props: EditorElementProps<typeof BaseMediaEmbedPlugin>
@@ -25,7 +29,9 @@ export function MediaEmbedElementStatic(
           className="group relative m-0 inline-block max-w-full cursor-default"
           style={{ width }}
         >
-          {embed?.provider === 'twitter' ? (
+          {isInertRemoteMedia(props.editor, url, props.attributes) ? (
+            <PendingRemoteMediaCard label="Pending embed" url={url} />
+          ) : embed?.provider === 'twitter' ? (
             <a
               href={embed.sourceUrl ?? embed.url}
               rel="noopener noreferrer"

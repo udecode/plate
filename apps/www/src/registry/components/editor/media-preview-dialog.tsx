@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowLeft, ArrowRight, Download, Minus, Plus, X } from 'lucide-react';
-import { type NodeKey, type Path, isHotkey } from 'platejs';
+import { type Element, type NodeKey, type Path, isHotkey } from 'platejs';
 import { BaseImagePlugin } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 import { useComposedRef, useEditor, usePluginStore } from 'platejs/react';
@@ -11,6 +11,11 @@ import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+
+import {
+  isInertRemoteMedia,
+  isPendingRemoteMediaNode,
+} from './inert-remote-media';
 
 const SCROLL_SPEED = 4;
 const DEFAULT_DOWNLOAD_FILENAME = 'image';
@@ -78,10 +83,18 @@ export const imagePlugin = ImagePlugin.extend({
       },
       // Keys differ between the owner and view editors, so the image passes
       // its path and this editor resolves every key.
+      // The dialog fetches every listed URL, so it skips remote images that
+      // are pending suggestions from someone else.
       open: (at: Path, resolvedUrl: string) => {
         const currentKey = editor.key(at);
+        const current = editor.read.nodes.get(at, { type: BaseImagePlugin });
+        const blocked = (url: unknown, node: Element) =>
+          isInertRemoteMedia(editor, url) ||
+          isPendingRemoteMediaNode(editor, node, editor.userId);
 
-        if (!currentKey) return;
+        if (!currentKey || !current || blocked(resolvedUrl, current[0])) {
+          return;
+        }
 
         store.set({
           preview: {
@@ -96,7 +109,8 @@ export const imagePlugin = ImagePlugin.extend({
             ).flatMap(([node, path]) => {
               const key = editor.key(path);
 
-              return key == null
+              return key == null ||
+                (key !== currentKey && blocked(node.url, node))
                 ? []
                 : [
                     {

@@ -1,7 +1,7 @@
 /** First-party Plate capability names. Not a persisted AST identity catalog. */
 export const PLUGINS = {
   affinity: 'affinity',
-  aiChat: 'aiChat',
+  ai: 'ai',
   audio: 'audio',
   backgroundColor: 'backgroundColor',
   blockPlaceholder: 'blockPlaceholder',

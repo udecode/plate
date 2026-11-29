@@ -13,6 +13,10 @@ import {
 import * as React from 'react';
 
 import { Caption, getMediaTextAlign } from './caption';
+import {
+  isInertRemoteMedia,
+  PendingRemoteMediaCard,
+} from './inert-remote-media';
 import { MediaToolbar } from './media-toolbar';
 
 export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
@@ -21,12 +25,22 @@ export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);
+  const inert = isInertRemoteMedia(
+    editor,
+    props.element.url,
+    props.attributes,
+    editor.userId
+  );
 
   return (
     <MediaToolbar
-      onPreview={() => {
-        window.open(props.element.url, '_blank', 'noopener,noreferrer');
-      }}
+      onPreview={
+        inert
+          ? undefined
+          : () => {
+              window.open(props.element.url, '_blank', 'noopener,noreferrer');
+            }
+      }
       plugin={AudioPlugin}
       selected={selected}
       placement="top"
@@ -40,23 +54,30 @@ export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
                 focused && selected && 'ring-2 ring-ring ring-offset-2'
               )}
             >
-              {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- [P0 behavior-boundary] User media has no caption-track field; an empty fabricated track would falsely claim accessibility. */}
-              <audio
-                className="block w-full"
-                src={props.element.url}
-                controls
-                onFocus={() => {
-                  if (readOnly) return;
+              {inert ? (
+                <PendingRemoteMediaCard
+                  label="Pending audio"
+                  url={props.element.url}
+                />
+              ) : (
+                // oxlint-disable-next-line jsx-a11y/media-has-caption -- [P0 behavior-boundary] User media has no caption-track field; an empty fabricated track would falsely claim accessibility.
+                <audio
+                  className="block w-full"
+                  src={props.element.url}
+                  controls
+                  onFocus={() => {
+                    if (readOnly) return;
 
-                  // The native controls take focus once a click ends, so arrow
-                  // keys would drive the player. Select the audio and give the
-                  // keyboard back to the editor.
-                  editor.update.selection.setNodes([props.element], {
-                    mode: 'object',
-                  });
-                  editor.api.dom.focus();
-                }}
-              />
+                    // The native controls take focus once a click ends, so arrow
+                    // keys would drive the player. Select the audio and give the
+                    // keyboard back to the editor.
+                    editor.update.selection.setNodes([props.element], {
+                      mode: 'object',
+                    });
+                    editor.api.dom.focus();
+                  }}
+                />
+              )}
             </div>
           </div>
           <Caption

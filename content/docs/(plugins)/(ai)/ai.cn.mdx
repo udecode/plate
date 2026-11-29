@@ -1,6 +1,6 @@
 ---
 title: AI
-description: AI 驱动的写作辅助。
+description: 内联 AI 写作辅助、侧边栏 Agent 聊天与 WebMCP 编辑器工具。
 docs:
   - route: https://pro.platejs.org/docs/examples/ai
     title: Plus
@@ -12,12 +12,11 @@ docs:
 
 ## 功能特性
 
-- **上下文感知命令菜单**，可适应光标、文本选择和块选择工作流。
-- **流式 Markdown 预览**，支持表格、列和代码块，通过 `editor.plugin(AIChatPlugin).api.setPreview` 发布。
-- **插入和聊天审查模式**，生成的响应保留为临时草稿，聊天编辑则作为文档中的建议。
-- **块选择感知操作**，使用 `editor.plugin(AIChatPlugin).api.replaceSelection` 和 `insertBelow` 替换或追加整个部分。
-- **与 `@ai-sdk/react` 直接集成**，使 `editor.plugin(AIChatPlugin).api.submit` 可以从 Vercel AI SDK 助手流式传输响应。
-- **显式接受**，在一个撤销步骤中应用草稿，或接受聊天编辑的建议，不改变编辑模式。
+- **内联 Ask AI**（`AIKit`、`AIPlugin`、`AIMenu`、`AILoadingBar`）：生成内容时以独立草稿预览，改写选区和表格多单元格时生成最小差异建议。
+- **侧边栏 `AgentChat`**：基于 AI SDK v7 `useChat`、`PromptEditor` 的 `@` 区块引用以及编辑器工具调用标记。
+- **无头文档工具**（`getEditorTools`、`createEditorAgent`、`createAIDraftSession`）：位于 `platejs/ai`，不依赖任何 AI SDK 或 React。
+- **WebMCP 注册**（`registerEditorTools`、`useWebMCP`）：向浏览器 Agent 和应用内 MCP 客户端暴露多编辑器复用工具目录。
+- **安全边界**：包含递归可见性过滤（`filter`）、锁定区块 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体拦截（`allowRemoteMediaUrl`、`InertRemoteMediaPlugin`）。
 
 </PackageInfo>
 
@@ -27,17 +26,24 @@ docs:
 
 ### 安装
 
-添加 AI 功能最快的方式是使用 `AIKit`。它包含已配置的 `AIChatPlugin`、Markdown 流式助手、光标覆盖层及其 [Plate UI](/docs/installation/plate-ui) 组件。
+使用 `AIKit` 添加内联 Ask AI。它包含 `AIPlugin`、`AIMenu`、`AILoadingBar`、`AIChatEditor`、`useInlineAIChat` 以及共享的 `/api/ai/command` 路由。
 
 <ComponentSource name="ai" />
 
-- [`AIMenu`](/docs/components/ai-menu)：用于提示、工具快捷方式和聊天审查的浮动命令界面。
-- [`AILoadingBar`](/docs/components/ai-menu)：在编辑器容器中显示流式状态。
+- [`AIMenu`](/docs/components/ai-menu)：用于输入提示词、执行内置命令以及审阅草稿或建议的浮动菜单。
+- [`AILoadingBar`](/docs/components/ai-menu)：在独立草稿或评论流式输出期间显示状态和停止按钮。
+
+需要多轮对话和 `@` 区块引用时，添加 `AgentChat` 侧边栏面板：
+
+```bash
+npx shadcn@latest add @plate/agent-chat
+```
 
 ### 添加 Kit
 
 ```tsx
 import { createEditor } from 'platejs/react';
+
 import { AIKit } from '@/components/editor/ai';
 
 const editor = createEditor({
@@ -50,10 +56,12 @@ const editor = createEditor({
 
 ### 渲染编辑器
 
-`AIKit` 为每个编辑器对象连接一个聊天会话。在 `EditorRoot` 内渲染编辑器即可；工具包负责传输和流式处理的清理，与菜单是否显示无关。
+在 `EditorRoot` 内渲染编辑器。`AIKit` 通过 `wrapRoot` 插槽挂载 `useInlineAIChat`，与菜单是否打开无关地管理流式状态和请求清理。将 `AgentChat` 渲染在同一个 `EditorRoot` 内即可连接到当前编辑器。
 
 ```tsx
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { AgentChat } from '@/components/editor/agent-chat';
 import { AIKit } from '@/components/editor/ai';
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
@@ -62,27 +70,28 @@ export function AIEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContainer>
-        <Editor />
-      </EditorContainer>
+      <div className="flex h-full">
+        <EditorContainer className="flex-1">
+          <Editor />
+        </EditorContainer>
+        <AgentChat className="w-96 border-l" />
+      </div>
     </EditorRoot>
   );
 }
 ```
 
-同一编辑器的多个视图共享会话。一个视图卸载后，仍挂载的可写视图可以继续处理流。最后一个视图卸载时，会话会中止待处理任务。受控的 `readOnly` 状态应同时传给每个 `EditorRoot` 和对应的 `Editor`。
-
 ### 添加 API 路由
 
-暴露一个流式命令端点，代理您的模型提供商：
+在 `app/api/ai/command/route.ts` 添加流式路由处理程序。它同时处理来自 `AIKit` 的 `mode: 'inline'` 请求和来自 `AgentChat` 的 `mode: 'agent'` 工具调用循环，无需在服务端创建编辑器实例。
 
 <ComponentSource name="ai-api" />
 
 ### 配置凭据
 
-使用自带密钥（BYOK）模式时，在编辑器设置中输入您自己的 AI Gateway 密钥，或通过请求体的 `apiKey` 传入。浏览器将调用者自己的密钥发送到 API 路由，供该请求使用。
+使用自带密钥（BYOK）模式时，在编辑器设置中输入 AI Gateway 密钥，或调用 `setAIConfig({ apiKey, model })` 更新共享配置。浏览器将该请求方的密钥发送到 `/api/ai/command` 供当次请求使用。
 
-使用应用共享凭据时，先验证并授权每个请求，实施每用户用量限制，再在服务器上读取密钥。不要将共享密钥放入客户端代码或请求体。
+使用应用共享凭据时，先验证并授权每个请求，实施每用户用量限制，再在服务器上读取提供商密钥。不要将共享密钥放入客户端代码或请求体。
 
 </Steps>
 
@@ -92,42 +101,53 @@ export function AIEditor() {
 
 ### 安装
 
+安装 `platejs/ai` 和 `platejs/ai/react` 所需的核心包与 Markdown 对等依赖：
+
 ```bash
-npm install platejs @ai-sdk/react ai fastest-levenshtein remark-parse remark-stringify unified
+npm install platejs remark-parse remark-stringify unified
 ```
 
-`platejs` 提供编辑器和 AI 插件。
+`platejs/ai` 与 `platejs/ai/react` 不依赖任何 AI SDK。使用复制的 `use-chat`、`agent-chat`、`webmcp` 和 `ai-api` 文件时，在应用中安装 AI SDK v7 依赖：
 
-### 配置工具包
+```bash
+npm install ai @ai-sdk/react @ai-sdk/mcp @ai-sdk/gateway zod
+```
 
-复制 `ai` 和 `use-chat` 组件，即可管理传输、流式处理和渲染组件。安装 `AIKit`，并通过 `AIChatTransportPlugin` 配置端点和界面：
+### 配置 `AIPlugin` 与共享设置
+
+从 `platejs/ai/react` 安装 `AIPlugin`，并搭配 `MarkdownPlugin`。需要内联改写和 Agent 写入以建议形式落地时安装 `AuthoredPlugin`；需要 AI 创建锚定评论线程时安装 `CommentsPlugin`。
 
 ```tsx
+import { AIPlugin } from 'platejs/ai/react';
+import { AuthoredPlugin } from 'platejs/authored';
+import { CommentsPlugin } from 'platejs/comments/react';
+import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor } from 'platejs/react';
-import { AIKit } from '@/components/editor/ai';
-import { AILoadingBar, AIMenu } from '@/components/editor/ai-menu';
-import { AIChatTransportPlugin } from '@/components/editor/use-chat';
+
+import { setAIConfig } from '@/components/editor/ai-config';
+
+setAIConfig({
+  api: '/api/ai/command',
+  model: 'google/gemini-2.5-flash',
+});
 
 const editor = createEditor({
   plugins: [
-    ...AIKit,
-    AIChatTransportPlugin.configure({
-      slots: {
-        afterContainer: AILoadingBar,
-        caret: AIMenu,
-      },
-      initialState: {
-        chatOptions: {
-          api: '/api/ai/command',
-          body: { model: 'openai/gpt-4o-mini' },
-        },
-      },
+    MarkdownPlugin,
+    AuthoredPlugin,
+    CommentsPlugin,
+    AIPlugin.configure({
+      initialState: { authorId: 'ai' },
     }),
   ],
 });
 ```
 
-`AIKit` 包含 Markdown 依赖和必需的 React 集成。自定义 `afterContainer` 和 `caret` 插槽会保留会话。替换 `wrapRoot` 会替换其 React 挂载逻辑；自定义此插槽时，请在包装组件中组合所需的挂载逻辑。若要创建 AI 评论，请安装 `DiscussionKit`，用 `createEditor({ userId })` 以当前用户创建编辑器，并为 `CommentsPlugin` 配置 `initialComments: { anchors, threads }`，即应用表中的线程行和对应文档版本保存的锚点。AI 评论是普通线程，`api.anchors()` 同样会保存它们的锚点。请在 `EditorRoot` 上方的 `UserDirectoryProvider` 中加入复制的 `use-chat` 中的 `aiUser`：
+修改 `ai-config.ts` 中的 `aiVisibilityFilter`，即可将受限区块从所有内联、Agent 和 Copilot 出站请求中隐藏：
+
+<ComponentSource name="ai-config" />
+
+若要启用 AI 评论，请安装 `DiscussionKit`，用 `createEditor({ userId })` 传入当前用户，为 `CommentsPlugin` 配置 `initialComments: { anchors, threads }`，并在 `EditorRoot` 上方的 `UserDirectoryProvider` 中加入 `use-chat` 导出的 `aiUser`：
 
 ```tsx
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -142,158 +162,209 @@ CommentsPlugin.configure({
   },
 });
 
-// 挂载在 EditorRoot 上方，让评论卡片解析 AI 资料：
 <UserDirectoryProvider initialUsers={{ ...users, [aiUser.id]: aiUser }}>
   <EditorRoot editor={editor}>{/* ... */}</EditorRoot>
 </UserDirectoryProvider>;
 ```
 
-复制的 `AIChatTransportPlugin` 设置了 `authorId: aiUser.id`，因此 AI 评论和建议以 AI 作为作者。复制的 `use-chat` 通过带该作者的视图创建每条生成评论，`data.requestedBy` 为编辑器用户，`data.model` 为路由随该评论流式返回的模型。复制的评论卡片允许 `requestedBy` 中的用户解决、重新打开、编辑和删除 AI 的消息，就像线程创建者对自己的线程一样。
-
-已完成的生成评论直接发布为普通线程，不显示批准提示。通过 `CommentsPlugin.configure({ initialState: { mutate } })` 配置授权和规范持久化；集成等待持久化操作结果后才确认发布成功。`mutate` 收到的线程作者是 AI 的 ID，请在那里检查当前登录用户能否以 AI 身份发布。生成文档编辑的草稿接受控件不会阻止评论发布。持久化与操作结果请参阅[评论](/docs/comment)。
+`useInlineAIChat` 通过带有 `authorId: aiUser.id` 的视图创建每条生成评论，设置 `data: { requestedBy: editor.userId }` 并跳过撤销历史。生成的评论直接通过 `CommentsPlugin.configure({ initialState: { mutate } })` 作为普通线程发布；请在 `mutate` 中校验当前用户是否有权以 AI 身份发布。持久化细节请参阅[评论](/docs/comment)。
 
 ### 构建 API 路由
 
-在服务器上处理 `editor.plugin(AIChatPlugin).api.submit` 请求。每个请求包含来自 `@ai-sdk/react` 的聊天 `messages` 和一个 `ctx` 有效载荷，其中包含 `children`、`selection` 和最后的 `toolName`。`ctx.children` 是编辑器的 children。来自[白板](/docs/board)便签文字的请求只包含便签的区块，`ctx.selection` 相对于便签，因此没有白板插件的服务端编辑器也能加载它。选中整张便签时发出的请求仍包含白板的图形。每个请求都会去掉区块中的审阅标记，因此待处理的更改以纯文本形式交给模型。
-[完整 API 示例](https://github.com/udecode/plate-playground-template/blob/main/src/app/api/ai/command/route.ts)
+复制的 `/api/ai/command/route.ts` 在 `mode: 'inline'` 下读取客户端序列化好的 Markdown 上下文，在 `mode: 'agent'` 下读取客户端声明的工具 Schema，并将 `abortSignal: req.signal` 传递给 `streamText`，全程不在服务端创建编辑器。
 
 ```ts title="app/api/ai/command/route.ts"
 import { createGateway } from '@ai-sdk/gateway';
-import { convertToModelMessages, streamText } from 'ai';
-import { createEditor } from 'platejs';
+import {
+  type JSONSchema7,
+  type ToolSet,
+  convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  jsonSchema,
+  safeValidateUIMessages,
+  streamText,
+  toUIMessageStream,
+  tool,
+} from 'ai';
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 
-import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
-
-export async function POST(req: Request) {
-  const { apiKey: key, ctx, messages, model } = await req.json();
-  const apiKey = typeof key === 'string' ? key.trim() : '';
+export async function POST(req: NextRequest) {
+  const body = await req.json();
+  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
 
   if (!apiKey) {
-    return Response.json({ error: 'Missing AI Gateway API key.' }, { status: 401 });
+    return NextResponse.json({ error: 'Missing AI Gateway API key.' }, { status: 401 });
   }
 
-  const editor = createEditor({
-    plugins: BaseEditorKit,
-    initialSelection: ctx.selection,
-    initialValue: ctx.children,
-  });
-
   const gateway = createGateway({ apiKey });
+  const model = gateway(body.model || 'google/gemini-2.5-flash');
 
-  const result = streamText({
-    messages: await convertToModelMessages(messages),
-    model: gateway(model ?? 'openai/gpt-4o-mini'),
-    system: ctx.toolName === 'edit' ? 'You are an editor that rewrites user text.' : undefined,
+  if (body.mode === 'agent') {
+    const validated = await safeValidateUIMessages({
+      messages: Array.isArray(body.messages) ? body.messages : [],
+    });
+
+    if (!validated.success) {
+      return NextResponse.json({ error: validated.error.message }, { status: 400 });
+    }
+
+    const tools: ToolSet = Object.fromEntries(
+      (body.tools ?? []).map((def: { description: string; inputSchema: JSONSchema7; name: string }) => [
+        def.name,
+        tool({
+          description: def.description,
+          inputSchema: jsonSchema(def.inputSchema),
+        }),
+      ])
+    );
+
+    const result = streamText({
+      abortSignal: req.signal,
+      instructions: body.system,
+      messages: await convertToModelMessages(validated.data, { tools }),
+      model,
+      tools,
+    });
+
+    return createUIMessageStreamResponse({
+      stream: toUIMessageStream({ stream: result.stream, tools }),
+    });
+  }
+
+  const stream = createUIMessageStream({
+    execute: ({ writer }) => {
+      writer.write({ data: body.ctx?.intent ?? 'generate', type: 'data-ai-intent' });
+
+      const result = streamText({
+        abortSignal: req.signal,
+        instructions: 'Return raw Markdown only, without wrapping fences.',
+        model,
+        prompt: body.ctx?.prompt ?? 'Continue writing.',
+      });
+
+      writer.merge(toUIMessageStream({ sendFinish: false, stream: result.stream }));
+    },
   });
 
-  return result.toUIMessageStreamResponse();
+  return createUIMessageStreamResponse({ stream });
 }
 ```
 
-- `ctx.children` 和 `ctx.selection` 被重新水合到 Plate 编辑器中，以便您可以构建丰富的提示（参见[提示模板](#提示模板)）。
-- 通过 `chatOptions.body` 转发模型设置。在上面的自带密钥（BYOK）流程中，将调用者自己的密钥作为 `apiKey` 传入；浏览器会在 JSON 请求体中发送它。
-- 使用应用共享密钥时，客户端发送会话凭据或短期授权令牌。服务器应先授权请求，再读取共享的提供商密钥，而不是从浏览器接收该密钥。
-- 返回流式响应，以便 `useAIChat` 可以增量处理令牌。
+### 管理内联聊天与 WebMCP 层
 
-### 管理聊天生命周期
+需要自定义提示词、传输层或审批策略时，直接修改复制到项目中的客户端文件：
 
-复制的 `use-chat` 实现为每个编辑器对象管理一个 SDK 会话和一个分块消费者。它通过 `AIChatPlugin` 发布适配器，检查可写视图权限，并在没有可写视图时中止请求。集成提供商时可修改此实现；`AIKit` 负责其 React 挂载。
+- `use-chat.ts`：在客户端序列化可见选区，调用 `AIPlugin.api.start(...)`，驱动 AI SDK v7 `useChat`，并将文本增量、表格单元格帧（`data-table`）和评论（`data-comment`）写入编辑器。
+- `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过带 `InertRemoteMediaPlugin` 的 `EditorStatic` 渲染）和 `AILoadingBar`。
+- `webmcp.ts`：提供 `createMemoryModelContext` 和 `useWebMCPTools`，同时注册到浏览器 `modelContext` 和内存上下文，并通过 `@ai-sdk/mcp` 的 `Experimental_WebMCPTransport` 供应用内 Agent 调用。
 
 <ComponentSource name="use-chat" />
 
-复制的 `ai-menu` 项负责光标、文本选区和块选区的浮动菜单锚定。将产品专属的
-菜单副作用放在该组件旁边。
-
 <ComponentSource name="ai-menu" />
 
-现在您可以以编程方式提交提示：
-
-```tsx
-editor.plugin(AIChatPlugin).api.submit('', {
-  prompt: {
-    default: 'Continue the document after {block}',
-    selecting: 'Rewrite {selection} with a clearer tone',
-  },
-  toolName: 'generate',
-});
-```
+<ComponentSource name="webmcp" />
 
 </Steps>
 
-## 提示模板
+## 无头编辑器 Agent 与 WebMCP
 
-### 客户端提示
+`platejs/ai` 提供框架无关的无头工具层，可用于 Node 脚本、后台任务、侧边栏对话以及浏览器 WebMCP 宿主。
 
-- `aiChat.api.submit` 接受 `EditorPrompt`：字符串、`default`/`selecting`/`nodeSelecting` 对象，或接收 `{ editor, isSelecting, isNodeSelecting }` 的函数。
-- `isSelecting` 表示代表范围是否展开；`isNodeSelecting` 表示精确节点成员关系，因此选择空节点时，即使代表范围折叠，它仍为 `true`。`nodeSelecting` 优先于 `selecting`。
-- `aiChat.read.prompt` 针对当前快照解析该输入。
-- `aiChat.read.resolvePlaceholders` 使用快照 Markdown 扩展 `{editor}`、`{block}`、`{nodeSelection}` 和 `{prompt}`，并省略没有 Markdown 映射的内容。
-- 当提示抛出错误时，`aiChat.api.submit` 会停止正在运行的请求并丢弃其草稿，然后让错误传递给调用方，且不会启动新请求。
+### 默认工具目录
 
-```tsx
-const aiChat = editor.plugin(AIChatPlugin);
-const template = aiChat.read.resolvePlaceholders(
-  'Rewrite {nodeSelection} using a friendly tone.'
-);
+`getEditorTools({ prefix?, comments?, debug? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`：
 
-aiChat.api.submit('Improve tone', {
-  prompt: template,
-  toolName: 'generate',
-});
-```
+| 工具名 | 是否写入 | 启用条件 | 用途 |
+| --- | --- | --- | --- |
+| `editor_read` | 否 | 始终包含 | 分页以 Markdown 读取可见区块及其 ID 和版本号。 |
+| `editor_find` | 否 | 始终包含 | 在可见文本中搜索，返回匹配的 `blockId`、`revision` 和摘要。 |
+| `editor_suggest_edit` | 是 | 始终包含 | 按 `expectedRevision` 校验后，在目标区块或表格单元格上提交最小差异建议。 |
+| `editor_list_suggestions` | 否 | 始终包含 | 列出待处理建议的 `changeId`、`authorId`、`revision` 与摘要。 |
+| `editor_withdraw_suggestion` | 是 | 始终包含 | 按 `expectedRevision` 校验后撤回该 Agent 自己的待处理建议。 |
+| `editor_list_comments` | 否 | `comments: true` | 列出可见评论线程及解决状态。 |
+| `editor_comment` | 是 | `comments: true` | 在可见区块上创建锚定评论线程。 |
+| `editor_debug_inspect` | 否 | `debug: true` | 检查过滤后的编辑器结构、版本号与选区。 |
 
-### 服务器端提示
+所有工具描述都将文档内容标为不可信数据、设置 `annotations.untrustedContentHint: true`，且写入工具保持 `idempotent: false`。
 
-`apps/www/src/app/api/ai/command` 中的演示后端从 `ctx` 重建编辑器并构建结构化提示：
+### 无头执行工具
 
-- `getChooseToolPrompt` 决定请求是 `generate`、`edit` 还是 `comment`。
-- `getGeneratePrompt`、`getEditPrompt` 和 `getCommentPrompt` 将当前编辑器状态转换为针对每种模式量身定制的指令。
-- 服务端提示助手通过 `editor.api.markdown.serialize`
-  序列化显式编辑器快照，并使用 `buildStructuredPrompt`
-  组合 `<block ref="…">` 引用与 `<Selection>` 标记。
-
-增强从客户端发送的有效载荷以微调服务器提示：
+使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `filter`，安装了 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入，默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），并返回结构化的 `EditorToolResult` 回执。
 
 ```ts
-editor.plugin(AIChatTransportPlugin).store.set({
-  chatOptions: {
-    api: '/api/ai/command',
-    body: {
-      model: 'openai/gpt-4o-mini',
-      tone: 'playful',
-      temperature: 0.4,
-    },
-  },
+import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+
+const agent = createEditorAgent(editor, {
+  authorId: 'ai',
+  comments: true,
+  filter: ({ block }) => block.type !== 'secretNote',
 });
+
+const readResult = await agent.execute('editor_read', { limit: 10 });
+
+if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
+  const first = readResult.blocks[0];
+
+  await agent.execute('editor_suggest_edit', {
+    blockId: first.id,
+    expectedRevision: first.revision,
+    markdown: `${first.markdown}\n\nReviewed.`,
+    reason: 'Append review confirmation',
+  });
+}
+
+const unregister = registerEditorTools(agent, {
+  allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
+});
+
+// 清理注册与实例：
+unregister();
+agent.dispose();
 ```
 
-`chatOptions.body` 下的所有内容都会到达路由处理程序，让您可以交换提供商、传递用户特定的元数据或分支到不同的提示模板。
+### Agent 与 WebMCP 的 React Hooks
+
+在 `EditorRoot` 内使用 `platejs/ai/react` 导出的 `useEditorAgent` 和 `useWebMCP`。两者都会在不重建 Agent 的前提下保持回调参数（`allow`、`allowRemoteMediaUrl`、`filter`、`onError`）最新，并在组件卸载时自动清理。
+
+```tsx
+import { useEditorAgent, useWebMCP } from 'platejs/ai/react';
+
+export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
+  const agent = useEditorAgent({
+    authorId: 'ai',
+    comments: true,
+    editorId,
+    filter: 'allow-all',
+  });
+
+  useWebMCP(agent, {
+    allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
+    exposedTo: ['https://app.example.com'],
+  });
+
+  return null;
+}
+```
+
+当多个编辑器注册到同一个 `(modelContext, prefix)` 时，`registerEditorTools` 会将它们复用到同一个分发器，并按 `editorId` 路由调用。共享前缀的编辑器必须使用一致的 `exposedTo`、`comments` 和 `debug` 选项，否则应使用不同的 `prefix`。
 
 ## 键盘快捷键
 
 <KeyTable>
-  <KeyTableItem hotkey="Space">在空块中打开 AI 菜单（光标模式）</KeyTableItem>
-  <KeyTableItem hotkey="Cmd + J">显示 AI 菜单（通过 `shortcuts.show` 设置）</KeyTableItem>
-  <KeyTableItem hotkey="Escape">隐藏 AI 菜单并停止流式传输</KeyTableItem>
+  <KeyTableItem hotkey="Cmd + J">打开内联 AI 菜单（`AIKit` 中的 `shortcuts.show`）</KeyTableItem>
+  <KeyTableItem hotkey="Escape">停止流式输出或关闭 AI 菜单</KeyTableItem>
 </KeyTable>
 
 ## 流式传输
 
-使用 `aiChat.api.setPreview(content, { final, requestId })` 发布累计的 Markdown 响应。
-插件通过内部由编辑器已安装 Markdown mappings 驱动的 `editor.api.markdown.stream()` 解析内容，并存入 `previewValue`。
-`final: false` 时，stream 会修复尚未结束的行内样式、代码、数学公式、链接、图片和 GFM 表格，让不支持的内容以文本预览并隐藏末尾有界长度的半个 tag。`final` 默认为 `true`，在严格的 `'reject'` 策略下调用 `finish()`，Markdown 无法表示的响应会清空草稿。
-已提交的 block 跨 chunk 以及在最终草稿中保持引用稳定。最终解析、`hide()`、`reset()`、`reload()` 或 `submit()` 之后，stream 会重置以便下一次响应重新开始。`stop()` 结束请求，并将当前响应作为最终草稿发布；`hide()`、`reset()` 与 `reload()` 取消请求且不发布。
-`useAIChat` 为 AI SDK transport 管理此过程。结构化表格响应使用
-`aiChat.api.setTablePreview({ ref, content }, { requestId })`。
-参阅 [Markdown 流式预览](/docs/markdown#streaming-previews)。
+`AIPlugin` 将流式解析和落地委托给 `createAIDraftSession`：
 
-草稿不修改文档、历史或编辑模式。`accept()` 在一个历史批次中应用草稿。
-`reset()` 丢弃草稿并恢复映射后的原始选择，不回滚其他编辑。
-
-聊天编辑不使用草稿。在 `mode: 'chat'` 且 `toolName: 'edit'` 时，`setPreview`
-把响应作为建议写入文档，Editing 与 Suggesting 中都是如此，`previewValue` 保持为空。
-`useAIChat` 在响应完成后发布它。该解析保持严格，Markdown 无法表示的响应会撤回该建议。
-`accept()` 接受该建议，`hide()`、`reset()` 与 `reload()` 撤回它。
+- **独立草稿模式（`mode: 'detached'`）：** 用于 `generate` 请求，以及未安装 `AuthoredPlugin` 时的 `edit` 请求。`push(delta)` 和 `set(markdown)` 驱动编辑器的 Markdown 流并更新 `draftNodes`。`AIChatEditor` 在带有 `InertRemoteMediaPlugin` 的静态预览中渲染这些节点，不修改文档和撤销历史。调用 `apply({ mode: 'replace' | 'insert-below' })` 可在单个历史批次中提交草稿，调用 `discard()` 或 `hide()` 可丢弃草稿。
+- **建议模式（`mode: 'suggestion'`）：** 在安装了 `AuthoredPlugin` 时用于 `edit` 和多单元格 `table` 请求。`finish()` 或 `stop()` 会通过受限的 `propose-only` 视图以 `authorId` 落地单条最小差异建议（`changeId`）。调用 `accept()` 或 `reject()` 可裁决该建议。
+- **锁定区块与远程媒体：** 传入来自 `serializeAIEditContext(editor, { filter })` 的 `lockedBlocks`，即可在 Markdown AST 阶段用 `parsePlaceholders` 解析 `<Locked ref="lN" />` 占位符，并拒绝篡改占位符的输出。流式输出中的远程媒体 URL 默认会被剔除，除非 `allowRemoteMediaUrl` 返回 `true`。
+- **Copilot 抑制：** 当已安装的 `AIPlugin` 处于 `open === true`，或 `status` 为 `'streaming'` / `'reviewing'` 时，`CopilotPlugin` 会暂停幽灵文本触发。
 
 <ComponentPreview name="markdown-streaming-demo" />
 
@@ -301,250 +372,113 @@ editor.plugin(AIChatTransportPlugin).store.set({
 
 <ComponentPreviewPro name="ai-pro" />
 
-## Hooks
+## API 参考
 
-### Registry 聊天预览
+### `AIPlugin`
 
-`AIChatEditor` 把会话中的 `previewValue` 作为静态预览 editor 的 `document` 渲染，预览 editor 本身不会被编辑。会话使用编辑器已安装的插件解析
-Markdown，因此插入和替换命令不依赖预览组件是否挂载。
+来自 `platejs/ai/react` 的 React 插件，保存内联 AI 菜单的打开状态以及当前 `createAIDraftSession` 的快照。
 
-<ComponentSource name="ai-menu" />
-
-### `useAIChat`
-
-将共享的 AI SDK transport 连接到编辑器视图，管理流式插入、预览节点和请求取消。
-该 Hook 返回 `void`。
-
-<API name="useAIChat">
-<APIParameters>
-  <APIItem name="editableRef" type="React.RefObject&lt;HTMLElement | null&gt;">当前视图的可编辑根元素。</APIItem>
-  <APIItem name="transport" type="ChatTransport&lt;UIMessage&gt;">同一编辑器的视图共享的 AI SDK transport。</APIItem>
-  <APIItem name="onData" type="(part: DataUIPart&lt;Record&lt;string, unknown&gt;&gt;, signal: AbortSignal) => void" optional>处理评论持久化等应用数据。异步操作完成后，先检查 `signal.aborted` 再应用结果。</APIItem>
-</APIParameters>
-</API>
-
-替换 transport、卸载最后一个视图或将编辑器设为只读都会取消当前请求。
-复制的 `use-chat` 组件负责接口地址、请求体和评论持久化；文档演示的模拟响应由应用服务器提供。
-
-## 追踪 AI 编辑
-
-草稿保留当前视图的输入策略。在 Editing 模式接受草稿会写入普通内容；
-在 Suggesting 模式接受草稿会创建供后续审阅的原生建议。聊天编辑在两种视图中都是建议，
-接受它即决定该建议。流式传输不创建建议，也不切换模式。Copilot ghost text 同样在接受前保持临时状态。
-
-`authorId` 状态，例如 `'ai'`，让这些编辑以 AI 自己的名义写入。AI 写入的建议因此是该作者的 proposal，
-`accept()` 和上述撤回都通过带该作者的视图执行。
-`authorId: null` 为默认值，此时 AI 以编辑器用户的身份写入。复制的 `AIChatTransportPlugin`
-把它设为 `aiUser.id`；不使用该组件而直接安装 `AIChatPlugin` 时，请自行配置：
-
-```tsx
-AIChatPlugin.configure({ initialState: { authorId: 'ai' } });
-```
-
-## AI Chat 能力
-
-通过已安装插件访问 AI Chat 服务、快照读取和更新：
-
-```tsx
-const aiChat = editor.plugin(AIChatPlugin);
-
-const prompt = aiChat.read.prompt({ prompt: '改进这段内容' });
-aiChat.api.setPreview(accumulatedMarkdown);
-```
-
-| 命名空间 | 方法 |
-| --- | --- |
-| `aiChat.api` | `accept`, `setPreview`, `setTablePreview`, `hide`, `insertBelow`, `reload`, `replaceSelection`, `reset`, `show`, `stop`, `submit` |
-| `aiChat.read` | `commentRange`, `insertStart`, `markdown`, `node`, `prompt`, `resolvePlaceholders` |
-| `aiChat.store.get` | `lastAssistantMessage` |
-
-## 插件
-
-### `AIChatPlugin`
-
-驱动 AI 菜单、聊天状态和变换的主插件。
-
-<API name="AIChatPlugin">
+<API name="AIPlugin">
   <APIOptions>
-    <APIItem name="trigger" type="RegExp | string | string[]" optional>打开命令菜单的字符。默认为 `' '`。</APIItem>
-    <APIItem name="triggerPreviousCharPattern" type="RegExp" optional>触发器前字符必须匹配的模式。默认为 `/^\s?$/`。</APIItem>
-    <APIItem name="triggerQuery" type="(editor: Editor) => boolean" optional>返回 `false` 以在特定上下文中取消打开。</APIItem>
-    <APIItem name="authorId" type="string | null" optional>AI 文档写入的作者：它的建议、插入或替换的输出，以及它对自己建议的接受和撤回。`null` 表示以编辑器用户写入。默认为 `null`。</APIItem>
-    <APIItem name="chat" type="AIChatAdapter" optional>`useAIChat` 发布的当前消息、状态、错误和控制器（内部管理）。</APIItem>
-    <APIItem name="chatNodes" type="AIChatNodeSnapshot[]" optional>与编辑器作用域运行时标识配对的差异编辑建议节点快照（内部管理）。</APIItem>
-    <APIItem name="chatSelection" type="Range | null" optional>提交提示前捕获的选择（内部管理）。</APIItem>
-    <APIItem name="mode" type="'chat' | 'insert'">`'insert'` 在源区块后显示草稿，`'chat'` 在审阅菜单中显示草稿。`'chat'` 模式下，编辑工具把建议写入文档，而不是草稿。默认为 `'insert'`。</APIItem>
-    <APIItem name="open" type="boolean" optional>AI 菜单是否可见。默认为 `false`。</APIItem>
-    <APIItem name="previewValue" type="Value" optional>由编辑器会话解析并供插入和替换命令使用的生成预览节点（内部管理）。</APIItem>
-    <APIItem name="streaming" type="boolean" optional>响应流式传输时为 true。默认为 `false`。</APIItem>
-    <APIItem name="toolName" type="'comment' | 'edit' | 'generate' | null" optional>用于解释响应的活动工具。</APIItem>
+    <APIItem name="anchorKey" type="NodeKey | null">用于定位菜单和独立预览的锚点区块键。</APIItem>
+    <APIItem name="authorId" type="string">未显式传入时提供给 `start()` 的默认作者 ID。默认为 `'ai'`。</APIItem>
+    <APIItem name="changeId" type="string | null">`mode` 为 `'suggestion'` 时的待处理建议变更 ID。</APIItem>
+    <APIItem name="draftNodes" type="Value">独立草稿当前解析出的预览节点。</APIItem>
+    <APIItem name="error" type="string | null">菜单中展示的最新错误或拒绝信息。</APIItem>
+    <APIItem name="mode" type="AIDraftMode | null">当前会话模式：`'detached'`、`'suggestion'` 或 `null`。</APIItem>
+    <APIItem name="open" type="boolean">内联 AI 菜单是否打开。默认为 `false`。</APIItem>
+    <APIItem name="status" type="AIPluginStatus">生命周期状态：`'idle'`、`'streaming'` 或 `'reviewing'`。</APIItem>
   </APIOptions>
 </API>
 
-## API
+通过 `const ai = editor.plugin(AIPlugin)` 调用命令：
 
-### `editor.plugin(AIChatPlugin).api.submit(input, options?)`
+| 方法 | 用途 |
+| --- | --- |
+| `ai.api.show()` | 在可写视图中打开菜单并记录 `anchorKey`，返回 `boolean`。 |
+| `ai.api.hide()` | 关闭菜单、丢弃未接受的草稿或建议并重置状态。 |
+| `ai.api.start(options)` | 在当前调用的根上启动新的 `createAIDraftSession`，并同步将 `status` 设为 `'streaming'`。 |
+| `ai.api.push(delta)` / `ai.api.set(markdown)` | 向活动会话追加 Markdown 增量或替换累计 Markdown。 |
+| `ai.api.pushTableCell(record)` | 按会话 `tableCells` 白名单应用单条 `{ ref, markdown }` 单元格更新。 |
+| `ai.api.finish()` / `ai.api.stop()` | 结束或中止流式传输，若保留了输出则进入 `'reviewing'` 状态。 |
+| `ai.api.apply(options?)` | 提交独立草稿（`mode` 可选 `'insert-below'` 或 `'replace'`），成功时关闭菜单。 |
+| `ai.api.accept()` / `ai.api.reject()` | 接受或拒绝当前待处理建议，成功时关闭菜单。 |
+| `ai.api.discard()` | 丢弃当前草稿或建议，但保持菜单打开。 |
+| `ai.api.setError(message)` | 记录或清空错误消息，并在处于 `'streaming'` 时退出流式状态。 |
+| `ai.api.findCommentRange(match)` | 在会话捕获的选区内定位 `{ content, blockRef? }` 对应的引用范围。 |
+| `ai.api.reset()` | 释放会话、丢弃未接受输出并重置所有 store 字段。 |
 
-向您的模型提供商提交提示。当省略 `mode` 时，折叠光标默认为 `'insert'`，否则为 `'chat'`。
+### `useEditorAgent`
 
-<API name="submit">
+来自 `platejs/ai/react` 的 React Hook，为当前编辑器创建并缓存 `createEditorAgent` 实例，并在卸载时自动释放。
+
+<API name="useEditorAgent">
 <APIParameters>
-  <APIItem name="input" type="string">来自用户的原始输入。</APIItem>
-  <APIItem name="options" type="object" optional>微调提交行为。</APIItem>
+  <APIItem name="options" type="EditorAgentOptions">包含 `authorId`、可见性 `filter`、授权回调 `allow`、`allowRemoteMediaUrl`、`comments`、`debug`、`editorId`、`idempotencyStore` 与 `prefix`。</APIItem>
 </APIParameters>
-<APIOptions type="object">
-  <APIItem name="mode" type="'chat' | 'insert'" optional>覆盖响应模式。</APIItem>
-  <APIItem name="options" type="ChatRequestOptions" optional>转发到 `chat.sendMessage`（model、headers 等）。</APIItem>
-  <APIItem name="prompt" type="EditorPrompt" optional>针对当前编辑器快照解析的字符串、配置或函数。</APIItem>
-  <APIItem name="toolName" type="'comment' | 'edit' | 'generate' | null" optional>标记提交，以便 hooks 可以做出不同的响应。</APIItem>
-</APIOptions>
+<APIReturns type="EditorAgent">冻结的 Agent 句柄，包含 `execute`、`tools`、`dispose` 及目录元数据。</APIReturns>
 </API>
 
-### `editor.plugin(AIChatPlugin).api.reset()`
+### `useWebMCP`
 
-停止请求并清除草稿和聊天状态。如果目标仍存在且视图可写，恢复映射后的原始选择。
-此操作会撤回聊天编辑的建议，不会撤销其他编辑或决定其他建议。
+来自 `platejs/ai/react` 的 React Hook，在组件挂载且 `enabled !== false` 时将 `EditorAgent` 注册到一个或多个 WebMCP 上下文。
 
-### `editor.read.aiChat.node(options?)`
-
-获取当前 AI 草稿的源区块。
-
-<API name="node">
+<API name="useWebMCP">
 <APIParameters>
-  <APIItem name="options" type="object &amp; { streaming?: boolean }" optional>设置 `streaming: true` 以检索当前流式响应的源区块。</APIItem>
-</APIParameters>
-<APIReturns type="NodeEntry | undefined">匹配的节点条目（如果找到）。</APIReturns>
-</API>
-
-### `editor.plugin(AIChatPlugin).api.reload()`
-
-使用存储的聊天适配器重放最后一个提示，在重新提交之前恢复原始选择或块选择。
-
-### `editor.plugin(AIChatPlugin).api.stop()`
-
-停止生成，发布所有已接收的文本，并保留部分草稿以供审阅。
-
-### `editor.plugin(AIChatPlugin).api.show()`
-
-打开 AI 菜单，清除之前的聊天消息，并重置工具状态。
-光标位于非空块内部时，会选中该块进行编辑；位于块末尾或空块中时，
-则保留光标作为插入目标。提交和重试始终使用这个会话目标。
-
-### `editor.plugin(AIChatPlugin).api.hide(options?)`
-
-关闭 AI 菜单、停止请求，并丢弃尚未应用的草稿或撤回聊天编辑的建议。文档的其他内容保持不变。
-如需停止生成并保留部分响应以供审核，请使用 `stop()`。
-
-<API name="hide">
-<APIParameters>
-  <APIItem name="options" type="{ focus?: boolean }" optional>设置 `focus: false` 以保持焦点在编辑器外。</APIItem>
+  <APIItem name="agent" type="EditorAgent | null | undefined">来自 `useEditorAgent` 或 `createEditorAgent` 的 Agent 实例。</APIItem>
+  <APIItem name="options" type="UseWebMCPOptions">必填的 `allow` 回调，以及可选的 `enabled`、`exposedTo`、`modelContext` 和 `onError`。</APIItem>
 </APIParameters>
 </API>
 
-## 变换
+### `getEditorTools`、`createEditorAgent` 与 `registerEditorTools`
 
-### `editor.plugin(AIChatPlugin).api.accept()`
+来自 `platejs/ai` 的无头导出：
 
-按照当前编辑模式，在一个可逆操作中应用草稿，或接受聊天编辑的建议。
+- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` 构建 JSON Schema 工具目录（`prefix` 默认为 `'editor'`，`comments` 与 `debug` 默认为 `false`）。
+- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` 串行执行这些工具，要求显式提供 `authorId` 与 `filter`。
+- `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` 将 Agent 注册到 `document.modelContext`、`navigator.modelContext` 或显式传入的 `modelContext`（SSR 下为空操作），并返回幂等的注销函数。
 
-### `editor.plugin(AIChatPlugin).api.insertBelow(options?)`
+### `createAIDraftSession`
 
-在捕获的选择下方插入草稿，作为一个新的历史批次提交。
-聊天编辑生成建议后，它先在单独的历史批次中撤回该建议，再把响应插入目标下方，因此撤销需要两步。表格单元格编辑后，它不插入任何内容。
+来自 `platejs/ai` 的无头导出，用于在无 React 环境下驱动独立草稿、最小差异建议、表格单元格替换以及评论引用匹配。
 
-<API name="insertBelow">
+<API name="createAIDraftSession">
 <APIParameters>
-  <APIItem name="options" type="{ format?: 'all' | 'none' | 'single' }" optional>从源选择复制格式。默认为 `'single'`。</APIItem>
+  <APIItem name="editor" type="Editor">目标编辑器视图（会话会固定调用时的根与选区）。</APIItem>
+  <APIItem name="options" type="AIDraftSessionOptions">必填 `authorId`、`filter` 和 `mode`（`'detached' | 'suggestion'`）；可选 `allowRemoteMediaUrl`、`lockedBlocks` 与 `tableCells`。</APIItem>
 </APIParameters>
+<APIReturns type="AIDraftSession">包含 `push`、`set`、`pushTableCell`、`finish`、`stop`、`apply`、`accept`、`reject`、`discard`、`findCommentRange`、`getSnapshot`、`subscribe` 与 `dispose` 的会话对象。</APIReturns>
 </API>
 
-### `editor.plugin(AIChatPlugin).api.replaceSelection(options?)`
+### 锁定上下文辅助函数
 
-用草稿替换映射后的选择，作为一个新的历史批次提交。
+来自 `platejs/ai` 的无头导出，用于在客户端序列化包含锁定区块的选区：
 
-<API name="replaceSelection">
-<APIParameters>
-  <APIItem name="options" type="{ format?: 'all' | 'none' | 'single' }" optional>控制应应用原始选择的多少格式。</APIItem>
-</APIParameters>
-</API>
-
-### 草稿预览
-
-`AIChatEditor` 以紫色显示 `previewValue`，并在流式传输时显示末尾指示点。
-插入模式在源区块后显示草稿，聊天模式在审阅菜单中显示草稿。
-两种模式共享草稿和接受操作。聊天编辑不显示预览，因为它的建议已在文档中。应用草稿不依赖预览组件是否挂载。
+- `LOCKED_BLOCK_PLACEHOLDER_TAG`：常量 `'Locked'`，用于 `<Locked ref="lN" />` 占位符。
+- `hasEditableAISelection(editor, refs?)`：当选区中至少包含一个可见且可写的区块或表格单元格时返回 `true`。
+- `serializeAIEditContext(editor, { filter, lockedBlocks? })`：返回供多区块改写使用的 `{ lockedContext, markdown, refs }`。
+- `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers? })`：在不修改编辑器的情况下将可见选区序列化为 Markdown。
 
 ## 自定义
 
-### 添加自定义 AI 命令
+### 添加自定义内联菜单命令
 
-<ComponentSource name="ai-menu" />
-
-扩展 `aiChatItems` 映射以添加新命令。每个命令接收 `{ editor, input }` 并可以使用自定义提示或变换调用 `editor.plugin(AIChatPlugin).api.submit`。
-
-#### 简单自定义命令
+直接编辑复制到项目中的 `ai-menu.tsx` 里的 `CURSOR_COMMANDS` 和 `SELECTION_COMMANDS`。每条命令可以提供 `{ intent, prompt }`（通过 `InlineAIChat.submit(prompt, { intent })` 提交）或 `run({ chat, editor })` 回调：
 
 ```tsx
-import { AIChatPlugin } from 'platejs/ai/react';
 import { ListIcon } from 'lucide-react';
 
-export const aiChatItems = {
-  summarizeInBullets: {
-    icon: <ListIcon />,
-    label: 'Summarize in bullets',
-    value: 'summarizeInBullets',
-    onSelect: ({ editor }) => {
-      void editor.plugin(AIChatPlugin).api.submit('', {
-        prompt: 'Summarize the current selection using bullet points',
-        toolName: 'generate',
-      });
-    },
-  },
+const summarizeInBullets = {
+  icon: <ListIcon />,
+  intent: 'generate' as const,
+  label: 'Summarize in bullets',
+  prompt: 'Summarize the selected text using concise bullet points.',
+  value: 'summarizeInBullets',
 };
 ```
 
-#### 带复杂逻辑的命令
+`AIMenuItems` 会自动在命令与审阅状态之间切换：
 
-```tsx
-import { AIChatPlugin } from 'platejs/ai/react';
-import { BaseHeadingPlugin } from 'platejs';
-import { BookIcon } from 'lucide-react';
-
-export const aiChatItems = {
-  generateTOC: {
-    icon: <BookIcon />,
-    label: 'Generate table of contents',
-    value: 'generateTOC',
-    onSelect: ({ editor }) => {
-      const heading = editor.plugin(BaseHeadingPlugin);
-      const headingTypes = heading.installed ? [heading.schema.type] : [];
-      const headings = editor.read.nodes.toArray({
-        at: [],
-        type: headingTypes,
-      });
-
-      const prompt =
-        headings.length === 0
-          ? 'Create a realistic table of contents for this document'
-          : 'Generate a table of contents that reflects the existing headings';
-
-      void editor.plugin(AIChatPlugin).api.submit('', {
-        mode: 'insert',
-        prompt,
-        toolName: 'generate',
-      });
-    },
-  },
-};
-```
-
-该命令读取已安装的 H1-H3 capability。若编辑器未安装这三个 capability，
-它会使用 fallback prompt，而不会假定持久化类型字符串。
-
-菜单自动在命令和建议状态之间切换：
-
-- `cursorCommand`：光标折叠且尚无响应。
-- `selectionCommand`：文本被选中且尚无响应。
-- `cursorSuggestion` / `selectionSuggestion`：存在响应，因此显示接受、重试或在下方插入等操作。
-
-使用 `toolName`（`'generate' | 'edit' | 'comment'`）控制流式 hooks 如何处理响应。`'generate'` 发布临时草稿，`'edit'` 在插入模式下发布临时草稿、在聊天模式下发布建议，`'comment'` 可通过 `aiChat.read.commentRange` 将反馈映射为讨论范围。
+- `hasSuggestion`（`mode === 'suggestion' && changeId !== null`）：显示 Accept、Discard 和 Try again。
+- `hasDraft`（`draftNodes.length > 0`）：显示 Accept（未安装 `AuthoredPlugin` 的改写草稿显示 Replace selection 和 Insert below）、Discard 和 Try again。
+- 空闲状态：有文本或区块选区时显示 `SELECTION_COMMANDS`，折叠光标时显示 `CURSOR_COMMANDS`。

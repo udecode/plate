@@ -1,7 +1,7 @@
 'use client';
 
-import { BaseParagraphPlugin } from 'platejs';
-import { AIChatPlugin } from 'platejs/ai/react';
+import { BaseParagraphPlugin, RangeApi } from 'platejs';
+import { AIPlugin } from 'platejs/ai/react';
 import {
   useEditorSelector,
   usePluginStore,
@@ -14,13 +14,15 @@ import {
   AILoadingBar,
   AIMenu,
 } from '@/registry/components/editor/ai-menu';
-
-import { AIChatTransportPlugin, useEditorChat } from './use-chat';
+import {
+  InlineAIChatContext,
+  useInlineAIChat,
+} from '@/registry/components/editor/use-chat';
 
 function AIInlinePreview({
   children,
   element,
-}: RenderNodeWrapperProps<typeof AIChatTransportPlugin>) {
+}: RenderNodeWrapperProps<typeof AIPlugin>) {
   const replacesEmptyParagraph = useEditorSelector((editor) => {
     const paragraph = editor.read.nodes.get(element, {
       type: editor.plugin(BaseParagraphPlugin).schema.type,
@@ -28,29 +30,30 @@ function AIInlinePreview({
 
     return !!paragraph && editor.read.nodes.isEmpty(paragraph[0]);
   });
+
   return (
     <div data-editor-ai-preview-wrapper="">
       <div hidden={replacesEmptyParagraph}>{children}</div>
       <div contentEditable={false} data-editor-ai-preview="">
-        <AIChatEditor inline />
+        <AIChatEditor />
       </div>
     </div>
   );
 }
 
-function AIIntegration({ children, editableRef }: WrapRootProps) {
-  useEditorChat(editableRef);
+function AIIntegration({ children }: WrapRootProps) {
+  const chat = useInlineAIChat();
 
-  return children;
+  return <InlineAIChatContext value={chat}>{children}</InlineAIChatContext>;
 }
 
 export const AIKit = [
-  AIChatTransportPlugin.extend(({ api, store }) => ({
+  AIPlugin.extend(({ api, store }) => ({
     render: {
       useViewElementAttributes() {
-        const key = usePluginStore(AIChatPlugin, (state) =>
-          state.mode === 'insert' && state.previewValue.length > 0
-            ? state._blockKey
+        const key = usePluginStore(AIPlugin, (state) =>
+          state.mode === 'detached' && state.draftNodes.length > 0
+            ? state.anchorKey
             : null
         );
 
@@ -64,10 +67,11 @@ export const AIKit = [
         component: AIInlinePreview,
         match: ({ editor, element }) => {
           const state = store.get();
+
           return (
-            state.mode === 'insert' &&
-            state.previewValue.length > 0 &&
-            editor.key(element) === state._blockKey
+            state.mode === 'detached' &&
+            state.draftNodes.length > 0 &&
+            editor.key(element) === state.anchorKey
           );
         },
       },
@@ -79,15 +83,44 @@ export const AIKit = [
       show: {
         keys: 'mod+j',
         handler: ({ editor }) => {
-          editor.plugin(AIChatPlugin).api.show();
+          editor.plugin(AIPlugin).api.show();
+        },
+      },
+      space: {
+        keys: 'space',
+        handler: ({ editor }) => {
+          if (editor.read.view.isReadOnly()) return false;
+
+          const selection = editor.read.selection();
+
+          if (!selection || !RangeApi.isCollapsed(selection)) return false;
+
+          const block = editor.read.nodes.block();
+
+          if (!block) return false;
+
+          const [node] = block;
+          const paragraph = editor.plugin(BaseParagraphPlugin);
+
+          if (
+            !paragraph.installed ||
+            node.type !== paragraph.schema.type ||
+            !editor.read.nodes.isEmpty(node)
+          ) {
+            return false;
+          }
+
+          return editor.plugin(AIPlugin).api.show();
         },
       },
       stop: {
         keys: 'escape',
+        // `AIIntegration` ends the request once the session stops.
         handler: () => {
-          const status = store.get().chat?.status;
-          if (status !== 'streaming' && status !== 'submitted') return false;
+          if (store.get().status !== 'streaming') return false;
+
           api.stop();
+
           return true;
         },
       },

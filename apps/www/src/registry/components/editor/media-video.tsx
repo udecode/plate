@@ -23,6 +23,10 @@ import LiteYouTubeEmbed from 'react-lite-youtube-embed';
 import ReactPlayer from 'react-player';
 
 import { Caption, getMediaTextAlign } from './caption';
+import {
+  isInertRemoteMedia,
+  PendingRemoteMediaCard,
+} from './inert-remote-media';
 import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
@@ -48,18 +52,28 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const isYoutube = embed?.provider === 'youtube';
   const youtubeId = isYoutube ? embed.id : undefined;
   const editor = useEditor();
+  const inert = isInertRemoteMedia(
+    editor,
+    unsafeUrl,
+    props.attributes,
+    editor.userId
+  );
   const isEditorMounted = useEditorRootElement(editor) !== null;
   const shouldRenderEmbedPlayer =
-    isEditorMounted && provider !== 'file' && !isYoutube && isVideo;
+    !inert && isEditorMounted && provider !== 'file' && !isYoutube && isVideo;
   const shouldRenderFileVideo =
-    isEditorMounted && (provider === 'file' || !isVideo);
+    !inert && isEditorMounted && (provider === 'file' || !isVideo);
   const isTweet = embed?.provider === 'twitter';
 
   return (
     <MediaToolbar
-      onPreview={() => {
-        window.open(props.element.url, '_blank', 'noopener,noreferrer');
-      }}
+      onPreview={
+        inert
+          ? undefined
+          : () => {
+              window.open(props.element.url, '_blank', 'noopener,noreferrer');
+            }
+      }
       plugin={VideoPlugin}
       selected={selected}
     >
@@ -92,7 +106,14 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                   direction="right"
                 />
 
-                {provider !== 'file' && youtubeId && (
+                {inert && (
+                  <PendingRemoteMediaCard
+                    label="Pending video"
+                    url={unsafeUrl}
+                  />
+                )}
+
+                {!inert && provider !== 'file' && youtubeId && (
                   <div
                     draggable
                     onDragStart={(event) => {

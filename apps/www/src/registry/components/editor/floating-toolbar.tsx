@@ -15,7 +15,7 @@ import {
   UnderlineIcon,
   WandSparklesIcon,
 } from 'lucide-react';
-import { AIChatPlugin } from 'platejs/ai/react';
+import { AIPlugin } from 'platejs/ai/react';
 import {
   type RangeGeometry,
   BoldPlugin,
@@ -222,7 +222,7 @@ function KeyboardToolbar({
   const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const isAIChatOpen = usePluginStore(AIChatPlugin, 'open');
+  const isAIMenuOpen = usePluginStore(AIPlugin, 'open');
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
   const [barFocused, setBarFocused] = React.useState(false);
   const viewportBottom = React.useSyncExternalStore(
@@ -233,7 +233,7 @@ function KeyboardToolbar({
   const barRef = React.useRef<HTMLDivElement>(null);
   const open =
     !isFloatingLinkOpen &&
-    !isAIChatOpen &&
+    !isAIMenuOpen &&
     !readOnly &&
     (editorFocused || barFocused || ownedOverlayOpen);
 
@@ -415,7 +415,7 @@ function TextFloatingToolbar({
 }) {
   const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
-  const isAIChatOpen = usePluginStore(AIChatPlugin, 'open');
+  const isAIMenuOpen = usePluginStore(AIPlugin, 'open');
   const [selectionRange, setSelectionRange] = React.useState<Range | null>(
     null
   );
@@ -429,7 +429,7 @@ function TextFloatingToolbar({
   // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay alone holds the toolbar.
   const open =
     !isFloatingLinkOpen &&
-    !isAIChatOpen &&
+    !isAIMenuOpen &&
     !readOnly &&
     mouseDownOpen !== false &&
     (ownedOverlayOpen ||

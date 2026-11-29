@@ -22,6 +22,10 @@ import LiteYouTubeEmbed from 'react-lite-youtube-embed';
 import { Tweet } from 'react-tweet';
 
 import { Caption, getMediaTextAlign } from './caption';
+import {
+  isInertRemoteMedia,
+  PendingRemoteMediaCard,
+} from './inert-remote-media';
 import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
@@ -53,6 +57,12 @@ export function MediaEmbedElement(
     isYoutube && !embed.url?.includes('start=') ? embed.id : undefined;
   const editor = useEditor();
   const provider = embed?.provider;
+  const inert = isInertRemoteMedia(
+    editor,
+    props.element.url,
+    props.attributes,
+    editor.userId
+  );
 
   return (
     <MediaToolbar plugin={MediaEmbedPlugin} selected={selected}>
@@ -75,7 +85,12 @@ export function MediaEmbedElement(
                 direction="left"
               />
 
-              {isVideo ? (
+              {inert ? (
+                <PendingRemoteMediaCard
+                  label="Pending embed"
+                  url={props.element.url}
+                />
+              ) : isVideo ? (
                 youtubeId ? (
                   <div>
                     <LiteYouTubeEmbed
@@ -127,7 +142,7 @@ export function MediaEmbedElement(
                 )
               ) : null}
 
-              {isTweet && embed.id && (
+              {!inert && isTweet && embed.id && (
                 <div
                   className={cn(
                     '[&_.react-tweet-theme]:my-0',

@@ -28,6 +28,10 @@ import {
   TEXT_SIZES,
   tint,
 } from '@/registry/components/editor/board-styles';
+import {
+  isInertRemoteMedia,
+  isPendingRemoteMediaNode,
+} from '@/registry/components/editor/inert-remote-media';
 import { BaseLinkKit } from '@/registry/components/editor/link-static';
 import { BaseListKit } from '@/registry/components/editor/list-static';
 import { ImageElementStatic } from '@/registry/components/editor/media-image-static';
@@ -402,6 +406,13 @@ export function BoardImageElementStatic(
 
   if (!box) return <EditorElement {...props} />;
 
+  const drawn =
+    uploaded?.url &&
+    !isPendingRemoteMediaNode(editor, uploaded) &&
+    !isInertRemoteMedia(editor, uploaded.url, props.attributes)
+      ? uploaded
+      : undefined;
+
   return (
     <EditorElement {...placed(props, box)}>
       <svg
@@ -409,11 +420,11 @@ export function BoardImageElementStatic(
         style={{ inset: 0, position: 'absolute' }}
         width={box.width}
       >
-        {uploaded?.url ? (
+        {drawn ? (
           <image
-            aria-label={uploaded.alt}
+            aria-label={drawn.alt}
             height={box.height}
-            href={uploaded.url}
+            href={drawn.url}
             preserveAspectRatio="xMidYMid meet"
             width={box.width}
           />

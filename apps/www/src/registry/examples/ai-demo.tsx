@@ -1,7 +1,11 @@
 'use client';
 
+import { MessageSquareTextIcon } from 'lucide-react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+import * as React from 'react';
 
+import { Button } from '@/components/ui/button';
+import { AgentChat } from '@/registry/components/editor/agent-chat';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
   Editor,
@@ -24,15 +28,36 @@ export default function AIDemo() {
     plugins: [...EditorKit, ...DiscussionKit],
     initialValue: aiValue,
   });
+  const [chatOpen, setChatOpen] = React.useState(false);
 
   return (
     <UserDirectoryProvider initialUsers={AI_DEMO_USERS}>
       <EditorRoot editor={editor} authored={{ intent: 'edit' }}>
-        <EditorFrame className="h-[650px]">
-          <EditorContainer>
-            <Editor />
-          </EditorContainer>
-        </EditorFrame>
+        <div className="relative flex h-[650px] min-w-0">
+          <EditorFrame className="h-full min-w-0 grow">
+            <EditorContainer>
+              <Editor />
+            </EditorContainer>
+          </EditorFrame>
+          {chatOpen ? (
+            <AgentChat
+              className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
+              onClose={() => setChatOpen(false)}
+            />
+          ) : (
+            <Button
+              aria-label="Open agent chat"
+              className="absolute end-4 top-14 z-30 bg-background shadow-sm"
+              data-slot="agent-chat-toggle"
+              onClick={() => setChatOpen(true)}
+              size="sm"
+              variant="outline"
+            >
+              <MessageSquareTextIcon />
+              Agent
+            </Button>
+          )}
+        </div>
       </EditorRoot>
     </UserDirectoryProvider>
   );

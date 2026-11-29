@@ -1,22 +1,13 @@
 import type { AiSeedConfig, Json } from '@emulators/ai';
-import { type Element, ElementApi, NodeApi, type Path, PathApi } from 'platejs';
-import {
-  type AIChatRequestContext,
-  LOCKED_BLOCK_PLACEHOLDER_TAG,
-} from 'platejs/ai';
+import type { UIMessage } from 'ai';
+import { LOCKED_BLOCK_PLACEHOLDER_TAG } from 'platejs/ai';
 
-import { getCommentBlocks } from '@/registry/app/api/ai/command/prompt/getCommentPrompt';
 import type {
-  ChatMessage,
-  ToolName,
-} from '@/registry/components/editor/use-chat';
+  AICommandRequestBody,
+  AIInlineCommandContext,
+} from '@/registry/app/api/ai/command/route';
 
 type DemoRules = NonNullable<AiSeedConfig['rules']>;
-
-type DemoScenario = {
-  chosenTool: ToolName;
-  rules: (ctx: AIChatRequestContext) => DemoRules;
-};
 
 const markdownSample = `Make text **bold**, *italic*, __underlined__, or apply a ***combination*** of these styles for a visually striking effect.
 
@@ -92,26 +83,6 @@ const copilotCompletions = [
   ' while keeping the original meaning intact.',
 ];
 
-const toolRules = (
-  tool: 'comment' | 'table',
-  elements: Json[],
-  textContains?: string
-): DemoRules => [
-  {
-    id: tool,
-    match: { tool },
-    reply: [{ arguments: {}, name: tool, type: 'tool_call' }],
-    times: 1,
-  },
-  {
-    id: `${tool}-elements`,
-    match: { stream: true, textContains },
-    reply: [{ type: 'object', value: { elements } }],
-    timing: { chunkDelayMs: 50 },
-    times: 1,
-  },
-];
-
 const textRules = (text: string, chunkDelayMs: number): DemoRules => [
   {
     id: 'text',
@@ -122,295 +93,202 @@ const textRules = (text: string, chunkDelayMs: number): DemoRules => [
   },
 ];
 
-const TABLE_CELL_TYPES = new Set(['tableCell', 'tableHeader', 'td', 'th']);
+const arrayRules = (id: string, elements: Json[]): DemoRules => [
+  {
+    id,
+    match: { stream: true },
+    reply: [{ type: 'object', value: { elements } }],
+    timing: { chunkDelayMs: 40 },
+    times: 1,
+  },
+];
 
-const findTableCellPath = (
-  children: AIChatRequestContext['children'],
-  pointPath: Path
-): Path | null => {
-  const root = { children, type: '' };
-
-  for (let depth = pointPath.length; depth >= 1; depth -= 1) {
-    const candidatePath = pointPath.slice(0, depth);
-    const node = NodeApi.getIf(root, candidatePath);
-
-    if (ElementApi.isElement(node) && TABLE_CELL_TYPES.has(node.type)) {
-      return candidatePath;
-    }
-  }
-
-  return null;
-};
-
-const hasMultiCellTableSelection = (ctx: AIChatRequestContext): boolean => {
-  if (ctx.refs.tableCells.length === 0) return false;
-  if (ctx.refs.tableCells.length > 1) return true;
-  if (ctx.nodeSelection && ctx.nodeSelection.paths.length > 1) {
-    const distinctCells = new Set(
-      ctx.nodeSelection.paths
-        .map((path) => findTableCellPath(ctx.children, path))
-        .filter((path): path is Path => path !== null)
-        .map((path) => path.join(','))
-    );
-
-    if (distinctCells.size > 1) return true;
-  }
-  if (!ctx.selection) return false;
-
-  const anchorCell = findTableCellPath(ctx.children, ctx.selection.anchor.path);
-  const focusCell = findTableCellPath(ctx.children, ctx.selection.focus.path);
+const extractLastPrompt = (messages?: UIMessage[]): string => {
+  const lastUser = [...(messages ?? [])]
+    .reverse()
+    .find((message) => message.role === 'user');
 
   return (
-    anchorCell !== null &&
-    focusCell !== null &&
-    !PathApi.equals(anchorCell, focusCell)
+    lastUser?.parts
+      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+      .join('')
+      .trim() ?? ''
   );
 };
 
-const resolveSelectedSiblingEntries = (
-  ctx: AIChatRequestContext
-): ReadonlyArray<readonly [Element, Path]> => {
-  const root = { children: ctx.children, type: '' };
-
-  if (ctx.nodeSelection?.paths.length) {
-    return ctx.nodeSelection.paths.toSorted(PathApi.compare).flatMap((path) => {
-      const node = NodeApi.getIf(root, path);
-
-      return ElementApi.isElement(node) ? [[node, path] as const] : [];
-    });
-  }
-
-  const locked = ctx.refs.lockedBlocks;
-
-  const firstLocked = locked?.[0];
-
-  if (!firstLocked || !ctx.selection) return [];
-
-  const parentPath = PathApi.parent(firstLocked.path);
-  const depth = parentPath.length;
-  const anchorIndex = ctx.selection.anchor.path[depth];
-  const focusIndex = ctx.selection.focus.path[depth];
-
-  if (anchorIndex === undefined || focusIndex === undefined) return [];
-
-  const start = Math.min(anchorIndex, focusIndex);
-  const end = Math.max(anchorIndex, focusIndex);
-  const entries: Array<readonly [Element, Path]> = [];
-
-  for (let index = start; index <= end; index += 1) {
-    const path = [...parentPath, index];
-    const node = NodeApi.getIf(root, path);
-
-    if (ElementApi.isElement(node)) {
-      entries.push([node, path]);
-    }
-  }
-
-  return entries;
-};
-
-const hasEditableLockedSelection = (ctx: AIChatRequestContext): boolean => {
-  const locked = ctx.refs.lockedBlocks;
-
-  if (!locked?.length) return false;
-
-  const lockedPaths = new Set(locked.map(({ path }) => path.join(',')));
-  const entries = resolveSelectedSiblingEntries(ctx);
-
-  return entries.some(([, path]) => !lockedPaths.has(path.join(',')));
-};
-
-const headingPrefix = (node: Element): string | undefined => {
-  if (node.type === 'heading') {
-    const level =
-      typeof node.level === 'number' && node.level >= 1 && node.level <= 6
-        ? node.level
-        : 2;
-
-    return `${'#'.repeat(level)} `;
-  }
-
-  const match = /^h([1-6])$/.exec(node.type);
-
-  return match ? `${'#'.repeat(Number(match[1]))} ` : undefined;
-};
-
-const rewriteUnlockedDemoBlock = (node: Element): string => {
-  const text = NodeApi.string(node).replaceAll(/\s+/g, ' ').trim();
-  const heading = headingPrefix(node);
-
-  if (heading) {
-    return `${heading}${text || 'Updated section'}`;
-  }
-
-  if (!text) return '';
-
-  const prefix = node.listType ? '- ' : '';
-  const rewritten = text.startsWith('Updated:')
-    ? text
-    : `Updated: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
-
-  return `${prefix}${rewritten}`;
-};
-
-const buildLockedEditMarkdown = (ctx: AIChatRequestContext): string => {
-  const lockedByPath = new Map(
-    (ctx.refs.lockedBlocks ?? []).map(({ path, ref }) => [path.join(','), ref])
+const rewriteLockedSelectionMarkdown = (markdown: string): string => {
+  const placeholderRe = new RegExp(
+    `^<${LOCKED_BLOCK_PLACEHOLDER_TAG}\\s+ref="[^"]+"\\s*/>$`
   );
-  const entries = resolveSelectedSiblingEntries(ctx);
-  const parts: string[] = [];
 
-  for (const [node, path] of entries) {
-    const ref = lockedByPath.get(path.join(','));
+  return markdown
+    .split(/\n{2,}/)
+    .map((block) => {
+      const trimmed = block.trim();
 
-    if (ref) {
-      parts.push(`<${LOCKED_BLOCK_PLACEHOLDER_TAG} ref="${ref}" />`);
-      continue;
-    }
+      if (!trimmed || placeholderRe.test(trimmed)) return trimmed;
+      if (/^#{1,6}\s+/.test(trimmed)) return trimmed;
+      if (/^[-*+]\s+/.test(trimmed)) {
+        const body = trimmed.replace(/^[-*+]\s+/, '');
 
-    const rewritten = rewriteUnlockedDemoBlock(node);
+        return `- Updated: ${body}`;
+      }
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const match = /^(\d+\.\s+)(.*)$/.exec(trimmed);
 
-    if (rewritten) parts.push(rewritten);
-  }
+        return match ? `${match[1]}Updated: ${match[2]}` : trimmed;
+      }
 
-  return parts.join('\n\n');
+      return trimmed.startsWith('Updated:')
+        ? trimmed
+        : `Updated: ${trimmed.charAt(0).toLowerCase()}${trimmed.slice(1)}`;
+    })
+    .filter(Boolean)
+    .join('\n\n');
 };
 
-const demoScenarios: Record<
-  | 'comment'
-  | 'continue-writing'
-  | 'locked-edit'
-  | 'markdown'
-  | 'table'
-  | 'text',
-  DemoScenario
-> = {
-  comment: {
-    chosenTool: 'comment',
-    rules: (ctx) =>
-      toolRules(
-        'comment',
-        getCommentBlocks({
-          children: ctx.children,
-          refs: ctx.refs.blocks,
-          selection: ctx.nodeSelection ? null : ctx.selection,
-        })
-          .map(({ block, ref }) => ({ ref, text: NodeApi.string(block) }))
-          .filter(({ text }) => text.trim())
-          .filter((_, index) => index % 2 === 0)
-          .map(({ ref, text }, index) => ({
-            blockRef: ref,
-            comment: demoComments[index % demoComments.length],
-            content: text.includes('.')
-              ? text.slice(0, text.indexOf('.'))
-              : text,
-          }))
-      ),
-  },
-  'continue-writing': {
-    chosenTool: 'generate',
-    rules: () =>
-      textRules(
-        'AI can help turn an initial idea into a clear and useful first draft.',
-        40
-      ),
-  },
-  'locked-edit': {
-    chosenTool: 'edit',
-    rules: (ctx) => textRules(buildLockedEditMarkdown(ctx), 15),
-  },
-  markdown: {
-    chosenTool: 'generate',
-    rules: () => textRules(markdownSample, 8),
-  },
-  table: {
-    chosenTool: 'edit',
-    rules: (ctx) => [
-      ...toolRules(
-        'table',
-        ctx.refs.tableCells
-          .filter(({ path }) =>
-            NodeApi.getIf({ children: ctx.children, type: '' }, path)
-          )
-          .map(({ ref }, index) => ({
-            content: demoCellTexts[index % demoCellTexts.length],
-            ref,
-          })),
-        '<CellRef'
-      ),
-      ...textRules(demoProse, 30),
-    ],
-  },
-  text: {
-    chosenTool: 'generate',
-    rules: () => textRules(demoProse, 30),
-  },
-};
+const buildAgentDemoConfig = (
+  body: Extract<AICommandRequestBody, { mode: 'agent' }>
+): AiSeedConfig => {
+  const hasToolResult = body.messages.some((message) =>
+    message.parts.some(
+      (part) =>
+        'state' in part &&
+        (part.state === 'output-available' || part.state === 'output-error')
+    )
+  );
+  const readTool = body.tools?.find((item) => item.name.endsWith('_read'));
 
-const pickScenario = (
-  ctx: AIChatRequestContext,
-  messages: ChatMessage[]
-): keyof typeof demoScenarios => {
-  const text = messages
-    .at(-1)
-    ?.parts.find((part) => part.type === 'text')?.text;
-  const manyCells = hasMultiCellTableSelection(ctx);
-  const hasLockedMix = !manyCells && hasEditableLockedSelection(ctx);
-
-  if (ctx.toolName === 'comment') return 'comment';
-  if (ctx.toolName === 'edit') {
-    if (manyCells) return 'table';
-    return hasLockedMix ? 'locked-edit' : 'text';
+  if (!hasToolResult && readTool) {
+    return {
+      rules: [
+        {
+          id: 'agent-read',
+          match: { stream: true },
+          reply: [
+            {
+              arguments: { limit: 10 },
+              name: readTool.name,
+              type: 'tool_call',
+            },
+          ],
+          timing: { ttftMs: 120 },
+          times: 1,
+        },
+      ],
+      strict: true,
+    };
   }
-  if (text === 'Generate a markdown sample') return 'markdown';
-  if (
-    text?.includes('Continue writing AFTER <Block>') ||
-    text?.includes('Start writing a new paragraph AFTER <Document>')
-  ) {
-    return 'continue-writing';
-  }
-  if (!ctx.toolName && text?.includes('comment')) return 'comment';
-  if (!ctx.toolName && manyCells) return 'table';
-  if (
-    !ctx.toolName &&
-    hasLockedMix &&
-    !/\b(summarize|explain|describe)\b/i.test(text ?? '')
-  ) {
-    return 'locked-edit';
-  }
-
-  return 'text';
-};
-
-export function commandDemoConfig({
-  ctx,
-  messages,
-}: {
-  ctx: AIChatRequestContext;
-  messages: ChatMessage[];
-}): AiSeedConfig {
-  const scenario = demoScenarios[pickScenario(ctx, messages)];
-  const [first, ...rest]: DemoRules = [
-    ...(ctx.toolName
-      ? []
-      : [
-          {
-            id: 'choose',
-            match: { stream: false },
-            reply: [
-              {
-                type: 'object' as const,
-                value: { result: scenario.chosenTool },
-              },
-            ],
-            times: 1,
-          },
-        ]),
-    ...scenario.rules(ctx),
-  ];
 
   return {
-    rules: [{ ...first, timing: { ...first.timing, ttftMs: 400 } }, ...rest],
+    rules: [
+      {
+        id: 'agent-summary',
+        match: { stream: true },
+        reply: [
+          {
+            text: 'I inspected the document with your editor tools. Add an AI Gateway API key in Settings to run live multi-step edits.',
+            type: 'text',
+          },
+        ],
+        timing: { chunkDelayMs: 20, ttftMs: 120 },
+        times: 1,
+      },
+    ],
+    strict: true,
+  };
+};
+
+export function commandDemoConfig(body: AICommandRequestBody): AiSeedConfig {
+  if (body.mode === 'agent') {
+    return buildAgentDemoConfig(body);
+  }
+
+  const ctx: AIInlineCommandContext = {
+    blocks: body.ctx?.blocks ?? body.blocks,
+    intent: body.ctx?.intent ?? body.intent,
+    lockedContext: body.ctx?.lockedContext ?? body.lockedContext,
+    markdown: body.ctx?.markdown ?? body.markdown,
+    prompt: body.ctx?.prompt ?? body.prompt,
+    selectionMarkdown: body.ctx?.selectionMarkdown ?? body.selectionMarkdown,
+    tableCells: body.ctx?.tableCells ?? body.tableCells,
+  };
+  const prompt = ctx.prompt?.trim() || extractLastPrompt(body.messages);
+  const asksForComment = /\b(comment|review|feedback)\b/i.test(prompt);
+  const intent =
+    ctx.intent ??
+    (ctx.tableCells?.length && !asksForComment
+      ? 'table'
+      : asksForComment && (ctx.blocks?.length || ctx.markdown)
+        ? 'comment'
+        : ctx.selectionMarkdown || ctx.lockedContext
+          ? 'edit'
+          : 'generate');
+
+  let rules: DemoRules;
+
+  if (intent === 'table') {
+    const cells = (ctx.tableCells ?? []).map((cell, index) => ({
+      markdown: demoCellTexts[index % demoCellTexts.length],
+      ref: cell.ref,
+    }));
+
+    rules = arrayRules('table-cells', cells);
+  } else if (intent === 'comment') {
+    const sourceBlocks =
+      ctx.blocks && ctx.blocks.length > 0
+        ? ctx.blocks
+        : ctx.markdown
+          ? ctx.markdown
+              .split(/\n{2,}/)
+              .map((markdown, index) => ({ markdown, ref: `b${index + 1}` }))
+          : [];
+    const comments = sourceBlocks
+      .filter((block) => block.markdown.trim().length > 0)
+      .filter((_, index) => index % 2 === 0)
+      .map((block, index) => {
+        const plain = block.markdown
+          .trim()
+          .replace(/^(?:#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)/, '');
+        const dotIndex = plain.indexOf('.');
+        const sentence = dotIndex > 0 ? plain.slice(0, dotIndex) : plain;
+
+        return {
+          blockRef: block.ref,
+          comment: demoComments[index % demoComments.length],
+          content: sentence,
+        };
+      });
+
+    rules = arrayRules('comments', comments);
+  } else if (prompt.toLowerCase().includes('markdown sample')) {
+    rules = textRules(markdownSample, 2);
+  } else if (
+    prompt.includes('Continue writing') ||
+    prompt.includes('Start writing a new paragraph')
+  ) {
+    rules = textRules(
+      'AI can help turn an initial idea into a clear and useful first draft.',
+      30
+    );
+  } else if (intent === 'edit' && ctx.lockedContext && ctx.selectionMarkdown) {
+    rules = textRules(
+      rewriteLockedSelectionMarkdown(ctx.selectionMarkdown),
+      15
+    );
+  } else {
+    rules = textRules(demoProse, 25);
+  }
+
+  const [first, ...rest] = rules;
+
+  return {
+    rules: [
+      ...(first
+        ? [{ ...first, timing: { ...first.timing, ttftMs: 250 } }]
+        : []),
+      ...rest,
+    ],
     strict: true,
   };
 }
@@ -433,9 +311,11 @@ export function copilotDemoConfig({
   prompt?: string;
 }): AiSeedConfig {
   let hash = 0;
+
   for (const char of prompt) {
     hash = (hash * 31 + char.charCodeAt(0)) % 2_147_483_647;
   }
+
   const completion = copilotCompletions[hash % copilotCompletions.length];
 
   return {

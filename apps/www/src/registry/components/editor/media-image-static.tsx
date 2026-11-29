@@ -4,6 +4,10 @@ import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
 import { CaptionStatic, getMediaTextAlign } from './caption-static';
+import {
+  isInertRemoteMedia,
+  PendingRemoteMediaCard,
+} from './inert-remote-media';
 
 export function ImageElementStatic(
   props: EditorElementProps<typeof BaseImagePlugin>
@@ -17,15 +21,19 @@ export function ImageElementStatic(
         <figure className="group relative m-0 inline-block" style={{ width }}>
           <div className="relative max-w-full min-w-[92px]">
             <div>
-              {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] Static editor output preserves the document-owned runtime URL and width without Next loader ownership. */}
-              <img
-                className={cn(
-                  'w-full max-w-full cursor-default object-cover px-0',
-                  'rounded-sm'
-                )}
-                alt={alt}
-                src={url}
-              />
+              {isInertRemoteMedia(props.editor, url, props.attributes) ? (
+                <PendingRemoteMediaCard label="Pending image" url={url} />
+              ) : (
+                // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] Static editor output preserves the document-owned runtime URL and width without Next loader ownership.
+                <img
+                  className={cn(
+                    'w-full max-w-full cursor-default object-cover px-0',
+                    'rounded-sm'
+                  )}
+                  alt={alt}
+                  src={url}
+                />
+              )}
             </div>
           </div>
           <CaptionStatic align={textAlign} element={props.element}>

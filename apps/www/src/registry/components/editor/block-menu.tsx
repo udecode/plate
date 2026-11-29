@@ -12,7 +12,7 @@ import {
   type Element,
   type ListType,
 } from 'platejs';
-import { AIChatPlugin } from 'platejs/ai/react';
+import { AIPlugin } from 'platejs/ai/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   definePlugin,
@@ -539,7 +539,7 @@ function MoveItems({ editable }: { editable: boolean }) {
 function BlockHandleMenuItems() {
   const editor = useEditor();
   const state = useBlockMenuState();
-  const ai = editor.plugin(AIChatPlugin);
+  const ai = editor.plugin(AIPlugin);
 
   return (
     <>
@@ -612,7 +612,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
   );
   const { canDuplicate, isSelectionAllLocked, isSelectionOwnLocked } =
     selectionLock;
-  const aiInstalled = editor.plugin(AIChatPlugin).installed;
+  const aiInstalled = editor.plugin(AIPlugin).installed;
 
   React.useEffect(() => {
     const update = () => {
@@ -693,7 +693,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
           editor.api.dom.focus();
 
           if (valueRef.current === 'askAI') {
-            const ai = editor.plugin(AIChatPlugin);
+            const ai = editor.plugin(AIPlugin);
 
             if (ai.installed && !editor.read.view.isReadOnly()) {
               ai.api.show();

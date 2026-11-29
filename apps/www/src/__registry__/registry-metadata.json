@@ -1,5 +1,5 @@
 {
-  "generation": "b71b57eafb489c00d273f492f18936d3a51a52b97423b1ec189685c6d42eeacb",
+  "generation": "35f1a6572649fd380add2b00664b4e2868891ce9f4e8ebfe331a0d814c86aa47",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -118,11 +118,8 @@
           "dependencies": [
             "platejs",
             "cmdk",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -159,10 +156,11 @@
           "registryDependencies": [
             "@plate/comment",
             "@plate/editor",
-            "@plate/use-chat",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
+            "@plate/inert-remote-media",
+            "@plate/use-chat",
             "button",
             "command"
           ]
@@ -170,10 +168,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -1130,13 +1125,13 @@
           "title": "Ink Dock",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/ai-config",
             "@plate/draw-toolbar-button",
             "@plate/floating-popover",
             "@plate/ink-digitize",
             "@plate/ink-digitize-api",
             "@plate/settings-dialog",
             "@plate/toolbar",
-            "@plate/use-chat",
             "button",
             "checkbox",
             "input"
@@ -1933,6 +1928,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-preview-dialog",
             "@plate/media-toolbar",
             "@plate/resize-handle"
@@ -1954,7 +1950,8 @@
           "name": "media-image-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -1990,6 +1987,7 @@
           "title": "Media Preview Dialog",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/inert-remote-media",
             "button",
             "separator"
           ]
@@ -2071,6 +2069,7 @@
           "registryDependencies": [
             "@plate/resize-handle",
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-toolbar"
           ]
         },
@@ -2089,7 +2088,8 @@
           "name": "media-audio-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -2130,6 +2130,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -2149,7 +2150,8 @@
           "name": "media-embed-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -2246,6 +2248,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -2265,7 +2268,8 @@
           "name": "media-video-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -2315,6 +2319,79 @@
           ],
           "name": "paragraph-static",
           "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "class-variance-authority",
+            "radix-ui",
+            "cn"
+          ],
+          "description": "Chat message bubble primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/bubble.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/bubble.tsx"
+            }
+          ],
+          "name": "bubble",
+          "title": "Bubble",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "class-variance-authority",
+            "radix-ui",
+            "cn"
+          ],
+          "description": "Inline tool and status marker primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/marker.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/marker.tsx"
+            }
+          ],
+          "name": "marker",
+          "title": "Marker",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "cn"
+          ],
+          "description": "Chat message layout primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/message.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/message.tsx"
+            }
+          ],
+          "name": "message",
+          "title": "Message",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "@shadcn/react",
+            "cn",
+            "lucide-react"
+          ],
+          "description": "Auto-scrolling chat viewport primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/message-scroller.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/message-scroller.tsx"
+            }
+          ],
+          "name": "message-scroller",
+          "title": "Message Scroller",
+          "type": "registry:component",
+          "registryDependencies": [
+            "button"
+          ]
         },
         {
           "dependencies": [
@@ -2749,10 +2826,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -2786,6 +2860,59 @@
             "@plate/ai-api",
             "@plate/ai-menu",
             "@plate/use-chat"
+          ]
+        },
+        {
+          "dependencies": [
+            "@ai-sdk/react@4",
+            "@ai-sdk/mcp@2",
+            "ai@7",
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "files": [
+            {
+              "path": "components/editor/agent-chat.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-chat.tsx"
+            }
+          ],
+          "name": "agent-chat",
+          "type": "registry:component",
+          "description": "Sidebar agent chat that reads and edits the document through WebMCP editor tools.",
+          "title": "Agent Chat",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              }
+            ],
+            "examples": [
+              "ai-demo"
+            ],
+            "label": "New"
+          },
+          "registryDependencies": [
+            "@plate/ai-api",
+            "@plate/ai-config",
+            "@plate/bubble",
+            "@plate/editor-plugins-static",
+            "@plate/editor-static",
+            "@plate/inert-remote-media",
+            "@plate/marker",
+            "@plate/message",
+            "@plate/message-scroller",
+            "@plate/prompt-editor",
+            "@plate/use-chat",
+            "@plate/webmcp",
+            "button",
+            "input-group"
           ]
         },
         {
@@ -2878,10 +3005,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -2977,6 +3101,7 @@
             "@plate/basic-blocks-static",
             "@plate/basic-marks-static",
             "@plate/editor-dropdown-menu",
+            "@plate/inert-remote-media",
             "@plate/link-static",
             "@plate/list-static",
             "@plate/media-image-static",
@@ -3465,11 +3590,8 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/react@3",
-            "ai@6",
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -3498,7 +3620,10 @@
               "copilot-demo",
               "copilot-pro"
             ]
-          }
+          },
+          "registryDependencies": [
+            "@plate/ai-config"
+          ]
         },
         {
           "dependencies": [
@@ -3891,11 +4016,8 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
             "@floating-ui/react",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -4348,10 +4470,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -4561,75 +4680,28 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/gateway@3",
-            "platejs",
-            "ai@6",
-            "dedent@1.0.0",
+            "@ai-sdk/gateway@4",
+            "ai@7",
             "zod",
-            "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
-            "next",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
+            "next"
           ],
           "files": [
             {
               "path": "app/api/ai/command/route.ts",
               "target": "app/api/ai/command/route.ts",
               "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/utils.ts",
-              "target": "app/api/ai/command/utils.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/common.ts",
-              "target": "app/api/ai/command/prompt/common.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getChooseToolPrompt.ts",
-              "target": "app/api/ai/command/prompt/getChooseToolPrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getCommentPrompt.ts",
-              "target": "app/api/ai/command/prompt/getCommentPrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getEditPrompt.ts",
-              "target": "app/api/ai/command/prompt/getEditPrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getEditTablePrompt.ts",
-              "target": "app/api/ai/command/prompt/getEditTablePrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getGeneratePrompt.ts",
-              "target": "app/api/ai/command/prompt/getGeneratePrompt.ts",
-              "type": "registry:file"
             }
           ],
           "name": "ai-api",
           "type": "registry:file",
           "registryDependencies": [
-            "@plate/copilot-api",
-            "@plate/editor-static",
-            "@plate/editor-plugins-static",
-            "@plate/field-static",
-            "@plate/lock-static",
-            "@plate/use-chat"
+            "@plate/copilot-api"
           ]
         },
         {
           "dependencies": [
-            "@ai-sdk/gateway@3",
-            "ai@6",
+            "@ai-sdk/gateway@4",
+            "ai@7",
             "next"
           ],
           "files": [
@@ -4644,8 +4716,8 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/gateway@3",
-            "ai@6",
+            "@ai-sdk/gateway@4",
+            "ai@7",
             "zod",
             "next"
           ],
@@ -4745,11 +4817,8 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -4766,7 +4835,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/ai",
-            "@plate/use-chat",
+            "@plate/ai-config",
             "button",
             "command",
             "dialog",
@@ -4776,16 +4845,16 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/react@3",
+            "@ai-sdk/react@4",
+            "ai@7",
             "platejs",
-            "ai@6",
             "sonner",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
           ],
+          "description": "Inline Ask AI chat that streams AI drafts, suggestions and comments into the editor.",
           "files": [
             {
               "path": "components/editor/use-chat.ts",
@@ -4796,9 +4865,67 @@
           "name": "use-chat",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/ai-config",
             "@plate/comment",
             "@plate/user-directory"
           ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "diff-match-patch-ts@^0.6.0",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "description": "Shared AI route, gateway key, model and visibility filter for every AI request.",
+          "files": [
+            {
+              "path": "components/editor/ai-config.ts",
+              "type": "registry:component",
+              "target": "@components/editor/ai-config.ts"
+            }
+          ],
+          "name": "ai-config",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "description": "Placeholder card that keeps pending or untrusted remote media from loading.",
+          "files": [
+            {
+              "path": "components/editor/inert-remote-media.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/inert-remote-media.tsx"
+            }
+          ],
+          "name": "inert-remote-media",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "@ai-sdk/mcp@2",
+            "platejs",
+            "diff-match-patch-ts@^0.6.0",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "description": "Registers editor agent tools on the browser WebMCP context and an in-memory one for in-app agents.",
+          "files": [
+            {
+              "path": "components/editor/webmcp.ts",
+              "type": "registry:component",
+              "target": "@components/editor/webmcp.ts"
+            }
+          ],
+          "name": "webmcp",
+          "type": "registry:component"
         },
         {
           "categories": [
@@ -6336,6 +6463,7 @@
           },
           "name": "ai-demo",
           "registryDependencies": [
+            "@plate/agent-chat",
             "@plate/ai",
             "@plate/discussion",
             "@plate/editor",
@@ -8320,11 +8448,8 @@
           "dependencies": [
             "platejs",
             "cmdk",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -8361,10 +8486,11 @@
           "registryDependencies": [
             "@plate/comment",
             "@plate/editor",
-            "@plate/use-chat",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
+            "@plate/inert-remote-media",
+            "@plate/use-chat",
             "button",
             "command"
           ]
@@ -8372,10 +8498,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -9332,13 +9455,13 @@
           "title": "Ink Dock",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/ai-config",
             "@plate/draw-toolbar-button",
             "@plate/floating-popover",
             "@plate/ink-digitize",
             "@plate/ink-digitize-api",
             "@plate/settings-dialog",
             "@plate/toolbar",
-            "@plate/use-chat",
             "button",
             "checkbox",
             "input"
@@ -10132,6 +10255,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-preview-dialog",
             "@plate/media-toolbar",
             "@plate/resize-handle"
@@ -10153,7 +10277,8 @@
           "name": "media-image-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -10189,6 +10314,7 @@
           "title": "Media Preview Dialog",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/inert-remote-media",
             "button",
             "separator"
           ]
@@ -10270,6 +10396,7 @@
           "registryDependencies": [
             "@plate/resize-handle",
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-toolbar"
           ]
         },
@@ -10288,7 +10415,8 @@
           "name": "media-audio-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -10329,6 +10457,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -10348,7 +10477,8 @@
           "name": "media-embed-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -10445,6 +10575,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption",
+            "@plate/inert-remote-media",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -10464,7 +10595,8 @@
           "name": "media-video-static",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/caption-static"
+            "@plate/caption-static",
+            "@plate/inert-remote-media"
           ]
         },
         {
@@ -10514,6 +10646,79 @@
           ],
           "name": "paragraph-static",
           "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "class-variance-authority",
+            "radix-ui",
+            "cn"
+          ],
+          "description": "Chat message bubble primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/bubble.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/bubble.tsx"
+            }
+          ],
+          "name": "bubble",
+          "title": "Bubble",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "class-variance-authority",
+            "radix-ui",
+            "cn"
+          ],
+          "description": "Inline tool and status marker primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/marker.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/marker.tsx"
+            }
+          ],
+          "name": "marker",
+          "title": "Marker",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "cn"
+          ],
+          "description": "Chat message layout primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/message.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/message.tsx"
+            }
+          ],
+          "name": "message",
+          "title": "Message",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "@shadcn/react",
+            "cn",
+            "lucide-react"
+          ],
+          "description": "Auto-scrolling chat viewport primitive for the agent sidebar.",
+          "files": [
+            {
+              "path": "components/editor/message-scroller.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/message-scroller.tsx"
+            }
+          ],
+          "name": "message-scroller",
+          "title": "Message Scroller",
+          "type": "registry:component",
+          "registryDependencies": [
+            "button"
+          ]
         },
         {
           "dependencies": [
@@ -10948,10 +11153,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -10985,6 +11187,59 @@
             "@plate/ai-api",
             "@plate/ai-menu",
             "@plate/use-chat"
+          ]
+        },
+        {
+          "dependencies": [
+            "@ai-sdk/react@4",
+            "@ai-sdk/mcp@2",
+            "ai@7",
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "files": [
+            {
+              "path": "components/editor/agent-chat.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-chat.tsx"
+            }
+          ],
+          "name": "agent-chat",
+          "type": "registry:component",
+          "description": "Sidebar agent chat that reads and edits the document through WebMCP editor tools.",
+          "title": "Agent Chat",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai",
+                "title": "AI"
+              }
+            ],
+            "examples": [
+              "ai-demo"
+            ],
+            "label": "New"
+          },
+          "registryDependencies": [
+            "@plate/ai-api",
+            "@plate/ai-config",
+            "@plate/bubble",
+            "@plate/editor-plugins-static",
+            "@plate/editor-static",
+            "@plate/inert-remote-media",
+            "@plate/marker",
+            "@plate/message",
+            "@plate/message-scroller",
+            "@plate/prompt-editor",
+            "@plate/use-chat",
+            "@plate/webmcp",
+            "button",
+            "input-group"
           ]
         },
         {
@@ -11077,10 +11332,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -11176,6 +11428,7 @@
             "@plate/basic-blocks-static",
             "@plate/basic-marks-static",
             "@plate/editor-dropdown-menu",
+            "@plate/inert-remote-media",
             "@plate/link-static",
             "@plate/list-static",
             "@plate/media-image-static",
@@ -11664,11 +11917,8 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/react@3",
-            "ai@6",
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
@@ -11697,7 +11947,10 @@
               "copilot-demo",
               "copilot-pro"
             ]
-          }
+          },
+          "registryDependencies": [
+            "@plate/ai-config"
+          ]
         },
         {
           "dependencies": [
@@ -12090,11 +12343,8 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
             "@floating-ui/react",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -12547,10 +12797,7 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -12760,75 +13007,28 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/gateway@3",
-            "platejs",
-            "ai@6",
-            "dedent@1.0.0",
+            "@ai-sdk/gateway@4",
+            "ai@7",
             "zod",
-            "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
-            "next",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
+            "next"
           ],
           "files": [
             {
               "path": "app/api/ai/command/route.ts",
               "target": "app/api/ai/command/route.ts",
               "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/utils.ts",
-              "target": "app/api/ai/command/utils.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/common.ts",
-              "target": "app/api/ai/command/prompt/common.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getChooseToolPrompt.ts",
-              "target": "app/api/ai/command/prompt/getChooseToolPrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getCommentPrompt.ts",
-              "target": "app/api/ai/command/prompt/getCommentPrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getEditPrompt.ts",
-              "target": "app/api/ai/command/prompt/getEditPrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getEditTablePrompt.ts",
-              "target": "app/api/ai/command/prompt/getEditTablePrompt.ts",
-              "type": "registry:file"
-            },
-            {
-              "path": "app/api/ai/command/prompt/getGeneratePrompt.ts",
-              "target": "app/api/ai/command/prompt/getGeneratePrompt.ts",
-              "type": "registry:file"
             }
           ],
           "name": "ai-api",
           "type": "registry:file",
           "registryDependencies": [
-            "@plate/copilot-api",
-            "@plate/editor-static",
-            "@plate/editor-plugins-static",
-            "@plate/field-static",
-            "@plate/lock-static",
-            "@plate/use-chat"
+            "@plate/copilot-api"
           ]
         },
         {
           "dependencies": [
-            "@ai-sdk/gateway@3",
-            "ai@6",
+            "@ai-sdk/gateway@4",
+            "ai@7",
             "next"
           ],
           "files": [
@@ -12843,8 +13043,8 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/gateway@3",
-            "ai@6",
+            "@ai-sdk/gateway@4",
+            "ai@7",
             "zod",
             "next"
           ],
@@ -12944,11 +13144,8 @@
         {
           "dependencies": [
             "platejs",
-            "@ai-sdk/react@^3.0.0",
-            "ai@^6.0.0",
             "cn",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -12965,7 +13162,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/ai",
-            "@plate/use-chat",
+            "@plate/ai-config",
             "button",
             "command",
             "dialog",
@@ -12975,16 +13172,16 @@
         },
         {
           "dependencies": [
-            "@ai-sdk/react@3",
+            "@ai-sdk/react@4",
+            "ai@7",
             "platejs",
-            "ai@6",
             "sonner",
             "diff-match-patch-ts@^0.6.0",
-            "fastest-levenshtein@1.0.16",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
           ],
+          "description": "Inline Ask AI chat that streams AI drafts, suggestions and comments into the editor.",
           "files": [
             {
               "path": "components/editor/use-chat.ts",
@@ -12995,9 +13192,67 @@
           "name": "use-chat",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/ai-config",
             "@plate/comment",
             "@plate/user-directory"
           ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "diff-match-patch-ts@^0.6.0",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "description": "Shared AI route, gateway key, model and visibility filter for every AI request.",
+          "files": [
+            {
+              "path": "components/editor/ai-config.ts",
+              "type": "registry:component",
+              "target": "@components/editor/ai-config.ts"
+            }
+          ],
+          "name": "ai-config",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "description": "Placeholder card that keeps pending or untrusted remote media from loading.",
+          "files": [
+            {
+              "path": "components/editor/inert-remote-media.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/inert-remote-media.tsx"
+            }
+          ],
+          "name": "inert-remote-media",
+          "type": "registry:component"
+        },
+        {
+          "dependencies": [
+            "@ai-sdk/mcp@2",
+            "platejs",
+            "diff-match-patch-ts@^0.6.0",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "description": "Registers editor agent tools on the browser WebMCP context and an in-memory one for in-app agents.",
+          "files": [
+            {
+              "path": "components/editor/webmcp.ts",
+              "type": "registry:component",
+              "target": "@components/editor/webmcp.ts"
+            }
+          ],
+          "name": "webmcp",
+          "type": "registry:component"
         },
         {
           "categories": [
@@ -14535,6 +14790,7 @@
           },
           "name": "ai-demo",
           "registryDependencies": [
+            "@plate/agent-chat",
             "@plate/ai",
             "@plate/discussion",
             "@plate/editor",

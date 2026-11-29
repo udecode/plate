@@ -290,10 +290,7 @@ export const buildInkDigitizeMessages = (
     });
   }
 
-  return [
-    { content: SYSTEM_PROMPT, role: 'system' },
-    { content: parts, role: 'user' },
-  ];
+  return [{ content: parts, role: 'user' }];
 };
 
 export const validateInkDigitizeReading = (
@@ -497,6 +494,7 @@ export const runInkDigitize = async (
   { ok: true; reading: InkDigitizeReading } | { error: string; ok: false }
 > => {
   const { output } = await generateText({
+    instructions: SYSTEM_PROMPT,
     messages: buildInkDigitizeMessages(input),
     model,
     output: Output.object({ schema: inkDigitizeProviderOutputSchema }),

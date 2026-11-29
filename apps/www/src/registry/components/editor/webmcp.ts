@@ -1,0 +1,197 @@
+'use client';
+
+import {
+  type Experimental_WebMCPModelContext,
+  type Experimental_WebMCPTool,
+  type MCPClient,
+  createMCPClient,
+  Experimental_WebMCPTransport,
+} from '@ai-sdk/mcp';
+import type { EditorAgent, WebMCPProducerContext } from 'platejs/ai';
+import { type UseWebMCPOptions, useWebMCP } from 'platejs/ai/react';
+import * as React from 'react';
+
+/**
+ * A WebMCP model context that lives in page memory: editor tools register on
+ * it like on the browser's, and an in-app agent lists and calls them through
+ * `Experimental_WebMCPTransport`.
+ */
+export type MemoryModelContext = WebMCPProducerContext &
+  Experimental_WebMCPModelContext;
+
+type ToolExecute = (
+  input: Readonly<Record<string, unknown>>,
+  ctx?: Readonly<{ signal?: AbortSignal }>
+) => Promise<unknown>;
+
+const ANNOTATION_HINTS = [
+  'consequentialHint',
+  'debugging',
+  'readOnlyHint',
+  'untrustedContentHint',
+] as const;
+
+const pickAnnotations = (
+  annotations: Readonly<Record<string, unknown>> | undefined
+): Experimental_WebMCPTool['annotations'] => {
+  if (!annotations) return undefined;
+
+  const picked: NonNullable<Experimental_WebMCPTool['annotations']> = {};
+
+  for (const hint of ANNOTATION_HINTS) {
+    const value = annotations[hint];
+
+    if (typeof value === 'boolean') picked[hint] = value;
+  }
+
+  return picked;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Creates an in-memory WebMCP model context. A name registers once until its
+ * signal aborts, a listed tool goes stale when its registration ends, and a
+ * handler that throws rejects with an `OperationError`, which the transport
+ * returns to the model as a tool error.
+ */
+export const createMemoryModelContext = (
+  origin = typeof location === 'undefined' ? 'memory:' : location.origin
+): MemoryModelContext => {
+  // One owner for every tool keeps the transport's tool names stable when a
+  // tool registers again.
+  const source = Object.freeze({ origin });
+  const registrations = new Map<
+    string,
+    Readonly<{ execute: ToolExecute; tool: Experimental_WebMCPTool }>
+  >();
+
+  return {
+    executeTool: async (tool, input, options) => {
+      const registration = registrations.get(tool.name);
+
+      if (registration?.tool !== tool) {
+        throw new DOMException(
+          `The tool "${tool.name}" is no longer registered.`,
+          'InvalidStateError'
+        );
+      }
+
+      options?.signal?.throwIfAborted();
+
+      let result: unknown;
+
+      try {
+        result = await registration.execute(
+          isRecord(input) ? input : {},
+          options?.signal ? { signal: options.signal } : undefined
+        );
+      } catch (error) {
+        throw new DOMException(
+          error instanceof Error ? error.message : 'The tool failed.',
+          'OperationError'
+        );
+      }
+
+      return JSON.stringify(result ?? null);
+    },
+    getTools: () =>
+      Promise.resolve([...registrations.values()].map(({ tool }) => tool)),
+    registerTool: (tool, options) => {
+      const signal = options?.signal;
+
+      if (signal?.aborted) return;
+      if (registrations.has(tool.name)) {
+        throw new DOMException(
+          `A tool named "${tool.name}" is already registered.`,
+          'InvalidStateError'
+        );
+      }
+
+      const registration = Object.freeze({
+        execute: tool.execute,
+        tool: {
+          annotations: pickAnnotations(tool.annotations),
+          description: tool.description,
+          inputSchema: { ...tool.inputSchema },
+          name: tool.name,
+          origin,
+          source,
+        },
+      });
+
+      registrations.set(tool.name, registration);
+      signal?.addEventListener(
+        'abort',
+        () => {
+          if (registrations.get(tool.name) === registration) {
+            registrations.delete(tool.name);
+          }
+        },
+        { once: true }
+      );
+    },
+  };
+};
+
+const isProducerContext = (value: unknown): value is WebMCPProducerContext =>
+  typeof value === 'object' &&
+  value !== null &&
+  'registerTool' in value &&
+  typeof value.registerTool === 'function';
+
+const resolveNativeModelContext = (): WebMCPProducerContext | null => {
+  if (typeof document === 'undefined') return null;
+
+  const host: unknown =
+    Reflect.get(document, 'modelContext') ??
+    Reflect.get(navigator, 'modelContext');
+
+  return isProducerContext(host) ? host : null;
+};
+
+/**
+ * Registers `agent`'s tools on the browser's WebMCP model context, for
+ * external browser agents, and on an in-memory one, for the in-app chat.
+ * `getClient` opens one MCP client over the in-memory context and closes it
+ * on unmount.
+ */
+export function useWebMCPTools(
+  agent: EditorAgent | null | undefined,
+  options: Omit<UseWebMCPOptions, 'modelContext'>
+) {
+  const [memory] = React.useState(() => createMemoryModelContext());
+  const [native] = React.useState(resolveNativeModelContext);
+  const modelContext = React.useMemo(() => [native, memory], [native, memory]);
+  const clientRef = React.useRef<Promise<MCPClient> | null>(null);
+
+  useWebMCP(agent, { ...options, modelContext });
+
+  React.useEffect(
+    () => () => {
+      const client = clientRef.current;
+
+      clientRef.current = null;
+      void client?.then((opened) => opened.close()).catch(() => {});
+    },
+    []
+  );
+
+  const getClient = React.useCallback(() => {
+    if (!clientRef.current) {
+      const opening = createMCPClient({
+        transport: new Experimental_WebMCPTransport({ modelContext: memory }),
+      });
+
+      clientRef.current = opening;
+      opening.catch(() => {
+        if (clientRef.current === opening) clientRef.current = null;
+      });
+    }
+
+    return clientRef.current;
+  }, [memory]);
+
+  return { getClient, modelContext: memory };
+}

@@ -76,6 +76,20 @@ export default createPlatePackageConfig({
   bundleDependencies: ['use-sync-external-store/with-selector'],
   directDeclarations: false,
   runtimeImportBoundaries: [
+    {
+      entry: 'dist/ai/index.js',
+      forbiddenPackages: [
+        'ai',
+        '@ai-sdk/react',
+        'fastest-levenshtein',
+        'react',
+        'react-dom',
+      ],
+    },
+    {
+      entry: 'dist/ai/react/index.js',
+      forbiddenPackages: ['ai', '@ai-sdk/react', 'fastest-levenshtein'],
+    },
     { entry: 'dist/math/index.js', forbiddenPackages: ['katex'] },
     { entry: 'dist/math/react/index.js', forbiddenPackages: ['katex'] },
     {

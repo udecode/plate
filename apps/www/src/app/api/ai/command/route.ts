@@ -1,18 +1,18 @@
 import type { NextRequest } from 'next/server';
-import type { AIChatRequestContext } from 'platejs/ai';
 
 import { commandDemoConfig } from '@/lib/ai-chat-demo';
 import { postWithEmulatedGateway } from '@/lib/ai-gateway-emulator';
-import { POST as command } from '@/registry/app/api/ai/command/route';
-import type { ChatMessage } from '@/registry/components/editor/use-chat';
+import {
+  type AICommandRequestBody,
+  POST as command,
+} from '@/registry/app/api/ai/command/route';
 
 export async function POST(request: NextRequest) {
-  const body = (await request.clone().json()) as {
-    apiKey?: string;
-    ctx: AIChatRequestContext;
-    messages: ChatMessage[];
-  };
-  if (body.apiKey) return command(request);
+  const body = (await request.clone().json()) as AICommandRequestBody;
+
+  if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+    return command(request);
+  }
 
   return postWithEmulatedGateway(
     command,

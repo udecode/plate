@@ -388,7 +388,7 @@ Yjs binding 在一个 remote transaction 中应用 content、审阅 mark 和审�
 
 ### `AuthoredPlugin`
 
-无头编辑器从 `platejs/authored` 导入 `AuthoredPlugin`，已挂载的 React 视图从 `platejs/authored/react` 导入 `AuthoredReactPlugin`。`AuthoredPlugin` 以写入视图的作者记录每个 change；视图没有作者时以 Plate editor 的 `userId` 记录；编辑器没有 `userId` 时，以本地用户 `'local'` 记录。它不接受选项。`AIChatPlugin` 依赖 `AuthoredPlugin`，`AuthoredReactPlugin` 在此之上添加 React 指针交互和视图状态。
+无头编辑器从 `platejs/authored` 导入 `AuthoredPlugin`，已挂载的 React 视图从 `platejs/authored/react` 导入 `AuthoredReactPlugin`。`AuthoredPlugin` 以写入视图的作者记录每个 change；视图没有作者时以 Plate editor 的 `userId` 记录；编辑器没有 `userId` 时，以本地用户 `'local'` 记录。它不接受选项。`AIPlugin` 和 `createEditorAgent` 在安装 `AuthoredPlugin` 时通过 `propose-only` 视图写入建议，`AuthoredReactPlugin` 在此之上添加 React 指针交互和视图状态。
 
 ### Transaction、读取和更新
 

@@ -24,9 +24,6 @@
       "path": "./ai.json"
     },
     {
-      "path": "./authored.json"
-    },
-    {
       "path": "./core.json"
     },
     {
@@ -34,9 +31,6 @@
     },
     {
       "path": "./react-core.json"
-    },
-    {
-      "path": "./standard-list.json"
     },
     {
       "path": "./table.json"

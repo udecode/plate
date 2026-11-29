@@ -15,6 +15,7 @@ import {
   Loader2Icon,
   PauseIcon,
   PenLine,
+  PencilLine,
   SmileIcon,
   Wand,
   X,
@@ -27,16 +28,18 @@ import {
   RangeApi,
   TextApi,
 } from 'platejs';
-import { AIChatPlugin } from 'platejs/ai/react';
+import type { AIDraftActionResult } from 'platejs/ai';
+import { AIPlugin } from 'platejs/ai/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
+  type Editor,
   useCreateEditor,
+  useEditor,
   useEditorSelector,
   useFocusedLast,
   usePluginStore,
-  type Editor,
-  useEditor,
 } from 'platejs/react';
+import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -51,7 +54,13 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
+import {
+  type InlineAIChat,
+  type InlineAIIntent,
+  InlineAIChatContext,
+} from '@/registry/components/editor/use-chat';
 
 import { EditorStatic } from './editor-static';
 
@@ -105,21 +114,25 @@ const scrollAIPreviewEnd = (editor: Editor, draft: HTMLElement | null) => {
     (scrollBounds.top + scrollBounds.height / 2);
 };
 
-export function AIChatEditor({ inline = false }: { inline?: boolean }) {
+/**
+ * Renders the streaming draft below its anchor block. Its editor is inert for
+ * remote media, so a URL the model writes never loads while it streams.
+ */
+export function AIChatEditor() {
   const editor = useEditor();
   const draftRef = React.useRef<HTMLDivElement>(null);
   // Supplies the preview plugins; the draft renders as its document.
   const aiEditor = useCreateEditor({
-    plugins: [...BaseEditorKit, AIPreviewEndPlugin],
+    plugins: [...BaseEditorKit, AIPreviewEndPlugin, InertRemoteMediaPlugin],
   });
-  const previewValue = usePluginStore(AIChatPlugin, 'previewValue');
-  const streaming = usePluginStore(AIChatPlugin, 'streaming');
+  const draftNodes = usePluginStore(AIPlugin, 'draftNodes');
+  const streaming = usePluginStore(AIPlugin, 'status') === 'streaming';
   // Renders the latest draft when rendering falls behind the stream,
   // skipping drafts that were never shown.
-  const previewDocument = React.useDeferredValue(
+  const draftDocument = React.useDeferredValue(
     React.useMemo(
-      () => (previewValue.length > 0 ? { children: previewValue } : undefined),
-      [previewValue]
+      () => (draftNodes.length > 0 ? { children: draftNodes } : undefined),
+      [draftNodes]
     )
   );
 
@@ -129,16 +142,16 @@ export function AIChatEditor({ inline = false }: { inline?: boolean }) {
   React.useEffect(() => {
     const draft = draftRef.current;
     const Observer = draft?.ownerDocument.defaultView?.ResizeObserver;
-    if (!inline || !draft || !Observer) return undefined;
+    if (!draft || !Observer) return undefined;
 
     const observer = new Observer(() => scrollAIPreviewEnd(editor, draft));
     observer.observe(draft);
 
     return () => observer.disconnect();
-  }, [editor, inline]);
+  }, [editor]);
 
-  const last = previewDocument
-    ? NodeApi.last({ children: previewDocument.children, type: '' }, [])[0]
+  const last = draftDocument
+    ? NodeApi.last({ children: draftDocument.children, type: '' }, [])[0]
     : null;
 
   // Rendering reads every block's decorations, so the preview renders only
@@ -146,8 +159,8 @@ export function AIChatEditor({ inline = false }: { inline?: boolean }) {
   const preview = React.useMemo(
     () => (
       <EditorStatic
-        variant={inline ? 'none' : 'aiChat'}
-        document={previewDocument}
+        variant="none"
+        document={draftDocument}
         editor={aiEditor}
         className={cn(
           '[&_[data-editor-string]]:border-b-2 [&_[data-editor-string]]:border-b-purple-100 [&_[data-editor-string]]:bg-purple-50 [&_[data-editor-string]]:text-purple-800 dark:[&_[data-editor-string]]:border-b-purple-800 dark:[&_[data-editor-string]]:bg-purple-950/60 dark:[&_[data-editor-string]]:text-purple-200',
@@ -156,7 +169,7 @@ export function AIChatEditor({ inline = false }: { inline?: boolean }) {
         )}
       />
     ),
-    [aiEditor, inline, previewDocument, streaming]
+    [aiEditor, draftDocument, streaming]
   );
 
   const endWithoutText =
@@ -179,165 +192,120 @@ export function AIChatEditor({ inline = false }: { inline?: boolean }) {
   );
 }
 
-const resolveSelectionAnchor = (editor: ReturnType<typeof useEditor>) => {
-  const block = editor.read.nodes.blocks().at(-1) ?? editor.read.nodes.block();
-
-  return block && ElementApi.isElement(block[0])
-    ? editor.api.dom.resolveDOMNode(block[0])
-    : null;
-};
+const isChatBusy = (chat: InlineAIChat | null) =>
+  chat?.status === 'submitted' || chat?.status === 'streaming';
 
 export function AIMenu() {
   const editor = useEditor();
-  const { api, read } = useEditor().plugin(AIChatPlugin);
-  const mode = usePluginStore(AIChatPlugin, 'mode');
-  const toolName = usePluginStore(AIChatPlugin, 'toolName');
-
-  const streaming = usePluginStore(AIChatPlugin, 'streaming');
-  const editAnchorKey = useEditorSelector((innerEditor) => {
-    const entry = innerEditor.read.selection.nodes().at(-1);
-
-    return entry && ElementApi.isElement(entry[0])
-      ? innerEditor.key(entry[0])
-      : null;
-  });
+  const chat = React.use(InlineAIChatContext);
+  const storeOpen = usePluginStore(AIPlugin, 'open');
+  const status = usePluginStore(AIPlugin, 'status');
+  const mode = usePluginStore(AIPlugin, 'mode');
+  const anchorKey = usePluginStore(AIPlugin, 'anchorKey');
+  const changeId = usePluginStore(AIPlugin, 'changeId');
+  const hasDraft = usePluginStore(
+    AIPlugin,
+    (state) => state.draftNodes.length > 0
+  );
+  const error = usePluginStore(AIPlugin, 'error');
   const isFocusedLast = useFocusedLast();
-  const chatOpen = usePluginStore(AIChatPlugin, 'open');
-  const open = chatOpen && isFocusedLast;
-  const [value, setValue] = React.useState('');
-
   const [input, setInput] = React.useState('');
-
-  const chat = usePluginStore(AIChatPlugin, 'chat');
-  const previewValue = usePluginStore(AIChatPlugin, 'previewValue');
-  const refusalMessage = usePluginStore(AIChatPlugin, 'refusalMessage');
-
-  const messages = chat?.messages;
-  const status = chat?.status ?? 'ready';
+  const [value, setValue] = React.useState('');
   const [anchorElement, setAnchorElement] = React.useState<HTMLElement | null>(
     null
   );
+  const busy = status === 'streaming' || isChatBusy(chat);
+  const anchorNode = useEditorSelector((current) => {
+    if (!storeOpen) return null;
 
+    if (anchorKey) {
+      const byKey = current.read.nodes.get(anchorKey, {
+        match: ElementApi.isElement,
+      });
+
+      if (byKey) return byKey[0];
+    }
+
+    const selectedNodes = current.read.selection.nodes();
+    const lastSelected = selectedNodes.at(-1);
+
+    if (lastSelected) return lastSelected[0];
+
+    const table = current.plugin(BaseTablePlugin);
+
+    if (table.installed) {
+      const lastCell = table.read.selection()?.cells?.at(-1);
+
+      if (lastCell) return lastCell[0];
+    }
+
+    const selection = current.read.selection();
+
+    if (selection) {
+      const [, end] = RangeApi.edges(selection);
+      const endBlock = current.read.nodes.block({ at: end });
+
+      if (endBlock) return endBlock[0];
+    }
+
+    return current.read.nodes.block()?.[0] ?? null;
+  });
+
+  // The anchor moves when the menu opens on another block, when the anchored
+  // block is replaced, and when a draft wraps its block, so it resolves once
+  // after each of those commits.
   React.useEffect(() => {
-    if (!streaming && previewValue.length === 0) return undefined;
+    if (!storeOpen) return undefined;
 
-    const anchorEntry = read.node();
-    if (!anchorEntry) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const dom = anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null;
 
-    const anchorDom = editor.api.dom.resolveDOMNode(anchorEntry[0]);
-    if (!anchorDom) return undefined;
-    const animationFrame = window.requestAnimationFrame(() => {
       setAnchorElement(
-        anchorDom.closest<HTMLElement>('[data-editor-ai-preview-wrapper]') ??
-          anchorDom
+        dom?.closest<HTMLElement>('[data-editor-ai-preview-wrapper]') ??
+          dom ??
+          null
       );
     });
 
-    return () => {
-      window.cancelAnimationFrame(animationFrame);
-    };
-  }, [editor, previewValue, read, streaming]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [anchorNode, changeId, editor, hasDraft, storeOpen]);
 
-  const setOpen = (innerOpen: boolean) => {
-    if (innerOpen) {
-      if (!chatOpen) api.show();
-    } else if (chatOpen) {
-      api.hide({ focus: false });
+  const close = () => {
+    setInput('');
+    editor.plugin(AIPlugin).api.hide();
+  };
+
+  const submit = (prompt: string, intent?: InlineAIIntent) => {
+    if (chat?.submit(prompt, { editor, ...(intent ? { intent } : {}) })) {
+      setInput('');
     }
   };
 
-  React.useEffect(() => {
-    if (!chatOpen) {
-      const animationFrame = window.requestAnimationFrame(() => {
-        setAnchorElement(null);
-        setInput('');
-      });
-
-      return () => {
-        window.cancelAnimationFrame(animationFrame);
-      };
-    }
-
-    const nextAnchor = resolveSelectionAnchor(editor);
-
-    if (!nextAnchor) return undefined;
-    const animationFrame = window.requestAnimationFrame(() => {
-      setAnchorElement(nextAnchor);
-    });
-
-    return () => {
-      window.cancelAnimationFrame(animationFrame);
-    };
-  }, [chatOpen, editor]);
-
-  const children = useEditorSelector((innerEditor) =>
-    chatOpen ? innerEditor.read.children() : null
-  );
-
-  React.useEffect(() => {
-    if (!chatOpen || !anchorElement) return undefined;
-
-    const animationFrame = window.requestAnimationFrame(() => {
-      if (anchorElement.isConnected) return;
-
-      const nextAnchor = resolveSelectionAnchor(editor);
-
-      if (nextAnchor) setAnchorElement(nextAnchor);
-    });
-
-    return () => {
-      window.cancelAnimationFrame(animationFrame);
-    };
-  }, [anchorElement, chatOpen, children, editor]);
-
-  const isLoading = status === 'streaming' || status === 'submitted';
-
-  React.useEffect(() => {
-    if (toolName !== 'edit' || mode !== 'chat' || isLoading) return undefined;
-
-    let anchorNode = editAnchorKey
-      ? editor.read.nodes.get(editAnchorKey, {
-          match: ElementApi.isElement,
-        })
-      : undefined;
-
-    if (!anchorNode) {
-      anchorNode =
-        editor.read.nodes.blocks().at(-1) ?? editor.read.nodes.block();
-    }
-
-    if (!anchorNode) return undefined;
-
-    const block = editor.read.nodes.block({ at: anchorNode[1] });
-    const domNode = block ? editor.api.dom.resolveDOMNode(block[0]) : null;
-
-    if (!domNode) return undefined;
-
-    const animationFrame = window.requestAnimationFrame(() => {
-      setAnchorElement(domNode);
-    });
-
-    return () => {
-      window.cancelAnimationFrame(animationFrame);
-    };
-  }, [editAnchorKey, editor, isLoading, mode, toolName]);
-
-  if (isLoading && mode === 'insert') return null;
-
-  if (toolName === 'comment') return null;
-
-  if (!anchorElement) return null;
+  // A detached draft streams in place with the loading bar, and comments
+  // stream into threads, so the menu waits for them.
+  if (!chat || !anchorElement) return null;
+  if (busy && (mode === 'detached' || chat.intent === 'comment')) return null;
 
   return (
-    <FloatingPopover open={open} onOpenChange={setOpen} modal={false}>
+    <FloatingPopover
+      open={storeOpen && isFocusedLast}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+      modal={false}
+    >
       <FloatingPopoverAnchor element={anchorElement} />
 
       <FloatingPopoverContent
         className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0"
-        onEscapeKeyDown={(e) => {
-          e.preventDefault();
+        onEscapeKeyDown={(event) => {
+          event.preventDefault();
 
-          api.hide();
+          if (busy) chat.stop();
+          else {
+            close();
+            editor.api.dom.focus();
+          }
         }}
         align="center"
         side="bottom"
@@ -347,22 +315,44 @@ export function AIMenu() {
           value={value}
           onValueChange={setValue}
         >
-          {mode === 'chat' && previewValue.length > 0 && <AIChatEditor />}
-
-          {refusalMessage && (
-            <p
-              className="border-b px-3 py-2 text-sm text-destructive"
-              data-slot="ai-refusal"
-              role="alert"
+          {error && (
+            <div
+              className="flex items-start gap-2 border-b px-3 py-2 text-sm"
+              data-slot="ai-error"
             >
-              {refusalMessage}
-            </p>
+              <p className="min-w-0 grow text-destructive" role="alert">
+                {error}
+              </p>
+              {chat.intent && (
+                <Button
+                  onClick={() => chat.reload()}
+                  size="sm"
+                  variant="outline"
+                >
+                  Try again
+                </Button>
+              )}
+              <Button
+                aria-label="Dismiss error"
+                onClick={() => editor.plugin(AIPlugin).api.setError(null)}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <X />
+              </Button>
+            </div>
           )}
 
-          {isLoading ? (
+          {busy ? (
             <div className="flex grow items-center gap-2 p-2 text-sm text-muted-foreground select-none">
               <Loader2Icon className="size-4 animate-spin" />
-              {(messages?.length ?? 0) > 1 ? 'Editing...' : 'Thinking...'}
+              <span className="grow">
+                {chat.status === 'submitted' ? 'Thinking...' : 'Editing...'}
+              </span>
+              <Button onClick={() => chat.stop()} size="sm" variant="ghost">
+                <PauseIcon />
+                Stop
+              </Button>
             </div>
           ) : (
             <CommandPrimitive.Input
@@ -372,15 +362,15 @@ export function AIMenu() {
                 'border-b focus-visible:ring-transparent'
               )}
               value={input}
-              onKeyDown={(e) => {
-                if (isHotkey('backspace')(e) && input.length === 0) {
-                  e.preventDefault();
-                  api.hide();
+              onKeyDown={(event) => {
+                if (isHotkey('backspace')(event) && input.length === 0) {
+                  event.preventDefault();
+                  close();
+                  editor.api.dom.focus();
                 }
-                if (isHotkey('enter')(e) && !e.shiftKey && !value) {
-                  e.preventDefault();
-                  api.submit(input);
-                  setInput('');
+                if (isHotkey('enter')(event) && !event.shiftKey && !value) {
+                  event.preventDefault();
+                  submit(input);
                 }
               }}
               onValueChange={setInput}
@@ -390,11 +380,13 @@ export function AIMenu() {
             />
           )}
 
-          {!isLoading && (
+          {!busy && (
             <CommandList>
               <AIMenuItems
-                input={input}
-                setInput={setInput}
+                chat={chat}
+                hasDraft={hasDraft}
+                hasSuggestion={mode === 'suggestion' && changeId !== null}
+                onSubmit={submit}
                 setValue={setValue}
               />
             </CommandList>
@@ -404,12 +396,6 @@ export function AIMenu() {
     </FloatingPopover>
   );
 }
-
-type EditorChatState =
-  | 'cursorCommand'
-  | 'cursorSuggestion'
-  | 'selectionCommand'
-  | 'selectionSuggestion';
 
 const AICommentIcon = () => (
   <svg
@@ -431,399 +417,305 @@ const AICommentIcon = () => (
   </svg>
 );
 
-const focusEditorOnceClosed = (editor: Editor) => {
-  if (!editor.plugin(AIChatPlugin).store.get('open')) editor.api.dom.focus();
+type AIMenuItem = Readonly<{
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+}> &
+  (
+    | Readonly<{ intent: InlineAIIntent; prompt: string }>
+    | Readonly<{
+        run: (ctx: Readonly<{ chat: InlineAIChat; editor: Editor }>) => void;
+      }>
+  );
+
+const landed = (editor: Editor, result: AIDraftActionResult) => {
+  if (result.status === 'applied') {
+    editor.api.dom.focus();
+
+    return;
+  }
+
+  editor
+    .plugin(AIPlugin)
+    .api.setError(
+      result.status === 'stale'
+        ? 'The document changed since the AI wrote this. Try again.'
+        : 'Could not apply the AI output.'
+    );
 };
 
-const aiChatItems = {
-  accept: {
+const commentItem: AIMenuItem = {
+  icon: <AICommentIcon />,
+  intent: 'comment',
+  label: 'Comment',
+  prompt:
+    'Comment on the content and give concise, meaningful feedback on specific passages.',
+  value: 'comment',
+};
+
+const CURSOR_COMMANDS: readonly AIMenuItem[] = [
+  commentItem,
+  {
+    icon: <BookOpenCheck />,
+    intent: 'generate',
+    label: 'Generate Markdown sample',
+    prompt:
+      'Generate a short Markdown sample with a heading, a list, emphasis and a table.',
+    value: 'generateMarkdownSample',
+  },
+  {
+    icon: <PenLine />,
+    intent: 'generate',
+    label: 'Continue writing',
+    prompt:
+      'Continue writing after the <selection> block with only one sentence. Do not repeat its text. If it is empty, start a new paragraph that fits the document.',
+    value: 'continueWrite',
+  },
+  {
+    icon: <Album />,
+    intent: 'generate',
+    label: 'Add a summary',
+    prompt: 'Summarize the document in a short paragraph.',
+    value: 'summarize',
+  },
+  {
+    icon: <BadgeHelp />,
+    intent: 'generate',
+    label: 'Explain',
+    prompt: 'Explain the <selection> block in plain words.',
+    value: 'explain',
+  },
+];
+
+const SELECTION_COMMANDS: readonly AIMenuItem[] = [
+  {
+    icon: <Wand />,
+    intent: 'edit',
+    label: 'Improve writing',
+    prompt:
+      'Improve the writing for clarity and flow, without changing meaning or adding new information.',
+    value: 'improveWriting',
+  },
+  commentItem,
+  {
+    icon: <SmileIcon />,
+    intent: 'edit',
+    label: 'Emojify',
+    prompt:
+      'Add a small number of contextually relevant emojis within each block only. You may insert emojis, but do not remove, replace, or rewrite existing text, and do not modify Markdown syntax, links, or line breaks.',
+    value: 'emojify',
+  },
+  {
+    icon: <ListPlus />,
+    intent: 'edit',
+    label: 'Make longer',
+    prompt:
+      'Make the content longer by elaborating on existing ideas within each block only, without changing meaning or adding new information.',
+    value: 'makeLonger',
+  },
+  {
+    icon: <ListMinus />,
+    intent: 'edit',
+    label: 'Make shorter',
+    prompt:
+      'Make the content shorter by reducing verbosity within each block only, without changing meaning or removing essential information.',
+    value: 'makeShorter',
+  },
+  {
+    icon: <Check />,
+    intent: 'edit',
+    label: 'Fix spelling & grammar',
+    prompt:
+      'Fix spelling, grammar, and punctuation errors within each block only, without changing meaning, tone, or adding new information.',
+    value: 'fixSpelling',
+  },
+  {
+    icon: <FeatherIcon />,
+    intent: 'edit',
+    label: 'Simplify language',
+    prompt:
+      'Simplify the language by using clearer and more straightforward wording within each block only, without changing meaning or adding new information.',
+    value: 'simplifyLanguage',
+  },
+];
+
+const tryAgainItem: AIMenuItem = {
+  icon: <CornerUpLeft />,
+  label: 'Try again',
+  run: ({ chat }) => {
+    chat.reload();
+  },
+  value: 'tryAgain',
+};
+
+const SUGGESTION_REVIEW: readonly AIMenuItem[] = [
+  {
     icon: <Check />,
     label: 'Accept',
+    run: ({ editor }) => landed(editor, editor.plugin(AIPlugin).api.accept()),
     value: 'accept',
-    onSelect: ({ editor }) => {
-      editor.plugin(AIChatPlugin).api.accept();
-      focusEditorOnceClosed(editor);
-    },
   },
-  comment: {
-    icon: <AICommentIcon />,
-    label: 'Comment',
-    value: 'comment',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        mode: 'insert',
-        prompt:
-          'Please comment on the following content and provide reasonable and meaningful feedback.',
-        toolName: 'comment',
-      });
-    },
-  },
-  continueWrite: {
-    icon: <PenLine />,
-    label: 'Continue writing',
-    value: 'continueWrite',
-    onSelect: ({ editor, input }) => {
-      const ancestorNode = editor.read.nodes.block();
-
-      if (!ancestorNode) return;
-
-      const isEmpty = NodeApi.string(ancestorNode[0]).trim().length === 0;
-
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        mode: 'insert',
-        prompt: isEmpty
-          ? `<Document>
-{editor}
-</Document>
-Start writing a new paragraph AFTER <Document> ONLY ONE SENTENCE`
-          : `<Block>
-{block}
-</Block>
-Continue writing AFTER <Block> with ONLY ONE SENTENCE. DO NOT REPEAT THE TEXT.`,
-        toolName: 'generate',
-      });
-    },
-  },
-  discard: {
+  {
     icon: <X />,
     label: 'Discard',
-    shortcut: 'Escape',
+    run: ({ editor }) => {
+      editor.plugin(AIPlugin).api.reject();
+      editor.api.dom.focus();
+    },
     value: 'discard',
-    onSelect: ({ editor }) => {
-      editor.plugin(AIChatPlugin).api.hide();
-    },
   },
-  emojify: {
-    icon: <SmileIcon />,
-    label: 'Emojify',
-    value: 'emojify',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt:
-          'Add a small number of contextually relevant emojis within each block only. You may insert emojis, but do not remove, replace, or rewrite existing text, and do not modify Markdown syntax, links, or line breaks.',
-        toolName: 'edit',
-      });
-    },
-  },
-  explain: {
-    icon: <BadgeHelp />,
-    label: 'Explain',
-    value: 'explain',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt: {
-          default: 'Explain {editor}',
-          selecting: 'Explain',
-        },
-        toolName: 'generate',
-      });
-    },
-  },
-  fixSpelling: {
-    icon: <Check />,
-    label: 'Fix spelling & grammar',
-    value: 'fixSpelling',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt:
-          'Fix spelling, grammar, and punctuation errors within each block only, without changing meaning, tone, or adding new information.',
-        toolName: 'edit',
-      });
-    },
-  },
-  generateMarkdownSample: {
-    icon: <BookOpenCheck />,
-    label: 'Generate Markdown sample',
-    value: 'generateMarkdownSample',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt: 'Generate a markdown sample',
-        toolName: 'generate',
-      });
-    },
-  },
-  improveWriting: {
-    icon: <Wand />,
-    label: 'Improve writing',
-    value: 'improveWriting',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt:
-          'Improve the writing for clarity and flow, without changing meaning or adding new information.',
-        toolName: 'edit',
-      });
-    },
-  },
-  insertBelow: {
-    icon: <ListEnd />,
-    label: 'Insert below',
-    value: 'insertBelow',
-    onSelect: ({ editor }) => {
-      /** Format: 'none' Fix insert table */
-      editor.plugin(AIChatPlugin).api.insertBelow({ format: 'none' });
-      focusEditorOnceClosed(editor);
-    },
-  },
-  makeLonger: {
-    icon: <ListPlus />,
-    label: 'Make longer',
-    value: 'makeLonger',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt:
-          'Make the content longer by elaborating on existing ideas within each block only, without changing meaning or adding new information.',
-        toolName: 'edit',
-      });
-    },
-  },
-  makeShorter: {
-    icon: <ListMinus />,
-    label: 'Make shorter',
-    value: 'makeShorter',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt:
-          'Make the content shorter by reducing verbosity within each block only, without changing meaning or removing essential information.',
-        toolName: 'edit',
-      });
-    },
-  },
-  replace: {
-    icon: <Check />,
-    label: 'Replace selection',
-    value: 'replace',
-    onSelect: ({ editor }) => {
-      editor.plugin(AIChatPlugin).api.replaceSelection();
-      focusEditorOnceClosed(editor);
-    },
-  },
-  simplifyLanguage: {
-    icon: <FeatherIcon />,
-    label: 'Simplify language',
-    value: 'simplifyLanguage',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        prompt:
-          'Simplify the language by using clearer and more straightforward wording within each block only, without changing meaning or adding new information.',
-        toolName: 'edit',
-      });
-    },
-  },
-  summarize: {
-    icon: <Album />,
-    label: 'Add a summary',
-    value: 'summarize',
-    onSelect: ({ editor, input }) => {
-      editor.plugin(AIChatPlugin).api.submit(input, {
-        mode: 'insert',
-        prompt: {
-          default: 'Summarize {editor}',
-          selecting: 'Summarize',
-        },
-        toolName: 'generate',
-      });
-    },
-  },
-  tryAgain: {
-    icon: <CornerUpLeft />,
-    label: 'Try again',
-    value: 'tryAgain',
-    onSelect: ({ editor }) => {
-      editor.plugin(AIChatPlugin).api.reload();
-    },
-  },
-} satisfies Record<
-  string,
-  {
-    icon: React.ReactNode;
-    label: string;
-    value: string;
-    component?: React.ComponentType<{ menuState: EditorChatState }>;
-    filterItems?: boolean;
-    items?: Array<{ label: string; value: string }>;
-    shortcut?: string;
-    onSelect?: ({ editor, input }: { editor: Editor; input: string }) => void;
-  }
->;
+  tryAgainItem,
+];
 
-const menuStateItems: Record<
-  EditorChatState,
-  Array<{
-    items: Array<(typeof aiChatItems)[keyof typeof aiChatItems]>;
-    heading?: string;
-  }>
-> = {
-  cursorCommand: [
-    {
-      items: [
-        aiChatItems.comment,
-        aiChatItems.generateMarkdownSample,
-        aiChatItems.continueWrite,
-        aiChatItems.summarize,
-        aiChatItems.explain,
-      ],
-    },
-  ],
-  cursorSuggestion: [
-    {
-      items: [aiChatItems.accept, aiChatItems.discard, aiChatItems.tryAgain],
-    },
-  ],
-  selectionCommand: [
-    {
-      items: [
-        aiChatItems.improveWriting,
-        aiChatItems.comment,
-        aiChatItems.emojify,
-        aiChatItems.makeLonger,
-        aiChatItems.makeShorter,
-        aiChatItems.fixSpelling,
-        aiChatItems.simplifyLanguage,
-      ],
-    },
-  ],
-  selectionSuggestion: [
-    {
-      items: [
-        aiChatItems.accept,
-        aiChatItems.discard,
-        aiChatItems.insertBelow,
-        aiChatItems.tryAgain,
-      ],
-    },
-  ],
+const discardDraftItem: AIMenuItem = {
+  icon: <X />,
+  label: 'Discard',
+  run: ({ editor }) => {
+    editor.plugin(AIPlugin).api.hide();
+    editor.api.dom.focus();
+  },
+  value: 'discard',
 };
 
-const AIMenuItems = ({
-  input,
-  setInput,
+const DRAFT_REVIEW: readonly AIMenuItem[] = [
+  {
+    icon: <Check />,
+    label: 'Accept',
+    run: ({ editor }) => landed(editor, editor.plugin(AIPlugin).api.apply()),
+    value: 'accept',
+  },
+  discardDraftItem,
+  tryAgainItem,
+];
+
+// An edit drafts instead of suggesting when the editor reviews no changes.
+const EDIT_DRAFT_REVIEW: readonly AIMenuItem[] = [
+  {
+    icon: <PencilLine />,
+    label: 'Replace selection',
+    run: ({ editor }) =>
+      landed(editor, editor.plugin(AIPlugin).api.apply({ mode: 'replace' })),
+    value: 'replace',
+  },
+  {
+    icon: <ListEnd />,
+    label: 'Insert below',
+    run: ({ editor }) =>
+      landed(
+        editor,
+        editor.plugin(AIPlugin).api.apply({ mode: 'insert-below' })
+      ),
+    value: 'insertBelow',
+  },
+  discardDraftItem,
+  tryAgainItem,
+];
+
+function AIMenuItems({
+  chat,
+  hasDraft,
+  hasSuggestion,
+  onSubmit,
   setValue,
 }: {
-  input: string;
-  setInput: (value: string) => void;
+  chat: InlineAIChat;
+  hasDraft: boolean;
+  hasSuggestion: boolean;
+  onSubmit: (prompt: string, intent: InlineAIIntent) => void;
   setValue: (value: string) => void;
-}) => {
+}) {
   const editor = useEditor();
-  const comments = editor.plugin(CommentsPlugin);
-  const messages = usePluginStore(AIChatPlugin, 'chat')?.messages;
-  const mode = usePluginStore(AIChatPlugin, 'mode');
-  const chatNodeMode = usePluginStore(AIChatPlugin, 'chatNodeMode');
-  const chatSelection = usePluginStore(AIChatPlugin, 'chatSelection');
-  const isSelecting =
-    chatNodeMode !== null ||
-    (!!chatSelection && RangeApi.isExpanded(chatSelection));
+  const commentsInstalled = editor.plugin(CommentsPlugin).installed;
+  const isSelecting = useEditorSelector((current) => {
+    const selection = current.read.selection();
+    const table = current.plugin(BaseTablePlugin);
+    const hasTableCells =
+      table.installed && (table.read.selection()?.cells?.length ?? 0) > 0;
 
-  const menuState: EditorChatState =
-    (messages?.length ?? 0) > 0
-      ? mode === 'chat'
-        ? 'selectionSuggestion'
-        : 'cursorSuggestion'
-      : isSelecting
-        ? 'selectionCommand'
-        : 'cursorCommand';
-  const menuGroups = comments.installed
-    ? menuStateItems[menuState]
-    : menuStateItems[menuState].map((group) => ({
-        ...group,
-        items: group.items.filter((item) => item !== aiChatItems.comment),
-      }));
-  const firstItemValue = menuGroups[0]?.items[0]?.value;
+    return (
+      (!!selection && RangeApi.isExpanded(selection)) ||
+      current.read.selection.nodes().length > 0 ||
+      hasTableCells
+    );
+  });
+
+  const items = hasSuggestion
+    ? SUGGESTION_REVIEW
+    : hasDraft
+      ? chat.intent === 'edit'
+        ? EDIT_DRAFT_REVIEW
+        : DRAFT_REVIEW
+      : (isSelecting ? SELECTION_COMMANDS : CURSOR_COMMANDS).filter(
+          (item) => commentsInstalled || item !== commentItem
+        );
+  const firstItemValue = items[0]?.value;
 
   React.useEffect(() => {
     if (firstItemValue) setValue(firstItemValue);
   }, [firstItemValue, setValue]);
 
   return (
-    <>
-      {menuGroups.map((group) => (
-        <CommandGroup
-          key={group.heading ?? group.items[0]?.value}
-          heading={group.heading}
+    <CommandGroup>
+      {items.map((item) => (
+        <CommandItem
+          key={item.value}
+          className="[&_svg]:text-muted-foreground"
+          value={item.value}
+          onSelect={() => {
+            if ('run' in item) item.run({ chat, editor });
+            else onSubmit(item.prompt, item.intent);
+          }}
         >
-          {group.items.map((menuItem) => (
-            <CommandItem
-              key={menuItem.value}
-              className="[&_svg]:text-muted-foreground"
-              value={menuItem.value}
-              onSelect={() => {
-                menuItem.onSelect?.({ editor, input });
-                setInput('');
-              }}
-            >
-              {menuItem.icon}
-              <span>{menuItem.label}</span>
-            </CommandItem>
-          ))}
-        </CommandGroup>
+          {item.icon}
+          <span>{item.label}</span>
+        </CommandItem>
       ))}
-    </>
+    </CommandGroup>
   );
-};
+}
 
+/** Shows progress and Stop while a draft or comments stream outside the menu. */
 export function AILoadingBar() {
-  const toolName = usePluginStore(AIChatPlugin, 'toolName');
-  const chat = usePluginStore(AIChatPlugin, 'chat');
-  const mode = usePluginStore(AIChatPlugin, 'mode');
+  const editor = useEditor();
+  const status = usePluginStore(AIPlugin, 'status');
+  const mode = usePluginStore(AIPlugin, 'mode');
+  const writing = usePluginStore(
+    AIPlugin,
+    (state) => state.draftNodes.length > 0
+  );
 
-  const status = chat?.status ?? 'ready';
+  if (status !== 'streaming' || mode !== 'detached') return null;
 
-  const { api } = useEditor().plugin(AIChatPlugin);
+  const stop = () => {
+    editor.plugin(AIPlugin).api.stop();
+  };
 
-  const isLoading = status === 'streaming' || status === 'submitted';
-
-  if (isLoading && (mode === 'insert' || toolName === 'comment')) {
-    return (
-      <div
-        className={cn(
-          'fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit items-center gap-3 rounded-md border border-border bg-muted px-3 py-1.5 text-muted-foreground text-sm shadow-md transition-all duration-300'
-        )}
+  return (
+    <div
+      className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit items-center gap-3 rounded-md border border-border bg-muted px-3 py-1.5 text-sm text-muted-foreground shadow-md"
+      data-slot="ai-loading-bar"
+    >
+      <span className="size-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+      <span>{writing ? 'Writing...' : 'Thinking...'}</span>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="flex items-center gap-1 text-xs"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          stop();
+        }}
+        onClick={stop}
       >
-        <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-        <span>{status === 'submitted' ? 'Thinking...' : 'Writing...'}</span>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="flex items-center gap-1 text-xs"
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            event.stopPropagation();
-            api.stop();
-          }}
-          onClick={() => {
-            api.stop();
-          }}
-        >
-          <PauseIcon className="h-4 w-4" />
-          Stop
-          <kbd className="ms-1 rounded bg-border px-1 font-mono text-[10px] text-muted-foreground shadow-sm">
-            Esc
-          </kbd>
-        </Button>
-      </div>
-    );
-  }
-
-  if (toolName === 'comment' && status === 'error') {
-    return (
-      <div
-        className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-lg border bg-popover p-2 text-sm shadow-lg"
-        data-ai-comment-error=""
-        data-editor-keep-selection-visible
-      >
-        <p className="w-full px-1 text-destructive" role="alert">
-          Could not generate comments.
-        </p>
-        <Button onClick={() => api.reload()} size="sm" variant="outline">
-          Try again
-        </Button>
-        <Button onClick={() => api.hide()} size="sm" variant="outline">
-          <X data-icon="inline-start" />
-          Dismiss
-        </Button>
-      </div>
-    );
-  }
-
-  return null;
+        <PauseIcon className="size-4" />
+        Stop
+        <kbd className="ms-1 rounded bg-border px-1 font-mono text-[10px] text-muted-foreground shadow-sm">
+          Esc
+        </kbd>
+      </Button>
+    </div>
+  );
 }
