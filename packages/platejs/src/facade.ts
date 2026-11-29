@@ -39,6 +39,8 @@ export type {
   Editor,
   EditorAboveOptions,
   EditorBlockOptions,
+  EditorCan,
+  EditorCanTransaction,
   EditorCommandDispatch,
   EditorCommit,
   EditorCommitContext,

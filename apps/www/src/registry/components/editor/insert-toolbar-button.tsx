@@ -32,11 +32,11 @@ import {
   BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
-  type Descendant,
-  PathApi,
+  type Element as PlateElement,
   PLUGINS,
+  type PluginTransaction,
 } from 'platejs';
-import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
+import { BaseColumnGroupPlugin } from 'platejs/column';
 import { BaseDatePlugin } from 'platejs/date';
 import { BaseDetailsPlugin } from 'platejs/details';
 import { BaseExcalidrawPlugin } from 'platejs/excalidraw';
@@ -67,19 +67,23 @@ import {
 
 import { linkPlugin } from './link';
 
+type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
+
 type Item = {
   icon: React.ReactNode;
-  onSelect: () => void;
   value: string;
-  block?: Descendant;
+  block?: PlateElement;
   focusEditor?: boolean;
+  /** The item's insert. The menu runs it, and dry-runs it to disable the item. */
+  insert?: (tx: CanTransaction) => unknown;
   label?: string;
+  onSelect?: () => void;
 };
 
 const blockOf = (
   type: string,
   properties: Readonly<Record<string, unknown>> = {}
-): Descendant => ({ ...properties, children: [{ text: '' }], type });
+): PlateElement => ({ ...properties, children: [{ text: '' }], type });
 
 type Group = {
   group: string;
@@ -132,18 +136,10 @@ function getGroups(editor: Editor): Group[] {
   if (paragraph.installed) {
     basicBlocks.push({
       icon: <PilcrowIcon />,
-      block: blockOf(paragraph.schema.type),
       label: 'Paragraph',
       value: PLUGINS.paragraph,
-      onSelect: () => {
-        const current = editor.plugin(BaseParagraphPlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseParagraphPlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseParagraphPlugin).insert({}, { select: true }),
     });
   }
 
@@ -156,19 +152,11 @@ function getGroups(editor: Editor): Group[] {
       ] as const
     ).forEach(([value, label, icon, level]) => {
       basicBlocks.push({
-        block: blockOf(heading.schema.type, { level }),
         icon,
         label,
         value,
-        onSelect: () => {
-          const current = editor.plugin(BaseHeadingPlugin);
-
-          if (!current.installed || editor.read.view.isReadOnly()) return;
-
-          editor.update((tx) => {
-            tx.plugin(BaseHeadingPlugin).insert({ level }, { select: true });
-          });
-        },
+        insert: (tx) =>
+          tx.plugin(BaseHeadingPlugin).insert({ level }, { select: true }),
       });
     });
   }
@@ -176,72 +164,40 @@ function getGroups(editor: Editor): Group[] {
   if (table.installed) {
     basicBlocks.push({
       icon: <TableIcon />,
-      block: blockOf(table.schema.type),
       label: 'Table',
       value: PLUGINS.table,
-      onSelect: () => {
-        const current = editor.plugin(BaseTablePlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseTablePlugin).insert({ header: true }, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseTablePlugin).insert({ header: true }, { select: true }),
     });
   }
 
   if (codeBlock.installed) {
     basicBlocks.push({
       icon: <FileCodeIcon />,
-      block: blockOf(codeBlock.schema.type),
       label: 'Code',
       value: PLUGINS.codeBlock,
-      onSelect: () => {
-        const current = editor.plugin(BaseCodeBlockPlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseCodeBlockPlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseCodeBlockPlugin).insert({}, { select: true }),
     });
   }
 
   if (blockquote.installed) {
     basicBlocks.push({
       icon: <QuoteIcon />,
-      block: blockOf(blockquote.schema.type),
       label: 'Quote',
       value: PLUGINS.blockquote,
-      onSelect: () => {
-        const current = editor.plugin(BaseBlockquotePlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseBlockquotePlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseBlockquotePlugin).insert({}, { select: true }),
     });
   }
 
   if (horizontalRule.installed) {
     basicBlocks.push({
       icon: <MinusIcon />,
-      block: blockOf(horizontalRule.schema.type),
       label: 'Divider',
       value: PLUGINS.horizontalRule,
-      onSelect: () => {
-        const current = editor.plugin(BaseHorizontalRulePlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseHorizontalRulePlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseHorizontalRulePlugin).insert({}, { select: true }),
     });
   }
 
@@ -264,24 +220,11 @@ function getGroups(editor: Editor): Group[] {
       ] as const
     ).forEach(([value, label, icon, type]) => {
       lists.push({
-        block: paragraph.installed
-          ? blockOf(paragraph.schema.type, { indent: 1, listType: type })
-          : undefined,
         icon,
         label,
         value,
-        onSelect: () => {
-          if (
-            !editor.plugin(BaseListPlugin).installed ||
-            editor.read.view.isReadOnly()
-          ) {
-            return;
-          }
-
-          editor.update((tx) => {
-            tx.plugin(BaseListPlugin).insert({ type }, { select: true });
-          });
-        },
+        insert: (tx) =>
+          tx.plugin(BaseListPlugin).insert({ type }, { select: true }),
       });
     });
   }
@@ -289,18 +232,9 @@ function getGroups(editor: Editor): Group[] {
   if (details.installed) {
     lists.push({
       icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
-      block: blockOf(details.schema.type),
       label: 'Details',
       value: PLUGINS.details,
-      onSelect: () => {
-        const current = editor.plugin(BaseDetailsPlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseDetailsPlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) => tx.plugin(BaseDetailsPlugin).insert({}, { select: true }),
     });
   }
 
@@ -308,7 +242,7 @@ function getGroups(editor: Editor): Group[] {
     media.push({
       focusEditor: false,
       icon: <ImageIcon />,
-      block: blockOf(image.schema.type),
+      block: blockOf(image.schema.type, { url: 'https://platejs.org/' }),
       label: 'Image',
       value: PLUGINS.image,
       onSelect: () => {
@@ -345,7 +279,7 @@ function getGroups(editor: Editor): Group[] {
     media.push({
       focusEditor: false,
       icon: <FilmIcon />,
-      block: blockOf(mediaEmbed.schema.type),
+      block: blockOf(mediaEmbed.schema.type, { url: 'https://platejs.org/' }),
       label: 'Embed',
       value: PLUGINS.mediaEmbed,
       onSelect: () => {
@@ -391,18 +325,9 @@ function getGroups(editor: Editor): Group[] {
   if (toc.installed) {
     advancedBlocks.push({
       icon: <TableOfContentsIcon />,
-      block: blockOf(toc.schema.type),
       label: 'Table of contents',
       value: PLUGINS.toc,
-      onSelect: () => {
-        const current = editor.plugin(BaseTocPlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseTocPlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) => tx.plugin(BaseTocPlugin).insert({}, { select: true }),
     });
   }
 
@@ -410,21 +335,12 @@ function getGroups(editor: Editor): Group[] {
     for (const columns of [2, 3] as const) {
       advancedBlocks.push({
         icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
-        block: blockOf(column.schema.type),
         label: `${columns} columns`,
         value: columns === 2 ? 'action_two_columns' : 'action_three_columns',
-        onSelect: () => {
-          const current = editor.plugin(BaseColumnGroupPlugin);
-
-          if (!current.installed || editor.read.view.isReadOnly()) return;
-
-          editor.update((tx) => {
-            tx.plugin(BaseColumnGroupPlugin).insert(
-              { columns },
-              { select: true }
-            );
-          });
-        },
+        insert: (tx) =>
+          tx
+            .plugin(BaseColumnGroupPlugin)
+            .insert({ columns }, { select: true }),
       });
     }
   }
@@ -433,36 +349,20 @@ function getGroups(editor: Editor): Group[] {
     advancedBlocks.push({
       focusEditor: false,
       icon: <RadicalIcon />,
-      block: blockOf(equation.schema.type),
       label: 'Equation',
       value: PLUGINS.equation,
-      onSelect: () => {
-        const current = editor.plugin(BaseEquationPlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseEquationPlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseEquationPlugin).insert({}, { select: true }),
     });
   }
 
   if (excalidraw.installed) {
     advancedBlocks.push({
       icon: <PenToolIcon />,
-      block: blockOf(excalidraw.schema.type),
       label: 'Excalidraw',
       value: PLUGINS.excalidraw,
-      onSelect: () => {
-        const current = editor.plugin(BaseExcalidrawPlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          tx.plugin(BaseExcalidrawPlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseExcalidrawPlugin).insert({}, { select: true }),
     });
   }
 
@@ -493,18 +393,7 @@ function getGroups(editor: Editor): Group[] {
       icon: <CalendarIcon />,
       label: 'Date',
       value: PLUGINS.date,
-      onSelect: () => {
-        if (
-          !editor.plugin(BaseDatePlugin).installed ||
-          editor.read.view.isReadOnly()
-        ) {
-          return;
-        }
-
-        editor.update((tx) => {
-          tx.plugin(BaseDatePlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) => tx.plugin(BaseDatePlugin).insert({}, { select: true }),
     });
   }
 
@@ -513,18 +402,7 @@ function getGroups(editor: Editor): Group[] {
       icon: <SuperscriptIcon />,
       label: 'Footnote',
       value: 'action_footnote',
-      onSelect: () => {
-        if (
-          !editor.plugin(BaseFootnotePlugin).installed ||
-          editor.read.view.isReadOnly()
-        ) {
-          return;
-        }
-
-        editor.update((tx) => {
-          tx.plugin(BaseFootnotePlugin).insert();
-        });
-      },
+      insert: (tx) => tx.plugin(BaseFootnotePlugin).insert(),
     });
   }
 
@@ -534,18 +412,8 @@ function getGroups(editor: Editor): Group[] {
       icon: <RadicalIcon />,
       label: 'Inline Equation',
       value: PLUGINS.inlineEquation,
-      onSelect: () => {
-        if (
-          !editor.plugin(BaseInlineEquationPlugin).installed ||
-          editor.read.view.isReadOnly()
-        ) {
-          return;
-        }
-
-        editor.update((tx) => {
-          tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true });
-        });
-      },
+      insert: (tx) =>
+        tx.plugin(BaseInlineEquationPlugin).insert({}, { select: true }),
     });
   }
 
@@ -566,27 +434,31 @@ const noRefusedItems: string[] = [];
 
 const getNoRefusedItems = () => noRefusedItems;
 
+// Each check is a dry run of the item's own insert, so this runs only while
+// the menu is open.
 const getRefusedItems = (editor: Editor) => {
   const entry = editor.read.selection() ? editor.read.nodes.block() : undefined;
 
   if (!entry) return noRefusedItems;
 
-  const at = PathApi.next(entry[1]);
-  const root = editor.read.view.root();
-  // Column groups do not nest, so a column insert inside a column is a no-op.
-  const columnGroup = editor.plugin(BaseColumnGroupPlugin);
-  const insideColumn =
-    columnGroup.installed &&
-    !!editor.read.nodes.above({ at: entry[1], type: BaseColumnItemPlugin });
-
   return getGroups(editor).flatMap(({ items }) =>
-    items.flatMap(({ block, value }) =>
-      block &&
-      ((insideColumn && block.type === columnGroup.schema.type) ||
-        !editor.read.schema.canPlace([block], { at, root }))
+    items.flatMap(({ block, insert, value }) => {
+      if (insert) {
+        return editor.can((tx) => {
+          insert(tx);
+        })
+          ? []
+          : [value];
+      }
+
+      // The media items ask for a URL first, so dry-run their placeholder block.
+      return block &&
+        !editor.can(
+          (tx) => tx.blocks.insert(block, { after: entry[1] }) !== undefined
+        )
         ? [value]
-        : []
-    )
+        : [];
+    })
   );
 };
 
@@ -617,7 +489,14 @@ export function InsertToolbarButton() {
         {groups.map(({ group, items }) => (
           <ToolbarMenuGroup key={group} label={group}>
             {items.map(
-              ({ focusEditor = true, icon, label, value, onSelect }) => (
+              ({
+                focusEditor = true,
+                icon,
+                insert,
+                label,
+                value,
+                onSelect,
+              }) => (
                 <DropdownMenuItem
                   key={value}
                   className="min-w-[180px]"
@@ -631,7 +510,16 @@ export function InsertToolbarButton() {
                         }
                       : false
                   }
-                  onSelect={onSelect}
+                  onSelect={() => {
+                    if (editor.read.view.isReadOnly()) return;
+                    if (insert) {
+                      editor.update((tx) => {
+                        insert(tx);
+                      });
+                    } else {
+                      onSelect?.();
+                    }
+                  }}
                 >
                   {icon}
                   {label}

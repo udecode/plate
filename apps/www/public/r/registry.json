@@ -174,7 +174,8 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -242,8 +243,8 @@
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/mark-toolbar-button.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -273,7 +274,8 @@
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -485,6 +487,7 @@
       "registryDependencies": [
         "https://platejs.org/r/comment.json",
         "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json",
         "button",
         "dialog"
       ],
@@ -623,7 +626,8 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -847,7 +851,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/link.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -882,7 +887,7 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/use-mounted.json"
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -1118,7 +1123,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -1279,7 +1285,8 @@
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/turn-into-block.json"
+        "https://platejs.org/r/turn-into-block.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -2975,7 +2982,8 @@
         "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/editor-context-menu.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/turn-into-block.json"
+        "https://platejs.org/r/turn-into-block.json",
+        "https://platejs.org/r/use-shortcut-props.json"
       ],
       "files": [
         {
@@ -3590,6 +3598,7 @@
       "registryDependencies": [
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/use-shortcut-props.json",
         "button",
         "input-group",
         "tooltip"
@@ -5301,6 +5310,22 @@
       "files": [
         {
           "path": "src/registry/hooks/use-mounted.ts",
+          "type": "registry:hook"
+        }
+      ],
+      "type": "registry:hook"
+    },
+    {
+      "name": "use-shortcut-props",
+      "dependencies": [
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/use-mounted.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/hooks/use-shortcut-props.tsx",
           "type": "registry:hook"
         }
       ],

@@ -2,6 +2,7 @@ import {
   BaseBlockquotePlugin,
   BaseHeadingPlugin,
   BaseListPlugin,
+  BaseParagraphPlugin,
   defineCommand,
   SelectionApi,
   type Element,
@@ -10,8 +11,6 @@ import {
 import type { Editor } from 'platejs/react';
 
 export type LeafFormat = `heading-${1 | 2 | 3 | 4 | 5 | 6}` | ListType | 'text';
-
-const HEADING_LEVELS = [1, 2, 3, 4, 5, 6] as const;
 
 export const readBlocks = (
   editor: Editor,
@@ -55,12 +54,29 @@ export const isLeafFormatActive = (editor: Editor, value: LeafFormat) => {
   );
 };
 
-export const turnIntoList = defineCommand<Readonly<{ type: ListType }>, Editor>(
-  'turn-into:list',
-  {
-    build: ({ input: { type }, state }) => {
-      let applied = false;
-      const result = state.transaction((tx) => {
+const LIST_TYPES = new Set<LeafFormat>(['bulleted', 'numbered', 'task']);
+
+const isListFormat = (format: LeafFormat): format is ListType =>
+  LIST_TYPES.has(format);
+
+const headingLevelOf = (format: LeafFormat) =>
+  format.startsWith('heading-')
+    ? (Number(format.slice('heading-'.length)) as 1 | 2 | 3 | 4 | 5 | 6)
+    : undefined;
+
+/**
+ * Turn the selected leaf blocks into a format. `editor.can.command` asks
+ * whether the editor admits it: a lock, the schema, read-only or Suggesting
+ * can refuse it.
+ */
+export const turnIntoLeaf = defineCommand<
+  Readonly<{ format: LeafFormat; listInstalled: boolean }>,
+  Editor
+>('turn-into:leaf', {
+  build: ({ input: { format, listInstalled }, state }) => {
+    let applied = false;
+    const result = state.transaction((tx) => {
+      if (isListFormat(format)) {
         const selection = tx.selection();
 
         if (!selection) return;
@@ -82,87 +98,92 @@ export const turnIntoList = defineCommand<Readonly<{ type: ListType }>, Editor>(
         ) {
           return;
         }
-        applied = tx.plugin(BaseListPlugin).set({ type });
-      });
+        applied = tx.plugin(BaseListPlugin).set({ type: format });
 
-      return applied ? result : false;
-    },
-    locate: false,
-  }
-);
+        return;
+      }
+
+      const level = headingLevelOf(format);
+
+      applied =
+        level === undefined
+          ? tx.blocks.reset({ unset: ['level'] })
+          : tx.plugin(BaseHeadingPlugin).setLevel(level);
+
+      if (applied && listInstalled) tx.plugin(BaseListPlugin).clear();
+    });
+
+    return applied ? result : false;
+  },
+  locate: false,
+});
+
+const isLeafFormatInstalled = (editor: Editor, format: LeafFormat) =>
+  isListFormat(format)
+    ? editor.plugin(BaseListPlugin).installed
+    : headingLevelOf(format) === undefined ||
+      editor.plugin(BaseHeadingPlugin).installed;
+
+const leafInput = (editor: Editor, format: LeafFormat) => ({
+  format,
+  listInstalled: editor.plugin(BaseListPlugin).installed,
+});
 
 export const setLeafFormat = (
   editor: Editor,
   format: LeafFormat,
   { skipIfActive = false }: { skipIfActive?: boolean } = {}
 ) => {
-  if (editor.read.view.isReadOnly()) return;
-
-  if (format === 'text') {
-    if (
-      skipIfActive &&
-      isLeafFormatActive(editor, 'text') &&
-      readBlocks(editor, 'lowest').every(([node]) => node.level === undefined)
-    ) {
-      return;
-    }
-
-    editor.update((tx) => {
-      if (!tx.blocks.reset({ unset: ['level'] })) return;
-      if (editor.plugin(BaseListPlugin).installed) {
-        tx.plugin(BaseListPlugin).clear();
-      }
-    });
-
+  if (
+    editor.read.view.isReadOnly() ||
+    !isLeafFormatInstalled(editor, format) ||
+    (skipIfActive &&
+      !isListFormat(format) &&
+      isLeafFormatActive(editor, format) &&
+      (format !== 'text' ||
+        readBlocks(editor, 'lowest').every(
+          ([node]) => node.level === undefined
+        )))
+  ) {
     return;
   }
 
-  if (format.startsWith('heading-')) {
-    const heading = editor.plugin(BaseHeadingPlugin);
-    const level = Number(format.slice('heading-'.length)) as
-      | 1
-      | 2
-      | 3
-      | 4
-      | 5
-      | 6;
-
-    if (
-      !heading.installed ||
-      (skipIfActive && isLeafFormatActive(editor, format))
-    ) {
-      return;
-    }
-
-    editor.update((tx) => {
-      if (!tx.plugin(BaseHeadingPlugin).setLevel(level)) return;
-      if (editor.plugin(BaseListPlugin).installed) {
-        tx.plugin(BaseListPlugin).clear();
-      }
-    });
-
-    return;
-  }
-
-  if (!editor.plugin(BaseListPlugin).installed) return;
-
-  editor.update.command(turnIntoList, { type: format as ListType });
+  editor.update.command(turnIntoLeaf, leafInput(editor, format));
 };
 
-export const getRefusedLeafFormats = (editor: Editor): LeafFormat[] => {
-  const heading = editor.plugin(BaseHeadingPlugin);
+/**
+ * The formats the editor refuses for the selection. Each one is a dry run, so
+ * call it only while a menu is open. The current format stays selectable,
+ * though turning into it changes nothing.
+ */
+export const getRefusedLeafFormats = (
+  editor: Editor,
+  formats: readonly LeafFormat[]
+) =>
+  formats.filter(
+    (format) =>
+      !isLeafFormatInstalled(editor, format) ||
+      (!isLeafFormatActive(editor, format) &&
+        !editor.can.command(turnIntoLeaf, leafInput(editor, format)))
+  );
 
-  if (!heading.installed) return [];
+/** The shortcut a leaf format's plugin binds, when its kit binds one. */
+export const getLeafFormatShortcutKeys = (
+  editor: Editor,
+  format: LeafFormat
+) => {
+  if (format === 'text') {
+    const paragraph = editor.plugin(BaseParagraphPlugin);
 
-  const refused: LeafFormat[] = [];
-
-  for (const level of HEADING_LEVELS) {
-    if (!heading.read.canSetLevel(level)) {
-      refused.push(`heading-${level}`);
-    }
+    return paragraph.installed ? paragraph.shortcuts.toggle?.keys : undefined;
   }
 
-  return refused;
+  const level = headingLevelOf(format);
+  const heading = editor.plugin(BaseHeadingPlugin);
+
+  return level !== undefined && heading.installed
+    ? heading.shortcuts[`toggleHeading${level}`]?.keys
+    : undefined;
 };
 
 export const toggleBlockquote = (editor: Editor) => {

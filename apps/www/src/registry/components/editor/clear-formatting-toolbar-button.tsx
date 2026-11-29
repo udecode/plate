@@ -4,8 +4,8 @@ import { RemoveFormattingIcon } from 'lucide-react';
 import { FormattingPlugin, useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 
-import { useShortcutProps } from '@/registry/components/editor/mark-toolbar-button';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 export function ClearFormattingToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>

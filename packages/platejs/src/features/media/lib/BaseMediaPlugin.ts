@@ -28,6 +28,7 @@ import {
 } from '../../../core';
 import type { TxDeclaredMethod } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
+import { getCaretAnchor } from '../../../internal/plugin/insertionAnchor';
 import { decideUrl, isStoredUrl } from '../../../internal/utils/urlPolicy';
 import {
   readHtmlMediaProvider,
@@ -181,6 +182,15 @@ type MediaPluginStage = {
  */
 export type MediaUrlKind = 'embed' | 'file' | 'image' | 'media';
 
+const createMediaChildren = (
+  caption: MediaInsertInput['caption']
+): readonly Descendant[] =>
+  typeof caption === 'string'
+    ? [{ text: caption }]
+    : caption && caption.length > 0
+      ? caption
+      : [{ text: '' }];
+
 /** Installs direct-caption editing, URL normalization, and media construction. */
 export function defineMediaPlugin<const C extends MediaElementPluginDefinition>(
   kind: MediaUrlKind,
@@ -233,33 +243,84 @@ export function defineMediaPlugin(
                   association: 'forward',
                   deletion: 'nearest',
                 });
-          const block =
-            options.at === undefined
-              ? editor.read.nodes.block({ at: options.before ?? options.after })
-              : undefined;
-          const key = block && editor.key(block[0]);
-
-          if (!atAnchor && !key) return false;
 
           try {
+            const key =
+              options.at === undefined
+                ? editor.read((state) => {
+                    if (
+                      options.before !== undefined ||
+                      options.after !== undefined
+                    ) {
+                      const block = state.nodes.block({
+                        at: options.before ?? options.after,
+                      });
+
+                      return block ? state.key(block[0]) : undefined;
+                    }
+
+                    const anchor = getCaretAnchor(editor, state);
+
+                    if (anchor !== undefined) return anchor;
+
+                    const block = state.selection()
+                      ? state.nodes.block()
+                      : undefined;
+
+                    return block ? state.key(block[0]) : undefined;
+                  })
+                : undefined;
+            const at = atAnchor?.resolve();
+            const preflightOptions =
+              options.at !== undefined
+                ? at
+                  ? { ...options, at }
+                  : undefined
+                : key
+                  ? options.before === undefined
+                    ? { ...options, after: key }
+                    : { ...options, before: key }
+                  : undefined;
+
+            if (!preflightOptions) return false;
+
+            const placeholder = {
+              children: createMediaChildren(caption),
+              type,
+              url: 'https://platejs.org/',
+            };
+            const canInsert = editor.can((tx) =>
+              applyBlockInsertion({
+                editor,
+                insert: (insertOptions) =>
+                  tx.blocks.insert(placeholder, insertOptions) !== undefined,
+                matches: () => false,
+                mode: 'insert',
+                options: preflightOptions,
+                tx,
+              })
+            );
+
+            if (!canInsert) return false;
+
             const url = await getUrl();
 
             if (!url) return false;
             if (options.at !== undefined) {
-              const at = atAnchor?.resolve();
+              const targetAt = atAnchor?.resolve();
 
-              return at
-                ? update.insert({ caption, url }, { ...options, at })
+              return targetAt
+                ? Boolean(
+                    update.insert(
+                      { caption, url },
+                      { ...options, at: targetAt }
+                    )
+                  )
                 : false;
             }
             if (!key || !editor.read.nodes.get(key)) return false;
 
-            return update.insert(
-              { caption, url },
-              options.before === undefined
-                ? { ...options, after: key }
-                : { ...options, before: key }
-            );
+            return Boolean(update.insert({ caption, url }, preflightOptions));
           } finally {
             atAnchor?.release();
           }
@@ -363,12 +424,7 @@ export function defineMediaPlugin(
           const { caption, ...properties } = { ...input, ...normalized };
           const element = {
             ...omitBy(properties, isUndefined),
-            children:
-              typeof caption === 'string'
-                ? [{ text: caption }]
-                : caption && caption.length > 0
-                  ? caption
-                  : [{ text: '' }],
+            children: createMediaChildren(caption),
             type,
           };
           return applyBlockInsertion({

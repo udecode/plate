@@ -7770,6 +7770,8 @@
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:authored",
         "source-hash:partition:core",
+        "source-hash:partition:details",
+        "source-hash:partition:lock",
         "source-hash:partition:media",
         "source-hash:partition:mention",
         "source-hash:partition:proxies",

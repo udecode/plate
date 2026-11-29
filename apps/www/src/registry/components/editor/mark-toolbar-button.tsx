@@ -2,11 +2,6 @@
 
 import type { ScriptValue } from 'platejs';
 import {
-  ariaKeyShortcuts,
-  type HotkeySpec,
-  usesAppleDOMHotkeys,
-} from 'platejs/dom';
-import {
   type BoldPlugin,
   type CodePlugin,
   type HighlightPlugin,
@@ -23,7 +18,7 @@ import {
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
-import { useMounted } from '@/registry/hooks/use-mounted';
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 type BooleanMarkPlugin =
   | typeof BoldPlugin
@@ -38,13 +33,6 @@ const SCRIPT_SHORTCUTS = {
   sub: 'subscript',
   sup: 'superscript',
 } as const;
-
-const APPLE_MODIFIER_GLYPHS: Record<string, string> = {
-  Alt: '⌥',
-  Control: '⌃',
-  Meta: '⌘',
-  Shift: '⇧',
-};
 
 export function MarkToolbarButton(
   props: Omit<React.ComponentProps<typeof ToolbarButton>, 'value'> &
@@ -65,49 +53,6 @@ export function MarkToolbarButton(
     return <ToolbarButton {...buttonProps} disabled />;
   }
   return <MountedMarkToolbarButton {...props} />;
-}
-
-export function useShortcutProps(
-  {
-    'aria-label': ariaLabel,
-    tooltip,
-  }: React.ComponentProps<typeof ToolbarButton>,
-  keys?: HotkeySpec
-) {
-  const mounted = useMounted();
-  if (!keys || !mounted) return {};
-
-  const apple = usesAppleDOMHotkeys(document);
-  const shortcuts = ariaKeyShortcuts(keys, {
-    platform: apple ? 'apple' : 'other',
-  });
-  if (!shortcuts) return {};
-  if (!tooltip) return { 'aria-keyshortcuts': shortcuts };
-
-  const [combo] = shortcuts.split(' ');
-  const label = apple
-    ? combo
-        .split('+')
-        .map((key) => APPLE_MODIFIER_GLYPHS[key] ?? key)
-        .join('')
-    : combo.replace('Control', 'Ctrl');
-
-  if (typeof tooltip !== 'string') {
-    return {
-      'aria-keyshortcuts': shortcuts,
-      tooltip: (
-        <>
-          {tooltip} ({label})
-        </>
-      ),
-    };
-  }
-
-  return {
-    'aria-keyshortcuts': shortcuts,
-    'aria-label': ariaLabel ?? tooltip,
-    tooltip: `${tooltip} (${label})`,
-  };
 }
 
 function MountedMarkToolbarButton({

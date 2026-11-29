@@ -420,6 +420,6 @@ export const createCodeBlockPlugin = (
         on: 'break',
       }),
     ],
-    shortcuts: { toggle: { keys: 'mod+alt+8' } },
+    shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
   });
 };

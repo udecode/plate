@@ -169,6 +169,43 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "href": "/registry/changelog/2026-11-29-editor-can-menus-and-shortcut-labels.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Disable refused items in open editor menus via editor.can and add shortcut labels via useShortcutProps",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "use-shortcut-props",
+        "turn-into-toolbar-button",
+        "turn-into-block",
+        "insert-toolbar-button",
+        "slash",
+        "block-menu",
+        "basic-blocks",
+        "code-block-container",
+        "details-toolbar-button",
+        "mark-toolbar-button",
+        "more-toolbar-button",
+        "history-toolbar-button",
+        "link-toolbar-button",
+        "ai-toolbar-button",
+        "comment-toolbar-button",
+        "find",
+        "format-painter-toolbar-button",
+        "clear-formatting-toolbar-button"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-fix-autoformat-arrows-and-basic-marks",
       "href": "/registry/changelog/2026-11-29-fix-autoformat-arrows-and-basic-marks.json",
       "status": "draft",

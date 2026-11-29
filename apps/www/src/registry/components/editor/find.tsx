@@ -38,6 +38,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 type FindOpenOptions = { query?: string; replace?: boolean };
 
@@ -100,8 +101,10 @@ const getSelectedText = (editor: Editor) => {
     .join('\n');
 };
 
+const FIND_HOTKEY = 'mod+f';
+
 const getFindShortcut = (event: KeyboardEvent) => {
-  if (isHotkey('mod+f', event)) return 'find';
+  if (isHotkey(FIND_HOTKEY, event)) return 'find';
   if (isHotkey(usesAppleDOMHotkeys(event) ? 'mod+shift+h' : 'ctrl+h', event)) {
     return 'replace';
   }
@@ -549,11 +552,13 @@ function MountedFindToolbarButton(
     };
   }, [editor]);
 
+  const buttonProps = { 'aria-label': 'Find', tooltip: 'Find', ...props };
+  const shortcutProps = useShortcutProps(buttonProps, FIND_HOTKEY);
+
   return (
     <ToolbarButton
-      aria-label="Find"
-      tooltip="Find"
-      {...props}
+      {...buttonProps}
+      {...shortcutProps}
       pressed={open}
       onClick={(event) => {
         props.onClick?.(event);

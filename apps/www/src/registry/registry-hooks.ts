@@ -63,4 +63,15 @@ export const registryHooks: Registry['items'] = [
     name: 'use-mounted',
     type: 'registry:hook',
   },
+  {
+    dependencies: ['platejs'],
+    files: [
+      {
+        path: 'hooks/use-shortcut-props.tsx',
+        type: 'registry:hook',
+      },
+    ],
+    name: 'use-shortcut-props',
+    type: 'registry:hook',
+  },
 ];

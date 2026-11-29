@@ -6,6 +6,7 @@ import { useEditor, useEditorReadOnly, useViewStore } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 export function FormatPainterToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
@@ -30,11 +31,17 @@ function MountedFormatPainterToolbarButton(
   const readOnly = useEditorReadOnly();
   const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
   const painter = editor.plugin(FormatPainterPlugin);
+  const buttonProps = { tooltip: 'Paint format', ...props };
+  // The button arms the painter; `paste` applies what `copy` picked up.
+  const shortcutProps = useShortcutProps(
+    buttonProps,
+    painter.shortcuts.copy?.keys
+  );
 
   return (
     <ToolbarButton
-      tooltip="Paint format"
-      {...props}
+      {...buttonProps}
+      {...shortcutProps}
       disabled={props.disabled || (readOnly && armed === 'off')}
       pressed={armed !== 'off'}
       onClick={(event) => {

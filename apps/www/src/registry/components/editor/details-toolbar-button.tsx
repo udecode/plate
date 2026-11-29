@@ -3,7 +3,7 @@
 import { ListCollapseIcon } from 'lucide-react';
 import { PathApi } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
-import { useEditor, useEditorSelector } from 'platejs/react';
+import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -12,6 +12,7 @@ export function DetailsToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
 ) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const { disabled, pressed } = useEditorSelector((innerEditor) => {
     const selection = innerEditor.read.selection();
     const isActive =
@@ -26,7 +27,6 @@ export function DetailsToolbarButton(
       .some(([, selectedPath]) =>
         leafEntries.some(([, path]) => PathApi.isAncestor(selectedPath, path))
       );
-
     return {
       disabled: hasContainerNodeSelection && !isActive,
       pressed: isActive,
@@ -36,7 +36,7 @@ export function DetailsToolbarButton(
   return (
     <ToolbarButton
       {...props}
-      disabled={props.disabled || disabled}
+      disabled={props.disabled || readOnly || disabled}
       pressed={pressed}
       tooltip="Details"
       onClick={() => {

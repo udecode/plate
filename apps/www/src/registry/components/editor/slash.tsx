@@ -71,12 +71,14 @@ import {
   useInlineComboboxQuery,
 } from './inline-combobox';
 
+type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
+
 type Item = {
   icon: React.ReactNode;
   isAvailable: (editor: Editor) => boolean;
   label: string;
   onClick?: (editor: Editor) => void;
-  onSelect?: (editor: Editor, tx: PluginTransaction) => boolean | void;
+  onSelect?: (editor: Editor, tx: CanTransaction) => boolean | void;
   focusEditor?: boolean;
   keywords?: readonly string[];
 };
@@ -106,7 +108,7 @@ export type SlashItem = Omit<Item, 'icon'> & {
   icon: () => React.ReactNode;
 };
 
-const isTitle = (editor: Editor, tx: PluginTransaction) => {
+const isTitle = (editor: Editor, tx: CanTransaction) => {
   const summary = editor.plugin(BaseDetailsSummaryPlugin);
 
   return (
@@ -116,7 +118,7 @@ const isTitle = (editor: Editor, tx: PluginTransaction) => {
 
 const upsertHeading = (
   editor: Editor,
-  tx: PluginTransaction,
+  tx: CanTransaction,
   level: 1 | 2 | 3
 ) => {
   const heading = tx.plugin(BaseHeadingPlugin);
@@ -442,11 +444,31 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
         .map(({ icon: Icon, ...item }) => ({ ...item, icon: <Icon /> })),
     ],
   }));
+  // This content mounts when the menu opens, so each item's insert is dry-run
+  // once per open rather than on every query keystroke. A lock, the schema,
+  // read-only or Suggesting can refuse it.
+  const [refused] = React.useState(
+    () =>
+      new Set(
+        allGroups.flatMap(({ items }) =>
+          items.flatMap(({ isAvailable, label, onSelect }) =>
+            onSelect &&
+            isAvailable(editor) &&
+            !editor.can((tx) => onSelect(editor, tx))
+              ? [label]
+              : []
+          )
+        )
+      )
+  );
   const availableGroups = allGroups
     .map(({ group, items }) => ({
       group,
-      items: items.filter((item) =>
-        uploadRules === undefined ? false : item.isAvailable(editor)
+      items: items.filter(
+        (item) =>
+          uploadRules !== undefined &&
+          !refused.has(item.label) &&
+          item.isAvailable(editor)
       ),
     }))
     .filter(({ items }) => items.length > 0);

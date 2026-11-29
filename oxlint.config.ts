@@ -291,6 +291,9 @@ const config = defineConfig({
         // places, so moves in Plate record nothing new.
         'apps/www/src/__tests__/package-integration/editor-kit-carried-moves.spec.tsx',
         'apps/www/src/registry/components/editor/field.work.spec.tsx',
+        // These specs count the dry runs and core work toolbar menus spend.
+        'apps/www/src/registry/components/editor/fixed-toolbar.spec.tsx',
+        'apps/www/src/registry/components/editor/turn-into-toolbar-button.behavior.spec.tsx',
         // Phase 1 proof surfaces of the authored review tree, which installs
         // a raw Plite plugin; the phase's revert removes them.
         'apps/www/src/app/dev/authored-review/page.tsx',

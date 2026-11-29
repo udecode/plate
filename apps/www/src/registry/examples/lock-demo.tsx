@@ -68,7 +68,7 @@ function LockToolbar() {
         )}
       </ToolbarButton>
 
-      <AIToolbarButton aria-label="Ask AI" tooltip="Ask AI (⌘J)">
+      <AIToolbarButton aria-label="Ask AI" tooltip="Ask AI">
         <SparklesIcon className="size-4" />
         <span>Ask AI</span>
       </AIToolbarButton>

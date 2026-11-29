@@ -14,13 +14,23 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 export function MoreToolbarButton() {
   const editor = useEditor();
   const [open, setOpen] = React.useState(false);
+  const formatShortcut = useFormatShortcut();
+  const script = editor.plugin(ScriptPlugin);
+  const superscript = formatShortcut(
+    script.installed ? script.shortcuts.superscript?.keys : undefined
+  );
+  const subscript = formatShortcut(
+    script.installed ? script.shortcuts.subscript?.keys : undefined
+  );
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
@@ -52,20 +62,32 @@ export function MoreToolbarButton() {
           </DropdownMenuItem>
 
           <DropdownMenuItem
+            aria-keyshortcuts={superscript?.ariaKeyShortcuts}
             onSelect={() => {
               editor.plugin(ScriptPlugin).update.toggle('sup');
             }}
           >
             <SuperscriptIcon />
             Superscript
+            {superscript && (
+              <DropdownMenuShortcut aria-hidden="true">
+                {superscript.label}
+              </DropdownMenuShortcut>
+            )}
           </DropdownMenuItem>
           <DropdownMenuItem
+            aria-keyshortcuts={subscript?.ariaKeyShortcuts}
             onSelect={() => {
               editor.plugin(ScriptPlugin).update.toggle('sub');
             }}
           >
             <SubscriptIcon />
             Subscript
+            {subscript && (
+              <DropdownMenuShortcut aria-hidden="true">
+                {subscript.label}
+              </DropdownMenuShortcut>
+            )}
           </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>

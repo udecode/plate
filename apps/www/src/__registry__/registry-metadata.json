@@ -1,5 +1,5 @@
 {
-  "generation": "0724738c9efb68829f2c95366c38990dea47e55d02c6a7f3a2e755f5c55e8788",
+  "generation": "43de6a820b1993d30340a3d5a581abda6fbf3b2eb8d4b71147cee4743fb8f6d0",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -202,7 +202,8 @@
           "title": "AI Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -265,8 +266,8 @@
           "title": "Clear Formatting Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/mark-toolbar-button",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -297,7 +298,8 @@
           "title": "Format Painter Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -517,6 +519,7 @@
           "registryDependencies": [
             "@plate/comment",
             "@plate/toolbar",
+            "@plate/use-shortcut-props",
             "button",
             "dialog"
           ]
@@ -656,7 +659,8 @@
           "title": "History Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -888,7 +892,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/link",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -920,7 +925,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/toolbar",
-            "@plate/use-mounted"
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -1163,7 +1168,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -1328,7 +1334,8 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/toolbar",
-            "@plate/turn-into-block"
+            "@plate/turn-into-block",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -3036,7 +3043,8 @@
             "@plate/dnd",
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
-            "@plate/turn-into-block"
+            "@plate/turn-into-block",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -3654,6 +3662,7 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/toolbar",
+            "@plate/use-shortcut-props",
             "button",
             "input-group",
             "tooltip"
@@ -5363,6 +5372,22 @@
           ],
           "name": "use-mounted",
           "type": "registry:hook"
+        },
+        {
+          "dependencies": [
+            "platejs"
+          ],
+          "files": [
+            {
+              "path": "hooks/use-shortcut-props.tsx",
+              "type": "registry:hook"
+            }
+          ],
+          "name": "use-shortcut-props",
+          "type": "registry:hook",
+          "registryDependencies": [
+            "@plate/use-mounted"
+          ]
         },
         {
           "description": "Upload files through a browser-local or R2-backed gateway.",
@@ -8547,7 +8572,8 @@
           "title": "AI Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -8610,8 +8636,8 @@
           "title": "Clear Formatting Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/mark-toolbar-button",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -8642,7 +8668,8 @@
           "title": "Format Painter Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -8862,6 +8889,7 @@
           "registryDependencies": [
             "@plate/comment",
             "@plate/toolbar",
+            "@plate/use-shortcut-props",
             "button",
             "dialog"
           ]
@@ -9001,7 +9029,8 @@
           "title": "History Toolbar Button",
           "type": "registry:component",
           "registryDependencies": [
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -9233,7 +9262,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/link",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -9265,7 +9295,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/toolbar",
-            "@plate/use-mounted"
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -9508,7 +9538,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -9673,7 +9704,8 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/toolbar",
-            "@plate/turn-into-block"
+            "@plate/turn-into-block",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -11377,7 +11409,8 @@
             "@plate/dnd",
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
-            "@plate/turn-into-block"
+            "@plate/turn-into-block",
+            "@plate/use-shortcut-props"
           ]
         },
         {
@@ -11995,6 +12028,7 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/toolbar",
+            "@plate/use-shortcut-props",
             "button",
             "input-group",
             "tooltip"
@@ -13704,6 +13738,22 @@
           ],
           "name": "use-mounted",
           "type": "registry:hook"
+        },
+        {
+          "dependencies": [
+            "platejs"
+          ],
+          "files": [
+            {
+              "path": "hooks/use-shortcut-props.tsx",
+              "type": "registry:hook"
+            }
+          ],
+          "name": "use-shortcut-props",
+          "type": "registry:hook",
+          "registryDependencies": [
+            "@plate/use-mounted"
+          ]
         },
         {
           "description": "Upload files through a browser-local or R2-backed gateway.",

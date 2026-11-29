@@ -31,6 +31,7 @@ import {
   usePendingComment,
 } from '@/registry/components/editor/comment';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 const PAGE_SIZE = 20;
 type CommentFilter = 'all' | 'open' | 'resolved';
@@ -118,14 +119,20 @@ export function CommentToolbarButton() {
     { dependsOn: 'selection' }
   );
 
+  const shortcutProps = useShortcutProps(
+    { tooltip: 'Comment' },
+    comments.installed ? comments.shortcuts.comment?.keys : undefined
+  );
+
   if (!comments.installed) return null;
 
   return (
     <ToolbarButton
+      tooltip="Comment"
+      {...shortcutProps}
       disabled={!hasSelection}
       onClick={() => comments.api.begin()}
       data-editor-prevent-overlay
-      tooltip="Comment"
     >
       <MessageSquareTextIcon />
     </ToolbarButton>

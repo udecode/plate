@@ -5,6 +5,7 @@ import {
   hasNonWritableAt,
   NodeApi,
   type Editor,
+  type EditorCanTransaction,
   type EditorUpdateTransaction,
   type Element,
   type NodeEntry,
@@ -29,7 +30,7 @@ type ApplyBlockInsertionOptions = Readonly<{
   mode: BlockInsertionMode;
   onReuse?: (block: Element, key: NodeKey) => void;
   options?: BlockInsertOptions | BlockUpsertOptions;
-  tx: EditorUpdateTransaction;
+  tx: EditorCanTransaction | EditorUpdateTransaction;
 }>;
 
 /** An empty structural block, such as a Details title, keeps its slot. */

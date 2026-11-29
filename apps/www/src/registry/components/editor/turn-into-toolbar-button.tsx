@@ -42,6 +42,7 @@ import {
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
@@ -49,7 +50,12 @@ import {
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
 import {
+  type Shortcut,
+  useFormatShortcut,
+} from '@/registry/hooks/use-shortcut-props';
+import {
   getLeafFormat,
+  getLeafFormatShortcutKeys,
   getRefusedLeafFormats,
   type LeafFormat,
   readBlocks,
@@ -62,6 +68,7 @@ type LeafItem = {
   label: string;
   onSelect: () => void;
   value: LeafFormat;
+  shortcut?: Shortcut;
 };
 
 type StructuralActionState = {
@@ -197,29 +204,59 @@ const noRefusedItems: RefusedItem[] = [];
 
 const getNoRefusedItems = () => noRefusedItems;
 
+const LEAF_FORMATS: readonly LeafFormat[] = [
+  'text',
+  'heading-1',
+  'heading-2',
+  'heading-3',
+  'heading-4',
+  'heading-5',
+  'heading-6',
+  'bulleted',
+  'numbered',
+  'task',
+];
+
+// Each check is a dry run of the item's own update, so this runs only while
+// the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  const [highest] = readBlocks(editor, 'highest');
-  const root = editor.read.view.root();
-  const refused: RefusedItem[] = [...getRefusedLeafFormats(editor)];
+  const refused: RefusedItem[] = [
+    ...getRefusedLeafFormats(editor, LEAF_FORMATS),
+  ];
+  const state = getStructuralState(editor);
 
-  for (const [value, plugin] of [
-    ['quote', BaseBlockquotePlugin],
-    ['details', BaseDetailsPlugin],
-    ['code', BaseCodeBlockPlugin],
-    ['columns', BaseColumnGroupPlugin],
-  ] as const) {
-    const portal = editor.plugin(plugin);
-
-    if (
-      portal.installed &&
-      highest &&
-      !editor.read.schema.canPlace(
-        [{ children: highest[0].children, type: portal.schema.type }],
-        { at: highest[1], replace: true, root }
-      )
-    ) {
-      refused.push(value);
-    }
+  if (
+    editor.plugin(BaseBlockquotePlugin).installed &&
+    !editor.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle())
+  ) {
+    refused.push('quote');
+  }
+  if (
+    editor.plugin(BaseDetailsPlugin).installed &&
+    !editor.can((tx) => {
+      if (state.details.active) tx.plugin(BaseDetailsPlugin).unwrap();
+      else tx.plugin(BaseDetailsPlugin).wrap();
+    })
+  ) {
+    refused.push('details');
+  }
+  if (
+    editor.plugin(BaseCodeBlockPlugin).installed &&
+    !editor.can((tx) => {
+      tx.plugin(BaseCodeBlockPlugin).toggle();
+    })
+  ) {
+    refused.push('code');
+  }
+  if (
+    editor.plugin(BaseColumnGroupPlugin).installed &&
+    !editor.can((tx) => {
+      tx.plugin(BaseColumnGroupPlugin).toggle({
+        columns: state.columns.count === 2 ? 3 : 2,
+      });
+    })
+  ) {
+    refused.push('columns');
   }
 
   return refused;
@@ -267,20 +304,28 @@ function TurnIntoLeafItem({
   children,
   disabled,
   icon,
+  shortcut,
   value,
 }: React.PropsWithChildren<{
   disabled: boolean;
   icon: React.ReactNode;
+  shortcut?: Shortcut;
   value: LeafFormat;
 }>) {
   return (
     <DropdownMenuRadioItem
+      aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
       className="min-w-[180px]"
       disabled={disabled}
       value={value}
     >
       {icon}
       {children}
+      {shortcut && (
+        <DropdownMenuShortcut aria-hidden="true">
+          {shortcut.label}
+        </DropdownMenuShortcut>
+      )}
     </DropdownMenuRadioItem>
   );
 }
@@ -299,6 +344,7 @@ export function TurnIntoToolbarButton() {
   const hasSelection = useEditorSelector(
     (current) => readBlocks(current, 'highest').length > 0
   );
+  const formatShortcut = useFormatShortcut();
   const heading = editor.plugin(BaseHeadingPlugin);
   const list = editor.plugin(BaseListPlugin);
   const quote = editor.plugin(BaseBlockquotePlugin);
@@ -313,6 +359,7 @@ export function TurnIntoToolbarButton() {
     {
       icon: <PilcrowIcon />,
       label: 'Text',
+      shortcut: formatShortcut(getLeafFormatShortcutKeys(editor, 'text')),
       value: 'text',
       onSelect: () => setLeafFormat(editor, 'text', { skipIfActive: true }),
     },
@@ -332,6 +379,7 @@ export function TurnIntoToolbarButton() {
       leafItems.push({
         icon,
         label,
+        shortcut: formatShortcut(getLeafFormatShortcutKeys(editor, value)),
         value,
         onSelect: () => setLeafFormat(editor, value, { skipIfActive: true }),
       });
@@ -367,6 +415,7 @@ export function TurnIntoToolbarButton() {
             refused: refused.includes('quote'),
             icon: <QuoteIcon />,
             label: 'Quote',
+            shortcut: formatShortcut(quote.shortcuts.toggle?.keys),
             onSelect: () => {
               const current = getStructuralState(editor).quote;
 
@@ -384,6 +433,7 @@ export function TurnIntoToolbarButton() {
             refused: refused.includes('details'),
             icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
             label: 'Details',
+            shortcut: undefined,
             onSelect: () => {
               const current = getStructuralState(editor).details;
 
@@ -409,6 +459,7 @@ export function TurnIntoToolbarButton() {
             refused: refused.includes('code'),
             icon: <FileCodeIcon />,
             label: 'Code',
+            shortcut: formatShortcut(code.shortcuts.toggle?.keys),
             onSelect: () => {
               const current = getStructuralState(editor).code;
               const portal = editor.plugin(BaseCodeBlockPlugin);
@@ -435,6 +486,7 @@ export function TurnIntoToolbarButton() {
           refused: refused.includes('columns'),
           icon: count === 2 ? <Columns2Icon /> : <Columns3Icon />,
           label: `${count} columns`,
+          shortcut: undefined,
           onSelect: () => {
             const current = getStructuralState(editor).columns;
             const portal = editor.plugin(BaseColumnGroupPlugin);
@@ -492,6 +544,7 @@ export function TurnIntoToolbarButton() {
                 key={item.value}
                 disabled={refused.includes(item.value)}
                 icon={item.icon}
+                shortcut={item.shortcut}
                 value={item.value}
               >
                 {item.label}
@@ -505,6 +558,7 @@ export function TurnIntoToolbarButton() {
             {structuralItems.map((item) => (
               <DropdownMenuCheckboxItem
                 key={item.label}
+                aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
                 checked={item.active}
                 className="min-w-[180px]"
                 disabled={!item.eligible || item.refused}
@@ -512,6 +566,11 @@ export function TurnIntoToolbarButton() {
               >
                 {item.icon}
                 {item.label}
+                {item.shortcut && (
+                  <DropdownMenuShortcut aria-hidden="true">
+                    {item.shortcut.label}
+                  </DropdownMenuShortcut>
+                )}
               </DropdownMenuCheckboxItem>
             ))}
           </ToolbarMenuGroup>

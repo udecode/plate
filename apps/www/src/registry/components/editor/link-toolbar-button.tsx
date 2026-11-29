@@ -5,6 +5,7 @@ import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 import { linkPlugin } from './link';
 
@@ -21,12 +22,18 @@ export function LinkToolbarButton(
       !!innerEditor.read.selection() &&
       innerEditor.read.nodes.some({ type: linkPlugin })
   );
+  const buttonProps = { tooltip: 'Link', ...props };
+  const shortcutProps = useShortcutProps(
+    buttonProps,
+    canTrigger ? portal.shortcuts.trigger?.keys : undefined
+  );
 
   if (!canTrigger) return null;
 
   return (
     <ToolbarButton
-      {...props}
+      {...buttonProps}
+      {...shortcutProps}
       pressed={pressed}
       onClick={() => {
         const current = editor.plugin(linkPlugin);
@@ -36,7 +43,6 @@ export function LinkToolbarButton(
         current.api.trigger({ focused: true });
       }}
       data-editor-keep-selection-visible
-      tooltip="Link"
     >
       <Link />
     </ToolbarButton>

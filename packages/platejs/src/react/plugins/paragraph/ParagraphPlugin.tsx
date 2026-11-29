@@ -12,7 +12,7 @@ export const ParagraphPlugin = toReactPlugin(BaseParagraphPlugin).extend({
           });
         });
       },
-      keys: ['mod+alt+0', 'mod+shift+0'],
+      keys: ['mod+alt+digit0', 'mod+shift+digit0'],
     },
   },
 });
