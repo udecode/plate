@@ -7,7 +7,6 @@ import {
   type SyncServerOptions,
 } from '../server/server';
 import type { SyncStorage } from '../server/storage';
-import { SYNC_PRESENCE_PREFIX } from '../wire/presence';
 import type { RoomSocket, RoomState } from './platform';
 import { sqliteStorage } from './storage';
 
@@ -80,7 +79,6 @@ export class SyncRoomHost {
 
     this.#state.acceptWebSocket(socket);
     this.#hold(socket, room, token);
-    this.#saveConnection(socket);
 
     const init: ResponseInit & { webSocket: unknown } = {
       headers: { 'Sec-WebSocket-Protocol': PROTOCOL },
@@ -98,16 +96,7 @@ export class SyncRoomHost {
 
     if (!held) return;
 
-    const isPresence = data.startsWith(SYNC_PRESENCE_PREFIX);
-
-    try {
-      await held.connection.receive(data);
-    } catch (error) {
-      console.error('The sync room failed a turn.', error);
-    } finally {
-      if (isPresence) this.#saveConnection(socket);
-      else this.#saveEveryConnection();
-    }
+    await held.connection.receive(data);
   }
 
   /** Before compatibility date 2026-04-07 the platform does not answer the close itself. */
@@ -127,7 +116,20 @@ export class SyncRoomHost {
     restored?: SyncConnectionSnapshot
   ) {
     const connection = this.#server.connect(
-      (data) => socket.send(data),
+      {
+        close: (code, reason) => {
+          try {
+            socket.close(code, reason);
+          } catch {
+            // Ignore close throws from already-closed sockets.
+          }
+          this.#held.delete(socket);
+        },
+        onSnapshot: (snapshot) => {
+          this.#saveConnection(socket, token, snapshot);
+        },
+        send: (data) => socket.send(data),
+      },
       { room, token },
       restored
     );
@@ -140,13 +142,13 @@ export class SyncRoomHost {
     this.#held.delete(socket);
   }
 
-  #saveConnection(socket: RoomSocket) {
-    const held = this.#held.get(socket);
+  #saveConnection(
+    socket: RoomSocket,
+    token: string,
+    snapshot: SyncConnectionSnapshot
+  ) {
+    if (snapshot.kind === 'closed') return;
 
-    if (!held) return;
-
-    const { connection, token } = held;
-    const snapshot = connection.snapshot();
     const attachment: Attachment = {
       connection: snapshot,
       token,
@@ -157,12 +159,10 @@ export class SyncRoomHost {
       socket.serializeAttachment(attachment);
     } catch {
       // Presence is ephemeral; drop it before ever closing a live socket on attachment size.
-      if (snapshot.kind === 'open' && snapshot.presence !== undefined) {
-        const { presence: _dropped, ...withoutPresence } = snapshot;
-
+      if (snapshot.kind === 'joined' && snapshot.presence !== null) {
         try {
           socket.serializeAttachment({
-            connection: withoutPresence,
+            connection: { ...snapshot, presence: null },
             token,
             version: 1,
           });
@@ -174,13 +174,6 @@ export class SyncRoomHost {
       }
       socket.close(1009, 'The connection outgrew what the room can keep.');
       this.#drop(socket);
-    }
-  }
-
-  /** The platform hibernates only once no handler runs. */
-  #saveEveryConnection() {
-    for (const socket of this.#held.keys()) {
-      this.#saveConnection(socket);
     }
   }
 }

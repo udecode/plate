@@ -1,9 +1,12 @@
+import { SYNC_PRESENCE_PREFIX } from '../wire/presence';
+import { SYNC_CLOSE, SYNC_WEBSOCKET_PROTOCOL } from '../wire/protocol';
 import type { SyncConnect, SyncConnection, SyncRequest } from './server';
 
-/** WebSocket subprotocol identifier negotiated on sync room upgrades. */
-export const SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.1';
+export { SYNC_WEBSOCKET_PROTOCOL };
 
 const MAX_TOKEN_LENGTH = 4096;
+const MAX_PRESENCE_BUFFERED_BYTES = 64 * 1024;
+const MAX_DOCUMENT_BUFFERED_BYTES = 8 * 1024 * 1024;
 
 /** Validated protocol and auth token parsed from a sync WebSocket Upgrade request. */
 export type SyncUpgradeProtocol = Readonly<{
@@ -76,7 +79,11 @@ export type SyncWebSocketLike = Readonly<{
     type: 'close' | 'error' | 'message',
     listener: (event: unknown) => void
   ) => void;
+  /** Bytes queued and not yet flushed by Node `ws` or standard WebSocket implementations. */
+  bufferedAmount?: number;
   close?: (code?: number, reason?: string) => void;
+  /** Bytes queued and not yet flushed by Bun `ServerWebSocket`. */
+  getBufferedAmount?: () => number;
   on?: (
     type: 'close' | 'error' | 'message',
     listener: (...args: readonly unknown[]) => void
@@ -116,18 +123,53 @@ export const webSocketHandler = (
     socket: SyncWebSocketLike,
     request: SyncRequest
   ): SyncConnection => {
-    const connection = server.connect((data) => {
-      socket.send(data);
-    }, request);
+    const queuedBytes = () =>
+      typeof socket.getBufferedAmount === 'function'
+        ? socket.getBufferedAmount()
+        : (socket.bufferedAmount ?? 0);
+    const closeSocket = (code?: number, reason?: string) => {
+      try {
+        socket.close?.(code, reason);
+      } catch {
+        // Ignore teardown throws from already-closed sockets.
+      }
+    };
+    let closed = false;
+    const connection = server.connect(
+      {
+        close: (code, reason) => {
+          closed = true;
+          closeSocket(code, reason);
+        },
+        send: (data) => {
+          if (closed) return;
+
+          const queued = queuedBytes();
+
+          if (data.startsWith(SYNC_PRESENCE_PREFIX)) {
+            if (queued > MAX_PRESENCE_BUFFERED_BYTES) return;
+          } else if (queued > MAX_DOCUMENT_BUFFERED_BYTES) {
+            closed = true;
+            closeSocket(SYNC_CLOSE.slow, 'The socket buffered too much data.');
+            connection.close();
+
+            return;
+          }
+          socket.send(data);
+        },
+      },
+      request
+    );
 
     const onMessage = (raw: unknown) => {
       const text = textFromMessage(raw);
 
       if (text !== null) {
-        void connection.receive(text);
+        connection.receive(text).catch(() => {});
       }
     };
     const onClose = () => {
+      closed = true;
       connection.close();
     };
 

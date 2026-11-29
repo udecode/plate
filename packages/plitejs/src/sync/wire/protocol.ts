@@ -22,6 +22,23 @@ import type { AnyEditor } from '../../interfaces/editor';
 
 export const SYNC_PROTOCOL = 1;
 
+/** WebSocket subprotocol identifier negotiated on sync room upgrades. */
+export const SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.1';
+
+/** Static text heartbeat frames supported by sync hosts and Durable Objects. */
+export const SYNC_PING = 'ping';
+export const SYNC_PONG = 'pong';
+
+/** WebSocket close codes emitted by sync servers and hosts. */
+export const SYNC_CLOSE = {
+  epoch: 4409,
+  error: 1011,
+  refused: 4429,
+  slow: 1013,
+  timeout: 4408,
+  unauthorized: 4401,
+} as const;
+
 /** Raised whenever either end changes how it rebases or judges a batch. */
 export const SYNC_RULES = 9;
 

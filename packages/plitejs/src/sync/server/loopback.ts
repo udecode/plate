@@ -16,14 +16,23 @@ import type { SyncConnect, SyncRequest } from './server';
 export const connectLoopback = (
   server: Readonly<{ connect: SyncConnect }>,
   request: SyncRequest,
-  receive: (message: SyncServerMessage) => void
+  receive: (message: SyncServerMessage) => void,
+  onClose?: (code?: number, reason?: string) => void
 ) => {
-  const connection = server.connect((data) => {
-    if (data.startsWith('p:')) return;
-    const message: SyncServerMessage = JSON.parse(data);
+  const connection = server.connect(
+    {
+      close: (code, reason) => {
+        onClose?.(code, reason);
+      },
+      send: (data) => {
+        if (data.startsWith('p:') || data === 'pong') return;
+        const message: SyncServerMessage = JSON.parse(data);
 
-    receive(message);
-  }, request);
+        receive(message);
+      },
+    },
+    request
+  );
 
   return {
     close: connection.close,
@@ -43,9 +52,19 @@ export const loopbackTransport = (
 ): SyncTransport =>
   socketTransport((events) => {
     let closed = false;
-    const connection = server.connect((data) => {
-      if (!closed) events.text(data);
-    }, request);
+    const connection = server.connect(
+      {
+        close: () => {
+          if (closed) return;
+          closed = true;
+          events.closed();
+        },
+        send: (data) => {
+          if (!closed) events.text(data);
+        },
+      },
+      request
+    );
 
     queueMicrotask(() => {
       if (!closed) events.open();
@@ -58,7 +77,7 @@ export const loopbackTransport = (
         connection.close();
       },
       send: (data) => {
-        if (!closed) void connection.receive(data);
+        if (!closed) connection.receive(data).catch(() => {});
       },
     };
   }, clock);

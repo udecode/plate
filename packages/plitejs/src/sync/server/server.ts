@@ -46,7 +46,6 @@ import { randomUuid } from '../../internal/random-uuid';
 import {
   encodePresenceServerFrame,
   parsePresenceClientFrame,
-  SYNC_DO_ATTACHMENT_PRESENCE_BYTES,
   SYNC_PRESENCE_PREFIX,
   type SyncPresencePeerState,
 } from '../wire/presence';
@@ -58,8 +57,11 @@ import {
   type SyncServerMessage,
   type SyncSubmit,
   type SyncSubmitRefusal,
+  SYNC_CLOSE,
   SYNC_MAX_BEFORE_WELCOME_BYTES,
   SYNC_MAX_MESSAGE_BYTES,
+  SYNC_PING,
+  SYNC_PONG,
   SYNC_PROTOCOL,
   digestOf,
   dispositionOf,
@@ -112,6 +114,14 @@ const MAX_WAITING = 8;
 const MAX_REFUSED = MAX_WAITING;
 const MAX_WAITING_BYTES =
   SYNC_MAX_MESSAGE_BYTES + SYNC_MAX_BEFORE_WELCOME_BYTES;
+
+const ABUSE_REFUSALS: ReadonlySet<string> = new Set<SyncSubmitRefusal>([
+  'digest',
+  'grant',
+  'invalid',
+  'reused',
+  'writer',
+]);
 
 const REMOTE = { tags: ['collaboration', 'history-skip'] } as const;
 const SERVER_WRITER = 'server';
@@ -232,24 +242,22 @@ export type SyncRequest = Readonly<{ room: string; token: string }>;
  */
 export type SyncConnectionSnapshot =
   | Readonly<{ kind: 'closed' }>
+  | Readonly<{ kind: 'pending'; peer: string; since: number }>
   | Readonly<{
-      broadcast: boolean;
-      grant: SyncGrant | null;
-      joined: Readonly<{ epoch: string; schema: string }> | null;
-      kind: 'open';
+      epoch: string;
+      grant: SyncGrant;
+      kind: 'joined';
       peer: string;
-      presence?: SyncPresencePeerState | null;
+      presence: SyncPresencePeerState | null;
       refused: number;
-      sentThrough: number;
-      welcomedEpoch: string | null;
+      schema: string;
     }>;
 
 /** Handle for one connected peer socket managed by a sync server. */
 export type SyncConnection = Readonly<{
   close: () => void;
-  /** Settles once the message is handled, and rejects when storage fails. */
+  /** Settles once the message is handled; turn failures call `onError` and close with 1011. */
   receive: (data: string) => Promise<void>;
-  snapshot: () => SyncConnectionSnapshot;
 }>;
 
 /** Room view passed to `server.run` and `server.update` callbacks. */
@@ -274,14 +282,37 @@ export type SyncServerRunResult<T> =
     }>;
 
 /**
- * Connects a socket. A `restored` snapshot reinstates a connection the host
- * kept across a restart without a new hello: nothing is sent or authorized.
+ * Connects a socket host. A `restored` snapshot reinstates a connection the
+ * host kept across a restart without a new hello: nothing is sent or authorized.
  */
 export type SyncConnect = (
-  send: (data: string) => void,
+  host: Readonly<{
+    close: (code?: number, reason?: string) => void;
+    onSnapshot?: (snapshot: SyncConnectionSnapshot) => void;
+    send: (data: string) => void;
+  }>,
   request: SyncRequest,
   restored?: SyncConnectionSnapshot
 ) => SyncConnection;
+
+/** Authoritative sync server returned by `createSyncServer`. */
+export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
+  connect: SyncConnect;
+  resetEpoch: (name: string) => Promise<StoredRoom>;
+  run: <T>(
+    name: string,
+    grant: SyncGrant,
+    fn: (view: SyncServerEditorView<TEditor>) => T
+  ) => Promise<SyncServerRunResult<T>>;
+  update: (
+    name: string,
+    grant: SyncGrant,
+    fn: (
+      tx: SyncServerUpdateTransaction<TEditor>,
+      view: SyncServerEditorView<TEditor>
+    ) => void
+  ) => Promise<SyncReceipt | null>;
+}>;
 
 export type SyncServerOptions<
   V extends Value = Value,
@@ -304,6 +335,8 @@ export type SyncServerOptions<
    * default `SYNC_MAX_MESSAGE_BYTES`.
    */
   maxChangeBytes?: number;
+  /** Called when an inbound connection turn fails (defaults to `console.error`). */
+  onError?: (error: unknown) => void;
   storage: SyncStorage;
   /**
    * `idle` unloads a room 60 s after its last message. `host` never unloads,
@@ -318,7 +351,8 @@ type Peer = {
   open: boolean;
   presence: SyncPresencePeerState | null;
   sendRaw: (data: string) => void;
-  sentThrough: number;
+  sentThrough: number | null;
+  teardown: (code?: number, reason?: string) => void;
   welcomedEpoch: string | null;
 };
 
@@ -420,9 +454,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   checkpointEvery = CHECKPOINT_EVERY,
   editor: createEditor,
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
+  onError = (error) => {
+    console.error('The sync room failed a turn.', error);
+  },
   storage,
   unload: unloadAfter = 'idle',
-}: SyncServerOptions<Value, readonly [], TEditor>) => {
+}: SyncServerOptions<Value, readonly [], TEditor>): SyncServer<TEditor> => {
   if (
     !Number.isSafeInteger(maxChangeBytes) ||
     maxChangeBytes <= 0 ||
@@ -629,10 +666,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const refuseOtherEpochs = (room: LoadedRoom, slot: Slot) => {
-    for (const peer of slot.peers) {
+    for (const peer of [...slot.peers]) {
       if (peer.welcomedEpoch === room.epoch) continue;
-      slot.peers.delete(peer);
       peer.deliver({ epoch: room.epoch, reason: 'epoch', type: 'refused' });
+      peer.teardown(SYNC_CLOSE.epoch, 'The room epoch changed.');
+    }
+  };
+
+  const initRestoredPeers = (room: LoadedRoom, slot: Slot) => {
+    const derivedCursor = Math.max(room.head - 1, 0);
+
+    for (const peer of slot.peers) {
+      if (peer.sentThrough !== null) continue;
+      peer.sentThrough = derivedCursor;
     }
   };
 
@@ -649,6 +695,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       try {
         slot.room ??= await load(name);
         refuseOtherEpochs(slot.room, slot);
+        initRestoredPeers(slot.room, slot);
 
         return await fn(slot.room, slot);
       } catch (error) {
@@ -1277,17 +1324,31 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const bringUp = async (room: LoadedRoom, slot: Slot) => {
-    for (const peer of slot.peers) {
-      if (peer.sentThrough === room.head) continue;
+    let prevMissed: SyncServerMessage | null | undefined;
 
-      const missed =
-        room.headEntry && peer.sentThrough === room.head - 1
-          ? ({
-              entries: [room.headEntry],
-              from: peer.sentThrough,
-              type: 'entries',
-            } as const)
-          : await catchUpOf(room, peer.sentThrough);
+    for (const peer of [...slot.peers]) {
+      const sentThrough = peer.sentThrough ?? Math.max(room.head - 1, 0);
+
+      if (sentThrough === room.head) continue;
+
+      let missed: SyncServerMessage | null;
+
+      if (sentThrough === room.head - 1) {
+        if (room.headEntry) {
+          missed = {
+            entries: [room.headEntry],
+            from: sentThrough,
+            type: 'entries',
+          };
+        } else {
+          if (prevMissed === undefined) {
+            prevMissed = await catchUpOf(room, sentThrough);
+          }
+          missed = prevMissed;
+        }
+      } else {
+        missed = await catchUpOf(room, sentThrough);
+      }
 
       if (!slot.peers.has(peer)) continue;
 
@@ -1356,15 +1417,45 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
-  const connect: SyncConnect = (send, request, restored) => {
-    const kept = restored?.kind === 'open' ? restored : null;
-    const peerId = kept?.peer ?? randomUuid();
-    let joined = kept?.joined ?? null;
-    let grant = kept?.grant ?? null;
-    let refused = kept?.refused ?? 0;
+  const connect: SyncConnect = (host, request, restored) => {
+    const keptJoined = restored?.kind === 'joined' ? restored : null;
+    const keptPending = restored?.kind === 'pending' ? restored : null;
+    const peerId = keptJoined?.peer ?? keptPending?.peer ?? randomUuid();
+    const since = keptPending?.since ?? Date.now();
+    let joined: Readonly<{ epoch: string; schema: string }> | null = keptJoined
+      ? { epoch: keptJoined.epoch, schema: keptJoined.schema }
+      : null;
+    let grant: SyncGrant | null = keptJoined?.grant ?? null;
+    let refused = keptJoined?.refused ?? 0;
     let queue: Promise<unknown> = Promise.resolve();
     const waiting: Array<Readonly<{ bytes: number; data: string }>> = [];
     let waitingBytes = 0;
+
+    const currentSnapshot = (): SyncConnectionSnapshot => {
+      if (!peer.open) return { kind: 'closed' };
+      if (joined && grant !== null) {
+        return {
+          epoch: joined.epoch,
+          grant,
+          kind: 'joined',
+          peer: peer.id,
+          presence: peer.presence,
+          refused,
+          schema: joined.schema,
+        };
+      }
+
+      return { kind: 'pending', peer: peer.id, since };
+    };
+
+    const emitSnapshot = () => {
+      if (!host.onSnapshot) return;
+      try {
+        host.onSnapshot(currentSnapshot());
+      } catch (error) {
+        onError(error);
+      }
+    };
 
     const leaveBroadcast = () => {
       const slot = slots.get(request.room);
@@ -1382,45 +1473,66 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
 
     const close = () => {
+      const wasOpen = peer.open;
+
       peer.open = false;
       joined = null;
       leaveBroadcast();
+      if (wasOpen) emitSnapshot();
 
       const slot = slots.get(request.room);
 
       if (slot && !slot.room) unload(request.room, slot);
     };
 
+    const teardown = (code?: number, reason?: string) => {
+      const wasOpen = peer.open;
+
+      close();
+      if (wasOpen) {
+        try {
+          host.close(code, reason);
+        } catch {
+          // Ignore teardown throws from already-closed sockets.
+        }
+      }
+    };
+
     const peer: Peer = {
       deliver: (message) => {
         if (!peer.open) return;
         try {
-          send(JSON.stringify(message));
+          host.send(JSON.stringify(message));
         } catch {
           close();
         }
       },
       id: peerId,
       open: restored?.kind !== 'closed',
-      presence: kept?.presence ?? null,
+      presence: keptJoined?.presence ?? null,
       sendRaw: (data) => {
         if (!peer.open) return;
         try {
-          send(data);
+          host.send(data);
         } catch {
           close();
         }
       },
-      sentThrough: kept?.sentThrough ?? 0,
-      welcomedEpoch: kept?.welcomedEpoch ?? null,
+      sentThrough: keptJoined ? null : 0,
+      teardown,
+      welcomedEpoch: keptJoined?.epoch ?? null,
     };
 
-    if (kept?.broadcast) slotOf(request.room).peers.add(peer);
+    if (keptJoined) slotOf(request.room).peers.add(peer);
+    if (!restored) emitSnapshot();
 
     const hello = async (message: SyncHello) => {
+      if (!peer.open) return;
+      const wasJoined = joined !== null;
+
       joined = null;
-      refused = 0;
       leaveBroadcast();
+      if (wasJoined) emitSnapshot();
 
       if (message.protocol !== SYNC_PROTOCOL) {
         peer.deliver({ reason: 'protocol', type: 'refused' });
@@ -1433,6 +1545,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return;
       }
       grant = readSyncGrant(await authorize(request));
+      if (!peer.open) return;
 
       if (grant === null) {
         peer.deliver({ reason: 'unauthorized', type: 'refused' });
@@ -1441,48 +1554,107 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
 
       await inRoom(request.room, async (room, slot) => {
+        if (!peer.open) return;
         if (!servesSchema(room, message.schema)) {
           peer.deliver({ reason: 'schema', type: 'refused' });
         } else if (message.epoch !== null && message.epoch !== room.epoch) {
           peer.deliver({ epoch: room.epoch, reason: 'epoch', type: 'refused' });
         } else {
           joined = await welcome(room, slot, peer, message.version);
+          if (joined) emitSnapshot();
         }
       });
     };
 
     const submit = async (message: SyncSubmit) => {
-      const member = joined && grant !== null ? { ...joined, grant } : null;
+      if (!peer.open) return;
+      if (refused >= MAX_REFUSED) {
+        teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
 
-      if (!member || refused >= MAX_REFUSED) {
+        return;
+      }
+      if (!joined || grant === null) {
         peer.deliver(refusal(message, 'hello', 0));
 
         return;
       }
 
       await writeTurn(request.room, async (room) => {
+        if (!peer.open) return;
+        if (refused >= MAX_REFUSED) {
+          teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
+
+          return;
+        }
+        if (!joined || grant === null) {
+          peer.deliver(refusal(message, 'hello', 0));
+
+          return;
+        }
+
+        const member: Member = { ...joined, grant };
         const receipt = await settleIn(room, member, message);
 
-        if (receipt.status === 'refused') refused += 1;
-        if (
-          receipt.status === 'accepted' &&
-          peer.sentThrough === receipt.version - 1
-        ) {
-          peer.sentThrough = receipt.version;
+        if (receipt.status === 'accepted' || receipt.status === 'satisfied') {
+          if (refused > 0) {
+            refused = 0;
+            emitSnapshot();
+          }
+          if (
+            receipt.status === 'accepted' &&
+            peer.sentThrough === receipt.version - 1
+          ) {
+            peer.sentThrough = receipt.version;
+          }
+          peer.deliver(receipt);
+
+          return;
         }
+
+        if (receipt.status === 'refused') {
+          const isAbuse = ABUSE_REFUSALS.has(receipt.reason);
+
+          if (isAbuse) {
+            refused += 1;
+            emitSnapshot();
+          }
+          peer.deliver(receipt);
+          if (isAbuse && refused >= MAX_REFUSED) {
+            teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
+          }
+
+          return;
+        }
+
         peer.deliver(receipt);
       });
     };
 
     const handle = async (message: MalformedSubmit | SyncClientMessage) => {
-      if (message.type === 'hello') await hello(message);
-      else if (message.type === 'submit') await submit(message);
-      else peer.deliver(refusal(message, 'invalid', peer.sentThrough));
+      if (!peer.open) return;
+      if (message.type === 'hello') {
+        await hello(message);
+      } else if (message.type === 'submit') {
+        await submit(message);
+      } else {
+        refused += 1;
+        emitSnapshot();
+        peer.deliver(refusal(message, 'invalid', peer.sentThrough ?? 0));
+        if (refused >= MAX_REFUSED) {
+          teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
+        }
+      }
     };
 
     return {
       close,
       receive: (data) => {
+        if (!peer.open) return Promise.resolve();
+        if (data === SYNC_PING) {
+          peer.sendRaw(SYNC_PONG);
+
+          return Promise.resolve();
+        }
         if (data.startsWith(SYNC_PRESENCE_PREFIX)) {
           if (!peer.open || !joined || grant === null) {
             return Promise.resolve();
@@ -1506,6 +1678,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           };
 
           peer.presence = nextPresence;
+          emitSnapshot();
           broadcastPresence(
             slot,
             peer,
@@ -1541,44 +1714,25 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         waiting.push({ bytes, data });
         waitingBytes += bytes;
 
-        const run = queue.then(() => {
+        const run = queue.then(async () => {
           waiting.shift();
           waitingBytes -= bytes;
 
+          if (!peer.open) return;
           const message = readClientMessage(data);
 
-          return message ? handle(message) : undefined;
+          if (!message) return;
+          try {
+            await handle(message);
+          } catch (error) {
+            onError(error);
+            teardown(SYNC_CLOSE.error, 'The sync room failed a turn.');
+          }
         });
 
         queue = run.catch(() => {});
 
-        return run.then(() => {});
-      },
-      snapshot: () => {
-        if (!peer.open) return { kind: 'closed' };
-
-        const compactPresence =
-          peer.presence !== null &&
-          measureMessage(
-            JSON.stringify(peer.presence),
-            SYNC_DO_ATTACHMENT_PRESENCE_BYTES
-          ) !== null
-            ? peer.presence
-            : undefined;
-
-        return {
-          broadcast: slots.get(request.room)?.peers.has(peer) ?? false,
-          grant,
-          joined,
-          kind: 'open',
-          peer: peer.id,
-          ...(compactPresence === undefined
-            ? {}
-            : { presence: compactPresence }),
-          refused,
-          sentThrough: peer.sentThrough,
-          welcomedEpoch: peer.welcomedEpoch,
-        };
+        return run;
       },
     };
   };

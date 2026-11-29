@@ -8,6 +8,7 @@ import {
   type SyncConnectionSnapshot,
   type SyncGrant,
   type SyncRequest,
+  type SyncServer,
   type SyncServerEditorView,
   type SyncServerOptions as InternalSyncServerOptions,
   type SyncServerRunResult,
@@ -50,7 +51,7 @@ export type SyncServerOptions<
  */
 export const createSyncServer = <TEditor extends AnyEditor = Editor>(
   options: SyncServerOptions<Value, readonly [], TEditor>
-) => createInternalSyncServer(options);
+): SyncServer<TEditor> => createInternalSyncServer(options);
 
 export {
   loopbackTransport,
@@ -74,6 +75,7 @@ export type {
   SyncConnectionSnapshot,
   SyncGrant,
   SyncRequest,
+  SyncServer,
   SyncServerEditorView,
   SyncServerRunResult,
   SyncStorage,

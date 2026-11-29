@@ -17,6 +17,7 @@ export {
   type SyncConnectionSnapshot,
   type SyncGrant,
   type SyncRequest,
+  type SyncServer,
   type SyncServerEditorView,
   type SyncServerOptions,
   type SyncServerRunResult,
