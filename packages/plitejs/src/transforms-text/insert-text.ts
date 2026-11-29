@@ -14,6 +14,7 @@ import {
   syncImplicitTargetToCurrentSelection,
   withEditorUpdateRoot,
   withEditorUpdateRootChildren,
+  withHistoryTextInsertIntent,
 } from '../core/public-state';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
 import { isWritablePoint } from '../core/writable-text';
@@ -768,12 +769,20 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
     insertAt();
   };
 
+  const runInsert = () => {
+    if (text.length > 0) {
+      withHistoryTextInsertIntent(editor, insertText);
+    } else {
+      insertText();
+    }
+  };
+
   if (explicitRoot) {
     withEditorUpdateRoot(editor, explicitRoot, () => {
-      withEditorUpdateRootChildren(editor, explicitRoot, insertText);
+      withEditorUpdateRootChildren(editor, explicitRoot, runInsert);
     });
     return;
   }
 
-  insertText();
+  runInsert();
 };

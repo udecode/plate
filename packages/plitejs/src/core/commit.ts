@@ -44,6 +44,7 @@ import { lazyRootOf, setLazyRoot } from './change/lazy-root';
 import { type ChangeFacts, NO_FACTS, UNKNOWN_FACTS } from './change/record';
 import type { JsonEditorValue } from './change/tokens';
 import { getEditorRuntimeOwner } from './editor-runtime';
+import type { HistoryGroupingIntent } from './native-grouping-input';
 import { getCompiledEditorSchema } from './plugin-registry';
 import { toInternalRoot, toPublicRoot } from './public-root';
 import {
@@ -113,6 +114,7 @@ type CommitInput<V extends Value> = Omit<
   carried?: readonly CarriedRun[];
   editor: Editor<V>;
   facts?: ChangeFacts;
+  groupingIntent?: HistoryGroupingIntent | null;
   recreatedRoots?: ReadonlySet<RootKey>;
   rekeyedRoots?: ReadonlySet<RootKey>;
   replace?: boolean;
@@ -142,6 +144,10 @@ const EDITOR_COMMIT_STARTED_AT = new WeakMap<EditorCommit, number>();
 const EDITOR_COMMIT_COMPLETED_TEXT_DELETIONS = new WeakMap<
   EditorCommit,
   CompletedTextDeletion
+>();
+const EDITOR_COMMIT_GROUPING_INTENTS = new WeakMap<
+  EditorCommit,
+  HistoryGroupingIntent
 >();
 
 export type EditorCommitSettlement = Readonly<{
@@ -349,6 +355,12 @@ export const getEditorCommitCompletedTextDeletion = (
   commit: EditorCommit
 ): CompletedTextDeletion | null =>
   EDITOR_COMMIT_COMPLETED_TEXT_DELETIONS.get(commit) ?? null;
+
+/** @internal */
+export const getEditorCommitGroupingIntent = (
+  commit: EditorCommit
+): HistoryGroupingIntent | null =>
+  EDITOR_COMMIT_GROUPING_INTENTS.get(commit) ?? null;
 
 /** @internal */
 export const getEditorCommitStartedAt = (commit: EditorCommit): number =>
@@ -1476,6 +1488,7 @@ export const createEditorCommit = <V extends Value>(
     completedTextDeletion,
     editor,
     facts = UNKNOWN_FACTS,
+    groupingIntent,
     recreatedRoots = NO_RECREATED_ROOTS,
     rekeyedRoots = NO_RECREATED_ROOTS,
     replace = false,
@@ -1569,6 +1582,9 @@ export const createEditorCommit = <V extends Value>(
   );
   if (completedTextDeletion) {
     EDITOR_COMMIT_COMPLETED_TEXT_DELETIONS.set(commit, completedTextDeletion);
+  }
+  if (groupingIntent) {
+    EDITOR_COMMIT_GROUPING_INTENTS.set(commit, groupingIntent);
   }
   if (admission) EDITOR_COMMIT_ADMISSIONS.set(commit, admission);
   if (carried?.length) EDITOR_COMMIT_CARRIED.set(commit, carried);

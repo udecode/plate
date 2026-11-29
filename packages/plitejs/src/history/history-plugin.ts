@@ -31,6 +31,7 @@ import {
 } from '..';
 import {
   consumeAnchorHistoryCapture,
+  hasAnchorHistoryRecovery,
   mapAnchorHistoryRecovery,
   mergeAnchorHistoryRecovery,
   stageAnchorHistoryRecovery,
@@ -102,6 +103,7 @@ import {
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
   type EditorHistoryStep,
+  pluginRemovalMigration,
   recordEditorHistoryReplayReceipt,
   registerEditorHistoryRuntime,
   registerEditorTransactionGuard,
@@ -129,13 +131,13 @@ import { refuseWritePolicy } from '../core/view-presentation';
 import { countCoreWork } from '../core/work';
 import { isProposeOnlyView } from '../editor-runtime-view';
 import { getSelection } from '../interfaces/editor';
-import { type Batch, History, type HistoryJSON } from './history';
+import { type Batch, History } from './history';
 import {
   historyCaretViews,
   keyedHistoryCarets,
   mergeHistoryCarets,
 } from './history-carets';
-import { decodeHistoryValue, encodeHistoryValue } from './history-codec';
+import { normalizeRestoredHistory } from './history-codec';
 import {
   dropFrozenRedos,
   endFirstWrite,
@@ -573,7 +575,7 @@ const blockedOf = <V extends Value>(
   return blocked;
 };
 
-const historyRestore = defineUpdateAnnotation<HistoryJSON>({
+const historyRestore = defineUpdateAnnotation<number>({
   combine: (_previous, next) => next,
   key: 'history.restore',
 });
@@ -1136,6 +1138,7 @@ const shouldSaveCommit = (
   !commit.tags.includes('history-skip') &&
   !commit.tags.includes('historic') &&
   !commit.annotations[documentReplacement.key] &&
+  !commit.annotations[pluginRemovalMigration.key] &&
   !shouldSkipHistoryForOnlyProperties(
     editor,
     before,
@@ -1144,6 +1147,69 @@ const shouldSaveCommit = (
     hasRecovery
   ) &&
   (!commit.changes.empty || effects.length > 0);
+
+const commitChangesHistoryTopStep = (
+  editor: Editor,
+  before: EditorDocumentValue,
+  commit: EditorCommit,
+  effects: readonly EditorEffect[]
+): boolean => {
+  if (
+    COMMIT_ENTRIES.has(commit) ||
+    COMMIT_STEPS.has(commit) ||
+    commit.tags.includes('historic') ||
+    commit.annotations[documentReplacement.key] === true ||
+    commit.annotations[pluginRemovalMigration.key] === true ||
+    commit.annotations[historyRestore.key] !== undefined ||
+    commit.annotations[historyReplayDrop.key] !== undefined ||
+    commit.annotations[historyReplaySettlement.key] !== undefined
+  ) {
+    return true;
+  }
+
+  if (
+    historyFirstWrite.of(commit)?.write.identity ||
+    commit.annotations[historyReplayClaim.key] !== undefined
+  ) {
+    return false;
+  }
+
+  const { recordSets } = getCompiledEditorSchema(editor);
+  const { stateFields } = getPluginRegistry(editor);
+  const changes = filterDocumentChangeRegisterKeys(
+    withoutRetainedRecordSets(commit.changes, recordSets),
+    (key) => stateFields.get(key)?.field.history !== 'skip'
+  );
+  const registerFieldEffects = new Set<EditorEffectType>();
+
+  for (const step of getV4RegisterSteps(changes)) {
+    const entry = stateFields.get(step.id);
+
+    if (entry?.field.collab === 'shared') {
+      registerFieldEffects.add(entry.field.effect);
+    }
+  }
+
+  const keptEffects = effects.filter(
+    (effect) =>
+      effect.type.history !== 'skip' && !registerFieldEffects.has(effect.type)
+  );
+  const hasRecovery = hasAnchorHistoryRecovery(commit);
+
+  if (!shouldSaveCommit(editor, before, commit, keptEffects, hasRecovery)) {
+    return false;
+  }
+
+  if (
+    keptEffects.length === 0 &&
+    !hasRecovery &&
+    isInternalDocumentChangeNoop(changes, before)
+  ) {
+    return false;
+  }
+
+  return true;
+};
 
 const createHistoryPlugin = <
   const TEnabled extends boolean | undefined = undefined,
@@ -1241,8 +1307,8 @@ const createHistoryPlugin = <
     const replayRequest = commit.annotations[historyReplayRequest.key] as
       | number
       | undefined;
-    const restoredHistoryJSON = commit.annotations[historyRestore.key] as
-      | HistoryJSON
+    const restoreTokenId = commit.annotations[historyRestore.key] as
+      | number
       | undefined;
     const replayClaimRequest = commit.annotations[historyReplayClaim.key] as
       | number
@@ -1303,21 +1369,30 @@ const createHistoryPlugin = <
         : undefined;
     }
 
-    if (restoredHistoryJSON) {
+    if (restoreTokenId !== undefined) {
+      const updateId = getActiveEditorUpdateId(editor);
+      const restoredHistory = updateId
+        ? runtime.stagedRestores.get(updateId)?.get(restoreTokenId)
+        : undefined;
+
+      if (!restoredHistory) {
+        throw new Error('History restore is missing its staged value.');
+      }
+
       dropPendingHistoryReplayEntry(editor);
       replaceHistoryState(
         editor,
-        decodeHistoryValue(editor, restoredHistoryJSON, {
-          restore: true,
-          validateAgainst: after,
-        }),
+        normalizeRestoredHistory(editor, restoredHistory, after),
         after
       );
       runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
 
-    if (commit.annotations[documentReplacement.key]) {
+    if (
+      commit.annotations[documentReplacement.key] ||
+      commit.annotations[pluginRemovalMigration.key]
+    ) {
       dropPendingHistoryReplayEntry(editor);
       replaceHistoryState(
         editor,
@@ -1484,6 +1559,13 @@ const createHistoryPlugin = <
       !anchorCapture?.recovery &&
       isInternalDocumentChangeNoop(changes, before)
     ) {
+      if (
+        commit.changed.hasAny('selection') ||
+        commit.changed.hasAny('marks')
+      ) {
+        runtime.lastAutomaticGroupTime = undefined;
+      }
+
       if (!commit.tags.includes('historic')) {
         const supersededEffectKeys = collectSupersededEffectKeys(
           editor,
@@ -2210,12 +2292,28 @@ const createHistoryPlugin = <
             throw new Error('tx.history.restore requires decoded history.');
           }
 
+          const updateId = getActiveEditorUpdateId(editor);
+
+          if (!updateId) {
+            throw new Error(
+              'tx.history.restore requires an active editor update.'
+            );
+          }
+
+          const runtime = getHistoryRuntime(editor);
+          const id = nextHistoryToken;
+
+          nextHistoryToken += 1;
+          let staged = runtime.stagedRestores.get(updateId);
+
+          if (!staged) {
+            staged = new Map();
+            runtime.stagedRestores.set(updateId, staged);
+          }
+          staged.set(id, value);
           tx.tags.add('history-skip');
           tx.tags.add('history-restore');
-          tx.annotations.set(
-            historyRestore,
-            encodeHistoryValue(editor, value, { validateAgainst: false })
-          );
+          tx.annotations.set(historyRestore, id);
         }),
         skip: createHistoryControl(tx, 'skip'),
       } satisfies HistoryTxApi;
@@ -2245,6 +2343,8 @@ const createHistoryPlugin = <
       runtime.lastAutomaticGroupTime = undefined;
       context.onCleanup(
         registerEditorHistoryRuntime(editor, {
+          changesTopStep: (before, commit, effects) =>
+            commitChangesHistoryTopStep(editor, before, commit, effects),
           entryOf: (commit) => COMMIT_ENTRIES.get(commit) ?? null,
           forgetStep: (step) => forgetHistoryStep(editor, step),
           headRoots: (direction) => readHeadRoots(editor, direction),

@@ -17,8 +17,18 @@ export type RecordedDeleteGroupingInput = Readonly<{
   root: string;
 }>;
 
-export const recordedDeleteGroupingInput =
-  defineUpdateAnnotation<RecordedDeleteGroupingInput | null>({
-    combine: () => null,
-    key: 'history.recorded-delete-grouping',
-  });
+export type HistoryGroupingIntent =
+  | Readonly<{ kind: 'text-insert' }>
+  | (RecordedDeleteGroupingInput & Readonly<{ kind: 'recorded-delete' }>);
+
+export const combineHistoryGroupingIntent = (
+  previous: HistoryGroupingIntent | null | undefined,
+  next: HistoryGroupingIntent | null
+): HistoryGroupingIntent | null => {
+  if (previous === undefined) return next;
+  if (previous?.kind === 'text-insert' && next?.kind === 'text-insert') {
+    return previous;
+  }
+
+  return null;
+};

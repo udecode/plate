@@ -258,7 +258,7 @@ export {
   readCommitRootIndex,
   visitDocumentChangeSections,
   authoredDirectProperties,
-  shouldSkipHistoryForOnlyProperties,
+  readEditorCommitChangesHistoryTopStep,
   skipHistoryIfOnlyProperties,
   type ElementPropertyWrite,
   readElementPropertyWrites,

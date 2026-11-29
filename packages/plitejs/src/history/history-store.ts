@@ -52,6 +52,7 @@ export type HistoryRuntime = {
   pendingSchemaActivation: object | undefined;
   preparedReplays: Map<number, EditorHistoryReplayReceipt>;
   publishedReadDepth: number;
+  stagedRestores: WeakMap<object, Map<number, History>>;
   store: AnyStore | undefined;
 };
 
@@ -75,6 +76,7 @@ export const getHistoryRuntime = (editor: AnyEditor): HistoryRuntime => {
       pendingSchemaActivation: undefined,
       preparedReplays: new Map(),
       publishedReadDepth: 0,
+      stagedRestores: new WeakMap(),
       store: undefined,
     };
     HISTORY_RUNTIMES.set(owner, runtime);

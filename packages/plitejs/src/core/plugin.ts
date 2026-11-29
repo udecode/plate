@@ -2426,6 +2426,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
             )
           : constructLoadedDocumentChange(editor, loaded, schema),
         merged: mergedCandidate,
+        pluginRemovalMigration: false,
         schema,
       });
     }
@@ -2434,6 +2435,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     const removesPlugin = [...previousRegistry.plugins.keys()].some(
       (name) => !registry.plugins.has(name)
     );
+    let pluginRemovalMigration = false;
 
     if (!declarativeSchemaChanged && !(options.migrate && removesPlugin)) {
       schema.assertDocument(currentDocument);
@@ -2527,13 +2529,24 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
             ).change
           : fitted.change;
       }
+      pluginRemovalMigration =
+        removesPlugin && Boolean(options.migrate) && !documentChange.empty;
     }
+
+    return Object.freeze({
+      configured: candidate,
+      documentChange,
+      merged: mergedCandidate,
+      pluginRemovalMigration,
+      schema,
+    });
   }
 
   return Object.freeze({
     configured: candidate,
     documentChange,
     merged: mergedCandidate,
+    pluginRemovalMigration: false,
     schema,
   });
 };
@@ -2595,6 +2608,7 @@ export type PreparedPluginPublication = Readonly<{
   documentChange: DocumentChange;
   finalize: () => void;
   handUninstalls: (stagedInOrder: readonly StagedPluginInstall[]) => void;
+  pluginRemovalMigration: boolean;
   rollback: () => void;
   schemaCompilation: () => PreparedEditorSchemaCompilation;
   schemaContract: () => EditorSchemaContract;
@@ -2664,6 +2678,7 @@ const createNoopPublication = (
       if (phase === 'published') phase = 'finalized';
     },
     handUninstalls() {},
+    pluginRemovalMigration: false,
     rollback() {
       if (phase === 'prepared' || phase === 'published') phase = 'cancelled';
     },
@@ -2797,6 +2812,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
   let candidate!: PluginRegistry<TEditor>;
   let mergedCandidate!: PluginRegistry<TEditor>;
   let candidateDocumentChange = DocumentChange.empty;
+  let pluginRemovalMigration = false;
   let validateCandidateDocument: (value: EditorDocumentValue) => void = () => {
     throw new Error('Editor plugin candidate schema is not prepared.');
   };
@@ -2860,6 +2876,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
       candidate = built.configured;
       mergedCandidate = built.merged;
       candidateDocumentChange = built.documentChange;
+      ({ pluginRemovalMigration } = built);
       const nextSchema: InternalEditorSchemaApi<ValueOf<TEditor>> =
         built.schema;
 
@@ -3179,6 +3196,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
         runPluginAfterPublish(record.editor, record);
       }
     },
+    pluginRemovalMigration,
     rollback() {
       rollbackPublication();
     },

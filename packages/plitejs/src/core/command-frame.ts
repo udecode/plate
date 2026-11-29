@@ -70,6 +70,7 @@ import {
 import { type DraftSpan, settleDraftTrack } from './draft-track';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
 import { topologyHolding } from './identity-owner';
+import { combineHistoryGroupingIntent } from './native-grouping-input';
 import { MAIN_ROOT_KEY } from './public-root';
 import {
   advanceSnapshotIndex,
@@ -1687,6 +1688,15 @@ export const runInEditorCommandFrame = (
         outer.changed = true;
       }
       outer.snapshot.afterCommitHandlers.push(...snapshot.afterCommitHandlers);
+      if (
+        snapshot.groupingIntent !== undefined &&
+        (outer.snapshot.textInsertIntentDepth ?? 0) === 0
+      ) {
+        outer.snapshot.groupingIntent = combineHistoryGroupingIntent(
+          outer.snapshot.groupingIntent,
+          snapshot.groupingIntent
+        );
+      }
       for (const [key, entry] of snapshot.annotations) {
         const previous = outer.snapshot.annotations.get(key);
 

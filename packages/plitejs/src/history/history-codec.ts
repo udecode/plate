@@ -57,6 +57,7 @@ import {
   encodeEditorSelection,
 } from '../core/selection-protocol';
 import { isBoundToSharedRoom } from '../core/shared-room';
+import { createEditorEffect } from '../core/transaction-values';
 import { decodeEditorEffect, encodeEditorEffect } from '../core/value-codec';
 import type { AnyEditor } from '../interfaces/editor';
 import type { SchemaRecordSet } from '../interfaces/schema';
@@ -74,6 +75,11 @@ import {
   withHistoryProgram,
   withHistoryStepId,
 } from './history-state';
+import {
+  historyStepOf,
+  knownHistoryStepId,
+  withHistoryStep,
+} from './history-step-id';
 import {
   collectLiveElementIds,
   remintForeignRestoredV4Change,
@@ -1033,6 +1039,190 @@ export const decodeHistoryValue = <V extends Value>(
     revision: 0,
     schema,
     undos: Object.freeze(undos),
+  });
+};
+
+const hasPrimarySelectionRoot = (selection: Batch['selectionAfter']): boolean =>
+  !SelectionApi.isNode(selection) &&
+  Boolean(
+    selection &&
+    (selection.anchor.root === MAIN_ROOT_KEY ||
+      selection.focus.root === MAIN_ROOT_KEY)
+  );
+
+const normalizeRestoredBatch = <V extends Value>(
+  batch: Batch<V>,
+  effectTypes: ReadonlyMap<string, { type: EditorEffectType }>,
+  recordSets: RecordSets,
+  direction: 'redo' | 'undo',
+  nested = false
+): Batch<V> => {
+  const fallback =
+    direction === 'redo' && !nested ? historyFallbackOf(batch) : null;
+
+  if (
+    (batch.unsettle !== undefined && direction === 'redo') ||
+    (batch.rest !== undefined && batch.unsettle === undefined) ||
+    batch.selectionAfterRoot === MAIN_ROOT_KEY ||
+    batch.selectionBeforeRoot === MAIN_ROOT_KEY ||
+    hasPrimarySelectionRoot(batch.selectionAfter) ||
+    hasPrimarySelectionRoot(batch.selectionBefore)
+  ) {
+    throw new Error('Invalid history batch.');
+  }
+
+  let effectsChanged = false;
+  const effects = batch.effects.map((effect) => {
+    const registration = effectTypes.get(effect.type.key);
+
+    if (!registration) {
+      throw new Error(
+        `Cannot decode history effect "${effect.type.key}" because its descriptor is not installed.`
+      );
+    }
+
+    if (registration.type === effect.type) return effect;
+
+    effectsChanged = true;
+
+    return effect.type.persist && registration.type.persist
+      ? decodeEditorEffect(registration.type, encodeEditorEffect(effect))
+      : createEditorEffect(registration.type, effect.value);
+  });
+
+  const change = withoutRetainedRecordSets(batch.change, recordSets);
+  const unsettle =
+    batch.unsettle === undefined
+      ? undefined
+      : withoutRetainedRecordSets(batch.unsettle, recordSets);
+  const rest =
+    batch.rest === undefined
+      ? undefined
+      : withoutRetainedRecordSets(batch.rest, recordSets);
+  const normalizedFallback = fallback
+    ? normalizeRestoredBatch(fallback, effectTypes, recordSets, direction, true)
+    : null;
+
+  const needsCopy =
+    effectsChanged ||
+    change !== batch.change ||
+    unsettle !== batch.unsettle ||
+    rest !== batch.rest ||
+    !Object.isFrozen(batch);
+
+  const next: Batch<V> = needsCopy
+    ? freezeHistoryBatch({
+        change,
+        effects,
+        selectionAfter: batch.selectionAfter,
+        ...(batch.selectionAfterRoot
+          ? { selectionAfterRoot: batch.selectionAfterRoot }
+          : {}),
+        selectionBefore: batch.selectionBefore,
+        ...(batch.selectionBeforeRoot
+          ? { selectionBeforeRoot: batch.selectionBeforeRoot }
+          : {}),
+        ...(unsettle ? { unsettle } : {}),
+        ...(rest ? { rest } : {}),
+        ...(batch.carried ? { carried: batch.carried } : {}),
+      })
+    : batch;
+
+  const step = historyStepOf(batch);
+
+  if (step) withHistoryStep(next, step);
+  const facts = historyFactsOf(batch);
+
+  if (facts) withHistoryFacts(next, facts);
+  if (normalizedFallback) withHistoryFallback(next, normalizedFallback);
+
+  return next;
+};
+
+/**
+ * Normalize and validate an in-memory `History<V>` directly against `after`
+ * for `tx.history.restore`, without a JSON encode/decode round-trip.
+ */
+export const normalizeRestoredHistory = <V extends Value>(
+  editor: Editor<V>,
+  value: Pick<History<V>, 'redos' | 'schema' | 'undos'>,
+  validateAgainst: EditorDocumentValue
+): History<V> => {
+  const history = withoutFrozenRedos(value);
+  const schema = copyHistorySchemaIdentity(history.schema);
+
+  assertSchemaIdentity(editor, schema);
+
+  const persistent = (batches: ReadonlyArray<Batch<V>>) =>
+    batches.filter((batch) =>
+      batch.effects.every((effect) => typeof effect.type.history !== 'object')
+    );
+
+  const { effectTypes } = getInternalPluginRegistry(editor);
+  const { recordSets } = getCompiledEditorSchema(editor);
+  const seenIds = new Set<string>();
+
+  const normalizeStack = (
+    batches: ReadonlyArray<Batch<V>>,
+    direction: 'redo' | 'undo'
+  ) =>
+    persistent(batches).flatMap((raw) => {
+      const step = historyStepOf(raw);
+      const id = step ? knownHistoryStepId(step) : undefined;
+
+      if (id !== undefined) {
+        if (seenIds.has(id)) {
+          throw new Error('Invalid history: two steps share one id.');
+        }
+        seenIds.add(id);
+      }
+
+      const batch = normalizeRestoredBatch(
+        raw,
+        effectTypes,
+        recordSets,
+        direction
+      );
+
+      return batch.change.empty &&
+        batch.effects.length === 0 &&
+        jsonEqual(batch.selectionBefore, batch.selectionAfter)
+        ? []
+        : [batch];
+    });
+
+  const normalizedRedos = normalizeStack(history.redos, 'redo');
+  const normalizedUndos = normalizeStack(history.undos, 'undo');
+
+  let validated: ReturnType<typeof validateHistory<V>>;
+
+  try {
+    validated = validateHistory(
+      editor,
+      { redos: normalizedRedos, undos: normalizedUndos },
+      validateAgainst,
+      true,
+      undefined,
+      recordSets
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+
+    throw new Error(
+      `History restore does not match the committed document: ${detail}`,
+      { cause: error }
+    );
+  }
+
+  for (const batch of validated.redos) {
+    withHistoryFallback(batch, validated.fallbacks.get(batch) ?? null);
+  }
+
+  return Object.freeze({
+    redos: Object.freeze(validated.redos),
+    revision: 0,
+    schema,
+    undos: Object.freeze(validated.undos),
   });
 };
 

@@ -1,13 +1,9 @@
 import {
-  type Descendant,
   type EditorCommit,
-  ElementApi,
-  type NodeKey,
   RangeApi,
   type RootKey,
   type Selection,
   SelectionApi,
-  TextApi,
 } from '..';
 import {
   documentChangePropertyOnlyWrites,
@@ -17,14 +13,11 @@ import {
 } from '../core/change/document-change';
 import {
   getEditorCommitCompletedTextDeletion,
+  getEditorCommitGroupingIntent,
   getEditorCommitSnapshot,
   getEditorCommitValue,
 } from '../core/commit';
-import {
-  type NativeGroupingInput,
-  type RecordedDeleteGroupingInput,
-  recordedDeleteGroupingInput,
-} from '../core/native-grouping-input';
+import type { NativeGroupingInput } from '../core/native-grouping-input';
 import { MAIN_ROOT_KEY, toPublicRoot } from '../core/public-root';
 import type { Batch } from './history';
 
@@ -98,21 +91,6 @@ const getChangedRoot = (commit: EditorCommit): RootKey | null => {
   return roots.size === 1 ? [...roots][0] : null;
 };
 
-const getDeepestChangedPath = (
-  paths: ReadonlyArray<readonly number[]> | undefined
-): readonly number[] | null => {
-  if (!paths || paths.length === 0) return null;
-
-  const deepest = Math.max(...paths.map((path) => path.length));
-  const candidates = new Map(
-    paths
-      .filter((path) => path.length === deepest)
-      .map((path) => [pathKey(path), path] as const)
-  );
-
-  return candidates.size === 1 ? [...candidates.values()][0] : null;
-};
-
 const getCollapsedPoint = (
   selection: Selection,
   fallbackRoot: RootKey,
@@ -135,22 +113,6 @@ const getCollapsedPoint = (
         path: Object.freeze([...point.path]),
       })
     : null;
-};
-
-const getTextAtPath = (
-  nodes: readonly Descendant[],
-  path: readonly number[]
-): string | null => {
-  if (path.length === 0) return null;
-
-  let current: Descendant | undefined = nodes[path[0]];
-
-  for (let index = 1; index < path.length; index += 1) {
-    if (!current || !ElementApi.isElement(current)) return null;
-    current = current.children[path[index]];
-  }
-
-  return current && TextApi.isText(current) ? current.text : null;
 };
 
 const selectionReplacesContentInRoot = (
@@ -249,12 +211,9 @@ const getPropertyGroup = (commit: EditorCommit): HistoryBatchGroup | null => {
     for (const key of keys) entry.keys.add(key);
   }
 
-  const includeKeys = nodes.size > 1;
   const targets = [...nodes.values()]
     .map(({ keys, nodeKey, root }) =>
-      JSON.stringify(
-        includeKeys ? [root, nodeKey, [...keys].sort()] : [root, nodeKey]
-      )
+      JSON.stringify([root, nodeKey, [...keys].sort()])
     )
     .sort();
   const roots = [...new Set(writes.map(({ root }) => root))].sort();
@@ -283,10 +242,9 @@ const sameGroupRoots = (left: HistoryBatchGroup, right: HistoryBatchGroup) =>
 export const createHistoryBatchGroup = (
   commit: EditorCommit
 ): HistoryBatchGroup | null => {
-  const recordedDelete = commit.annotations[recordedDeleteGroupingInput.key] as
-    | RecordedDeleteGroupingInput
-    | null
-    | undefined;
+  const intent = getEditorCommitGroupingIntent(commit);
+  const recordedDelete =
+    intent?.kind === 'recorded-delete' ? intent : undefined;
   const propertyGroup = recordedDelete ? null : getPropertyGroup(commit);
 
   if (propertyGroup) return propertyGroup;
@@ -303,7 +261,6 @@ export const createHistoryBatchGroup = (
 
   const range = ranges.length === 1 ? ranges[0] : null;
   const changedSpan = getChangedSpan(ranges);
-  const changedPath = getDeepestChangedPath(commit.changed.paths(publicRoot));
   const replacedSelection = selectionReplacesContentInRoot(
     commit.selectionBefore,
     commit.selectionBeforeRoot ?? MAIN_ROOT_KEY,
@@ -365,75 +322,25 @@ export const createHistoryBatchGroup = (
 
     if (fallbackPropertyGroup) return fallbackPropertyGroup;
   }
-  const selectionStart = RangeApi.isRange(commit.selectionBefore)
-    ? RangeApi.edges(commit.selectionBefore)[0]
-    : null;
+
+  const textInsertIntent = intent?.kind === 'text-insert';
   const textChanged = commit.changed.has('text', publicRoot);
   const structureChanged = commit.changed.has('structure', publicRoot);
   const propertiesChanged = commit.changed.has('properties', publicRoot);
-  const textNodeKeys = commit.changed.nodeKeys('text', publicRoot);
-  const opened = structureChanged
-    ? commit.changed.nodeKeys('presence', publicRoot)
-    : [];
-  let afterLeafKey: NodeKey | null = null;
-  let structuralReplacementInsertedText = false;
-
-  if (replacedSelection && structureChanged && afterPoint) {
-    const afterSnapshot = getEditorCommitSnapshot(commit, root, 'after');
-
-    afterLeafKey = afterSnapshot.index.keyAt(afterPoint.path);
-
-    if (
-      selectionStart &&
-      (selectionStart.root ?? commit.selectionBeforeRoot ?? MAIN_ROOT_KEY) ===
-        root &&
-      isSameHistoryPath(selectionStart.path, afterPoint.path) &&
-      afterPoint.offset > selectionStart.offset
-    ) {
-      structuralReplacementInsertedText = true;
-    } else if (
-      afterPoint.offset > 0 &&
-      afterLeafKey &&
-      textNodeKeys.includes(afterLeafKey) &&
-      (SelectionApi.isNode(commit.selectionBefore)
-        ? textNodeKeys.length === 1
-        : opened.every((key) => textNodeKeys.includes(key)))
-    ) {
-      const afterText = getTextAtPath(afterSnapshot.children, afterPoint.path);
-
-      if (afterText !== null) {
-        if (opened.includes(afterLeafKey)) {
-          structuralReplacementInsertedText = true;
-        } else {
-          const beforeSnapshot = getEditorCommitSnapshot(
-            commit,
-            root,
-            'before'
-          );
-          const beforeLeafPath = beforeSnapshot.index.pathOf(afterLeafKey);
-          const beforeText = beforeLeafPath
-            ? getTextAtPath(beforeSnapshot.children, beforeLeafPath)
-            : null;
-
-          structuralReplacementInsertedText =
-            beforeText !== null && afterText.length > beforeText.length;
-        }
-      }
-    }
-  }
-  const textTarget = getTarget(
-    commit,
-    root,
-    changedPath ?? afterPoint?.path ?? beforePoint?.path ?? null
-  );
 
   if (
+    textInsertIntent &&
     changedSpan &&
     replacedSelection &&
-    structuralReplacementInsertedText &&
     afterPoint &&
     structureChanged
   ) {
+    const afterLeafKey = getEditorCommitSnapshot(
+      commit,
+      root,
+      'after'
+    ).index.keyAt(afterPoint.path);
+
     return Object.freeze({
       afterPoint,
       beforePoint,
@@ -452,23 +359,24 @@ export const createHistoryBatchGroup = (
     });
   }
 
-  // Typing a suggested letter opens a text leaf of its own and splits the
-  // text it lands in; adding only new text leaves still reads as typing.
-  const opensLeaf =
-    !replacedSelection &&
-    opened.length > 0 &&
-    opened.every((key) => textNodeKeys.includes(key));
+  const textTarget = getTarget(
+    commit,
+    root,
+    afterPoint?.path ?? beforePoint?.path ?? null
+  );
+  const opensLeafInsert =
+    textInsertIntent && !replacedSelection && structureChanged;
 
   if (
     range &&
     textTarget &&
-    (opensLeaf || (textChanged && !structureChanged)) &&
+    (opensLeafInsert || (textChanged && !structureChanged)) &&
     !propertiesChanged
   ) {
     const beforeLength = range[1] - range[0];
     const afterLength = range[3] - range[2];
     const mode =
-      opensLeaf || (beforeLength === 0 && afterLength > 0)
+      opensLeafInsert || (beforeLength === 0 && afterLength > 0)
         ? 'insert'
         : beforeLength > 0 && afterLength === 0
           ? 'delete'

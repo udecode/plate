@@ -41,6 +41,7 @@ import {
   readAuthoredView,
   readDocumentRange,
   recordEditorHistoryEffect,
+  reportEditorLifecycleError,
   restoreAnchor,
   type RuntimeAnyEditor,
   runEditorObserver,
@@ -2705,7 +2706,14 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             }),
           } as const,
         };
-      } catch {
+      } catch (error) {
+        reportEditorLifecycleError({
+          cause: error,
+          direction: transition.value ? 'redo' : 'undo',
+          editor: replayEditor,
+          phase: 'replay',
+          source: 'history',
+        });
         return {
           status: 'applied',
           value: {

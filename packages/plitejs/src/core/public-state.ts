@@ -237,6 +237,7 @@ import {
   valueRootIndex,
   valueRootNodes,
   withDocumentChangeRecords,
+  withoutRetainedRecordSets,
 } from './change/document-change';
 import {
   DocumentIndex,
@@ -379,6 +380,7 @@ import { keepElementIds, loadElementIds } from './element-id';
 import { ownedRootsOf } from './element-owned-root-index';
 import { getContentSlice } from './get-content-slice';
 import { getFragment } from './get-fragment';
+import { shouldSkipHistoryForOnlyProperties } from './history-skip';
 import {
   sameNamedRoots,
   type Topology,
@@ -413,7 +415,10 @@ import {
   getRuntimeListeners,
   initializeListenerState,
 } from './listener-state';
-import { recordedDeleteGroupingInput } from './native-grouping-input';
+import {
+  combineHistoryGroupingIntent,
+  type HistoryGroupingIntent,
+} from './native-grouping-input';
 import { normalizeNodeUnsetInput } from './node-property-mutation';
 import {
   asBlockEntries,
@@ -707,6 +712,8 @@ type TransactionSnapshot = {
   documentState: Record<string, unknown> | undefined;
   discardedNodeKeys: Set<NodeKey>;
   dirtyStateKeys: Set<string>;
+  groupingIntent?: HistoryGroupingIntent | null;
+  textInsertIntentDepth?: number;
   scopedAnchors: Set<{ release: () => unknown }>;
   effects: EditorEffect[];
   pluginReconfigurations: Map<
@@ -784,6 +791,9 @@ type MaterializedAfterCommitHandler = {
 const CHILDREN = new WeakMap<Editor, ChildrenSource>();
 export const documentReplacement = defineUpdateAnnotation<boolean>({
   key: 'document.replace',
+});
+export const pluginRemovalMigration = defineUpdateAnnotation<boolean>({
+  key: 'plugin.removal-migration',
 });
 const ROOTS = new WeakMap<
   Editor,
@@ -1335,6 +1345,11 @@ export type EditorHistoryEntry = Readonly<{
 export type EditorHistoryHeadRoots = readonly RootKey[] | 'broken' | null;
 
 type EditorHistoryRuntime = Readonly<{
+  changesTopStep: (
+    before: EditorDocumentValue,
+    commit: EditorCommit,
+    effects: readonly EditorEffect[]
+  ) => boolean;
   entryOf: (commit: EditorCommit) => EditorHistoryEntry | null;
   forgetStep: (step: string) => boolean;
   headRoots: (direction: 'redo' | 'undo') => EditorHistoryHeadRoots;
@@ -1383,6 +1398,31 @@ export const readEditorCommitHistoryEntry = (
 ) =>
   EDITOR_HISTORY_RUNTIMES.get(getEditorRuntimeOwner(editor))?.entryOf(commit) ??
   null;
+
+/** @internal */
+export const readEditorCommitChangesHistoryTopStep = (
+  editor: Editor,
+  before: EditorDocumentValue,
+  commit: EditorCommit,
+  effects: readonly EditorEffect[]
+): boolean => {
+  const runtime = EDITOR_HISTORY_RUNTIMES.get(getEditorRuntimeOwner(editor));
+
+  if (runtime) return runtime.changesTopStep(before, commit, effects);
+
+  return (
+    commit.tags.includes('historic') ||
+    commit.annotations[documentReplacement.key] === true ||
+    commit.annotations[pluginRemovalMigration.key] === true ||
+    (!commit.tags.includes('history-skip') &&
+      !shouldSkipHistoryForOnlyProperties(editor, before, commit, effects) &&
+      (!withoutRetainedRecordSets(
+        commit.changes,
+        getCompiledEditorSchema(editor).recordSets
+      ).empty ||
+        effects.some(({ type: effect }) => effect.history !== 'skip')))
+  );
+};
 
 /** @internal */
 export const recordEditorHistoryEffect = <TValue>(
@@ -1734,6 +1774,7 @@ const TRANSACTION_SPEC_BASE = new WeakMap<
     context?: object;
     draftEpoch: number;
     editor: Editor;
+    groupingIntent?: HistoryGroupingIntent | null;
     revision: number;
     viewDocument?: EditorDocumentValue;
   }>
@@ -2360,12 +2401,12 @@ export const commitRecordedDraft = (
   }
   if (resumes || !change.empty) settleBeforeRecordingFrontier(editor, snapshot);
   if (!frontier && recorded.deleteGrouping) {
-    snapshot.annotations.set(recordedDeleteGroupingInput.key, {
-      type: recordedDeleteGroupingInput,
-      value: recorded.deleteGrouping,
+    snapshot.groupingIntent = Object.freeze({
+      ...recorded.deleteGrouping,
+      kind: 'recorded-delete',
     });
-  } else if (snapshot.annotations.has(recordedDeleteGroupingInput.key)) {
-    snapshot.annotations.delete(recordedDeleteGroupingInput.key);
+  } else if (snapshot.groupingIntent?.kind === 'recorded-delete') {
+    snapshot.groupingIntent = undefined;
   }
   RECORDING_FRONTIERS.set(snapshot, {
     selection: context.caret.selection,
@@ -2374,6 +2415,31 @@ export const commitRecordedDraft = (
     value: snapshot.builder.value as EditorDocumentValue,
   });
   setTypedMarks(editor, typed);
+};
+
+/** Run a pure text-insert operation while marking stored history grouping intent. */
+export const withHistoryTextInsertIntent = <T>(
+  editor: Editor,
+  fn: () => T
+): T => {
+  const snapshot = getTransactionSnapshot(editor);
+
+  if (!snapshot) return fn();
+
+  const beforeSteps = snapshot.builder.draftSteps.length;
+
+  snapshot.textInsertIntentDepth = (snapshot.textInsertIntentDepth ?? 0) + 1;
+  try {
+    return fn();
+  } finally {
+    snapshot.textInsertIntentDepth -= 1;
+    if (snapshot.builder.draftSteps.length > beforeSteps) {
+      snapshot.groupingIntent = combineHistoryGroupingIntent(
+        snapshot.groupingIntent,
+        Object.freeze({ kind: 'text-insert' })
+      );
+    }
+  }
 };
 
 export const advanceRecordingFrontier = (editor: Editor) => {
@@ -12546,6 +12612,9 @@ const finalizeTransactionSpecContext = (
     ...(context.parentId ? { context: context.parentId } : {}),
     draftEpoch: context.baseDraftEpoch,
     editor: getEditorRuntimeOwner(editor),
+    ...(snapshot.groupingIntent !== undefined
+      ? { groupingIntent: snapshot.groupingIntent }
+      : {}),
     revision: context.baseRevision,
     ...(context.baseViewDocument
       ? { viewDocument: context.baseViewDocument }
@@ -12710,8 +12779,8 @@ const applyTransactionSpecContents = <V extends Value>(
       : {}),
   };
 
-  // Applying a spec places nothing: it installs the placements it made.
-  withoutPlacement(editor, () => {
+  const specBase = TRANSACTION_SPEC_BASE.get(spec);
+  const applySpecChange = () => {
     if (!spec.changes.empty) {
       if (!applyPreparedTransactionSpecChange(editor, spec, options)) {
         applyDocumentChange(editor, spec.changes, options);
@@ -12723,6 +12792,15 @@ const applyTransactionSpecContents = <V extends Value>(
         toInternalRoot(spec.selection.root)
       );
       syncImplicitTargetToCurrentSelection(editor);
+    }
+  };
+
+  // Applying a spec places nothing: it installs the placements it made.
+  withoutPlacement(editor, () => {
+    if (specBase?.groupingIntent?.kind === 'text-insert') {
+      withHistoryTextInsertIntent(editor, applySpecChange);
+    } else {
+      applySpecChange();
     }
   });
 
@@ -12760,6 +12838,17 @@ const applyTransactionSpecContents = <V extends Value>(
   }
   if (deletedRoots && snapshot) {
     for (const root of deletedRoots) snapshot.deletedRoots.add(root);
+  }
+  if (
+    specBase?.groupingIntent !== undefined &&
+    specBase.groupingIntent?.kind !== 'text-insert' &&
+    snapshot &&
+    (snapshot.textInsertIntentDepth ?? 0) === 0
+  ) {
+    snapshot.groupingIntent = combineHistoryGroupingIntent(
+      snapshot.groupingIntent,
+      specBase.groupingIntent
+    );
   }
 
   for (const effect of spec.effects) {
@@ -15943,6 +16032,15 @@ export const applyDocumentChangeStep = (
   }
 
   assertProposeOnlyStepRoot(editor, step.change);
+  const snapshot = getTransactionSnapshot(editor);
+
+  if (
+    snapshot &&
+    !step.change.empty &&
+    (snapshot.textInsertIntentDepth ?? 0) === 0
+  ) {
+    snapshot.groupingIntent = null;
+  }
   applyTransactionSpecDocumentChangeStep(editor, step, options);
 };
 
@@ -17648,6 +17746,12 @@ export const runEditorTransaction = <R>(
       }
 
       if (pluginPublication && !pluginPublication.documentChange.empty) {
+        if (pluginPublication.pluginRemovalMigration) {
+          snapshot.annotations.set(pluginRemovalMigration.key, {
+            type: pluginRemovalMigration,
+            value: true,
+          });
+        }
         withPluginPublicationRollback(pluginPublication, () => {
           pluginPublication?.commit();
           rebindTransactionBuilderToCurrentSchema(editor, snapshot);
@@ -17822,13 +17926,13 @@ export const runEditorTransaction = <R>(
                 ? snapshot.builder.completedTextDeletion()
                 : null;
             if (
-              snapshot.annotations.has(recordedDeleteGroupingInput.key) &&
+              snapshot.groupingIntent?.kind === 'recorded-delete' &&
               (canonicalChanges !== snapshot.builder.change ||
                 snapshot.builder.draftSteps.some(
                   (step, index) => index > 0 && step.origin !== 'canonical'
                 ))
             ) {
-              snapshot.annotations.delete(recordedDeleteGroupingInput.key);
+              snapshot.groupingIntent = undefined;
             }
             const canonicalIndexes =
               snapshot.builder.indexedAfter(canonicalChanges);
@@ -17924,6 +18028,7 @@ export const runEditorTransaction = <R>(
                   dirtyStateKeys: [...snapshot.dirtyStateKeys],
                   effects: [...snapshot.effects],
                   editor,
+                  groupingIntent: snapshot.groupingIntent ?? null,
                   recreatedRoots:
                     recreatedRoots && recreatedRoots.size > 0
                       ? recreatedRoots

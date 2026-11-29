@@ -81,6 +81,7 @@ import {
   getEditorUpdateRoot,
   getSetSite,
   peekImplicitTarget,
+  withHistoryTextInsertIntent,
 } from './public-state';
 import { toCompiledNodeContext } from './schema-compiler';
 import { refuseCrossing } from './set-root';
@@ -1125,8 +1126,17 @@ export const editorCommands: EditorCommands = Object.freeze({
         if (!nodeReplacement) return false;
 
         return state.transaction((tx) => {
-          replaceSelectedBlocks(tx, nodeReplacement);
-          if (typing) setNextKeyMarks(getActiveCommandEditor());
+          const activeEditor = getActiveCommandEditor();
+          const apply = () => {
+            replaceSelectedBlocks(tx, nodeReplacement);
+          };
+
+          if (nodeReplacementText.length > 0) {
+            withHistoryTextInsertIntent(activeEditor, apply);
+          } else {
+            apply();
+          }
+          if (typing) setNextKeyMarks(activeEditor);
         });
       }
 
@@ -1160,19 +1170,28 @@ export const editorCommands: EditorCommands = Object.freeze({
         const { landing } = over;
 
         return state.transaction((tx) => {
-          selectMovedTarget(tx, state, input.options?.at, target);
-          writeWholeBlockLanding(tx, landing, {
-            at: range,
-            direction: 'backward',
-            selectsText: true,
-          });
-          tx.text.insert(
-            replacementText,
-            input.options?.at === undefined
-              ? input.options
-              : { ...input.options, at: landing.text }
-          );
-          if (typing) setNextKeyMarks(getActiveCommandEditor());
+          const activeEditor = getActiveCommandEditor();
+          const apply = () => {
+            selectMovedTarget(tx, state, input.options?.at, target);
+            writeWholeBlockLanding(tx, landing, {
+              at: range,
+              direction: 'backward',
+              selectsText: true,
+            });
+            tx.text.insert(
+              replacementText,
+              input.options?.at === undefined
+                ? input.options
+                : { ...input.options, at: landing.text }
+            );
+          };
+
+          if (replacementText.length > 0) {
+            withHistoryTextInsertIntent(activeEditor, apply);
+          } else {
+            apply();
+          }
+          if (typing) setNextKeyMarks(activeEditor);
         });
       }
 
@@ -1199,17 +1218,25 @@ export const editorCommands: EditorCommands = Object.freeze({
           );
 
           selectMovedTarget(tx, state, input.options?.at, target);
-          tx.nodes.replaceChildren([replacement.replacement], {
-            at: replacement.parentPath,
-            count: replacement.count,
-            index: replacement.index,
-            ...(replacement.root ? { root: replacement.root } : {}),
-            ...(preservesSelection
-              ? getCurrentSelection(activeEditor) === null
-                ? { newSelection: null }
-                : {}
-              : { newSelection: replacement.selection }),
-          });
+          const replace = () => {
+            tx.nodes.replaceChildren([replacement.replacement], {
+              at: replacement.parentPath,
+              count: replacement.count,
+              index: replacement.index,
+              ...(replacement.root ? { root: replacement.root } : {}),
+              ...(preservesSelection
+                ? getCurrentSelection(activeEditor) === null
+                  ? { newSelection: null }
+                  : {}
+                : { newSelection: replacement.selection }),
+            });
+          };
+
+          if (replacementText.length > 0) {
+            withHistoryTextInsertIntent(activeEditor, replace);
+          } else {
+            replace();
+          }
           if (typing) setNextKeyMarks(activeEditor);
         });
       }

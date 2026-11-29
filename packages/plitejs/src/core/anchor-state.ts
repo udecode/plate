@@ -1216,6 +1216,9 @@ export const mergeAnchorHistoryRecovery = (
   return createAnchorHistoryRecovery(roots, data);
 };
 
+export const hasAnchorHistoryRecovery = (commit: EditorCommit) =>
+  Boolean(COMMIT_ANCHOR_HISTORY.get(commit)?.recovery);
+
 export const consumeAnchorHistoryCapture = (commit: EditorCommit) => {
   const capture = COMMIT_ANCHOR_HISTORY.get(commit);
 

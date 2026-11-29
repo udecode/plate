@@ -25,11 +25,11 @@ import {
   getMutationVersion,
   getSnapshotVersion,
   isAuthoredFormatOnlyPropertyWrite,
+  readEditorCommitChangesHistoryTopStep,
   readElementPropertyWrites,
   readRootEntries,
   readViewPage,
   registerEditorTransactionGuard,
-  shouldSkipHistoryForOnlyProperties,
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import { lockWriteExemption } from '../../lock';
@@ -668,20 +668,12 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
               const replaces =
                 commit.annotations[documentReplacement.key] === true;
-              const changesTopStep =
-                tags.includes('historic') ||
-                replaces ||
-                (!tags.includes('history-skip') &&
-                  !shouldSkipHistoryForOnlyProperties(
-                    editor,
-                    before,
-                    commit,
-                    effects
-                  ) &&
-                  (!commit.changes.empty ||
-                    commit.effects.some(
-                      ({ type: effect }) => effect.history !== 'skip'
-                    )));
+              const changesTopStep = readEditorCommitChangesHistoryTopStep(
+                editor,
+                before,
+                commit,
+                effects
+              );
               const publish = changesTopStep
                 ? () => {
                     if (commit.version <= topStep.version) return;

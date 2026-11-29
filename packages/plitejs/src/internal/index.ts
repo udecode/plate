@@ -252,6 +252,7 @@ export {
   setEditorStateViewTransform,
   setCurrentMarks as setEditorMarks,
   setTargetRuntime as setEditorTargetRuntime,
+  readEditorCommitChangesHistoryTopStep,
   readEditorCommitHistoryEntry,
   recordEditorHistoryEffect,
   readElementPropertyWrites,
@@ -280,10 +281,7 @@ export {
   readCommitRootIndex,
   visitDocumentChangeSections,
 } from '../core/change-sections';
-export {
-  shouldSkipHistoryForOnlyProperties,
-  skipHistoryIfOnlyProperties,
-} from '../core/history-skip';
+export { skipHistoryIfOnlyProperties } from '../core/history-skip';
 export { mapSemanticUpdateMethodArguments } from '../core/semantic-update-method';
 export { getSelectionDOMRange } from '../core/selection-protocol';
 export {
