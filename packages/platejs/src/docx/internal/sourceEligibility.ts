@@ -296,7 +296,7 @@ const MAIN_DOCUMENT_PARTS: ReadonlyMap<
   ],
   [
     `${OFFICE_RELATIONSHIPS}/footnotes`,
-    { contentTypes: [`${WORDML}.footnotes+xml`], onEdit: 'drop' },
+    { contentTypes: [`${WORDML}.footnotes+xml`], onEdit: 'regenerate' },
   ],
   [
     `${OFFICE_RELATIONSHIPS}/header`,

@@ -729,6 +729,17 @@ export const steps = [
     key: [],
   },
   {
+    name: 'docx-round-trip',
+    cores: 4,
+    run: 'pnpm check:docx-round-trip',
+    light: true,
+    affected: runsScript(
+      'packages/platejs/scripts/docx-round-trip.ts',
+      'packages/platejs/scripts/docx-round-trip'
+    ),
+    key: [],
+  },
+  {
     name: 'markdown-round-trip',
     cores: 4,
     private: true,

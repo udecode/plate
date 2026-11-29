@@ -392,14 +392,9 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
             type,
           }),
           encode: ({ encodeBlocks, node }) => ({
-            children: [
-              {
-                children: [{ kind: 'text', text: node.ref ?? '' }],
-                kind: 'paragraph',
-              },
-              ...encodeBlocks(),
-            ],
-            kind: 'group',
+            children: encodeBlocks(),
+            kind: 'footnoteDefinition',
+            ref: node.ref ?? '',
           }),
           node: 'footnoteDefinition',
         },
@@ -696,9 +691,8 @@ export const BaseFootnotePlugin = withStaticReuseKey(
             type,
           }),
           encode: ({ node }) => ({
-            kind: 'text',
-            marks: { script: 'sup' },
-            text: `[${node.ref ?? ''}]`,
+            kind: 'footnoteReference',
+            ref: node.ref ?? '',
           }),
           node: 'footnoteReference',
         },

@@ -224,6 +224,12 @@ type DocxImportTarget<V extends Value> = Readonly<{
       selectedRevisionIds: ReadonlySet<string>;
     }>
   ) => DecodedStoryResult;
+  decodeFootnoteDefinition: (
+    ref: string,
+    children: readonly Descendant[],
+    diagnostics: DocxDiagnostic[],
+    part: string
+  ) => readonly Descendant[];
   defaultBlockType: string;
   fitDocument: (document: EditorDocumentValue) => EditorDocumentValue<V>;
   fitReportedDocument: (
@@ -1460,6 +1466,38 @@ const compileDocxImportTarget = <V extends Value>(
               )
             );
           },
+          decodeFootnoteDefinition: (ref, children, diagnostics, part) => {
+            const decoder = elementDecoders.get('footnoteDefinition');
+            const fallbackChildren = rootValue(children, defaultBlockType);
+
+            if (!decoder) {
+              return [
+                { children: fallbackChildren, ref, type: 'footnoteDefinition' },
+              ];
+            }
+            const ctx = readFormatContext(decoder.owner);
+            const decoded = decoder.decode({
+              ...ctx,
+              decodeBlocks: () => [...fallbackChildren],
+              decodeInlines: () => [],
+              node: { children: [], kind: 'footnoteDefinition', ref },
+              report: (input) => {
+                diagnostics.push({
+                  ...(input.action ? { action: input.action } : {}),
+                  code: input.code,
+                  ...(input.feature ? { feature: input.feature } : {}),
+                  ...(input.impact ? { impact: input.impact } : {}),
+                  message: input.message,
+                  part,
+                  severity: 'warning',
+                } as DocxDiagnostic);
+              },
+            });
+
+            if (!decoded) return [];
+
+            return Array.isArray(decoded) ? decoded : [decoded];
+          },
           decodeStory,
           defaultBlockType,
           fitDocument: (document) =>
@@ -2374,12 +2412,56 @@ const importBoundedDocx = <V extends Value>(
         );
       }
 
-      footnoteDefNodes.push({
-        children: rootValue(noteDecoded.nodes, target.defaultBlockType),
-        ref: note.id,
-        type: 'footnoteDefinition',
+      footnoteDefNodes.push(
+        ...target.decodeFootnoteDefinition(
+          note.id,
+          noteDecoded.nodes,
+          diagnostics,
+          parts.footnotesPart
+        )
+      );
+    }
+
+    const unreferencedNotes = footnoteNotes.filter(
+      (note) => !mainStory.referencedFootnotes.has(note.id)
+    );
+
+    if (
+      unreferencedNotes.some((note) =>
+        xmlPartHoldsNotes({ root: note.element }, styleIndex.mayParagraphDraw)
+      )
+    ) {
+      diagnostics.push({
+        action: 'dropped',
+        code: 'unsupported-content',
+        feature: 'footnote',
+        impact: 'lossy',
+        message: 'DOCX footnote content is not mapped into the main document.',
+        part: parts.footnotesPart,
+        severity: 'warning',
+        ...(pkg.xmlRoots.get(parts.footnotesPart)
+          ? { sourceLocation: pkg.xmlRoots.get(parts.footnotesPart) }
+          : {}),
       });
     }
+  } else if (
+    target.hasFootnotes &&
+    parts.footnotesPart &&
+    footnotesDoc &&
+    xmlPartHoldsNotes(footnotesDoc, styleIndex.mayParagraphDraw)
+  ) {
+    diagnostics.push({
+      action: 'dropped',
+      code: 'unsupported-content',
+      feature: 'footnote',
+      impact: 'lossy',
+      message: 'DOCX footnote content is not mapped into the main document.',
+      part: parts.footnotesPart,
+      severity: 'warning',
+      ...(pkg.xmlRoots.get(parts.footnotesPart)
+        ? { sourceLocation: pkg.xmlRoots.get(parts.footnotesPart) }
+        : {}),
+    });
   }
 
   for (const [feature, { count, message }] of droppedMain) {

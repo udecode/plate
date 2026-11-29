@@ -427,11 +427,13 @@ export class WordStyles {
     bodyFont,
     bodyFontSizeHalfPt,
     bodyLineHeight,
+    includeFootnoteStyles = false,
     lang = DEFAULT_LANG,
   }: Readonly<{
     bodyFont: string;
     bodyFontSizeHalfPt: number;
     bodyLineHeight?: number;
+    includeFootnoteStyles?: boolean;
     lang?: string;
   }>): string {
     const headingNodes = ([1, 2, 3, 4, 5, 6] as const).map((level) => {
@@ -544,6 +546,34 @@ export class WordStyles {
         })
     );
 
+    const footnoteStyles: XmlChild[] = includeFootnoteStyles
+      ? [
+          el(
+            'w:style',
+            { 'w:styleId': 'FootnoteReference', 'w:type': 'character' },
+            [
+              el('w:name', { 'w:val': 'footnote reference' }),
+              el('w:basedOn', { 'w:val': 'DefaultParagraphFont' }),
+              el('w:rPr', undefined, [
+                el('w:vertAlign', { 'w:val': 'superscript' }),
+              ]),
+            ]
+          ),
+          el(
+            'w:style',
+            { 'w:styleId': 'FootnoteText', 'w:type': 'paragraph' },
+            [
+              el('w:name', { 'w:val': 'footnote text' }),
+              el('w:basedOn', { 'w:val': 'Normal' }),
+              el('w:rPr', undefined, [
+                el('w:sz', { 'w:val': '20' }),
+                el('w:szCs', { 'w:val': '20' }),
+              ]),
+            ]
+          ),
+        ]
+      : [];
+
     const derivedNodes = [...this.derived.values()].map(characterStyleXml);
 
     return xmlDocument(
@@ -588,6 +618,7 @@ export class WordStyles {
           ]),
         ]),
         hyperlinkStyle,
+        ...footnoteStyles,
         ...headingNodes,
         quoteStyle,
         ...semanticNodes,

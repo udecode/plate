@@ -459,6 +459,7 @@ type ActiveFieldFrame = {
 
 type FieldState = {
   stack: ActiveFieldFrame[];
+  stripSpaceAfterFootnoteRef?: boolean;
 };
 
 const sameRevisions = (
@@ -665,6 +666,13 @@ export const readWordStory = (
     let runText = '';
     const flushRunText = () => {
       if (!runText) return;
+      if (fieldState.stripSpaceAfterFootnoteRef) {
+        fieldState.stripSpaceAfterFootnoteRef = false;
+        if (runText.startsWith(' ') || runText.startsWith('\t')) {
+          runText = runText.slice(1);
+          if (!runText) return;
+        }
+      }
       if (resolved.hidden) {
         sawHiddenText = true;
       } else {
@@ -801,6 +809,11 @@ export const readWordStory = (
         const id = wordAttr(child, 'id');
 
         if (id) referencedComments.add(id);
+        continue;
+      }
+      if (isWordElement(child, 'footnoteRef')) {
+        flushRunText();
+        fieldState.stripSpaceAfterFootnoteRef = true;
         continue;
       }
       if (isWordElement(child, 'footnoteReference')) {

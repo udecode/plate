@@ -26,6 +26,7 @@ import type {
   CompiledBlock,
   CompiledComment,
   CompiledDocxDocument,
+  CompiledFootnote,
   CompiledInline,
   CompiledParagraph,
   CompiledTable,
@@ -70,6 +71,8 @@ const NS = {
     'http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable',
   footers:
     'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer',
+  footnotes:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes',
   hyperlinks:
     'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
   images:
@@ -561,7 +564,7 @@ type FontEntry = Readonly<{
   genericFontName: string;
 }>;
 
-type StoryRelTarget = 'comments' | 'document';
+type StoryRelTarget = 'comments' | 'document' | 'footnotes';
 
 type ScopeContext = Readonly<{
   align?: DocxParagraphStyle['align'];
@@ -570,7 +573,7 @@ type ScopeContext = Readonly<{
   lineHeight?: number;
   maximumWidth: number;
   outsideListWidth?: number;
-  paragraphStyle?: CompiledParagraph['style'];
+  paragraphStyle?: CompiledParagraph['style'] | 'FootnoteText';
   relTarget: StoryRelTarget;
   runLook?: DocxRunStyle;
 }>;
@@ -923,6 +926,8 @@ export const buildOoxmlDocx = async (
   let nextDocRelId = 7;
   const commentRels: RelationshipEntry[] = [];
   let nextCommentRelId = 1;
+  const footnoteRels: RelationshipEntry[] = [];
+  let nextFootnoteRelId = 1;
 
   const addRel = (
     relTarget: StoryRelTarget,
@@ -935,6 +940,14 @@ export const buildOoxmlDocx = async (
 
       nextCommentRelId += 1;
       commentRels.push({ id, target, targetMode, type });
+
+      return id;
+    }
+    if (relTarget === 'footnotes') {
+      const id = `rId${nextFootnoteRelId}`;
+
+      nextFootnoteRelId += 1;
+      footnoteRels.push({ id, target, targetMode, type });
 
       return id;
     }
@@ -1361,6 +1374,17 @@ export const buildOoxmlDocx = async (
           }
           break;
         }
+        case 'footnoteReference': {
+          const refRun = el('w:r', undefined, [
+            el('w:rPr', undefined, [
+              el('w:rStyle', { 'w:val': 'FootnoteReference' }),
+            ]),
+            el('w:footnoteReference', { 'w:id': inline.id }),
+          ]);
+
+          out.push(wrapReviewRun(refRun, inline.reviewRun));
+          break;
+        }
         case 'commentRangeStart': {
           out.push(el('w:commentRangeStart', { 'w:id': inline.id }));
           break;
@@ -1422,7 +1446,8 @@ export const buildOoxmlDocx = async (
     listPlacement?: Readonly<{ level: number; numberingId: number }>,
     extraReviewStarts?: readonly string[],
     extraReviewEnds?: readonly string[],
-    commentParaId?: string
+    commentParaId?: string,
+    leadingRuns?: readonly XmlRaw[]
   ): XmlRaw => {
     const isTaskChecked =
       block.isCheckedTaskContinuation === true ||
@@ -1621,6 +1646,7 @@ export const buildOoxmlDocx = async (
             'w:name': headingBookmark.name,
           })
         : null,
+      ...(leadingRuns ?? []),
       ...buildInlinesXml(
         block.children,
         runScope,
@@ -2753,10 +2779,120 @@ export const buildOoxmlDocx = async (
     }
   }
 
+  let footnotesXml: string | undefined;
+
+  if (compiled.footnotes.length > 0) {
+    const footnoteScope: ScopeContext = {
+      inQuote: false,
+      maximumWidth: availableDocumentSpace,
+      paragraphStyle: 'FootnoteText',
+      relTarget: 'footnotes',
+    };
+    const footnoteRefRun = el('w:r', undefined, [
+      el('w:rPr', undefined, [
+        el('w:rStyle', { 'w:val': 'FootnoteReference' }),
+      ]),
+      el('w:footnoteRef'),
+    ]);
+    const footnoteNodes: XmlRaw[] = [
+      el('w:footnote', { 'w:id': '-1', 'w:type': 'separator' }, [
+        el('w:p', undefined, [
+          el('w:pPr', undefined, [
+            el('w:spacing', {
+              'w:after': '0',
+              'w:line': '240',
+              'w:lineRule': 'auto',
+            }),
+          ]),
+          el('w:r', undefined, [el('w:separator')]),
+        ]),
+      ]),
+      el('w:footnote', { 'w:id': '0', 'w:type': 'continuationSeparator' }, [
+        el('w:p', undefined, [
+          el('w:pPr', undefined, [
+            el('w:spacing', {
+              'w:after': '0',
+              'w:line': '240',
+              'w:lineRule': 'auto',
+            }),
+          ]),
+          el('w:r', undefined, [el('w:continuationSeparator')]),
+        ]),
+      ]),
+      ...compiled.footnotes.map((item: CompiledFootnote) => {
+        const [first, ...rest] = item.blocks;
+        let blocks: XmlRaw[];
+
+        if (first?.kind === 'paragraph' && !first.listItem) {
+          const leading =
+            first.children.length > 0
+              ? [
+                  footnoteRefRun,
+                  el('w:r', undefined, [
+                    el('w:t', { 'xml:space': 'preserve' }, ' '),
+                  ]),
+                ]
+              : [footnoteRefRun];
+
+          blocks = [
+            buildParagraphXml(
+              first,
+              footnoteScope,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              leading
+            ),
+            ...buildBlocksXml(rest, footnoteScope),
+          ];
+        } else {
+          blocks = [
+            el('w:p', undefined, [
+              el('w:pPr', undefined, [
+                el('w:pStyle', { 'w:val': 'FootnoteText' }),
+              ]),
+              footnoteRefRun,
+            ]),
+            ...buildBlocksXml(item.blocks, footnoteScope),
+          ];
+        }
+
+        return el('w:footnote', { 'w:id': item.id }, blocks);
+      }),
+    ];
+
+    footnotesXml = xmlDocument(
+      el(
+        'w:footnotes',
+        {
+          'xmlns:a': NS.a,
+          'xmlns:m': NS.m,
+          'xmlns:pic': NS.pic,
+          'xmlns:r': NS.r,
+          'xmlns:w': NS.w,
+          'xmlns:wp': NS.wp,
+        },
+        footnoteNodes
+      )
+    );
+    documentRels.push({
+      id: 'rIdFootnotes',
+      target: 'footnotes.xml',
+      type: NS.footnotes,
+    });
+    extraOverrides.push({
+      contentType:
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml',
+      partName: '/word/footnotes.xml',
+    });
+  }
+
   const stylesXml = wordStyles.buildStylesXml({
     bodyFont,
     bodyFontSizeHalfPt,
     bodyLineHeight: styles?.body?.lineHeight,
+    includeFootnoteStyles: compiled.footnotes.length > 0,
     lang: DEFAULT_LANG,
   });
   const numberingXml = numbering.toXml();
@@ -2944,6 +3080,15 @@ export const buildOoxmlDocx = async (
 
   if (footerXml) {
     zip.file(`word/${FOOTER_FILE_NAME}.xml`, footerXml);
+  }
+  if (footnotesXml) {
+    zip.file('word/footnotes.xml', footnotesXml);
+    if (footnoteRels.length > 0) {
+      zip.file(
+        'word/_rels/footnotes.xml.rels',
+        buildRelationshipsXml(footnoteRels)
+      );
+    }
   }
   if (commentsXml) {
     zip.file('word/comments.xml', commentsXml);

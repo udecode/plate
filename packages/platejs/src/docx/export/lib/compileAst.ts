@@ -117,6 +117,12 @@ export type CompiledInline =
     }>
   | Readonly<{
       id: number;
+      kind: 'footnoteReference';
+      ref: string;
+      reviewRun?: ReviewRun;
+    }>
+  | Readonly<{
+      id: number;
       kind: 'commentRangeStart';
     }>
   | Readonly<{
@@ -245,10 +251,17 @@ export type CompiledComment = Readonly<{
   paragraphId: string;
 }>;
 
+export type CompiledFootnote = Readonly<{
+  blocks: readonly CompiledBlock[];
+  id: number;
+  ref: string;
+}>;
+
 export type CompiledDocxDocument = Readonly<{
   blocks: readonly CompiledBlock[];
   comments: readonly CompiledComment[];
   diagnostics: readonly DocxDiagnostic[];
+  footnotes: readonly CompiledFootnote[];
   renderedRoots: ReadonlySet<string>;
   reviewBindings: readonly PreparedDocxReviewBinding[];
   reviewRecords: EditorDocumentRecords | undefined;
@@ -296,6 +309,12 @@ type PendingInline =
       reviewRun?: ReviewRun;
       url: string;
       widthPx?: number;
+    }
+  | {
+      id?: number;
+      kind: 'footnoteReference';
+      ref: string;
+      reviewRun?: ReviewRun;
     }
   | {
       id: number;
@@ -389,6 +408,11 @@ type PendingBlock =
   | (PendingBlockBase & {
       children: PendingBlock[];
       kind: 'blockquote';
+    })
+  | (PendingBlockBase & {
+      children: PendingBlock[];
+      kind: 'footnoteDefinition';
+      ref: string;
     });
 
 type FragmentPayload =
@@ -935,7 +959,8 @@ const attachReviewRunToInlines = (
       inline.kind === 'text' ||
       inline.kind === 'inlineEquation' ||
       inline.kind === 'lineBreak' ||
-      inline.kind === 'inlineImage'
+      inline.kind === 'inlineImage' ||
+      inline.kind === 'footnoteReference'
     ) {
       return inline.reviewRun ? inline : { ...inline, reviewRun };
     }
@@ -1491,9 +1516,8 @@ const compileStorySync = (
         }
         case 'footnoteReference': {
           out.push({
-            kind: 'text',
-            marks: mergeMarks(inheritedMarks, { script: 'sup' }),
-            text: `[${inline.ref}]`,
+            kind: 'footnoteReference',
+            ref: inline.ref,
           });
           break;
         }
@@ -1731,7 +1755,12 @@ const compileStorySync = (
           const children = lowerBlocks(block.children, blockRoots, defaultRoot);
 
           for (const r of blockRoots) rootsUsed.add(r);
-          out.push(...children);
+          out.push({
+            children,
+            kind: 'footnoteDefinition',
+            ref: block.ref,
+            roots: blockRoots,
+          });
           break;
         }
       }
@@ -2437,7 +2466,8 @@ const compileStorySync = (
             (inline.kind === 'text' ||
               inline.kind === 'inlineEquation' ||
               inline.kind === 'lineBreak' ||
-              inline.kind === 'inlineImage') &&
+              inline.kind === 'inlineImage' ||
+              inline.kind === 'footnoteReference') &&
             inline.reviewRun
           ) {
             emittedReviewRuns.add(inline.reviewRun);
@@ -2507,6 +2537,8 @@ const compileStorySync = (
         recordInlines(block.caption);
       } else if (block.kind === 'blockquote') {
         collectEmitted(block.children, activeMain, mergedRoots);
+      } else if (block.kind === 'footnoteDefinition') {
+        collectEmitted(block.children, undefined, mergedRoots);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
           for (const cell of row.cells) {
@@ -2985,6 +3017,24 @@ const resolveInlinesAsync = async (
         out.push(...splitNewlinesInText(inline));
         break;
       }
+      case 'footnoteReference': {
+        if (inline.id !== undefined) {
+          out.push({
+            id: inline.id,
+            kind: 'footnoteReference',
+            ref: inline.ref,
+            ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+          });
+        } else {
+          out.push({
+            kind: 'text',
+            marks: { script: 'sup' },
+            ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+            text: `[${inline.ref}]`,
+          });
+        }
+        break;
+      }
       case 'lineBreak': {
         out.push({
           kind: 'lineBreak',
@@ -3145,6 +3195,22 @@ const resolveBlocksAsync = async (
         out.push({ ...common, children, kind: 'blockquote' });
         break;
       }
+      case 'footnoteDefinition': {
+        const children = await resolveBlocksAsync(
+          block.children,
+          options,
+          diagnostics
+        );
+
+        out.push(
+          {
+            children: [{ kind: 'text', text: block.ref }],
+            kind: 'paragraph',
+          },
+          ...children
+        );
+        break;
+      }
       case 'blockEquation': {
         const { omml } = await renderLatexToOmml(block.latex, 'block');
 
@@ -3294,6 +3360,149 @@ const resolveBlocksAsync = async (
   return out;
 };
 
+type PendingFootnote = Readonly<{
+  blocks: readonly PendingBlock[];
+  id: number;
+  ref: string;
+}>;
+
+const POSITIVE_INT_REF_RE = /^[1-9]\d*$/;
+
+const extractMainStoryFootnotes = (
+  blocks: readonly PendingBlock[]
+): Readonly<{
+  blocks: PendingBlock[];
+  footnotes: readonly PendingFootnote[];
+}> => {
+  const defByRef = new Map<
+    string,
+    Extract<PendingBlock, { kind: 'footnoteDefinition' }>
+  >();
+
+  const collectDefinitions = (items: readonly PendingBlock[]) => {
+    for (const block of items) {
+      if (block.kind === 'footnoteDefinition') {
+        if (block.ref && !defByRef.has(block.ref)) {
+          defByRef.set(block.ref, block);
+        }
+      } else if (block.kind === 'blockquote') {
+        collectDefinitions(block.children);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            collectDefinitions(cell.children);
+          }
+        }
+      }
+    }
+  };
+
+  collectDefinitions(blocks);
+  if (defByRef.size === 0) {
+    return { blocks: [...blocks], footnotes: [] };
+  }
+
+  const usedIds = new Set<number>();
+  const referencedDefs = new Set<
+    Extract<PendingBlock, { kind: 'footnoteDefinition' }>
+  >();
+  const footnotes: PendingFootnote[] = [];
+
+  const allocateId = (ref: string): number => {
+    if (POSITIVE_INT_REF_RE.test(ref)) {
+      const parsed = Number.parseInt(ref, 10);
+
+      if (Number.isSafeInteger(parsed) && parsed > 0 && !usedIds.has(parsed)) {
+        usedIds.add(parsed);
+
+        return parsed;
+      }
+    }
+    let candidate = 1;
+
+    while (usedIds.has(candidate)) candidate += 1;
+    usedIds.add(candidate);
+
+    return candidate;
+  };
+
+  const bindInlines = (inlines: PendingInline[]) => {
+    for (const inline of inlines) {
+      if (inline.kind === 'footnoteReference') {
+        const def = defByRef.get(inline.ref);
+
+        if (def) {
+          const id = allocateId(inline.ref);
+
+          inline.id = id;
+          referencedDefs.add(def);
+          footnotes.push({ blocks: def.children, id, ref: inline.ref });
+        }
+      } else if (inline.kind === 'link') {
+        bindInlines(inline.children);
+      }
+    }
+  };
+
+  const bindBlocks = (items: readonly PendingBlock[]): PendingBlock[] => {
+    const out: PendingBlock[] = [];
+
+    for (const block of items) {
+      if (block.kind === 'footnoteDefinition') {
+        out.push(block);
+        continue;
+      }
+      if (block.kind === 'paragraph') {
+        bindInlines(block.children);
+      } else if (block.kind === 'blockImage' && block.caption) {
+        bindInlines(block.caption);
+      } else if (block.kind === 'blockquote') {
+        block.children = bindBlocks(block.children);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            cell.children = bindBlocks(cell.children);
+          }
+        }
+      }
+      out.push(block);
+    }
+
+    return out;
+  };
+
+  const pruneReferencedDefs = (
+    items: readonly PendingBlock[]
+  ): PendingBlock[] => {
+    const out: PendingBlock[] = [];
+
+    for (const block of items) {
+      if (block.kind === 'footnoteDefinition') {
+        if (referencedDefs.has(block)) continue;
+        out.push(block);
+        continue;
+      }
+      if (block.kind === 'blockquote') {
+        block.children = pruneReferencedDefs(block.children);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            cell.children = pruneReferencedDefs(cell.children);
+          }
+        }
+      }
+      out.push(block);
+    }
+
+    return out;
+  };
+
+  const bound = bindBlocks(blocks);
+  const pruned = pruneReferencedDefs(bound);
+
+  return { blocks: pruned, footnotes };
+};
+
 /**
  * Compile one captured editor document and its comment bodies synchronously
  * through plugin `formats.docx` encoders, then resolve async resources
@@ -3339,6 +3548,7 @@ export const compileDocxDocument = async (
     mainStory.mainBlockRecords,
     diagnostics
   );
+  const extractedFootnotes = extractMainStoryFootnotes(mainStory.blocks);
 
   const pendingCommentStories = anchoredComments.map((entry) => ({
     ...entry,
@@ -3357,10 +3567,26 @@ export const compileDocxDocument = async (
 
   const resolveOptions = { allowRemoteImages, signal };
   const resolvedBlocks = await resolveBlocksAsync(
-    mainStory.blocks,
+    extractedFootnotes.blocks,
     resolveOptions,
     diagnostics
   );
+  const resolvedFootnotes: CompiledFootnote[] = [];
+
+  for (const entry of extractedFootnotes.footnotes) {
+    const blocks = await resolveBlocksAsync(
+      entry.blocks,
+      resolveOptions,
+      diagnostics
+    );
+
+    resolvedFootnotes.push({
+      blocks:
+        blocks.length > 0 ? blocks : [{ children: [], kind: 'paragraph' }],
+      id: entry.id,
+      ref: entry.ref,
+    });
+  }
   const resolvedComments: CompiledComment[] = [];
 
   for (const entry of pendingCommentStories) {
@@ -3385,6 +3611,7 @@ export const compileDocxDocument = async (
     blocks: resolvedBlocks,
     comments: resolvedComments,
     diagnostics,
+    footnotes: resolvedFootnotes,
     renderedRoots: mainStory.renderedRoots,
     reviewBindings,
     reviewRecords: review?.stored.records,

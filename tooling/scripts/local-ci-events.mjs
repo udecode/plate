@@ -642,6 +642,7 @@ const STEP_AREAS = {
   'cli-test': ['packages/cli'],
   'delete-paste-ranges': ['packages/plitejs'],
   'docx-import-report': ['packages/platejs'],
+  'docx-round-trip': ['packages/platejs'],
   'markdown-round-trip': ['packages/platejs'],
   'plite-browser': ['apps/plite', 'packages/plitejs'],
   'plite-docs': ['docs/plite', 'packages/plitejs'],
