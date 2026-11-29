@@ -16,6 +16,7 @@ const HISTORY_TAGS = [
 const HISTORY_TAG_SET = new Set<EditorUpdateTag>(HISTORY_TAGS);
 
 const AUTO_HISTORY_BREAK_UPDATES = new WeakSet<object>();
+const ISOLATED_HISTORY_UPDATES = new WeakSet<object>();
 
 export const markUpdateBreaksAutomaticHistory = (
   updateId: object | null
@@ -26,6 +27,13 @@ export const markUpdateBreaksAutomaticHistory = (
 export const updateBreaksAutomaticHistory = (
   updateId: object | null
 ): boolean => updateId !== null && AUTO_HISTORY_BREAK_UPDATES.has(updateId);
+
+export const markUpdateIsolatesHistory = (updateId: object | null): void => {
+  if (updateId) ISOLATED_HISTORY_UPDATES.add(updateId);
+};
+
+export const updateIsolatesHistory = (updateId: object | null): boolean =>
+  updateId !== null && ISOLATED_HISTORY_UPDATES.has(updateId);
 
 const historyPolicyTags = {
   isolate: 'history-isolate',

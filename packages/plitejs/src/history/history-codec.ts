@@ -60,7 +60,6 @@ import {
   encodeEditorSelection,
 } from '../core/selection-protocol';
 import { isBoundToSharedRoom } from '../core/shared-room';
-import { createEditorEffect } from '../core/transaction-values';
 import { decodeEditorEffect, encodeEditorEffect } from '../core/value-codec';
 import type { AnyEditor } from '../interfaces/editor';
 import type { SchemaRecordSet } from '../interfaces/schema';
@@ -281,9 +280,10 @@ const describeSchema = (identity: EditorSchemaIdentity) =>
 
 const assertSchemaIdentity = (
   editor: AnyEditor,
-  persisted: EditorSchemaIdentity
+  persisted: EditorSchemaIdentity,
+  expected: EditorSchemaIdentity = editor.read.schema.identity()
 ) => {
-  const current = editor.read.schema.identity();
+  const current = expected;
 
   if (areEditorSchemaIdentitiesEqual(current, persisted)) return;
 
@@ -509,7 +509,9 @@ const remintRestoredBatch = <V extends Value>(
   );
 
   withHistoryFacts(next, historyFactsOf(batch));
-  withHistoryStepId(next, historyBatchStepId(batch));
+  const step = historyStepOf(batch);
+
+  if (step) withHistoryStep(next, step);
   const fallback = historyFallbackOf(batch);
 
   if (fallback !== undefined) withHistoryFallback(next, fallback);
@@ -519,16 +521,20 @@ const remintRestoredBatch = <V extends Value>(
 
 const bindHistoryBatch = <V extends Value>(
   batch: Batch<V>,
-  base: EditorDocumentValue
+  base: EditorDocumentValue,
+  rebind = false
 ): Batch<V> => {
   const prevUnsettle = historyUnsettleOf(batch);
   const prevRest = historyRestOf(batch);
-  const change = bindV4DocumentChange(batch.change, base);
+  const bindOptions = rebind ? { rebind: true } : undefined;
+  const change = bindV4DocumentChange(batch.change, base, bindOptions);
   const unsettle = prevUnsettle
-    ? bindV4DocumentChange(prevUnsettle, base)
+    ? bindV4DocumentChange(prevUnsettle, base, bindOptions)
     : undefined;
   const restBase = unsettle ? unsettle.apply(base) : base;
-  const rest = prevRest ? bindV4DocumentChange(prevRest, restBase) : undefined;
+  const rest = prevRest
+    ? bindV4DocumentChange(prevRest, restBase, bindOptions)
+    : undefined;
 
   if (
     change === batch.change &&
@@ -552,11 +558,11 @@ const bindHistoryBatch = <V extends Value>(
     historyCarriedOf(batch)
   );
   const facts = historyFactsOf(batch);
-  const stepId = historyBatchStepId(batch);
+  const step = historyStepOf(batch);
   const fallback = historyFallbackOf(batch);
 
   withHistoryFacts(rebound, facts);
-  withHistoryStepId(rebound, stepId);
+  if (step) withHistoryStep(rebound, step);
   if (fallback !== undefined) withHistoryFallback(rebound, fallback);
 
   return rebound;
@@ -567,7 +573,8 @@ const checkBatch = <V extends Value>(
   batch: Batch<V>,
   direction: 'redo' | 'undo',
   document: EditorDocumentValue,
-  recordPrograms: boolean
+  recordPrograms: boolean,
+  rebind = false
 ): Readonly<{ after: EditorDocumentValue; batch: Batch<V> }> => {
   let value = document;
   const selectionAtBase =
@@ -587,7 +594,7 @@ const checkBatch = <V extends Value>(
     selectionAtBaseRoot ?? 'main'
   );
 
-  const bound = bindHistoryBatch(batch, value);
+  const bound = bindHistoryBatch(batch, value, rebind);
   const boundUnsettle = historyUnsettleOf(bound);
   const boundRest = historyRestOf(bound);
 
@@ -805,7 +812,8 @@ const validateBatches = <V extends Value>(
   recordPrograms: boolean,
   fallbacks: Map<Batch<V>, Batch<V>>,
   sets: RecordSets | null = null,
-  bases?: Map<Batch<V>, EditorDocumentValue>
+  bases?: Map<Batch<V>, EditorDocumentValue>,
+  rebind = false
 ) => {
   let value = document;
   let keptFrom = 0;
@@ -822,7 +830,14 @@ const validateBatches = <V extends Value>(
   for (const [at, batch] of batches.toReversed().entries()) {
     const index = batches.length - 1 - at;
     const fallback = direction === 'redo' ? historyFallbackOf(batch) : null;
-    const checked = checkBatch(editor, batch, direction, value, recordPrograms);
+    const checked = checkBatch(
+      editor,
+      batch,
+      direction,
+      value,
+      recordPrograms,
+      rebind
+    );
 
     bases?.set(batch, value);
     bases?.set(checked.batch, value);
@@ -834,7 +849,8 @@ const validateBatches = <V extends Value>(
           fallback,
           direction,
           value,
-          recordPrograms
+          recordPrograms,
+          rebind
         );
 
         if (!breaks(landed.batch, value, landed.after)) {
@@ -862,7 +878,8 @@ const validateHistory = <V extends Value>(
   validateAgainst: EditorDocumentValue | false = editor.read.value(),
   recordPrograms = false,
   fallbacks = new Map<Batch<V>, Batch<V>>(),
-  sets: RecordSets | null = null
+  sets: RecordSets | null = null,
+  rebind = false
 ) => {
   const bases = new Map<Batch<V>, EditorDocumentValue>();
 
@@ -910,7 +927,8 @@ const validateHistory = <V extends Value>(
       recordPrograms,
       fallbacks,
       sets,
-      bases
+      bases,
+      rebind
     );
 
   return {
@@ -1136,7 +1154,6 @@ const normalizeRestoredBatch = <V extends Value>(
     throw new Error('Invalid history batch.');
   }
 
-  let effectsChanged = false;
   const effects = batch.effects.map((effect) => {
     const registration = effectTypes.get(effect.type.key);
 
@@ -1147,12 +1164,13 @@ const normalizeRestoredBatch = <V extends Value>(
     }
 
     if (registration.type === effect.type) return effect;
+    if (!effect.type.persist || !registration.type.persist) {
+      throw new Error(
+        `Editor effect "${effect.type.key}" does not define persistence.`
+      );
+    }
 
-    effectsChanged = true;
-
-    return effect.type.persist && registration.type.persist
-      ? decodeEditorEffect(registration.type, encodeEditorEffect(effect))
-      : createEditorEffect(registration.type, effect.value);
+    return decodeEditorEffect(registration.type, encodeEditorEffect(effect));
   });
 
   const change = withoutRetainedRecordSets(batch.change, recordSets);
@@ -1168,31 +1186,23 @@ const normalizeRestoredBatch = <V extends Value>(
     ? normalizeRestoredBatch(fallback, effectTypes, recordSets, direction, true)
     : null;
 
-  const needsCopy =
-    effectsChanged ||
-    change !== batch.change ||
-    unsettle !== prevUnsettle ||
-    rest !== prevRest ||
-    !Object.isFrozen(batch);
-
-  const next: Batch<V> = needsCopy
-    ? freezeHistoryBatch({
-        change,
-        effects,
-        selectionAfter: batch.selectionAfter,
-        ...(batch.selectionAfterRoot
-          ? { selectionAfterRoot: batch.selectionAfterRoot }
-          : {}),
-        selectionBefore: batch.selectionBefore,
-        ...(batch.selectionBeforeRoot
-          ? { selectionBeforeRoot: batch.selectionBeforeRoot }
-          : {}),
-      })
-    : batch;
+  const next: Batch<V> = freezeHistoryBatch({
+    change,
+    effects,
+    selectionAfter: batch.selectionAfter,
+    ...(batch.selectionAfterRoot
+      ? { selectionAfterRoot: batch.selectionAfterRoot }
+      : {}),
+    selectionBefore: batch.selectionBefore,
+    ...(batch.selectionBeforeRoot
+      ? { selectionBeforeRoot: batch.selectionBeforeRoot }
+      : {}),
+  });
 
   const step = historyStepOf(batch);
+  const stepId = step ? knownHistoryStepId(step) : undefined;
 
-  if (step) withHistoryStep(next, step);
+  if (stepId !== undefined) withHistoryStepId(next, stepId);
   const facts = historyFactsOf(batch);
 
   if (facts) withHistoryFacts(next, facts);
@@ -1211,12 +1221,13 @@ const normalizeRestoredBatch = <V extends Value>(
 export const normalizeRestoredHistory = <V extends Value>(
   editor: Editor<V>,
   value: Pick<History<V>, 'redos' | 'schema' | 'undos'>,
-  validateAgainst: EditorDocumentValue
+  validateAgainst: EditorDocumentValue,
+  expectedSchema?: EditorSchemaIdentity
 ): History<V> => {
   const history = withoutFrozenRedos(value);
   const schema = copyHistorySchemaIdentity(history.schema);
 
-  assertSchemaIdentity(editor, schema);
+  assertSchemaIdentity(editor, schema, expectedSchema);
 
   const persistent = (batches: ReadonlyArray<Batch<V>>) =>
     batches.filter((batch) =>
@@ -1226,6 +1237,7 @@ export const normalizeRestoredHistory = <V extends Value>(
   const { effectTypes } = getInternalPluginRegistry(editor);
   const { recordSets } = getCompiledEditorSchema(editor);
   const seenIds = new Set<string>();
+  const seenSteps = new Set<object>();
 
   const normalizeStack = (
     batches: ReadonlyArray<Batch<V>>,
@@ -1233,6 +1245,14 @@ export const normalizeRestoredHistory = <V extends Value>(
   ) =>
     persistent(batches).flatMap((raw) => {
       const step = historyStepOf(raw);
+
+      if (step) {
+        if (seenSteps.has(step)) {
+          throw new Error('Invalid history: two steps share one id.');
+        }
+        seenSteps.add(step);
+      }
+
       const id = step ? knownHistoryStepId(step) : undefined;
 
       if (id !== undefined) {
@@ -1268,7 +1288,8 @@ export const normalizeRestoredHistory = <V extends Value>(
       validateAgainst,
       true,
       undefined,
-      recordSets
+      recordSets,
+      true
     );
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);

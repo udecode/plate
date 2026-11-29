@@ -933,14 +933,19 @@ export const createRegisterDocumentChange = (
 export const bindV4DocumentChange = (
   change: DocumentChange,
   base: JsonEditorValue,
-  options?: Readonly<{ lookup?: ValueIdLookup }>
+  options?: Readonly<{ lookup?: ValueIdLookup; rebind?: boolean }>
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
+  const previousAfter =
+    state.projection !== null && options?.rebind ? change.apply(base) : null;
+  const steps = options?.rebind ? getV4Steps(change) : state.steps;
 
-  if (state.projection !== null) return change;
+  if (state.projection !== null && (!options?.rebind || steps === null)) {
+    return change;
+  }
 
-  const steps = state.steps ?? [];
-  const lowered = lowerV4Steps(steps, base, change, options);
+  const resolvedSteps = steps ?? [];
+  const lowered = lowerV4Steps(resolvedSteps, base, change, options);
   const bound = createInternalDocumentChange(lowered.roots, {
     classifications: lowered.classifications,
     createRoots: lowered.createRoots,
@@ -949,10 +954,10 @@ export const bindV4DocumentChange = (
   });
   const boundState = requireDocumentChangeState(bound);
 
-  boundState.steps = steps;
+  boundState.steps = resolvedSteps;
   boundState.authoritative = true;
 
-  const registerSteps = steps.filter(
+  const registerSteps = resolvedSteps.filter(
     (step): step is V4RegisterStep => step.op === 'set_register'
   );
 
@@ -964,6 +969,10 @@ export const bindV4DocumentChange = (
 
   if (stepFirstAt) {
     withInternalDocumentChangeStepFirstAt(bound, stepFirstAt);
+  }
+
+  if (previousAfter !== null && !jsonEqual(previousAfter, bound.apply(base))) {
+    throw new Error('V4 change targets do not match the committed document.');
   }
 
   return bound;

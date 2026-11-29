@@ -94,6 +94,7 @@ import {
   documentReplacement,
   emitAnyEditorEffect,
   getActiveEditorUpdateId,
+  getActiveEditorUpdateIds,
   getCurrentSelectionRoot,
   getEditorDocumentValue,
   getEditorUpdateRoot,
@@ -124,6 +125,7 @@ import {
   type InternalEditorUpdateOptions,
   type SpeculativeUpdate,
   updateBreaksAutomaticHistory,
+  updateIsolatesHistory,
 } from '../core/update-policy';
 import { consumeCommitCarets, restoreHistoryCarets } from '../core/view-carets';
 import { refuseWritePolicy } from '../core/view-presentation';
@@ -1247,6 +1249,9 @@ const createHistoryPlugin = <
       ? keyedHistoryCarets(commitCarets, before, after)
       : null;
 
+    const restoreTokenId = commit.annotations[historyRestore.key] as
+      | number
+      | undefined;
     const schemaChanged = configureHistoryState(
       editor,
       getHistoryMaxDepth(options),
@@ -1254,7 +1259,10 @@ const createHistoryPlugin = <
     );
 
     if (schemaChanged) dropPendingHistoryReplayEntry(editor);
-    if (schemaChanged || runtime.pendingSchemaActivation !== undefined) {
+    if (
+      restoreTokenId === undefined &&
+      (schemaChanged || runtime.pendingSchemaActivation !== undefined)
+    ) {
       runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
@@ -1318,9 +1326,6 @@ const createHistoryPlugin = <
     const replayRequest = commit.annotations[historyReplayRequest.key] as
       | number
       | undefined;
-    const restoreTokenId = commit.annotations[historyRestore.key] as
-      | number
-      | undefined;
     const replayClaimRequest = commit.annotations[historyReplayClaim.key] as
       | number
       | undefined;
@@ -1381,10 +1386,14 @@ const createHistoryPlugin = <
     }
 
     if (restoreTokenId !== undefined) {
-      const updateId = getActiveEditorUpdateId(editor);
-      const restoredHistory = updateId
-        ? runtime.stagedRestores.get(updateId)?.get(restoreTokenId)
-        : undefined;
+      let restoredHistory: History | undefined;
+
+      for (const updateId of getActiveEditorUpdateIds(editor)) {
+        restoredHistory = runtime.stagedRestores
+          .get(updateId)
+          ?.get(restoreTokenId);
+        if (restoredHistory) break;
+      }
 
       if (!restoredHistory) {
         throw new Error('History restore is missing its staged value.');
@@ -1393,7 +1402,7 @@ const createHistoryPlugin = <
       dropPendingHistoryReplayEntry(editor);
       replaceHistoryState(
         editor,
-        normalizeRestoredHistory(editor, restoredHistory, after),
+        normalizeRestoredHistory(editor, restoredHistory, after, schema),
         after
       );
       runtime.lastAutomaticGroupTime = undefined;
@@ -1687,7 +1696,10 @@ const createHistoryPlugin = <
       getEditorCommitRest(commit) !== null;
     // A step that carries a run stands alone too, so the runs stay in the
     // coordinates of the one change they describe.
-    const isolate = commit.tags.includes('history-isolate');
+    const activeUpdateIds = getActiveEditorUpdateIds(editor);
+    const isolate =
+      commit.tags.includes('history-isolate') ||
+      activeUpdateIds.some(updateIsolatesHistory);
     const explicitPush =
       commit.tags.includes('history-push') ||
       settles ||
@@ -1892,7 +1904,7 @@ const createHistoryPlugin = <
       settles ||
       carried !== null ||
       preparedBatch.effects.length > 0 ||
-      updateBreaksAutomaticHistory(getActiveEditorUpdateId(editor))
+      activeUpdateIds.some(updateBreaksAutomaticHistory)
     ) {
       runtime.lastAutomaticGroupTime = undefined;
     } else {

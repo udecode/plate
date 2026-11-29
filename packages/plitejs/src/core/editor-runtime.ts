@@ -154,6 +154,7 @@ export type InternalPluginRuntime<V extends Value = Value> = {
     schemas: SchemaSides;
     stage: () => void;
     validateDocument: (value: EditorDocumentValue) => void;
+    withCandidateRegistry: <TResult>(fn: () => TResult) => TResult;
   }>;
   schema: InternalEditorSchemaApi<V>;
 };

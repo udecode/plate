@@ -1365,10 +1365,11 @@ export class ExternalTextRuntime {
                   ? getNativeTextInputUpdateTags()
                   : []),
                 ...(entry.compositionStarted ? ['composition-start'] : []),
-                ...(entry.historyBoundary ||
-                ['paste', 'cut', 'drop'].includes(input.intent)
+                ...(['paste', 'cut', 'drop'].includes(input.intent)
                   ? ['history-isolate']
-                  : []),
+                  : entry.historyBoundary
+                    ? ['history-push']
+                    : []),
               ],
             },
             (tx) => {

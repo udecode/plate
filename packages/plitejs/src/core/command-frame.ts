@@ -83,6 +83,7 @@ import {
   disposeTransactionSpecContext,
   ensureContextSpecKeyOverlay,
   finalizeWithoutOrphanedRoots,
+  getActiveEditorUpdateId,
   getActiveEditorUpdateTags,
   getCurrentSelection,
   getCurrentSelectionRoot,
@@ -116,7 +117,7 @@ import {
   uniqueTopologyOf,
 } from './snapshot-index';
 import { mapEffect } from './transaction-values';
-import { applyEditorUpdateTag } from './update-policy';
+import { markUpdateIsolatesHistory } from './update-policy';
 import {
   type CarriedCarets,
   carryCarets,
@@ -1693,6 +1694,12 @@ export const runInEditorCommandFrame = (
         outer.changed = true;
       }
       outer.snapshot.afterCommitHandlers.push(...snapshot.afterCommitHandlers);
+      if (snapshot.appliedUpdateIds) {
+        outer.snapshot.appliedUpdateIds ??= new Set();
+        for (const id of snapshot.appliedUpdateIds) {
+          outer.snapshot.appliedUpdateIds.add(id);
+        }
+      }
       if (
         snapshot.groupingIntent !== undefined &&
         (outer.snapshot.textInsertIntentDepth ?? 0) === 0
@@ -1744,7 +1751,7 @@ export const runInEditorCommandFrame = (
       typed: typedAfter,
     });
     if (recorded.historyBoundary) {
-      applyEditorUpdateTag(outer.snapshot.tags, 'history-isolate');
+      markUpdateIsolatesHistory(getActiveEditorUpdateId(editor));
     }
     outer.changed = true;
     if (written) {

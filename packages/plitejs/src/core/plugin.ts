@@ -2615,6 +2615,7 @@ export type PreparedPluginPublication = Readonly<{
   schemas: SchemaSides;
   stage: (beforeActivate?: () => void) => void;
   validateDocument: (value: EditorDocumentValue) => void;
+  withCandidateRegistry: <TResult>(fn: () => TResult) => TResult;
 }>;
 
 export type PreparedEditorSchemaCompilation = Readonly<{
@@ -2699,6 +2700,7 @@ const createNoopPublication = (
     schemaContract: () => createEditorSchemaContract(schema),
     schemas: Object.freeze({ after: schema, before: schema }),
     validateDocument() {},
+    withCandidateRegistry: <TResult>(fn: () => TResult) => fn(),
   });
 };
 
@@ -3230,6 +3232,15 @@ const prepareRecordPublication = <TEditor extends Editor>(
     }),
     validateDocument(value: EditorDocumentValue) {
       validateCandidateDocument(value);
+    },
+    withCandidateRegistry<TResult>(fn: () => TResult): TResult {
+      return phase === 'prepared'
+        ? runWithCandidatePluginRegistry(
+            editor,
+            { configured: candidate, current: mergedCandidate },
+            fn
+          )
+        : fn();
     },
   });
 

@@ -707,6 +707,7 @@ type TransactionSnapshot = {
   builder: ChangeDraft;
   builderValidation?: 'configuration-publication';
   afterCommitHandlers: TransactionAfterCommitHandler[];
+  appliedUpdateIds?: Set<object>;
   annotations: Map<
     string,
     { type: EditorUpdateAnnotation<any>; value: unknown }
@@ -1742,6 +1743,29 @@ export const getActiveEditorUpdateTags = (
 export const getActiveEditorUpdateId = (editor: Editor): object | null =>
   TRANSACTION_SPEC_CONTEXTS.get(getEditorRuntimeOwner(editor))?.[0]?.id ?? null;
 
+/**
+ * Identities of the outermost active update and any prebuilt transaction specs
+ * applied inside it.
+ *
+ * @internal
+ */
+export const getActiveEditorUpdateIds = (editor: Editor): readonly object[] => {
+  const owner = getEditorRuntimeOwner(editor);
+  const outer = TRANSACTION_SPEC_CONTEXTS.get(owner)?.[0];
+
+  if (!outer) return [];
+
+  const applied = outer.snapshot.appliedUpdateIds;
+
+  if (!applied || applied.size === 0) return [outer.id];
+
+  const ids = new Set<object>([outer.id]);
+
+  for (const id of applied) ids.add(id);
+
+  return [...ids];
+};
+
 const closeScopedTransactionAnchors = (snapshot: TransactionSnapshot) => {
   snapshot.token.active = false;
   for (const anchor of snapshot.scopedAnchors) anchor.release();
@@ -1798,6 +1822,7 @@ const TRANSACTION_SPEC_BASE = new WeakMap<
     editor: Editor;
     groupingIntent?: HistoryGroupingIntent | null;
     revision: number;
+    updateIds?: readonly object[];
     viewDocument?: EditorDocumentValue;
   }>
 >();
@@ -12640,6 +12665,14 @@ const finalizeTransactionSpecContext = (
     tags: Object.freeze([...snapshot.tags]),
   }) as TransactionSpec;
 
+  const originUpdateIds = new Set<object>([context.id]);
+  const outerUpdateId = getActiveEditorUpdateId(editor);
+
+  if (outerUpdateId) originUpdateIds.add(outerUpdateId);
+  if (snapshot.appliedUpdateIds) {
+    for (const id of snapshot.appliedUpdateIds) originUpdateIds.add(id);
+  }
+
   TRANSACTION_SPEC_BASE.set(spec, {
     ...(context.parentId ? { context: context.parentId } : {}),
     draftEpoch: context.baseDraftEpoch,
@@ -12648,6 +12681,7 @@ const finalizeTransactionSpecContext = (
       ? { groupingIntent: snapshot.groupingIntent }
       : {}),
     revision: context.baseRevision,
+    updateIds: Object.freeze([...originUpdateIds]),
     ...(context.baseViewDocument
       ? { viewDocument: context.baseViewDocument }
       : {}),
@@ -12900,6 +12934,11 @@ const applyTransactionSpecContents = <V extends Value>(
     snapshot.afterCommitHandlers.push(...afterCommitHandlers);
   }
 
+  if (specBase?.updateIds && snapshot) {
+    snapshot.appliedUpdateIds ??= new Set();
+    for (const id of specBase.updateIds) snapshot.appliedUpdateIds.add(id);
+  }
+
   if (spec.annotations.length > 0 || spec.tags.length > 0) {
     const tx = getUpdateView(editor);
 
@@ -13046,6 +13085,22 @@ const discardTransactionSpecPrefix = (
 
   if (afterCommitHandlers) {
     TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.set(rebased, afterCommitHandlers);
+  }
+
+  const resultUpdateIds = TRANSACTION_SPEC_BASE.get(result)?.updateIds;
+
+  if (resultUpdateIds?.length) {
+    const rebasedBase = TRANSACTION_SPEC_BASE.get(rebased);
+
+    if (rebasedBase) {
+      const mergedIds = new Set<object>(rebasedBase.updateIds);
+
+      for (const id of resultUpdateIds) mergedIds.add(id);
+      TRANSACTION_SPEC_BASE.set(rebased, {
+        ...rebasedBase,
+        updateIds: Object.freeze([...mergedIds]),
+      });
+    }
   }
 
   return rebased;
@@ -18157,17 +18212,21 @@ export const runEditorTransaction = <R>(
             const transactionGuards = [
               ...(TRANSACTION_GUARDS.get(getEditorRuntimeOwner(editor)) ?? []),
             ];
-            const publications = runEditorTransactionGuards(
-              transactionGuards,
-              beforeValue,
-              afterValue,
-              canonicalChanges,
-              snapshot.effects,
-              change,
-              snapshot.reason === 'replace',
-              pluginSchemaIdentity ?? getEditorSchema(editor).identity(),
-              options.ignoreGuardRefusals === true
-            );
+            const runGuards = () =>
+              runEditorTransactionGuards(
+                transactionGuards,
+                beforeValue,
+                afterValue,
+                canonicalChanges,
+                snapshot.effects,
+                change,
+                snapshot.reason === 'replace',
+                pluginSchemaIdentity ?? getEditorSchema(editor).identity(),
+                options.ignoreGuardRefusals === true
+              );
+            const publications = pluginPublication
+              ? pluginPublication.withCandidateRegistry(runGuards)
+              : runGuards();
             withPluginPublicationRollback(pluginPublication, () =>
               pluginPublication?.commit()
             );
