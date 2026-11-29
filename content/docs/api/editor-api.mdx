@@ -225,7 +225,7 @@ own refusal state or distinguish a refused write from a no-op.
 
 ```typescript
 type EditorUpdatePolicy = Readonly<{
-  history?: "merge" | "new-batch" | "skip";
+  history?: "isolate" | "merge" | "new-batch" | "skip";
   tags?: EditorUpdateTag | readonly EditorUpdateTag[];
 }>;
 ```

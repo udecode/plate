@@ -495,7 +495,12 @@ export const createPluginUpdateProxy = (
       resolveOwner,
     };
 
-    return new Proxy((nextPolicy: unknown) => createScoped(nextPolicy), {
+    const proxyTarget =
+      policy === undefined
+        ? (nextPolicy: unknown) => createScoped(nextPolicy)
+        : {};
+
+    return new Proxy(proxyTarget, {
       get(target, key) {
         if (key === 'toString' || key === 'valueOf') {
           return Reflect.get(target, key);

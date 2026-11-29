@@ -5704,12 +5704,14 @@ export const runEditorTransaction = <R>(
               if (!notificationError) {
                 notificationError = { value: error };
               } else {
-                reportEditorLifecycleError({
-                  cause: error,
-                  editor,
-                  phase: 'after-commit',
-                  pluginName: '$editor',
-                });
+                reportEditorLifecycleError(
+                  Object.freeze({
+                    cause: error,
+                    editor,
+                    phase: 'after-commit',
+                    pluginName: '$editor',
+                  })
+                );
               }
             }
           };
@@ -5833,12 +5835,14 @@ export const runEditorTransaction = <R>(
       return undefined;
     }
     if (drainError) {
-      reportEditorLifecycleError({
-        cause: drainError.value,
-        editor,
-        phase: 'after-commit',
-        pluginName: '$editor',
-      });
+      reportEditorLifecycleError(
+        Object.freeze({
+          cause: drainError.value,
+          editor,
+          phase: 'after-commit',
+          pluginName: '$editor',
+        })
+      );
     }
 
     throw transactionError.value;

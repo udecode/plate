@@ -66,6 +66,7 @@ import type {
   BlockDuplicateOptions,
   NodeDuplicateOptions,
   NodeInsertNodesOptions,
+  NodeMoveNodesOptions,
   NodeUnsetNodesOptions,
 } from '../interfaces/transforms/node';
 import { getDefined } from '../internal/get-defined';
@@ -471,6 +472,21 @@ const assertActiveTransaction = (editor: Editor, token: TransactionToken) => {
   }
 };
 
+const copyOwnDescriptors = (
+  source: object,
+  target: Record<PropertyKey, unknown>
+) => {
+  for (const key of Reflect.ownKeys(source)) {
+    const descriptor = Object.getOwnPropertyDescriptor(source, key);
+
+    if (descriptor) {
+      Object.defineProperty(target, key, descriptor);
+    }
+  }
+
+  return target;
+};
+
 const mergeTransactionGroup = (read: unknown, update: unknown) => {
   if (
     typeof read !== 'object' ||
@@ -481,9 +497,13 @@ const mergeTransactionGroup = (read: unknown, update: unknown) => {
     return { group: update, origin: update };
   }
 
-  const origin = { ...update };
+  const origin = copyOwnDescriptors(update, Object.create(null));
+  const group = copyOwnDescriptors(
+    origin,
+    copyOwnDescriptors(read, Object.create(null))
+  );
 
-  return { group: { ...read, ...origin }, origin };
+  return { group, origin };
 };
 
 const LAZY_UPDATE_GROUP_VIEWS = new WeakSet<object>();
@@ -572,17 +592,38 @@ const guardTransactionValue = (
   const guardMember = (property: PropertyKey, member: unknown) => {
     const known = members.get(property);
     if (known && known[0] === member) return known[1];
-    const updateEntry =
+    let updateMember: unknown;
+
+    if (updateValue === objectValue) {
+      updateMember = member;
+    } else if (
       updateValue !== null &&
       (typeof updateValue === 'object' || typeof updateValue === 'function')
-        ? readOwnDescriptorValue(updateValue, property)
-        : null;
+    ) {
+      const objectDescriptor = Object.getOwnPropertyDescriptor(
+        objectValue,
+        property
+      );
+      const updateDescriptor = Object.getOwnPropertyDescriptor(
+        updateValue,
+        property
+      );
+
+      if (
+        objectDescriptor?.get !== undefined &&
+        updateDescriptor?.get === objectDescriptor.get
+      ) {
+        updateMember = member;
+      } else {
+        updateMember = readOwnDescriptorValue(updateValue, property)?.value;
+      }
+    }
 
     const guardedMember = guardTransactionValue(
       member,
       assertActive,
       cache,
-      updateEntry ? updateEntry.value : undefined,
+      updateMember,
       dispatch && {
         ...dispatch,
         path: [...dispatch.path, property],
@@ -1911,7 +1952,7 @@ export const getUpdateView = <
         }),
       move: (options: { at?: NodeSelection | NodeTarget; to: Path }) =>
         runNodeTargetMutation(options, (resolvedOptions) => {
-          if (resolvedOptions) moveNodes(editor, resolvedOptions);
+          moveNodes(editor, resolvedOptions as NodeMoveNodesOptions);
         }),
       remove: defineSemanticUpdateMethod<
         EditorTransactionNodesApi<V>['remove']

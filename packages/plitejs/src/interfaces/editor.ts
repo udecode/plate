@@ -2165,6 +2165,26 @@ type DirectCallable<T> = T extends (...args: infer TArgs) => infer TResult
         EditorDirectMethods<Omit<T, symbol>>
   : never;
 
+type EditorDirectObjectMethods<T> = [T] extends [
+  TxOnlyMethod<(...args: never[]) => unknown>,
+]
+  ? Readonly<Record<never, never>>
+  : {
+      [
+        K in Exclude<keyof T, symbol> as T[K] extends TxOnlyMethod<
+          (...args: never[]) => unknown
+        >
+          ? never
+          : K
+      ]: T[K] extends EditorGenericMethod<(...args: never[]) => unknown>
+        ? T[K]
+        : T[K] extends (...args: never[]) => unknown
+          ? DirectCallable<T[K]>
+          : T[K] extends object
+            ? EditorDirectMethods<T[K]>
+            : T[K];
+    };
+
 type EditorDirectMethods<T> = [T] extends [
   TxOnlyMethod<(...args: never[]) => unknown>,
 ]
@@ -2173,21 +2193,7 @@ type EditorDirectMethods<T> = [T] extends [
     ? T
     : [T] extends [(...args: never[]) => unknown]
       ? DirectCallable<T>
-      : {
-          [
-            K in keyof T as T[K] extends TxOnlyMethod<
-              (...args: never[]) => unknown
-            >
-              ? never
-              : K
-          ]: T[K] extends EditorGenericMethod<(...args: never[]) => unknown>
-            ? T[K]
-            : T[K] extends (...args: never[]) => unknown
-              ? DirectCallable<T[K]>
-              : T[K] extends object
-                ? EditorDirectMethods<T[K]>
-                : T[K];
-        };
+      : EditorDirectObjectMethods<T>;
 
 /** Structured outcome returned by `editor.update.result(...)`. */
 export type EditorUpdateResult<R = void> =
@@ -2276,8 +2282,8 @@ type DirectPluginUpdateMethods<TGroups> = {
  *
  * @internal
  */
-export type EditorDirectUpdate<TMethods> = EditorDirectMethods<TMethods> &
-  ((policy: EditorUpdatePolicy) => EditorDirectMethods<TMethods>);
+export type EditorDirectUpdate<TMethods> = EditorDirectObjectMethods<TMethods> &
+  ((policy: EditorUpdatePolicy) => EditorDirectObjectMethods<TMethods>);
 
 type EditorAvailableUpdatePolicy<TTxGroups> = Readonly<
   Omit<EditorUpdatePolicy, 'history'> &

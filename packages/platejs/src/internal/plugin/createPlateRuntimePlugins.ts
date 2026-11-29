@@ -103,11 +103,19 @@ const inspectPluginUpdateMethods = (
       );
     }
 
-    Object.entries(group).forEach(([name, value]) => {
-      if (typeof value === 'function' && !isTxOnlyMethod(value)) {
-        names.add(name);
-      }
-    });
+    if (isTxOnlyMethod(group)) {
+      names.clear();
+    } else {
+      Object.entries(group).forEach(([name, value]) => {
+        if (typeof value !== 'function') return;
+
+        if (isTxOnlyMethod(value)) {
+          names.delete(name);
+        } else {
+          names.add(name);
+        }
+      });
+    }
     updateMethods[plugin.name] = Object.freeze([...names]);
   });
 

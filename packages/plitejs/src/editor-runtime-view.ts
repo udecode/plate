@@ -70,6 +70,7 @@ import {
 } from './core/public-root';
 import {
   doesSelectionContain,
+  ensureCoreStateHostsRegistered,
   createEditorViewReadState,
   createEditorViewTransactionState,
   doesSelectionIntersect,
@@ -2179,6 +2180,8 @@ export const createEditorViewRuntime = <
   policyTarget?: ViewPolicyTarget,
   mountedIn?: Editor
 ): EditorView<V, TPlugins> => {
+  ensureCoreStateHostsRegistered();
+  ensureTransactionViewRuntimeHostRegistered();
   const runtimeEditor = getEditorRuntimeOwner(sourceEditor) as Editor<
     V,
     TPlugins
@@ -2917,6 +2920,7 @@ export const buildPluginRootTransaction = (
 
 let transactionViewRuntimeHostRegistered = false;
 
+/** @internal */
 export const ensureTransactionViewRuntimeHostRegistered = (): void => {
   if (transactionViewRuntimeHostRegistered) return;
   transactionViewRuntimeHostRegistered = true;
@@ -2926,3 +2930,5 @@ export const ensureTransactionViewRuntimeHostRegistered = (): void => {
     getViewPresentation,
   });
 };
+
+ensureTransactionViewRuntimeHostRegistered();

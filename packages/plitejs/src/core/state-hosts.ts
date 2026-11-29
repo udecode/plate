@@ -24,9 +24,10 @@ const createHostSlot = <T>(name: string) => {
   };
 };
 
-// Keep host slots in a type-only leaf module so public-state and
-// editor-runtime-view can register every host during circular module
-// evaluation without hitting TDZ in any Layer 1-4 module.
+// Keep host slots in a type-only leaf module so ensureCoreStateHostsRegistered
+// and ensureTransactionViewRuntimeHostRegistered can register every host
+// explicitly even when bundlers honor `"sideEffects": false` and tree-shake
+// barrel re-exports.
 export const { get: getViewStateHost, register: registerViewStateHost } =
   createHostSlot<ViewStateHost>('view-state');
 export const {

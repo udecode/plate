@@ -3731,10 +3731,19 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
     snapshots.set(cacheKey, frozen);
     return frozen;
   }
-  const cached = getCachedSnapshot(editor);
+  const owner = getEditorRuntimeOwner(editor);
+  const usesViewChildrenSource =
+    editor !== owner &&
+    (VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.get(editor) ?? 0) === 0 &&
+    hasEditorRuntime(editor) &&
+    VIEW_CHILDREN_SOURCES.has(getEditorRuntime(editor));
 
-  if (cached) {
-    return cached;
+  if (!usesViewChildrenSource) {
+    const cached = getCachedSnapshot(editor);
+
+    if (cached) {
+      return cached;
+    }
   }
 
   const live = getChildrenSource(editor);
@@ -3747,7 +3756,6 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
     getCurrentSelectionRoot(editor),
     getCurrentChildrenRoot(editor)
   );
-  const owner = getEditorRuntimeOwner(editor);
   let index: SnapshotIndex | undefined;
   const snapshot: Record<string, unknown> = {};
 
@@ -3761,7 +3769,9 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
 
   const frozen = Object.freeze(snapshot) as unknown as EditorSnapshot;
 
-  setCachedSnapshot(editor, frozen);
+  if (!usesViewChildrenSource) {
+    setCachedSnapshot(editor, frozen);
+  }
 
   return frozen;
 };

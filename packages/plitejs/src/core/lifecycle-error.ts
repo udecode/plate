@@ -105,7 +105,11 @@ export const reportEditorLifecycleError = <
   };
 
   if (reportError) {
-    reportError(reported);
+    try {
+      reportError(reported);
+    } catch (reportingError) {
+      logLifecycleError(reported, reportingError);
+    }
   } else {
     logLifecycleError(reported);
   }

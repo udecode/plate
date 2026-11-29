@@ -366,6 +366,7 @@ export {
 
 let coreStateHostsRegistered = false;
 
+/** @internal */
 export const ensureCoreStateHostsRegistered = (): void => {
   if (coreStateHostsRegistered) return;
   coreStateHostsRegistered = true;
@@ -440,6 +441,7 @@ export const ensureCoreStateHostsRegistered = (): void => {
     runAtOptionsTarget,
     runWithMutationRoot,
   });
+
   registerTransactionRunnerHost({
     createEditorDocumentValue,
     getActiveUpdateView,
@@ -464,3 +466,5 @@ export const ensureCoreStateHostsRegistered = (): void => {
     withActiveReadViewScope,
   });
 };
+
+ensureCoreStateHostsRegistered();
