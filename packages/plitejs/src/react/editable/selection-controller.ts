@@ -50,7 +50,6 @@ import {
 import {
   canWriteDOMSelection,
   canWriteEditableDOMSelection,
-  clearEditableDOMSelection,
   focusedElementOnPage,
   isElementFocused,
 } from '../../dom/plugin/dom-root-runtime';
@@ -672,6 +671,86 @@ const showStoredSelection = (
   );
 };
 
+const clearProjectedViewSelectionDOM = ({
+  editor,
+  editorElement,
+  inputController,
+  label,
+}: {
+  editor: ReactRuntimeEditor;
+  editorElement: HTMLElement;
+  inputController: EditableInputController;
+  label: string;
+}) => {
+  const runtime = getMountedEditableDOMRuntime(editor, editorElement);
+  const { state } = inputController;
+
+  exportEditableDOMSelection(state, editorElement, null, {
+    editor,
+    onExport: (version) => {
+      if (runtime) {
+        runtime.domPhaseScheduler.schedule(
+          'selection-repair',
+          label,
+          () => {
+            endEditableSelectionUpdate(state, version);
+          },
+          { timing: 'timeout' }
+        );
+      } else {
+        endEditableSelectionUpdate(state, version);
+      }
+    },
+  });
+};
+
+const writeImportedDOMRangeSelection = ({
+  editor,
+  editorElement,
+  inputController,
+  place,
+  range,
+}: {
+  editor: ReactRuntimeEditor;
+  editorElement: HTMLElement;
+  inputController: EditableInputController;
+  place: () => void;
+  range: Range;
+}) => {
+  const acrossContentRootOwners = isRangeAcrossContentRootOwners(editor, range);
+  const contentRootOwners = acrossContentRootOwners
+    ? findCrossingContentRootOwners(editor)
+    : [];
+  const nextViewSelection = acrossContentRootOwners
+    ? createContentRootDOMRangeViewSelection({
+        editor,
+        owners: contentRootOwners,
+        range,
+      })
+    : null;
+  const shown = writePliteViewSelection(editor, nextViewSelection, { place });
+
+  if (
+    shown &&
+    nextViewSelection &&
+    !isPliteViewSelectionCollapsed(nextViewSelection) &&
+    !canUseNativeViewSelection(editor, nextViewSelection)
+  ) {
+    setEditableModelSelectionPreference({
+      inputController,
+      preferModelSelection: true,
+      reason: 'viewport-backed',
+      selectionSource: 'model-owned',
+    });
+    clearProjectedViewSelectionDOM({
+      editor,
+      editorElement,
+      inputController,
+      label: 'clear-imported-view-selection-update',
+    });
+  }
+};
+
 const importProjectedDOMSelection = ({
   domSelection,
   editor,
@@ -729,7 +808,12 @@ const importProjectedDOMSelection = ({
     !isPliteViewSelectionCollapsed(projectedSelection) &&
     !canUseNativeViewSelection(editor, projectedSelection)
   ) {
-    clearEditableDOMSelection(editorElement, { editor });
+    clearProjectedViewSelectionDOM({
+      editor,
+      editorElement,
+      inputController,
+      label: 'clear-projected-view-selection-update',
+    });
   }
   return true;
 };
@@ -893,11 +977,13 @@ const importDOMSelection = ({
   if (!range) return;
 
   const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
+  const acrossContentRootOwners = isRangeAcrossContentRootOwners(editor, range);
 
   if (
     selectionRange &&
     samePliteRootPoint(selectionRange.anchor, range.anchor, viewRoot) &&
-    samePliteRootPoint(selectionRange.focus, range.focus, viewRoot)
+    samePliteRootPoint(selectionRange.focus, range.focus, viewRoot) &&
+    (!acrossContentRootOwners || readPliteViewSelection(editor) !== null)
   ) {
     if (!isCopyChainContentCurrent(editor, editorElement)) {
       markCopyChainUsed(editor, editorElement);
@@ -926,9 +1012,13 @@ const importDOMSelection = ({
     return;
   }
 
-  writePliteViewSelection(editor, null, {
+  writeImportedDOMRangeSelection({
+    editor,
+    editorElement,
+    inputController,
     place: () =>
       showImportedRange(editor, editorElement, inputController, range),
+    range,
   });
 };
 
@@ -1857,37 +1947,23 @@ const importDOMSelectionChange = ({
       setEditableSelectionOrigin(state, 'programmatic-export');
     }
 
-    const acrossContentRootOwners = isRangeAcrossContentRootOwners(
+    writeImportedDOMRangeSelection({
       editor,
-      range
-    );
-    const contentRootOwners = acrossContentRootOwners
-      ? findCrossingContentRootOwners(editor)
-      : [];
-
-    writePliteViewSelection(
-      editor,
-      acrossContentRootOwners
-        ? createContentRootDOMRangeViewSelection({
-            editor,
-            owners: contentRootOwners,
-            range,
-          })
-        : null,
-      {
-        place: () => {
-          if (
-            !ReactEditor.isComposing(editor) &&
-            !androidInputManager?.hasPendingChanges() &&
-            !androidInputManager?.isFlushing()
-          ) {
-            showImportedRange(editor, editorElement, inputController, range);
-          } else {
-            androidInputManager?.handleUserSelect(range);
-          }
-        },
-      }
-    );
+      editorElement,
+      inputController,
+      place: () => {
+        if (
+          !ReactEditor.isComposing(editor) &&
+          !androidInputManager?.hasPendingChanges() &&
+          !androidInputManager?.isFlushing()
+        ) {
+          showImportedRange(editor, editorElement, inputController, range);
+        } else {
+          androidInputManager?.handleUserSelect(range);
+        }
+      },
+      range,
+    });
   }
 
   // Deselect the editor if the DOM selection is not selectable in read-only mode.
@@ -2018,7 +2094,7 @@ export const syncEditableDOMSelectionToEditor = ({
       return false;
     }
     if (
-      (viewportBackedSelection && selectionHasDOMCoverage) ||
+      (viewportBackedSelection && selectionHasDOMCoverage && !viewSelection) ||
       (!collapsedViewSelection &&
         !nativeViewSelection &&
         !isSelectionInEditorView(editor, selection)) ||
@@ -2076,7 +2152,11 @@ export const syncEditableDOMSelectionToEditor = ({
       ) {
         return true;
       }
-      clearEditableDOMSelection(editorElement, { editor });
+      exportEditableDOMSelection(state, editorElement, null, {
+        clearPolicy: requireFocused ? 'focused' : 'editable',
+        editor,
+        onExport: clearAfter('clear-reconciled-view-selection-update', 80),
+      });
       return true;
     }
 
