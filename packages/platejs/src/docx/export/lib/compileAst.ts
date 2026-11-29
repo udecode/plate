@@ -557,7 +557,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
     if (targetType !== null) {
       const prior = seenElementTargets.get(targetType);
 
-      if (prior) {
+      if (prior && prior !== owner) {
         throw new Error(
           `DOCX node mappings "${prior}" and "${owner}" both target element "${targetPlugin}".`
         );
@@ -571,6 +571,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
           declaration,
           ELEMENT_ENCODE_FIELDS
         );
+        elementTextFormats.delete(targetType);
         elementEncoders.set(targetType, {
           encode: declaration.encode as ElementEncoderEntry['encode'],
           owner,
@@ -589,6 +590,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
             `DOCX node mapping "${owner}" must define dropped and text for an element.`
           );
         }
+        elementEncoders.delete(targetType);
         elementTextFormats.set(targetType, {
           dropped: declaration.dropped as string,
           plugin: targetPlugin,
@@ -612,7 +614,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
     if (!isElementPropertyMapping && hasTextProperty && targetKey) {
       const prior = seenMarkTargets.get(targetPlugin);
 
-      if (prior) {
+      if (prior && prior !== owner) {
         throw new Error(
           `DOCX node mappings "${prior}" and "${owner}" both target mark "${targetPlugin}".`
         );
@@ -621,6 +623,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
 
       if (hasEncode) {
         assertAllowedFields(owner, 'mark', declaration, MARK_ENCODE_FIELDS);
+        markDropped.delete(targetKey);
         markEncoders.set(targetKey, {
           encode: declaration.encode as MarkEncoderEntry['encode'],
           key: targetKey,
@@ -630,6 +633,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
         });
       } else {
         assertAllowedFields(owner, 'mark', declaration, MARK_DROPPED_FIELDS);
+        markEncoders.delete(targetKey);
         markDropped.set(targetKey, {
           dropped: declaration.dropped as string,
           key: targetKey,
@@ -667,7 +671,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
     const propertyKey = `${targetPlugin}:${property}`;
     const prior = seenPropertyTargets.get(propertyKey);
 
-    if (prior) {
+    if (prior && prior !== owner) {
       throw new Error(
         `DOCX node mappings "${prior}" and "${owner}" both target property "${property}" of "${targetPlugin}".`
       );
@@ -681,15 +685,29 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
         declaration,
         PROPERTY_ENCODE_FIELDS
       );
-      const list = propertyEncoders.get(property) ?? [];
+      const droppedIndex = propertyDropped.findIndex(
+        (entry) => entry.plugin === targetPlugin && entry.property === property
+      );
 
-      list.push({
+      if (droppedIndex !== -1) propertyDropped.splice(droppedIndex, 1);
+
+      const list = propertyEncoders.get(property) ?? [];
+      const existingIndex = list.findIndex(
+        (entry) => entry.plugin === targetPlugin
+      );
+      const nextEntry = {
         encode: declaration.encode as PropertyEncoderEntry['encode'],
         owner,
         plugin: targetPlugin,
         property,
         schema,
-      });
+      };
+
+      if (existingIndex === -1) {
+        list.push(nextEntry);
+      } else {
+        list[existingIndex] = nextEntry;
+      }
       propertyEncoders.set(property, list);
     } else {
       assertAllowedFields(
@@ -698,11 +716,33 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
         declaration,
         PROPERTY_DROPPED_FIELDS
       );
-      propertyDropped.push({
+      const list = propertyEncoders.get(property);
+
+      if (list) {
+        const existingIndex = list.findIndex(
+          (entry) => entry.plugin === targetPlugin
+        );
+
+        if (existingIndex !== -1) {
+          list.splice(existingIndex, 1);
+          if (list.length === 0) propertyEncoders.delete(property);
+        }
+      }
+
+      const droppedIndex = propertyDropped.findIndex(
+        (entry) => entry.plugin === targetPlugin && entry.property === property
+      );
+      const nextDropped = {
         dropped: declaration.dropped as string,
         plugin: targetPlugin,
         property,
-      });
+      };
+
+      if (droppedIndex === -1) {
+        propertyDropped.push(nextDropped);
+      } else {
+        propertyDropped[droppedIndex] = nextDropped;
+      }
     }
   }
 
