@@ -11,7 +11,7 @@ import {
 } from '../../core/change/tokens';
 import { toV4TextStream } from '../../core/change/v4/apply';
 import type { V4Step } from '../../core/change/v4/types';
-import { rebaseOver, sameDocument } from '../protocol';
+import { rebaseOver, type SyncRebaseOptions, sameDocument } from '../protocol';
 import { isShown, shownValue } from './chain';
 import type { OutboxRecord, SavedBatch } from './outbox';
 import { recoverScopedOrigin } from './scoped-origin';
@@ -141,7 +141,8 @@ export const refused = (
 export const rebasedKept = (
   record: OutboxRecord,
   kept: Extract<SavedBatch, { state: 'kept' }>,
-  writesAuthored: (change: DocumentChange) => boolean
+  writesAuthored: (change: DocumentChange) => boolean,
+  rebaseOptions?: SyncRebaseOptions
 ):
   | Readonly<{
       authored: boolean;
@@ -172,7 +173,13 @@ export const rebasedKept = (
       return { refused: 'gap' };
     }
 
-    const recovered = recoverScopedOrigin(origin, at, later, view);
+    const recovered = recoverScopedOrigin(
+      origin,
+      at,
+      later,
+      view,
+      rebaseOptions
+    );
 
     if (!recovered.ok) return { refused: recovered.refused };
 
@@ -214,7 +221,8 @@ export const rebasedKept = (
     const rebase = rebaseOver(
       [...origin.since, ...later].map((json) => DocumentChange.fromJSON(json)),
       own,
-      origin.before
+      origin.before,
+      rebaseOptions
     );
 
     if (rebase.kind !== 'rebased') return { refused: 'conflict' };

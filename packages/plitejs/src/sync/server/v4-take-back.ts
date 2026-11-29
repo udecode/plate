@@ -14,7 +14,10 @@ import {
 import type { V4Step } from '../../core/change/v4/types';
 import type { LaterEntry } from '../../core/change/window';
 import { getRecordText, getValueRecords } from '../../core/record-store';
-import type { CompiledEditorSchema } from '../../core/schema-compiler';
+import {
+  getCompiledPropertyMergeStrategy,
+  type CompiledEditorSchema,
+} from '../../core/schema-compiler';
 import { rebaseOver, sameDocument } from '../protocol';
 import type { SyncGrant, SyncWriteCheck } from './grant';
 
@@ -244,10 +247,25 @@ export const v4TakeBack = (
     }
   }
 
+  const isSetValued = (
+    _node: unknown,
+    key: string,
+    context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {
+      placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];
+    }
+  ) =>
+    getCompiledPropertyMergeStrategy(
+      schema,
+      context.placement,
+      key,
+      context
+    ) === 'set';
+
   const rebased = rebaseOver(
     entry.later.map((later) => later.change),
     inverse,
-    entry.after
+    entry.after,
+    { isSetValued }
   );
 
   if (rebased.kind === 'rebased' && !rebased.satisfied) {

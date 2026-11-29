@@ -5,6 +5,7 @@ import {
 } from './schema-validation';
 
 export const RESERVED_ELEMENT_ID_PROPERTY_ID = 'core:reserved-id';
+export const REPAIR_SCOPE = 'repair';
 
 const ELEMENT_ID_SCOPE_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
 const ELEMENT_ID_SCOPE_LENGTH = 12;

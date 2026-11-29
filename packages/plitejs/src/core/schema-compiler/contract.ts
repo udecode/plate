@@ -204,7 +204,13 @@ const BEHAVIOR_KEYS = new Set([
 const STRUCTURE_PROPERTY_KEYS = new Set(['id', 'key', 'kind', 'placement']);
 const OUTLINE_STRUCTURE_KEYS = new Set(['kind', 'level']);
 const LIST_STRUCTURE_KEYS = new Set(['depth', 'kind', 'membership']);
-const GRID_STRUCTURE_KEYS = new Set(['columnSpan', 'kind', 'role', 'rowSpan']);
+const GRID_STRUCTURE_KEYS = new Set([
+  'columnSizes',
+  'columnSpan',
+  'kind',
+  'role',
+  'rowSpan',
+]);
 const SLICE_KEYS = new Set([
   'endMatter',
   'plainText',
@@ -416,6 +422,9 @@ export const isContractElementStructure = (value: unknown) => {
         (value.role === 'cell' ||
           value.role === 'grid' ||
           value.role === 'row') &&
+        (value.columnSizes === undefined ||
+          value.columnSizes === null ||
+          isContractStructureProperty(value.columnSizes)) &&
         (value.columnSpan === null ||
           isContractStructureProperty(value.columnSpan)) &&
         (value.rowSpan === null || isContractStructureProperty(value.rowSpan))

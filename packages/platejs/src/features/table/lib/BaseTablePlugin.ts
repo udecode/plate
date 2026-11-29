@@ -944,7 +944,7 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
         }),
         marginLeft: property.number(),
       },
-      structure: { kind: 'grid', role: 'grid' },
+      structure: { columnSizes: 'columnWidths', kind: 'grid', role: 'grid' },
     },
   },
   formats: ({ defineFormats, schema: { type } }) =>

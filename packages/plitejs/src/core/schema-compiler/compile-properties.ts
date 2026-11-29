@@ -718,6 +718,14 @@ export const compileSchemaPropertiesAndElements = (
             `${element.source.path}.structure`
           );
         }
+        if (structure.role !== 'grid' && structure.columnSizes !== undefined) {
+          compileFailure(
+            'invalid-structure-grid',
+            `Schema element "${element.type}" can declare grid columnSizes only for the "grid" role.`,
+            [element.source],
+            `${element.source.path}.structure`
+          );
+        }
         if (
           structure.role !== 'cell' &&
           structure.role !== 'grid' &&
@@ -732,6 +740,17 @@ export const compileSchemaPropertiesAndElements = (
         }
 
         return Object.freeze({
+          ...(structure.columnSizes === undefined
+            ? {}
+            : {
+                columnSizes: compileStructureProperty(
+                  element,
+                  propertyIds,
+                  structure.columnSizes,
+                  'columnSizes',
+                  false
+                ),
+              }),
           columnSpan:
             structure.columnSpan === undefined
               ? null

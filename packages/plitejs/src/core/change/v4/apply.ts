@@ -1070,6 +1070,14 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
             joinedChildren = rightChildren;
           } else if (rText.length === 0 && rightChildren.length === 1) {
             joinedChildren = leftChildren;
+          } else if (rText.length === 0 && rightChildren.length > 1) {
+            joinedChildren = [...leftChildren, ...rightChildren.slice(1)];
+          } else if (
+            lText.length === 0 &&
+            leftChildren.length > 1 &&
+            rText.length > 0
+          ) {
+            joinedChildren = [...leftChildren.slice(0, -1), ...rightChildren];
           } else if (jsonEqual(lMarks, rMarks)) {
             joinedChildren = [
               ...leftChildren.slice(0, -1),

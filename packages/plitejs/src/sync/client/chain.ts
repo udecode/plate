@@ -3,10 +3,19 @@ import {
   DocumentChange,
   type DocumentChangeJson,
   getInternalDocumentChangeRecords,
+  getV4Steps,
   rebaseDocumentChange,
   unequalRecordPuts,
 } from '../../core/change/document-change';
+import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
+import {
+  collectRepairIdsFromSteps,
+  type GridSchemaSpec,
+  remapRepairIdsInSteps,
+} from '../../core/change/v4/grid';
+import { withoutRepairOrphans } from '../../core/document-admission';
+import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { SYNC_REBASE, sameDocument } from '../protocol';
 import { MOVED } from './decision';
 import {
@@ -285,12 +294,18 @@ export const crossChain = (
   batches: readonly SavedBatch[],
   {
     cancels,
+    compiledSchema,
     crossAs = () => null,
     fits,
+    gridSpec,
+    isSetValued,
   }: Readonly<{
     cancels?: ReadonlyMap<number, number>;
+    compiledSchema?: CompiledEditorSchema;
     crossAs?: CrossAs;
     fits?: Fits;
+    gridSpec?: GridSchemaSpec | null;
+    isSetValued?: DocumentSetPropertyResolver;
   }> = {}
 ) => {
   let carried = change;
@@ -336,22 +351,79 @@ export const crossChain = (
 
       next.push(crossed);
       carried = sameDocument(target, after)
-        ? DocumentChange.between(after, after)
-        : DocumentChange.between(after, target);
+        ? DocumentChange.between(after, after, { isSetValued })
+        : DocumentChange.between(after, target, { isSetValued });
       before = after;
       continue;
     }
 
     const rebase = crossed
       ? null
-      : rebaseDocumentChange(carried, own, before, SYNC_REBASE);
-    const unfit =
-      rebase?.kind === 'pair' &&
-      fits !== undefined &&
-      !fits(carried.apply(before), rebase.b);
+      : rebaseDocumentChange(carried, own, before, {
+          ...SYNC_REBASE,
+          ...(gridSpec ? { gridSpec } : {}),
+          ...(isSetValued ? { isSetValued } : {}),
+        });
+    let rebasedB = rebase?.kind === 'pair' ? rebase.b : null;
+    let rebasedA = rebase?.kind === 'pair' ? rebase.a : null;
 
-    if (rebase?.kind === 'pair' && !unfit) {
-      const moved = rebase.b.toJSON();
+    // An unsent ('saved') batch will be submitted at the new confirmed base, where
+    // the server rejects peer-submitted `repair.*` IDs. Remint canonicalizer-added
+    // `repair.*` IDs into this writer's own elementIdMint so both `rebasedB` and
+    // `rebasedA` converge on writer-owned scoped IDs; in-flight ('sent') batches
+    // keep deterministic `repair.*` IDs to match the server's rebase of their wire frame.
+    if (rebasedB && rebasedA && compiledSchema && batch.state === 'saved') {
+      const bSteps = getV4Steps(rebasedB);
+      const repairIds = bSteps ? collectRepairIdsFromSteps(bSteps) : null;
+
+      if (repairIds && repairIds.size > 0) {
+        const rename = new Map<string, string>();
+
+        for (const id of repairIds) {
+          rename.set(id, compiledSchema.elementIdMint.next());
+        }
+
+        const bJson = rebasedB.toJSON();
+        const aJson = rebasedA.toJSON();
+
+        if (bJson.steps) {
+          rebasedB = DocumentChange.fromJSON({
+            ...bJson,
+            steps: remapRepairIdsInSteps(bJson.steps, rename),
+          });
+        }
+        if (aJson.steps) {
+          rebasedA = DocumentChange.fromJSON({
+            ...aJson,
+            steps: remapRepairIdsInSteps(aJson.steps, rename),
+          });
+        }
+      }
+    }
+
+    if (rebasedB && rebasedA && compiledSchema && !carried.empty) {
+      const movedBase = carried.apply(before);
+      const afterB = rebasedB.apply(movedBase);
+      const cleaned = withoutRepairOrphans(compiledSchema, movedBase, {
+        change: rebasedB,
+        value: afterB,
+      });
+
+      if (cleaned.value !== afterB) {
+        rebasedB = cleaned.change;
+        rebasedA = DocumentChange.between(after, cleaned.value, {
+          isSetValued,
+        });
+      }
+    }
+
+    const unfit =
+      rebasedB !== null &&
+      fits !== undefined &&
+      !fits(carried.apply(before), rebasedB);
+
+    if (rebase?.kind === 'pair' && rebasedB && rebasedA && !unfit) {
+      const moved = rebasedB.toJSON();
 
       next.push(
         carried.empty
@@ -362,7 +434,7 @@ export const crossChain = (
               origin: crossedOrigin(batch, batch.change, before, carried),
             }
       );
-      carried = rebase.a;
+      carried = rebasedA;
     } else {
       next.push(
         leaving(

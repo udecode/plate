@@ -14,12 +14,15 @@ import {
   getRecordEntries,
   getValueRecords,
 } from '../../core/record-store';
-import { parseScopedElementId } from '../../core/reserved-element-id';
+import {
+  REPAIR_SCOPE,
+  parseScopedElementId,
+} from '../../core/reserved-element-id';
 import type { SyncGrant } from './grant';
 import type { DeletedIdRecord, ScopeRecord, SyncStorage } from './storage';
 
 export const EVENT_SCOPE_PREFIX = 'ev:';
-export const REPAIR_SCOPE = 'repair';
+export { REPAIR_SCOPE };
 const AUTHORED_EVENTS_SET = 'authored-events';
 
 const putEventScopesOf = (change?: DocumentChange): readonly string[] => {
@@ -157,6 +160,7 @@ export type V4AdmissionOutcome =
 
 export const checkV4Admission = async ({
   after,
+  allowedRepairIds,
   before,
   change,
   grant,
@@ -170,6 +174,7 @@ export const checkV4Admission = async ({
   writer,
 }: Readonly<{
   after: JsonEditorValue;
+  allowedRepairIds?: ReadonlySet<string>;
   before: JsonEditorValue;
   change?: DocumentChange;
   grant: SyncGrant;
@@ -348,6 +353,10 @@ export const checkV4Admission = async ({
     }
 
     const parsed = parseScopedElementId(id);
+
+    if (parsed?.scope === REPAIR_SCOPE && allowedRepairIds?.has(id)) {
+      continue;
+    }
 
     if (
       !parsed ||

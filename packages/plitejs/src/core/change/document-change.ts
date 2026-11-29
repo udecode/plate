@@ -65,6 +65,7 @@ import {
 import type { PropertyModification } from './transform';
 import { applyV4RegisterSteps } from './v4/apply';
 import { extractRegisterSteps, extractV4Between } from './v4/extract';
+import type { GridSchemaSpec } from './v4/grid';
 import { invertV4RegisterSteps, invertV4Steps } from './v4/invert';
 import { getValueIdLookup, lowerV4Steps } from './v4/lower';
 import { rebaseV4Changes } from './v4/rebase';
@@ -1971,7 +1972,8 @@ export class DocumentChange {
   static transform(
     a: DocumentChange,
     b: DocumentChange,
-    value: JsonEditorValue
+    value: JsonEditorValue,
+    options?: RebaseOptions
   ) {
     const lifecycle = lifecycleConflictOf(a, b, value);
 
@@ -1982,12 +1984,14 @@ export class DocumentChange {
     }
 
     if (allElementsHaveIds(value)) {
-      const aSteps = tryV4StepsOf(a, value);
-      const bSteps = tryV4StepsOf(b, value);
+      const aSteps = tryV4StepsOf(a, value, options?.isSetValued);
+      const bSteps = tryV4StepsOf(b, value, options?.isSetValued);
 
       if (aSteps !== null && bSteps !== null) {
         const records = recordsRebasedOf(a, b);
-        const res = rebaseV4Changes(value, aSteps, bSteps);
+        const res = rebaseV4Changes(value, aSteps, bSteps, {
+          gridSpec: options?.gridSpec,
+        });
 
         if (res.ok && records.unequal.length === 0) {
           let aOut = createV4DocumentChange(res.aPrime, {
@@ -2691,6 +2695,7 @@ export type DocumentRebase =
 
 type RebaseOptions = Readonly<{
   crossedMoves?: 'first-wins';
+  gridSpec?: GridSchemaSpec | null;
   isSetValued?: DocumentSetPropertyResolver;
   keepEqualEdits?: boolean;
   keepEqualInserts?: boolean;
@@ -2892,6 +2897,45 @@ const touchesRoot = (
   return false;
 };
 
+const onlyLifecycleOnRoot = (
+  change: DocumentChange,
+  root: string,
+  op: 'create_root' | 'delete_root',
+  value: JsonEditorValue,
+  idRoots: () => ReadonlyMap<string, string>
+): boolean => {
+  if (getInternalDocumentRootChange(change, root)) return false;
+
+  const steps = tryV4StepsOf(change, value);
+
+  if (!steps) return false;
+
+  return steps.every((step) => {
+    if (step.op === op && step.root === root) return true;
+    if (
+      (step.op === 'create_root' || step.op === 'delete_root') &&
+      step.root === root
+    ) {
+      return false;
+    }
+    if (
+      (step.op === 'insert_node' || step.op === 'move_node') &&
+      'root' in step.to &&
+      step.to.root === root
+    ) {
+      return false;
+    }
+    if (op === 'delete_root' && step.op === 'remove_node') {
+      return true;
+    }
+    for (const id of stepTouchedIds(step)) {
+      if (idRoots().get(id) === root) return false;
+    }
+
+    return true;
+  });
+};
+
 const lifecycleConflictOf = (
   a: DocumentChange,
   b: DocumentChange,
@@ -2918,6 +2962,38 @@ const lifecycleConflictOf = (
       touchesRoot(a, root, value, getIdRoots) &&
       touchesRoot(b, root, value, getIdRoots)
     ) {
+      // Pure idempotent v4 same-root pairs (`create_root × create_root` and
+      // `delete_root × delete_root`) converge in `rebaseV4Changes`; asymmetric
+      // races (`create × edit`, `delete × edit`, `create × delete`) and
+      // non-empty concurrent root creations still conflict here.
+      if (value && allElementsHaveIds(value)) {
+        const aCreates = a.createRoots.has(root);
+        const bCreates = b.createRoots.has(root);
+        const aDeletes = a.deleteRoots.has(root);
+        const bDeletes = b.deleteRoots.has(root);
+
+        if (
+          aCreates &&
+          bCreates &&
+          !aDeletes &&
+          !bDeletes &&
+          onlyLifecycleOnRoot(a, root, 'create_root', value, getIdRoots) &&
+          onlyLifecycleOnRoot(b, root, 'create_root', value, getIdRoots)
+        ) {
+          continue;
+        }
+        if (
+          aDeletes &&
+          bDeletes &&
+          !aCreates &&
+          !bCreates &&
+          onlyLifecycleOnRoot(a, root, 'delete_root', value, getIdRoots) &&
+          onlyLifecycleOnRoot(b, root, 'delete_root', value, getIdRoots)
+        ) {
+          continue;
+        }
+      }
+
       return { kind: 'root-lifecycle', root };
     }
   }
@@ -3100,7 +3176,9 @@ export const rebaseDocumentChange = (
     const bSteps = tryV4StepsOf(b, value, options.isSetValued);
 
     if (aSteps !== null && bSteps !== null) {
-      const res = rebaseV4Changes(value, aSteps, bSteps);
+      const res = rebaseV4Changes(value, aSteps, bSteps, {
+        gridSpec: options.gridSpec,
+      });
 
       if (!res.ok) {
         if (res.reason === 'root-conflict') {

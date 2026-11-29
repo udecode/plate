@@ -4,7 +4,10 @@ import {
   rebaseDocumentChange,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
+import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
+import type { GridSchemaSpec } from '../../core/change/v4/grid';
+import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import {
   digestOf,
   dispositionOf,
@@ -227,13 +230,19 @@ const takenBackAt = (
   { origin: _replaced, ...batch }: UnsentBatch,
   takeBack: DocumentChange,
   afterDecision: JsonEditorValue,
-  beforeBatch: JsonEditorValue
+  beforeBatch: JsonEditorValue,
+  isSetValued?: DocumentSetPropertyResolver,
+  gridSpec?: GridSchemaSpec | null
 ): KeptReason | ShownBatch => {
   const rebase = rebaseDocumentChange(
-    DocumentChange.between(afterDecision, beforeBatch),
+    DocumentChange.between(afterDecision, beforeBatch, { isSetValued }),
     takeBack,
     afterDecision,
-    SYNC_REBASE
+    {
+      ...SYNC_REBASE,
+      ...(gridSpec ? { gridSpec } : {}),
+      ...(isSetValued ? { isSetValued } : {}),
+    }
   );
 
   return rebase.kind === 'pair'
@@ -242,12 +251,15 @@ const takenBackAt = (
 };
 
 export const createWriter = ({
+  asOpened,
   changed,
+  compiledSchema,
   decide,
   fits,
   fresh,
+  gridSpec,
+  isSetValued,
   judge,
-  asOpened,
   rebuild,
   record: opened,
   schema,
@@ -257,12 +269,15 @@ export const createWriter = ({
   takeBack,
   transport,
 }: Readonly<{
+  asOpened: (document: JsonEditorValue) => JsonEditorValue;
   changed: () => void;
+  compiledSchema?: CompiledEditorSchema;
   decide: SyncDecide;
   fits: Fits;
   fresh: boolean;
+  gridSpec?: GridSchemaSpec | null;
+  isSetValued?: DocumentSetPropertyResolver;
   judge: SyncJudge;
-  asOpened: (document: JsonEditorValue) => JsonEditorValue;
   rebuild?: (entry: StepRebuild) => void;
   record: OutboxRecord;
   schema: string;
@@ -480,28 +495,59 @@ export const createWriter = ({
       (sentBase !== null && version > sentBase + 1) ||
       decision?.kind === 'redo';
 
-    if (
-      !decision?.step ||
-      decision.kind === 'undo' ||
-      (!crossedSince && jsonEqual(logged.toJSON(), decision.unrebased))
-    ) {
-      return null;
+    if (decision?.step) {
+      if (
+        decision.kind === 'undo' ||
+        (!crossedSince && jsonEqual(logged.toJSON(), decision.unrebased))
+      ) {
+        return null;
+      }
+
+      const { step } = decision;
+      const later = tail.some(
+        (other) =>
+          other.seq > batch.seq &&
+          (other.decision?.step === step ||
+            other.historyStep === step ||
+            other.mergedInto === step)
+      );
+
+      return later
+        ? null
+        : {
+            base: document,
+            step,
+            takeBack: takeBack(logged, before).toJSON(),
+          };
     }
 
-    const { step } = decision;
-    const later = tail.some(
-      (other) =>
-        other.seq > batch.seq &&
-        (other.decision?.step === step || other.mergedInto === step)
-    );
+    if (batch.historyStep) {
+      const originalChange =
+        batch.origin?.change ?? frameChangeOf(batch.frame).toJSON();
 
-    return later
-      ? null
-      : {
-          base: document,
-          step,
-          takeBack: takeBack(logged, before).toJSON(),
-        };
+      if (jsonEqual(logged.toJSON(), originalChange) && !crossedSince) {
+        return null;
+      }
+
+      const step = batch.historyStep;
+      const later = tail.some(
+        (other) =>
+          other.seq > batch.seq &&
+          (other.historyStep === step ||
+            other.decision?.step === step ||
+            other.mergedInto === step)
+      );
+
+      return later
+        ? null
+        : {
+            base: document,
+            step,
+            takeBack: takeBack(logged, before).toJSON(),
+          };
+    }
+
+    return null;
   };
 
   const settle = (
@@ -520,7 +566,7 @@ export const createWriter = ({
     const tail = record.batches.flatMap((other) =>
       other.seq === batch.seq ? [] : [marked.get(other.seq) ?? other]
     );
-    const carried = DocumentChange.between(shown, document);
+    const carried = DocumentChange.between(shown, document, { isSetValued });
     const takesThisBack = (other: SavedBatch): other is UnsentBatch =>
       other.state === 'saved' && other.takesBackSeq === batch.seq;
     const roomTakeBack =
@@ -536,11 +582,21 @@ export const createWriter = ({
       (fitting) =>
         crossChain(carried, shown, tail, {
           cancels: groups,
+          compiledSchema,
           crossAs: (other, at, moved) =>
             roomTakeBack && takesThisBack(other)
-              ? takenBackAt(other, roomTakeBack, document, moved.apply(at))
+              ? takenBackAt(
+                  other,
+                  roomTakeBack,
+                  document,
+                  moved.apply(at),
+                  isSetValued,
+                  gridSpec
+                )
               : crossAs(other, at, moved),
           fits: fitting,
+          gridSpec,
+          isSetValued,
         }),
       movedDecision
     );
@@ -616,11 +672,19 @@ export const createWriter = ({
           at,
           at,
           (fitting) =>
-            crossChain(DocumentChange.between(at, at), at, record.batches, {
-              cancels: groups,
-              crossAs: refused,
-              fits: fitting,
-            }),
+            crossChain(
+              DocumentChange.between(at, at, { isSetValued }),
+              at,
+              record.batches,
+              {
+                cancels: groups,
+                compiledSchema,
+                crossAs: refused,
+                fits: fitting,
+                gridSpec,
+                isSetValued,
+              }
+            ),
           (other) => (other.seq === batch.seq ? reason : movedDecision(other))
         )
       );
@@ -642,8 +706,11 @@ export const createWriter = ({
       (fitting) =>
         crossChain(change, at, batches, {
           cancels: groups,
+          compiledSchema,
           crossAs: redecidedIn(batches, groups),
           fits: fitting,
+          gridSpec,
+          isSetValued,
         }),
       movedDecision
     );
@@ -1037,7 +1104,8 @@ export const createWriter = ({
       change: DocumentChange,
       made: CommitDecision | null,
       merged: string | null,
-      delegated?: Readonly<{ actor: string; writer: string }>
+      delegated?: Readonly<{ actor: string; writer: string }>,
+      historyStep?: string
     ) => {
       if (destroyed) return;
 
@@ -1048,7 +1116,9 @@ export const createWriter = ({
       const mergedInto =
         merged !== null &&
         batches.some(
-          (batch) => batch.state !== 'kept' && batch.decision?.step === merged
+          (batch) =>
+            batch.state !== 'kept' &&
+            (batch.decision?.step === merged || batch.historyStep === merged)
         )
           ? merged
           : undefined;
@@ -1106,6 +1176,7 @@ export const createWriter = ({
                 ? made
                 : { ...made, unrebased: json },
             ...delegatedFields,
+            ...(historyStep === undefined ? {} : { historyStep }),
             ...(mergedInto === undefined ? {} : { mergedInto }),
             ...(origin ? { origin } : {}),
             ...(takesBackSeq === undefined ? {} : { takesBackSeq }),

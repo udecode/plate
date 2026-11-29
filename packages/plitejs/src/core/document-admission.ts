@@ -8,7 +8,7 @@ import type { Path } from '../interfaces/path';
 import { getDefined } from '../internal/get-defined';
 import { DocumentChange } from './change/document-change';
 import type { DocumentIndex } from './change/document-index';
-import type { JsonNode } from './change/tokens';
+import type { JsonEditorValue, JsonNode } from './change/tokens';
 import type { LoadElementIds } from './element-id';
 import { definePluginPoint } from './plugin-point';
 import {
@@ -21,7 +21,10 @@ import {
   withoutValueRoots,
 } from './record-store';
 import { changedRootsOf, orphanedValueRoots } from './root-ownership';
-import type { CompiledEditorSchema } from './schema-compiler';
+import {
+  type CompiledEditorSchema,
+  getCompiledPropertyMergeStrategy,
+} from './schema-compiler';
 import { repairLoadedUniqueValues } from './unique-values';
 
 /**
@@ -136,9 +139,9 @@ export const onlyDocumentAdmission = (
 };
 
 /** @internal */
-export const withoutRepairOrphans = <V extends EditorDocumentValue>(
+export const withoutRepairOrphans = <V extends JsonEditorValue>(
   schema: CompiledEditorSchema,
-  document: EditorDocumentValue,
+  document: JsonEditorValue,
   repaired: Readonly<{ change: DocumentChange; value: V }>
 ) => {
   const orphaned = new Set(
@@ -153,10 +156,23 @@ export const withoutRepairOrphans = <V extends EditorDocumentValue>(
   if (orphaned.size === 0) return repaired;
 
   const value = withoutValueRoots(repaired.value, orphaned);
+  const isSetValued = (
+    _node: unknown,
+    key: string,
+    context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {
+      placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];
+    }
+  ) =>
+    getCompiledPropertyMergeStrategy(
+      schema,
+      context.placement,
+      key,
+      context
+    ) === 'set';
 
   return {
     change: repaired.change.compose(
-      DocumentChange.between(repaired.value, value)
+      DocumentChange.between(repaired.value, value, { isSetValued })
     ),
     value,
   };

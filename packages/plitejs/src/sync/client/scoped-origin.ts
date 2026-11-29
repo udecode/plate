@@ -20,7 +20,7 @@ import {
   showValueRecords,
   withValueRecords,
 } from '../../core/record-store';
-import { rebaseOver } from '../protocol';
+import { rebaseOver, type SyncRebaseOptions } from '../protocol';
 import type { BatchOrigin, ScopedBlockPlacement } from './outbox';
 
 const STUB_PREFIX = '__scoped_stub__.';
@@ -597,7 +597,8 @@ export const recoverScopedOrigin = (
   origin: BatchOrigin,
   at: JsonEditorValue,
   later: readonly DocumentChangeJson[],
-  view: JsonEditorValue
+  view: JsonEditorValue,
+  rebaseOptions?: SyncRebaseOptions
 ):
   | Readonly<{
       change: DocumentChange;
@@ -672,7 +673,8 @@ export const recoverScopedOrigin = (
         DocumentChange.fromJSON(json)
       ),
       own,
-      scopedBase
+      scopedBase,
+      rebaseOptions
     );
 
     if (rebase.kind !== 'rebased') return { ok: false, refused: 'conflict' };

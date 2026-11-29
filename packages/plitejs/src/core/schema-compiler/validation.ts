@@ -545,8 +545,9 @@ export const collectSchemaKeyDiagnostics = (
             : structure?.kind === 'list'
               ? ['depth', 'kind', 'membership']
               : structure?.kind === 'grid'
-                ? ['columnSpan', 'kind', 'role', 'rowSpan']
+                ? ['columnSizes', 'columnSpan', 'kind', 'role', 'rowSpan']
                 : [
+                    'columnSizes',
                     'columnSpan',
                     'depth',
                     'kind',

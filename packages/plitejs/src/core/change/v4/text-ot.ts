@@ -1,5 +1,6 @@
 import { getDefined } from '../../../internal/get-defined';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
+import type { GridSchemaSpec } from './grid';
 import {
   applyPropDeltaToRecord,
   isEmptyPropDelta,
@@ -11,6 +12,7 @@ import {
 
 export type V4EscalationReason =
   | 'cycle'
+  | 'grid-conflict'
   | 'inline-wrap-crossing'
   | 'move-conflict'
   | 'not-adjacent'
@@ -38,6 +40,7 @@ export type V4TextStep = Extract<
 
 export type V4RebaseOptions = Readonly<{
   formatConflictWinner?: 'a' | 'b';
+  gridSpec?: GridSchemaSpec | null;
   insertTieBreak?: 'a' | 'b';
 }>;
 

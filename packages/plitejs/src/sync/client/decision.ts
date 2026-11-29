@@ -11,6 +11,7 @@ import type { JsonEditorValue } from '../../core/change/tokens';
 import {
   judgeV4DecisionSpan,
   rebaseOver,
+  type SyncRebaseOptions,
   type SyncVerdict,
   sameDocument,
 } from '../protocol';
@@ -63,7 +64,8 @@ type IncrementalRebaseState = Readonly<{
 const rebasedAtIncremental = (
   origin: BatchOrigin,
   head: JsonEditorValue,
-  cache: WeakMap<DocumentChangeJson, IncrementalRebaseState>
+  cache: WeakMap<DocumentChangeJson, IncrementalRebaseState>,
+  rebaseOptions?: SyncRebaseOptions
 ) => {
   if (!origin.before) return null;
 
@@ -84,7 +86,7 @@ const rebasedAtIncremental = (
       const pending = origin.since
         .slice(state.count)
         .map((json) => DocumentChange.fromJSON(json));
-      const rebase = rebaseOver(pending, state.moved, state.at);
+      const rebase = rebaseOver(pending, state.moved, state.at, rebaseOptions);
 
       if (rebase.kind !== 'rebased') {
         cache.set(origin.change, {
@@ -120,7 +122,8 @@ const decideAgain = (
   origin: BatchOrigin,
   head: JsonEditorValue,
   judge: SyncJudge,
-  rebaseCache: WeakMap<DocumentChangeJson, IncrementalRebaseState>
+  rebaseCache: WeakMap<DocumentChangeJson, IncrementalRebaseState>,
+  rebaseOptions?: SyncRebaseOptions
 ): DocumentChange | KeptReason => {
   const rebuilt = decision.atHead(head);
 
@@ -130,7 +133,12 @@ const decideAgain = (
 
   if (kind === 'lost' || kind === 'unjudged') return failed('judge');
   if (decision.decidesStructure) {
-    const rebased = rebasedAtIncremental(origin, head, rebaseCache);
+    const rebased = rebasedAtIncremental(
+      origin,
+      head,
+      rebaseCache,
+      rebaseOptions
+    );
     const matches = decision.matchesRebased ?? sameDocument;
 
     if (!rebased || !matches(rebased, rebuilt.apply(head))) {
@@ -143,7 +151,8 @@ const decideAgain = (
 
 export const syncDecider = (
   decisionOf: (step: SyncDecisionStep) => SyncDecision | null,
-  judge: SyncJudge
+  judge: SyncJudge,
+  rebaseOptions?: SyncRebaseOptions
 ): SyncDecide => {
   const decisions = new WeakMap<DocumentChangeJson, SyncDecision | null>();
   const rebaseCache = new WeakMap<DocumentChangeJson, IncrementalRebaseState>();
@@ -166,7 +175,7 @@ export const syncDecider = (
       }
 
       return decision
-        ? decideAgain(decision, origin, head, judge, rebaseCache)
+        ? decideAgain(decision, origin, head, judge, rebaseCache, rebaseOptions)
         : MOVED;
     } catch {
       return failed('threw');

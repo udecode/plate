@@ -13,6 +13,7 @@ import {
   type JsonNode,
 } from '../core/change/tokens';
 import { extractV4Between } from '../core/change/v4/extract';
+import type { GridSchemaSpec } from '../core/change/v4/grid';
 import { V4_REGISTER_SET, type V4Step } from '../core/change/v4/types';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { getValueRecords, recordStoreToJson } from '../core/record-store';
@@ -415,7 +416,7 @@ export const judgeV4DecisionSpan = ({
   }
 
   const mergedDoc = merged.apply(head);
-  const rebased = rebaseOver(accepted, own, base);
+  const rebased = rebaseOver(accepted, own, base, { isSetValued });
 
   if (rebased.kind === 'rebased') {
     const expectedDoc = rebased.change.apply(head);
@@ -493,6 +494,11 @@ export const judgeV4DecisionSpan = ({
   return 'held';
 };
 
+export type SyncRebaseOptions = Readonly<{
+  gridSpec?: GridSchemaSpec | null;
+  isSetValued?: DocumentSetPropertyResolver;
+}>;
+
 /**
  * Rebases `change` over the accepted changes one at a time, from the value
  * the first one applied to.
@@ -500,14 +506,16 @@ export const judgeV4DecisionSpan = ({
 export const rebaseOver = (
   accepted: readonly DocumentChange[],
   change: DocumentChange,
-  base: JsonEditorValue
+  base: JsonEditorValue,
+  options?: SyncRebaseOptions
 ) => {
   let at = base;
   let moved = change;
   let satisfied = false;
+  const rebaseOptions = options ? { ...SYNC_REBASE, ...options } : SYNC_REBASE;
 
   for (const entry of accepted) {
-    const rebase = rebaseDocumentChange(entry, moved, at, SYNC_REBASE);
+    const rebase = rebaseDocumentChange(entry, moved, at, rebaseOptions);
 
     if (rebase.kind !== 'pair') return rebase;
 

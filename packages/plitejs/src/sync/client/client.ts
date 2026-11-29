@@ -6,10 +6,12 @@ import {
 import {
   bindV4DocumentChange,
   DocumentChange,
+  getV4Steps,
   withoutRetainedRecordSets,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
+import { gridSchemaSpecOf, stepsTouchGrid } from '../../core/change/v4/grid';
 import { getEditorLifetime } from '../../core/editor-lifetime';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { notifyObservers } from '../../core/lifecycle-error';
@@ -179,7 +181,9 @@ const showsIn = (editor: AnyEditor) => {
     }
 
     const target = withValueRecords({ ...document }, getValueRecords(document));
-    const change = DocumentChange.between(current, target);
+    const change = DocumentChange.between(current, target, {
+      isSetValued: setValuedIn(editor),
+    });
 
     if (change.empty) return 'exact';
 
@@ -280,23 +284,24 @@ const startClient = (
     );
   };
   const { show, showDocument } = showsIn(editor);
-  const judge = syncJudge(setValuedIn(editor));
+  const compiledSchema = getCompiledEditorSchema(editor);
+  const gridSpec = gridSchemaSpecOf(compiledSchema);
+  const isSetValued = setValuedIn(editor);
+  const rebaseOptions = { gridSpec, isSetValued };
+  const judge = syncJudge(isSetValued);
   const decide = syncDecider(
-    (step) =>
-      decisions.decisionOf(step, actor, getCompiledEditorSchema(editor)),
-    judge
+    (step) => decisions.decisionOf(step, actor, compiledSchema),
+    judge,
+    rebaseOptions
   );
   const fits = fitsIn(editor);
   const asOpened = (document: JsonEditorValue) =>
     withValueRecords(
       { ...document },
-      collectValueRecords(document, getCompiledEditorSchema(editor).recordSets)
+      collectValueRecords(document, compiledSchema.recordSets)
     );
   const roomTakeBackOf = (logged: DocumentChange, before: JsonEditorValue) =>
-    withoutRetainedRecordSets(
-      logged.invert(before),
-      getCompiledEditorSchema(editor).recordSets
-    );
+    withoutRetainedRecordSets(logged.invert(before), compiledSchema.recordSets);
   const rebuild = (entry: StepRebuild) => {
     if ('forget' in entry) {
       forgetEditorHistoryStep(editor, entry.step);
@@ -341,12 +346,15 @@ const startClient = (
     changed();
   };
   const writer = createWriter({
+    asOpened,
     changed: writerChanged,
+    compiledSchema,
     decide,
     fits,
     fresh: !opened,
+    gridSpec,
+    isSetValued,
     judge,
-    asOpened,
     rebuild,
     record,
     schema,
@@ -359,6 +367,7 @@ const startClient = (
 
   for (const claimed of adopted) {
     const other: Writer = createWriter({
+      asOpened,
       changed: () => {
         const { stopped, unsent } = other.state();
 
@@ -368,11 +377,13 @@ const startClient = (
         }
         changed();
       },
+      compiledSchema,
       decide,
       fits,
       fresh: false,
+      gridSpec,
+      isSetValued,
       judge,
-      asOpened,
       record: claimed.record,
       schema,
       show: () => 'exact',
@@ -488,23 +499,33 @@ const startClient = (
 
   const save = (
     commit: EditorCommit,
+    before: JsonEditorValue,
+    after: JsonEditorValue,
     delegated?: Readonly<{ actor: string; writer: string }>
   ) => {
     const verdicts = decisions.changesVerdicts(commit.changes);
+    const touchesGrid =
+      !verdicts &&
+      stepsTouchGrid(getV4Steps(commit.changes), before, after, gridSpec);
     const step = (
-      verdicts ? mintEditorCommitHistoryStep : readEditorCommitHistoryStep
+      verdicts || touchesGrid
+        ? mintEditorCommitHistoryStep
+        : readEditorCommitHistoryStep
     )(editor, commit);
     const decision: CommitDecision | null = !verdicts
       ? null
       : !step || step.how === 'merge'
         ? { kind: 'made', step: null }
         : { kind: step.how === 'push' ? 'made' : step.how, step: step.id };
+    const historyStep =
+      touchesGrid && step?.how === 'push' ? step.id : undefined;
 
     writer.saveCommit(
       commit.changes,
       decision,
       step?.how === 'merge' ? step.id : null,
-      delegated
+      delegated,
+      historyStep
     );
     notice.mark();
   };
@@ -520,7 +541,7 @@ const startClient = (
       if (change.empty && rebuilds.length === 0) return undefined;
 
       return () => {
-        if (!change.empty) save(commit, delegated);
+        if (!change.empty) save(commit, before, after, delegated);
         for (const entry of rebuilds) rebuild(entry);
       };
     },
@@ -609,7 +630,8 @@ const startClient = (
     const rebased = rebasedKept(
       writer.outbox(),
       kept,
-      decisions.writesAuthored
+      decisions.writesAuthored,
+      rebaseOptions
     );
 
     if ('refused' in rebased) return refused(rebased.refused);

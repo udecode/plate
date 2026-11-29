@@ -10,6 +10,12 @@ import {
   type JsonEditorValue,
   type JsonNode,
 } from '../../core/change/tokens';
+import {
+  collectRepairIdsFromSteps,
+  type GridSchemaSpec,
+  gridSchemaSpecOf,
+} from '../../core/change/v4/grid';
+import { withoutRepairOrphans } from '../../core/document-admission';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
@@ -213,6 +219,7 @@ type LoadedRoom = {
   editor: AnyEditor;
   epoch: string;
   floor: number;
+  gridSpec: GridSchemaSpec | null;
   head: number;
   headEntry: SyncEntry | null;
   isSetValued: DocumentSetPropertyResolver;
@@ -250,6 +257,7 @@ type CoveredStep = SyncStep &
 type Admission =
   | Readonly<{
       bytes: number;
+      commit: DocumentChange;
       headValue: JsonEditorValue;
       kind: 'admitted';
       published: DocumentChangeJson;
@@ -342,6 +350,7 @@ export const createSyncServer = <
       editor,
       epoch: stored.epoch,
       floor: stored.floor,
+      gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
       head: stored.head,
       headEntry: null,
       isSetValued: setValuedIn(editor),
@@ -366,8 +375,10 @@ export const createSyncServer = <
   };
 
   const serveFromHead = (room: LoadedRoom) => {
-    const { editor, value } = room;
-    const change = DocumentChange.between(valueOf(editor), value);
+    const { editor, isSetValued, value } = room;
+    const change = DocumentChange.between(valueOf(editor), value, {
+      isSetValued,
+    });
 
     if (!change.empty) {
       editor.update(REMOTE, () => {
@@ -730,7 +741,14 @@ export const createSyncServer = <
       return { kind: 'refused', reason: 'size' };
     }
 
-    return { bytes, headValue, kind: 'admitted', published: json, text };
+    return {
+      bytes,
+      commit,
+      headValue,
+      kind: 'admitted',
+      published: json,
+      text,
+    };
   };
 
   const settleIn = async (
@@ -836,9 +854,15 @@ export const createSyncServer = <
     if (skipsOwnEntry) return refuse('invalid');
 
     const accepted = gap.map((entry) => entry.change);
+    const schema = getCompiledEditorSchema(room.editor);
     let rebasedSatisfied = false;
     const rebased = () => {
-      const rebase = attempt(() => rebaseOver(accepted, change, baseValue));
+      const rebase = attempt(() =>
+        rebaseOver(accepted, change, baseValue, {
+          gridSpec: room.gridSpec,
+          isSetValued: room.isSetValued,
+        })
+      );
 
       if (!rebase) return 'invalid';
       if (rebase.kind === 'v4-escalation') return 'lost';
@@ -847,17 +871,48 @@ export const createSyncServer = <
       rebasedSatisfied = rebase.satisfied;
 
       const moved = rebase.change;
+      const applied = attempt(() => moved.apply(room.value));
 
-      return (
-        attempt(() => ({
-          after: moved.apply(room.value),
-          before: room.value,
+      if (!applied) return 'invalid';
+
+      const cleaned = attempt(() =>
+        withoutRepairOrphans(schema, room.value, {
           change: moved,
-        })) ?? 'invalid'
+          value: applied,
+        })
       );
+
+      if (!cleaned) return 'invalid';
+
+      if (
+        cleaned.value !== applied &&
+        effectiveGrant.access === 'suggest' &&
+        applied.roots
+      ) {
+        const droppedRoots: Record<string, readonly JsonNode[]> = {};
+
+        for (const [rootName, nodes] of Object.entries(applied.roots)) {
+          if (!cleaned.value.roots || !(rootName in cleaned.value.roots)) {
+            droppedRoots[rootName] = nodes;
+          }
+        }
+        if (
+          Object.keys(droppedRoots).length > 0 &&
+          authored
+            .claimsIn({ children: [], roots: droppedRoots })
+            .some((claim) => claim.author !== effectiveGrant.actor)
+        ) {
+          return 'grant';
+        }
+      }
+
+      return {
+        after: cleaned.value,
+        before: room.value,
+        change: cleaned.change,
+      };
     };
     const head = gap.length > 0 ? room.value : undefined;
-    const schema = getCompiledEditorSchema(room.editor);
     const cover = attempt(() =>
       authored.covers(
         own,
@@ -957,18 +1012,30 @@ export const createSyncServer = <
 
     if (admission.kind === 'refused') return refuse(admission.reason);
 
-    const { bytes, headValue, published } = admission;
+    const { bytes, commit: admittedCommit, headValue, published } = admission;
     const version = room.head + 1;
+    const finalSteps =
+      published.steps ?? getV4Steps(admittedCommit) ?? getV4Steps(logged) ?? [];
+    const submittedRepairIds = collectRepairIdsFromSteps(
+      getV4Steps(change) ?? []
+    );
+    const allowedRepairIds = new Set(
+      [...collectRepairIdsFromSteps(getV4Steps(logged) ?? [])].filter(
+        (id) => !submittedRepairIds.has(id)
+      )
+    );
     const v4Check = await checkV4Admission({
       after: headValue,
+      allowedRepairIds:
+        allowedRepairIds.size > 0 ? allowedRepairIds : undefined,
       before: room.value,
-      change: logged,
+      change: admittedCommit,
       grant: effectiveGrant,
       isRoomDecisionReplay: covered.judge !== undefined,
       isTakeBack,
       roomName: room.name,
       source,
-      steps: getV4Steps(logged) ?? published.steps ?? [],
+      steps: finalSteps,
       storage,
       version,
       writer,
@@ -1368,6 +1435,7 @@ export const createSyncServer = <
           editor,
           epoch: stored.epoch,
           floor: stored.floor,
+          gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
           head: stored.head,
           headEntry: null,
           isSetValued: setValuedIn(editor),

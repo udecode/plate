@@ -84,6 +84,7 @@ export type StepRebuild =
 
 export type SavedBatch = Readonly<{
   decision: Decision | null;
+  historyStep?: string;
   mergedInto?: string;
   seq: number;
   submitActor?: string;
@@ -136,6 +137,7 @@ export type OutboxWrite = Readonly<{
 
 export const provenanceOf = ({
   decision,
+  historyStep,
   mergedInto,
   seq,
   submitActor,
@@ -143,6 +145,7 @@ export const provenanceOf = ({
   submitWriter,
 }: SavedBatch) => ({
   decision,
+  ...(historyStep === undefined ? {} : { historyStep }),
   ...(mergedInto === undefined ? {} : { mergedInto }),
   seq,
   ...(submitActor === undefined ? {} : { submitActor }),

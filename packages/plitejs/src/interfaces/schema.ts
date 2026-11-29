@@ -521,9 +521,11 @@ export type SchemaElementSlicePolicy = Readonly<{
 /** Declarative logical structure read by document comparison and range removal. */
 export type SchemaElementStructure =
   | Readonly<{
-      kind: 'grid';
+      /** Grid column-sizes array property. Only valid for the `grid` role. */
+      columnSizes?: string;
       /** Cell column-span property. Only valid for the `cell` role. */
       columnSpan?: string;
+      kind: 'grid';
       role: 'cell' | 'grid' | 'row';
       /** Cell row-span property. Only valid for the `cell` role. */
       rowSpan?: string;
@@ -617,6 +619,7 @@ export type EditorSchemaStructureProperty = SchemaPropertyHandle<
 /** Immutable logical structure facts compiled for one element type. */
 export type EditorSchemaElementStructure =
   | Readonly<{
+      columnSizes?: EditorSchemaStructureProperty | null;
       columnSpan: EditorSchemaStructureProperty | null;
       kind: 'grid';
       role: 'cell' | 'grid' | 'row';

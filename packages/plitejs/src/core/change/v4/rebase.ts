@@ -18,6 +18,7 @@ import {
   elementStreamLength,
   isTextBearingElement,
 } from './apply';
+import { canonicalizeRebasedGrids } from './grid';
 import {
   isTextStep,
   stripFixedPropsFromDelta,
@@ -2149,6 +2150,30 @@ export const rebaseV4Changes = (
 
   const afterA = applyV4Steps(base, aSteps);
   const after = applyV4Steps(afterA, bPrime);
+
+  if (options?.gridSpec) {
+    const canonical = canonicalizeRebasedGrids({
+      aPrime: curA,
+      aSteps,
+      afterA,
+      afterB: rowBase,
+      base,
+      bPrime,
+      bSteps,
+      gridSpec: options.gridSpec,
+      merged: after,
+    });
+
+    if (!canonical.ok) return canonical;
+
+    return {
+      aPrime: canonical.aPrime,
+      after: canonical.after,
+      bOutcomes,
+      bPrime: canonical.bPrime,
+      ok: true,
+    };
+  }
 
   return {
     aPrime: curA,
