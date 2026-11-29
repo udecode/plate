@@ -15,6 +15,8 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import { registryExamples } from '@/registry/registry-examples';
 import type { SidebarNavItem } from '@/types/nav';
 
+import docsRedirects from '../docs-redirects.json';
+
 const DOCS_HREF_REGEX = /^\/docs(?:\/|$)/;
 const CN_DOCS_PREFIX_REGEX = /^\/cn(?=\/docs)/;
 const CJK_REGEX = /\p{Script=Han}/u;
@@ -481,7 +483,15 @@ function checkNavRoutes(meta: DocsMeta, sourceUrls: Set<string>) {
     ),
   ]);
 
-  const missing = [...collectMetaPageHrefs(meta.pages)]
+  const navHrefs = new Set(collectMetaPageHrefs(meta.pages));
+
+  for (const group of Object.values(meta._plate?.categoryGroups ?? {})) {
+    for (const href of collectDocsHrefs(group)) {
+      navHrefs.add(href);
+    }
+  }
+
+  const missing = [...navHrefs]
     .filter((href) => !appOnlyDocsRoutes.has(href))
     .filter((href) => !registryFallbackUrls.has(href))
     .filter((href) => !sourceUrls.has(href));
@@ -489,6 +499,18 @@ function checkNavRoutes(meta: DocsMeta, sourceUrls: Set<string>) {
   assert(
     missing.length === 0,
     `content/docs/meta.json contains routes missing from Fumadocs source or registry fallback:\n${missing
+      .map((href) => `- ${href}`)
+      .join('\n')}`
+  );
+
+  const redirectedSources = new Set(Object.keys(docsRedirects));
+  const redirected = [...navHrefs].filter((href) =>
+    redirectedSources.has(href)
+  );
+
+  assert(
+    redirected.length === 0,
+    `content/docs/meta.json contains redirected routes from docs-redirects.json:\n${redirected
       .map((href) => `- ${href}`)
       .join('\n')}`
   );

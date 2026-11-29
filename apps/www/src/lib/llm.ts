@@ -6,9 +6,11 @@ import {
   type LoaderOutput,
 } from 'fumadocs-core/source';
 
+import { registryExamples } from '@/registry/registry-examples';
+
 import { replaceComponentTags } from './docs-markdown';
 import { getDocsSidebar } from './docs-page-tree';
-import { hasComponentDocsPage } from './docs-routes';
+import { hasComponentDocsPage, registryExampleSlug } from './docs-routes';
 import { isMainDocsHref } from './docs-sidebar';
 import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
 import { getRegistryMetadata } from './registry-metadata';
@@ -16,6 +18,9 @@ import { getRegistryMetadata } from './registry-metadata';
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org';
 const PLATE_REGISTRY_URL = `${SITE_URL}/r/${PLATE_DEFAULT_REGISTRY_STYLE}`;
 const REGISTRY_ITEMS = getRegistryMetadata().items;
+const REGISTRY_ITEMS_BY_NAME = new Map(
+  REGISTRY_ITEMS.map((item) => [item.name, item])
+);
 const PUBLISHED_REGISTRY_NAMES = new Set(
   REGISTRY_ITEMS.filter((item) => item.meta?.registry !== false).map(
     (item) => item.name
@@ -23,6 +28,9 @@ const PUBLISHED_REGISTRY_NAMES = new Set(
 );
 const COMPONENT_DOCS_BY_NAME = new Map(
   REGISTRY_ITEMS.filter(hasComponentDocsPage).map((item) => [item.name, item])
+);
+const EXAMPLE_DOCS_BY_SLUG = new Map(
+  registryExamples.map((item) => [registryExampleSlug(item.name), item])
 );
 
 type PlateLLMFrontmatter = {
@@ -40,6 +48,28 @@ export type PlateLLMPage = {
 };
 
 export const getAbsoluteUrl = (url: string) => `${SITE_URL}${url}`;
+
+const TRAILING_SLASH_OR_MD_REGEX = /(?:\.md)?\/?$/;
+
+export function estimateMarkdownTokens(markdown: string) {
+  return Math.max(1, Math.ceil(markdown.length / 4));
+}
+
+export function getMarkdownResponseHeaders(markdown: string, docUrl: string) {
+  const canonicalUrl = docUrl.replace(TRAILING_SLASH_OR_MD_REGEX, '');
+  const links = [
+    `<${canonicalUrl}.md>; rel="alternate"; type="text/markdown"`,
+    `<${getAbsoluteUrl('/llms.txt')}>; rel="describedby"`,
+    `<${getAbsoluteUrl('/.well-known/skills/index.json')}>; rel="service-meta"`,
+  ];
+
+  return {
+    'Content-Type': 'text/markdown; charset=utf-8',
+    Link: links.join(', '),
+    Vary: 'Accept',
+    'X-Markdown-Tokens': String(estimateMarkdownTokens(markdown)),
+  };
+}
 
 const getPageFrontmatter = async (page: PlateLLMPage) => {
   try {
@@ -155,7 +185,12 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
   const formatter = llms(llmSource);
   const pageTree = llmSource.getPageTree(lang);
   const title = typeof pageTree.name === 'string' ? pageTree.name : 'Docs';
-  const lines = [`# ${title}`, ''];
+  const lines = [
+    `# ${title}`,
+    '',
+    '> Package: `platejs` | Copied UI: `npx shadcn@latest add @plate/<name>` | Skill: `npx skills add udecode/plate --skill plate` | Local docs: `node_modules/platejs/dist/docs/llms.txt`',
+    '',
+  ];
 
   if (typeof pageTree.description === 'string' && pageTree.description.trim()) {
     lines.push(`> ${pageTree.description.trim()}`, '');
@@ -224,6 +259,99 @@ export function getComponentLLMPageMarkdown({
     includeRegistryUrls: true,
     title: item.title || item.name,
   });
+}
+
+export function getExampleLLMPageMarkdown({
+  docUrl,
+  slug,
+}: {
+  docUrl?: string;
+  slug: string[] | undefined;
+}) {
+  if (slug?.length !== 2 || slug[0] !== 'examples') {
+    return null;
+  }
+
+  const exampleSlug = slug[1];
+  const resolvedDocUrl =
+    docUrl ?? getAbsoluteUrl(`/docs/examples/${exampleSlug}`);
+
+  if (exampleSlug === 'server-side') {
+    return getPlateLLMPageMarkdown({
+      content: [
+        'Server-side Markdown serialization example using `serializeMarkdown` from `platejs/markdown` and `BaseEditorKit` in a React Server Component without a DOM or mounted editor.',
+        "## Usage\n\n```ts\nimport { serializeMarkdown } from 'platejs/markdown';\n\nconst result = serializeMarkdown({ children: value }, { plugins: BaseEditorKit });\n```",
+        '## Related docs\n\n- [RSC Installation](/docs/installation/rsc)\n- [Markdown](/docs/markdown)',
+      ].join('\n\n'),
+      docUrl: resolvedDocUrl,
+      includeRegistryUrls: true,
+      title: 'Server-Side',
+    });
+  }
+
+  const item =
+    EXAMPLE_DOCS_BY_SLUG.get(exampleSlug) ??
+    (exampleSlug === 'html-export'
+      ? REGISTRY_ITEMS_BY_NAME.get('html-export')
+      : undefined);
+
+  if (!item) {
+    return null;
+  }
+
+  const sections: string[] = [];
+
+  if (item.description) {
+    sections.push(item.description);
+  }
+
+  if (PUBLISHED_REGISTRY_NAMES.has(item.name)) {
+    sections.push(
+      `## Registry\n\n- JSON: ${PLATE_REGISTRY_URL}/${item.name}.json\n- Install: \`npx shadcn@latest add @plate/${item.name}\``
+    );
+  }
+
+  const filePaths = (item.files ?? []).map((file) =>
+    typeof file === 'string' ? file : file.path
+  );
+
+  if (filePaths.length > 0) {
+    sections.push(
+      `## Files\n\n${filePaths.map((filePath) => `- \`apps/www/src/registry/${filePath}\``).join('\n')}`
+    );
+  }
+
+  const dependencies = item.dependencies ?? [];
+  const registryDependencies = item.registryDependencies ?? [];
+
+  if (dependencies.length > 0 || registryDependencies.length > 0) {
+    const depLines = [
+      ...dependencies.map((dep) => `- Package: \`${dep}\``),
+      ...registryDependencies.map((dep) => `- Registry: \`${dep}\``),
+    ];
+
+    sections.push(`## Dependencies\n\n${depLines.join('\n')}`);
+  }
+
+  return getPlateLLMPageMarkdown({
+    content: sections.join('\n\n'),
+    docUrl: resolvedDocUrl,
+    includeRegistryUrls: true,
+    title: item.title || item.name,
+  });
+}
+
+export function getRegistryDocLLMPageMarkdown({
+  docUrl,
+  slug,
+}: {
+  docUrl?: string;
+  slug: string[] | undefined;
+}) {
+  return (
+    getComponentLLMPageMarkdown({ docUrl, slug }) ??
+    getExampleLLMPageMarkdown({ docUrl, slug })
+  );
 }
 
 export const getPlateLLMFullMarkdown = async (pages: PlateLLMPage[]) => {

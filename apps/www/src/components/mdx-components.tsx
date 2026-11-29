@@ -40,6 +40,7 @@ import { ComponentExample } from './component-example';
 import { ComponentPreview } from './component-preview';
 import { ComponentPreviewPro } from './component-preview-pro';
 import { ComponentSource } from './component-source';
+import { QuickstartPrompt } from './copy-prompt-dialog';
 import { FrameworkDocs } from './framework-docs';
 import { Link } from './link';
 import { PackageInfo } from './package-info';
@@ -133,6 +134,7 @@ export const mdxComponents = {
   PackageInfo,
   PlateUiChangelog,
   pre: Typography.Pre,
+  QuickstartPrompt,
   ReleaseIndex,
   Step: Typography.Step,
   Steps: Typography.Steps,

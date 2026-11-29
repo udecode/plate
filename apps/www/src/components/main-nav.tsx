@@ -34,7 +34,9 @@ export function MainNav({
           item.href === '/docs'
             ? pathname === href ||
               (pathname?.startsWith(`${href}/`) &&
-                !pathname.startsWith(`${href}/slate`))
+                !pathname.startsWith(`${href}/slate`) &&
+                pathname !== `${href}/agents` &&
+                !pathname.startsWith(`${href}/agents/`))
             : pathname === href ||
               (href !== '/' && pathname?.startsWith(`${href}/`));
 

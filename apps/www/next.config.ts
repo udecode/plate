@@ -156,6 +156,8 @@ const nextConfig = (_phase: string) => {
       ],
       '/cn/docs/examples/html-export': ['./public/tailwind.css'],
       '/docs/examples/html-export': ['./public/tailwind.css'],
+      '/.well-known/skills/index.json': ['../../skills/plate/**/*'],
+      '/.well-known/skills/\\[...path\\]': ['../../skills/plate/**/*'],
     },
     partialPrefetching: true,
     reactCompiler: true,

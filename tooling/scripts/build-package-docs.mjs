@@ -1,7 +1,8 @@
 import {
-  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -15,7 +16,35 @@ const { replaceComponentTags } =
   await import('../../apps/www/src/lib/docs-markdown.ts');
 
 export const DOCS_DIR = 'dist/docs';
-export const PLATE_SKILL_PATH = 'dist/skills/plate/SKILL.md';
+export const PLATE_SKILL_DIR = 'dist/skills/plate';
+export const PLATE_SKILL_PATH = `${PLATE_SKILL_DIR}/SKILL.md`;
+export const PLATE_SKILL_SOURCE_DIR = 'skills/plate';
+
+const ROOT = path.resolve(import.meta.dirname, '../..');
+
+export function listPlateSkillFiles(root = ROOT) {
+  const baseDir = path.join(root, PLATE_SKILL_SOURCE_DIR);
+  const results = [];
+
+  const walk = (dir, prefix = '') => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+
+      if (entry.isDirectory()) {
+        walk(full, rel);
+      } else if (entry.isFile()) {
+        results.push(rel);
+      }
+    }
+  };
+
+  if (existsSync(baseDir)) {
+    walk(baseDir);
+  }
+
+  return results.sort((a, b) => a.localeCompare(b));
+}
 
 export const docsIndexHeading = ({ name, version }) =>
   `# ${name === 'plitejs' ? 'Plite' : 'Plate'} docs for ${name}@${version}`;
@@ -23,9 +52,17 @@ export const docsIndexHeading = ({ name, version }) =>
 export function renderDocsIndex(packageJson, pages) {
   const isPlite = packageJson.name === 'plitejs';
   const baseRoute = isPlite ? '/docs/plite' : '/docs';
+  const exportKeys = new Set(Object.keys(packageJson.exports ?? {}));
   const footer = isPlite
     ? ''
     : '\n\nCopied Plate UI components come from the shadcn registry (`npx shadcn@latest add @plate/<name>`) and are not listed as separate pages here.';
+
+  const formatSubpathHint = (out) => {
+    if (isPlite || !out.endsWith('.md') || out.includes('/')) return '';
+    const slug = out.slice(0, -3);
+    if (!exportKeys.has(`./${slug}`)) return '';
+    return ` (\`${packageJson.name}/${slug}\`)`;
+  };
 
   return `${docsIndexHeading(packageJson)}
 
@@ -34,13 +71,12 @@ These pages match the installed \`${packageJson.name}\` version. A \`${baseRoute
 ${pages
   .map(
     ({ description, out, title }) =>
-      `- [${title}](${out})${description ? `: ${description}` : ''}`
+      `- [${title}](${out})${formatSubpathHint(out)}${description ? `: ${description}` : ''}`
   )
   .join('\n')}${footer}
 `;
 }
 
-const ROOT = path.resolve(import.meta.dirname, '../..');
 const DOCS_SOURCE = 'content/docs';
 const PLITE_DOCS_SOURCE = 'content/docs/plite/';
 
@@ -48,8 +84,8 @@ const PACKAGE_TARGETS = {
   platejs: {
     baseRoute: '/docs',
     bundledSkill: {
-      source: 'skills/plate/SKILL.md',
-      target: PLATE_SKILL_PATH,
+      sourceDir: PLATE_SKILL_SOURCE_DIR,
+      targetDir: PLATE_SKILL_DIR,
     },
     directory: 'packages/platejs',
     includeFile: (file) =>
@@ -175,9 +211,12 @@ export function writePackageDocs(targetName = 'platejs') {
   );
 
   if (target.bundledSkill) {
-    const skillDest = path.join(packageDir, target.bundledSkill.target);
-    mkdirSync(path.dirname(skillDest), { recursive: true });
-    copyFileSync(path.join(ROOT, target.bundledSkill.source), skillDest);
+    const skillDestDir = path.join(packageDir, target.bundledSkill.targetDir);
+    rmSync(skillDestDir, { force: true, recursive: true });
+    mkdirSync(path.dirname(skillDestDir), { recursive: true });
+    cpSync(path.join(ROOT, target.bundledSkill.sourceDir), skillDestDir, {
+      recursive: true,
+    });
   }
 }
 

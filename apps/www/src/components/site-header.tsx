@@ -7,6 +7,7 @@ import { Separator } from '@/components/ui/separator';
 import { siteConfig } from '@/config/site';
 
 import { CommandMenu } from './command-menu';
+import { CopyPromptDialog } from './copy-prompt-dialog';
 import { Icons } from './icons';
 import { LanguagesDropdownMenu } from './languages-dropdown-menu';
 import { Logo } from './logo';
@@ -52,6 +53,11 @@ export function SiteHeader() {
           <MainNav className="hidden lg:flex" items={DESKTOP_NAV_ITEMS} />
 
           <div className="ml-auto flex items-center gap-2 md:flex-1 md:justify-end">
+            <CopyPromptDialog
+              label="Quickstart"
+              variant="outline"
+              className="hidden h-8 rounded-md px-2.5 text-xs shadow-none sm:inline-flex"
+            />
             <div className="hidden w-full flex-1 md:flex md:w-auto md:flex-none">
               <CommandMenu navItems={COMMAND_NAV_ITEMS} />
             </div>

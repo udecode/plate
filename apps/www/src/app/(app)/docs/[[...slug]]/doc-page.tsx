@@ -23,7 +23,11 @@ import {
   normalizeDocsHref,
   slugToCategory,
 } from '@/lib/docs-nav-metadata';
-import { getAbsoluteUrl, getPlateLLMPageMarkdownFromPage } from '@/lib/llm';
+import {
+  getAbsoluteUrl,
+  getPlateLLMPageMarkdownFromPage,
+  getRegistryDocLLMPageMarkdown,
+} from '@/lib/llm';
 import {
   getCachedDependencies,
   getCachedFileTree,
@@ -288,12 +292,18 @@ async function DocPageContent({
         : undefined,
     ]);
 
+    const markdown = getRegistryDocLLMPageMarkdown({
+      docUrl: getAbsoluteUrl(slug),
+      slug: params.slug,
+    });
+
     return (
       <DocContent
         category={category}
         {...file}
         doc={{
           ...file.meta,
+          copyPage: markdown ? { markdown, product: 'plate' } : undefined,
           docs,
           experimental: getDocsNavMeta(slug)?.experimental,
           slug,

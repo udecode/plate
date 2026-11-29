@@ -5,6 +5,10 @@
     "[Introduction](/docs)",
     "[Installation](/docs/installation)",
     "[Releases](/docs/releases)",
+    "---Agents---",
+    "[Overview](/docs/agents)",
+    "[Skills](/docs/agents/skills)",
+    "[MCP Server](/docs/agents/mcp)",
     "---Installation---",
     "[Plate UI](/docs/installation/plate-ui)",
     "[Next.js](/docs/installation/next)",
@@ -12,8 +16,6 @@
     "[Manual](/docs/installation/manual)",
     "[RSC](/docs/installation/rsc)",
     "[Node.js](/docs/installation/node)",
-    "[Local Docs](/docs/installation/docs)",
-    "[MCP](/docs/installation/mcp)",
     "---Guides---",
     "[Feature Kits](/docs/feature-kits)",
     "[Upload Files](/docs/upload)",
@@ -1228,6 +1230,27 @@
         {
           "items": [
             {
+              "href": "/docs/agents",
+              "title": "Overview",
+              "titleCn": "概览"
+            },
+            {
+              "href": "/docs/agents/skills",
+              "title": "Skills",
+              "titleCn": "Skills"
+            },
+            {
+              "href": "/docs/agents/mcp",
+              "title": "MCP Server",
+              "titleCn": "MCP"
+            }
+          ],
+          "title": "Agents",
+          "titleCn": "Agents"
+        },
+        {
+          "items": [
+            {
               "href": "/docs/installation/plate-ui",
               "items": [
                 {
@@ -1258,16 +1281,6 @@
               "href": "/docs/installation/node",
               "title": "Node.js",
               "titleCn": "Node.js"
-            },
-            {
-              "href": "/docs/installation/docs",
-              "title": "Local Docs",
-              "titleCn": "本地文档"
-            },
-            {
-              "href": "/docs/installation/mcp",
-              "title": "MCP",
-              "titleCn": "MCP"
             }
           ],
           "title": "Installation",
@@ -2063,6 +2076,7 @@
     ],
     "sections": {
       "Get Started": "开始",
+      "Agents": "Agents",
       "Installation": "安装",
       "Guides": "指南",
       "Plugins": "插件",
@@ -2107,12 +2121,16 @@
         "title": "Node.js",
         "titleCn": "Node.js"
       },
-      "/docs/installation/docs": {
-        "title": "Local Docs",
-        "titleCn": "本地文档"
+      "/docs/agents": {
+        "title": "Agents",
+        "titleCn": "Agents"
       },
-      "/docs/installation/mcp": {
-        "title": "MCP",
+      "/docs/agents/skills": {
+        "title": "Skills",
+        "titleCn": "Skills"
+      },
+      "/docs/agents/mcp": {
+        "title": "MCP Server",
         "titleCn": "MCP"
       },
       "/docs/feature-kits": {

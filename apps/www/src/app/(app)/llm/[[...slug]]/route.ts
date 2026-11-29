@@ -3,8 +3,9 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import {
   getAbsoluteUrl,
-  getComponentLLMPageMarkdown,
+  getMarkdownResponseHeaders,
   getPlateLLMPageMarkdownFromPage,
+  getRegistryDocLLMPageMarkdown,
   stripMarkdownSuffixFromSlug,
 } from '@/lib/llm';
 import { getPlateLLMSource } from '@/lib/llm-source';
@@ -17,22 +18,24 @@ export async function GET(
   const { slug } = await params;
   const pageSlug = stripMarkdownSuffixFromSlug(slug);
   const page = source.getPage(pageSlug, 'en');
+  const fallbackDocUrl = pageSlug?.length
+    ? getAbsoluteUrl(`/docs/${pageSlug.join('/')}`)
+    : getAbsoluteUrl('/docs');
+  const docUrl = page ? getAbsoluteUrl(page.url) : fallbackDocUrl;
 
   const content = page
     ? await getPlateLLMPageMarkdownFromPage({
-        docUrl: getAbsoluteUrl(page.url),
+        docUrl,
         page,
       })
-    : getComponentLLMPageMarkdown({ slug: pageSlug });
+    : getRegistryDocLLMPageMarkdown({ docUrl, slug: pageSlug });
 
   if (!content) {
     notFound();
   }
 
   return new NextResponse(content, {
-    headers: {
-      'Content-Type': 'text/markdown; charset=utf-8',
-    },
+    headers: getMarkdownResponseHeaders(content, docUrl),
   });
 }
 

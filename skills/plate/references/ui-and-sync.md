@@ -1,0 +1,23 @@
+# Installing and syncing copied Plate UI kits
+
+Plate UI components and feature kits live in your app's source tree, installed through the shadcn CLI.
+
+## Installing kits and components
+
+1. Prefer installing an existing kit over rewriting editor chrome from scratch:
+
+```bash
+npx shadcn@latest add @plate/basic-nodes-kit @plate/table-kit
+```
+
+2. When the shadcn MCP server (`npx shadcn@latest mcp`) is configured in the workspace, use its registry tools to search items, inspect source, and check dependencies before adding files.
+3. For component Markdown docs on the web, fetch `https://platejs.org/docs/components/<name>.md` (or `https://beta.platejs.org/docs/components/<name>.md` for beta).
+
+## Syncing copied files without losing local edits
+
+Always check the registry changelog before modifying or upgrading copied Plate UI files:
+
+1. Fetch `/registry/changelog/index.json` (ordered release events) or `/registry/changelog/components.json` (events indexed by registry item) from the site matching the app's release (`https://beta.platejs.org` for `platejs@beta`, `https://platejs.org` for stable).
+2. Inspect each relevant `/registry/changelog/<event>` JSON payload for affected files, upstream diffs, release dependencies, and notes.
+3. Merge only the relevant upstream hunks into the app's copied files while preserving intentional local styling, layout, and product customizations.
+4. Never blindly run `--overwrite` over customized editor components without reviewing the diff first.

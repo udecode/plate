@@ -22,6 +22,11 @@ export const siteConfig = {
       labelCn: '文档',
     },
     {
+      href: '/docs/agents',
+      label: 'Agents',
+      labelCn: 'Agents',
+    },
+    {
       href: '/editors',
       label: 'Editors',
       labelCn: '编辑器',

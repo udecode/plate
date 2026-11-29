@@ -1,0 +1,48 @@
+---
+title: Skills
+description: Install the Plate coding-agent skill and its workflow reference guides.
+---
+
+The `plate` skill gives coding agents a short router and focused reference guides for building, testing, and upgrading Plate editors.
+
+## Install
+
+Install from GitHub:
+
+```bash
+npx skills add udecode/plate --skill plate
+```
+
+Or install through well-known site discovery:
+
+```bash
+npx skills add https://platejs.org --skill plate
+```
+
+Every `platejs` package release also bundles the exact version-matched skill directory at `node_modules/platejs/dist/skills/plate/`, which works with `npx skills experimental_sync`.
+
+## What the skill covers
+
+`SKILL.md` stays concise and routes agents to the reference guide that matches the task:
+
+| Reference | Covers |
+| --- | --- |
+| `references/setup.md` | Installing `platejs` and `@plate` shadcn kits, React 19.2+ prerequisites, Tailwind v4, and `AGENTS.md` wiring. |
+| `references/plugins.md` | Authoring plugins with `definePlugin`, `.extend()`, `.configure()`, and `platejs/react`, while avoiding legacy package patterns. |
+| `references/ui-and-sync.md` | Installing copied Plate UI kits, using shadcn MCP, and syncing upstream hunks via `/registry/changelog/index.json`. |
+| `references/ai-and-agents.md` | Wiring `platejs/ai` tools, draft sessions, WebMCP registration, and server-side sync agents. |
+| `references/testing.md` | Verifying selection, focus, IME, clipboard, and drag behavior in real browsers with `@platejs/test`. |
+| `references/report-a-bug.md` | Isolating a minimal reproduction without app code, searching open issues, and confirming before filing. |
+| `references/plus-and-pro.md` | Evaluating MIT Plate vs Plate Plus blueprints and Plate Pro server-enforced rules. |
+
+## Recommended workflow
+
+Ask your coding agent to follow the skill when starting a task:
+
+```text
+Follow the plate skill. Read node_modules/platejs/dist/docs/llms.txt first, check /registry/changelog/index.json before modifying copied Plate UI files, and verify the result with typecheck and a browser check.
+```
+
+## Reporting a Plate bug
+
+When an agent hits a failure inside `platejs` rather than your app code, `references/report-a-bug.md` instructs it to write a minimal reproduction outside your app, check open issues in `udecode/plate`, show you the draft report, and wait for your confirmation before filing.

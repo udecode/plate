@@ -1,4 +1,4 @@
-import { isMarkdownPreferred, rewritePath } from 'fumadocs-core/negotiation';
+import { rewritePath } from 'fumadocs-core/negotiation';
 import { type NextRequest, NextResponse } from 'next/server';
 
 const MARKDOWN_EXTENSION_REGEX = /\.md$/;
@@ -6,6 +6,42 @@ const markdownRewrites = [
   rewritePath('/cn/docs{/*path}', '/cn/llm{/*path}'),
   rewritePath('/docs{/*path}', '/llm{/*path}'),
 ];
+
+function parseMediaQuality(header: string, targetType: string): number | null {
+  let best: number | null = null;
+
+  for (const part of header.split(',')) {
+    const [rawType, ...params] = part.trim().split(';');
+    if (rawType?.trim().toLowerCase() !== targetType) continue;
+
+    let q = 1;
+    for (const param of params) {
+      const [key, rawValue] = param.trim().split('=');
+      if (key?.trim().toLowerCase() === 'q' && rawValue !== undefined) {
+        const parsed = Number.parseFloat(rawValue.trim());
+        if (!Number.isNaN(parsed)) {
+          q = Math.max(0, Math.min(1, parsed));
+        }
+      }
+    }
+
+    best = best === null ? q : Math.max(best, q);
+  }
+
+  return best;
+}
+
+export function prefersMarkdown(acceptHeader: string | null): boolean {
+  if (!acceptHeader) return false;
+
+  const mdQuality = parseMediaQuality(acceptHeader, 'text/markdown');
+  if (mdQuality === null || mdQuality <= 0) return false;
+
+  const htmlQuality = parseMediaQuality(acceptHeader, 'text/html');
+  if (htmlQuality !== null && htmlQuality > mdQuality) return false;
+
+  return true;
+}
 
 export function getMarkdownRewrite(pathname: string) {
   const hasMarkdownExtension = pathname.endsWith('.md');
@@ -17,9 +53,7 @@ export function getMarkdownRewrite(pathname: string) {
     const rewrittenPathname = rewriteEntry.rewrite(docsPathname);
 
     if (rewrittenPathname) {
-      return hasMarkdownExtension
-        ? `${rewrittenPathname}.md`
-        : rewrittenPathname;
+      return rewrittenPathname;
     }
   }
 
@@ -31,7 +65,8 @@ export function proxy(request: NextRequest) {
 
   if (
     !pathname ||
-    (!request.nextUrl.pathname.endsWith('.md') && !isMarkdownPreferred(request))
+    (!request.nextUrl.pathname.endsWith('.md') &&
+      !prefersMarkdown(request.headers.get('accept')))
   ) {
     return NextResponse.next();
   }

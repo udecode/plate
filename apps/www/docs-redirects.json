@@ -23,5 +23,7 @@
   "/docs/api/plite/location-ref": "/docs/api/anchor",
   "/docs/api/plite": "/docs/api/plate",
   "/docs/migration/v48": "/docs/releases",
-  "/docs/migration": "/docs/releases"
+  "/docs/migration": "/docs/releases",
+  "/docs/installation/docs": "/docs/agents",
+  "/docs/installation/mcp": "/docs/agents/mcp"
 }

@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import * as React from 'react';
 
+import { CopyPromptDialog } from '@/components/copy-prompt-dialog';
 import {
   PageActions,
   PageHeader,
@@ -64,6 +65,11 @@ export default async function IndexPage() {
               <ArrowRightIcon className="size-3.5" />
             </Link>
           </Button>
+          <CopyPromptDialog
+            label="Copy Prompt"
+            variant="outline"
+            className="h-[31px] rounded-lg text-xs"
+          />
           <Button
             asChild
             className="h-[31px] rounded-lg text-xs"

@@ -857,7 +857,7 @@ export const steps = [
       touches(
         'apps/www/src/lib/docs-markdown.ts',
         'content/docs/',
-        'skills/plate/SKILL.md',
+        'skills/plate/',
         'tooling/config/tsdown.config.ts',
         'tooling/entrypoints/',
         'tooling/scripts/build-package-docs.mjs',
@@ -1140,6 +1140,7 @@ export const steps = [
       'content/',
       'docs/plite/reference/',
       'packages/',
+      'skills/plate/',
       'tooling/entrypoints/',
       'tooling/scripts/build-package-docs.mjs',
       'tooling/scripts/docs-sources.mjs',

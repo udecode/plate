@@ -81,6 +81,7 @@ export function getDocsCategoryGroups(category: string) {
 }
 
 const guideSidebarSections: Record<string, string> = {
+  Agents: 'Agents',
   'Get Started': 'Overview',
   Guides: 'Guides',
   Installation: 'Installation',

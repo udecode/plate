@@ -1,0 +1,61 @@
+# Setting up Plate
+
+Use this guide when installing Plate in a new or existing React app.
+
+## Prerequisites
+
+- React 19.2+ (check `package.json` before installing).
+- TypeScript `moduleResolution: "bundler"` (or `"node16"` / `"nodenext"`).
+- For Plate UI: Tailwind CSS v4 and `shadcn/ui` (`components.json`).
+
+## Plate UI (default)
+
+1. For an empty folder, scaffold a starter directly:
+
+```bash
+npx shadcn@latest create @plate/editor-basic --preset b0 --base base --template next
+```
+
+Supported templates: `next`, `vite`, `start`, `react-router`.
+
+2. For an existing project, keep the already-installed `platejs` version if present (for a new Plate v2 beta project, install `platejs@beta`). Configure `@plate` in `components.json`:
+
+```json
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
+  }
+}
+```
+
+Use `https://beta.platejs.org/r/{style}/{name}.json` when targeting `platejs@beta`. Then install the starter editor:
+
+```bash
+npx shadcn@latest add @plate/editor-basic
+```
+
+## Headless setup
+
+Install only the package root (never a subpath):
+
+```bash
+npm install platejs@beta
+```
+
+Read `node_modules/platejs/dist/docs/installation/manual.md` and wire `useCreateEditor`, `EditorRoot`, and `EditorContent` from `platejs/react`.
+
+## Wire `AGENTS.md`
+
+Add this note to the app's `AGENTS.md` so future agent sessions read version-matched docs first:
+
+```md
+This app uses Plate (`platejs`), whose API differs from older versions you
+may remember. Before you write editor code, read
+`node_modules/platejs/dist/docs/llms.txt` and the pages it lists. They match
+the installed version.
+```
+
+## Verify first run
+
+1. Run the app's typecheck and build.
+2. Open the editor route in a real browser and confirm typing `# Heading`, toggling bold (`Cmd/Ctrl+B`), and opening `/` (if slash kit is installed) work with zero console errors.

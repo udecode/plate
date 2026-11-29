@@ -108,7 +108,7 @@ export function DocContent({
             <div className="flex flex-col gap-2">
               <div
                 className={cn(
-                  'flex justify-between',
+                  'flex flex-wrap justify-between gap-2',
                   isWideContent ? 'items-start' : 'items-center md:items-start'
                 )}
               >
@@ -127,19 +127,17 @@ export function DocContent({
                 </div>
                 <div
                   className={cn(
-                    'docs-nav flex items-center gap-2',
+                    'docs-nav flex shrink-0 items-center gap-2',
                     isWideContent && 'pt-1.5'
                   )}
                 >
                   {doc?.slug && doc?.copyPage && (
-                    <div className="hidden sm:block">
-                      <DocsCopyPage
-                        page={doc.copyPage.markdown}
-                        product={doc.copyPage.product}
-                        sourcePath={doc.sourcePath}
-                        url={`https://platejs.org${doc.slug}`}
-                      />
-                    </div>
+                    <DocsCopyPage
+                      page={doc.copyPage.markdown}
+                      product={doc.copyPage.product}
+                      sourcePath={doc.sourcePath}
+                      url={`https://platejs.org${doc.slug}`}
+                    />
                   )}
                   {neighbours.previous?.href && (
                     <Button

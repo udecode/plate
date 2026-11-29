@@ -4,6 +4,7 @@ import {
   type DocContentDoc,
   DocContent,
 } from '@/app/(app)/docs/[[...slug]]/doc-content';
+import { getExampleLLMPageMarkdown } from '@/lib/llm';
 import HugeDocumentDemo from '@/registry/examples/huge-document-demo';
 
 const title = 'Huge Document';
@@ -31,7 +32,13 @@ export const metadata: Metadata = {
 };
 
 export default function HugeDocumentPage() {
+  const copyMarkdown = getExampleLLMPageMarkdown({
+    slug: ['examples', 'huge-document'],
+  });
   const mockDoc: DocContentDoc = {
+    copyPage: copyMarkdown
+      ? { markdown: copyMarkdown, product: 'plate' }
+      : undefined,
     description,
     slug: '/docs/examples/huge-document',
     title,

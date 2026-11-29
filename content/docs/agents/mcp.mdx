@@ -1,0 +1,106 @@
+---
+title: MCP Server
+description: Connect coding agents to the Plate shadcn registry through MCP.
+---
+
+Use the shadcn MCP server with the `@plate` registry to give your coding tools access to editor templates, plugin kits, and copied UI components.
+
+## What MCP provides
+
+The shadcn MCP server reads the registries configured in your project's `components.json` and exposes tools to list, search, inspect, and install `@plate` items and examples.
+
+The registry serves components and examples, not documentation. Every `platejs` release ships version-matched Markdown docs in `node_modules/platejs/dist/docs/` so your coding agent reads the exact API you installed without remote docs MCP tool bloat. See [Agents](/docs/agents) to configure `AGENTS.md` and the `plate` skill.
+
+## Configure the `@plate` registry
+
+For an existing shadcn project, add the `@plate` registry to `components.json`:
+
+```json
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
+  }
+}
+```
+
+Then add the basic editor:
+
+```bash
+npx shadcn@latest add @plate/editor-basic
+```
+
+For a new project, scaffold a starter directly:
+
+```bash
+npx shadcn@latest create @plate/editor-basic --preset b0 --base base
+```
+
+## Configure your coding tool
+
+### Cursor
+
+Add to `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "plate": {
+      "description": "Plate editors, plugins and components",
+      "type": "stdio",
+      "command": "npx",
+      "args": ["shadcn@latest", "mcp"]
+    }
+  }
+}
+```
+
+### VS Code
+
+Add to `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "plate": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["shadcn@latest", "mcp"]
+    }
+  }
+}
+```
+
+### Claude Code
+
+Add to `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "plate": {
+      "description": "Plate editors, plugins and components",
+      "type": "stdio",
+      "command": "npx",
+      "args": ["shadcn@latest", "mcp"]
+    }
+  }
+}
+```
+
+### Codex
+
+Add to `~/.codex/config.toml` and restart Codex:
+
+```toml
+[mcp_servers.plate]
+command = "npx"
+args = ["shadcn@latest", "mcp"]
+```
+
+## Example prompts
+
+```text
+Set up a Plate editor with basic formatting and table support
+Add AI commands to my editor
+Sync my copied Plate UI components with the latest registry changelog
+```

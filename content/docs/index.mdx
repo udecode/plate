@@ -5,9 +5,28 @@ description: Build rich-text editors with Plate, Plate UI, AI, MCP, and shadcn/u
 
 Plate is a React framework for building rich-text editors. It gives you a headless editor runtime, composable plugins, and optional Plate UI components that you copy into your app. Start with Plate UI for a complete editor, or use the packages directly when you need a headless setup.
 
+## Quickstart with a coding agent
+
+Pick your framework and setup, copy the prompt into your coding agent, and let it install Plate, configure local docs in `AGENTS.md`, install the `plate` skill, and verify the build:
+
+<QuickstartPrompt />
+
+Once the build passes, verify your setup with a small check you can test in the browser right away:
+
+```text
+Add an /editor page with headings, bold and italic shortcuts, and a / slash menu using the installed Plate setup. Run the project typecheck and build, then verify in the browser that typing "# Title", toggling bold with Cmd/Ctrl+B, and opening "/" all work.
+```
+
+See [Agents](/docs/agents) for local package docs, skills, shadcn MCP, and connecting runtime AI agents to your editor.
+
 ## Choose a path
 
 <Cards>
+  <Card
+    href="/docs/agents"
+    title="Build with agents"
+    description="Use version-matched package docs, the plate skill, shadcn MCP, and runtime editor tools."
+  />
   <Card
     href="/docs/installation/plate-ui"
     title="Install Plate UI"
@@ -22,11 +41,6 @@ Plate is a React framework for building rich-text editors. It gives you a headle
     href="/docs/plugin"
     title="Learn plugins"
     description="Understand the headless plugin model before customizing behavior."
-  />
-  <Card
-    href="/editors"
-    title="Start from a template"
-    description="Copy a complete editor configuration and adapt it in your app."
   />
 </Cards>
 
@@ -47,7 +61,7 @@ Plate UI follows the shadcn/ui model: you copy the code, own it, and keep editin
 - **Composition:** Components use predictable React and shadcn/ui conventions.
 - **CLI distribution:** Add kits, templates, components, API routes, and docs through the shadcn CLI.
 - **AI-ready:** Open component code and consistent registry metadata give agents real context.
-- **MCP-ready:** The [MCP setup](/docs/installation/mcp) lets AI tools inspect and apply Plate registry items.
+- **MCP-ready:** The [MCP setup](/docs/agents/mcp) lets AI tools inspect and apply Plate registry items.
 
 Done. You can install the full UI path, drop down to headless packages, or start from an editor template.
 
@@ -71,7 +85,7 @@ Done. You can install the full UI path, drop down to headless packages, or start
   </Accordion>
 
   <Accordion title="How do I manage updates with an Open Code approach?">
-    Package behavior updates through the `platejs` dependency. Copied UI code is yours, so update it by comparing the Plate registry source with your local files or by using the [MCP setup](/docs/installation/mcp).
+    Package behavior updates through the `platejs` dependency. Copied UI code is yours, so update it by comparing the Plate registry source with your local files or by using the [MCP setup](/docs/agents/mcp).
   </Accordion>
 
   <Accordion title="Why copy/paste components instead of using an npm package?">
@@ -85,8 +99,8 @@ Done. You can install the full UI path, drop down to headless packages, or start
 
 ## Credits
 
-- [shadcn/ui](https://ui.shadcn.com/) - For UI inspiration, documentation, and the CLI.
-- [Radix UI](https://radix-ui.com) - For the unstyled, accessible primitives.
-- [Vercel](https://vercel.com) - For hosting.
-- [Shu Ding](https://shud.in) - Typography style adapted from [Nextra](https://nextra.site).
-- [cmdk](https://cmdk.paco.me) - For the `<Command />` component.
+- [shadcn/ui](https://ui.shadcn.com/): UI inspiration, documentation, and the CLI.
+- [Radix UI](https://radix-ui.com): Unstyled, accessible primitives.
+- [Vercel](https://vercel.com): Hosting.
+- [Shu Ding](https://shud.in): Typography style adapted from [Nextra](https://nextra.site).
+- [cmdk](https://cmdk.paco.me): The `<Command />` component.

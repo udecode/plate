@@ -30,6 +30,8 @@ import { createSsrRuntimeProofSource } from '../entrypoints/entrypoint-runtime.m
 import {
   DOCS_DIR,
   docsIndexHeading,
+  listPlateSkillFiles,
+  PLATE_SKILL_DIR,
   PLATE_SKILL_PATH,
 } from './build-package-docs.mjs';
 
@@ -88,7 +90,7 @@ export const PLITE_RELEASE_PACKAGES = [
     directory: 'packages/platejs',
     docs: DOCS_DIR,
     name: 'platejs',
-    skills: [PLATE_SKILL_PATH],
+    skills: listPlateSkillFiles().map((rel) => `${PLATE_SKILL_DIR}/${rel}`),
   },
 ];
 
@@ -744,6 +746,22 @@ export function auditPackedPackage({
       errors.push(
         `${skillPath} is missing, so the release would ship without its bundled skill`
       );
+    }
+  }
+
+  if (skills.includes(PLATE_SKILL_PATH) && packedFiles.has(PLATE_SKILL_PATH)) {
+    const skillEntry = files.find((file) => file.path === PLATE_SKILL_PATH);
+    const refMatches = (skillEntry?.source ?? '').matchAll(
+      /\]\((references\/[^)#\s]+)\)/g
+    );
+
+    for (const match of refMatches) {
+      const refPath = `${PLATE_SKILL_DIR}/${match[1]}`;
+      if (!packedFiles.has(refPath)) {
+        errors.push(
+          `${refPath} is linked by ${PLATE_SKILL_PATH} but missing from the packed release`
+        );
+      }
     }
   }
 
