@@ -2,6 +2,7 @@ import {
   editorCommands,
   editorReads,
   ElementApi,
+  joinKeepsPrefixOccupant,
   NodeApi,
   PathApi,
   RangeApi,
@@ -471,6 +472,14 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               ]);
 
               if (selectAdjacent) return selectAdjacent;
+
+              if (
+                directSibling &&
+                !state.schema.isIsolating(directSibling[0]) &&
+                joinKeepsPrefixOccupant(editor, directSibling, block)
+              ) {
+                return false;
+              }
 
               const ruleTransaction = runDeleteAction(
                 resolveStructuralRule('delete.start', blockNode, blockPath),

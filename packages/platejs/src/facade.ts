@@ -180,6 +180,7 @@ export {
   getActiveCommandEditor,
   getTextSearchScope,
   HISTORY_ABSORB_DELETED_TAG,
+  joinKeepsPrefixOccupant,
   normalizeSetValues,
   readEditorCommitHistoryEntry,
   recordEditorHistoryEffect,

@@ -231,6 +231,7 @@ export {
   getPluginContributions,
 } from '../core/plugin-registry';
 export { exportContentSlice } from '../core/editor-read-execution';
+export { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 export {
   serializeStructuralPlainText,
   type StructuralPlainTextDiagnostic,
