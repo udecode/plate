@@ -801,8 +801,8 @@ export const steps = [
     ],
     after: ['public-types'],
     private: true,
-    run: `pnpm --filter @platejs/cli run test --timeout=${TEST_TIMEOUT_MS}`,
-    // The CLI tests compile editors against platejs source, which builds on plitejs.
+    // The CLI tests pack @platejs/cli and compile/run editors against built plitejs/platejs dist.
+    run: `pnpm turbo run build --filter=@platejs/cli && pnpm --filter @platejs/cli run test --timeout=${TEST_TIMEOUT_MS}`,
     affected: touches(
       'packages/cli/',
       'packages/platejs/',
