@@ -27,6 +27,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-fix-autoformat-arrows-and-basic-marks",
+      "href": "/registry/changelog/2026-11-29-fix-autoformat-arrows-and-basic-marks.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix <= Backspace cascade in autoformat and drop dead underline shorthand from basic-marks",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["autoformat", "basic-marks"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-fix-import-toolbar-warnings",
       "href": "/registry/changelog/2026-11-29-fix-import-toolbar-warnings.json",
       "status": "draft",

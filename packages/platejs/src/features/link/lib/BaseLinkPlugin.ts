@@ -31,6 +31,7 @@ import {
   encodeUrlInput,
   isStoredUrl,
 } from '../../../internal/utils/urlPolicy';
+import { rangeHasVetoedMark } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
 
 type LinkTextAutolinkMatch = {
   hasTrailing: boolean;
@@ -979,7 +980,9 @@ const findAutolink = (
       ? range
       : sliceRangeByUtf16Offsets(editor, range, start, end);
 
-  if (!trimmedRange) return undefined;
+  if (!trimmedRange || rangeHasVetoedMark(editor, trimmedRange)) {
+    return undefined;
+  }
 
   return {
     hasTrailing: end < raw.length,
@@ -1042,7 +1045,7 @@ const pasteAutolinkRule = (
       if (
         editor.read.nodes.above({ at: selection, type: BaseLinkPlugin }) ||
         (editor.read.selection.isCollapsed() &&
-          isUnfinishedLinkSource(context.getBlockTextBeforeSelection()))
+          isUnfinishedLinkSource(context.getBlockStartText() ?? ''))
       ) {
         return { text };
       }

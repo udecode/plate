@@ -389,7 +389,7 @@
           "kind": "const",
           "name": "BaseCodePlugin",
           "runtime": true,
-          "signature": "BaseCodePlugin: BasePlugin<Readonly<{\n  formats: true;\n  rules: true;\n}> & Readonly<{\n  name: \"code\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"code\";\n    localId: \"code\";\n    ownerName: \"code\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n}>>",
+          "signature": "BaseCodePlugin: BasePlugin<Readonly<{\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"code\";\n    localId: \"code\";\n    ownerName: \"code\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n  readonly name: \"code\";\n  readonly contributions: true;\n  readonly formats: true;\n  readonly rules: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -838,19 +838,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:BlockStartInputRuleConfig": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "BlockStartInputRuleConfig",
-          "runtime": false,
-          "signature": "type BlockStartInputRuleConfig<TMatch extends object = {}> = BaseInputRule<InsertTextInputRuleReadContext> & {\n  apply?: (context: InsertTextInputRuleContext, match: BlockStartInputRuleMatch & TMatch) => ReturnType<InsertTextInputRule['apply']>;\n  mode?: 'set' | 'toggle' | 'wrap';\n  node?: PluginReference | string;\n  removeMatchedText?: boolean;\n  trigger: string;\n} & MatchBlockStartOptions<TMatch, InsertTextInputRuleReadContext>;",
-          "source": null,
-          "typeParameters": [
-            "TMatch extends object = {}"
-          ]
-        },
         "platejs:BlockStartInputRuleMatch": {
           "aliases": [],
           "documentation": "",
@@ -1091,7 +1078,7 @@
         },
         "platejs:createBlockFenceInputRule": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create a fenced-block input rule triggered on match or Enter.",
           "entrypoint": "platejs",
           "kind": "function",
           "name": "createBlockFenceInputRule",
@@ -1101,17 +1088,6 @@
           "typeParameters": [
             "TMatch = BlockFenceInputRuleMatch"
           ]
-        },
-        "platejs:createBlockStartInputRule": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "createBlockStartInputRule",
-          "runtime": true,
-          "signature": "createBlockStartInputRule: <TMatch extends object = {}>(config: BlockStartInputRuleConfig<TMatch>) => InsertTextInputRule<BlockStartInputRuleMatch & TMatch, InternalBaseEditorWithInstalledPlugins<Value, Readonly<{\n  activate?: true;\n  api?: object;\n  dataTransferFormats?: true;\n  formats?: true;\n  commands?: true;\n  conflicts?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  contributions?: true;\n  corrections?: true;\n  decorate?: true;\n  dependencies?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  editOnly?: true;\n  effectTypes?: true;\n  enabled?: boolean;\n  initialState?: object;\n  initialViewState?: object;\n  inject?: true;\n  inputRules?: true;\n  name: string;\n  on?: true;\n  override?: true;\n  read?: EditorReadMethodTree;\n  readMiddleware?: true;\n  render?: true;\n  rules?: true;\n  schema?: PluginSchemaDeclaration;\n  selectors?: object;\n  shortcuts?: true;\n  stateFields?: true;\n  targetPlugins?: ReadonlyArray<PluginReference | string>;\n  update?: object;\n  validate?: true;\n}>, Readonly<{\n  activate?: true;\n  api?: object;\n  dataTransferFormats?: true;\n  formats?: true;\n  commands?: true;\n  conflicts?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  contributions?: true;\n  corrections?: true;\n  decorate?: true;\n  dependencies?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  editOnly?: true;\n  effectTypes?: true;\n  enabled?: boolean;\n  initialState?: object;\n  initialViewState?: object;\n  inject?: true;\n  inputRules?: true;\n  name: string;\n  on?: true;\n  override?: true;\n  read?: EditorReadMethodTree;\n  readMiddleware?: true;\n  render?: true;\n  rules?: true;\n  schema?: PluginSchemaDeclaration;\n  selectors?: object;\n  shortcuts?: true;\n  stateFields?: true;\n  targetPlugins?: ReadonlyArray<PluginReference | string>;\n  update?: object;\n  validate?: true;\n}>, readonly PluginReference$1[]>>",
-          "source": null,
-          "typeParameters": []
         },
         "platejs:createEditor": {
           "aliases": [],
@@ -1162,7 +1138,7 @@
         },
         "platejs:createMarkInputRule": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create an inline mark input rule triggered by closing delimiters.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "createMarkInputRule",
@@ -1173,7 +1149,7 @@
         },
         "platejs:createTextSubstitutionInputRule": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create an insertText input rule that applies literal or paired text substitutions.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "createTextSubstitutionInputRule",
@@ -4968,19 +4944,6 @@
             "TEditor = Editor"
           ]
         },
-        "platejs:InputRulesDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InputRulesDefinition",
-          "runtime": false,
-          "signature": "type InputRulesDefinition<TEditor = Editor> = InputRulesConfig<TEditor>;",
-          "source": null,
-          "typeParameters": [
-            "TEditor = Editor"
-          ]
-        },
         "platejs:InputRuleTarget": {
           "aliases": [],
           "documentation": "",
@@ -4994,12 +4957,23 @@
         },
         "platejs:inputRuleVeto": {
           "aliases": [],
-          "documentation": "Contribute an element type inside which no input rule runs, such as a code\nblock whose text must stay as typed.",
+          "documentation": "Contribute an element type or mark key inside which no input rule runs,\nsuch as a code block or inline code mark whose text must stay as typed.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "inputRuleVeto",
           "runtime": true,
-          "signature": "inputRuleVeto: Readonly<{\n  id: string;\n  of: (value: string) => PluginContribution<string, unknown>;\n}>",
+          "signature": "inputRuleVeto: Readonly<{\n  id: string;\n  of: (value: InputRuleVeto) => PluginContribution<InputRuleVeto, unknown>;\n}>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:InputRuleVeto": {
+          "aliases": [],
+          "documentation": "An element type or mark key inside which input rules stay inactive,\nsuch as a code block or inline code mark whose text must stay as typed.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "InputRuleVeto",
+          "runtime": false,
+          "signature": "type InputRuleVeto = Readonly<{\n  element: string;\n}> | Readonly<{\n  mark: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -5779,7 +5753,7 @@
         },
         "platejs:matchBlockStart": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Match a block-start prefix pattern before a collapsed selection.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "matchBlockStart",
@@ -5804,7 +5778,7 @@
         },
         "platejs:matchDelimitedInline": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Match a delimited inline span before a collapsed selection within one inline container.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "matchDelimitedInline",
@@ -7976,28 +7950,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:ResolvedInputRule": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ResolvedInputRule",
-          "runtime": false,
-          "signature": "type ResolvedInputRule = StoredInputRule & {\n  id: string;\n  plugin: AnyBasePlugin;\n  priority: number;\n  ruleIndex: number;\n  pluginIndex: number;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:ResolvedInputRulesMeta": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ResolvedInputRulesMeta",
-          "runtime": false,
-          "signature": "type ResolvedInputRulesMeta = Readonly<{\n  insertBreak: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertBreak';\n  }>>;\n  insertData: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertData';\n  }>>;\n  insertText: Readonly<{\n    all: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>;\n    byTrigger: Readonly<Record<string, ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>>>;\n  }>;\n  plugins: Readonly<Record<string, Readonly<{\n    rules: readonly ReadonlyResolvedInputRule[];\n  }>>>;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:RootKey": {
           "aliases": [],
           "documentation": "",
@@ -8960,7 +8912,7 @@
           "kind": "type",
           "name": "SelectionInputRuleContext",
           "runtime": false,
-          "signature": "type SelectionInputRuleContext<TEditor = Editor> = {\n  editor: InputRuleEditor<TEditor>;\n  getBlockEntry: () => NodeEntry<Element$1> | undefined;\n  getBlockStartRange: () => Range | undefined;\n  getBlockStartText: () => string | undefined;\n  getBlockTextBeforeSelection: () => string;\n  getCharAfter: () => string | undefined;\n  getCharBefore: () => string | undefined;\n  isCollapsed: boolean;\n  plugin: AnyBasePlugin;\n};",
+          "signature": "type SelectionInputRuleContext<TEditor = Editor> = {\n  editor: InputRuleEditor<TEditor>;\n  getBlockEntry: () => NodeEntry<Element$1> | undefined;\n  getBlockStartRange: () => Range | undefined;\n  getBlockStartText: () => string | undefined;\n  getCharAfter: () => string | undefined;\n  getCharBefore: () => string | undefined;\n  isCollapsed: boolean;\n  plugin: AnyBasePlugin;\n};",
           "source": null,
           "typeParameters": [
             "TEditor = Editor"
@@ -9704,36 +9656,25 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:TrailingBlockDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "TrailingBlockDefinition",
-          "runtime": false,
-          "signature": "type TrailingBlockDefinition = DefinitionOf<typeof TrailingBlockPlugin>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:TrailingBlockPlugin": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Ensures the active document root ends with a trailing block.",
           "entrypoint": "platejs",
           "kind": "const",
           "name": "TrailingBlockPlugin",
           "runtime": true,
-          "signature": "TrailingBlockPlugin: BasePlugin<Readonly<{\n  corrections: true;\n}> & Readonly<{\n  name: \"trailingBlock\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly level: number;\n    readonly match: NodeMatch<Descendant> | null;\n    readonly type: string;\n  };\n}>>",
+          "signature": "TrailingBlockPlugin: BasePlugin<Readonly<{\n  corrections: true;\n}> & Readonly<{\n  name: \"trailingBlock\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly match: NodeMatch<Descendant> | null;\n    readonly type: PluginReference;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
         "platejs:TrailingBlockPluginState": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Configuration state for `TrailingBlockPlugin`.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "TrailingBlockPluginState",
           "runtime": false,
-          "signature": "type TrailingBlockPluginState = {\n  /** Level where the trailing node should be, the first level being 0. */\n  level: number;\n  /** Match the last node before inserting the trailing block. */\n  match: NodeMatch<Descendant> | null;\n  /** Type of the trailing block */\n  type: string;\n};",
+          "signature": "type TrailingBlockPluginState = {\n  /** Match the last node before inserting the trailing block. */\n  match: NodeMatch<Descendant> | null;\n  /** Descriptor of the trailing block plugin. */\n  type: PluginReference;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -17041,7 +16982,7 @@
           "kind": "const",
           "name": "BaseCodePlugin",
           "runtime": true,
-          "signature": "BaseCodePlugin: BasePlugin<Readonly<{\n  formats: true;\n  rules: true;\n}> & Readonly<{\n  name: \"code\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"code\";\n    localId: \"code\";\n    ownerName: \"code\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n}>>",
+          "signature": "BaseCodePlugin: BasePlugin<Readonly<{\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"code\";\n    localId: \"code\";\n    ownerName: \"code\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n  readonly name: \"code\";\n  readonly contributions: true;\n  readonly formats: true;\n  readonly rules: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -17545,19 +17486,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:BlockStartInputRuleConfig": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "BlockStartInputRuleConfig",
-          "runtime": false,
-          "signature": "type BlockStartInputRuleConfig<TMatch extends object = {}> = BaseInputRule<InsertTextInputRuleReadContext> & {\n  apply?: (context: InsertTextInputRuleContext, match: BlockStartInputRuleMatch & TMatch) => ReturnType<InsertTextInputRule['apply']>;\n  mode?: 'set' | 'toggle' | 'wrap';\n  node?: PluginReference | string;\n  removeMatchedText?: boolean;\n  trigger: string;\n} & MatchBlockStartOptions<TMatch, InsertTextInputRuleReadContext>;",
-          "source": null,
-          "typeParameters": [
-            "TMatch extends object = {}"
-          ]
-        },
         "platejs/react:BlockStartInputRuleMatch": {
           "aliases": [],
           "documentation": "",
@@ -17772,7 +17700,7 @@
           "kind": "const",
           "name": "CodePlugin",
           "runtime": true,
-          "signature": "CodePlugin: Plugin<Readonly<{\n  formats: true;\n  rules: true;\n}> & Readonly<{\n  name: \"code\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"code\";\n    localId: \"code\";\n    ownerName: \"code\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n}>>",
+          "signature": "CodePlugin: Plugin<Readonly<{\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"code\";\n    localId: \"code\";\n    ownerName: \"code\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n  readonly name: \"code\";\n  readonly contributions: true;\n  readonly formats: true;\n  readonly rules: true;\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -17879,7 +17807,7 @@
         },
         "platejs/react:createBlockFenceInputRule": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create a fenced-block input rule triggered on match or Enter.",
           "entrypoint": "platejs/react",
           "kind": "function",
           "name": "createBlockFenceInputRule",
@@ -17889,17 +17817,6 @@
           "typeParameters": [
             "TMatch = BlockFenceInputRuleMatch"
           ]
-        },
-        "platejs/react:createBlockStartInputRule": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "createBlockStartInputRule",
-          "runtime": true,
-          "signature": "createBlockStartInputRule: <TMatch extends object = {}>(config: BlockStartInputRuleConfig<TMatch>) => InsertTextInputRule<BlockStartInputRuleMatch & TMatch, InternalBaseEditorWithInstalledPlugins<Value, Readonly<{\n  activate?: true;\n  api?: object;\n  dataTransferFormats?: true;\n  formats?: true;\n  commands?: true;\n  conflicts?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  contributions?: true;\n  corrections?: true;\n  decorate?: true;\n  dependencies?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  editOnly?: true;\n  effectTypes?: true;\n  enabled?: boolean;\n  initialState?: object;\n  initialViewState?: object;\n  inject?: true;\n  inputRules?: true;\n  name: string;\n  on?: true;\n  override?: true;\n  read?: EditorReadMethodTree;\n  readMiddleware?: true;\n  render?: true;\n  rules?: true;\n  schema?: PluginSchemaDeclaration;\n  selectors?: object;\n  shortcuts?: true;\n  stateFields?: true;\n  targetPlugins?: ReadonlyArray<PluginReference | string>;\n  update?: object;\n  validate?: true;\n}>, Readonly<{\n  activate?: true;\n  api?: object;\n  dataTransferFormats?: true;\n  formats?: true;\n  commands?: true;\n  conflicts?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  contributions?: true;\n  corrections?: true;\n  decorate?: true;\n  dependencies?: ReadonlyArray<Readonly<{\n    enabled?: boolean;\n    name: string;\n  }>>;\n  editOnly?: true;\n  effectTypes?: true;\n  enabled?: boolean;\n  initialState?: object;\n  initialViewState?: object;\n  inject?: true;\n  inputRules?: true;\n  name: string;\n  on?: true;\n  override?: true;\n  read?: EditorReadMethodTree;\n  readMiddleware?: true;\n  render?: true;\n  rules?: true;\n  schema?: PluginSchemaDeclaration;\n  selectors?: object;\n  shortcuts?: true;\n  stateFields?: true;\n  targetPlugins?: ReadonlyArray<PluginReference | string>;\n  update?: object;\n  validate?: true;\n}>, readonly PluginReference$1[]>>",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:createEditor": {
           "aliases": [],
@@ -17950,7 +17867,7 @@
         },
         "platejs/react:createMarkInputRule": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create an inline mark input rule triggered by closing delimiters.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "createMarkInputRule",
@@ -17961,7 +17878,7 @@
         },
         "platejs/react:createTextSubstitutionInputRule": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Create an insertText input rule that applies literal or paired text substitutions.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "createTextSubstitutionInputRule",
@@ -22456,19 +22373,6 @@
             "TEditor = Editor"
           ]
         },
-        "platejs/react:InputRulesDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InputRulesDefinition",
-          "runtime": false,
-          "signature": "type InputRulesDefinition<TEditor = Editor> = InputRulesConfig<TEditor>;",
-          "source": null,
-          "typeParameters": [
-            "TEditor = Editor"
-          ]
-        },
         "platejs/react:InputRuleTarget": {
           "aliases": [],
           "documentation": "",
@@ -22482,12 +22386,23 @@
         },
         "platejs/react:inputRuleVeto": {
           "aliases": [],
-          "documentation": "Contribute an element type inside which no input rule runs, such as a code\nblock whose text must stay as typed.",
+          "documentation": "Contribute an element type or mark key inside which no input rule runs,\nsuch as a code block or inline code mark whose text must stay as typed.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "inputRuleVeto",
           "runtime": true,
-          "signature": "inputRuleVeto: Readonly<{\n  id: string;\n  of: (value: string) => PluginContribution<string, unknown>;\n}>",
+          "signature": "inputRuleVeto: Readonly<{\n  id: string;\n  of: (value: InputRuleVeto) => PluginContribution<InputRuleVeto, unknown>;\n}>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:InputRuleVeto": {
+          "aliases": [],
+          "documentation": "An element type or mark key inside which input rules stay inactive,\nsuch as a code block or inline code mark whose text must stay as typed.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "InputRuleVeto",
+          "runtime": false,
+          "signature": "type InputRuleVeto = Readonly<{\n  element: string;\n}> | Readonly<{\n  mark: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -23346,7 +23261,7 @@
         },
         "platejs/react:matchBlockStart": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Match a block-start prefix pattern before a collapsed selection.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "matchBlockStart",
@@ -23371,7 +23286,7 @@
         },
         "platejs/react:matchDelimitedInline": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Match a delimited inline span before a collapsed selection within one inline container.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "matchDelimitedInline",
@@ -25920,28 +25835,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:ResolvedInputRule": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ResolvedInputRule",
-          "runtime": false,
-          "signature": "type ResolvedInputRule = StoredInputRule & {\n  id: string;\n  plugin: AnyBasePlugin;\n  priority: number;\n  ruleIndex: number;\n  pluginIndex: number;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:ResolvedInputRulesMeta": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ResolvedInputRulesMeta",
-          "runtime": false,
-          "signature": "type ResolvedInputRulesMeta = Readonly<{\n  insertBreak: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertBreak';\n  }>>;\n  insertData: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertData';\n  }>>;\n  insertText: Readonly<{\n    all: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>;\n    byTrigger: Readonly<Record<string, ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>>>;\n  }>;\n  plugins: Readonly<Record<string, Readonly<{\n    rules: readonly ReadonlyResolvedInputRule[];\n  }>>>;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:RootChromeController": {
           "aliases": [],
           "documentation": "Props and root metadata for root-level mouse interaction chrome.",
@@ -26954,7 +26847,7 @@
           "kind": "type",
           "name": "SelectionInputRuleContext",
           "runtime": false,
-          "signature": "type SelectionInputRuleContext<TEditor = Editor> = {\n  editor: InputRuleEditor<TEditor>;\n  getBlockEntry: () => NodeEntry<Element$1> | undefined;\n  getBlockStartRange: () => Range | undefined;\n  getBlockStartText: () => string | undefined;\n  getBlockTextBeforeSelection: () => string;\n  getCharAfter: () => string | undefined;\n  getCharBefore: () => string | undefined;\n  isCollapsed: boolean;\n  plugin: AnyBasePlugin;\n};",
+          "signature": "type SelectionInputRuleContext<TEditor = Editor> = {\n  editor: InputRuleEditor<TEditor>;\n  getBlockEntry: () => NodeEntry<Element$1> | undefined;\n  getBlockStartRange: () => Range | undefined;\n  getBlockStartText: () => string | undefined;\n  getCharAfter: () => string | undefined;\n  getCharBefore: () => string | undefined;\n  isCollapsed: boolean;\n  plugin: AnyBasePlugin;\n};",
           "source": null,
           "typeParameters": [
             "TEditor = Editor"
@@ -27768,36 +27661,25 @@
             "const C extends AnyBasePluginDefinition"
           ]
         },
-        "platejs/react:TrailingBlockDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "TrailingBlockDefinition",
-          "runtime": false,
-          "signature": "type TrailingBlockDefinition = DefinitionOf<typeof TrailingBlockPlugin>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:TrailingBlockPlugin": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Ensures the active document root ends with a trailing block.",
           "entrypoint": "platejs/react",
           "kind": "const",
           "name": "TrailingBlockPlugin",
           "runtime": true,
-          "signature": "TrailingBlockPlugin: BasePlugin<Readonly<{\n  corrections: true;\n}> & Readonly<{\n  name: \"trailingBlock\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly level: number;\n    readonly match: NodeMatch<Descendant> | null;\n    readonly type: string;\n  };\n}>>",
+          "signature": "TrailingBlockPlugin: BasePlugin<Readonly<{\n  corrections: true;\n}> & Readonly<{\n  name: \"trailingBlock\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly match: NodeMatch<Descendant> | null;\n    readonly type: PluginReference;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
         "platejs/react:TrailingBlockPluginState": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Configuration state for `TrailingBlockPlugin`.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "TrailingBlockPluginState",
           "runtime": false,
-          "signature": "type TrailingBlockPluginState = {\n  /** Level where the trailing node should be, the first level being 0. */\n  level: number;\n  /** Match the last node before inserting the trailing block. */\n  match: NodeMatch<Descendant> | null;\n  /** Type of the trailing block */\n  type: string;\n};",
+          "signature": "type TrailingBlockPluginState = {\n  /** Match the last node before inserting the trailing block. */\n  match: NodeMatch<Descendant> | null;\n  /** Descriptor of the trailing block plugin. */\n  type: PluginReference;\n};",
           "source": null,
           "typeParameters": []
         },

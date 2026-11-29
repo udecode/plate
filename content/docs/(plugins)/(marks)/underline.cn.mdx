@@ -33,7 +33,7 @@ docs:
 
 ### 添加基础标记
 
-`BasicMarksKit` 包含 `UnderlinePlugin`、下划线输入规则，以及使用该插件描述符的标准工具栏按钮。
+`BasicMarksKit` 包含 `UnderlinePlugin` 以及使用该插件描述符的标准工具栏按钮。
 
 <ComponentSource name="basic-marks" />
 
@@ -105,7 +105,7 @@ export const underlinePlugin = UnderlinePlugin.configure({
 | `BaseUnderlinePlugin` | `platejs` | 无头下划线标记、HTML 解析器、渲染标签和 `toggle` 转换。 |
 | `UnderlinePlugin` | `platejs/react` | 带默认 `mod+u` 快捷键的 React 包装。 |
 | `UnderlineRules.markdown` | `platejs` | 可选的标记输入规则工厂。 |
-| `BasicMarksKit` | Registry | 添加带下划线输入规则的 `UnderlinePlugin`。 |
+| `BasicMarksKit` | Registry | 添加带工具栏和快捷键配置的 `UnderlinePlugin`。 |
 | `MarkToolbarButton` | Registry UI | 读取当前标记状态并调用标记切换 hook。 |
 
 包负责标记本身。Registry 负责工具栏位置和图标选择。

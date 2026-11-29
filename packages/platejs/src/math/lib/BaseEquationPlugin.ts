@@ -597,11 +597,21 @@ export const MathRules = (() => {
   const isEnabled = (
     context: SelectionInputRuleContext,
     enabled: CommonOptions['enabled']
-  ) =>
-    (!enabled || enabled(context)) &&
-    !context.editor.read.nodes.some({
-      type: [BaseEquationPlugin, BaseInlineEquationPlugin],
-    });
+  ) => {
+    if (enabled && !enabled(context)) return false;
+
+    const equationPlugins = [
+      BaseEquationPlugin,
+      BaseInlineEquationPlugin,
+    ].filter((plugin) => context.editor.plugin(plugin).installed);
+
+    return (
+      equationPlugins.length === 0 ||
+      !context.editor.read.nodes.some({
+        type: equationPlugins,
+      })
+    );
+  };
 
   const blockRule = ({
     block = BaseParagraphPlugin,
@@ -619,7 +629,9 @@ export const MathRules = (() => {
       fence,
       on,
       priority,
-      enabled: (context) => isEnabled(context, enabled),
+      enabled: (context) =>
+        context.editor.plugin(BaseEquationPlugin).installed &&
+        isEnabled(context, enabled),
       apply: ({ editor, tx }, match) => {
         tx.nodes.remove({ at: match.path });
         tx.nodes.insert(
@@ -641,7 +653,9 @@ export const MathRules = (() => {
       target: 'insertText',
       trigger: '$',
       priority,
-      enabled: (context) => isEnabled(context, enabled),
+      enabled: (context) =>
+        context.editor.plugin(BaseInlineEquationPlugin).installed &&
+        isEnabled(context, enabled),
       resolve: (context) => {
         const match = matchDelimitedInline(context, {
           boundaryRe: INLINE_EQUATION_BOUNDARY_RE,
@@ -652,6 +666,20 @@ export const MathRules = (() => {
         });
 
         if (!match) return undefined;
+
+        const inlineEquation = {
+          children: [{ text: '' }],
+          latex: match.content,
+          type: context.editor.plugin(BaseInlineEquationPlugin).schema.type,
+        };
+
+        if (
+          !context.editor.read.schema.canWrap(inlineEquation, {
+            at: match.deleteRange.anchor,
+          })
+        ) {
+          return undefined;
+        }
 
         return {
           deleteRange: match.deleteRange,

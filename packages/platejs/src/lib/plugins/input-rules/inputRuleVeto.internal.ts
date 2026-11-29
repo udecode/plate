@@ -2,23 +2,240 @@ import {
   type Editor,
   type EditorStateView,
   getPluginContributions,
+  NodeApi,
+  PathApi,
+  PointApi,
+  type Range,
+  RangeApi,
+  TextApi,
 } from '../../../facade';
 import { getPlateRuntime } from '../../../internal/plugin/compilePlateModel';
+import { NON_WHITESPACE, resolveMarkKeys } from './inputRules.internal';
 import { inputRuleVeto } from './inputRuleVeto';
+import type { InputRuleEditor, InsertTextInputRuleReadContext } from './types';
 
-const vetoTypesByRules = new WeakMap<object, readonly string[]>();
+type InputRuleVetos = Readonly<{
+  elements: readonly string[];
+  marks: readonly string[];
+}>;
+
+const vetosByRules = new WeakMap<object, InputRuleVetos>();
+const readEditorOwners = new WeakMap<object, Editor>();
+
+export const registerInputRuleReadEditor = (
+  readEditor: InputRuleEditor,
+  editor: Editor
+) => {
+  readEditorOwners.set(readEditor, editor);
+};
+
+export const resolveInputRuleEditor = (
+  readEditor: InputRuleEditor
+): Editor | undefined => readEditorOwners.get(readEditor);
+
+export const getInputRuleVetos = (editor: Editor): InputRuleVetos => {
+  const { inputRules } = getPlateRuntime(editor);
+  let vetos = vetosByRules.get(inputRules);
+
+  if (!vetos) {
+    const elements = new Set<string>();
+    const marks = new Set<string>();
+
+    for (const contribution of getPluginContributions(editor, inputRuleVeto)) {
+      if ('element' in contribution) {
+        elements.add(contribution.element);
+      } else {
+        marks.add(contribution.mark);
+      }
+    }
+
+    vetos = {
+      elements: [...elements],
+      marks: [...marks],
+    };
+    vetosByRules.set(inputRules, vetos);
+  }
+
+  return vetos;
+};
 
 export const isInputRuleVetoed = (
   editor: Editor,
-  state: Pick<EditorStateView, 'nodes'>
+  state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,
+  options?: Readonly<{ includeMarks?: boolean }>
 ) => {
-  const { inputRules } = getPlateRuntime(editor);
-  let types = vetoTypesByRules.get(inputRules);
+  const { elements, marks } = getInputRuleVetos(editor);
 
-  if (!types) {
-    types = [...new Set(getPluginContributions(editor, inputRuleVeto))];
-    vetoTypesByRules.set(inputRules, types);
+  if (elements.length > 0 && state.nodes.some({ type: elements })) {
+    return true;
+  }
+  if (
+    options?.includeMarks !== false &&
+    marks.length > 0 &&
+    state.selection.isCollapsed()
+  ) {
+    const activeMarks = state.marks();
+
+    if (activeMarks && marks.some((key) => Boolean(activeMarks[key]))) {
+      return true;
+    }
   }
 
-  return types.length > 0 && state.nodes.some({ type: types });
+  return false;
+};
+
+const leafHasVetoedMark = (leaf: object, vetoedMarks: readonly string[]) =>
+  vetoedMarks.some((key) => Boolean(Reflect.get(leaf, key)));
+
+export const rangeHasVetoedMark = (
+  readEditor: InputRuleEditor,
+  range: Range
+): boolean => {
+  const editor = resolveInputRuleEditor(readEditor);
+
+  if (!editor) return false;
+
+  const { marks } = getInputRuleVetos(editor);
+
+  if (marks.length === 0) return false;
+
+  const [start, end] = RangeApi.edges(range);
+
+  if (PointApi.equals(start, end)) return false;
+
+  for (const [leaf, path] of readEditor.read.nodes.entries({
+    at: { anchor: start, focus: end },
+    match: TextApi.isText,
+  })) {
+    const sliceStart = PathApi.equals(path, start.path) ? start.offset : 0;
+    const sliceEnd = PathApi.equals(path, end.path)
+      ? end.offset
+      : leaf.text.length;
+
+    if (sliceEnd <= sliceStart) continue;
+    if (leafHasVetoedMark(leaf, marks)) return true;
+  }
+
+  return false;
+};
+
+const hasNearestOpenLiteralDelimiter = (
+  context: InsertTextInputRuleReadContext,
+  opener: string,
+  trim: 'allow' | 'reject' | undefined,
+  vetoedMarks: readonly string[]
+) => {
+  const blockText = context.getBlockStartText();
+
+  if (!blockText || !blockText.includes(opener)) return false;
+
+  const selection = context.editor.read.selection();
+  const blockEntry = context.getBlockEntry();
+
+  if (!selection || !blockEntry) return false;
+
+  const [block, blockPath] = blockEntry;
+  const relCaretPath = selection.anchor.path.slice(blockPath.length);
+  const slices: Array<{
+    end: number;
+    start: number;
+    vetoed: boolean;
+  }> = [];
+  let combined = '';
+
+  for (const [leaf, relPath] of NodeApi.texts(block)) {
+    const atCaret = PathApi.equals(relPath, relCaretPath);
+    const text = atCaret
+      ? leaf.text.slice(0, selection.anchor.offset)
+      : leaf.text;
+    const start = combined.length;
+
+    combined += text;
+    if (text.length > 0) {
+      slices.push({
+        end: combined.length,
+        start,
+        vetoed: leafHasVetoedMark(leaf, vetoedMarks),
+      });
+    }
+
+    if (atCaret) break;
+  }
+
+  const index = combined.lastIndexOf(opener);
+
+  if (index === -1) return false;
+
+  const openerEnd = index + opener.length;
+  let firstSliceStart = -1;
+
+  for (const slice of slices) {
+    if (slice.end <= index) continue;
+    if (slice.start >= openerEnd) break;
+    if (slice.vetoed) return false;
+    if (firstSliceStart === -1) firstSliceStart = slice.start;
+  }
+
+  const previousChar = index === firstSliceStart ? '' : combined[index - 1];
+
+  if (NON_WHITESPACE.test(previousChar)) return false;
+
+  const nextChar = combined[openerEnd] ?? '';
+
+  if (!nextChar) return false;
+  if (trim !== 'allow' && !NON_WHITESPACE.test(nextChar)) {
+    return false;
+  }
+
+  return true;
+};
+
+export const hasUnclosedLiteralMarkOpener = (
+  context: InsertTextInputRuleReadContext,
+  currentStart: string
+): boolean => {
+  const editor = resolveInputRuleEditor(context.editor);
+
+  if (!editor) return false;
+
+  const { marks: vetoedMarks } = getInputRuleVetos(editor);
+
+  if (vetoedMarks.length === 0) return false;
+
+  const vetoedSet = new Set(vetoedMarks);
+  const { all } = getPlateRuntime(editor).inputRules.insertText;
+
+  for (const rule of all) {
+    const { markMeta } = rule;
+
+    if (!markMeta || markMeta.start === currentStart) continue;
+
+    const markKeys = resolveMarkKeys(context.editor, markMeta, rule.plugin);
+
+    if (!markKeys?.some((key) => vetoedSet.has(key))) continue;
+
+    if (
+      typeof rule.enabled === 'function' &&
+      !rule.enabled({
+        ...context,
+        plugin: rule.plugin,
+        text: markMeta.trigger,
+      })
+    ) {
+      continue;
+    }
+
+    if (
+      hasNearestOpenLiteralDelimiter(
+        context,
+        markMeta.start,
+        markMeta.trim,
+        vetoedMarks
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 };

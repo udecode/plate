@@ -6,6 +6,7 @@ import {
   type InsertTextInputRuleReadContext,
 } from '../../../core';
 import { rootedBlockSelection } from '../../../internal/plugin/indentShift';
+import { SPACE_TRIGGERS } from '../../../lib/plugins/input-rules/inputRules.internal';
 import type { BaseListPlugin } from './BaseListPlugin';
 import { rootedNodeReader } from './listFamily.internal';
 import { findContinuedItem, hasNeighborInList } from './listIdentity.internal';
@@ -76,7 +77,7 @@ export const createListRules = (plugin: typeof BaseListPlugin) => ({
     }: MarkdownListRuleOptions & { variant?: '*' | '-' } = {}) =>
       defineInputRule(plugin, {
         target: 'insertText',
-        trigger: ' ',
+        trigger: SPACE_TRIGGERS,
         priority,
         enabled,
         resolve: (context) => matchBlockStart(context, { match: variant }),
@@ -109,7 +110,7 @@ export const createListRules = (plugin: typeof BaseListPlugin) => ({
     }: MarkdownListRuleOptions & { variant?: '.' | ')' } = {}) =>
       defineInputRule(plugin, {
         target: 'insertText',
-        trigger: ' ',
+        trigger: SPACE_TRIGGERS,
         priority,
         enabled,
         resolve: (context) => {
@@ -208,7 +209,7 @@ export const createListRules = (plugin: typeof BaseListPlugin) => ({
     }: MarkdownListRuleOptions & { checked?: boolean } = {}) =>
       defineInputRule(plugin, {
         target: 'insertText',
-        trigger: ' ',
+        trigger: SPACE_TRIGGERS,
         priority,
         enabled,
         resolve: (context) =>

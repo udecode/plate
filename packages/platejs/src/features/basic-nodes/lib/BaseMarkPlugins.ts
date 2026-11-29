@@ -1,17 +1,17 @@
 import {
   definePlugin,
   createMarkInputRule,
-  defineInputRule,
+  inputRuleVeto,
   type InsertTextInputRule,
   type MarkInputRuleConfig,
   type MarkInputRuleMatch,
-  NodeApi,
   property,
   PLUGINS,
 } from '../../../core';
+import { rangeHasVetoedMark } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
 import {
+  createMarkInputRuleInternal,
   type MarkSpanAcceptor,
-  resolveMarkSpan,
 } from '../../../lib/plugins/input-rules/markInputRule.internal';
 
 const findHtmlParentElement = (
@@ -262,37 +262,11 @@ const acceptScriptSpan: MarkSpanAcceptor = ({
     return false;
   }
 
-  const code = context.editor.plugin(BaseCodePlugin);
-
-  if (!code.installed) return true;
-  if (code.read.isActive()) return false;
-
   const caret = context.editor.read.selection()?.anchor;
-  const blockEntry = context.getBlockEntry();
 
-  if (!caret || !blockEntry) return false;
+  if (!caret) return false;
 
-  const [block, blockPath] = blockEntry;
-
-  for (const [leaf] of NodeApi.texts(block, {
-    from: start.path.slice(blockPath.length),
-    to: caret.path.slice(blockPath.length),
-  })) {
-    if (leaf[code.schema.key]) return false;
-  }
-
-  if (!context.getBlockTextBeforeSelection().includes('`')) return true;
-
-  const codeSpan = resolveMarkSpan(context, { start: '`' });
-
-  if (!codeSpan) return true;
-
-  return Boolean(
-    NodeApi.leaf(
-      block,
-      codeSpan.beforeStartMatchPoint.path.slice(blockPath.length)
-    )[code.schema.key]
-  );
+  return !rangeHasVetoedMark(context.editor, { anchor: start, focus: caret });
 };
 
 export const ScriptRules = {
@@ -301,22 +275,16 @@ export const ScriptRules = {
     ...options
   }: MarkdownMarkRuleOptions & {
     value: ScriptValue;
-  }): InsertTextInputRule<MarkInputRuleMatch> => {
-    const config = {
-      ...options,
-      start: value === 'sub' ? '~' : '^',
-      trigger: value === 'sub' ? '~' : '^',
-      value,
-    };
-
-    return defineInputRule({
-      ...createMarkInputRule(config),
-      resolve: (context) =>
-        context.text === config.trigger
-          ? resolveMarkSpan(context, config, acceptScriptSpan)
-          : undefined,
-    });
-  },
+  }): InsertTextInputRule<MarkInputRuleMatch> =>
+    createMarkInputRuleInternal(
+      {
+        ...options,
+        start: value === 'sub' ? '~' : '^',
+        trigger: value === 'sub' ? '~' : '^',
+        value,
+      },
+      acceptScriptSpan
+    ),
 };
 
 export const StrikethroughRules = {
@@ -337,43 +305,6 @@ export const UnderlineRules = {
       start: '__',
       trigger: '_',
     }),
-};
-
-const MARK_COMBOS = {
-  boldItalic: { marks: ['bold', 'italic'], start: '***' },
-  boldItalicUnderline: {
-    marks: ['underline', 'bold', 'italic'],
-    start: '___***',
-  },
-  boldUnderline: { marks: ['underline', 'bold'], start: '__**' },
-  italicUnderline: { marks: ['underline', 'italic'], start: '__*' },
-} as const;
-
-/**
- * Markdown rules that atomically apply combinations of independent marks. By
- * default they run before the single-mark rules whose delimiters begin each
- * combo's runs.
- */
-export const MarkComboRules = {
-  markdown: ({
-    variant,
-    priority = 1,
-    ...options
-  }: MarkdownMarkRuleOptions & {
-    variant: keyof typeof MARK_COMBOS;
-  }) => {
-    const { marks, start } = MARK_COMBOS[variant];
-    const close = start.split('').toReversed().join('');
-
-    return createMarkInputRule({
-      ...options,
-      end: close.slice(0, -1),
-      marks,
-      priority,
-      start,
-      trigger: close.slice(-1),
-    });
-  },
 };
 
 /** Enables support for bold formatting. */
@@ -418,7 +349,9 @@ export const BaseCodePlugin = definePlugin(PLUGINS.code, {
     }),
   component: 'code',
   rules: { selection: { affinity: 'hard' } },
-});
+}).extend((context) => ({
+  contributions: [inputRuleVeto.of({ mark: context.schema.key })],
+}));
 
 /**
  * Enables support for highlights, useful when reviewing content or highlighting
@@ -559,3 +492,46 @@ export const BaseUnderlinePlugin = definePlugin(PLUGINS.underline, {
     }),
   component: 'u',
 });
+
+const MARK_COMBOS = {
+  boldItalic: { marks: [BaseBoldPlugin, BaseItalicPlugin], start: '***' },
+  boldItalicUnderline: {
+    marks: [BaseUnderlinePlugin, BaseBoldPlugin, BaseItalicPlugin],
+    start: '___***',
+  },
+  boldUnderline: {
+    marks: [BaseUnderlinePlugin, BaseBoldPlugin],
+    start: '__**',
+  },
+  italicUnderline: {
+    marks: [BaseUnderlinePlugin, BaseItalicPlugin],
+    start: '__*',
+  },
+} as const;
+
+/**
+ * Markdown rules that atomically apply combinations of independent marks. By
+ * default they run before the single-mark rules whose delimiters begin each
+ * combo's runs.
+ */
+export const MarkComboRules = {
+  markdown: ({
+    variant,
+    priority = 1,
+    ...options
+  }: MarkdownMarkRuleOptions & {
+    variant: keyof typeof MARK_COMBOS;
+  }) => {
+    const { marks, start } = MARK_COMBOS[variant];
+    const close = start.split('').toReversed().join('');
+
+    return createMarkInputRule({
+      ...options,
+      end: close.slice(0, -1),
+      marks,
+      priority,
+      start,
+      trigger: close.slice(-1),
+    });
+  },
+};

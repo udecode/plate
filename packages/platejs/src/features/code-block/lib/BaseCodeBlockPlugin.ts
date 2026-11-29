@@ -785,7 +785,7 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
     };
   })
   .extend((context) => ({
-    contributions: [inputRuleVeto.of(context.schema.type)],
+    contributions: [inputRuleVeto.of({ element: context.schema.type })],
     dataTransferFormats: [
       {
         accept: ({ state }) => {

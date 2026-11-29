@@ -18,6 +18,7 @@ import {
   locateAt,
 } from '../../../core';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
+import { SPACE_TRIGGERS } from '../../../lib/plugins/input-rules/inputRules.internal';
 
 const thematicBreakDashRe = /^(--|—)$/;
 
@@ -33,7 +34,7 @@ export const BlockquoteRules = {
   } = {}) =>
     defineInputRule({
       target: 'insertText',
-      trigger: ' ',
+      trigger: SPACE_TRIGGERS,
       priority,
       enabled,
       resolve: (context) => {
@@ -71,7 +72,7 @@ export const HorizontalRuleRules = {
   } = {}) =>
     defineInputRule({
       target: 'insertText',
-      trigger: variant === '_' ? ' ' : '-',
+      trigger: variant === '_' ? SPACE_TRIGGERS : '-',
       enabled,
       priority,
       resolve: (context) => {

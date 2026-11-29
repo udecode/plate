@@ -90,7 +90,6 @@ export type SelectionInputRuleContext<TEditor = Editor> = {
   getBlockEntry: () => NodeEntry<Element> | undefined;
   getBlockStartRange: () => Range | undefined;
   getBlockStartText: () => string | undefined;
-  getBlockTextBeforeSelection: () => string;
   getCharAfter: () => string | undefined;
   getCharBefore: () => string | undefined;
   isCollapsed: boolean;
@@ -182,18 +181,6 @@ export type MatchBlockStartOptions<
     text: string;
   }) => TMatch | undefined;
 };
-
-export type BlockStartInputRuleConfig<TMatch extends object = {}> =
-  BaseInputRule<InsertTextInputRuleReadContext> & {
-    apply?: (
-      context: InsertTextInputRuleContext,
-      match: BlockStartInputRuleMatch & TMatch
-    ) => ReturnType<InsertTextInputRule['apply']>;
-    mode?: 'set' | 'toggle' | 'wrap';
-    node?: PluginReference | string;
-    removeMatchedText?: boolean;
-    trigger: string;
-  } & MatchBlockStartOptions<TMatch, InsertTextInputRuleReadContext>;
 
 export type BlockFenceInputRuleMatch = BlockStartInputRuleMatch & {
   path: Path;
@@ -367,12 +354,6 @@ export type InputRule<TMatch = unknown, TEditor = Editor> =
   | InsertDataFollowUpInputRule<TMatch, TEditor>
   | InsertTextInputRule<TMatch, TEditor>;
 
-type StoredInputRule =
-  | InsertBreakInputRule<any, any>
-  | InsertDataInputRule<any, any>
-  | InsertDataFollowUpInputRule<any, any>
-  | InsertTextInputRule<any, any>;
-
 type InputRuleReference =
   | (BaseInputRule<never> & {
       apply: BivariantCallback<[context: never, match: never], unknown>;
@@ -401,8 +382,6 @@ type InputRuleReference =
       trigger: readonly string[] | string;
     });
 
-export type InputRulesDefinition<TEditor = Editor> = InputRulesConfig<TEditor>;
-
 export type InputRulesConfig<TEditor = Editor> = Array<
   | InsertBreakInputRule<any, TEditor>
   | InsertDataInputRule<any, TEditor>
@@ -410,53 +389,3 @@ export type InputRulesConfig<TEditor = Editor> = Array<
   | InsertTextInputRule<any, TEditor>
   | InputRuleReference
 >;
-
-export type ResolvedInputRule = StoredInputRule & {
-  id: string;
-  plugin: AnyBasePlugin;
-  priority: number;
-  ruleIndex: number;
-  pluginIndex: number;
-};
-
-type DeepReadonly<T> = T extends AnyBasePlugin | PluginReference
-  ? T
-  : T extends (...args: any[]) => unknown
-    ? T
-    : T extends ReadonlyArray<infer TItem>
-      ? ReadonlyArray<DeepReadonly<TItem>>
-      : T extends object
-        ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
-        : T;
-
-type ReadonlyResolvedInputRule = DeepReadonly<ResolvedInputRule>;
-
-export type ResolvedInputRulesMeta = Readonly<{
-  insertBreak: ReadonlyArray<
-    Extract<ReadonlyResolvedInputRule, { target: 'insertBreak' }>
-  >;
-  insertData: ReadonlyArray<
-    Extract<ReadonlyResolvedInputRule, { target: 'insertData' }>
-  >;
-  insertText: Readonly<{
-    all: ReadonlyArray<
-      Extract<ReadonlyResolvedInputRule, { target: 'insertText' }>
-    >;
-    byTrigger: Readonly<
-      Record<
-        string,
-        ReadonlyArray<
-          Extract<ReadonlyResolvedInputRule, { target: 'insertText' }>
-        >
-      >
-    >;
-  }>;
-  plugins: Readonly<
-    Record<
-      string,
-      Readonly<{
-        rules: readonly ReadonlyResolvedInputRule[];
-      }>
-    >
-  >;
-}>;

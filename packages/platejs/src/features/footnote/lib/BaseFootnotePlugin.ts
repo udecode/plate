@@ -38,6 +38,7 @@ import {
   type StaticReuseKeyReader,
   withStaticReuseKey,
 } from '../../../internal/plugin/staticReuseKey.internal';
+import { resolveTrailingBlockType } from '../../../utils/plugins/resolveTrailingBlockType.internal';
 import { TrailingBlockPlugin } from '../../../utils/plugins/TrailingBlockPlugin';
 import { getFootnoteTarget } from './internal/getFootnoteTarget';
 
@@ -1079,12 +1080,10 @@ export const BaseFootnotePlugin = withStaticReuseKey(
         )
           ? editor.plugin(TrailingBlockPlugin).store.get()
           : null;
-        const trailingTypes =
-          trailingBlock &&
-          (trailingBlock.level ?? 0) === 0 &&
-          trailingBlock.type
-            ? [trailingBlock.type]
-            : undefined;
+        const trailingType = trailingBlock
+          ? resolveTrailingBlockType(editor, trailingBlock.type)
+          : undefined;
+        const trailingTypes = trailingType ? [trailingType] : undefined;
 
         return findEndMatterLandingIndex(editor, tx.children(), [node], {
           minIndex: 1,

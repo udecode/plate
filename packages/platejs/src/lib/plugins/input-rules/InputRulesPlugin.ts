@@ -2,9 +2,14 @@ import { domCommands } from '../../../dom/plite-dom.internal';
 import {
   attachTransactionSpecAfterCommit,
   type DocumentChange,
+  type Editor as RuntimeEditor,
+  type EditorCommit,
+  type EditorDocumentValue,
   type EditorStateView,
   editorCommands,
   getActiveCommandEditor,
+  getUpdateStartValue,
+  type NamedRootKey,
   type NodeSelection,
   type NodeTarget,
   PointApi,
@@ -13,6 +18,7 @@ import {
   reportEditorLifecycleError,
   runEditorObserver,
   type Selection,
+  SelectionApi,
 } from '../../../facade';
 import { getPlateRuntime } from '../../../internal/plugin/compilePlateModel';
 import { definePlugin } from '../../plugin';
@@ -25,7 +31,11 @@ import {
   isInputRuleDecline,
   isInputRuleContinuation,
 } from './inputRuleContinuation.internal';
-import { isInputRuleVetoed } from './inputRuleVeto.internal';
+import type { ResolvedInputRulesMeta } from './inputRules.internal';
+import {
+  isInputRuleVetoed,
+  registerInputRuleReadEditor,
+} from './inputRuleVeto.internal';
 import type {
   InsertBreakInputRuleContext,
   InsertBreakInputRuleReadContext,
@@ -34,7 +44,6 @@ import type {
   InputRuleEditor,
   InsertTextInputRuleContext,
   InsertTextInputRuleReadContext,
-  ResolvedInputRulesMeta,
   SelectionInputRuleContext,
 } from './types';
 
@@ -87,6 +96,66 @@ const invalidApplyResult = () =>
   new Error(
     'An input rule must return undefined or the result of next(...) or decline().'
   );
+
+const equalPlainValue = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length &&
+      left.every((item, index) => equalPlainValue(item, right[index]))
+    );
+  }
+  if (
+    typeof left !== 'object' ||
+    left === null ||
+    typeof right !== 'object' ||
+    right === null
+  ) {
+    return false;
+  }
+
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = Object.keys(leftRecord);
+
+  return (
+    keys.length === Object.keys(rightRecord).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(rightRecord, key) &&
+        equalPlainValue(leftRecord[key], rightRecord[key])
+    )
+  );
+};
+
+const hasPriorUpdateMutations = (
+  state: Pick<EditorStateView, 'value'>,
+  updateStart: EditorDocumentValue | undefined
+): boolean => {
+  if (!updateStart) return false;
+
+  const current = state.value();
+
+  if (!equalPlainValue(current.children, updateStart.children)) return true;
+
+  return !equalPlainValue(current.roots ?? {}, updateStart.roots ?? {});
+};
+
+const toModelSelection = (
+  selection: Selection,
+  viewRoot: NamedRootKey | undefined
+): Selection => {
+  if (!selection || !viewRoot || SelectionApi.root(selection)) return selection;
+  if (SelectionApi.isNode(selection)) {
+    return { ...selection, root: viewRoot };
+  }
+
+  return {
+    ...selection,
+    anchor: { ...selection.anchor, root: viewRoot },
+    focus: { ...selection.focus, root: viewRoot },
+  };
+};
 
 export const InputRulesPlugin = definePlugin('inputRules', {
   editOnly: true,
@@ -178,11 +247,15 @@ export const InputRulesPlugin = definePlugin('inputRules', {
       return value;
     }) as InputRuleEditor['plugin'];
 
-    return {
+    const readEditor = {
       key: state.key,
       plugin,
       read: state,
     } as unknown as InputRuleEditor;
+
+    registerInputRuleReadEditor(readEditor, editor);
+
+    return readEditor;
   };
   const createSelectionContext = ({
     state,
@@ -256,46 +329,98 @@ export const InputRulesPlugin = definePlugin('inputRules', {
       getBlockEntry,
       getBlockStartRange,
       getBlockStartText,
-      getBlockTextBeforeSelection: () => getBlockStartText() ?? '',
       getCharAfter,
       getCharBefore,
       isCollapsed,
     };
   };
 
-  let pendingRuleKey: string | undefined;
+  let dispatchToken = 0;
+  let lastCommit: EditorCommit | undefined;
+  let pendingPostRule:
+    | {
+        checked: boolean;
+        expectedAfter: EditorDocumentValue;
+        matched: boolean;
+        token: number;
+      }
+    | undefined;
   let revertible:
-    | { inverse: DocumentChange; selection: Selection; text: string }
+    | {
+        afterChildren: unknown;
+        inverse: DocumentChange;
+        root: NamedRootKey | undefined;
+        selection: Selection;
+        selectionAfter: Selection;
+        text: string;
+        view: RuntimeEditor;
+      }
     | undefined;
 
+  const verifyPendingPostRule = (currentValue: EditorDocumentValue) => {
+    if (
+      !pendingPostRule ||
+      pendingPostRule.checked ||
+      pendingPostRule.token !== dispatchToken
+    ) {
+      return;
+    }
+
+    pendingPostRule.checked = true;
+    pendingPostRule.matched =
+      equalPlainValue(
+        currentValue.children,
+        pendingPostRule.expectedAfter.children
+      ) &&
+      equalPlainValue(
+        currentValue.roots ?? {},
+        pendingPostRule.expectedAfter.roots ?? {}
+      );
+  };
+
   return {
+    corrections: [
+      {
+        event: 'children',
+        query: 'root',
+        correct({ tx }) {
+          verifyPendingPostRule(tx.value());
+        },
+      },
+      {
+        event: 'content',
+        query: 'root',
+        correct({ tx }) {
+          verifyPendingPostRule(tx.value());
+        },
+      },
+    ],
     on: {
       commit: ({ commit }) => {
-        const changesDocument = commit.changed.has('document');
-
-        if (
-          commit.tags.includes(INPUT_RULE_TAG) &&
-          changesDocument &&
-          pendingRuleKey !== undefined
-        ) {
-          revertible = {
-            inverse: commit.inverseChanges,
-            selection: commit.selectionBefore,
-            text: pendingRuleKey,
-          };
-        } else if (changesDocument || commit.selectionChanged) {
+        if (commit.changed.hasAny('document') || commit.selectionChanged) {
+          lastCommit = commit;
           revertible = undefined;
         }
-
-        pendingRuleKey = undefined;
       },
     },
     commands: ({ around }) => [
       around(editorCommands.delete, ({ input, state, next }) => {
+        dispatchToken += 1;
+
         const rule = revertible;
+        const activeView = rule ? getActiveCommandEditor() : undefined;
+        const currentSelection = rule ? state.selection.value() : null;
+        const activeRoot = activeView
+          ? (activeView.read.view.root() ?? SelectionApi.root(currentSelection))
+          : undefined;
 
         if (
           !rule?.selection ||
+          !activeView ||
+          activeView !== rule.view ||
+          activeRoot !== rule.root ||
+          state.children() !== rule.afterChildren ||
+          !SelectionApi.equals(currentSelection, rule.selectionAfter) ||
           input.direction !== 'backward' ||
           input.unit !== 'character' ||
           !state.selection.isCollapsed()
@@ -310,13 +435,15 @@ export const InputRulesPlugin = definePlugin('inputRules', {
         });
       }),
       around(domCommands.insertData, ({ input, state, next }) => {
+        dispatchToken += 1;
+
         const rules = getPlateRuntime(editor).inputRules.insertData;
 
         const firstRule = rules[0];
 
         if (
           !firstRule ||
-          isInputRuleVetoed(editor, state) ||
+          isInputRuleVetoed(editor, state, { includeMarks: false }) ||
           isPlainTextPasteTarget(state) ||
           (editor.plugin(DOMPlugin).installed &&
             editor.plugin(DOMPlugin).api.clipboard.readSlice(input).kind ===
@@ -507,6 +634,8 @@ export const InputRulesPlugin = definePlugin('inputRules', {
         );
       }),
       around(editorCommands.insertBreak, ({ state, next }) => {
+        dispatchToken += 1;
+
         const rules = getPlateRuntime(editor).inputRules.insertBreak;
 
         const firstRule = rules[0];
@@ -587,6 +716,8 @@ export const InputRulesPlugin = definePlugin('inputRules', {
         return next.after(prefix);
       }),
       around(editorCommands.insertText, ({ input, state, next }) => {
+        dispatchToken += 1;
+
         const rules =
           getPlateRuntime(editor).inputRules.insertText.byTrigger[input.text] ??
           [];
@@ -685,24 +816,86 @@ export const InputRulesPlugin = definePlugin('inputRules', {
           (continuation.input?.text ?? input.text) === input.text;
         const prefixIsEmpty = prefix.changes.empty && !prefix.selection;
         let spec = prefix;
+        const shouldArmRevert = !prefixIsEmpty || !typesKey;
 
-        if (!prefixIsEmpty || !typesKey) {
-          pendingRuleKey = input.text;
+        if (shouldArmRevert) {
           spec = state.transaction.extend(prefix, (tx) => {
             tx.tags.add(INPUT_RULE_TAG);
           });
         }
-        if (!continuation) return spec;
-        if (continuation.input === undefined) return next.after(spec);
 
-        const { options, text } = continuation.input;
-        const keepsOptions = !options && prefixIsEmpty;
+        const result = !continuation
+          ? spec
+          : continuation.input === undefined
+            ? next.after(spec)
+            : next.after(spec, {
+                ...input,
+                options:
+                  !continuation.input.options && prefixIsEmpty
+                    ? input.options
+                    : continuation.input.options,
+                text: continuation.input.text,
+              });
 
-        return next.after(spec, {
-          ...input,
-          options: keepsOptions ? input.options : options,
-          text,
+        if (
+          !shouldArmRevert ||
+          result === false ||
+          hasPriorUpdateMutations(state, getUpdateStartValue(editor))
+        ) {
+          return result;
+        }
+
+        const typingView = getActiveCommandEditor();
+        const viewRoot = typingView.read.view.root();
+        const selectionBeforeRule = toModelSelection(
+          state.selection.value(),
+          viewRoot
+        );
+        const typingRoot = viewRoot ?? SelectionApi.root(selectionBeforeRule);
+        const ruleToken = dispatchToken;
+        const ruleKey = input.text;
+        let expectedAfter: EditorDocumentValue | undefined;
+
+        const observedResult = state.transaction.extend(result, (tx) => {
+          expectedAfter = tx.value();
         });
+
+        if (!expectedAfter) return result;
+
+        pendingPostRule = {
+          checked: false,
+          expectedAfter,
+          matched: false,
+          token: ruleToken,
+        };
+
+        return attachTransactionSpecAfterCommit(
+          observedResult,
+          ({ commit }) => {
+            const check = pendingPostRule;
+
+            pendingPostRule = undefined;
+            if (
+              lastCommit === commit &&
+              ruleToken === dispatchToken &&
+              check?.token === ruleToken &&
+              check.matched &&
+              commit.tags.includes(INPUT_RULE_TAG) &&
+              commit.changed.has('document', typingRoot) &&
+              SelectionApi.equals(selectionBeforeRule, commit.selectionBefore)
+            ) {
+              revertible = {
+                afterChildren: typingView.read.children(),
+                inverse: commit.inverseChanges,
+                root: typingRoot,
+                selection: commit.selectionBefore,
+                selectionAfter: typingView.read.selection.value(),
+                text: ruleKey,
+                view: typingView,
+              };
+            }
+          }
+        );
       }),
     ],
   };

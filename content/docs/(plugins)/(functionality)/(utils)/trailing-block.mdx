@@ -1,6 +1,6 @@
 ---
 title: Trailing Block
-description: Keep a required block at the end of an editor or nested level.
+description: Keep a required block at the end of the active document root.
 docs:
   - route: /docs/single-block
     title: Single Block
@@ -8,15 +8,14 @@ docs:
     title: Schema
 ---
 
-Trailing Block inserts a required block when the last node at a target level is missing or has the wrong type. The standard registry editor plugins include `TrailingBlockPlugin` so full Plate editors always end with a paragraph. Single-block and single-line editors disable it because they intentionally keep one root block.
+Trailing Block inserts a required block when the last root block is missing or has another type. The standard registry editor plugins include `TrailingBlockPlugin` so full Plate editors always end with a paragraph. Single-block and single-line editors disable it because they intentionally keep one root block.
 
 <PackageInfo>
 
 ## Features
 
-- Default trailing type from the editor paragraph plugin.
+- Default trailing block descriptor from `BaseParagraphPlugin`.
 - Empty-editor protection.
-- Root or nested target level.
 - Optional last-node matching through `initialState.match`.
 - Schema-created trailing nodes with required defaults.
 - Correction in the active document root, including named roots.
@@ -37,14 +36,14 @@ export const editor = createEditor({
 });
 ```
 
-`TrailingBlockPlugin` defaults to the editor's paragraph type.
+`TrailingBlockPlugin` defaults to `BaseParagraphPlugin`.
 
 ## Ownership
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
 | `TrailingBlockPlugin` | `platejs` | Owns the correction that checks and inserts the trailing block. |
-| `tx.nodes.last([], { level })` | Plate transaction | Finds the last node at the configured depth. |
+| `tx.nodes.last([], { level: 0 })` | Plate transaction | Finds the last root block. |
 | `NodeApi.matches(...)` | `platejs` | Applies the optional last-node match. |
 | `editor.ts` plugins | Registry | Add `TrailingBlockPlugin` after editing plugins. |
 
@@ -52,25 +51,19 @@ There is no dedicated trailing-block UI. The plugin is a normalizer.
 
 ## Configure the type
 
-Use `type` when the trailing block should be something other than the default paragraph.
+Pass a plugin descriptor to `type` when the trailing block should be something other than `BaseParagraphPlugin`.
 
 ```tsx
-import {
-  BaseParagraphPlugin,
-  ElementApi,
-  TrailingBlockPlugin,
-} from 'platejs';
+import { BaseParagraphPlugin, TrailingBlockPlugin } from 'platejs';
 
-export const trailingBlockPlugin = TrailingBlockPlugin.configure(
-  ({ editor }) => ({
-    initialState: {
-      type: editor.plugin(BaseParagraphPlugin).schema.type,
-    },
-  })
-);
+export const trailingBlockPlugin = TrailingBlockPlugin.configure({
+  initialState: {
+    type: BaseParagraphPlugin,
+  },
+});
 ```
 
-The default is already `editor.plugin(BaseParagraphPlugin).schema.type`, so most editors can use the plugin directly.
+The default is already `BaseParagraphPlugin`, so most editors can use the plugin directly. If the configured plugin descriptor is not installed, the correction does nothing.
 
 ## Match the previous block
 
@@ -81,6 +74,7 @@ import { HeadingPlugin } from 'platejs/react';
 import {
   BaseHeadingPlugin,
   BaseParagraphPlugin,
+  ElementApi,
   TrailingBlockPlugin,
 } from 'platejs';
 
@@ -91,35 +85,15 @@ export const trailingBlockPlugins = [
       match: (node) =>
         ElementApi.isElement(node) &&
         node.type === editor.plugin(BaseHeadingPlugin).schema.type,
-      type: editor.plugin(BaseParagraphPlugin).schema.type,
+      type: BaseParagraphPlugin,
     },
   })),
 ] as const;
 ```
 
-Install the referenced H1 capability beside the configured plugin. A trailing
-paragraph is then inserted when the last block is an H1. Without `match`, any
+Install the referenced heading capability beside the configured plugin. A trailing
+paragraph is then inserted when the last block is a heading. Without `match`, any
 last block whose type differs from the trailing type can trigger insertion.
-
-## Nested level
-
-`level` changes where the plugin looks for the last node.
-
-| `level` | Target |
-|---------|--------|
-| `0` | Last root block. |
-| `1` | Last child inside the last root-level container. |
-
-```tsx
-TrailingBlockPlugin.configure({
-  initialState: {
-    level: 1,
-    type: 'paragraph',
-  },
-});
-```
-
-Use nested levels when a constrained container must always end with a text block.
 
 ## Behavior
 
@@ -139,6 +113,5 @@ default children therefore come from the installed schema.
 | API | Package | Use |
 |-----|---------|-----|
 | `TrailingBlockPlugin` | `platejs` | Normalizer that ensures a trailing block exists. |
-| `TrailingBlockPluginState.type` | `platejs` | Block type to insert. Defaults to the editor paragraph type. |
-| `TrailingBlockPluginState.level` | `platejs` | Depth used by `tx.nodes.last`. Defaults to `0`. |
+| `TrailingBlockPluginState.type` | `platejs` | Plugin descriptor for the trailing block (`PluginReference`). Defaults to `BaseParagraphPlugin`. |
 | `TrailingBlockPluginState.match` | `platejs` node match | Limits insertion to matching last nodes. |

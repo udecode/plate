@@ -1,10 +1,11 @@
-import type { Point } from '../../../facade';
+import { ElementApi, PathApi, type Point, TextApi } from '../../../facade';
 import { defineInputRule } from './defineInputRule';
-import { NON_WHITESPACE, resolveMarkSpan } from './markInputRule.internal';
+import { NON_WHITESPACE } from './inputRules.internal';
+import { rangeHasVetoedMark } from './inputRuleVeto.internal';
+import { createMarkInputRuleInternal } from './markInputRule.internal';
 import type {
   BlockFenceInputRuleConfig,
   BlockFenceInputRuleMatch,
-  BlockStartInputRuleConfig,
   BlockStartInputRuleMatch,
   DelimitedInlineInputRuleMatch,
   InsertTextInputRule,
@@ -19,66 +20,13 @@ import type {
   TextSubstitutionPattern,
 } from './types';
 
+/** Create an inline mark input rule triggered by closing delimiters. */
 export const createMarkInputRule = (
   config: MarkInputRuleConfig
 ): InsertTextInputRule<MarkInputRuleMatch> =>
-  defineInputRule({
-    enabled: config.enabled,
-    priority: config.priority,
-    target: 'insertText',
-    trigger: config.trigger,
-    resolve: (context) =>
-      context.text === config.trigger
-        ? resolveMarkSpan(context, config)
-        : undefined,
-    apply: ({ editor, plugin, tx }, match) => {
-      const marks = config.marks ? [...config.marks] : [config.mark ?? plugin];
-      const markKeys: string[] = [];
+  createMarkInputRuleInternal(config);
 
-      for (const mark of marks) {
-        const portal = editor.plugin(mark);
-        if (!portal.installed) return undefined;
-        const { schema } = portal;
-
-        if (!schema || !('key' in schema)) return undefined;
-        markKeys.push(schema.key);
-      }
-
-      const selection = tx.selection();
-
-      if (selection && match.end) {
-        tx.text.delete({
-          at: {
-            anchor: match.beforeEndMatchPoint,
-            focus: selection.anchor,
-          },
-        });
-      }
-
-      tx.selection.set({
-        anchor: match.afterStartMatchPoint,
-        focus: match.beforeEndMatchPoint,
-      });
-
-      markKeys.forEach((key) => {
-        tx.marks.add(key, config.value === undefined ? true : config.value);
-      });
-
-      tx.selection.collapse({ edge: 'end' });
-
-      markKeys.forEach((key) => {
-        tx.marks.remove(key);
-      });
-      tx.text.delete({
-        at: {
-          anchor: match.beforeStartMatchPoint,
-          focus: match.afterStartMatchPoint,
-        },
-      });
-      return undefined;
-    },
-  });
-
+/** Match a block-start prefix pattern before a collapsed selection. */
 export const matchBlockStart = <
   TMatch extends object = {},
   TContext extends SelectionInputRuleContext = SelectionInputRuleContext,
@@ -146,49 +94,6 @@ export const matchBlockStart = <
   return baseMatch as BlockStartInputRuleMatch & TMatch;
 };
 
-export const createBlockStartInputRule = <TMatch extends object = {}>(
-  config: BlockStartInputRuleConfig<TMatch>
-) =>
-  defineInputRule({
-    enabled: config.enabled,
-    priority: config.priority,
-    target: 'insertText',
-    trigger: config.trigger,
-    resolve: (context) => matchBlockStart(context, config),
-    apply: (context, match) => {
-      if (config.apply) return config.apply(context, match);
-
-      const { editor, plugin, tx } = context;
-      const defaultMatch = match as BlockStartInputRuleMatch;
-      const target = config.node ?? plugin;
-      const portal = editor.plugin(target);
-      if (!portal.installed || !portal.schema || !('type' in portal.schema)) {
-        return context.decline();
-      }
-      const { type } = portal.schema;
-
-      if (config.removeMatchedText !== false) {
-        tx.text.delete({ at: defaultMatch.range });
-      }
-
-      if (config.mode === 'wrap') {
-        const applied = tx.blocks.toggle(
-          { type },
-          {
-            wrap: true,
-          }
-        );
-        return applied ? undefined : context.decline();
-      }
-
-      if (config.mode === 'toggle') {
-        return tx.blocks.toggle({ type }) ? undefined : context.decline();
-      }
-
-      return tx.blocks.set({ type }) ? undefined : context.decline();
-    },
-  });
-
 const matchBlockFence = <TMatch = BlockFenceInputRuleMatch>(
   context: SelectionInputRuleContext,
   config: MatchBlockFenceOptions<TMatch>
@@ -236,6 +141,7 @@ const matchBlockFence = <TMatch = BlockFenceInputRuleMatch>(
     : ({ path, range, text: blockText } as TMatch);
 };
 
+/** Create a fenced-block input rule triggered on match or Enter. */
 export function createBlockFenceInputRule<TMatch = BlockFenceInputRuleMatch>(
   config: BlockFenceInputRuleConfig<TMatch>
 ) {
@@ -278,6 +184,66 @@ export function createBlockFenceInputRule<TMatch = BlockFenceInputRuleMatch>(
   });
 }
 
+const findPointBeforeUtf16 = (
+  context: SelectionInputRuleContext,
+  focus: Point,
+  distance: number
+): Point | undefined => {
+  const blockEntry = context.getBlockEntry();
+
+  if (!blockEntry) return undefined;
+
+  const [block, blockPath] = blockEntry;
+  const { schema } = context.editor.read;
+  const relFocusPath = focus.path.slice(blockPath.length);
+  const leaves: Array<{ length: number; path: number[] }> = [];
+
+  const collect = (node: unknown, relPath: number[]): boolean => {
+    if (TextApi.isText(node)) {
+      const isFocus = PathApi.equals(relPath, relFocusPath);
+
+      leaves.push({
+        length: isFocus ? focus.offset : node.text.length,
+        path: [...blockPath, ...relPath],
+      });
+
+      return isFocus;
+    }
+
+    if (!ElementApi.isElement(node)) return false;
+    if (relPath.length > 0 && schema.isVoid(node)) return false;
+
+    for (let index = 0; index < node.children.length; index += 1) {
+      if (collect(node.children[index], [...relPath, index])) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  if (!collect(block, [])) return undefined;
+
+  let remaining = distance;
+
+  for (let i = leaves.length - 1; i >= 0; i -= 1) {
+    const leaf = leaves[i];
+
+    if (remaining <= leaf.length) {
+      return {
+        offset: leaf.length - remaining,
+        path: leaf.path,
+        ...(focus.root ? { root: focus.root } : {}),
+      };
+    }
+
+    remaining -= leaf.length;
+  }
+
+  return undefined;
+};
+
+/** Match a delimited inline span before a collapsed selection within one inline container. */
 export const matchDelimitedInline = (
   context: SelectionInputRuleContext,
   {
@@ -339,22 +305,45 @@ export const matchDelimitedInline = (
 
   if (nextChar && followRe && !followRe.test(nextChar)) return undefined;
 
-  const startPoint = {
-    offset: blockRange.focus.offset - content.length - openingDelimiter.length,
-    path: blockRange.focus.path,
+  const startPoint = findPointBeforeUtf16(
+    context,
+    blockRange.focus,
+    textBefore.length - openIndex
+  );
+
+  if (!startPoint) return undefined;
+
+  const containerPath = PathApi.parent(blockRange.focus.path);
+
+  if (!PathApi.equals(PathApi.parent(startPoint.path), containerPath)) {
+    return undefined;
+  }
+
+  const deleteRange = {
+    anchor: startPoint,
+    focus: blockRange.focus,
   };
 
-  if (startPoint.offset < 0) return undefined;
+  if (
+    context.editor.read.nodes.some({
+      at: deleteRange,
+      match: (node, path) =>
+        path.length > containerPath.length &&
+        ElementApi.isElement(node) &&
+        context.editor.read.schema.isInline(node),
+    }) ||
+    rangeHasVetoedMark(context.editor, deleteRange)
+  ) {
+    return undefined;
+  }
 
   return {
     content,
-    deleteRange: {
-      anchor: startPoint,
-      focus: blockRange.focus,
-    },
+    deleteRange,
   };
 };
 
+/** Create an insertText input rule that applies literal or paired text substitutions. */
 export const createTextSubstitutionInputRule = ({
   enabled,
   patterns,
@@ -432,6 +421,14 @@ export const createTextSubstitutionInputRule = ({
           });
 
           if (!beforeEndMatchPoint) continue;
+          if (
+            rangeHasVetoedMark(editor, {
+              anchor: beforeEndMatchPoint,
+              focus: selection.anchor,
+            })
+          ) {
+            continue;
+          }
         }
 
         let afterStartMatchPoint: Point | undefined;
@@ -455,6 +452,14 @@ export const createTextSubstitutionInputRule = ({
           );
 
           if (!afterStartMatchPoint || !beforeStartMatchPoint) continue;
+          if (
+            rangeHasVetoedMark(editor, {
+              anchor: beforeStartMatchPoint,
+              focus: afterStartMatchPoint,
+            })
+          ) {
+            continue;
+          }
 
           const pointBeforeStart = editor.read.points.before(
             beforeStartMatchPoint

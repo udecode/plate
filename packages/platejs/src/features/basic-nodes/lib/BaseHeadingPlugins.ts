@@ -14,6 +14,7 @@ import {
   txLocate,
 } from '../../../core';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import { SPACE_TRIGGERS } from '../../../lib/plugins/input-rules/inputRules.internal';
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -203,7 +204,7 @@ export const HeadingRules = {
   } = {}) =>
     defineInputRule(BaseHeadingPlugin, {
       target: 'insertText',
-      trigger: ' ',
+      trigger: SPACE_TRIGGERS,
       enabled,
       priority,
       resolve: (context) =>

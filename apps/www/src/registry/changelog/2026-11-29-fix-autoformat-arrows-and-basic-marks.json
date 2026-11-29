@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-fix-autoformat-arrows-and-basic-marks",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-fix-autoformat-arrows-and-basic-marks.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix <= Backspace cascade in autoformat and drop dead underline shorthand from basic-marks",
+  "targets": [
+    {
+      "name": "autoformat",
+      "files": ["apps/www/src/registry/components/editor/autoformat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "basic-marks",
+      "files": ["apps/www/src/registry/components/editor/basic-marks.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-autoformat-fix-backspace-cascade-drop-1f15bab4",
+      "kind": "fix",
+      "summary": "Fix <= Backspace cascade in autoformat and drop dead underline shorthand from basic-marks",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["autoformat", "basic-marks"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-fix-autoformat-arrows-and-basic-marks",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

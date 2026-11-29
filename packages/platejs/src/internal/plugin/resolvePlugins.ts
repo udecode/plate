@@ -41,10 +41,11 @@ import {
   createPluginContext,
   withPluginViewStore,
 } from '../../lib/plugin/createPluginContext.internal';
-import type {
-  InputRule,
-  ResolvedInputRule,
-} from '../../lib/plugins/input-rules/types';
+import {
+  type ResolvedInputRule,
+  readMarkInputRuleMeta,
+} from '../../lib/plugins/input-rules/inputRules.internal';
+import type { InputRule } from '../../lib/plugins/input-rules/types';
 import { failInvariant } from '../failInvariant';
 import {
   clonePlateRenderedAttributes,
@@ -1867,12 +1868,14 @@ const createPluginInputRules = (pluginList: readonly AnyBasePlugin[]) => {
     ruleDefinitions.forEach((definition, ruleIndex) => {
       if (!definition) return;
 
+      const markMeta = readMarkInputRuleMeta(definition);
       const mergedRule = mergePlugins(
         {},
         definition
       ) as unknown as ResolvedInputRule;
       const resolvedRule = {
         ...mergedRule,
+        ...(markMeta ? { markMeta } : {}),
         id: `${plugin.name}.${ruleIndex}`,
         pluginIndex,
         plugin,

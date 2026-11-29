@@ -8154,6 +8154,7 @@
         "source-hash:partition:core",
         "source-hash:partition:details",
         "source-hash:partition:markdown",
+        "source-hash:partition:math",
         "source-hash:partition:proxies",
         "source-hash:partition:react",
         "source-hash:partition:react-core",
@@ -9142,6 +9143,7 @@
         "source-hash:partition:core",
         "source-hash:partition:markdown",
         "source-hash:partition:mention",
+        "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-link",
         "source-hash:partition:testing"

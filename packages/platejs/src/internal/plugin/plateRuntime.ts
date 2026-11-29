@@ -4,7 +4,7 @@ import type {
 } from '../../facade';
 import { getInternalEditorRuntimeOwner } from '../../facade';
 import type { AnyBasePlugin, EditorShortcut } from '../../lib';
-import type { ResolvedInputRulesMeta } from '../../lib/plugins/input-rules/types';
+import type { ResolvedInputRulesMeta } from '../../lib/plugins/input-rules/inputRules.internal';
 import type { CompiledPlateShortcut } from './compilePlateShortcuts';
 
 export const STRUCTURAL_RULE_KEYS = [

@@ -149,6 +149,18 @@
       "2026-01-09-support-using-ai-features-tables-improve-prompts",
       "2025-11-20-biome-ultracite"
     ],
+    "autoformat": [
+      "2026-11-29-fix-autoformat-arrows-and-basic-marks",
+      "2026-11-01-fix-highlight-after-equality-substitution",
+      "2026-11-01-fix-negated-comparison-shortcuts",
+      "2026-11-01-fix-script-shorthand-after-digit-substitution",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "basic-marks": [
+      "2026-11-29-fix-autoformat-arrows-and-basic-marks",
+      "2026-11-01-fix-highlight-after-equality-substitution",
+      "2026-08-17-flat-editor-registry"
+    ],
     "remote-cursor-overlay": [
       "2026-11-29-native-sync-collaboration-ui",
       "2026-11-27-diff-and-cursor-colors",
@@ -1761,16 +1773,6 @@
       "2026-08-17-flat-editor-registry"
     ],
     "docx-source": ["2026-11-07-docx-fewer-install-dependencies"],
-    "autoformat": [
-      "2026-11-01-fix-highlight-after-equality-substitution",
-      "2026-11-01-fix-negated-comparison-shortcuts",
-      "2026-11-01-fix-script-shorthand-after-digit-substitution",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "basic-marks": [
-      "2026-11-01-fix-highlight-after-equality-substitution",
-      "2026-08-17-flat-editor-registry"
-    ],
     "huge-document-demo": [
       "2026-11-01-huge-document-demo-phone-width",
       "2026-09-06-editor-subscriptions",

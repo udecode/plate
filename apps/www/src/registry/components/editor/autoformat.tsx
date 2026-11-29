@@ -7,7 +7,7 @@ const arrowsRule = createTextSubstitutionInputRule({
     { format: '→', match: '->' },
     { format: '←', match: '<-' },
     { format: '⇒', match: '=>' },
-    { format: '⇐', match: ['<=', '≤='] },
+    { format: '⇐', match: ['<==', '≤='] },
   ],
 });
 

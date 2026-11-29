@@ -7,37 +7,39 @@ import {
   type NodeMatch,
   PathApi,
 } from '../../facade';
+import type { PluginReference } from '../../lib/plugin';
 import { definePlugin } from '../../lib/plugin/definePlugin';
-import type { DefinitionOf } from '../../lib/plugin/PluginDefinition';
 import { BaseParagraphPlugin } from '../../lib/plugins/paragraph/BaseParagraphPlugin';
 import { PLUGINS } from '../plate-keys';
+import { resolveTrailingBlockType } from './resolveTrailingBlockType.internal';
 
+/** Configuration state for `TrailingBlockPlugin`. */
 export type TrailingBlockPluginState = {
-  /** Level where the trailing node should be, the first level being 0. */
-  level: number;
   /** Match the last node before inserting the trailing block. */
   match: NodeMatch<Descendant> | null;
-  /** Type of the trailing block */
-  type: string;
+  /** Descriptor of the trailing block plugin. */
+  type: PluginReference;
 };
 
+/** Ensures the active document root ends with a trailing block. */
 export const TrailingBlockPlugin = definePlugin(PLUGINS.trailingBlock, {
-  initialState: ({ editor }): TrailingBlockPluginState => ({
-    level: 0,
+  initialState: (): TrailingBlockPluginState => ({
     match: null,
-    type: editor.plugin(BaseParagraphPlugin).schema.type,
+    type: BaseParagraphPlugin,
   }),
   corrections: [
     {
       event: 'children',
       query: 'root',
       correct({ editor, tx }) {
-        const { level, match, type } = editor
-          .plugin(TrailingBlockPlugin)
-          .store.get();
+        const { match, type } = editor.plugin(TrailingBlockPlugin).store.get();
+        const trailingType = resolveTrailingBlockType(editor, type);
+
+        if (!trailingType) return;
+
         const lastChild =
           tx.nodes.children().length > 0
-            ? tx.nodes.last([], { level })
+            ? tx.nodes.last([], { level: 0 })
             : undefined;
         const lastChildNode = lastChild?.[0];
         const lastChildType = ElementApi.isElement(lastChildNode)
@@ -46,13 +48,13 @@ export const TrailingBlockPlugin = definePlugin(PLUGINS.trailingBlock, {
 
         if (
           !lastChildNode ||
-          (lastChildType !== type &&
+          (lastChildType !== trailingType &&
             (!match ||
               (NodeApi.isDescendant(lastChildNode) &&
                 NodeApi.matches(lastChildNode, match, lastChild[1]))))
         ) {
           const at = lastChild ? PathApi.next(lastChild[1]) : [0];
-          const block = tx.schema.create(type);
+          const block = tx.schema.create(trailingType);
 
           if (
             canPlaceBlocksAtPath(tx.schema, at, [block], {
@@ -66,5 +68,3 @@ export const TrailingBlockPlugin = definePlugin(PLUGINS.trailingBlock, {
     },
   ],
 });
-
-export type TrailingBlockDefinition = DefinitionOf<typeof TrailingBlockPlugin>;

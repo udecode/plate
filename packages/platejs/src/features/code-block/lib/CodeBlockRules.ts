@@ -13,6 +13,7 @@ import {
   TextApi,
 } from '../../../core';
 import { canPlaceBlocksAtPath } from '../../../facade';
+import { SPACE_TRIGGERS } from '../../../lib/plugins/input-rules/inputRules.internal';
 import { BaseCodeBlockPlugin } from './BaseCodeBlockPlugin';
 
 const WHITESPACE_RE = /\s/;
@@ -263,16 +264,13 @@ export const CodeBlockRules = {
       enabled,
       priority,
       target: 'insertText',
-      trigger: ' ',
-      resolve: (context) => {
-        if (context.text !== ' ') return undefined;
-
-        return resolveCodeBlockFence(context, {
+      trigger: SPACE_TRIGGERS,
+      resolve: (context) =>
+        resolveCodeBlockFence(context, {
           block,
           fence,
           normalizeLanguage,
-        });
-      },
+        }),
       apply: ({ decline, editor, tx }, match) => {
         if (
           !tx.nodes.replace(

@@ -33,7 +33,7 @@ Underline applies the `underline` leaf mark to selected text. `UnderlinePlugin` 
 
 ### Add basic marks
 
-`BasicMarksKit` includes `UnderlinePlugin`, the underscore input rule, and the standard toolbar buttons that use the plugin descriptor.
+`BasicMarksKit` includes `UnderlinePlugin` and the standard toolbar buttons that use the plugin descriptor.
 
 <ComponentSource name="basic-marks" />
 
@@ -105,7 +105,7 @@ export const underlinePlugin = UnderlinePlugin.configure({
 | `BaseUnderlinePlugin` | `platejs` | Headless underline mark, HTML parser, render tag, and `toggle` transform. |
 | `UnderlinePlugin` | `platejs/react` | React wrapper with default `mod+u` shortcut. |
 | `UnderlineRules.markdown` | `platejs` | Optional mark input rule factory. |
-| `BasicMarksKit` | Registry | Adds `UnderlinePlugin` with the underscore input rule. |
+| `BasicMarksKit` | Registry | Adds `UnderlinePlugin` with its toolbar and shortcut wiring. |
 | `MarkToolbarButton` | Registry UI | Reads active mark state and calls the mark toggle hook. |
 
 The package owns the mark. The registry owns toolbar placement and icon choice.

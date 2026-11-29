@@ -8,7 +8,6 @@ import {
   MarkComboRules,
   ScriptRules,
   StrikethroughRules,
-  UnderlineRules,
 } from 'platejs';
 import {
   BoldPlugin,
@@ -42,9 +41,7 @@ export const BasicMarksKit = [
       ItalicRules.markdown({ variant: '_' }),
     ],
   }),
-  UnderlinePlugin.configure({
-    inputRules: [UnderlineRules.markdown()],
-  }),
+  UnderlinePlugin,
   CodePlugin.configure({
     component: CodeLeaf,
     inputRules: [CodeRules.markdown()],

@@ -32,14 +32,14 @@ rule can declare `followUp` instead of `apply` to run after the paste lands, as
 Ownership splits cleanly into three lanes:
 
 - **Core.** Owns dispatch, selection helpers, and the low-level authoring
-  surfaces: `createMarkInputRule`, `createBlockStartInputRule`,
-  `createBlockFenceInputRule`, `createTextSubstitutionInputRule`,
-  and `defineInputRule`.
+  surfaces: `createMarkInputRule`, `createBlockFenceInputRule`,
+  `createTextSubstitutionInputRule`, `matchBlockStart`, `matchDelimitedInline`,
+  `inputRuleVeto`, and `defineInputRule`.
 - **Feature packages.** Own semantic rule families like `HeadingRules`,
   `BlockquoteRules`, `CodeBlockRules`, `BulletedListRules`, `MathRules`,
   `LinkRules`. Each family exports factory functions that return concrete rule
   instances.
-- **Kits and apps.** Own activation. Nothing is turned on just because a plugin exists — you pass rule instances to `inputRules: [...]` when you configure a plugin.
+- **Kits and apps.** Own activation. Nothing is turned on just because a plugin exists; you pass rule instances to `inputRules: [...]` when you configure a plugin.
 
 | Lane | Owner | Example |
 | ---- | ----- | ------- |
@@ -58,7 +58,7 @@ string-keyed activation layer.
 
 Input rules ship as concrete instances you pass into a plugin's `inputRules` array. The two fastest setup paths are:
 
-1. Drop in feature kits that register feature-owned markdown rules — headings, marks, code blocks, lists, math, links.
+1. Drop in feature kits that register feature-owned markdown rules (headings, marks, code blocks, lists, math, links).
 2. Drop in a local `AutoformatKit` to get common text substitutions like `->` → `→` or `(c)` → `©`.
 
 You can use one, both, or neither.
@@ -91,7 +91,7 @@ const editor = createEditor({
 
 Typing `# ` creates an H1, `**bold**` turns on the bold mark, a triple-backtick
 fence creates a code block, `- ` starts a bulleted list, `[label](url)` creates
-a link, and so on. Each kit owns its rule wiring — the kit source shows exactly
+a link, and so on. Each kit owns its rule wiring; the kit source shows exactly
 which rules it registers and on which plugins.
 
 ### Add local text substitutions
@@ -110,17 +110,17 @@ const editor = createEditor({
 });
 ```
 
-Type `->` and get `→`. Type `(c)` and get `©`. The full pattern list is visible in the kit source — change it however you like.
+Type `->` and get `→`. Type `(c)` and get `©`. The full pattern list is visible in the kit source, so you can change it however you like.
 
 <Callout>
 **Feature-owned rules and text substitutions are different lanes.** Markdown
 shortcuts live in the feature packages that own the semantics
-(`platejs`, `platejs`, `platejs/math`, ...). Text
+(`platejs`, `platejs/math`, ...). Text
 substitutions are glyph-for-glyph replacements that live in your app.
 </Callout>
 
-Kits are the quick path. If you'd rather wire rules by hand — pick which
-markdown variants are active, override priorities, or gate a rule per-app — jump
+Kits are the quick path. If you'd rather wire rules by hand (pick which
+markdown variants are active, override priorities, or gate a rule per-app), jump
 to [Feature-Owned Markdown Rules](#feature-owned-markdown-rules) for the manual
 path.
 
@@ -183,19 +183,11 @@ export const HorizontalRuleInputRulesPlugin = HorizontalRulePlugin.configure({
 
 Mark rules live in the same package. Each factory returns a single rule, so register one per trigger you want to support.
 
-**Bold, italic, underline.**
+**Bold and italic.**
 
 ```tsx showLineNumbers
-import {
-  BoldRules,
-  ItalicRules,
-  UnderlineRules,
-} from 'platejs';
-import {
-  BoldPlugin,
-  ItalicPlugin,
-  UnderlinePlugin,
-} from 'platejs/react';
+import { BoldRules, ItalicRules } from 'platejs';
+import { BoldPlugin, ItalicPlugin } from 'platejs/react';
 
 export const BasicMarkInputRulesKit = [
   BoldPlugin.configure({
@@ -210,11 +202,10 @@ export const BasicMarkInputRulesKit = [
       ItalicRules.markdown({ variant: '_' }),
     ],
   }),
-  UnderlinePlugin.configure({ inputRules: [UnderlineRules.markdown()] }),
 ] as const;
 ```
 
-Register both `*` and `_` variants to accept `**bold**` and `__bold__`. Underline uses a fixed `__x__` form, so its factory takes no options.
+Register both `*` and `_` variants to accept `**bold**` and `__bold__`. If you want `__x__` to apply underline instead of bold, drop `BoldRules.markdown({ variant: '_' })` and register `UnderlineRules.markdown()` on `UnderlinePlugin`.
 
 **Combos.** `MarkComboRules.markdown()` is a single factory that covers
 multi-delimiter patterns like `***bold italic***`. Register combos alongside the
@@ -278,9 +269,10 @@ superscript is `^x^`, and the text between needs a letter or a digit, so `^_^`
 stays text. Unlike the other mark rules, these two also open inside a word, as
 in `H~2~O` and `X^2^`. There the opener must follow an ASCII letter, a digit or
 `)`, and the text between must be ASCII letters or digits with an optional sign
-at either end. While `CodePlugin` is installed, they never apply inside inline
-code or after an unclosed backtick outside inline code that the `` `x` ``
-shorthand could close, whether or not that shorthand is enabled. Highlight uses
+at either end. While `CodePlugin` is installed, inline input rules do not apply inside inline
+code. While a literal-mark rule such as `CodeRules.markdown()` is enabled, mark
+rules also stay literal after an unclosed backtick outside inline code that the
+`` `x` `` shorthand could close. Highlight uses
 `==x==`, or `≡x≡` with `variant: '≡'`.
 
 ### Code blocks
@@ -398,14 +390,14 @@ export const LinkInputRulesPlugin = LinkPlugin.configure({
 
 A URL the app does not allow stays text, and the paste, space or Enter goes on as usual.
 
-Register whichever variants you want — you can pick one, two, or all four.
+Register whichever variants you want: you can pick one, two, or all four.
 
 That's the full feature-owned catalog. Every package you add contributes its own rules; the editor picks them up the moment you register them.
 
 ## Local copied shortcuts
 
-Sometimes you want small text substitutions — smart quotes, arrows, fractions,
-trademarks — that don't belong to any feature package. Use
+Sometimes you want small text substitutions (smart quotes, arrows, fractions,
+trademarks) that don't belong to any feature package. Use
 `createTextSubstitutionInputRule` for this.
 
 ### createTextSubstitutionInputRule
@@ -420,7 +412,7 @@ const arrowsRule = createTextSubstitutionInputRule({
     { format: '→', match: '->' },
     { format: '←', match: '<-' },
     { format: '⇒', match: '=>' },
-    { format: '⇐', match: ['<=', '≤='] },
+    { format: '⇐', match: ['<==', '≤='] },
   ],
 });
 
@@ -439,7 +431,7 @@ A few details worth knowing:
 ### Use AutoformatKit as a starting point
 
 The `autoformat.tsx` file in Plate's registry wires up a full set of
-substitutions — arrows, comparisons, equalities, fractions, legal symbols, smart
+substitutions: arrows, comparisons, equalities, fractions, legal symbols, smart
 quotes and the degree sign. None of them runs inside a code block, since
 no input rule runs there. Copy it into your app and edit the patterns.
 
@@ -476,9 +468,9 @@ own local kit so the rules stay visible and editable.
 
 ### When to reach for defineInputRule
 
-Text substitution covers the glyph-for-glyph case. When you need more — reading
+Text substitution covers the glyph-for-glyph case. When you need more (reading
 the current block, dispatching a richer transform, or detecting a pattern that
-isn't a simple character match — drop down to `defineInputRule` or one of the
+isn't a simple character match), drop down to `defineInputRule` or one of the
 low-level builders.
 
 ## Custom rules
@@ -487,8 +479,8 @@ Everything above is built from two low-level authoring surfaces:
 
 - `defineInputRule`, which types a raw rule inline and can bind it to an owning
   plugin descriptor for owner-specific transaction inference.
-- The specialized builders: `createMarkInputRule`, `createBlockStartInputRule`,
-  `createBlockFenceInputRule`, `createTextSubstitutionInputRule`.
+- The specialized builders: `createMarkInputRule`, `createBlockFenceInputRule`,
+  `createTextSubstitutionInputRule`.
 
 Use this section when none of the shipped families fit your need or when you're authoring your own reusable rule family.
 
@@ -515,7 +507,7 @@ export const CustomInputRulesKit = [
 ] as const;
 ```
 
-Why the spread? Package factories are intentionally narrow — most don't take a
+Why the spread? Package factories are intentionally narrow: most don't take a
 `priority` option. Overriding is the caller's job, and spreading the returned
 rule keeps it obvious that you're changing one field on an already-built
 instance.
@@ -558,7 +550,7 @@ export const BulletedListRules = {
   } = {}) =>
     defineInputRule(BaseListPlugin, {
       target: 'insertText',
-      trigger: ' ',
+      trigger: [' ', '\u00A0'],
       enabled,
       priority,
       resolve: (context) => matchBlockStart(context, { match: variant }),
@@ -590,11 +582,17 @@ or `->`, pressing Enter after `$$`, and pasting a URL all leave the text as
 typed. This holds for typed text, Enter and pasted data alike, and a rule
 cannot opt back in through `enabled` or `resolve`.
 
+No typing or break rule runs either while a collapsed caret sits inside an
+inline code mark (`BaseCodePlugin`). Pasting a URL over selected inline code
+still wraps that selection in a link, and outer formatting such as `` **a `c` b** ``
+or smart quotes around inline code still apply across the code span.
+
 No rule runs either when an `insertText` call passes an explicit `at` other
 than the selection range. The text lands there as given, because rules
 read the text before the caret.
 
-To keep rules out of another element, contribute its type to `inputRuleVeto`:
+To keep rules out of another literal element or mark, contribute it to
+`inputRuleVeto`:
 
 ```tsx showLineNumbers
 import { inputRuleVeto, schema } from 'platejs';
@@ -603,12 +601,12 @@ import { definePlugin } from 'platejs/react';
 export const LiteralPlugin = definePlugin('literal', {
   schema: { element: schema.element.textBlock() },
 }).extend((context) => ({
-  contributions: [inputRuleVeto.of(context.schema.type)],
+  contributions: [inputRuleVeto.of({ element: context.schema.type })],
 }));
 ```
 
-`context.schema.type` is the installed element type, so the veto still applies
-when an app renames the type.
+`context.schema.type` is the installed element type and `context.schema.key` is
+the installed mark key, so the veto still applies when an app renames either.
 
 ### Targets
 
@@ -622,7 +620,7 @@ A rule's `target` field picks which lane it runs in.
 
 The high-level factories set `target` for you:
 
-- `createMarkInputRule` and `createBlockStartInputRule` always produce `insertText` rules.
+- `createMarkInputRule` always produces `insertText` rules.
 - `createBlockFenceInputRule` produces an `insertText` rule when `on: 'match'` and an `insertBreak` rule when `on: 'break'`.
 - `createTextSubstitutionInputRule` always produces an `insertText` rule.
 
@@ -642,15 +640,14 @@ Matching cannot mutate the editor.
 | `getBlockEntry()` | The current block's `NodeEntry`, or `undefined` |
 | `getBlockStartRange()` | The range from block start to current selection |
 | `getBlockStartText()` | The text from block start to current selection |
-| `getBlockTextBeforeSelection()` | The text in the current block before the cursor |
 | `getCharBefore()` | The character immediately before the cursor |
 | `getCharAfter()` | The character immediately after the cursor |
 
-The `get*` helpers are memoized — calling them twice inside the same rule evaluation doesn't recompute. That matters because multiple rules can share the same evaluation pass.
+The `get*` helpers are memoized; calling them twice inside the same rule evaluation doesn't recompute. That matters because multiple rules can share the same evaluation pass.
 
 Target-specific read fields:
 
-- `insertText` rules additionally receive `text`, optional command `options`,
+- `insertText` rules also receive `text`, optional command `options`,
   and `cause: 'insertText'`.
 - `insertBreak` rules receive `cause: 'insertBreak'`.
 - `insertData` rules receive `data: DataTransfer`, `text`, and
@@ -693,8 +690,8 @@ rule matches, the original command runs normally.
 
 <Callout>
 **Use `enabled` for policy, not `match`.** The matcher should own the *syntax*
-of a rule (what pattern counts as a hit). Gating — "don't fire inside a
-callout", "only fire when this plugin is active" — belongs in `enabled`. Returning
+of a rule (what pattern counts as a hit). Gating ("don't fire inside a
+callout", "only fire when this plugin is active") belongs in `enabled`. Returning
 `undefined` from `resolve` just to suppress a rule works, but it hides intent
 and makes rules harder to compose.
 </Callout>
@@ -782,7 +779,7 @@ const copyrightRule = defineInputRule({
   trigger: ')',
   resolve: (context) => {
     if (context.text !== ')') return;
-    if (!context.getBlockTextBeforeSelection().endsWith('(c')) return;
+    if (!(context.getBlockStartText() ?? '').endsWith('(c')) return;
 
     return { replacement: '©' };
   },
@@ -832,56 +829,6 @@ trigger. `trigger` is the character that commits the match. `trim: 'reject'`
 refuses spans with leading or trailing whitespace. `mark` and `marks` restrict
 which mark(s) the rule applies.
 
-### createBlockStartInputRule
-
-Block-start patterns typed at the beginning of a block (`# `, `> `, `- `, `1. `).
-
-```ts
-function createBlockStartInputRule<TMatch extends object = {}>(config: {
-  trigger: string;
-  match:
-    | RegExp
-    | string
-    | ((context: InsertTextInputRuleReadContext) => RegExp | string | undefined);
-  mode?: 'set' | 'toggle' | 'wrap';
-  node?: PluginReference | string;
-  removeMatchedText?: boolean;
-  resolveMatch?: (args: {
-    match: RegExpMatchArray | string;
-    range: Range;
-    text: string;
-  }) => TMatch | undefined;
-  apply?: (
-    context: InsertTextInputRuleContext,
-    match: BlockStartInputRuleMatch & TMatch
-  ) => ReturnType<InsertTextInputRule['apply']>;
-  enabled?: (context: InsertTextInputRuleReadContext) => boolean;
-  priority?: number;
-}): InsertTextInputRule<TMatch>;
-```
-
-```ts
-import { createBlockStartInputRule } from 'platejs';
-
-createBlockStartInputRule({
-  trigger: ' ',
-  match: '>',
-  mode: 'wrap',
-});
-```
-
-- `trigger` is the commit character — typically `' '`.
-- `match` is the block-start text: a string, a `RegExp`, or a function that returns one based on context.
-- `mode` picks the transform: `'set'` replaces the block type, `'toggle'` flips it, `'wrap'` wraps the block in a new element.
-- `node` is an installed element plugin descriptor or dynamic plugin name used
-  by `mode`.
-- `apply` overrides the built-in transform entirely — supply your own when none
-  of the modes fit. That also means you own matched-text cleanup; if you still
-  want the shorthand removed, delete `match.range` yourself.
-- The built-in transform declines when the target plugin or structural placement
-  is unavailable, leaving the typed shorthand in the document.
-- `resolveMatch` returns extra fields only. Core still provides the base `{ range, text }` payload automatically, and `apply` receives the merged object.
-
 ### createBlockFenceInputRule
 
 Fenced block patterns like triple-backtick code fences or `$$` math fences.
@@ -928,7 +875,7 @@ createBlockFenceInputRule({
 
 `on: 'match'` commits when the fence becomes complete inside the current
 paragraph. `on: 'break'` commits when Enter is pressed after the fence is
-complete — useful when the user may want to type more before committing.
+complete, useful when the user may want to type more before committing.
 
 The runtime owns the matcher: it checks that the selection is collapsed, the
 cursor is at the block's end, and the block text equals `fence`. If you pass
@@ -971,12 +918,16 @@ needs overriding.
 
 ### inputRuleVeto
 
-A plugin point that takes an element type. While the selection is inside an
-element of a contributed type, no input rule runs for any target.
-`BaseCodeBlockPlugin` contributes its own type.
+A plugin point that takes a literal element type (`{ element }`) or mark key
+(`{ mark }`). While the selection is inside a contributed element, no input
+rule runs for any target. While a collapsed caret sits inside a contributed
+mark, no `insertText` or `insertBreak` rule runs. `BaseCodeBlockPlugin`
+contributes `{ element: context.schema.type }`, and `BaseCodePlugin`
+contributes `{ mark: context.schema.key }`.
 
 ```ts
-contributions: [inputRuleVeto.of(context.schema.type)];
+contributions: [inputRuleVeto.of({ element: context.schema.type })];
+contributions: [inputRuleVeto.of({ mark: context.schema.key })];
 ```
 
 See [Where rules run](#where-rules-run) for a custom element that contributes
@@ -984,26 +935,30 @@ it.
 
 ### matchDelimitedInline
 
-Low-level matcher used under `createMarkInputRule`. Returns a `{ content, deleteRange }` match for a delimited inline pattern, or `undefined`.
+Low-level matcher for delimited inline spans such as inline math (`$x$`).
+Returns a `{ content, deleteRange }` match across text leaves within the same
+inline parent, refusing spans that cross inline elements, voids, or vetoed
+marks, or `undefined`.
 
 ```ts
 import { matchDelimitedInline } from 'platejs';
 
 const match = matchDelimitedInline(context, {
-  open: '**',
-  close: '*',
-  requireClosingDelimiter: true,
+  open: '$',
+  requireClosingDelimiter: false,
   trim: 'reject',
 });
 ```
 
-Use it when you're authoring a custom `insertText` rule that needs the same matching shape as a mark without going through `createMarkInputRule`.
+Use it when authoring a custom `insertText` rule that replaces a delimited
+inline span with a node or text.
 
 ### matchBlockStart
 
 The block-start matcher takes the current context plus a matcher config and
-returns a match payload or `undefined`. Use it when you want the matcher logic
-without the factory's `apply` wiring. Fence matching stays owned by
+returns a `{ range, text }` payload (plus any fields returned by
+`resolveMatch`) or `undefined`. Use it inside `defineInputRule` to build
+block-start rules like `# ` or `> `. Fence matching stays owned by
 `createBlockFenceInputRule`.
 
 ```ts
@@ -1036,4 +991,4 @@ Every family below is a single export from its package. Each `.markdown()` (or `
 | `MathRules` | `platejs/math` | Inline `$x$` and block `$$x$$` rules |
 | `LinkRules` | `platejs` | Markdown `[label](url)` and autolink rules |
 
-Each family's factory takes a narrow options object — see the per-section examples above for the exact shape.
+Each family's factory takes a narrow options object; see the per-section examples above for the exact shape.

@@ -47,10 +47,7 @@ import type {
   PluginTransaction,
   PluginUpdate,
 } from '../editor/pluginRuntimeTypes';
-import type {
-  InputRulesConfig,
-  InputRulesDefinition,
-} from '../plugins/input-rules/types';
+import type { InputRulesConfig } from '../plugins/input-rules/types';
 import type {
   ElementContentRootSlot,
   RenderElementProps,
@@ -246,7 +243,7 @@ export type AnyBasePlugin = {
   enabled?: boolean;
   extend: ErasedPluginCallable;
   inject: ErasedPluginInject;
-  inputRules: InputRulesDefinition | InputRulesConfig;
+  inputRules: InputRulesConfig;
   initialState: object;
   initialViewState?: () => object;
   name: string;
@@ -1395,7 +1392,7 @@ type BasePluginAuthorFields<
      * command, an API method, or use a custom handler function.
      */
     shortcuts: Record<string, EditorShortcut | null | undefined>;
-    inputRules: InputRulesDefinition | InputRulesConfig;
+    inputRules: InputRulesConfig;
   };
 
 type ProjectBasePluginFields<C extends AnyBasePluginDefinition> = Readonly<{
