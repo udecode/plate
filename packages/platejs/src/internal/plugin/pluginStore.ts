@@ -4,6 +4,7 @@ import {
   getViewPresentation,
   onPresentationRelease,
   reportEditorLifecycleError,
+  type RuntimeAnyEditor,
   type ViewPresentation,
 } from '../../facade';
 import type {
@@ -14,7 +15,6 @@ import type {
   PluginReference,
   PluginStore,
 } from '../../lib';
-import type { Editor } from '../../lib/editor';
 import {
   createZustandStore,
   type ZustandStoreApi,
@@ -274,7 +274,7 @@ export const getViewStore = (
       plugin,
       createZustandStore(
         snapshotPluginState(plugin.initialViewState?.() ?? {}),
-        { mutative: true, name: plugin.name }
+        { name: plugin.name }
       ),
       {}
     );
@@ -284,8 +284,10 @@ export const getViewStore = (
   return store;
 };
 
-export const getEditorViewStore = (editor: Editor, plugin: AnyBasePlugin) =>
-  getViewStore(editor, plugin, getViewPresentation(editor));
+export const getEditorViewStore = (
+  editor: RuntimeAnyEditor,
+  plugin: AnyBasePlugin
+) => getViewStore(editor, plugin, getViewPresentation(editor));
 
 export function getPluginStore<P extends AnyBasePlugin & PluginReference>(
   editor: object,

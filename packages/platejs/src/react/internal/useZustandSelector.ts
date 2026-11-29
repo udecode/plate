@@ -1,8 +1,8 @@
 import { useCallback } from 'react';
 import { useSyncExternalStoreWithSelector } from 'use-sync-external-store/with-selector';
-import type { StoreApi } from 'zustand/vanilla';
 
 import { sameResult } from '../../facade';
+import type { StoreApi } from '../../lib/libs/zustand';
 
 const subscribeNoop = () => () => {};
 const emptySnapshot = () => null;

@@ -10,14 +10,6 @@ export type ElementStoreState = {
   path: Path;
 };
 
-type ElementContextValue = Nullable<ElementStoreState> & {
-  scope?: string;
-};
-
-type RenderElementContextValue = ElementContextValue & {
-  parent: RenderElementContextValue | null;
-};
-
 type ElementStoreContextValue = {
   parent: ElementStoreContextValue | null;
   runtime: ElementRuntimeStore;
@@ -37,7 +29,6 @@ type ElementRuntimeStore = {
 const ElementStoreContext =
   React.createContext<ElementStoreContextValue | null>(null);
 const EmptyElementValueContext = React.createContext<Element | null>(null);
-let currentElementContext: RenderElementContextValue | null = null;
 
 const createElementRuntimeStore = (
   innerInitialState: ElementRuntimeState
@@ -102,23 +93,6 @@ function StageElementRenderState({
   return null;
 }
 
-const findMatchingRenderElementContext = (
-  context: RenderElementContextValue | null,
-  scope?: string
-) => {
-  if (!context || !scope) return context;
-
-  let current: RenderElementContextValue | null = context;
-
-  while (current) {
-    if (current.scope === scope) return current;
-
-    current = current.parent;
-  }
-
-  return null;
-};
-
 const findMatchingStoreContext = (
   context: ElementStoreContextValue | null,
   scope?: string
@@ -136,62 +110,21 @@ const findMatchingStoreContext = (
   return null;
 };
 
-export const runElementContext = <T,>(
-  context: ElementContextValue,
-  callback: () => T
-): T => {
-  const previousContext = currentElementContext;
-  const nextContext = {} as RenderElementContextValue;
-
-  Object.defineProperties(
-    nextContext,
-    Object.getOwnPropertyDescriptors(context)
-  );
-  nextContext.parent = previousContext;
-  currentElementContext = nextContext;
-
-  try {
-    return callback();
-  } finally {
-    currentElementContext = previousContext;
-  }
-};
-
 export const useElementValue = (scope?: string): Element | null => {
-  const nearestStoreContext = React.useContext(ElementStoreContext);
-  const renderContext = findMatchingRenderElementContext(
-    currentElementContext,
-    scope
-  );
   const matchingStoreContext = findMatchingStoreContext(
-    nearestStoreContext,
+    React.useContext(ElementStoreContext),
     scope
   );
-  const contextElement = React.useContext(
-    !renderContext && matchingStoreContext
+
+  return React.useContext(
+    matchingStoreContext
       ? matchingStoreContext.runtime.ValueContext
       : EmptyElementValueContext
   );
-
-  return renderContext ? renderContext.element : contextElement;
 };
 
-export const useElementStoreContext = (scope?: string) => {
-  const context = React.useContext(ElementStoreContext);
-
-  if (!context) return null;
-  if (!scope) return context;
-
-  let current: ElementStoreContextValue | null = context;
-
-  while (current) {
-    if (current.scope === scope) return current;
-
-    current = current.parent;
-  }
-
-  return context;
-};
+export const useElementStoreContext = (scope?: string) =>
+  findMatchingStoreContext(React.useContext(ElementStoreContext), scope);
 
 export function ElementProvider({
   children,

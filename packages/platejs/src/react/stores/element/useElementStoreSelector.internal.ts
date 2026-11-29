@@ -7,12 +7,16 @@ import type {
   useElementStoreContext,
 } from './useElementStore';
 
+export const MISSING_ELEMENT_STORE_VALUE = Symbol(
+  'missing-element-store-value'
+);
+
 export function useElementStoreSelector<K extends 'element' | 'path', T>(
   context: ReturnType<typeof useElementStoreContext>,
   key: K,
   selector: (input: ElementStoreState[K]) => T,
   equalityFn: (left: T, right: T) => boolean = sameResult
-): T | undefined {
+): T | typeof MISSING_ELEMENT_STORE_VALUE {
   const committedRef = React.useRef<{
     hasCommitted: boolean;
     input: ElementStoreState[K] | null;
@@ -30,14 +34,14 @@ export function useElementStoreSelector<K extends 'element' | 'path', T>(
     key: K;
     runtime: NonNullable<typeof context>['runtime'] | null;
     selector: typeof selector | null;
-    value: T | undefined;
+    value: T | typeof MISSING_ELEMENT_STORE_VALUE;
   }>({
     hasValue: false,
     input: null,
     key,
     runtime: null,
     selector: null,
-    value: undefined,
+    value: MISSING_ELEMENT_STORE_VALUE,
   });
   const subscribe = React.useCallback(
     (onStoreChange: () => void) =>
@@ -57,7 +61,9 @@ export function useElementStoreSelector<K extends 'element' | 'path', T>(
       }) ?? (() => {}),
     [context, key]
   );
-  const getSnapshot = React.useCallback(() => {
+  const getSnapshot = React.useCallback(():
+    | T
+    | typeof MISSING_ELEMENT_STORE_VALUE => {
     const runtime = context?.runtime ?? null;
     const cache = cacheRef.current;
 
@@ -67,7 +73,7 @@ export function useElementStoreSelector<K extends 'element' | 'path', T>(
       cache.key = key;
       cache.runtime = runtime;
       cache.selector = null;
-      cache.value = undefined;
+      cache.value = MISSING_ELEMENT_STORE_VALUE;
     }
 
     const input = runtime?.getState()[key] ?? null;
@@ -75,9 +81,9 @@ export function useElementStoreSelector<K extends 'element' | 'path', T>(
     if (!input) {
       cache.hasValue = false;
       cache.input = null;
-      cache.value = undefined;
+      cache.value = MISSING_ELEMENT_STORE_VALUE;
 
-      return undefined;
+      return MISSING_ELEMENT_STORE_VALUE;
     }
     if (
       cache.hasValue &&

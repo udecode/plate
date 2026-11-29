@@ -8,7 +8,6 @@ export * from '../utils/pluginRenderElement.internal';
 export * from '../utils/pluginRenderLeaf.internal';
 export * from '../utils/pluginRenderText.internal';
 export * from '../components/EditorRefEffect';
-export * from '../libs/index';
 export * from '../stores/element/useElementStore';
 export * from '../stores/plate/useEditor';
 export * from '../utils/index';

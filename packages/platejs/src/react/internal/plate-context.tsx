@@ -8,6 +8,7 @@ import {
   readCaretViewIn,
   readRootViewUse,
   readShownViewUse,
+  type RuntimeAnyEditor,
   subscribeCaretTarget,
   subscribeSharedEditorViewState,
   subscribeShownViewUse,
@@ -312,6 +313,31 @@ export const useScopeTarget = (scope: PlateScope) =>
   );
 
 export const usePlateTarget = () => useScopeTarget(usePlateScope());
+
+export const useResolvedPlateEditor = (
+  explicitEditor?: RuntimeAnyEditor
+): RuntimeAnyEditor => {
+  const rawScope = explicitEditor
+    ? outsideEveryProvider
+    : React.use(PlateScopeContext);
+  const picked =
+    !explicitEditor && rawScope === underController
+      ? React.use(PlatePickedContext)
+      : null;
+  const scope = picked?.scope ?? rawScope;
+  const target = React.useSyncExternalStore(
+    explicitEditor ? subscribeNothing : scope.subscribe,
+    explicitEditor ? readNothing : scope.getSnapshot,
+    explicitEditor ? readNothing : scope.getServerSnapshot
+  );
+  const editor = explicitEditor ?? target?.editor;
+
+  if (!editor) {
+    throw new Error('useEditor() requires an active Plate editor.');
+  }
+
+  return editor;
+};
 
 /**
  * Give an `EditorRoot`'s children outside every editing area the editor of the

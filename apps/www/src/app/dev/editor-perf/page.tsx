@@ -56,6 +56,7 @@ import {
   getCompiledPlatePluginByType,
   getPlateRuntime,
 } from '../../../../../../packages/platejs/src/internal/plugin/compilePlateModel';
+import { createZustandStore } from '../../../../../../packages/platejs/src/lib/libs/zustand';
 import {
   AfterNodeChildren,
   getRenderNodeProps,
@@ -65,7 +66,6 @@ import {
   pluginRenderElement,
   pluginRenderLeaf,
 } from '../../../../../../packages/platejs/src/react/internal';
-import { createZustandStore } from '../../../../../../packages/platejs/src/react/libs/zustand';
 import { ElementProvider } from '../../../../../../packages/platejs/src/react/stores/element/useElementStore';
 import { failInvariant } from '../../../lib/failInvariant';
 import { type FindHarness, FindSurface, useFindHarness } from './find-surface';

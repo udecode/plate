@@ -1,8 +1,19 @@
-import { create } from 'mutative';
-import { createStore, type StoreApi } from 'zustand/vanilla';
+export type StoreApi<TState> = Readonly<{
+  getInitialState: () => TState;
+  getState: () => TState;
+  setState: (
+    partial:
+      | TState
+      | Partial<TState>
+      | ((state: TState) => TState | Partial<TState>),
+    replace?: boolean
+  ) => void;
+  subscribe: (
+    listener: (state: TState, prevState: TState) => void
+  ) => () => void;
+}>;
 
 export type ZustandStoreOptions = Readonly<{
-  mutative?: boolean;
   name?: string;
 }>;
 
@@ -23,11 +34,47 @@ export type ZustandStoreApi<TState extends object> = Readonly<{
   subscribe: StoreApi<TState>['subscribe'];
 }>;
 
+function createVanillaStore<TState>(initialState: TState): StoreApi<TState> {
+  let state = initialState;
+  const listeners = new Set<(state: TState, prevState: TState) => void>();
+
+  const setState: StoreApi<TState>['setState'] = (partial, replace) => {
+    const nextState =
+      typeof partial === 'function'
+        ? (partial as (current: TState) => TState | Partial<TState>)(state)
+        : partial;
+
+    if (!Object.is(nextState, state)) {
+      const previousState = state;
+
+      state =
+        (replace ?? (typeof nextState !== 'object' || nextState === null))
+          ? (nextState as TState)
+          : Object.assign({}, state, nextState);
+      listeners.forEach((listener) => {
+        listener(state, previousState);
+      });
+    }
+  };
+
+  const getState = () => state;
+  const getInitialState = () => initialState;
+  const subscribe: StoreApi<TState>['subscribe'] = (listener) => {
+    listeners.add(listener);
+
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+
+  return { getInitialState, getState, setState, subscribe };
+}
+
 export function createZustandStore<TState extends object>(
   initialState: TState,
-  options: ZustandStoreOptions = {}
+  _options: ZustandStoreOptions = {}
 ): ZustandStoreApi<TState> {
-  const store = createStore<TState>(() => initialState);
+  const store = createVanillaStore(initialState);
 
   function get(): TState;
   function get(key: 'state'): TState;
@@ -60,13 +107,7 @@ export function createZustandStore<TState extends object>(
 
     if (Object.is(previous, nextValue)) return;
 
-    store.setState(
-      options.mutative
-        ? create(store.getState(), (draft) => {
-            (draft as Record<PropertyKey, unknown>)[key] = nextValue;
-          })
-        : ({ [key]: nextValue } as Partial<TState>)
-    );
+    store.setState({ [key]: nextValue } as Partial<TState>);
   }
 
   return {

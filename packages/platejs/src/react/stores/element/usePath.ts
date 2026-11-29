@@ -4,7 +4,10 @@ import type { Path } from '../../../facade';
 import { PathApi, sameResult } from '../../../facade';
 import { usePlitePath } from '../../plite-react';
 import { useElementStoreContext } from './useElementStore';
-import { useElementStoreSelector } from './useElementStoreSelector.internal';
+import {
+  MISSING_ELEMENT_STORE_VALUE,
+  useElementStoreSelector,
+} from './useElementStoreSelector.internal';
 
 type BoxedPathValue<T> = Readonly<{ value: T }>;
 
@@ -58,7 +61,7 @@ export function usePath<T>(
   );
 
   if (hasPliteElement) return live.value;
-  if (context?.runtime.getState().path) return stored as T | Path;
+  if (stored !== MISSING_ELEMENT_STORE_VALUE) return stored;
 
   throw new Error('usePath() must be used inside a rendered element provider.');
 }

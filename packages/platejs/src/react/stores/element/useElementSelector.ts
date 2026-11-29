@@ -1,12 +1,13 @@
 import type { Element } from '../../../facade';
 import type { ElementDescriptor, ElementForDescriptor } from './useElement';
 import { useElementStoreContext } from './useElementStore';
-import { useElementStoreSelector } from './useElementStoreSelector.internal';
+import {
+  MISSING_ELEMENT_STORE_VALUE,
+  useElementStoreSelector,
+} from './useElementStoreSelector.internal';
 
 type UseElementSelectorOptions<T> = {
   equalityFn?: (a: T, b: T) => boolean;
-  /** Low-level provider scope. Prefer passing a plugin descriptor. */
-  scope?: string;
 };
 
 type ElementSelector<N extends Element, T> = (state: N) => T;
@@ -20,14 +21,14 @@ export function useElementSelector<T>(
 export function useElementSelector<const TPlugin extends ElementDescriptor, T>(
   plugin: TPlugin,
   selector: ElementSelector<ElementForDescriptor<TPlugin>, T>,
-  options?: Omit<UseElementSelectorOptions<T>, 'scope'>
+  options?: UseElementSelectorOptions<T>
 ): T;
 export function useElementSelector<T>(
   pluginOrSelector: ElementDescriptor | ElementSelector<Element, T>,
   selectorOrOptions?:
     | ElementSelector<Element, T>
     | UseElementSelectorOptions<T>,
-  pluginOptions: Omit<UseElementSelectorOptions<T>, 'scope'> = {}
+  pluginOptions: UseElementSelectorOptions<T> = {}
 ): T {
   const plugin =
     typeof pluginOrSelector === 'function' ? undefined : pluginOrSelector;
@@ -39,11 +40,19 @@ export function useElementSelector<T>(
   const options = (
     typeof pluginOrSelector === 'function' ? selectorOrOptions : pluginOptions
   ) as UseElementSelectorOptions<T> | undefined;
-  const context = useElementStoreContext(plugin?.name ?? options?.scope);
-  return useElementStoreSelector(
+  const context = useElementStoreContext(plugin?.name);
+  const snapshot = useElementStoreSelector(
     context,
     'element',
     selector,
     options?.equalityFn
-  ) as T;
+  );
+
+  if (snapshot === MISSING_ELEMENT_STORE_VALUE) {
+    throw new Error(
+      `useElementSelector(${plugin?.name ?? 'nearest'}) must be used inside the matching element provider.`
+    );
+  }
+
+  return snapshot;
 }

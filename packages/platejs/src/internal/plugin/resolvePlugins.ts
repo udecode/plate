@@ -34,7 +34,6 @@ export {
 const resolvePluginStores = (editor: Editor) => {
   getPlateRuntime(editor).pluginList.forEach((plugin) => {
     const base = createZustandStore(snapshotPluginState(plugin.initialState), {
-      mutative: true,
       name: plugin.name,
     });
     const store = createPluginStore(editor, plugin, base, plugin.selectors);
