@@ -84,9 +84,6 @@ export const EDITOR_TO_KEY_TO_ELEMENT = new WeakMap<
  * Weak maps for storing editor-related state.
  */
 
-export const IS_READ_ONLY = new WeakMap<AnyPluginEditor, boolean>();
-export const IS_FOCUSED = new WeakMap<AnyPluginEditor, boolean>();
-
 export const EDITOR_TO_USER_SELECTION = new WeakMap<
   AnyPluginEditor,
   Anchor<Range> | null

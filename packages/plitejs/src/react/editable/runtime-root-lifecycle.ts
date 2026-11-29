@@ -9,7 +9,6 @@ import {
   clearEditableDOMSelection,
   type DOMPhaseScheduler,
   focusedElementOnPage,
-  IS_FOCUSED,
   isEventInsideRoot,
   observeRootBoundaryEvent,
   readEditableDOMSelectionPoints,
@@ -77,7 +76,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
     ) {
       // Keep the sibling's native selection, but release this view's focus.
       if (ReactEditor.isFocused(editor)) {
-        IS_FOCUSED.delete(editor);
         setEditorFocused(editor, false);
         publishFocusState();
       }
@@ -115,7 +113,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       return undefined;
     }
 
-    IS_FOCUSED.delete(editor);
     setEditorFocused(editor, false);
     publishFocusState();
 

@@ -23,7 +23,6 @@ import { nativeGroupingInput } from '../../core/native-grouping-input';
 import { hasNonWritableContributors } from '../../core/non-writable';
 import { setShownSelectionAsView } from '../../core/view-carets';
 import { containsShadowAware } from '../../dom';
-import { IS_FOCUSED } from '../../dom/internal';
 import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
 import type { PliteDecorationStore } from '../decoration-context';
 import type { DecorationSlice } from '../decoration-source';
@@ -1193,8 +1192,6 @@ export class ExternalTextRuntime {
       return;
     }
     this.runtime.cancelSelectionChangeHandlers();
-    if (this.focused) IS_FOCUSED.set(this.runtime.editor, true);
-    else IS_FOCUSED.delete(this.runtime.editor);
     setEditorFocused(this.runtime.editor, this.focused !== null);
     if (previous && previous !== this.focused) this.refresh(previous);
     this.refresh(entry);

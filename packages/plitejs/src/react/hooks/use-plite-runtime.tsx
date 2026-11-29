@@ -162,8 +162,7 @@ const createReactApi = <V extends Value, TPlugins extends readonly unknown[]>(
   Object.freeze({
     isComposing: () => domApi.isComposing(),
     isFocused: () => domApi.isFocused(),
-    isReadOnly: () =>
-      editor.read.view.isReadOnly() || DOMEditor.isReadOnly(editor),
+    isReadOnly: () => DOMEditor.isReadOnly(editor),
     settleInput: () =>
       getMountedEditableDOMRuntime(editor)?.settleInput() ??
       !domApi.isComposing(),
@@ -1078,7 +1077,7 @@ export function useOptionalEditor(): EditorContextValue | null {
 
   if (!contextEditor) return null;
   if (insideEditable || !runtimeContext) {
-    return contextEditor as EditorContextValue;
+    return contextEditor;
   }
 
   return runtimeContext.rootEditor(targetRoot) as EditorContextValue;

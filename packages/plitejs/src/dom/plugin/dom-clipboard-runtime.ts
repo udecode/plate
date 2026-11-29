@@ -79,7 +79,7 @@ import {
   isDOMText,
   writeClipboardCut,
 } from '../utils/dom';
-import { IS_READ_ONLY, resolveLastEditorWindow } from '../utils/weak-maps';
+import { resolveLastEditorWindow } from '../utils/weak-maps';
 import {
   createDataTransferTransactionSpec,
   recordDataTransferOutcome,
@@ -1326,7 +1326,6 @@ const isCutSessionBlocked = (editor: AnyEditor) =>
   Boolean(getActiveEditorTransaction(editor)) ||
   getEditorReadDepth(getEditorRuntimeOwner(editor)) > 0 ||
   editor.read.view.isReadOnly() ||
-  Boolean(IS_READ_ONLY.get(editor)) ||
   isAuthoredPreview(editor);
 
 const isCutTargetViewBlocked = <V extends Value>(
@@ -1338,12 +1337,10 @@ const isCutTargetViewBlocked = <V extends Value>(
 
   return (
     view.read.view.isReadOnly() ||
-    Boolean(IS_READ_ONLY.get(view as AnyEditor)) ||
     isAuthoredPreview(view as AnyEditor) ||
     Boolean(
       mountedTargetView &&
       (mountedTargetView.read.view.isReadOnly() ||
-        IS_READ_ONLY.get(mountedTargetView) ||
         isAuthoredPreview(mountedTargetView))
     ) ||
     hasReadOnlyOwnerRoot(view as AnyEditor, targetRoot)

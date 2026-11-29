@@ -26,7 +26,6 @@ import {
   findEditorDOMRootRuntime,
   isGeckoDOMHost,
   isWebKitDOMHost,
-  IS_FOCUSED,
   IS_NODE_MAP_DIRTY,
   NODE_TO_ELEMENT,
   TRIPLE_CLICK,
@@ -262,7 +261,6 @@ export const applyEditableBlur = ({
     supersedeFocusRequest(editor);
   }
 
-  IS_FOCUSED.delete(editor);
   setEditorFocused(editor, false);
 };
 
@@ -310,7 +308,6 @@ export const applyEditableFocus = ({
   }
 
   state.latestElement = focusedElementOnPage(el);
-  IS_FOCUSED.set(editor, true);
   setEditorFocused(editor, true);
   return true;
 };

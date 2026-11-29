@@ -32,7 +32,6 @@ import {
 } from '../../dom';
 import {
   type DOMCoverageSession,
-  IS_FOCUSED,
   IS_NODE_MAP_DIRTY,
   findDOMRootRuntime,
   hasPointPath,
@@ -1598,10 +1597,8 @@ export const applyEditableDOMSelectionChange = ({
 
   if (isElementFocused(editorElement)) {
     state.latestElement = activeElement;
-    IS_FOCUSED.set(editor, true);
     setEditorFocused(editor, true);
   } else {
-    IS_FOCUSED.delete(editor);
     setEditorFocused(editor, false);
     // Firefox collapses the native range after Tab moves focus out, and the
     // marked control that now has focus acts on the selection it painted.

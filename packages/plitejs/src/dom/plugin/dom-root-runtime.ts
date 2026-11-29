@@ -38,11 +38,7 @@ import {
   readDOMSelectionRecord,
   readsSelectionAsHost,
 } from '../utils/selection-writes';
-import {
-  EDITOR_TO_DOM_SCOPE_LISTENERS,
-  IS_FOCUSED,
-  IS_READ_ONLY,
-} from '../utils/weak-maps';
+import { EDITOR_TO_DOM_SCOPE_LISTENERS } from '../utils/weak-maps';
 import {
   createDOMCoverageSession,
   type DOMCoverageBoundary,
@@ -438,7 +434,7 @@ const isReadOnlyRoot = (editable: Element, editor?: object) => {
   const owner = editor ?? findDOMRootRuntime(editable)?.editor;
 
   return (
-    (!!owner && !!IS_READ_ONLY.get(owner as AnyEditor)) ||
+    (!!owner && hasEditorRuntime(owner) && owner.read.view.isReadOnly()) ||
     editable.getAttribute('contenteditable') === 'false'
   );
 };
@@ -1917,7 +1913,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
         root.removeEventListener('pointerdown', markInputRuntimeActive);
       };
       if (isRuntimeRootActive(runtime)) {
-        IS_FOCUSED.set(this.editor, true);
         setEditorFocused(this.editor, true);
         markInputRuntimeActive();
       } else notifyEditorDOMScopeListeners(this.editor);
@@ -1970,7 +1965,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       }
     }
     if (!otherFocusedView && (wasActive || editorRuntimes?.size === 0)) {
-      IS_FOCUSED.delete(this.editor);
       setEditorFocused(this.editor, false);
     }
     notifyEditorDOMScopeListeners(this.editor);

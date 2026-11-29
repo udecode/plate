@@ -90,9 +90,7 @@ import {
   EDITOR_TO_SCHEDULE_FLUSH,
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
-  IS_FOCUSED,
   IS_NODE_MAP_DIRTY,
-  IS_READ_ONLY,
   NODE_TO_ELEMENT,
   NODE_TO_KEY,
   resolveLastEditorWindow,
@@ -289,11 +287,9 @@ const focusEnclosingFrames = (el: Element) => {
 
 export const focusEditableElement = (editor: EditorType, el: HTMLElement) => {
   if (!focusEnclosingFrames(el)) return false;
-  IS_FOCUSED.set(editor, true);
   setEditorFocused(editor, true);
   el.focus({ preventScroll: true });
   if (isElementFocused(el)) return true;
-  IS_FOCUSED.delete(editor);
   setEditorFocused(editor, false);
   return false;
 };
@@ -1582,7 +1578,6 @@ const DOMEditorImpl: DOMEditorInterface = {
 
   blur: (editor) => {
     supersedeFocusRequest(editor);
-    IS_FOCUSED.set(editor, false);
     setEditorFocused(editor, false);
 
     const el = DOMEditor.editable(editor);
@@ -1989,7 +1984,6 @@ const DOMEditorImpl: DOMEditorInterface = {
       return;
     }
 
-    IS_FOCUSED.set(editor, true);
     setEditorFocused(editor, true);
     trySyncDomSelection();
     scheduleFocusSettle();
@@ -2076,12 +2070,20 @@ const DOMEditorImpl: DOMEditorInterface = {
 
   isComposing: (editor) => editor.read.view.isComposing(),
 
-  isFocused: (editor) => !!IS_FOCUSED.get(editor),
+  isFocused: (editor) => editor.read.view.isFocused(),
 
-  isReadOnly: (editor) => !!IS_READ_ONLY.get(editor),
+  isReadOnly: (editor) => editor.read.view.isReadOnly(),
 
   isTargetInsideNonReadonlyVoid: (editor, target) =>
-    !IS_READ_ONLY.get(editor) && isTargetInsideVoid(editor, target),
+    !editor.read.view.isReadOnly() &&
+    !(
+      isDOMNode(target) &&
+      closestShadowAware(
+        isDOMElement(target) ? target : target.parentElement,
+        '[data-editor="true"]'
+      )?.getAttribute('contenteditable') === 'false'
+    ) &&
+    isTargetInsideVoid(editor, target),
 
   resolveDOMNode: (editor, nodeOrKey) => {
     if (nodeOrKey === editor) return DOMEditor.editable(editor);
