@@ -3886,7 +3886,6 @@
       "dependsOn": [
         "source-hash:partition:authored",
         "source-hash:partition:core",
-        "source-hash:partition:docx-html",
         "source-hash:partition:docx-internal"
       ],
       "inputs": [
@@ -6625,7 +6624,6 @@
         "source-hash:partition:authored",
         "source-hash:partition:core",
         "source-hash:partition:docx-export",
-        "source-hash:partition:docx-html",
         "source-hash:partition:docx-import",
         "source-hash:partition:docx-internal",
         "source-hash:partition:math",

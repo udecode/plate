@@ -102,11 +102,6 @@ export type DocxDiagnostic =
       severity: 'warning';
     }>
   | Readonly<{
-      code: 'converter-message';
-      message: string;
-      severity: 'warning';
-    }>
-  | Readonly<{
       code: 'property-dropped';
       /** How many runs, paragraphs, cells or elements lost the property. */
       count: number;

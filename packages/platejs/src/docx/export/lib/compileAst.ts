@@ -563,6 +563,8 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
         );
       }
       seenElementTargets.set(targetType, owner);
+      elementEncoders.delete(targetType);
+      elementTextFormats.delete(targetType);
 
       if (hasEncode) {
         assertAllowedFields(
@@ -620,6 +622,8 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
         );
       }
       seenMarkTargets.set(targetPlugin, owner);
+      markEncoders.delete(targetKey);
+      markDropped.delete(targetKey);
 
       if (hasEncode) {
         assertAllowedFields(owner, 'mark', declaration, MARK_ENCODE_FIELDS);

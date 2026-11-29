@@ -258,42 +258,29 @@ const classifyStyle = (
   nameHasValPrefixNamespace: boolean
 ): WordStyleSemantic | undefined => {
   const normalizedName = name?.trim();
+  const matchNameOrId = (nameRe: RegExp, idRe: RegExp) =>
+    normalizedName ? nameRe.test(normalizedName) : idRe.test(id);
 
-  if (
-    (normalizedName && PLATE_LOOK_RE.test(normalizedName)) ||
-    /^PlateLook\d*$/i.test(id)
-  ) {
+  if (matchNameOrId(PLATE_LOOK_RE, /^PlateLook\d*$/i)) {
     return { kind: 'presentation-look' };
   }
   if (!nameHasValPrefixNamespace) {
-    if (
-      (normalizedName && HTML_CODE_KBD_RE.test(normalizedName)) ||
-      /^HTMLCodeKeyboard\d*$/i.test(id)
-    ) {
+    if (matchNameOrId(HTML_CODE_KBD_RE, /^HTMLCodeKeyboard\d*$/i)) {
       return { kind: 'code-kbd' };
     }
-    if (
-      (normalizedName && HTML_CODE_RE.test(normalizedName)) ||
-      /^HTMLCode\d*$/i.test(id)
-    ) {
+    if (matchNameOrId(HTML_CODE_RE, /^HTMLCode\d*$/i)) {
       return { kind: 'code' };
     }
-    if (
-      (normalizedName && HTML_KBD_RE.test(normalizedName)) ||
-      /^HTMLKeyboard\d*$/i.test(id)
-    ) {
+    if (matchNameOrId(HTML_KBD_RE, /^HTMLKeyboard\d*$/i)) {
       return { kind: 'kbd' };
     }
   }
-  if (
-    (normalizedName && HYPERLINK_RE.test(normalizedName)) ||
-    HYPERLINK_RE.test(id)
-  ) {
+  if (matchNameOrId(HYPERLINK_RE, HYPERLINK_RE)) {
     return { kind: 'hyperlink' };
   }
-  const headingMatch =
-    (normalizedName && HEADING_STYLE_NAME_RE.exec(normalizedName)) ||
-    HEADING_STYLE_ID_RE.exec(id);
+  const headingMatch = normalizedName
+    ? HEADING_STYLE_NAME_RE.exec(normalizedName)
+    : HEADING_STYLE_ID_RE.exec(id);
 
   if (headingMatch) {
     return {
@@ -311,8 +298,9 @@ const classifyStyle = (
     }
   }
   if (
-    (normalizedName && QUOTE_STYLE_NAMES.has(normalizedName.toLowerCase())) ||
-    QUOTE_STYLE_IDS.has(id)
+    normalizedName
+      ? QUOTE_STYLE_NAMES.has(normalizedName.toLowerCase())
+      : QUOTE_STYLE_IDS.has(id)
   ) {
     return { kind: 'blockquote' };
   }
@@ -566,6 +554,7 @@ export const createWordStyleIndex = (
 ): WordStyleIndex => {
   const stylesById = new Map<string, RawStyle>();
   let defaultParagraphStyleId: string | undefined;
+  let defaultTableStyleId: string | undefined;
   let docDefaultsPPr: XmlElement | undefined;
   let docDefaultsRPr: XmlElement | undefined;
 
@@ -602,8 +591,10 @@ export const createWordStyleIndex = (
         wordAttr(styleEl, 'default') === '1' ||
         wordAttr(styleEl, 'default')?.toLowerCase() === 'true';
 
-      if (type === 'paragraph' && isDefault && !defaultParagraphStyleId) {
+      if (type === 'paragraph' && isDefault) {
         defaultParagraphStyleId = id;
+      } else if (type === 'table' && isDefault) {
+        defaultTableStyleId = id;
       }
 
       stylesById.set(id, {
@@ -640,14 +631,20 @@ export const createWordStyleIndex = (
 
   const tableShadingCache = new Map<string, boolean>();
   const hasTableStyleShading = (styleId: string | undefined): boolean => {
-    if (!styleId) return false;
-    const cached = tableShadingCache.get(styleId);
+    const resolvedId =
+      styleId ??
+      (defaultTableStyleId && defaultTableStyleId !== 'TableNormal'
+        ? defaultTableStyleId
+        : undefined);
+
+    if (!resolvedId) return false;
+    const cached = tableShadingCache.get(resolvedId);
 
     if (cached !== undefined) return cached;
-    const chain = collectChain(styleId);
+    const chain = collectChain(resolvedId);
     const result = chain.some((style) => setsAnyShading(style.styleElement));
 
-    tableShadingCache.set(styleId, result);
+    tableShadingCache.set(resolvedId, result);
 
     return result;
   };

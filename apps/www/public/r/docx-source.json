@@ -4,8 +4,7 @@
   "dependencies": [
     "platejs",
     "diff-match-patch-ts@^0.6.0",
-    "jszip@^3.10.1",
-    "mammoth@^1.13.0"
+    "jszip@^3.10.1"
   ],
   "files": [
     {

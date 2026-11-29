@@ -269,16 +269,196 @@ const findCheckboxInSdtPr = (
   return val === '1' || val?.toLowerCase() === 'true';
 };
 
+/** Adobe Symbol font encoding (low byte 0x20..0xFE) mapped to Unicode. */
+const SYMBOL_FONT_GLYPHS: Readonly<Record<number, string>> = {
+  0x22: '\u2200',
+  0x24: '\u2203',
+  0x27: '\u220B',
+  0x2a: '\u2217',
+  0x2d: '\u2212',
+  0x40: '\u2245',
+  0x41: '\u0391',
+  0x42: '\u0392',
+  0x43: '\u03A7',
+  0x44: '\u0394',
+  0x45: '\u0395',
+  0x46: '\u03A6',
+  0x47: '\u0393',
+  0x48: '\u0397',
+  0x49: '\u0399',
+  0x4a: '\u03D1',
+  0x4b: '\u039A',
+  0x4c: '\u039B',
+  0x4d: '\u039C',
+  0x4e: '\u039D',
+  0x4f: '\u039F',
+  0x50: '\u03A0',
+  0x51: '\u0398',
+  0x52: '\u03A1',
+  0x53: '\u03A3',
+  0x54: '\u03A4',
+  0x55: '\u03A5',
+  0x56: '\u03C2',
+  0x57: '\u03A9',
+  0x58: '\u039E',
+  0x59: '\u03A8',
+  0x5a: '\u0396',
+  0x5c: '\u2234',
+  0x5e: '\u22A5',
+  0x60: '\uF8E5',
+  0x61: '\u03B1',
+  0x62: '\u03B2',
+  0x63: '\u03C7',
+  0x64: '\u03B4',
+  0x65: '\u03B5',
+  0x66: '\u03C6',
+  0x67: '\u03B3',
+  0x68: '\u03B7',
+  0x69: '\u03B9',
+  0x6a: '\u03D5',
+  0x6b: '\u03BA',
+  0x6c: '\u03BB',
+  0x6d: '\u03BC',
+  0x6e: '\u03BD',
+  0x6f: '\u03BF',
+  0x70: '\u03C0',
+  0x71: '\u03B8',
+  0x72: '\u03C1',
+  0x73: '\u03C3',
+  0x74: '\u03C4',
+  0x75: '\u03C5',
+  0x76: '\u03D6',
+  0x77: '\u03C9',
+  0x78: '\u03BE',
+  0x79: '\u03C8',
+  0x7a: '\u03B6',
+  0x7e: '\u223C',
+  0xa0: '\u20AC',
+  0xa1: '\u03D2',
+  0xa2: '\u2032',
+  0xa3: '\u2264',
+  0xa4: '\u2044',
+  0xa5: '\u221E',
+  0xa6: '\u0192',
+  0xa7: '\u2663',
+  0xa8: '\u2666',
+  0xa9: '\u2665',
+  0xaa: '\u2660',
+  0xab: '\u2194',
+  0xac: '\u2190',
+  0xad: '\u2191',
+  0xae: '\u2192',
+  0xaf: '\u2193',
+  0xb0: '\u00B0',
+  0xb1: '\u00B1',
+  0xb2: '\u2033',
+  0xb3: '\u2265',
+  0xb4: '\u00D7',
+  0xb5: '\u221D',
+  0xb6: '\u2202',
+  0xb7: '\u2022',
+  0xb8: '\u00F7',
+  0xb9: '\u2260',
+  0xba: '\u2261',
+  0xbb: '\u2248',
+  0xbc: '\u2026',
+  0xc0: '\u2135',
+  0xc1: '\u2111',
+  0xc2: '\u211C',
+  0xc3: '\u2118',
+  0xc4: '\u2297',
+  0xc5: '\u2295',
+  0xc6: '\u2205',
+  0xc7: '\u2229',
+  0xc8: '\u222A',
+  0xc9: '\u2283',
+  0xca: '\u2287',
+  0xcb: '\u2284',
+  0xcc: '\u2282',
+  0xcd: '\u2286',
+  0xce: '\u2208',
+  0xcf: '\u2209',
+  0xd0: '\u2220',
+  0xd1: '\u2207',
+  0xd2: '\u00AE',
+  0xd3: '\u00A9',
+  0xd4: '\u2122',
+  0xd5: '\u220F',
+  0xd6: '\u221A',
+  0xd7: '\u22C5',
+  0xd8: '\u00AC',
+  0xd9: '\u2227',
+  0xda: '\u2228',
+  0xdb: '\u21D4',
+  0xdc: '\u21D0',
+  0xdd: '\u21D1',
+  0xde: '\u21D2',
+  0xdf: '\u21D3',
+  0xe0: '\u25CA',
+  0xe1: '\u2329',
+  0xe5: '\u2211',
+  0xf0: '\uF8FF',
+  0xf1: '\u232A',
+  0xf2: '\u222B',
+};
+
 const decodeSymbolElement = (sym: XmlElement): string => {
   const charHex = wordAttr(sym, 'char');
+  const font = wordAttr(sym, 'font')?.trim().toLowerCase();
 
   if (!charHex) return '';
   const code = Number.parseInt(charHex, 16);
 
-  if (!Number.isFinite(code) || code <= 0) return '';
+  if (!Number.isFinite(code) || code <= 0 || code > 0x10_ff_ff) return '';
 
-  // Symbol/Wingdings Private-Use 0xF000..0xF0FF range maps back to low ASCII/glyphs.
+  if (font === 'symbol') {
+    const lowByte = code >= 0xf0_00 && code <= 0xf0_ff ? code - 0xf0_00 : code;
+
+    if (lowByte in SYMBOL_FONT_GLYPHS) {
+      return SYMBOL_FONT_GLYPHS[lowByte];
+    }
+    if (lowByte >= 0x20 && lowByte <= 0x7e) {
+      return String.fromCodePoint(lowByte);
+    }
+
+    return '';
+  }
+
+  // Non-symbol fonts cannot render Word's F000..FFFF private-use symbol range.
+  if (code >= 0xe0_00 && code <= 0xff_ff) return '';
+
   return String.fromCodePoint(code);
+};
+
+const parseHyperlinkFieldInstruction = (instr: string): string | undefined => {
+  const trimmed = instr.trim();
+
+  if (!/^HYPERLINK\b/i.test(trimmed)) return undefined;
+  const rest = trimmed.slice('HYPERLINK'.length).trim();
+  const targetMatch = /^(?:"([^"]+)"|(\S+))/.exec(rest);
+  let target = targetMatch?.[1] ?? targetMatch?.[2] ?? '';
+
+  if (target.startsWith('\\')) target = '';
+  const anchorMatch = /\\l\s+(?:"([^"]+)"|(\S+))/i.exec(rest);
+  const anchor = anchorMatch?.[1] ?? anchorMatch?.[2];
+
+  if (target && anchor) return `${target}#${anchor}`;
+  if (target) return target;
+  if (anchor) return `#${anchor}`;
+
+  return undefined;
+};
+
+type ActiveFieldFrame = {
+  checkboxChecked?: boolean;
+  inResult: boolean;
+  instrText: string;
+  linkChildren?: WordInlineNode[];
+  linkUrl?: string;
+};
+
+type FieldState = {
+  stack: ActiveFieldFrame[];
 };
 
 const sameRevisions = (
@@ -397,8 +577,7 @@ export const readWordStory = (
     return id;
   };
 
-  const currentBindings = (): readonly string[] | undefined =>
-    activeBookmarks.size > 0 ? [...activeBookmarks.values()] : undefined;
+  const blockBindingsStack: Array<Set<string>> = [];
 
   const currentRevisions = (): readonly ActiveWordRevision[] =>
     activeRevisions.length > 0 ? [...activeRevisions] : [];
@@ -410,7 +589,10 @@ export const readWordStory = (
       const name = wordAttr(el, 'name');
       const bindingId = name ? bindingBookmarks.get(name) : undefined;
 
-      if (id && bindingId) activeBookmarks.set(id, bindingId);
+      if (id && bindingId) {
+        activeBookmarks.set(id, bindingId);
+        for (const target of blockBindingsStack) target.add(bindingId);
+      }
     } else if (isWordElement(el, 'bookmarkEnd')) {
       const id = wordAttr(el, 'id');
 
@@ -445,18 +627,38 @@ export const readWordStory = (
     void paragraphStyle;
   };
 
+  const activeFieldTarget = (
+    out: WordInlineNode[],
+    fieldState: FieldState
+  ): WordInlineNode[] => {
+    for (let i = fieldState.stack.length - 1; i >= 0; i -= 1) {
+      const frame = fieldState.stack[i];
+
+      if (frame.inResult && frame.linkChildren) return frame.linkChildren;
+    }
+
+    return out;
+  };
+
+  const inActiveFieldInstruction = (fieldState: FieldState): boolean =>
+    fieldState.stack.some((frame) => !frame.inResult);
+
+  const inActiveHyperlinkField = (fieldState: FieldState): boolean =>
+    fieldState.stack.some((frame) => frame.inResult && frame.linkUrl);
+
   const extractRunContent = (
     run: XmlElement,
     rPr: XmlElement | undefined,
     paragraphStyle: ResolvedParagraphStyle,
     inHyperlink: boolean,
     out: WordInlineNode[],
-    fieldState: {
-      checkboxChecked?: boolean;
-      inFieldInstruction: number;
-    }
+    fieldState: FieldState
   ) => {
-    const resolved = styles.resolveRun(rPr, paragraphStyle, inHyperlink);
+    const resolved = styles.resolveRun(
+      rPr,
+      paragraphStyle,
+      inHyperlink || inActiveHyperlinkField(fieldState)
+    );
 
     if (resolved.nameValPrefixWarning) sawNameValPrefix = true;
 
@@ -466,7 +668,7 @@ export const readWordStory = (
       if (resolved.hidden) {
         sawHiddenText = true;
       } else {
-        out.push({
+        activeFieldTarget(out, fieldState).push({
           kind: 'text',
           marks: resolved.marks,
           revisions: currentRevisions(),
@@ -477,6 +679,7 @@ export const readWordStory = (
     };
 
     let emittedVisibleInRun = false;
+    let droppedSymbolInRun = false;
 
     for (const child of xmlChildElements(run)) {
       if (isWordElement(child, 'rPr')) continue;
@@ -486,7 +689,10 @@ export const readWordStory = (
         const fldType = wordAttr(child, 'fldCharType');
 
         if (fldType === 'begin') {
-          fieldState.inFieldInstruction += 1;
+          const frame: ActiveFieldFrame = {
+            inResult: false,
+            instrText: '',
+          };
           const ffData = wordChild(child, 'ffData');
           const checkBox = wordChild(ffData, 'checkBox');
 
@@ -495,39 +701,59 @@ export const readWordStory = (
               wordChild(checkBox, 'checked') ?? wordChild(checkBox, 'default');
             const val = wordAttr(checkedEl, 'val');
 
-            fieldState.checkboxChecked =
+            frame.checkboxChecked =
               checkedEl !== undefined &&
               val !== '0' &&
               val?.toLowerCase() !== 'false';
           }
+          fieldState.stack.push(frame);
         } else if (fldType === 'separate') {
-          if (fieldState.inFieldInstruction > 0) {
-            fieldState.inFieldInstruction -= 1;
+          const top = fieldState.stack.at(-1);
+
+          if (top && !top.inResult) {
+            top.inResult = true;
+            const linkUrl = parseHyperlinkFieldInstruction(top.instrText);
+
+            if (linkUrl) {
+              top.linkUrl = linkUrl;
+              top.linkChildren = [];
+            }
           }
         } else if (fldType === 'end') {
-          if (fieldState.checkboxChecked !== undefined) {
-            out.push({
-              checked: fieldState.checkboxChecked,
+          const popped = fieldState.stack.pop();
+
+          if (popped?.checkboxChecked !== undefined) {
+            activeFieldTarget(out, fieldState).push({
+              checked: popped.checkboxChecked,
               kind: 'checkbox',
               revisions: currentRevisions(),
             });
-            fieldState.checkboxChecked = undefined;
-          }
-          if (fieldState.inFieldInstruction > 0) {
-            fieldState.inFieldInstruction -= 1;
+          } else if (popped?.linkUrl && popped.linkChildren) {
+            activeFieldTarget(out, fieldState).push({
+              children: popped.linkChildren,
+              kind: 'link',
+              revisions: currentRevisions(),
+              url: popped.linkUrl,
+            });
           }
         }
         continue;
       }
 
-      if (
-        isWordElement(child, 'instrText') ||
-        isWordElement(child, 'delInstrText')
-      ) {
+      if (isWordElement(child, 'instrText')) {
+        const top = fieldState.stack.at(-1);
+
+        if (top && !top.inResult) {
+          top.instrText += xmlTextContent(child);
+        }
         continue;
       }
 
-      if (fieldState.inFieldInstruction > 0) {
+      if (isWordElement(child, 'delInstrText')) {
+        continue;
+      }
+
+      if (inActiveFieldInstruction(fieldState)) {
         continue;
       }
 
@@ -566,6 +792,8 @@ export const readWordStory = (
         if (glyph) {
           runText += glyph;
           emittedVisibleInRun = true;
+        } else {
+          droppedSymbolInRun = true;
         }
         continue;
       }
@@ -643,6 +871,17 @@ export const readWordStory = (
     if (emittedVisibleInRun && !resolved.hidden) {
       for (const feature of resolved.dropped) {
         dropProperty(feature);
+      }
+    } else if (droppedSymbolInRun && !resolved.hidden) {
+      for (const feature of resolved.dropped) {
+        dropProperty(feature);
+      }
+      if (resolved.marks.color !== undefined) dropProperty('text-color');
+      if (
+        resolved.marks.backgroundColor !== undefined ||
+        resolved.marks.highlight
+      ) {
+        dropProperty('background-color');
       }
     }
   };
@@ -752,10 +991,7 @@ export const readWordStory = (
     out: WordInlineNode[],
     paragraphStyle: ResolvedParagraphStyle,
     inHyperlink: boolean,
-    fieldState = {
-      checkboxChecked: undefined as boolean | undefined,
-      inFieldInstruction: 0,
-    }
+    fieldState: FieldState = { stack: [] }
   ) => {
     for (const child of xmlChildElements(parent)) {
       if (isWordElement(child, 'pPr')) continue;
@@ -772,7 +1008,7 @@ export const readWordStory = (
         const id = wordAttr(child, 'id');
 
         if (id) {
-          out.push({
+          activeFieldTarget(out, fieldState).push({
             id,
             kind: 'commentStart',
             revisions: currentRevisions(),
@@ -785,7 +1021,7 @@ export const readWordStory = (
         const id = wordAttr(child, 'id');
 
         if (id) {
-          out.push({
+          activeFieldTarget(out, fieldState).push({
             id,
             kind: 'commentEnd',
             revisions: currentRevisions(),
@@ -806,8 +1042,7 @@ export const readWordStory = (
 
             activeRevisions.push({ id: revId, mode: 'delete' });
             extractRunContent(child, oldRPr, paragraphStyle, inHyperlink, out, {
-              checkboxChecked: undefined,
-              inFieldInstruction: fieldState.inFieldInstruction,
+              stack: fieldState.stack.map((frame) => ({ ...frame })),
             });
             activeRevisions.pop();
 
@@ -838,9 +1073,13 @@ export const readWordStory = (
       if (isWordElement(child, 'hyperlink')) {
         const rId = relIdAttr(child);
         const anchor = wordAttr(child, 'anchor');
+        const baseUrl = rId ? hyperlinks.get(rId) : undefined;
         const url =
-          (rId ? hyperlinks.get(rId) : undefined) ??
-          (anchor ? `#${anchor}` : '');
+          baseUrl && anchor
+            ? baseUrl.includes('#')
+              ? baseUrl
+              : `${baseUrl}#${anchor}`
+            : (baseUrl ?? (anchor ? `#${anchor}` : ''));
         const linkChildren: WordInlineNode[] = [];
 
         readInlineContainer(
@@ -951,224 +1190,279 @@ export const readWordStory = (
     paragraph: XmlElement,
     pPr: XmlElement | undefined,
     listItem: DocxListItem | undefined
-  ): WordBlockNode => {
+  ): WordBlockNode | null => {
     const resolved = styles.resolveParagraph(pPr, listItem !== undefined);
-    const bindings = currentBindings();
+    const blockBindings = new Set<string>(activeBookmarks.values());
     const revisions = currentRevisions();
 
-    for (const feature of resolved.dropped) {
-      dropProperty(feature);
-    }
+    blockBindingsStack.push(blockBindings);
+    try {
+      for (const feature of resolved.dropped) {
+        dropProperty(feature);
+      }
 
-    // Check for standalone display equation (`m:oMathPara`) with no other content.
-    const directChildren = xmlChildElements(paragraph).filter(
-      (child) =>
-        !isWordElement(child, 'pPr') &&
-        !isWordElement(child, 'bookmarkStart') &&
-        !isWordElement(child, 'bookmarkEnd') &&
-        !isWordElement(child, 'proofErr')
-    );
-
-    if (
-      directChildren.length === 1 &&
-      isMathEl(directChildren[0], 'oMathPara') &&
-      !listItem &&
-      resolved.headingLevel === undefined &&
-      !resolved.isBlockquote &&
-      !resolved.dropped.includes('indent') &&
-      revisions.length === 0 &&
-      !xmlElements(directChildren[0]).some(
-        (el) =>
-          isWordElement(el, 'commentRangeStart') ||
-          isWordElement(el, 'commentRangeEnd')
-      )
-    ) {
-      const { flattenedRevisions, tex } = ommlElementToTex(
-        directChildren[0],
-        () => {
-          sawEquationSimplified = true;
-        }
+      // Check for standalone display equation (`m:oMathPara`) with no other content.
+      const directChildren = xmlChildElements(paragraph).filter(
+        (child) =>
+          !isWordElement(child, 'pPr') &&
+          !isWordElement(child, 'bookmarkStart') &&
+          !isWordElement(child, 'bookmarkEnd') &&
+          !isWordElement(child, 'proofErr')
       );
 
-      if (flattenedRevisions > 0) {
-        diagnostics.push(
-          docxUnsupportedContent({
-            action: 'replaced',
-            feature: 'tracked-revision',
-            impact: 'lossy',
-            message: 'A tracked revision inside an equation was flattened.',
-            part,
-          })
+      if (
+        directChildren.length === 1 &&
+        isMathEl(directChildren[0], 'oMathPara') &&
+        !listItem &&
+        resolved.headingLevel === undefined &&
+        !resolved.isBlockquote &&
+        !resolved.dropped.includes('indent') &&
+        revisions.length === 0 &&
+        !xmlElements(directChildren[0]).some(
+          (el) =>
+            isWordElement(el, 'commentRangeStart') ||
+            isWordElement(el, 'commentRangeEnd')
+        )
+      ) {
+        for (const child of xmlChildElements(paragraph)) {
+          if (
+            isWordElement(child, 'bookmarkStart') ||
+            isWordElement(child, 'bookmarkEnd')
+          ) {
+            handleBookmarkElement(child);
+          }
+        }
+        const { flattenedRevisions, tex } = ommlElementToTex(
+          directChildren[0],
+          () => {
+            sawEquationSimplified = true;
+          }
         );
+
+        if (flattenedRevisions > 0) {
+          diagnostics.push(
+            docxUnsupportedContent({
+              action: 'replaced',
+              feature: 'tracked-revision',
+              impact: 'lossy',
+              message: 'A tracked revision inside an equation was flattened.',
+              part,
+            })
+          );
+        }
+        if (tex.trim()) {
+          const bindings =
+            blockBindings.size > 0 ? [...blockBindings] : undefined;
+
+          return {
+            ...(bindings ? { bindingIds: bindings } : {}),
+            kind: 'blockEquation',
+            latex: tex,
+            revisions,
+          };
+        }
       }
-      if (tex.trim()) {
+
+      const inlines: WordInlineNode[] = [];
+
+      readInlineContainer(paragraph, inlines, resolved, false);
+
+      const bindings = blockBindings.size > 0 ? [...blockBindings] : undefined;
+
+      if (inlines.length === 0 && hasParagraphBottomRule(pPr)) {
         return {
           ...(bindings ? { bindingIds: bindings } : {}),
-          kind: 'blockEquation',
-          latex: tex,
+          kind: 'horizontalRule',
           revisions,
         };
       }
-    }
 
-    const inlines: WordInlineNode[] = [];
+      if (
+        inlines.length === 0 &&
+        !listItem &&
+        resolved.headingLevel === undefined &&
+        !resolved.isBlockquote &&
+        revisions.length === 0 &&
+        (!bindings || bindings.length === 0)
+      ) {
+        if (resolved.align !== undefined) {
+          dropProperty('alignment');
+        }
 
-    readInlineContainer(paragraph, inlines, resolved, false);
+        return null;
+      }
 
-    if (inlines.length === 0 && hasParagraphBottomRule(pPr)) {
-      return {
-        ...(bindings ? { bindingIds: bindings } : {}),
-        kind: 'horizontalRule',
-        revisions,
-      };
-    }
+      const listProps: DocxImportListInfo | undefined = listItem;
+      const props: DocxImportBlockProps | undefined =
+        resolved.align !== undefined || listProps !== undefined
+          ? {
+              ...(resolved.align ? { align: resolved.align } : {}),
+              ...(listProps ? { list: listProps } : {}),
+            }
+          : undefined;
 
-    const listProps: DocxImportListInfo | undefined = listItem;
-    const props: DocxImportBlockProps | undefined =
-      resolved.align !== undefined || listProps !== undefined
-        ? {
-            ...(resolved.align ? { align: resolved.align } : {}),
-            ...(listProps ? { list: listProps } : {}),
-          }
-        : undefined;
+      if (resolved.headingLevel !== undefined) {
+        return {
+          ...(bindings ? { bindingIds: bindings } : {}),
+          children: inlines,
+          kind: 'heading',
+          level: resolved.headingLevel,
+          ...(props ? { props } : {}),
+          revisions,
+        };
+      }
 
-    if (resolved.headingLevel !== undefined) {
-      return {
+      const paragraphBlock: WordBlockNode = {
         ...(bindings ? { bindingIds: bindings } : {}),
         children: inlines,
-        kind: 'heading',
-        level: resolved.headingLevel,
+        kind: 'paragraph',
         ...(props ? { props } : {}),
         revisions,
       };
+
+      if (resolved.isBlockquote) {
+        return {
+          ...(bindings ? { bindingIds: bindings } : {}),
+          children: [paragraphBlock],
+          kind: 'blockquote',
+          ...(props ? { props } : {}),
+          revisions,
+        };
+      }
+
+      return paragraphBlock;
+    } finally {
+      blockBindingsStack.pop();
     }
-
-    const paragraphBlock: WordBlockNode = {
-      ...(bindings ? { bindingIds: bindings } : {}),
-      children: inlines,
-      kind: 'paragraph',
-      ...(props ? { props } : {}),
-      revisions,
-    };
-
-    if (resolved.isBlockquote) {
-      return {
-        ...(bindings ? { bindingIds: bindings } : {}),
-        children: [paragraphBlock],
-        kind: 'blockquote',
-        ...(props ? { props } : {}),
-        revisions,
-      };
-    }
-
-    return paragraphBlock;
   };
 
   const readTable = (tbl: XmlElement): WordBlockNode => {
-    const tblPr = wordChild(tbl, 'tblPr');
+    const tableBindings = new Set<string>(activeBookmarks.values());
 
-    if (readWordShading(wordChild(tblPr, 'shd')).kind !== 'unset') {
-      dropProperty('background-color');
-    }
-    const tblStyleId = wordAttr(wordChild(tblPr, 'tblStyle'), 'val');
+    blockBindingsStack.push(tableBindings);
+    try {
+      const tblPr = wordChild(tbl, 'tblPr');
 
-    if (styles.hasTableStyleShading(tblStyleId)) {
-      dropProperty('background-color');
-    }
-
-    type MutableCell = {
-      children: readonly WordBlockNode[];
-      colSpan: number;
-      header: boolean;
-      rowSpan: number;
-    };
-
-    const rowData: Array<{ cells: MutableCell[]; header: boolean }> = [];
-    // Track active vertical merge anchor cells by grid column index.
-    const activeVMerge = new Map<number, MutableCell>();
-
-    for (const child of xmlChildElements(tbl)) {
-      if (!isWordElement(child, 'tr')) continue;
-      const tblPrEx = wordChild(child, 'tblPrEx');
-
-      if (readWordShading(wordChild(tblPrEx, 'shd')).kind !== 'unset') {
+      if (readWordShading(wordChild(tblPr, 'shd')).kind !== 'unset') {
         dropProperty('background-color');
       }
-      const trPr = wordChild(child, 'trPr');
-      const rowHeader = wordChild(trPr, 'tblHeader') !== undefined;
-      const cells: MutableCell[] = [];
-      let colIndex = 0;
+      const tblStyleId = wordAttr(wordChild(tblPr, 'tblStyle'), 'val');
 
-      for (const cellEl of xmlChildElements(child)) {
-        if (!isWordElement(cellEl, 'tc')) continue;
-        const tcPr = wordChild(cellEl, 'tcPr');
-
-        if (readWordShading(wordChild(tcPr, 'shd')).kind !== 'unset') {
-          dropProperty('background-color');
-        }
-        const spanRaw = Number(wordAttr(wordChild(tcPr, 'gridSpan'), 'val'));
-        const colSpan = Number.isInteger(spanRaw) && spanRaw > 1 ? spanRaw : 1;
-        const vMerge = wordChild(tcPr, 'vMerge');
-
-        if (vMerge !== undefined) {
-          const vVal = wordAttr(vMerge, 'val');
-
-          if (vVal !== 'restart') {
-            const anchor = activeVMerge.get(colIndex);
-
-            if (anchor) {
-              anchor.rowSpan += 1;
-              colIndex += colSpan;
-              continue;
-            }
-          }
-        }
-
-        const cellBlocks = readBlockContainer(cellEl);
-        const cell: MutableCell = {
-          children:
-            cellBlocks.length > 0
-              ? cellBlocks
-              : [{ children: [], kind: 'paragraph', revisions: [] }],
-          colSpan,
-          header: rowHeader,
-          rowSpan: 1,
-        };
-
-        if (vMerge !== undefined && wordAttr(vMerge, 'val') === 'restart') {
-          for (let c = 0; c < colSpan; c += 1) {
-            activeVMerge.set(colIndex + c, cell);
-          }
-        } else {
-          for (let c = 0; c < colSpan; c += 1) {
-            activeVMerge.delete(colIndex + c);
-          }
-        }
-        cells.push(cell);
-        colIndex += colSpan;
+      if (styles.hasTableStyleShading(tblStyleId)) {
+        dropProperty('background-color');
       }
 
-      rowData.push({ cells, header: rowHeader });
+      type MutableCell = {
+        children: readonly WordBlockNode[];
+        colSpan: number;
+        header: boolean;
+        rowSpan: number;
+      };
+
+      const rowData: Array<{ cells: MutableCell[]; header: boolean }> = [];
+      // Track active vertical merge anchor cells by grid column index.
+      const activeVMerge = new Map<number, MutableCell>();
+
+      for (const child of xmlChildElements(tbl)) {
+        if (
+          isWordElement(child, 'bookmarkStart') ||
+          isWordElement(child, 'bookmarkEnd')
+        ) {
+          handleBookmarkElement(child);
+          continue;
+        }
+        if (!isWordElement(child, 'tr')) continue;
+        const tblPrEx = wordChild(child, 'tblPrEx');
+
+        if (readWordShading(wordChild(tblPrEx, 'shd')).kind !== 'unset') {
+          dropProperty('background-color');
+        }
+        const trPr = wordChild(child, 'trPr');
+        const rowHeader = wordChild(trPr, 'tblHeader') !== undefined;
+        const cells: MutableCell[] = [];
+        let colIndex = 0;
+
+        for (const cellEl of xmlChildElements(child)) {
+          if (
+            isWordElement(cellEl, 'bookmarkStart') ||
+            isWordElement(cellEl, 'bookmarkEnd')
+          ) {
+            handleBookmarkElement(cellEl);
+            continue;
+          }
+          if (!isWordElement(cellEl, 'tc')) continue;
+          const tcPr = wordChild(cellEl, 'tcPr');
+
+          if (readWordShading(wordChild(tcPr, 'shd')).kind !== 'unset') {
+            dropProperty('background-color');
+          }
+          const spanRaw = Number(wordAttr(wordChild(tcPr, 'gridSpan'), 'val'));
+          const colSpan =
+            Number.isInteger(spanRaw) && spanRaw > 1 ? spanRaw : 1;
+          const vMerge = wordChild(tcPr, 'vMerge');
+
+          if (vMerge !== undefined) {
+            const vVal = wordAttr(vMerge, 'val');
+
+            if (vVal !== 'restart') {
+              const anchor = activeVMerge.get(colIndex);
+
+              if (anchor) {
+                anchor.rowSpan += 1;
+                colIndex += colSpan;
+                continue;
+              }
+            }
+          }
+
+          const cellBlocks = readBlockContainer(cellEl);
+          const cell: MutableCell = {
+            children:
+              cellBlocks.length > 0
+                ? cellBlocks
+                : [{ children: [], kind: 'paragraph', revisions: [] }],
+            colSpan,
+            header: rowHeader,
+            rowSpan: 1,
+          };
+
+          if (vMerge !== undefined && wordAttr(vMerge, 'val') === 'restart') {
+            for (let c = 0; c < colSpan; c += 1) {
+              activeVMerge.set(colIndex + c, cell);
+            }
+          } else {
+            for (let c = 0; c < colSpan; c += 1) {
+              activeVMerge.delete(colIndex + c);
+            }
+          }
+          cells.push(cell);
+          colIndex += colSpan;
+        }
+
+        rowData.push({ cells, header: rowHeader });
+      }
+
+      const rows: WordTableRow[] = rowData.map((row) => ({
+        cells: row.cells.map((cell): WordTableCell => ({
+          children: cell.children,
+          ...(cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
+          ...(cell.header ? { header: true } : {}),
+          ...(cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
+        })),
+        ...(row.header ? { header: true } : {}),
+      }));
+
+      const bindings = tableBindings.size > 0 ? [...tableBindings] : undefined;
+
+      return {
+        ...(bindings ? { bindingIds: bindings } : {}),
+        kind: 'table',
+        revisions: currentRevisions(),
+        rows,
+      };
+    } finally {
+      blockBindingsStack.pop();
     }
-
-    const rows: WordTableRow[] = rowData.map((row) => ({
-      cells: row.cells.map((cell): WordTableCell => ({
-        children: cell.children,
-        ...(cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
-        ...(cell.header ? { header: true } : {}),
-        ...(cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
-      })),
-      ...(row.header ? { header: true } : {}),
-    }));
-
-    const bindings = currentBindings();
-
-    return {
-      ...(bindings ? { bindingIds: bindings } : {}),
-      kind: 'table',
-      revisions: currentRevisions(),
-      rows,
-    };
   };
 
   const readBlockContainer = (parent: XmlElement): WordBlockNode[] => {
@@ -1195,17 +1489,23 @@ export const readWordStory = (
             const oldPPr = wordChild(pPrChange, 'pPr');
 
             activeRevisions.push({ id: revId, mode: 'delete' });
-            rawBlocks.push(readSingleParagraph(child, oldPPr, listItem));
+            const deletedBlock = readSingleParagraph(child, oldPPr, listItem);
+
+            if (deletedBlock) rawBlocks.push(deletedBlock);
             activeRevisions.pop();
 
             activeRevisions.push({ id: revId, mode: 'insert' });
-            rawBlocks.push(readSingleParagraph(child, pPr, listItem));
+            const insertedBlock = readSingleParagraph(child, pPr, listItem);
+
+            if (insertedBlock) rawBlocks.push(insertedBlock);
             activeRevisions.pop();
             continue;
           }
         }
 
-        rawBlocks.push(readSingleParagraph(child, pPr, listItem));
+        const block = readSingleParagraph(child, pPr, listItem);
+
+        if (block) rawBlocks.push(block);
         continue;
       }
 
@@ -1251,6 +1551,19 @@ export const readWordStory = (
         if (revId) activeRevisions.push({ id: revId, mode: 'delete' });
         rawBlocks.push(...readBlockContainer(child));
         if (revId) activeRevisions.pop();
+        continue;
+      }
+
+      if (isWordElement(child, child.local) && child.local.endsWith('Change')) {
+        diagnostics.push(
+          docxUnsupportedContent({
+            action: 'dropped',
+            feature: 'tracked-revision',
+            impact: 'lossy',
+            message: `Unsupported Word tracked revision "${child.local}" was omitted.`,
+            part,
+          })
+        );
       }
     }
 

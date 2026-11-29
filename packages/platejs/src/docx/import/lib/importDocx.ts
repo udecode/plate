@@ -1,16 +1,13 @@
-'use client';
-
 import { dequal } from 'dequal';
-import mammoth from 'mammoth';
 
 import { type AuthoredMark, projectAuthoredDocument } from '../../../authored';
 import {
   ElementApi,
-  HtmlPlugin,
   PointApi,
   TextApi,
   type Descendant,
   type EditorApplicationSchema,
+  type EditorDocumentRecords,
   type EditorDocumentValue,
   type EditorSchemaIdentity,
   type EditorStateSchemaApi,
@@ -27,24 +24,35 @@ import {
   normalizeSetValues,
   type RuntimePluginReference,
 } from '../../../facade';
+import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
+import {
+  getCompiledPlateModel,
+  getPlateRuntime,
+} from '../../../internal/plugin/compilePlateModel';
+import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
+import { isScriptCapableUrl } from '../../../internal/utils/urlPolicy';
 import { withPlateFormatCompilation } from '../../../lib/editor/withPlite';
-import { compileHtmlElementDecoder } from '../../../lib/plugins/html/htmlDecode.internal';
-import {
-  followsLossPolicy,
-  type HtmlMappingLoss,
-} from '../../../lib/plugins/html/htmlRules.internal';
+import type {
+  DocxDecodeContext,
+  DocxFormatDiagnosticInput,
+  DocxImportBlock,
+  DocxImportBlockProps,
+  DocxImportInline,
+  DocxImportNodeKind,
+  DocxMarkDecodeContext,
+  DocxPropertyDecodeContext,
+  DocxRunMarks,
+} from '../../../lib/plugin';
 import { coalesceAdjacentText } from '../../../lib/plugins/html/htmlWhitespace.internal';
-import { cleanWordHtml } from '../../html/cleanWordHtml.internal';
 import { throwIfDocxAborted } from '../../internal/abort';
-import { captureDocxDomParsers } from '../../internal/domParser';
-import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
-import { decodeXml } from '../../internal/packageParts';
 import {
-  type DocxListItem,
-  readDocxNumbering,
-} from '../../internal/readDocxNumbering';
+  docxLossyContent,
+  docxPropertyDropped,
+  docxUnsupportedContent,
+} from '../../internal/diagnostics';
+import { decodeXml, relationshipPartFor } from '../../internal/packageParts';
+import { readDocxNumbering } from '../../internal/readDocxNumbering';
 import {
-  CONTENT_REVISIONS,
   isCustomXmlItem,
   parseReviewPart,
   REVIEW_PART_NAMESPACE,
@@ -68,10 +76,14 @@ import type {
   DocxWarningDiagnostic,
 } from '../../internal/types';
 import {
-  instrumentWordMath,
-  materializeEquations,
-} from '../../internal/wordMath';
-import { parseXmlTree, xmlElements } from '../../internal/xmlTree';
+  parseXmlTree,
+  xmlElements,
+  xmlFindChild,
+  xmlGetAttribute,
+  xmlTextContent,
+  type XmlDocument,
+  type XmlElement,
+} from '../../internal/xmlTree';
 import {
   DocxPackageError,
   readBoundedDocxPackage,
@@ -79,10 +91,24 @@ import {
   type BoundedDocxPackage,
 } from './docxPackage';
 import {
-  createWordFormatting,
-  DOCX_CARRIED_STYLES,
-  DOCX_CARRIED_TAGS,
-} from './wordFormatting';
+  readPartHyperlinks,
+  resolveDocxPackageParts,
+} from './opcRelationships';
+import {
+  readWordStory,
+  type ActiveWordRevision,
+  type CollectedWordRevision,
+  type WordBlockNode,
+  type WordInlineNode,
+} from './readWordDocument';
+import {
+  createWordStyleIndex,
+  findXmlNoteElements,
+  isEmptyXmlStory,
+  isWordElement,
+  wordAttr,
+  xmlPartHoldsNotes,
+} from './wordStyles';
 
 export { DocxSource } from '../../internal/source';
 export type {
@@ -93,16 +119,6 @@ export type {
   DocxSourceLocation,
   DocxWarningDiagnostic,
 };
-
-const WORD_NAMESPACE =
-  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
-const CONTENT_REVISION_ELEMENTS = new Set(CONTENT_REVISIONS);
-const PROPERTY_REVISION_ELEMENTS = new Set(['pPrChange', 'rPrChange']);
-const TRACKED_REVISION_ELEMENTS = new Set([
-  ...CONTENT_REVISION_ELEMENTS,
-  ...PROPERTY_REVISION_ELEMENTS,
-]);
 
 export type DocxImportOptions<TRetainSource extends boolean = false> =
   Readonly<{
@@ -155,39 +171,60 @@ type DocxImportOutcome<TRetainSource extends boolean, V extends Value> =
 export type DocxImportResult<TRetainSource extends boolean = false> =
   DocxImportOutcome<TRetainSource, Value>;
 
-type DocxDomRealm = Readonly<{
-  abortError: () => DOMException;
-  decodeUtf8: (source: Uint8Array) => string;
-  isHtmlElement: (value: unknown) => value is HTMLElement;
-  parseHtml: (source: string) => Document;
-  parseXml: (source: string, part: string) => Document;
-  serializeXml: (document: Document) => string;
-  textNodeType: number;
-}>;
-
 type DocxSchemaRepairDiagnostic = Extract<
   DocxDiagnostic,
   { code: 'schema-repair' }
 >;
 
+type CommentMetadata = Omit<DocxComment, 'body' | 'target'>;
+
+type ElementDecoderEntry = Readonly<{
+  decode: (
+    context: DocxDecodeContext
+  ) => Descendant | readonly Descendant[] | null | undefined;
+  node: DocxImportNodeKind;
+  owner: string;
+  targetType: string;
+}>;
+
+type MarkDecoderEntry = Readonly<{
+  decode: (context: DocxMarkDecodeContext) => unknown;
+  key: string;
+  mark: keyof DocxRunMarks;
+  owner: string;
+}>;
+
+type PropertyDecoderEntry = Readonly<{
+  decode: (context: DocxPropertyDecodeContext) => unknown;
+  key: string;
+  owner: string;
+}>;
+
+type DecodedStoryResult = Readonly<{
+  bindingIdsByBlock: ReadonlyMap<Descendant, readonly string[]>;
+  endpoints: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>;
+  nodes: readonly Descendant[];
+}>;
+
 type DocxImportTarget<V extends Value> = Readonly<{
+  abortError: () => Error;
   assertDocument: (document: EditorDocumentValue) => void;
-  decodeHtml: (
-    element: HTMLElement,
-    onLoss: (loss: HtmlMappingLoss) => void,
-    onUnclaimed: (name: string) => void
-  ) => readonly Descendant[] | null;
-  /**
-   * Whether the proposed projection of `review`, built through the schema as
-   * a decision builds it and fitted to it, equals `proposed`. Fitting each
-   * document makes its own generated values, so the comparison leaves them
-   * out.
-   */
   decidesTo: (
     review: EditorDocumentValue,
     proposed: EditorDocumentValue
   ) => boolean;
-  dom: DocxDomRealm;
+  decodeStory: (
+    blocks: readonly WordBlockNode[],
+    options: Readonly<{
+      diagnostics: DocxDiagnostic[];
+      droppedProperties: Map<string, { count: number; message: string }>;
+      mode: 'proposed' | 'review';
+      part: string;
+      revisions: readonly CollectedWordRevision[];
+      selectedRevisionIds: ReadonlySet<string>;
+    }>
+  ) => DecodedStoryResult;
+  defaultBlockType: string;
   fitDocument: (document: EditorDocumentValue) => EditorDocumentValue<V>;
   fitReportedDocument: (
     document: EditorDocumentValue,
@@ -197,9 +234,7 @@ type DocxImportTarget<V extends Value> = Readonly<{
     document: EditorDocumentValue<V>;
     repairs: readonly DocxSchemaRepairDiagnostic[];
   }>;
-  hasElement: (type: string) => boolean;
-  markerNonce: string;
-  /** `document` with the spares its pending changes need, mapping surviving comment ranges across admission repair. */
+  hasFootnotes: boolean;
   repairDocument: <D extends EditorDocumentValue>(
     document: D,
     commentRanges?: ReadonlyMap<string, Range>
@@ -208,199 +243,157 @@ type DocxImportTarget<V extends Value> = Readonly<{
     document: D;
   }>;
   schemaIdentity: EditorSchemaIdentity;
-  toHtml: typeof mammoth.convertToHtml;
 }>;
 
-type DocxRevision = Readonly<{
-  authorId: string;
-  createdAt: number;
-  id: string;
-}>;
-
-type CommentMetadata = Omit<DocxComment, 'body' | 'target'>;
-
-type Marker = Readonly<{
-  id: string;
-  kind:
-    | 'align'
-    | 'binding-end'
-    | 'binding-start'
-    | 'comment-end'
-    | 'comment-start'
-    | 'list-item'
-    | 'revision-end'
-    | 'revision-start';
-  mode?: 'delete' | 'insert';
-  token: string;
-}>;
-
-type ActiveRevision = Readonly<{
-  id: string;
-  mode: 'delete' | 'insert';
-}>;
-
-const captureDocxDomRealm = (): DocxDomRealm => {
-  const parsers = captureDocxDomParsers();
-  const Serializer = globalThis.XMLSerializer;
-  const AbortException = globalThis.DOMException;
-  const HtmlElement = globalThis.HTMLElement;
-  const textNodeType = globalThis.Node?.TEXT_NODE;
-
-  if (
-    !parsers ||
-    !Serializer ||
-    !AbortException ||
-    !HtmlElement ||
-    textNodeType === undefined
-  ) {
-    throw new TypeError('DOCX import requires a complete browser DOM realm.');
-  }
-  const decoder = new TextDecoder();
-  const parseXml = (source: string, part: string) =>
-    parsers.parseXml(
-      source,
-      () =>
-        new DocxPackageError({
-          code: 'invalid-package',
-          message: 'DOCX contains malformed XML.',
-          part,
-          severity: 'error',
-        })
+const createAbortError = (): Error => {
+  if (typeof globalThis.DOMException === 'function') {
+    return new globalThis.DOMException(
+      'The operation was aborted.',
+      'AbortError'
     );
-  const serializeXml = (document: Document) =>
-    new Serializer().serializeToString(document);
+  }
+  const error = new Error('The operation was aborted.');
 
-  return Object.freeze({
-    abortError: () => new AbortException('Aborted', 'AbortError'),
-    decodeUtf8: (source) => decoder.decode(source),
-    isHtmlElement: (value: unknown): value is HTMLElement =>
-      value instanceof HtmlElement,
-    parseHtml: parsers.parseHtml,
-    parseXml,
-    serializeXml,
-    textNodeType,
-  });
+  error.name = 'AbortError';
+
+  return error;
 };
 
-const createMarkerNonce = () => {
-  const random = globalThis.crypto?.randomUUID?.().replaceAll('-', '');
-
-  return (
-    random ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
-  );
-};
-
-const generatedKeysOf = (schema: CompiledEditorSchema) => {
+const generatedKeysOf = (compiled: CompiledEditorSchema) => {
   const keys = { element: new Set<string>(['id']), text: new Set<string>() };
 
   for (const {
     descriptor,
     key,
     placement,
-  } of schema.properties.byId.values()) {
+  } of compiled.properties.byId.values()) {
     if (typeof descriptor.generate === 'function' && typeof key === 'string') {
       keys[placement].add(key);
     }
   }
 
-  return keys;
+  return Object.freeze(keys);
 };
 
-const pathKeyOf = (path: Path) => path.join('.');
+const textFormatOf = (node: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(node).filter(
+      ([key, value]) => key !== 'text' && value !== undefined
+    )
+  );
 
 const coalesceAdjacentTextWithPoints = (
-  descendants: readonly Descendant[],
-  endpoints?: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>
-): Readonly<{
-  nodes: Descendant[];
-  ranges: Array<readonly [string, Range]>;
-}> => {
-  const leafMap = new Map<
+  nodes: readonly Descendant[],
+  endpoints:
+    | ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>
+    | undefined
+) => {
+  if (!endpoints || endpoints.size === 0) {
+    return {
+      nodes: coalesceAdjacentText(nodes),
+      ranges: [] as Array<readonly [string, Range]>,
+    };
+  }
+
+  const byPath = new Map<
     string,
-    Readonly<{ offsetDelta: number; path: Path }>
+    Array<{ id: string; kind: 'end' | 'start'; offset: number }>
   >();
 
-  const visit = (
-    nodes: readonly Descendant[],
-    oldParent: Path,
-    newParent: Path
-  ): Descendant[] => {
-    const result: Descendant[] = [];
+  for (const [id, endpoint] of endpoints) {
+    if (!endpoint.start || !endpoint.end) continue;
+    const startKey = JSON.stringify(endpoint.start.path);
+    const endKey = JSON.stringify(endpoint.end.path);
 
-    for (let index = 0; index < nodes.length; index++) {
-      const node = nodes[index];
-      const oldPath = [...oldParent, index];
+    byPath.set(startKey, [
+      ...(byPath.get(startKey) ?? []),
+      { id, kind: 'start', offset: endpoint.start.offset },
+    ]);
+    byPath.set(endKey, [
+      ...(byPath.get(endKey) ?? []),
+      { id, kind: 'end', offset: endpoint.end.offset },
+    ]);
+  }
 
-      if (ElementApi.isElement(node)) {
-        const nextIndex = result.length;
-        const newPath = [...newParent, nextIndex];
+  const mapped = new Map<string, { end?: Point; start?: Point }>();
+  const record = (
+    path: Path,
+    baseOffset: number,
+    entries: ReadonlyArray<{
+      id: string;
+      kind: 'end' | 'start';
+      offset: number;
+    }>
+  ) => {
+    for (const entry of entries) {
+      const current = mapped.get(entry.id) ?? {};
 
-        result.push({
-          ...node,
-          children: visit(node.children, oldPath, newPath),
-        });
-        continue;
-      }
-
-      const previous = result.at(-1);
-
-      if (TextApi.isText(previous) && TextApi.isText(node)) {
-        const { text: previousText, ...previousProperties } = previous;
-        const { text, ...properties } = node;
-
-        if (dequal(previousProperties, properties)) {
-          const mergedPath = [...newParent, result.length - 1];
-
-          result[result.length - 1] = {
-            ...previous,
-            text: previousText + text,
-          };
-          leafMap.set(pathKeyOf(oldPath), {
-            offsetDelta: previousText.length,
-            path: mergedPath,
-          });
-          continue;
-        }
-      }
-
-      const nextIndex = result.length;
-      const newPath = [...newParent, nextIndex];
-
-      result.push(node);
-      leafMap.set(pathKeyOf(oldPath), { offsetDelta: 0, path: newPath });
+      current[entry.kind] = { offset: baseOffset + entry.offset, path };
+      mapped.set(entry.id, current);
     }
-
-    return result;
   };
 
-  const nodes = visit(descendants, [], []);
+  const visit = (
+    items: readonly Descendant[],
+    parentPath: Path
+  ): Descendant[] => {
+    const out: Descendant[] = [];
+
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const oldPath = [...parentPath, index];
+      const oldKey = JSON.stringify(oldPath);
+
+      if (TextApi.isText(item)) {
+        const previous = out.at(-1);
+
+        if (
+          previous &&
+          TextApi.isText(previous) &&
+          dequal(textFormatOf(previous), textFormatOf(item))
+        ) {
+          const baseOffset = previous.text.length;
+
+          out[out.length - 1] = {
+            ...previous,
+            text: previous.text + item.text,
+          };
+          const entries = byPath.get(oldKey);
+
+          if (entries) {
+            record([...parentPath, out.length - 1], baseOffset, entries);
+          }
+          continue;
+        }
+        const nextPath = [...parentPath, out.length];
+
+        out.push(item);
+        const entries = byPath.get(oldKey);
+
+        if (entries) record(nextPath, 0, entries);
+      } else {
+        const nextPath = [...parentPath, out.length];
+
+        out.push({
+          ...item,
+          children: visit(item.children, nextPath),
+        });
+      }
+    }
+
+    return out;
+  };
+
+  const coalesced = visit(nodes, []);
   const ranges: Array<readonly [string, Range]> = [];
 
-  if (endpoints) {
-    const remapPoint = (point: Point): Point | null => {
-      const mapped = leafMap.get(pathKeyOf(point.path));
-
-      return mapped
-        ? {
-            ...(point.root === undefined ? {} : { root: point.root }),
-            offset: point.offset + mapped.offsetDelta,
-            path: mapped.path,
-          }
-        : null;
-    };
-
-    for (const [id, endpoint] of endpoints) {
-      if (!endpoint.start || !endpoint.end) continue;
-      const start = remapPoint(endpoint.start);
-      const end = remapPoint(endpoint.end);
-
-      if (start && end) {
-        ranges.push([id, { anchor: start, focus: end }]);
-      }
+  for (const [id, endpoint] of mapped) {
+    if (endpoint.start && endpoint.end) {
+      ranges.push([id, { anchor: endpoint.start, focus: endpoint.end }]);
     }
   }
 
-  return { nodes, ranges };
+  return { nodes: coalesced, ranges };
 };
 
 const withoutKeys = (
@@ -420,28 +413,1039 @@ const withoutKeys = (
     ) as Descendant;
   });
 
+const repairLocation = (
+  location: ReturnType<
+    InternalEditorSchemaApi['fitDocumentWithReport']
+  >['repairs'][number]['inputs'][number]
+) =>
+  Object.freeze({
+    path: location.path,
+    ...(location.property ? { property: location.property } : {}),
+    root: location.root,
+  });
+
+const repairDiagnostic = (
+  repair: ReturnType<
+    InternalEditorSchemaApi['fitDocumentWithReport']
+  >['repairs'][number]
+): DocxSchemaRepairDiagnostic =>
+  Object.freeze({
+    code: 'schema-repair' as const,
+    impact: repair.impact,
+    inputs: Object.freeze(repair.inputs.map(repairLocation)),
+    message: `DOCX schema fitting applied "${repair.code}".`,
+    outputs: Object.freeze(repair.outputs.map(repairLocation)),
+    owner: repair.owner,
+    repair: repair.code,
+    severity: 'warning' as const,
+  });
+
+const MARK_FEATURE_NAME = (
+  mark: keyof DocxRunMarks,
+  value: unknown
+): string => {
+  if (mark === 'color') return 'text-color';
+  if (mark === 'backgroundColor') return 'background-color';
+  if (mark === 'script') return value === 'sub' ? 'subscript' : 'superscript';
+
+  return mark;
+};
+
 const compileDocxImportTarget = <V extends Value>(
   plugins: readonly RuntimePluginReference[],
-  schema: EditorApplicationSchema | undefined,
-  dom: DocxDomRealm
+  schema: EditorApplicationSchema | undefined
 ): DocxImportTarget<V> => {
   const capturedPlugins = Object.freeze([...plugins]);
-  const toHtml = mammoth.convertToHtml.bind(mammoth);
+  const abortError = createAbortError;
 
   return withPlateFormatCompilation(
     {
-      plugins: [HtmlPlugin, ...capturedPlugins],
+      plugins: capturedPlugins,
       ...(schema ? { schema } : {}),
     },
     ({ authored, editor, readState, schema: compiled }) =>
       readState((state) => {
         const editorSchema: EditorStateSchemaApi = state.schema;
-        const decodeHtml = compileHtmlElementDecoder(editor, state);
+        const { defaultPlan } = compiled.primaryRoot.content;
+        const defaultBlockType =
+          defaultPlan?.kind === 'element' ? defaultPlan.type : 'paragraph';
         const generated = generatedKeysOf(compiled);
         const comparable = (document: EditorDocumentValue) =>
           coalesceAdjacentText(withoutKeys(document.children, generated));
 
+        const runtime = getPlateRuntime(editor);
+        const getOperationContext = createPluginFormatOperationContext(
+          editor,
+          getCompiledPlateModel(editor),
+          runtime.pluginList
+        );
+        const operationKey = {};
+        const formatContextCache = new Map<
+          string,
+          ReturnType<typeof getOperationContext>
+        >();
+        const readFormatContext = (ownerName: string) => {
+          const cached = formatContextCache.get(ownerName);
+
+          if (cached) return cached;
+          const ownerPlugin = runtime.plugins[ownerName];
+
+          if (!ownerPlugin) {
+            throw new Error(
+              `DOCX format owner "${ownerName}" is not installed.`
+            );
+          }
+          const resolved = getOperationContext(
+            ownerPlugin,
+            state,
+            operationKey
+          );
+
+          formatContextCache.set(ownerName, resolved);
+
+          return resolved;
+        };
+
+        const elementDecoders = new Map<
+          DocxImportNodeKind,
+          ElementDecoderEntry
+        >();
+        const markDecoders = new Map<keyof DocxRunMarks, MarkDecoderEntry[]>();
+        const propertyDecoders: PropertyDecoderEntry[] = [];
+
+        for (const contribution of getPlateNodeMappingContributions(
+          editor,
+          'docx'
+        )) {
+          const {
+            declaration,
+            ownedPropertyKeys,
+            owner,
+            targetKey,
+            targetType,
+          } = contribution;
+
+          if (typeof declaration.decode !== 'function') continue;
+
+          if (targetType !== null && typeof declaration.node === 'string') {
+            elementDecoders.set(declaration.node as DocxImportNodeKind, {
+              decode: declaration.decode as ElementDecoderEntry['decode'],
+              node: declaration.node as DocxImportNodeKind,
+              owner,
+              targetType,
+            });
+            continue;
+          }
+
+          if (typeof declaration.mark === 'string') {
+            const markKey =
+              typeof declaration.property === 'string'
+                ? declaration.property
+                : targetKey;
+
+            if (markKey) {
+              const mark = declaration.mark as keyof DocxRunMarks;
+              const list = markDecoders.get(mark) ?? [];
+
+              list.push({
+                decode: declaration.decode as MarkDecoderEntry['decode'],
+                key: markKey,
+                mark,
+                owner,
+              });
+              markDecoders.set(mark, list);
+              continue;
+            }
+          }
+
+          const propertyKey =
+            typeof declaration.property === 'string'
+              ? declaration.property
+              : targetKey;
+
+          if (propertyKey && ownedPropertyKeys.includes(propertyKey)) {
+            propertyDecoders.push({
+              decode: declaration.decode as PropertyDecoderEntry['decode'],
+              key: propertyKey,
+              owner,
+            });
+          }
+        }
+
+        const decodeStory: DocxImportTarget<V>['decodeStory'] = (
+          blocks,
+          {
+            diagnostics,
+            droppedProperties,
+            mode,
+            part,
+            revisions,
+            selectedRevisionIds,
+          }
+        ) => {
+          const revisionsById = new Map(revisions.map((r) => [r.id, r]));
+          const commentAnchorsByNode = new WeakMap<
+            Descendant,
+            Array<{ id: string; kind: 'end' | 'start'; offset: number }>
+          >();
+          const bindingIdsByBlock = new Map<Descendant, readonly string[]>();
+
+          const recordDroppedProp = (feature: string, message?: string) => {
+            const existing = droppedProperties.get(feature);
+
+            droppedProperties.set(feature, {
+              count: (existing?.count ?? 0) + 1,
+              message:
+                existing?.message ??
+                message ??
+                `DOCX ${feature} formatting was omitted.`,
+            });
+          };
+
+          const makeReport =
+            () =>
+            (input: DocxFormatDiagnosticInput): void => {
+              if (input.code === 'property-dropped') {
+                const feature = input.feature ?? 'property';
+
+                recordDroppedProp(feature, input.message);
+
+                return;
+              }
+              if (input.code === 'unsupported-content') {
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: input.action ?? 'unwrapped',
+                    ...(input.feature ? { feature: input.feature } : {}),
+                    impact: input.impact ?? 'lossy',
+                    message: input.message,
+                    part,
+                  })
+                );
+
+                return;
+              }
+              if (input.code === 'lossy-content') {
+                diagnostics.push(
+                  docxLossyContent({
+                    ...(input.feature ? { feature: input.feature } : {}),
+                    message: input.message,
+                    part,
+                  })
+                );
+
+                return;
+              }
+              diagnostics.push({
+                code: 'resource-omitted',
+                ...(input.feature ? { feature: input.feature } : {}),
+                impact: input.impact ?? 'lossy',
+                message: input.message,
+                part,
+                severity: 'warning',
+              });
+            };
+
+          const isVisible = (active: readonly ActiveWordRevision[]) =>
+            mode === 'review' ||
+            active.every(({ id, mode: revMode }) =>
+              revMode === 'insert'
+                ? selectedRevisionIds.has(id)
+                : !selectedRevisionIds.has(id)
+            );
+
+          const toAuthoredMarks = (
+            active: readonly ActiveWordRevision[]
+          ): readonly AuthoredMark[] => {
+            if (mode !== 'review' || active.length === 0) return [];
+            const marks: AuthoredMark[] = [];
+
+            for (const { id, mode: revMode } of active) {
+              const rev = revisionsById.get(id);
+
+              if (!rev) continue;
+              marks.push({
+                at: rev.createdAt,
+                author: rev.authorId,
+                change: `docx-${id}`,
+                kind: revMode,
+              });
+            }
+
+            return marks.length > 0 ? normalizeSetValues(marks) : [];
+          };
+
+          const withAuthored = <T extends Descendant>(
+            node: T,
+            active: readonly ActiveWordRevision[]
+          ): T => {
+            const marks = toAuthoredMarks(active);
+
+            return marks.length > 0 ? { ...node, authored: marks } : node;
+          };
+
+          const VISIBLE_ON_WHITESPACE_MARKS = new Set<keyof DocxRunMarks>([
+            'backgroundColor',
+            'highlight',
+            'strikethrough',
+            'underline',
+          ]);
+
+          const decodeRunMarks = (
+            marks: DocxRunMarks,
+            whitespaceOnly = false
+          ) => {
+            const textProps: Record<string, unknown> = {};
+            const report = makeReport();
+
+            for (const [rawKey, val] of Object.entries(marks)) {
+              if (val === undefined) continue;
+              const markKey = rawKey as keyof DocxRunMarks;
+              const decoders = markDecoders.get(markKey);
+              let claimed = false;
+
+              if (decoders) {
+                for (const decoder of decoders) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    marks,
+                    report,
+                    value: val,
+                  });
+
+                  if (decoded !== undefined) {
+                    textProps[decoder.key] = decoded;
+                    claimed = true;
+                  }
+                }
+              }
+              if (
+                !claimed &&
+                (!whitespaceOnly || VISIBLE_ON_WHITESPACE_MARKS.has(markKey))
+              ) {
+                recordDroppedProp(MARK_FEATURE_NAME(markKey, val));
+              }
+            }
+
+            return textProps;
+          };
+
+          const applyBlockProps = (
+            node: Descendant,
+            props: DocxImportBlockProps | undefined
+          ): Descendant => {
+            if (!props || !ElementApi.isElement(node)) return node;
+            const next: Record<string, unknown> = { ...node };
+            const report = makeReport();
+            let claimedAlign = false;
+            let claimedList = false;
+
+            for (const decoder of propertyDecoders) {
+              const ctx = readFormatContext(decoder.owner);
+              const decoded = decoder.decode({
+                ...ctx,
+                key: decoder.key,
+                props,
+                report,
+              });
+
+              if (decoded === undefined) continue;
+              const allowedProps = compiled.properties.elementAllowedByType.get(
+                node.type
+              );
+              const propIds = compiled.properties.lookup.element.exact.get(
+                decoder.key
+              );
+
+              if (
+                allowedProps &&
+                propIds &&
+                propIds.some((id) => allowedProps.has(id))
+              ) {
+                next[decoder.key] = decoded;
+                if (props.align !== undefined && decoded === props.align) {
+                  claimedAlign = true;
+                }
+                if (props.list !== undefined) {
+                  claimedList = true;
+                }
+              }
+            }
+
+            if (props.align !== undefined && !claimedAlign) {
+              recordDroppedProp('alignment');
+            }
+            if (props.list !== undefined && !claimedList) {
+              recordDroppedProp('listType');
+            }
+
+            return next as Descendant;
+          };
+
+          const addAnchor = (
+            leaf: Descendant,
+            anchor: { id: string; kind: 'end' | 'start'; offset: number }
+          ) => {
+            const list = commentAnchorsByNode.get(leaf) ?? [];
+
+            list.push(anchor);
+            commentAnchorsByNode.set(leaf, list);
+          };
+
+          const pendingStarts: string[] = [];
+
+          const findFirstTextLeaf = (
+            node: Descendant
+          ): Descendant | undefined => {
+            if (TextApi.isText(node)) return node;
+            for (const child of node.children) {
+              const found = findFirstTextLeaf(child);
+
+              if (found) return found;
+            }
+
+            return undefined;
+          };
+
+          const findLastTextLeaf = (
+            node: Descendant
+          ): Descendant | undefined => {
+            if (TextApi.isText(node)) return node;
+            for (let i = node.children.length - 1; i >= 0; i -= 1) {
+              const found = findLastTextLeaf(node.children[i]);
+
+              if (found) return found;
+            }
+
+            return undefined;
+          };
+
+          const decodeWordInlines = (
+            inlines: readonly WordInlineNode[]
+          ): Descendant[] => {
+            const out: Descendant[] = [];
+            let lastTextLeaf: Descendant | undefined;
+
+            const flushPendingStartsOnto = (leaf: Descendant, offset = 0) => {
+              while (pendingStarts.length > 0) {
+                const id = pendingStarts.shift() as string;
+
+                addAnchor(leaf, { id, kind: 'start', offset });
+              }
+            };
+
+            const pushInlineVoid = (node: Descendant) => {
+              if (pendingStarts.length > 0) {
+                if (lastTextLeaf && TextApi.isText(lastTextLeaf)) {
+                  flushPendingStartsOnto(
+                    lastTextLeaf,
+                    lastTextLeaf.text.length
+                  );
+                } else {
+                  const before: Descendant = { text: '' };
+
+                  flushPendingStartsOnto(before, 0);
+                  out.push(before);
+                }
+              }
+              out.push(node);
+              const after: Descendant = { text: '' };
+
+              out.push(after);
+              lastTextLeaf = after;
+            };
+
+            const trackDecodedInline = (node: Descendant) => {
+              const firstLeaf = findFirstTextLeaf(node);
+
+              if (firstLeaf) flushPendingStartsOnto(firstLeaf);
+              const lastLeaf = findLastTextLeaf(node);
+
+              if (lastLeaf) lastTextLeaf = lastLeaf;
+            };
+
+            for (const inline of inlines) {
+              if (!isVisible(inline.revisions)) continue;
+
+              if (inline.kind === 'commentStart') {
+                pendingStarts.push(inline.id);
+                continue;
+              }
+              if (inline.kind === 'commentEnd') {
+                if (lastTextLeaf && TextApi.isText(lastTextLeaf)) {
+                  addAnchor(lastTextLeaf, {
+                    id: inline.id,
+                    kind: 'end',
+                    offset: lastTextLeaf.text.length,
+                  });
+                } else {
+                  const emptyLeaf: Descendant = { text: '' };
+
+                  flushPendingStartsOnto(emptyLeaf);
+                  addAnchor(emptyLeaf, {
+                    id: inline.id,
+                    kind: 'end',
+                    offset: 0,
+                  });
+                  out.push(emptyLeaf);
+                  lastTextLeaf = emptyLeaf;
+                }
+                continue;
+              }
+              if (inline.kind === 'text') {
+                const leaf: Descendant = withAuthored(
+                  {
+                    ...decodeRunMarks(
+                      inline.marks,
+                      inline.text.trim().length === 0
+                    ),
+                    text: inline.text,
+                  },
+                  inline.revisions
+                );
+
+                flushPendingStartsOnto(leaf);
+                out.push(leaf);
+                lastTextLeaf = leaf;
+                continue;
+              }
+              if (inline.kind === 'inlineEquation') {
+                const decoder = elementDecoders.get('inlineEquation');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (items) => decodeIrBlocks(items),
+                    decodeInlines: (items) => decodeIrInlines(items),
+                    node: { kind: 'inlineEquation', latex: inline.latex },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const items = Array.isArray(decoded) ? decoded : [decoded];
+
+                    for (const item of items) {
+                      const wrapped = withAuthored(item, inline.revisions);
+
+                      pushInlineVoid(wrapped);
+                    }
+                    continue;
+                  }
+                }
+                const leaf: Descendant = withAuthored(
+                  { text: inline.latex },
+                  inline.revisions
+                );
+
+                flushPendingStartsOnto(leaf);
+                out.push(leaf);
+                lastTextLeaf = leaf;
+                continue;
+              }
+              if (inline.kind === 'footnoteReference') {
+                const decoder = elementDecoders.get('footnoteReference');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (items) => decodeIrBlocks(items),
+                    decodeInlines: (items) => decodeIrInlines(items),
+                    node: { kind: 'footnoteReference', ref: inline.ref },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const items = Array.isArray(decoded) ? decoded : [decoded];
+
+                    for (const item of items) {
+                      const wrapped = withAuthored(item, inline.revisions);
+
+                      trackDecodedInline(wrapped);
+                      out.push(wrapped);
+                    }
+                  }
+                }
+                continue;
+              }
+              if (inline.kind === 'checkbox') {
+                const decoder = elementDecoders.get('checkbox');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (items) => decodeIrBlocks(items),
+                    decodeInlines: (items) => decodeIrInlines(items),
+                    node: { checked: inline.checked, kind: 'checkbox' },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const items = Array.isArray(decoded) ? decoded : [decoded];
+
+                    for (const item of items) {
+                      const wrapped = withAuthored(item, inline.revisions);
+
+                      pushInlineVoid(wrapped);
+                    }
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'dropped',
+                    feature: 'checkbox',
+                    impact: 'lossy',
+                    message:
+                      'DOCX checkbox was dropped because no checkbox plugin is installed.',
+                    part,
+                  })
+                );
+                continue;
+              }
+              if (inline.kind === 'link') {
+                if (isScriptCapableUrl(inline.url)) {
+                  diagnostics.push(
+                    docxUnsupportedContent({
+                      action: 'unwrapped',
+                      feature: 'link',
+                      impact: 'lossless',
+                      message: `DOCX removed an unsafe link destination (${inline.url}).`,
+                      part,
+                    })
+                  );
+                  const unwrapped = decodeWordInlines(inline.children);
+
+                  out.push(...unwrapped);
+                  lastTextLeaf = unwrapped.findLast((n) => TextApi.isText(n));
+                  continue;
+                }
+                const decoder = elementDecoders.get('link');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const linkChildren = decodeWordInlines(inline.children);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (items) => decodeIrBlocks(items),
+                    decodeInlines: () => linkChildren,
+                    node: {
+                      children: [],
+                      kind: 'link',
+                      url: inline.url,
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const items = Array.isArray(decoded) ? decoded : [decoded];
+
+                    for (const item of items) {
+                      const wrapped = withAuthored(item, inline.revisions);
+
+                      trackDecodedInline(wrapped);
+                      out.push(wrapped);
+                    }
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'unwrapped',
+                    feature: 'link',
+                    impact: 'lossy',
+                    message:
+                      'DOCX link was unwrapped because no link plugin is installed.',
+                    part,
+                  })
+                );
+                const unwrapped = decodeWordInlines(inline.children);
+
+                out.push(...unwrapped);
+                lastTextLeaf = unwrapped.findLast((n) => TextApi.isText(n));
+              }
+            }
+
+            if (out.length === 0) {
+              const emptyLeaf: Descendant = { text: '' };
+
+              flushPendingStartsOnto(emptyLeaf);
+              out.push(emptyLeaf);
+            }
+
+            return out;
+          };
+
+          const decodeIrInlines = (
+            inlines: readonly DocxImportInline[]
+          ): Descendant[] =>
+            decodeWordInlines(
+              inlines.map((item): WordInlineNode => {
+                if (item.kind === 'link') {
+                  return {
+                    children: item.children.map((c) => ({
+                      ...c,
+                      revisions: [],
+                    })) as WordInlineNode[],
+                    kind: 'link',
+                    revisions: [],
+                    url: item.url,
+                  };
+                }
+
+                return { ...item, revisions: [] };
+              })
+            );
+
+          const decodeWordBlocks = (
+            wordBlocks: readonly WordBlockNode[],
+            topLevel: boolean
+          ): Descendant[] => {
+            const out: Descendant[] = [];
+
+            const pushDecoded = (
+              decoded: Descendant | readonly Descendant[],
+              block: WordBlockNode
+            ) => {
+              const list = Array.isArray(decoded) ? decoded : [decoded];
+
+              for (const item of list) {
+                const withProps =
+                  block.kind === 'paragraph' ||
+                  block.kind === 'heading' ||
+                  block.kind === 'blockquote'
+                    ? applyBlockProps(item, block.props)
+                    : item;
+                const withRev = withAuthored(withProps, block.revisions);
+
+                if (topLevel && block.bindingIds?.length) {
+                  bindingIdsByBlock.set(withRev, block.bindingIds);
+                }
+                out.push(withRev);
+              }
+            };
+
+            for (const block of wordBlocks) {
+              if (!isVisible(block.revisions)) continue;
+
+              if (block.kind === 'paragraph') {
+                const decoder = elementDecoders.get('paragraph');
+                const children = decodeWordInlines(block.children);
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: () => children,
+                    node: {
+                      children: [],
+                      kind: 'paragraph',
+                      ...(block.props ? { props: block.props } : {}),
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                pushDecoded({ children, type: defaultBlockType }, block);
+                continue;
+              }
+
+              if (block.kind === 'heading') {
+                const decoder = elementDecoders.get('heading');
+                const children = decodeWordInlines(block.children);
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: () => children,
+                    node: {
+                      children: [],
+                      kind: 'heading',
+                      level: block.level,
+                      ...(block.props ? { props: block.props } : {}),
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'unwrapped',
+                    feature: 'heading',
+                    impact: 'lossy',
+                    message:
+                      'DOCX heading was unwrapped because no heading plugin is installed.',
+                    part,
+                  })
+                );
+                pushDecoded({ children, type: defaultBlockType }, block);
+                continue;
+              }
+
+              if (block.kind === 'blockquote') {
+                const decoder = elementDecoders.get('blockquote');
+                const childBlocks = decodeWordBlocks(block.children, false);
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: () => childBlocks,
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: {
+                      children: [],
+                      kind: 'blockquote',
+                      ...(block.props ? { props: block.props } : {}),
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'unwrapped',
+                    feature: 'quote',
+                    impact: 'lossy',
+                    message:
+                      'DOCX blockquote was unwrapped because no blockquote plugin is installed.',
+                    part,
+                  })
+                );
+                pushDecoded(childBlocks, block);
+                continue;
+              }
+
+              if (block.kind === 'horizontalRule') {
+                const decoder = elementDecoders.get('horizontalRule');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: { kind: 'horizontalRule' },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'dropped',
+                    feature: 'horizontal-rule',
+                    impact: 'lossy',
+                    message:
+                      'DOCX horizontal rule was dropped because no horizontal rule plugin is installed.',
+                    part,
+                  })
+                );
+                continue;
+              }
+
+              if (block.kind === 'blockEquation') {
+                const blockDecoder = elementDecoders.get('blockEquation');
+
+                if (blockDecoder) {
+                  const ctx = readFormatContext(blockDecoder.owner);
+                  const decoded = blockDecoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: { kind: 'blockEquation', latex: block.latex },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                const inlineDecoder = elementDecoders.get('inlineEquation');
+
+                if (inlineDecoder) {
+                  const ctx = readFormatContext(inlineDecoder.owner);
+                  const decoded = inlineDecoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: { kind: 'inlineEquation', latex: block.latex },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const items = Array.isArray(decoded) ? decoded : [decoded];
+
+                    pushDecoded(
+                      { children: items, type: defaultBlockType },
+                      block
+                    );
+                    continue;
+                  }
+                }
+                pushDecoded(
+                  {
+                    children: [{ text: block.latex }],
+                    type: defaultBlockType,
+                  },
+                  block
+                );
+                continue;
+              }
+
+              if (block.kind === 'table') {
+                const decoder = elementDecoders.get('table');
+
+                if (decoder) {
+                  const cellDecoded = new Map<
+                    DocxImportBlock[],
+                    Descendant[]
+                  >();
+                  const irRows = block.rows.map((row) => ({
+                    cells: row.cells.map((cell) => {
+                      const marker: DocxImportBlock[] = [];
+
+                      cellDecoded.set(
+                        marker,
+                        decodeWordBlocks(cell.children, false)
+                      );
+
+                      return {
+                        children: marker,
+                        ...(cell.colSpan ? { colSpan: cell.colSpan } : {}),
+                        ...(cell.header ? { header: cell.header } : {}),
+                        ...(cell.rowSpan ? { rowSpan: cell.rowSpan } : {}),
+                      };
+                    }),
+                    ...(row.header ? { header: row.header } : {}),
+                  }));
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) =>
+                      cellDecoded.get(b as DocxImportBlock[]) ??
+                      decodeIrBlocks(b),
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: { kind: 'table', rows: irRows },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'unwrapped',
+                    feature: 'table',
+                    impact: 'lossy',
+                    message:
+                      'DOCX table was unwrapped because no table plugin is installed.',
+                    part,
+                  })
+                );
+                const unwrapped = block.rows.flatMap((row) =>
+                  row.cells.flatMap((cell) =>
+                    decodeWordBlocks(cell.children, false)
+                  )
+                );
+
+                pushDecoded(unwrapped, block);
+              }
+            }
+
+            return out;
+          };
+
+          const decodeIrBlocks = (
+            items: readonly DocxImportBlock[]
+          ): Descendant[] => {
+            const out: Descendant[] = [];
+
+            for (const block of items) {
+              if (block.kind === 'footnoteDefinition') {
+                const decoder = elementDecoders.get('footnoteDefinition');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: block,
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const list = Array.isArray(decoded) ? decoded : [decoded];
+
+                    out.push(...list);
+                  }
+                }
+              }
+            }
+
+            return out;
+          };
+
+          const decodedNodes = decodeWordBlocks(blocks, true);
+          const endpoints = new Map<string, { end?: Point; start?: Point }>();
+
+          const collectEndpoints = (
+            items: readonly Descendant[],
+            parentPath: Path
+          ) => {
+            items.forEach((node, index) => {
+              const path = [...parentPath, index];
+              const anchors = commentAnchorsByNode.get(node);
+
+              if (anchors) {
+                for (const anchor of anchors) {
+                  const entry = endpoints.get(anchor.id) ?? {};
+
+                  entry[anchor.kind] = { offset: anchor.offset, path };
+                  endpoints.set(anchor.id, entry);
+                }
+              }
+              if (ElementApi.isElement(node)) {
+                collectEndpoints(node.children, path);
+              }
+            });
+          };
+
+          collectEndpoints(decodedNodes, []);
+
+          return {
+            bindingIdsByBlock,
+            endpoints,
+            nodes: decodedNodes,
+          };
+        };
+
         return Object.freeze({
+          abortError,
           assertDocument: (document) => editorSchema.assertDocument(document),
           decidesTo: (review, proposed) => {
             const projected = authored
@@ -456,24 +1460,13 @@ const compileDocxImportTarget = <V extends Value>(
               )
             );
           },
-          decodeHtml: (element, onLoss, onUnclaimed) =>
-            decodeHtml(element, {
-              formatting: {
-                onUnclaimed,
-                styles: DOCX_CARRIED_STYLES,
-                tags: DOCX_CARRIED_TAGS,
-              },
-              onLoss,
-            }),
-          dom,
+          decodeStory,
+          defaultBlockType,
           fitDocument: (document) =>
             (editorSchema as InternalEditorSchemaApi).fitDocument(document, {
               elementIds: 'mint',
             }) as EditorDocumentValue<V>,
           fitReportedDocument: (document, endpoints) => {
-            // Revision projection splits text runs; merging them first keeps
-            // the report about schema repairs rather than projection artifacts,
-            // while remapping comment endpoints across merged leaves and fit.
             const coalesced = coalesceAdjacentTextWithPoints(
               document.children,
               endpoints
@@ -520,8 +1513,9 @@ const compileDocxImportTarget = <V extends Value>(
               repairs: Object.freeze(report.repairs.map(repairDiagnostic)),
             });
           },
-          hasElement: (type) => editorSchema.element(type) !== null,
-          markerNonce: createMarkerNonce(),
+          hasFootnotes:
+            elementDecoders.has('footnoteReference') &&
+            elementDecoders.has('footnoteDefinition'),
           repairDocument: <D extends EditorDocumentValue>(
             document: D,
             commentRanges?: ReadonlyMap<string, Range>
@@ -570,1191 +1564,151 @@ const compileDocxImportTarget = <V extends Value>(
             });
           },
           schemaIdentity: editorSchema.identity(),
-          toHtml,
         });
       })
   );
 };
 
-const repairLocation = (
-  location: ReturnType<
-    InternalEditorSchemaApi['fitDocumentWithReport']
-  >['repairs'][number]['inputs'][number]
-) =>
-  Object.freeze({
-    path: location.path,
-    ...(location.property ? { property: location.property } : {}),
-    root: location.root,
-  });
+const parseOptionalXml = (
+  entries: ReadonlyMap<string, Uint8Array>,
+  part: string | undefined
+): XmlDocument | undefined => {
+  if (!part) return undefined;
+  const bytes = entries.get(part);
 
-const repairDiagnostic = (
-  repair: ReturnType<
-    InternalEditorSchemaApi['fitDocumentWithReport']
-  >['repairs'][number]
-): DocxSchemaRepairDiagnostic =>
-  Object.freeze({
-    code: 'schema-repair' as const,
-    impact: repair.impact,
-    inputs: Object.freeze(repair.inputs.map(repairLocation)),
-    message: `DOCX schema fitting applied "${repair.code}".`,
-    outputs: Object.freeze(repair.outputs.map(repairLocation)),
-    owner: repair.owner,
-    repair: repair.code,
-    severity: 'warning' as const,
-  });
-
-const mappingLossDiagnostics = (
-  losses: readonly HtmlMappingLoss[],
-  part: 'word/comments.xml' | 'word/document.xml'
-): DocxDiagnostic[] => {
-  const diagnostics: DocxDiagnostic[] = [];
-  const properties = new Map<
-    string,
-    { count: number; feature: string; message: string }
-  >();
-
-  for (const loss of losses) {
-    const warns = loss.removal
-      ? loss.removal.impact === 'lossy' && !followsLossPolicy(loss.removal)
-      : loss.kind !== 'element';
-
-    if (!warns) {
-      diagnostics.push(
-        Object.freeze({
-          action: loss.action,
-          code: 'unsupported-content',
-          ...(loss.source?.kind === 'tree' && loss.source.tag === 'input'
-            ? { feature: 'checkbox' }
-            : {}),
-          impact: loss.removal?.impact ?? 'lossy',
-          message: loss.message,
-          part,
-          severity: 'warning',
-        })
-      );
-      continue;
-    }
-    const attribute =
-      loss.source?.kind === 'tree' ? loss.source.attribute : undefined;
-    const property = attribute ?? loss.model?.property;
-    const key = property ?? `${loss.kind}\u0000${loss.message}`;
-    const counted = properties.get(key);
-
-    properties.set(key, {
-      count: (counted?.count ?? 0) + 1,
-      feature: property ?? loss.kind,
-      message: counted?.message ?? loss.message,
-    });
-  }
-  for (const { count, feature, message } of properties.values()) {
-    diagnostics.push(
-      Object.freeze({
-        code: 'property-dropped',
-        count,
-        feature,
-        impact: 'lossy',
-        message,
-        part,
-        severity: 'warning',
-      })
-    );
-  }
-
-  return diagnostics;
-};
-
-const localAttributeNode = (element: Element, name: string) =>
-  Array.from(element.attributes).find(
-    (attribute) =>
-      attribute.localName === name || attribute.name.split(':').at(-1) === name
-  );
-
-const localAttribute = (element: Element, name: string) =>
-  localAttributeNode(element, name)?.value ?? null;
-
-const documentElements = (document: Document | Element) =>
-  Array.from(document.getElementsByTagName('*'));
-
-const rootValue = (nodes: readonly Descendant[]): Value => {
-  if (!nodes.every((node) => ElementApi.isElement(node))) {
-    throw new Error('DOCX projection must contain root elements.');
-  }
-
-  return [...nodes];
-};
-
-const collectDocxRevisions = (
-  document: Document,
-  limits: DocxImportLimits,
-  diagnostics: DocxDiagnostic[]
-) => {
-  const revisions = new Map<string, DocxRevision>();
-
-  for (const element of documentElements(document)) {
-    if (!TRACKED_REVISION_ELEMENTS.has(element.localName)) continue;
-    const id = wordAttribute(element, 'id');
-
-    if (!id) {
-      diagnostics.push({
-        action: 'replaced',
-        code: 'unsupported-content',
-        feature: 'tracked-revision',
-        impact: 'lossy',
-        message: `A ${element.localName} revision without an ID was flattened.`,
-        part: 'word/document.xml',
-        severity: 'warning',
-      });
-      continue;
-    }
-    if (revisions.has(id)) continue;
-    const authorId = wordAttribute(element, 'author') || 'Unknown';
-    const parsedDate = Date.parse(wordAttribute(element, 'date') ?? '');
-
-    if (authorId === 'Unknown' || !Number.isFinite(parsedDate)) {
-      diagnostics.push({
-        code: 'lossy-content',
-        feature: 'revision-metadata',
-        impact: 'lossy',
-        message: `Revision ${id} has incomplete author or date metadata.`,
-        part: 'word/document.xml',
-        severity: 'warning',
-        sourceId: id,
-      });
-    }
-    revisions.set(id, {
-      authorId,
-      createdAt: Number.isFinite(parsedDate) ? parsedDate : 0,
-      id,
-    });
-
-    if (revisions.size > limits.maxRevisions) {
-      throw new DocxPackageError({
-        actual: revisions.size,
-        code: 'limit-exceeded',
-        limit: 'maxRevisions',
-        maximum: limits.maxRevisions,
-        message: 'DOCX exceeds maxRevisions.',
-        severity: 'error',
-      });
-    }
-  }
-
-  return [...revisions.values()];
-};
-
-const createMarkerCodec = (documentXml: string, markerNonce: string) => {
-  let nonce = markerNonce;
-
-  while (documentXml.includes(`${MARKER_START}PDX_${nonce}_`)) nonce += 'x';
-  const prefix = `${MARKER_START}PDX_${nonce}_`;
-  const suffix = MARKER_END;
-  const marker = (
-    kind: Marker['kind'],
-    id: string,
-    mode?: Marker['mode']
-  ): Marker => ({
-    id,
-    kind,
-    mode,
-    token: `${prefix}${kind}_${mode ?? 'none'}_${encodeURIComponent(
-      id
-    )}${suffix}`,
-  });
-  const pattern = new RegExp(
-    `${prefix}(binding-end|binding-start|comment-end|comment-start|revision-end|revision-start)_(delete|insert|none)_([^${suffix}]+)${suffix}`,
-    'g'
-  );
-  const listPattern = new RegExp(
-    `${prefix}list-item_none_[^${suffix}]+${suffix}`,
-    'g'
-  );
-  const alignPattern = new RegExp(
-    `${prefix}align_none_([^${suffix}]+)${suffix}`,
-    'g'
-  );
-
-  return {
-    equation: Object.freeze({
-      block: `${prefix}equation-block${suffix}`,
-      end: `${prefix}equation-end${suffix}`,
-      inline: `${prefix}equation-inline${suffix}`,
-    }),
-    alignMarkers: (text: string) =>
-      Array.from(text.matchAll(alignPattern), (match) => ({
-        token: match[0],
-        value: decodeURIComponent(match[1]),
-      })),
-    hasMarker: (text: string) => text.includes(prefix),
-    listMarkers: (text: string) => text.match(listPattern) ?? [],
-    marker,
-    parse(
-      text: string
-    ): ReadonlyArray<Readonly<{ end: number; start: number }> & Marker> {
-      return [...text.matchAll(pattern)].map((match) => ({
-        end: match.index + match[0].length,
-        id: decodeURIComponent(match[3]),
-        kind: match[1] as Marker['kind'],
-        mode: match[2] === 'none' ? undefined : (match[2] as Marker['mode']),
-        start: match.index,
-        token: match[0],
-      }));
-    },
-  };
-};
-
-const wordElement = (document: Document, name: string) =>
-  document.createElementNS(WORD_NAMESPACE, `w:${name}`);
-
-const markerRun = (document: Document, token: string) => {
-  const run = wordElement(document, 'r');
-  const text = wordElement(document, 't');
-
-  text.setAttributeNS(XML_NAMESPACE, 'xml:space', 'preserve');
-  text.textContent = token;
-  run.append(text);
-
-  return run;
-};
-
-const RUN_CONTAINERS = new Set([
-  ...CONTENT_REVISION_ELEMENTS,
-  'hyperlink',
-  'p',
-]);
-
-const markerFor = (element: Element, token: string) => {
-  if (
-    element.localName === 'r' ||
-    RUN_CONTAINERS.has(element.parentElement?.localName ?? '')
-  ) {
-    return markerRun(element.ownerDocument, token);
-  }
-  const paragraph = wordElement(element.ownerDocument, 'p');
-
-  paragraph.append(markerRun(element.ownerDocument, token));
-
-  return paragraph;
-};
-
-const replaceWithMarkedCopies = (
-  source: Element,
-  accepted: Node,
-  proposed: Node,
-  id: string,
-  codec: ReturnType<typeof createMarkerCodec>
-) => {
-  source.replaceWith(
-    markerFor(source, codec.marker('revision-start', id, 'delete').token),
-    accepted,
-    markerFor(source, codec.marker('revision-end', id, 'delete').token),
-    markerFor(source, codec.marker('revision-start', id, 'insert').token),
-    proposed,
-    markerFor(source, codec.marker('revision-end', id, 'insert').token)
-  );
-};
-
-const parsedPart = (
-  dom: DocxDomRealm,
-  entries: BoundedDocxPackage['entries'],
-  name: string
-) => {
-  const source = entries.get(name);
-
-  if (!source) return undefined;
+  if (!bytes) return undefined;
   try {
-    return dom.parseXml(dom.decodeUtf8(source), name);
+    return parseXmlTree(decodeXml(bytes));
   } catch {
     return undefined;
   }
 };
 
-type DocxParts = Readonly<{
-  numbering?: Document;
-  styles?: Document;
-}>;
-
-// Mammoth drops a paragraph's list identity and alignment, so each numbered
-// or aligned paragraph carries a marker run to the element Mammoth renders
-// for it.
-const insertParagraphMarker = (paragraph: Element, token: string) => {
-  const properties = Array.from(paragraph.children).find(
-    (child) => child.localName === 'pPr'
-  );
-  const run = markerRun(paragraph.ownerDocument, token);
-
-  if (properties) properties.after(run);
-  else paragraph.prepend(run);
-};
-
-const WORD_XML_NS =
-  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-
-const wordAttribute = (element: Element, name: string) =>
-  element.getAttributeNS(WORD_XML_NS, name) ??
-  element.getAttribute(`w:${name}`) ??
-  element.getAttribute(name);
-
-const parsedXmlTreePart = (
-  entries: BoundedDocxPackage['entries'],
-  name: string
-) => {
-  const source = entries.get(name);
-
-  if (!source) return undefined;
-  try {
-    return parseXmlTree(decodeXml(source));
-  } catch {
-    return undefined;
-  }
-};
-
-const instrumentNumbering = (
-  document: Document,
-  documentXml: string,
-  codec: ReturnType<typeof createMarkerCodec>,
-  entries: BoundedDocxPackage['entries']
-) => {
-  const items = new Map<string, DocxListItem>();
-  const xmlDocument = parseXmlTree(documentXml);
-  const numbered = readDocxNumbering(xmlDocument, {
-    numbering: parsedXmlTreePart(entries, 'word/numbering.xml'),
-    styles: parsedXmlTreePart(entries, 'word/styles.xml'),
+const reviewLoss = (message: string, part: string): DocxDiagnostic =>
+  docxLossyContent({
+    feature: 'authored-review',
+    message,
+    part,
   });
-
-  if (numbered.size === 0) return items;
-
-  const xmlParagraphs = xmlElements(xmlDocument).filter(
-    (element) => element.local === 'p'
-  );
-  const domParagraphs = Array.from(document.getElementsByTagName('*')).filter(
-    (element) => element.localName === 'p'
-  );
-
-  xmlParagraphs.forEach((xmlParagraph, index) => {
-    const item = numbered.get(xmlParagraph);
-    const paragraph = domParagraphs[index];
-
-    if (!(item && paragraph)) return;
-    const { token } = codec.marker('list-item', String(items.size));
-
-    insertParagraphMarker(paragraph, token);
-    items.set(token, item);
-  });
-
-  return items;
-};
-
-const applyParagraphMarkers = (
-  node: Node,
-  codec: ReturnType<typeof createMarkerCodec>,
-  items: ReadonlyMap<string, DocxListItem>,
-  dom: DocxDomRealm
-) => {
-  if (node.nodeType !== dom.textNodeType) {
-    for (const child of Array.from(node.childNodes)) {
-      applyParagraphMarkers(child, codec, items, dom);
-    }
-
-    return;
-  }
-
-  const text = node.textContent ?? '';
-
-  if (!codec.hasMarker(text)) return;
-  const tokens = codec.listMarkers(text);
-  const alignments = codec.alignMarkers(text);
-
-  if (tokens.length === 0 && alignments.length === 0) return;
-
-  const element =
-    node.parentElement?.closest('li') ??
-    node.parentElement?.closest('p, h1, h2, h3, h4, h5, h6');
-
-  for (const token of tokens) {
-    const item = items.get(token);
-
-    if (!(item && dom.isHtmlElement(element))) continue;
-
-    const { style } = element;
-
-    element.setAttribute('data-editor-html-indent', String(item.indent));
-    element.setAttribute('data-editor-html-list-id', item.listId);
-    element.setAttribute('data-editor-html-list-type', item.listType);
-    if (item.checked !== undefined) {
-      element.setAttribute('data-editor-html-checked', String(item.checked));
-    }
-    if (item.listLevels) {
-      element.setAttribute(
-        'data-editor-html-list-levels',
-        JSON.stringify(item.listLevels)
-      );
-    }
-    if (item.listRestart !== undefined) {
-      element.setAttribute(
-        'data-editor-html-list-restart',
-        String(item.listRestart)
-      );
-    }
-    if (item.listStyle) style.listStyleType = item.listStyle;
-  }
-  if (dom.isHtmlElement(element)) {
-    for (const { value } of alignments) element.style.textAlign = value;
-  }
-  node.textContent = [
-    ...tokens,
-    ...alignments.map(({ token }) => token),
-  ].reduce((remaining, token) => remaining.replace(token, ''), text);
-};
-
-const instrumentPropertyRevisions = (
-  document: Document,
-  codec: ReturnType<typeof createMarkerCodec>,
-  diagnostics: DocxDiagnostic[]
-) => {
-  for (const change of documentElements(document).filter(
-    (element) => element.localName === 'pPrChange'
-  )) {
-    const id = wordAttribute(change, 'id');
-    const properties = change.parentElement;
-    const paragraph = properties?.parentElement;
-    const previous = Array.from(change.children).find(
-      (child) => child.localName === 'pPr'
-    );
-
-    if (
-      !(
-        id &&
-        properties?.localName === 'pPr' &&
-        paragraph?.localName === 'p' &&
-        previous
-      )
-    ) {
-      change.remove();
-      diagnostics.push({
-        action: 'replaced',
-        code: 'unsupported-content',
-        feature: 'paragraph-property-revision',
-        impact: 'lossy',
-        message: 'A malformed paragraph property revision was flattened.',
-        part: 'word/document.xml',
-        severity: 'warning',
-        ...(id ? { sourceId: id } : {}),
-      });
-      continue;
-    }
-    const accepted = paragraph.cloneNode(true) as Element;
-    const proposed = paragraph.cloneNode(true) as Element;
-    const acceptedProperties = Array.from(accepted.children).find(
-      (child) => child.localName === 'pPr'
-    );
-
-    acceptedProperties?.replaceWith(previous.cloneNode(true));
-    for (const nested of Array.from(
-      proposed.getElementsByTagNameNS(WORD_NAMESPACE, 'pPrChange')
-    )) {
-      nested.remove();
-    }
-    for (const nested of Array.from(
-      accepted.getElementsByTagNameNS(WORD_NAMESPACE, 'pPrChange')
-    )) {
-      nested.remove();
-    }
-    replaceWithMarkedCopies(paragraph, accepted, proposed, id, codec);
-  }
-
-  for (const change of documentElements(document).filter(
-    (element) => element.localName === 'rPrChange'
-  )) {
-    const id = wordAttribute(change, 'id');
-    const properties = change.parentElement;
-    const run = properties?.parentElement;
-    const previous = Array.from(change.children).find(
-      (child) => child.localName === 'rPr'
-    );
-
-    if (
-      !(
-        id &&
-        properties?.localName === 'rPr' &&
-        run?.localName === 'r' &&
-        previous
-      )
-    ) {
-      change.remove();
-      diagnostics.push({
-        action: 'replaced',
-        code: 'unsupported-content',
-        feature: 'run-property-revision',
-        impact: 'lossy',
-        message: 'A malformed run property revision was flattened.',
-        part: 'word/document.xml',
-        severity: 'warning',
-        ...(id ? { sourceId: id } : {}),
-      });
-      continue;
-    }
-    const accepted = run.cloneNode(true) as Element;
-    const proposed = run.cloneNode(true) as Element;
-    const acceptedProperties = Array.from(accepted.children).find(
-      (child) => child.localName === 'rPr'
-    );
-
-    acceptedProperties?.replaceWith(previous.cloneNode(true));
-    for (const nested of Array.from(
-      proposed.getElementsByTagNameNS(WORD_NAMESPACE, 'rPrChange')
-    )) {
-      nested.remove();
-    }
-    for (const nested of Array.from(
-      accepted.getElementsByTagNameNS(WORD_NAMESPACE, 'rPrChange')
-    )) {
-      nested.remove();
-    }
-    replaceWithMarkedCopies(run, accepted, proposed, id, codec);
-  }
-};
-
-const instrumentContentRevisions = (
-  document: Document,
-  codec: ReturnType<typeof createMarkerCodec>,
-  diagnostics: DocxDiagnostic[]
-) => {
-  for (const element of documentElements(document)
-    .filter((candidate) => CONTENT_REVISION_ELEMENTS.has(candidate.localName))
-    .reverse()) {
-    if (!element.parentNode) continue;
-    const id = wordAttribute(element, 'id');
-
-    if (!id) {
-      while (element.firstChild) element.before(element.firstChild);
-      element.remove();
-      continue;
-    }
-    const mode =
-      element.localName === 'ins' || element.localName === 'moveTo'
-        ? 'insert'
-        : 'delete';
-
-    element.before(
-      markerFor(element, codec.marker('revision-start', id, mode).token)
-    );
-    element.after(
-      markerFor(element, codec.marker('revision-end', id, mode).token)
-    );
-    if (mode === 'delete') {
-      for (const text of documentElements(element).filter(
-        (candidate) => candidate.localName === 'delText'
-      )) {
-        const replacement = wordElement(document, 't');
-
-        for (const attribute of Array.from(text.attributes)) {
-          if (attribute.namespaceURI) {
-            replacement.setAttributeNS(
-              attribute.namespaceURI,
-              attribute.name,
-              attribute.value
-            );
-          } else {
-            replacement.setAttribute(attribute.name, attribute.value);
-          }
-        }
-        while (text.firstChild) replacement.append(text.firstChild);
-        text.replaceWith(replacement);
-      }
-    }
-    while (element.firstChild) element.before(element.firstChild);
-    element.remove();
-  }
-
-  for (const element of documentElements(document)) {
-    const name = element.localName;
-
-    if (
-      TRACKED_REVISION_ELEMENTS.has(name) ||
-      !/(?:Change|Ins|Del|moveFrom|moveTo)/.test(name)
-    ) {
-      continue;
-    }
-    diagnostics.push({
-      action: 'replaced',
-      code: 'unsupported-content',
-      feature: 'tracked-revision',
-      impact: 'lossy',
-      message: `Tracked construct ${name} was flattened.`,
-      part: 'word/document.xml',
-      severity: 'warning',
-    });
-  }
-};
-
-const instrumentComments = (
-  document: Document,
-  codec: ReturnType<typeof createMarkerCodec>
-) => {
-  for (const element of documentElements(document)) {
-    if (!['commentRangeEnd', 'commentRangeStart'].includes(element.localName)) {
-      continue;
-    }
-    const id = wordAttribute(element, 'id');
-
-    if (!id) {
-      element.remove();
-      continue;
-    }
-    const kind =
-      element.localName === 'commentRangeStart'
-        ? 'comment-start'
-        : 'comment-end';
-
-    element.replaceWith(markerFor(element, codec.marker(kind, id).token));
-  }
-};
-
-const projectNodes = (
-  nodes: readonly Descendant[],
-  selected: ReadonlySet<string>,
-  codec: ReturnType<typeof createMarkerCodec>,
-  options: Readonly<{
-    active?: readonly ActiveRevision[];
-    allowOpenRevisions?: boolean;
-  }> = {}
-) => {
-  const active = [...(options.active ?? [])];
-  const isVisible = () =>
-    active.every(({ id, mode }) =>
-      mode === 'insert' ? selected.has(id) : !selected.has(id)
-    );
-
-  const visit = (
-    node: Descendant
-  ): Readonly<{ hadMarker: boolean; node: Descendant | null }> => {
-    const visibleAtStart = isVisible();
-
-    if (TextApi.isText(node)) {
-      let cursor = 0;
-      let text = '';
-      let hadMarker = false;
-
-      for (const marker of codec.parse(node.text)) {
-        hadMarker = true;
-        if (isVisible()) text += node.text.slice(cursor, marker.start);
-        cursor = marker.end;
-
-        if (marker.kind === 'revision-start' && marker.mode) {
-          active.push({ id: marker.id, mode: marker.mode });
-        } else if (marker.kind === 'revision-end') {
-          const index = active.findLastIndex(
-            ({ id, mode }) => id === marker.id && mode === marker.mode
-          );
-
-          if (index !== -1) active.splice(index, 1);
-        } else if (isVisible()) {
-          text += marker.token;
-        }
-      }
-      if (isVisible()) text += node.text.slice(cursor);
-
-      return {
-        hadMarker,
-        node:
-          text.length === 0 && (hadMarker || !visibleAtStart)
-            ? null
-            : { ...node, text },
-      };
-    }
-    const children = node.children.map(visit);
-    const projectedChildren = children.flatMap((child) =>
-      child.node ? [child.node] : []
-    );
-    const hadMarker = children.some((child) => child.hadMarker);
-
-    return {
-      hadMarker,
-      node:
-        projectedChildren.length === 0 && (hadMarker || !visibleAtStart)
-          ? null
-          : { ...node, children: projectedChildren },
-    };
-  };
-
-  const projected = nodes.flatMap((node) => {
-    const result = visit(node);
-
-    return result.node ? [result.node] : [];
-  });
-
-  if (!options.allowOpenRevisions && active.length > 0) {
-    throw new Error('DOCX revision markers are unbalanced after conversion.');
-  }
-
-  return projected;
-};
-
-/**
- * The document with every revision's runs kept, each run marked by the
- * revisions around it: a deletion keeps its text under a delete mark.
- */
-const reviewNodes = (
-  nodes: readonly Descendant[],
-  revisions: readonly DocxRevision[],
-  codec: ReturnType<typeof createMarkerCodec>
-) => {
-  const byId = new Map(revisions.map((revision) => [revision.id, revision]));
-  const active: ActiveRevision[] = [];
-  const activeMarks = () =>
-    active.flatMap(({ id, mode }): AuthoredMark[] => {
-      const revision = byId.get(id);
-
-      return revision
-        ? [
-            {
-              author: revision.authorId,
-              at: revision.createdAt,
-              change: `docx-${id}`,
-              kind: mode,
-            },
-          ]
-        : [];
-    });
-  // Nested revisions stack their marks, which the document stores in set order.
-  const withMarks = (node: Descendant, marks: readonly AuthoredMark[]) =>
-    marks.length
-      ? ({ ...node, authored: normalizeSetValues(marks) } as Descendant)
-      : node;
-  let sawMarker = false;
-  const visit = (node: Descendant): Descendant[] => {
-    if (!TextApi.isText(node)) {
-      // A paragraph property revision wraps whole copies of the paragraph
-      // between marker paragraphs: each copy is inserted or deleted whole.
-      const enclosing = activeMarks();
-      const outer = sawMarker;
-
-      sawMarker = false;
-      const children = node.children.flatMap(visit);
-      const markerOnly = sawMarker && children.length === 0;
-
-      sawMarker ||= outer;
-      if (markerOnly) return [];
-
-      return [
-        withMarks(
-          { ...node, children: children.length ? children : [{ text: '' }] },
-          enclosing
-        ),
-      ];
-    }
-    const pieces: Descendant[] = [];
-    let cursor = 0;
-    let text = '';
-    const flush = () => {
-      const marks = activeMarks();
-
-      if (text) pieces.push(withMarks({ ...node, text }, marks));
-      text = '';
-    };
-
-    for (const marker of codec.parse(node.text)) {
-      text += node.text.slice(cursor, marker.start);
-      cursor = marker.end;
-
-      if (marker.kind === 'revision-start' && marker.mode) {
-        flush();
-        sawMarker = true;
-        active.push({ id: marker.id, mode: marker.mode });
-      } else if (marker.kind === 'revision-end') {
-        flush();
-        sawMarker = true;
-        const index = active.findLastIndex(
-          ({ id, mode }) => id === marker.id && mode === marker.mode
-        );
-
-        if (index !== -1) active.splice(index, 1);
-      } else {
-        text += marker.token;
-      }
-    }
-    text += node.text.slice(cursor);
-    flush();
-
-    return pieces;
-  };
-
-  return nodes.flatMap(visit);
-};
-
-const stripCommentMarkers = (
-  nodes: readonly Descendant[],
-  codec: ReturnType<typeof createMarkerCodec>
-) => {
-  const endpoints = new Map<string, { end?: Point; start?: Point }>();
-
-  const visit = (node: Descendant, path: Path): Descendant => {
-    if (!TextApi.isText(node)) {
-      return {
-        ...node,
-        children: node.children.map((child, index) =>
-          visit(child, [...path, index])
-        ),
-      };
-    }
-    let cursor = 0;
-    let text = '';
-
-    for (const marker of codec.parse(node.text)) {
-      text += node.text.slice(cursor, marker.start);
-      cursor = marker.end;
-      if (marker.kind !== 'comment-end' && marker.kind !== 'comment-start') {
-        text += marker.token;
-        continue;
-      }
-      const point = { offset: text.length, path };
-      const current = endpoints.get(marker.id) ?? {};
-
-      current[marker.kind === 'comment-start' ? 'start' : 'end'] = point;
-      endpoints.set(marker.id, current);
-    }
-
-    return { ...node, text: text + node.text.slice(cursor) };
-  };
-
-  return {
-    endpoints,
-    nodes: nodes.map((node, index) => visit(node, [index])),
-  };
-};
-
-type ReviewBindings = Readonly<{
-  bindings: ReadonlyMap<string, ReviewPartBinding>;
-  records: ReviewPart['records'];
-}>;
-
-const reviewLoss = (message: string): DocxDiagnostic => ({
-  code: 'lossy-content',
-  feature: 'authored-review',
-  impact: 'lossy',
-  message,
-  part: 'word/document.xml',
-  severity: 'warning',
-});
 
 const readReviewPart = (
-  dom: DocxDomRealm,
-  entries: BoundedDocxPackage['entries']
-) => {
-  for (const [name, source] of entries) {
-    if (!isCustomXmlItem(name)) continue;
-    let root: Element;
+  entries: ReadonlyMap<string, Uint8Array>,
+  customXmlParts: readonly string[]
+): ReviewPart | null | undefined => {
+  const candidates = new Set<string>(customXmlParts);
 
-    try {
-      root = dom.parseXml(dom.decodeUtf8(source), name).documentElement;
-    } catch {
-      continue;
-    }
-    if (
-      root.namespaceURI === REVIEW_PART_NAMESPACE &&
-      root.localName === 'review'
-    ) {
-      return parseReviewPart(root.textContent ?? '');
-    }
+  for (const name of entries.keys()) {
+    if (isCustomXmlItem(name)) candidates.add(name);
+  }
+
+  for (const part of candidates) {
+    const doc = parseOptionalXml(entries, part);
+
+    if (!doc || doc.root.uri !== REVIEW_PART_NAMESPACE) continue;
+
+    return parseReviewPart(xmlTextContent(doc.root));
   }
 
   return undefined;
 };
 
-const domReviewBindingBookmarks = (
-  document: Document,
-  names: ReadonlySet<string>
-) => {
-  const bookmarks = new Map<string, { end?: Element; start: Element }>();
-  const nameById = new Map<string, string>();
+type VerifiedReviewBindings = Readonly<{
+  bindingBookmarks: ReadonlyMap<string, string>;
+  bindings: ReadonlyMap<string, ReviewPartBinding>;
+  records: EditorDocumentRecords | undefined;
+}>;
 
-  for (const element of Array.from(document.getElementsByTagName('*'))) {
-    if (element.namespaceURI !== WORD_XML_NS) continue;
-    const id = wordAttribute(element, 'id') ?? '';
-
-    if (element.localName === 'bookmarkStart') {
-      const name = wordAttribute(element, 'name') ?? '';
-
-      if (names.has(name) && !bookmarks.has(name)) {
-        bookmarks.set(name, { start: element });
-        nameById.set(id, name);
-      }
-    } else if (element.localName === 'bookmarkEnd') {
-      const bookmark = bookmarks.get(nameById.get(id) ?? '');
-
-      if (bookmark && !bookmark.end) bookmark.end = element;
-    }
-  }
-
-  return bookmarks;
-};
-
-const instrumentReviewBindings = (
-  dom: DocxDomRealm,
-  entries: BoundedDocxPackage['entries'],
-  document: Document,
-  documentXml: string,
-  codec: ReturnType<typeof createMarkerCodec>,
+const verifyReviewBindings = (
+  entries: ReadonlyMap<string, Uint8Array>,
+  mainDocumentPart: string,
+  mainDoc: XmlDocument,
+  numberingDoc: XmlDocument | undefined,
+  stylesDoc: XmlDocument | undefined,
+  customXmlParts: readonly string[],
   diagnostics: DocxDiagnostic[]
-): ReviewBindings | null => {
-  const part = readReviewPart(dom, entries);
+): VerifiedReviewBindings | null => {
+  const part = readReviewPart(entries, customXmlParts);
 
   if (part === undefined) return null;
   if (part === null) {
     diagnostics.push(
       reviewLoss(
-        'The DOCX review part cannot be read, so its review facts are lost.'
+        'The DOCX review part cannot be read, so its review facts are lost.',
+        mainDocumentPart
       )
     );
 
     return null;
   }
+
   const names = new Set(part.bindings.map(({ name }) => name));
-  const xmlDocument = parseXmlTree(documentXml);
-  const xmlBookmarks = reviewBindingBookmarks(xmlDocument, names);
+  const xmlBookmarks = reviewBindingBookmarks(mainDoc, names);
   const fingerprints = reviewBindingFingerprints(
     xmlBookmarks,
     reviewPackageKeys(
-      xmlDocument,
+      mainDoc,
       {
-        numbering: parsedXmlTreePart(entries, 'word/numbering.xml'),
-        relationships: parsedXmlTreePart(
+        numbering: numberingDoc,
+        relationships: parseOptionalXml(
           entries,
-          'word/_rels/document.xml.rels'
+          relationshipPartFor(mainDocumentPart)
         ),
-        styles: parsedXmlTreePart(entries, 'word/styles.xml'),
+        styles: stylesDoc,
       },
       (path) => entries.get(path)
     )
   );
-  const bookmarks = domReviewBindingBookmarks(document, names);
+  const bindingBookmarks = new Map<string, string>();
   const bindings = new Map<string, ReviewPartBinding>();
 
   part.bindings.forEach((binding, index) => {
-    const { end, start } = bookmarks.get(binding.name) ?? {};
+    const bookmark = xmlBookmarks.get(binding.name);
 
     if (
-      start &&
-      end &&
+      bookmark?.start &&
+      bookmark?.end &&
       fingerprints.get(binding.name) === binding.fingerprint
     ) {
-      start.replaceWith(
-        markerFor(start, codec.marker('binding-start', String(index)).token)
-      );
-      end.replaceWith(
-        markerFor(end, codec.marker('binding-end', String(index)).token)
-      );
-      bindings.set(String(index), binding);
+      const id = String(index);
 
-      return;
-    }
-    start?.remove();
-    end?.remove();
-    diagnostics.push(
-      reviewLoss(
-        `The DOCX changed the block that review binding ${binding.name} keeps, so its review facts are lost.`
-      )
-    );
-  });
-
-  return { bindings, records: part.records };
-};
-
-const textsOf = (nodes: readonly Descendant[]): string[] =>
-  nodes.flatMap((node) =>
-    TextApi.isText(node) ? [node.text] : textsOf(node.children)
-  );
-
-const isBindingMarker = ({ kind }: Marker) =>
-  kind === 'binding-end' || kind === 'binding-start';
-
-const withoutBindingMarkers = (
-  nodes: readonly Descendant[],
-  codec: ReturnType<typeof createMarkerCodec>
-): Descendant[] =>
-  nodes.map((node) => {
-    if (!TextApi.isText(node)) {
-      return {
-        ...node,
-        children: withoutBindingMarkers(node.children, codec),
-      };
-    }
-    const markers = codec.parse(node.text).filter(isBindingMarker);
-
-    return markers.length === 0
-      ? node
-      : {
-          ...node,
-          text: markers.reduce(
-            (text, { token }) => text.replace(token, ''),
-            node.text
-          ),
-        };
-  });
-
-const startsIn = (from: number, length: number, offset: number) =>
-  from <= offset && offset < from + length;
-
-const endsIn = (from: number, length: number, offset: number) =>
-  from < offset && offset <= from + length;
-
-const moveCommentMarkers = (
-  converted: readonly Descendant[],
-  stored: readonly Descendant[],
-  codec: ReturnType<typeof createMarkerCodec>
-) => {
-  const anchors: Array<{
-    end: boolean;
-    id: string;
-    offset: number;
-    token: string;
-  }> = [];
-  let convertedText = '';
-
-  for (const text of textsOf(converted)) {
-    let cursor = 0;
-
-    for (const marker of codec.parse(text)) {
-      convertedText += text.slice(cursor, marker.start);
-      cursor = marker.end;
-      if (marker.kind === 'comment-end' || marker.kind === 'comment-start') {
-        anchors.push({
-          end: marker.kind === 'comment-end',
-          id: marker.id,
-          offset: convertedText.length,
-          token: marker.token,
-        });
-      }
-    }
-    convertedText += text.slice(cursor);
-  }
-  const texts = textsOf(stored);
-
-  if (anchors.length === 0 || convertedText !== texts.join('')) return stored;
-  const starts = texts.map((_, index) =>
-    texts.slice(0, index).reduce((length, text) => length + text.length, 0)
-  );
-  const inserts = new Map<number, Array<{ at: number; token: string }>>();
-  const startLeaves = new Map<string, { index: number; offset: number }>();
-
-  for (const { end, id, offset, token } of anchors) {
-    const start = end ? startLeaves.get(id) : undefined;
-    const found =
-      start?.offset === offset
-        ? start.index
-        : starts.findIndex((from, index) =>
-            (end ? endsIn : startsIn)(from, texts[index].length, offset)
-          );
-    const index = found === -1 ? (end ? 0 : texts.length - 1) : found;
-
-    if (!end) startLeaves.set(id, { index, offset });
-
-    inserts.set(index, [
-      ...(inserts.get(index) ?? []),
-      { at: offset - starts[index], token },
-    ]);
-  }
-  let leaf = -1;
-  const visit = (node: Descendant): Descendant => {
-    if (!TextApi.isText(node)) {
-      return { ...node, children: node.children.map(visit) };
-    }
-    leaf += 1;
-    let text = '';
-    let cursor = 0;
-
-    for (const { at, token } of inserts.get(leaf) ?? []) {
-      text += node.text.slice(cursor, at) + token;
-      cursor = at;
-    }
-
-    return cursor === 0 && text === ''
-      ? node
-      : { ...node, text: text + node.text.slice(cursor) };
-  };
-
-  return stored.map(visit);
-};
-
-const substituteBindings = (
-  nodes: readonly Descendant[],
-  review: ReviewBindings,
-  codec: ReturnType<typeof createMarkerCodec>,
-  diagnostics: DocxDiagnostic[]
-) => {
-  const starts = new Map<string, number>();
-  const ends = new Map<string, number>();
-
-  nodes.forEach((node, index) => {
-    for (const text of textsOf([node])) {
-      for (const marker of codec.parse(text)) {
-        if (marker.kind === 'binding-start' && !starts.has(marker.id)) {
-          starts.set(marker.id, index);
-        } else if (marker.kind === 'binding-end') {
-          ends.set(marker.id, index);
-        }
-      }
-    }
-  });
-  const ranges = [...review.bindings].flatMap(([id, binding]) => {
-    const from = starts.get(id);
-    const to = ends.get(id);
-
-    if (from !== undefined && to !== undefined && from <= to) {
-      return [{ from, nodes: binding.nodes, to }];
-    }
-    diagnostics.push(
-      reviewLoss(
-        `The DOCX conversion lost the place of review binding ${binding.name}, so its review facts are lost.`
-      )
-    );
-
-    return [];
-  });
-  const groups: Array<{ from: number; nodes: Descendant[]; to: number }> = [];
-
-  for (const range of ranges.toSorted(
-    (left, right) => left.from - right.from
-  )) {
-    const last = groups.at(-1);
-
-    if (last && range.from <= last.to) {
-      last.nodes.push(...range.nodes);
-      last.to = Math.max(last.to, range.to);
+      bindingBookmarks.set(binding.name, id);
+      bindings.set(id, binding);
     } else {
-      groups.push({ ...range, nodes: [...range.nodes] });
+      diagnostics.push(
+        reviewLoss(
+          `The DOCX changed the block that review binding ${binding.name} keeps, so its review facts are lost.`,
+          mainDocumentPart
+        )
+      );
     }
-  }
-  const result: Descendant[] = [];
-  let cursor = 0;
+  });
 
-  for (const group of groups) {
-    result.push(
-      ...nodes.slice(cursor, group.from),
-      ...moveCommentMarkers(
-        nodes.slice(group.from, group.to + 1),
-        group.nodes,
-        codec
-      )
-    );
-    cursor = group.to + 1;
-  }
-  result.push(...nodes.slice(cursor));
-
-  return withoutBindingMarkers(result, codec);
+  return {
+    bindingBookmarks,
+    bindings,
+    records: part.records,
+  };
 };
 
-const commentMetadata = (
-  dom: DocxDomRealm,
+const readCommentRecords = (
   entries: ReadonlyMap<string, Uint8Array>,
+  commentsPart: string | undefined,
+  commentsExtendedPart: string | undefined,
+  commentsIdsPart: string | undefined,
   limits: DocxImportLimits
-) => {
-  const source = entries.get('word/comments.xml');
+): Readonly<{
+  elementsById: ReadonlyMap<string, XmlElement>;
+  metadataById: ReadonlyMap<string, CommentMetadata>;
+}> => {
+  const metadataById = new Map<string, CommentMetadata>();
+  const elementsById = new Map<string, XmlElement>();
 
-  if (!source) return new Map<string, CommentMetadata>();
-  const comments = dom.parseXml(dom.decodeUtf8(source), 'word/comments.xml');
-  const records = documentElements(comments).filter(
-    (element) => element.localName === 'comment'
+  if (!commentsPart) return { elementsById, metadataById };
+  const commentsDoc = parseOptionalXml(entries, commentsPart);
+
+  if (!commentsDoc) return { elementsById, metadataById };
+  const records = xmlElements(commentsDoc).filter((el) =>
+    isWordElement(el, 'comment')
   );
 
   if (records.length > limits.maxComments) {
@@ -1767,88 +1721,78 @@ const commentMetadata = (
       severity: 'error',
     });
   }
+
   const idByParagraph = new Map<string, string>();
 
   for (const record of records) {
-    const id = wordAttribute(record, 'id');
-    const paragraph = documentElements(record).findLast(
-      (element) => element.localName === 'p'
+    const id = wordAttr(record, 'id');
+    const paragraphs = xmlElements(record).filter((el) =>
+      isWordElement(el, 'p')
     );
-    const paragraphId = paragraph ? localAttribute(paragraph, 'paraId') : null;
+    const lastParagraph = paragraphs.at(-1);
+    const paraId = xmlGetAttribute(lastParagraph, 'paraId');
 
-    if (id && paragraphId) idByParagraph.set(paragraphId, id);
+    if (id) elementsById.set(id, record);
+    if (id && paraId) idByParagraph.set(paraId, id);
   }
+
   const extendedByParagraph = new Map<
     string,
     Readonly<{ done: boolean | null; parent: string | null }>
   >();
-  const extendedSource = entries.get('word/commentsExtended.xml');
+  const extendedDoc = parseOptionalXml(entries, commentsExtendedPart);
 
-  if (extendedSource) {
-    const extended = dom.parseXml(
-      dom.decodeUtf8(extendedSource),
-      'word/commentsExtended.xml'
-    );
+  if (extendedDoc) {
+    for (const item of xmlElements(extendedDoc)) {
+      if (item.local !== 'commentEx') continue;
+      const paraId = xmlGetAttribute(item, 'paraId');
 
-    for (const item of documentElements(extended).filter(
-      (element) => element.localName === 'commentEx'
-    )) {
-      const paragraphId = localAttribute(item, 'paraId');
+      if (!paraId) continue;
+      const done = xmlGetAttribute(item, 'done');
 
-      if (!paragraphId) continue;
-      const done = localAttribute(item, 'done');
-
-      extendedByParagraph.set(paragraphId, {
-        done: done === null ? null : done === '1' || done === 'true',
-        parent: localAttribute(item, 'paraIdParent'),
+      extendedByParagraph.set(paraId, {
+        done: done === undefined ? null : done === '1' || done === 'true',
+        parent: xmlGetAttribute(item, 'paraIdParent') ?? null,
       });
     }
   }
+
   const durableByParagraph = new Map<string, string>();
-  const idsSource = entries.get('word/commentsIds.xml');
+  const idsDoc = parseOptionalXml(entries, commentsIdsPart);
 
-  if (idsSource) {
-    const ids = dom.parseXml(dom.decodeUtf8(idsSource), 'word/commentsIds.xml');
+  if (idsDoc) {
+    for (const item of xmlElements(idsDoc)) {
+      if (item.local !== 'commentId') continue;
+      const paraId = xmlGetAttribute(item, 'paraId');
+      const durableId = xmlGetAttribute(item, 'durableId');
 
-    for (const item of documentElements(ids).filter(
-      (element) => element.localName === 'commentId'
-    )) {
-      const paragraphId = localAttribute(item, 'paraId');
-      const durableId = localAttribute(item, 'durableId');
-
-      if (paragraphId && durableId) {
-        durableByParagraph.set(paragraphId, durableId);
-      }
+      if (paraId && durableId) durableByParagraph.set(paraId, durableId);
     }
   }
-  const result = new Map<string, CommentMetadata>();
 
   for (const record of records) {
-    const id = wordAttribute(record, 'id');
+    const id = wordAttr(record, 'id');
 
     if (!id) continue;
-    const paragraph = documentElements(record).findLast(
-      (element) => element.localName === 'p'
+    const paragraphs = xmlElements(record).filter((el) =>
+      isWordElement(el, 'p')
     );
-    const paragraphId = paragraph ? localAttribute(paragraph, 'paraId') : null;
-    const extension = paragraphId
-      ? extendedByParagraph.get(paragraphId)
-      : undefined;
-    const author = wordAttribute(record, 'author');
-    const initials = wordAttribute(record, 'initials');
-    const date = wordAttribute(record, 'date');
+    const lastParagraph = paragraphs.at(-1);
+    const paraId = xmlGetAttribute(lastParagraph, 'paraId');
+    const extension = paraId ? extendedByParagraph.get(paraId) : undefined;
+    const author = wordAttr(record, 'author');
+    const initials = wordAttr(record, 'initials');
+    const date = wordAttr(record, 'date');
     const parsedDate = date ? Date.parse(date) : Number.NaN;
 
-    result.set(id, {
+    metadataById.set(id, {
       author: author
         ? { ...(initials ? { initials } : {}), name: author }
         : null,
       createdAt: Number.isFinite(parsedDate)
         ? new Date(parsedDate).toISOString()
         : null,
-      durableId: paragraphId
-        ? (durableByParagraph.get(paragraphId) ?? null)
-        : null,
+      durableId: paraId ? (durableByParagraph.get(paraId) ?? null) : null,
       id,
       parentId: extension?.parent
         ? (idByParagraph.get(extension.parent) ?? null)
@@ -1857,448 +1801,228 @@ const commentMetadata = (
     });
   }
 
+  return { elementsById, metadataById };
+};
+
+const collectTextLeavesWithPaths = (
+  nodes: readonly Descendant[],
+  basePath: Path = []
+): Array<{ path: Path; text: string }> => {
+  const result: Array<{ path: Path; text: string }> = [];
+
+  nodes.forEach((node, index) => {
+    const path = [...basePath, index];
+
+    if (TextApi.isText(node)) {
+      result.push({ path, text: node.text });
+    } else {
+      result.push(...collectTextLeavesWithPaths(node.children, path));
+    }
+  });
+
   return result;
 };
 
-const stripNoteMarkers = (
-  document: Document,
-  kinds: ReadonlyArray<'endnote' | 'footnote'>
-) => {
-  if (kinds.length === 0) return;
-  for (const note of Array.from(
-    document.querySelectorAll(
-      kinds
-        .flatMap((kind) => [`a[id^="${kind}-ref-"]`, `li[id^="${kind}-"]`])
-        .join(', ')
-    )
-  )) {
-    const list = note.localName === 'li' ? note.parentElement : null;
+const startsInSpan = (from: number, length: number, offset: number) =>
+  length > 0 ? offset >= from && offset < from + length : offset === from;
 
-    (note.closest('sup') ?? note).remove();
-    if (list && list.children.length === 0) list.remove();
-  }
-};
+const endsInSpan = (from: number, length: number, offset: number) =>
+  length > 0 ? offset > from && offset <= from + length : offset === from;
 
-const DOCX_STYLE_MAP = [
-  'comment-reference => sup',
-  'u => u',
-  "highlight[color='yellow'] => mark",
-  "p[style-name='Quote'] => blockquote > p:fresh",
-  "r[style-name='HTML Code Keyboard'] => kbd > code",
-  "r[style-name='HTML Code'] => code",
-  "r[style-name='HTML Keyboard'] => kbd",
-  "r[style-name='Plate Look'] =>",
-];
+const substituteReviewBindings = (
+  decoded: DecodedStoryResult,
+  review: VerifiedReviewBindings,
+  mainDocumentPart: string,
+  diagnostics: DocxDiagnostic[]
+): Readonly<{
+  endpoints: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>;
+  nodes: readonly Descendant[];
+}> => {
+  const starts = new Map<string, number>();
+  const ends = new Map<string, number>();
 
-const RUN_STYLE_FAMILIES = new Map(
-  ['HTML Code', 'HTML Code Keyboard', 'HTML Keyboard', 'Plate Look'].map(
-    (name) => [name.toUpperCase(), name]
-  )
-);
+  decoded.nodes.forEach((node, index) => {
+    const ids = decoded.bindingIdsByBlock.get(node);
 
-// Mammoth compares style names without case.
-const canonicalizeRunStyles = (styles: Document) => {
-  let renamed = false;
-
-  for (const style of documentElements(styles)) {
-    if (
-      style.localName !== 'style' ||
-      wordAttribute(style, 'type') !== 'character'
-    ) {
-      continue;
+    if (!ids) return;
+    for (const id of ids) {
+      if (!starts.has(id)) starts.set(id, index);
+      ends.set(id, index);
     }
-    const name = Array.from(style.children).find(
-      (child) => child.localName === 'name'
+  });
+
+  const ranges: Array<{ from: number; nodes: Value; to: number }> = [];
+
+  for (const [id, binding] of review.bindings) {
+    const from = starts.get(id);
+    const to = ends.get(id);
+
+    if (from !== undefined && to !== undefined && from <= to) {
+      ranges.push({ from, nodes: binding.nodes, to });
+    } else {
+      diagnostics.push(
+        reviewLoss(
+          `The DOCX conversion lost the place of review binding ${binding.name}, so its review facts are lost.`,
+          mainDocumentPart
+        )
+      );
+    }
+  }
+
+  const groups: Array<{ from: number; nodes: Descendant[]; to: number }> = [];
+
+  for (const range of ranges.toSorted((a, b) => a.from - b.from)) {
+    const last = groups.at(-1);
+
+    if (last && range.from <= last.to) {
+      last.nodes.push(...range.nodes);
+      last.to = Math.max(last.to, range.to);
+    } else {
+      groups.push({ ...range, nodes: [...range.nodes] });
+    }
+  }
+
+  const resultNodes: Descendant[] = [];
+  const blockIndexMap = new Map<number, number>();
+  const groupRecords: Array<{
+    from: number;
+    resultStart: number;
+    sourceLeaves: Array<{ path: Path; start: number; text: string }>;
+    sourceText: string;
+    targetLeaves: Array<{ path: Path; start: number; text: string }>;
+    targetText: string;
+    to: number;
+  }> = [];
+  let cursor = 0;
+
+  for (const group of groups) {
+    for (let i = cursor; i < group.from; i += 1) {
+      blockIndexMap.set(i, resultNodes.length);
+      resultNodes.push(decoded.nodes[i]);
+    }
+    const resultStart = resultNodes.length;
+    const rawSourceLeaves = collectTextLeavesWithPaths(
+      decoded.nodes.slice(group.from, group.to + 1)
+    ).map((entry) => ({
+      ...entry,
+      path: [entry.path[0] + group.from, ...entry.path.slice(1)],
+    }));
+    let sourceOffset = 0;
+    const sourceLeaves = rawSourceLeaves.map((entry) => {
+      const start = sourceOffset;
+
+      sourceOffset += entry.text.length;
+
+      return { ...entry, start };
+    });
+    const rawTargetLeaves = collectTextLeavesWithPaths(group.nodes).map(
+      (entry) => ({
+        ...entry,
+        path: [entry.path[0] + resultStart, ...entry.path.slice(1)],
+      })
     );
-    const value = name ? localAttributeNode(name, 'val') : undefined;
-    const family = value
-      ? RUN_STYLE_FAMILIES.get(value.value.toUpperCase().replace(/ \d+$/u, ''))
-      : undefined;
+    let targetOffset = 0;
+    const targetLeaves = rawTargetLeaves.map((entry) => {
+      const start = targetOffset;
 
-    if (value && family && family !== value.value) {
-      value.value = family;
-      renamed = true;
-    }
-  }
+      targetOffset += entry.text.length;
 
-  return renamed;
-};
-
-const importProjection = async (
-  target: DocxImportTarget<Value>,
-  arrayBuffer: ArrayBuffer,
-  codec: ReturnType<typeof createMarkerCodec>,
-  lists: ReadonlyMap<string, DocxListItem>,
-  formatting: ReturnType<typeof createWordFormatting>,
-  diagnostics: DocxDiagnostic[],
-  storesStyleMapRule: boolean,
-  signal?: AbortSignal
-) => {
-  throwIfDocxAborted(signal, target.dom.abortError);
-  // Mammoth's readOptions copies inherited keys over the caller's, so a
-  // polluted Object.prototype turns includeEmbeddedStyleMap back on.
-  if (storesStyleMapRule && 'includeEmbeddedStyleMap' in Object.prototype) {
-    return null;
-  }
-  const mammothResult = await target.toHtml(
-    { arrayBuffer, buffer: arrayBuffer as never },
-    { includeEmbeddedStyleMap: false, styleMap: DOCX_STYLE_MAP }
-  );
-
-  throwIfDocxAborted(signal, target.dom.abortError);
-
-  for (const message of mammothResult.messages) {
-    diagnostics.push({
-      code: 'converter-message',
-      message: message.message,
-      severity: 'warning',
+      return { ...entry, start };
     });
-  }
-  const mammothDocument = target.dom.parseHtml(
-    formatting.restoreHtml(mammothResult.value)
-  );
-  const bodyById = new Map<string, Value>();
 
-  applyParagraphMarkers(mammothDocument.body, codec, lists, target.dom);
-  // Mammoth wraps a list that skips a level in an item no paragraph stands
-  // behind; the nested items carry their own levels.
-  for (const item of lists.size > 0
-    ? Array.from(mammothDocument.body.querySelectorAll('li'))
-    : []) {
-    if (
-      !item.hasAttribute('data-editor-html-list-type') &&
-      item.children.length > 0 &&
-      Array.from(item.childNodes).every((child) =>
-        target.dom.isHtmlElement(child)
-          ? ['OL', 'UL'].includes(child.tagName)
-          : !child.textContent?.trim()
-      )
-    ) {
-      item.replaceWith(...Array.from(item.childNodes));
-    }
-  }
-
-  for (const image of Array.from(mammothDocument.querySelectorAll('img'))) {
-    image.remove();
-    diagnostics.push({
-      code: 'resource-omitted',
-      feature: 'image',
-      impact: 'lossy',
-      message: 'An embedded image was omitted during DOCX import.',
-      severity: 'warning',
+    groupRecords.push({
+      from: group.from,
+      resultStart,
+      sourceLeaves,
+      sourceText: sourceLeaves.map((l) => l.text).join(''),
+      targetLeaves,
+      targetText: targetLeaves.map((l) => l.text).join(''),
+      to: group.to,
     });
+    resultNodes.push(...group.nodes);
+    cursor = group.to + 1;
   }
-  const reportedNotes = (['endnote', 'footnote'] as const).filter((kind) =>
-    diagnostics.some(
-      (diagnostic) =>
-        diagnostic.code === 'unsupported-content' && diagnostic.feature === kind
-    )
-  );
+  for (let i = cursor; i < decoded.nodes.length; i += 1) {
+    blockIndexMap.set(i, resultNodes.length);
+    resultNodes.push(decoded.nodes[i]);
+  }
 
-  stripNoteMarkers(mammothDocument, reportedNotes);
-  const commentLosses: HtmlMappingLoss[] = [];
+  const pathEquals = (left: Path, right: Path) =>
+    left.length === right.length &&
+    left.every((value, index) => value === right[index]);
 
-  for (const dl of Array.from(mammothDocument.querySelectorAll('dl'))) {
-    const definitions = Array.from(dl.querySelectorAll('dt[id^="comment-"]'));
+  const remappedEndpoints = new Map<
+    string,
+    Readonly<{ end?: Point; start?: Point }>
+  >();
 
-    if (definitions.length === 0) continue;
-    for (const definition of definitions) {
-      const id = (definition.getAttribute('id') ?? '').slice('comment-'.length);
-      const description = definition.nextElementSibling;
+  for (const [id, endpoint] of decoded.endpoints) {
+    let startTargetLeafIndex: number | undefined;
+    let startAbsoluteOffset: number | undefined;
 
-      if (!(id && description?.matches('dd'))) continue;
-      const clone = description.cloneNode(true);
+    const remapPoint = (
+      pt: Point | undefined,
+      isEnd: boolean
+    ): Point | undefined => {
+      if (!pt || pt.path.length === 0) return pt;
+      const oldTop = pt.path[0];
+      const nextTop = blockIndexMap.get(oldTop);
 
-      if (!target.dom.isHtmlElement(clone)) continue;
-      clone.querySelectorAll('a[href^="#comment-ref-"]').forEach((node) => {
-        const previous = node.previousSibling;
+      if (nextTop !== undefined) {
+        return { offset: pt.offset, path: [nextTop, ...pt.path.slice(1)] };
+      }
 
-        if (
-          previous?.nodeType === target.dom.textNodeType &&
-          previous.textContent
-        ) {
-          previous.textContent = previous.textContent.trimEnd();
-        }
-        node.remove();
-      });
-      const wrapper = clone.ownerDocument.createElement('div');
-
-      wrapper.innerHTML = clone.innerHTML;
-      let losses: HtmlMappingLoss[] = [];
-      let unclaimed: string[] = [];
-      let nodes = target.decodeHtml(
-        wrapper,
-        (loss) => losses.push(loss),
-        (name) => unclaimed.push(name)
+      const group = groupRecords.find(
+        (candidate) => oldTop >= candidate.from && oldTop <= candidate.to
       );
 
-      if (!nodes?.every((node) => ElementApi.isElement(node))) {
-        const paragraph = clone.ownerDocument.createElement('p');
+      if (!group || group.sourceText !== group.targetText) return undefined;
+      const sourceLeaf = group.sourceLeaves.find((leaf) =>
+        pathEquals(leaf.path, pt.path)
+      );
 
-        paragraph.innerHTML = clone.innerHTML;
-        wrapper.replaceChildren(paragraph);
-        losses = [];
-        unclaimed = [];
-        nodes = target.decodeHtml(
-          wrapper,
-          (loss) => losses.push(loss),
-          (name) => unclaimed.push(name)
-        );
+      if (!sourceLeaf || group.targetLeaves.length === 0) return undefined;
+      const absoluteOffset = sourceLeaf.start + pt.offset;
+      const found =
+        isEnd &&
+        startTargetLeafIndex !== undefined &&
+        startAbsoluteOffset === absoluteOffset
+          ? startTargetLeafIndex
+          : group.targetLeaves.findIndex((leaf) =>
+              (isEnd ? endsInSpan : startsInSpan)(
+                leaf.start,
+                leaf.text.length,
+                absoluteOffset
+              )
+            );
+      const targetIndex =
+        found === -1 ? (isEnd ? 0 : group.targetLeaves.length - 1) : found;
+      const targetLeaf = group.targetLeaves[targetIndex];
+
+      if (!isEnd) {
+        startTargetLeafIndex = targetIndex;
+        startAbsoluteOffset = absoluteOffset;
       }
-      if (nodes?.every((node) => ElementApi.isElement(node))) {
-        bodyById.set(
-          id,
-          rootValue(
-            materializeEquations(nodes, codec.equation, {
-              block: false,
-              inline: false,
-            })
-          )
-        );
-        commentLosses.push(...losses);
-        for (const name of unclaimed) {
-          formatting.unclaimed(name, 'word/comments.xml');
-        }
-      }
-    }
-    dl.remove();
-  }
-  diagnostics.push(
-    ...mappingLossDiagnostics(commentLosses, 'word/comments.xml')
-  );
-  for (const reference of Array.from(
-    mammothDocument.querySelectorAll('a[id^="comment-ref-"]')
-  )) {
-    const parent = reference.closest('sup');
 
-    if (parent) parent.remove();
-    else reference.remove();
-  }
-  const cleanedHtml = cleanWordHtml(
-    mammothDocument.body.innerHTML,
-    '',
-    target.dom.parseHtml
-  );
-  const element = target.dom.parseHtml(cleanedHtml).body;
-  const losses: HtmlMappingLoss[] = [];
-  const nodes = target.decodeHtml(
-    element,
-    (loss) => losses.push(loss),
-    (name) => formatting.unclaimed(name, 'word/document.xml')
-  );
+      return {
+        offset: Math.max(
+          0,
+          Math.min(targetLeaf.text.length, absoluteOffset - targetLeaf.start)
+        ),
+        path: targetLeaf.path,
+      };
+    };
 
-  if (!nodes) throw new Error('DOCX HTML could not be decoded.');
-  diagnostics.push(
-    ...mappingLossDiagnostics(losses, 'word/document.xml'),
-    ...formatting.diagnostics()
-  );
+    const nextStart = remapPoint(endpoint.start, false);
+    const nextEnd = remapPoint(endpoint.end, true);
 
-  return {
-    bodyById,
-    nodes: materializeEquations(nodes, codec.equation, {
-      block: target.hasElement('equation'),
-      inline: target.hasElement('inlineEquation'),
-    }),
-  };
-};
-
-// Word writes its separator lines, and the continuation notice it leaves empty
-// by default, as notes that hold nothing a reader sees.
-const NOTE_SEPARATORS = new Set(['continuationSeparator', 'separator']);
-const VISIBLE_PARAGRAPH_PROPERTIES = new Set(['numPr', 'pBdr', 'shd']);
-const INVISIBLE_PARAGRAPH_MARKERS = new Set([
-  'bookmarkEnd',
-  'bookmarkStart',
-  'proofErr',
-]);
-
-const ON_VALUES = new Set(['1', 'on', 'true']);
-
-type ParagraphStyleDrawing = (id: string | undefined) => boolean;
-
-const drawsProperties = (properties: Element | undefined) =>
-  Array.from(properties?.children ?? []).some((property) =>
-    VISIBLE_PARAGRAPH_PROPERTIES.has(property.localName)
-  );
-
-const drawsParagraph = (
-  properties: Element | undefined,
-  mayDraw: ParagraphStyleDrawing
-) => {
-  const style = Array.from(properties?.children ?? []).find(
-    (property) => property.localName === 'pStyle'
-  );
-
-  return (
-    mayDraw(style ? (wordAttribute(style, 'val') ?? '') : undefined) ||
-    drawsProperties(properties)
-  );
-};
-
-const paragraphStyleDrawing = (
-  source: Document | undefined
-): ParagraphStyleDrawing => {
-  const styles = new Map<string, Element>();
-  let defaultId: string | undefined;
-
-  for (const element of source ? documentElements(source) : []) {
-    if (
-      element.localName === 'pPr' &&
-      element.parentElement?.localName === 'pPrDefault' &&
-      drawsProperties(element)
-    ) {
-      return () => true;
-    }
-    const id =
-      element.localName === 'style' && wordAttribute(element, 'styleId');
-
-    if (!id) continue;
-    styles.set(id, element);
-    if (
-      wordAttribute(element, 'type') === 'paragraph' &&
-      ON_VALUES.has(wordAttribute(element, 'default') ?? '')
-    ) {
-      defaultId = id;
-    }
-  }
-  const drawn = new Map<string, boolean>();
-  // A basedOn chain can be as long as the styles part, so it is walked in a
-  // loop.
-  const mayDraw = (id: string) => {
-    const chain = new Set<string>();
-    let current: string | undefined = id;
-    let draws = false;
-
-    while (current !== undefined && !chain.has(current)) {
-      const known = drawn.get(current);
-
-      if (known !== undefined) {
-        draws = known;
-        break;
-      }
-      const style = styles.get(current);
-
-      if (!style) {
-        draws = true;
-        break;
-      }
-      chain.add(current);
-      const children = Array.from(style.children);
-
-      if (
-        drawsProperties(children.find((child) => child.localName === 'pPr'))
-      ) {
-        draws = true;
-        break;
-      }
-      const basedOn = children.find((child) => child.localName === 'basedOn');
-
-      current = basedOn ? (wordAttribute(basedOn, 'val') ?? '') : undefined;
-    }
-    for (const link of chain) drawn.set(link, draws);
-
-    return draws;
-  };
-
-  return (id) =>
-    id === undefined
-      ? defaultId !== undefined && mayDraw(defaultId)
-      : mayDraw(id);
-};
-
-const isEmptyRun = (run: Element) =>
-  Array.from(run.children).every(
-    (child) =>
-      child.localName === 'rPr' ||
-      (child.localName === 't' && child.textContent === '')
-  );
-
-const isEmptyStory = (story: Element, mayDraw: ParagraphStyleDrawing) =>
-  Array.from(story.children).every((paragraph) => {
-    if (paragraph.localName !== 'p') return false;
-    const children = Array.from(paragraph.children);
-
-    return (
-      !drawsParagraph(
-        children.find((child) => child.localName === 'pPr'),
-        mayDraw
-      ) &&
-      children.every(
-        (child) =>
-          child.localName === 'pPr' ||
-          INVISIBLE_PARAGRAPH_MARKERS.has(child.localName) ||
-          (child.localName === 'r' && isEmptyRun(child))
-      )
-    );
-  });
-
-const holdsNotes = (part: Document, mayDraw: ParagraphStyleDrawing) =>
-  documentElements(part).some((element) => {
-    if (element.localName !== 'footnote' && element.localName !== 'endnote') {
-      return false;
-    }
-    const type = wordAttribute(element, 'type');
-
-    if (type && NOTE_SEPARATORS.has(type)) return false;
-
-    return type !== 'continuationNotice' || !isEmptyStory(element, mayDraw);
-  });
-
-const unsupportedPackageDiagnostics = (
-  pkg: BoundedDocxPackage,
-  dom: DocxDomRealm,
-  parts: DocxParts
-): readonly DocxDiagnostic[] => {
-  const diagnostics: DocxDiagnostic[] = pkg.xmlInventory.map(
-    ({ action, feature, location, lossy }) => ({
-      action,
-      code: 'unsupported-content' as const,
-      feature,
-      impact: lossy ? 'lossy' : 'lossless',
-      message: `DOCX ${feature} content was ${action}.`,
-      part: location.part,
-      severity: 'warning' as const,
-      sourceLocation: location,
-    })
-  );
-  const families = [
-    ['word/header', 'header'],
-    ['word/footer', 'footer'],
-    ['word/footnotes.xml', 'footnote'],
-    ['word/endnotes.xml', 'endnote'],
-  ] as const;
-  const mayDraw = paragraphStyleDrawing(parts.styles);
-
-  for (const [prefix, feature] of families) {
-    const notes = feature === 'footnote' || feature === 'endnote';
-    const part = [...pkg.entries.keys()].find((name) => {
-      if (!name.startsWith(prefix)) return false;
-      if (!pkg.xmlRoots.has(name)) return true;
-      const story = parsedPart(dom, pkg.entries, name);
-
-      if (!story) return true;
-
-      return notes
-        ? holdsNotes(story, mayDraw)
-        : !isEmptyStory(story.documentElement, mayDraw);
-    });
-
-    if (!part) continue;
-    diagnostics.push({
-      action: 'dropped',
-      code: 'unsupported-content',
-      feature,
-      impact: 'lossy',
-      message: `DOCX ${feature} content is not mapped into the main document.`,
-      part,
-      severity: 'warning',
-      ...(pkg.xmlRoots.get(part)
-        ? { sourceLocation: pkg.xmlRoots.get(part) }
-        : {}),
+    remappedEndpoints.set(id, {
+      ...(nextEnd ? { end: nextEnd } : {}),
+      ...(nextStart ? { start: nextStart } : {}),
     });
   }
 
-  return diagnostics;
+  return { endpoints: remappedEndpoints, nodes: resultNodes };
 };
 
 const failed = (
@@ -2312,9 +2036,16 @@ const failed = (
     ok: false,
   });
 
+/**
+ * Vision law (`docs/vision/plate.md`): dropped properties warn under every
+ * policy; exclusive-mark schema fitting (`resolve-exclusive-property`) drops a
+ * property, so it warns without failing strict import.
+ */
 const isVisibleLoss = (diagnostic: DocxDiagnostic) =>
   diagnostic.code === 'lossy-content' ||
-  (diagnostic.code === 'schema-repair' && diagnostic.impact === 'lossy') ||
+  (diagnostic.code === 'schema-repair' &&
+    diagnostic.impact === 'lossy' &&
+    diagnostic.repair !== 'resolve-exclusive-property') ||
   (diagnostic.code === 'resource-omitted' && diagnostic.impact === 'lossy') ||
   (diagnostic.code === 'unsupported-content' && diagnostic.impact === 'lossy');
 
@@ -2351,185 +2082,329 @@ const failureFromDiagnostics = (
   ]);
 };
 
-const decodeFailure = (): DocxErrorDiagnostic =>
+const decodeFailure = (part: string): DocxErrorDiagnostic =>
   Object.freeze({
     code: 'decode-failed',
     message:
       'DOCX content could not be decoded by the installed editor schema.',
-    part: 'word/document.xml',
+    part,
     severity: 'error',
   });
 
-const STYLE_MAP_PART = 'mammoth/style-map';
+const rootValue = (
+  nodes: readonly Descendant[],
+  defaultBlockType: string
+): Value =>
+  (nodes.length > 0
+    ? nodes
+    : [{ children: [{ text: '' }], type: defaultBlockType }]) as Value;
 
-const importBoundedDocx = async <V extends Value>(
+const importBoundedDocx = <V extends Value>(
   target: DocxImportTarget<V>,
   pkg: BoundedDocxPackage,
   limits: DocxImportLimits,
   lossPolicy: 'allow' | 'reject',
   signal?: AbortSignal
-): Promise<DocxImportOutcome<false, V>> => {
-  const source = pkg.entries.get('word/document.xml');
+): DocxImportOutcome<false, V> => {
+  const parts = resolveDocxPackageParts(pkg.entries, pkg.mainDocumentPart);
+  const { mainDocumentPart } = parts;
 
-  if (!source) {
-    return failed({
-      code: 'invalid-package',
-      message: 'DOCX is missing its main document part.',
-      part: 'word/document.xml',
-      severity: 'error',
-    });
-  }
-  const documentXml = target.dom.decodeUtf8(source);
-  const codec = createMarkerCodec(documentXml, target.markerNonce);
-  const document = target.dom.parseXml(documentXml, 'word/document.xml');
-  const parts: DocxParts = {
-    numbering: parsedPart(target.dom, pkg.entries, 'word/numbering.xml'),
-    styles: parsedPart(target.dom, pkg.entries, 'word/styles.xml'),
-  };
-  const diagnostics: DocxDiagnostic[] = [
-    ...unsupportedPackageDiagnostics(pkg, target.dom, parts),
-  ];
-  const rewritten = new Map<string, string>();
-  const styleMap = pkg.entries.get(STYLE_MAP_PART);
-  const storesStyleMapRule =
-    styleMap !== undefined &&
-    target.dom
-      .decodeUtf8(styleMap)
-      .split('\n')
-      .some((line) => {
-        const rule = line.trim();
-
-        return rule !== '' && !rule.startsWith('#');
-      });
-
-  if (storesStyleMapRule) {
-    diagnostics.push(
+  if (!pkg.entries.has(mainDocumentPart)) {
+    return failed(
       Object.freeze({
-        code: 'property-dropped',
-        count: 1,
-        feature: 'style-map',
-        impact: 'lossy',
-        message: 'DOCX import ignored the style map stored in the file.',
-        part: STYLE_MAP_PART,
-        severity: 'warning',
+        code: 'invalid-package',
+        message: `DOCX is missing ${mainDocumentPart}.`,
+        part: mainDocumentPart,
+        severity: 'error',
       })
     );
   }
-  const commentsSource = pkg.entries.get('word/comments.xml');
-  const review = instrumentReviewBindings(
-    target.dom,
-    pkg.entries,
-    document,
-    documentXml,
-    codec,
-    diagnostics
-  );
 
-  instrumentWordMath(
-    document,
-    codec.equation,
-    diagnostics,
-    'word/document.xml'
-  );
-  const commentsXml = commentsSource && target.dom.decodeUtf8(commentsSource);
-  const commentsDocument =
-    commentsXml === undefined
-      ? undefined
-      : target.dom.parseXml(commentsXml, 'word/comments.xml');
+  const mainDoc = parseOptionalXml(pkg.entries, mainDocumentPart);
 
-  if (commentsDocument) {
-    instrumentWordMath(
-      commentsDocument,
-      codec.equation,
-      diagnostics,
-      'word/comments.xml'
-    );
-  }
-  const revisions = collectDocxRevisions(document, limits, diagnostics);
-  const comments = commentMetadata(target.dom, pkg.entries, limits);
-  const lists = instrumentNumbering(document, documentXml, codec, pkg.entries);
-  const formatting = createWordFormatting({
-    entries: pkg.entries,
-    styles: parts.styles,
-  });
-  const formattingOptions = {
-    align: (paragraph: Element, value: string) =>
-      insertParagraphMarker(paragraph, codec.marker('align', value).token),
-    isNumbered: (paragraph: Element) =>
-      codec.listMarkers(paragraph.textContent ?? '').length > 0,
-  };
-
-  instrumentPropertyRevisions(document, codec, diagnostics);
-  instrumentContentRevisions(document, codec, diagnostics);
-  // After the revisions pass, deleted text is the w:t Mammoth draws.
-  formatting.instrument(document, 'word/document.xml', formattingOptions);
-  if (commentsDocument) {
-    formatting.instrument(
-      commentsDocument,
-      'word/comments.xml',
-      formattingOptions
-    );
-    rewritten.set(
-      'word/comments.xml',
-      target.dom.serializeXml(commentsDocument)
-    );
-  }
-  instrumentComments(document, codec);
-  throwIfDocxAborted(signal, target.dom.abortError);
-  rewritten.set('word/document.xml', target.dom.serializeXml(document));
-  if (parts.styles && canonicalizeRunStyles(parts.styles)) {
-    rewritten.set('word/styles.xml', target.dom.serializeXml(parts.styles));
-  }
-  const normalized = await pkg.toArrayBuffer(rewritten);
-  throwIfDocxAborted(signal, target.dom.abortError);
-  let projection: Awaited<ReturnType<typeof importProjection>>;
-
-  try {
-    projection = await importProjection(
-      target,
-      normalized,
-      codec,
-      lists,
-      formatting,
-      diagnostics,
-      storesStyleMapRule,
-      signal
-    );
-  } catch {
-    throwIfDocxAborted(signal, target.dom.abortError);
-
-    return failed(decodeFailure(), diagnostics);
-  }
-  if (!projection) {
+  if (!mainDoc) {
     return failed(
       Object.freeze({
-        code: 'decode-failed',
-        message:
-          'DOCX import refused the file, because a change to Object.prototype would make Mammoth apply the style map stored in it.',
-        part: STYLE_MAP_PART,
+        code: 'invalid-package',
+        message: `DOCX contains malformed XML in ${mainDocumentPart}.`,
+        part: mainDocumentPart,
         severity: 'error',
-      }),
-      diagnostics
+      })
     );
   }
-  const revisionIds = new Set(revisions.map(({ id }) => id));
-  const proposedWithMarkers = projectNodes(
-    projection.nodes,
-    revisionIds,
-    codec
+  const body = xmlFindChild(mainDoc.root, 'body');
+
+  if (!body) {
+    return failed(
+      Object.freeze({
+        code: 'invalid-package',
+        message: `DOCX ${mainDocumentPart} is missing a body element.`,
+        part: mainDocumentPart,
+        severity: 'error',
+      })
+    );
+  }
+
+  const stylesDoc = parseOptionalXml(pkg.entries, parts.stylesPart);
+  const numberingDoc = parseOptionalXml(pkg.entries, parts.numberingPart);
+  const styleIndex = createWordStyleIndex(stylesDoc);
+  const diagnostics: DocxDiagnostic[] = [];
+
+  // Inventory diagnostics from bounded XML inspection (`altChunk`, `fldSimple`, `customXml`, etc.).
+  for (const entry of pkg.xmlInventory) {
+    diagnostics.push(
+      Object.freeze({
+        action: entry.action,
+        code: 'unsupported-content' as const,
+        feature: entry.feature,
+        impact: entry.lossy ? ('lossy' as const) : ('lossless' as const),
+        message: `DOCX ${entry.feature} content was ${entry.action}.`,
+        part: entry.location.part,
+        severity: 'warning' as const,
+        sourceLocation: entry.location,
+      })
+    );
+  }
+
+  // OPC relationship-resolved header, footer, footnote, and endnote checks.
+  const inspectStoryParts = (
+    partNames: readonly string[],
+    feature: 'footer' | 'header'
+  ) => {
+    const nonEmpty = partNames.find((name) => {
+      if (!pkg.xmlRoots.has(name)) return true;
+      const doc = parseOptionalXml(pkg.entries, name);
+
+      if (!doc) return true;
+
+      return !isEmptyXmlStory(doc.root, styleIndex.mayParagraphDraw);
+    });
+
+    if (!nonEmpty) return;
+    diagnostics.push({
+      action: 'dropped',
+      code: 'unsupported-content',
+      feature,
+      impact: 'lossy',
+      message: `DOCX ${feature} content is not mapped into the main document.`,
+      part: nonEmpty,
+      severity: 'warning',
+      ...(pkg.xmlRoots.get(nonEmpty)
+        ? { sourceLocation: pkg.xmlRoots.get(nonEmpty) }
+        : {}),
+    });
+  };
+
+  inspectStoryParts(parts.headerParts, 'header');
+  inspectStoryParts(parts.footerParts, 'footer');
+
+  const footnotesDoc = parseOptionalXml(pkg.entries, parts.footnotesPart);
+  const footnoteNotes =
+    footnotesDoc && target.hasFootnotes
+      ? findXmlNoteElements(footnotesDoc, 'footnote')
+      : [];
+  const footnoteIdSet =
+    footnoteNotes.length > 0
+      ? new Set(footnoteNotes.map((n) => n.id))
+      : undefined;
+
+  if (
+    parts.footnotesPart &&
+    !target.hasFootnotes &&
+    (!footnotesDoc ||
+      xmlPartHoldsNotes(footnotesDoc, styleIndex.mayParagraphDraw))
+  ) {
+    diagnostics.push({
+      action: 'dropped',
+      code: 'unsupported-content',
+      feature: 'footnote',
+      impact: 'lossy',
+      message: 'DOCX footnote content is not mapped into the main document.',
+      part: parts.footnotesPart,
+      severity: 'warning',
+      ...(pkg.xmlRoots.get(parts.footnotesPart)
+        ? { sourceLocation: pkg.xmlRoots.get(parts.footnotesPart) }
+        : {}),
+    });
+  }
+
+  const endnotesDoc = parseOptionalXml(pkg.entries, parts.endnotesPart);
+
+  if (
+    parts.endnotesPart &&
+    (!endnotesDoc ||
+      xmlPartHoldsNotes(endnotesDoc, styleIndex.mayParagraphDraw))
+  ) {
+    diagnostics.push({
+      action: 'dropped',
+      code: 'unsupported-content',
+      feature: 'endnote',
+      impact: 'lossy',
+      message: 'DOCX endnote content is not mapped into the main document.',
+      part: parts.endnotesPart,
+      severity: 'warning',
+      ...(pkg.xmlRoots.get(parts.endnotesPart)
+        ? { sourceLocation: pkg.xmlRoots.get(parts.endnotesPart) }
+        : {}),
+    });
+  }
+
+  throwIfDocxAborted(signal, target.abortError);
+
+  const review = verifyReviewBindings(
+    pkg.entries,
+    mainDocumentPart,
+    mainDoc,
+    numberingDoc,
+    stylesDoc,
+    parts.customXmlParts,
+    diagnostics
   );
-  const proposedStripped = stripCommentMarkers(
-    withoutBindingMarkers(proposedWithMarkers, codec),
-    codec
+  const comments = readCommentRecords(
+    pkg.entries,
+    parts.commentsPart,
+    parts.commentsExtendedPart,
+    parts.commentsIdsPart,
+    limits
   );
+
+  const mainNumbering = readDocxNumbering(mainDoc, {
+    numbering: numberingDoc,
+    styles: stylesDoc,
+  });
+  const mainHyperlinks = readPartHyperlinks(pkg.entries, mainDocumentPart);
+  const mainStory = readWordStory(body, {
+    ...(review ? { bindingBookmarks: review.bindingBookmarks } : {}),
+    ...(footnoteIdSet ? { footnoteIds: footnoteIdSet } : {}),
+    hyperlinks: mainHyperlinks,
+    limits,
+    numbering: mainNumbering,
+    part: mainDocumentPart,
+    rootDocument: mainDoc.root,
+    styles: styleIndex,
+  });
+
+  diagnostics.push(...mainStory.diagnostics);
+
+  const mainLimitError = mainStory.diagnostics.find(
+    (diagnostic): diagnostic is DocxErrorDiagnostic =>
+      diagnostic.severity === 'error'
+  );
+
+  if (mainLimitError) {
+    return failed(
+      mainLimitError,
+      diagnostics.filter((diagnostic) => diagnostic !== mainLimitError)
+    );
+  }
+
+  const droppedMain = new Map<string, { count: number; message: string }>();
+
+  for (const [feature, count] of mainStory.droppedProperties) {
+    droppedMain.set(feature, {
+      count,
+      message: `DOCX ${feature} formatting was omitted.`,
+    });
+  }
+
+  const revisionIds = new Set(mainStory.revisions.map((r) => r.id));
+  const decodedProposed = target.decodeStory(mainStory.blocks, {
+    diagnostics,
+    droppedProperties: droppedMain,
+    mode: 'proposed',
+    part: mainDocumentPart,
+    revisions: mainStory.revisions,
+    selectedRevisionIds: revisionIds,
+  });
+
+  // Append decoded footnote definitions referenced by the main document when footnote plugins are installed.
+  const footnoteDefNodes: Descendant[] = [];
+
+  if (
+    target.hasFootnotes &&
+    parts.footnotesPart &&
+    footnotesDoc &&
+    mainStory.referencedFootnotes.size > 0
+  ) {
+    const footnoteHyperlinks = readPartHyperlinks(
+      pkg.entries,
+      parts.footnotesPart
+    );
+    const footnoteNumbering = readDocxNumbering(footnotesDoc, {
+      numbering: numberingDoc,
+      styles: stylesDoc,
+    });
+
+    for (const note of footnoteNotes) {
+      if (!mainStory.referencedFootnotes.has(note.id)) continue;
+      const noteStory = readWordStory(note.element, {
+        hyperlinks: footnoteHyperlinks,
+        limits,
+        numbering: footnoteNumbering,
+        part: parts.footnotesPart,
+        styles: styleIndex,
+      });
+
+      diagnostics.push(...noteStory.diagnostics);
+      const noteDropped = new Map<string, { count: number; message: string }>();
+
+      for (const [feature, count] of noteStory.droppedProperties) {
+        noteDropped.set(feature, {
+          count,
+          message: `DOCX ${feature} formatting was omitted.`,
+        });
+      }
+      const noteDecoded = target.decodeStory(noteStory.blocks, {
+        diagnostics,
+        droppedProperties: noteDropped,
+        mode: 'proposed',
+        part: parts.footnotesPart,
+        revisions: noteStory.revisions,
+        selectedRevisionIds: new Set(noteStory.revisions.map((r) => r.id)),
+      });
+
+      for (const [feature, { count, message }] of noteDropped) {
+        diagnostics.push(
+          docxPropertyDropped({
+            count,
+            feature,
+            message,
+            part: parts.footnotesPart,
+          })
+        );
+      }
+
+      footnoteDefNodes.push({
+        children: rootValue(noteDecoded.nodes, target.defaultBlockType),
+        ref: note.id,
+        type: 'footnoteDefinition',
+      });
+    }
+  }
+
+  for (const [feature, { count, message }] of droppedMain) {
+    diagnostics.push(
+      docxPropertyDropped({
+        count,
+        feature,
+        message,
+        part: mainDocumentPart,
+      })
+    );
+  }
+
+  const proposedNodes: readonly Descendant[] = [
+    ...decodedProposed.nodes,
+    ...footnoteDefNodes,
+  ];
   let proposed: EditorDocumentValue<V>;
   let repairs: readonly DocxSchemaRepairDiagnostic[];
   let resultCommentRanges: ReadonlyMap<string, Range>;
 
   try {
     const fittedProposed = target.fitReportedDocument(
-      { children: rootValue(proposedStripped.nodes) },
-      proposedStripped.endpoints
+      { children: rootValue(proposedNodes, target.defaultBlockType) },
+      decodedProposed.endpoints
     );
 
     ({
@@ -2538,50 +2413,64 @@ const importBoundedDocx = async <V extends Value>(
       repairs,
     } = fittedProposed);
   } catch {
-    return failed(decodeFailure(), diagnostics);
+    return failed(decodeFailure(mainDocumentPart), diagnostics);
   }
+
   let resultDocument = proposed;
 
-  if (revisions.length > 0 || review) {
-    const reviewedWithMarkers = reviewNodes(projection.nodes, revisions, codec);
-    const reviewed = stripCommentMarkers(
-      withoutBindingMarkers(reviewedWithMarkers, codec),
-      codec
-    );
+  if (mainStory.revisions.length > 0 || review) {
+    const reviewDropped = new Map<string, { count: number; message: string }>();
+    const decodedReview = target.decodeStory(mainStory.blocks, {
+      diagnostics: [],
+      droppedProperties: reviewDropped,
+      mode: 'review',
+      part: mainDocumentPart,
+      revisions: mainStory.revisions,
+      selectedRevisionIds: revisionIds,
+    });
+    const reviewNodesAll: readonly Descendant[] = [
+      ...decodedReview.nodes,
+      ...footnoteDefNodes,
+    ];
 
     try {
       const native = target.fitReportedDocument(
-        { children: rootValue(reviewed.nodes) },
-        reviewed.endpoints
+        { children: rootValue(reviewNodesAll, target.defaultBlockType) },
+        decodedReview.endpoints
       );
       const nativeRepaired = target.repairDocument(
         native.document,
         native.commentRanges
       );
 
-      // A schema without review marks would keep deleted runs as live text.
       if (!target.decidesTo(nativeRepaired.document, proposed)) {
         throw new Error('Tracked revisions do not decide to the document.');
       }
       resultDocument = nativeRepaired.document;
       resultCommentRanges = nativeRepaired.commentRanges;
       ({ repairs } = native);
+
       if (
         review &&
         (review.bindings.size > 0 || review.records !== undefined)
       ) {
-        const restored = stripCommentMarkers(
-          substituteBindings(reviewedWithMarkers, review, codec, diagnostics),
-          codec
+        const substituted = substituteReviewBindings(
+          decodedReview,
+          review,
+          mainDocumentPart,
+          diagnostics
         );
         const fitted = target.fitReportedDocument(
           {
-            children: rootValue(restored.nodes),
+            children: rootValue(
+              [...substituted.nodes, ...footnoteDefNodes],
+              target.defaultBlockType
+            ),
             ...(review.records === undefined
               ? {}
               : { records: review.records }),
           },
-          restored.endpoints
+          substituted.endpoints
         );
         const restoredRepaired = target.repairDocument(
           fitted.document,
@@ -2593,16 +2482,17 @@ const importBoundedDocx = async <V extends Value>(
         ({ repairs } = fitted);
       }
     } catch {
-      diagnostics.push({
-        code: 'lossy-content',
-        feature: 'tracked-revision',
-        impact: 'lossy',
-        message: 'Tracked revisions were flattened into the proposed document.',
-        part: 'word/document.xml',
-        severity: 'warning',
-      });
+      diagnostics.push(
+        docxLossyContent({
+          feature: 'tracked-revision',
+          message:
+            'Tracked revisions were flattened into the proposed document.',
+          part: mainDocumentPart,
+        })
+      );
     }
   }
+
   const reportedRepairs = new Set<string>();
 
   for (const repair of repairs) {
@@ -2617,40 +2507,111 @@ const importBoundedDocx = async <V extends Value>(
     reportedRepairs.add(key);
     diagnostics.push(repair);
   }
-  const importedComments = [...comments.values()].map((metadata) => {
-    const range = resultCommentRanges.get(metadata.id);
-    const commentTarget: Readonly<{ range: Range }> | null =
-      range && PointApi.compare(range.anchor, range.focus) < 0
-        ? { range }
-        : null;
-    if (!commentTarget) {
-      diagnostics.push({
-        code: 'lossy-content',
-        feature: 'comment-range',
-        impact: 'lossy',
-        message: `Comment ${metadata.id} has no complete imported range.`,
-        part: 'word/document.xml',
-        severity: 'warning',
-        sourceId: metadata.id,
+
+  // Decode comment bodies directly from word/comments.xml via the same story reader.
+  const commentBodyById = new Map<string, Value>();
+
+  if (parts.commentsPart && comments.elementsById.size > 0) {
+    const commentsDoc = parseOptionalXml(pkg.entries, parts.commentsPart);
+    const commentHyperlinks = readPartHyperlinks(
+      pkg.entries,
+      parts.commentsPart
+    );
+    const commentNumbering = commentsDoc
+      ? readDocxNumbering(commentsDoc, {
+          numbering: numberingDoc,
+          styles: stylesDoc,
+        })
+      : new Map();
+    const droppedComments = new Map<
+      string,
+      { count: number; message: string }
+    >();
+
+    for (const [id, commentEl] of comments.elementsById) {
+      const commentStory = readWordStory(commentEl, {
+        hyperlinks: commentHyperlinks,
+        limits,
+        numbering: commentNumbering,
+        part: parts.commentsPart,
+        styles: styleIndex,
       });
+
+      diagnostics.push(...commentStory.diagnostics);
+      for (const [feature, count] of commentStory.droppedProperties) {
+        const existing = droppedComments.get(feature);
+
+        droppedComments.set(feature, {
+          count: (existing?.count ?? 0) + count,
+          message:
+            existing?.message ?? `DOCX ${feature} formatting was omitted.`,
+        });
+      }
+      const commentDecoded = target.decodeStory(commentStory.blocks, {
+        diagnostics,
+        droppedProperties: droppedComments,
+        mode: 'proposed',
+        part: parts.commentsPart,
+        revisions: commentStory.revisions,
+        selectedRevisionIds: new Set(commentStory.revisions.map((r) => r.id)),
+      });
+      const fittedComment = target.fitDocument({
+        children: rootValue(commentDecoded.nodes, target.defaultBlockType),
+      });
+
+      commentBodyById.set(id, fittedComment.children);
     }
 
-    return Object.freeze({
-      ...metadata,
-      body: projection.bodyById.get(metadata.id) ?? [
-        { children: [{ text: '' }], type: 'paragraph' },
-      ],
-      target: commentTarget,
-    });
-  });
+    for (const [feature, { count, message }] of droppedComments) {
+      diagnostics.push(
+        docxPropertyDropped({
+          count,
+          feature,
+          message,
+          part: parts.commentsPart,
+        })
+      );
+    }
+  }
 
-  throwIfDocxAborted(signal, target.dom.abortError);
+  const importedComments = [...comments.metadataById.values()].map(
+    (metadata) => {
+      const range = resultCommentRanges.get(metadata.id);
+      const commentTarget: Readonly<{ range: Range }> | null =
+        range && PointApi.compare(range.anchor, range.focus) < 0
+          ? { range }
+          : null;
+
+      if (!commentTarget) {
+        diagnostics.push(
+          docxLossyContent({
+            feature: 'comment-range',
+            message: `Comment ${metadata.id} has no complete imported range.`,
+            part: mainDocumentPart,
+            sourceId: metadata.id,
+          })
+        );
+      }
+
+      return Object.freeze({
+        ...metadata,
+        body:
+          commentBodyById.get(metadata.id) ??
+          ([
+            { children: [{ text: '' }], type: target.defaultBlockType },
+          ] as Value),
+        target: commentTarget,
+      });
+    }
+  );
+
+  throwIfDocxAborted(signal, target.abortError);
   try {
     target.assertDocument(resultDocument);
   } catch {
-    return failed(decodeFailure(), diagnostics);
+    return failed(decodeFailure(mainDocumentPart), diagnostics);
   }
-  throwIfDocxAborted(signal, target.dom.abortError);
+  throwIfDocxAborted(signal, target.abortError);
   const policyDiagnostics = applyLossPolicy(diagnostics, lossPolicy);
   const policyFailure = failureFromDiagnostics(policyDiagnostics);
 
@@ -2692,11 +2653,11 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
       source,
       options.limits,
       options.signal,
-      target.dom.abortError
+      target.abortError
     );
 
-    throwIfDocxAborted(options.signal, target.dom.abortError);
-    const result = await importBoundedDocx(
+    throwIfDocxAborted(options.signal, target.abortError);
+    const result = importBoundedDocx(
       target,
       pkg,
       options.limits,
@@ -2704,7 +2665,7 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
       options.signal
     );
 
-    throwIfDocxAborted(options.signal, target.dom.abortError);
+    throwIfDocxAborted(options.signal, target.abortError);
     if (!result.ok || !options.retainSource) {
       return result;
     }
@@ -2715,7 +2676,7 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
       schema: target.schemaIdentity,
     });
 
-    throwIfDocxAborted(options.signal, target.dom.abortError);
+    throwIfDocxAborted(options.signal, target.abortError);
 
     return Object.freeze({
       ...result,
@@ -2728,7 +2689,7 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
       source: retained.source,
     });
   } catch (error) {
-    throwIfDocxAborted(options.signal, target.dom.abortError);
+    throwIfDocxAborted(options.signal, target.abortError);
     if (error instanceof DocxPackageError) {
       return failed(error.diagnostic);
     }
@@ -2764,12 +2725,11 @@ export function importDocx<const TRetainSource extends boolean = false>(
   ) {
     throw new TypeError('retainSource must be a boolean.');
   }
-  const dom = captureDocxDomRealm();
   const limits = resolveDocxImportLimits(options.limits);
   const lossPolicy = options.lossPolicy ?? 'reject';
   const retainSource = (options.retainSource ?? false) as TRetainSource;
   const plugins = Object.freeze([...options.plugins]);
-  const target = compileDocxImportTarget<Value>(plugins, options.schema, dom);
+  const target = compileDocxImportTarget<Value>(plugins, options.schema);
   const capturedSource =
     source instanceof ArrayBuffer
       ? source.slice(0)

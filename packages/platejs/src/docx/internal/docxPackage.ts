@@ -9,7 +9,6 @@ import { SaxesParser } from 'saxes';
 
 import { throwIfDocxAborted } from './abort';
 import { readRelationships } from './packageParts';
-import { CONTENT_REVISIONS } from './reviewPart';
 import {
   createDocxMarkupInspector,
   type DocxSourceViolation,
@@ -162,41 +161,8 @@ const MAIN_DOCUMENT_DISPOSITIONS = new Map<string, DocxXmlDisposition>([
 ]);
 const MARKUP_COMPATIBILITY_NAMESPACE =
   'http://schemas.openxmlformats.org/markup-compatibility/2006';
-const VML_NAMESPACE = 'urn:schemas-microsoft-com:vml';
-export const MAMMOTH_VML_ELEMENTS = new Set([
-  'group',
-  'rect',
-  'roundrect',
-  'shape',
-  'textbox',
-]);
-// The import unwraps tracked insertions, deletions and moves before Mammoth
-// reads the body.
-export const MAMMOTH_WORD_CONTAINERS = new Set([
-  ...CONTENT_REVISIONS,
-  'body',
-  'customXml',
-  'document',
-  'hyperlink',
-  'object',
-  'p',
-  'pict',
-  'r',
-  'sdt',
-  'sdtContent',
-  'smartTag',
-  'tbl',
-  'tc',
-  'tr',
-  'txbxContent',
-]);
 const TEXT_BOX_KEPT: DocxXmlDisposition = Object.freeze({
   action: 'unwrapped',
-  feature: 'text-box',
-  lossy: true,
-});
-const TEXT_BOX_DROPPED: DocxXmlDisposition = Object.freeze({
-  action: 'dropped',
   feature: 'text-box',
   lossy: true,
 });
@@ -219,35 +185,6 @@ const isFrame = (
   frame !== undefined &&
   frame.local === local &&
   (uri === WORD_NAMESPACE ? isWordNamespace(frame.uri) : frame.uri === uri);
-
-const isMammothVml = (frame: DocxXmlFrame) =>
-  frame.uri === VML_NAMESPACE && MAMMOTH_VML_ELEMENTS.has(frame.local);
-
-// Mammoth reads a text box only through VML elements it handles, up to a
-// w:pict or w:object. It skips the whole subtree of an element it does not
-// read, such as w:fldSimple or mc:Choice, reads mc:Fallback instead of
-// mc:Choice, and reads only images under DrawingML wp:anchor and wp:inline.
-const textBoxDisposition = (frames: readonly DocxXmlFrame[]) => {
-  const host = frames.findLastIndex(
-    (frame) =>
-      isFrame(frame, WORD_NAMESPACE, 'pict') ||
-      isFrame(frame, WORD_NAMESPACE, 'object')
-  );
-
-  return host !== -1 &&
-    host < frames.length - 1 &&
-    frames.every((frame, index) =>
-      index > host
-        ? isMammothVml(frame)
-        : isMammothVml(frame) ||
-          (isWordNamespace(frame.uri) &&
-            MAMMOTH_WORD_CONTAINERS.has(frame.local)) ||
-          isFrame(frame, MARKUP_COMPATIBILITY_NAMESPACE, 'AlternateContent') ||
-          isFrame(frame, MARKUP_COMPATIBILITY_NAMESPACE, 'Fallback')
-    )
-    ? TEXT_BOX_KEPT
-    : TEXT_BOX_DROPPED;
-};
 
 // mc:Choice and mc:Fallback are alternatives for the same content, so a Word
 // text box and its VML fallback are one box.
@@ -348,7 +285,7 @@ const inspectXml = (
     const disposition =
       mainDocument && isWordNamespace(tag.uri)
         ? tag.local === 'txbxContent'
-          ? textBoxDisposition(frames)
+          ? TEXT_BOX_KEPT
           : MAIN_DOCUMENT_DISPOSITIONS.get(tag.local)
         : undefined;
 

@@ -583,7 +583,6 @@
     "katex": "0.16.22",
     "linkedom": "0.18.13",
     "lowlight": "^3.3.0",
-    "mammoth": "^1.13.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "remark-cjk-friendly": "2.3.4",
@@ -608,7 +607,6 @@
     "jszip": "^3.10.1",
     "katex": "0.16.22",
     "linkedom": "^0.18.13",
-    "mammoth": "^1.13.0",
     "react": ">=19.2.0",
     "react-dom": ">=19.2.0",
     "remark-parse": "^11.0.0",
@@ -642,9 +640,6 @@
       "optional": true
     },
     "linkedom": {
-      "optional": true
-    },
-    "mammoth": {
       "optional": true
     },
     "react": {
