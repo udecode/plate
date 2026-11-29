@@ -626,10 +626,19 @@ const createFromMarkdown = () => {
 
 const createSourceIndex = (source: string) => {
   const lineStarts = [0];
+  const lineEnds: number[] = [];
 
   for (let index = 0; index < source.length; index++) {
-    if (source[index] === '\n') lineStarts.push(index + 1);
+    if (source[index] === '\r') {
+      lineEnds.push(index);
+      if (source[index + 1] === '\n') index += 1;
+      lineStarts.push(index + 1);
+    } else if (source[index] === '\n') {
+      lineEnds.push(index);
+      lineStarts.push(index + 1);
+    }
   }
+  lineEnds.push(source.length);
 
   const lineOf = (offset: number) => {
     let low = 0;
@@ -646,11 +655,7 @@ const createSourceIndex = (source: string) => {
   };
 
   return {
-    lineEnd: (line: number) => {
-      const next = lineStarts[line];
-
-      return next === undefined ? source.length : next - 1;
-    },
+    lineEnd: (line: number) => lineEnds[line - 1] ?? source.length,
     lineStart: (line: number) => lineStarts[line - 1] ?? source.length,
     pointAt: (offset: number): Point => {
       const line = lineOf(offset);
@@ -774,8 +779,8 @@ const rereadLegacyIndentation = (
 const isWhitespaceText = (node: AnyNode) =>
   node.type === 'text' && (node.value ?? '').trim() === '';
 
-const LEADING_LINE_ENDING = /^[ \t]*\r?\n/;
-const TRAILING_LINE_ENDING = /\r?\n[ \t]*$/;
+const LEADING_LINE_ENDING = /^[ \t]*(?:\r\n|\r|\n)/;
+const TRAILING_LINE_ENDING = /(?:\r\n|\r|\n)[ \t]*$/;
 
 // A line holding only a registered block element is a block, even inside a
 // paragraph (`<summary>Title</summary>` followed by body text). A block tag
@@ -838,7 +843,8 @@ const normalizeBlocks = (
 
       return (
         previous === undefined ||
-        (previous.type === 'text' && /\n[ \t]*$/.test(previous.value ?? '')) ||
+        (previous.type === 'text' &&
+          TRAILING_LINE_ENDING.test(previous.value ?? '')) ||
         (at > 0 && kids.slice(0, at).every(isWhitespaceText))
       );
     };
@@ -847,7 +853,7 @@ const normalizeBlocks = (
 
       return (
         next === undefined ||
-        (next.type === 'text' && /^[ \t]*\r?\n/.test(next.value ?? '')) ||
+        (next.type === 'text' && LEADING_LINE_ENDING.test(next.value ?? '')) ||
         kids.slice(at + 1).every(isWhitespaceText)
       );
     };

@@ -2,7 +2,6 @@ import type {
   List,
   ListItem,
   Nodes,
-  Paragraph,
   Root,
   RootContent as MdRootContent,
 } from 'mdast';
@@ -45,6 +44,7 @@ import {
 import { groupMarkdownInlineRuns } from './markdownDocument';
 import {
   blankMarkdownFrontmatter,
+  BYTE_ORDER_MARK,
   MARKDOWN_FRONTMATTER_KEY,
   readMarkdownFrontmatter,
 } from './markdownFrontmatter';
@@ -187,6 +187,33 @@ const shiftMdastPositions = (
   }
 };
 
+const shiftBomPositions = (node: Nodes): void => {
+  if (node.position) {
+    const { end, start } = node.position;
+
+    if (start.offset !== undefined) start.offset += 1;
+    if (start.line === 1) start.column += 1;
+    if (end.offset !== undefined) end.offset += 1;
+    if (end.line === 1) end.column += 1;
+  }
+  if ('children' in node) {
+    for (const child of node.children) {
+      shiftBomPositions(child);
+    }
+  }
+};
+
+const parseMarkdownAst = (
+  parser: ReturnType<typeof getMarkdownParser>,
+  text: string
+): Root => {
+  const parsed = parser.parse(text);
+
+  if (text.startsWith(BYTE_ORDER_MARK)) shiftBomPositions(parsed);
+
+  return parser.runSync(parsed, text);
+};
+
 export const markdownToSlateNodesWithRuntime = (
   runtime: MarkdownRuntime,
   text: string,
@@ -212,7 +239,7 @@ export const markdownToSlateNodesWithRuntime = (
     ...hooks,
   };
   const parser = getMarkdownParser(runtime);
-  const tree = parser.runSync(parser.parse(text), text);
+  const tree = parseMarkdownAst(parser, text);
 
   onHasDefinition?.(hasMarkdownDefinitions(tree));
   if (
@@ -222,44 +249,14 @@ export const markdownToSlateNodesWithRuntime = (
     shiftMdastPositions(tree, positionShift);
   }
 
-  return compileMarkdownTree(tree, text, mergedOptions, inline);
-};
-
-// This reads the parsed tree, not the source, because node positions count the
-// raw source.
-const readLineEndingsAsLf = (node: Nodes) => {
-  if ('value' in node) node.value = node.value.replaceAll(/\r\n?/g, '\n');
-  if ('alt' in node && node.alt) {
-    node.alt = node.alt.replaceAll(/\r\n?/g, '\n');
-  }
-  if ('title' in node && node.title) {
-    node.title = node.title.replaceAll(/\r\n?/g, '\n');
-  }
-  if ('children' in node) node.children.forEach(readLineEndingsAsLf);
-  // mdast-util-gfm-task-list-item drops the first character of the item's
-  // text, expecting the space after `[ ]`. When nothing but spaces follows
-  // `[ ]` on its line, that character is a CRLF's CR, so its LF stays.
-  if (node.type === 'listItem' && typeof node.checked === 'boolean') {
-    const paragraph = node.children.find(
-      (child): child is Paragraph => child.type === 'paragraph'
-    );
-    const head = paragraph?.children[0];
-
-    if (head?.type === 'text' && head.value.startsWith('\n')) {
-      head.value = head.value.slice(1);
-      if (!head.value) paragraph?.children.shift();
-    }
-  }
+  return compileMarkdownTree(tree, mergedOptions, inline);
 };
 
 const compileMarkdownTree = (
   node: Root,
-  text: string,
   options: DeserializeMdContext,
   inline?: boolean
 ): Descendant[] => {
-  if (text.includes('\r')) readLineEndingsAsLf(node);
-
   const syntaxNodes = checkMarkdownTreeLimits(
     node,
     options.limits,
@@ -639,18 +636,11 @@ export const parseMarkdownDocumentWithRuntime = (
   });
 };
 
-export const parseMarkdownSliceWithRuntime = (
+const validateMarkdownFragmentBlocks = (
   runtime: MarkdownRuntime,
-  source: string,
-  options: MarkdownParsePolicy = {}
-): MarkdownSliceParseResult => {
-  const diagnostics = new MarkdownDiagnostics();
-  const parsed = runParsedNodes(runtime, source, options, diagnostics);
-
-  if (!parsed || diagnostics.failure()) {
-    return sliceParseFailure(diagnostics);
-  }
-
+  parsed: readonly Descendant[],
+  diagnostics: MarkdownDiagnostics
+): readonly Descendant[] | null => {
   const nodes = snapshotBlocks(runtime, parsed);
   const unlanded =
     landsMarkdownParagraph(runtime.registry) &&
@@ -663,15 +653,34 @@ export const parseMarkdownSliceWithRuntime = (
       unlanded
     );
 
-    return sliceParseFailure(diagnostics);
+    return null;
   }
   try {
     runtime.state.schema.assertFragment(nodes);
   } catch (error) {
     reportSchemaInvalid(error, diagnostics);
 
+    return null;
+  }
+
+  return nodes;
+};
+
+export const parseMarkdownSliceWithRuntime = (
+  runtime: MarkdownRuntime,
+  source: string,
+  options: MarkdownParsePolicy = {}
+): MarkdownSliceParseResult => {
+  const diagnostics = new MarkdownDiagnostics();
+  const parsed = runParsedNodes(runtime, source, options, diagnostics);
+
+  if (!parsed || diagnostics.failure()) {
     return sliceParseFailure(diagnostics);
   }
+
+  const nodes = validateMarkdownFragmentBlocks(runtime, parsed, diagnostics);
+
+  if (!nodes) return sliceParseFailure(diagnostics);
 
   const slice = createValidatedContentSlice(nodes, runtime.state.schema);
 
@@ -1007,15 +1016,13 @@ export const parseMarkdownPlaceholdersWithRuntime = (
   let root: Root;
 
   try {
-    root = parser.runSync(parser.parse(source), source);
+    root = parseMarkdownAst(parser, source);
   } catch (error) {
     if (error instanceof ReportedMarkdownFailureError) {
       return placeholderParseFailure(diagnostics);
     }
     throw error;
   }
-
-  if (source.includes('\r')) readLineEndingsAsLf(root);
 
   const syntaxNodes = checkMarkdownTreeLimits(
     root,
@@ -1107,28 +1114,13 @@ export const parseMarkdownPlaceholdersWithRuntime = (
       return placeholderParseFailure(diagnostics);
     }
 
-    const blocks = snapshotBlocks(runtime, converted);
-    const unlanded =
-      landsMarkdownParagraph(runtime.registry) &&
-      findMarkdownParagraph(blocks, []);
+    const blocks = validateMarkdownFragmentBlocks(
+      runtime,
+      converted,
+      diagnostics
+    );
 
-    if (unlanded) {
-      reportUnlandedParagraph(
-        diagnostics,
-        'No paragraph plugin is installed, and only a document parse lands a Markdown paragraph.',
-        unlanded
-      );
-
-      return placeholderParseFailure(diagnostics);
-    }
-
-    try {
-      runtime.state.schema.assertFragment(blocks);
-    } catch (error) {
-      reportSchemaInvalid(error, diagnostics);
-
-      return placeholderParseFailure(diagnostics);
-    }
+    if (!blocks) return placeholderParseFailure(diagnostics);
 
     segments.push(
       Object.freeze({

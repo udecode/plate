@@ -14,7 +14,6 @@ import {
   type EditorCoreStateView,
   type Element,
   ElementApi,
-  TextApi,
   PLUGINS,
 } from '../../../core';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
@@ -26,100 +25,26 @@ import type {
   MdMarks,
   SerializeMdContext,
 } from '../types';
+import {
+  createEmptyParagraphPlaceholder,
+  decodeBrHtml,
+  dropLineEndingAfterBr,
+  encodeTrailingParagraphBreaks,
+  isOnlyBrHtml,
+  markCharacterReferenceLength,
+  normalizeMarkdownLineEndings,
+  stripEmptyParagraphMarkers,
+  withoutLoneBreakSeparators,
+  withoutTrailingBreakMarkup,
+  withUnmarkedLineEndings,
+} from './markdownBreaks';
 import { getMarkdownTagRepair } from './markdownTags';
 
-const BR_TAG = /<br\s*\/?>/gi;
-const ONLY_BR_TAGS = /^(?:\s*<br\s*\/?>)+\s*$/i;
 // A run of whole comments, each closed by its own first `-->`, with only HTML
 // whitespace between them, so no text or tag between two comments drops.
 const HTML_COMMENT =
   /^[\t\n\f\r ]*(?:<!--(?!-?>)(?:(?!--!?>)[\s\S])*-->[\t\n\f\r ]*)+$/;
 const TAG_NAME = /^<\/?([A-Za-z][\w-]*)/;
-
-export const isMarkdownBreakHtml = (value: string) => ONLY_BR_TAGS.test(value);
-
-/** Markdown drops an empty paragraph, so the writer gives it this text. */
-const EMPTY_PARAGRAPH_TEXT = '\u200B';
-
-/** The text an empty paragraph is written with, read back as empty. */
-export const readEmptyParagraphMarker = (child: Descendant): Descendant =>
-  TextApi.isText(child) && child.text === EMPTY_PARAGRAPH_TEXT
-    ? { ...child, text: '' }
-    : child;
-
-const withoutLoneBreakSeparators = (
-  children: Paragraph['children']
-): Paragraph['children'] =>
-  children.filter((child, index) => {
-    const previous = children[index - 1];
-
-    return !(
-      child.type === 'html' &&
-      child.value === WRITER_SEPARATOR &&
-      previous?.type === 'html' &&
-      previous.value === WRITTEN_BREAK_HTML
-    );
-  });
-
-const withoutTrailingBreakMarkup = (
-  children: Paragraph['children']
-): Paragraph['children'] => {
-  const last = children.at(-1);
-  const previous = children.at(-2);
-
-  if (last?.type !== 'html' || !ONLY_BR_TAGS.test(last.value) || !previous) {
-    return children;
-  }
-  // After an image, the `<br>` would only open an empty paragraph, with or
-  // without a line ending between them.
-  if (previous.type === 'image') return children.slice(0, -1);
-  if (
-    previous.type === 'text' &&
-    previous.value === '\n' &&
-    children.at(-3)?.type === 'image'
-  ) {
-    return children.slice(0, -2);
-  }
-  // The writer keeps a trailing line break as a line ending plus `<br />`:
-  // the line ending is not content, the `<br>` is.
-  if (previous.type === 'text' && previous.value.endsWith('\n')) {
-    return [
-      ...children.slice(0, -2),
-      { ...previous, value: previous.value.slice(0, -1) },
-      last,
-    ];
-  }
-  // After text ending in two spaces, that line ending reads as a hard break,
-  // which the `<br>` repeats.
-  if (previous.type === 'break') return [...children.slice(0, -2), last];
-  return children;
-};
-
-const endsWithBr = (node: MdRootContent | null | undefined): boolean => {
-  if (node && 'children' in node && node.children.length > 0) {
-    return endsWithBr(node.children.at(-1));
-  }
-
-  return node?.type === 'html' && ONLY_BR_TAGS.test(node.value);
-};
-
-const dropLineEndingAfterBr = (
-  value: string,
-  previousSibling: MdRootContent | null
-) =>
-  endsWithBr(previousSibling) && value.startsWith('\n')
-    ? value.slice(1)
-    : value;
-
-const withUnmarkedLineEndings = (text: string, marks: MdMarks) =>
-  text.includes('\n')
-    ? text
-        .split(/(\n)/)
-        .filter(Boolean)
-        .map((part) =>
-          part === '\n' ? { text: part } : { ...marks, text: part }
-        )
-    : { ...marks, text };
 
 // Flow containers whose direct `html` children decode as their own paragraph
 // instead of merging into neighboring text.
@@ -128,8 +53,6 @@ const FLOW_CONTAINERS: ReadonlySet<string> = new Set([
   'list',
   'listItem',
 ]);
-// The writer prints it between two blocks its join keeps apart.
-const WRITER_SEPARATOR = '<!---->';
 
 const isBlockWrapper = (node: Readonly<{ name?: unknown; type: string }>) =>
   node.type === 'mdxJsxFlowElement' && node.name === 'block';
@@ -179,8 +102,8 @@ export const markdownIntrinsicDecoders = {
 
       return { ...marks, text: value };
     }
-    if (ONLY_BR_TAGS.test(value)) {
-      return { text: value.replace(BR_TAG, '\n') };
+    if (isOnlyBrHtml(value)) {
+      return { text: decodeBrHtml(value) };
     }
     if (HTML_COMMENT.test(value)) {
       options.report({
@@ -225,10 +148,12 @@ export const markdownIntrinsicDecoders = {
     const paragraphType = getMarkdownParagraphType(options.registry);
     const imageType = options.registry.type(PLUGINS.image);
     const children = convertChildrenDeserialize(
-      withoutTrailingBreakMarkup(withoutLoneBreakSeparators(node.children)),
+      stripEmptyParagraphMarkers(
+        withoutTrailingBreakMarkup(withoutLoneBreakSeparators(node.children))
+      ),
       marks,
       options
-    ).map(readEmptyParagraphMarker);
+    );
     const elements: Descendant[] = [];
     let inlineNodes: Descendant[] = [];
     const flushInlineNodes = () => {
@@ -310,6 +235,20 @@ const startEscapedText = function (
   pushText(this.stack, token, true);
 };
 
+const endCharacterReferenceText = function (
+  this: { stack: Nodes[] },
+  token: { end: Point }
+) {
+  const tail = this.stack.pop() as MdText;
+
+  if (tail.position) {
+    const { column, line, offset } = token.end;
+
+    tail.position.end = { column, line, offset };
+  }
+  markCharacterReferenceLength(tail, tail.value.length);
+};
+
 const startDataAfterEscape = function (
   this: { stack: Nodes[] },
   token: { start: Point }
@@ -362,25 +301,19 @@ export const remarkSeparateEscapes: UnifiedPlugin<[], Root> = function (
       characterReference: startEscapedText,
       data: startDataAfterEscape,
     },
+    exit: {
+      characterReference: endCharacterReferenceText,
+    },
   });
 };
 
 export const remarkJoinEscapedTexts: UnifiedPlugin<[], Root> =
   () => (tree, file) => {
-    if (/[&\\]/.test(String(file.value))) joinMarkdownTexts(tree);
+    const source = String(file.value);
+
+    if (source.includes('\r')) normalizeMarkdownLineEndings(tree);
+    if (/[&\\]/.test(source)) joinMarkdownTexts(tree);
   };
-
-export const TRAILING_BREAK_HTML = '\n<br />';
-
-const WRITTEN_BREAK_HTML = '<br />';
-
-/**
- * The first break of a paragraph that holds only hard breaks. `<br />` alone
- * on a paragraph's first line opens an HTML block, which reads back as an
- * empty paragraph; the comment after it keeps the line a paragraph and drops
- * on import.
- */
-export const LONE_BREAK_HTML = `${WRITTEN_BREAK_HTML}${WRITER_SEPARATOR}`;
 
 /**
  * Encode the paragraph type when no feature mapping claims it. Newlines in text
@@ -391,41 +324,26 @@ export const encodeMarkdownParagraph = (
   node: Element,
   options: SerializeMdContext
 ): Paragraph => {
-  const [only] = node.children;
-  const placeholder =
-    node.children.length === 1 &&
-    TextApi.isText(only) &&
-    only.text === '' &&
-    options.preserveEmptyParagraphs !== false
-      ? {
-          ...only,
-          text: EMPTY_PARAGRAPH_TEXT,
-        }
-      : undefined;
+  const empty = createEmptyParagraphPlaceholder(
+    node,
+    options.preserveEmptyParagraphs
+  );
   const children = convertNodesSerialize(
-    placeholder ? [placeholder] : node.children,
-    placeholder
+    empty ? [empty.placeholder] : node.children,
+    empty
       ? {
           ...options,
+          emptyParagraphPlaceholder: empty.placeholder,
           modelLocation: (child) =>
-            options.modelLocation(child === placeholder ? only : child),
+            options.modelLocation(
+              child === empty.placeholder ? empty.only : child
+            ),
         }
       : options,
     { hardBreaks: true }
   );
 
-  if (children.at(-1)?.type === 'break') {
-    let index = children.length - 2;
-
-    for (; index >= 0 && children[index].type === 'break'; index -= 1) {
-      children[index] = { type: 'html', value: WRITTEN_BREAK_HTML };
-    }
-    children[children.length - 1] = {
-      type: 'html',
-      value: TRAILING_BREAK_HTML,
-    };
-    if (index < 0) children[0] = { type: 'html', value: LONE_BREAK_HTML };
-  }
+  encodeTrailingParagraphBreaks(children);
 
   return { children: children as Paragraph['children'], type: 'paragraph' };
 };

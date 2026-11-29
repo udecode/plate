@@ -4,6 +4,7 @@ import {
   type Text,
   TextApi,
 } from '../../../core';
+import { encodeLiteralText } from '../internal/markdownBreaks';
 import { getMarkdownMarkWriter } from '../internal/markdownMappings';
 import type { MdRootContent } from '../mdast';
 import type { MdMark, SerializeMdContext } from '../types';
@@ -23,6 +24,36 @@ const SPANNING_KINDS: ReadonlySet<string> = new Set([
 const LEADING_SPACES = /^ +/;
 const TRAILING_SPACES = / +$/;
 
+const collectSplitCrLeaves = (
+  nodes: readonly Descendant[],
+  options: SerializeMdContext
+): WeakSet<Text> => {
+  const split = new WeakSet<Text>();
+  let previous: Text | undefined;
+
+  const visit = (list: readonly Descendant[]) => {
+    for (const child of list) {
+      if (TextApi.isText(child)) {
+        if (!child.text) continue;
+        if (previous?.text.endsWith('\r') && child.text.startsWith('\n')) {
+          split.add(previous);
+        }
+        previous = child;
+        continue;
+      }
+      if (options.state.schema.element(child.type)?.behavior.void) {
+        previous = undefined;
+        continue;
+      }
+      visit(child.children);
+    }
+  };
+
+  visit(nodes);
+
+  return split;
+};
+
 export const convertPhrasingSerialize = (
   nodes: readonly Descendant[],
   options: SerializeMdContext,
@@ -32,7 +63,12 @@ export const convertPhrasingSerialize = (
   ) => readonly MdRootContent[],
   hardBreaks: boolean
 ): MdRootContent[] => {
-  const { mappings } = options;
+  const splitCrLeaves =
+    options.splitCrLeaves ?? collectSplitCrLeaves(nodes, options);
+  const phrasingOptions = options.splitCrLeaves
+    ? options
+    : { ...options, splitCrLeaves };
+  const { mappings } = phrasingOptions;
   const plainMarkSet = new Set(options.plainMarks);
   const writerOf = (leaf: Text, key: string) =>
     plainMarkSet.has(key)
@@ -122,10 +158,13 @@ export const convertPhrasingSerialize = (
     if (TextApi.isText(node)) {
       reportOmitted(node);
       const { code, marks } = marksOf(node);
-      const lines = hardBreaks ? node.text.split(/\r?\n/) : [node.text];
+      const text = splitCrLeaves.has(node) ? node.text.slice(0, -1) : node.text;
+      const lines = hardBreaks ? text.split(/\r?\n/) : [text];
       const breakMarks = marks.filter(({ container }) =>
         SPANNING_KINDS.has(container.type)
       );
+      const allowEmptyParagraphMarker =
+        node === phrasingOptions.emptyParagraphPlaceholder;
 
       lines.forEach((value, index) => {
         if (index > 0) {
@@ -133,7 +172,9 @@ export const convertPhrasingSerialize = (
         }
         if (value) {
           items.push({
-            content: [{ type: code ? 'inlineCode' : 'text', value }],
+            content: code
+              ? [{ type: 'inlineCode', value }]
+              : encodeLiteralText(value, { allowEmptyParagraphMarker }),
             marks,
           });
         }
@@ -149,7 +190,7 @@ export const convertPhrasingSerialize = (
       enclosedMarks.set(
         leaf,
         new Set([
-          ...(options.enclosedMarks?.get(leaf) ?? []),
+          ...(phrasingOptions.enclosedMarks?.get(leaf) ?? []),
           ...spanning.map(({ key }) => key),
         ])
       );
@@ -157,7 +198,9 @@ export const convertPhrasingSerialize = (
     items.push({
       content: encodeInline(
         node,
-        spanning.length > 0 ? { ...options, enclosedMarks } : options
+        spanning.length > 0
+          ? { ...phrasingOptions, enclosedMarks }
+          : phrasingOptions
       ),
       marks: spanning,
     });

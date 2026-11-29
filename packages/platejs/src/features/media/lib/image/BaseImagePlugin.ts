@@ -391,6 +391,8 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
               return undefined;
             }
 
+            readTagAttributes();
+            if (figcaption) readTagAttributes(figcaption);
             const { attributes, properties } = readTagAttributes(image);
             const captionChildren = figcaption
               ? caption(decode(figcaption.children))

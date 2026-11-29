@@ -50,6 +50,7 @@ import {
   readMarkdownTagAttributes,
 } from './markdownAttributes';
 import {
+  isMdxJsxNode,
   readPlainMarkdownInlineContent,
   serializeUnknownMdxNode,
   toMarkdownCaptionContent,
@@ -423,9 +424,6 @@ const refusalMessage = (value: unknown): string | undefined =>
     ? (value as { message: string }).message
     : undefined;
 
-const isTagNode = (node: UnistNode): node is MarkdownTagElement =>
-  node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement';
-
 const sameValue = (left: unknown, right: unknown) =>
   left === right || JSON.stringify(left) === JSON.stringify(right);
 
@@ -626,7 +624,7 @@ const createDecodeContext = (
   marks,
   node,
   readTagAttributes: (tag) => {
-    const target = tag ?? (isTagNode(node) ? node : undefined);
+    const target = tag ?? (isMdxJsxNode(node) ? node : undefined);
 
     if (!target) return { attributes: {}, properties: {} };
     const attributes = readMarkdownTagAttributes(target);
@@ -1376,7 +1374,7 @@ export const getMarkdownDecoders = (
   compiled: CompiledMarkdownMappings,
   node: UnistNode
 ) =>
-  isTagNode(node)
+  isMdxJsxNode(node)
     ? compiled.decodeByTag.get(node.name ?? '')
     : compiled.decodeByNode.get(node.type);
 
@@ -1473,18 +1471,18 @@ export const runMarkdownDecoders = (
 
     if (refused !== undefined) {
       options.report({
-        action: isTagNode(node) ? 'replaced' : 'dropped',
+        action: isMdxJsxNode(node) ? 'replaced' : 'dropped',
         code: 'markdown-unsupported-node',
         impact: 'lossy',
         message: refused,
-        nodeType: isTagNode(node) ? (node.name ?? node.type) : node.type,
+        nodeType: isMdxJsxNode(node) ? (node.name ?? node.type) : node.type,
         owner: decoder.owner,
         phase: 'parse',
         severity: options.lossPolicy === 'allow' ? 'warning' : 'error',
         source: options.sourceLocation(node),
       });
 
-      return isTagNode(node) ? refusedTagText(node, options) : [];
+      return isMdxJsxNode(node) ? refusedTagText(node, options) : [];
     }
     if (decoded !== undefined) {
       return withInlineText(

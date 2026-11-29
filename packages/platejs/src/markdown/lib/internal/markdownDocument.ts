@@ -9,14 +9,18 @@ import type { Node as UnistNode } from 'unist';
 import type {
   Descendant,
   EditorDocumentValue,
-  Element,
   Text,
   Value,
 } from '../../../core';
-import { ElementApi, TextApi } from '../../../core';
-import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
+import { TextApi } from '../../../core';
+import {
+  getMarkdownParagraphType,
+  groupMarkdownInlineRuns,
+} from '../../../internal/plugin/markdownParagraph';
 import type { MarkdownConversionContext } from '../types';
 import { getMarkdownTagRepair } from './markdownTags';
+
+export { groupMarkdownInlineRuns };
 
 export type MarkdownSerializeDocumentValue = EditorDocumentValue;
 
@@ -25,7 +29,7 @@ const MDX_ATTR_NAME_TO_HTML_ATTR: Record<string, string> = {
   htmlFor: 'for',
 };
 
-const isMdxJsxNode = (
+export const isMdxJsxNode = (
   node: UnistNode
 ): node is MdxJsxFlowElement | MdxJsxTextElement =>
   node.type === 'mdxJsxTextElement' || node.type === 'mdxJsxFlowElement';
@@ -101,45 +105,6 @@ export const serializeUnknownMdxNode = (
   return unclosed
     ? `${openTag}>${inner}`
     : `${openTag}>${inner}</${mdastNode.name}>`;
-};
-
-export const groupMarkdownInlineRuns = (
-  children: readonly Descendant[],
-  options: Readonly<{
-    defaultEmpty?: boolean;
-    isBlock: (node: Element) => boolean;
-    paragraphType: string;
-  }>
-): Element[] => {
-  const content: Element[] = [];
-  let inline: Descendant[] = [];
-  const flush = () => {
-    if (inline.length === 0) return;
-    content.push({
-      children: inline,
-      type: options.paragraphType,
-    });
-    inline = [];
-  };
-
-  for (const child of children) {
-    if (ElementApi.isElement(child) && options.isBlock(child)) {
-      flush();
-      content.push(child);
-    } else {
-      inline.push(child);
-    }
-  }
-  flush();
-
-  return content.length > 0 || !options.defaultEmpty
-    ? content
-    : [
-        {
-          children: [{ text: '' }],
-          type: options.paragraphType,
-        },
-      ];
 };
 
 export const toMarkdownBlockContent = (

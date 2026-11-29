@@ -37,6 +37,7 @@ import {
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { blockRelease } from '../../../internal/plugin/blockRelease';
 import { insertionAnchor } from '../../../internal/plugin/insertionAnchor';
+import { groupMarkdownInlineRuns } from '../../../internal/plugin/markdownParagraph';
 import { BaseHeadingPlugin, type HeadingLevel } from '../../basic-nodes';
 
 const extraSummaryToMarkedParagraph = (document: Document, extra: Element) => {
@@ -94,32 +95,6 @@ const flattenSummaryChildren = (
   return lines.flatMap((line, index) =>
     index === 0 ? line : [{ text: '\n' }, ...line]
   );
-};
-
-const groupDetailsBlocks = (
-  nodes: readonly Descendant[],
-  isInline: (node: Descendant) => boolean,
-  paragraphType: string
-) => {
-  const blocks: Array<ReturnType<typeof Object.assign>> = [];
-  let inline: Descendant[] = [];
-  const flush = () => {
-    if (inline.length === 0) return;
-    blocks.push({ children: inline, type: paragraphType });
-    inline = [];
-  };
-
-  for (const node of nodes) {
-    if (TextApi.isText(node) || isInline(node)) {
-      inline.push(node);
-    } else {
-      flush();
-      blocks.push(node);
-    }
-  }
-  flush();
-
-  return blocks;
 };
 
 const opensTagOrBreaks = (text: string) =>
@@ -371,11 +346,10 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           const paragraphType =
             registry.type(BaseParagraphPlugin) ?? PLUGINS.paragraph;
           const { properties } = readTagAttributes();
-          const decoded = groupDetailsBlocks(
-            decode(node.children),
-            isInline,
-            paragraphType
-          );
+          const decoded = groupMarkdownInlineRuns(decode(node.children), {
+            isBlock: (child) => !isInline(child),
+            paragraphType,
+          });
           let summary: Descendant | undefined;
           const body: Descendant[] = [];
 

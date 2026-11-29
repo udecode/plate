@@ -1,18 +1,20 @@
 import type { Html, List, ListItem, Paragraph, PhrasingContent } from 'mdast';
 
-import { type Descendant, ElementApi, TextApi } from '../../../core';
+import type { Descendant } from '../../../core';
 import type { MarkdownEncodeContext } from '../../../lib/plugin/MarkdownNodeMapping';
 import { convertNodesDeserialize } from '../deserializer/convertNodesDeserialize';
 import type { MdRootContent } from '../mdast';
 import { isMdPhrasingContent } from '../serializer/mdastContent';
 import type { DeserializeMdContext, MdMarks } from '../types';
-import { ReportedMarkdownFailureError } from './markdownDiagnostics';
-import { toMarkdownBlockContent } from './markdownDocument';
 import {
   LONE_BREAK_HTML,
-  readEmptyParagraphMarker,
+  startsWithLineBreak,
+  stripEmptyParagraphMarkers,
   TRAILING_BREAK_HTML,
-} from './markdownIntrinsics';
+  withoutSeparatorBreaks,
+} from './markdownBreaks';
+import { ReportedMarkdownFailureError } from './markdownDiagnostics';
+import { toMarkdownBlockContent } from './markdownDocument';
 import { getMarkdownDecoders, runMarkdownDecoders } from './markdownMappings';
 
 type LineWriter = Readonly<{
@@ -156,10 +158,6 @@ const escapeTexPipes = (value: string): string | null => {
   return writable ? escaped : null;
 };
 
-const endsLine = (node: PhrasingContent | undefined) =>
-  node?.type === 'break' ||
-  (node?.type === 'html' && node.value === TRAILING_BREAK_HTML);
-
 /**
  * `beforeBreak` means the last child ends right before a line break.
  * A CRLF split across text leaves can leave `\r` before a break.
@@ -173,7 +171,7 @@ const lowerPhrasing = (
     const endsBeforeBreak =
       childIndex === children.length - 1
         ? beforeBreak
-        : endsLine(children[childIndex + 1]);
+        : startsWithLineBreak(children[childIndex + 1]);
 
     switch (child.type) {
       case 'break': {
@@ -686,9 +684,9 @@ const createListReader = (
       const level = listDepth.get(start);
 
       if (level === undefined) return null;
-      // Below the line, each list level adds a list item and a paragraph,
-      // and the paragraph's text sits one deeper.
-      if (2 * level + 1 > options.limits.maxDepth) {
+
+      // Guard stack depth on pathological nesting before structural parsing.
+      const reportDepthExceeded = () => {
         options.report({
           actual: 2 * level + 1,
           code: 'markdown-limit-exceeded',
@@ -699,35 +697,25 @@ const createListReader = (
         });
 
         throw new ReportedMarkdownFailureError();
+      };
+
+      if (level > Math.max(options.limits.maxDepth, 256)) {
+        reportDepthExceeded();
       }
 
-      return readList(start);
+      const parsed = readList(start);
+
+      if (!parsed) return null;
+      // Below the line, each list level adds a list item and a paragraph,
+      // and the paragraph's text sits one deeper.
+      if (2 * level + 1 > options.limits.maxDepth) {
+        reportDepthExceeded();
+      }
+
+      return parsed;
     },
   };
 };
-
-const isBlockElement = (
-  node: Descendant | undefined,
-  options: DeserializeMdContext
-) =>
-  ElementApi.isElement(node) &&
-  options.isBlock(node) &&
-  !options.isInline(node);
-
-/** Drop the `<br/>` the writer puts between a block element and its neighbors. */
-const withoutSeparatorBreaks = (
-  children: readonly Descendant[],
-  options: DeserializeMdContext
-) =>
-  children.filter(
-    (child, index) =>
-      !(
-        TextApi.isText(child) &&
-        child.text === '\n' &&
-        (isBlockElement(children[index - 1], options) ||
-          isBlockElement(children[index + 1], options))
-      )
-  );
 
 /**
  * A list run goes to the installed list decoders as a standard mdast list and
@@ -750,8 +738,10 @@ export const decodeMarkdownLine = (
     if (segment.every(isBlank)) return;
 
     const decoded = withoutSeparatorBreaks(
-      convertNodesDeserialize(segment, marks, options).map(
-        readEmptyParagraphMarker
+      convertNodesDeserialize(
+        stripEmptyParagraphMarkers(segment),
+        marks,
+        options
       ),
       options
     );

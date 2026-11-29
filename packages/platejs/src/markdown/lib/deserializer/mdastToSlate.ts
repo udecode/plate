@@ -1,6 +1,7 @@
 import type { Root } from 'mdast';
 
 import type { Descendant } from '../../../core';
+import { isSingleBrHtml } from '../internal/markdownBreaks';
 import type { DeserializeMdContext } from '../types';
 import { buildSlateNode } from './convertNodesDeserialize';
 
@@ -9,7 +10,7 @@ export const mdastToSlate = (
   options: DeserializeMdContext
 ): Descendant[] => {
   root.children = root.children.map((child) => {
-    if (child.type === 'html' && /^<br\s*\/?>$/i.test(child.value)) {
+    if (isSingleBrHtml(child)) {
       return {
         children: [{ type: 'text', value: '' }],
         position: child.position,

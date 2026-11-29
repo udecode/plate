@@ -463,6 +463,7 @@ export type SerializeMdContext = Readonly<
 > &
   MarkdownConversionContext & {
     document: EditorDocumentValue;
+    emptyParagraphPlaceholder?: Text;
     enclosedMarks?: WeakMap<Text, ReadonlySet<string>>;
     lossPolicy: 'allow' | 'reject';
     mappings: CompiledMarkdownMappings;
@@ -470,6 +471,7 @@ export type SerializeMdContext = Readonly<
     readRoots: Set<RootKey>;
     report: (diagnostic: MarkdownDiagnostic) => void;
     remarkPlugins: Pluggable[];
+    splitCrLeaves?: WeakSet<Text>;
     state: EditorCoreStateView;
   };
 

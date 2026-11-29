@@ -24,20 +24,30 @@ const materializeConstructs = (
     ? constructs
     : [...constructs];
 
-export const materializeMarkdownSettings = (
-  settings: MaterializableSettings
-): Settings => ({
-  ...settings,
-  join: settings.join ? [...settings.join] : settings.join,
-  unsafe: settings.unsafe
-    ? settings.unsafe.map(
-        ({ _compiled, inConstruct, notInConstruct, ...unsafe }) => ({
-          ...unsafe,
-          inConstruct: materializeConstructs(inConstruct),
-          notInConstruct: materializeConstructs(notInConstruct),
-        })
-      )
-    : settings.unsafe,
+export const materializeMarkdownSettings = ({
+  join,
+  unsafe,
+  ...rest
+}: MaterializableSettings): Settings => ({
+  ...rest,
+  ...(join !== undefined ? { join: join ? [...join] : join } : {}),
+  ...(unsafe !== undefined
+    ? {
+        unsafe: unsafe
+          ? unsafe.map(
+              ({ _compiled, inConstruct, notInConstruct, ...entry }) => ({
+                ...entry,
+                ...(inConstruct !== undefined
+                  ? { inConstruct: materializeConstructs(inConstruct) }
+                  : {}),
+                ...(notInConstruct !== undefined
+                  ? { notInConstruct: materializeConstructs(notInConstruct) }
+                  : {}),
+              })
+            )
+          : unsafe,
+      }
+    : {}),
 });
 
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
