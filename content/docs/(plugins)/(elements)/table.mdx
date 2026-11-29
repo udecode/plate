@@ -16,11 +16,11 @@ docs:
 ## Features
 
 - Insert and remove tables, rows, and columns.
-- Select cells with the pointer or extend a selection with `Shift+Arrow`.
+- Select cells with the pointer, `Shift+Arrow`, or programmatic `update.select`.
 - Merge and split cells while preserving rich content.
 - Copy and paste cell rectangles.
-- Resize columns and rows, and format cell backgrounds and borders.
-- Reorder and select rows with the copied row drag handle.
+- Resize columns and rows with pointer or keyboard separator controls, and format cell backgrounds and borders.
+- Reorder and select rows and columns with the copied row and column handles.
 
 </PackageInfo>
 
@@ -203,20 +203,19 @@ const selected = editor.plugin(TablePlugin).read.selection();
 
 if (selected) {
   const preview = editor.plugin(TablePlugin).api.createResize(selected.table[0], {
-    edge: 'right',
     colIndex: 0,
   });
 
   editor.plugin(TablePlugin).update.resize({
     at: selected.tableKey,
-    resize: preview(24),
+    ...preview(24),
   });
 }
 ```
 
-Targets are `{ edge: 'right', colIndex }`, `{ edge: 'left' }`, or `{ edge: 'bottom', rowIndex, height }`. A bottom target needs the measured starting row height. Interior boundaries preserve adjacent columns' combined width; the left boundary exchanges first-column width for indentation. Imported widths below `minColumnWidth` retain their starting width as the gesture's lower bound.
+Targets are `{ colIndex }` for a logical column boundary or `{ rowIndex, height }` for a row's bottom edge. A row target requires the measured starting row height. Interior column boundaries preserve adjacent columns' combined width. Imported widths below `minColumnWidth` retain their starting width as the gesture's lower bound.
 
-A horizontal resize commit contains a nonempty `columns` array of `{ colIndex, width }`. A left-edge commit also requires `marginLeft`; a right-edge commit has no margin. A bottom-edge commit contains `rowIndex` and `height`.
+A column resize commit contains a nonempty `columns` array of `{ colIndex, width }`. A row resize commit contains `rowIndex` and `height`. The copied `TableElement` renders one table-level active-edge resize overlay with keyboard-focusable `role="separator"` handles and one top-edge column handle for selection, menu actions, and column reordering.
 
 ## Plugins
 
@@ -265,8 +264,9 @@ In the reference below, `table` is `editor.plugin(TablePlugin)`. Public table ty
 | `table.read.borders(options?)` | `TableBorderStates \| null` | Aggregate `top`, `right`, `bottom`, `left`, `none`, and `outer` as `true \| false \| 'mixed'`. |
 | `table.read.canMerge(options?)` | `boolean` | Whether a span-complete rectangular multi-cell target can merge under the current policy and view permissions. |
 | `table.read.canSplit(options?)` | `boolean` | Whether one spanning cell can split under the current policy and view permissions. |
+| `table.read.canMoveColumn(options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 
-Read options are `TableTargetOptions`, except `cell`, which takes `{ at?: TableCellTarget }`.
+Read options are `TableTargetOptions`, except `cell` (`{ at?: TableCellTarget }`) and `canMoveColumn` (`TableMoveColumnOptions`).
 
 `TableSelection` contains `table`, `tableKey`, `cells`, `anchor`, `focus`, `bounds`, `rectangular`, and optional `root`. `table` and `cells` are live element entries; `tableKey`, `anchor`, and `focus` are `NodeKey` values. `rectangular` indicates complete rectangular span coverage.
 
@@ -279,8 +279,11 @@ Every table update returns `boolean`: `true` for an accepted change, `false` for
 | Update | Options | Purpose |
 | --- | --- | --- |
 | `table.update.insert(options?, placement?)` | `TableCreateOptions`, `BlockInsertOptions` | Insert a table; defaults to two rows and two columns. |
+| `table.update.upsert(options?, placement?)` | `TableCreateOptions`, `BlockUpsertOptions` | Insert a table or replace an empty target block. |
+| `table.update.select(options)` | `TableSelectOptions` | Set a canonical cell `NodeSelection` by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
 | `table.update.insertColumn(options?)` | `TableAxisInsertOptions` | Insert at a logical column boundary. |
 | `table.update.insertRow(options?)` | `TableAxisInsertOptions` | Insert at a logical row boundary. |
+| `table.update.moveColumn(options)` | `TableMoveColumnOptions` | Move one logical column (`from?`, `to: 'previous' \| 'next' \| number`) and permute `columnWidths` atomically. |
 | `table.update.removeColumn(options?)` | `TableTargetOptions` | Remove targeted columns; remove the table when none remain. |
 | `table.update.removeRow(options?)` | `TableTargetOptions` | Remove targeted rows; remove the table when none remain. |
 | `table.update.remove(options?)` | `TableTargetOptions` | Remove the containing table. |

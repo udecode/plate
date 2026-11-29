@@ -9605,6 +9605,7 @@
         "source-hash:partition:authored",
         "source-hash:partition:column",
         "source-hash:partition:core",
+        "source-hash:partition:lock",
         "source-hash:partition:proxies",
         "source-hash:partition:react-core",
         "source-hash:partition:standard-basic-nodes",

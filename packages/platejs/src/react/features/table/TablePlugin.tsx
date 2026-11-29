@@ -221,14 +221,11 @@ const selectAllTable = (editor: Editor) => {
       handled = true;
       return;
     }
-    const view = readTableSelection(tx, {
-      at: range,
-      cellTypes: [editor.plugin(BaseTableCellPlugin).schema.type],
-      tableType: editor.plugin(BaseTablePlugin).schema.type,
-    });
 
-    tx.selection.set((view && createTableNodeSelection(view)) ?? range);
-    handled = true;
+    handled = tx.plugin(BaseTablePlugin).select({
+      at: tablePath,
+      scope: 'table',
+    });
   });
 
   return handled;

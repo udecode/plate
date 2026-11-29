@@ -234,6 +234,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-table-active-resize-and-column-handles",
+      "href": "/registry/changelog/2026-11-29-table-active-resize-and-column-handles.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Replace per-cell table resize controls with one active-edge overlay, add column handles, and fix static table widths",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["table", "table-static", "discussion"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-ui-floating-popover-and-toolbar-touch",
       "href": "/registry/changelog/2026-11-29-ui-floating-popover-and-toolbar-touch.json",
       "status": "draft",

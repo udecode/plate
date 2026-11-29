@@ -19,7 +19,11 @@ import {
 } from '../../../../core';
 import { failInvariant } from '../../../../internal/failInvariant';
 import type { TableCellElement } from '../BaseTablePlugin';
-import { createTableContext, type TableContext } from './context';
+import {
+  createDetachedTableContext,
+  createTableContext,
+  type TableContext,
+} from './context';
 import type { TableGrid, TableGridAnchor } from './grid';
 
 export type TableSelectionBounds = Readonly<{
@@ -229,6 +233,16 @@ const getAnchorsWithinBounds = (
   return { anchors, complete };
 };
 
+export const selectTableBounds = (
+  context: TableContext,
+  initialBounds: TableSelectionBounds
+) => {
+  const bounds = closeBoundsOverSpans(context, initialBounds);
+  const { anchors, complete } = getAnchorsWithinBounds(context, bounds);
+
+  return { anchors, bounds, complete };
+};
+
 export const readTableSelection = (
   state: TableSelectionState,
   {
@@ -281,7 +295,7 @@ export const readTableSelection = (
     PointApi.isPoint(requested) ||
     PathApi.isPath(requested)
       ? requested
-      : state.nodes.path(requested);
+      : (state.ranges.get(requested) ?? state.nodes.path(requested));
 
   if (!location) return publish(null);
 
@@ -377,6 +391,88 @@ export const readTableSelection = (
           location.paths.every((path) => path.length <= tablePath.length + 2),
         table,
         tableKey: keyAt(tablePath),
+        tablePath,
+        version: snapshot.version,
+      })
+    );
+  }
+
+  const directTarget =
+    requested !== undefined &&
+    requested !== null &&
+    !SelectionApi.isNode(requested) &&
+    !RangeApi.isRange(requested) &&
+    !PointApi.isPoint(requested)
+      ? requested
+      : null;
+  const directCell = directTarget
+    ? state.nodes.get(directTarget, { match: isCell })
+    : null;
+
+  if (directCell && directTarget) {
+    const anchorTableEntry = state.nodes.above({
+      at: directTarget,
+      type: tableType,
+    });
+
+    if (!anchorTableEntry) return publish(null);
+    const [table, tablePath] = anchorTableEntry;
+    const selection = state.ranges.get(directTarget);
+    const root = selection
+      ? SelectionApi.root(selection)
+      : state.nodes.get(tablePath)?.[0] === table
+        ? state.view.root()
+        : undefined;
+    const crossMainRoot = root === undefined && state.view.root() !== undefined;
+    const context = crossMainRoot
+      ? createDetachedTableContext(table, tablePath)
+      : (createTableContext(state, tablePath, root) ??
+        failInvariant('Expected value to be defined'));
+    const anchor =
+      context.anchorAtPath(directCell[1]) ?? context.anchorOf(directCell[0]);
+
+    if (!anchor) return publish(null);
+
+    const bounds =
+      getTableSelectionBounds([anchor]) ??
+      failInvariant('Expected value to be defined');
+    const { anchors, complete } = getAnchorsWithinBounds(context, bounds);
+    const cellEntries = anchors.map((cell): ElementEntry<TableCellElement> => [
+      cell.cell,
+      tablePath.concat(cell.path),
+    ]);
+    const keyAt = (node: Element, path: Path) =>
+      (crossMainRoot
+        ? state.key(node)
+        : state.key(root === undefined ? path : { offset: 0, path, root })) ??
+      failInvariant('Expected node key to be defined');
+    const cellKeys = Object.freeze(
+      cellEntries.map(([cell, path]) => keyAt(cell, path))
+    );
+    const cellKeySet = new Set(cellKeys);
+
+    return publish(
+      Object.freeze({
+        anchor,
+        anchors: Object.freeze(anchors),
+        bounds: Object.freeze(bounds),
+        cellKeys,
+        cellEntries: Object.freeze(cellEntries),
+        complete,
+        context,
+        focus: anchor,
+        grid: context.grid,
+        hasCellKey: (key: NodeKey) => cellKeySet.has(key),
+        ...(root === undefined ? {} : { root }),
+        selection:
+          selection ??
+          SelectionApi.nodes([directCell[1]], {
+            mode: 'object',
+            ...(root === undefined ? {} : { root }),
+          }),
+        selectsCells: anchors.length > 1,
+        table,
+        tableKey: keyAt(table, tablePath),
         tablePath,
         version: snapshot.version,
       })

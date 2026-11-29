@@ -32,13 +32,17 @@ import {
   type BlockInsertOptions,
   type BlockUpsertOptions,
   txLocate,
+  txSelection,
   locateAt,
 } from '../../../core';
 import { domCommands } from '../../../dom/plite-dom.internal';
 import {
   fitSlicePlacements,
   getCompiledEditorSchema,
+  isEditorDraftView,
+  isProposeOnlyView,
   readNamedRootChildren,
+  resolveLocationRoot,
   splitTopLevelEndMatter,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
@@ -73,6 +77,7 @@ import {
   isRectangularTableSelection,
   projectTableSelection,
   readTableSelection,
+  selectTableBounds,
   type TableSelectionView,
 } from './internal/selection';
 import {
@@ -98,10 +103,13 @@ import type {
   TableCellInfo,
   TableCellTarget,
   TableCreateOptions,
+  TableMoveColumnOptions,
+  TableNodeTarget,
   TableResize,
   TableResizeOptions,
   TableResizeTarget,
   TableSelection,
+  TableSelectOptions,
   TableTargetOptions,
 } from './types';
 
@@ -1474,6 +1482,187 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
     }),
 });
 
+const planTableColumnMove = (
+  editor: Editor,
+  tableType: string,
+  state: Pick<
+    EditorStateView<any, any>,
+    'key' | 'nodes' | 'ranges' | 'runtime' | 'selection' | 'view'
+  >,
+  options: TableMoveColumnOptions
+) => {
+  const { at, from, to } = options;
+
+  if (from !== undefined && (!Number.isSafeInteger(from) || from < 0)) {
+    throw new TypeError(
+      'Table column index must be a non-negative safe integer.'
+    );
+  }
+  if (
+    to !== 'previous' &&
+    to !== 'next' &&
+    (typeof to !== 'number' || !Number.isSafeInteger(to) || to < 0)
+  ) {
+    throw new TypeError(
+      'Table target column must be "previous", "next", or a non-negative safe integer.'
+    );
+  }
+  if (
+    state.view.isReadOnly() ||
+    isProposeOnlyView(editor) ||
+    isEditorDraftView(editor)
+  ) {
+    return null;
+  }
+
+  const authored = editor.plugin(AuthoredPlugin);
+
+  if (authored.installed) {
+    const authoredView = authored.read.view();
+
+    if (
+      authoredView &&
+      ('preview' in authoredView ||
+        ('intent' in authoredView && authoredView.intent === 'propose'))
+    ) {
+      return null;
+    }
+  }
+
+  const cellType = editor.plugin(BaseTableCellPlugin).schema.type;
+  const rowType = editor.plugin(BaseTableRowPlugin).schema.type;
+  let tableEntry: ElementEntry | null = null;
+  let selectionCol: number | null = null;
+
+  if (at !== undefined && !SelectionApi.isNode(at)) {
+    const direct = state.nodes.get(at, { match: ElementApi.isElement });
+
+    if (direct?.[0].type === tableType) {
+      tableEntry = direct;
+    } else if (direct?.[0].type === rowType || direct?.[0].type === cellType) {
+      const aboveTable = state.nodes.above({
+        at: direct[0],
+        match: (node): node is Element =>
+          ElementApi.isElement(node) && node.type === tableType,
+      });
+
+      if (!aboveTable) return null;
+      tableEntry = aboveTable;
+      if (direct[0].type === cellType) {
+        const cellAnchor = createDetachedTableContext(
+          aboveTable[0],
+          aboveTable[1]
+        ).anchorAtPath(direct[1]);
+
+        if (cellAnchor && cellAnchor.colSpan === 1) {
+          selectionCol = cellAnchor.col;
+        }
+      }
+    }
+  }
+
+  if (!tableEntry) {
+    const view = readTableSelection(state, {
+      at,
+      cellTypes: [cellType],
+      tableType,
+    });
+
+    if (!view) return null;
+    tableEntry = [view.table, view.tablePath];
+    if (view.bounds.minCol === view.bounds.maxCol) {
+      selectionCol = view.bounds.minCol;
+    }
+  }
+
+  const [table, tablePath] = tableEntry;
+
+  if (authored.installed && authored.read.gridLocked(table)) return null;
+
+  const tableContext = createDetachedTableContext(table, tablePath);
+
+  if (tableContext.grid.problems.length > 0) return null;
+
+  const { grid } = tableContext;
+  const sourceCol = from ?? selectionCol;
+
+  if (sourceCol === null || sourceCol >= grid.width) return null;
+
+  const targetCol =
+    to === 'previous' ? sourceCol - 1 : to === 'next' ? sourceCol + 1 : to;
+
+  if (targetCol < 0 || targetCol >= grid.width || targetCol === sourceCol) {
+    return null;
+  }
+
+  for (let row = 0; row < grid.height; row++) {
+    const anchor = grid.slots[row]?.[sourceCol];
+
+    if (!anchor || anchor.colSpan > 1) return null;
+  }
+
+  const gap = targetCol > sourceCol ? targetCol + 1 : targetCol;
+
+  if (
+    grid.anchors.some(
+      (anchor) => anchor.col < gap && anchor.col + anchor.colSpan > gap
+    )
+  ) {
+    return null;
+  }
+
+  const moves: Array<{
+    dstIndex: number;
+    rowPath: Path;
+    srcIndex: number;
+  }> = [];
+
+  for (let row = 0; row < grid.height; row++) {
+    const anchor = grid.slots[row]?.[sourceCol];
+
+    if (!anchor || anchor.row !== row) continue;
+
+    const rowNode = table.children[row];
+
+    if (!ElementApi.isElement(rowNode)) return null;
+
+    const rowAnchors = grid.anchorsByRow[row] ?? [];
+    const dstBeforeRemoval =
+      rowAnchors.find((entry) => entry.col >= gap)?.cellIndex ??
+      rowNode.children.length;
+    const srcIndex = anchor.cellIndex;
+    const dstIndex =
+      srcIndex < dstBeforeRemoval ? dstBeforeRemoval - 1 : dstBeforeRemoval;
+
+    moves.push({
+      dstIndex,
+      rowPath: [...tablePath, row],
+      srcIndex,
+    });
+  }
+
+  const currentWidths = getTableColumnSizes(table);
+  let nextWidths: Array<number | null> | null = null;
+
+  if (currentWidths) {
+    nextWidths = Array.from(
+      { length: grid.width },
+      (_, index): number | null => currentWidths[index] ?? null
+    );
+    const [moved] = nextWidths.splice(sourceCol, 1);
+
+    nextWidths.splice(targetCol, 0, moved ?? null);
+  }
+
+  return {
+    moves,
+    nextWidths,
+    sourceCol,
+    tablePath,
+    targetCol,
+  };
+};
+
 export type TableCellElement = ElementOf<typeof BaseTableCellPlugin>;
 export type TableRowElement = ElementOf<typeof BaseTableRowPlugin>;
 export type TableElement = ElementOf<typeof BaseTableSchemaPlugin>;
@@ -1563,7 +1752,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
   }),
 }))
   .extend(({ editor, schema: { type }, store }) => ({
-    read: ({ state }) => {
+    read: ({ editor: viewEditor, state }) => {
       const cellType = () => editor.plugin(BaseTableCellPlugin).schema.type;
       const selectionView = (options: TableTargetOptions = {}) =>
         readTableSelection(state, {
@@ -1763,6 +1952,8 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             (view.anchor.colSpan > 1 || view.anchor.rowSpan > 1)
           );
         },
+        canMoveColumn: (options: TableMoveColumnOptions) =>
+          planTableColumnMove(viewEditor, type, state, options) !== null,
         selection: (options: TableTargetOptions = {}) => {
           const view = selectionView(options);
 
@@ -1777,7 +1968,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
     const { store } = context;
 
     return {
-      update: ({ tx }) => {
+      update: ({ editor: activeEditor, tx }) => {
         const selectionView = (options: TableTargetOptions = {}) =>
           readTableSelection(tx, {
             at: options.at,
@@ -2473,6 +2664,387 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
               if (!widthsChanged) return false;
               tx.nodes.set({ columnWidths }, { at: path });
+
+              return true;
+            }
+          ),
+          select: txSelection((options: TableSelectOptions): boolean => {
+            const cellType =
+              activeEditor.plugin(BaseTableCellPlugin).schema.type;
+            const rowType = activeEditor.plugin(BaseTableRowPlugin).schema.type;
+            const isTablePart = (node: Element) =>
+              node.type === cellType ||
+              node.type === rowType ||
+              node.type === type;
+            const resolveEntry = (
+              target: TableNodeTarget | undefined
+            ): { entry: ElementEntry; root: string } | null => {
+              if (target === undefined) {
+                const current = tx.selection();
+
+                if (!current) return null;
+                const selectedNodes = tx.selection.nodes();
+                const firstSelected = selectedNodes[0];
+
+                if (
+                  firstSelected &&
+                  ElementApi.isElement(firstSelected[0]) &&
+                  isTablePart(firstSelected[0])
+                ) {
+                  return {
+                    entry: [firstSelected[0], firstSelected[1]],
+                    root: resolveLocationRoot(activeEditor, firstSelected[0]),
+                  };
+                }
+
+                const at = firstSelected ? firstSelected[0] : current.anchor;
+                const cell = tx.nodes.above({ at, type: BaseTableCellPlugin });
+
+                if (cell) {
+                  return {
+                    entry: cell,
+                    root: resolveLocationRoot(activeEditor, cell[0]),
+                  };
+                }
+                const row = tx.nodes.above({ at, type: BaseTableRowPlugin });
+
+                if (row) {
+                  return {
+                    entry: row,
+                    root: resolveLocationRoot(activeEditor, row[0]),
+                  };
+                }
+                const table = tx.nodes.above({
+                  at,
+                  type: BaseTableSchemaPlugin,
+                });
+
+                return table
+                  ? {
+                      entry: table,
+                      root: resolveLocationRoot(activeEditor, table[0]),
+                    }
+                  : null;
+              }
+
+              const direct = tx.nodes.get(target, {
+                match: ElementApi.isElement,
+              });
+
+              if (direct && isTablePart(direct[0])) {
+                return {
+                  entry: direct,
+                  root: resolveLocationRoot(activeEditor, direct[0]),
+                };
+              }
+
+              const cell = tx.nodes.above({
+                at: target,
+                type: BaseTableCellPlugin,
+              });
+
+              if (cell) {
+                return {
+                  entry: cell,
+                  root: resolveLocationRoot(activeEditor, cell[0]),
+                };
+              }
+              const row = tx.nodes.above({
+                at: target,
+                type: BaseTableRowPlugin,
+              });
+
+              if (row) {
+                return {
+                  entry: row,
+                  root: resolveLocationRoot(activeEditor, row[0]),
+                };
+              }
+              const table = tx.nodes.above({
+                at: target,
+                type: BaseTableSchemaPlugin,
+              });
+
+              return table
+                ? {
+                    entry: table,
+                    root: resolveLocationRoot(activeEditor, table[0]),
+                  }
+                : null;
+            };
+            const resolveEnclosingTable = (entry: ElementEntry) => {
+              if (entry[0].type === type) return entry;
+
+              return (
+                tx.nodes.above({
+                  at: entry[0],
+                  type: BaseTableSchemaPlugin,
+                }) ?? null
+              );
+            };
+            const commitAnchors = (
+              anchors: readonly TableGridAnchor[],
+              anchorCell: TableGridAnchor,
+              focusCell: TableGridAnchor
+            ) => {
+              if (anchors.length === 0) return false;
+
+              tx.selection.setNodes(
+                anchors.map((entry) => entry.cell),
+                {
+                  anchor: anchorCell.cell,
+                  focus: focusCell.cell,
+                }
+              );
+
+              return true;
+            };
+
+            if ('anchor' in options && options.anchor !== undefined) {
+              const anchorResolved = resolveEntry(options.anchor);
+              const focusResolved = resolveEntry(options.focus);
+
+              if (!anchorResolved || !focusResolved) return false;
+              if (anchorResolved.root !== focusResolved.root) return false;
+              if (
+                anchorResolved.entry[0].type !== cellType ||
+                focusResolved.entry[0].type !== cellType
+              ) {
+                return false;
+              }
+
+              const anchorTable = resolveEnclosingTable(anchorResolved.entry);
+              const focusTable = resolveEnclosingTable(focusResolved.entry);
+
+              if (
+                !anchorTable ||
+                !focusTable ||
+                !PathApi.equals(anchorTable[1], focusTable[1])
+              ) {
+                return false;
+              }
+
+              const tableContext = createDetachedTableContext(
+                anchorTable[0],
+                anchorTable[1]
+              );
+              const anchorCell = tableContext.anchorAtPath(
+                anchorResolved.entry[1]
+              );
+              const focusCell = tableContext.anchorAtPath(
+                focusResolved.entry[1]
+              );
+
+              if (!anchorCell || !focusCell) return false;
+
+              const { anchors } = selectTableBounds(tableContext, {
+                maxCol: Math.max(
+                  anchorCell.col + anchorCell.colSpan - 1,
+                  focusCell.col + focusCell.colSpan - 1
+                ),
+                maxRow: Math.max(
+                  anchorCell.row + anchorCell.rowSpan - 1,
+                  focusCell.row + focusCell.rowSpan - 1
+                ),
+                minCol: Math.min(anchorCell.col, focusCell.col),
+                minRow: Math.min(anchorCell.row, focusCell.row),
+              });
+
+              return commitAnchors(anchors, anchorCell, focusCell);
+            }
+
+            if ('colIndex' in options && options.colIndex !== undefined) {
+              if (
+                !Number.isSafeInteger(options.colIndex) ||
+                options.colIndex < 0
+              ) {
+                throw new TypeError(
+                  'Table column index must be a non-negative safe integer.'
+                );
+              }
+              const resolved = resolveEntry(options.at);
+              const tableEntry =
+                resolved && resolveEnclosingTable(resolved.entry);
+              const tableContext =
+                tableEntry &&
+                createDetachedTableContext(tableEntry[0], tableEntry[1]);
+
+              if (
+                !tableContext ||
+                tableContext.grid.height === 0 ||
+                options.colIndex >= tableContext.grid.width
+              ) {
+                return false;
+              }
+
+              const { anchors } = selectTableBounds(tableContext, {
+                maxCol: options.colIndex,
+                maxRow: tableContext.grid.height - 1,
+                minCol: options.colIndex,
+                minRow: 0,
+              });
+              const first = anchors[0];
+              const last = anchors.at(-1);
+
+              return first && last
+                ? commitAnchors(anchors, first, last)
+                : false;
+            }
+
+            if ('rowIndex' in options && options.rowIndex !== undefined) {
+              if (
+                !Number.isSafeInteger(options.rowIndex) ||
+                options.rowIndex < 0
+              ) {
+                throw new TypeError(
+                  'Table row index must be a non-negative safe integer.'
+                );
+              }
+              const resolved = resolveEntry(options.at);
+              const tableEntry =
+                resolved && resolveEnclosingTable(resolved.entry);
+              const tableContext =
+                tableEntry &&
+                createDetachedTableContext(tableEntry[0], tableEntry[1]);
+
+              if (
+                !tableContext ||
+                tableContext.grid.width === 0 ||
+                options.rowIndex >= tableContext.grid.height
+              ) {
+                return false;
+              }
+
+              const { anchors } = selectTableBounds(tableContext, {
+                maxCol: tableContext.grid.width - 1,
+                maxRow: options.rowIndex,
+                minCol: 0,
+                minRow: options.rowIndex,
+              });
+              const first = anchors[0];
+              const last = anchors.at(-1);
+
+              return first && last
+                ? commitAnchors(anchors, first, last)
+                : false;
+            }
+
+            if (
+              options.scope !== 'cell' &&
+              options.scope !== 'column' &&
+              options.scope !== 'row' &&
+              options.scope !== 'table'
+            ) {
+              throw new TypeError(
+                'Table select scope must be "cell", "column", "row", or "table".'
+              );
+            }
+
+            const resolved = resolveEntry(options.at);
+            const tableEntry =
+              resolved && resolveEnclosingTable(resolved.entry);
+            const tableContext =
+              tableEntry &&
+              createDetachedTableContext(tableEntry[0], tableEntry[1]);
+
+            if (!tableContext || tableContext.grid.anchors.length === 0) {
+              return false;
+            }
+
+            if (options.scope === 'table') {
+              const first = tableContext.grid.anchors[0];
+              const last = tableContext.grid.anchors.at(-1);
+
+              return first && last
+                ? commitAnchors(tableContext.grid.anchors, first, last)
+                : false;
+            }
+
+            const [targetNode, targetPath] = resolved.entry;
+
+            if (options.scope === 'row' && targetNode.type === rowType) {
+              const rowIndex = targetPath.at(-1);
+
+              if (
+                rowIndex === undefined ||
+                rowIndex < 0 ||
+                rowIndex >= tableContext.grid.height
+              ) {
+                return false;
+              }
+
+              const { anchors } = selectTableBounds(tableContext, {
+                maxCol: tableContext.grid.width - 1,
+                maxRow: rowIndex,
+                minCol: 0,
+                minRow: rowIndex,
+              });
+              const first = anchors[0];
+              const last = anchors.at(-1);
+
+              return first && last
+                ? commitAnchors(anchors, first, last)
+                : false;
+            }
+
+            const cellAnchor =
+              targetNode.type === cellType
+                ? tableContext.anchorAtPath(targetPath)
+                : undefined;
+
+            if (!cellAnchor) return false;
+
+            if (options.scope === 'cell') {
+              return commitAnchors([cellAnchor], cellAnchor, cellAnchor);
+            }
+
+            const initialBounds =
+              options.scope === 'row'
+                ? {
+                    maxCol: tableContext.grid.width - 1,
+                    maxRow: cellAnchor.row + cellAnchor.rowSpan - 1,
+                    minCol: 0,
+                    minRow: cellAnchor.row,
+                  }
+                : {
+                    maxCol: cellAnchor.col + cellAnchor.colSpan - 1,
+                    maxRow: tableContext.grid.height - 1,
+                    minCol: cellAnchor.col,
+                    minRow: 0,
+                  };
+            const { anchors } = selectTableBounds(tableContext, initialBounds);
+            const first = anchors[0];
+            const last = anchors.at(-1);
+
+            return first && last ? commitAnchors(anchors, first, last) : false;
+          }),
+          moveColumn: txLocate(
+            locateAt(0),
+            (options: TableMoveColumnOptions): boolean => {
+              const plan = planTableColumnMove(
+                activeEditor,
+                context.schema.type,
+                tx,
+                options
+              );
+
+              if (!plan) return false;
+
+              for (const { dstIndex, rowPath, srcIndex } of plan.moves) {
+                if (srcIndex !== dstIndex) {
+                  tx.nodes.move({
+                    at: [...rowPath, srcIndex],
+                    to: [...rowPath, dstIndex],
+                  });
+                }
+              }
+
+              if (plan.nextWidths) {
+                tx.nodes.set(
+                  { columnWidths: plan.nextWidths },
+                  { at: plan.tablePath }
+                );
+              }
 
               return true;
             }

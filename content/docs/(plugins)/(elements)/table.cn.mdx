@@ -14,11 +14,11 @@ docs:
 ## 功能特性
 
 - 插入和删除表格、行与列。
-- 使用指针选择单元格，或通过 `Shift+方向键` 扩展选区。
+- 使用指针、`Shift+方向键` 或编程式 `update.select` 选择单元格。
 - 合并和拆分单元格，同时保留富文本内容。
 - 复制和粘贴矩形单元格区域。
-- 调整列宽和行高，设置单元格背景与边框。
-- 使用复制到项目中的行拖拽手柄调整行顺序或选择整行。
+- 通过指针或键盘分隔条控件调整列宽和行高，设置单元格背景与边框。
+- 使用复制到项目中的行与列手柄选择并调整行与列顺序。
 
 </PackageInfo>
 
@@ -201,20 +201,19 @@ const selected = editor.plugin(TablePlugin).read.selection();
 
 if (selected) {
   const preview = editor.plugin(TablePlugin).api.createResize(selected.table[0], {
-    edge: 'right',
     colIndex: 0,
   });
 
   editor.plugin(TablePlugin).update.resize({
     at: selected.tableKey,
-    resize: preview(24),
+    ...preview(24),
   });
 }
 ```
 
-目标可以是 `{ edge: 'right', colIndex }`、`{ edge: 'left' }` 或 `{ edge: 'bottom', rowIndex, height }`。底边目标需要实测起始行高。内部列边界保持相邻两列的总宽度；左边界在首列宽度和表格缩进之间分配空间。导入宽度小于 `minColumnWidth` 时，以其起始宽度作为此次拖动的下限。
+目标可以是表示逻辑列边界的 `{ colIndex }`，或表示行底边的 `{ rowIndex, height }`。行目标需要实测起始行高。内部列边界保持相邻两列的总宽度。导入宽度小于 `minColumnWidth` 时，以其起始宽度作为此次拖动的下限。
 
-横向调整的提交必须包含非空 `columns` 数组，每项为 `{ colIndex, width }`。左边界提交还必须包含 `marginLeft`，右边界提交不包含缩进。底边提交包含 `rowIndex` 和 `height`。
+列宽调整提交包含非空 `columns` 数组，每项为 `{ colIndex, width }`。行高调整提交包含 `rowIndex` 和 `height`。复制的 `TableElement` 渲染单个表格级活动边缘尺寸浮层（包含支持键盘聚焦的 `role="separator"` 手柄）以及用于选择、菜单操作和列重排的顶部列手柄。
 
 ## 插件说明
 
@@ -263,8 +262,9 @@ if (selected) {
 | `table.read.borders(options?)` | `TableBorderStates \| null` | 将 `top`、`right`、`bottom`、`left`、`none`、`outer` 汇总为 `true \| false \| 'mixed'`。 |
 | `table.read.canMerge(options?)` | `boolean` | 当前策略与视图权限是否允许合并完整覆盖跨度的矩形多单元格目标。 |
 | `table.read.canSplit(options?)` | `boolean` | 当前策略与视图权限是否允许拆分一个跨行或跨列单元格。 |
+| `table.read.canMoveColumn(options)` | `boolean` | 当前是否允许在不跨越 `colSpan > 1` 单元格且符合审核限制的前提下移动逻辑列 `from`（或当前单列选区）到 `to`（锁定插件在更新时单独校验）。 |
 
-读取选项使用 `TableTargetOptions`，但 `cell` 使用 `{ at?: TableCellTarget }`。
+读取选项使用 `TableTargetOptions`，但 `cell` 使用 `{ at?: TableCellTarget }`，`canMoveColumn` 使用 `TableMoveColumnOptions`。
 
 `TableSelection` 包含 `table`、`tableKey`、`cells`、`anchor`、`focus`、`bounds`、`rectangular` 和可选的 `root`。`table` 与 `cells` 是当前文档中的元素条目；`tableKey`、`anchor` 和 `focus` 为 `NodeKey`。`rectangular` 表示选区完整覆盖一个矩形区域及其单元格跨度。
 
@@ -277,8 +277,11 @@ if (selected) {
 | 更新方法 | 选项 | 用途 |
 | --- | --- | --- |
 | `table.update.insert(options?, placement?)` | `TableCreateOptions`、`BlockInsertOptions` | 插入表格，默认为两行两列。 |
+| `table.update.upsert(options?, placement?)` | `TableCreateOptions`、`BlockUpsertOptions` | 插入表格或替换空目标块。 |
+| `table.update.select(options)` | `TableSelectOptions` | 按 `{ scope, at? }`、`{ colIndex, at? }`、`{ rowIndex, at? }` 或 `{ anchor, focus }` 设置标准单元格 `NodeSelection` 并自动补全跨度。 |
 | `table.update.insertColumn(options?)` | `TableAxisInsertOptions` | 在逻辑列边界插入列。 |
 | `table.update.insertRow(options?)` | `TableAxisInsertOptions` | 在逻辑行边界插入行。 |
+| `table.update.moveColumn(options)` | `TableMoveColumnOptions` | 移动单个逻辑列（`from?`、`to: 'previous' \| 'next' \| number`）并原子重排 `columnWidths`。 |
 | `table.update.removeColumn(options?)` | `TableTargetOptions` | 删除目标列；没有剩余列时删除表格。 |
 | `table.update.removeRow(options?)` | `TableTargetOptions` | 删除目标行；没有剩余行时删除表格。 |
 | `table.update.remove(options?)` | `TableTargetOptions` | 删除所在表格。 |

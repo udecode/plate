@@ -122,4 +122,46 @@ export type TableResize =
 export type TableResizeOptions = TableResize &
   Readonly<{ at?: TableNodeTarget }>;
 
+/** Options for selecting a cell, row, column, table, or cell range via `update.select`. */
+export type TableSelectOptions =
+  | {
+      anchor: TableCellTarget;
+      at?: never;
+      colIndex?: never;
+      focus: TableCellTarget;
+      rowIndex?: never;
+      scope?: never;
+    }
+  | {
+      anchor?: never;
+      at?: TableNodeTarget;
+      colIndex: number;
+      focus?: never;
+      rowIndex?: never;
+      scope?: never;
+    }
+  | {
+      anchor?: never;
+      at?: TableNodeTarget;
+      colIndex?: never;
+      focus?: never;
+      rowIndex: number;
+      scope?: never;
+    }
+  | {
+      anchor?: never;
+      at?: TableNodeTarget;
+      colIndex?: never;
+      focus?: never;
+      rowIndex?: never;
+      scope: 'cell' | 'column' | 'row' | 'table';
+    };
+
+/** Options for moving a logical column via `update.moveColumn` or checking via `read.canMoveColumn`. */
+export type TableMoveColumnOptions = {
+  at?: TableNodeTarget;
+  from?: number;
+  to: 'next' | 'previous' | number;
+};
+
 export type TableBorderTarget = BorderDirection | 'all' | 'outer';
