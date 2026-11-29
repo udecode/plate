@@ -283,6 +283,31 @@
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
     ],
+    "exit-break": [
+      "2026-11-29-editing-exit-break-and-slice-delete",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "select-editor": [
+      "2026-11-29-editing-exit-break-and-slice-delete",
+      "2026-11-28-select-editor-token-field",
+      "2026-11-22-create-base-color-tw-prefix",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-17-tag-chip-plain-link",
+      "2026-10-17-declare-select-editor-update-methods",
+      "2026-10-12-select-editor-field",
+      "2026-09-07-select-command-bridge",
+      "2026-09-06-registry-lifetime-repairs",
+      "2026-09-05-fix-command-custom-children",
+      "2026-09-05-fix-ref-cleanup",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-27-self-contained-editor-utilities",
+      "2026-08-18-fix-editor-runtime-interactions",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2025-11-20-biome-ultracite"
+    ],
     "autoformat": [
       "2026-11-29-fix-autoformat-arrows-and-basic-marks",
       "2026-11-01-fix-highlight-after-equality-substitution",
@@ -1203,26 +1228,6 @@
       "2026-09-28-markdown-registered-tags",
       "2026-08-17-flat-editor-registry"
     ],
-    "select-editor": [
-      "2026-11-28-select-editor-token-field",
-      "2026-11-22-create-base-color-tw-prefix",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-17-tag-chip-plain-link",
-      "2026-10-17-declare-select-editor-update-methods",
-      "2026-10-12-select-editor-field",
-      "2026-09-07-select-command-bridge",
-      "2026-09-06-registry-lifetime-repairs",
-      "2026-09-05-fix-command-custom-children",
-      "2026-09-05-fix-ref-cleanup",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-27-self-contained-editor-utilities",
-      "2026-08-18-fix-editor-runtime-interactions",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2025-11-20-biome-ultracite"
-    ],
     "select-editor-demo": [
       "2026-11-28-select-editor-token-field",
       "2026-11-18-registry-icon-library",
@@ -2131,7 +2136,6 @@
     "media-static": ["2026-08-17-flat-editor-registry"],
     "toggle-static": ["2026-08-17-flat-editor-registry"],
     "basic-nodes": ["2026-08-17-flat-editor-registry"],
-    "exit-break": ["2026-08-17-flat-editor-registry"],
     "media-uploadthing": ["2026-08-17-flat-editor-registry"],
     "toggle": ["2026-08-17-flat-editor-registry"],
     "toggle-toolbar-button": [

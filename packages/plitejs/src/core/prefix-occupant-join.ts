@@ -1,5 +1,5 @@
 import { node as getNode } from '../editor/node';
-import { NodeApi, PathApi, TextApi } from '../interfaces';
+import { NodeApi, PathApi, SelectionApi, TextApi } from '../interfaces';
 import {
   type AnyEditor as Editor,
   isBlock as editorIsBlock,
@@ -17,11 +17,14 @@ import {
 } from './change/document-index';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
 import { getPluginContributions } from './plugin-registry';
+import { toPublicRoot } from './public-root';
 import {
   getActiveUpdateRoot,
   getChildList,
+  getCurrentSelection,
   getNodeKey,
   getUpdateStartSnapshot,
+  withEditorUpdateRootScope,
 } from './public-state';
 import { EditorSchemaValidationError } from './schema-validation';
 
@@ -78,60 +81,98 @@ export const joinKeepsPrefixOccupant = (
   }
 
   const schema = getEditorSchema(editor);
-  const root = getActiveUpdateRoot(editor) ?? 'main';
-  const parent =
-    path.length > 1
-      ? (getNode(editor, PathApi.parent(path))[0] as Element)
-      : null;
-  const content = parent
-    ? schema.getElementContent(String(parent.type))
-    : schema.getRootContent(root);
+  const root =
+    getActiveUpdateRoot(editor) ??
+    SelectionApi.root(getCurrentSelection(editor)) ??
+    'main';
 
-  if (
-    !content?.prefix ||
-    slot >= content.prefix.length ||
-    !sameNodeAtUpdateStart(editor, root, [occupant, path])
-  ) {
-    return false;
-  }
+  return withEditorUpdateRootScope(editor, root, () => {
+    const parent =
+      path.length > 1
+        ? (getNode(editor, PathApi.parent(path))[0] as Element)
+        : null;
+    const content = parent
+      ? schema.getElementContent(String(parent.type))
+      : schema.getRootContent(root);
 
-  const parentKeepsMin =
-    (parent ? parent.children.length : getChildList(editor).length) - 1 >=
-    (content.min ?? 0);
-  const { children } = joined;
+    if (
+      !content?.prefix ||
+      slot >= content.prefix.length ||
+      !sameNodeAtUpdateStart(editor, root, [occupant, path])
+    ) {
+      return false;
+    }
 
-  if (
-    [occupant, joined].some(
-      (element) =>
-        schema.isAtom(element) ||
-        schema.isVoid(element) ||
-        schema.isReadOnly(element)
-    ) ||
-    schema.getElementOwnedRoots(joined).length > 0 ||
-    children.some(
-      (child) => NodeApi.isElement(child) && editorIsBlock(editor, child)
-    ) ||
-    (editorIsEmpty(editor, joined) && !holdsOccupantText(occupant, joined)) ||
-    !parentKeepsMin ||
-    !schema.canPlaceAt(occupant, [], children, 0, { root }) ||
-    !schema.canPlaceAtPath(joinedPath, [], { removing: [slot + 1], root })
-  ) {
-    return false;
-  }
+    const min = content.min ?? 0;
+    const remainingCount =
+      (parent ? parent.children.length : getChildList(editor).length) - 1;
+    const parentKeepsMin = remainingCount >= min;
+    const { children } = joined;
 
-  const ancestors: Element[] = [];
+    if (
+      [occupant, joined].some(
+        (element) =>
+          schema.isAtom(element) ||
+          schema.isVoid(element) ||
+          schema.isReadOnly(element)
+      ) ||
+      schema.getElementOwnedRoots(joined).length > 0 ||
+      children.some(
+        (child) => NodeApi.isElement(child) && editorIsBlock(editor, child)
+      ) ||
+      (editorIsEmpty(editor, joined) && !holdsOccupantText(occupant, joined)) ||
+      !schema.canPlaceAt(occupant, [], children, 0, { root })
+    ) {
+      return false;
+    }
 
-  for (let depth = path.length - 1; depth > 0; depth--) {
-    ancestors.push(getNode(editor, path.slice(0, depth))[0] as Element);
-  }
+    if (parentKeepsMin) {
+      if (
+        !schema.canPlaceAtPath(joinedPath, [], { removing: [slot + 1], root })
+      ) {
+        return false;
+      }
+    } else {
+      if (remainingCount + 1 < min || editorIsEmpty(editor, joined)) {
+        return false;
+      }
 
-  try {
-    schema.validateChildrenAt(children, root, [occupant, ...ancestors]);
+      let defaultRemainder: Descendant | null;
 
-    return true;
-  } catch (error) {
-    if (error instanceof EditorSchemaValidationError) return false;
+      try {
+        defaultRemainder = schema.tryCreateDefaultChild({
+          at: joinedPath,
+          root: toPublicRoot(root),
+        });
+      } catch {
+        return false;
+      }
 
-    throw error;
-  }
+      if (
+        !defaultRemainder ||
+        !schema.canPlaceAtPath(joinedPath, [defaultRemainder], {
+          removing: [slot + 1],
+          root,
+        })
+      ) {
+        return false;
+      }
+    }
+
+    const ancestors: Element[] = [];
+
+    for (let depth = path.length - 1; depth > 0; depth--) {
+      ancestors.push(getNode(editor, path.slice(0, depth))[0] as Element);
+    }
+
+    try {
+      schema.validateChildrenAt(children, root, [occupant, ...ancestors]);
+
+      return true;
+    } catch (error) {
+      if (error instanceof EditorSchemaValidationError) return false;
+
+      throw error;
+    }
+  });
 };

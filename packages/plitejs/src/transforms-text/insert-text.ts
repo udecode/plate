@@ -25,6 +25,7 @@ import {
   getFullySelectedSiblingBlocks,
   LINE_BREAK_PATTERN,
   readRangeLanding,
+  takesText,
   typesInPlace,
   writeFullBlockTextReplacement,
   writeWholeBlockLanding,
@@ -615,7 +616,13 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
                   });
                   at = over.landing.text;
                 }
-              } else {
+              } else if (
+                !(
+                  options.at != null &&
+                  blocks.length === 1 &&
+                  takesText(context.state, blocks[0][0])
+                )
+              ) {
                 const replacement = getFullBlockTextReplacement(
                   context.state,
                   at,

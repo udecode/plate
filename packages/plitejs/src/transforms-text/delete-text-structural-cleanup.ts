@@ -233,12 +233,21 @@ const getRemovableElementPaths = (
 
 export const removeEmptyEndChain = (
   editor: Editor,
-  endChain: ReadonlyArray<Anchor<Path>>
+  endChain: ReadonlyArray<Anchor<Path>>,
+  preservePath?: Path | null
 ) => {
   const schema = getEditorSchema(editor);
 
   for (const path of endChain.map((anchor) => anchor.release())) {
     if (!path || !editorHasPath(editor, path)) continue;
+    if (
+      preservePath &&
+      (PathApi.equals(path, preservePath) ||
+        PathApi.isAncestor(preservePath, path) ||
+        PathApi.isAncestor(path, preservePath))
+    ) {
+      continue;
+    }
 
     const node = getCurrentNode(editor, path);
 

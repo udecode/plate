@@ -1,3 +1,4 @@
+import { refusesReadOnlyNodeSelection } from '../editor/element-read-only';
 import type {
   ContentSlice,
   EditorCommand,
@@ -79,6 +80,7 @@ import { readLastCommitAnnotation } from './transaction-values';
 import { preservesSelectionForExplicitTarget } from './update-root-selection';
 import {
   blockReplacing,
+  canApplyCommandWholeBlockLanding,
   getConsistentBlockTextMarks,
   getFullBlockTextReplacement,
   getFullySelectedSiblingBlocks,
@@ -306,14 +308,23 @@ const breakAfterLanding = (
   const range = readLandingRange(state, target);
   const root = rootOrUpdateRoot(range?.anchor.root ?? range?.focus.root);
   const over = range && readRangeLanding(state, range, root);
+  const canLand =
+    !!range &&
+    !!over &&
+    canApplyCommandWholeBlockLanding(
+      getActiveCommandEditor(),
+      range,
+      over.landing.blocks,
+      over.root
+    );
 
-  if (range && over) {
+  if (range && over && canLand) {
     refuseCrossing(getSetSite(getActiveCommandEditor()), range, over.root);
   }
 
   return state.transaction((tx) => {
     selectMovedTarget(tx, state, undefined, target);
-    if (range && over) {
+    if (range && over && canLand) {
       writeWholeBlockLanding(tx, over.landing, {
         at: range,
         direction: 'backward',
@@ -528,7 +539,13 @@ export const editorCommands: EditorCommands = Object.freeze({
         landing &&
         (input.at !== undefined ||
           landing.keeps !== 'default' ||
-          !landing.whole)
+          !landing.whole) &&
+        canApplyCommandWholeBlockLanding(
+          getActiveCommandEditor(),
+          range,
+          landing.blocks,
+          root
+        )
       ) {
         return state.transaction((tx) => {
           const activeEditor = getActiveCommandEditor();
@@ -617,6 +634,11 @@ export const editorCommands: EditorCommands = Object.freeze({
       const nodeSelection = getCurrentNodeSelection(state);
 
       if (input.options?.at === undefined && nodeSelection) {
+        if (
+          refusesReadOnlyNodeSelection(getActiveCommandEditor(), nodeSelection)
+        ) {
+          return false;
+        }
         const nodeReplacementText = limitTextInsert(state, input.text, {
           at: nodeSelection,
         });
@@ -697,7 +719,13 @@ export const editorCommands: EditorCommands = Object.freeze({
       if (
         range &&
         over?.landing.keeps === 'first' &&
-        !typesInPlace(state, over.landing.blocks, replacementText)
+        !typesInPlace(state, over.landing.blocks, replacementText) &&
+        canApplyCommandWholeBlockLanding(
+          getActiveCommandEditor(),
+          range,
+          over.landing.blocks,
+          over.root
+        )
       ) {
         const { landing } = over;
 
@@ -750,7 +778,16 @@ export const editorCommands: EditorCommands = Object.freeze({
           )
         : null;
 
-      if (replacement) {
+      if (
+        range &&
+        replacement &&
+        canApplyCommandWholeBlockLanding(
+          getActiveCommandEditor(),
+          range,
+          replacement.blocks,
+          rangeRoot
+        )
+      ) {
         return state.transaction((tx) => {
           const activeEditor = getActiveCommandEditor();
           const preservesSelection = preservesSelectionForExplicitTarget(

@@ -103,7 +103,7 @@ export const applyDeleteSlice = (
         activeTx &&
         state &&
         landing &&
-        (at !== undefined || landing.keeps !== 'default' || !landing.whole) &&
+        (landing.keeps !== 'default' || !landing.whole) &&
         canApplyRawWholeBlockLanding(
           editor,
           state,

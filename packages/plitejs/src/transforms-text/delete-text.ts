@@ -475,6 +475,7 @@ const resolveDeleteTarget = (
 
   if (LocationApi.isPoint(at)) {
     isCollapsed = true;
+    if (distance <= 0) return null;
     const nonEditable = voids ? undefined : getHighestNonEditable(editor, at);
 
     if (nonEditable) {
@@ -749,6 +750,7 @@ const resolveDeleteTarget = (
 
   return {
     kind: 'range',
+    hanging,
     initialAt,
     reverse,
     unit,
@@ -822,6 +824,11 @@ const reconcileDeleteStructure = (
           .slice(plan.effectiveStartBlockPath.length)
           .some((index) => index > 0);
 
+      removeEmptyEndChain(
+        editor,
+        removal.endChain,
+        plan.preserveEmptyStartBlockPath
+      );
       removeEmptyStructuralArtifacts(
         editor,
         plan.preserveEmptyStartBlockPath,
@@ -949,6 +956,7 @@ const readFinalPointOptions = (
   plan: DeleteRangePlan,
   removedContent: boolean
 ) => ({
+  isCollapsed: plan.isCollapsed,
   reverse: plan.reverse,
   allowForwardBoundaryJump:
     (plan.initialAt != null && LocationApi.isPoint(plan.initialAt)) ||
@@ -1114,9 +1122,10 @@ const normalizeFinalDeletePoint = (
   editor: Editor,
   point: import('../interfaces').Point | null | undefined,
   options: {
-    reverse: boolean;
     allowForwardBoundaryJump: boolean;
+    isCollapsed?: boolean;
     removedContent: boolean;
+    reverse: boolean;
   }
 ) => {
   if (!point) {
@@ -1133,7 +1142,11 @@ const normalizeFinalDeletePoint = (
     const previousSiblingPath =
       point.path.at(-1) === 0 ? null : PathApi.previous(point.path);
 
-    if (previousSiblingPath && editorHasPath(editor, previousSiblingPath)) {
+    if (
+      !(!options.reverse && options.isCollapsed) &&
+      previousSiblingPath &&
+      editorHasPath(editor, previousSiblingPath)
+    ) {
       const previousSibling = getCurrentNode(editor, previousSiblingPath);
 
       if (

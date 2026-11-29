@@ -98,7 +98,7 @@ editor.update((tx) => {
 });
 ```
 
-Reads go through `editor.read(...)`. Writes go through `editor.update(...)`. Inside an update, transaction groups own text, nodes, fragments, selection, marks, roots, history, canonical changes, effects, and plugin namespaces.
+Reads go through `editor.read(...)`. Writes go through `editor.update(...)`. Inside an update, transaction groups own text, nodes, slices, selection, marks, roots, history, canonical changes, effects, and plugin namespaces.
 
 | Surface              | Job                                                             |
 | -------------------- | --------------------------------------------------------------- |
@@ -106,7 +106,7 @@ Reads go through `editor.read(...)`. Writes go through `editor.update(...)`. Ins
 | `editor.update(...)` | run one write transaction and commit the result                 |
 | `tx.text`            | insert and delete text                                          |
 | `tx.nodes`           | insert, set, remove, split, merge, wrap, unwrap, and move nodes |
-| `tx.fragment`        | replace or delete closed fragments                     |
+| `tx.slice`           | replace or delete slices                                        |
 | `tx.selection`       | set, clear, collapse, and move model selection                  |
 | `tx.marks`           | read, set, toggle, add, and remove active marks                 |
 | `tx.roots`           | create, fork, replace, and delete extra roots                   |

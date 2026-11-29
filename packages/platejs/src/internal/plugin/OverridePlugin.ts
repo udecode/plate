@@ -106,6 +106,8 @@ export const OverridePlugin = definePlugin('override', {}).extend(
           if (!selection || !block) return next();
 
           const [blockNode, blockPath] = block;
+          const selectionRoot = SelectionApi.root(selection);
+          const blockTarget = selectionRoot ? state.key(blockNode) : blockPath;
           const runAction = (action: string | undefined) => {
             if (
               !action ||
@@ -133,7 +135,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             const transaction = state.transaction((tx) => {
               if (action === 'none') return;
               if (action === 'reset') {
-                resetRefused = !tx.blocks.reset({ at: blockPath });
+                resetRefused = !tx.blocks.reset({ at: blockTarget });
                 return;
               }
               if (action === 'lineBreak') {
@@ -141,7 +143,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
                 return;
               }
               if (action === 'lift') {
-                tx.nodes.lift({ at: blockPath });
+                tx.nodes.lift({ at: blockTarget });
                 return;
               }
               if (action === 'deleteExit') {
@@ -167,7 +169,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
           if (
             state.selection.isCollapsed() &&
             !state.nodes.isEmpty(blockNode) &&
-            state.points.isEnd(selection.anchor, blockPath) &&
+            state.points.isEnd(selection.anchor, blockTarget) &&
             (() => {
               const before = state.points.before(selection, {
                 unit: 'character',
@@ -208,12 +210,27 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             const [, startBlockPath] = startBlock;
             const isAtStart =
               !isAcrossBlocks && state.selection.isAtBlockStart();
-            const selectionRoot = SelectionApi.root(selection);
             const root = selectionRoot ?? state.view.root();
             const preIndex =
               root === state.view.root()
                 ? state.runtime.snapshot().index
                 : null;
+            const preExistingKeys = (() => {
+              if (preIndex !== null || !root) return null;
+
+              const keys = new Set<string>();
+              const collect = (nodes: readonly Descendant[]) => {
+                for (const node of nodes) {
+                  if (!ElementApi.isElement(node)) continue;
+                  keys.add(state.key(node));
+                  collect(node.children);
+                }
+              };
+
+              collect(state.root(root));
+
+              return keys;
+            })();
             const readKeyAt = (
               view: Pick<typeof state, 'key' | 'root'>,
               path: Path
@@ -270,11 +287,18 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               }
 
               const afterSelection = tx.selection();
-              const afterBlock = afterSelection
-                ? tx.nodes.block({ at: afterSelection.anchor })
+              const afterAnchor =
+                afterSelection &&
+                selectionRoot &&
+                afterSelection.anchor.root === undefined
+                  ? { ...afterSelection.anchor, root: selectionRoot }
+                  : afterSelection?.anchor;
+              const afterBlock = afterAnchor
+                ? tx.nodes.block({ at: afterAnchor })
                 : undefined;
 
               if (!afterBlock) return;
+              if (selectionRoot && afterAnchor?.root !== selectionRoot) return;
 
               const afterKey = tx.key(afterBlock[0]);
 
@@ -283,7 +307,8 @@ export const OverridePlugin = definePlugin('override', {}).extend(
                 afterKey === nextKeyBefore ||
                 afterKey === endKeyBefore ||
                 afterKey === nextAfterEndKeyBefore ||
-                (preIndex !== null && preIndex.pathOf(afterKey) !== null)
+                (preIndex !== null && preIndex.pathOf(afterKey) !== null) ||
+                (preExistingKeys !== null && preExistingKeys.has(afterKey))
               ) {
                 return;
               }
@@ -295,6 +320,13 @@ export const OverridePlugin = definePlugin('override', {}).extend(
           return next();
         }),
         handle(editorCommands.delete, ({ input, state }) => {
+          const selection = state.selection();
+
+          if (!selection || !state.selection.isCollapsed()) {
+            return false;
+          }
+
+          const selectionRoot = SelectionApi.root(selection);
           const selectAdjacentBlockVoid = (
             adjacent: readonly [unknown, Path] | undefined,
             current: readonly [Element, Path]
@@ -308,17 +340,51 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             ) {
               return null;
             }
-            const start = state.points.start(adjacent[1]);
+            const start = state.points.start(
+              selectionRoot ? state.key(adjacent[0]) : adjacent[1]
+            );
 
             if (!start) return null;
+
+            const currentTarget = selectionRoot
+              ? state.key(current[0])
+              : current[1];
 
             return state.transaction((tx) => {
               tx.selection.set(start);
 
               if (tx.nodes.isEmpty(current[0])) {
-                tx.nodes.remove({ at: current[1] });
+                tx.nodes.remove({ at: currentTarget });
               }
             });
+          };
+          const getElementAtPath = (
+            path: Path
+          ): readonly [Element, Path] | undefined => {
+            if (selectionRoot) {
+              let list: readonly Descendant[] = state.root(selectionRoot);
+              let target: Descendant | undefined;
+
+              for (let i = 0; i < path.length; i += 1) {
+                target = list[path[i]];
+
+                if (!target) return undefined;
+                if (i < path.length - 1) {
+                  if (!ElementApi.isElement(target)) return undefined;
+                  list = target.children;
+                }
+              }
+
+              return target && ElementApi.isElement(target)
+                ? [target, path]
+                : undefined;
+            }
+
+            const entry = state.nodes.get(path);
+
+            return entry && ElementApi.isElement(entry[0])
+              ? [entry[0], entry[1]]
+              : undefined;
           };
           const getStructuralSibling = (
             path: Path,
@@ -335,11 +401,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
             if (!siblingPath) return undefined;
 
-            const sibling = state.nodes.get(siblingPath);
-
-            return sibling && ElementApi.isElement(sibling[0])
-              ? [sibling[0], sibling[1]]
-              : undefined;
+            return getElementAtPath(siblingPath);
           };
           const getFacingEdgeBlockVoid = (
             candidate: readonly [Element, Path],
@@ -374,6 +436,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
           };
           const runDeleteAction = (
             action: string | undefined,
+            blockNode: Element,
             blockPath: Path
           ) => {
             if (
@@ -383,20 +446,16 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               return null;
             }
 
+            const target = selectionRoot ? state.key(blockNode) : blockPath;
             let applied = true;
             const transaction = state.transaction((tx) => {
               if (action === 'reset') {
-                applied = tx.blocks.reset({ at: blockPath });
-              } else tx.nodes.lift({ at: blockPath });
+                applied = tx.blocks.reset({ at: target });
+              } else tx.nodes.lift({ at: target });
             });
 
             return applied ? transaction : null;
           };
-          const selection = state.selection();
-
-          if (!selection || !state.selection.isCollapsed()) {
-            return false;
-          }
 
           const block = state.nodes.block({ at: selection.focus });
 
@@ -411,10 +470,13 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             while (true) {
               if (state.schema.isIsolating(current[0])) return null;
 
+              const currentTarget = selectionRoot
+                ? state.key(current[0])
+                : current[1];
               const atEdge =
                 direction === 'forward'
-                  ? state.points.isEnd(selection.anchor, current[1])
-                  : state.points.isStart(selection.anchor, current[1]);
+                  ? state.points.isEnd(selection.anchor, currentTarget)
+                  : state.points.isStart(selection.anchor, currentTarget);
 
               if (!atEdge) return null;
 
@@ -432,17 +494,13 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
               if (current[1].length <= 1) return null;
 
-              const parent = state.nodes.get(PathApi.parent(current[1]));
+              const parent = getElementAtPath(PathApi.parent(current[1]));
 
-              if (
-                !parent ||
-                !ElementApi.isElement(parent[0]) ||
-                state.schema.isIsolating(parent[0])
-              ) {
+              if (!parent || state.schema.isIsolating(parent[0])) {
                 return null;
               }
 
-              current = parent as readonly [Element, Path];
+              current = parent;
             }
           };
 
@@ -458,8 +516,11 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
           if (block) {
             const [blockNode, blockPath] = block;
+            const blockTarget = selectionRoot
+              ? state.key(blockNode)
+              : blockPath;
 
-            if (state.points.isStart(selection.anchor, blockPath)) {
+            if (state.points.isStart(selection.anchor, blockTarget)) {
               const directSibling = state.schema.isIsolating(blockNode)
                 ? undefined
                 : getStructuralSibling(blockPath, 'backward');
@@ -483,6 +544,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
               const ruleTransaction = runDeleteAction(
                 resolveStructuralRule('delete.start', blockNode, blockPath),
+                blockNode,
                 blockPath
               );
 
@@ -503,6 +565,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             ) {
               const ruleTransaction = runDeleteAction(
                 resolveStructuralRule('delete.empty', blockNode, blockPath),
+                blockNode,
                 blockPath
               );
 

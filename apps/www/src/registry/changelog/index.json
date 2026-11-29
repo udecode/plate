@@ -115,6 +115,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-editing-exit-break-and-slice-delete",
+      "href": "/registry/changelog/2026-11-29-editing-exit-break-and-slice-delete.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Bind tx.break.exit directly in ExitBreakKit and migrate SelectEditor to editorCommands.deleteSlice",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["exit-break", "select-editor"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-fix-autoformat-arrows-and-basic-marks",
       "href": "/registry/changelog/2026-11-29-fix-autoformat-arrows-and-basic-marks.json",
       "status": "draft",

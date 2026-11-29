@@ -173,6 +173,7 @@ export type DeleteRangePlan = {
   effectiveStartBlockPath: Path | null;
   end: Point;
   endNonEditable: ReturnType<typeof getHighestNonEditable>;
+  hanging: boolean;
   initialAt: DeleteOptions['at'];
   isAcrossBlocks: boolean;
   isCollapsed: boolean;

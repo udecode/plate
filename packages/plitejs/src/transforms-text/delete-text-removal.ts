@@ -3,6 +3,7 @@ import { getEditorSchema } from '../core/editor-runtime';
 import { applyBuiltDocumentChange } from '../core/public-state';
 import { nodes as getNodes } from '../editor/nodes';
 import {
+  LocationApi,
   NodeApi,
   type Path,
   PathApi,
@@ -25,6 +26,7 @@ import {
   type DeleteRangePlan,
   getCurrentNode,
   getLivePoint,
+  matchPointRootVisibility,
   type TransactionWriter,
 } from './delete-text-plan';
 import { maybeMergeAdjacentTextAt } from './delete-text-structural-cleanup';
@@ -196,8 +198,22 @@ const collectDeleteMatchPaths = (editor: Editor, plan: DeleteRangePlan) => {
 const readAncestorsClosingAtEnd = (editor: Editor, plan: DeleteRangePlan) => {
   const chain: Path[] = [];
 
-  if (plan.isSingleText || plan.isAcrossBlocks) return chain;
+  if (
+    plan.isSingleText ||
+    (plan.isAcrossBlocks &&
+      (!plan.preserveEmptyStartBlockPath ||
+        plan.preserveEndBlock ||
+        plan.originalEndAtEffectiveEndStart ||
+        !plan.effectiveStartBlockPath ||
+        plan.effectiveStartBlockPath[0] !== plan.end.path[0]))
+  ) {
+    return chain;
+  }
 
+  const originalEnd =
+    !plan.hanging && plan.initialAt && LocationApi.isRange(plan.initialAt)
+      ? matchPointRootVisibility(RangeApi.end(plan.initialAt), plan.end)
+      : null;
   const common = PathApi.common(plan.start.path, plan.end.path);
 
   for (let depth = plan.end.path.length - 1; depth > common.length; depth--) {
@@ -205,6 +221,12 @@ const readAncestorsClosingAtEnd = (editor: Editor, plan: DeleteRangePlan) => {
 
     if (
       !PointApi.equals(editorPoint(editor, path, { edge: 'end' }), plan.end)
+    ) {
+      break;
+    }
+    if (
+      originalEnd &&
+      PointApi.equals(editorPoint(editor, path, { edge: 'start' }), originalEnd)
     ) {
       break;
     }

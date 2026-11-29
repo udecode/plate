@@ -190,6 +190,25 @@ export const getFullySelectedSiblingBlocks = (
   return endsAtBlockEnd ? blocks : blocks.slice(0, -1);
 };
 
+export const canApplyCommandWholeBlockLanding = (
+  editor: AnyEditor,
+  range: Range,
+  blocks: ReadonlyArray<NodeEntry<Element>>,
+  root: string
+): boolean => {
+  if (blocks.length === 0) return false;
+  if (refusesReadOnlyWrite(editor, range)) return false;
+
+  const [, firstPath] = getDefined(blocks[0]);
+  const parentPath = PathApi.parent(firstPath);
+
+  if (hasReadOnlyAncestorOrOwner(editor, parentPath, root)) {
+    return false;
+  }
+
+  return true;
+};
+
 export const canApplyRawWholeBlockLanding = (
   editor: AnyEditor,
   state: LandingStateView,
@@ -197,29 +216,14 @@ export const canApplyRawWholeBlockLanding = (
   blocks: ReadonlyArray<NodeEntry<Element>>,
   root: string
 ): boolean => {
-  if (blocks.length === 0) return false;
+  if (!canApplyCommandWholeBlockLanding(editor, range, blocks, root)) {
+    return false;
+  }
   if (readSharedGridCell(editor, range)) return false;
-  if (refusesReadOnlyWrite(editor, range)) return false;
 
   const [, firstPath] = getDefined(blocks[0]);
   const [, lastPath] = getDefined(blocks.at(-1));
-  const document = getChildList(editor);
-
-  if (
-    [firstPath, lastPath, range.anchor.path, range.focus.path].some(
-      (path) =>
-        struckOneTextAt(editor, path, document) ||
-        struckGridPartAt(editor, path, document)
-    )
-  ) {
-    return false;
-  }
-
   const parentPath = PathApi.parent(firstPath);
-
-  if (hasReadOnlyAncestorOrOwner(editor, parentPath, root)) {
-    return false;
-  }
 
   if (parentPath.length > 0) {
     const publicRoot = toPublicRoot(root);
@@ -242,6 +246,18 @@ export const canApplyRawWholeBlockLanding = (
     if (containsGrid(state, block)) {
       return false;
     }
+  }
+
+  const document = getChildList(editor);
+
+  if (
+    [firstPath, lastPath, range.anchor.path, range.focus.path].some(
+      (path) =>
+        struckOneTextAt(editor, path, document) ||
+        struckGridPartAt(editor, path, document)
+    )
+  ) {
+    return false;
   }
 
   return true;

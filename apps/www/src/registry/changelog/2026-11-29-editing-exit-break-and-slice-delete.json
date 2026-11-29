@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-editing-exit-break-and-slice-delete",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-editing-exit-break-and-slice-delete.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Bind tx.break.exit directly in ExitBreakKit and migrate SelectEditor to editorCommands.deleteSlice",
+  "targets": [
+    {
+      "name": "exit-break",
+      "files": ["apps/www/src/registry/components/editor/exit-break.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "select-editor",
+      "files": ["apps/www/src/registry/components/editor/select-editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-exit-break-bind-tx-directly-exitbreakkit-c830a9ca",
+      "kind": "behavior",
+      "summary": "Bind tx.break.exit directly in ExitBreakKit and migrate SelectEditor to editorCommands.deleteSlice",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["exit-break", "select-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-editing-exit-break-and-slice-delete",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

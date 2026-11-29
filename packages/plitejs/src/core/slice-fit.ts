@@ -78,6 +78,7 @@ import {
   getNodeSelectionReplacement,
   replaceSelectedBlocks,
 } from './node-selection';
+import { hasReadOnlyAncestorOrOwner } from './non-writable';
 import {
   type ApplyDocumentChangeOptions,
   getActiveDocumentChangeBuilder,
@@ -539,11 +540,21 @@ const resolveSliceFitPlace = (
   const blocks = asBlockEntries(state, entries);
 
   if (blocks) {
+    const targetRoot = root ?? MAIN_ROOT_KEY;
+
+    if (
+      blocks.some(([, path]) =>
+        hasReadOnlyAncestorOrOwner(editor, PathApi.parent(path), targetRoot)
+      )
+    ) {
+      return false;
+    }
+
     return {
       blocks,
       kind: 'blocks',
       remainingLength: getInsertRemainingLength(state, { at: rootedAt }),
-      root: root ?? MAIN_ROOT_KEY,
+      root: targetRoot,
     };
   }
 
@@ -1033,6 +1044,13 @@ const replaceBlocksAtSite = (
   landed?: (track: DraftTrack) => void
 ) => {
   const state = getSliceFitHost().getStateView(editor);
+  const [, firstPath] = getDefined(place.blocks[0]);
+
+  if (
+    hasReadOnlyAncestorOrOwner(editor, PathApi.parent(firstPath), place.root)
+  ) {
+    return false;
+  }
 
   if (slice.content.length === 0) {
     const [first, ...rest] = place.blocks.map(([block]) =>
@@ -1047,7 +1065,6 @@ const replaceBlocksAtSite = (
 
     return true;
   }
-  const [, firstPath] = getDefined(place.blocks[0]);
   const planned = getWholeBlockReplacements(
     state,
     slice,
