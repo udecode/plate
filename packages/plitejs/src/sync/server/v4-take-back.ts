@@ -13,7 +13,12 @@ import {
 } from '../../core/change/tokens';
 import type { V4Step } from '../../core/change/v4/types';
 import type { LaterEntry } from '../../core/change/window';
-import { getRecordText, getValueRecords } from '../../core/record-store';
+import {
+  getRecordText,
+  getValueRecords,
+  type RecordStore,
+  showValueRecords,
+} from '../../core/record-store';
 import {
   getCompiledPropertyMergeStrategy,
   type CompiledEditorSchema,
@@ -164,34 +169,28 @@ const withoutRetainedDocumentRecords = (
   value: JsonEditorValue,
   recordSets: CompiledEditorSchema['recordSets']
 ): JsonEditorValue => {
-  if (!value.records) return value;
+  const store = getValueRecords(value);
+  let filtered: Record<string, RecordStore[string]> | undefined;
 
-  let filtered:
-    | Record<string, NonNullable<JsonEditorValue['records']>[string]>
-    | undefined;
-
-  for (const [set, entries] of Object.entries(value.records)) {
+  for (const [set, table] of Object.entries(store)) {
     if (recordSets.get(set)?.history === 'retain') {
       if (!filtered) {
         filtered = {};
-        for (const [otherSet, otherEntries] of Object.entries(value.records)) {
+        for (const [otherSet, otherTable] of Object.entries(store)) {
           if (otherSet === set) break;
-          filtered[otherSet] = otherEntries;
+          filtered[otherSet] = otherTable;
         }
       }
       continue;
     }
-    if (filtered) filtered[set] = entries;
+    if (filtered) filtered[set] = table;
   }
 
   if (!filtered) return value;
-  if (Object.keys(filtered).length === 0) {
-    const { records: _records, ...rest } = value;
 
-    return rest;
-  }
+  const { records: _records, ...rest } = value;
 
-  return { ...value, records: filtered };
+  return showValueRecords(rest, filtered);
 };
 
 export const v4TakeBack = (
