@@ -422,6 +422,34 @@ const readValue = (editor: Editor) =>
 
 // A document view renders its own document. An anchor's source position
 // applies there only to nodes both documents share, which keep their identity.
+const findNodePathInRoot = (
+  nodes: readonly JsonNode[],
+  target: JsonNode,
+  prefix: Path = []
+): Path | null => {
+  for (let index = 0; index < nodes.length; index += 1) {
+    const candidate = nodes[index];
+    const nextPath = [...prefix, index];
+
+    if (candidate === target) return nextPath;
+    if (
+      candidate &&
+      'children' in candidate &&
+      Array.isArray(candidate.children)
+    ) {
+      const nested = findNodePathInRoot(
+        candidate.children as readonly JsonNode[],
+        target,
+        nextPath
+      );
+
+      if (nested) return nested;
+    }
+  }
+
+  return null;
+};
+
 const toViewValue = (
   editor: Editor,
   root: string,
@@ -445,7 +473,17 @@ const toViewValue = (
       return null;
     }
 
-    return view.read.nodes.path(node as never) ?? null;
+    if (root === getEditorRuntimeRoot(view)) {
+      return view.read.nodes.path(node as never) ?? null;
+    }
+
+    const viewDocument = getDocumentViewDocument(view) as
+      | JsonEditorValue
+      | undefined;
+
+    return viewDocument
+      ? findNodePathInRoot(rootNodes(viewDocument, root), node)
+      : null;
   };
   const toViewPoint = (point: Point): Point | null => {
     const path = toViewPath(point.path);
@@ -1770,26 +1808,28 @@ export function createAnchor<TValue extends AnchorValue>(
         return cloneAnchorValue(current) as TValue | null;
       }
 
-      const innerValue3 =
-        (getAnchorStateValue(runtimeEditor) as JsonEditorValue | undefined) ??
-        withEditorDocumentProjection(runtimeEditor, undefined, () =>
-          readValue(runtimeEditor)
-        );
+      const resolved = withEditorDocumentProjection(
+        runtimeEditor,
+        undefined,
+        () => {
+          const innerValue3 =
+            (getAnchorStateValue(runtimeEditor) as
+              | JsonEditorValue
+              | undefined) ?? readValue(runtimeEditor);
 
-      if (innerValue3 !== sourceValue) {
-        if (!subscription.isShadowed()) {
-          mapTo(innerValue3);
-        } else {
-          return toViewValue(
-            runtimeEditor,
-            root,
-            view,
-            readMappedTo(innerValue3, () => cloneAnchorValue(current))
-          ) as TValue | null;
+          if (innerValue3 !== sourceValue) {
+            if (!subscription.isShadowed()) {
+              mapTo(innerValue3);
+            } else {
+              return readMappedTo(innerValue3, () => cloneAnchorValue(current));
+            }
+          }
+
+          return current;
         }
-      }
+      );
 
-      return toViewValue(runtimeEditor, root, view, current) as TValue | null;
+      return toViewValue(runtimeEditor, root, view, resolved) as TValue | null;
     },
     root: toPublicRoot(root),
   }) as Anchor<TValue>;

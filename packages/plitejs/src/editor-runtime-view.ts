@@ -2364,19 +2364,25 @@ export const createEditorViewRuntime = <
     (fn) =>
       viewRuntime.read((state) => fn(state as EditorStateView<V, TPlugins>)),
     {
-      readNodeRevision: (id) =>
-        readEditorStored(runtimeEditor, () =>
+      readNodeRevision: (id) => {
+        if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
+
+        return readEditorStored(runtimeEditor, () =>
           readStoredElementRevision(
             runtimeEditor,
             id,
             viewState.root,
             viewState.document
           )
-        ),
-      readRevision: () =>
-        readEditorStored(runtimeEditor, () =>
+        );
+      },
+      readRevision: () => {
+        if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
+
+        return readEditorStored(runtimeEditor, () =>
           readStoredDocumentRevision(runtimeEditor, viewState.document)
-        ),
+        );
+      },
     }
   );
   // Shared schema methods delegate through sourceEditor.read.schema so layered

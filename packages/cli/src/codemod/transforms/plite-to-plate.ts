@@ -2283,16 +2283,46 @@ const runPass4 = (
     if (edit) edits.push(edit);
   };
 
-  const editorViewVarNames = new Set<string>();
+  const editorViewScopes = new Map<AstNode, Set<string>>();
   const isCreateEditorViewCall = (
     expr: AstNode | null | undefined,
     walk: WalkContext
-  ) => {
+  ): boolean => {
     if (!expr || expr.type !== 'CallExpression') return false;
     const callee = expr.callee as AstNode;
-    if (callee.type !== 'Identifier') return false;
-    const binding = resolveBinding(String(callee.name), walk);
-    return binding?.importedName === 'createEditorView';
+    if (callee.type === 'Identifier') {
+      const binding = resolveBinding(String(callee.name), walk);
+      if (binding?.importedName === 'createEditorView') return true;
+      if (binding?.importedName === 'useMemo' || callee.name === 'useMemo') {
+        const firstArg = (expr.arguments as AstNode[] | undefined)?.[0];
+        if (
+          firstArg &&
+          (firstArg.type === 'ArrowFunctionExpression' ||
+            firstArg.type === 'FunctionExpression')
+        ) {
+          const body = firstArg.body as AstNode;
+          if (body.type === 'CallExpression') {
+            return isCreateEditorViewCall(body, walk);
+          }
+          if (body.type === 'BlockStatement') {
+            const stmts = (body.body as AstNode[]) ?? [];
+            const ret = stmts.find((s) => s.type === 'ReturnStatement');
+            return isCreateEditorViewCall(
+              ret?.argument as AstNode | null | undefined,
+              walk
+            );
+          }
+        }
+      }
+    }
+    return false;
+  };
+  const findDeclaringScope = (ancestors: AstNode[]): AstNode => {
+    for (let i = ancestors.length - 1; i >= 0; i -= 1) {
+      const ancestor = ancestors[i];
+      if (ancestor && SCOPE_NODE_TYPES.has(ancestor.type)) return ancestor;
+    }
+    return ast;
   };
 
   walkAst(ast, (node, walk) => {
@@ -2302,9 +2332,30 @@ const runPass4 = (
       node.id.type === 'Identifier' &&
       isCreateEditorViewCall(node.init as AstNode | null | undefined, walk)
     ) {
-      editorViewVarNames.add(String(node.id.name));
+      const scope = findDeclaringScope(walk.ancestors);
+      let names = editorViewScopes.get(scope);
+      if (!names) {
+        names = new Set<string>();
+        editorViewScopes.set(scope, names);
+      }
+      names.add(String(node.id.name));
     }
+  });
 
+  const isTrackedEditorViewIdent = (
+    name: string,
+    walk: WalkContext
+  ): boolean => {
+    for (let i = walk.ancestors.length - 1; i >= 0; i -= 1) {
+      const scope = walk.ancestors[i];
+      if (!scope || !SCOPE_NODE_TYPES.has(scope.type)) continue;
+      if (editorViewScopes.get(scope)?.has(name)) return true;
+      if (collectLocalScopeDeclarations(scope).has(name)) return false;
+    }
+    return editorViewScopes.get(ast)?.has(name) ?? false;
+  };
+
+  walkAst(ast, (node, walk) => {
     if (
       node.type === 'JSXOpeningElement' &&
       (node.name as AstNode).type === 'JSXIdentifier'
@@ -2577,7 +2628,7 @@ const runPass4 = (
         const obj = callee.object as AstNode;
         const isTrackedView =
           (obj.type === 'Identifier' &&
-            editorViewVarNames.has(String(obj.name))) ||
+            isTrackedEditorViewIdent(String(obj.name), walk)) ||
           isCreateEditorViewCall(obj, walk);
 
         if (isTrackedView) {
@@ -2587,7 +2638,7 @@ const runPass4 = (
             walk.ancestors,
             'manual',
             'removed-editor-view-focus',
-            `EditorView.${methodName}() was removed; use view.api.dom.${methodName}() for DOM focus or setEditorFocused(view, ${methodName === 'focus' ? 'true' : 'false'}) from plitejs/testing in headless tests.`
+            `EditorView.${methodName}() was removed; use view.api.dom.${methodName}() for DOM focus or setEditorFocused(view, ${methodName === 'focus' ? 'true' : 'false'}) from platejs/testing in headless tests.`
           );
         }
       }

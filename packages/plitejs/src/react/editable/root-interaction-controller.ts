@@ -88,6 +88,7 @@ import {
   findContentRootOwners,
 } from './content-root-navigation';
 import {
+  closestFlatTree,
   findElementInFlatSubtree,
   getContentRootOwnerFromTarget,
   getEditableRootFromTarget,
@@ -338,10 +339,9 @@ const finishPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
 
 const cancelPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
   projectedDrag.releaseCleanup();
+  if (pendingProjectedDrag !== projectedDrag) return;
+  pendingProjectedDrag = null;
   projectedDrag.cancel();
-  if (pendingProjectedDrag === projectedDrag) {
-    pendingProjectedDrag = null;
-  }
 };
 
 const attachProjectedDragReleaseListeners = (
@@ -595,7 +595,7 @@ const findOwnerAtChromeTarget = (
     return null;
   }
 
-  const element = closestShadowAware(
+  const element = closestFlatTree(
     eventTargetToElement(target),
     '[data-editor-node="element"][data-editor-path]'
   );
@@ -617,7 +617,7 @@ const resolveContentRootOwnerChromeEdge = ({
   owner: PliteViewBoundaryOwner;
 }): 'end' | 'start' => {
   const element = eventTargetToElement(getComposedMouseEventTarget(event));
-  const ownerElement = closestShadowAware(
+  const ownerElement = closestFlatTree(
     element,
     `[data-editor-node="element"][data-editor-path="${owner.ownerPath.join(
       ','
@@ -752,7 +752,7 @@ const resolveExistingSelectionProjectedDragEndpoint = ({
 }): RootInteractionDragEndpoint | null => {
   const composedTarget = getComposedMouseEventTarget(event);
   const element = eventTargetToElement(composedTarget);
-  const rawEditableRoot = closestShadowAware(element, '[data-editor="true"]');
+  const rawEditableRoot = closestFlatTree(element, '[data-editor="true"]');
   const editableRoot = isDOMHTMLElement(rawEditableRoot)
     ? rawEditableRoot
     : null;

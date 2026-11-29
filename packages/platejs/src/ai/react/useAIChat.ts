@@ -370,9 +370,14 @@ export function useAIChat({
   ) => void;
 }) {
   const mountedEditor = useEditor();
-  const editor = isDocumentView(mountedEditor)
-    ? null
-    : getEditorRuntimeOwner(mountedEditor);
+  const editor = React.useMemo(() => {
+    if (isDocumentView(mountedEditor)) return null;
+    try {
+      return getEditorRuntimeOwner(mountedEditor);
+    } catch {
+      return null;
+    }
+  }, [mountedEditor]);
 
   const readOnly = useEditorSelector(
     mountedEditor,

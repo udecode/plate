@@ -9,7 +9,7 @@ import { MAIN_ROOT_KEY } from '../root-key';
 import type { PliteViewBoundaryOwner } from './content-root-navigation';
 import { eventTargetToElement } from './root-interaction-resolver';
 
-const closestFlatTree = (
+export const closestFlatTree = (
   element: Element | null | undefined,
   selector: string
 ): Element | null => {
@@ -53,20 +53,24 @@ export const findElementInFlatSubtree = (
         flatten: true,
       });
 
-      for (let index = assigned.length - 1; index >= 0; index -= 1) {
-        const element = assigned[index];
-        if (element) stack.push(element);
+      if (assigned.length > 0) {
+        for (let index = assigned.length - 1; index >= 0; index -= 1) {
+          const element = assigned[index];
+          if (element) stack.push(element);
+        }
+        continue;
       }
+    }
+
+    if (isDOMElement(current) && current.shadowRoot) {
+      stack.push(current.shadowRoot);
+      continue;
     }
 
     const { children } = current;
     for (let index = children.length - 1; index >= 0; index -= 1) {
       const child = children[index];
       if (child) stack.push(child);
-    }
-
-    if (isDOMElement(current) && current.shadowRoot) {
-      stack.push(current.shadowRoot);
     }
   }
 
