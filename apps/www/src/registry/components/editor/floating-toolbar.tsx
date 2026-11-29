@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AIChatPlugin } from 'platejs/ai/react';
 import {
+  type RangeGeometry,
   BoldPlugin,
   CodePlugin,
   ItalicPlugin,
@@ -29,6 +30,7 @@ import {
   useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
   usePluginStore,
   useSelectionGeometry,
 } from 'platejs/react';
@@ -499,6 +501,7 @@ function TextFloatingToolbar({
 
   return (
     <PositionedFloatingToolbar
+      ownedOverlayOpen={ownedOverlayOpen}
       onOpenChange={(nextOpen) => {
         setDismissedSelection(nextOpen ? null : selectionRange);
       }}
@@ -513,14 +516,36 @@ function PositionedFloatingToolbar({
   children,
   onOpenChange,
   onOverlayOpenChange,
+  ownedOverlayOpen,
 }: {
   children: React.ReactNode;
   onOpenChange: (open: boolean) => void;
   onOverlayOpenChange: (open: boolean) => void;
+  ownedOverlayOpen: boolean;
 }) {
   const editableRef = useEditableRef();
   const geometry = useSelectionGeometry({ editableRef });
-  const floating = useFloatingRect(geometry, {
+  const lastGeometryRef = React.useRef<RangeGeometry | null>(null);
+  const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(
+    null
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (geometry) {
+      lastGeometryRef.current = geometry;
+    }
+    if (ownedOverlayOpen) {
+      const next = geometry ?? lastGeometryRef.current;
+
+      setHeldGeometry((prev) => (prev === next ? prev : next));
+    } else {
+      setHeldGeometry((prev) => (prev === null ? prev : null));
+    }
+  }, [geometry, ownedOverlayOpen]);
+
+  const activeGeometry = geometry ?? (ownedOverlayOpen ? heldGeometry : null);
+  const floating = useFloatingRect(activeGeometry, {
+    hideWhenClipped: !ownedOverlayOpen,
     open: true,
     middleware: [
       offset(12),

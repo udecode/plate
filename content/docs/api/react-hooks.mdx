@@ -610,10 +610,12 @@ update.
 #### `useEditableClip({ editableRef }): (rects) => readonly ViewportRect[]`
 
 Cut boxes your UI measured itself, such as the lines a popover anchors to, to
-the `clipRect` of one mounted `EditorContent`, by the rule of `visible`. It
-returns `[]` when no part of the boxes shows or the ref is unmounted. Call the
-function while measuring, such as inside a virtual anchor's
-`getBoundingClientRect`. The function is stable.
+the `clipRect` of one mounted `EditorContent`, by the rule of `visible`. `rects`
+accepts any iterable of viewport boxes with `top`, `right`, `bottom`, and `left`
+(including `DOMRectReadOnly`, `ViewportRect`, and `getClientRects()`). The
+returned function is stable and returns `[]` when no part of the boxes shows or
+the ref is unmounted. Call it while measuring, such as inside a virtual anchor's
+`getBoundingClientRect`.
 
 ```tsx
 const clip = useEditableClip({ editableRef });
@@ -621,8 +623,9 @@ const lines = clip(element.getClientRects());
 const hidden = lines.length === 0;
 ```
 
-Cuts made before the next `await` share one read of the visible area, and the
-hook reads no layout until you cut.
+Cuts made before the next `await` share one read of the visible area. Mounting
+`useEditableClip` alone keeps the clip chain watched without scheduling range
+measurement work on scroll or editor updates, and reads no layout until you cut.
 
 #### `useDropIndicator(): DropIndicator | null`
 

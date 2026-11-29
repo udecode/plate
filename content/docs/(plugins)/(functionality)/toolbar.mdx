@@ -109,11 +109,32 @@ container then occupy separate rows inside the same bounded layout.
 </EditorFrame>
 ```
 
-The floating toolbar hides when its text scrolls out of view in the window or
-in a scroll area that clips the toolbar, and shows again when the text scrolls
-back. A scroll area that does not clip the toolbar does not hide it, such as a
-wide code block or a static scroll panel when the toolbar is positioned against
-an element outside the panel.
+The floating toolbar hides when its text scrolls out of the editor's visible
+part in the window or in a clipping scroll ancestor, and shows again when the
+text scrolls back. While an owned menu such as **Turn into** is open, the
+toolbar stays shown so the open menu stays anchored. A scroll area inside the
+document, such as a wide code block or table, does not hide it.
+
+Custom floating controls can use the copied `useFloatingRect` hook with
+`useSelectionGeometry({ editableRef })` to position a popup beside the selection
+and follow the same clipping rule (`hideWhenClipped` defaults to `true`):
+
+```tsx
+import { useEditableRef, useSelectionGeometry } from 'platejs/react';
+
+import { useFloatingRect } from '@/hooks/use-floating-rect';
+
+function SelectionPopover({ keepShown = false }: { keepShown?: boolean }) {
+  const editableRef = useEditableRef();
+  const geometry = useSelectionGeometry({ editableRef });
+  const floating = useFloatingRect(geometry, {
+    hideWhenClipped: !keepShown,
+    open: true,
+  });
+
+  return <div ref={floating.refs.setFloating} style={floating.style} />;
+}
+```
 
 On a touch screen, the floating toolbar docks as a bar along the bottom of the
 visible page, above the on-screen keyboard, and shows while the editor has

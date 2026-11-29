@@ -1298,11 +1298,23 @@ function DiscussionPopover({
   ]);
   const { anchor: anchorElement, hidden } = useVisibleAnchor({
     editableRef,
-    keepShown: () =>
-      pressingRef.current ||
-      focusedControlRef.current ===
-        editableRef.current?.ownerDocument.activeElement ||
-      (Boolean(pending) && releasedPendingRef.current !== pending),
+    keepShown: () => {
+      const focusedControl = focusedControlRef.current;
+
+      if (pressingRef.current) return true;
+      if (Boolean(pending) && releasedPendingRef.current !== pending) {
+        return true;
+      }
+      if (!focusedControl) return false;
+
+      let active = editableRef.current?.ownerDocument.activeElement ?? null;
+
+      while (active?.shadowRoot?.activeElement) {
+        active = active.shadowRoot.activeElement;
+      }
+
+      return focusedControl === active;
+    },
     measure: measureAnchor,
   });
   const open = Boolean(

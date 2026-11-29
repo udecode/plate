@@ -22,10 +22,17 @@ import {
   type UseComboboxReturn,
   useCombobox,
 } from 'platejs/combobox/react';
-import { useComposedRef, useEditor } from 'platejs/react';
+import {
+  useComposedRef,
+  useEditableClip,
+  useEditor,
+  useEditorEditableElement,
+  useIsomorphicLayoutEffect,
+} from 'platejs/react';
 import * as React from 'react';
 
 type AnchorRectCache = {
+  editable: HTMLDivElement | null;
   key: string;
   rect: DOMRect;
 };
@@ -35,18 +42,82 @@ type InlineComboboxContextValue = {
   anchorKey: string | null;
   anchorRectCacheRef: React.RefObject<AnchorRectCache | null>;
   box: UseComboboxReturn;
+  clipped: boolean;
   editableRef: React.RefObject<HTMLDivElement | null>;
+  invalidatedByScrollRef: React.RefObject<boolean>;
   itemCount: number;
   match: ComboboxMatch | null;
   open: boolean;
   registerContent: (node: HTMLDivElement | null) => void;
   registerItem: () => () => void;
+  setClipped: React.Dispatch<React.SetStateAction<boolean>>;
   setHasEmpty: (hasEmpty: boolean) => void;
   onOptionPointerMove: (
     id: string,
     event: React.PointerEvent<HTMLDivElement>
   ) => void;
   onUserScroll: () => void;
+};
+
+const isEventInside = (
+  event: Event,
+  editable: HTMLElement | null,
+  listbox: HTMLElement | null
+) => {
+  const path = event.composedPath();
+
+  if (
+    (editable && path.includes(editable)) ||
+    (listbox && path.includes(listbox))
+  ) {
+    return true;
+  }
+
+  const view =
+    editable?.ownerDocument.defaultView ?? listbox?.ownerDocument.defaultView;
+  const NodeCtor = view?.Node ?? globalThis.Node;
+  const { target } = event;
+
+  return (
+    target instanceof NodeCtor &&
+    Boolean(editable?.contains(target) || listbox?.contains(target))
+  );
+};
+
+const isScrollAffectingEditable = (
+  target: EventTarget | null,
+  editable: HTMLElement | null
+) => {
+  if (!editable || !target) return false;
+
+  const { ownerDocument } = editable;
+  const view = ownerDocument.defaultView;
+
+  if (
+    target === ownerDocument ||
+    target === view ||
+    target === view?.visualViewport
+  ) {
+    return true;
+  }
+
+  const NodeCtor = view?.Node ?? globalThis.Node;
+
+  if (!(target instanceof NodeCtor)) return false;
+
+  let current: Node | null = editable;
+
+  while (current) {
+    if (current === target || target.contains(current)) return true;
+
+    const root = current.getRootNode();
+
+    if (root === target) return true;
+
+    current = view && root instanceof view.ShadowRoot ? root.host : null;
+  }
+
+  return false;
 };
 
 const InlineComboboxContext =
@@ -320,25 +391,45 @@ const InlineCombobox = ({
   const query = match?.query ?? '';
   const active = !!match && (!hideWhenNoValue || query.length > 0);
   const open = active && (items.count > 0 || hasEmpty);
-  const effectiveActiveId = open ? activeId : null;
+  const [clipped, setClipped] = React.useState(false);
+  const [prevOpen, setPrevOpen] = React.useState(open);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open && clipped) {
+      setClipped(false);
+    }
+  }
+
+  const visibleOpen = open && !clipped;
+  const effectiveActiveId = visibleOpen ? activeId : null;
   const anchorKey = match
     ? `${SelectionApi.root(match.range) ?? ''}:${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
     : null;
   const anchorRectCacheRef = React.useRef<AnchorRectCache | null>(null);
+  const invalidatedByScrollRef = React.useRef(false);
   const matchAnchorRef = React.useRef(match?.range.anchor ?? null);
 
   React.useLayoutEffect(() => {
     matchAnchorRef.current = match?.range.anchor ?? null;
+    if (!open) invalidatedByScrollRef.current = false;
   });
 
   React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+
     if (!anchorKey || !matchAnchorRef.current) {
       anchorRectCacheRef.current = null;
+      invalidatedByScrollRef.current = false;
 
       return;
     }
-    if (anchorRectCacheRef.current?.key !== anchorKey) {
+    if (
+      anchorRectCacheRef.current?.key !== anchorKey ||
+      anchorRectCacheRef.current.editable !== editable
+    ) {
       anchorRectCacheRef.current = null;
+      invalidatedByScrollRef.current = false;
     }
 
     const start = matchAnchorRef.current;
@@ -348,18 +439,29 @@ const InlineCombobox = ({
     });
 
     if (rect) {
-      anchorRectCacheRef.current = { key: anchorKey, rect };
+      anchorRectCacheRef.current = { editable, key: anchorKey, rect };
     }
-  }, [anchorKey, editor]);
+  }, [anchorKey, editableRef, editor]);
 
   React.useEffect(() => {
     if (open || !anchorKey) return undefined;
 
-    const view = editableRef.current?.ownerDocument.defaultView;
+    const editable = editableRef.current;
+    const view = editable?.ownerDocument.defaultView;
 
-    if (!view) return undefined;
+    if (!editable || !view) return undefined;
 
-    const syncCache = () => {
+    const root = editable.getRootNode();
+    const shadowRoot = root instanceof view.ShadowRoot ? root : null;
+    const syncCache = (event: Event) => {
+      if (
+        event.type === 'scroll' &&
+        event.target !== event.currentTarget &&
+        !isScrollAffectingEditable(event.target, editableRef.current)
+      ) {
+        return;
+      }
+
       const start = matchAnchorRef.current;
 
       if (!start) {
@@ -373,11 +475,17 @@ const InlineCombobox = ({
         focus: start,
       });
 
-      anchorRectCacheRef.current = rect ? { key: anchorKey, rect } : null;
+      anchorRectCacheRef.current = rect
+        ? { editable: editableRef.current, key: anchorKey, rect }
+        : null;
     };
 
     view.addEventListener('resize', syncCache, { passive: true });
     view.addEventListener('scroll', syncCache, {
+      capture: true,
+      passive: true,
+    });
+    shadowRoot?.addEventListener('scroll', syncCache, {
       capture: true,
       passive: true,
     });
@@ -391,14 +499,17 @@ const InlineCombobox = ({
     return () => {
       view.removeEventListener('resize', syncCache);
       view.removeEventListener('scroll', syncCache, { capture: true });
+      shadowRoot?.removeEventListener('scroll', syncCache, {
+        capture: true,
+      });
       view.visualViewport?.removeEventListener('resize', syncCache);
       view.visualViewport?.removeEventListener('scroll', syncCache);
     };
   }, [anchorKey, editableRef, editor, open]);
 
   React.useLayoutEffect(() => {
-    syncPopup({ activeOptionId: effectiveActiveId, open });
-  }, [effectiveActiveId, open, syncPopup]);
+    syncPopup({ activeOptionId: effectiveActiveId, open: visibleOpen });
+  }, [effectiveActiveId, syncPopup, visibleOpen]);
 
   React.useLayoutEffect(() => {
     const queryChanged = prevQuery.current !== query;
@@ -458,7 +569,9 @@ const InlineCombobox = ({
       anchorKey,
       anchorRectCacheRef,
       box,
+      clipped,
       editableRef,
+      invalidatedByScrollRef,
       itemCount: items.count,
       match,
       onOptionPointerMove,
@@ -466,11 +579,13 @@ const InlineCombobox = ({
       open,
       registerContent,
       registerItem,
+      setClipped,
       setHasEmpty,
     }),
     [
       anchorKey,
       box,
+      clipped,
       editableRef,
       effectiveActiveId,
       items.count,
@@ -496,19 +611,34 @@ const InlineComboboxContent = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => {
   const editor = useEditor();
+  const mountedEditable = useEditorEditableElement(editor);
   const {
     anchorKey,
     anchorRectCacheRef,
     box,
+    clipped,
     editableRef,
+    invalidatedByScrollRef,
     match,
     onUserScroll,
     open,
     registerContent,
+    setClipped,
   } = useInlineComboboxContext();
+  const clip = useEditableClip({ editableRef });
   const listboxRef = React.useRef<HTMLDivElement | null>(null);
   const [prevOpen, setPrevOpen] = React.useState(open);
   const [hasAnchorRect, setHasAnchorRect] = React.useState(false);
+  const [contextVersion, setContextVersion] = React.useState(0);
+  const [selfScrolls, setSelfScrolls] = React.useState(false);
+  const boundEditableRef = React.useRef<HTMLDivElement | null | undefined>(
+    undefined
+  );
+  const boundContextRef = React.useRef<Element | undefined>(undefined);
+  const triggerRebind = React.useCallback(
+    () => setContextVersion((version) => version + 1),
+    []
+  );
 
   if (open !== prevOpen) {
     setPrevOpen(open);
@@ -533,6 +663,67 @@ const InlineComboboxContent = ({
     openRef.current = open;
     anchorKeyRef.current = anchorKey;
   });
+
+  // Register before `useFloating` so scroll/resize invalidate the cached rect
+  // before Floating UI's `autoUpdate` calls `getBoundingClientRect`.
+  useIsomorphicLayoutEffect(() => {
+    if (!open) return undefined;
+
+    const editable = editableRef.current;
+    const view = editable?.ownerDocument.defaultView;
+
+    if (!editable || !view) return undefined;
+
+    const root = editable.getRootNode();
+    const shadowRoot = root instanceof view.ShadowRoot ? root : null;
+    const onInvalidate = (event: Event) => {
+      if (
+        event.type === 'scroll' &&
+        event.target !== event.currentTarget &&
+        !isScrollAffectingEditable(event.target, editableRef.current)
+      ) {
+        return;
+      }
+
+      anchorRectCacheRef.current = null;
+      invalidatedByScrollRef.current = true;
+    };
+
+    view.addEventListener('resize', onInvalidate, {
+      capture: true,
+      passive: true,
+    });
+    view.addEventListener('scroll', onInvalidate, {
+      capture: true,
+      passive: true,
+    });
+    shadowRoot?.addEventListener('scroll', onInvalidate, {
+      capture: true,
+      passive: true,
+    });
+    view.visualViewport?.addEventListener('resize', onInvalidate, {
+      capture: true,
+      passive: true,
+    });
+    view.visualViewport?.addEventListener('scroll', onInvalidate, {
+      capture: true,
+      passive: true,
+    });
+
+    return () => {
+      view.removeEventListener('resize', onInvalidate, { capture: true });
+      view.removeEventListener('scroll', onInvalidate, { capture: true });
+      shadowRoot?.removeEventListener('scroll', onInvalidate, {
+        capture: true,
+      });
+      view.visualViewport?.removeEventListener('resize', onInvalidate, {
+        capture: true,
+      });
+      view.visualViewport?.removeEventListener('scroll', onInvalidate, {
+        capture: true,
+      });
+    };
+  }, [anchorRectCacheRef, editableRef, invalidatedByScrollRef, open]);
 
   const { context, floatingStyles, isPositioned, refs, update } =
     useFloating<VirtualElement>({
@@ -559,42 +750,162 @@ const InlineComboboxContent = ({
     });
 
   React.useLayoutEffect(() => {
+    void contextVersion;
+    void mountedEditable;
+
     const editable = editableRef.current;
+    const scrolls =
+      !!editable?.isConnected &&
+      (selfScrolls ||
+        editable.scrollHeight > editable.clientHeight ||
+        editable.scrollWidth > editable.clientWidth);
+    const contextElement = editable?.isConnected
+      ? (scrolls && editable.firstElementChild) || editable
+      : undefined;
+    let rebindQueued = false;
+
+    boundContextRef.current = contextElement;
 
     refs.setPositionReference({
-      contextElement: editable ?? undefined,
+      contextElement,
       getBoundingClientRect: () => {
-        if (!openRef.current) return EMPTY_RECT;
+        if (!openRef.current) {
+          setClipped((prev) => (prev ? false : prev));
 
-        const rect = getAnchorRectRef.current();
+          return EMPTY_RECT;
+        }
+
+        const currentEditable = editableRef.current;
+
+        if (
+          !rebindQueued &&
+          currentEditable?.isConnected &&
+          (!contextElement ||
+            !contextElement.isConnected ||
+            (contextElement !== currentEditable &&
+              contextElement !== currentEditable.firstElementChild))
+        ) {
+          rebindQueued = true;
+          triggerRebind();
+        }
+
+        const liveRect = getAnchorRectRef.current();
+        const cached =
+          !liveRect &&
+          anchorKeyRef.current &&
+          anchorRectCacheRef.current?.key === anchorKeyRef.current &&
+          anchorRectCacheRef.current.editable === currentEditable
+            ? anchorRectCacheRef.current.rect
+            : null;
+        const rect = liveRect ?? cached;
 
         if (rect) {
-          if (anchorKeyRef.current) {
-            anchorRectCacheRef.current = { key: anchorKeyRef.current, rect };
+          if (liveRect && anchorKeyRef.current) {
+            anchorRectCacheRef.current = {
+              editable: currentEditable,
+              key: anchorKeyRef.current,
+              rect: liveRect,
+            };
           }
+
+          const [visible] = clip([rect]);
+          const nextClipped = !visible;
+
+          if (visible) {
+            invalidatedByScrollRef.current = false;
+          }
+
           setHasAnchorRect((prev) => (prev ? prev : true));
+          setClipped((prev) => (prev === nextClipped ? prev : nextClipped));
 
           return rect;
         }
 
-        const cached =
-          anchorKeyRef.current &&
-          anchorRectCacheRef.current?.key === anchorKeyRef.current
-            ? anchorRectCacheRef.current.rect
-            : null;
-
-        if (cached) {
-          setHasAnchorRect((prev) => (prev ? prev : true));
-
-          return cached;
-        }
-
         setHasAnchorRect((prev) => (prev ? false : prev));
+        if (invalidatedByScrollRef.current) {
+          setClipped((prev) => (prev ? prev : true));
+        }
 
         return EMPTY_RECT;
       },
     });
-  }, [anchorRectCacheRef, editableRef, refs]);
+  }, [
+    anchorRectCacheRef,
+    clip,
+    contextVersion,
+    editableRef,
+    invalidatedByScrollRef,
+    mountedEditable,
+    open,
+    refs,
+    selfScrolls,
+    setClipped,
+    triggerRebind,
+  ]);
+
+  useIsomorphicLayoutEffect(() => {
+    const { current } = editableRef;
+
+    if (boundEditableRef.current === undefined) {
+      boundEditableRef.current = current;
+
+      return;
+    }
+    if (current !== boundEditableRef.current) {
+      boundEditableRef.current = current;
+      anchorRectCacheRef.current = null;
+      invalidatedByScrollRef.current = false;
+      setSelfScrolls(false);
+      triggerRebind();
+    }
+  });
+
+  React.useEffect(() => {
+    if (!open || contextVersion < 0) return undefined;
+
+    void mountedEditable;
+
+    const editable = editableRef.current;
+    const boundContext = boundContextRef.current;
+
+    if (!editable?.isConnected || !boundContext) return undefined;
+
+    const onScroll =
+      boundContext === editable ? () => setSelfScrolls(true) : null;
+
+    if (onScroll) {
+      editable.addEventListener('scroll', onScroll, {
+        once: true,
+        passive: true,
+      });
+    }
+
+    const view = editable.ownerDocument.defaultView;
+    const observer =
+      (boundContext !== editable || selfScrolls) && view?.MutationObserver
+        ? new view.MutationObserver(() => {
+            const nextContext = editable.firstElementChild ?? editable;
+
+            if (nextContext !== boundContext) {
+              triggerRebind();
+            }
+          })
+        : null;
+
+    observer?.observe(editable, { childList: true });
+
+    return () => {
+      if (onScroll) editable.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, [
+    contextVersion,
+    editableRef,
+    mountedEditable,
+    open,
+    selfScrolls,
+    triggerRebind,
+  ]);
 
   React.useLayoutEffect(() => {
     if (open) update();
@@ -624,11 +935,14 @@ const InlineComboboxContent = ({
 
     frame = view.requestAnimationFrame(retry);
 
-    const observer = editable
-      ? new MutationObserver(() => {
-          if (refs.floating.current && getAnchorRectRef.current()) update();
-        })
-      : null;
+    const MutationObserverCtor =
+      view.MutationObserver ?? globalThis.MutationObserver;
+    const observer =
+      editable && MutationObserverCtor
+        ? new MutationObserverCtor(() => {
+            if (refs.floating.current && getAnchorRectRef.current()) update();
+          })
+        : null;
 
     if (editable) {
       observer?.observe(editable, {
@@ -657,37 +971,50 @@ const InlineComboboxContent = ({
 
     if (!viewport) return undefined;
 
-    const onResize = () => update();
+    const onResize = () => {
+      anchorRectCacheRef.current = null;
+      invalidatedByScrollRef.current = true;
+      update();
+    };
 
     viewport.addEventListener('resize', onResize, { passive: true });
 
     return () => {
       viewport.removeEventListener('resize', onResize);
     };
-  }, [editableRef, open, update]);
+  }, [anchorRectCacheRef, editableRef, invalidatedByScrollRef, open, update]);
 
   React.useEffect(() => {
     if (!open) return undefined;
 
-    const doc = editableRef.current?.ownerDocument ?? document;
-    const onFocusIn = (event: FocusEvent) => {
-      const { target } = event;
-
-      if (!(target instanceof Node)) return;
-      if (
-        editableRef.current?.contains(target) ||
-        listboxRef.current?.contains(target)
-      ) {
+    const editable = editableRef.current;
+    const doc = editable?.ownerDocument ?? document;
+    const view = doc.defaultView;
+    const root = editable?.getRootNode();
+    const shadowRoot = view && root instanceof view.ShadowRoot ? root : null;
+    const onOutsideEvent = (event: Event) => {
+      if (isEventInside(event, editableRef.current, listboxRef.current)) {
         return;
       }
 
       box.dismiss();
     };
+    const isIframeDocument = doc !== document;
 
-    doc.addEventListener('focusin', onFocusIn);
+    doc.addEventListener('focusin', onOutsideEvent);
+    shadowRoot?.addEventListener('focusin', onOutsideEvent);
+    if (isIframeDocument) {
+      doc.addEventListener('pointerdown', onOutsideEvent, { capture: true });
+    }
 
     return () => {
-      doc.removeEventListener('focusin', onFocusIn);
+      doc.removeEventListener('focusin', onOutsideEvent);
+      shadowRoot?.removeEventListener('focusin', onOutsideEvent);
+      if (isIframeDocument) {
+        doc.removeEventListener('pointerdown', onOutsideEvent, {
+          capture: true,
+        });
+      }
     };
   }, [box, editableRef, open]);
 
@@ -717,8 +1044,7 @@ const InlineComboboxContent = ({
   const dismissInteraction = useDismiss(context, {
     escapeKey: false,
     outsidePress: (event) =>
-      !(event.target instanceof Node) ||
-      !editor.api.dom.root()?.contains(event.target),
+      !isEventInside(event, editableRef.current, listboxRef.current),
   });
   const { getFloatingProps } = useInteractions([dismissInteraction]);
   const floatingRef = useComposedRef(refs.setFloating);
@@ -737,14 +1063,19 @@ const InlineComboboxContent = ({
     <FloatingPortal preserveTabOrder={false}>
       <div
         ref={floatingRef}
-        className="z-500"
+        className={cn(
+          'z-500',
+          clipped && 'transition-none **:transition-none!'
+        )}
         hidden={!open}
         style={{
           ...floatingStyles,
           minWidth: 'max-content',
+          pointerEvents: clipped ? 'none' : undefined,
           transform: isAnchored
             ? floatingStyles.transform
             : 'translate(0, -200%)',
+          visibility: clipped ? 'hidden' : undefined,
         }}
         {...getFloatingProps()}
       >

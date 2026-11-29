@@ -1,6 +1,12 @@
 'use client';
 
-import { useEditableClip, useIsomorphicLayoutEffect } from 'platejs/react';
+import {
+  type ViewportRect,
+  useEditableClip,
+  useEditor,
+  useEditorEditableElement,
+  useIsomorphicLayoutEffect,
+} from 'platejs/react';
 import * as React from 'react';
 
 export type VisibleAnchor = {
@@ -10,6 +16,60 @@ export type VisibleAnchor = {
 
 const noSubscribe = () => () => {};
 const notHidden = () => false;
+
+const EMPTY_RECT: DOMRectReadOnly = Object.freeze({
+  bottom: 0,
+  height: 0,
+  left: 0,
+  right: 0,
+  top: 0,
+  width: 0,
+  x: 0,
+  y: 0,
+  toJSON() {
+    return {
+      bottom: 0,
+      height: 0,
+      left: 0,
+      right: 0,
+      top: 0,
+      width: 0,
+      x: 0,
+      y: 0,
+    };
+  },
+});
+
+function toDOMRectReadOnly(
+  rect: ViewportRect | undefined,
+  view: (Window & typeof globalThis) | null | undefined
+): DOMRectReadOnly {
+  const Rect = view?.DOMRectReadOnly ?? globalThis.DOMRectReadOnly;
+
+  if (Rect?.fromRect) {
+    return rect ? Rect.fromRect(rect) : Rect.fromRect();
+  }
+  if (!rect) return EMPTY_RECT;
+
+  return {
+    ...rect,
+    toJSON: () => ({ ...rect }),
+  };
+}
+
+function resolveContextElement(
+  editable: HTMLElement | null,
+  selfScrolls: boolean
+): Element | undefined {
+  if (!editable?.isConnected) return undefined;
+
+  const scrolls =
+    selfScrolls ||
+    editable.scrollHeight > editable.clientHeight ||
+    editable.scrollWidth > editable.clientWidth;
+
+  return (scrolls && editable.firstElementChild) || editable;
+}
 
 /**
  * Builds a popover anchor whose `hidden` turns true once none of its boxes
@@ -28,13 +88,22 @@ export function useVisibleAnchor({
   keepShown?: () => boolean;
   measure: (() => readonly DOMRectReadOnly[]) | null;
 }) {
+  const editor = useEditor();
+  const mountedEditable = useEditorEditableElement(editor);
   const clip = useEditableClip({ editableRef });
+  const [contextVersion, setContextVersion] = React.useState(0);
   const [selfScrolls, setSelfScrolls] = React.useState(false);
+  const boundEditableRef = React.useRef<HTMLElement | null | undefined>(
+    undefined
+  );
+  const triggerRebind = React.useCallback(
+    () => setContextVersion((version) => version + 1),
+    []
+  );
 
-  const state = React.useMemo(() => {
+  const store = React.useMemo(() => {
     if (!measure) return null;
 
-    let context: Element | undefined;
     let clipped = false;
     let hidden = false;
     let held: (() => boolean) | undefined;
@@ -48,41 +117,13 @@ export function useVisibleAnchor({
 
       for (const listener of listeners) listener();
     };
-    const anchor: VisibleAnchor = {
-      // Floating UI looks for scroll boxes from the context element's parent,
-      // so an Editable that scrolls itself hands over its first child. Other
-      // Editables stay the context, because a child that crosses the scroll
-      // box's edge makes Floating UI place the popover a second time per frame.
-      get contextElement() {
-        const editable = editableRef.current;
-
-        if (!context && editable) {
-          const scrolls =
-            selfScrolls ||
-            editable.scrollHeight > editable.clientHeight ||
-            editable.scrollWidth > editable.clientWidth;
-
-          context = (scrolls && editable.firstElementChild) || editable;
-        }
-
-        return context;
-      },
-      getBoundingClientRect: () => {
-        const boxes = measure();
-        const [visible] = clip(boxes);
-
-        clipped = !visible;
-        sync();
-
-        return visible
-          ? DOMRectReadOnly.fromRect(visible)
-          : (boxes[0] ?? new DOMRect());
-      },
-    };
 
     return {
-      anchor,
       getHidden: () => hidden,
+      setClipped: (next: boolean) => {
+        clipped = next;
+        sync();
+      },
       setKeepShown: (next: (() => boolean) | undefined) => {
         held = next;
       },
@@ -95,62 +136,164 @@ export function useVisibleAnchor({
       },
       sync,
     };
-  }, [clip, editableRef, measure, selfScrolls]);
+  }, [measure]);
+
+  const anchor = React.useMemo<VisibleAnchor | null>(() => {
+    if (!measure || !store || contextVersion < 0) return null;
+
+    let context: Element | undefined;
+    let contextResolved = false;
+    let rebindQueued = false;
+
+    return {
+      // Floating UI looks for scroll boxes from the context element's parent,
+      // so an Editable that scrolls itself hands over its first child. Other
+      // Editables stay the context, because a child that crosses the scroll
+      // box's edge makes Floating UI place the popover a second time per frame.
+      get contextElement() {
+        if (!contextResolved) {
+          context = resolveContextElement(editableRef.current, selfScrolls);
+          contextResolved = true;
+        }
+
+        return context;
+      },
+      getBoundingClientRect: () => {
+        const editable = editableRef.current;
+
+        if (
+          contextResolved &&
+          !rebindQueued &&
+          editable?.isConnected &&
+          (!context ||
+            !context.isConnected ||
+            (context !== editable && context !== editable.firstElementChild))
+        ) {
+          rebindQueued = true;
+          triggerRebind();
+        }
+
+        const boxes = measure();
+        const [visible] = clip(boxes);
+
+        store.setClipped(!visible);
+
+        const view = (context ?? editable)?.ownerDocument.defaultView;
+
+        return visible
+          ? toDOMRectReadOnly(visible, view)
+          : (boxes[0] ?? toDOMRectReadOnly(undefined, view));
+      },
+    };
+  }, [
+    clip,
+    contextVersion,
+    editableRef,
+    measure,
+    selfScrolls,
+    store,
+    triggerRebind,
+  ]);
 
   useIsomorphicLayoutEffect(() => {
-    state?.setKeepShown(keepShown);
-    state?.sync();
+    store?.setKeepShown(keepShown);
+    store?.sync();
+
+    const { current } = editableRef;
+
+    if (boundEditableRef.current === undefined) {
+      boundEditableRef.current = current;
+
+      return;
+    }
+    if (current !== boundEditableRef.current) {
+      boundEditableRef.current = current;
+      setSelfScrolls(false);
+      if (store) triggerRebind();
+    }
   });
 
   React.useEffect(() => {
+    void mountedEditable;
+
     const editable = editableRef.current;
 
-    if (!editable || state?.anchor.contextElement !== editable) {
-      return undefined;
+    if (!anchor || !editable?.isConnected) return undefined;
+
+    const context = anchor.contextElement;
+    const onScroll = context === editable ? () => setSelfScrolls(true) : null;
+
+    if (onScroll) {
+      editable.addEventListener('scroll', onScroll, {
+        once: true,
+        passive: true,
+      });
     }
 
-    const onScroll = () => setSelfScrolls(true);
+    const view = editable.ownerDocument.defaultView;
+    const observer =
+      (context !== editable || selfScrolls) && view?.MutationObserver
+        ? new view.MutationObserver(() => {
+            const nextContext = editable.firstElementChild ?? editable;
 
-    editable.addEventListener('scroll', onScroll, {
-      once: true,
-      passive: true,
-    });
+            if (nextContext !== context) {
+              triggerRebind();
+            }
+          })
+        : null;
 
-    return () => editable.removeEventListener('scroll', onScroll);
-  }, [editableRef, state]);
+    observer?.observe(editable, { childList: true });
+
+    return () => {
+      if (onScroll) editable.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, [anchor, editableRef, mountedEditable, selfScrolls, triggerRebind]);
 
   // Focus sits on the body between focusout and focusin, so the hold is
   // checked a frame after either.
   React.useEffect(() => {
-    const ownerDocument = editableRef.current?.ownerDocument;
+    void mountedEditable;
 
-    if (!state || !ownerDocument) return undefined;
+    const editable = editableRef.current;
+    const ownerDocument = editable?.ownerDocument;
 
+    if (!store || !editable || !ownerDocument) return undefined;
+
+    const view = ownerDocument.defaultView;
+    const root = editable.getRootNode();
+    const shadowRoot = view && root instanceof view.ShadowRoot ? root : null;
+    const schedule = view?.requestAnimationFrame ?? requestAnimationFrame;
+    const cancel = view?.cancelAnimationFrame ?? cancelAnimationFrame;
     let frame = 0;
     const onChange = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(state.sync);
+      cancel(frame);
+      frame = schedule(store.sync);
     };
 
     ownerDocument.addEventListener('focusin', onChange);
     ownerDocument.addEventListener('focusout', onChange);
     ownerDocument.addEventListener('pointerup', onChange);
     ownerDocument.addEventListener('pointercancel', onChange);
+    shadowRoot?.addEventListener('focusin', onChange);
+    shadowRoot?.addEventListener('focusout', onChange);
 
     return () => {
-      cancelAnimationFrame(frame);
+      cancel(frame);
       ownerDocument.removeEventListener('focusin', onChange);
       ownerDocument.removeEventListener('focusout', onChange);
       ownerDocument.removeEventListener('pointerup', onChange);
       ownerDocument.removeEventListener('pointercancel', onChange);
+      shadowRoot?.removeEventListener('focusin', onChange);
+      shadowRoot?.removeEventListener('focusout', onChange);
     };
-  }, [editableRef, state]);
+  }, [anchor, editableRef, mountedEditable, store]);
 
   const hidden = React.useSyncExternalStore(
-    state?.subscribe ?? noSubscribe,
-    state?.getHidden ?? notHidden,
+    store?.subscribe ?? noSubscribe,
+    store?.getHidden ?? notHidden,
     notHidden
   );
 
-  return { anchor: state?.anchor ?? null, hidden };
+  return { anchor, hidden };
 }

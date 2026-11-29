@@ -526,10 +526,22 @@ export const linkPlugin = LinkPlugin.extend({
     api: ({ api, editor }) => ({
       trigger: ({
         focused = editor.read.view.isFocused(),
-      }: { focused?: boolean } = {}) =>
-        !editor.read.view.isReadOnly() &&
-        focused &&
-        (api.triggerEdit() ?? api.triggerInsert({ focused })) === true,
+      }: { focused?: boolean } = {}) => {
+        if (editor.read.view.isReadOnly() || !focused) return false;
+
+        const opened =
+          (api.triggerEdit() ?? api.triggerInsert({ focused })) === true;
+
+        if (opened) {
+          const focus = editor.read.selection()?.focus;
+
+          if (focus) {
+            editor.api.dom.scrollIntoView(focus);
+          }
+        }
+
+        return opened;
+      },
     }),
   })
   .extend(({ api, store }) => ({

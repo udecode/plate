@@ -8,8 +8,15 @@ import {
   useEditorFocused,
   useEditorSelector,
   useCreateEditor,
+  useSelectionGeometry,
 } from 'plitejs/react';
-import { type MouseEvent, type PointerEvent, useEffect, useRef } from 'react';
+import {
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+} from 'react';
 
 import { Button, Icon, Menu, Portal } from './components';
 import type { CustomTextKey, CustomValue } from './custom-types.d';
@@ -41,6 +48,7 @@ const HoveringMenuExample = () => {
       ],
     },
   ];
+  const editableRef = useRef<HTMLDivElement | null>(null);
   const editor = useCreateEditor({
     plugins: [history()],
     initialValue,
@@ -48,8 +56,9 @@ const HoveringMenuExample = () => {
 
   return (
     <EditorRoot editor={editor}>
-      <HoveringToolbar />
+      <HoveringToolbar editableRef={editableRef} />
       <EditorContent
+        ref={editableRef}
         onDOMBeforeInput={(event) => {
           switch (event.inputType) {
             case 'formatBold': {
@@ -96,13 +105,18 @@ const Leaf = ({
   return <span {...attributes}>{children}</span>;
 };
 
-const HoveringToolbar = () => {
+const HoveringToolbar = ({
+  editableRef,
+}: {
+  editableRef: RefObject<HTMLDivElement | null>;
+}) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const editor = useEditor();
   const inFocus = useEditorFocused();
   const selection = useEditorSelector((current) => current.read.selection(), {
     dependsOn: ['selection', 'document'],
   });
+  const geometry = useSelectionGeometry({ editableRef });
 
   useEffect(() => {
     const el = ref.current;
@@ -115,26 +129,20 @@ const HoveringToolbar = () => {
       !selection ||
       !inFocus ||
       RangeApi.isCollapsed(selection) ||
-      editor.read.text.string(selection) === ''
+      editor.read.text.string(selection) === '' ||
+      !geometry?.visible
     ) {
       el.removeAttribute('style');
       return;
     }
 
-    const domSelection = window.getSelection();
-    if (!domSelection || domSelection.rangeCount === 0) {
-      el.removeAttribute('style');
-      return;
-    }
-
-    const domRange = domSelection.getRangeAt(0);
-    const rect = domRange.getBoundingClientRect();
+    const rect = geometry.visible.boundingRect;
     el.style.opacity = '1';
     el.style.top = `${rect.top + window.pageYOffset - el.offsetHeight}px`;
     el.style.left = `${
       rect.left + window.pageXOffset - el.offsetWidth / 2 + rect.width / 2
     }px`;
-  }, [editor, inFocus, selection]);
+  }, [editor, geometry, inFocus, selection]);
 
   return (
     <Portal>

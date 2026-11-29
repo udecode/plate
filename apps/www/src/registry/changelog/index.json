@@ -81,6 +81,30 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-overlay-clipping-and-reveal",
+      "href": "/registry/changelog/2026-11-29-overlay-clipping-and-reveal.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Clip inline comboboxes, hold open floating toolbar menus, reveal out-of-view links, and fix Shadow DOM focus hold",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "inline-combobox",
+        "floating-toolbar",
+        "link",
+        "discussion",
+        "use-visible-anchor"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-prompt-editor-placeholder-min-height",
       "href": "/registry/changelog/2026-11-29-prompt-editor-placeholder-min-height.json",
       "status": "draft",

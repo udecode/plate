@@ -569,10 +569,13 @@ caret's paint to `clipRect` with `clip-path`, or place it with
 #### `useEditableClip({ editableRef }): (rects) => readonly ViewportRect[]`
 
 Cut boxes your UI measured itself, such as the lines a popover anchors to, to
-the `EditorContent`'s `clipRect` by the rule of `visible`. The function returns `[]`
-when no part of the boxes shows, and stays the same across renders. Call it
-while measuring. Cuts made before the next `await` share one read of the
-visible area.
+the `EditorContent`'s `clipRect` by the rule of `visible`. `rects` accepts any
+iterable of viewport boxes with `top`, `right`, `bottom`, and `left` (including
+`DOMRectReadOnly`, `ViewportRect`, and `getClientRects()`). The function returns
+`[]` when no part of the boxes shows, stays the same across renders, and reads
+no layout until you cut. Call it while measuring. Cuts made before the next
+`await` share one read of the visible area, and mounting `useEditableClip` alone
+schedules no per-frame range measurement work on scroll or editor updates.
 
 ```tsx
 const clip = useEditableClip({ editableRef });
