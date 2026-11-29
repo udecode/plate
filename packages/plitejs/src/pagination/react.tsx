@@ -36,6 +36,7 @@ import {
   type ResolvedPageMetrics,
   resolvePageMetrics,
   samePageLayoutSnapshot,
+  samePageSettings,
   type SlicerBlockInput,
   type TableRowCellSpan,
   totalPagedHeight,
@@ -932,10 +933,20 @@ export function PaginationSurface({
     [editor, page]
   );
 
-  const readPageSettings = useCallback(
-    () => (isStateFieldSource(page) ? editor.read.getField(page) : page),
-    [editor, page]
-  );
+  const cachedPageSettingsRef = useRef<PageSettings | null>(null);
+
+  const readPageSettings = useCallback(() => {
+    const next = isStateFieldSource(page) ? editor.read.getField(page) : page;
+    const cached = cachedPageSettingsRef.current;
+
+    if (cached !== null && samePageSettings(cached, next)) {
+      return cached;
+    }
+
+    cachedPageSettingsRef.current = next;
+
+    return next;
+  }, [editor, page]);
 
   const rawSettings = useSyncExternalStore(
     subscribePageField,
