@@ -1346,6 +1346,12 @@
           "replaceWhenCovered": true
         },
         "structure": {
+          "columnSizes": {
+            "id": "element:columnWidths@ee103944498d7d99",
+            "key": "columnWidths",
+            "kind": "schema-property",
+            "placement": "element"
+          },
           "columnSpan": null,
           "kind": "grid",
           "role": "grid",
@@ -1802,10 +1808,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:1c8aa51511a56c86",
+  "fingerprint": "fnv1a64:e4c85392d818ec15",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:1c8aa51511a56c86",
+    "fingerprint": "fnv1a64:e4c85392d818ec15",
     "kind": "derived"
   },
   "primaryRoot": {
