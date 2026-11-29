@@ -1605,7 +1605,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                   );
                 }
 
-                tx.tags.add('history-push');
+                tx.tags.add('history-isolate');
                 bind(
                   tx.effects,
                   afterCommit,
@@ -1694,7 +1694,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                   additional.map(({ element }) => element)
                 );
                 if (!inserted) return refuseDoesNotFit();
-                tx.tags.add('history-push');
+                tx.tags.add('history-isolate');
                 prepared.push(...prepareInserted(additional));
               }
             } else {
@@ -1729,7 +1729,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                 });
               }
               if (!inserted) return refuseDoesNotFit();
-              tx.tags.add('history-push');
+              tx.tags.add('history-isolate');
               prepared.push(...prepareInserted(elements));
             }
 

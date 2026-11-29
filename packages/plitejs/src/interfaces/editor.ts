@@ -1148,6 +1148,7 @@ export type EditorTransactionMarksApi<V extends Value = Value> =
   };
 
 export type EditorCanonicalUpdateTag =
+  | 'history-isolate'
   | 'history-push'
   | 'history-merge'
   | 'history-skip'
@@ -1171,7 +1172,7 @@ export type EditorUpdateTagInput = EditorUpdateTag | readonly EditorUpdateTag[];
 /** Semantic policy applied to one editor update. */
 export type EditorUpdatePolicy = Readonly<{
   /** History behavior. Requires an installed History plugin. */
-  history?: 'merge' | 'new-batch' | 'skip';
+  history?: 'isolate' | 'merge' | 'new-batch' | 'skip';
   /** Tags applied in input order before the semantic history mode. */
   tags?: EditorUpdateTagInput;
 }>;

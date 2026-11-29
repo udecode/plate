@@ -200,7 +200,7 @@ A first write that resolves `blocked` takes the step back and gives back the red
 
 Replace both history branches when the surrounding update commits. Commit and snapshot subscribers observe the restored revision through that one update.
 
-Restore decodes every saved batch and checks it against the committed document, then keeps only the batches that document can replay. It leaves out what each batch wrote to a record set the schema declares with `history: "retain"`, and drops a batch that wrote nothing else.
+Restore checks every batch directly against the committed document and keeps only the batches that document can replay. It leaves out what each batch wrote to a record set the schema declares with `history: "retain"`, and drops a batch that wrote nothing else.
 
 An editor created on a saved value leaves out each record of a `namedBy` set that nothing names, so a saved history can reach a record the document no longer holds. For such a set, restore also cuts each branch at the first batch whose replay breaks a name. A replay breaks a name when it adds a name to a missing record, or drops a record that a record still in the document names. Undo keeps only the batches newer than the newest such batch, and redo keeps only the batches it replays before the first one. A name the restored document already held never counts, and a record whose `names` returns `null` or throws names nothing. A redo batch that replays stays, and loses only a `fallback` that alone names a missing record.
 
@@ -210,6 +210,10 @@ const decoded = History.fromJSON(editor, saved);
 // cuts each branch at the first batch whose replay breaks a name
 editor.update((tx) => tx.history.restore(decoded));
 ```
+
+#### `tx.history.isolate(): void`
+
+Put the current transaction in its own isolated undo batch. Neither automatic grouping nor an explicit `merge()` joins a later transaction into it.
 
 #### `tx.history.skip(): void`
 
@@ -221,7 +225,11 @@ Merge the current transaction into the previous compatible undo batch.
 
 #### `tx.history.newBatch(): void`
 
-Start a fresh undo batch for the current transaction.
+Start a fresh undo batch for the current transaction. Compatible subsequent edits within `newBatchDelay` can still group into it.
+
+#### `editor.update({ history: "isolate" }, fn): R | undefined`
+
+Run one update in its own isolated undo batch that blocks both automatic and explicit merges.
 
 #### `editor.update({ history: "skip" }, fn): R | undefined`
 
@@ -233,7 +241,7 @@ Run one update that merges into the previous compatible undo batch.
 
 #### `editor.update({ history: "new-batch" }, fn): R | undefined`
 
-Run one update where the first write starts a fresh history batch, then the rest of the callback merges into that batch.
+Run one update that breaks from the prior undo batch while keeping the automatic merge window open for compatible follow-up edits.
 
 For one direct write, configure the update facade instead:
 

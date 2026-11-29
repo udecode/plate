@@ -1789,7 +1789,7 @@
           "kind": "type",
           "name": "EditorCanonicalUpdateTag",
           "runtime": false,
-          "signature": "type EditorCanonicalUpdateTag = 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
+          "signature": "type EditorCanonicalUpdateTag = 'history-isolate' | 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
           "source": null,
           "typeParameters": []
         },
@@ -3867,7 +3867,7 @@
           "kind": "type",
           "name": "EditorUpdatePolicy",
           "runtime": false,
-          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'merge' | 'new-batch' | 'skip';\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
+          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'isolate' | 'merge' | 'new-batch' | 'skip';\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -14250,7 +14250,7 @@
           "kind": "type",
           "name": "HistoryTxApi",
           "runtime": false,
-          "signature": "type HistoryTxApi<V extends Value = Value> = {\n  /**\n   * Merge this transaction into the previous compatible undo batch. Two\n   * batches whose commits change no root, such as ones that write only\n   * records, are compatible.\n   */\n  merge: TxOnlyMethod<() => void>;\n  /** Make this transaction start a fresh undo batch. */\n  newBatch: TxOnlyMethod<() => void>;\n  /** Replace both history branches when the surrounding transaction commits. */\n  restore: TxDeclaredMethod<(history: History<V>) => void>;\n  /** Do not save this transaction to history. */\n  skip: TxOnlyMethod<() => void>;\n};",
+          "signature": "type HistoryTxApi<V extends Value = Value> = {\n  /** Put this transaction in its own isolated undo batch (blocks both automatic and explicit merges). */\n  isolate: TxOnlyMethod<() => void>;\n  /**\n   * Merge this transaction into the previous compatible undo batch. Two\n   * batches whose commits change no root, such as ones that write only\n   * records, are compatible.\n   */\n  merge: TxOnlyMethod<() => void>;\n  /** Start a fresh undo batch here (breaks merge with prior batch; compatible subsequent edits may group). */\n  newBatch: TxOnlyMethod<() => void>;\n  /** Replace both history branches when the surrounding transaction commits. */\n  restore: TxDeclaredMethod<(history: History<V>) => void>;\n  /** Do not save this transaction to history. */\n  skip: TxOnlyMethod<() => void>;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -18801,7 +18801,7 @@
           "kind": "type",
           "name": "EditorCanonicalUpdateTag",
           "runtime": false,
-          "signature": "type EditorCanonicalUpdateTag = 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
+          "signature": "type EditorCanonicalUpdateTag = 'history-isolate' | 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
           "source": null,
           "typeParameters": []
         },
@@ -21125,7 +21125,7 @@
           "kind": "type",
           "name": "EditorUpdatePolicy",
           "runtime": false,
-          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'merge' | 'new-batch' | 'skip';\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
+          "signature": "type EditorUpdatePolicy = Readonly<{\n  /** History behavior. Requires an installed History plugin. */\n  history?: 'isolate' | 'merge' | 'new-batch' | 'skip';\n  /** Tags applied in input order before the semantic history mode. */\n  tags?: EditorUpdateTagInput;\n}>;",
           "source": null,
           "typeParameters": []
         },

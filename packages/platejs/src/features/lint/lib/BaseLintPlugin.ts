@@ -103,6 +103,7 @@ type Request = Readonly<{
 
 const NO_FINDINGS: readonly LintFinding[] = [];
 const HISTORY_TAGS = [
+  'history-isolate',
   'history-merge',
   'history-push',
   'history-skip',
@@ -858,7 +859,7 @@ export const BaseLintPlugin = definePlugin('lint', {
           if (!located || replacement === undefined) return false;
 
           if (!HISTORY_TAGS.some((tag) => tx.tags.has(tag))) {
-            tx.tags.add('history-push');
+            tx.tags.add('history-isolate');
           }
           tx.selection.set(located.range);
           tx.text.insert(replacement, { marks: false });

@@ -65,7 +65,7 @@ export const PRIVILEGED_PROPOSE_ONLY_TAGS: ReadonlySet<EditorUpdateTag> =
   ]);
 
 export const HISTORY_PROPOSE_ONLY_TAGS: ReadonlySet<EditorUpdateTag> = new Set([
-  'history-boundary',
+  'history-isolate',
   'history-merge',
   'history-push',
 ]);

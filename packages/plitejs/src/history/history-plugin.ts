@@ -121,7 +121,6 @@ import {
 } from '../core/schema-validation';
 import { createEditorEffect } from '../core/transaction-values';
 import {
-  HISTORY_BOUNDARY_TAG,
   type InternalEditorUpdateOptions,
   type SpeculativeUpdate,
   updateBreaksAutomaticHistory,
@@ -276,13 +275,15 @@ export type HistoryStateApi<V extends Value = Value> = (() => History<V>) & {
 type HistoryControlTx = TxOnlyMethod<() => void>;
 
 export type HistoryTxApi<V extends Value = Value> = {
+  /** Put this transaction in its own isolated undo batch (blocks both automatic and explicit merges). */
+  isolate: TxOnlyMethod<() => void>;
   /**
    * Merge this transaction into the previous compatible undo batch. Two
    * batches whose commits change no root, such as ones that write only
    * records, are compatible.
    */
   merge: TxOnlyMethod<() => void>;
-  /** Make this transaction start a fresh undo batch. */
+  /** Start a fresh undo batch here (breaks merge with prior batch; compatible subsequent edits may group). */
   newBatch: TxOnlyMethod<() => void>;
   /** Replace both history branches when the surrounding transaction commits. */
   restore: TxDeclaredMethod<(history: History<V>) => void>;
@@ -337,7 +338,7 @@ export declare namespace HistoryPluginTypeProvider {
 export type HistoryPlugin<TEnabled extends boolean | undefined = undefined> =
   Plugin<HistoryPluginDefinition<TEnabled>> & HistoryPluginTypeProvider;
 
-type HistoryMode = 'merge' | 'push' | 'skip';
+type HistoryMode = 'isolate' | 'merge' | 'push' | 'skip';
 type HistoryAction = 'redo' | 'undo';
 
 const COMMIT_STEPS = new WeakMap<
@@ -599,11 +600,13 @@ const createHistoryControl = <V extends Value>(
 ): HistoryControlTx =>
   txOnly(() => {
     tx.tags.add(
-      mode === 'push'
-        ? 'history-push'
-        : mode === 'merge'
-          ? 'history-merge'
-          : 'history-skip'
+      mode === 'isolate'
+        ? 'history-isolate'
+        : mode === 'push'
+          ? 'history-push'
+          : mode === 'merge'
+            ? 'history-merge'
+            : 'history-skip'
     );
   });
 
@@ -1684,11 +1687,11 @@ const createHistoryPlugin = <
       getEditorCommitRest(commit) !== null;
     // A step that carries a run stands alone too, so the runs stay in the
     // coordinates of the one change they describe.
-    const boundary = commit.tags.includes(HISTORY_BOUNDARY_TAG);
+    const isolate = commit.tags.includes('history-isolate');
     const explicitPush =
       commit.tags.includes('history-push') ||
       settles ||
-      boundary ||
+      isolate ||
       carried !== null;
     const textInput =
       commit.tags.includes('native-text-input') ||
@@ -1857,7 +1860,7 @@ const createHistoryPlugin = <
         carets,
         clearRedos: !freezes,
         commit: { after, before, change: changes },
-        group: boundary
+        group: isolate
           ? Object.freeze({
               ...(prepared.group ?? { kind: 'document', roots: [] }),
               closed: true,
@@ -1885,7 +1888,9 @@ const createHistoryPlugin = <
       });
     }
     if (
-      explicitPush ||
+      isolate ||
+      settles ||
+      carried !== null ||
       preparedBatch.effects.length > 0 ||
       updateBreaksAutomaticHistory(getActiveEditorUpdateId(editor))
     ) {
@@ -2305,6 +2310,7 @@ const createHistoryPlugin = <
     },
     update({ editor, tx }) {
       return {
+        isolate: createHistoryControl(tx, 'isolate'),
         merge: createHistoryControl(tx, 'merge'),
         newBatch: createHistoryControl(tx, 'push'),
         restore: txLocate(false, (value) => {

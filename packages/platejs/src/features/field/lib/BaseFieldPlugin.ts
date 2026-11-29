@@ -685,6 +685,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                       replaces
                         ? UNKNOWN_FILL_MODE
                         : tags.includes('history-push') ||
+                            tags.includes('history-isolate') ||
                             write.mode === topStep.mode
                           ? write.mode
                           : UNKNOWN_FILL_MODE;
@@ -773,6 +774,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                 [
                   'collaboration',
                   'historic',
+                  'history-isolate',
                   'history-merge',
                   'history-skip',
                 ].includes(tag)

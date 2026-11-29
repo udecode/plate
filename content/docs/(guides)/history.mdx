@@ -430,6 +430,11 @@ before any other check, so its rejection still reports when `record` returns
 Replace both history branches when the surrounding update commits. Commit and
 snapshot subscribers observe the restored revision through that one update.
 
+#### `tx.history.isolate(): void`
+
+Put the current transaction in its own isolated undo batch. Neither automatic
+grouping nor an explicit `merge()` joins a later transaction into it.
+
 #### `tx.history.skip(): void`
 
 Do not save the current transaction to history.
@@ -440,7 +445,13 @@ Merge the current transaction into the previous compatible undo batch.
 
 #### `tx.history.newBatch(): void`
 
-Start a fresh undo batch for the current transaction.
+Start a fresh undo batch for the current transaction. Compatible subsequent
+edits within `newBatchDelay` can still group into it.
+
+#### `editor.update({ history: "isolate" }, fn): R | undefined`
+
+Run one update in its own isolated undo batch that blocks both automatic and
+explicit merges.
 
 #### `editor.update({ history: "skip" }, fn): R | undefined`
 
@@ -452,8 +463,8 @@ Run one update that merges into the previous compatible undo batch.
 
 #### `editor.update({ history: "new-batch" }, fn): R | undefined`
 
-Run one update where the first write starts a fresh history batch, then the
-rest of the callback merges into that batch.
+Run one update that breaks from the prior undo batch while keeping the
+automatic merge window open for compatible follow-up edits.
 
 For one direct write, configure the update facade instead:
 

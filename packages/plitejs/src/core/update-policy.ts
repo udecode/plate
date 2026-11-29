@@ -7,18 +7,13 @@ import type { AdmittedRepair } from './public-state';
 import type { ViewPresentation } from './view-presentation';
 
 const HISTORY_TAGS = [
+  'history-isolate',
   'history-push',
   'history-merge',
   'history-skip',
 ] as const satisfies readonly EditorUpdateTag[];
 
 const HISTORY_TAG_SET = new Set<EditorUpdateTag>(HISTORY_TAGS);
-
-/**
- * An update whose commit starts its own undo step, which no later commit
- * joins, such as a write that decides another author's change with it.
- */
-export const HISTORY_BOUNDARY_TAG: EditorUpdateTag = 'history-boundary';
 
 const AUTO_HISTORY_BREAK_UPDATES = new WeakSet<object>();
 
@@ -33,6 +28,7 @@ export const updateBreaksAutomaticHistory = (
 ): boolean => updateId !== null && AUTO_HISTORY_BREAK_UPDATES.has(updateId);
 
 const historyPolicyTags = {
+  isolate: 'history-isolate',
   merge: 'history-merge',
   'new-batch': 'history-push',
   skip: 'history-skip',

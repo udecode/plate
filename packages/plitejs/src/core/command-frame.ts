@@ -115,7 +115,7 @@ import {
   uniqueTopologyOf,
 } from './snapshot-index';
 import { mapEffect } from './transaction-values';
-import { applyEditorUpdateTag, HISTORY_BOUNDARY_TAG } from './update-policy';
+import { applyEditorUpdateTag } from './update-policy';
 import {
   type CarriedCarets,
   carryCarets,
@@ -1739,7 +1739,7 @@ export const runInEditorCommandFrame = (
       typed: typedAfter,
     });
     if (recorded.historyBoundary) {
-      applyEditorUpdateTag(outer.snapshot.tags, HISTORY_BOUNDARY_TAG);
+      applyEditorUpdateTag(outer.snapshot.tags, 'history-isolate');
     }
     outer.changed = true;
     if (written) {

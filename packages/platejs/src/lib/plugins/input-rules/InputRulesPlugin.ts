@@ -435,7 +435,7 @@ export const InputRulesPlugin = definePlugin('inputRules', {
               editor,
               'after-commit',
               () => {
-                pastingView.update({ tags: ['history-push'] }, (tx) => {
+                pastingView.update({ tags: ['history-isolate'] }, (tx) => {
                   const followUp: (
                     context: { tx: unknown },
                     match: unknown

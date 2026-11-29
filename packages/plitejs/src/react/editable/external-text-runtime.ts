@@ -1367,7 +1367,7 @@ export class ExternalTextRuntime {
                 ...(entry.compositionStarted ? ['composition-start'] : []),
                 ...(entry.historyBoundary ||
                 ['paste', 'cut', 'drop'].includes(input.intent)
-                  ? ['history-push']
+                  ? ['history-isolate']
                   : []),
               ],
             },

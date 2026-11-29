@@ -102,6 +102,7 @@ const initialState: FindPluginState = {
 
 const EMPTY_MATCHES: readonly FindMatch[] = Object.freeze([]);
 const HISTORY_TAGS = [
+  'history-isolate',
   'history-merge',
   'history-push',
   'history-skip',
@@ -2424,7 +2425,7 @@ export const BaseFindPlugin = definePlugin('find', {
               return false;
             }
             if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
-              activeTx.tags.add('history-push');
+              activeTx.tags.add('history-isolate');
             }
             nextReplaceToken += 1;
             const replaceToken = nextReplaceToken;
@@ -2483,7 +2484,7 @@ export const BaseFindPlugin = definePlugin('find', {
 
           const activeTx = getActiveEditorTransaction(editor) ?? tx;
           if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
-            activeTx.tags.add('history-push');
+            activeTx.tags.add('history-isolate');
           }
 
           releasePendingReplaceAfter();
