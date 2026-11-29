@@ -882,8 +882,8 @@ export const settleCheckCommand = (
   return 0;
 };
 
-const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <kind> [--id <id>]`;
-const WAKE_KINDS = new Set(['x-draft']);
+const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover> [--id <id>] [--from <inst> --to <inst> [--hours <n>]]`;
+const WAKE_KINDS = new Set(['x-draft', 'quota-failover']);
 
 export const wakeCommand = (gitCommonDir, args) => {
   const refuse = (why) => {
@@ -892,6 +892,9 @@ export const wakeCommand = (gitCommonDir, args) => {
   };
   let kind = '';
   let id = '';
+  let from = '';
+  let to = '';
+  let hours = null;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at];
     const value = args[at + 1];
@@ -907,6 +910,25 @@ export const wakeCommand = (gitCommonDir, args) => {
       }
       id = value.trim();
       at += 1;
+    } else if (arg === '--from') {
+      if (!filled(value) || value.startsWith('--')) {
+        return refuse('--from needs a value');
+      }
+      from = value.trim();
+      at += 1;
+    } else if (arg === '--to') {
+      if (!filled(value) || value.startsWith('--')) {
+        return refuse('--to needs a value');
+      }
+      to = value.trim();
+      at += 1;
+    } else if (arg === '--hours') {
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        return refuse('--hours needs a positive integer');
+      }
+      hours = parsed;
+      at += 1;
     } else {
       return refuse();
     }
@@ -914,10 +936,16 @@ export const wakeCommand = (gitCommonDir, args) => {
   if (!WAKE_KINDS.has(kind)) {
     return refuse(`kind must be one of: ${[...WAKE_KINDS].join(', ')}`);
   }
+  if (kind === 'quota-failover' && (!from || !to)) {
+    return refuse('quota-failover requires --from and --to');
+  }
   const { home } = localCiFiles(gitCommonDir);
   return withDirLock(join(home, 'events.lock'), () => {
     appendLocalCiEvent(gitCommonDir, {
       ...(id ? { id } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(hours !== null ? { hours } : {}),
       kind,
       wake: true,
     });
