@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 
 import {
   type EditorCommit,
+  type Location,
   LocationApi,
   type NodeKey,
   NodeApi,
@@ -17,7 +18,12 @@ import { getEditorCommitValue } from '../../../core/commit';
 import { hasNonWritableAt } from '../../../core/non-writable';
 import { subscribeEditorRefusals } from '../../../core/refusal';
 import { setShownSelectionAsView } from '../../../core/view-carets';
-import { isDOMElement, isDOMSelection, isDOMText } from '../../../dom';
+import {
+  getSelection,
+  isDOMElement,
+  isDOMSelection,
+  isDOMText,
+} from '../../../dom';
 import {
   applyStringDiff,
   type DOMPhaseScheduler,
@@ -107,6 +113,14 @@ const cloneRange = (range: Range): Range => ({
   anchor: clonePoint(range.anchor),
   focus: clonePoint(range.focus),
 });
+
+const getLineKeys = (editor: ReactRuntimeEditor, at: Location): NodeKey[] =>
+  editor.read((state) =>
+    state.nodes
+      .blocks({ at, mode: 'lowest' })
+      .map(([, path]) => editorGetNodeKey(editor, path))
+      .filter((key): key is NodeKey => key !== null)
+  );
 
 const typedTextNeedsInsertTextCommand = (
   editor: ReactRuntimeEditor,
@@ -237,13 +251,9 @@ export function createAndroidInputManager({
       return;
     }
 
-    const actionPath = action.at
-      ? (LocationApi.isPoint(action.at) ? action.at : action.at.anchor).path
+    const lineKey = action.at
+      ? (getLineKeys(editor, action.at)[0] ?? null)
       : null;
-    const lineKey =
-      actionPath && actionPath.length > 1
-        ? editorGetNodeKey(editor, actionPath.slice(0, -1))
-        : null;
     const selection = readRuntimeSelectionRange(editor);
 
     if (action.at) {
@@ -289,14 +299,8 @@ export function createAndroidInputManager({
 
       // Chrome has already deleted what it chose, which can reach past a
       // collapsed target to the start of its block.
-      const [start, end] = LocationApi.isPoint(at)
-        ? [at, at]
-        : RangeApi.edges(at);
-
-      for (let index = start.path[0]; index <= end.path[0]; index++) {
-        const blockKey = editorGetNodeKey(editor, [index]);
-
-        if (blockKey) rebuildLine?.(blockKey);
+      for (const blockKey of getLineKeys(editor, at)) {
+        rebuildLine?.(blockKey);
       }
 
       return;
@@ -321,6 +325,14 @@ export function createAndroidInputManager({
     cancelSelectionFlush = null;
     cancelActionFlush?.();
     cancelActionFlush = null;
+
+    if (editor.read.view.isReadOnly()) {
+      pendingDiffs = [];
+      diffTargets.clear();
+      pendingAction = null;
+      pendingSelection = null;
+      return;
+    }
 
     if (!hasPendingDiffs() && !hasPendingAction()) {
       applyPendingSelection();
@@ -408,9 +420,9 @@ export function createAndroidInputManager({
       if (opened !== undefined && !inputTargetLive(editor, opened)) {
         pendingDiffs = pendingDiffs.filter(({ id }) => id !== diff.id);
         diffTargets.delete(diff.id);
-        const lineKey = editorGetNodeKey(editor, diff.path.slice(0, -1));
-
-        if (lineKey) rebuildLine?.(lineKey);
+        for (const lineKey of getLineKeys(editor, diff.path)) {
+          rebuildLine?.(lineKey);
+        }
         continue;
       }
 
@@ -471,9 +483,9 @@ export function createAndroidInputManager({
           onDOMSelectionChange.cancel();
         }
 
-        const lineKey = editorGetNodeKey(editor, diff.path.slice(0, -1));
-
-        if (lineKey) rebuildLine?.(lineKey);
+        for (const lineKey of getLineKeys(editor, diff.path)) {
+          rebuildLine?.(lineKey);
+        }
       } else if (!verifyDiffState(editor, diff)) {
         scheduleSelectionChange = false;
         pendingAction = null;
@@ -891,8 +903,11 @@ export function createAndroidInputManager({
 
     // COMPAT: SelectionChange event is fired after the action is performed, so we
     // have to manually get the selection here to ensure it's up-to-date.
+    const domRoot = ReactEditor.editable(editor)?.getRootNode();
     const domSelection =
-      ReactEditor.resolveWindow(editor)?.getSelection() ?? null;
+      domRoot && ('getSelection' in domRoot || 'ownerDocument' in domRoot)
+        ? getSelection(domRoot as Document | ShadowRoot)
+        : (ReactEditor.resolveWindow(editor)?.getSelection() ?? null);
     if (
       !compositionTarget &&
       (preferLiveDOMSelection || !innerTargetRange2) &&
@@ -1332,11 +1347,10 @@ export function createAndroidInputManager({
           { kind: 'insert-text', text },
           {
             at: cloneRange(
-              canStoreDiff
-                ? innerTargetRange2
-                : (compositionTarget ??
-                    readRuntimeSelectionRange(editor) ??
-                    innerTargetRange2)
+              compositionTarget ??
+                (canStoreDiff || RangeApi.isExpanded(innerTargetRange2)
+                  ? innerTargetRange2
+                  : (readRuntimeSelectionRange(editor) ?? innerTargetRange2))
             ),
             inputType: type,
             rebuildsLine: !preventedTextInput && !compositionTarget,

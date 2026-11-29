@@ -24,7 +24,10 @@ import {
 } from '../render-profiler';
 import { settleAndroidCompositionBeforeInput } from './android-composition';
 import { readHiddenEndTarget } from './dom-coverage-selection';
-import { getInputEventTargetRanges } from './dom-input-event';
+import {
+  getInputEventData,
+  getInputEventTargetRanges,
+} from './dom-input-event';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { completeDuplicateEditableEditingEpochCommand } from './editing-epoch-adapter';
 import {
@@ -763,44 +766,51 @@ export const useRuntimeBeforeInputEvents = ({
 
             return probe;
           };
-          const beforeInputDecision = profilePliteReactDuration(
-            'beforeinput-native-decision',
-            () =>
-              getNativeBeforeInputDecision({
-                allowDirtyDOMText:
-                  deferNativeTextInputRepair &&
-                  getSelectionSource(inputController.state) === 'dom-current',
-                editor,
-                event,
-                hasAppDOMInputPolicy,
-                isCommandNativeEquivalent: () => {
-                  const evaluation = probeInsertText(
-                    currentSelection,
-                    event.data ?? ''
-                  );
+          const skipNativeBeforeInputDecision =
+            androidInputManagerRef.current !== null && !onDOMBeforeInput;
+          const beforeInputDecision = skipNativeBeforeInputDecision
+            ? null
+            : profilePliteReactDuration('beforeinput-native-decision', () =>
+                getNativeBeforeInputDecision({
+                  allowDirtyDOMText:
+                    deferNativeTextInputRepair &&
+                    getSelectionSource(inputController.state) === 'dom-current',
+                  editor,
+                  event,
+                  hasAppDOMInputPolicy,
+                  isCommandNativeEquivalent: () => {
+                    const evaluation = probeInsertText(
+                      currentSelection,
+                      event.data ?? ''
+                    );
 
-                  if (!evaluation.nativeEquivalent) {
-                    recordPliteReactRender({
-                      id: `beforeinput-command-material:${
-                        evaluation.materialHandlers.join(',') || 'non-default'
-                      }`,
-                      kind: 'runtime-time',
-                    });
-                  }
+                    if (!evaluation.nativeEquivalent) {
+                      recordPliteReactRender({
+                        id: `beforeinput-command-material:${
+                          evaluation.materialHandlers.join(',') || 'non-default'
+                        }`,
+                        kind: 'runtime-time',
+                      });
+                    }
 
-                  return evaluation.nativeEquivalent;
-                },
-                selection: currentSelection,
-              })
-          );
-          const {
-            data,
-            inputType: type,
-            isCompositionChange,
-            native: initialNative,
-            nativeBlocker: initialNativeBlocker,
-            shouldAbortForCompositionChange,
-          } = beforeInputDecision;
+                    return evaluation.nativeEquivalent;
+                  },
+                  selection: currentSelection,
+                })
+              );
+          const data = beforeInputDecision
+            ? beforeInputDecision.data
+            : getInputEventData(event);
+          const type = beforeInputDecision
+            ? beforeInputDecision.inputType
+            : event.inputType;
+          const isCompositionChange =
+            beforeInputDecision?.isCompositionChange ?? false;
+          const initialNative = beforeInputDecision?.native ?? false;
+          const initialNativeBlocker =
+            beforeInputDecision?.nativeBlocker ?? null;
+          const shouldAbortForCompositionChange =
+            beforeInputDecision?.shouldAbortForCompositionChange ?? false;
           if (!initialNative && initialNativeBlocker) {
             recordPliteReactRender({
               id: `beforeinput-native-blocked:${initialNativeBlocker}`,
@@ -830,14 +840,6 @@ export const useRuntimeBeforeInputEvents = ({
             })
           ) {
             event.preventDefault();
-            return;
-          }
-
-          if (targetEditor && androidInputManagerRef.current) {
-            androidInputManagerRef.current.handleDOMBeforeInput(
-              event,
-              compositionTarget
-            );
             return;
           }
 
@@ -970,7 +972,7 @@ export const useRuntimeBeforeInputEvents = ({
             })
           );
 
-          let { native } = beforeInputDecision;
+          let native = initialNative;
           const forceModelOwnedTextInput = profilePliteReactDuration(
             'beforeinput-force-model-owned-text-input',
             () =>

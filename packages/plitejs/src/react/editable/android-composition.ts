@@ -78,6 +78,7 @@ type AndroidCompositionRun = {
   base: AndroidCompositionBase;
   cancelEnd: (() => void) | null;
   inputTarget: OpenedInput;
+  marks: AndroidCompositionBase['marks'];
   text: string | null | undefined;
   release: () => void;
   setComposing: (composing: boolean) => void;
@@ -522,11 +523,14 @@ export const openAndroidComposition = ({
   const end = (reason: AndroidCompositionEndReason) =>
     finishAndroidComposition({ editor, inputController, reason, setComposing });
   const releaseCommits = editor.subscribeCommit((commit) => {
-    if (
-      RUNS.get(inputController) === run &&
-      touchesLine(commit, base, editor.read.view.root())
-    ) {
+    if (RUNS.get(inputController) !== run) return;
+
+    const viewRoot = editor.read.view.root();
+
+    if (touchesLine(commit, base, viewRoot)) {
       endOnLineEdit(editor, inputController, run, commit);
+    } else if (commit.changed.has('marks', viewRoot)) {
+      run.marks = getEditorCurrentMarks(editor);
     }
   });
   const releaseLeave = listenForLeave(editor, base.lines, end);
@@ -534,6 +538,7 @@ export const openAndroidComposition = ({
     base,
     cancelEnd: null,
     inputTarget: openInputTarget(editor),
+    marks: base.marks,
     text,
     release: () => {
       releaseCommits();
@@ -692,7 +697,7 @@ const readDraft = (
     lineKey: base.lineKey,
     lineKeys: base.lines.map(({ key }) => key),
     textKeys: base.segments.map(({ key }) => key),
-    marks: base.marks,
+    marks: run.marks,
     // Chrome added, split or removed text nodes or text hosts that React
     // still owns, so the line renders again from the model.
     rebuild:

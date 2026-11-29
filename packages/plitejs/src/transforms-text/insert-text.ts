@@ -24,6 +24,8 @@ import {
   refusesReadOnlyWrite,
 } from '../editor/element-read-only';
 import {
+  type Element,
+  ElementApi,
   LocationApi,
   NodeApi,
   type Path,
@@ -95,16 +97,33 @@ const continueEmptyText = (
 
   if (!TextApi.isText(empty) || empty.text !== '') return typed;
 
+  const schema = getEditorSchema(editor);
+  const parentPath = path.length > 1 ? PathApi.parent(path) : null;
+  const parentNode = parentPath ? NodeApi.get(editor, parentPath) : null;
+  const ancestors: Element[] = [];
+
+  if (parentPath) {
+    for (let depth = 1; depth < parentPath.length; depth++) {
+      const ancestor = NodeApi.get(editor, parentPath.slice(0, depth));
+
+      if (ElementApi.isElement(ancestor)) ancestors.unshift(ancestor);
+    }
+  }
+  const dropsFromEmptyText = schema.emptyTextDrops({
+    ancestors,
+    parent: ElementApi.isElement(parentNode) ? parentNode : undefined,
+    root,
+  });
+  const emptyProps = Object.fromEntries(
+    Object.entries(NodeApi.extractProps(empty)).filter(
+      ([key, value]) => !dropsFromEmptyText?.(key, value)
+    )
+  );
   const marks = NodeApi.extractProps(typed);
   const properties = Object.keys(marks).reduce(
     (current, key) =>
-      getEditorSchema(editor).canonicalizeTextPropertiesAt(
-        current,
-        path,
-        root,
-        key
-      ),
-    { ...NodeApi.extractProps(empty), ...marks }
+      schema.canonicalizeTextPropertiesAt(current, path, root, key),
+    { ...emptyProps, ...marks }
   );
 
   return { ...properties, text: typed.text };

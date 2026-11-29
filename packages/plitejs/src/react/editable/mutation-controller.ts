@@ -980,6 +980,7 @@ export const dispatchUserText = (
   { composed, landing, marks, replayed = false, target, text }: UserText
 ) => {
   let hasActiveMarks = false;
+  const explicitExpandedMarks = RangeApi.isExpanded(target) && marks != null;
 
   if (RangeApi.isCollapsed(target)) {
     const held = holdsCaretAt(editor, target);
@@ -1004,9 +1005,15 @@ export const dispatchUserText = (
       syncImplicitTargetToCurrentSelection(getEditorRuntimeOwner(editor));
     }
     if (pending !== undefined) tx.marks.set(pending);
+  } else if (explicitExpandedMarks) {
+    hasActiveMarks = Object.keys(marks).length > 0;
+    tx.selection.set(target);
+    tx.text.delete({ at: target });
+    tx.marks.set(marks);
   }
 
-  const at = landing === 'pinned' ? target : undefined;
+  const at =
+    landing === 'pinned' && !explicitExpandedMarks ? target : undefined;
   const insert = () =>
     tx.command(editorCommands.insertText, {
       ...(at ? { options: { at } } : {}),
