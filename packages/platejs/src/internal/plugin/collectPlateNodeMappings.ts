@@ -2,10 +2,12 @@ import type { AnyBasePlugin } from '../../lib/plugin';
 import { getPluginSchemaFamily } from '../utils/mergePlugins';
 import {
   type CompiledModelBinding,
+  getCompiledPlateModel,
   getCompiledPlateModelBinding,
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from './compilePlateModel';
+import { getPlateRuntimeOwner } from './plateRuntime';
 
 export type NodeMappingContribution = Readonly<{
   declaration: Readonly<Record<string, unknown>>;
@@ -138,11 +140,13 @@ export const getPlateNodeMappingContributions = (
   editor: object,
   format: string
 ): readonly NodeMappingContribution[] => {
-  let byFormat = NODE_MAPPING_CACHE.get(editor);
+  const owner = getPlateRuntimeOwner(editor);
+  const { revision } = getCompiledPlateModel(owner);
+  let byFormat = NODE_MAPPING_CACHE.get(revision);
 
   if (!byFormat) {
-    byFormat = collect(editor);
-    NODE_MAPPING_CACHE.set(editor, byFormat);
+    byFormat = collect(owner);
+    NODE_MAPPING_CACHE.set(revision, byFormat);
   }
 
   return byFormat.get(format) ?? [];

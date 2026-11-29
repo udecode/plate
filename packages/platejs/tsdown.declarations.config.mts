@@ -22,7 +22,6 @@ export default createPlatePackageConfig({
       'dist/markdown/lib/internal/markdownLine.js',
       'dist/markdown/lib/internal/markdownMappings.js',
       'dist/markdown/lib/serializer/convertNodesSerialize.js',
-      'dist/markdown/lib/serializer/convertPhrasingSerialize.js',
       'dist/markdown/lib/serializer/listToMdastTree.js',
     ],
     [

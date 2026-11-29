@@ -9,7 +9,7 @@ import {
   type MarkdownMarkWrapper,
   type MarkdownRefusal,
 } from '../../../core';
-import { readNamedRootChildren } from '../../../facade';
+import { readNamedRootChildren, type RootKey } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import {
   getPlateNodeMappingContributions,
@@ -20,6 +20,7 @@ import {
   getCompiledPlatePluginList,
 } from '../../../internal/plugin/compilePlateModel';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
+import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
 import {
   createPluginFormatModelView,
   createPluginFormatOperationContext,
@@ -33,12 +34,15 @@ import type {
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type { MdRootContent } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
+import { commitMarkdownListAudit } from '../serializer/listToMdastTree';
 import {
   isMdFlowContent,
   isMdPhrasingContent,
 } from '../serializer/mdastContent';
 import type {
   DeserializeMdContext,
+  MarkdownDiagnostic,
+  MarkdownEncodeScope,
   MdMarks,
   SerializeMdContext,
 } from '../types';
@@ -152,29 +156,45 @@ type MarkdownEncoder = (
   options: SerializeMdContext
 ) => MarkdownEncoded | 'declined' | undefined;
 
+export type MarkdownMarkWrapResult =
+  | Readonly<{ kind: 'node'; node: MdRootContent }>
+  | Readonly<{ kind: 'refused'; message: string; owner: string }>
+  | 'declined';
+
 type MarkdownMarkEncoder = (
   node: Descendant,
   options: SerializeMdContext
-) => MdRootContent | undefined;
+) => MarkdownMarkWrapResult;
+
+type MarkdownMarkAcceptance =
+  | Readonly<{ kind: 'all' }>
+  | Readonly<{ kind: 'exact'; value: unknown }>
+  | Readonly<{ kind: 'nonEmptyString' }>;
 
 /**
  * How a mark value is written. Standard containers wrap the encoded text,
  * `inlineCode` turns the innermost text into code, and `wrap` writes a tag.
  */
 export type MarkdownMarkWriter = Readonly<{
+  /** Acceptance shape used for equal-priority cross-owner conflict checks. */
+  acceptance: MarkdownMarkAcceptance;
   /** Whether this writer represents the mark value. */
   accepts: (value: unknown) => boolean;
+  /** Whether this writer can return `undefined` to fall through to lower priorities. */
+  canDecline: boolean;
   kind: 'delete' | 'emphasis' | 'inlineCode' | 'strong' | 'wrap';
+  owner: string;
+  priority: number;
   wrap?: MarkdownMarkEncoder;
 }>;
 
 export type CompiledMarkdownMappings = Readonly<{
   decodeByNode: ReadonlyMap<string, readonly MarkdownDecoder[]>;
   decodeByTag: ReadonlyMap<string, readonly MarkdownDecoder[]>;
-  encodeByType: ReadonlyMap<string, MarkdownEncoder>;
+  encodeByType: ReadonlyMap<string, readonly MarkdownEncoder[]>;
   /** Mark keys in writing order: standard containers first, then tag wrappers. */
   markOrder: readonly string[];
-  /** Writers per mark key, in declaration order; the first that accepts wins. */
+  /** Writers per mark key, in priority-descending order; the first that accepts and does not decline wins. */
   markWriters: ReadonlyMap<string, readonly MarkdownMarkWriter[]>;
   tags: MarkdownTagRegistry;
 }>;
@@ -191,7 +211,7 @@ const MARKDOWN_MAPPING_FIELDS = new Set([
   'value',
   'wrap',
 ]);
-const ELEMENT_MAPPING_FIELDS = ['attributes', 'encode', 'priority'] as const;
+const ELEMENT_MAPPING_FIELDS = ['attributes', 'encode'] as const;
 const MARK_MAPPING_FIELDS = ['style', 'value', 'wrap'] as const;
 
 // Standard Markdown containers a mark can select with `node`.
@@ -556,13 +576,30 @@ export const setMarkdownStructureKeys = (
   node: Descendant,
   keys: ReadonlySet<string>
 ) => {
-  let byNode = structureKeys.get(options.operation);
+  const scope = options.encodeScope ?? options.operation;
+  let byNode = structureKeys.get(scope);
 
   if (!byNode) {
     byNode = new WeakMap();
-    structureKeys.set(options.operation, byNode);
+    structureKeys.set(scope, byNode);
   }
   byNode.set(node, keys);
+};
+
+const getMarkdownStructureKeys = (
+  options: SerializeMdContext,
+  node: Descendant
+): ReadonlySet<string> => {
+  let cursor = options.encodeScope;
+
+  while (cursor) {
+    const keys = structureKeys.get(cursor)?.get(node);
+
+    if (keys) return keys;
+    cursor = cursor.parent;
+  }
+
+  return structureKeys.get(options.operation)?.get(node) ?? NO_KEYS;
 };
 
 const mappingDiagnostic = (
@@ -751,7 +788,7 @@ const createEncodeContext = (
         shape.type,
         shape.owned,
         node,
-        structureKeys.get(options.operation)?.get(node) ?? NO_KEYS
+        getMarkdownStructureKeys(options, node)
       );
 
       for (const key of represented) claimed.add(key);
@@ -790,13 +827,30 @@ const createEncoder =
   (node, options) => {
     const claimed = new Set<string>();
     const written = new Map<object, string>();
+    const parentScope = options.encodeScope;
+    const attemptScope: MarkdownEncodeScope = Object.freeze({
+      ...(parentScope ? { parent: parentScope } : {}),
+    });
+    const attemptReadRoots = new Set<RootKey>();
+    const attemptDiagnostics: MarkdownDiagnostic[] = [];
+    const attemptOptions: SerializeMdContext = {
+      ...options,
+      encodeScope: attemptScope,
+      readRoots: attemptReadRoots,
+      report: (diagnostic) => {
+        attemptDiagnostics.push(diagnostic);
+      },
+    };
     const encoded = encode(
-      createEncodeContext(compiled, node, options, claimed, written),
-      options
+      createEncodeContext(compiled, node, attemptOptions, claimed, written),
+      attemptOptions
     );
     const refused = refusalMessage(encoded);
+    const commitTarget = parentScope ?? options.operation;
 
     if (refused !== undefined) {
+      for (const root of attemptReadRoots) options.readRoots.add(root);
+      for (const diagnostic of attemptDiagnostics) options.report(diagnostic);
       options.report({
         action: 'dropped',
         code: 'markdown-unsupported-node',
@@ -812,6 +866,9 @@ const createEncoder =
       return undefined;
     }
     if (encoded === undefined) return 'declined';
+    commitMarkdownListAudit(attemptScope, commitTarget);
+    for (const root of attemptReadRoots) options.readRoots.add(root);
+    for (const diagnostic of attemptDiagnostics) options.report(diagnostic);
     const nodes: readonly MdRootContent[] = Array.isArray(encoded)
       ? encoded
       : [encoded as MdRootContent];
@@ -998,7 +1055,7 @@ const encodeDerivedTag =
     };
   };
 
-/** Run a mark's custom `wrap`; a refusal omits the mark, never the text. */
+/** Run a mark's custom `wrap`; callers report refusal or final decline once per leaf. */
 const createMarkWrapper =
   (
     compiled: CompiledMarkdownNodeMapping,
@@ -1007,65 +1064,94 @@ const createMarkWrapper =
   (node, options) => {
     const key =
       compiled.targetKey ?? failInvariant('Expected a mark target key.');
+    const parentScope = options.encodeScope;
+    const attemptScope: MarkdownEncodeScope = Object.freeze({
+      ...(parentScope ? { parent: parentScope } : {}),
+    });
+    const attemptReadRoots = new Set<RootKey>();
+    const attemptDiagnostics: MarkdownDiagnostic[] = [];
+    const attemptOptions: SerializeMdContext = {
+      ...options,
+      encodeScope: attemptScope,
+      readRoots: attemptReadRoots,
+      report: (diagnostic) => {
+        attemptDiagnostics.push(diagnostic);
+      },
+    };
     const wrapper = wrap({
-      ...createEncodeContext(compiled, node, options, new Set()),
+      ...createEncodeContext(compiled, node, attemptOptions, new Set()),
       value: (node as Readonly<Record<string, unknown>>)[key],
     });
     const refused = refusalMessage(wrapper);
 
     if (refused !== undefined) {
-      options.report({
-        code: 'markdown-property-omitted',
-        impact: 'lossy',
-        key,
-        message: refused,
-        model: { ...options.modelLocation(node), property: key },
-        owner: compiled.owner,
-        phase: 'serialize',
-        reason: 'unsupported',
-        severity: 'warning',
-      });
+      for (const root of attemptReadRoots) options.readRoots.add(root);
+      for (const diagnostic of attemptDiagnostics) options.report(diagnostic);
 
-      return undefined;
+      return { kind: 'refused', message: refused, owner: compiled.owner };
     }
-    if (wrapper === undefined) {
-      options.report({
-        code: 'markdown-property-omitted',
-        impact: 'lossy',
-        key,
-        message: `Markdown cannot represent text property "${key}"; it was omitted.`,
-        model: { ...options.modelLocation(node), property: key },
-        owner: compiled.owner,
-        phase: 'serialize',
-        reason: 'unsupported',
-        severity: 'warning',
-      });
+    if (wrapper === undefined) return 'declined';
 
-      return undefined;
-    }
+    commitMarkdownListAudit(attemptScope, parentScope ?? options.operation);
+    for (const root of attemptReadRoots) options.readRoots.add(root);
+    for (const diagnostic of attemptDiagnostics) options.report(diagnostic);
 
-    return { ...wrapper, children: [] } as MdRootContent;
+    const resolvedWrapper = wrapper as MarkdownMarkWrapper;
+    const normalized =
+      resolvedWrapper.type === 'mdxJsxTextElement'
+        ? {
+            ...resolvedWrapper,
+            attributes: resolvedWrapper.attributes ?? [],
+            children: [],
+          }
+        : { ...resolvedWrapper, children: [] };
+
+    return { kind: 'node', node: normalized as MdRootContent };
   };
 
 const createTagWrapper =
   (name: string, key: string, style?: string): MarkdownMarkEncoder =>
   (node) => ({
-    attributes: style
-      ? [
-          {
-            name: 'style',
-            type: 'mdxJsxAttribute',
-            value: `${style}: ${String((node as Readonly<Record<string, unknown>>)[key])};`,
-          },
-        ]
-      : [],
-    children: [],
-    name,
-    type: 'mdxJsxTextElement',
+    kind: 'node',
+    node: {
+      attributes: style
+        ? [
+            {
+              name: 'style',
+              type: 'mdxJsxAttribute',
+              value: `${style}: ${String((node as Readonly<Record<string, unknown>>)[key])};`,
+            },
+          ]
+        : [],
+      children: [],
+      name,
+      type: 'mdxJsxTextElement',
+    },
   });
 
 const isPresent = (value: unknown) =>
   value !== undefined && value !== null && value !== false;
+
+const markAcceptanceOverlaps = (
+  left: MarkdownMarkAcceptance,
+  right: MarkdownMarkAcceptance
+): boolean => {
+  if (left.kind === 'all' || right.kind === 'all') return true;
+  if (left.kind === 'nonEmptyString' && right.kind === 'nonEmptyString') {
+    return true;
+  }
+  if (left.kind === 'nonEmptyString' && right.kind === 'exact') {
+    return typeof right.value === 'string' && right.value !== '';
+  }
+  if (right.kind === 'nonEmptyString' && left.kind === 'exact') {
+    return typeof left.value === 'string' && left.value !== '';
+  }
+
+  return sameValue(
+    (left as Readonly<{ kind: 'exact'; value: unknown }>).value,
+    (right as Readonly<{ kind: 'exact'; value: unknown }>).value
+  );
+};
 
 const createMarkWriter = (
   compiled: CompiledMarkdownNodeMapping
@@ -1073,33 +1159,53 @@ const createMarkWriter = (
   const { mapping } = compiled;
   const key =
     compiled.targetKey ?? failInvariant('Expected a mark target key.');
-  const accepts = (value: unknown) => sameValue(value, mapping.value ?? true);
+  const { owner } = compiled;
+  const priority = mapping.priority ?? 0;
+  const exactValue = mapping.value ?? true;
+  const accepts = (value: unknown) => sameValue(value, exactValue);
 
   if (mapping.wrap) {
     return {
+      acceptance:
+        mapping.value === undefined
+          ? { kind: 'all' }
+          : { kind: 'exact', value: mapping.value },
       accepts:
         mapping.value === undefined
           ? isPresent
           : (value) => sameValue(value, mapping.value),
+      canDecline: true,
       kind: 'wrap',
+      owner,
+      priority,
       wrap: createMarkWrapper(compiled, mapping.wrap),
     };
   }
   if (mapping.node !== undefined) {
     return MARK_CONTAINERS.has(mapping.node)
       ? {
+          acceptance: { kind: 'exact', value: exactValue },
           accepts,
+          canDecline: false,
           kind: mapping.node as MarkdownMarkWriter['kind'],
+          owner,
+          priority,
         }
       : undefined;
   }
   if (mapping.tag === undefined) return undefined;
 
   return {
+    acceptance: mapping.style
+      ? { kind: 'nonEmptyString' }
+      : { kind: 'exact', value: exactValue },
     accepts: mapping.style
       ? (value) => typeof value === 'string' && value !== ''
       : accepts,
+    canDecline: false,
     kind: 'wrap',
+    owner,
+    priority,
     wrap: createTagWrapper(mapping.tag, key, mapping.style),
   };
 };
@@ -1116,16 +1222,34 @@ const intrinsicDecoder = (decode: MarkdownDecoder['decode']): MarkdownDecoder =>
 export const compileMarkdownMappings = (
   editor: Editor
 ): CompiledMarkdownMappings => {
-  const cached = compiledMarkdownMappingsCache.get(editor);
+  const owner = getPlateRuntimeOwner(editor);
+  const model = getCompiledPlateModel(owner);
+  const cached = compiledMarkdownMappingsCache.get(model.revision);
 
   if (cached) return cached;
 
   const getFormatContext = createPluginFormatOperationContext(
-    editor,
-    getCompiledPlateModel(editor),
-    getCompiledPlatePluginList(editor)
+    owner,
+    model,
+    getCompiledPlatePluginList(owner)
   );
-  const contributions = getPlateNodeMappingContributions(editor, 'markdown')
+  const rawContributions = getPlateNodeMappingContributions(owner, 'markdown');
+  const markTargetPluginByKey = new Map<string, string>();
+
+  for (const contribution of rawContributions) {
+    if (
+      contribution.targetKind === 'mark' &&
+      contribution.targetKey !== null &&
+      !markTargetPluginByKey.has(contribution.targetKey)
+    ) {
+      markTargetPluginByKey.set(
+        contribution.targetKey,
+        contribution.targetPlugin
+      );
+    }
+  }
+
+  const contributions = rawContributions
     .map((contribution): CompiledMarkdownNodeMapping => {
       const mapping = validateMapping(contribution);
       const aliases = new Map(Object.entries(mapping.attributes ?? {}));
@@ -1153,10 +1277,14 @@ export const compileMarkdownMappings = (
       });
     })
     .sort(compareMappings);
-  const model = getCompiledPlateModel(editor);
   const decodeByNode = new Map<string, MarkdownDecoder[]>();
   const decodeByTag = new Map<string, MarkdownDecoder[]>();
-  const encodeByType = new Map<string, MarkdownEncoder>();
+  const encodeEntriesByType = new Map<
+    string,
+    Array<
+      Readonly<{ encoder: MarkdownEncoder; owner: string; priority: number }>
+    >
+  >();
   const markWriters = new Map<string, MarkdownMarkWriter[]>();
   const tags = new Map<string, MarkdownTagKind>([[BLOCK_ID_TAG, 'block']]);
   const tagKind = (compiled: CompiledMarkdownNodeMapping): MarkdownTagKind => {
@@ -1172,12 +1300,16 @@ export const compileMarkdownMappings = (
       ? 'inline'
       : 'block';
   };
-  const registerTag = (owner: string, name: string, kind: MarkdownTagKind) => {
+  const registerTag = (
+    mappingOwner: string,
+    name: string,
+    kind: MarkdownTagKind
+  ) => {
     const existing = tags.get(name);
 
     if (existing && existing !== kind) {
       throw new Error(
-        `Markdown node mapping "${owner}" declares tag "${name}" as ${kind}, but another mapping declares it ${existing}.`
+        `Markdown node mapping "${mappingOwner}" declares tag "${name}" as ${kind}, but another mapping declares it ${existing}.`
       );
     }
     tags.set(name, kind);
@@ -1192,7 +1324,11 @@ export const compileMarkdownMappings = (
     const conflict = decoders.find(
       (candidate) =>
         candidate.mark !== decoder.mark ||
-        (!decoder.mark && candidate.priority === decoder.priority)
+        (!decoder.mark && candidate.priority === decoder.priority) ||
+        (decoder.mark &&
+          candidate.owner !== decoder.owner &&
+          candidate.targetKey === decoder.targetKey &&
+          candidate.priority === decoder.priority)
     );
 
     if (conflict) {
@@ -1251,12 +1387,23 @@ export const compileMarkdownMappings = (
         : undefined;
 
     if (!encoder) return;
-    if (encodeByType.has(type)) {
+    const priority = mapping.priority ?? 0;
+    const existing = encodeEntriesByType.get(type) ?? [];
+    const conflict = existing.find((entry) => entry.priority === priority);
+
+    if (conflict) {
       throw new Error(
-        `Markdown node mappings must declare one encoder for target "${compiled.targetPlugin}".`
+        `Markdown node mappings "${conflict.owner}" and "${compiled.owner}" have equal-priority encode claims for "${compiled.targetPlugin}".`
       );
     }
-    encodeByType.set(type, createEncoder(compiled, encoder));
+    existing.push(
+      Object.freeze({
+        encoder: createEncoder(compiled, encoder),
+        owner: compiled.owner,
+        priority,
+      })
+    );
+    encodeEntriesByType.set(type, existing);
   };
 
   const addMark = (compiled: CompiledMarkdownNodeMapping) => {
@@ -1279,7 +1426,21 @@ export const compileMarkdownMappings = (
     }
     const writer = createMarkWriter(compiled);
 
-    if (writer) markWriters.set(key, [...(markWriters.get(key) ?? []), writer]);
+    if (!writer) return;
+    const existing = markWriters.get(key) ?? [];
+    const conflict = existing.find(
+      (candidate) =>
+        candidate.owner !== writer.owner &&
+        candidate.priority === writer.priority &&
+        markAcceptanceOverlaps(candidate.acceptance, writer.acceptance)
+    );
+
+    if (conflict) {
+      throw new Error(
+        `Markdown node mappings "${conflict.owner}" and "${writer.owner}" have equal-priority mark writers for "${compiled.targetPlugin}".`
+      );
+    }
+    markWriters.set(key, [...existing, writer]);
   };
 
   contributions.forEach((compiled) =>
@@ -1295,11 +1456,16 @@ export const compileMarkdownMappings = (
   }
 
   const containerRank = (key: string) => {
-    const index = MARK_CONTAINER_ORDER.indexOf(
-      markWriters.get(key)?.[0]?.kind ?? 'wrap'
-    );
+    for (const writer of markWriters.get(key) ?? []) {
+      if (writer.kind !== 'wrap') {
+        const index = MARK_CONTAINER_ORDER.indexOf(writer.kind);
 
-    return index === -1 ? MARK_CONTAINER_ORDER.length : index;
+        return index === -1 ? MARK_CONTAINER_ORDER.length : index;
+      }
+      if (!writer.canDecline) break;
+    }
+
+    return MARK_CONTAINER_ORDER.length;
   };
   const freeze = <T>(map: Map<string, T[]>) =>
     new Map(
@@ -1308,31 +1474,35 @@ export const compileMarkdownMappings = (
         Object.freeze(entries),
       ])
     );
+  const encodeByType = new Map(
+    [...encodeEntriesByType.entries()].map(([type, entries]) => [
+      type,
+      Object.freeze(entries.map(({ encoder }) => encoder)),
+    ])
+  );
   const compiled = Object.freeze({
     decodeByNode: freeze(decodeByNode),
     decodeByTag: freeze(decodeByTag),
     encodeByType,
-    // Stable sort keeps declaration order within a rank.
+    // Deterministic order by container rank then target plugin name,
+    // independent of plugin array order and foreign priority overrides.
     markOrder: Object.freeze(
       [...markWriters.keys()].sort(
-        (left, right) => containerRank(left) - containerRank(right)
+        (left, right) =>
+          containerRank(left) - containerRank(right) ||
+          (markTargetPluginByKey.get(left) ?? left).localeCompare(
+            markTargetPluginByKey.get(right) ?? right
+          )
       )
     ),
     markWriters: freeze(markWriters),
     tags,
   });
 
-  compiledMarkdownMappingsCache.set(editor, compiled);
+  compiledMarkdownMappingsCache.set(model.revision, compiled);
 
   return compiled;
 };
-
-/** The first writer of `key` that represents `value`, if any. */
-export const getMarkdownMarkWriter = (
-  mappings: CompiledMarkdownMappings,
-  key: string,
-  value: unknown
-) => mappings.markWriters.get(key)?.find((writer) => writer.accepts(value));
 
 export const registerMarkdownMappings = (
   key: object,
@@ -1422,8 +1592,14 @@ export const runMarkdownDecoders = (
 ): Descendant[] | undefined => {
   if (decoders[0]?.mark) {
     let marked: MdMarks | undefined;
+    const claimedKeys = new Set<string>();
 
     for (const decoder of decoders) {
+      const key =
+        decoder.targetKey ?? failInvariant('Expected a mark target key.');
+
+      if (claimedKeys.has(key)) continue;
+
       const contribution = decoder.decode(
         node,
         marks,
@@ -1432,9 +1608,7 @@ export const runMarkdownDecoders = (
       );
 
       if (contribution !== undefined) {
-        const key =
-          decoder.targetKey ?? failInvariant('Expected a mark target key.');
-
+        claimedKeys.add(key);
         marked = {
           ...(marked ?? marks),
           [key]: contribution as MdMarks[string],

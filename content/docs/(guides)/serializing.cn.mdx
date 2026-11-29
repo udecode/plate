@@ -181,8 +181,8 @@ downloadMarkdown(result.data);
 ## 定义 feature mapping
 
 Feature plugin 通过 `formats` 与 `defineFormats` 声明语义 mapping，key 为
-`html`、`markdown`、`plainText` 与 `docx`。窄 authoring callback 不能读取 live
-editor 或 store。
+`html`、`markdown`、`plainText` 与 `docx`，可返回单个 mapping 或非空
+`defineFormats(...)` tuple。窄 authoring callback 不能读取 live editor 或 store。
 
 完整 browser MIME payload 使用 `DataTransferFormat`，不使用 feature mapping。
 Clipboard insertion 保留 destination authority，并可保留 native open edge 与

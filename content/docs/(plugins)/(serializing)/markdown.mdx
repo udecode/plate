@@ -599,10 +599,16 @@ markdown: {
   [table cell](#table-cells). `encodePhrasing(children)` writes inline
   children. `decodeLine(children, marks?)` reads that line back into blocks.
 
-Pass an array to declare several mappings for one plugin. Use
-`defineFormats(map)` for self mappings and `defineFormats(TargetPlugin, map)`
-for a foreign target. A plugin's `formats` accept `html`, `markdown`,
-`plainText`, and `docx`; MIME payloads belong in `dataTransferFormats`.
+Pass an array to declare several mappings for one plugin, or return a non-empty
+tuple of `defineFormats(...)` calls to declare self and foreign targets
+together. Use `defineFormats(map)` for self mappings and
+`defineFormats(TargetPlugin, map)` for a foreign target. Set `priority` to
+override a built-in element encoder, mark decoder, or mark `wrap` writer: higher
+priority runs first, returning `undefined` declines to the next lower-priority
+mapping, returning `refuse(message)` stops without falling through, and equal
+priorities on the same element encoder or cross-owner overlapping mark writer
+throw. A plugin's `formats` accept `html`, `markdown`, `plainText`, and `docx`;
+MIME payloads belong in `dataTransferFormats`.
 
 ### Content roots
 

@@ -30,7 +30,7 @@ type PluginContribution = Record<PropertyKey, unknown> & {
   activate?: (context: object) => void;
   api?: (context: object) => object;
   dataTransferFormats?: readonly unknown[];
-  formats?: Readonly<Record<PropertyKey, unknown>>;
+  formats?: unknown;
   commands?: (context: object) => readonly unknown[];
   name?: string;
   on?: Readonly<Record<PropertyKey, unknown>>;
@@ -239,7 +239,7 @@ const assertNativeTopology = (
   }
 };
 
-const applyFormats = (
+const applyFormatDeclaration = (
   plugin: AnyBasePlugin,
   formats: Readonly<Record<PropertyKey, unknown>>
 ) => {
@@ -258,33 +258,33 @@ const applyFormats = (
       );
     }
   }
-  let currentFormats = Reflect.get(plugin, 'formats');
+  const currentFormats = Reflect.get(plugin, 'formats');
+  const definedProductMappings = Object.entries(productMappings).filter(
+    ([, value]) => value !== undefined
+  );
 
-  if (Reflect.ownKeys(productMappings).length > 0) {
+  if (definedProductMappings.length > 0) {
+    const merged: Record<string, readonly unknown[]> = {};
+
     if (isObjectRecord(currentFormats)) {
-      const currentKeys = new Map(
-        Object.keys(currentFormats).map((format) => [
-          format.trim().toLowerCase(),
-          format,
-        ])
-      );
-
-      for (const format of Object.keys(productMappings)) {
-        const normalizedFormat = format.trim().toLowerCase();
-
-        if (currentKeys.has(normalizedFormat)) {
-          throw new Error(
-            `Plate format owner "${plugin.name}" must declare "${normalizedFormat}" once.`
-          );
-        }
+      for (const [format, existing] of Object.entries(currentFormats)) {
+        if (existing === undefined) continue;
+        merged[format] = Array.isArray(existing) ? existing : [existing];
       }
     }
 
-    currentFormats = Object.freeze({
-      ...(isObjectRecord(currentFormats) ? currentFormats : {}),
-      ...productMappings,
-    });
-    Reflect.set(plugin, 'formats', currentFormats);
+    for (const [format, value] of definedProductMappings) {
+      const incoming = Array.isArray(value) ? value : [value];
+
+      if (incoming.length === 0) {
+        throw new Error(
+          `Plate plugin "${plugin.name}" \`formats.${format}\` tuples must be non-empty.`
+        );
+      }
+      merged[format] = Object.freeze([...(merged[format] ?? []), ...incoming]);
+    }
+
+    Reflect.set(plugin, 'formats', Object.freeze(merged));
   }
   if (htmlMapping === undefined) return;
 
@@ -336,11 +336,42 @@ const applyFormats = (
   }
 };
 
+const applyFormats = (plugin: AnyBasePlugin, formats: unknown) => {
+  if (Array.isArray(formats)) {
+    if (formats.length === 0) {
+      throw new Error(
+        `Plate plugin "${plugin.name}" \`formats\` tuples must be non-empty.`
+      );
+    }
+    for (const entry of formats) {
+      if (!isObjectRecord(entry)) {
+        throw new Error(
+          `Plate plugin "${plugin.name}" formats must be a semantic mapping object.`
+        );
+      }
+      applyFormatDeclaration(plugin, entry);
+    }
+
+    return;
+  }
+
+  if (!isObjectRecord(formats)) {
+    throw new Error(
+      `Plate plugin "${plugin.name}" formats must be a semantic mapping object.`
+    );
+  }
+  applyFormatDeclaration(plugin, formats);
+};
+
 const applyStage = (
   editor: Editor,
   plugin: AnyBasePlugin,
   contribution: PluginContribution,
-  pluginContext: Readonly<{ plugin: Readonly<{ name: string }> }>
+  pluginContext: Readonly<{
+    defineFormats: unknown;
+    plugin: Readonly<{ name: string }>;
+    schema?: unknown;
+  }>
 ) => {
   assertNoPrepareDocument(contribution);
   const isRawPliteDescriptor = Boolean(
@@ -528,12 +559,17 @@ const applyStage = (
     }
   }
   if (formats !== undefined) {
-    if (!isObjectRecord(formats)) {
-      throw new Error(
-        `Plate plugin "${next.name}" formats must be a semantic mapping object.`
-      );
-    }
-    applyFormats(next, formats);
+    const resolvedFormats =
+      typeof formats === 'function'
+        ? Reflect.apply(formats, undefined, [
+            Object.freeze({
+              defineFormats: pluginContext.defineFormats,
+              schema: pluginContext.schema,
+            }),
+          ])
+        : formats;
+
+    applyFormats(next, resolvedFormats);
   }
 
   if (

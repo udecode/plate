@@ -20,7 +20,7 @@ import type {
   EditorShortcut,
   PluginDataTransferFormatDeclaration,
   PluginFormatAuthoringContext,
-  PluginFormatMapDeclaration,
+  PluginFormatMapInput,
 } from './BasePlugin';
 import type { BasePluginDependencyReferences } from './basePluginCompiler.internal';
 import { createPlatePluginPortal } from './createPluginContext.internal';
@@ -340,7 +340,7 @@ export function definePlugin<
         >
       >;
       formats?:
-        | PluginFormatMapDeclaration
+        | PluginFormatMapInput
         | ((
             context: PluginFormatAuthoringContext<
               BasePluginConstructorCapabilityDefinition<
@@ -353,7 +353,7 @@ export function definePlugin<
                 TViewState
               >
             >
-          ) => PluginFormatMapDeclaration);
+          ) => PluginFormatMapInput);
       conflicts?: TConflicts;
       dependencies?: D;
       enabled?: TEnabled;

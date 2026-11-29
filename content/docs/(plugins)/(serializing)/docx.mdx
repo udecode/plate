@@ -291,7 +291,7 @@ const LockPlugin = definePlugin('lock', {
 ```
 
 - Element mappings take `{ dropped, text }` and write `text({ node })` in place of the element even without a static component.
-- Element-property mappings take `{ dropped, property? }` (`property` is required when the plugin owns multiple element properties without a primary key). Mark-only plugins cannot declare `formats.docx`.
+- Element-property mappings take `{ dropped, property? }` (`property` is required when the plugin owns multiple element properties without a primary key), and multi-property plugins may pass a non-empty tuple of mappings. Mark plugins use `{ encode }` rather than `{ dropped }`. Duplicate DOCX declarations for the same element, mark, or `(plugin, property)` throw.
 - `exportDocx` emits one `property-dropped` warning per plugin, counting matches across the main body, rendered named roots, and anchored comment bodies.
 
 ### Content loss

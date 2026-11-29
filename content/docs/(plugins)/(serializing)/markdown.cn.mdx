@@ -515,8 +515,12 @@ markdown: {
   [table cell](#table-cell) 的方式相同；`encodePhrasing(children)` 写出 inline
   children。`decodeLine(children, marks?)` 把这一行读取回 block。
 
-传入数组可以为一个 plugin 声明多个 mapping。Self mapping 使用
-`defineFormats(map)`；foreign target 使用 `defineFormats(TargetPlugin, map)`。
+传入数组可以为一个 plugin 声明多个 mapping，也可以返回非空 `defineFormats(...)`
+tuple 同时声明 self 与 foreign target。Self mapping 使用 `defineFormats(map)`；
+foreign target 使用 `defineFormats(TargetPlugin, map)`。设置 `priority` 可以覆盖
+内置 element encoder、mark decoder 或 mark `wrap` writer：较高优先级先运行，返回
+`undefined` 会回退到下一优先级的 mapping，返回 `refuse(message)` 会直接停止而不
+回退；相同 element encoder 或跨 plugin 重叠 mark writer 的等优先级声明会抛出错误。
 Plugin 的 `formats` 接受 `html`、`markdown`、`plainText` 和 `docx` key；MIME
 payload 属于 `dataTransferFormats`。
 

@@ -180,7 +180,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
     },
   }),
   targetPlugins: DEFAULT_LIST_TARGET_PLUGINS,
-  formats: ({ defineFormats }) =>
+  formats: ({ defineFormats }) => [
     defineFormats({
       html: [
         {
@@ -237,26 +237,25 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
           priority: 40,
         },
       ],
-    }),
-  rules: {
-    merge: {
-      removeEmpty: ({ node }) => (isListItem(node) ? false : undefined),
-    },
-  },
-})
-  .extend(({ defineFormats }) => ({
-    formats: defineFormats(BaseParagraphPlugin, {
       plainText: {
         priority: 40,
         encode: encodeListPlainText,
       },
+    }),
+    defineFormats(BaseParagraphPlugin, {
       markdown: {
         node: 'list',
         priority: 40,
         decode: decodeListMarkdown,
       },
     }),
-  }))
+  ],
+  rules: {
+    merge: {
+      removeEmpty: ({ node }) => (isListItem(node) ? false : undefined),
+    },
+  },
+})
   .extend(({ editor }) => ({
     on: {
       commit({ commit }) {

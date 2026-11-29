@@ -443,11 +443,7 @@ export type DocxNodeMapping<D extends AnyBasePluginDefinition> =
               | DocxPropertyNodeMapping<
                   D,
                   PluginFormatElementPropertyKey<D>,
-                  IsUnion<PluginFormatElementPropertyKey<D>> extends false
-                    ? true
-                    : D['name'] extends PluginFormatElementPropertyKey<D>
-                      ? true
-                      : false
+                  false
                 >
         : [PluginFormatElementPropertyKey<D>] extends [never]
           ? never
@@ -460,3 +456,26 @@ export type DocxNodeMapping<D extends AnyBasePluginDefinition> =
                   ? true
                   : false
             >;
+
+/**
+ * One DOCX mapping, or a non-empty tuple of DOCX mappings for plugins that own
+ * multiple element properties (or both a mark and an element property).
+ */
+export type DocxNodeMappingInput<D extends AnyBasePluginDefinition> =
+  string extends D['name']
+    ?
+        | DocxNodeMapping<D>
+        | readonly [DocxNodeMapping<D>, ...Array<DocxNodeMapping<D>>]
+    : PluginFormatHasElement<D> extends true
+      ? DocxNodeMapping<D>
+      : [PluginFormatElementPropertyKey<D>] extends [never]
+        ? DocxNodeMapping<D>
+        : PluginFormatHasTextProperty<D> extends true
+          ?
+              | DocxNodeMapping<D>
+              | readonly [DocxNodeMapping<D>, ...Array<DocxNodeMapping<D>>]
+          : IsUnion<PluginFormatElementPropertyKey<D>> extends true
+            ?
+                | DocxNodeMapping<D>
+                | readonly [DocxNodeMapping<D>, ...Array<DocxNodeMapping<D>>]
+            : DocxNodeMapping<D>;

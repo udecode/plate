@@ -48,15 +48,38 @@ type ListAudit = {
 
 const listAudits = new WeakMap<object, ListAudit>();
 
+const auditScopeOf = (options: SerializeMdContext) =>
+  options.encodeScope ?? options.operation;
+
 const getListAudit = (options: SerializeMdContext) => {
-  let audit = listAudits.get(options.operation);
+  const scope = auditScopeOf(options);
+  let audit = listAudits.get(scope);
 
   if (!audit) {
     audit = { countsAs: new Map(), firstItems: new Map(), items: [] };
-    listAudits.set(options.operation, audit);
+    listAudits.set(scope, audit);
   }
 
   return audit;
+};
+
+export const commitMarkdownListAudit = (fromScope: object, toScope: object) => {
+  const source = listAudits.get(fromScope);
+
+  if (!source) return;
+  let target = listAudits.get(toScope);
+
+  if (!target) {
+    target = { countsAs: new Map(), firstItems: new Map(), items: [] };
+    listAudits.set(toScope, target);
+  }
+  for (const [list, previous] of source.countsAs) {
+    target.countsAs.set(list, previous);
+  }
+  for (const [list, first] of source.firstItems) {
+    target.firstItems.set(list, first);
+  }
+  target.items.push(...source.items);
 };
 
 const reportListLoss = (
@@ -89,7 +112,7 @@ export const finishMarkdownLists = (
   tree: Root,
   options: SerializeMdContext
 ) => {
-  const audit = listAudits.get(options.operation);
+  const audit = listAudits.get(auditScopeOf(options));
 
   if (!audit) return;
 

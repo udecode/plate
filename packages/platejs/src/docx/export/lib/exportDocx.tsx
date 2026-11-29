@@ -16,6 +16,8 @@ import {
 import { projectAuthoredRange, readNamedRootChildren } from '../../../facade';
 import { BaseBlockquotePlugin } from '../../../features/basic-nodes';
 import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
+import { getCompiledPlateModel } from '../../../internal/plugin/compilePlateModel';
+import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
 import { projectPlateFormatDocument } from '../../../lib/editor/withPlite';
 import type { EditorStaticProps } from '../../../static/components/PlateStatic';
 import { renderStaticHtmlWithOverrides } from '../../../static/internal/renderStaticHtmlWithOverrides';
@@ -307,23 +309,96 @@ type DocxPropertyFormat = Readonly<{
 const DOCX_ELEMENT_FIELDS = new Set(['dropped', 'text']);
 const DOCX_PROPERTY_FIELDS = new Set(['dropped', 'property']);
 
-const docxFormatsOf = (
-  editor: Editor
-): Readonly<{
+type CompiledDocxFormats = Readonly<{
   propertyFormats: readonly DocxPropertyFormat[];
   textFormats: readonly DocxTextFormat[];
-}> => {
+}>;
+
+const DOCX_FORMATS_CACHE = new WeakMap<object, CompiledDocxFormats>();
+
+const docxFormatsOf = (editor: Editor): CompiledDocxFormats => {
+  const owner = getPlateRuntimeOwner(editor);
+  const { revision } = getCompiledPlateModel(owner);
+  const cached = DOCX_FORMATS_CACHE.get(revision);
+
+  if (cached) return cached;
+
   const propertyFormats: DocxPropertyFormat[] = [];
   const textFormats: DocxTextFormat[] = [];
+  const seenElementTargets = new Map<string, string>();
+  const seenMarkTargets = new Map<string, string>();
+  const seenPropertyTargets = new Map<string, string>();
 
   for (const {
     declaration,
     ownedPropertyKeys,
-    owner,
+    owner: mappingOwner,
+    schema,
     targetKey,
+    targetKind,
     targetPlugin,
     targetType,
-  } of getPlateNodeMappingContributions(editor, 'docx')) {
+  } of getPlateNodeMappingContributions(owner, 'docx')) {
+    const hasTextProperty =
+      targetKind === 'mark' ||
+      Object.values(schema.properties ?? {}).some(
+        (handle) => handle?.placement === 'text'
+      );
+    const isElementPropertyMapping =
+      targetType === null &&
+      ownedPropertyKeys.length > 0 &&
+      (!hasTextProperty || declaration.property !== undefined);
+    let resolvedProperty: string | undefined;
+
+    if (targetType !== null) {
+      const prior = seenElementTargets.get(targetType);
+
+      if (prior) {
+        throw new Error(
+          `DOCX node mappings "${prior}" and "${mappingOwner}" both target element "${targetPlugin}".`
+        );
+      }
+      seenElementTargets.set(targetType, mappingOwner);
+    } else if (isElementPropertyMapping) {
+      if (
+        declaration.property !== undefined &&
+        typeof declaration.property !== 'string'
+      ) {
+        throw new Error(
+          `DOCX node mapping "${mappingOwner}" property must be a string.`
+        );
+      }
+      const property =
+        typeof declaration.property === 'string'
+          ? declaration.property
+          : targetKey;
+
+      if (!property || !ownedPropertyKeys.includes(property)) {
+        throw new Error(
+          `DOCX node mapping "${mappingOwner}" must name an element property owned by "${targetPlugin}".`
+        );
+      }
+      const propertyKey = `${targetPlugin}:${property}`;
+      const prior = seenPropertyTargets.get(propertyKey);
+
+      if (prior) {
+        throw new Error(
+          `DOCX node mappings "${prior}" and "${mappingOwner}" both target property "${property}" of "${targetPlugin}".`
+        );
+      }
+      seenPropertyTargets.set(propertyKey, mappingOwner);
+      resolvedProperty = property;
+    } else if (hasTextProperty) {
+      const prior = seenMarkTargets.get(targetPlugin);
+
+      if (prior) {
+        throw new Error(
+          `DOCX node mappings "${prior}" and "${mappingOwner}" both target mark "${targetPlugin}".`
+        );
+      }
+      seenMarkTargets.set(targetPlugin, mappingOwner);
+    }
+
     if (
       typeof declaration.encode === 'function' &&
       declaration.dropped === undefined
@@ -332,7 +407,7 @@ const docxFormatsOf = (
     }
     if (typeof declaration.dropped !== 'string') {
       throw new Error(
-        `DOCX node mapping "${owner}" must define a dropped warning message.`
+        `DOCX node mapping "${mappingOwner}" must define a dropped warning message.`
       );
     }
 
@@ -340,65 +415,57 @@ const docxFormatsOf = (
       for (const field of Object.keys(declaration)) {
         if (!DOCX_ELEMENT_FIELDS.has(field)) {
           throw new Error(
-            `DOCX node mapping "${owner}" has unknown element field "${field}".`
+            `DOCX node mapping "${mappingOwner}" has unknown element field "${field}".`
           );
         }
       }
       if (typeof declaration.text !== 'function') {
         throw new Error(
-          `DOCX node mapping "${owner}" must define dropped and text for an element.`
+          `DOCX node mapping "${mappingOwner}" must define dropped and text for an element.`
         );
       }
 
-      textFormats.push({
-        dropped: declaration.dropped,
-        plugin: targetPlugin,
-        text: declaration.text as DocxTextFormat['text'],
-        type: targetType,
-      });
+      textFormats.push(
+        Object.freeze({
+          dropped: declaration.dropped,
+          plugin: targetPlugin,
+          text: declaration.text as DocxTextFormat['text'],
+          type: targetType,
+        })
+      );
       continue;
     }
 
-    if (ownedPropertyKeys.length === 0) {
+    if (!isElementPropertyMapping || !resolvedProperty) {
       throw new Error(
-        `DOCX node mapping "${owner}" must target an element type or element property.`
+        `DOCX node mapping "${mappingOwner}" must target an element type or element property.`
       );
     }
     for (const field of Object.keys(declaration)) {
       if (!DOCX_PROPERTY_FIELDS.has(field)) {
         throw new Error(
-          `DOCX node mapping "${owner}" has unknown property field "${field}".`
+          `DOCX node mapping "${mappingOwner}" has unknown property field "${field}".`
         );
       }
     }
-    if (
-      declaration.property !== undefined &&
-      typeof declaration.property !== 'string'
-    ) {
-      throw new Error(
-        `DOCX node mapping "${owner}" property must be a string.`
-      );
-    }
 
-    const property =
-      typeof declaration.property === 'string'
-        ? declaration.property
-        : targetKey;
-
-    if (!property || !ownedPropertyKeys.includes(property)) {
-      throw new Error(
-        `DOCX node mapping "${owner}" must name an element property owned by "${targetPlugin}".`
-      );
-    }
-
-    propertyFormats.push({
-      dropped: declaration.dropped,
-      plugin: targetPlugin,
-      property,
-    });
+    propertyFormats.push(
+      Object.freeze({
+        dropped: declaration.dropped,
+        plugin: targetPlugin,
+        property: resolvedProperty,
+      })
+    );
   }
 
-  return { propertyFormats, textFormats };
+  const compiled = Object.freeze({
+    propertyFormats: Object.freeze(propertyFormats),
+    textFormats: Object.freeze(textFormats),
+  });
+
+  DOCX_FORMATS_CACHE.set(revision, compiled);
+
+  return compiled;
 };
 
 const countElements = (nodes: readonly Descendant[], type: string): number =>

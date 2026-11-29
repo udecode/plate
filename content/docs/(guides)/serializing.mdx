@@ -189,7 +189,8 @@ accepts the exact reported loss.
 ## Define feature mappings
 
 Feature plugins declare semantic mappings through `formats` and
-`defineFormats` using the `html`, `markdown`, `plainText`, and `docx` keys. The
+`defineFormats` using the `html`, `markdown`, `plainText`, and `docx` keys,
+returning either one map or a non-empty tuple of `defineFormats(...)` maps. The
 narrow authoring callback cannot read a live editor or store.
 
 Whole browser MIME payloads use `DataTransferFormat`, not feature mappings.

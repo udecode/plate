@@ -1,10 +1,13 @@
 import {
   serializeStructuralPlainText,
-  type StructuralPlainTextEncodeContext,
   type StructuralPlainTextResult,
 } from 'plitejs/internal';
 
-import type { ContentSlice, EditorCoreStateView } from '../../facade';
+import {
+  type ContentSlice,
+  type EditorCoreStateView,
+  ElementApi,
+} from '../../facade';
 import type { Editor } from '../../lib/editor';
 import type { AnyBasePlugin } from '../../lib/plugin';
 import type { PlainTextEncodeContext } from '../../lib/plugin/PlainTextNodeMapping';
@@ -28,17 +31,26 @@ type ErasedPlainTextNodeMapping = Readonly<{
 
 type CompiledPlainTextNodeMapping = Readonly<{
   mapping: ErasedPlainTextNodeMapping;
+  ownedPropertyKeys: readonly string[];
   owner: string;
   plugin: AnyBasePlugin;
   schema: ReturnType<typeof getPlateNodeMappingContributions>[number]['schema'];
-  targetKey: string | null;
+  targetPlugin: string;
   targetType: string | null;
+}>;
+
+type CompiledPlainTextPropertyGroup = Readonly<{
+  entries: readonly CompiledPlainTextNodeMapping[];
+  ownedPropertyKeys: readonly string[];
+  priority: number;
+  targetPlugin: string;
 }>;
 
 const FIELDS = new Set(['encode', 'priority']);
 type CompiledPlainTextMappings = Readonly<{
-  formats: readonly CompiledPlainTextNodeMapping[];
+  elementFormats: readonly CompiledPlainTextNodeMapping[];
   getContext: ReturnType<typeof createPluginFormatOperationContext>;
+  propertyFormatGroups: readonly CompiledPlainTextPropertyGroup[];
 }>;
 
 const CACHE = new WeakMap<object, CompiledPlainTextMappings>();
@@ -69,62 +81,96 @@ const validateMapping = (
   return declaration as ErasedPlainTextNodeMapping;
 };
 
+const comparePlainTextMappings = (
+  left: CompiledPlainTextNodeMapping,
+  right: CompiledPlainTextNodeMapping
+) =>
+  (right.mapping.priority ?? 0) - (left.mapping.priority ?? 0) ||
+  left.owner.localeCompare(right.owner);
+
 const compile = (editor: Editor) => {
-  const model = getCompiledPlateModel(editor);
+  const owner = getPlateRuntimeOwner(editor);
+  const model = getCompiledPlateModel(owner);
   const cached = CACHE.get(model.revision);
 
   if (cached) return cached;
-  const owner = getPlateRuntimeOwner(editor);
-  const formats = Object.freeze(
-    getPlateNodeMappingContributions(owner, 'plainText')
-      .map((contribution) => {
-        const plugin = getCompiledPlatePlugin(owner, contribution.owner);
+  const elementFormats: CompiledPlainTextNodeMapping[] = [];
+  const propertyByTarget = new Map<string, CompiledPlainTextNodeMapping[]>();
 
-        if (!plugin) {
-          throw new Error(
-            `Plain-text node mapping owner "${contribution.owner}" is not installed.`
-          );
-        }
-        if (contribution.targetKind === 'mark') {
-          throw new Error(
-            `Plain-text node mapping "${contribution.owner}" cannot target mark plugin "${contribution.targetPlugin}".`
-          );
-        }
-        if (
-          contribution.targetType === null &&
-          contribution.targetKey === null
-        ) {
-          throw new Error(
-            `Plain-text node mapping target "${contribution.targetPlugin}" must own an element type or single property key.`
-          );
-        }
+  for (const contribution of getPlateNodeMappingContributions(
+    owner,
+    'plainText'
+  )) {
+    const plugin = getCompiledPlatePlugin(owner, contribution.owner);
+
+    if (!plugin) {
+      throw new Error(
+        `Plain-text node mapping owner "${contribution.owner}" is not installed.`
+      );
+    }
+    if (contribution.targetKind === 'mark') {
+      throw new Error(
+        `Plain-text node mapping "${contribution.owner}" cannot target mark plugin "${contribution.targetPlugin}".`
+      );
+    }
+    if (
+      contribution.targetType === null &&
+      contribution.ownedPropertyKeys.length === 0
+    ) {
+      throw new Error(
+        `Plain-text node mapping target "${contribution.targetPlugin}" must own an element type or element property.`
+      );
+    }
+
+    const entry = Object.freeze({
+      mapping: validateMapping(contribution.owner, contribution.declaration),
+      ownedPropertyKeys: contribution.ownedPropertyKeys,
+      owner: contribution.owner,
+      plugin,
+      schema: contribution.schema,
+      targetPlugin: contribution.targetPlugin,
+      targetType: contribution.targetType,
+    });
+
+    if (entry.targetType !== null) {
+      elementFormats.push(entry);
+    } else {
+      const group = propertyByTarget.get(entry.targetPlugin) ?? [];
+
+      group.push(entry);
+      propertyByTarget.set(entry.targetPlugin, group);
+    }
+  }
+
+  elementFormats.sort(comparePlainTextMappings);
+
+  const propertyFormatGroups = Object.freeze(
+    [...propertyByTarget.entries()]
+      .map(([targetPlugin, entries]) => {
+        entries.sort(comparePlainTextMappings);
 
         return Object.freeze({
-          mapping: validateMapping(
-            contribution.owner,
-            contribution.declaration
-          ),
-          owner: contribution.owner,
-          plugin,
-          schema: contribution.schema,
-          targetKey: contribution.targetKey,
-          targetType: contribution.targetType,
+          entries: Object.freeze(entries),
+          ownedPropertyKeys: entries[0].ownedPropertyKeys,
+          priority: entries[0].mapping.priority ?? 0,
+          targetPlugin,
         });
       })
       .sort(
         (left, right) =>
-          (right.mapping.priority ?? 0) - (left.mapping.priority ?? 0) ||
-          left.owner.localeCompare(right.owner)
+          right.priority - left.priority ||
+          left.targetPlugin.localeCompare(right.targetPlugin)
       )
   );
 
   const compiled = Object.freeze({
-    formats,
+    elementFormats: Object.freeze(elementFormats),
     getContext: createPluginFormatOperationContext(
       owner,
       model,
       getPlateRuntime(owner).pluginList
     ),
+    propertyFormatGroups,
   });
 
   CACHE.set(model.revision, compiled);
@@ -132,26 +178,21 @@ const compile = (editor: Editor) => {
   return compiled;
 };
 
-const matches = (
-  compiled: CompiledPlainTextNodeMapping,
-  context: StructuralPlainTextEncodeContext
-) =>
-  compiled.targetType ===
-    ('type' in context.node ? context.node.type : undefined) ||
-  (compiled.targetKey !== null && compiled.targetKey in context.node);
-
 export const serializePlatePlainText = (
   editor: Editor,
   input: Parameters<typeof serializeStructuralPlainText>[0],
   state: EditorCoreStateView
 ): StructuralPlainTextResult => {
-  const { formats, getContext } = compile(editor);
+  const { elementFormats, getContext, propertyFormatGroups } = compile(editor);
   const document = createContentFormatDocument(input);
   const operationKey = Object.freeze({});
 
   return serializeStructuralPlainText(input, state, (context) => {
-    for (const compiled of formats) {
-      if (!matches(compiled, context)) continue;
+    const nodeType = 'type' in context.node ? context.node.type : undefined;
+    let result: string | undefined;
+
+    for (const compiled of elementFormats) {
+      if (compiled.targetType !== nodeType) continue;
       const encoded = compiled.mapping.encode({
         children: context.children,
         ...getContext(compiled.plugin, state, operationKey),
@@ -164,10 +205,66 @@ export const serializePlatePlainText = (
         rootText: context.rootText,
       });
 
-      if (encoded !== undefined) return encoded;
+      if (encoded !== undefined) {
+        result = encoded;
+        break;
+      }
     }
 
-    return undefined;
+    if (
+      result === undefined &&
+      (context.state.schema.isAtom(context.node) ||
+        context.state.schema.isVoid(context.node))
+    ) {
+      return undefined;
+    }
+
+    const matchingGroups = propertyFormatGroups.filter((group) =>
+      group.ownedPropertyKeys.some((key) => key in context.node)
+    );
+
+    if (matchingGroups.length === 0) return result;
+
+    let current = result;
+
+    if (current === undefined) {
+      const owned = ElementApi.isElement(context.node)
+        ? Object.keys(context.state.schema.getElementContentRoots(context.node))
+            .map((rootKey) => context.rootText(rootKey))
+            .filter((value) => value.length > 0)
+            .join('\n')
+        : '';
+
+      current = [context.children, owned]
+        .filter((value) => value.length > 0)
+        .join('\n');
+    }
+
+    let matchedProperty = false;
+
+    for (const group of matchingGroups) {
+      for (const compiled of group.entries) {
+        const encoded = compiled.mapping.encode({
+          children: current,
+          ...getContext(compiled.plugin, state, operationKey),
+          ...createPluginFormatModelView(
+            document,
+            context.node,
+            context.path,
+            context.root
+          ),
+          rootText: context.rootText,
+        });
+
+        if (encoded !== undefined) {
+          current = encoded;
+          matchedProperty = true;
+          break;
+        }
+      }
+    }
+
+    return matchedProperty ? current : result;
   });
 };
 

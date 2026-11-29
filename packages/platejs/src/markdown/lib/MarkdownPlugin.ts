@@ -17,7 +17,11 @@ import {
 } from '../../core';
 import type { RuntimePluginReference } from '../../facade';
 import { getPlateNodeMappingContributions } from '../../internal/plugin/collectPlateNodeMappings';
-import { isPlateBlockContent } from '../../internal/plugin/compilePlateModel';
+import {
+  getCompiledPlateModel,
+  isPlateBlockContent,
+} from '../../internal/plugin/compilePlateModel';
+import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
 import { getPluginStore } from '../../internal/plugin/pluginStore';
 import { readVSCodeLanguage } from '../../internal/utils/vscodeClipboard';
 import {
@@ -121,22 +125,24 @@ const markdownStateOwners = new WeakMap<object, readonly string[]>();
 // A mapping callback sees only its owner's state, and parsing reads Markdown's
 // own remark plugins; no other plugin's state can change a conversion.
 const getMarkdownOwnerStates = (editor: Editor): readonly unknown[] => {
-  let owners = markdownStateOwners.get(editor);
+  const owner = getPlateRuntimeOwner(editor);
+  const { revision } = getCompiledPlateModel(owner);
+  let owners = markdownStateOwners.get(revision);
 
   if (!owners) {
-    owners = [
+    owners = Object.freeze([
       ...new Set([
         PLUGINS.markdown,
-        ...getPlateNodeMappingContributions(editor, 'markdown').map(
-          ({ owner }) => owner
+        ...getPlateNodeMappingContributions(owner, 'markdown').map(
+          ({ owner: mappingOwner }) => mappingOwner
         ),
       ]),
-    ];
-    markdownStateOwners.set(editor, owners);
+    ]);
+    markdownStateOwners.set(revision, owners);
   }
 
   return owners.map(
-    (name) => getPluginStore(editor, name)?.public.get() ?? null
+    (name) => getPluginStore(owner, name)?.public.get() ?? null
   );
 };
 

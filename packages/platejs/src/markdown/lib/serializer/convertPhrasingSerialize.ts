@@ -5,7 +5,6 @@ import {
   TextApi,
 } from '../../../core';
 import { encodeLiteralText } from '../internal/markdownBreaks';
-import { getMarkdownMarkWriter } from '../internal/markdownMappings';
 import type { MdRootContent } from '../mdast';
 import type { MdMark, SerializeMdContext } from '../types';
 
@@ -15,6 +14,116 @@ type Item = Readonly<{
   content: readonly MdRootContent[];
   marks: readonly Mark[];
 }>;
+
+type ResolvedLeafMark =
+  | Readonly<{ container: MdContainer; kind: 'container' }>
+  | Readonly<{ kind: 'inlineCode' }>
+  | Readonly<{ kind: 'omitted'; owner: string }>
+  | Readonly<{ kind: 'refused'; message: string; owner: string }>;
+
+const resolvedLeafMarksByOperation = new WeakMap<
+  object,
+  WeakMap<Text, Map<string, ResolvedLeafMark>>
+>();
+
+const lookupCachedLeafMark = (
+  leaf: Text,
+  key: string,
+  options: SerializeMdContext
+): ResolvedLeafMark | undefined => {
+  let cursor = options.encodeScope;
+
+  while (cursor) {
+    const hit = resolvedLeafMarksByOperation.get(cursor)?.get(leaf)?.get(key);
+
+    if (hit) return hit;
+    cursor = cursor.parent;
+  }
+
+  return resolvedLeafMarksByOperation
+    .get(options.operation)
+    ?.get(leaf)
+    ?.get(key);
+};
+
+const resolveLeafMark = (
+  leaf: Text,
+  key: string,
+  options: SerializeMdContext
+): ResolvedLeafMark => {
+  const cached = lookupCachedLeafMark(leaf, key, options);
+
+  if (cached) return cached;
+
+  const scope = options.encodeScope ?? options.operation;
+  let byLeaf = resolvedLeafMarksByOperation.get(scope);
+
+  if (!byLeaf) {
+    byLeaf = new WeakMap();
+    resolvedLeafMarksByOperation.set(scope, byLeaf);
+  }
+  let byKey = byLeaf.get(leaf);
+
+  if (!byKey) {
+    byKey = new Map();
+    byLeaf.set(leaf, byKey);
+  }
+
+  const value = leaf[key];
+  const writers = options.mappings.markWriters.get(key) ?? [];
+  let lastDeclinedOwner: string | undefined;
+  let resolved: ResolvedLeafMark | undefined;
+
+  for (const writer of writers) {
+    if (!writer.accepts(value)) continue;
+    switch (writer.kind) {
+      case 'delete':
+      case 'emphasis':
+      case 'strong': {
+        resolved = {
+          container: { children: [], type: writer.kind },
+          kind: 'container',
+        };
+        break;
+      }
+      case 'inlineCode': {
+        resolved = { kind: 'inlineCode' };
+        break;
+      }
+      case 'wrap': {
+        const wrapped = writer.wrap?.(leaf, options);
+
+        if (wrapped === undefined || wrapped === 'declined') {
+          lastDeclinedOwner = writer.owner;
+          continue;
+        }
+        if (wrapped.kind === 'refused') {
+          resolved = wrapped;
+          break;
+        }
+        if (isMdMarkContainer(wrapped.node)) {
+          resolved = {
+            container: { ...wrapped.node, children: [] },
+            kind: 'container',
+          };
+          break;
+        }
+        lastDeclinedOwner = writer.owner;
+        continue;
+      }
+    }
+    if (resolved) break;
+  }
+
+  const finalResult: ResolvedLeafMark = resolved ?? {
+    kind: 'omitted',
+    owner: lastDeclinedOwner ?? key,
+  };
+
+  byKey.set(key, finalResult);
+
+  return finalResult;
+};
 
 const SPANNING_KINDS: ReadonlySet<string> = new Set([
   'delete',
@@ -80,13 +189,11 @@ export const convertPhrasingSerialize = (
     : { ...options, splitCrLeaves };
   const { mappings } = phrasingOptions;
   const plainMarkSet = new Set(options.plainMarks);
-  const writerOf = (leaf: Text, key: string) =>
-    plainMarkSet.has(key)
-      ? undefined
-      : getMarkdownMarkWriter(mappings, key, leaf[key]);
-  const ownWriterOf = (leaf: Text, key: string) =>
-    leaf[key] && !options.enclosedMarks?.get(leaf)?.has(key)
-      ? writerOf(leaf, key)
+  const ownResolutionOf = (leaf: Text, key: string) =>
+    leaf[key] &&
+    !plainMarkSet.has(key) &&
+    !options.enclosedMarks?.get(leaf)?.has(key)
+      ? resolveLeafMark(leaf, key, phrasingOptions)
       : undefined;
 
   const reportOmitted = (leaf: Text) => {
@@ -95,19 +202,27 @@ export const convertPhrasingSerialize = (
         key === 'text' ||
         !value ||
         plainMarkSet.has(key) ||
-        writerOf(leaf, key) !== undefined ||
+        options.enclosedMarks?.get(leaf)?.has(key) ||
         options.state.schema.property({ key, placement: 'text' })?.role ===
           'metadata'
       ) {
+        continue;
+      }
+      const resolved = resolveLeafMark(leaf, key, phrasingOptions);
+
+      if (resolved.kind === 'container' || resolved.kind === 'inlineCode') {
         continue;
       }
       options.report({
         code: 'markdown-property-omitted',
         impact: 'lossy',
         key,
-        message: `Markdown cannot represent text property "${key}"; it was omitted.`,
+        message:
+          resolved.kind === 'refused'
+            ? resolved.message
+            : `Markdown cannot represent text property "${key}"; it was omitted.`,
         model: { ...options.modelLocation(leaf), property: key },
-        owner: key,
+        owner: resolved.owner,
         phase: 'serialize',
         reason: 'unsupported',
         severity: 'warning',
@@ -120,28 +235,13 @@ export const convertPhrasingSerialize = (
     let code = false;
 
     for (const key of mappings.markOrder) {
-      const writer = ownWriterOf(leaf, key);
+      const resolved = ownResolutionOf(leaf, key);
 
-      if (!writer) continue;
-      switch (writer.kind) {
-        case 'delete':
-        case 'emphasis':
-        case 'strong': {
-          marks.push({ container: { children: [], type: writer.kind }, key });
-          break;
-        }
-        case 'inlineCode': {
-          code = true;
-          break;
-        }
-        case 'wrap': {
-          const node = writer.wrap?.(leaf, options);
-
-          if (node && isMdMarkContainer(node)) {
-            marks.push({ container: { ...node, children: [] }, key });
-          }
-          break;
-        }
+      if (!resolved) continue;
+      if (resolved.kind === 'inlineCode') {
+        code = true;
+      } else if (resolved.kind === 'container') {
+        marks.push({ container: resolved.container, key });
       }
     }
 
@@ -155,9 +255,14 @@ export const convertPhrasingSerialize = (
       ? marksOf(written[0]).marks.filter(
           ({ container, key }) =>
             SPANNING_KINDS.has(container.type) &&
-            written.every(
-              (leaf) => ownWriterOf(leaf, key)?.kind === container.type
-            )
+            written.every((leaf) => {
+              const resolved = ownResolutionOf(leaf, key);
+
+              return (
+                resolved?.kind === 'container' &&
+                resolved.container.type === container.type
+              );
+            })
         )
       : [];
   };

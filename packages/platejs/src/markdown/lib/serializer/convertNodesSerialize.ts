@@ -111,12 +111,14 @@ export const encodeMdastNode = (
   node: Element,
   options: SerializeMdContext
 ): MarkdownEncoded | undefined => {
-  const encode = options.mappings.encodeByType.get(node.type);
+  const encoders = options.mappings.encodeByType.get(node.type);
 
-  if (encode) {
-    const result = encode(node, options);
+  if (encoders) {
+    for (const encode of encoders) {
+      const result = encode(node, options);
 
-    if (result !== 'declined') return result;
+      if (result !== 'declined') return result;
+    }
   }
   if (
     node.type === getMarkdownParagraphType(options.registry) ||

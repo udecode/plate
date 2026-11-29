@@ -455,6 +455,11 @@ export type DeserializeMdContext = Readonly<
     suppressEndTagRepair?: boolean;
   };
 
+/** Attempt-local scope isolating speculative encoder caches and list audits. */
+export type MarkdownEncodeScope = Readonly<{
+  parent?: MarkdownEncodeScope;
+}>;
+
 /** Prepared Markdown serialization context supplied to conversion rules. */
 export type SerializeMdContext = Readonly<
   Omit<MarkdownSerializePolicy, 'projection'> & {
@@ -464,6 +469,8 @@ export type SerializeMdContext = Readonly<
   MarkdownConversionContext & {
     document: EditorDocumentValue;
     emptyParagraphPlaceholder?: Text;
+    /** Attempt-local scope isolating speculative encoder caches and list audits. */
+    encodeScope?: MarkdownEncodeScope;
     enclosedMarks?: WeakMap<Text, ReadonlySet<string>>;
     lossPolicy: 'allow' | 'reject';
     mappings: CompiledMarkdownMappings;

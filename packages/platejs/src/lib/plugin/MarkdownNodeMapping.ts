@@ -268,7 +268,8 @@ type MarkdownMarkMappingBase<
     context: MarkdownDecodeContext<TSource, D>
   ) => PluginFormatTextValue<D> | undefined;
   encode?: never;
-  priority?: never;
+  /** Higher runs first among mark writers and same-mark decoders. */
+  priority?: number;
   /** The mark value this tag or node stands for; defaults to `true`. */
   value?: PluginFormatTextValue<D>;
   /** Write the inline wrapper yourself, return `undefined` to decline, or `refuse(message)`; Markdown supplies its encoded children. */

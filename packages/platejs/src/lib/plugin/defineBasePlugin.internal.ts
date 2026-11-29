@@ -188,19 +188,7 @@ const createInitialStage = (definition: PluginRecord) => {
             dataTransferFormats,
           }
         : {}),
-      ...(formats !== undefined
-        ? {
-            formats:
-              typeof formats === 'function'
-                ? Reflect.apply(formats, undefined, [
-                    Object.freeze({
-                      defineFormats: context.defineFormats,
-                      schema: context.schema,
-                    }),
-                  ])
-                : formats,
-          }
-        : {}),
+      ...(formats !== undefined ? { formats } : {}),
       ...(contextualInitialState
         ? {
             initialState: Reflect.apply(contextualInitialState, undefined, [

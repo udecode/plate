@@ -300,8 +300,9 @@ function.
 ## Declare feature format mappings
 
 `formats` describes how one plugin's schema maps to semantic HTML, Markdown,
-and structural plain text. Its narrow authoring callback exposes
-`defineFormats` and static schema bindings only.
+structural plain text, and DOCX. Its narrow authoring callback exposes
+`defineFormats` and static schema bindings only, and works in both the
+constructor and `.extend()`.
 
 ```ts title="strong-plugin.ts" showLineNumbers
 import { definePlugin, property } from 'platejs';
@@ -319,12 +320,13 @@ export const StrongPlugin = definePlugin('strong', {
 });
 ```
 
-Use `defineFormats(map)` for self mappings and
-`defineFormats(TargetPlugin, map)` for a foreign mapping. The helper injects
-the target into every HTML rule. The semantic keys are `html`, `markdown`, and
-`plainText`; an HTML mapping may be one rule or a non-empty ordered tuple.
-Whole-payload MIME admission and emission belongs to `dataTransferFormats`.
-Do not annotate mapping callback parameters.
+Use `defineFormats(map)` for self mappings, `defineFormats(TargetPlugin, map)`
+for a foreign mapping, or return a non-empty tuple of `defineFormats(...)` calls
+to register several targets together. The semantic keys are `html`, `markdown`,
+`plainText`, and `docx`; `html`, `markdown`, `plainText`, and multi-property
+`docx` mappings each accept one rule or a non-empty ordered tuple. Whole-payload
+MIME admission and emission belongs to `dataTransferFormats`. Do not annotate
+mapping callback parameters.
 
 ## Bind a component
 

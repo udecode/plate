@@ -6,7 +6,6 @@ import type {
 import type {
   ContentSlice,
   DefinitionOf as RuntimeDefinitionOf,
-  Descendant,
   Element,
   EditorCommitContext,
   RuntimePlugin,
@@ -26,12 +25,7 @@ import type {
   Decoration,
   DecorationAttributes,
   DecorationRefresh,
-  PropertyValueDescriptor,
-  PropertyValueOf,
   SchemaElementProperty,
-  SchemaProperty,
-  SchemaTextProperty,
-  Text,
   TxMethodDeclarations,
   Value,
   EditorSchemaSourceProvider,
@@ -49,7 +43,6 @@ import type {
 } from '../editor/pluginRuntimeTypes';
 import type { InputRulesConfig } from '../plugins/input-rules/types';
 import type {
-  ElementContentRootSlot,
   RenderElementProps,
   StaticRenderLeafProps,
   RenderTextProps,
@@ -61,8 +54,16 @@ import type {
   BasePluginInstalledCapabilityWitness,
   LowerBasePlugin,
 } from './basePluginCompiler.internal';
-import type { DocxNodeMapping } from './DocxNodeMapping';
+import type { DocxNodeMappingInput } from './DocxNodeMapping';
 import type { HandlerReturnType } from './HandlerReturnType';
+import type {
+  HtmlContributionProperties,
+  HtmlElementPropertyCreateRule,
+  HtmlForeignRule,
+  HtmlSelfNonCreatingRule,
+  HtmlSelfRule,
+  PluginHtmlMappingInput,
+} from './htmlNodeMapping.internal';
 import type { MarkdownNodeMappingInput } from './MarkdownNodeMapping';
 import type { PlainTextNodeMappingInput } from './PlainTextNodeMapping';
 import type { pluginFormatMapDeclaration } from './pluginAuthoringContext';
@@ -107,16 +108,10 @@ import type {
   PluginCompatibilityArguments,
   PluginContributionCompatibility,
 } from './pluginDefinitionMerge.internal';
-import type {
-  HtmlMappingDiagnosticInput,
-  PluginFormatContext,
-  PluginFormatModelView,
-} from './PluginFormatContext';
+import type { PluginFormatContext } from './PluginFormatContext';
 import type { RequiredPluginState } from './pluginInitialState.internal';
 import type { ElementWith } from './pluginNodeTypes';
 import type {
-  InferExactPluginSchemaContribution,
-  InferPluginDocumentType,
   InferPluginNodeTypeProvider,
   InferPluginSchema,
   InferPluginSchemaContribution,
@@ -229,7 +224,7 @@ export type AnyBasePlugin = {
   activate?: ErasedPluginCallable;
   api?: object | ErasedPluginCallable<object>;
   dataTransferFormats?: object | ErasedPluginCallable<object> | null;
-  formats?: object | ErasedPluginCallable<object> | null;
+  formats?: object | ErasedPluginCallable<object>;
   commands?: ErasedPluginCallable;
   component?: NodeComponent | null;
   configure: ErasedPluginCallable;
@@ -368,57 +363,16 @@ export type NodeStaticProps<
     ) => AnyObject | undefined)
   | AnyObject;
 
-export type HtmlMatchValue = string | readonly string[];
-
-type HtmlMatcherFields = {
-  attributes?: Readonly<Record<string, true | HtmlMatchValue>>;
-  className?: string;
-  style?: Readonly<Record<string, HtmlMatchValue>>;
-  tag?: HtmlMatchValue;
-};
-
-export type HtmlMatcher = Readonly<
-  | (HtmlMatcherFields & {
-      attributes: NonNullable<HtmlMatcherFields['attributes']>;
-    })
-  | (HtmlMatcherFields & { className: string })
-  | (HtmlMatcherFields & { style: NonNullable<HtmlMatcherFields['style']> })
-  | (HtmlMatcherFields & { tag: HtmlMatchValue })
->;
-
-export type HtmlAttributes = Readonly<
-  Record<string, boolean | number | string | null | undefined>
->;
-
-export type HtmlElementPatch = Readonly<{
-  attributes?: HtmlAttributes;
-  children?: never;
-  style?: Readonly<Record<string, number | string | null | undefined>>;
-  tag?: never;
-}>;
-
-export type HtmlContentToken = Readonly<{
-  readonly __htmlContentToken: true;
-}>;
-
-export type HtmlWrapperSpec = Readonly<{
-  attributes?: HtmlAttributes;
-  style?: Readonly<Record<string, number | string | null | undefined>>;
-  tag: string;
-}>;
-
-export type HtmlNodeSpec = Readonly<{
-  attributes?: HtmlAttributes;
-  children?:
-    | HtmlContentToken
-    | ReadonlyArray<
-        HtmlContentToken | HtmlNodeSpec | Readonly<{ text: string }>
-      >;
-  patchTarget?: true;
-  style?: Readonly<Record<string, number | string | null | undefined>>;
-  tag: string;
-}>;
-
+export type {
+  HtmlAttributes,
+  HtmlContentToken,
+  HtmlElementPatch,
+  HtmlMatcher,
+  HtmlMatchValue,
+  HtmlNodeSpec,
+  HtmlPrepareDiagnosticInput,
+  HtmlWrapperSpec,
+} from './HtmlNodeMapping';
 export type {
   HtmlMappingDiagnosticInput,
   MarkdownMappingDiagnosticInput,
@@ -429,409 +383,33 @@ export type {
   PluginFormatSchemaView,
 } from './PluginFormatContext';
 
-type HtmlPluginFormatContext<C extends AnyBasePluginDefinition> =
-  PluginFormatContext<C> &
-    Readonly<{
-      report: (diagnostic: HtmlMappingDiagnosticInput) => void;
-    }>;
-
-type HtmlDecodeContext<C extends AnyBasePluginDefinition> =
-  HtmlPluginFormatContext<C> &
-    Readonly<{
-      element: Readonly<HTMLElement>;
-      /**
-       * Claim that the decoded result represents these attributes of
-       * `element` (or of a descendant element passed as the first argument),
-       * such as `'data-editor-html-list-type'`. Claims count only when the
-       * decoded result is kept. Parsing reports each `data-editor-html-*`
-       * attribute that no decoder claims on its owning element.
-       */
-      preserve: {
-        (...attributes: readonly string[]): void;
-        (element: globalThis.Element, ...attributes: readonly string[]): void;
-      };
-    }>;
-
-type HtmlElementDecodeResult<TProperties extends object> = Readonly<
-  Partial<TProperties> & {
-    children?: readonly Descendant[];
-    /**
-     * The HTML element whose child nodes hold each content root's blocks, by
-     * slot. A slot left out decodes as an empty root. A container is not
-     * decoded as the element's own children.
-     */
-    contentRoots?: Readonly<Record<string, HTMLElement>>;
-  }
->;
-
-type HtmlModelContext<
-  C extends AnyBasePluginDefinition,
-  TNode,
-> = HtmlPluginFormatContext<C> &
-  Omit<PluginFormatModelView, 'node'> &
-  Readonly<{ node: Readonly<TNode> }>;
-
-type HtmlPreserve<C extends AnyBasePluginDefinition> = Readonly<{
-  /**
-   * Claim that the returned output represents these properties of `node`.
-   * Claims count only when the encoder returns output; unclaimed content
-   * properties are reported as omitted.
-   */
-  preserve: (
-    ...keys: ReadonlyArray<Extract<keyof HtmlOwnedPropertyMap<C>, string>>
-  ) => void;
-}>;
-
-type HtmlElementEncodeContext<
-  C extends AnyBasePluginDefinition,
-  TNode extends Element,
-> = HtmlModelContext<C, TNode> &
-  HtmlPreserve<C> &
-  Readonly<{
-    content: HtmlContentToken;
-    /**
-     * A token the output places where the blocks of the content root that
-     * `slot` names on `node` render. Serializing reports each document root
-     * no mapping read.
-     */
-    contentRoot: (slot: ElementContentRootSlot<TNode>) => HtmlContentToken;
-  }>;
-
-/**
- * A returned wrapper, or a patch that writes an attribute or style, represents
- * `value`; return `null` to leave it unrepresented.
- */
-type HtmlPropertyEncodeContext<
-  C extends AnyBasePluginDefinition,
-  TNode,
-  TValue,
-> = HtmlModelContext<C, TNode> & Readonly<{ value: TValue }>;
-
-type HtmlPropertiesEncodeContext<
-  C extends AnyBasePluginDefinition,
-  TNode,
-  TValues extends object,
-> = HtmlModelContext<C, TNode> &
-  HtmlPreserve<C> &
-  Readonly<{ values: Readonly<TValues> }>;
-
-type HtmlRuleDirections<
-  TDecodeContext,
-  TDecodeResult,
-  TEncodeContext,
-  TEncodeResult,
-> =
-  | Readonly<{
-      decode: (context: TDecodeContext) => TDecodeResult | undefined;
-      decodeOnly?: never;
-      encode: (context: TEncodeContext) => TEncodeResult | null;
-    }>
-  | Readonly<{
-      decode: (context: TDecodeContext) => TDecodeResult | undefined;
-      decodeOnly: true;
-      encode?: never;
-    }>;
-
-type HtmlRuleBase = Readonly<{
-  match: readonly [HtmlMatcher, ...HtmlMatcher[]];
-  priority?: number;
-}>;
-
-type HtmlContribution<C extends AnyBasePluginDefinition> =
-  InferExactPluginSchemaContribution<C>;
-
-type HtmlContributionElements<C extends AnyBasePluginDefinition> =
-  HtmlContribution<C> extends Readonly<{
-    elements: infer TElements extends Readonly<
-      Record<string, import('../../facade').SchemaElement>
-    >;
-  }>
-    ? TElements
-    : Readonly<Record<never, never>>;
-
-type HtmlContributionProperties<C extends AnyBasePluginDefinition> =
-  HtmlContribution<C> extends Readonly<{
-    properties: ReadonlyArray<infer TProperty extends SchemaProperty>;
-  }>
-    ? TProperty
-    : never;
-
-type HtmlPropertyName<TKey> = TKey extends string ? TKey : never;
-
-type HtmlPropertyMap<TProperty> = Readonly<{
-  [
-    TMember in TProperty as TMember extends SchemaProperty
-      ? HtmlPropertyName<TMember['key']>
-      : never
-  ]?: TMember extends SchemaProperty
-    ? PropertyValueOf<TMember['value']>
-    : never;
-}>;
-
-type HtmlElementSchema<C extends AnyBasePluginDefinition> =
-  InferPluginDocumentType<C> extends keyof HtmlContributionElements<C>
-    ? HtmlContributionElements<C>[InferPluginDocumentType<C>]
-    : never;
-
-// A plugin without an element schema owns no element properties; checking
-// `never` directly would infer a string index from the constraint.
-type HtmlElementOwnedProperties<C extends AnyBasePluginDefinition> = [
-  HtmlElementSchema<C>,
-] extends [never]
-  ? Readonly<Record<never, never>>
-  : HtmlElementSchema<C> extends Readonly<{
-        properties?: infer TProperties extends Readonly<
-          Record<string, PropertyValueDescriptor>
-        >;
-      }>
-    ? Readonly<{
-        [TKey in keyof TProperties]?: PropertyValueOf<TProperties[TKey]>;
-      }>
-    : Readonly<Record<never, never>>;
-
-type HtmlOwnedPropertyMap<C extends AnyBasePluginDefinition> =
-  HtmlElementOwnedProperties<C> &
-    HtmlPropertyMap<HtmlContributionProperties<C>>;
-
-type HtmlHasOnlyExactPropertyKeys<C extends AnyBasePluginDefinition> = [
-  Exclude<
-    HtmlContributionProperties<C>,
-    SchemaProperty & Readonly<{ key: string }>
-  >,
-] extends [never]
-  ? true
-  : false;
-
-type IsUnion<T, TWhole = T> = T extends TWhole
-  ? [TWhole] extends [T]
-    ? false
-    : true
-  : never;
-
-type HtmlSoleExactProperty<C extends AnyBasePluginDefinition> =
-  HtmlContributionProperties<C> extends infer TProperty
-    ? [TProperty] extends [never]
-      ? never
-      : IsUnion<TProperty> extends true
-        ? never
-        : TProperty extends SchemaProperty & { key: string }
-          ? TProperty
-          : never
-    : never;
-
-type HtmlPropertyDecode<C extends AnyBasePluginDefinition> = [
-  HtmlSoleExactProperty<C>,
-] extends [never]
-  ? HtmlPropertyMap<HtmlContributionProperties<C>>
-  : HtmlSoleExactProperty<C> extends SchemaProperty
-    ? PropertyValueOf<HtmlSoleExactProperty<C>['value']>
-    : never;
-
-type HtmlPropertyEncodeContextFor<C extends AnyBasePluginDefinition> = [
-  HtmlSoleExactProperty<C>,
-] extends [never]
-  ? HtmlPropertiesEncodeContext<C, Element, HtmlOwnedPropertyMap<C>>
-  : HtmlSoleExactProperty<C> extends SchemaProperty
-    ? HtmlPropertyEncodeContext<
-        C,
-        Element,
-        PropertyValueOf<HtmlSoleExactProperty<C>['value']>
-      >
-    : never;
-
-type HtmlTextEncodeContextFor<C extends AnyBasePluginDefinition> = [
-  HtmlSoleExactProperty<C>,
-] extends [never]
-  ? HtmlPropertiesEncodeContext<C, Text, HtmlOwnedPropertyMap<C>>
-  : HtmlSoleExactProperty<C> extends SchemaProperty
-    ? HtmlPropertyEncodeContext<
-        C,
-        Text,
-        PropertyValueOf<HtmlSoleExactProperty<C>['value']>
-      >
-    : never;
-
-type HtmlElementRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
-  HtmlRuleDirections<
-    HtmlDecodeContext<C>,
-    HtmlElementDecodeResult<HtmlOwnedPropertyMap<C>>,
-    HtmlElementEncodeContext<
-      C,
-      Element &
-        Readonly<{ type: InferPluginDocumentType<C> }> &
-        HtmlOwnedPropertyMap<C>
-    >,
-    HtmlNodeSpec
-  > & {
-    continuation?: never;
-    createsElement?: never;
-    unwrap?: never;
-  };
-
-type HtmlElementPropertyRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
-  (HtmlElementPropertyPatchRule<C> | HtmlElementPropertyCreateRule<C>);
-
-type HtmlElementPropertyPatchRule<C extends AnyBasePluginDefinition> =
-  HtmlRuleBase &
-    HtmlRuleDirections<
-      HtmlDecodeContext<C>,
-      HtmlPropertyDecode<C>,
-      HtmlPropertyEncodeContextFor<C>,
-      HtmlElementPatch
-    > & {
-      continuation?: never;
-      createsElement?: never;
-      unwrap?: never;
-    };
-
-type HtmlElementPropertyCreateRule<C extends AnyBasePluginDefinition> =
-  HtmlRuleBase &
-    HtmlRuleDirections<
-      HtmlDecodeContext<C>,
-      HtmlElementDecodeResult<HtmlOwnedPropertyMap<C>>,
-      HtmlElementEncodeContext<C, Element & HtmlOwnedPropertyMap<C>>,
-      HtmlNodeSpec
-    > & {
-      /**
-       * Optional element properties merged onto each non-nested trailing block
-       * decoded after the created item's head block (applied wherever the
-       * block's schema admits each returned property, overriding any existing
-       * value on that block).
-       */
-      continuation?: (
-        context: HtmlDecodeContext<C> &
-          Readonly<{
-            block: Readonly<Element>;
-            properties: Readonly<Record<string, unknown>>;
-          }>
-      ) => Readonly<Record<string, unknown>> | undefined;
-      /**
-       * Matched content becomes the plugin's primary target, the schema's
-       * default block when that is a target, carrying the decoded properties;
-       * a matched element holding a leading block those properties apply to
-       * carries them on that block instead, and any trailing non-nested blocks
-       * receive the properties returned by `continuation`. Encoding writes the
-       * output in place of the primary target's element and around the HTML of
-       * every other target.
-       */
-      createsElement: true;
-      /**
-       * Optional filter over non-owned, schema-admitted element properties when
-       * the matched element unwraps a non-text leading block that cannot carry
-       * this rule's properties. Returning `undefined` keeps no extra
-       * properties; omitting `unwrap` keeps all schema-admitted properties.
-       */
-      unwrap?: (
-        context: HtmlDecodeContext<C> &
-          Readonly<{
-            block: Readonly<Element>;
-            properties: Readonly<Record<string, unknown>>;
-          }>
-      ) => Readonly<Record<string, unknown>> | undefined;
-    };
-
-type HtmlTextPropertyRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
-  HtmlRuleDirections<
-    HtmlDecodeContext<C>,
-    HtmlPropertyDecode<C>,
-    HtmlTextEncodeContextFor<C>,
-    HtmlWrapperSpec
-  > & {
-    continuation?: never;
-    createsElement?: never;
-    unwrap?: never;
-  };
-
-type HtmlForeignElementPropertyRule<C extends AnyBasePluginDefinition> =
-  HtmlRuleBase &
-    HtmlRuleDirections<
-      HtmlDecodeContext<C>,
-      HtmlPropertyDecode<C>,
-      HtmlPropertyEncodeContextFor<C>,
-      HtmlElementPatch
-    > & {
-      continuation?: never;
-      createsElement?: never;
-      unwrap?: never;
-    };
-
-type HtmlSelfRule<C extends AnyBasePluginDefinition> =
-  HtmlHasOnlyExactPropertyKeys<C> extends false
-    ? never
-    : [HtmlElementSchema<C>] extends [never]
-      ? [HtmlContributionProperties<C>] extends [never]
-        ? never
-        : [Exclude<HtmlContributionProperties<C>, SchemaTextProperty>] extends [
-              never,
-            ]
-          ? HtmlTextPropertyRule<C>
-          : [
-                Exclude<HtmlContributionProperties<C>, SchemaElementProperty>,
-              ] extends [never]
-            ? HtmlElementPropertyRule<C>
-            : never
-      : [
-            Exclude<HtmlContributionProperties<C>, SchemaElementProperty>,
-          ] extends [never]
-        ? C extends Readonly<{
-            schema: Readonly<{ element: unknown }>;
-          }>
-          ? HtmlElementRule<C>
-          : HtmlElementPropertyRule<C>
-        : never;
-
-type HtmlSelfNonCreatingRule<C extends AnyBasePluginDefinition> =
-  HtmlHasOnlyExactPropertyKeys<C> extends false
-    ? never
-    : [HtmlElementSchema<C>] extends [never]
-      ? [HtmlContributionProperties<C>] extends [never]
-        ? never
-        : [Exclude<HtmlContributionProperties<C>, SchemaTextProperty>] extends [
-              never,
-            ]
-          ? HtmlTextPropertyRule<C>
-          : [
-                Exclude<HtmlContributionProperties<C>, SchemaElementProperty>,
-              ] extends [never]
-            ? HtmlElementPropertyPatchRule<C>
-            : never
-      : [
-            Exclude<HtmlContributionProperties<C>, SchemaElementProperty>,
-          ] extends [never]
-        ? HtmlElementRule<C>
-        : never;
-
-type HtmlForeignRule<C extends AnyBasePluginDefinition> =
-  HtmlHasOnlyExactPropertyKeys<C> extends false
-    ? never
-    : [HtmlElementSchema<C>] extends [never]
-      ? [HtmlContributionProperties<C>] extends [never]
-        ? never
-        : [Exclude<HtmlContributionProperties<C>, SchemaTextProperty>] extends [
-              never,
-            ]
-          ? HtmlTextPropertyRule<C>
-          : [
-                Exclude<HtmlContributionProperties<C>, SchemaElementProperty>,
-              ] extends [never]
-            ? HtmlForeignElementPropertyRule<C>
-            : never
-      : [
-            Exclude<HtmlContributionProperties<C>, SchemaElementProperty>,
-          ] extends [never]
-        ? HtmlElementRule<C>
-        : never;
-
-type ForeignHtmlMappingTarget<
-  C extends AnyBasePluginDefinition,
-  TTarget extends PluginReference,
-> = TTarget['name'] extends C['name'] ? never : TTarget;
-
 type ResolvedFormatSchema<TSchema> = TSchema extends (
   ...args: never[]
 ) => infer TDeclaration
   ? TDeclaration
   : TSchema;
+
+type ForeignElementPropertyMap<
+  TProperties extends Readonly<Record<string, unknown>>,
+> = Readonly<{
+  [
+    TKey in keyof TProperties as Exclude<
+      TProperties[TKey],
+      undefined
+    > extends Readonly<{ placement: 'element' }>
+      ? TKey
+      : never
+  ]: TProperties[TKey];
+}>;
+
+type ForeignElementPropertiesOf<TSchema> =
+  TSchema extends Readonly<{
+    properties: infer TProperties extends Readonly<Record<string, unknown>>;
+  }>
+    ? keyof ForeignElementPropertyMap<TProperties> extends never
+      ? Readonly<Record<never, never>>
+      : Readonly<{ properties: ForeignElementPropertyMap<TProperties> }>
+    : Readonly<Record<never, never>>;
 
 type ForeignFormatDefinition<
   C extends AnyBasePluginDefinition,
@@ -843,16 +421,20 @@ type ForeignFormatDefinition<
     formatOwnerName: C['name'];
     name: TTargetDefinition['name'];
   }> &
-  ('schema' extends keyof C
-    ? 'schema' extends keyof TTargetDefinition
-      ? Readonly<{
-          schema: Omit<ResolvedFormatSchema<C['schema']>, 'element'> &
-            ResolvedFormatSchema<TTargetDefinition['schema']>;
+  ('schema' extends keyof TTargetDefinition
+    ? 'schema' extends keyof C
+      ? ResolvedFormatSchema<TTargetDefinition['schema']> extends Readonly<{
+          mark: unknown;
         }>
-      : Pick<C, 'schema'>
-    : 'schema' extends keyof TTargetDefinition
-      ? Pick<TTargetDefinition, 'schema'>
-      : Readonly<Record<never, never>>);
+        ? Pick<TTargetDefinition, 'schema'>
+        : Readonly<{
+            schema: ForeignElementPropertiesOf<
+              ResolvedFormatSchema<C['schema']>
+            > &
+              ResolvedFormatSchema<TTargetDefinition['schema']>;
+          }>
+      : Pick<TTargetDefinition, 'schema'>
+    : Readonly<Record<never, never>>);
 
 /** Static context for declaring schema-owned format mappings. */
 export type PluginFormatAuthoringContext<
@@ -884,11 +466,8 @@ export type PluginDataTransferFormatDeclaration<
   target?: never;
 }>;
 
-/** Schema format mappings registered through `defineFormats`. */
-export interface PluginProductNodeMappingRegistry<
-  C extends AnyBasePluginDefinition,
-> {
-  docx: DocxNodeMapping<C>;
+interface PluginProductNodeMappingRegistry<C extends AnyBasePluginDefinition> {
+  docx: DocxNodeMappingInput<C>;
   plainText: PlainTextNodeMappingInput<C>;
   markdown: MarkdownNodeMappingInput<C>;
 }
@@ -911,39 +490,14 @@ type PluginSelfHtmlMapping<C extends AnyBasePluginDefinition> =
     target?: never;
   };
 
-export type HtmlPrepareDiagnosticInput = HtmlMappingDiagnosticInput &
-  Readonly<{
-    /**
-     * The element the loss is about. Each element reports its own diagnostic,
-     * so two dropped elements with the same message stay two. While the
-     * parsed HTML still holds the element, the diagnostic names its place
-     * there, so report a loss before removing its element.
-     */
-    element?: globalThis.Element;
-  }>;
-
-type HtmlPrepareDocument<C extends AnyBasePluginDefinition> = Readonly<{
-  prepareDocument?: (
-    context: PluginFormatContext<C> &
-      Readonly<{
-        document: Document;
-        report: (diagnostic: HtmlPrepareDiagnosticInput) => void;
-      }>
-  ) => void;
+type PluginSelfHtmlMappingMap<C extends AnyBasePluginDefinition> = Readonly<{
+  html:
+    | PluginHtmlMappingInput<C, PluginSelfHtmlMapping<C>>
+    | readonly [
+        PluginHtmlMappingInput<C, PluginSelfHtmlMapping<C>>,
+        ...Array<PluginHtmlMappingInput<C, PluginSelfHtmlMapping<C>>>,
+      ];
 }>;
-
-type PluginHtmlMappingInput<C extends AnyBasePluginDefinition, TRule> = TRule &
-  HtmlPrepareDocument<C>;
-
-export type PluginSelfHtmlMappingMap<C extends AnyBasePluginDefinition> =
-  Readonly<{
-    html:
-      | PluginHtmlMappingInput<C, PluginSelfHtmlMapping<C>>
-      | readonly [
-          PluginHtmlMappingInput<C, PluginSelfHtmlMapping<C>>,
-          ...Array<PluginHtmlMappingInput<C, PluginSelfHtmlMapping<C>>>,
-        ];
-  }>;
 
 type PluginSelfHtmlElementPropertyMappingMap<
   C extends AnyBasePluginDefinition,
@@ -958,7 +512,7 @@ type PluginSelfHtmlElementPropertyMappingMap<
             Exclude<HtmlContributionProperties<C>, SchemaElementProperty>,
           ] extends [never]
         ? Readonly<{
-            docx?: DocxNodeMapping<C>;
+            docx?: DocxNodeMappingInput<C>;
             html:
               | PluginHtmlMappingInput<C, TRule>
               | readonly [
@@ -975,7 +529,7 @@ type PluginSelfHtmlMappingMapForRule<
   C extends AnyBasePluginDefinition,
   TRule,
 > = Readonly<{
-  docx?: DocxNodeMapping<C>;
+  docx?: DocxNodeMappingInput<C>;
   html:
     | PluginHtmlMappingInput<C, TRule>
     | readonly [
@@ -994,7 +548,7 @@ type PluginTargetedHtmlCreateMappingMap<C extends AnyBasePluginDefinition> =
 type PluginTargetedHtmlMixedMappingMap<C extends AnyBasePluginDefinition> =
   C extends Readonly<{ targetPlugins: ReadonlyArray<PluginReference | string> }>
     ? Readonly<{
-        docx?: DocxNodeMapping<C>;
+        docx?: DocxNodeMappingInput<C>;
         html: readonly [
           PluginHtmlMappingInput<C, HtmlElementPropertyCreateRule<C>>,
           PluginHtmlMappingInput<C, HtmlSelfNonCreatingRule<C>>,
@@ -1008,30 +562,10 @@ type PluginTargetedHtmlMixedMappingMap<C extends AnyBasePluginDefinition> =
 type PluginSelfHtmlProductNodeMappingMap<C extends AnyBasePluginDefinition> =
   PluginSelfHtmlMappingMap<C> &
     Readonly<{
-      docx?: DocxNodeMapping<C>;
+      docx?: DocxNodeMappingInput<C>;
       plainText?: PlainTextNodeMappingInput<C>;
       markdown: MarkdownNodeMappingInput<C>;
     }>;
-
-export type PluginForeignHtmlMappingMap<
-  C extends AnyBasePluginDefinition,
-  TTarget extends AnyBasePlugin & PluginReference,
-> = Readonly<{
-  html:
-    | (HtmlForeignRule<ForeignFormatDefinition<C, NoInfer<TTarget>>> & {
-        target: ForeignHtmlMappingTarget<C, TTarget>;
-      })
-    | readonly [
-        HtmlForeignRule<ForeignFormatDefinition<C, NoInfer<TTarget>>> & {
-          target: ForeignHtmlMappingTarget<C, TTarget>;
-        },
-        ...Array<
-          HtmlForeignRule<ForeignFormatDefinition<C, NoInfer<TTarget>>> & {
-            target: ForeignHtmlMappingTarget<C, TTarget>;
-          }
-        >,
-      ];
-}>;
 
 type PluginForeignHtmlMappingInput<
   C extends AnyBasePluginDefinition,
@@ -1060,6 +594,11 @@ type PluginForeignHtmlMappingInput<
 export type PluginFormatMapDeclaration = Readonly<Record<string, unknown>> & {
   readonly [pluginFormatMapDeclaration]: true;
 };
+
+/** One format map or a non-empty tuple of format maps produced by `defineFormats`. */
+export type PluginFormatMapInput =
+  | PluginFormatMapDeclaration
+  | readonly [PluginFormatMapDeclaration, ...PluginFormatMapDeclaration[]];
 
 /** Context-bound format definition with exact owner and foreign-target typing. */
 export type DefinePluginFormats<C extends AnyBasePluginDefinition> = {
@@ -1308,6 +847,9 @@ type BasePluginAuthorFields<
     dependencies: BasePluginDependencyDescriptors<InferDependencies<C>>;
     /** Creates this plugin's state for each view of the document. */
     initialViewState: () => InferPluginViewState<C>;
+    formats?:
+      | PluginFormatMapInput
+      | ((context: PluginFormatAuthoringContext<C>) => PluginFormatMapInput);
     on: BasePluginOn<C>;
     read?: (
       context: BasePluginContext<C> & {
@@ -1322,11 +864,6 @@ type BasePluginAuthorFields<
     ) => InferUpdate<C>;
   } & Nullable<{
     dataTransferFormats?: ReadonlyArray<PluginDataTransferFormatDeclaration<C>>;
-    formats?:
-      | PluginFormatMapDeclaration
-      | ((
-          context: PluginFormatAuthoringContext<C>
-        ) => PluginFormatMapDeclaration);
     decorate?: Decorate<C>;
   }> &
   BasePluginMethods<C> & {

@@ -289,7 +289,7 @@ const LockPlugin = definePlugin('lock', {
 ```
 
 - Element mapping 使用 `{ dropped, text }`，即使没有静态组件，也会把 `text({ node })` 写入文档。
-- Element-property mapping 使用 `{ dropped, property? }`（当插件拥有多个没有主 key 的 element property 时，`property` 为必填项）。纯 mark plugin 不能声明 `formats.docx`。
+- Element-property mapping 使用 `{ dropped, property? }`（当插件拥有多个没有主 key 的 element property 时，`property` 为必填项），多属性插件可传入非空 mapping tuple。Mark plugin 使用 `{ encode }` 而非 `{ dropped }`。针对同一 element、mark 或 `(plugin, property)` 的重复 DOCX 声明会抛出错误。
 - `exportDocx` 为每个插件发出一条 `property-dropped` 警告，仅统计正文、已渲染的命名根和已锚定批注正文中的匹配数量。
 
 ### 内容损失

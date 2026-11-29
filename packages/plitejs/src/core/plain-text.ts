@@ -73,12 +73,21 @@ export const serializeStructuralPlainText = <V extends Value>(
       }
       if (!ElementApi.isElement(node)) return;
       const contentRoots = state.schema.getElementContentRoots(node);
+      const slotText = new Map<string, string>();
       const readRoot = (slot: string) => {
+        const cached = slotText.get(slot);
+
+        if (cached !== undefined) return cached;
+
         const rootKey = Object.hasOwn(contentRoots, slot)
           ? contentRoots[slot]
           : undefined;
 
-        if (!rootKey) return '';
+        if (!rootKey) {
+          slotText.set(slot, '');
+
+          return '';
+        }
         reachedRoots.add(rootKey);
 
         if (activeRoots.has(rootKey)) {
@@ -95,16 +104,21 @@ export const serializeStructuralPlainText = <V extends Value>(
               })
             );
           }
+          slotText.set(slot, '');
 
           return '';
         }
 
-        return serializeNodes(
+        const { text } = serializeNodes(
           readNamedRootChildren(roots, rootKey) ?? [],
           rootKey,
           [],
           new Set([...activeRoots, rootKey])
-        ).text;
+        );
+
+        slotText.set(slot, text);
+
+        return text;
       };
       const children = serializeNodes(
         node.children,
@@ -120,10 +134,15 @@ export const serializeStructuralPlainText = <V extends Value>(
         rootText: readRoot,
         state,
       });
-      const owned = Object.keys(contentRoots)
-        .map(readRoot)
-        .filter(Boolean)
-        .join('\n');
+      if (encoded !== undefined) {
+        for (const rootKey of Object.values(contentRoots)) {
+          if (rootKey) reachedRoots.add(rootKey);
+        }
+      }
+      const owned =
+        encoded === undefined
+          ? Object.keys(contentRoots).map(readRoot).filter(Boolean).join('\n')
+          : '';
       const fallback = [children, owned].filter(Boolean).join('\n');
 
       if (
