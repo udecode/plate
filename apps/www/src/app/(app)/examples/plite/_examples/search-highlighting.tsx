@@ -56,7 +56,7 @@ const SearchHighlightingExample = () => {
     plugins: [history()],
     initialValue,
   });
-  const searchSource = useMemo<DecorationSource<Editor<CustomValue>>>(
+  const searchSource = useMemo<DecorationSource<Editor>>(
     () => ({
       id: 'search-highlighting',
       read: ({ entry: [node, path] }) => {
@@ -114,8 +114,8 @@ const SearchHighlightingEditor = memo(
     editor,
     searchSource,
   }: {
-    editor: Editor<CustomValue>;
-    searchSource: DecorationSource<Editor<CustomValue>>;
+    editor: Editor;
+    searchSource: DecorationSource<Editor>;
   }) => (
     <EditorRoot decorations={[searchSource]} editor={editor}>
       <EditorContent id="search-highlighting" renderLeaf={Leaf} />
