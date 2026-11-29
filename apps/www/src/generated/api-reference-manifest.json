@@ -1631,7 +1631,7 @@
           "kind": "type",
           "name": "DocxBlock",
           "runtime": false,
-          "signature": "type DocxBlock = DocxEncodedFragment | Readonly<{\n  /** Horizontal paragraph alignment override. */\n  align?: DocxBlockProps['align'];\n  /** Optional Word bookmark name wrapped around this paragraph. */\n  bookmark?: string;\n  /** Inline content of the paragraph. */\n  children: readonly DocxInline[];\n  /** Optional language identifier when `isCodeBlock` is true. */\n  codeLanguage?: string;\n  /** Left/start indentation in CSS pixels (`px`). */\n  indentPx?: number;\n  /** Mark this paragraph as part of a fenced code block. */\n  isCodeBlock?: boolean;\n  kind: 'paragraph';\n  /** Line-height multiplier override. */\n  lineHeight?: number;\n  /** Preserve leading, trailing, and repeated spaces on runs. */\n  preserveWhitespace?: boolean;\n  /** Word built-in paragraph style name. */\n  style?: 'Heading1' | 'Heading2' | 'Heading3' | 'Heading4' | 'Heading5' | 'Heading6' | 'Normal' | 'Quote';\n}> | Readonly<{\n  /** Callout shading color override. */\n  backgroundColor?: string;\n  /** Block content inside the callout body cell. */\n  children: readonly DocxBlock[];\n  /** Callout icon glyph (for example `'💡'`). */\n  icon: string;\n  kind: 'callout';\n}> | Readonly<{\n  /** Table border mode (`'default'` draws grid borders; `'none'` draws none). */\n  borders?: 'default' | 'none';\n  /** Column widths in CSS pixels (`px`). */\n  columnWidthsPx?: readonly number[];\n  kind: 'table';\n  /** Left table offset in CSS pixels (`px`). */\n  marginLeftPx?: number;\n  /** Table rows in document order. */\n  rows: readonly DocxTableRow[];\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Optional caption rendered below the image. */\n  caption?: readonly DocxInline[];\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'blockImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  kind: 'blockEquation';\n  /** LaTeX source expression rendered to a block OMML equation. */\n  latex: string;\n}> | Readonly<{\n  kind: 'horizontalRule';\n}> | Readonly<{\n  kind: 'pageBreak';\n}> | Readonly<{\n  /** Blocks inside the blockquote container. */\n  children: readonly DocxBlock[];\n  kind: 'blockquote';\n}> | Readonly<{\n  /** Grouped child blocks emitted sequentially. */\n  children: readonly DocxBlock[];\n  kind: 'group';\n}>;",
+          "signature": "type DocxBlock = DocxEncodedFragment | Readonly<{\n  /** Horizontal paragraph alignment override. */\n  align?: DocxBlockProps['align'];\n  /** Optional Word bookmark name wrapped around this paragraph. */\n  bookmark?: string;\n  /** Inline content of the paragraph. */\n  children: readonly DocxInline[];\n  /** Optional language identifier when `isCodeBlock` is true. */\n  codeLanguage?: string;\n  /** Left/start indentation in CSS pixels (`px`). */\n  indentPx?: number;\n  /** Mark this paragraph as part of a fenced code block. */\n  isCodeBlock?: boolean;\n  kind: 'paragraph';\n  /** Line-height multiplier override. */\n  lineHeight?: number;\n  /** Preserve leading, trailing, and repeated spaces on runs. */\n  preserveWhitespace?: boolean;\n  /** Word built-in paragraph style name. */\n  style?: 'Heading1' | 'Heading2' | 'Heading3' | 'Heading4' | 'Heading5' | 'Heading6' | 'Normal' | 'Quote';\n}> | Readonly<{\n  /** Callout shading color override. */\n  backgroundColor?: string;\n  /** Block content inside the callout body cell. */\n  children: readonly DocxBlock[];\n  /** Callout icon glyph (for example `'💡'`). */\n  icon: string;\n  kind: 'callout';\n}> | Readonly<{\n  /** Table border mode (`'default'` draws grid borders; `'none'` draws none). */\n  borders?: 'default' | 'none';\n  /** Column widths in CSS pixels (`px`). */\n  columnWidthsPx?: readonly number[];\n  kind: 'table';\n  /** Left table offset in CSS pixels (`px`). */\n  marginLeftPx?: number;\n  /** Table rows in document order. */\n  rows: readonly DocxTableRow[];\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Optional caption rendered below the image. */\n  caption?: readonly DocxInline[];\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'blockImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  kind: 'blockEquation';\n  /** LaTeX source expression rendered to a block OMML equation. */\n  latex: string;\n}> | Readonly<{\n  kind: 'horizontalRule';\n}> | Readonly<{\n  kind: 'pageBreak';\n}> | Readonly<{\n  /** Blocks inside the blockquote container. */\n  children: readonly DocxBlock[];\n  kind: 'blockquote';\n}> | Readonly<{\n  /** Grouped child blocks emitted sequentially. */\n  children: readonly DocxBlock[];\n  kind: 'group';\n}> | Readonly<{\n  /** Blocks inside the Word footnote body (`word/footnotes.xml`). */\n  children: readonly DocxBlock[];\n  kind: 'footnoteDefinition';\n  /** Footnote identifier referenced by `footnoteReference` inlines. */\n  ref: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -1656,6 +1656,20 @@
           "signature": "type DocxBorder = Readonly<{\n  /** Border color (CSS hex, rgb/rgba, hsl/hsla, or named color). */\n  color?: string;\n  /** Border width in points (`pt`). */\n  sizePt?: number;\n  /** Word border line style. */\n  style?: 'dashed' | 'dotted' | 'double' | 'none' | 'single';\n}>;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:DocxDecodeContext": {
+          "aliases": [],
+          "documentation": "Context passed to an element plugin's `formats.docx.decode` callback.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxDecodeContext",
+          "runtime": false,
+          "signature": "type DocxDecodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition, TKind extends DocxImportNodeKind = DocxImportNodeKind> = PluginFormatContext<D> & Readonly<{\n  /** Decode nested Word blocks into Plate descendants. */\n  decodeBlocks: (blocks: readonly DocxImportBlock[]) => Descendant[];\n  /** Decode nested Word inlines into Plate descendants. */\n  decodeInlines: (inlines: readonly DocxImportInline[]) => Descendant[];\n  /** Parsed Word IR node matched by `node`. */\n  node: Extract<DocxImportNode, {\n    kind: TKind;\n  }>;\n  /** Report an import diagnostic attributed to this node. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "D extends AnyBasePluginDefinition = AnyBasePluginDefinition",
+            "TKind extends DocxImportNodeKind = DocxImportNodeKind"
+          ]
         },
         "platejs:DocxEncodeContext": {
           "aliases": [],
@@ -1692,6 +1706,105 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:DocxImportBlock": {
+          "aliases": [],
+          "documentation": "Block node in the DOCX import intermediate representation.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportBlock",
+          "runtime": false,
+          "signature": "type DocxImportBlock = Readonly<{\n  children: readonly DocxImportInline[];\n  kind: 'paragraph';\n  props?: DocxImportBlockProps;\n}> | Readonly<{\n  children: readonly DocxImportInline[];\n  kind: 'heading';\n  level: 1 | 2 | 3 | 4 | 5 | 6;\n  props?: DocxImportBlockProps;\n}> | Readonly<{\n  children: readonly DocxImportBlock[];\n  kind: 'blockquote';\n  props?: DocxImportBlockProps;\n}> | Readonly<{\n  kind: 'horizontalRule';\n}> | Readonly<{\n  kind: 'table';\n  rows: readonly DocxImportTableRow[];\n}> | Readonly<{\n  kind: 'blockEquation';\n  latex: string;\n}> | Readonly<{\n  children: readonly DocxImportBlock[];\n  kind: 'footnoteDefinition';\n  ref: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportBlockProps": {
+          "aliases": [],
+          "documentation": "Block-level formatting and list properties read from WordprocessingML.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportBlockProps",
+          "runtime": false,
+          "signature": "type DocxImportBlockProps = Readonly<{\n  align?: DocxBlockProps['align'];\n  indentPx?: number;\n  lineHeight?: number;\n  list?: DocxImportListInfo;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportInline": {
+          "aliases": [],
+          "documentation": "Inline node in the DOCX import intermediate representation.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportInline",
+          "runtime": false,
+          "signature": "type DocxImportInline = Readonly<{\n  kind: 'text';\n  marks: DocxRunMarks;\n  text: string;\n}> | Readonly<{\n  children: readonly DocxImportInline[];\n  kind: 'link';\n  url: string;\n}> | Readonly<{\n  kind: 'inlineEquation';\n  latex: string;\n}> | Readonly<{\n  kind: 'footnoteReference';\n  ref: string;\n}> | Readonly<{\n  checked: boolean;\n  kind: 'checkbox';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportListInfo": {
+          "aliases": [],
+          "documentation": "List membership metadata extracted from a Word paragraph for DOCX import.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportListInfo",
+          "runtime": false,
+          "signature": "type DocxImportListInfo = Readonly<{\n  checked?: boolean;\n  indent: number;\n  listId: string;\n  listLevels?: Readonly<Record<string, DocxImportListLevel>>;\n  listRestart?: number;\n  listStyle?: string;\n  listType: 'bulleted' | 'numbered' | 'task';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportListLevel": {
+          "aliases": [],
+          "documentation": "List level rules extracted from `word/numbering.xml` for DOCX import.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportListLevel",
+          "runtime": false,
+          "signature": "type DocxImportListLevel = Readonly<{\n  label?: string;\n  restartAfter?: number;\n  start?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportNode": {
+          "aliases": [],
+          "documentation": "Any block or inline node in the DOCX import intermediate representation.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportNode",
+          "runtime": false,
+          "signature": "type DocxImportNode = DocxImportBlock | DocxImportInline;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportNodeKind": {
+          "aliases": [],
+          "documentation": "Discriminant tag of a DOCX import intermediate representation node.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportNodeKind",
+          "runtime": false,
+          "signature": "type DocxImportNodeKind = DocxImportNode['kind'];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportTableCell": {
+          "aliases": [],
+          "documentation": "Table cell in the DOCX import intermediate representation.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportTableCell",
+          "runtime": false,
+          "signature": "type DocxImportTableCell = Readonly<{\n  children: readonly DocxImportBlock[];\n  colSpan?: number;\n  header?: boolean;\n  rowSpan?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:DocxImportTableRow": {
+          "aliases": [],
+          "documentation": "Table row in the DOCX import intermediate representation.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxImportTableRow",
+          "runtime": false,
+          "signature": "type DocxImportTableRow = Readonly<{\n  cells: readonly DocxImportTableCell[];\n  header?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:DocxInline": {
           "aliases": [],
           "documentation": "Inline node in the DOCX export intermediate representation.",
@@ -1699,9 +1812,23 @@
           "kind": "type",
           "name": "DocxInline",
           "runtime": false,
-          "signature": "type DocxInline = DocxEncodedFragment | Readonly<{\n  /** Inline text content. */\n  text: string;\n  kind: 'text';\n  /** Optional run formatting marks for this text run. */\n  marks?: DocxRunMarks;\n  /** Mark this run as placeholder text (styled by `styles.placeholder`). */\n  placeholder?: 'equation' | 'toc' | true;\n}> | Readonly<{\n  /** Encoded inline children inside the hyperlink. */\n  children: readonly DocxInline[];\n  kind: 'link';\n  /** Destination URL or `#bookmark` anchor. */\n  url: string;\n}> | Readonly<{\n  kind: 'inlineEquation';\n  /** LaTeX source expression rendered to OMML. */\n  latex: string;\n}> | Readonly<{\n  kind: 'lineBreak';\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'inlineImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  /** Inline children that inherit `marks`. */\n  children: readonly DocxInline[];\n  kind: 'inlineGroup';\n  /** Run marks merged onto descendant runs. */\n  marks?: DocxRunMarks;\n}>;",
+          "signature": "type DocxInline = DocxEncodedFragment | Readonly<{\n  /** Inline text content. */\n  text: string;\n  kind: 'text';\n  /** Optional run formatting marks for this text run. */\n  marks?: DocxRunMarks;\n  /** Mark this run as placeholder text (styled by `styles.placeholder`). */\n  placeholder?: 'equation' | 'toc' | true;\n}> | Readonly<{\n  /** Encoded inline children inside the hyperlink. */\n  children: readonly DocxInline[];\n  kind: 'link';\n  /** Destination URL or `#bookmark` anchor. */\n  url: string;\n}> | Readonly<{\n  kind: 'inlineEquation';\n  /** LaTeX source expression rendered to OMML. */\n  latex: string;\n}> | Readonly<{\n  kind: 'lineBreak';\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'inlineImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  /** Inline children that inherit `marks`. */\n  children: readonly DocxInline[];\n  kind: 'inlineGroup';\n  /** Run marks merged onto descendant runs. */\n  marks?: DocxRunMarks;\n}> | Readonly<{\n  kind: 'footnoteReference';\n  /** Footnote reference identifier matching a `footnoteDefinition`. */\n  ref: string;\n}>;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs:DocxMarkDecodeContext": {
+          "aliases": [],
+          "documentation": "Context passed to a mark plugin's `formats.docx.decode` callback.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxMarkDecodeContext",
+          "runtime": false,
+          "signature": "type DocxMarkDecodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition, TMark extends keyof DocxRunMarks = keyof DocxRunMarks> = PluginFormatContext<D> & Readonly<{\n  /** Full resolved run marks for the current Word run. */\n  marks: DocxRunMarks;\n  /** Report an import diagnostic attributed to this run mark. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n  /** Value of the matched mark key from `marks`. */\n  value: DocxRunMarks[TMark];\n}>;",
+          "source": null,
+          "typeParameters": [
+            "D extends AnyBasePluginDefinition = AnyBasePluginDefinition",
+            "TMark extends keyof DocxRunMarks = keyof DocxRunMarks"
+          ]
         },
         "platejs:DocxMarkEncodeContext": {
           "aliases": [],
@@ -1740,6 +1867,20 @@
           "source": null,
           "typeParameters": [
             "D extends AnyBasePluginDefinition"
+          ]
+        },
+        "platejs:DocxPropertyDecodeContext": {
+          "aliases": [],
+          "documentation": "Context passed to an element-property plugin's `formats.docx.decode` callback.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "DocxPropertyDecodeContext",
+          "runtime": false,
+          "signature": "type DocxPropertyDecodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition, TKey extends string = string> = PluginFormatContext<D> & Readonly<{\n  /** Property key being decoded. */\n  key: TKey;\n  /** Resolved block properties for the current Word block. */\n  props: DocxImportBlockProps;\n  /** Report an import diagnostic attributed to this block property. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "D extends AnyBasePluginDefinition = AnyBasePluginDefinition",
+            "TKey extends string = string"
           ]
         },
         "platejs:DocxPropertyEncodeContext": {
@@ -11937,7 +12078,7 @@
           "kind": "type",
           "name": "BoardViewActions",
           "runtime": false,
-          "signature": "type BoardViewActions = Readonly<{\n  /**\n   * Draw the board as a picture with `kit`. With shapes selected when it is\n   * called, it draws only those and the members of each selected frame. The\n   * PNG is the SVG drawn at twice its size, or smaller when that passes 16,384\n   * px a side or 16,777,216 px in all. It resolves null when there is nothing\n   * to draw, such as on an empty board. It rejects when the board surface is\n   * not on the page, or leaves it before the picture is drawn. It loads its\n   * drawing code on the first call.\n   */\n  exportPicture: (options: BoardPictureOptions) => Promise<BoardPicture | null>;\n  /** Move the camera so every shape is in view, at most at full size, and clear of the toolbar when the board has room. A focused board says the new zoom when it changes. */\n  fit: () => void;\n  /** Move focus to the board and keep its selection, such as after a toolbar menu closes. A shape whose text is being edited ends its edit and stays selected. */\n  focus: () => void;\n  /** Remove the frame `id` and keep its shapes where they are, as one undo step. */\n  removeFrame: (id: string) => void;\n  /** Zoom to 100 percent around the view's center, as Shift+0 does. A focused board says the new zoom when it changes. */\n  resetZoom: () => void;\n  /**\n   * Merge `style` into the style the next added shape gets. With the select\n   * tool, also write each of its styles to every selected shape that takes it\n   * and to the shape whose text is being edited, as one undo step that keeps\n   * the caret and the edit. A drawing tool's pick styles only the next shape.\n   * It skips a value outside the board's values for a style, such as an\n   * opacity outside 0.1 to 1. A read-only view or a preview changes nothing.\n   */\n  setStyle: (style: BoardStyle) => void;\n  setTool: (tool: BoardTool) => void;\n  /**\n   * Turn the tool lock on or off, as Q does. It changes neither the tool nor\n   * the selection, and the focused view says `toolLock` when it changes.\n   */\n  setToolLocked: (locked: boolean) => void;\n  /**\n   * Upload each of `files` as an image shape, in a row centered on the view,\n   * as one undo step, and select the shapes. The shapes land once the\n   * pictures load. A landing that still waits lands nothing after another\n   * landing starts, a key or press on the board, any paste, a document or\n   * selection change, focus leaving the board, or the view turning read-only.\n   * The upload plugin reports a file that is not a picture, and the pictures\n   * beside it still land. An empty list changes nothing, and neither does a\n   * view whose `takesPictureFiles` is false.\n   */\n  upload: (files: readonly File[]) => void;\n  /** Zoom in to the next of 10, 25, 50, 100, 200, 400 and 800 percent around the view's center, as `+` does, and do nothing at 800. A focused board says the new zoom. */\n  zoomIn: () => void;\n  /** Zoom out to the next lower of 10, 25, 50, 100, 200, 400 and 800 percent around the view's center, as `-` does, and do nothing at 10. A focused board says the new zoom. */\n  zoomOut: () => void;\n}>;",
+          "signature": "type BoardViewActions = Readonly<{\n  /**\n   * Draw the board as a picture with `kit`. With shapes selected when it is\n   * called, it draws only those and the members of each selected frame. The\n   * PNG is the SVG drawn at twice its size, or smaller when that passes 16,384\n   * px a side or 16,777,216 px in all. It resolves null when there is nothing\n   * to draw, such as on an empty board. It rejects when the board surface is\n   * not on the page, or leaves it before the picture is drawn. It loads its\n   * drawing code on the first call.\n   */\n  exportPicture: (options: BoardPictureOptions) => Promise<BoardPicture | null>;\n  /** Move the camera so every shape is in view, at most at full size, and clear of the toolbar when the board has room. A focused board says the new zoom when it changes. */\n  fit: () => void;\n  /** Move focus to the board and keep its selection, such as after a toolbar menu closes. A shape whose text is being edited ends its edit and stays selected. */\n  focus: () => void;\n  /** Remove the frame `id` and keep its shapes where they are, as one undo step. */\n  removeFrame: (id: string) => void;\n  /** Zoom to 100 percent around the view's center, as Shift+0 does. A focused board says the new zoom when it changes. */\n  resetZoom: () => void;\n  /**\n   * Merge `style` into the style the next added shape gets. With the select\n   * tool, also write each of its styles to every selected shape that takes it\n   * and to the shape whose text is being edited, as one undo step that keeps\n   * the caret and the edit. A drawing tool's pick styles only the next shape.\n   * It skips a value outside the board's values for a style, such as an\n   * opacity outside 0.1 to 1. A non-writable view changes nothing.\n   */\n  setStyle: (style: BoardStyle) => void;\n  setTool: (tool: BoardTool) => void;\n  /**\n   * Turn the tool lock on or off, as Q does. It changes neither the tool nor\n   * the selection, and the focused view says `toolLock` when it changes.\n   */\n  setToolLocked: (locked: boolean) => void;\n  /**\n   * Upload each of `files` as an image shape, in a row centered on the view,\n   * as one undo step, and select the shapes. The shapes land once the\n   * pictures load. A landing that still waits lands nothing after another\n   * landing starts, a key or press on the board, any paste, a document or\n   * selection change, focus leaving the board, or the view turning read-only.\n   * The upload plugin reports a file that is not a picture, and the pictures\n   * beside it still land. An empty list changes nothing, and neither does a\n   * view whose `takesPictureFiles` is false.\n   */\n  upload: (files: readonly File[]) => void;\n  /** Zoom in to the next of 10, 25, 50, 100, 200, 400 and 800 percent around the view's center, as `+` does, and do nothing at 800. A focused board says the new zoom. */\n  zoomIn: () => void;\n  /** Zoom out to the next lower of 10, 25, 50, 100, 200, 400 and 800 percent around the view's center, as `-` does, and do nothing at 10. A focused board says the new zoom. */\n  zoomOut: () => void;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -11948,7 +12089,7 @@
           "kind": "type",
           "name": "BoardViewState",
           "runtime": false,
-          "signature": "type BoardViewState = Readonly<{\n  camera: BoardCamera;\n  /** The style the next shape this view adds gets, merged from every pick. */\n  nextStyle: BoardStyle;\n  /**\n   * Each style a pick would set, with the value its targets share, or `mixed`\n   * when they differ. With the select tool the targets are the selected shapes\n   * and the shape whose text is being edited; with a drawing tool, the next\n   * shape, which shows its next style or its kind's default. A style no\n   * target takes is absent, so the select tool with nothing to style shows\n   * none. The object stays the same until a target, the tool or the next\n   * style changes.\n   */\n  styles: Readonly<{ [K in keyof BoardStyle]?: ShownStyle<BoardStyle[K]>; }>;\n  /**\n   * The selected shapes of this view's board in stored order, each with its\n   * node as this view shows it, or none when the selection holds no shape of\n   * this board. The array stays the same until the selection or a listed shape\n   * changes.\n   */\n  selectedShapes: readonly BoardMemberEntry[];\n  /**\n   * Whether the board lands picture files from `upload`, a paste or a drop,\n   * which needs a view that can write, the upload plugin, and an image shape\n   * that holds both the upload draft and the image element.\n   */\n  takesPictureFiles: boolean;\n  tool: BoardTool;\n  /**\n   * Whether the note, text, shape, frame and arrow tools stay picked after\n   * they add a shape. Off when the view mounts, kept per view and never\n   * stored. The pen and eraser stay picked either way.\n   */\n  toolLocked: boolean;\n  /** Whether the view can write: false when it is read-only or a preview. */\n  writable: boolean;\n}>;",
+          "signature": "type BoardViewState = Readonly<{\n  camera: BoardCamera;\n  /** The style the next shape this view adds gets, merged from every pick. */\n  nextStyle: BoardStyle;\n  /**\n   * Each style a pick would set, with the value its targets share, or `mixed`\n   * when they differ. With the select tool the targets are the selected shapes\n   * and the shape whose text is being edited; with a drawing tool, the next\n   * shape, which shows its next style or its kind's default. A style no\n   * target takes is absent, so the select tool with nothing to style shows\n   * none. The object stays the same until a target, the tool or the next\n   * style changes.\n   */\n  styles: BoardShownStyles;\n  /**\n   * The selected shapes of this view's board in stored order, each with its\n   * node as this view shows it, or none when the selection holds no shape of\n   * this board. The array stays the same until the selection or a listed shape\n   * changes.\n   */\n  selectedShapes: readonly BoardMemberEntry[];\n  /**\n   * Whether the board lands picture files from `upload`, a paste or a drop,\n   * which needs a view that can write, the upload plugin, and an image shape\n   * that holds both the upload draft and the image element.\n   */\n  takesPictureFiles: boolean;\n  tool: BoardTool;\n  /**\n   * Whether the note, text, shape, frame and arrow tools stay picked after\n   * they add a shape. Off when the view mounts, kept per view and never\n   * stored. The pen and eraser stay picked either way.\n   */\n  toolLocked: boolean;\n  /** Whether the view can write: false when it is read-only, a preview, or locked. */\n  writable: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -18445,7 +18586,7 @@
           "kind": "type",
           "name": "DocxBlock",
           "runtime": false,
-          "signature": "type DocxBlock = DocxEncodedFragment | Readonly<{\n  /** Horizontal paragraph alignment override. */\n  align?: DocxBlockProps['align'];\n  /** Optional Word bookmark name wrapped around this paragraph. */\n  bookmark?: string;\n  /** Inline content of the paragraph. */\n  children: readonly DocxInline[];\n  /** Optional language identifier when `isCodeBlock` is true. */\n  codeLanguage?: string;\n  /** Left/start indentation in CSS pixels (`px`). */\n  indentPx?: number;\n  /** Mark this paragraph as part of a fenced code block. */\n  isCodeBlock?: boolean;\n  kind: 'paragraph';\n  /** Line-height multiplier override. */\n  lineHeight?: number;\n  /** Preserve leading, trailing, and repeated spaces on runs. */\n  preserveWhitespace?: boolean;\n  /** Word built-in paragraph style name. */\n  style?: 'Heading1' | 'Heading2' | 'Heading3' | 'Heading4' | 'Heading5' | 'Heading6' | 'Normal' | 'Quote';\n}> | Readonly<{\n  /** Callout shading color override. */\n  backgroundColor?: string;\n  /** Block content inside the callout body cell. */\n  children: readonly DocxBlock[];\n  /** Callout icon glyph (for example `'💡'`). */\n  icon: string;\n  kind: 'callout';\n}> | Readonly<{\n  /** Table border mode (`'default'` draws grid borders; `'none'` draws none). */\n  borders?: 'default' | 'none';\n  /** Column widths in CSS pixels (`px`). */\n  columnWidthsPx?: readonly number[];\n  kind: 'table';\n  /** Left table offset in CSS pixels (`px`). */\n  marginLeftPx?: number;\n  /** Table rows in document order. */\n  rows: readonly DocxTableRow[];\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Optional caption rendered below the image. */\n  caption?: readonly DocxInline[];\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'blockImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  kind: 'blockEquation';\n  /** LaTeX source expression rendered to a block OMML equation. */\n  latex: string;\n}> | Readonly<{\n  kind: 'horizontalRule';\n}> | Readonly<{\n  kind: 'pageBreak';\n}> | Readonly<{\n  /** Blocks inside the blockquote container. */\n  children: readonly DocxBlock[];\n  kind: 'blockquote';\n}> | Readonly<{\n  /** Grouped child blocks emitted sequentially. */\n  children: readonly DocxBlock[];\n  kind: 'group';\n}>;",
+          "signature": "type DocxBlock = DocxEncodedFragment | Readonly<{\n  /** Horizontal paragraph alignment override. */\n  align?: DocxBlockProps['align'];\n  /** Optional Word bookmark name wrapped around this paragraph. */\n  bookmark?: string;\n  /** Inline content of the paragraph. */\n  children: readonly DocxInline[];\n  /** Optional language identifier when `isCodeBlock` is true. */\n  codeLanguage?: string;\n  /** Left/start indentation in CSS pixels (`px`). */\n  indentPx?: number;\n  /** Mark this paragraph as part of a fenced code block. */\n  isCodeBlock?: boolean;\n  kind: 'paragraph';\n  /** Line-height multiplier override. */\n  lineHeight?: number;\n  /** Preserve leading, trailing, and repeated spaces on runs. */\n  preserveWhitespace?: boolean;\n  /** Word built-in paragraph style name. */\n  style?: 'Heading1' | 'Heading2' | 'Heading3' | 'Heading4' | 'Heading5' | 'Heading6' | 'Normal' | 'Quote';\n}> | Readonly<{\n  /** Callout shading color override. */\n  backgroundColor?: string;\n  /** Block content inside the callout body cell. */\n  children: readonly DocxBlock[];\n  /** Callout icon glyph (for example `'💡'`). */\n  icon: string;\n  kind: 'callout';\n}> | Readonly<{\n  /** Table border mode (`'default'` draws grid borders; `'none'` draws none). */\n  borders?: 'default' | 'none';\n  /** Column widths in CSS pixels (`px`). */\n  columnWidthsPx?: readonly number[];\n  kind: 'table';\n  /** Left table offset in CSS pixels (`px`). */\n  marginLeftPx?: number;\n  /** Table rows in document order. */\n  rows: readonly DocxTableRow[];\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Optional caption rendered below the image. */\n  caption?: readonly DocxInline[];\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'blockImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  kind: 'blockEquation';\n  /** LaTeX source expression rendered to a block OMML equation. */\n  latex: string;\n}> | Readonly<{\n  kind: 'horizontalRule';\n}> | Readonly<{\n  kind: 'pageBreak';\n}> | Readonly<{\n  /** Blocks inside the blockquote container. */\n  children: readonly DocxBlock[];\n  kind: 'blockquote';\n}> | Readonly<{\n  /** Grouped child blocks emitted sequentially. */\n  children: readonly DocxBlock[];\n  kind: 'group';\n}> | Readonly<{\n  /** Blocks inside the Word footnote body (`word/footnotes.xml`). */\n  children: readonly DocxBlock[];\n  kind: 'footnoteDefinition';\n  /** Footnote identifier referenced by `footnoteReference` inlines. */\n  ref: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -18470,6 +18611,20 @@
           "signature": "type DocxBorder = Readonly<{\n  /** Border color (CSS hex, rgb/rgba, hsl/hsla, or named color). */\n  color?: string;\n  /** Border width in points (`pt`). */\n  sizePt?: number;\n  /** Word border line style. */\n  style?: 'dashed' | 'dotted' | 'double' | 'none' | 'single';\n}>;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:DocxDecodeContext": {
+          "aliases": [],
+          "documentation": "Context passed to an element plugin's `formats.docx.decode` callback.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxDecodeContext",
+          "runtime": false,
+          "signature": "type DocxDecodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition, TKind extends DocxImportNodeKind = DocxImportNodeKind> = PluginFormatContext<D> & Readonly<{\n  /** Decode nested Word blocks into Plate descendants. */\n  decodeBlocks: (blocks: readonly DocxImportBlock[]) => Descendant[];\n  /** Decode nested Word inlines into Plate descendants. */\n  decodeInlines: (inlines: readonly DocxImportInline[]) => Descendant[];\n  /** Parsed Word IR node matched by `node`. */\n  node: Extract<DocxImportNode, {\n    kind: TKind;\n  }>;\n  /** Report an import diagnostic attributed to this node. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "D extends AnyBasePluginDefinition = AnyBasePluginDefinition",
+            "TKind extends DocxImportNodeKind = DocxImportNodeKind"
+          ]
         },
         "platejs/react:DocxEncodeContext": {
           "aliases": [],
@@ -18506,6 +18661,105 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:DocxImportBlock": {
+          "aliases": [],
+          "documentation": "Block node in the DOCX import intermediate representation.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportBlock",
+          "runtime": false,
+          "signature": "type DocxImportBlock = Readonly<{\n  children: readonly DocxImportInline[];\n  kind: 'paragraph';\n  props?: DocxImportBlockProps;\n}> | Readonly<{\n  children: readonly DocxImportInline[];\n  kind: 'heading';\n  level: 1 | 2 | 3 | 4 | 5 | 6;\n  props?: DocxImportBlockProps;\n}> | Readonly<{\n  children: readonly DocxImportBlock[];\n  kind: 'blockquote';\n  props?: DocxImportBlockProps;\n}> | Readonly<{\n  kind: 'horizontalRule';\n}> | Readonly<{\n  kind: 'table';\n  rows: readonly DocxImportTableRow[];\n}> | Readonly<{\n  kind: 'blockEquation';\n  latex: string;\n}> | Readonly<{\n  children: readonly DocxImportBlock[];\n  kind: 'footnoteDefinition';\n  ref: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportBlockProps": {
+          "aliases": [],
+          "documentation": "Block-level formatting and list properties read from WordprocessingML.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportBlockProps",
+          "runtime": false,
+          "signature": "type DocxImportBlockProps = Readonly<{\n  align?: DocxBlockProps['align'];\n  indentPx?: number;\n  lineHeight?: number;\n  list?: DocxImportListInfo;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportInline": {
+          "aliases": [],
+          "documentation": "Inline node in the DOCX import intermediate representation.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportInline",
+          "runtime": false,
+          "signature": "type DocxImportInline = Readonly<{\n  kind: 'text';\n  marks: DocxRunMarks;\n  text: string;\n}> | Readonly<{\n  children: readonly DocxImportInline[];\n  kind: 'link';\n  url: string;\n}> | Readonly<{\n  kind: 'inlineEquation';\n  latex: string;\n}> | Readonly<{\n  kind: 'footnoteReference';\n  ref: string;\n}> | Readonly<{\n  checked: boolean;\n  kind: 'checkbox';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportListInfo": {
+          "aliases": [],
+          "documentation": "List membership metadata extracted from a Word paragraph for DOCX import.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportListInfo",
+          "runtime": false,
+          "signature": "type DocxImportListInfo = Readonly<{\n  checked?: boolean;\n  indent: number;\n  listId: string;\n  listLevels?: Readonly<Record<string, DocxImportListLevel>>;\n  listRestart?: number;\n  listStyle?: string;\n  listType: 'bulleted' | 'numbered' | 'task';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportListLevel": {
+          "aliases": [],
+          "documentation": "List level rules extracted from `word/numbering.xml` for DOCX import.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportListLevel",
+          "runtime": false,
+          "signature": "type DocxImportListLevel = Readonly<{\n  label?: string;\n  restartAfter?: number;\n  start?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportNode": {
+          "aliases": [],
+          "documentation": "Any block or inline node in the DOCX import intermediate representation.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportNode",
+          "runtime": false,
+          "signature": "type DocxImportNode = DocxImportBlock | DocxImportInline;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportNodeKind": {
+          "aliases": [],
+          "documentation": "Discriminant tag of a DOCX import intermediate representation node.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportNodeKind",
+          "runtime": false,
+          "signature": "type DocxImportNodeKind = DocxImportNode['kind'];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportTableCell": {
+          "aliases": [],
+          "documentation": "Table cell in the DOCX import intermediate representation.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportTableCell",
+          "runtime": false,
+          "signature": "type DocxImportTableCell = Readonly<{\n  children: readonly DocxImportBlock[];\n  colSpan?: number;\n  header?: boolean;\n  rowSpan?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:DocxImportTableRow": {
+          "aliases": [],
+          "documentation": "Table row in the DOCX import intermediate representation.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxImportTableRow",
+          "runtime": false,
+          "signature": "type DocxImportTableRow = Readonly<{\n  cells: readonly DocxImportTableCell[];\n  header?: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:DocxInline": {
           "aliases": [],
           "documentation": "Inline node in the DOCX export intermediate representation.",
@@ -18513,9 +18767,23 @@
           "kind": "type",
           "name": "DocxInline",
           "runtime": false,
-          "signature": "type DocxInline = DocxEncodedFragment | Readonly<{\n  /** Inline text content. */\n  text: string;\n  kind: 'text';\n  /** Optional run formatting marks for this text run. */\n  marks?: DocxRunMarks;\n  /** Mark this run as placeholder text (styled by `styles.placeholder`). */\n  placeholder?: 'equation' | 'toc' | true;\n}> | Readonly<{\n  /** Encoded inline children inside the hyperlink. */\n  children: readonly DocxInline[];\n  kind: 'link';\n  /** Destination URL or `#bookmark` anchor. */\n  url: string;\n}> | Readonly<{\n  kind: 'inlineEquation';\n  /** LaTeX source expression rendered to OMML. */\n  latex: string;\n}> | Readonly<{\n  kind: 'lineBreak';\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'inlineImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  /** Inline children that inherit `marks`. */\n  children: readonly DocxInline[];\n  kind: 'inlineGroup';\n  /** Run marks merged onto descendant runs. */\n  marks?: DocxRunMarks;\n}>;",
+          "signature": "type DocxInline = DocxEncodedFragment | Readonly<{\n  /** Inline text content. */\n  text: string;\n  kind: 'text';\n  /** Optional run formatting marks for this text run. */\n  marks?: DocxRunMarks;\n  /** Mark this run as placeholder text (styled by `styles.placeholder`). */\n  placeholder?: 'equation' | 'toc' | true;\n}> | Readonly<{\n  /** Encoded inline children inside the hyperlink. */\n  children: readonly DocxInline[];\n  kind: 'link';\n  /** Destination URL or `#bookmark` anchor. */\n  url: string;\n}> | Readonly<{\n  kind: 'inlineEquation';\n  /** LaTeX source expression rendered to OMML. */\n  latex: string;\n}> | Readonly<{\n  kind: 'lineBreak';\n}> | Readonly<{\n  /** Accessible image description. */\n  alt?: string;\n  /** Rendered image height in CSS pixels (`px`). */\n  heightPx?: number;\n  kind: 'inlineImage';\n  /** Source image URL or data URL. */\n  url: string;\n  /** Rendered image width in CSS pixels (`px`). */\n  widthPx?: number;\n}> | Readonly<{\n  /** Inline children that inherit `marks`. */\n  children: readonly DocxInline[];\n  kind: 'inlineGroup';\n  /** Run marks merged onto descendant runs. */\n  marks?: DocxRunMarks;\n}> | Readonly<{\n  kind: 'footnoteReference';\n  /** Footnote reference identifier matching a `footnoteDefinition`. */\n  ref: string;\n}>;",
           "source": null,
           "typeParameters": []
+        },
+        "platejs/react:DocxMarkDecodeContext": {
+          "aliases": [],
+          "documentation": "Context passed to a mark plugin's `formats.docx.decode` callback.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxMarkDecodeContext",
+          "runtime": false,
+          "signature": "type DocxMarkDecodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition, TMark extends keyof DocxRunMarks = keyof DocxRunMarks> = PluginFormatContext<D> & Readonly<{\n  /** Full resolved run marks for the current Word run. */\n  marks: DocxRunMarks;\n  /** Report an import diagnostic attributed to this run mark. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n  /** Value of the matched mark key from `marks`. */\n  value: DocxRunMarks[TMark];\n}>;",
+          "source": null,
+          "typeParameters": [
+            "D extends AnyBasePluginDefinition = AnyBasePluginDefinition",
+            "TMark extends keyof DocxRunMarks = keyof DocxRunMarks"
+          ]
         },
         "platejs/react:DocxMarkEncodeContext": {
           "aliases": [],
@@ -18554,6 +18822,20 @@
           "source": null,
           "typeParameters": [
             "D extends AnyBasePluginDefinition"
+          ]
+        },
+        "platejs/react:DocxPropertyDecodeContext": {
+          "aliases": [],
+          "documentation": "Context passed to an element-property plugin's `formats.docx.decode` callback.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "DocxPropertyDecodeContext",
+          "runtime": false,
+          "signature": "type DocxPropertyDecodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition, TKey extends string = string> = PluginFormatContext<D> & Readonly<{\n  /** Property key being decoded. */\n  key: TKey;\n  /** Resolved block properties for the current Word block. */\n  props: DocxImportBlockProps;\n  /** Report an import diagnostic attributed to this block property. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "D extends AnyBasePluginDefinition = AnyBasePluginDefinition",
+            "TKey extends string = string"
           ]
         },
         "platejs/react:DocxPropertyEncodeContext": {

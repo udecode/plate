@@ -29,6 +29,7 @@ import {
 import {
   decideUrl,
   encodeUrlInput,
+  isScriptCapableUrl,
   isStoredUrl,
 } from '../../../internal/utils/urlPolicy';
 import { rangeHasVetoedMark } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
@@ -346,7 +347,10 @@ const exitLinkEnd = (tx: EditorTransactionSpecBuilder, type: string) => {
   return true;
 };
 
-const refusedLinkMessage = (format: 'HTML' | 'Markdown', url: string) =>
+const refusedLinkMessage = (
+  format: 'DOCX' | 'HTML' | 'Markdown',
+  url: string
+) =>
   `${format} link destination "${url}" is not a link this editor allows; its label was kept.`;
 
 const initialState: {
@@ -413,6 +417,40 @@ export const BaseLinkPlugin = definePlugin('link', {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ decodeInlines, node, pluginState, report }) => {
+          const children = decodeInlines(node.children);
+
+          if (!node.url) return children;
+          if (isScriptCapableUrl(node.url)) {
+            report({
+              action: 'unwrapped',
+              code: 'unsupported-content',
+              feature: 'link',
+              impact: 'lossless',
+              message: `DOCX removed an unsafe link destination (${node.url}).`,
+            });
+
+            return children;
+          }
+
+          const url = getLinkHref(node.url, {
+            allowedSchemes: pluginState.allowedSchemes,
+          });
+
+          if (url === undefined) {
+            report({
+              action: 'unwrapped',
+              code: 'property-dropped',
+              feature: 'href',
+              impact: 'lossy',
+              message: refusedLinkMessage('DOCX', node.url),
+            });
+
+            return children;
+          }
+
+          return { children, type, url };
+        },
         encode: ({ encodeInlines, node }) =>
           node.url
             ? {
@@ -424,6 +462,7 @@ export const BaseLinkPlugin = definePlugin('link', {
                 children: encodeInlines(),
                 kind: 'inlineGroup',
               },
+        node: 'link',
       },
       plainText: {
         encode: ({ children, node }) =>

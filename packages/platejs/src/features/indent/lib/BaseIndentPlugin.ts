@@ -422,6 +422,11 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ pluginState, props }) =>
+          props.list
+            ? (clampToIndentMax(props.list.indent, pluginState.indentMax) ??
+              undefined)
+            : undefined,
         encode: ({ pluginState, value }) => {
           if (!isPositiveSafeInteger(value)) return null;
           const offsetPx = unitToPx(

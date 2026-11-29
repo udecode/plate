@@ -182,6 +182,32 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
   targetPlugins: DEFAULT_LIST_TARGET_PLUGINS,
   formats: ({ defineFormats }) => [
     defineFormats({
+      docx: [
+        {
+          decode: ({ props }) => props.list?.listType,
+          property: 'listType',
+        },
+        {
+          decode: ({ props }) => props.list?.listStyle,
+          property: 'listStyle',
+        },
+        {
+          decode: ({ props }) => props.list?.listId,
+          property: 'listId',
+        },
+        {
+          decode: ({ props }) => props.list?.listRestart,
+          property: 'listRestart',
+        },
+        {
+          decode: ({ props }) => props.list?.listLevels,
+          property: 'listLevels',
+        },
+        {
+          decode: ({ props }) => props.list?.checked,
+          property: 'checked',
+        },
+      ],
       html: [
         {
           continuation: ({ block, properties, report }) => {

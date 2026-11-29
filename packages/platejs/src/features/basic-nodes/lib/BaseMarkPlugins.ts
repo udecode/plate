@@ -315,7 +315,9 @@ export const BaseBoldPlugin = definePlugin(PLUGINS.bold, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => (value ? true : undefined),
         encode: ({ value }) => (value ? { bold: true } : null),
+        mark: 'bold',
       },
       html: {
         decode: ({ element }) => decodeBold(element),
@@ -336,7 +338,9 @@ export const BaseCodePlugin = definePlugin(PLUGINS.code, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => (value ? true : undefined),
         encode: ({ value }) => (value ? { code: true } : null),
+        mark: 'code',
       },
       html: {
         decode: ({ element }) => {
@@ -370,7 +374,9 @@ export const BaseHighlightPlugin = definePlugin(PLUGINS.highlight, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => (value ? true : undefined),
         encode: ({ value }) => (value ? { highlight: true } : null),
+        mark: 'highlight',
       },
       html: {
         decode: () => true,
@@ -392,7 +398,9 @@ export const BaseItalicPlugin = definePlugin(PLUGINS.italic, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => (value ? true : undefined),
         encode: ({ value }) => (value ? { italic: true } : null),
+        mark: 'italic',
       },
       html: {
         decode: ({ element }) => decodeItalic(element),
@@ -413,7 +421,9 @@ export const BaseKbdPlugin = definePlugin(PLUGINS.kbd, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => (value ? true : undefined),
         encode: ({ value }) => (value ? { kbd: true } : null),
+        mark: 'kbd',
       },
       html: {
         decode: () => true,
@@ -435,8 +445,10 @@ export const BaseScriptPlugin = definePlugin(PLUGINS.script, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => value,
         encode: ({ value }) =>
           value === 'sub' || value === 'sup' ? { script: value } : null,
+        mark: 'script',
       },
       html: {
         decode: ({ element }) =>
@@ -473,7 +485,9 @@ export const BaseStrikethroughPlugin = definePlugin(PLUGINS.strikethrough, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => (value ? true : undefined),
         encode: ({ value }) => (value ? { strikethrough: true } : null),
+        mark: 'strikethrough',
       },
       html: {
         decode: ({ element }) =>
@@ -500,7 +514,9 @@ export const BaseUnderlinePlugin = definePlugin(PLUGINS.underline, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => (value ? true : undefined),
         encode: ({ value }) => (value ? { underline: true } : null),
+        mark: 'underline',
       },
       html: {
         decode: ({ element }) =>

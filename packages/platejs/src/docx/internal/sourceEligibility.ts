@@ -33,8 +33,7 @@ const VIOLATION_PHRASES: Readonly<
   'active-content': 'contains active content',
   'external-relationship': 'references an external resource',
   'field-instruction': 'contains an unrecognized field',
-  'main-document':
-    'does not declare word/document.xml as its only main document',
+  'main-document': 'does not declare a single main document',
   markup: 'contains unrecognized markup',
   part: 'is not a recognized passive part',
   'processing-instruction': 'contains an XML processing instruction',
@@ -611,17 +610,8 @@ export const findDocxSourceViolations = (
         );
         continue;
       }
-      // Import reads word/document.xml, so exact bytes must present the same part.
       if (relationship.type === OFFICE_DOCUMENT) {
         mainDocuments += 1;
-        if (target !== 'word/document.xml') {
-          violations.push(
-            violation(relationshipsPart, {
-              detail: target,
-              feature: 'main-document',
-            })
-          );
-        }
       }
       const raster = RASTER_SIGNATURES.get(contentType);
 

@@ -55,6 +55,11 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ decodeInlines, node }) => ({
+          children: decodeInlines(node.children),
+          level: node.level,
+          type,
+        }),
         encode: ({ encodeInlines, key, node }) => {
           const bookmark = key();
 
@@ -65,6 +70,7 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
             style: `Heading${node.level}`,
           };
         },
+        node: 'heading',
       },
       html: {
         decode: ({ element, registry }) =>

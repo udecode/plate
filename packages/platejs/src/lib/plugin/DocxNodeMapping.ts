@@ -125,6 +125,11 @@ export type DocxInline =
       kind: 'inlineGroup';
       /** Run marks merged onto descendant runs. */
       marks?: DocxRunMarks;
+    }>
+  | Readonly<{
+      kind: 'footnoteReference';
+      /** Footnote reference identifier matching a `footnoteDefinition`. */
+      ref: string;
     }>;
 
 /** Table cell in the DOCX export intermediate representation. */
@@ -249,7 +254,164 @@ export type DocxBlock =
       /** Grouped child blocks emitted sequentially. */
       children: readonly DocxBlock[];
       kind: 'group';
+    }>
+  | Readonly<{
+      /** Blocks inside the Word footnote body (`word/footnotes.xml`). */
+      children: readonly DocxBlock[];
+      kind: 'footnoteDefinition';
+      /** Footnote identifier referenced by `footnoteReference` inlines. */
+      ref: string;
     }>;
+
+/** List level rules extracted from `word/numbering.xml` for DOCX import. */
+export type DocxImportListLevel = Readonly<{
+  label?: string;
+  restartAfter?: number;
+  start?: number;
+}>;
+
+/** List membership metadata extracted from a Word paragraph for DOCX import. */
+export type DocxImportListInfo = Readonly<{
+  checked?: boolean;
+  indent: number;
+  listId: string;
+  listLevels?: Readonly<Record<string, DocxImportListLevel>>;
+  listRestart?: number;
+  listStyle?: string;
+  listType: 'bulleted' | 'numbered' | 'task';
+}>;
+
+/** Block-level formatting and list properties read from WordprocessingML. */
+export type DocxImportBlockProps = Readonly<{
+  align?: DocxBlockProps['align'];
+  indentPx?: number;
+  lineHeight?: number;
+  list?: DocxImportListInfo;
+}>;
+
+/** Table cell in the DOCX import intermediate representation. */
+export type DocxImportTableCell = Readonly<{
+  children: readonly DocxImportBlock[];
+  colSpan?: number;
+  header?: boolean;
+  rowSpan?: number;
+}>;
+
+/** Table row in the DOCX import intermediate representation. */
+export type DocxImportTableRow = Readonly<{
+  cells: readonly DocxImportTableCell[];
+  header?: boolean;
+}>;
+
+/** Inline node in the DOCX import intermediate representation. */
+export type DocxImportInline =
+  | Readonly<{
+      kind: 'text';
+      marks: DocxRunMarks;
+      text: string;
+    }>
+  | Readonly<{
+      children: readonly DocxImportInline[];
+      kind: 'link';
+      url: string;
+    }>
+  | Readonly<{
+      kind: 'inlineEquation';
+      latex: string;
+    }>
+  | Readonly<{
+      kind: 'footnoteReference';
+      ref: string;
+    }>
+  | Readonly<{
+      checked: boolean;
+      kind: 'checkbox';
+    }>;
+
+/** Block node in the DOCX import intermediate representation. */
+export type DocxImportBlock =
+  | Readonly<{
+      children: readonly DocxImportInline[];
+      kind: 'paragraph';
+      props?: DocxImportBlockProps;
+    }>
+  | Readonly<{
+      children: readonly DocxImportInline[];
+      kind: 'heading';
+      level: 1 | 2 | 3 | 4 | 5 | 6;
+      props?: DocxImportBlockProps;
+    }>
+  | Readonly<{
+      children: readonly DocxImportBlock[];
+      kind: 'blockquote';
+      props?: DocxImportBlockProps;
+    }>
+  | Readonly<{
+      kind: 'horizontalRule';
+    }>
+  | Readonly<{
+      kind: 'table';
+      rows: readonly DocxImportTableRow[];
+    }>
+  | Readonly<{
+      kind: 'blockEquation';
+      latex: string;
+    }>
+  | Readonly<{
+      children: readonly DocxImportBlock[];
+      kind: 'footnoteDefinition';
+      ref: string;
+    }>;
+
+/** Any block or inline node in the DOCX import intermediate representation. */
+export type DocxImportNode = DocxImportBlock | DocxImportInline;
+
+/** Discriminant tag of a DOCX import intermediate representation node. */
+export type DocxImportNodeKind = DocxImportNode['kind'];
+
+/** Context passed to an element plugin's `formats.docx.decode` callback. */
+export type DocxDecodeContext<
+  D extends AnyBasePluginDefinition = AnyBasePluginDefinition,
+  TKind extends DocxImportNodeKind = DocxImportNodeKind,
+> = PluginFormatContext<D> &
+  Readonly<{
+    /** Decode nested Word blocks into Plate descendants. */
+    decodeBlocks: (blocks: readonly DocxImportBlock[]) => Descendant[];
+    /** Decode nested Word inlines into Plate descendants. */
+    decodeInlines: (inlines: readonly DocxImportInline[]) => Descendant[];
+    /** Parsed Word IR node matched by `node`. */
+    node: Extract<DocxImportNode, { kind: TKind }>;
+    /** Report an import diagnostic attributed to this node. */
+    report: (diagnostic: DocxFormatDiagnosticInput) => void;
+  }>;
+
+/** Context passed to a mark plugin's `formats.docx.decode` callback. */
+export type DocxMarkDecodeContext<
+  D extends AnyBasePluginDefinition = AnyBasePluginDefinition,
+  TMark extends keyof DocxRunMarks = keyof DocxRunMarks,
+> = PluginFormatContext<D> &
+  Readonly<{
+    /** Full resolved run marks for the current Word run. */
+    marks: DocxRunMarks;
+    /** Report an import diagnostic attributed to this run mark. */
+    report: (diagnostic: DocxFormatDiagnosticInput) => void;
+    /** Value of the matched mark key from `marks`. */
+    value: DocxRunMarks[TMark];
+  }>;
+
+/** Context passed to an element-property plugin's `formats.docx.decode` callback. */
+export type DocxPropertyDecodeContext<
+  D extends AnyBasePluginDefinition = AnyBasePluginDefinition,
+  TKey extends string = string,
+> = PluginFormatContext<D> &
+  Readonly<{
+    /** Property key being decoded. */
+    key: TKey;
+    /** Resolved block properties for the current Word block. */
+    props: DocxImportBlockProps;
+    /** Report an import diagnostic attributed to this block property. */
+    report: (diagnostic: DocxFormatDiagnosticInput) => void;
+  }>;
 
 /** Diagnostic payload a `formats.docx` encoder may emit for the current node. */
 export type DocxFormatDiagnosticInput = Readonly<{
@@ -343,6 +505,21 @@ type DocxElementEncodeResult =
   | readonly DocxInline[]
   | null;
 
+type DocxElementDecodeResult =
+  | Descendant
+  | readonly Descendant[]
+  | null
+  | undefined;
+
+type DocxElementDecodeClause<D extends AnyBasePluginDefinition> = {
+  [K in DocxImportNodeKind]: Readonly<{
+    /** Decode a matched Word IR node into Plate node(s), or `undefined` to fall back. */
+    decode: (context: DocxDecodeContext<D, K>) => DocxElementDecodeResult;
+    /** Word IR node kind matched by `decode`. */
+    node: K;
+  }>;
+}[DocxImportNodeKind];
+
 type DocxElementNodeMapping<D extends AnyBasePluginDefinition> =
   | Readonly<{
       /**
@@ -356,13 +533,32 @@ type DocxElementNodeMapping<D extends AnyBasePluginDefinition> =
       /** The text Word export writes in place of `node`. */
       text: (context: Readonly<{ node: PluginFormatNode<D> }>) => string;
     }>
-  | Readonly<{
+  | (Readonly<{
       dropped?: never;
       /** Encode `node` into DOCX intermediate representation nodes, or `null` to omit. */
       encode: (context: DocxEncodeContext<D>) => DocxElementEncodeResult;
       property?: never;
       text?: never;
-    }>;
+    }> &
+      (DocxElementDecodeClause<D> | Readonly<{ decode?: never; node?: never }>))
+  | (Readonly<{
+      dropped?: never;
+      encode?: never;
+      property?: never;
+      text?: never;
+    }> &
+      DocxElementDecodeClause<D>);
+
+type DocxMarkDecodeClause<D extends AnyBasePluginDefinition> = {
+  [K in keyof DocxRunMarks]: Readonly<{
+    /** Decode a resolved Word run mark into this plugin's text property value. */
+    decode: (
+      context: DocxMarkDecodeContext<D, K>
+    ) => PluginFormatTextValue<D> | undefined;
+    /** Word run mark key claimed by `decode`. */
+    mark: K;
+  }>;
+}[keyof DocxRunMarks];
 
 type DocxMarkNodeMapping<D extends AnyBasePluginDefinition> =
   | Readonly<{
@@ -372,13 +568,26 @@ type DocxMarkNodeMapping<D extends AnyBasePluginDefinition> =
       property?: never;
       text?: never;
     }>
-  | Readonly<{
+  | (Readonly<{
       dropped?: never;
       /** Encode this text mark's value into Word run marks, or `null` to skip. */
       encode: (context: DocxMarkEncodeContext<D>) => DocxRunMarks | null;
       property?: never;
       text?: never;
-    }>;
+    }> &
+      (DocxMarkDecodeClause<D> | Readonly<{ decode?: never; mark?: never }>))
+  | (Readonly<{
+      dropped?: never;
+      encode?: never;
+      property?: never;
+      text?: never;
+    }> &
+      DocxMarkDecodeClause<D>);
+
+type DocxPropertyDecodeCallback<
+  D extends AnyBasePluginDefinition,
+  TKey extends string,
+> = (context: DocxPropertyDecodeContext<D, TKey>) => unknown;
 
 type DocxPropertyNodeMapping<
   D extends AnyBasePluginDefinition,
@@ -395,12 +604,23 @@ type DocxPropertyNodeMapping<
           text?: never;
         }>
       | Readonly<{
+          /** Decode this element property from resolved Word block properties. */
+          decode?: DocxPropertyDecodeCallback<D, TKey>;
           dropped?: never;
           /** Encode this element property into Word paragraph properties, or `null` to skip. */
           encode: (
             context: DocxPropertyEncodeContext<D, TKey>
           ) => DocxBlockProps | null;
           /** Optional element property key to encode (defaults to the plugin's primary property key). */
+          property?: TKey;
+          text?: never;
+        }>
+      | Readonly<{
+          /** Decode this element property from resolved Word block properties. */
+          decode: DocxPropertyDecodeCallback<D, TKey>;
+          dropped?: never;
+          encode?: never;
+          /** Optional element property key to decode (defaults to the plugin's primary property key). */
           property?: TKey;
           text?: never;
         }>
@@ -414,12 +634,23 @@ type DocxPropertyNodeMapping<
           text?: never;
         }>
       | Readonly<{
+          /** Decode this element property from resolved Word block properties. */
+          decode?: DocxPropertyDecodeCallback<D, TKey>;
           dropped?: never;
           /** Encode this element property into Word paragraph properties, or `null` to skip. */
           encode: (
             context: DocxPropertyEncodeContext<D, TKey>
           ) => DocxBlockProps | null;
           /** Element property key to encode when the plugin owns multiple properties without a primary key. */
+          property: TKey;
+          text?: never;
+        }>
+      | Readonly<{
+          /** Decode this element property from resolved Word block properties. */
+          decode: DocxPropertyDecodeCallback<D, TKey>;
+          dropped?: never;
+          encode?: never;
+          /** Element property key to decode when the plugin owns multiple properties without a primary key. */
           property: TKey;
           text?: never;
         }>;

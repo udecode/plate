@@ -948,6 +948,30 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ decodeBlocks, node, registry }) => {
+          const rowType = registry.type(BaseTableRowPlugin);
+          const cellType = registry.type(BaseTableCellPlugin);
+
+          if (!rowType || !cellType || node.rows.length === 0) return undefined;
+
+          return {
+            children: node.rows.map((row) => ({
+              children: row.cells.map((cell) => ({
+                ...(cell.colSpan && cell.colSpan > 1
+                  ? { colSpan: cell.colSpan }
+                  : {}),
+                ...(cell.header ? { header: true } : {}),
+                ...(cell.rowSpan && cell.rowSpan > 1
+                  ? { rowSpan: cell.rowSpan }
+                  : {}),
+                children: decodeBlocks(cell.children),
+                type: cellType,
+              })),
+              type: rowType,
+            })),
+            type,
+          };
+        },
         encode: ({ encodeBlocks, node, schema: formatSchema }) => {
           const rows: DocxTableRow[] = [];
 
@@ -1035,6 +1059,7 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
             rows,
           };
         },
+        node: 'table',
       },
       plainText: {
         encode: ({ node }) =>

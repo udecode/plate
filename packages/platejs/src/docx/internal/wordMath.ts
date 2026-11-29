@@ -1,13 +1,34 @@
 import { type Descendant, TextApi } from '../../core';
-import { parseDocxXml } from './domParser';
 import type { DocxDiagnostic } from './types';
 import { WORD_MATH_ACCENTS, WORD_MATH_VARIANTS } from './wordMathVocabulary';
+import {
+  parseXmlTree,
+  xmlAppendChild,
+  xmlChildElements,
+  xmlCloneElement,
+  xmlCreateElement,
+  xmlElements,
+  xmlFindChild,
+  xmlGetAttribute,
+  xmlRemoveNode,
+  xmlReplaceNode,
+  xmlTextContent,
+  type XmlElement,
+} from './xmlTree';
 
 const MATH_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/math';
+const STRICT_MATH_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/math';
 const WORD_NAMESPACE =
   'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const STRICT_WORD_NAMESPACE =
+  'http://purl.oclc.org/ooxml/wordprocessingml/main';
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
+
+const isMathNamespace = (uri: string) =>
+  uri === MATH_NAMESPACE || uri === STRICT_MATH_NAMESPACE;
+const isWordNamespace = (uri: string) =>
+  uri === WORD_NAMESPACE || uri === STRICT_WORD_NAMESPACE;
 
 export type EquationMarkers = Readonly<{
   block: string;
@@ -399,41 +420,338 @@ const verbatimTex = (math: Element) => {
 const mathTex = (math: Element, onUnknown: (name: string) => void) =>
   verbatimTex(math) ?? toTex(math, onUnknown);
 
+const isXmlMath = (element: XmlElement, name: string) =>
+  isMathNamespace(element.uri) && element.local === name;
+
+const isXmlWord = (element: XmlElement, name: string) =>
+  isWordNamespace(element.uri) && element.local === name;
+
+const xmlChildMath = (element: XmlElement, name: string) =>
+  xmlChildElements(element).find((child) => isXmlMath(child, name));
+
+const xmlMathValue = (element: XmlElement | undefined) => {
+  if (!element) return undefined;
+
+  return (
+    xmlGetAttribute(element, 'val', MATH_NAMESPACE) ??
+    xmlGetAttribute(element, 'val', STRICT_MATH_NAMESPACE) ??
+    xmlGetAttribute(element, 'val')
+  );
+};
+
+const xmlPropertyValue = (element: XmlElement, property: string) => {
+  const properties = xmlChildMath(element, `${element.local}Pr`);
+
+  return xmlMathValue(properties && xmlChildMath(properties, property));
+};
+
+const xmlRunText = (element: XmlElement) =>
+  xmlElements(element)
+    .filter((child) => child.local === 't')
+    .map((text) => xmlTextContent(text))
+    .join('');
+
+const xmlLargeOperator = (element: XmlElement | undefined) => {
+  const base = element && xmlChildMath(element, 'e');
+  const [only] = base ? xmlChildElements(base) : [];
+
+  return only && isXmlMath(only, 'r') && LARGE_OPERATORS.has(xmlRunText(only))
+    ? xmlRunText(only)
+    : null;
+};
+
+const xmlRunTex = (run: XmlElement, text: string, inFunctionName: boolean) => {
+  const properties = xmlChildMath(run, 'rPr');
+
+  if (properties && xmlChildMath(properties, 'nor')) {
+    return `\\text{${escape(text, TEXT_ESCAPES)}}`;
+  }
+  const scr = xmlMathValue(properties && xmlChildMath(properties, 'scr'));
+  const sty = xmlMathValue(properties && xmlChildMath(properties, 'sty'));
+
+  if ((sty === 'p' || inFunctionName) && FUNCTIONS.has(text)) {
+    return `\\${text} `;
+  }
+  const plain =
+    sty === 'p' ? !/\p{L}/u.test(text) : sty === 'i' && /^\p{L}$/u.test(text);
+  const variant =
+    scr || (sty && !plain)
+      ? (WORD_MATH_VARIANTS.find(
+          (entry) => (entry.scr ?? null) === (scr ?? null) && entry.sty === sty
+        ) ?? WORD_MATH_VARIANTS.find((entry) => scr && entry.scr === scr))
+      : undefined;
+
+  return variant
+    ? `${variant.tex}{${escape(text, MATH_ESCAPES)}}`
+    : escape(text, MATH_ESCAPES);
+};
+
+const xmlToTex = (
+  element: XmlElement,
+  onUnknown: (name: string) => void,
+  inFunctionName = false
+): string => {
+  const join = (node: XmlElement, functionName = inFunctionName) =>
+    xmlChildElements(node)
+      .map((child) => xmlToTex(child, onUnknown, functionName))
+      .join('');
+  const part = (name: string) => {
+    const child = xmlChildMath(element, name);
+
+    return child ? xmlToTex(child, onUnknown, inFunctionName) : '';
+  };
+
+  if (!isMathNamespace(element.uri)) {
+    return isXmlWord(element, 'r')
+      ? escape(xmlRunText(element), MATH_ESCAPES)
+      : '';
+  }
+  if (element.local.endsWith('Pr')) return '';
+  switch (element.local) {
+    case 'oMathPara':
+    case 'oMath':
+    case 'e':
+    case 'num':
+    case 'den':
+    case 'sub':
+    case 'sup':
+    case 'deg':
+    case 'lim':
+    case 'box': {
+      return join(element);
+    }
+    case 'fName': {
+      return join(element, true);
+    }
+    case 'r': {
+      return xmlRunTex(element, xmlRunText(element), inFunctionName);
+    }
+    case 'eqArr': {
+      let aligned = false;
+      const rows = xmlChildElements(element)
+        .filter((row) => isXmlMath(row, 'e'))
+        .map((row) =>
+          xmlChildElements(row)
+            .map((child) => {
+              const text = isXmlMath(child, 'r') ? xmlRunText(child) : '';
+
+              if (!text.includes('&')) {
+                return xmlToTex(child, onUnknown, inFunctionName);
+              }
+              aligned = true;
+
+              return text
+                .split('&')
+                .map(
+                  (piece) => piece && xmlRunTex(child, piece, inFunctionName)
+                )
+                .join('&');
+            })
+            .join('')
+        );
+      const environment = aligned ? 'aligned' : 'gathered';
+
+      return `\\begin{${environment}} ${rows.join(' \\\\ ')} \\end{${environment}}`;
+    }
+    case 'm': {
+      const rows = xmlChildElements(element)
+        .filter((row) => isXmlMath(row, 'mr'))
+        .map((row) =>
+          xmlChildElements(row)
+            .filter((cell) => isXmlMath(cell, 'e'))
+            .map((cell) => join(cell))
+            .join(' & ')
+        );
+
+      return `\\begin{matrix} ${rows.join(' \\\\ ')} \\end{matrix}`;
+    }
+    case 'sPre': {
+      return `{}_{${part('sub')}}^{${part('sup')}}{${part('e')}}`;
+    }
+    case 'f': {
+      const type = xmlPropertyValue(element, 'type');
+      const parts = `{${part('num')}}{${part('den')}}`;
+
+      if (type === 'noBar') return `\\genfrac{}{}{0pt}{}${parts}`;
+      if (type === 'lin') return `${part('num')}/${part('den')}`;
+
+      return `\\frac${parts}`;
+    }
+    case 'sSup': {
+      return `{${part('e')}}^{${part('sup')}}`;
+    }
+    case 'sSub': {
+      return `{${part('e')}}_{${part('sub')}}`;
+    }
+    case 'sSubSup': {
+      return `{${part('e')}}_{${part('sub')}}^{${part('sup')}}`;
+    }
+    case 'rad': {
+      const degree = part('deg');
+
+      return xmlPropertyValue(element, 'degHide') === '1' || !degree
+        ? `\\sqrt{${part('e')}}`
+        : `\\sqrt[${degree}]{${part('e')}}`;
+    }
+    case 'nary': {
+      const operator = xmlPropertyValue(element, 'chr') ?? '∫';
+      const sub =
+        xmlPropertyValue(element, 'subHide') === '1' ? '' : part('sub');
+      const sup =
+        xmlPropertyValue(element, 'supHide') === '1' ? '' : part('sup');
+
+      return `${operator}${sub ? `_{${sub}}` : ''}${sup ? `^{${sup}}` : ''}{${part('e')}}`;
+    }
+    case 'd': {
+      const openChar = xmlPropertyValue(element, 'begChr') ?? '(';
+      const closeChar = xmlPropertyValue(element, 'endChr') ?? ')';
+      const [open, close] = [openChar, closeChar].map(delimiter);
+      const separator = escape(
+        xmlPropertyValue(element, 'sepChr') ?? '|',
+        MATH_ESCAPES
+      );
+      const items = xmlChildElements(element)
+        .filter((child) => isXmlMath(child, 'e'))
+        .map((child) => join(child));
+
+      if (open === undefined || close === undefined) {
+        onUnknown('d');
+
+        return `${escape(openChar, MATH_ESCAPES)}${items.join(separator)}${escape(closeChar, MATH_ESCAPES)}`;
+      }
+
+      return `\\left${open}${items.join(` ${separator} `)}\\right${close}`;
+    }
+    case 'acc': {
+      const char = xmlPropertyValue(element, 'chr') ?? '\u0302';
+      const accent = WORD_MATH_ACCENTS.find(
+        (entry) => entry.combining === char
+      );
+
+      if (!accent) onUnknown('acc');
+
+      return accent ? `${accent.tex}{${part('e')}}` : part('e');
+    }
+    case 'bar': {
+      return xmlPropertyValue(element, 'pos') === 'bot'
+        ? `\\underline{${part('e')}}`
+        : `\\overline{${part('e')}}`;
+    }
+    case 'limLow': {
+      const operator = xmlLargeOperator(element);
+
+      return operator
+        ? `${operator}_{${part('lim')}}`
+        : `\\underset{${part('lim')}}{${part('e')}}`;
+    }
+    case 'limUpp': {
+      const base = xmlChildMath(element, 'e');
+      const [lower] = base ? xmlChildElements(base) : [];
+      const operator =
+        lower && isXmlMath(lower, 'limLow')
+          ? xmlLargeOperator(lower)
+          : xmlLargeOperator(element);
+
+      if (operator && lower && isXmlMath(lower, 'limLow')) {
+        return `${operator}_{${xmlToTex(xmlChildMath(lower, 'lim') ?? lower, onUnknown)}}^{${part('lim')}}`;
+      }
+
+      return operator
+        ? `${operator}^{${part('lim')}}`
+        : `\\overset{${part('lim')}}{${part('e')}}`;
+    }
+    case 'func': {
+      return `${part('fName')}${part('e')}`;
+    }
+    case 'borderBox': {
+      return `\\boxed{${part('e')}}`;
+    }
+    default: {
+      onUnknown(element.local);
+
+      return escape(xmlRunText(element), MATH_ESCAPES);
+    }
+  }
+};
+
+const xmlVerbatimTex = (math: XmlElement) => {
+  const nodes = xmlElements(math).filter((node) => isMathNamespace(node.uri));
+  const runs = nodes.filter((node) => node.local === 'r');
+  const structured = nodes.some(
+    (node) => !['oMath', 'r', 'rPr', 'nor', 't', 'ctrlPr'].includes(node.local)
+  );
+
+  return runs.length > 0 &&
+    !structured &&
+    runs.every((run) => {
+      const properties = xmlChildMath(run, 'rPr');
+
+      return properties && xmlChildMath(properties, 'nor');
+    })
+    ? runs.map(xmlRunText).join('')
+    : null;
+};
+
+/**
+ * Flatten tracked revisions inside a cloned OMML `XmlElement` tree and convert
+ * the equation to TeX without requiring `DOMParser`.
+ */
+export const ommlElementToTex = (
+  element: XmlElement,
+  onUnknown: (name: string) => void
+): Readonly<{ flattenedRevisions: number; tex: string }> => {
+  const clone = xmlCloneElement(element);
+  let flattenedRevisions = 0;
+
+  for (const node of xmlElements(clone)) {
+    if (!isWordNamespace(node.uri) || !node.parent) continue;
+    if (['del', 'moveFrom', 'rPrChange'].includes(node.local)) {
+      xmlRemoveNode(node);
+      flattenedRevisions += 1;
+    } else if (['ins', 'moveTo'].includes(node.local)) {
+      xmlReplaceNode(node, ...node.children);
+      flattenedRevisions += 1;
+    }
+  }
+
+  return {
+    flattenedRevisions,
+    tex: xmlVerbatimTex(clone) ?? xmlToTex(clone, onUnknown),
+  };
+};
+
 export const parseClipboardEquation = (markup: string) => {
-  let root: Element;
+  let root: XmlElement;
 
   try {
-    root = parseDocxXml(
+    ({ root } = parseXmlTree(
       `<root xmlns:m="${MATH_NAMESPACE}" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word">${markup.replaceAll('&nbsp;', '&#160;')}</root>`
-    ).documentElement;
+    ));
   } catch {
     return null;
   }
-  const math = elements(root).find(
-    (element) => isMath(element, 'oMathPara') || isMath(element, 'oMath')
+  const math = xmlChildElements(root).find(
+    (element) => isXmlMath(element, 'oMathPara') || isXmlMath(element, 'oMath')
   );
 
   if (!math) return null;
-  // Word styles each run with HTML around it and writes run text without m:t.
-  for (const node of descendants(math).reverse()) {
-    if (node.namespaceURI !== MATH_NAMESPACE) {
-      node.replaceWith(...node.childNodes);
+  for (const node of xmlElements(math).slice(1).reverse()) {
+    if (!isMathNamespace(node.uri)) {
+      xmlReplaceNode(node, ...node.children);
     }
   }
-  for (const run of descendants(math)) {
-    if (!isMath(run, 'r') || childNamed(run, 't')) continue;
-    const text = root.ownerDocument.createElementNS(MATH_NAMESPACE, 'm:t');
+  for (const run of xmlElements(math)) {
+    if (!isXmlMath(run, 'r') || xmlFindChild(run, 't')) continue;
+    const text = xmlCreateElement('m:t', MATH_NAMESPACE);
 
-    text.append(
-      ...Array.from(run.childNodes).filter(
-        (node) => node.nodeType === node.TEXT_NODE
-      )
-    );
-    run.append(text);
+    for (const child of [...run.children]) {
+      if (child.kind === 'text') xmlAppendChild(text, child);
+    }
+    xmlAppendChild(run, text);
   }
-  const tex = mathTex(math, () => {});
+  const tex = xmlVerbatimTex(math) ?? xmlToTex(math, () => {});
 
-  return tex.trim() ? { block: math.localName === 'oMathPara', tex } : null;
+  return tex.trim() ? { block: math.local === 'oMathPara', tex } : null;
 };
 
 const flattenRevisions = (math: Element) => {

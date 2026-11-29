@@ -236,10 +236,12 @@ export const BaseFontBackgroundColorPlugin = definePlugin(
     formats: ({ defineFormats }) =>
       defineFormats({
         docx: {
+          decode: ({ value }) => value,
           encode: ({ value }) =>
             typeof value === 'string' && value.trim().length > 0
               ? { backgroundColor: value }
               : null,
+          mark: 'backgroundColor',
         },
         html: {
           prepareDocument: markDocsPaste,
@@ -266,10 +268,12 @@ export const BaseFontColorPlugin = definePlugin(PLUGINS.color, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ value }) => value,
         encode: ({ value }) =>
           typeof value === 'string' && value.trim().length > 0
             ? { color: value }
             : null,
+        mark: 'color',
       },
       html: {
         prepareDocument: markDocsPaste,
@@ -412,6 +416,8 @@ export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ props }) =>
+          props.align && isAlignment(props.align) ? props.align : undefined,
         encode: ({ value }) => (isAlignment(value) ? { align: value } : null),
       },
       html: {

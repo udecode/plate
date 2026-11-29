@@ -8,6 +8,7 @@ import JSZip from 'jszip';
 import { SaxesParser } from 'saxes';
 
 import { throwIfDocxAborted } from './abort';
+import { readRelationships } from './packageParts';
 import { CONTENT_REVISIONS } from './reviewPart';
 import {
   createDocxMarkupInspector,
@@ -109,6 +110,14 @@ export type DocxXmlInventoryEntry = DocxXmlDisposition &
 
 const WORD_NAMESPACE =
   'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const STRICT_WORD_NAMESPACE =
+  'http://purl.oclc.org/ooxml/wordprocessingml/main';
+const OFFICE_DOCUMENT_RELATIONSHIPS = new Set([
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument',
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument',
+]);
+const isWordNamespace = (uri: string) =>
+  uri === WORD_NAMESPACE || uri === STRICT_WORD_NAMESPACE;
 const MAIN_DOCUMENT_DISPOSITIONS = new Map<string, DocxXmlDisposition>([
   [
     'altChunk',
@@ -206,7 +215,10 @@ const isFrame = (
   frame: DocxXmlFrame | undefined,
   uri: string,
   local: string
-): frame is DocxXmlFrame => frame?.uri === uri && frame.local === local;
+): frame is DocxXmlFrame =>
+  frame !== undefined &&
+  frame.local === local &&
+  (uri === WORD_NAMESPACE ? isWordNamespace(frame.uri) : frame.uri === uri);
 
 const isMammothVml = (frame: DocxXmlFrame) =>
   frame.uri === VML_NAMESPACE && MAMMOTH_VML_ELEMENTS.has(frame.local);
@@ -228,7 +240,7 @@ const textBoxDisposition = (frames: readonly DocxXmlFrame[]) => {
       index > host
         ? isMammothVml(frame)
         : isMammothVml(frame) ||
-          (frame.uri === WORD_NAMESPACE &&
+          (isWordNamespace(frame.uri) &&
             MAMMOTH_WORD_CONTAINERS.has(frame.local)) ||
           isFrame(frame, MARKUP_COMPATIBILITY_NAMESPACE, 'AlternateContent') ||
           isFrame(frame, MARKUP_COMPATIBILITY_NAMESPACE, 'Fallback')
@@ -266,9 +278,32 @@ const recordTextBox = (
   });
 };
 
+const resolveMainDocumentPart = (
+  entries: ReadonlyMap<string, Uint8Array>
+): string => {
+  try {
+    const rootRelationships = readRelationships(entries, '');
+    const main = rootRelationships.find(
+      (rel) =>
+        !rel.external &&
+        rel.targetPart &&
+        OFFICE_DOCUMENT_RELATIONSHIPS.has(rel.type)
+    );
+
+    if (main?.targetPart && entries.has(main.targetPart)) {
+      return main.targetPart;
+    }
+  } catch {
+    // Malformed _rels/.rels is reported when inspectXml validates all XML entries.
+  }
+
+  return 'word/document.xml';
+};
+
 const inspectXml = (
   source: Uint8Array,
   name: string,
+  mainDocumentPart: string,
   limits: DocxImportLimits,
   counters: { relationships: number; xmlNodes: number },
   inventory: DocxXmlInventoryEntry[],
@@ -309,9 +344,9 @@ const inspectXml = (
       0,
       text.lastIndexOf('<', Math.max(0, parser.position - 1))
     );
-    const mainDocument = name === 'word/document.xml';
+    const mainDocument = name === mainDocumentPart;
     const disposition =
-      mainDocument && tag.uri === WORD_NAMESPACE
+      mainDocument && isWordNamespace(tag.uri)
         ? tag.local === 'txbxContent'
           ? textBoxDisposition(frames)
           : MAIN_DOCUMENT_DISPOSITIONS.get(tag.local)
@@ -395,6 +430,8 @@ const inspectXml = (
 
 export type BoundedDocxPackage = Readonly<{
   entries: ReadonlyMap<string, Uint8Array>;
+  /** Package-relative path of the main document resolved from `_rels/.rels`. */
+  mainDocumentPart: string;
   source: Blob;
   xmlInventory: readonly DocxXmlInventoryEntry[];
   xmlRoots: ReadonlyMap<string, DocxSourceLocation>;
@@ -532,10 +569,17 @@ export const readBoundedDocxPackage = async (
           actualExpandedBytes
         );
       }
-      if (isXmlPart(entry.filename)) {
+      entries.set(entry.filename, value);
+    }
+
+    const mainDocumentPart = resolveMainDocumentPart(entries);
+
+    for (const [name, value] of entries) {
+      if (isXmlPart(name)) {
         inspectXml(
           value,
-          entry.filename,
+          name,
+          mainDocumentPart,
           limits,
           counters,
           inventory,
@@ -543,11 +587,11 @@ export const readBoundedDocxPackage = async (
           vocabulary
         );
       }
-      entries.set(entry.filename, value);
     }
 
     return Object.freeze({
       entries,
+      mainDocumentPart,
       source: blob.slice(
         0,
         blob.size,

@@ -471,11 +471,11 @@ type CollectedDocxFormats = Readonly<{
 }>;
 
 const ELEMENT_DROPPED_FIELDS = new Set(['dropped', 'text']);
-const ELEMENT_ENCODE_FIELDS = new Set(['encode']);
+const ELEMENT_ENCODE_FIELDS = new Set(['decode', 'encode', 'node']);
 const MARK_DROPPED_FIELDS = new Set(['dropped']);
-const MARK_ENCODE_FIELDS = new Set(['encode']);
+const MARK_ENCODE_FIELDS = new Set(['decode', 'encode', 'mark']);
 const PROPERTY_DROPPED_FIELDS = new Set(['dropped', 'property']);
-const PROPERTY_ENCODE_FIELDS = new Set(['encode', 'property']);
+const PROPERTY_ENCODE_FIELDS = new Set(['decode', 'encode', 'property']);
 
 const assertAllowedFields = (
   owner: string,
@@ -522,6 +522,7 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
     targetType,
   } of getPlateNodeMappingContributions(runtimeOwner, 'docx')) {
     const hasEncode = declaration.encode !== undefined;
+    const hasDecode = declaration.decode !== undefined;
     const hasDropped = declaration.dropped !== undefined;
 
     if (hasEncode && hasDropped) {
@@ -529,9 +530,9 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
         `DOCX node mapping "${owner}" cannot define both encode and dropped.`
       );
     }
-    if (!hasEncode && !hasDropped) {
+    if (!hasEncode && !hasDropped && !hasDecode) {
       throw new Error(
-        `DOCX node mapping "${owner}" must define either encode or dropped.`
+        `DOCX node mapping "${owner}" must define encode, decode, or dropped.`
       );
     }
     if (hasEncode && typeof declaration.encode !== 'function') {
@@ -539,10 +540,18 @@ export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
         `DOCX node mapping "${owner}" encode must be a function.`
       );
     }
+    if (hasDecode && typeof declaration.decode !== 'function') {
+      throw new Error(
+        `DOCX node mapping "${owner}" decode must be a function.`
+      );
+    }
     if (hasDropped && typeof declaration.dropped !== 'string') {
       throw new Error(
         `DOCX node mapping "${owner}" must define a dropped warning message.`
       );
+    }
+    if (!hasEncode && !hasDropped) {
+      continue;
     }
 
     if (targetType !== null) {
@@ -1436,6 +1445,14 @@ const compileStorySync = (
           );
           break;
         }
+        case 'footnoteReference': {
+          out.push({
+            kind: 'text',
+            marks: mergeMarks(inheritedMarks, { script: 'sup' }),
+            text: `[${inline.ref}]`,
+          });
+          break;
+        }
       }
     }
 
@@ -1660,6 +1677,13 @@ const compileStorySync = (
           break;
         }
         case 'group': {
+          const children = lowerBlocks(block.children, blockRoots, defaultRoot);
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push(...children);
+          break;
+        }
+        case 'footnoteDefinition': {
           const children = lowerBlocks(block.children, blockRoots, defaultRoot);
 
           for (const r of blockRoots) rootsUsed.add(r);

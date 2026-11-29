@@ -2,13 +2,18 @@ import { schema } from '../../../facade';
 import { definePlugin, type DefinitionOf } from '../../plugin';
 
 export const BaseParagraphPlugin = definePlugin('paragraph', {
-  formats: ({ defineFormats }) =>
+  formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ decodeInlines, node }) => ({
+          children: decodeInlines(node.children),
+          type,
+        }),
         encode: ({ encodeInlines }) => ({
           children: encodeInlines(),
           kind: 'paragraph',
         }),
+        node: 'paragraph',
       },
       html: {
         decode: ({ element }) =>

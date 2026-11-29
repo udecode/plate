@@ -126,10 +126,15 @@ export const BaseBlockquotePlugin = definePlugin(PLUGINS.blockquote, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ decodeBlocks, node }) => ({
+          children: decodeBlocks(node.children),
+          type,
+        }),
         encode: ({ encodeBlocks }) => ({
           children: encodeBlocks(),
           kind: 'blockquote',
         }),
+        node: 'blockquote',
       },
       plainText: {
         encode: ({ children }) =>
@@ -286,7 +291,9 @@ export const BaseHorizontalRulePlugin = definePlugin(PLUGINS.horizontalRule, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: () => ({ children: [{ text: '' }], type }),
         encode: () => ({ kind: 'horizontalRule' }),
+        node: 'horizontalRule',
       },
       plainText: {
         encode: () => '---',

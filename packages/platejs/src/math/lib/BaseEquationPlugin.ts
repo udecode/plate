@@ -470,6 +470,11 @@ export const BaseEquationPlugin = definePlugin(PLUGINS.equation, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ node }) => ({
+          children: [{ text: '' }],
+          latex: node.latex,
+          type,
+        }),
         encode: ({ node }) =>
           node.latex
             ? { kind: 'blockEquation', latex: node.latex }
@@ -483,6 +488,7 @@ export const BaseEquationPlugin = definePlugin(PLUGINS.equation, {
                 ],
                 kind: 'paragraph',
               },
+        node: 'blockEquation',
       },
       html: {
         decode: decodeEquationHtml,
@@ -533,6 +539,11 @@ export const BaseInlineEquationPlugin = definePlugin(PLUGINS.inlineEquation, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ node }) => ({
+          children: [{ text: '' }],
+          latex: node.latex,
+          type,
+        }),
         encode: ({ node }) =>
           node.latex
             ? { kind: 'inlineEquation', latex: node.latex }
@@ -541,6 +552,7 @@ export const BaseInlineEquationPlugin = definePlugin(PLUGINS.inlineEquation, {
                 placeholder: 'equation',
                 text: '[equation]',
               },
+        node: 'inlineEquation',
       },
       html: {
         decode: decodeEquationHtml,
