@@ -921,16 +921,16 @@ export const BaseLockPlugin = definePlugin('lock', {
       },
       html: {
         decode: ({ element, preserve }) => {
-          if (element.dataset.locked === 'true') {
-            preserve('data-locked');
+          if (element.getAttribute('data-editor-html-locked') === 'true') {
+            preserve('data-editor-html-locked');
             return true;
           }
 
           return undefined;
         },
         encode: ({ value }) =>
-          value ? { attributes: { 'data-locked': 'true' } } : null,
-        match: [{ attributes: { 'data-locked': 'true' } }],
+          value ? { attributes: { 'data-editor-html-locked': 'true' } } : null,
+        match: [{ attributes: { 'data-editor-html-locked': 'true' } }],
       },
     }),
   read: ({ editor }) => ({

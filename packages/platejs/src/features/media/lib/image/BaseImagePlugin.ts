@@ -52,17 +52,24 @@ const readPositiveSafeInteger = (value: null | string) => {
 
 const readImageSize = (
   image: HTMLElement,
-  preserve: (...attributes: readonly string[]) => void
+  preserve: (
+    element: globalThis.Element,
+    ...attributes: readonly string[]
+  ) => void
 ) => {
   const naturalHeight = readPositiveSafeInteger(
-    image.dataset.editorNaturalHeight ?? null
+    image.getAttribute('data-editor-html-natural-height')
   );
   const naturalWidth = readPositiveSafeInteger(
-    image.dataset.editorNaturalWidth ?? null
+    image.getAttribute('data-editor-html-natural-width')
   );
 
-  if (naturalHeight !== undefined) preserve('data-editor-natural-height');
-  if (naturalWidth !== undefined) preserve('data-editor-natural-width');
+  if (naturalHeight !== undefined) {
+    preserve(image, 'data-editor-html-natural-height');
+  }
+  if (naturalWidth !== undefined) {
+    preserve(image, 'data-editor-html-natural-width');
+  }
   const width =
     readHtmlMediaWidth(image.style.width) ??
     (naturalWidth === undefined
@@ -236,8 +243,8 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
                 {
                   attributes: {
                     alt: node.alt,
-                    'data-editor-natural-height': node.naturalHeight,
-                    'data-editor-natural-width': node.naturalWidth,
+                    'data-editor-html-natural-height': node.naturalHeight,
+                    'data-editor-html-natural-width': node.naturalWidth,
                     height: node.naturalHeight,
                     src: node.url,
                     title: node.title,

@@ -7397,8 +7397,10 @@
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:board",
+        "source-hash:partition:callout",
         "source-hash:partition:column",
         "source-hash:partition:core",
+        "source-hash:partition:date",
         "source-hash:partition:details",
         "source-hash:partition:field",
         "source-hash:partition:footnote",
@@ -7413,7 +7415,8 @@
         "source-hash:partition:standard-indent",
         "source-hash:partition:standard-link",
         "source-hash:partition:standard-list",
-        "source-hash:partition:table"
+        "source-hash:partition:table",
+        "source-hash:partition:toc"
       ],
       "inputs": [
         "src/html/**",

@@ -434,14 +434,12 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
       },
       html: {
         decode: ({ element, pluginState, preserve, registry }) => {
-          const dataIndent = element.dataset.indent;
+          const dataIndent = element.getAttribute('data-editor-html-indent');
           const parsedDataIndent =
-            dataIndent !== undefined
-              ? toIndentLevel(Number(dataIndent))
-              : undefined;
+            dataIndent !== null ? toIndentLevel(Number(dataIndent)) : undefined;
 
           if (parsedDataIndent !== undefined) {
-            preserve('data-indent');
+            preserve('data-editor-html-indent');
 
             return parsedDataIndent;
           }
@@ -479,13 +477,13 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           // Word and Outlook ignore margin-inline-start, so copied and
           // serialized HTML keeps a physical margin.
           return {
-            attributes: { 'data-indent': value },
+            attributes: { 'data-editor-html-indent': value },
             style: { marginLeft: value * offset + unit },
           };
         },
         match: [
           { attributes: { 'aria-level': true } },
-          { attributes: { 'data-indent': true } },
+          { attributes: { 'data-editor-html-indent': true } },
           { style: { marginInlineStart: '*' } },
           { style: { marginLeft: '*' } },
           { style: { marginRight: '*' } },

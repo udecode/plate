@@ -71,6 +71,43 @@ export const BaseDatePlugin = definePlugin(PLUGINS.date, {
           };
         },
       },
+      html: {
+        decode: ({ element, preserve, report }) => {
+          const value = element.getAttribute('data-editor-html-date-value');
+
+          if (value === null || value.trim().length === 0) {
+            report({
+              action: 'dropped',
+              kind: 'element',
+              message:
+                'Plate HTML date element is missing a non-blank date value; it was omitted.',
+            });
+
+            return undefined;
+          }
+          preserve('data-editor-html-date', 'data-editor-html-date-value');
+
+          return {
+            children: [{ text: '' }],
+            value,
+          };
+        },
+        encode: ({ content, node, preserve }) => {
+          if (typeof node.value !== 'string') return null;
+          preserve('value');
+
+          return {
+            attributes: {
+              'data-editor-html-date': 'true',
+              'data-editor-html-date-value': node.value,
+            },
+            children: [content, { text: node.value }],
+            tag: 'time',
+          };
+        },
+        match: [{ attributes: { 'data-editor-html-date': true }, tag: 'time' }],
+        priority: 10,
+      },
     }),
   schema: {
     element: {

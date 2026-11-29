@@ -56,7 +56,7 @@ const toastLosses = <D extends Readonly<{ impact?: string; severity: string }>>(
 
     const loss = nameLoss(diagnostic);
     const label = loss?.name
-      .replace(/^data-(?:editor-)?/i, '')
+      .replace(/^data-(?:editor-(?:html-)?)?/i, '')
       .replaceAll(/[-_]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, ' ')
       .trim()
       .toLowerCase();

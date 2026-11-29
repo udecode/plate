@@ -171,16 +171,16 @@ const fieldSchemaPlugin = definePlugin(FIELD_TYPE, {
       },
       html: {
         decode: ({ element, preserve }) => {
-          const kind = element.getAttribute('data-field-kind');
-          const label = element.getAttribute('data-field-label');
-          const role = element.getAttribute('data-field-role');
+          const kind = element.getAttribute('data-editor-html-field-kind');
+          const label = element.getAttribute('data-editor-html-field-label');
+          const role = element.getAttribute('data-editor-html-field-role');
 
           if (!isFieldKind(kind) || label === null || role === null) {
             return undefined;
           }
 
-          const fieldId = element.getAttribute('data-field-id');
-          const name = element.getAttribute('data-field-name');
+          const fieldId = element.getAttribute('data-editor-html-field-id');
+          const name = element.getAttribute('data-editor-html-field-name');
           const claimIfValid = <T>(
             attribute: string,
             is: (value: unknown) => value is T
@@ -208,33 +208,39 @@ const fieldSchemaPlugin = definePlugin(FIELD_TYPE, {
             }
           };
           const condition = claimIfValid(
-            'data-field-condition',
+            'data-editor-html-field-condition',
             isFieldCondition
           );
-          const max = claimIfValid('data-field-max', isMaxCount);
+          const max = claimIfValid('data-editor-html-field-max', isMaxCount);
           const minOne =
             kind === 'multiple' &&
-            isJsonOne(element.getAttribute('data-field-min'));
+            isJsonOne(element.getAttribute('data-editor-html-field-min'));
 
-          if (minOne) preserve('data-field-min');
+          if (minOne) preserve('data-editor-html-field-min');
 
           const min = minOne
             ? undefined
-            : claimIfValid('data-field-min', isMinCount);
-          const options = claimIfValid('data-field-options', isFieldOptions);
+            : claimIfValid('data-editor-html-field-min', isMinCount);
+          const options = claimIfValid(
+            'data-editor-html-field-options',
+            isFieldOptions
+          );
           const required = claimIfValid(
-            'data-field-required',
+            'data-editor-html-field-required',
             (value): value is boolean => typeof value === 'boolean'
           );
-          const value = claimIfValid('data-field-value', isFieldValue);
+          const value = claimIfValid(
+            'data-editor-html-field-value',
+            isFieldValue
+          );
           const named = isFieldName(name);
 
-          if (named) preserve('data-field-name');
+          if (named) preserve('data-editor-html-field-name');
           preserve(
-            'data-field-id',
-            'data-field-kind',
-            'data-field-label',
-            'data-field-role'
+            'data-editor-html-field-id',
+            'data-editor-html-field-kind',
+            'data-editor-html-field-label',
+            'data-editor-html-field-role'
           );
 
           return {
@@ -276,23 +282,25 @@ const fieldSchemaPlugin = definePlugin(FIELD_TYPE, {
 
           return {
             attributes: {
-              'data-field-condition': json(node.condition),
-              'data-field-id': node.fieldId,
-              'data-field-kind': node.kind,
-              'data-field-label': node.label,
-              'data-field-max': json(node.max),
-              'data-field-min': json(node.min),
-              'data-field-name': node.name,
-              'data-field-options': json(node.options),
-              'data-field-required': json(node.required),
-              'data-field-role': node.role,
-              'data-field-value': json(node.value),
+              'data-editor-html-field-condition': json(node.condition),
+              'data-editor-html-field-id': node.fieldId,
+              'data-editor-html-field-kind': node.kind,
+              'data-editor-html-field-label': node.label,
+              'data-editor-html-field-max': json(node.max),
+              'data-editor-html-field-min': json(node.min),
+              'data-editor-html-field-name': node.name,
+              'data-editor-html-field-options': json(node.options),
+              'data-editor-html-field-required': json(node.required),
+              'data-editor-html-field-role': node.role,
+              'data-editor-html-field-value': json(node.value),
             },
             children: [content, { text: fieldText({ node }) }],
             tag: 'span',
           };
         },
-        match: [{ attributes: { 'data-field-kind': true }, tag: 'span' }],
+        match: [
+          { attributes: { 'data-editor-html-field-kind': true }, tag: 'span' },
+        ],
       },
       markdown: {
         tag: type,

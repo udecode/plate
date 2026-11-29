@@ -199,7 +199,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
                   'List HTML omitted continuation indent because it exceeds the maximum safe indent level.',
               });
 
-              return undefined;
+              return { indent: undefined };
             }
 
             const existing =
@@ -219,11 +219,21 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
           encode: (context) => encodeListHtml(context),
           match: [{ tag: 'li' }],
           priority: 50,
+          unwrap: ({ properties }) =>
+            Object.fromEntries(
+              Object.entries(properties).filter(
+                ([key, value]) =>
+                  !(
+                    key === 'indent' &&
+                    (typeof value !== 'number' || value <= 1)
+                  )
+              )
+            ),
         },
         {
           decode: (context) => decodeListHtmlProperties(context),
           decodeOnly: true,
-          match: [{ attributes: { 'data-list-type': true } }],
+          match: [{ attributes: { 'data-editor-html-list-type': true } }],
           priority: 40,
         },
       ],

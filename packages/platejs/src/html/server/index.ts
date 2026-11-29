@@ -1,6 +1,9 @@
 import { createRequire } from 'node:module';
 
-import { parseHtmlWithDocument } from '../../lib/plugins/html/htmlConversion';
+import {
+  parseHtmlWithDocument,
+  serializeHtml,
+} from '../../lib/plugins/html/htmlConversion';
 import type {
   HtmlDocumentParseResult,
   HtmlParseOptions,
@@ -30,11 +33,16 @@ const createServerHtmlDocument = (): Document => {
   );
 };
 
+/**
+ * Parse an HTML string into a Plate document in Node.js using `linkedom`.
+ */
 export const parseHtml = (
   source: string,
   options: HtmlParseOptions
 ): HtmlDocumentParseResult =>
   parseHtmlWithDocument(source, options, createServerHtmlDocument());
+
+export { serializeHtml };
 
 export type {
   HtmlDiagnostic,
@@ -43,6 +51,8 @@ export type {
   HtmlModelLocation,
   HtmlParseLimits,
   HtmlParseOptions,
+  HtmlSerializeOptions,
+  HtmlSerializeResult,
   HtmlSourceLocation,
   HtmlWarningDiagnostic,
 } from '../../lib/plugins/html/htmlTypes';

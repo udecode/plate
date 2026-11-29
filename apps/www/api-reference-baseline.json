@@ -688,14 +688,11 @@
       "HtmlParseLimits",
       "HtmlParseOptions",
       "HtmlPlugin",
-      "HtmlSerializeOptions",
-      "HtmlSerializeResult",
       "HtmlSliceParseResult",
       "HtmlSourceLocation",
       "HtmlWarningDiagnostic",
       "HtmlWrapperSpec",
-      "parseHtml",
-      "serializeHtml"
+      "parseHtml"
     ],
     "platejs/html/server": [
       "HtmlDiagnostic",
@@ -705,8 +702,7 @@
       "HtmlParseLimits",
       "HtmlParseOptions",
       "HtmlSourceLocation",
-      "HtmlWarningDiagnostic",
-      "parseHtml"
+      "HtmlWarningDiagnostic"
     ],
     "platejs/hyperscript": ["HyperscriptEditorFixture"],
     "platejs/lint": ["LintFinding", "LintPluginState", "LintRule"],

@@ -83,17 +83,17 @@ const BOARD_STYLES: {
   }>;
 } = {
   dash: {
-    attribute: 'data-board-dash',
+    attribute: 'data-editor-html-board-dash',
     parse: oneOf(BOARD_DASHES),
     property: (value) => property.enum(BOARD_DASHES, { default: value }),
   },
   fill: {
-    attribute: 'data-board-fill',
+    attribute: 'data-editor-html-board-fill',
     parse: (raw) => (isString(raw) ? raw : undefined),
     property: (value) => property.string({ default: value }),
   },
   opacity: {
-    attribute: 'data-board-opacity',
+    attribute: 'data-editor-html-board-opacity',
     parse: (raw) => {
       const value = isString(raw) ? Number(raw) : raw;
 
@@ -107,17 +107,17 @@ const BOARD_STYLES: {
       }),
   },
   strokeColor: {
-    attribute: 'data-board-stroke-color',
+    attribute: 'data-editor-html-board-stroke-color',
     parse: (raw) => (isString(raw) ? raw : undefined),
     property: (value) => property.string({ default: value }),
   },
   strokeWidth: {
-    attribute: 'data-board-stroke-width',
+    attribute: 'data-editor-html-board-stroke-width',
     parse: oneOf(BOARD_STYLE_SIZES),
     property: (value) => property.enum(BOARD_STYLE_SIZES, { default: value }),
   },
   textSize: {
-    attribute: 'data-board-text-size',
+    attribute: 'data-editor-html-board-text-size',
     parse: oneOf(BOARD_STYLE_SIZES),
     property: (value) => property.enum(BOARD_STYLE_SIZES, { default: value }),
   },

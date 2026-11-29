@@ -1,8 +1,8 @@
 import { isStoredUrl } from '../../../internal/utils/urlPolicy';
 
 const CSS_PIXELS_RE = /^(\d+(?:\.\d+)?)px$/;
-const PROVIDER_ATTRIBUTE = 'data-editor-media-provider';
-const SOURCE_URL_ATTRIBUTE = 'data-editor-media-source-url';
+const PROVIDER_ATTRIBUTE = 'data-editor-html-media-provider';
+const SOURCE_URL_ATTRIBUTE = 'data-editor-html-media-source-url';
 
 /** Write a stored media width as CSS: a number is a pixel length. */
 export const writeHtmlMediaWidth = (width: number | string | undefined) =>

@@ -294,11 +294,11 @@ export const BaseColumnItemPlugin = definePlugin(PLUGINS.column, {
     defineFormats({
       html: {
         decode: ({ element, preserve, report }) => {
-          preserve('data-column', 'data-column-width');
+          preserve('data-editor-html-column', 'data-editor-html-column-width');
 
-          const raw = element.dataset.columnWidth;
+          const raw = element.getAttribute('data-editor-html-column-width');
 
-          if (raw === undefined || raw.trim() === '') return {};
+          if (raw === null || raw.trim() === '') return {};
 
           const parsed = Number(raw);
 
@@ -325,15 +325,19 @@ export const BaseColumnItemPlugin = definePlugin(PLUGINS.column, {
 
           return {
             attributes: {
-              'data-column': '',
-              ...(weight === 1 ? {} : { 'data-column-width': String(weight) }),
+              'data-editor-html-column': '',
+              ...(weight === 1
+                ? {}
+                : { 'data-editor-html-column-width': String(weight) }),
             },
             children: content,
             style: { flex: `${weight} 1 0%` },
             tag: 'div',
           };
         },
-        match: [{ attributes: { 'data-column': true }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-column': true }, tag: 'div' },
+        ],
         priority: 23,
       },
       markdown: { tag: type },
@@ -445,17 +449,19 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
       },
       html: {
         decode: ({ preserve }) => {
-          preserve('data-column-group');
+          preserve('data-editor-html-column-group');
 
           return {};
         },
         encode: ({ content }) => ({
-          attributes: { 'data-column-group': '' },
+          attributes: { 'data-editor-html-column-group': '' },
           children: content,
           style: { display: 'flex' },
           tag: 'div',
         }),
-        match: [{ attributes: { 'data-column-group': true }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-column-group': true }, tag: 'div' },
+        ],
         priority: 22,
       },
       markdown: { tag: type },

@@ -571,6 +571,83 @@ export const BaseFilePlugin = definePlugin(PLUGINS.file, {
             : linkParagraph;
         },
       },
+      html: {
+        decode: ({ element, preserve, report }) => {
+          const rawUrl = element.getAttribute('data-editor-html-file-url');
+
+          if (rawUrl === null) return undefined;
+          if (rawUrl !== '' && !decideUrl('file', rawUrl).ok) {
+            report({
+              action: 'dropped',
+              kind: 'element',
+              message: `HTML file URL "${rawUrl}" is not allowed; the file element was omitted.`,
+            });
+
+            return undefined;
+          }
+
+          preserve(
+            'data-editor-html-file',
+            'data-editor-html-file-name',
+            'data-editor-html-file-url',
+            'data-editor-html-file-width'
+          );
+
+          const name = element.getAttribute('data-editor-html-file-name');
+          const rawWidth = element.getAttribute('data-editor-html-file-width');
+          let width: number | string | undefined;
+
+          if (rawWidth !== null) {
+            let parsed: unknown;
+
+            try {
+              parsed = JSON.parse(rawWidth);
+            } catch {
+              parsed = undefined;
+            }
+            if (
+              (typeof parsed === 'number' && Number.isFinite(parsed)) ||
+              typeof parsed === 'string'
+            ) {
+              width = parsed;
+            } else {
+              report({
+                action: 'dropped',
+                kind: 'attribute',
+                message: `HTML file width "${rawWidth}" is not a valid file width; it was omitted.`,
+              });
+            }
+          }
+
+          return {
+            ...(name !== null ? { name } : {}),
+            url: rawUrl,
+            ...(width !== undefined ? { width } : {}),
+          };
+        },
+        encode: ({ content, node, preserve }) => {
+          preserve('name', 'url', 'width');
+
+          return {
+            attributes: {
+              'data-editor-html-file': 'true',
+              'data-editor-html-file-name': node.name,
+              'data-editor-html-file-url': node.url,
+              ...(node.width === undefined
+                ? {}
+                : {
+                    'data-editor-html-file-width': JSON.stringify(node.width),
+                  }),
+            },
+            children: [{ children: content, tag: 'figcaption' }],
+            tag: 'figure',
+          };
+        },
+        match: [
+          { attributes: { 'data-editor-html-file': true }, tag: 'figure' },
+        ],
+        priority: 14,
+      },
       plainText: {
         encode: ({ children, node }) => {
           const label = children || node.name || node.url;

@@ -14507,7 +14507,7 @@
         },
         "platejs/html:HtmlSerializeOptions": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Options for standalone HTML serialization via `serializeHtml`.",
           "entrypoint": "platejs/html",
           "kind": "type",
           "name": "HtmlSerializeOptions",
@@ -14518,7 +14518,7 @@
         },
         "platejs/html:HtmlSerializeResult": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Result returned by `serializeHtml` and `editor.api.html.serialize`.",
           "entrypoint": "platejs/html",
           "kind": "type",
           "name": "HtmlSerializeResult",
@@ -14586,7 +14586,7 @@
         },
         "platejs/html:serializeHtml": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Serialize a Plate document into semantic HTML using the configured plugins'\nHTML mappings.",
           "entrypoint": "platejs/html",
           "kind": "const",
           "name": "serializeHtml",
@@ -14663,6 +14663,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/html/server:HtmlSerializeOptions": {
+          "aliases": [],
+          "documentation": "Options for standalone HTML serialization via `serializeHtml`.",
+          "entrypoint": "platejs/html/server",
+          "kind": "type",
+          "name": "HtmlSerializeOptions",
+          "runtime": false,
+          "signature": "type HtmlSerializeOptions = Readonly<{\n  lossPolicy?: 'allow' | 'reject';\n  plugins: readonly PluginReference[];\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when pending changes exist; omitting it then throws a `TypeError`. A\n   * document with no pending changes serializes as-is when `projection` is\n   * omitted. Any other value throws a `TypeError`.\n   */\n  projection?: 'accepted' | 'proposed';\n  schema?: EditorApplicationSchema;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/html/server:HtmlSerializeResult": {
+          "aliases": [],
+          "documentation": "Result returned by `serializeHtml` and `editor.api.html.serialize`.",
+          "entrypoint": "platejs/html/server",
+          "kind": "type",
+          "name": "HtmlSerializeResult",
+          "runtime": false,
+          "signature": "type HtmlSerializeResult = Readonly<{\n  data: string;\n  diagnostics: readonly HtmlWarningDiagnostic[];\n  ok: true;\n}> | Readonly<{\n  diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/html/server:HtmlSourceLocation": {
           "aliases": [],
           "documentation": "",
@@ -14687,12 +14709,23 @@
         },
         "platejs/html/server:parseHtml": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Parse an HTML string into a Plate document in Node.js using `linkedom`.",
           "entrypoint": "platejs/html/server",
           "kind": "const",
           "name": "parseHtml",
           "runtime": true,
           "signature": "parseHtml: (source: string, options: HtmlParseOptions) => HtmlDocumentParseResult",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/html/server:serializeHtml": {
+          "aliases": [],
+          "documentation": "Serialize a Plate document into semantic HTML using the configured plugins'\nHTML mappings.",
+          "entrypoint": "platejs/html/server",
+          "kind": "const",
+          "name": "serializeHtml",
+          "runtime": true,
+          "signature": "serializeHtml: (document: EditorDocumentValue, options: HtmlSerializeOptions) => HtmlSerializeResult",
           "source": null,
           "typeParameters": []
         },

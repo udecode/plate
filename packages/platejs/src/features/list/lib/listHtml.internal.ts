@@ -76,10 +76,9 @@ const readHtmlListItemIndentKey = (
   list: HTMLElement,
   indentConfig: Readonly<{ offset: number; unit: string }>
 ): string => {
+  const rawIndent = item.getAttribute('data-editor-html-indent');
   const dataIndent =
-    item.dataset.indent !== undefined
-      ? toIndentLevel(Number(item.dataset.indent))
-      : undefined;
+    rawIndent !== null ? toIndentLevel(Number(rawIndent)) : undefined;
 
   if (dataIndent !== undefined) return String(dataIndent);
   const ariaLevel = item.getAttribute('aria-level');
@@ -126,20 +125,24 @@ export const decodeListHtmlProperties = ({
 
     return isListOrdinal(parsed) ? parsed : undefined;
   };
-  const checkedValue = element.dataset.checked;
+  const checkedValue = element.getAttribute('data-editor-html-checked');
   const checked =
     checkedValue === '' || checkedValue === 'true'
       ? true
       : checkedValue === 'false'
         ? false
         : undefined;
-  const encodedListType = isListType(element.dataset.listType)
-    ? element.dataset.listType
-    : undefined;
-  const listStart = readNumber(element.dataset.listStart);
-  const listRestart = readNumber(element.dataset.listRestart);
+  const rawListType = element.getAttribute('data-editor-html-list-type');
+  const encodedListType = isListType(rawListType) ? rawListType : undefined;
+  const listStart = readNumber(
+    element.getAttribute('data-editor-html-list-start')
+  );
+  const listRestart = readNumber(
+    element.getAttribute('data-editor-html-list-restart')
+  );
+  const rawListStyle = element.getAttribute('data-editor-html-list-style');
   const listStyle =
-    element.dataset.listStyle ||
+    rawListStyle ||
     element.style.listStyleType ||
     listParent?.style.listStyleType ||
     undefined;
@@ -161,20 +164,23 @@ export const decodeListHtmlProperties = ({
   const normalizedListStyle = listType
     ? normalizeListStyle(listType, listStyle)
     : listStyle;
-  const listLevels = readListLevels(element.dataset.listLevels);
+  const listLevels = readListLevels(
+    element.getAttribute('data-editor-html-list-levels') ?? undefined
+  );
+  const listId = element.getAttribute('data-editor-html-list-id');
 
-  if (checked !== undefined) preserve('data-checked');
-  if (listRestart !== undefined) preserve('data-list-restart');
-  if (listStart !== undefined) preserve('data-list-start');
-  if (element.dataset.listId !== undefined) preserve('data-list-id');
-  if (listLevels !== undefined) preserve('data-list-levels');
-  if (element.dataset.listStyle) preserve('data-list-style');
-  if (encodedListType) preserve('data-list-type');
+  if (checked !== undefined) preserve('data-editor-html-checked');
+  if (listRestart !== undefined) preserve('data-editor-html-list-restart');
+  if (listStart !== undefined) preserve('data-editor-html-list-start');
+  if (listId !== null) preserve('data-editor-html-list-id');
+  if (listLevels !== undefined) preserve('data-editor-html-list-levels');
+  if (rawListStyle) preserve('data-editor-html-list-style');
+  if (encodedListType) preserve('data-editor-html-list-type');
 
   return {
     ...(checked === undefined ? {} : { checked }),
     // prepareDocument gave every list a fresh id for this conversion.
-    ...(element.dataset.listId ? { listId: element.dataset.listId } : {}),
+    ...(listId ? { listId } : {}),
     ...(listLevels === undefined ? {} : { listLevels }),
     // An encoded start stays on any kind, latent until the item numbers.
     ...(listRestart === undefined ? {} : { listRestart }),
@@ -200,9 +206,12 @@ const assignHtmlListIds = (body: HTMLElement) => {
   };
 
   for (const element of Array.from(
-    body.querySelectorAll<HTMLElement>('[data-list-id]')
+    body.querySelectorAll<HTMLElement>('[data-editor-html-list-id]')
   )) {
-    element.dataset.listId = remapped(element.dataset.listId ?? '');
+    element.setAttribute(
+      'data-editor-html-list-id',
+      remapped(element.getAttribute('data-editor-html-list-id') ?? '')
+    );
   }
 
   const indentConfig = readIndentConfig(body.ownerDocument);
@@ -216,20 +225,31 @@ const assignHtmlListIds = (body: HTMLElement) => {
     const listItems = Array.from(list.children).filter(
       (child): child is HTMLElement => child.tagName === 'LI'
     );
+    const listId = list.getAttribute('data-editor-html-list-id');
 
-    if (list.dataset.listId !== undefined && listItems.length > 0) {
-      for (const { dataset } of listItems) {
-        dataset.listId ??= list.dataset.listId;
-        if (list.dataset.listLevels && dataset.listId === list.dataset.listId) {
-          dataset.listLevels ??= list.dataset.listLevels;
+    if (listId !== null && listItems.length > 0) {
+      const listLevels = list.getAttribute('data-editor-html-list-levels');
+
+      for (const item of listItems) {
+        if (!item.hasAttribute('data-editor-html-list-id')) {
+          item.setAttribute('data-editor-html-list-id', listId);
+        }
+        if (
+          listLevels &&
+          item.getAttribute('data-editor-html-list-id') === listId &&
+          !item.hasAttribute('data-editor-html-list-levels')
+        ) {
+          item.setAttribute('data-editor-html-list-levels', listLevels);
         }
       }
-      delete list.dataset.listId;
-      delete list.dataset.listLevels;
+      list.removeAttribute('data-editor-html-list-id');
+      list.removeAttribute('data-editor-html-list-levels');
       continue;
     }
 
-    const items = listItems.filter(({ dataset }) => !dataset.listId);
+    const items = listItems.filter(
+      (item) => !item.getAttribute('data-editor-html-list-id')
+    );
 
     if (items.length === 0) continue;
 
@@ -262,7 +282,7 @@ const assignHtmlListIds = (body: HTMLElement) => {
 
     if (owner?.tagName === 'LI' && !nestedOwners.has(owner)) {
       nestedOwners.add(owner);
-      id = (owner as HTMLElement).dataset.listId;
+      id = owner.getAttribute('data-editor-html-list-id') ?? undefined;
     } else if (continues) {
       ({ id } = previous);
     }
@@ -271,11 +291,14 @@ const assignHtmlListIds = (body: HTMLElement) => {
       list.tagName === 'OL' &&
       !continues &&
       start !== 1 &&
-      isListOrdinal(start)
+      isListOrdinal(start) &&
+      !items[0].hasAttribute('data-editor-html-list-start')
     ) {
-      items[0].dataset.listStart ??= String(start);
+      items[0].setAttribute('data-editor-html-list-start', String(start));
     }
-    for (const listItem of items) listItem.dataset.listId = id;
+    for (const listItem of items) {
+      listItem.setAttribute('data-editor-html-list-id', id);
+    }
     if (list.tagName === 'OL') {
       previousByIndent.set(indent, {
         id,
@@ -292,7 +315,7 @@ export const prepareListHtmlDocument = ({
 }) => {
   const { body } = document;
 
-  if (!body.querySelector('ul, ol, li, [data-list-id]')) return;
+  if (!body.querySelector('ul, ol, li, [data-editor-html-list-id]')) return;
 
   // The registry static kit draws an item's list inside its block,
   // as h2 > ol > li or pre > code > ol > li.
@@ -322,7 +345,9 @@ export const prepareListHtmlDocument = ({
   };
 
   for (const list of Array.from(
-    body.querySelectorAll('ul[data-list-id], ol[data-list-id]')
+    body.querySelectorAll(
+      'ul[data-editor-html-list-id], ol[data-editor-html-list-id]'
+    )
   )) {
     if (
       list.children.length !== 1 ||
@@ -383,19 +408,21 @@ export const encodeListHtml = <TContent>({
     children: [
       {
         attributes: {
-          'data-checked': checked === undefined ? undefined : String(checked),
-          'data-indent':
+          'data-editor-html-checked':
+            checked === undefined ? undefined : String(checked),
+          'data-editor-html-indent':
             typeof node.indent === 'number' ? node.indent : undefined,
           // An empty id marks the root's default list, so a paste keeps
           // those items in one list instead of regrouping them by element.
-          'data-list-id': typeof node.listId === 'string' ? node.listId : '',
-          'data-list-levels': isListLevels(node.listLevels)
+          'data-editor-html-list-id':
+            typeof node.listId === 'string' ? node.listId : '',
+          'data-editor-html-list-levels': isListLevels(node.listLevels)
             ? JSON.stringify(node.listLevels)
             : undefined,
-          'data-list-restart': listRestart,
-          'data-list-start': listStart,
-          'data-list-style': listStyle,
-          'data-list-type': listType,
+          'data-editor-html-list-restart': listRestart,
+          'data-editor-html-list-start': listStart,
+          'data-editor-html-list-style': listStyle,
+          'data-editor-html-list-type': listType,
         },
         children: content,
         patchTarget: true as const,

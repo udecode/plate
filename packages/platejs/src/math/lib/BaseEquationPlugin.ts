@@ -28,12 +28,12 @@ import { type MathmlTex, rebuildTexFromMathml } from './mathmlTex.internal';
 const INLINE_EQUATION_BOUNDARY_RE = /[\s([{'"`]/;
 const INLINE_EQUATION_FOLLOW_RE = /[\s)\]}:;,.!?'"`]/;
 const EQUATION_ATTRIBUTES = [
-  'data-editor-equation',
-  'data-editor-equation-latex',
+  'data-editor-html-equation',
+  'data-editor-html-equation-latex',
 ] as const;
-const EQUATION_SELECTOR = 'math, [data-editor-equation]';
+const EQUATION_SELECTOR = 'math, [data-editor-html-equation]';
 const BLOCK_EQUATION_MATCH = [
-  { attributes: { 'data-editor-equation': 'block' } },
+  { attributes: { 'data-editor-html-equation': 'block' } },
   { attributes: { display: 'block' }, tag: 'math' },
 ] as const satisfies readonly HtmlMatcher[];
 const BLOCK_EQUATION_MATCHERS = BLOCK_EQUATION_MATCH.map((matcher, index) =>
@@ -41,7 +41,7 @@ const BLOCK_EQUATION_MATCHERS = BLOCK_EQUATION_MATCH.map((matcher, index) =>
 );
 
 const readEquationTex = (element: Element) => {
-  const latex = element.getAttribute('data-editor-equation-latex');
+  const latex = element.getAttribute('data-editor-html-equation-latex');
 
   if (latex !== null) return latex;
   for (const annotation of element.querySelectorAll(
@@ -318,9 +318,9 @@ const prepareEquationHtml = ({
   const katexMaths = new Set(katexes.map(({ math }) => math));
   const carriesTex = (math: Element) => {
     for (
-      let carrier = math.parentElement?.closest('[data-editor-equation]');
+      let carrier = math.parentElement?.closest('[data-editor-html-equation]');
       carrier;
-      carrier = carrier.parentElement?.closest('[data-editor-equation]')
+      carrier = carrier.parentElement?.closest('[data-editor-html-equation]')
     ) {
       if (readEquationTex(carrier) !== undefined) return true;
     }
@@ -352,7 +352,7 @@ const prepareEquationHtml = ({
       refusals.set(math, rebuilt.element.localName);
       continue;
     }
-    math.setAttribute('data-editor-equation-latex', rebuilt.tex);
+    math.setAttribute('data-editor-html-equation-latex', rebuilt.tex);
     if (rebuilt.kind === 'approximate' || rebuilt.picks.length > 0) {
       warnings.set(math, rebuildWarning(rebuilt));
     }
@@ -415,13 +415,15 @@ const prepareEquationHtml = ({
       unwrapped.add(link);
     }
 
-    const indent = element.closest('p')?.getAttribute('data-indent');
+    const indent = element
+      .closest('p')
+      ?.getAttribute('data-editor-html-indent');
 
     if (
       isMath &&
       element.getAttribute('display') === 'block' &&
       indent &&
-      !element.hasAttribute('data-indent')
+      !element.hasAttribute('data-editor-html-indent')
     ) {
       indents.push([element, indent]);
     }
@@ -443,7 +445,7 @@ const prepareEquationHtml = ({
     link.replaceWith(...Array.from(link.childNodes));
   }
   for (const [math, indent] of indents) {
-    math.setAttribute('data-indent', indent);
+    math.setAttribute('data-editor-html-indent', indent);
   }
 };
 
@@ -487,8 +489,8 @@ export const BaseEquationPlugin = definePlugin(PLUGINS.equation, {
 
           return {
             attributes: {
-              'data-editor-equation': 'block',
-              'data-editor-equation-latex': node.latex,
+              'data-editor-html-equation': 'block',
+              'data-editor-html-equation-latex': node.latex,
             },
             children: [content, { text: `$$${node.latex}$$` }],
             tag: 'div',
@@ -545,15 +547,15 @@ export const BaseInlineEquationPlugin = definePlugin(PLUGINS.inlineEquation, {
 
           return {
             attributes: {
-              'data-editor-equation': true,
-              'data-editor-equation-latex': node.latex,
+              'data-editor-html-equation': true,
+              'data-editor-html-equation-latex': node.latex,
             },
             children: [content, { text: `$${node.latex}$` }],
             tag: 'span',
           };
         },
         match: [
-          { attributes: { 'data-editor-equation': true } },
+          { attributes: { 'data-editor-html-equation': true } },
           { tag: 'math' },
         ],
         prepareDocument: prepareEquationHtml,

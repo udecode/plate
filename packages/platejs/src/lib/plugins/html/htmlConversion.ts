@@ -34,6 +34,10 @@ export const parseHtml = (
 ): HtmlDocumentParseResult =>
   parseHtmlWithDocument(source, options, createBrowserHtmlDocument());
 
+/**
+ * Serialize a Plate document into semantic HTML using the configured plugins'
+ * HTML mappings.
+ */
 export const serializeHtml = (
   document: EditorDocumentValue,
   options: HtmlSerializeOptions

@@ -975,15 +975,25 @@ const applyParagraphMarkers = (
 
     if (!(item && dom.isHtmlElement(element))) continue;
 
-    const { dataset, style } = element;
+    const { style } = element;
 
-    dataset.indent = String(item.indent);
-    dataset.listId = item.listId;
-    dataset.listType = item.listType;
-    if (item.checked !== undefined) dataset.checked = String(item.checked);
-    if (item.listLevels) dataset.listLevels = JSON.stringify(item.listLevels);
+    element.setAttribute('data-editor-html-indent', String(item.indent));
+    element.setAttribute('data-editor-html-list-id', item.listId);
+    element.setAttribute('data-editor-html-list-type', item.listType);
+    if (item.checked !== undefined) {
+      element.setAttribute('data-editor-html-checked', String(item.checked));
+    }
+    if (item.listLevels) {
+      element.setAttribute(
+        'data-editor-html-list-levels',
+        JSON.stringify(item.listLevels)
+      );
+    }
     if (item.listRestart !== undefined) {
-      dataset.listRestart = String(item.listRestart);
+      element.setAttribute(
+        'data-editor-html-list-restart',
+        String(item.listRestart)
+      );
     }
     if (item.listStyle) style.listStyleType = item.listStyle;
   }
@@ -1956,7 +1966,7 @@ const importProjection = async (
     ? Array.from(mammothDocument.body.querySelectorAll('li'))
     : []) {
     if (
-      !item.hasAttribute('data-list-type') &&
+      !item.hasAttribute('data-editor-html-list-type') &&
       item.children.length > 0 &&
       Array.from(item.childNodes).every((child) =>
         target.dom.isHtmlElement(child)

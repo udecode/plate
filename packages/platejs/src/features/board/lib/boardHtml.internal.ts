@@ -30,11 +30,11 @@ export const encodeBoardShapeAttributes = (
     zIndex?: unknown;
   }>
 ) => ({
-  'data-board-place': JSON.stringify(node.place),
-  'data-board-shape-id':
+  'data-editor-html-board-place': JSON.stringify(node.place),
+  'data-editor-html-board-shape-id':
     typeof node.shapeId === 'string' ? node.shapeId : undefined,
-  'data-board-size': JSON.stringify(node.size),
-  'data-board-z-index':
+  'data-editor-html-board-size': JSON.stringify(node.size),
+  'data-editor-html-board-z-index':
     typeof node.zIndex === 'string' ? node.zIndex : undefined,
 });
 
@@ -49,10 +49,10 @@ const decodeBoxAttributes = <TPlace>(
       zIndex: string;
     }>
   | undefined => {
-  const place = readJson(element, 'data-board-place');
-  const size = readJson(element, 'data-board-size');
-  const zIndex = element.getAttribute('data-board-z-index');
-  const shapeId = element.getAttribute('data-board-shape-id');
+  const place = readJson(element, 'data-editor-html-board-place');
+  const size = readJson(element, 'data-editor-html-board-size');
+  const zIndex = element.getAttribute('data-editor-html-board-z-index');
+  const shapeId = element.getAttribute('data-editor-html-board-shape-id');
 
   if (!isPlace(place) || !isBoardSize(size) || !isStackingKey(zIndex)) {
     return undefined;
@@ -65,16 +65,16 @@ export const decodeBoardShapeAttributes = (element: Readonly<HTMLElement>) =>
   decodeBoxAttributes(element, isBoardShapePlace);
 
 export const BOARD_SHAPE_ATTRIBUTES = [
-  'data-board-place',
-  'data-board',
-  'data-board-shape-id',
-  'data-board-size',
-  'data-board-z-index',
+  'data-editor-html-board-place',
+  'data-editor-html-board',
+  'data-editor-html-board-shape-id',
+  'data-editor-html-board-size',
+  'data-editor-html-board-z-index',
 ] as const;
 
 export const BOARD_TEXT_ATTRIBUTES = [
   ...BOARD_SHAPE_ATTRIBUTES,
-  'data-board-auto-size',
+  'data-editor-html-board-auto-size',
 ] as const;
 
 export const encodeBoardTextAttributes = (
@@ -87,7 +87,7 @@ export const encodeBoardTextAttributes = (
   }>
 ) => ({
   ...encodeBoardShapeAttributes(node),
-  'data-board-auto-size':
+  'data-editor-html-board-auto-size':
     typeof node.autoSize === 'boolean' ? String(node.autoSize) : undefined,
 });
 
@@ -99,7 +99,7 @@ export const decodeBoardTextAttributes = (
 
   if (!shape) return undefined;
 
-  const raw = element.getAttribute('data-board-auto-size');
+  const raw = element.getAttribute('data-editor-html-board-auto-size');
 
   if (raw === null) return shape;
   if (raw === 'true' || raw === 'false') {
@@ -118,11 +118,11 @@ export const encodeBoardArrowAttributes = (
     zIndex?: unknown;
   }>
 ) => ({
-  'data-board-end': JSON.stringify(node.end),
-  'data-board-shape-id':
+  'data-editor-html-board-end': JSON.stringify(node.end),
+  'data-editor-html-board-shape-id':
     typeof node.shapeId === 'string' ? node.shapeId : undefined,
-  'data-board-start': JSON.stringify(node.start),
-  'data-board-z-index':
+  'data-editor-html-board-start': JSON.stringify(node.start),
+  'data-editor-html-board-z-index':
     typeof node.zIndex === 'string' ? node.zIndex : undefined,
 });
 
@@ -136,10 +136,10 @@ export const decodeBoardArrowAttributes = (
       zIndex: string;
     }>
   | undefined => {
-  const end = readJson(element, 'data-board-end');
-  const start = readJson(element, 'data-board-start');
-  const zIndex = element.getAttribute('data-board-z-index');
-  const shapeId = element.getAttribute('data-board-shape-id');
+  const end = readJson(element, 'data-editor-html-board-end');
+  const start = readJson(element, 'data-editor-html-board-start');
+  const zIndex = element.getAttribute('data-editor-html-board-z-index');
+  const shapeId = element.getAttribute('data-editor-html-board-shape-id');
 
   if (
     !isBoardArrowEnd(start) ||
@@ -153,11 +153,11 @@ export const decodeBoardArrowAttributes = (
 };
 
 export const BOARD_ARROW_ATTRIBUTES = [
-  'data-board',
-  'data-board-end',
-  'data-board-shape-id',
-  'data-board-start',
-  'data-board-z-index',
+  'data-editor-html-board',
+  'data-editor-html-board-end',
+  'data-editor-html-board-shape-id',
+  'data-editor-html-board-start',
+  'data-editor-html-board-z-index',
 ] as const;
 
 export const encodeBoardFrameAttributes = (
@@ -170,12 +170,13 @@ export const encodeBoardFrameAttributes = (
   }>
 ) => ({
   ...encodeBoardShapeAttributes(node),
-  'data-board-name': typeof node.name === 'string' ? node.name : undefined,
+  'data-editor-html-board-name':
+    typeof node.name === 'string' ? node.name : undefined,
 });
 
 export const decodeBoardFrameAttributes = (element: Readonly<HTMLElement>) => {
   const frame = decodeBoxAttributes(element, isBoardFramePlace);
-  const name = element.getAttribute('data-board-name');
+  const name = element.getAttribute('data-editor-html-board-name');
 
   if (!frame) return undefined;
 
@@ -184,7 +185,7 @@ export const decodeBoardFrameAttributes = (element: Readonly<HTMLElement>) => {
 
 export const BOARD_FRAME_ATTRIBUTES = [
   ...BOARD_SHAPE_ATTRIBUTES,
-  'data-board-name',
+  'data-editor-html-board-name',
 ] as const;
 
 export const encodeBoardStrokeAttributes = (
@@ -197,12 +198,12 @@ export const encodeBoardStrokeAttributes = (
   }>
 ) => ({
   ...encodeBoardShapeAttributes(node),
-  'data-board-points': JSON.stringify(node.points),
+  'data-editor-html-board-points': JSON.stringify(node.points),
 });
 
 export const decodeBoardStrokeAttributes = (element: Readonly<HTMLElement>) => {
   const shape = decodeBoardShapeAttributes(element);
-  const points = readJson(element, 'data-board-points');
+  const points = readJson(element, 'data-editor-html-board-points');
 
   if (!shape || !isBoardStrokePoints(points)) return undefined;
 
@@ -211,5 +212,5 @@ export const decodeBoardStrokeAttributes = (element: Readonly<HTMLElement>) => {
 
 export const BOARD_STROKE_ATTRIBUTES = [
   ...BOARD_SHAPE_ATTRIBUTES,
-  'data-board-points',
+  'data-editor-html-board-points',
 ] as const;

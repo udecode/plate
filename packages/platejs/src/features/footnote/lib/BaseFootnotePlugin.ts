@@ -402,7 +402,7 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
           match: [
             {
               tag: 'div',
-              attributes: { 'data-editor-footnote-definition': true },
+              attributes: { 'data-editor-html-footnote-definition': true },
             },
           ],
           prepareDocument: ({ document }) => {
@@ -441,7 +441,7 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
                   const definition = document.createElement('div');
                   if (item.id) definition.id = item.id;
                   definition.setAttribute(
-                    'data-editor-footnote-definition',
+                    'data-editor-html-footnote-definition',
                     ref
                   );
                   definition.append(...item.childNodes);
@@ -451,19 +451,21 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
               section.replaceWith(...definitions);
             }
             for (const definition of document.querySelectorAll(
-              'div[data-editor-footnote-definition]'
+              'div[data-editor-html-footnote-definition]'
             )) {
               if (
                 definition.querySelector('[data-editor-footnote-body]') &&
                 !definition.querySelector(
-                  '[data-editor-footnote-chrome="label"]'
+                  '[data-editor-html-footnote-chrome="label"]'
                 )
               ) {
-                definition.removeAttribute('data-editor-footnote-definition');
+                definition.removeAttribute(
+                  'data-editor-html-footnote-definition'
+                );
               }
               for (const chrome of [
                 ...definition.querySelectorAll(
-                  '[data-footnote-backref], [data-editor-footnote-chrome]'
+                  '[data-footnote-backref], [data-editor-html-footnote-chrome]'
                 ),
               ]) {
                 const isBackref = chrome.hasAttribute('data-footnote-backref');
@@ -485,9 +487,11 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
             }
           },
           decode: ({ element, preserve }) => {
-            const ref = element.getAttribute('data-editor-footnote-definition');
+            const ref = element.getAttribute(
+              'data-editor-html-footnote-definition'
+            );
             if (!isNonBlankRef(ref)) return undefined;
-            preserve('data-editor-footnote-definition');
+            preserve('data-editor-html-footnote-definition');
             return { ref };
           },
           encode: ({
@@ -514,7 +518,7 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
             return {
               tag: 'div',
               attributes: {
-                'data-editor-footnote-definition': node.ref,
+                'data-editor-html-footnote-definition': node.ref,
                 id: anchor.id,
               },
               children: [
@@ -524,7 +528,7 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
                       {
                         tag: 'a',
                         attributes: {
-                          'data-editor-footnote-chrome': '',
+                          'data-editor-html-footnote-chrome': '',
                           href: `#${anchor.target}`,
                         },
                         children: [{ text: '↩' }],
@@ -689,7 +693,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
         html: {
           priority: 10,
           match: [
-            { tag: 'a', attributes: { 'data-editor-footnote-ref': true } },
+            { tag: 'a', attributes: { 'data-editor-html-footnote-ref': true } },
           ],
           prepareDocument: ({ document }) => {
             for (const anchor of document.querySelectorAll(
@@ -706,10 +710,10 @@ export const BaseFootnotePlugin = withStaticReuseKey(
               }
               const target = getGithubFootnote(document, href);
               const ref =
-                target?.getAttribute('data-editor-footnote-definition') ??
+                target?.getAttribute('data-editor-html-footnote-definition') ??
                 anchor.textContent?.trim();
               if (isNonBlankRef(ref)) {
-                anchor.setAttribute('data-editor-footnote-ref', ref);
+                anchor.setAttribute('data-editor-html-footnote-ref', ref);
               }
             }
             for (const sup of document.querySelectorAll('sup')) {
@@ -723,16 +727,18 @@ export const BaseFootnotePlugin = withStaticReuseKey(
               if (
                 significant.length === 1 &&
                 anchor?.nodeType === 1 &&
-                (anchor as HTMLElement).matches('a[data-editor-footnote-ref]')
+                (anchor as HTMLElement).matches(
+                  'a[data-editor-html-footnote-ref]'
+                )
               ) {
                 sup.replaceWith(anchor);
               }
             }
           },
           decode: ({ element, preserve }) => {
-            const ref = element.getAttribute('data-editor-footnote-ref');
+            const ref = element.getAttribute('data-editor-html-footnote-ref');
             if (!isNonBlankRef(ref)) return undefined;
-            preserve('data-editor-footnote-ref');
+            preserve('data-editor-html-footnote-ref');
             return { children: [{ text: '' }], ref };
           },
           encode: ({
@@ -762,7 +768,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
                 {
                   tag: 'a',
                   attributes: {
-                    'data-editor-footnote-ref': node.ref,
+                    'data-editor-html-footnote-ref': node.ref,
                     ...(anchor.target ? { href: `#${anchor.target}` } : {}),
                     id: anchor.id,
                   },

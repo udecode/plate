@@ -92,6 +92,20 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
         }));
       },
     },
+    html: {
+      decode: ({ preserve }) => {
+        preserve('data-editor-html-toc');
+
+        return { children: [{ text: '' }] };
+      },
+      encode: ({ content }) => ({
+        attributes: { 'data-editor-html-toc': 'true' },
+        children: content,
+        tag: 'nav',
+      }),
+      match: [{ attributes: { 'data-editor-html-toc': true }, tag: 'nav' }],
+      priority: 10,
+    },
     markdown: { tag: type },
   }),
 }));

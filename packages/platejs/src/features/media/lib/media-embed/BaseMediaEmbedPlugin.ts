@@ -41,8 +41,8 @@ import {
   writeHtmlMediaWidth,
 } from '../mediaHtml.internal';
 
-const MEDIA_EMBED_URL_ATTRIBUTE = 'data-editor-media-url';
-const MEDIA_EMBED_WIDTH_ATTRIBUTE = 'data-editor-media-width';
+const MEDIA_EMBED_URL_ATTRIBUTE = 'data-editor-html-media-url';
+const MEDIA_EMBED_WIDTH_ATTRIBUTE = 'data-editor-html-media-width';
 
 const sanitizeMediaEmbedUrl = (url: string | null | undefined) => {
   const decision = url ? decideUrl('embed', url) : undefined;

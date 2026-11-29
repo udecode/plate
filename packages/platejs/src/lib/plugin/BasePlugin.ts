@@ -441,11 +441,15 @@ type HtmlDecodeContext<C extends AnyBasePluginDefinition> =
       element: Readonly<HTMLElement>;
       /**
        * Claim that the decoded result represents these attributes of
-       * `element` or of descendants it reads, such as `'data-list-type'`.
-       * Claims count only when `decode` returns a result. Parsing reports each
-       * attribute Plate's own mappings write that no decoder claims.
+       * `element` (or of a descendant element passed as the first argument),
+       * such as `'data-editor-html-list-type'`. Claims count only when the
+       * decoded result is kept. Parsing reports each `data-editor-html-*`
+       * attribute that no decoder claims on its owning element.
        */
-      preserve: (...attributes: readonly string[]) => void;
+      preserve: {
+        (...attributes: readonly string[]): void;
+        (element: globalThis.Element, ...attributes: readonly string[]): void;
+      };
     }>;
 
 type HtmlElementDecodeResult<TProperties extends object> = Readonly<
@@ -661,6 +665,7 @@ type HtmlElementRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
   > & {
     continuation?: never;
     createsElement?: never;
+    unwrap?: never;
   };
 
 type HtmlElementPropertyRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
@@ -676,6 +681,7 @@ type HtmlElementPropertyPatchRule<C extends AnyBasePluginDefinition> =
     > & {
       continuation?: never;
       createsElement?: never;
+      unwrap?: never;
     };
 
 type HtmlElementPropertyCreateRule<C extends AnyBasePluginDefinition> =
@@ -709,6 +715,19 @@ type HtmlElementPropertyCreateRule<C extends AnyBasePluginDefinition> =
        * every other target.
        */
       createsElement: true;
+      /**
+       * Optional filter over non-owned, schema-admitted element properties when
+       * the matched element unwraps a non-text leading block that cannot carry
+       * this rule's properties. Returning `undefined` keeps no extra
+       * properties; omitting `unwrap` keeps all schema-admitted properties.
+       */
+      unwrap?: (
+        context: HtmlDecodeContext<C> &
+          Readonly<{
+            block: Readonly<Element>;
+            properties: Readonly<Record<string, unknown>>;
+          }>
+      ) => Readonly<Record<string, unknown>> | undefined;
     };
 
 type HtmlTextPropertyRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
@@ -720,6 +739,7 @@ type HtmlTextPropertyRule<C extends AnyBasePluginDefinition> = HtmlRuleBase &
   > & {
     continuation?: never;
     createsElement?: never;
+    unwrap?: never;
   };
 
 type HtmlForeignElementPropertyRule<C extends AnyBasePluginDefinition> =
@@ -732,6 +752,7 @@ type HtmlForeignElementPropertyRule<C extends AnyBasePluginDefinition> =
     > & {
       continuation?: never;
       createsElement?: never;
+      unwrap?: never;
     };
 
 type HtmlSelfRule<C extends AnyBasePluginDefinition> =

@@ -37,7 +37,6 @@ import {
   EMBEDDED_HTML_CONTENT,
   HTML_FORMAT,
   type HtmlMappingLoss,
-  PLATE_HTML_ATTRIBUTES,
   getMatchedRules,
   htmlTreeLocation,
   isContainerElement,
@@ -96,6 +95,45 @@ const sameShallowElementState = (
   a.children.length === b.children.length &&
   a.children.every((child, index) => child === b.children[index]);
 
+type StagedHtmlClaims = Map<Element, Set<string>>;
+
+const addStagedClaim = (
+  claims: StagedHtmlClaims,
+  target: Element,
+  attribute: string
+) => {
+  const existing = claims.get(target);
+
+  if (existing) {
+    existing.add(attribute);
+  } else {
+    claims.set(target, new Set([attribute]));
+  }
+};
+
+const mergeStagedClaims = (
+  target: StagedHtmlClaims,
+  source: ReadonlyMap<Element, ReadonlySet<string>>
+) => {
+  for (const [element, attributes] of source) {
+    if (attributes.size === 0) continue;
+    const claimed = target.get(element) ?? new Set<string>();
+
+    for (const attribute of attributes) claimed.add(attribute);
+    target.set(element, claimed);
+  }
+};
+
+const cloneStagedClaims = (
+  source: ReadonlyMap<Element, ReadonlySet<string>>
+): StagedHtmlClaims => {
+  const copy: StagedHtmlClaims = new Map();
+
+  mergeStagedClaims(copy, source);
+
+  return copy;
+};
+
 const runHtmlDecodeCallback = <T>(
   editor: Editor,
   rule: CompiledHtmlRule,
@@ -106,18 +144,40 @@ const runHtmlDecodeCallback = <T>(
   source: () => HtmlSourceLocation,
   onLoss: ((loss: HtmlMappingLoss) => void) | undefined,
   reportErrors: boolean,
-  claims: Set<string>,
-  phase: 'continuation' | 'decode',
+  claims: StagedHtmlClaims,
+  phase: 'continuation' | 'decode' | 'unwrap',
   invoke: (context: Readonly<Record<string, unknown>>) => unknown,
   normalize: (value: unknown) => T,
   extraContext?: Readonly<Record<string, unknown>>
 ): T | undefined => {
   try {
     const before = shallowElementState(element);
-    const preserved = new Set<string>();
-    const preserve = (...attributes: readonly string[]) => {
+    const preserved: StagedHtmlClaims = new Map();
+    const preserve = (...args: readonly unknown[]) => {
+      if (args.length === 0) return;
+      const [first, ...rest] = args;
+      let target: Element = element;
+      let attributes: readonly unknown[] = args;
+
+      if (typeof first !== 'string') {
+        if (
+          !isContainerElement(first) ||
+          (first !== element && !element.contains(first))
+        ) {
+          throw new Error(
+            `Plate HTML mapping "${rule.owner}" ${phase} preserve target must be the matched element or one of its descendants.`
+          );
+        }
+        target = first;
+        attributes = rest;
+      }
       for (const attribute of attributes) {
-        preserved.add(normalizeAttributeName(attribute));
+        if (typeof attribute !== 'string') {
+          throw new Error(
+            `Plate HTML mapping "${rule.owner}" ${phase} preserve attribute name must be a string.`
+          );
+        }
+        addStagedClaim(preserved, target, normalizeAttributeName(attribute));
       }
     };
     const report = (diagnostic: HtmlMappingDiagnosticInput) => {
@@ -152,7 +212,7 @@ const runHtmlDecodeCallback = <T>(
     if (result === undefined) return undefined;
     const normalized = normalize(result);
 
-    for (const attribute of preserved) claims.add(attribute);
+    mergeStagedClaims(claims, preserved);
 
     return normalized;
   } catch (error) {
@@ -179,7 +239,7 @@ const invokeDecode = <T>(
   onLoss: ((loss: HtmlMappingLoss) => void) | undefined,
   normalize: (value: unknown) => T,
   reportErrors: boolean,
-  claims: Set<string>
+  claims: StagedHtmlClaims
 ): T | undefined =>
   runHtmlDecodeCallback(
     editor,
@@ -209,7 +269,7 @@ const invokeContinuation = (
   source: () => HtmlSourceLocation,
   onLoss: ((loss: HtmlMappingLoss) => void) | undefined,
   reportErrors: boolean,
-  claims: Set<string>
+  claims: StagedHtmlClaims
 ): Readonly<Record<string, unknown>> | undefined => {
   const { continuation } = rule.declaration;
 
@@ -232,6 +292,53 @@ const invokeContinuation = (
       if (!isRecord(value)) {
         throw new Error(
           `Plate HTML mapping "${rule.owner}" continuation must return an object.`
+        );
+      }
+
+      return value;
+    },
+    {
+      block: Object.freeze({ ...block }),
+      properties: Object.freeze({ ...properties }),
+    }
+  );
+};
+
+const invokeUnwrap = (
+  editor: Editor,
+  rule: CompiledHtmlRule,
+  element: HTMLElement,
+  block: Readonly<EditorElement>,
+  properties: Readonly<Record<string, unknown>>,
+  state: EditorCoreStateView,
+  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>,
+  operationKey: object,
+  source: () => HtmlSourceLocation,
+  onLoss: ((loss: HtmlMappingLoss) => void) | undefined,
+  reportErrors: boolean,
+  claims: StagedHtmlClaims
+): Readonly<Record<string, unknown>> | undefined => {
+  const { unwrap } = rule.declaration;
+
+  if (!unwrap) return undefined;
+
+  return runHtmlDecodeCallback(
+    editor,
+    rule,
+    element,
+    state,
+    getFormatContext,
+    operationKey,
+    source,
+    onLoss,
+    reportErrors,
+    claims,
+    'unwrap',
+    (context) => unwrap(context),
+    (value) => {
+      if (!isRecord(value)) {
+        throw new Error(
+          `Plate HTML mapping "${rule.owner}" unwrap must return an object.`
         );
       }
 
@@ -767,23 +874,20 @@ export const decodeCompiledHtml = (
       const contentRootContainers = new Set<Node>();
       const fitSchema = operation.fitSchema ?? true;
       // Attributes each source element's kept results represent.
-      const claimedAttributes = new Map<Element, Set<string>>();
-      const claim = (element: Element, attributes: ReadonlySet<string>) => {
-        if (attributes.size === 0) return;
-        const claimed = claimedAttributes.get(element) ?? new Set<string>();
-
-        for (const attribute of attributes) claimed.add(attribute);
-        claimedAttributes.set(element, claimed);
+      const claimedAttributes: StagedHtmlClaims = new Map();
+      const claim = (claims: ReadonlyMap<Element, ReadonlySet<string>>) => {
+        mergeStagedClaims(claimedAttributes, claims);
       };
       const claimFormatting = (
+        element: Element,
         rule: CompiledHtmlRule,
         matchedFormatting:
           | ReadonlyMap<CompiledHtmlRule, readonly string[]>
           | undefined,
-        claims: Set<string>
+        claims: StagedHtmlClaims
       ) => {
         for (const formatting of matchedFormatting?.get(rule) ?? []) {
-          claims.add(formatting);
+          addStagedClaim(claims, element, formatting);
         }
       };
       // A lost element reports once; its attributes are lost with it.
@@ -839,7 +943,7 @@ export const decodeCompiledHtml = (
         targetType: string,
         source: () => HtmlSourceLocation,
         initial: Readonly<Record<string, unknown>>,
-        claims: Set<string>
+        claims: StagedHtmlClaims
       ) => {
         const properties: Record<string, unknown> = { ...initial };
 
@@ -854,7 +958,7 @@ export const decodeCompiledHtml = (
           );
 
           if (!hasUnresolvedApplicableProperty) continue;
-          const ruleClaims = new Set<string>();
+          const ruleClaims: StagedHtmlClaims = new Map();
           const decoded = invokeDecode(
             editor,
             rule,
@@ -886,8 +990,8 @@ export const decodeCompiledHtml = (
             }
           }
           if (applied) {
-            for (const attribute of ruleClaims) claims.add(attribute);
-            claimFormatting(rule, matchedFormatting, claims);
+            mergeStagedClaims(claims, ruleClaims);
+            claimFormatting(element, rule, matchedFormatting, claims);
           }
         }
 
@@ -1005,7 +1109,7 @@ export const decodeCompiledHtml = (
         );
         let structural:
           | Readonly<{
-              claims: ReadonlySet<string>;
+              claims: ReadonlyMap<Element, ReadonlySet<string>>;
               result: Record<string, unknown>;
               rule: CompiledHtmlRule;
             }>
@@ -1020,7 +1124,7 @@ export const decodeCompiledHtml = (
           ) {
             continue;
           }
-          const claims = new Set<string>();
+          const claims: StagedHtmlClaims = new Map();
           const result = invokeDecode(
             editor,
             rule,
@@ -1041,7 +1145,7 @@ export const decodeCompiledHtml = (
           );
 
           if (result === undefined) continue;
-          claimFormatting(rule, matchedFormatting, claims);
+          claimFormatting(element, rule, matchedFormatting, claims);
           if (isRecord(result.contentRoots)) {
             for (const container of Object.values(result.contentRoots)) {
               if (isContainerElement(container)) {
@@ -1109,7 +1213,7 @@ export const decodeCompiledHtml = (
           ) {
             continue;
           }
-          const ruleClaims = new Set<string>();
+          const ruleClaims: StagedHtmlClaims = new Map();
           const decoded = invokeDecode(
             editor,
             rule,
@@ -1138,8 +1242,8 @@ export const decodeCompiledHtml = (
             }
           }
           if (applied) {
-            claimFormatting(rule, matchedFormatting, ruleClaims);
-            claim(element, ruleClaims);
+            claimFormatting(element, rule, matchedFormatting, ruleClaims);
+            claim(ruleClaims);
           }
         }
         const markedChildren =
@@ -1168,7 +1272,7 @@ export const decodeCompiledHtml = (
             initialProperties[property.key] = structural.result[property.key];
           }
         });
-        const propertyClaims = new Set<string>();
+        const propertyClaims: StagedHtmlClaims = new Map();
         const properties = createdType
           ? decodeElementProperties(
               element,
@@ -1219,7 +1323,7 @@ export const decodeCompiledHtml = (
               : [...markedChildren];
 
             if (children) {
-              claim(element, propertyClaims);
+              claim(propertyClaims);
 
               return [
                 {
@@ -1344,8 +1448,8 @@ export const decodeCompiledHtml = (
               state.schema.create(defaultBlockType ?? structuralType);
 
             if (emptyHead.type === structuralType) {
-              claim(element, structural.claims);
-              claim(element, propertyClaims);
+              claim(structural.claims);
+              claim(propertyClaims);
               head = {
                 ...emptyHead,
                 ...properties,
@@ -1373,7 +1477,7 @@ export const decodeCompiledHtml = (
                 propertyAppliesToType(property, state, firstBlock.type)
               )
             ) {
-              const blockClaims = new Set(structural.claims);
+              const blockClaims = cloneStagedClaims(structural.claims);
               const blockProperties = decodeElementProperties(
                 element,
                 matched,
@@ -1392,7 +1496,7 @@ export const decodeCompiledHtml = (
                 )
               );
 
-              claim(element, blockClaims);
+              claim(blockClaims);
               head = { ...firstBlock, ...mergedHeadProperties };
               headProperties = { ...properties, ...blockProperties };
             } else {
@@ -1423,8 +1527,8 @@ export const decodeCompiledHtml = (
                     source: htmlTreeLocation(root, replacedElement),
                   })
                 );
-                claim(element, structural.claims);
-                claim(element, propertyClaims);
+                claim(structural.claims);
+                claim(propertyClaims);
                 head = {
                   ...replacementElement,
                   ...properties,
@@ -1432,21 +1536,53 @@ export const decodeCompiledHtml = (
                   children,
                 };
               } else {
-                const extraEntries = Object.entries(properties).filter(
-                  ([key, value]) =>
-                    !ownedKeys.has(key) &&
-                    value !== undefined &&
-                    !(
-                      key === 'indent' &&
-                      (typeof value !== 'number' || value <= 1)
-                    ) &&
-                    !Object.hasOwn(firstBlock, key) &&
-                    state.schema.property({
-                      key,
-                      placement: 'element',
-                      type: firstBlock.type,
-                    }) !== null
+                const candidateProperties = Object.fromEntries(
+                  Object.entries(properties).filter(
+                    ([key, value]) =>
+                      !ownedKeys.has(key) &&
+                      value !== undefined &&
+                      !Object.hasOwn(firstBlock, key) &&
+                      state.schema.property({
+                        key,
+                        placement: 'element',
+                        type: firstBlock.type,
+                      }) !== null
+                  )
                 );
+                const unwrapClaims: StagedHtmlClaims = new Map();
+                let extraEntries: Array<[string, unknown]>;
+
+                if (structural.rule.declaration.unwrap) {
+                  const unwrappedProperties = invokeUnwrap(
+                    editor,
+                    structural.rule,
+                    element,
+                    firstBlock,
+                    candidateProperties,
+                    state,
+                    artifact.getFormatContext,
+                    operation.operationKey,
+                    source,
+                    lossAt(element),
+                    reportMappingErrors,
+                    unwrapClaims
+                  );
+
+                  extraEntries = unwrappedProperties
+                    ? Object.entries(unwrappedProperties).filter(
+                        ([key, value]) =>
+                          Object.hasOwn(candidateProperties, key) &&
+                          value !== undefined &&
+                          state.schema.property({
+                            key,
+                            placement: 'element',
+                            type: firstBlock.type,
+                          }) !== null
+                      )
+                    : [];
+                } else {
+                  extraEntries = Object.entries(candidateProperties);
+                }
 
                 lossAt(element)?.(
                   Object.freeze({
@@ -1457,7 +1593,10 @@ export const decodeCompiledHtml = (
                     source: source(),
                   })
                 );
-                if (extraEntries.length > 0) claim(element, propertyClaims);
+                if (extraEntries.length > 0) {
+                  claim(propertyClaims);
+                  claim(unwrapClaims);
+                }
                 head =
                   extraEntries.length > 0
                     ? { ...firstBlock, ...Object.fromEntries(extraEntries) }
@@ -1467,8 +1606,7 @@ export const decodeCompiledHtml = (
           }
 
           const inheritedTailEntries = Object.entries(headProperties).filter(
-            ([key, value]) =>
-              !ownedKeys.has(key) && key !== 'indent' && value !== undefined
+            ([key, value]) => !ownedKeys.has(key) && value !== undefined
           );
           const reportedOmittedInherited = new Set<string>();
           const emitted: EditorElement[] = [head];
@@ -1478,7 +1616,7 @@ export const decodeCompiledHtml = (
               emitted.push(block);
               continue;
             }
-            const blockContinuationClaims = new Set<string>();
+            const blockContinuationClaims: StagedHtmlClaims = new Map();
             const continuationProperties = invokeContinuation(
               editor,
               structural.rule,
@@ -1506,7 +1644,7 @@ export const decodeCompiledHtml = (
               : [];
 
             if (appliedEntries.length > 0 && blockContinuationClaims.size > 0) {
-              claim(element, blockContinuationClaims);
+              claim(blockContinuationClaims);
             }
 
             const continuationKeys = new Set(
@@ -1561,8 +1699,8 @@ export const decodeCompiledHtml = (
           return emitted;
         }
 
-        claim(element, structural.claims);
-        claim(element, propertyClaims);
+        claim(structural.claims);
+        claim(propertyClaims);
         const createdElement = state.schema.create(structuralType, properties);
         const childRoots = decodeContentRoots(
           structuralType,
@@ -1721,10 +1859,8 @@ const dropOmittedTextDefault = (
 };
 
 /**
- * Report each attribute Plate's mappings write that no kept decoder result
- * claims, except on an element already reported lost. A claim covers its
- * element's subtree, because a decoder may read the elements it consumes, such
- * as an image figure's `<img>`.
+ * Report each `data-editor-html-*` attribute that no kept decoder result
+ * claims on its owning element, except on an element already reported lost.
  */
 const reportUnclaimedAttributes = (
   root: Element,
@@ -1733,15 +1869,17 @@ const reportUnclaimedAttributes = (
   onLoss: ((loss: HtmlMappingLoss) => void) | undefined
 ) => {
   if (!onLoss) return;
-  const visit = (element: Element, inherited: ReadonlySet<string>) => {
-    const own = claimedAttributes.get(element);
-    const claimed = own ? new Set([...inherited, ...own]) : inherited;
+  const visit = (element: Element) => {
+    const claimed = claimedAttributes.get(element);
     const attributes = lostElements.has(element)
       ? []
       : element.getAttributeNames();
 
     for (const attribute of attributes) {
-      if (!PLATE_HTML_ATTRIBUTES.has(attribute) || claimed.has(attribute)) {
+      if (
+        !attribute.startsWith('data-editor-html-') ||
+        claimed?.has(attribute)
+      ) {
         continue;
       }
 
@@ -1758,10 +1896,10 @@ const reportUnclaimedAttributes = (
         })
       );
     }
-    for (const child of Array.from(element.children)) visit(child, claimed);
+    for (const child of Array.from(element.children)) visit(child);
   };
 
-  visit(root, new Set());
+  visit(root);
 };
 
 const DRAWN_ON_WHITESPACE = new Set(['background-color', 'mark', 's', 'u']);

@@ -63,6 +63,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-html-attribute-namespace",
+      "href": "/registry/changelog/2026-11-29-html-attribute-namespace.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Prefix serialized HTML list and footnote attributes with data-editor-html- and strip it in import warnings",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "block-list",
+        "block-list-static",
+        "footnote-static",
+        "import-toolbar-button"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-native-sync-collaboration-ui",
       "href": "/registry/changelog/2026-11-29-native-sync-collaboration-ui.json",
       "status": "draft",

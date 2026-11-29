@@ -171,6 +171,7 @@ export type HtmlSliceParseResult<V extends Value = Value> =
       ok: false;
     }>;
 
+/** Result returned by `serializeHtml` and `editor.api.html.serialize`. */
 export type HtmlSerializeResult =
   | Readonly<{
       data: string;
@@ -190,6 +191,7 @@ export type HtmlParseOptions = Readonly<{
   schema?: EditorApplicationSchema;
 }>;
 
+/** Options for standalone HTML serialization via `serializeHtml`. */
 export type HtmlSerializeOptions = Readonly<{
   lossPolicy?: 'allow' | 'reject';
   plugins: readonly RuntimePluginReference[];

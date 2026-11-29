@@ -67,8 +67,8 @@ function List(
   return (
     <InnerList
       className="relative m-0 p-0"
-      data-list-id={props.element.listId ?? ''}
-      data-list-levels={
+      data-editor-html-list-id={props.element.listId ?? ''}
+      data-editor-html-list-levels={
         props.element.listLevels
           ? JSON.stringify(props.element.listLevels)
           : undefined
@@ -77,20 +77,22 @@ function List(
       start={isNumbered ? listStart : undefined}
     >
       <li
-        data-checked={
+        data-editor-html-checked={
           isTask ? String(props.element.checked === true) : undefined
         }
-        data-indent={props.element.indent}
-        data-list-id={props.element.listId ?? ''}
-        data-list-levels={
+        data-editor-html-indent={props.element.indent}
+        data-editor-html-list-id={props.element.listId ?? ''}
+        data-editor-html-list-levels={
           props.element.listLevels
             ? JSON.stringify(props.element.listLevels)
             : undefined
         }
-        data-list-restart={props.element.listRestart}
-        data-list-start={props.element.listStart}
-        data-list-style={isBullet || isNumbered ? listStyle : undefined}
-        data-list-type={listType}
+        data-editor-html-list-restart={props.element.listRestart}
+        data-editor-html-list-start={props.element.listStart}
+        data-editor-html-list-style={
+          isBullet || isNumbered ? listStyle : undefined
+        }
+        data-editor-html-list-type={listType}
         className={
           isTask
             ? cn(

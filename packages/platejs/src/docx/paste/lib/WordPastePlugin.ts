@@ -389,7 +389,7 @@ const prepareWordHtml = (
         ? Math.max(Number.parseInt(level, 10), visualIndent)
         : Math.max(1, visualIndent);
 
-      listItem.dataset.indent = String(indent);
+      listItem.setAttribute('data-editor-html-indent', String(indent));
 
       const markerText =
         Array.from(element.querySelectorAll<HTMLElement>('[style]'))
@@ -438,10 +438,12 @@ const prepareWordHtml = (
       if (listStyle !== 'disc') {
         orderedStyleBySequence.set(sequenceKey, listStyle);
       }
-      listItem.dataset.listType =
-        listStyle === 'disc' ? 'bulleted' : 'numbered';
+      listItem.setAttribute(
+        'data-editor-html-list-type',
+        listStyle === 'disc' ? 'bulleted' : 'numbered'
+      );
       if (listStyle !== 'disc' && listStyle !== 'decimal') {
-        listItem.dataset.listStyle = listStyle;
+        listItem.setAttribute('data-editor-html-list-style', listStyle);
       }
       // Each Word list counts on its own across other blocks, as a Plate list
       // does, so only a marker that differs from that count becomes a restart.
@@ -450,13 +452,16 @@ const prepareWordHtml = (
 
       countByList.set(listId, count);
       count.open.length = Math.min(count.open.length, indent + 1);
-      listItem.dataset.listId = listId;
+      listItem.setAttribute('data-editor-html-list-id', listId);
       if (listStyle !== 'disc') {
         const ordinal = parseListOrdinal(markerText, listStyle);
         const expected = count.open[indent] ? count.last[indent] + 1 : 1;
 
         if (ordinal !== undefined && ordinal !== expected) {
-          listItem.dataset.listRestart = String(ordinal);
+          listItem.setAttribute(
+            'data-editor-html-list-restart',
+            String(ordinal)
+          );
         }
         count.last[indent] = ordinal ?? expected;
         count.open[indent] = true;
@@ -470,7 +475,7 @@ const prepareWordHtml = (
     const indent = getIndent(htmlElement, 'marginLeft');
 
     if (indent) {
-      htmlElement.dataset.indent = String(indent);
+      htmlElement.setAttribute('data-editor-html-indent', String(indent));
     }
   });
 

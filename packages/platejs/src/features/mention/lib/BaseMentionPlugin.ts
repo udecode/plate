@@ -58,16 +58,16 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
       },
       html: {
         decode: ({ element, preserve }) => {
-          const ref = element.getAttribute('data-editor-mention-ref');
+          const ref = element.getAttribute('data-editor-html-mention-ref');
 
           if (!isNonBlankRef(ref)) return undefined;
 
-          const label = element.getAttribute('data-editor-mention-label');
+          const label = element.getAttribute('data-editor-html-mention-label');
 
           preserve(
-            'data-editor-mention',
-            'data-editor-mention-label',
-            'data-editor-mention-ref'
+            'data-editor-html-mention',
+            'data-editor-html-mention-label',
+            'data-editor-html-mention-ref'
           );
 
           return {
@@ -81,15 +81,17 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
 
           return {
             attributes: {
-              'data-editor-mention': true,
-              'data-editor-mention-label': node.label,
-              'data-editor-mention-ref': node.ref,
+              'data-editor-html-mention': true,
+              'data-editor-html-mention-label': node.label,
+              'data-editor-html-mention-ref': node.ref,
             },
             children: [content, { text: `@${node.label ?? node.ref}` }],
             tag: 'span',
           };
         },
-        match: [{ attributes: { 'data-editor-mention': true }, tag: 'span' }],
+        match: [
+          { attributes: { 'data-editor-html-mention': true }, tag: 'span' },
+        ],
         priority: 10,
       },
 

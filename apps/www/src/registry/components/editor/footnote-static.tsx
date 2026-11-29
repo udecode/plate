@@ -21,7 +21,7 @@ export function FootnoteReferenceElementStatic(
     >
       {props.children}
       <a
-        data-editor-footnote-ref={element.ref}
+        data-editor-html-footnote-ref={element.ref}
         href={anchor?.target ? `#${anchor.target}` : undefined}
         id={anchor?.id}
       >
@@ -46,13 +46,13 @@ export function FootnoteDefinitionElementStatic(
       className="mt-2 flex items-start gap-2"
       attributes={{
         ...props.attributes,
-        'data-editor-footnote-definition': element.ref,
+        'data-editor-html-footnote-definition': element.ref,
         id: anchor?.id,
       }}
     >
       <div
         className="mt-0.5 min-w-4 text-sm text-muted-foreground tabular-nums"
-        data-editor-footnote-chrome="label"
+        data-editor-html-footnote-chrome="label"
       >
         {element.ref ?? ''}
       </div>
@@ -62,7 +62,7 @@ export function FootnoteDefinitionElementStatic(
       {anchor?.target && (
         <a
           aria-label={`Back to reference ${element.ref}`}
-          data-editor-footnote-chrome=""
+          data-editor-html-footnote-chrome=""
           href={`#${anchor.target}`}
         >
           ↩

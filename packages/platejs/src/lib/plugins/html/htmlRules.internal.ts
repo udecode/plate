@@ -47,6 +47,7 @@ type HtmlRuleDeclaration = Readonly<{
   match: readonly HtmlMatcher[];
   prepareDocument?: (context: Record<string, unknown>) => void;
   priority?: number;
+  unwrap?: (context: Record<string, unknown>) => unknown;
 }>;
 
 export type CompiledHtmlProperty = Readonly<{
@@ -137,6 +138,7 @@ const HTML_RULE_FIELDS = new Set([
   'match',
   'prepareDocument',
   'priority',
+  'unwrap',
 ]);
 
 export const HTML_NODE_FIELDS = new Set([
@@ -196,75 +198,6 @@ export const EMBEDDED_HTML_CONTENT = new Set([
   'iframe',
   'img',
   'video',
-]);
-
-/**
- * The attributes Plate's own HTML mappings write. Parsing reports each one no
- * decoder claims, so HTML moving between editors never drops Plate data
- * silently; other markup, such as `class`, `style` or `id`, belongs to its
- * source. HTML conformance checks this set against what the mappings emit.
- *
- * @internal
- */
-export const PLATE_HTML_ATTRIBUTES: ReadonlySet<string> = new Set([
-  'data-board',
-  'data-board-auto-size',
-  'data-board-dash',
-  'data-board-end',
-  'data-board-fill',
-  'data-board-geo',
-  'data-board-height',
-  'data-board-name',
-  'data-board-opacity',
-  'data-board-place',
-  'data-board-points',
-  'data-board-shape-id',
-  'data-board-size',
-  'data-board-start',
-  'data-board-stroke-color',
-  'data-board-stroke-width',
-  'data-board-text-size',
-  'data-board-z-index',
-  'data-checked',
-  'data-code-trailing-newlines',
-  'data-editor-footnote-ref',
-  'data-editor-footnote-definition',
-  'data-editor-footnote-chrome',
-  'data-editor-equation',
-  'data-editor-equation-latex',
-  'data-editor-media-provider',
-  'data-editor-media-source-url',
-  'data-editor-media-url',
-  'data-editor-media-width',
-  'data-editor-mention',
-  'data-editor-mention-label',
-  'data-editor-mention-ref',
-  'data-column',
-  'data-column-group',
-  'data-column-width',
-  'data-editor-natural-height',
-  'data-editor-natural-width',
-  'data-field-condition',
-  'data-field-id',
-  'data-field-kind',
-  'data-field-label',
-  'data-field-max',
-  'data-field-min',
-  'data-field-name',
-  'data-field-options',
-  'data-field-required',
-  'data-field-role',
-  'data-field-value',
-  'data-indent',
-  'data-language',
-  'data-list-id',
-  'data-list-levels',
-  'data-list-restart',
-  'data-list-start',
-  'data-list-style',
-  'data-list-type',
-  'data-locked',
-  'data-meta',
 ]);
 
 export const COMPILED_PLATE_HTML = new WeakMap<
@@ -488,6 +421,16 @@ export const compileRule = (
     if (value.continuation !== undefined && value.createsElement !== true) {
       throw new Error(
         `Plate HTML mapping "${ownerPlugin.name}" can use continuation only with createsElement: true.`
+      );
+    }
+    if (value.unwrap !== undefined && typeof value.unwrap !== 'function') {
+      throw new Error(
+        `Plate HTML mapping "${ownerPlugin.name}" unwrap must be a function.`
+      );
+    }
+    if (value.unwrap !== undefined && value.createsElement !== true) {
+      throw new Error(
+        `Plate HTML mapping "${ownerPlugin.name}" can use unwrap only with createsElement: true.`
       );
     }
     if (value.decodeOnly !== undefined && value.decodeOnly !== true) {

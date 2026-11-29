@@ -117,7 +117,9 @@ const readCodeDomText = (node: Node): string => {
 };
 
 const restoreTrailingNewlines = (text: string, element: HTMLElement) => {
-  const encoded = element.dataset.codeTrailingNewlines;
+  const encoded = element.getAttribute(
+    'data-editor-html-code-trailing-newlines'
+  );
 
   if (!encoded || !/^\d+$/.test(encoded)) return text;
 
@@ -131,13 +133,11 @@ const restoreTrailingNewlines = (text: string, element: HTMLElement) => {
   return current < expected ? text + '\n'.repeat(expected - current) : text;
 };
 
-const everyEquationTexCarrierIsOrHoldsMath = (element: HTMLElement) =>
+const getEquationTexCarriers = (element: HTMLElement) =>
   Array.from(
     element.querySelectorAll(
-      '[data-editor-equation], [data-editor-equation-latex]'
+      '[data-editor-html-equation], [data-editor-html-equation-latex]'
     )
-  ).every(
-    (carrier) => carrier.localName === 'math' || carrier.querySelector('math')
   );
 
 const getSelectedLineStarts = (text: string, start: number, end: number) => {
@@ -239,22 +239,43 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
               message:
                 'Plate HTML decode kept only the drawn text of <math> in a code block.',
             });
-            if (everyEquationTexCarrierIsOrHoldsMath(element)) {
-              preserve('data-editor-equation', 'data-editor-equation-latex');
+            const carriers = getEquationTexCarriers(element);
+
+            if (
+              carriers.every(
+                (carrier) =>
+                  carrier.localName === 'math' || carrier.querySelector('math')
+              )
+            ) {
+              for (const carrier of carriers) {
+                preserve(
+                  carrier,
+                  'data-editor-html-equation',
+                  'data-editor-html-equation-latex'
+                );
+              }
             }
           }
           const languageClass = element
             .querySelector(':scope > code')
             ?.className.match(CODE_LANGUAGE_CLASS_RE)?.[1];
           const language =
-            element.dataset.language || languageClass || undefined;
-          const { meta } = element.dataset;
+            element.getAttribute('data-editor-html-language') ||
+            element.dataset.language ||
+            languageClass ||
+            undefined;
+          const meta =
+            element.getAttribute('data-editor-html-meta') ?? undefined;
           const text = restoreTrailingNewlines(
             readCodeDomText(element),
             element
           );
 
-          preserve('data-code-trailing-newlines', 'data-language', 'data-meta');
+          preserve(
+            'data-editor-html-code-trailing-newlines',
+            'data-editor-html-language',
+            'data-editor-html-meta'
+          );
 
           return {
             children: [{ text }],
@@ -270,10 +291,12 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
           return {
             attributes: {
               ...(trailingNewlines > 0
-                ? { 'data-code-trailing-newlines': trailingNewlines }
+                ? {
+                    'data-editor-html-code-trailing-newlines': trailingNewlines,
+                  }
                 : {}),
-              'data-language': node.language,
-              'data-meta': node.meta,
+              'data-editor-html-language': node.language,
+              'data-editor-html-meta': node.meta,
             },
             children: [{ children: content, tag: 'code' }],
             tag: 'pre',

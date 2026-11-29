@@ -236,9 +236,11 @@ export const BaseBoardPlugin = definePlugin('board', {
     defineFormats({
       html: {
         decode: ({ element, preserve }) => {
-          const height = Number(element.getAttribute('data-board-height'));
+          const height = Number(
+            element.getAttribute('data-editor-html-board-height')
+          );
 
-          preserve('data-board', 'data-board-height');
+          preserve('data-editor-html-board', 'data-editor-html-board-height');
 
           return {
             contentRoots: { [BOARD_SHAPES_SLOT]: element },
@@ -250,14 +252,16 @@ export const BaseBoardPlugin = definePlugin('board', {
 
           return {
             attributes: {
-              'data-board': 'board',
-              'data-board-height': node.height,
+              'data-editor-html-board': 'board',
+              'data-editor-html-board-height': node.height,
             },
             children: [content, contentRoot(BOARD_SHAPES_SLOT)],
             tag: 'div',
           };
         },
-        match: [{ attributes: { 'data-board': 'board' }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-board': 'board' }, tag: 'div' },
+        ],
       },
       markdown: {
         encode: ({ contentRoot, encodeFlow, report }) =>
@@ -345,12 +349,14 @@ export const BaseBoardPlugin = definePlugin('board', {
                   BOARD_NOTE_STYLES,
                   preserve
                 ),
-                'data-board': 'note',
+                'data-editor-html-board': 'note',
               },
               tag: 'div',
             };
           },
-          match: [{ attributes: { 'data-board': 'note' }, tag: 'div' }],
+          match: [
+            { attributes: { 'data-editor-html-board': 'note' }, tag: 'div' },
+          ],
         },
       }),
       contributions: [
@@ -481,9 +487,9 @@ export const BaseBoardPlugin = definePlugin('board', {
             const shape = decodeBoardShapeAttributes(element);
 
             if (!shape) return undefined;
-            preserve(...BOARD_SHAPE_ATTRIBUTES, 'data-board-geo');
+            preserve(...BOARD_SHAPE_ATTRIBUTES, 'data-editor-html-board-geo');
 
-            const geo = element.getAttribute('data-board-geo');
+            const geo = element.getAttribute('data-editor-html-board-geo');
             const known =
               geo === 'diamond' ||
               geo === 'ellipse' ||
@@ -491,7 +497,11 @@ export const BaseBoardPlugin = definePlugin('board', {
               geo === 'triangle';
 
             if (geo !== null && !known) {
-              reportInvalidBoardAttribute(report, 'data-board-geo', geo);
+              reportInvalidBoardAttribute(
+                report,
+                'data-editor-html-board-geo',
+                geo
+              );
             }
 
             return {
@@ -510,13 +520,15 @@ export const BaseBoardPlugin = definePlugin('board', {
               attributes: {
                 ...encodeBoardShapeAttributes(node),
                 ...encodeBoardStyleAttributes(node, BOARD_GEO_STYLES, preserve),
-                'data-board-geo': node.geo,
-                'data-board': 'geo',
+                'data-editor-html-board-geo': node.geo,
+                'data-editor-html-board': 'geo',
               },
               tag: 'div',
             };
           },
-          match: [{ attributes: { 'data-board': 'geo' }, tag: 'div' }],
+          match: [
+            { attributes: { 'data-editor-html-board': 'geo' }, tag: 'div' },
+          ],
         },
       }),
       commands: ({ around }) => [
@@ -1082,12 +1094,14 @@ export const BaseBoardPlugin = definePlugin('board', {
             attributes: {
               ...encodeBoardArrowAttributes(node),
               ...encodeBoardStyleAttributes(node, BOARD_ARROW_STYLES, preserve),
-              'data-board': 'arrow',
+              'data-editor-html-board': 'arrow',
             },
             tag: 'div',
           };
         },
-        match: [{ attributes: { 'data-board': 'arrow' }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-board': 'arrow' }, tag: 'div' },
+        ],
       },
     }),
   }))
@@ -1108,12 +1122,14 @@ export const BaseBoardPlugin = definePlugin('board', {
           return {
             attributes: {
               ...encodeBoardFrameAttributes(node),
-              'data-board': 'frame',
+              'data-editor-html-board': 'frame',
             },
             tag: 'div',
           };
         },
-        match: [{ attributes: { 'data-board': 'frame' }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-board': 'frame' }, tag: 'div' },
+        ],
       },
     }),
   }))
@@ -1145,12 +1161,14 @@ export const BaseBoardPlugin = definePlugin('board', {
                 BOARD_STROKE_STYLES,
                 preserve
               ),
-              'data-board': 'stroke',
+              'data-editor-html-board': 'stroke',
             },
             tag: 'div',
           };
         },
-        match: [{ attributes: { 'data-board': 'stroke' }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-board': 'stroke' }, tag: 'div' },
+        ],
       },
     }),
   }))
@@ -1159,7 +1177,11 @@ export const BaseBoardPlugin = definePlugin('board', {
       html: {
         decode: ({ element, preserve, report }) => {
           const shape = decodeBoardTextAttributes(element, (raw) =>
-            reportInvalidBoardAttribute(report, 'data-board-auto-size', raw)
+            reportInvalidBoardAttribute(
+              report,
+              'data-editor-html-board-auto-size',
+              raw
+            )
           );
 
           if (!shape) return undefined;
@@ -1180,12 +1202,14 @@ export const BaseBoardPlugin = definePlugin('board', {
             attributes: {
               ...encodeBoardTextAttributes(node),
               ...encodeBoardStyleAttributes(node, BOARD_TEXT_STYLES, preserve),
-              'data-board': 'text',
+              'data-editor-html-board': 'text',
             },
             tag: 'div',
           };
         },
-        match: [{ attributes: { 'data-board': 'text' }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-board': 'text' }, tag: 'div' },
+        ],
       },
     }),
   }))
@@ -1206,12 +1230,14 @@ export const BaseBoardPlugin = definePlugin('board', {
           return {
             attributes: {
               ...encodeBoardShapeAttributes(node),
-              'data-board': 'image',
+              'data-editor-html-board': 'image',
             },
             tag: 'div',
           };
         },
-        match: [{ attributes: { 'data-board': 'image' }, tag: 'div' }],
+        match: [
+          { attributes: { 'data-editor-html-board': 'image' }, tag: 'div' },
+        ],
       },
     }),
   }));
