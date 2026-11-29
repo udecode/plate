@@ -65,7 +65,7 @@ Retests: `pnpm triage retest <N> --pass|--fail --on "<browser/device>" [--device
 
 ### Discussions
 
-Record with `--repo discussions`: `answered` (`--why`), `outdated` (`--why`, state what replaced it in `platejs@beta` and link the matching `beta.platejs.org` doc section), `moved` (`--issue <N>`), `dup` (`--of <N>`), `feature` (`--priority P1-P3`, `--lean planned|pro|not-planned`; rank via `pnpm triage features`). Write replies in `.agents/pstack/rules/writing.md` Messages mode and call the release `platejs@beta`. Post marked reply via `gh api graphql` (`addDiscussionComment`), then run `pnpm triage labels --repo discussions --apply`.
+Record with `--repo discussions`: `answered` (`--why`, including feature requests already shipped in `platejs@beta`), `outdated` (`--why`, state what replaced it in `platejs@beta` and link the matching `beta.platejs.org` doc section), `moved` (`--issue <N>`), `dup` (`--of <N>`), `feature` (`--priority P1-P3`, `--lean planned|pro|not-planned`; rank via `pnpm triage features`). For unshipped feature requests, default to `--lean planned` (or `pro`) so the discussion stays open in `pnpm triage features` for `verdict`/`radar`/`explore` to judge against `VISION.md`, and write `"Not in platejs@beta yet, keeping this open to track interest."` (never promise an ETA). Use `--lean not-planned` (which closes the discussion) only when `VISION.md` or an explicit owner decision rules it out, and never write "keeping this open" on a `not-planned` reply. Write replies in `.agents/pstack/rules/writing.md` Messages mode and call the release `platejs@beta`. Post marked reply via `gh api graphql` (`addDiscussionComment`), then run `pnpm triage labels --repo discussions --apply`.
 
 ### GitHub state
 
