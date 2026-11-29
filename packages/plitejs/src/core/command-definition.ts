@@ -17,7 +17,34 @@ type CommandLocate<Input> = (
   place: EditorCommandPlace
 ) => Input | null;
 
-type CommandDefinitionSpec<
+type VoidCommandDefinitionSpec<
+  Input extends void,
+  TEditor extends BaseEditor<any, any>,
+> = Readonly<
+  {
+    build?: (
+      context: EditorCommandContext<Input, TEditor>
+    ) => EditorCommandResult;
+  } & (
+    | {
+        /**
+         * Map the input's stored locations to where they land in the
+         * document the command decides on, or return null when they have no
+         * place there, so the command does nothing. `false` says the input
+         * holds no location.
+         */
+        locate?: CommandLocate<Input> | false;
+        selection?: never;
+      }
+    | {
+        locate?: never;
+        /** The command changes only the selection, so it runs as stored. */
+        selection: true;
+      }
+  )
+>;
+
+type ParameterizedCommandDefinitionSpec<
   Input,
   TEditor extends BaseEditor<any, any>,
 > = Readonly<
@@ -25,17 +52,15 @@ type CommandDefinitionSpec<
     build?: (
       context: EditorCommandContext<Input, TEditor>
     ) => EditorCommandResult;
-    prepare?: (input: Input) => Input;
   } & (
     | {
         /**
          * Map the input's stored locations to where they land in the
          * document the command decides on, or return null when they have no
          * place there, so the command does nothing. `false` says the input
-         * holds no location. A command with input that declares neither this
-         * nor `selection` throws while a command document is registered.
+         * holds no location.
          */
-        locate?: CommandLocate<Input> | false;
+        locate: CommandLocate<Input> | false;
         selection?: never;
       }
     | {
@@ -49,7 +74,6 @@ type CommandDefinitionSpec<
 type CommandRuntime<Input, TEditor extends BaseEditor<any, any>> = Readonly<{
   build: (context: EditorCommandContext<Input, TEditor>) => EditorCommandResult;
   locate: CommandLocate<Input> | false | undefined;
-  prepare: (input: Input) => Input;
   selection: boolean;
 }>;
 
@@ -72,7 +96,38 @@ const COMMAND_REGISTRATION_RUNTIMES = new WeakMap<
   object,
   CommandRegistrationRuntime<any, BaseEditor<any, any>>
 >();
+const COMMAND_INPUT_NORMALIZERS = new WeakMap<
+  object,
+  (input: unknown) => unknown
+>();
 export type ImplicitTargetCrossingPolicy = 'cancel' | 'clamp' | 'refuse';
+
+/** @internal */
+export const registerCommandInputNormalizer = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  normalize: (input: Input) => Input
+) => {
+  COMMAND_INPUT_NORMALIZERS.set(
+    command,
+    normalize as (input: unknown) => unknown
+  );
+};
+
+/** @internal */
+export const normalizeCommandInput = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  input: Input
+): Input => {
+  const normalize = COMMAND_INPUT_NORMALIZERS.get(command);
+
+  return normalize ? (normalize(input) as Input) : input;
+};
 
 const IMPLICIT_TARGET_COMMANDS = new WeakMap<
   object,
@@ -143,13 +198,33 @@ export const createCommandRegistration = <
 };
 
 /** Define a semantic command with descriptor-owned identity and pure behavior. */
-export const defineCommand = <
+export function defineCommand<
+  Input extends void = void,
+  TEditor extends BaseEditor<any, any> = Editor,
+>(
+  id: string,
+  spec?: VoidCommandDefinitionSpec<Input, TEditor>
+): EditorCommand<Input, TEditor>;
+export function defineCommand<
+  Input,
+  TEditor extends BaseEditor<any, any> = Editor,
+>(
+  id: string,
+  spec: ParameterizedCommandDefinitionSpec<Input, TEditor>
+): EditorCommand<Input, TEditor>;
+export function defineCommand<
   Input = void,
   TEditor extends BaseEditor<any, any> = Editor,
 >(
   id: string,
-  spec: CommandDefinitionSpec<Input, TEditor> = {}
-): EditorCommand<Input, TEditor> => {
+  spec: Readonly<{
+    build?: (
+      context: EditorCommandContext<Input, TEditor>
+    ) => EditorCommandResult;
+    locate?: CommandLocate<Input> | false;
+    selection?: boolean;
+  }> = {}
+): EditorCommand<Input, TEditor> {
   if (id.length === 0) {
     throw new Error('Editor command ids must not be empty.');
   }
@@ -157,7 +232,6 @@ export const defineCommand = <
   const runtime = Object.freeze({
     build: spec.build ?? (() => false),
     locate: spec.locate,
-    prepare: spec.prepare ?? ((input: Input) => input),
     selection: spec.selection === true,
   });
   const command = {
@@ -169,7 +243,7 @@ export const defineCommand = <
   Object.freeze(command);
 
   return command;
-};
+}
 
 /**
  * Resolve private descriptor preparation and default behavior.

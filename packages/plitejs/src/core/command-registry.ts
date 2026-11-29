@@ -13,12 +13,12 @@ import type {
   EditorStateView,
   TransactionSpec,
 } from '../interfaces/editor';
-import { getDefined } from '../internal/get-defined';
 import {
   commandCrossingPolicy,
   getCommandRegistrationRuntime,
   getCommandRuntime,
   isImplicitTargetCommand,
+  normalizeCommandInput,
 } from './command-definition';
 import { getEditorCommandDocument } from './command-document';
 import {
@@ -27,7 +27,6 @@ import {
   evaluateInEditorCommandFrame,
   probeInEditorCommandFrame,
   runInEditorCommandFrame,
-  runSelectionOnlyInEditorUpdate,
 } from './command-frame';
 import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
 import {
@@ -254,7 +253,9 @@ const evaluateCommandChainInRead = <
     nextInput: Input,
     prepared = false
   ): EditorCommandResult => {
-    const preparedInput = prepared ? nextInput : runtime.prepare(nextInput);
+    const preparedInput = prepared
+      ? nextInput
+      : normalizeCommandInput(command, nextInput);
     const registration = profileCoreDuration(
       `command-${command.id}-read-handler`,
       () => entries[index]
@@ -310,7 +311,7 @@ const evaluateCommandChainInRead = <
         const hasDifferentInput =
           overrideInput.length > 0 && overrideInput[0] !== preparedInput;
         const resolvedInput = hasDifferentInput
-          ? getDefined(overrideInput[0])
+          ? (overrideInput[0] as Input)
           : preparedInput;
 
         inputOverridden ||= hasDifferentInput;
@@ -334,7 +335,7 @@ const evaluateCommandChainInRead = <
           const hasDifferentInput =
             overrideInput.length > 0 && overrideInput[0] !== preparedInput;
           const resolvedInput = hasDifferentInput
-            ? getDefined(overrideInput[0])
+            ? (overrideInput[0] as Input)
             : preparedInput;
 
           inputOverridden ||= hasDifferentInput;
@@ -463,13 +464,45 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   }
 };
 
-const applyCommandEvaluation = (
+const assertSelectionCommandUnchanged = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  spec: TransactionSpec
+) => {
+  if (getCommandRuntime(command).selection && !spec.changes.empty) {
+    throw new Error(
+      `Command "${command.id}" declares selection: true, so it cannot change content.`
+    );
+  }
+};
+
+const runWithCommandPlacement = <T>(
   editor: BaseEditor<any, any>,
+  fn: () => T
+): T =>
+  withViewPlacement(editor, () => {
+    const owner = getEditorRuntimeOwner(editor);
+    const isolatesOwnerRuntime =
+      editor !== owner &&
+      getEditorRuntimeRoot(editor) !== getEditorRuntimeRoot(owner) &&
+      !getTargetRuntime(editor);
+
+    return isolatesOwnerRuntime
+      ? withEditorTargetRuntime(owner, null, fn)
+      : fn();
+  });
+
+const applyCommandEvaluation = <Input, TEditor extends BaseEditor<any, any>>(
+  editor: TEditor,
+  command: EditorCommand<Input, TEditor>,
   evaluation: EditorCommandEvaluation
 ) => {
   const { result } = evaluation;
 
   if (result === false) return false;
+  assertSelectionCommandUnchanged(command, result);
 
   const owner = getEditorRuntimeOwner(editor);
 
@@ -492,7 +525,7 @@ const runCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   command: EditorCommand<Input, TEditor>,
   input: Input
 ): boolean | undefined =>
-  withViewPlacement(editor, () =>
+  runWithCommandPlacement(editor, () =>
     runPlacedCommandChain(editor, command, input)
   );
 
@@ -502,12 +535,6 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   input: Input
 ): boolean | undefined => {
   const owner = getEditorRuntimeOwner(editor);
-  const isolatesOwnerRuntime =
-    editor !== owner &&
-    getEditorRuntimeRoot(editor) !== getEditorRuntimeRoot(owner) &&
-    !getTargetRuntime(editor);
-  const runScoped = <T>(fn: () => T): T =>
-    isolatesOwnerRuntime ? withEditorTargetRuntime(owner, null, fn) : fn();
   const resolveTargetFor = (nextInput: Input): ImplicitTargetResolution => {
     if (
       !isImplicitTargetCommand(command, nextInput) ||
@@ -532,6 +559,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       located !== null &&
       applyCommandEvaluation(
         editor,
+        command,
         evaluateCommandChain(editor, command, located, resolveTargetFor)
       )
     );
@@ -548,17 +576,15 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   };
 
   if (!getEditorCommandDocument(owner)) {
-    return runScoped(() => {
-      if (resolvesImplicitTarget && !isInTransaction(owner)) {
-        if (editor.read((state) => state.view.isReadOnly())) {
-          throw new Error('Cannot update a read-only editor view.');
-        }
-
-        return editor.update({ tags: 'semantic-command' }, run);
+    if (resolvesImplicitTarget && !isInTransaction(owner)) {
+      if (editor.read((state) => state.view.isReadOnly())) {
+        throw new Error('Cannot update a read-only editor view.');
       }
 
-      return run();
-    });
+      return editor.update({ tags: 'semantic-command' }, run);
+    }
+
+    return run();
   }
 
   const { selection } = getCommandRuntime(command);
@@ -574,6 +600,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
     );
 
     if (result === false) return false;
+    assertSelectionCommandUnchanged(command, result);
     applyTransactionSpec(owner, result);
 
     return true;
@@ -581,13 +608,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   const apply = () => {
     getActiveEditorTransaction(owner)?.tags.add('semantic-command');
 
-    if (selection) {
-      return runSelectionOnlyInEditorUpdate(
-        owner,
-        `Command "${command.id}" declares selection: true`,
-        () => applyWith(input)
-      );
-    }
+    if (selection) return applyWith(input);
 
     const resolution = resolveTargetFor(input);
 
@@ -605,11 +626,9 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
     }
   };
 
-  return runScoped(() => {
-    if (isInTransaction(owner)) return apply();
+  if (isInTransaction(owner)) return apply();
 
-    return editor.update({ tags: 'semantic-command' }, apply);
-  });
+  return editor.update({ tags: 'semantic-command' }, apply);
 };
 
 const assertCommandLocated = <Input, TEditor extends BaseEditor<any, any>>(
@@ -662,6 +681,21 @@ const getCommandFrameBody = <Input, TEditor extends BaseEditor<any, any>>(
   };
 };
 
+const evaluateUnframedCommandChain = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  editor: TEditor,
+  command: EditorCommand<Input, TEditor>,
+  input: Input
+): EditorCommandEvaluation => {
+  const located = locateCommandInput(command, input, unframedPlace(editor));
+
+  return located === null
+    ? NOTHING_EVALUATED
+    : evaluateCommandChain(editor, command, located);
+};
+
 /**
  * Evaluate one pure command without publishing its transaction.
  *
@@ -673,16 +707,17 @@ export const evaluateCommand = <TCommand extends EditorCommandDescriptor>(
   ...input: [EditorCommandInput<TCommand>] extends [void]
     ? [] | [input: EditorCommandInput<TCommand>]
     : [input: EditorCommandInput<TCommand>]
-): EditorCommandEvaluation => {
-  const typed = command as unknown as EditorCommand<unknown, Editor>;
-  const body = getCommandFrameBody(editor, typed, input[0]);
+): EditorCommandEvaluation =>
+  runWithCommandPlacement(editor, () => {
+    const typed = command as unknown as EditorCommand<unknown, Editor>;
+    const body = getCommandFrameBody(editor, typed, input[0]);
 
-  return (
-    (body &&
-      evaluateInEditorCommandFrame(getEditorRuntimeOwner(editor), body)) ??
-    evaluateCommandChain(editor, typed, input[0])
-  );
-};
+    return (
+      (body &&
+        evaluateInEditorCommandFrame(getEditorRuntimeOwner(editor), body)) ??
+      evaluateUnframedCommandChain(editor, typed, input[0])
+    );
+  });
 
 /** Evaluate one pure command against an explicit detached draft state. */
 export const evaluateCommandWithState = <
@@ -694,21 +729,27 @@ export const evaluateCommandWithState = <
   ...input: [EditorCommandInput<TCommand>] extends [void]
     ? [] | [input: EditorCommandInput<TCommand>]
     : [input: EditorCommandInput<TCommand>]
-): EditorCommandEvaluation => {
-  const owner = getEditorRuntimeOwner(editor);
-  const exitRead = enterEditorRead(owner);
+): EditorCommandEvaluation =>
+  runWithCommandPlacement(editor, () => {
+    const typed = command as unknown as EditorCommand<unknown, Editor>;
+    const located = locateCommandInput(typed, input[0], unframedPlace(editor));
 
-  try {
-    return evaluateCommandChainInRead(
-      editor,
-      command as unknown as EditorCommand<unknown, Editor>,
-      input[0],
-      state as EditorStateView
-    );
-  } finally {
-    exitRead();
-  }
-};
+    if (located === null) return NOTHING_EVALUATED;
+
+    const owner = getEditorRuntimeOwner(editor);
+    const exitRead = enterEditorRead(owner);
+
+    try {
+      return evaluateCommandChainInRead(
+        editor,
+        typed,
+        located,
+        state as EditorStateView
+      );
+    } finally {
+      exitRead();
+    }
+  });
 
 /**
  * Probe whether installed handlers preserve the default command unchanged.
@@ -723,21 +764,22 @@ export const probeCommandNativeEquivalent = <
   ...input: [EditorCommandInput<TCommand>] extends [void]
     ? [] | [input: EditorCommandInput<TCommand>]
     : [input: EditorCommandInput<TCommand>]
-): EditorCommandNativeProbe => {
-  const typed = command as unknown as EditorCommand<unknown, Editor>;
-  const body = getCommandFrameBody(editor, typed, input[0]);
-  const framed =
-    body && probeInEditorCommandFrame(getEditorRuntimeOwner(editor), body);
-  const evaluation =
-    framed?.value ?? evaluateCommandChain(editor, typed, input[0]);
+): EditorCommandNativeProbe =>
+  runWithCommandPlacement(editor, () => {
+    const typed = command as unknown as EditorCommand<unknown, Editor>;
+    const body = getCommandFrameBody(editor, typed, input[0]);
+    const framed =
+      body && probeInEditorCommandFrame(getEditorRuntimeOwner(editor), body);
+    const evaluation =
+      framed?.value ?? evaluateUnframedCommandChain(editor, typed, input[0]);
 
-  return evaluation.nativeEquivalent && !framed?.moved
-    ? NATIVE_EQUIVALENT_PROBE
-    : Object.freeze({
-        materialHandlers: evaluation.materialHandlers,
-        nativeEquivalent: false,
-      });
-};
+    return evaluation.nativeEquivalent && !framed?.moved
+      ? NATIVE_EQUIVALENT_PROBE
+      : Object.freeze({
+          materialHandlers: evaluation.materialHandlers,
+          nativeEquivalent: false,
+        });
+  });
 
 /**
  * Imperatively dispatch a pure command at a host boundary.

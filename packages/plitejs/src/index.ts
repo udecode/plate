@@ -54,26 +54,6 @@ export type {
   SliceLandingInput,
   SliceLandingTarget,
 } from './core/slice-landing-types';
-export type {
-  AddMarkCommand,
-  CollapseSelectionCommand,
-  DeleteCommand,
-  DeleteSliceCommand,
-  EditorCommands,
-  InsertBreakCommand,
-  InsertNodesCommand,
-  InsertSoftBreakCommand,
-  InsertTextCommand,
-  MoveSelectionCommand,
-  RemoveMarkCommand,
-  RemoveNodesCommand,
-  ReplaceSliceCommand,
-  SelectCommand,
-  SetNodesCommand,
-  SetSelectionCommand,
-  ToggleBlockCommand,
-  ToggleMarkCommand,
-} from './core/editor-commands';
 export { ContentSlice } from './core/content-slice';
 export type {
   Anchor,
