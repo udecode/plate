@@ -486,8 +486,9 @@ export const EditingAreaRootEditors = ({
 export const PliteRuntimeContext =
   createContext<PliteRuntimeContextValue | null>(null);
 
+// Must keep React.use (not useContext): Plate's useRootEditor invokes this lookup conditionally in its fallback branch.
 function useOptionalRuntimeRootEditorLookup() {
-  return useContext(PliteRuntimeContext)?.rootEditor ?? null;
+  return React.use(PliteRuntimeContext)?.rootEditor ?? null;
 }
 
 registerOptionalRuntimeRootEditorLookup(useOptionalRuntimeRootEditorLookup);

@@ -16,28 +16,38 @@ export function EditorProvider({
   children: React.ReactNode;
   editor: Editor | null;
 }) {
-  const target = React.useMemo<PlateTarget | null>(
-    () =>
-      editor
-        ? {
-            editor,
-            containerRef: {
-              get current() {
-                return getPlateTarget(editor)?.containerRef.current ?? null;
-              },
-            },
-            editableRef: {
-              get current() {
-                return (
-                  getPlateTarget(editor)?.editableRef.current ??
-                  editor.api.dom.editable()
-                );
-              },
-            },
-          }
-        : null,
-    [editor]
-  );
+  const target = React.useMemo<PlateTarget | null>(() => {
+    if (!editor) return null;
+
+    let ownContainer: HTMLDivElement | null = null;
+    let ownEditable: HTMLElement | null = null;
+
+    return {
+      editor,
+      containerRef: {
+        get current() {
+          return (
+            ownContainer ?? getPlateTarget(editor)?.containerRef.current ?? null
+          );
+        },
+        set current(value) {
+          ownContainer = value;
+        },
+      },
+      editableRef: {
+        get current() {
+          return (
+            ownEditable ??
+            getPlateTarget(editor)?.editableRef.current ??
+            editor.api.dom.editable()
+          );
+        },
+        set current(value) {
+          ownEditable = value;
+        },
+      },
+    };
+  }, [editor]);
   const scope = useFixedScope(target, { fromProvider: true });
   return <PlateScopeContext value={scope}>{children}</PlateScopeContext>;
 }

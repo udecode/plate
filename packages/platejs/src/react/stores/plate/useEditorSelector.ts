@@ -50,7 +50,7 @@ export function useEditorSelector<T>(
     : arg1) ?? {}) as UseEditorSelectorOptions<T>;
   const normalizedDeps = normalizeSelectorDependencies(dependsOn);
   const subscriptionKey = selectorDependenciesSubscriptionKey(normalizedDeps);
-  const scope = usePlateScope();
+  const scope = usePlateScope(hasExplicitEditor);
   const [store] = React.useState(() =>
     createEditorSelectorStore<T>(normalizedDeps)
   );

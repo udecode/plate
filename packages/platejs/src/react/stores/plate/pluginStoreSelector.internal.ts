@@ -92,7 +92,9 @@ export function resolvePluginStoreSubscription(
           );
         }
 
-        return Reflect.get(state, keyOrSelector);
+        return Object.hasOwn(state, keyOrSelector)
+          ? Reflect.get(state, keyOrSelector)
+          : undefined;
       };
       const currentState = store.base.store.getState();
 

@@ -51,14 +51,14 @@ type PluginStoreArgs<
  *   const label = usePluginStore(plugin, (state) => state.label);
  */
 export function usePluginStore<
-  P extends PluginStoreDescriptor,
+  P extends PluginReference,
   K extends PluginStoreKey<DefinitionOf<P>> = PluginStoreKey<DefinitionOf<P>>,
 >(
   plugin: P,
   key: K,
   ...args: PluginStoreArgs<DefinitionOf<P>, K>
 ): PluginStoreValue<DefinitionOf<P>, K>;
-export function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(
+export function usePluginStore<P extends PluginReference, U = unknown>(
   plugin: P,
   selector: (state: InferPluginStoreState<DefinitionOf<P>>) => U,
   options?: {
@@ -66,7 +66,7 @@ export function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(
   }
 ): U;
 export function usePluginStore<
-  P extends PluginStoreDescriptor,
+  P extends PluginReference,
   K extends PluginStoreKey<DefinitionOf<P>> = PluginStoreKey<DefinitionOf<P>>,
 >(
   editor: RuntimeAnyEditor,
@@ -74,7 +74,7 @@ export function usePluginStore<
   key: K,
   ...args: PluginStoreArgs<DefinitionOf<P>, K>
 ): PluginStoreValue<DefinitionOf<P>, K>;
-export function usePluginStore<P extends PluginStoreDescriptor, U = unknown>(
+export function usePluginStore<P extends PluginReference, U = unknown>(
   editor: RuntimeAnyEditor,
   plugin: P,
   selector: (state: InferPluginStoreState<DefinitionOf<P>>) => U,

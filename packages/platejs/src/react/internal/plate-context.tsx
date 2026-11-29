@@ -137,6 +137,7 @@ export const useAreaScope = (around: PlateScope): PlateScope => {
   const model = React.use(PlateModelContext);
   return React.useMemo(
     () => ({
+      fromProvider: around.fromProvider,
       getServerSnapshot: around.getServerSnapshot,
       getSnapshot: () => views.usedLast() ?? around.getSnapshot(),
       server: around.server,
@@ -313,8 +314,15 @@ export const usePickedRoot = () =>
     ? React.use(PlatePickedContext)
     : null;
 
-export const usePlateScope = () =>
-  usePickedRoot()?.scope ?? React.use(PlateScopeContext);
+export const usePlateScope = (skip = false): PlateScope => {
+  const rawScope = skip ? outsideEveryProvider : React.use(PlateScopeContext);
+  const picked =
+    !skip && rawScope === underController
+      ? React.use(PlatePickedContext)
+      : null;
+
+  return picked?.scope ?? rawScope;
+};
 
 export function usePlateModel() {
   const model = React.useContext(PlateModelContext);
@@ -334,14 +342,7 @@ export const usePlateTarget = () => useScopeTarget(usePlateScope());
 export const useResolvedPlateEditor = (
   explicitEditor?: RuntimeAnyEditor
 ): RuntimeAnyEditor => {
-  const rawScope = explicitEditor
-    ? outsideEveryProvider
-    : React.use(PlateScopeContext);
-  const picked =
-    !explicitEditor && rawScope === underController
-      ? React.use(PlatePickedContext)
-      : null;
-  const scope = picked?.scope ?? rawScope;
+  const scope = usePlateScope(Boolean(explicitEditor));
   const target = React.useSyncExternalStore(
     explicitEditor ? subscribeNothing : scope.subscribe,
     explicitEditor ? readNothing : scope.getSnapshot,

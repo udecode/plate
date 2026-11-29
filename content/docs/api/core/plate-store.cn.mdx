@@ -96,6 +96,6 @@ export function EditorTools() {
 
 ## 显式编辑器
 
-用 `<EditorProvider editor={editor}>` 将 UI 绑定到已有编辑器；`editor={null}` 表示没有目标。此 provider 不创建文档、历史或可编辑视图。当 `editor` 已挂载在 `EditorRoot` 中时，`useEditorContainerRef()`、`useEditableRef()` 和 `useRootEditor(root?)` 会实时读取该挂载目标。需要在保留具体编辑器类型的同时跳过 provider 上下文订阅时，使用 `useEditorSelector(editor, selector, options?)`、`usePluginStore(editor, Plugin, keyOrSelector, options?)` 或 `useViewStore(editor, Plugin, keyOrSelector, options?)`。外部 UI 需要共享某个 `EditorRoot` 的视图状态时，请传入 `useEditor()` 返回的挂载视图；无头模型编辑器读取的是基础视图 store。
+用 `<EditorProvider editor={editor}>` 将 UI 绑定到已有编辑器；`editor={null}` 表示没有目标。此 provider 不创建文档、历史或可编辑视图。当 `editor` 是 `EditorRoot` 内通过 `useEditor()` 获取的挂载视图时，`useEditorContainerRef()`、`useEditableRef()` 和 `useRootEditor(root?)` 会实时读取该挂载目标。需要在保留具体编辑器类型的同时跳过 provider 上下文订阅时，使用 `useEditorSelector(editor, selector, options?)`、`usePluginStore(editor, Plugin, keyOrSelector, options?)` 或 `useViewStore(editor, Plugin, keyOrSelector, options?)`。外部 UI 需要共享某个 `EditorRoot` 的视图状态时，请传入 `useEditor()` 返回的挂载视图；无头模型编辑器读取的是基础视图 store。
 
 `useEditorReadOnly()` 读取所选视图当前的只读状态；捕获的视图卸载后会拒绝写入。一个模型的多个视图共享文档、插件 store 和撤销历史。

@@ -14,6 +14,7 @@ import type { Editor } from '../../editor';
 import {
   outsideEveryProvider,
   PlateModelContext,
+  PlatePickedContext,
   PlateScopeContext,
   underController,
   usePickedRoot,
@@ -110,11 +111,9 @@ export function useRootEditor<const TRoot extends RootKey = RootKey>(
   }
 
   const rawScope = React.use(PlateScopeContext);
-  const picked = usePickedRoot();
-  const target = usePlateTarget();
-  const runtimeRootEditor = readOptionalRuntimeRootEditorLookup();
 
   if (rawScope === underController) {
+    const picked = React.use(PlatePickedContext);
     if (!picked) {
       throw new Error('useRootEditor() requires an active Plate editor.');
     }
@@ -126,6 +125,7 @@ export function useRootEditor<const TRoot extends RootKey = RootKey>(
   }
 
   if (rawScope.fromProvider) {
+    const target = rawScope.getSnapshot();
     if (!target) {
       throw new Error('useRootEditor() requires an active Plate editor.');
     }
@@ -135,6 +135,8 @@ export function useRootEditor<const TRoot extends RootKey = RootKey>(
       getProviderRootEditor(target.editor, root, options?.readOnly)
     );
   }
+
+  const runtimeRootEditor = readOptionalRuntimeRootEditorLookup();
 
   if (runtimeRootEditor) {
     return runtimeRootEditor(root, options?.readOnly) as unknown as Editor;
