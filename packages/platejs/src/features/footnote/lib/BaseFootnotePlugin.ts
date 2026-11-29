@@ -1035,7 +1035,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
 
         if (!entry || entry[0].type !== definitionType) return false;
         if (!entry[0].ref) return false;
-        if (!tx.plugin(plugin.name).isDuplicateDefinition({ path })) {
+        if (!tx.plugin(plugin).isDuplicateDefinition({ path })) {
           return false;
         }
 
@@ -1043,7 +1043,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
           throw new TypeError('Footnote ref must be a non-empty string.');
         }
 
-        const nextRef = ref ?? tx.plugin(plugin.name).nextRef();
+        const nextRef = ref ?? tx.plugin(plugin).nextRef();
 
         if (nextRef === entry[0].ref) return false;
 
@@ -1079,7 +1079,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
       const selectDefinition = ({ ref }: { ref: string }): boolean => {
         const target = getFootnoteTarget(
           tx,
-          tx.plugin(plugin.name).definition({ ref })?.[1],
+          tx.plugin(plugin).definition({ ref })?.[1],
           'definition'
         );
 
@@ -1099,7 +1099,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
       }): boolean => {
         const target = getFootnoteTarget(
           tx,
-          tx.plugin(plugin.name).references({ ref })[index]?.[1],
+          tx.plugin(plugin).references({ ref })[index]?.[1],
           'reference'
         );
 
@@ -1137,7 +1137,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
           throw new TypeError('Footnote ref must be a non-empty string.');
         }
 
-        const existingDefinition = tx.plugin(plugin.name).definition({
+        const existingDefinition = tx.plugin(plugin).definition({
           ref,
         });
 
@@ -1221,7 +1221,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
           throw new TypeError('Footnote ref must be a non-empty string.');
         }
 
-        const nextRef = ref ?? tx.plugin(plugin.name).nextRef();
+        const nextRef = ref ?? tx.plugin(plugin).nextRef();
         const explicitRange =
           options.at !== undefined && RangeApi.isRange(options.at)
             ? options.at
@@ -1232,7 +1232,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
         const isExpandedTarget = Boolean(
           targetRange && RangeApi.isExpanded(targetRange)
         );
-        const existingDefinition = tx.plugin(plugin.name).definition({
+        const existingDefinition = tx.plugin(plugin).definition({
           ref: nextRef,
         });
 

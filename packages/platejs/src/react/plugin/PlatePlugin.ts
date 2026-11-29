@@ -218,9 +218,12 @@ export type AnyPluginPortal = Omit<
 export type ResolvedPluginPortal<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
   S = C,
+  TApi = PluginPortalContext<C>['api'],
 > = Omit<ResolvedPlugin<C>, keyof PluginPortalContext<C> | 'schema'> &
   PluginReference<C['name']> &
-  Omit<PluginPortalContext<C>, 'read' | 'update'> & {
+  Omit<PluginPortalContext<C>, 'api' | 'read' | 'update'> & {
+    /** API scoped directly to this plugin. */
+    api: TApi;
     /** State-bound reads scoped directly to this plugin. */
     read: PluginReadCapability<C>;
     /** One-shot updates scoped directly to this plugin. */
@@ -1050,6 +1053,16 @@ interface PluginMethods<
     MergePluginStageContribution<C, Readonly<{ enabled: false }>>
   >;
   configure<const TShortcuts extends Shortcuts>(
+    config: Omit<PluginConfiguration<C>, 'enabled' | 'shortcuts'> &
+      Readonly<{
+        apply?: never;
+        enabled: true;
+        shortcuts: ValidatedShortcuts<C, TShortcuts>;
+      }>
+  ): ConfiguredPlugin<
+    MergePluginStageContribution<C, Readonly<{ enabled: true }>>
+  >;
+  configure<const TShortcuts extends Shortcuts>(
     config: Omit<PluginConfiguration<C>, 'shortcuts'> &
       Readonly<{
         apply?: never;
@@ -1061,6 +1074,12 @@ interface PluginMethods<
       Readonly<{ apply?: never; enabled: false; shortcuts?: never }>
   ): ConfiguredPlugin<
     MergePluginStageContribution<C, Readonly<{ enabled: false }>>
+  >;
+  configure(
+    config: Omit<PluginConfiguration<C>, 'enabled' | 'shortcuts'> &
+      Readonly<{ apply?: never; enabled: true; shortcuts?: never }>
+  ): ConfiguredPlugin<
+    MergePluginStageContribution<C, Readonly<{ enabled: true }>>
   >;
   configure(
     config: Omit<PluginConfiguration<C>, 'shortcuts'> &

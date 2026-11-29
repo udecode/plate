@@ -2217,6 +2217,13 @@ const applyWeakPluginOverrides = (
   );
 };
 
+const REQUIRED_CORE_PLUGIN_NAMES = new Set<string>([
+  'debug',
+  'html',
+  'override',
+  'inputRules',
+]);
+
 const resolveAndSortPluginsCandidate = (
   editor: Editor,
   sourceInput: PlatePluginSourceInput
@@ -2253,21 +2260,23 @@ const resolveAndSortPluginsCandidate = (
     }
 
     const origins = rootOriginsByName.get(descriptor.name) ?? [];
-    const sameDescriptor = origins.find(
+    const existingIndex = origins.findIndex(
       (origin) => origin.role === role && origin.descriptor === descriptor
     );
 
-    if (!sameDescriptor) {
-      origins.push({
-        descriptor,
-        path,
-        role,
-        sourceIndex:
-          sourceIndexByDescriptor.get(descriptor) ??
-          failInvariant('Expected value to be defined'),
-      });
-      rootOriginsByName.set(descriptor.name, origins);
+    if (existingIndex !== -1) {
+      origins.splice(existingIndex, 1);
     }
+
+    origins.push({
+      descriptor,
+      path,
+      role,
+      sourceIndex:
+        sourceIndexByDescriptor.get(descriptor) ??
+        failInvariant('Expected value to be defined'),
+    });
+    rootOriginsByName.set(descriptor.name, origins);
   };
   const indexRoots = (
     plugins: readonly AnyBasePlugin[],
@@ -2314,9 +2323,7 @@ const resolveAndSortPluginsCandidate = (
     let { descriptor } = selected;
 
     if (highestRoleOrigins.length > 1) {
-      const orderedOrigins = [...highestRoleOrigins].sort(
-        (a, b) => a.sourceIndex - b.sourceIndex
-      );
+      const orderedOrigins = [...highestRoleOrigins];
       const families = new Set(
         orderedOrigins.map((origin) => getPluginSchemaFamily(origin.descriptor))
       );
@@ -2348,14 +2355,59 @@ const resolveAndSortPluginsCandidate = (
       ) as AnyBasePlugin;
       const metadata = getPluginDescriptorMetadata(lineageOrigin.descriptor);
 
+      const mergedConfigurationLayers = [];
+      let hadPriorDisableOrDynamicEnabled = false;
+
+      for (const origin of orderedOrigins) {
+        const originLayers = getPluginDescriptorMetadata(
+          origin.descriptor
+        ).configurationLayers;
+        const originSetsEnabled = originLayers.some(
+          (layer) =>
+            layer.kind === 'context' || Object.hasOwn(layer.value, 'enabled')
+        );
+
+        if (
+          hadPriorDisableOrDynamicEnabled &&
+          !originSetsEnabled &&
+          origin.descriptor.enabled !== false
+        ) {
+          mergedConfigurationLayers.push(
+            Object.freeze({
+              kind: 'object' as const,
+              value: Object.freeze({ enabled: true }),
+            })
+          );
+        }
+
+        mergedConfigurationLayers.push(...originLayers);
+
+        const originDisablesOrIsDynamic =
+          origin.descriptor.enabled === false ||
+          originLayers.some(
+            (layer) =>
+              layer.kind === 'context' ||
+              (Object.hasOwn(layer.value, 'enabled') &&
+                Reflect.get(layer.value, 'enabled') === false)
+          );
+
+        if (originDisablesOrIsDynamic) {
+          hadPriorDisableOrDynamicEnabled = true;
+        } else if (
+          originLayers.some(
+            (layer) =>
+              layer.kind === 'object' &&
+              Object.hasOwn(layer.value, 'enabled') &&
+              Reflect.get(layer.value, 'enabled') === true
+          )
+        ) {
+          hadPriorDisableOrDynamicEnabled = false;
+        }
+      }
+
       setPluginDescriptorMetadata(descriptor, {
         ...metadata,
-        configurationLayers: Object.freeze(
-          orderedOrigins.flatMap((origin) => [
-            ...getPluginDescriptorMetadata(origin.descriptor)
-              .configurationLayers,
-          ])
-        ),
+        configurationLayers: Object.freeze(mergedConfigurationLayers),
       });
       selected =
         orderedOrigins.at(-1) ?? failInvariant('Expected value to be defined');
@@ -2469,6 +2521,15 @@ const resolveAndSortPluginsCandidate = (
   }
 
   applyWeakPluginOverrides(editor, nodes, rootOriginsByName);
+
+  for (const requiredName of REQUIRED_CORE_PLUGIN_NAMES) {
+    if (nodes.get(requiredName)?.resolved?.enabled === false) {
+      throw new Error(
+        `Core Plate plugin "${requiredName}" is required and cannot be disabled.`
+      );
+    }
+  }
+
   const presentNames = getPresentNames(nodes, rootOriginsByName);
   const requiredByTarget = new Map<string, PluginRelationship[]>();
 

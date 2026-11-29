@@ -880,7 +880,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           state.points.isStart(selection.anchor, summary[1])
         ) {
           return state.transaction((tx) => {
-            tx.plugin(plugin.name).unwrap({ at: details[1] });
+            tx.plugin(plugin).unwrap({ at: details[1] });
           });
         }
 

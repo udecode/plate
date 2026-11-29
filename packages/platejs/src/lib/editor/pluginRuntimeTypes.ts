@@ -132,10 +132,13 @@ type InstalledNames<D> =
     ? TName
     : never;
 
-type ExcludeInstalledNames<D, TNames extends PropertyKey> =
-  D extends Readonly<{
-    name: infer TName extends PropertyKey;
-  }>
+export type ExcludeInstalledNames<D, TNames extends PropertyKey> = [
+  TNames,
+] extends [never]
+  ? D
+  : D extends Readonly<{
+        name: infer TName extends PropertyKey;
+      }>
     ? TName extends TNames
       ? never
       : D
@@ -317,24 +320,55 @@ type DirectInstalledCapability<P, D extends AnyBasePluginDefinition> = [
         : InferPluginElementType<D>
     >;
 
-type ExplicitNames<T extends readonly unknown[]> = T[number] extends infer P
-  ? P extends unknown
-    ? InferenceIdentityOf<P> extends infer D extends AnyBasePluginDefinition
+type ExplicitNamesFromElement<P> = P extends unknown
+  ? InferenceIdentityOf<P> extends infer D extends AnyBasePluginDefinition
+    ? ExactName<D>
+    : never
+  : never;
+
+type ExplicitNames<T extends readonly unknown[]> = ExplicitNamesFromElement<
+  T[number]
+>;
+
+type DisabledExplicitNamesFromElement<P> = P extends unknown
+  ? InferenceIdentityOf<P> extends infer D extends AnyBasePluginDefinition
+    ? IsLiteralDisabled<D> extends true
       ? ExactName<D>
       : never
     : never
   : never;
 
-type DisabledExplicitNames<T extends readonly unknown[]> =
-  T[number] extends infer P
-    ? P extends unknown
-      ? InferenceIdentityOf<P> extends infer D extends AnyBasePluginDefinition
-        ? IsLiteralDisabled<D> extends true
-          ? ExactName<D>
-          : never
-        : never
-      : never
-    : never;
+type TupleDisabledExplicitNames<
+  T extends readonly unknown[],
+  TDisabled extends PropertyKey = never,
+> = T extends readonly [infer THead, ...infer TTail]
+  ? TupleDisabledExplicitNames<
+      TTail,
+      | Exclude<
+          TDisabled,
+          Exclude<
+            ExplicitNamesFromElement<THead>,
+            DisabledExplicitNamesFromElement<THead>
+          >
+        >
+      | DisabledExplicitNamesFromElement<THead>
+    >
+  : TDisabled;
+
+export type DisabledExplicitNames<T extends readonly unknown[]> = [
+  DisabledExplicitNamesFromElement<T[number]>,
+] extends [never]
+  ? never
+  : number extends T['length']
+    ? DisabledExplicitNamesFromElement<T[number]>
+    : TupleDisabledExplicitNames<T>;
+
+export type OptionalCorePluginName = 'affinity' | 'history';
+
+export type DisabledOptionalCoreNames<T extends readonly unknown[]> = Extract<
+  DisabledExplicitNames<T>,
+  OptionalCorePluginName
+>;
 
 type IsLiteralDisabled<D extends AnyBasePluginDefinition> = [
   InferEnabled<D>,
@@ -814,35 +848,45 @@ type ElementUpsert<TConstruction extends object> = (
     : [properties: TConstruction, options?: BlockUpsertOptions]
 ) => boolean;
 
-type RawPluginElementUpdate<P extends AnyBasePluginDefinition, TSchema> = [
+type RawPluginElementUpdate<
+  P extends AnyBasePluginDefinition,
   TSchema,
-] extends [InternalEditorApplicationSchemaProvider]
+  TPolicy extends ApplicationSchemaPolicyKind =
+    PluginUpdateSchemaPolicy<TSchema>,
+> = [RawEditorMutationForPlugin<P>] extends [never]
   ? {}
-  : [RawEditorMutationForPlugin<P>] extends [never]
-    ? {}
-    : RawEditorMutationForPlugin<P> extends infer TMutation extends
-          EditorElementMutation
-      ? Readonly<{
-          insert: TMutation extends Readonly<{ block: false }>
-            ? ElementInsert<TMutation['construction'], TSchema>
-            : BlockElementInsert<TMutation['construction']>;
-          remove: (
-            options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
-          ) => void;
-          set: (
-            properties: Partial<TMutation['properties']>,
-            options?: SelectorOptions<NodeSetNodesOptions<Element>>
-          ) => void;
-        }> &
-          (TMutation extends Readonly<{ block: false }>
-            ? {}
-            : Readonly<{
-                upsert: ElementUpsert<TMutation['construction']>;
-              }>) &
-          (TMutation extends Readonly<{ toggle: true }>
+  : RawEditorMutationForPlugin<P> extends infer TMutation extends
+        EditorElementMutation
+    ? Readonly<{
+        remove: (
+          options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
+        ) => void;
+        set: (
+          properties: TPolicy extends 'schema'
+            ? Partial<TMutation['properties']> &
+                Readonly<Record<string, unknown>>
+            : Partial<TMutation['properties']>,
+          options?: SelectorOptions<NodeSetNodesOptions<Element>>
+        ) => void;
+      }> &
+        (TPolicy extends 'schema'
+          ? {}
+          : Readonly<{
+              insert: TMutation extends Readonly<{ block: false }>
+                ? ElementInsert<TMutation['construction'], TSchema>
+                : BlockElementInsert<TMutation['construction']>;
+            }> &
+              (TMutation extends Readonly<{ block: false }>
+                ? {}
+                : Readonly<{
+                    upsert: ElementUpsert<TMutation['construction']>;
+                  }>)) &
+        (TPolicy extends 'none'
+          ? TMutation extends Readonly<{ toggle: true }>
             ? ElementToggleUpdate
-            : {})
-      : {};
+            : {}
+          : {})
+    : {};
 
 type SchemaPluginDefinitionForRuntimePlugin<TSchemaDefinitions, D> =
   D extends Readonly<{ name: infer TName extends string }>
@@ -852,63 +896,78 @@ type SchemaPluginDefinitionForRuntimePlugin<TSchemaDefinitions, D> =
 type DefaultElementUpdate<
   TSchemaDefinitions,
   TPlugin extends AnyBasePluginDefinition,
-> = TSchemaDefinitions extends InternalEditorApplicationSchemaProvider
+  TPolicy extends ApplicationSchemaPolicyKind =
+    PluginUpdateSchemaPolicy<TSchemaDefinitions>,
+> = [ElementPluginDefinition<TPlugin>] extends [never]
   ? {}
-  : [ElementPluginDefinition<TPlugin>] extends [never]
-    ? {}
-    : InstalledPluginElementType<TPlugin> extends infer TType extends string
-      ? TType extends SchemaElementTypes<
-          SchemaSourceForInstalledDefinitions<
-            InstalledSchemaDefinitionsOf<TSchemaDefinitions>
-          >
+  : InstalledPluginElementType<TPlugin> extends infer TType extends string
+    ? TType extends SchemaElementTypes<
+        SchemaSourceForInstalledDefinitions<
+          InstalledSchemaDefinitionsOf<TSchemaDefinitions>
         >
-        ? Readonly<{
-            insert: EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
-              ? BlockElementInsert<
-                  SchemaElementConstructionPropertiesFor<
+      >
+      ? Readonly<{
+          remove: (
+            options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
+          ) => void;
+          set: (
+            properties: TPolicy extends 'schema'
+              ? Partial<
+                  SchemaElementPropertiesFor<
                     SchemaSourceForInstalledDefinitions<
                       InstalledSchemaDefinitionsOf<TSchemaDefinitions>
                     >,
                     TType
                   >
-                >
-              : ElementInsert<
-                  SchemaElementConstructionPropertiesFor<
+                > &
+                  Readonly<Record<string, unknown>>
+              : Partial<
+                  SchemaElementPropertiesFor<
                     SchemaSourceForInstalledDefinitions<
                       InstalledSchemaDefinitionsOf<TSchemaDefinitions>
                     >,
                     TType
-                  >,
-                  TSchemaDefinitions
-                >;
-            remove: (
-              options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
-            ) => void;
-            set: (
-              properties: Partial<
-                SchemaElementPropertiesFor<
-                  SchemaSourceForInstalledDefinitions<
-                    InstalledSchemaDefinitionsOf<TSchemaDefinitions>
-                  >,
-                  TType
-                >
-              >,
-              options?: SelectorOptions<NodeSetNodesOptions<Element>>
-            ) => void;
-          }> &
-            (EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
-              ? Readonly<{
-                  upsert: ElementUpsert<
-                    SchemaElementConstructionPropertiesFor<
-                      SchemaSourceForInstalledDefinitions<
-                        InstalledSchemaDefinitionsOf<TSchemaDefinitions>
-                      >,
-                      TType
+                  >
+                >,
+            options?: SelectorOptions<NodeSetNodesOptions<Element>>
+          ) => void;
+        }> &
+          (TPolicy extends 'schema'
+            ? {}
+            : Readonly<{
+                insert: EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
+                  ? BlockElementInsert<
+                      SchemaElementConstructionPropertiesFor<
+                        SchemaSourceForInstalledDefinitions<
+                          InstalledSchemaDefinitionsOf<TSchemaDefinitions>
+                        >,
+                        TType
+                      >
                     >
-                  >;
-                }>
-              : {}) &
-            ('toggle' extends keyof InferUpdate<TPlugin>
+                  : ElementInsert<
+                      SchemaElementConstructionPropertiesFor<
+                        SchemaSourceForInstalledDefinitions<
+                          InstalledSchemaDefinitionsOf<TSchemaDefinitions>
+                        >,
+                        TType
+                      >,
+                      TSchemaDefinitions
+                    >;
+              }> &
+                (EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
+                  ? Readonly<{
+                      upsert: ElementUpsert<
+                        SchemaElementConstructionPropertiesFor<
+                          SchemaSourceForInstalledDefinitions<
+                            InstalledSchemaDefinitionsOf<TSchemaDefinitions>
+                          >,
+                          TType
+                        >
+                      >;
+                    }>
+                  : {})) &
+          (TPolicy extends 'none'
+            ? 'toggle' extends keyof InferUpdate<TPlugin>
               ? {}
               : {} extends SchemaElementConstructionPropertiesFor<
                     SchemaSourceForInstalledDefinitions<
@@ -924,9 +983,10 @@ type DefaultElementUpdate<
                   > extends true
                   ? ElementToggleUpdate
                   : {}
-                : {})
-        : {}
-      : {};
+                : {}
+            : {})
+      : {}
+    : {};
 
 type AuthoredUpdateKeys<
   D extends AnyBasePluginDefinition,
@@ -1797,27 +1857,40 @@ export interface InternalInstalledSchemaDefinitionsProvider<D> {
 
 declare const editorApplicationSchemaProvider: unique symbol;
 
+type ApplicationSchemaPolicyKind = 'none' | 'root' | 'schema';
+
 /**
- * Application schema policy needs generated mutations for exact generic commands.
+ * Application schema policy marker distinguishing root-only grammar policy
+ * from property/override policy so raw generic mutations project method-by-method.
  *
  * @internal
  */
-export interface InternalEditorApplicationSchemaProvider {
-  readonly [editorApplicationSchemaProvider]: true;
+export interface InternalEditorApplicationSchemaProvider<
+  TPolicy extends Exclude<ApplicationSchemaPolicyKind, 'none'> = 'schema',
+> {
+  readonly [editorApplicationSchemaProvider]: TPolicy;
 }
 
-type ApplicationSchemaMemberHasPolicy<TSchema> = TSchema extends undefined
+type ApplicationSchemaMemberHasSchemaPolicy<TSchema> = TSchema extends undefined
   ? false
   : 'overrides' extends keyof TSchema
     ? true
     : 'properties' extends keyof TSchema
       ? true
-      : 'root' extends keyof TSchema
-        ? true
-        : false;
+      : false;
+
+type ApplicationSchemaMemberHasRootPolicy<TSchema> = TSchema extends undefined
+  ? false
+  : 'root' extends keyof TSchema
+    ? true
+    : false;
 
 type HasApplicationSchemaPolicy<TSchema> =
-  true extends ApplicationSchemaMemberHasPolicy<TSchema> ? true : false;
+  true extends ApplicationSchemaMemberHasSchemaPolicy<TSchema>
+    ? 'schema'
+    : true extends ApplicationSchemaMemberHasRootPolicy<TSchema>
+      ? 'root'
+      : 'none';
 
 /**
  * Keep raw generic commands conservative when application policy can rewrite them.
@@ -1826,29 +1899,30 @@ type HasApplicationSchemaPolicy<TSchema> =
  */
 export type InternalInstalledSchemaMutationProvider<D, TSchema> =
   InternalInstalledSchemaDefinitionsProvider<D> &
-    (HasApplicationSchemaPolicy<TSchema> extends true
-      ? InternalEditorApplicationSchemaProvider
+    (HasApplicationSchemaPolicy<TSchema> extends infer TPolicy extends Exclude<
+      ApplicationSchemaPolicyKind,
+      'none'
+    >
+      ? InternalEditorApplicationSchemaProvider<TPolicy>
       : {});
 
 type ElementForMutation<TMutation> = TMutation extends EditorElementMutation
   ? Element & Readonly<{ type: TMutation['type'] }> & TMutation['properties']
   : never;
 
-type ElementForPlugin<TSchema, TPlugin> = [TSchema] extends [
-  InternalEditorApplicationSchemaProvider,
-]
-  ? Element
-  : ElementForMutation<RawEditorMutationForPlugin<TPlugin>>;
+type ElementForPlugin<TSchema, TPlugin> =
+  PluginUpdateSchemaPolicy<TSchema> extends 'schema'
+    ? Element
+    : ElementForMutation<RawEditorMutationForPlugin<TPlugin>>;
 
 type PropertiesForMutation<TMutation> = TMutation extends EditorElementMutation
   ? TMutation['properties']
   : Readonly<Record<string, unknown>>;
 
-type PropertiesForPlugin<TSchema, TPlugin> = [TSchema] extends [
-  InternalEditorApplicationSchemaProvider,
-]
-  ? Readonly<Record<string, unknown>>
-  : PropertiesForMutation<RawEditorMutationForPlugin<TPlugin>>;
+type PropertiesForPlugin<TSchema, TPlugin> =
+  PluginUpdateSchemaPolicy<TSchema> extends 'schema'
+    ? Readonly<Record<string, unknown>>
+    : PropertiesForMutation<RawEditorMutationForPlugin<TPlugin>>;
 
 type PluginNodeTypeSelector =
   | PluginReference
@@ -2161,21 +2235,20 @@ type InstalledPluginUpdate<D, TSchemaDefinitions = D> =
 type MergeCapabilityGroups<TBase, TOverrides> = Omit<TBase, keyof TOverrides> &
   TOverrides;
 
-type SpecializeCoreEditorApi<TApi, V extends Value> = Omit<TApi, 'html'> & {
-  html: TApi extends Readonly<{ html: infer THtml extends object }>
-    ? THtml extends Readonly<{ deserialize: (...args: any[]) => unknown }>
-      ? Omit<THtml, keyof CoreEditorApi['html']> & CoreEditorApi<V>['html']
-      : THtml
-    : CoreEditorApi<V>['html'];
-};
+type OmitCoreGroups<TBase, TExcludedCore extends PropertyKey> = [
+  TExcludedCore,
+] extends [never]
+  ? TBase
+  : Omit<TBase, TExcludedCore>;
 
-type PluginEditorApi<V extends Value, D> = Readonly<
-  SpecializeCoreEditorApi<
-    MergeCapabilityGroups<
-      CoreEditorApi,
-      SpecializeInstalledPluginApi<InstalledPluginApi<D>, V>
-    >,
-    V
+type PluginEditorApi<
+  V extends Value,
+  D,
+  TExcludedCore extends PropertyKey = never,
+> = Readonly<
+  MergeCapabilityGroups<
+    OmitCoreGroups<CoreEditorApi<V>, TExcludedCore>,
+    SpecializeInstalledPluginApi<InstalledPluginApi<D>, V>
   >
 >;
 
@@ -2183,15 +2256,23 @@ type InstalledPlateSchemaPlugin<D> = {
   name: 'installed-plugins';
 } & EditorSchemaPluginProvider<() => SchemaPlugin<D>>;
 
-type InstalledPlatePlugin<V extends Value, D, S = D> = Readonly<{
+type InstalledPlatePlugin<
+  V extends Value,
+  D,
+  S = D,
+  TExcludedCore extends PropertyKey = never,
+> = Readonly<{
   name: 'installed-plugins';
 }> &
   RuntimePluginTypeProvider<
     RuntimePluginCapabilities<{
-      api: PluginEditorApi<V, D>;
-      read: MergeCapabilityGroups<CoreEditorRead, InstalledPluginRead<D>>;
+      api: PluginEditorApi<V, D, TExcludedCore>;
+      read: MergeCapabilityGroups<
+        OmitCoreGroups<CoreEditorRead, TExcludedCore>,
+        InstalledPluginRead<D>
+      >;
       update: MergeCapabilityGroups<
-        CoreEditorUpdate,
+        OmitCoreGroups<CoreEditorUpdate, TExcludedCore>,
         InstalledPluginUpdate<D, S>
       >;
     }>
@@ -2202,7 +2283,8 @@ type PluginRuntimePlugins<
   D,
   S,
   TRuntimePlugins extends readonly unknown[],
-> = readonly [...TRuntimePlugins, InstalledPlatePlugin<V, D, S>];
+  TExcludedCore extends PropertyKey = never,
+> = readonly [...TRuntimePlugins, InstalledPlatePlugin<V, D, S, TExcludedCore>];
 
 type AuthoredTransactionPluginDefinition<TPlugin> =
   TPlugin extends PluginDefinitionWitness<
@@ -2211,29 +2293,25 @@ type AuthoredTransactionPluginDefinition<TPlugin> =
     ? TDefinition
     : OwnInferencePluginDefinition<TPlugin>;
 
-type AuthoredTransactionPluginGroup<TPlugin> =
+type AuthoredTransactionPluginGroup<TPlugin, S = unknown> =
   AuthoredTransactionPluginDefinition<TPlugin> extends infer TDefinition
     ? [TDefinition] extends [never]
       ? never
       : TDefinition extends AnyBasePluginDefinition
         ? Materialize<
-            PluginRead<TDefinition> & Materialize<PluginUpdate<TDefinition>>
+            PluginRead<TDefinition> & PluginUpdateMethods<TDefinition, S>
           >
         : never
     : never;
 
-// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Widened names intentionally cross an untyped runtime plugin boundary.
-type DynamicTransactionPluginGroup = Record<string, any>;
-
-type TransactionPluginPortal<V extends Value = Value> = {
+type TransactionPluginPortal<V extends Value = Value, S = unknown> = {
   <const TPlugin extends PluginReference>(
     plugin: TPlugin
-  ): AuthoredTransactionPluginGroup<TPlugin>;
+  ): AuthoredTransactionPluginGroup<TPlugin, S>;
   <const TPlugin extends RuntimePluginReference>(
     plugin: TPlugin
   ): RuntimeEditorUpdateValueFromPlugin<V, TPlugin>;
-  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Widened names intentionally cross an untyped runtime plugin boundary.
-  (name: string): DynamicTransactionPluginGroup;
+  (name: string): unknown;
 };
 
 type ExactInstalledTransactionNames<D> = D extends AnyBasePluginDefinition
@@ -2252,7 +2330,7 @@ type TransactionPluginPortalSurface<
   D,
   S = D,
 > = KnownTransactionPluginPortal<InstalledPluginTransaction<D, S>> &
-  TransactionPluginPortal<V> &
+  TransactionPluginPortal<V, S> &
   (InstalledPluginTransaction<D, S> extends infer TGroups
     ? 'plugin' extends ExactInstalledTransactionNames<D>
       ? 'plugin' extends keyof TGroups
@@ -2261,13 +2339,20 @@ type TransactionPluginPortalSurface<
       : {}
     : {});
 
-type PlateTransactionPlugin<D, S = D> = {
+type PlateTransactionPlugin<
+  D,
+  S = D,
+  TExcludedCore extends PropertyKey = never,
+> = {
   name: 'installed-plugins-transaction';
 } & RuntimePluginTypeProvider<
   RuntimePluginCapabilities<{
-    read: MergeCapabilityGroups<CoreEditorRead, InstalledPluginRead<D>>;
+    read: MergeCapabilityGroups<
+      OmitCoreGroups<CoreEditorRead, TExcludedCore>,
+      InstalledPluginRead<D>
+    >;
     update: MergeCapabilityGroups<
-      CoreEditorTransaction,
+      OmitCoreGroups<CoreEditorTransaction, TExcludedCore>,
       InstalledPluginTransaction<D, S>
     >;
   }>
@@ -2601,11 +2686,12 @@ type PluginTransactionForInstalledDefinitions<
   S = D,
   V extends Value = Value,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = WithPluginWritableNodes<
   Omit<
     EditorUpdateTransaction<
       V,
-      readonly [...TRuntimePlugins, PlateTransactionPlugin<D, S>]
+      readonly [...TRuntimePlugins, PlateTransactionPlugin<D, S, TExcludedCore>]
     >,
     'plugin'
   > &
@@ -2619,11 +2705,12 @@ type PluginEditorTransactionBuilder<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = WithPluginWritableNodes<
   Omit<
     EditorTransactionSpecBuilder<
       V,
-      readonly [...TRuntimePlugins, PlateTransactionPlugin<D, S>]
+      readonly [...TRuntimePlugins, PlateTransactionPlugin<D, S, TExcludedCore>]
     >,
     'plugin'
   > &
@@ -2637,21 +2724,37 @@ type PluginEditorStateView<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = Omit<
-  EditorStateView<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>,
+  EditorStateView<
+    V,
+    PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+  >,
   'nodes' | 'selection' | 'transaction'
 > & {
   nodes: PluginEditorStateNodes<V, S>;
   selection: SelectionQueries<EditorStateSelectionApi<EditorSelection>, S>;
   transaction: ((
     fn: (
-      transaction: PluginEditorTransactionBuilder<V, D, S, TRuntimePlugins>
+      transaction: PluginEditorTransactionBuilder<
+        V,
+        D,
+        S,
+        TRuntimePlugins,
+        TExcludedCore
+      >
     ) => void
   ) => TransactionSpec) & {
     extend: (
       base: TransactionSpec,
       fn: (
-        transaction: PluginEditorTransactionBuilder<V, D, S, TRuntimePlugins>
+        transaction: PluginEditorTransactionBuilder<
+          V,
+          D,
+          S,
+          TRuntimePlugins,
+          TExcludedCore
+        >
       ) => void
     ) => TransactionSpec;
   };
@@ -2670,26 +2773,34 @@ type PluginEditorRead<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = Omit<
-  EditorReadMethods<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>,
+  EditorReadMethods<
+    V,
+    PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+  >,
   'nodes' | 'selection'
 > &
   Readonly<{
     nodes: PluginEditorStateNodes<V, S>;
     selection: SelectionQueries<EditorStateSelectionApi<EditorSelection>, S>;
   }> &
-  (<T>(fn: (state: PluginEditorStateView<V, D, S, TRuntimePlugins>) => T) => T);
+  (<T>(
+    fn: (
+      state: PluginEditorStateView<V, D, S, TRuntimePlugins, TExcludedCore>
+    ) => T
+  ) => T);
 
 type PluginEditorNodeSelectorMethod<TMethod, S> = TMethod extends (
   ...args: any[]
-) => void
+) => infer TResult
   ? (<const TSelector extends PluginNodeTypeSelector>(
       options: DirectNodeSelectorOptions<
         Parameters<TMethod>[0],
         ElementForSelector<S, TSelector>,
         TSelector
       >
-    ) => void) &
+    ) => TResult) &
       TMethod
   : never;
 
@@ -2716,7 +2827,7 @@ type PluginEditorInsertNodes<TMethod, S> = TMethod extends (
 
 type PluginEditorWrapNodes<TMethod, S> = TMethod extends (
   ...args: any[]
-) => void
+) => infer TResult
   ? (<const TSelector extends PluginNodeTypeSelector>(
       element: Element,
       options: DirectNodeSelectorOptions<
@@ -2724,7 +2835,7 @@ type PluginEditorWrapNodes<TMethod, S> = TMethod extends (
         ElementForSelector<S, TSelector>,
         TSelector
       >
-    ) => void) &
+    ) => TResult) &
       TMethod
   : never;
 
@@ -2733,9 +2844,10 @@ type PluginEditorUpdateNodeMethods<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = EditorUpdateMethods<
   V,
-  PluginRuntimePlugins<V, D, S, TRuntimePlugins>
+  PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
 >['nodes'];
 
 type PluginEditorUpdateNodes<
@@ -2743,8 +2855,10 @@ type PluginEditorUpdateNodes<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
+  TSchemaPolicy = PluginUpdateSchemaPolicyToken<S>,
 > = Omit<
-  PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>,
+  PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins, TExcludedCore>,
   | 'insert'
   | 'lift'
   | 'merge'
@@ -2757,40 +2871,100 @@ type PluginEditorUpdateNodes<
   | 'wrap'
 > & {
   insert: PluginEditorInsertNodes<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['insert'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['insert'],
+    TSchemaPolicy
   >;
   lift: PluginEditorNodeSelectorMethod<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['lift'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['lift'],
+    TSchemaPolicy
   >;
   merge: PluginEditorNodeSelectorMethod<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['merge'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['merge'],
+    TSchemaPolicy
   >;
   move: PluginEditorNodeSelectorMethod<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['move'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['move'],
+    TSchemaPolicy
   >;
   remove: PluginEditorNodeSelectorMethod<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['remove'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['remove'],
+    TSchemaPolicy
   >;
-  set: NodeSelectorSet<S> &
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['set'];
+  set: NodeSelectorSet<TSchemaPolicy> &
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['set'];
   split: PluginEditorNodeSelectorMethod<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['split'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['split'],
+    TSchemaPolicy
   >;
-  unset: NodeSelectorUnset<S> &
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['unset'];
+  unset: NodeSelectorUnset<TSchemaPolicy> &
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['unset'];
   unwrap: PluginEditorNodeSelectorMethod<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['unwrap'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['unwrap'],
+    TSchemaPolicy
   >;
   wrap: PluginEditorWrapNodes<
-    PluginEditorUpdateNodeMethods<V, D, S, TRuntimePlugins>['wrap'],
-    InternalEditorApplicationSchemaProvider
+    PluginEditorUpdateNodeMethods<
+      V,
+      D,
+      S,
+      TRuntimePlugins,
+      TExcludedCore
+    >['wrap'],
+    TSchemaPolicy
   >;
 };
 
@@ -2799,12 +2973,15 @@ type PluginEditorUpdateBaseMethods<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = Omit<
-  EditorUpdateMethods<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>,
-  'nodes' | 'result' | 'selection'
+  EditorUpdateMethods<
+    V,
+    PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+  >,
+  'nodes' | 'result'
 > & {
-  nodes: PluginEditorUpdateNodes<V, D, S, TRuntimePlugins>;
-  selection: EditorUpdateMethods<V, TRuntimePlugins>['selection'];
+  nodes: PluginEditorUpdateNodes<V, D, S, TRuntimePlugins, TExcludedCore>;
 };
 
 type PluginEditorUpdateMethods<
@@ -2812,17 +2989,22 @@ type PluginEditorUpdateMethods<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
-> = PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins> & {
+  TExcludedCore extends PropertyKey = never,
+> = PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins, TExcludedCore> & {
   result<R = void>(
     fn: (
       transaction: PluginTransactionForInstalledDefinitions<
         D,
         S,
         V,
-        TRuntimePlugins
+        TRuntimePlugins,
+        TExcludedCore
       >,
       context: EditorUpdateContext<
-        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+        RuntimeBaseEditor<
+          V,
+          PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+        >
       >
     ) => R
   ): EditorUpdateResult<R>;
@@ -2833,11 +3015,12 @@ type PluginEditorUpdatePolicy<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = Readonly<
   Omit<EditorUpdatePolicy, 'history'> &
     ('history' extends keyof EditorInstalledUpdateGroups<
       V,
-      PluginRuntimePlugins<V, D, S, TRuntimePlugins>
+      PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
     >
       ? Pick<EditorUpdatePolicy, 'history'>
       : { history?: never })
@@ -2848,6 +3031,7 @@ type PluginEditorUpdateOverloads<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = {
   <R = void>(
     fn: (
@@ -2855,54 +3039,70 @@ type PluginEditorUpdateOverloads<
         D,
         S,
         V,
-        TRuntimePlugins
+        TRuntimePlugins,
+        TExcludedCore
       >,
       context: EditorUpdateContext<
-        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+        RuntimeBaseEditor<
+          V,
+          PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+        >
       >
     ) => R
   ): R | undefined;
   <R = void>(
-    policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins>,
+    policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins, TExcludedCore>,
     fn: (
       transaction: PluginTransactionForInstalledDefinitions<
         D,
         S,
         V,
-        TRuntimePlugins
+        TRuntimePlugins,
+        TExcludedCore
       >,
       context: EditorUpdateContext<
-        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+        RuntimeBaseEditor<
+          V,
+          PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+        >
       >
     ) => R
   ): R | undefined;
   (
-    policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins>
-  ): PluginEditorUpdateMethods<V, D, S, TRuntimePlugins>;
+    policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins, TExcludedCore>
+  ): PluginEditorUpdateMethods<V, D, S, TRuntimePlugins, TExcludedCore>;
   result<R = void>(
     fn: (
       transaction: PluginTransactionForInstalledDefinitions<
         D,
         S,
         V,
-        TRuntimePlugins
+        TRuntimePlugins,
+        TExcludedCore
       >,
       context: EditorUpdateContext<
-        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+        RuntimeBaseEditor<
+          V,
+          PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+        >
       >
     ) => R
   ): EditorUpdateResult<R>;
   result<R = void>(
-    policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins>,
+    policy: PluginEditorUpdatePolicy<V, D, S, TRuntimePlugins, TExcludedCore>,
     fn: (
       transaction: PluginTransactionForInstalledDefinitions<
         D,
         S,
         V,
-        TRuntimePlugins
+        TRuntimePlugins,
+        TExcludedCore
       >,
       context: EditorUpdateContext<
-        RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>
+        RuntimeBaseEditor<
+          V,
+          PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+        >
       >
     ) => R
   ): EditorUpdateResult<R>;
@@ -2913,8 +3113,9 @@ type PluginEditorUpdate<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
-> = PluginEditorUpdateOverloads<V, D, S, TRuntimePlugins> &
-  PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins>;
+  TExcludedCore extends PropertyKey = never,
+> = PluginEditorUpdateOverloads<V, D, S, TRuntimePlugins, TExcludedCore> &
+  PluginEditorUpdateBaseMethods<V, D, S, TRuntimePlugins, TExcludedCore>;
 
 /**
  * Exact document value compiled from an installed Plate graph.
@@ -2991,10 +3192,19 @@ export type PluginReadCapability<P extends AnyBasePluginDefinition> =
 
 type PluginUpdateSchemaPolicy<S> =
   IsAny<S> extends true
-    ? undefined
-    : [Extract<S, InternalEditorApplicationSchemaProvider>] extends [never]
-      ? undefined
-      : InternalEditorApplicationSchemaProvider;
+    ? 'none'
+    : [S] extends [InternalEditorApplicationSchemaProvider<'root' | 'schema'>]
+      ? 'schema' extends S[typeof editorApplicationSchemaProvider]
+        ? 'schema'
+        : 'root'
+      : 'none';
+
+type PluginUpdateSchemaPolicyToken<S> =
+  PluginUpdateSchemaPolicy<S> extends 'schema'
+    ? InternalEditorApplicationSchemaProvider
+    : PluginUpdateSchemaPolicy<S> extends 'root'
+      ? InternalEditorApplicationSchemaProvider<'root'>
+      : undefined;
 
 type PluginUpdateMethodsForOwn<
   P extends AnyBasePluginDefinition,
@@ -3014,7 +3224,7 @@ type PluginUpdateMethods<
 > = PluginUpdateMethodsForOwn<
   P,
   Extract<OwnInferencePluginDefinition<P>, AnyBasePluginDefinition>,
-  PluginUpdateSchemaPolicy<S>
+  PluginUpdateSchemaPolicyToken<S>
 >;
 
 /** One plugin's update methods and their policy form, transaction-only controls included. */
@@ -3043,25 +3253,38 @@ export type InternalEditorWithInstalledPluginDefinitions<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = {
-  api: PluginEditorApi<V, D> &
-    RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>['api'];
+  api: PluginEditorApi<V, D, TExcludedCore> &
+    RuntimeBaseEditor<
+      V,
+      PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+    >['api'];
   plugin: RuntimeBaseEditor<
     V,
-    PluginRuntimePlugins<V, D, S, TRuntimePlugins>
+    PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
   >['plugin'];
-  read: PluginEditorRead<V, D, S, TRuntimePlugins> & {
+  read: PluginEditorRead<V, D, S, TRuntimePlugins, TExcludedCore> & {
     schema: PluginEditorStateSchemaApi<V, S>;
   };
-  update: PluginEditorUpdate<V, D, S, TRuntimePlugins>;
+  update: PluginEditorUpdate<V, D, S, TRuntimePlugins, TExcludedCore>;
 } & EditorValueTypeProvider<() => V> &
   EditorStateViewProvider<
-    () => PluginEditorStateView<V, D, S, TRuntimePlugins>
+    () => PluginEditorStateView<V, D, S, TRuntimePlugins, TExcludedCore>
   > &
   EditorUpdateTransactionProvider<
-    () => PluginTransactionForInstalledDefinitions<D, S, V, TRuntimePlugins>
+    () => PluginTransactionForInstalledDefinitions<
+      D,
+      S,
+      V,
+      TRuntimePlugins,
+      TExcludedCore
+    >
   > &
-  RuntimeBaseEditor<V, PluginRuntimePlugins<V, D, S, TRuntimePlugins>>;
+  RuntimeBaseEditor<
+    V,
+    PluginRuntimePlugins<V, D, S, TRuntimePlugins, TExcludedCore>
+  >;
 
 export type EditorWithPlugins<
   V extends Value,

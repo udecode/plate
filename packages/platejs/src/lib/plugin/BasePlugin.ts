@@ -1590,6 +1590,12 @@ interface BasePluginMethods<
     MergeBasePluginStageContribution<C, Readonly<{ enabled: false }>>
   >;
   configure(
+    config: Omit<BasePluginConfiguration<C>, 'enabled'> &
+      Readonly<{ enabled: true }>
+  ): ConfiguredBasePlugin<
+    MergeBasePluginStageContribution<C, Readonly<{ enabled: true }>>
+  >;
+  configure(
     config:
       | BasePluginConfiguration<C>
       | ((context: BasePluginContext<C>) => BasePluginConfiguration<C>)

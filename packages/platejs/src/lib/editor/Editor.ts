@@ -11,6 +11,7 @@ import type {
 } from '../plugin/BasePlugin';
 import type {
   AnyBasePluginDefinition,
+  PluginPortalContext,
   PluginReference,
 } from '../plugin/PluginDefinition';
 import type { InternalPluginDefinitionOf } from '../plugin/pluginDefinitionLookup.internal';
@@ -18,6 +19,9 @@ import type { CorePlugins } from '../plugins/getCorePlugins.internal';
 import type { SpecializePluginApi } from './conversionApiSpecialization.internal';
 import type {
   BasePluginInput,
+  DisabledExplicitNames,
+  DisabledOptionalCoreNames,
+  ExcludeInstalledNames,
   InternalEditorWithInstalledPluginDefinitions,
   EditorWithPlugins,
   InferEditorRuntimePlugins,
@@ -55,7 +59,7 @@ type BasePortalFor<P, S, V extends Value> = P extends unknown
         InternalPluginDefinitionOf<P>,
         S,
         SpecializePluginApi<
-          InternalBasePluginPortal<InternalPluginDefinitionOf<P>, S>['api'],
+          PluginPortalContext<InternalPluginDefinitionOf<P>>['api'],
           V
         >
       >
@@ -83,7 +87,10 @@ type NormalizeBasePluginInput<TPlugins> =
       : readonly [];
 
 export type InferBaseEditorPlugins<TPlugins> = MergeInstalledPluginDefinitions<
-  InferEditorRuntimePlugins<CorePlugins>,
+  ExcludeInstalledNames<
+    InferEditorRuntimePlugins<CorePlugins>,
+    DisabledExplicitNames<NormalizeBasePluginInput<TPlugins>>
+  >,
   InferEditorRuntimePlugins<NormalizeBasePluginInput<TPlugins>>
 >;
 
@@ -126,7 +133,8 @@ export type Editor<
         V,
         D,
         InternalBaseEditorMutationProvider<TPlugins, D, TSchema>,
-        [TRuntimePlugins] extends [never] ? readonly [] : TRuntimePlugins
+        [TRuntimePlugins] extends [never] ? readonly [] : TRuntimePlugins,
+        DisabledOptionalCoreNames<NormalizeBasePluginInput<TPlugins>>
       >
     : never;
 
@@ -140,8 +148,15 @@ export type InternalBaseEditorWithInstalledPlugins<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
+  TExcludedCore extends PropertyKey = never,
 > = Omit<
-  InternalEditorWithInstalledPluginDefinitions<V, D, S, TRuntimePlugins>,
+  InternalEditorWithInstalledPluginDefinitions<
+    V,
+    D,
+    S,
+    TRuntimePlugins,
+    TExcludedCore
+  >,
   'plugin'
 > &
   PluginEditorUser &

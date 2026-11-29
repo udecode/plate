@@ -16,9 +16,15 @@ import type {
   InternalInstalledSchemaMutationProvider,
   InternalBaseEditorWithInstalledPlugins,
   MergeInstalledPluginDefinitions,
+  PluginPortalContext,
   PluginReference,
 } from '../../lib';
-import type { CoreEditorApi } from '../../lib/editor/coreEditorCapabilityDefinition.internal';
+import type { SpecializePluginApi } from '../../lib/editor/conversionApiSpecialization.internal';
+import type {
+  DisabledExplicitNames,
+  DisabledOptionalCoreNames,
+  ExcludeInstalledNames,
+} from '../../lib/editor/pluginRuntimeTypes';
 import type { InternalPluginDefinitionOf } from '../../lib/plugin/pluginDefinitionLookup.internal';
 import type {
   CorePluginDefinition,
@@ -47,24 +53,33 @@ type InternalReactEditorBase<
   D,
   S,
   TRuntimePlugins extends readonly unknown[],
+  TExcludedCore extends PropertyKey = never,
 > = Omit<
   InternalBaseEditorWithInstalledPlugins<
     V,
     D,
     S,
-    readonly [...TRuntimePlugins, ReactApiRuntimePlugin]
+    readonly [...TRuntimePlugins, ReactApiRuntimePlugin],
+    TExcludedCore
   >,
   'plugin'
 >;
 
-type PortalFor<TPlugin, S> = TPlugin extends unknown
+type PortalFor<TPlugin, S, V extends Value> = TPlugin extends unknown
   ? [InternalPluginDefinitionOf<TPlugin>] extends [never]
     ? AnyPluginPortal
-    : ResolvedPluginPortal<InternalPluginDefinitionOf<TPlugin>, S>
+    : ResolvedPluginPortal<
+        InternalPluginDefinitionOf<TPlugin>,
+        S,
+        SpecializePluginApi<
+          PluginPortalContext<InternalPluginDefinitionOf<TPlugin>>['api'],
+          V
+        >
+      >
   : never;
 
 type InternalPluginPortal<V extends Value, S> = {
-  <TPlugin extends PluginReference>(plugin: TPlugin): PortalFor<TPlugin, S>;
+  <TPlugin extends PluginReference>(plugin: TPlugin): PortalFor<TPlugin, S, V>;
   (
     plugin: AnyResolvedPlugin | AnyPlugin | AnyBasePlugin | AnyPluginBase
   ): AnyPluginPortal;
@@ -90,16 +105,6 @@ type PlateInstalledSchemaCorePlugin = MergeInstalledPluginDefinitions<
   InferPlugins<ReactCorePlugins>
 >;
 
-type MergeEditorRuntimePlugins<D> = MergeInstalledPluginDefinitions<
-  InstalledRuntimeCorePlugin,
-  D
->;
-
-type MergePlateEditorSchemaPlugins<D> = MergeInstalledPluginDefinitions<
-  PlateInstalledSchemaCorePlugin,
-  D
->;
-
 /**
  * Lower a configured plugin input into the installed Plate graph.
  *
@@ -108,7 +113,11 @@ type MergePlateEditorSchemaPlugins<D> = MergeInstalledPluginDefinitions<
 export type InferEditorPlugins<TPlugins> =
   NormalizePluginInput<TPlugins>[number] extends never
     ? InstalledRuntimeCorePlugin
-    : MergeEditorRuntimePlugins<
+    : MergeInstalledPluginDefinitions<
+        ExcludeInstalledNames<
+          InstalledRuntimeCorePlugin,
+          DisabledExplicitNames<NormalizePluginInput<TPlugins>>
+        >,
         InferEditorRuntimePlugins<NormalizePluginInput<TPlugins>>
       >;
 
@@ -120,7 +129,11 @@ export type InferEditorPlugins<TPlugins> =
 export type InferPlateEditorSchemaPlugins<TPlugins> =
   NormalizePluginInput<TPlugins>[number] extends never
     ? PlateInstalledSchemaCorePlugin
-    : MergePlateEditorSchemaPlugins<
+    : MergeInstalledPluginDefinitions<
+        ExcludeInstalledNames<
+          PlateInstalledSchemaCorePlugin,
+          DisabledExplicitNames<NormalizePluginInput<TPlugins>>
+        >,
         InferPlugins<NormalizePluginInput<TPlugins>>
       >;
 
@@ -140,16 +153,17 @@ export type InternalReactEditorWithInstalledPlugins<
   D,
   S = D,
   TRuntimePlugins extends readonly unknown[] = readonly [],
-> = InternalReactEditorBase<V, D, S, TRuntimePlugins> & {
+  TExcludedCore extends PropertyKey = never,
+> = InternalReactEditorBase<V, D, S, TRuntimePlugins, TExcludedCore> & {
   readonly api: InternalBaseEditorWithInstalledPlugins<
     V,
     D,
     S,
-    TRuntimePlugins
-  >['api'] &
-    CoreEditorApi<V> & {
-      react: ReactApi;
-    };
+    TRuntimePlugins,
+    TExcludedCore
+  >['api'] & {
+    react: ReactApi;
+  };
   plugin: InternalPluginPortal<V, S>;
 };
 
@@ -173,6 +187,7 @@ export type Editor<
         V,
         D,
         InternalReactEditorMutationProvider<TPlugins, D, TSchema>,
-        [TRuntimePlugins] extends [never] ? readonly [] : TRuntimePlugins
+        [TRuntimePlugins] extends [never] ? readonly [] : TRuntimePlugins,
+        DisabledOptionalCoreNames<NormalizePluginInput<TPlugins>>
       >
     : never;

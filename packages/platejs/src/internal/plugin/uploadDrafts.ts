@@ -19,9 +19,18 @@ export type UploadDrafts = Readonly<{
 
 export const UPLOAD_COMMIT_TAG = 'upload';
 
+const isUploadDrafts = (value: unknown): value is UploadDrafts =>
+  typeof value === 'object' &&
+  value !== null &&
+  'admit' in value &&
+  typeof value.admit === 'function';
+
 export const uploadDraftsOf = (
   tx: PluginTransaction
-): UploadDrafts | undefined =>
-  tx.plugins.has(PLUGINS.upload)
-    ? { admit: tx.plugin(PLUGINS.upload).admit }
-    : undefined;
+): UploadDrafts | undefined => {
+  if (!tx.plugins.has(PLUGINS.upload)) return undefined;
+
+  const group = tx.plugin(PLUGINS.upload);
+
+  return isUploadDrafts(group) ? { admit: group.admit } : undefined;
+};
