@@ -5,7 +5,7 @@ import {
 } from 'plitejs/sync';
 
 import { definePlugin } from '../core';
-import { readEditorAuthor } from '../lib/editor/editorUser.internal';
+import { peekEditorAuthor } from '../lib/editor/editorUser.internal';
 import type { InternalBasePluginRuntimeExtension } from '../lib/plugin/BasePlugin';
 import { createBasePluginFactory } from '../lib/plugin/basePluginFactory.internal';
 import type { InternalPluginDefinitionOf } from '../lib/plugin/pluginDefinitionLookup.internal';
@@ -42,7 +42,7 @@ export const SyncPlugin = createBasePluginFactory<SyncPluginFactoryType>(
     BaseSyncBridge.extend(
       sync({
         ...options,
-        actor: readEditorAuthor,
+        actor: peekEditorAuthor,
       })
     )
 );

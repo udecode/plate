@@ -728,10 +728,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
               const writes =
                 claimsHistoryReplay(commit) ||
-                effects.some(
-                  ({ type: effect }) =>
-                    effect.collab === 'shared' || effect.persist
-                )
+                effects.some(({ type: effect }) => effect.persist)
                   ? null
                   : readElementPropertyWrites(editor, { before, commit });
 

@@ -641,20 +641,6 @@ export const steps = [
     key: [],
   },
   {
-    name: 'yjs-peer-order',
-    cores: 4,
-    private: true,
-    optIn: '--audit',
-    run: 'pnpm check:yjs-peer-order',
-    light: 'pnpm check:yjs-peer-order --light',
-    affected: runsScript(
-      'packages/plitejs/scripts/yjs-peer-order.ts',
-      'packages/plitejs/scripts/yjs-peer-order',
-      'tooling/scripts/finding-baseline.mjs'
-    ),
-    key: [],
-  },
-  {
     name: 'v4-intent-oracle',
     cores: 2,
     run: 'pnpm check:v4-intent-oracle',
@@ -893,13 +879,6 @@ export const steps = [
       'apps/www/tests/browser/',
       'tooling/scripts/check-browser-test-imports'
     ),
-    key: [],
-  },
-  {
-    name: 'yjs-element-deletes',
-    land: true,
-    run: 'node tooling/scripts/check-yjs-element-deletes.mjs',
-    affected: touches('packages/plitejs/'),
     key: [],
   },
   {

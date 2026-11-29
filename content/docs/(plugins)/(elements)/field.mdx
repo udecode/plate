@@ -414,7 +414,7 @@ While a role is set:
 - A document replacement, such as `tx.value.replace` or loading another template, is refused, and so is a plugin reconfiguration. Load the template and configure plugins before you set the role, or clear the role first.
 - A comment lands, because creating its thread is a local effect. Your app decides whether people may comment in a fill view. The comment adds an undo step, and undo stops at that step, so the answers before the comment can no longer be undone.
 
-A peer's change passes whole. Every commit tagged `collaboration` passes, so collaborators keep one document. Apply a peer's Yjs update from your provider's events, never from inside an editor update. A local write made inside a peer's change takes its `collaboration` tag, passes and never reaches peers. For the same reason, a Yjs `UndoManager` that your app drives itself, or a local update that your app tags `collaboration`, passes the fill check.
+A peer's change passes whole. Every commit tagged `collaboration` passes, so collaborators keep one document. A local write made inside a peer's change takes its `collaboration` tag, passes and never reaches peers. For the same reason, a local update that your app tags `collaboration` passes the fill check.
 
 The fill check runs in the field plugin's `activate`, and the undo step boundary in its `corrections`. A plugin that extends the field plugin with its own `activate` or `corrections` replaces them, so put that work in a companion plugin.
 

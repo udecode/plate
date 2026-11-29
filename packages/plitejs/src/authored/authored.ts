@@ -9,6 +9,7 @@ import { authoredVeto } from '../core/authored-veto';
 import { type DraftStep, UNSCOPED_ORIGINS } from '../core/change/builder';
 import {
   applyDocumentChangeValue,
+  attachV4Steps,
   createInternalDocumentChange,
   type DocumentChange,
   filterDocumentChangeRoots,
@@ -17,6 +18,7 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
+  getV4Steps,
   valueRoot,
   valueRootIndex,
   valueRootNodes,
@@ -40,6 +42,10 @@ import {
   type RootChange,
 } from '../core/change/root-change';
 import type { JsonEditorValue, JsonNode } from '../core/change/tokens';
+import {
+  extractRegisterSteps,
+  extractV4Between,
+} from '../core/change/v4/extract';
 import {
   type CommandProjection,
   type CommandProjectionMap,
@@ -3940,6 +3946,91 @@ export const createAuthoredPlugin = (
             }
 
             const finalChange = withDocumentChangeRecords(later, finalRecords);
+
+            if (
+              editing &&
+              later.createRoots.size === 0 &&
+              later.deleteRoots.size === 0
+            ) {
+              const inputSteps = getV4Steps(input.change);
+              const pureJoinInput =
+                inputSteps !== null &&
+                inputSteps.some((step) => step.op === 'join_nodes') &&
+                inputSteps.every(
+                  (step) =>
+                    step.op === 'delete_text' ||
+                    step.op === 'move_node' ||
+                    step.op === 'join_nodes' ||
+                    step.op === 'format_text' ||
+                    step.op === 'set_props'
+                );
+
+              const hasInsertNode =
+                inputSteps !== null &&
+                inputSteps.some((step) => step.op === 'insert_node');
+
+              if (!hasInsertNode && (pureJoinInput || owned !== null)) {
+                const changedRootNames = [
+                  ...getInternalDocumentChangeRootKeys(later),
+                ];
+                const shrunkRoot = changedRootNames.some((rootName) => {
+                  const afterIdx = indexedAfter.get(rootName);
+
+                  if (!afterIdx) return false;
+                  const beforeIdx =
+                    rootName === 'main'
+                      ? lazyRootOf(before, 'children')
+                      : lazyRootOf(before.roots, rootName);
+                  const beforeCount = beforeIdx
+                    ? beforeIdx.nodes.length
+                    : valueRootNodes(before, rootName).length;
+
+                  return afterIdx.nodes.length < beforeCount;
+                });
+
+                if (shrunkRoot) {
+                  try {
+                    const indexedBefore = new Map<string, DocumentIndex>();
+
+                    for (const rootName of changedRootNames) {
+                      const beforeIdx =
+                        rootName === 'main'
+                          ? lazyRootOf(before, 'children')
+                          : lazyRootOf(before.roots, rootName);
+
+                      if (beforeIdx) indexedBefore.set(rootName, beforeIdx);
+                    }
+                    const partialSteps = extractV4Between(
+                      before,
+                      valueOf(indexedAfter),
+                      {
+                        allowPartialJoins: true,
+                        indexedAfter,
+                        indexedBefore,
+                        isSetValued: isAuthoredSetValued,
+                      }
+                    );
+
+                    if (partialSteps.some((step) => step.op === 'join_nodes')) {
+                      const registerSteps =
+                        finalRecords.size > 0
+                          ? extractRegisterSteps(
+                              before,
+                              deriveValue(before, {}, finalRecords)
+                            )
+                          : [];
+
+                      attachV4Steps(finalChange, [
+                        ...partialSteps,
+                        ...registerSteps,
+                      ]);
+                    }
+                  } catch {
+                    // Newly created blocks may not have minted ids until commitRecordedDraft.
+                  }
+                }
+              }
+            }
 
             return {
               anchorChange: (plainAfter) =>

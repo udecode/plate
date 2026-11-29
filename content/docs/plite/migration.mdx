@@ -93,7 +93,7 @@ npm install plitejs react react-dom
 Install optional peer dependencies only when your app imports the subpaths that need them:
 
 ```text
-npm install @chenglou/pretext @tanstack/react-virtual diff-match-patch-ts yjs
+npm install @chenglou/pretext @tanstack/react-virtual diff-match-patch-ts
 ```
 
 Package ownership is split deliberately:
@@ -106,17 +106,17 @@ Package ownership is split deliberately:
   DOM repair, and the React editor plugin.
 - `plitejs/history` owns the history plugin and history API.
 - `plitejs/hyperscript` owns JSX fixtures for tests.
-- `plitejs/yjs` owns Yjs admission, canonical change translation, optional
-  awareness projection, and remote cursor hooks. App code owns the provider,
-  readiness source, seed authority, connection state, cleanup, and server policy.
+- `plitejs/sync` (with `plitejs/sync/react`, `plitejs/sync/server`, and
+  `plitejs/sync/cloudflare`) owns client outbox persistence, rebasing,
+  remote cursor projection, React hooks, and server-authoritative room logic.
+  App code owns WebSocket hosting, authentication tokens, room routing, and
+  durable storage.
 
-For collaboration, migrate the provider lifetime before mounting the editor.
-Pass `doc` and `initialReady` to `yjs(...)`; pass awareness only when the
-editor publishes presence. Gate the mounted editable on
-`useYjsAdmissionStatus(editor)`. Disconnect and reconnect the concrete provider
-from app code, calling `clearSelection()` before detach and
-`syncSelection()` after reconnect. Use `seed: true` only for one
-app-selected initializer of a new empty room.
+For collaboration, configure `createSyncServer` (or `syncRoom` for Cloudflare
+Durable Objects) with the room's exact schema and plugins, then install
+`sync({ actor, room, transport })` on each client editor. Gate initial editing
+on `useSyncStatus(editor)` while `connection === "connecting"`, and render
+kept offline conflicts from `useSyncKept(editor)`.
 
 ## Step 2: create the editor
 
@@ -793,4 +793,4 @@ of view and the codebase no longer depends on old helper aliases.
 - [Event Handling](libraries/plite-react/event-handling)
 - [History](libraries/plite-history)
 - [Hyperscript](libraries/plite-hyperscript)
-- [Yjs](libraries/plite-yjs)
+- [Sync](libraries/plite-sync)

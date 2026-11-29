@@ -121,8 +121,6 @@
       "platejs/upload/react": [
         "./packages/platejs/src/react/features/upload/index.ts"
       ],
-      "platejs/yjs": ["./packages/platejs/src/yjs/index.tsx"],
-      "platejs/yjs/react": ["./packages/platejs/src/yjs/react/index.tsx"],
       "plitejs": ["./packages/plitejs/src/index.ts"],
       "plitejs/authored": ["./packages/plitejs/src/authored/index.ts"],
       "plitejs/compiler": ["./packages/plitejs/src/compiler/index.ts"],
@@ -146,8 +144,6 @@
       "plitejs/sync/react": ["./packages/plitejs/src/sync/react/index.ts"],
       "plitejs/sync/server": ["./packages/plitejs/src/sync/server/index.ts"],
       "plitejs/testing": ["./packages/plitejs/src/testing/index.ts"],
-      "plitejs/yjs": ["./packages/plitejs/src/yjs/index.ts"],
-      "plitejs/yjs/react": ["./packages/plitejs/src/yjs/react/index.ts"],
       "@platejs/test": ["./packages/test/src/index.ts"],
       "@platejs/test/browser": ["./packages/test/src/browser/index.ts"],
       "@platejs/test/playwright": ["./packages/test/src/playwright/index.ts"],

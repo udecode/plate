@@ -545,6 +545,7 @@ import {
   settleShown,
   valueSite,
 } from './set-root';
+import { isBoundToSharedRoom } from './shared-room';
 import {
   dissolveOpenEndMatter,
   findEndMatterLandingIndex,
@@ -3260,22 +3261,6 @@ const admitTransactionDraft = (editor: Editor) => {
   snapshot.settlement = { admitted, change };
 };
 
-/** Reject an external side effect while an editor transaction or plugin publication is active. */
-export const assertEditorExternalMutationAllowed = (editor: Editor): void => {
-  const owner = getEditorRuntimeOwner(editor);
-
-  assertEditorNotDestroyed(owner);
-  assertPluginPublicationInactive(owner);
-  if (
-    getEditorTransactionDepth(owner) > 0 ||
-    (TRANSACTION_SPEC_CONTEXTS.get(owner)?.length ?? 0) > 0
-  ) {
-    throw new Error(
-      'Yjs API mutations cannot run inside an editor update or transaction spec.'
-    );
-  }
-};
-
 const runEditorTransactionGuards = (
   guards: readonly EditorTransactionGuard[],
   before: EditorDocumentValue,
@@ -5210,26 +5195,6 @@ export function emitAnyEditorEffect<TValue>(
   emitEditorEffectInternal(editor, type, value);
 }
 
-export const getCollabEffects = (
-  _editor: Editor,
-  commit: EditorCommit
-): ReadonlyArray<EditorEffect<any, EditorJsonValue, StateFieldHistoryPolicy>> =>
-  commit.effects.filter(
-    (
-      effect
-    ): effect is EditorEffect<any, EditorJsonValue, StateFieldHistoryPolicy> =>
-      effect.type.collab === 'shared'
-  );
-
-export const getCollabEffectTypes = (
-  editor: Editor
-): readonly EditorEffectType[] =>
-  Object.freeze(
-    [...getPluginRegistry(editor).effectTypes.values()]
-      .map((registration) => registration.type)
-      .filter((effect) => effect.collab === 'shared')
-  );
-
 export const getStateFieldEffectTypes = (
   editor: Editor
 ): readonly EditorEffectType[] =>
@@ -6854,15 +6819,7 @@ export const doesSelectionContain = (
 
 const NO_RESERVED_ROOTS: ReadonlySet<string> = new Set();
 
-type RootCopyScope = Readonly<{ counter: object; name: () => string }>;
-
-const rootCopyScopes = new WeakMap<object, RootCopyScope>();
 const rootCopyCounts = new WeakMap<object, number>();
-
-/** @internal */
-export const setRootCopyScope = (editor: Editor, scope: RootCopyScope) => {
-  rootCopyScopes.set(getEditorRuntimeOwner(editor), scope);
-};
 
 /** @internal */
 export const nextCopiedRootName = (
@@ -6871,17 +6828,17 @@ export const nextCopiedRootName = (
   taken: Set<string>
 ) => {
   const owner = getEditorRuntimeOwner(editor);
-  const scope = rootCopyScopes.get(owner);
-  const counter = scope?.counter ?? owner;
-  const prefix = scope?.name();
-  let count = rootCopyCounts.get(counter) ?? 0;
+  const scope = isBoundToSharedRoom(editor)
+    ? getCompiledEditorSchema(editor).elementIdMint.scope
+    : null;
+  let count = rootCopyCounts.get(owner) ?? 0;
   let name: string;
 
   do {
     count += 1;
-    name = prefix ? `${root}:copy:${prefix}:${count}` : `${root}:copy:${count}`;
+    name = scope ? `${root}:copy:${scope}:${count}` : `${root}:copy:${count}`;
   } while (taken.has(name));
-  rootCopyCounts.set(counter, count);
+  rootCopyCounts.set(owner, count);
   taken.add(name);
 
   return name;

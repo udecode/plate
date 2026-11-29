@@ -97,8 +97,6 @@
     "../src/react/features/resizable/**/*",
     "../src/tabbable/**/*",
     "../src/tabbable/react/**/*",
-    "../src/yjs/**/*",
-    "../src/yjs/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

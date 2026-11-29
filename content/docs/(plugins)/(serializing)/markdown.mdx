@@ -338,7 +338,7 @@ if (frontmatter?.format === 'yaml') {
 ```
 
 A document replaced with only its `children` has no `meta`, so it loses the
-block. In a collaborative editor, Yjs does not sync `meta`, so a peer that did
+block. In a collaborative editor, sync does not synchronize `meta`, so a peer that did
 not import the file exports the note without its front matter.
 
 Two rules around text read as front matter when the first line between them

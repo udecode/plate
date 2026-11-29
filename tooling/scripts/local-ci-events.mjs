@@ -652,7 +652,6 @@ const STEP_AREAS = {
   'v4-intent-oracle': ['packages/plitejs'],
   www: ['apps/www'],
   'www-tokens-browser': ['apps/www'],
-  'yjs-peer-order': ['packages/plitejs'],
 };
 
 const fileArea = (file) => {

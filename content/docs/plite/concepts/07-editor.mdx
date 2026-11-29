@@ -129,9 +129,8 @@ Only the last history mode survives. Inside an atomic update,
 `tx.tags.has(tag)` inspects the current final set.
 
 Framework and feature packages own presets for their behavior. For example,
-`ReactUpdatePolicy.preserveSelection` and `YjsUpdatePolicy.remote`
-add the exact tags their runtimes consume. Plite
-core does not know those product policies.
+`ReactUpdatePolicy.preserveSelection` adds the exact tags the React runtime
+consumes. Plite core does not know those product policies.
 
 Use state fields without `persist` for local provenance UI that should
 follow the runtime but stay out of saved document JSON. Runtime ids are useful for local
@@ -176,15 +175,15 @@ and optional runtime services.
 
 Use `read` for committed replayable state and `update` for document
 transactions. Live resources and subscriptions belong under `editor.api`.
-For example, a Yjs binding exposes admission and optional presence there while
-the application owns its provider:
+For example, `plitejs/sync` exposes connection status, kept-conflict review, and
+remote cursor snapshots there while the application owns transport hosting:
 
 ```javascript
-const status = editor.api.yjs.admissionStatus();
-const unsubscribe = editor.api.yjs.subscribeAdmissionStatus(renderStatus);
+const status = editor.api.sync.status();
+const unsubscribe = editor.api.sync.subscribeStatus(renderStatus);
 
-editor.api.yjs.setCursorData({ name: "Ada" });
-editor.api.yjs.syncSelection();
+editor.api.sync.setOnline(true);
+const cursors = editor.api.sync.remoteCursors();
 ```
 
 The presence methods exist only when the binding was created with awareness.

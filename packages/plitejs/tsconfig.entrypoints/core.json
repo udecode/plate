@@ -28,8 +28,6 @@
     "../src/sync/cloudflare/**/*",
     "../src/sync/react/**/*",
     "../src/testing/**/*",
-    "../src/yjs/**/*",
-    "../src/yjs/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",

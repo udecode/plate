@@ -1131,10 +1131,7 @@ const collectSupersededEffectKeys = (
 
   for (const effect of commit.effects) {
     if (effect.type.history === 'skip') continue;
-    if (
-      isStateFieldEffect(effect.type) ||
-      effect.type.collabReplay === 'latest'
-    ) {
+    if (isStateFieldEffect(effect.type)) {
       add(effect.type.key);
     }
   }

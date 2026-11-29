@@ -1,0 +1,256 @@
+---
+title: Sync
+description: Real-time collaboration with durable offline sync, remote cursors, and server-authoritative rooms.
+toc: true
+---
+
+<ComponentPreview name="collaboration-demo" />
+
+The preview runs two independent editors connected to a credential-free local sync room over loopback transport. Each editor keeps its own document state, local history, and remote cursor overlay while the room orders edits and rejects schema mismatches.
+
+<PackageInfo>
+
+## Features
+
+- **Server-authoritative rooms:** `platejs/sync/server` validates every submitted change against the room schema, checks per-connection authorization grants, and sequences entries in log order.
+- **Durable offline outbox:** `platejs/sync` persists unsent local batches in IndexedDB in browsers (or memory in headless environments), rebases them on reconnect, and surfaces unmergeable edits for review.
+- **Remote cursors:** `platejs/sync/react` tracks ephemeral peer selections across concurrent edits and pairs with the copied `remote-cursor-overlay` component to render highlights, carets, and labels.
+- **Multi-root and authored changes:** One commit syncs primary children, named roots, and authored review marks or decisions atomically.
+- **Canonical history:** Local and remote updates share the same canonical change path. History records local edits without turning remote imports into local undo steps.
+- **Cloudflare Durable Objects:** `platejs/sync/cloudflare` provides `syncRoom` for SQLite-backed rooms with hibernatable WebSockets.
+
+</PackageInfo>
+
+## Setup
+
+<Steps>
+
+### Install
+
+```bash
+npm install platejs
+```
+
+Add the copied cursor overlay and offline conflict review components when building a React editor:
+
+```bash
+npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review
+```
+
+### Add the sync server
+
+Every room runs an authoritative server instance created with `createSyncServer` from `platejs/sync/server`. Supply an `authorize` callback that returns a `SyncGrant` (or `null` to refuse), a fresh headless `editor` factory with the room's exact plugins and schema, and a `SyncStorage` adapter.
+
+```ts
+import { createEditor } from "platejs";
+import {
+  createSyncServer,
+  memoryStorage,
+  parseSyncUpgradeProtocol,
+  SYNC_WEBSOCKET_PROTOCOL,
+  webSocketHandler,
+} from "platejs/sync/server";
+
+const syncServer = createSyncServer({
+  authorize: async ({ room, token }) => {
+    const session = await verifySessionToken(token, room);
+    if (!session) return null;
+
+    return {
+      access: session.canEdit ? "edit" : "suggest",
+      actor: session.userId,
+      decide: session.canDecide,
+    };
+  },
+  editor: () =>
+    createEditor({
+      plugins: BaseEditorKit,
+      schema: { id: "workspace-doc", version: 1 },
+    }),
+  storage: memoryStorage(),
+});
+
+const handleSocket = webSocketHandler(syncServer);
+```
+
+Browser WebSockets cannot set custom headers, so `webSocketTransport` sends `editor-sync.1` and the auth token in `Sec-WebSocket-Protocol`. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room, token })`.
+
+Use `memoryStorage()` for local development and tests. For production Node or Bun servers, implement `SyncStorage` against your durable database, or deploy on Cloudflare Durable Objects with `platejs/sync/cloudflare`.
+
+### Connect the React editor
+
+Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId`.
+
+```tsx
+import { createEditor } from "platejs/react";
+import { webSocketTransport } from "platejs/sync";
+import { CollaborationPlugin } from "@/components/editor/remote-cursor-overlay";
+
+const transport = webSocketTransport({
+  url: `wss://sync.example.com/rooms/${roomId}`,
+  token: () => fetchSyncToken(roomId),
+});
+
+const editor = createEditor({
+  id: `doc-${roomId}`,
+  plugins: [
+    ...EditorKit,
+    CollaborationPlugin.create({
+      room: roomId,
+      transport,
+    }),
+  ],
+  schema: { id: "workspace-doc", version: 1 },
+  userId: currentUser.id,
+});
+```
+
+Every peer in a room must use the same compiled schema identity (`id` and `version`). A peer with a mismatched schema stalls on join instead of corrupting the room. Bump the schema `version` and run an explicit document migration when schema semantics change.
+
+By default, `persistence` uses `'indexeddb'` in browsers and `'memory'` in headless runtimes. Pass `persistence: 'memory'` for ephemeral demos or tests.
+
+### Gate initial loading and render kept conflicts
+
+Subscribe to connection and outbox state with `useSyncStatus(editor)`. Keep the editable surface read-only while the initial connection opens so typing waits for room state. Render `SyncReview` from `@/components/editor/sync-review` to let users apply, copy, or discard offline edits that could not rebase automatically.
+
+```tsx
+import { EditorRoot } from "platejs/react";
+import { useSyncStatus } from "platejs/sync/react";
+import { Editor, EditorContainer } from "@/components/editor/editor";
+import { SyncReview } from "@/components/editor/sync-review";
+
+function CollaborativeEditor({ editor }: { editor: AppEditor }) {
+  const status = useSyncStatus(editor);
+
+  return (
+    <EditorRoot editor={editor}>
+      <SyncReview editor={editor} />
+      <EditorContainer>
+        <Editor
+          aria-busy={status.connection === "connecting"}
+          readOnly={status.connection === "connecting"}
+        />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+### Control offline mode and review decisions
+
+Use `editor.api.sync` to toggle online state or resolve kept conflict items programmatically:
+
+```tsx
+// Switch offline to queue edits locally, then reconnect
+editor.api.sync.setOnline(false);
+editor.api.sync.setOnline(true);
+
+// Inspect or resolve kept offline conflict items
+const kept = editor.api.sync.kept();
+for (const item of kept) {
+  await editor.api.sync.decide(item.id, "apply");
+}
+```
+
+</Steps>
+
+## Cloudflare Durable Objects
+
+`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID.
+
+```ts
+import { createEditor } from "platejs";
+import { syncRoom } from "platejs/sync/cloudflare";
+
+export const DocumentRoom = syncRoom({
+  authorize: async ({ room, token }) => {
+    const session = await verifySessionToken(token, room);
+    if (!session) return null;
+
+    return {
+      access: session.canEdit ? "edit" : "suggest",
+      actor: session.userId,
+      decide: session.canDecide,
+    };
+  },
+  editor: () =>
+    createEditor({
+      plugins: BaseEditorKit,
+      schema: { id: "workspace-doc", version: 1 },
+    }),
+});
+```
+
+## Custom cursor UI
+
+`CollaborationPlugin` wraps `SyncReactPlugin` with selection highlight styles and an `afterEditable` `RemoteCursorOverlay`. Edit the copied `remote-cursor-overlay.tsx` file to change colors, opacity, or labels.
+
+To build custom cursor UI directly on `platejs/sync/react`:
+
+- `SyncReactPlugin.create(options)` pairs `SyncPlugin` with `remoteCursorDecoration`.
+- `useSyncRemoteCursorIds(editor?)` subscribes to the sorted list of active remote peer IDs.
+- `useSyncRemoteCursor(peer, editor?)` subscribes to one peer's projected `{ actor, peer, selection }`.
+- `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` measures DOM caret and selection geometry inside `editableRef`. Its `visible` field is `null` while the cursor is scrolled out of `clipRect`, matching [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks).
+- `editor.api.sync.remoteCursors()` and `editor.api.sync.subscribeRemoteCursors(listener)` expose the headless snapshot and invalidation callback.
+
+## API reference
+
+### `SyncPlugin` and `SyncReactPlugin`
+
+Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin` from `platejs/sync/react` for React editors.
+
+| Option            | Type                        | Description                                                                                 |
+| ----------------- | --------------------------- | ------------------------------------------------------------------------------------------- |
+| `room`            | `string`                    | Room identifier shared with the sync server.                                                |
+| `transport`       | `SyncTransport`             | Transport connecting this editor to the server (`webSocketTransport` or `loopbackTransport`). |
+| `persistence`     | `'indexeddb' \| 'memory'`   | Outbox persistence mode. Defaults to `'indexeddb'` in browsers and `'memory'` elsewhere.    |
+| `delegatedActors` | `readonly string[]`         | Optional actor IDs this session may propose on behalf of, subject to the server grant.      |
+
+### `editor.api.sync`
+
+| Method                                | Description                                                                         |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| `status()`                            | Returns `{ connection, saveFailed, unsent, version }`.                              |
+| `subscribeStatus(listener)`           | Subscribes to status snapshot changes. Returns an unsubscribe function.             |
+| `setOnline(online)`                   | Switches the sync client offline (`false`) or online (`true`).                      |
+| `kept()`                              | Returns kept conflict items (`SyncKeptItem[]`) waiting for user review.             |
+| `subscribeKept(listener)`             | Subscribes to kept conflict list changes.                                           |
+| `decide(id, action)`                  | Resolves a kept conflict item with `'apply'` or `'discard'`.                        |
+| `remoteCursor(peer)`                  | Returns the projected `SyncRemoteCursor` for `peer`, or `null`.                     |
+| `remoteCursors()`                     | Returns all active remote cursors projected onto the current document.              |
+| `subscribeRemoteCursors(listener)`    | Subscribes to remote cursor updates. Returns an unsubscribe function.               |
+
+### React hooks (`platejs/sync/react`)
+
+| Hook                                                     | Returns                     |
+| -------------------------------------------------------- | --------------------------- |
+| `useSyncStatus(editor?)`                                 | `SyncStatus`                |
+| `useSyncKept(editor?)`                                   | `readonly SyncKeptItem[]`   |
+| `useSyncRemoteCursorIds(editor?)`                        | `readonly string[]`         |
+| `useSyncRemoteCursor(peer, editor?)`                     | `SyncRemoteCursor \| null`  |
+| `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` | `RangeGeometry \| null` |
+
+## Ownership
+
+| Concern                                             | Owner                                             |
+| --------------------------------------------------- | ------------------------------------------------- |
+| WebSocket hosting, auth tokens, and room routing    | App                                               |
+| Authoritative validation, sequencing, and grants    | `platejs/sync/server` or `platejs/sync/cloudflare` |
+| Client outbox, rebasing, and presence projection    | `platejs/sync`                                    |
+| Remote selection decorations and React hooks        | `platejs/sync/react`                              |
+| Cursor carets, labels, and conflict review UI       | Copied `remote-cursor-overlay` and `sync-review`  |
+| Selection, editing, and local undo/redo             | `platejs` and `platejs/history`                   |
+
+## Troubleshooting
+
+- Verify every peer and the server `editor` factory share the exact same `schema: { id, version }` and plugins.
+- Verify the WebSocket upgrade handler validates `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol` and responds with `Sec-WebSocket-Protocol: editor-sync.1`.
+- Pass a distinct `userId` to `createEditor` for each collaborator so remote cursors and authored changes attribute cleanly.
+- Render `SyncReview` (or read `useSyncKept`) so offline conflicts that cannot rebase automatically are never silently dropped.
+
+## Related
+
+- [Collaboration Demo](/docs/examples/collaboration-example)
+- [Authored Changes](/docs/authored-changes)
+- [History](/docs/history)
+- [Editor](/docs/editor)

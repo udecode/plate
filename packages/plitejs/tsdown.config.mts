@@ -20,8 +20,6 @@ export default defineDirectPackageConfig(
       'sync/cloudflare/index': 'src/sync/cloudflare/index.ts',
       'sync/react/index': 'src/sync/react/index.ts',
       'testing/index': 'src/testing/index.ts',
-      'yjs/index': 'src/yjs/index.ts',
-      'yjs/react/index': 'src/yjs/react/index.ts',
     },
   },
   {

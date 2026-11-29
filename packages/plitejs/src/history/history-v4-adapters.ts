@@ -752,7 +752,7 @@ export const mapTextSelectionViaV4 = (
   ).selection;
 };
 
-export const tryExternalYjsCarriedFormat = (
+export const tryExternalCarriedFormat = (
   base: JsonEditorValue,
   edit: DocumentChange,
   editAfter: JsonEditorValue,
@@ -760,11 +760,11 @@ export const tryExternalYjsCarriedFormat = (
   stepAfter: JsonEditorValue,
   isSetValued: DocumentSetPropertyResolver
 ): Readonly<{ a: DocumentChange; b: DocumentChange }> | null => {
-  const isExternalYjs =
+  const hasExternalStepOrder =
     isExternalRootChangeOrigin(edit) ||
     hasInternalDocumentChangeStepFirstAt(edit);
 
-  if (!isExternalYjs) return null;
+  if (!hasExternalStepOrder) return null;
 
   const attachedStepFast = getV4Steps(step);
 
@@ -965,7 +965,7 @@ export const tryV4HistoryRebase = (
   (absorbDeleted
     ? tryV4AbsorbDeletedRebase(base, edit, editAfter, step)
     : null) ??
-  tryExternalYjsCarriedFormat(
+  tryExternalCarriedFormat(
     base,
     edit,
     editAfter,

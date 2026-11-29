@@ -129,7 +129,7 @@ undoable `layout.page` state field using `pageSettingsCodec` from
 accepts a uniform pixel number or `{ top, right, bottom, left }`.
 
 - `editor.plugin(PaginationPlugin).api.setPage(page)` updates the shared
-  `layout.page` state field (tracked by undo/redo and synced across Yjs peers).
+  `layout.page` state field (tracked by undo/redo).
 - `editor.plugin(PaginationPlugin).api.toggle()`, `api.setEnabled(bool)`, and
   `api.setPageGap(px)` update view-local presentation state without mutating the
   document.

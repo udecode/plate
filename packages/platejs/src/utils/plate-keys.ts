@@ -67,7 +67,6 @@ export const PLUGINS = {
   upload: 'upload',
   video: 'video',
   wordPaste: 'wordPaste',
-  yjs: 'yjs',
 } as const;
 
 export type PluginName = (typeof PLUGINS)[keyof typeof PLUGINS];

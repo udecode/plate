@@ -69,7 +69,7 @@ A Plate editor already runs on Plite. Start with [Plate](/docs) when you want it
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
 | You want agent-run regression loops, browser proof, API audits, and hard cuts.                               | You want the familiar Slate surface with the smallest social and technical surprise.   |
 | You own the editor integration and can move one surface at a time.                                           | You need a drop-in `withHistory(withReact(createEditor()))` upgrade path.              |
-| You need multiple editable regions, document metadata, overlays, large-document proof, or Yjs adapter proof. | You only need a small hand-maintained editor and do not want the new runtime contract. |
+| You need multiple editable regions, document metadata, overlays, large-document proof, or built-in collaborative sync. | You only need a small hand-maintained editor and do not want the new runtime contract. |
 | You accept docs that are dense, exact, and proof-oriented.                                                   | You want docs optimized first for a gentle tutorial read.                              |
 
 This is not a nicer wrapper around Slate 0.x. It is a stricter runtime for teams that prefer proof and maintainability over compatibility comfort.
@@ -244,7 +244,7 @@ The packages are split by responsibility.
 | `plitejs/authored`    | attributed suggestions: review marks, review contexts and decisions, accepted and proposed previews          |
 | `plitejs/diff`        | `compare`, which compares two immutable documents without editor state                                      |
 | `plitejs/hyperscript` | JSX fixtures for tests                                                                                       |
-| `plitejs/yjs`               | Yjs collaboration adapter, awareness bridge, remote cursor hooks                                             |
+| `plitejs/sync`        | collaborative sync client, remote cursors, server authority, and Cloudflare Durable Object host              |
 | `plitejs/pagination`      | validated page settings codec and the zero-remount `PaginationSurface` wrapper                                    |
 | `@platejs/test`           | Node-safe fixtures plus React, DOM, Playwright, and proof helpers behind explicit subpaths                   |
 
@@ -261,7 +261,7 @@ This fork is intentionally narrow about what it claims.
 | Experimental packages      | `plitejs/authored`, `plitejs/diff`, and `plitejs/pagination` are experimental. Expect gaps in behavior and changes to their APIs. |
 | Raw mobile device behavior | Not claimed without real device proof artifacts.                                                                |
 | Pagination and page layout | Live page measurement and editing are supported; identical cross-platform export geometry needs a controlled measurement environment. |
-| Collaboration              | `plitejs/yjs` owns the adapter. Apps own provider packages, auth, persistence, room naming, and server policy. |
+| Collaboration              | `plitejs/sync` owns client sync, rebasing, cursors, and room server logic. Apps own hosting, auth, and durable storage. |
 | Upstream identity          | This is Plite, not an official upstream Slate release.                                             |
 
 The line is simple: if the proof lane does not own it, the docs should not pretend it is done.
@@ -292,7 +292,7 @@ This table covers every area of the runtime, so readers and agents have one plac
 | Layout             | `pageSettingsCodec`, `PaginationSurface`, `usePageLayout`, and `useTableRowPageBreak` for native-DOM page layout and row-by-row table breaks                                                                                                                                                              |
 | Browser proof      | `@platejs/test/proof`, `@platejs/test/browser`, `@platejs/test/playwright`, feature contracts, screenshots, traces, replay, and explicit non-replayable imperative runs                                                                                                                 |
 | Docs               | migration guide, walkthroughs, API reference, roots/meta docs, React setup docs, DOM coverage docs, layout docs                                                                                                                                                                               |
-| Examples           | plaintext, richtext, checklists, markdown, inlines, mentions, images, embeds, tables, paste HTML, placeholder, read-only, iframe/shadow DOM, styling, document meta, hidden content, huge document, multi-root document, synced blocks, comment mode, search/code highlighting, Yjs examples |
+| Examples           | plaintext, richtext, checklists, markdown, inlines, mentions, images, embeds, tables, paste HTML, placeholder, read-only, iframe/shadow DOM, styling, document meta, hidden content, huge document, multi-root document, synced blocks, comment mode, search/code highlighting, sync collaboration examples |
 | Compatibility      | no public Slate 0.x compatibility aliases, rootless primary APIs, explicit reads/writes, transaction groups, and no authoring through mutable editor fields                                                                                                                                            |
 
 ## Read next

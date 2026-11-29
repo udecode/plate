@@ -903,7 +903,7 @@ export const richTextEditorValue: EditorDocumentValue = {
                   id: 'fill.87',
                   children: [
                     {
-                      text: 'Collaboration (Yjs)',
+                      text: 'Real-time Collaboration',
                     },
                   ],
                 },

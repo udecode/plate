@@ -468,7 +468,7 @@ export const playgroundValue: EditorDocumentValue = {
             {
               children: [
                 {
-                  children: [{ text: 'Collaboration (Yjs)' }],
+                  children: [{ text: 'Real-time Collaboration' }],
                   type: 'paragraph',
                 },
               ],

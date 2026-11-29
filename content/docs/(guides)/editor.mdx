@@ -239,7 +239,7 @@ const liftTitle: DocumentMigration = ({
 ```
 
 <Callout type="warning" title="History and collaboration need a cutover">
-  Document migrations do not rewrite serialized history or a populated Yjs room.
+  Document migrations do not rewrite serialized history or a populated sync room.
   Invalidate or migrate stored history offline, and connect upgraded clients to
   a new schema-versioned room after migrating its snapshot. Do not mix peers
   from different schema versions.

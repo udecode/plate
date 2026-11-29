@@ -55,4 +55,4 @@ editor.update({ tags: 'remote-import' }, (tx) => {
 `commit.changed.rootPlacements()` 返回 `read.roots()` 中位置发生变化的具名根：所有者发生变化的根（例如删除画板或交换 `childRoots`），以及 `top` 移入另一顶层页面块的根（例如画板移入容器块）。仅在所有者上方插入或删除、只平移路径时不会列出任何根。
 
 适配器在同一更新中导入变更与共享 effect。运行时 `NodeKey` 不作为远程
-身份；并发、传输、持久化与在线状态由[协作适配器](/docs/yjs)负责。
+身份；并发、传输、持久化与在线状态由[实时同步插件](/docs/sync)负责。

@@ -65,7 +65,7 @@ export type PaginationContentProps = WrapContentProps &
 
 /**
  * Canonical persisted page settings field (`preset`, `margins`), shared across
- * Yjs peers and tracked by undo/redo history. `null` falls back to
+ * sync peers and tracked by undo/redo history. `null` falls back to
  * `PaginationPlugin`'s configured `initialState.page`.
  */
 const paginationPageField = defineStateField<PageSettings | null>({

@@ -306,7 +306,7 @@ if (frontmatter?.format === 'yaml') {
 ```
 
 只用 `children` 替换的 document 没有 `meta`，因此会丢失 block。在协作 editor 中，
-Yjs 不同步 `meta`，所以没有导入该文件的 peer 导出笔记时不带 front matter。
+同步不同步 `meta`，所以没有导入该文件的 peer 导出笔记时不带 front matter。
 
 两条 rule 之间第一个既不是空行也不是 comment 的行能读作 YAML setting 时，这两条
 rule 及其间的文本会被读成 front matter。这包括含有 `: ` 的文本行，例如

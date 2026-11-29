@@ -1,0 +1,207 @@
+---
+title: "Sync"
+description: "Connect a Plite editor to a server-authoritative collaborative sync room with durable outbox persistence and remote cursors."
+---
+
+`plitejs/sync` connects a Plite editor to a server-authoritative collaborative sync room. The app owns WebSocket hosting, authentication tokens, room routing, and storage choice. `plitejs/sync` owns durable client outbox persistence, rebasing, kept-conflict recovery, IME-safe remote landing, and remote cursor projection. `plitejs/history` owns local undo and redo on the same canonical change path.
+
+## Install
+
+Install `plitejs` alongside React when using `plitejs/sync/react`:
+
+```bash
+npm install plitejs react react-dom
+```
+
+`plitejs` ships four sync subpaths:
+
+| Subpath | Purpose |
+| --- | --- |
+| `plitejs/sync` | Headless `sync()` plugin, `webSocketTransport()`, and client types. |
+| `plitejs/sync/react` | `remoteCursorDecoration` and React hooks for status, kept conflicts, and remote cursors. |
+| `plitejs/sync/server` | `createSyncServer()`, `memoryStorage()`, `loopbackTransport()`, `webSocketHandler()`, and protocol helpers. |
+| `plitejs/sync/cloudflare` | `syncRoom()`, `SyncRoomHost`, and `sqliteStorage()` for Cloudflare Durable Objects. |
+
+## Create the sync server
+
+A room runs one authoritative server created with `createSyncServer`. Provide `authorize` returning a `SyncGrant` (or `null` to refuse), an `editor` factory with the room's exact schema and plugins, and a `SyncStorage` implementation.
+
+```ts
+import { createEditor } from "plitejs";
+import {
+  createSyncServer,
+  memoryStorage,
+  parseSyncUpgradeProtocol,
+  SYNC_WEBSOCKET_PROTOCOL,
+  webSocketHandler,
+} from "plitejs/sync/server";
+
+const server = createSyncServer({
+  authorize: async ({ room, token }) => {
+    const session = await verifySessionToken(token, room);
+    if (!session) return null;
+
+    return {
+      access: session.canEdit ? "edit" : "suggest",
+      actor: session.userId,
+      decide: session.canDecide,
+    };
+  },
+  editor: () =>
+    createEditor({
+      plugins: roomPlugins,
+    }),
+  storage: memoryStorage(),
+});
+
+const attachSocket = webSocketHandler(server);
+```
+
+On an HTTP Upgrade request, validate `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol(request)`. Echo `SYNC_WEBSOCKET_PROTOCOL` (`'editor-sync.1'`) in the upgrade response and call `attachSocket(socket, { room, token })`.
+
+Use `memoryStorage()` for tests and local demos, implement `SyncStorage` against your durable database for Node or Bun servers, or use `plitejs/sync/cloudflare` for Cloudflare Durable Objects.
+
+## Connect a client editor
+
+Install `sync(options)` on the client editor with the room name, transport, and actor identity. If `authored()` is installed and `actor` is omitted, `sync()` resolves the actor from the authored view.
+
+```ts
+import { createEditor } from "plitejs";
+import { history } from "plitejs/history";
+import { sync, webSocketTransport } from "plitejs/sync";
+
+const editor = createEditor({
+  plugins: [
+    ...roomPlugins,
+    history(),
+    sync({
+      actor: session.user.id,
+      room: "article-1",
+      transport: webSocketTransport({
+        url: "wss://sync.example.com/rooms/article-1",
+        token: () => fetchSyncToken("article-1"),
+      }),
+    }),
+  ],
+  initialValue,
+});
+```
+
+`sync()` mounts a 9-method service at `editor.api.sync`:
+
+```ts
+const status = editor.api.sync.status();
+const stopStatus = editor.api.sync.subscribeStatus(renderStatus);
+
+// Pause and resume sync
+editor.api.sync.setOnline(false);
+editor.api.sync.setOnline(true);
+
+// Resolve kept offline edits that could not rebase automatically
+for (const item of editor.api.sync.kept()) {
+  await editor.api.sync.decide(item.id, "apply");
+}
+```
+
+## Outbox persistence and kept conflicts
+
+By default, `persistence` resolves to `'indexeddb'` in browsers and `'memory'` in headless runtimes. Pass `persistence: 'memory'` when running ephemeral tests or in-memory demos.
+
+While the client opens its outbox claim, local document writes are guarded so edits cannot mint unpersisted commits. Once open, offline edits persist in the outbox and rebase onto incoming server entries on reconnect. When an offline batch cannot merge automatically (for example due to a conflicting structural rewrite, expired history, or server refusal), it moves to `editor.api.sync.kept()` with a `KeptReason` and plain-text `preview`. Resolve each item with `editor.api.sync.decide(id, 'apply' | 'discard')`.
+
+## Authored changes
+
+Install `authored()` on both client editors and the server `editor` factory. `createSyncServer` detects the `authored()` capability automatically, enforces `SyncGrant` permissions (`access: 'edit' | 'suggest'`, `decide`, and optional `delegatedActors`), and synchronizes authored review marks and verdict records with document content.
+
+```ts
+import { createEditor } from "plitejs";
+import { authored } from "plitejs/authored";
+import { history } from "plitejs/history";
+import { sync, webSocketTransport } from "plitejs/sync";
+
+const editor = createEditor({
+  plugins: [
+    ...roomPlugins,
+    authored({
+      authorId: () => session.user.id,
+    }),
+    history(),
+    sync({
+      room: "article-1",
+      transport: webSocketTransport({
+        url: "wss://sync.example.com/rooms/article-1",
+        token: () => fetchSyncToken("article-1"),
+      }),
+    }),
+  ],
+  initialValue,
+});
+```
+
+See [Authored Changes](/docs/plite/libraries/plite-authored) for views and decisions.
+
+## Schema identity and multi-root documents
+
+Every room stores its compiled schema identity (`id` and `version`, or derived fingerprint). A client whose compiled schema does not match the room stalls on join rather than corrupting the document. Local schema reconfiguration while connected to a sync room throws. Bump the schema `version` and migrate persisted room state before connecting peers on the new schema.
+
+Multi-root documents (`EditorDocumentValue` with `children` and named `roots`) synchronize in one canonical `DocumentChange` per commit, including root-qualified remote cursor selections.
+
+## React hooks and remote cursors
+
+`plitejs/sync/react` exports `remoteCursorDecoration` and five React hooks that accept an explicit `editor` or read from the enclosing `<EditorRoot>`:
+
+```tsx
+import {
+  remoteCursorDecoration,
+  useSyncKept,
+  useSyncRemoteCursor,
+  useSyncRemoteCursorGeometry,
+  useSyncRemoteCursorIds,
+  useSyncStatus,
+} from "plitejs/sync/react";
+```
+
+- `useSyncStatus(editor?)` returns `{ connection, saveFailed, unsent, version }` where `connection` is `'connecting' | 'connected' | 'offline' | 'stalled'`. Keep `<EditorContent>` read-only and `aria-busy` while `connection === 'connecting'`.
+- `useSyncKept(editor?)` returns the list of `SyncKeptItem` entries waiting for review.
+- `useSyncRemoteCursorIds(editor?)` returns sorted active remote peer IDs.
+- `useSyncRemoteCursor(peer, editor?)` returns `{ actor, peer, selection } | null` for one peer.
+- `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` returns DOM `RangeGeometry | null` inside `editableRef`. Draw carets and labels only when `geometry.visible` is non-null, and clip paint to `geometry.clipRect`.
+
+To observe remote cursors without React, call `editor.api.sync.remoteCursors()`, `editor.api.sync.remoteCursor(peer)`, and `editor.api.sync.subscribeRemoteCursors(listener)`.
+
+## Cloudflare Durable Objects
+
+`plitejs/sync/cloudflare` exports `syncRoom(options)`, returning a Durable Object class backed by `sqliteStorage` and `SyncRoomHost` hibernatable WebSockets.
+
+```ts
+import { createEditor } from "plitejs";
+import { syncRoom } from "plitejs/sync/cloudflare";
+
+export const SyncRoom = syncRoom({
+  authorize: async ({ room, token }) => {
+    const session = await verifySessionToken(token, room);
+    if (!session) return null;
+
+    return {
+      access: session.canEdit ? "edit" : "suggest",
+      actor: session.userId,
+      decide: session.canDecide,
+    };
+  },
+  editor: () =>
+    createEditor({
+      plugins: roomPlugins,
+    }),
+});
+```
+
+## In-process loopback testing
+
+Use `loopbackTransport(server, { room, token })` from `plitejs/sync/server` to connect multiple editors to an in-process `createSyncServer` over JSON text frames without opening network sockets.
+
+## Related docs
+
+- [Canonical Change Substrate](../walkthroughs/07-canonical-change-substrate)
+- [History](./plite-history)
+- [Authored Changes](./plite-authored)
+- [React](./plite-react)

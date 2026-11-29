@@ -323,7 +323,7 @@ export const FOOTNOTE_VALUE: Value = [
         ref: '1',
         type: 'footnoteReference',
       },
-      { text: ' and preserve schema invariants across undo and Yjs' },
+      { text: ' and preserve schema invariants across undo and sync' },
       {
         children: [{ text: '' }],
         ref: '2',
@@ -534,7 +534,7 @@ export const SELECT_LABELS: readonly SinkSelectItem[] = [
   { value: 'Suggestions' },
   { value: 'Comments' },
   { value: 'Math' },
-  { value: 'Yjs' },
+  { value: 'Sync' },
 ];
 
 export const SELECT_DEFAULT_ITEMS: readonly SinkSelectItem[] = [

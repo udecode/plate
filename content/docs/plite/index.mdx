@@ -31,15 +31,14 @@ npm install plitejs react react-dom
 Add optional peer dependencies only for the subpaths you import:
 
 ```bash
-npm install @chenglou/pretext @tanstack/react-virtual diff-match-patch-ts yjs
+npm install @chenglou/pretext @tanstack/react-virtual diff-match-patch-ts
 ```
 
 | Optional peer | Required by |
 | --- | --- |
 | `@chenglou/pretext` | `plitejs/pagination` |
 | `@tanstack/react-virtual` | `plitejs/react/virtualized` |
-| `diff-match-patch-ts` | `plitejs/diff`, `plitejs/yjs` |
-| `yjs` | `plitejs/yjs`, `plitejs/yjs/react` |
+| `diff-match-patch-ts` | `plitejs/diff` |
 
 ## Core shape
 
@@ -121,7 +120,7 @@ The examples run inside this docs app:
 - [Huge document](/examples/plite/huge-document)
 - [Multi-root document](/examples/plite/multi-root-document)
 - [Document meta](/examples/plite/document-state)
-- [Yjs collaboration](/examples/plite/yjs-collaboration)
+- [Sync collaboration](/examples/plite/sync-collaboration)
 
 Use examples for behavior shape. Use the docs pages for the API contract.
 
@@ -137,7 +136,7 @@ Use examples for behavior shape. Use the docs pages for the API contract.
 | [`plitejs/authored`](/docs/plite/libraries/plite-authored)       | You track attributed suggestions and accepted/proposed previews.                                     |
 | [`plitejs/diff`](/docs/plite/libraries/plite-diff)               | You compare two immutable documents for structural diffs.                                            |
 | [`plitejs/pagination`](/docs/plite/libraries/plite-pagination)   | You measure document geometry and render paged editor surfaces.                                      |
-| [`plitejs/yjs`](/docs/plite/libraries/plite-yjs)                 | You connect a Plite editor to Yjs document state and awareness.                                      |
+| [`plitejs/sync`](/docs/plite/libraries/plite-sync)               | You connect a Plite editor to a collaborative sync room with remote cursors and server authority.    |
 | [`plitejs/hyperscript`](/docs/plite/libraries/plite-hyperscript) | You write JSX editor fixtures for tests.                                                             |
 | [`plitejs/testing`](/docs/plite/libraries/plite-testing)         | You build headless test editors, `DataTransfer` stubs, or browser-handle assertions.                 |
 
@@ -148,7 +147,7 @@ Use examples for behavior shape. Use the docs pages for the API contract.
 | Desktop editor behavior    | Covered by package tests and Chromium/Firefox/WebKit browser suites.                     |
 | Mobile device behavior     | Verified separately on real devices; do not infer from desktop viewport runs alone.      |
 | Pagination                 | Lives in `plitejs/pagination` and `plitejs/pagination/react`.                            |
-| Collaboration              | `plitejs/yjs` owns Plite/Yjs mapping. Apps own providers, auth, persistence, and rooms.  |
+| Collaboration              | `plitejs/sync` owns client sync, rebasing, cursors, and server/Cloudflare room logic. Apps own hosting, auth, and durable storage. |
 | Upstream identity          | `plitejs` is maintained in the Plate repository, not an upstream Slate release.          |
 
 Read [Why Plite](/docs/plite/why-this-fork) for the architecture rationale and boundaries.

@@ -40,9 +40,6 @@ type DefineLocalEffectOptions<
 > = DefineEffectBaseOptions<TValue, TEncoded> &
   Readonly<{
     collab?: 'local';
-    collabReplay?: never;
-    collabSnapshot?: never;
-    collabTransport?: never;
     history?: DefineEffectSessionHistory<TValue> | StateFieldHistoryPolicy;
   }>;
 
@@ -58,41 +55,10 @@ type DefineStandardLocalEffectOptions<
 > = DefineLocalEffectOptions<TValue, TEncoded> &
   Readonly<{ history?: StateFieldHistoryPolicy }>;
 
-type DefineSharedLiveEffectOptions<
-  TValue,
-  TEncoded extends EditorJsonValue,
-> = DefineEffectBaseOptions<TValue, TEncoded> &
-  Readonly<{
-    persist: NonNullable<EditorEffectType<TValue, TEncoded>['persist']>;
-    collab: 'shared';
-    collabReplay: 'live';
-    collabSnapshot?: never;
-    collabTransport?: EditorEffectType<TValue, TEncoded>['collabTransport'];
-    history?: StateFieldHistoryPolicy;
-  }>;
-
-type DefineSharedLatestEffectOptions<
-  TValue,
-  TEncoded extends EditorJsonValue,
-> = DefineEffectBaseOptions<TValue, TEncoded> &
-  Readonly<{
-    persist: NonNullable<EditorEffectType<TValue, TEncoded>['persist']>;
-    collab: 'shared';
-    collabReplay: 'latest';
-    collabSnapshot: NonNullable<
-      EditorEffectType<TValue, TEncoded>['collabSnapshot']
-    >;
-    collabTransport?: EditorEffectType<TValue, TEncoded>['collabTransport'];
-    history?: StateFieldHistoryPolicy;
-  }>;
-
 export type DefineEffectOptions<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
-> =
-  | DefineLocalEffectOptions<TValue, TEncoded>
-  | DefineSharedLatestEffectOptions<TValue, TEncoded>
-  | DefineSharedLiveEffectOptions<TValue, TEncoded>;
+> = DefineLocalEffectOptions<TValue, TEncoded>;
 
 /** Define a session effect, which History replays through its owner. */
 export function defineEffect<
@@ -106,10 +72,7 @@ export function defineEffect<
   TValue = null,
   TEncoded extends EditorJsonValue = EditorJsonValue,
 >(
-  options:
-    | DefineSharedLatestEffectOptions<TValue, TEncoded>
-    | DefineSharedLiveEffectOptions<TValue, TEncoded>
-    | DefineStandardLocalEffectOptions<TValue, TEncoded>
+  options: DefineStandardLocalEffectOptions<TValue, TEncoded>
 ): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;
 export function defineEffect<
   TValue = null,
@@ -131,84 +94,24 @@ export function defineEffect<
   if (history !== 'push' && history !== 'skip' && !sessionHistory) {
     throw new Error(`Editor effect "${key}" has an invalid history policy.`);
   }
-  if (options.collab === 'shared' && !options.persist) {
-    throw new Error(`Shared editor effect "${key}" requires persistence.`);
-  }
-  if (options.collab === 'shared' && !options.collabReplay) {
+  if (options.collab !== undefined && options.collab !== 'local') {
     throw new Error(
-      `Shared editor effect "${key}" must declare collabReplay: "latest" or "live".`
+      `Editor effect "${key}" has invalid collaboration policy "${String(options.collab)}". Shared state belongs in defineStateField({ collab: "shared" }).`
     );
   }
-  if (
-    options.collab === 'shared' &&
-    options.collabReplay === 'latest' &&
-    !options.collabSnapshot
-  ) {
-    throw new Error(
-      `Shared latest editor effect "${key}" requires collabSnapshot.`
-    );
-  }
-  if (options.collabReplay !== 'latest' && options.collabSnapshot) {
-    throw new Error(
-      `Editor effect "${key}" can only define collabSnapshot with collabReplay: "latest".`
-    );
-  }
-  if (options.collabTransport && options.collab !== 'shared') {
-    throw new Error(
-      `Editor effect "${key}" cannot define a collaboration transport unless collab is "shared".`
-    );
-  }
-  const base = {
+  const persistence = options.persist
+    ? normalizeEditorValuePersistence(options.persist)
+    : undefined;
+
+  return Object.freeze({
+    collab: 'local',
+    history: sessionHistory
+      ? Object.freeze({ replay: history.replay })
+      : history,
     invert: options.invert ?? ((value) => value),
     key,
     map: options.map ?? ((value) => value),
-  };
-
-  if (options.collab !== 'shared') {
-    const persistence = options.persist
-      ? normalizeEditorValuePersistence(options.persist)
-      : undefined;
-
-    return Object.freeze({
-      ...base,
-      collab: 'local',
-      collabReplay: 'live',
-      history: sessionHistory
-        ? Object.freeze({ replay: history.replay })
-        : history,
-      ...(persistence ? { persist: persistence } : {}),
-    });
-  }
-
-  const persistence = normalizeEditorValuePersistence(options.persist);
-
-  if (typeof history === 'object') {
-    throw new Error(
-      `Session history effect "${key}" cannot be shared through collaboration.`
-    );
-  }
-
-  const shared = {
-    ...base,
-    collab: 'shared' as const,
-    persist: persistence,
-    ...(options.collabTransport
-      ? { collabTransport: Object.freeze({ ...options.collabTransport }) }
-      : {}),
-    history,
-  };
-
-  if (options.collabReplay === 'latest') {
-    return Object.freeze({
-      ...shared,
-      collabReplay: 'latest',
-      collabSnapshot: options.collabSnapshot,
-    });
-  }
-
-  return Object.freeze({
-    ...shared,
-    collabReplay: 'live',
+    ...(persistence ? { persist: persistence } : {}),
   });
 }
 

@@ -33,6 +33,7 @@ import {
   nodeProps,
   openToken,
   PreparedTokenSlice,
+  tokensEqual,
 } from '../tokens';
 import {
   applyDeleteTextToChildren,
@@ -183,6 +184,231 @@ const indexForRoot = (value: JsonEditorValue, root: string): DocumentIndex => {
   return lazyRootOf(roots, root) ?? rootIndexOf(roots, root);
 };
 
+const expandTokenUnits = (
+  index: DocumentIndex
+): Array<
+  | Readonly<{ ch: string; kind: 'char' }>
+  | Readonly<{
+      kind: 'token';
+      token: ReturnType<DocumentIndex['slice']>['tokens'][number];
+    }>
+> => {
+  const units: Array<
+    | Readonly<{ ch: string; kind: 'char' }>
+    | Readonly<{
+        kind: 'token';
+        token: ReturnType<DocumentIndex['slice']>['tokens'][number];
+      }>
+  > = [];
+
+  for (const token of index.slice(0).tokens) {
+    if (token.kind === 'text') {
+      for (let i = 0; i < token.text.length; i += 1) {
+        units.push({ ch: token.text.charAt(i), kind: 'char' });
+      }
+    } else {
+      units.push({ kind: 'token', token });
+    }
+  }
+
+  return units;
+};
+
+const unitEquals = (
+  a: ReturnType<typeof expandTokenUnits>[number],
+  b: ReturnType<typeof expandTokenUnits>[number]
+): boolean => {
+  if (a.kind === 'char' || b.kind === 'char') {
+    return a.kind === 'char' && b.kind === 'char' && a.ch === b.ch;
+  }
+
+  return tokensEqual(a.token, b.token);
+};
+
+const isTextBoundaryUnit = (
+  unit: ReturnType<typeof expandTokenUnits>[number]
+): boolean =>
+  unit.kind === 'token' &&
+  (unit.token.kind === 'open' || unit.token.kind === 'close') &&
+  unit.token.nodeKind === 'text';
+
+const streamSliceTokenPositions = (
+  index: DocumentIndex,
+  children: readonly JsonNode[],
+  offset: number,
+  length: number
+): Set<number> => {
+  const positions = new Set<number>();
+  const end = offset + length;
+  let streamOff = 0;
+
+  for (let idx = 0; idx < children.length; idx += 1) {
+    const child = children[idx];
+
+    if (isElementNode(child)) {
+      if (streamOff >= offset && streamOff < end) {
+        const range = index.nodeRange([idx]);
+
+        for (let pos = range.from; pos < range.to; pos += 1) {
+          positions.add(pos);
+        }
+      }
+      streamOff += 1;
+    } else {
+      const len = child.text.length;
+
+      if (len > 0) {
+        const ovStart = Math.max(0, offset - streamOff);
+        const ovEnd = Math.min(len, end - streamOff);
+
+        if (ovStart < ovEnd) {
+          const range = index.nodeRange([idx]);
+
+          for (let c = ovStart; c < ovEnd; c += 1) {
+            positions.add(range.from + 1 + c);
+          }
+        }
+      }
+      streamOff += len;
+    }
+  }
+
+  return positions;
+};
+
+const alignAroundInlineWrapper = (
+  beforeInner: DocumentIndex,
+  afterInner: DocumentIndex,
+  skipBefore: ReadonlySet<number>,
+  skipAfter: ReadonlySet<number>
+): RootChange | null => {
+  const beforeUnits = expandTokenUnits(beforeInner);
+  const afterUnits = expandTokenUnits(afterInner);
+
+  if (
+    beforeUnits.length !== beforeInner.length ||
+    afterUnits.length !== afterInner.length
+  ) {
+    return null;
+  }
+
+  const beforePayload: number[] = [];
+  const afterPayload: number[] = [];
+
+  for (let i = 0; i < beforeUnits.length; i += 1) {
+    if (skipBefore.has(i) || isTextBoundaryUnit(beforeUnits[i])) continue;
+    beforePayload.push(i);
+  }
+  for (let i = 0; i < afterUnits.length; i += 1) {
+    if (skipAfter.has(i) || isTextBoundaryUnit(afterUnits[i])) continue;
+    afterPayload.push(i);
+  }
+
+  if (beforePayload.length !== afterPayload.length) return null;
+  for (let k = 0; k < beforePayload.length; k += 1) {
+    if (
+      !unitEquals(beforeUnits[beforePayload[k]], afterUnits[afterPayload[k]])
+    ) {
+      return null;
+    }
+  }
+
+  const sections: number[] = [];
+  const data: Array<PreparedTokenSlice | null> = [];
+  const pushKeep = (len: number) => {
+    if (len <= 0) return;
+    if (sections.length >= 2 && sections.at(-1) === -1) {
+      sections[sections.length - 2] += len;
+    } else {
+      sections.push(len, -1);
+      data.push(null);
+    }
+  };
+  const pushReplace = (delLen: number, insFrom: number, insTo: number) => {
+    const insLen = insTo - insFrom;
+
+    if (delLen === 0 && insLen === 0) return;
+    sections.push(delLen, insLen);
+    data.push(insLen > 0 ? afterInner.slice(insFrom, insTo) : null);
+  };
+
+  let prevBi = 0;
+  let prevAi = 0;
+
+  for (let k = 0; k <= beforePayload.length; k += 1) {
+    const bi = k < beforePayload.length ? beforePayload[k] : beforeUnits.length;
+    const ai = k < afterPayload.length ? afterPayload[k] : afterUnits.length;
+    let gBi = prevBi;
+    let gAi = prevAi;
+    let gBiEnd = bi;
+    let gAiEnd = ai;
+
+    while (
+      gBi < gBiEnd &&
+      gAi < gAiEnd &&
+      !skipBefore.has(gBi) &&
+      !skipAfter.has(gAi) &&
+      unitEquals(beforeUnits[gBi], afterUnits[gAi])
+    ) {
+      gBi += 1;
+      gAi += 1;
+    }
+
+    let suffixKeep = 0;
+
+    while (
+      gBiEnd > gBi &&
+      gAiEnd > gAi &&
+      !skipBefore.has(gBiEnd - 1) &&
+      !skipAfter.has(gAiEnd - 1) &&
+      unitEquals(beforeUnits[gBiEnd - 1], afterUnits[gAiEnd - 1])
+    ) {
+      gBiEnd -= 1;
+      gAiEnd -= 1;
+      suffixKeep += 1;
+    }
+
+    pushKeep(gBi - prevBi);
+    pushReplace(gBiEnd - gBi, gAi, gAiEnd);
+    pushKeep(suffixKeep);
+
+    if (k < beforePayload.length) {
+      pushKeep(1);
+      prevBi = bi + 1;
+      prevAi = ai + 1;
+    }
+  }
+
+  return RootChange.fromSections(sections, data);
+};
+
+const inlineChildIndicesChanged = (
+  prevChildren: readonly JsonNode[],
+  nextChildren: readonly JsonNode[]
+): boolean => {
+  let prevInlineCount = 0;
+
+  for (let i = 0; i < prevChildren.length; i += 1) {
+    const prev = prevChildren[i];
+
+    if (!isElementNode(prev)) continue;
+    prevInlineCount += 1;
+    const next = nextChildren[i];
+
+    if (!next || !isElementNode(next) || prev.id !== next.id) {
+      return true;
+    }
+  }
+
+  let nextInlineCount = 0;
+
+  for (const next of nextChildren) {
+    if (isElementNode(next)) nextInlineCount += 1;
+  }
+
+  return prevInlineCount !== nextInlineCount;
+};
+
 /**
  * Compute a sparse `RootChange` for a single v4 step directly on a
  * `DocumentIndex`, touching ONLY the target element/parent in O(log N) without
@@ -211,7 +437,7 @@ const lowerSingleStepSparselyOnIndex = (
       const docIndex = getIndex(loc.root);
       const node = docIndex.node(loc.path);
 
-      if (!isElementNode(node)) return null;
+      if (!isElementNode(node) || node.id !== step.target) return null;
 
       const beforeChildren = node.children;
       let afterChildren: JsonNode[];
@@ -593,6 +819,76 @@ const lowerSingleStepSparselyOnIndex = (
       }
 
       const range = docIndex.nodeRange(loc.path);
+      let alignedLocal: RootChange | null = null;
+
+      if (
+        step.op === 'wrap_inline' ||
+        ((step.op === 'insert_text' || step.op === 'delete_text') &&
+          (beforeChildren.some(isElementNode) ||
+            afterChildren.some(isElementNode)))
+      ) {
+        const beforeFull = DocumentIndex.fromValue(beforeChildren);
+        const afterFull = DocumentIndex.fromValue(afterChildren);
+
+        if (step.op === 'wrap_inline') {
+          const wrapperId =
+            typeof step.node.id === 'string' && step.node.id.length > 0
+              ? step.node.id
+              : null;
+          const wrapperChildIdx = afterChildren.findIndex(
+            (child) =>
+              isElementNode(child) &&
+              (wrapperId !== null
+                ? child.id === wrapperId
+                : child.type === step.node.type)
+          );
+
+          if (wrapperChildIdx !== -1) {
+            const wRange = afterFull.nodeRange([wrapperChildIdx]);
+
+            alignedLocal = alignAroundInlineWrapper(
+              beforeFull,
+              afterFull,
+              new Set(),
+              new Set([wRange.from, wRange.to - 1])
+            );
+          }
+        } else if (step.op === 'insert_text') {
+          alignedLocal = alignAroundInlineWrapper(
+            beforeFull,
+            afterFull,
+            new Set(),
+            streamSliceTokenPositions(
+              afterFull,
+              afterChildren,
+              step.offset,
+              step.text.length
+            )
+          );
+        } else {
+          alignedLocal = alignAroundInlineWrapper(
+            beforeFull,
+            afterFull,
+            streamSliceTokenPositions(
+              beforeFull,
+              beforeChildren,
+              step.offset,
+              step.length
+            ),
+            new Set()
+          );
+        }
+      }
+
+      if (alignedLocal !== null) {
+        return {
+          afterNode: { ...node, children: afterChildren },
+          change: alignedLocal.embed(docIndex.length, range.from + 1),
+          nodePath: loc.path,
+          root: loc.root,
+        };
+      }
+
       let prefix = 0;
 
       while (
@@ -674,10 +970,25 @@ const lowerSingleStepSparselyOnIndex = (
           : null
       );
       const range = docIndex.nodeRange(parentLoc.path);
-      const local = RootChange.betweenWhole(
-        DocumentIndex.fromValue(parentNode.children),
-        DocumentIndex.fromValue(afterChildren)
+      const beforeInner = DocumentIndex.fromValue(parentNode.children);
+      const afterInner = DocumentIndex.fromValue(afterChildren);
+      const inlineChildIdx = parentNode.children.findIndex(
+        (child) => isElementNode(child) && child.id === step.id
       );
+      const aligned =
+        inlineChildIdx === -1
+          ? null
+          : (() => {
+              const wRange = beforeInner.nodeRange([inlineChildIdx]);
+
+              return alignAroundInlineWrapper(
+                beforeInner,
+                afterInner,
+                new Set([wRange.from, wRange.to - 1]),
+                new Set()
+              );
+            })();
+      const local = aligned ?? RootChange.betweenWhole(beforeInner, afterInner);
 
       return {
         afterNode: { ...parentNode, children: afterChildren },
@@ -695,7 +1006,7 @@ const lowerSingleStepSparselyOnIndex = (
       const docIndex = getIndex(loc.root);
       const node = docIndex.node(loc.path);
 
-      if (!isElementNode(node)) return null;
+      if (!isElementNode(node) || node.id !== step.id) return null;
 
       const beforeProps = nodeProps(node);
       const afterProps = applyPropDeltaToRecord(beforeProps, step, {
@@ -870,7 +1181,7 @@ const lowerSingleStepSparselyOnIndex = (
       const docIndex = getIndex(loc.root);
       const node = docIndex.node(loc.path);
 
-      if (!isElementNode(node)) return null;
+      if (!isElementNode(node) || node.id !== step.id) return null;
 
       if (!isTextBearingElement(node)) {
         const inherited = {
@@ -1091,6 +1402,14 @@ const lowerSingleStepSparselyOnIndex = (
         } else if (rText.length === 0 && rightLen === 1) {
           composed = composed.compose(
             removeNodeChange(curDoc, [...targetLoc.path, boundaryIdx])
+          );
+        } else if (rText.length === 0 && rightLen > 1) {
+          composed = composed.compose(
+            removeNodeChange(curDoc, [...targetLoc.path, boundaryIdx])
+          );
+        } else if (lText.length === 0 && leftLen > 1 && rText.length > 0) {
+          composed = composed.compose(
+            removeNodeChange(curDoc, [...targetLoc.path, boundaryIdx - 1])
           );
         } else if (jsonEqual(lMarks, rMarks)) {
           composed = composed.compose(
@@ -1405,8 +1724,10 @@ export const lowerV4Steps = (
           );
           if (
             isElementNode(prevNode) &&
-            prevNode.children.length !== lowered.afterNode.children.length &&
-            lowered.afterNode.children.some(isElementNode)
+            inlineChildIndicesChanged(
+              prevNode.children,
+              lowered.afterNode.children
+            )
           ) {
             refreshDescendantIds(
               lowered.root,
@@ -1455,6 +1776,8 @@ export const lowerV4Steps = (
     const workingIndexes = new Map<string, DocumentIndex>();
     const rootMaps = new Map<string, Map<string, readonly number[]>>();
     const structurallyModifiedRoots = new Set<string>();
+    const mappedLargeRoots = new Set<string>();
+    const consumedSteps = new Set<number>();
     const getWorkingIndex = (root: string) => {
       let idx = workingIndexes.get(root);
 
@@ -1484,6 +1807,72 @@ export const lowerV4Steps = (
       walk(idx.value, []);
       rootMaps.set(root, map);
     };
+    const markRootModified = (
+      root: string,
+      nextIdx: DocumentIndex,
+      stepIdx: number
+    ): boolean => {
+      structurallyModifiedRoots.add(root);
+      if (stepIdx + 1 >= nonRegisterSteps.length) return true;
+      if (nextIdx.size <= 256) {
+        mappedLargeRoots.delete(root);
+        buildRootMap(root, nextIdx);
+
+        return true;
+      }
+      if (nonRegisterSteps.length > 16) return false;
+      rootMaps.delete(root);
+      mappedLargeRoots.add(root);
+
+      return true;
+    };
+    const findInLargeRoot = (
+      root: string,
+      id: string,
+      basePath: readonly number[] | null
+    ): readonly number[] | null => {
+      const curIdx = getWorkingIndex(root);
+      const composed = roots.get(root);
+
+      if (basePath && composed) {
+        const basePos = indexForRoot(base, root).nodeRange(basePath).from;
+
+        for (const assoc of [1, -1] as const) {
+          const mappedPos = composed.mapPos(basePos, assoc);
+
+          if (mappedPos === null) continue;
+          const hit = curIdx.nodeStartingAt(mappedPos);
+
+          if (hit?.kind === 'element') {
+            const node = curIdx.node(hit.path);
+
+            if (isElementNode(node) && node.id === id) return hit.path;
+          }
+        }
+      }
+      if (composed) {
+        let found: readonly number[] | null = null;
+
+        composed.iterChangedRanges(
+          (_fromBefore, _toBefore, fromAfter, toAfter) => {
+            if (found) return;
+            for (const entry of curIdx.nodeRangesTouching(fromAfter, toAfter)) {
+              if (entry.kind !== 'element') continue;
+              const node = curIdx.node(entry.path);
+
+              if (isElementNode(node) && node.id === id) {
+                found = entry.path;
+                return;
+              }
+            }
+          }
+        );
+
+        if (found) return found;
+      }
+
+      return null;
+    };
     const dynamicLookup: ValueIdLookup = (id) => {
       for (const [root, map] of rootMaps) {
         const path = map.get(id);
@@ -1493,14 +1882,29 @@ export const lowerV4Steps = (
 
       const loc = baseLookup(id);
 
-      if (!loc || structurallyModifiedRoots.has(loc.root)) return null;
+      if (loc) {
+        if (!structurallyModifiedRoots.has(loc.root)) return loc;
+        if (mappedLargeRoots.has(loc.root)) {
+          const path = findInLargeRoot(loc.root, id, loc.path);
 
-      return loc;
+          if (path) return { path, root: loc.root };
+        }
+      }
+
+      for (const root of mappedLargeRoots) {
+        if (loc && loc.root === root) continue;
+        const path = findInLargeRoot(root, id, null);
+
+        if (path) return { path, root };
+      }
+
+      return null;
     };
 
     let allComposed = true;
 
     for (let stepIdx = 0; stepIdx < nonRegisterSteps.length; stepIdx += 1) {
+      if (consumedSteps.has(stepIdx)) continue;
       const step = getDefined(nonRegisterSteps[stepIdx]);
 
       if (step.op === 'create_root') {
@@ -1571,13 +1975,11 @@ export const lowerV4Steps = (
             const nextIdx = wrapChange.apply(curIdx);
 
             workingIndexes.set(wrapRoot, nextIdx);
-            if (nextIdx.size > 256) {
+            stepIdx += movedCount;
+            if (!markRootModified(wrapRoot, nextIdx, stepIdx)) {
               allComposed = false;
               break;
             }
-            structurallyModifiedRoots.add(wrapRoot);
-            buildRootMap(wrapRoot, nextIdx);
-            stepIdx += movedCount;
             continue;
           }
         }
@@ -1621,9 +2023,14 @@ export const lowerV4Steps = (
             childCount > 0 &&
             stepIdx + childCount < nonRegisterSteps.length
           ) {
-            let matchesUnwrap = true;
+            const baseDestIndex =
+              step.to.index === wrapperIndex ||
+              step.to.index === wrapperIndex + 1
+                ? step.to.index
+                : -1;
+            let matchesUnwrap = baseDestIndex !== -1;
 
-            for (let k = 0; k < childCount; k += 1) {
+            for (let k = 0; matchesUnwrap && k < childCount; k += 1) {
               const m = getDefined(nonRegisterSteps[stepIdx + k]);
               const childNode = wrapperNode.children[k];
               const childId =
@@ -1644,10 +2051,10 @@ export const lowerV4Steps = (
                 wrapperParentPath.length === 0
                   ? 'root' in m.to &&
                     m.to.root === unwrapRoot &&
-                    m.to.index === wrapperIndex + k
+                    m.to.index === baseDestIndex + k
                   : 'id' in m.to &&
                     m.to.id === wrapperParentId &&
-                    m.to.index === wrapperIndex + k;
+                    m.to.index === baseDestIndex + k;
 
               if (!destMatches) {
                 matchesUnwrap = false;
@@ -1655,13 +2062,33 @@ export const lowerV4Steps = (
               }
             }
 
-            const remStep = getDefined(nonRegisterSteps[stepIdx + childCount]);
+            let remIdx = -1;
 
-            if (
-              matchesUnwrap &&
-              remStep.op === 'remove_node' &&
-              remStep.id === wrapperId
-            ) {
+            if (matchesUnwrap) {
+              for (
+                let scan = stepIdx + childCount;
+                scan < nonRegisterSteps.length;
+                scan += 1
+              ) {
+                const candidate = getDefined(nonRegisterSteps[scan]);
+
+                if (
+                  candidate.op === 'remove_node' &&
+                  candidate.id === wrapperId
+                ) {
+                  remIdx = scan;
+                  break;
+                }
+                if (
+                  candidate.op !== 'set_props' ||
+                  candidate.id === wrapperId
+                ) {
+                  break;
+                }
+              }
+            }
+
+            if (remIdx !== -1) {
               const unwrapChange = unwrapNodeChange(curIdx, wrapperPath);
               const prev = roots.get(unwrapRoot);
 
@@ -1672,13 +2099,12 @@ export const lowerV4Steps = (
               const nextIdx = unwrapChange.apply(curIdx);
 
               workingIndexes.set(unwrapRoot, nextIdx);
-              if (nextIdx.size > 256) {
+              consumedSteps.add(remIdx);
+              stepIdx += childCount - 1;
+              if (!markRootModified(unwrapRoot, nextIdx, stepIdx)) {
                 allComposed = false;
                 break;
               }
-              structurallyModifiedRoots.add(unwrapRoot);
-              buildRootMap(unwrapRoot, nextIdx);
-              stepIdx += childCount;
               continue;
             }
           }
@@ -1747,16 +2173,17 @@ export const lowerV4Steps = (
           lowered.afterNode !== undefined &&
           prevNode !== null &&
           isElementNode(prevNode) &&
-          prevNode.children.length !== lowered.afterNode.children.length &&
-          lowered.afterNode.children.some(isElementNode);
+          inlineChildIndicesChanged(
+            prevNode.children,
+            lowered.afterNode.children
+          );
 
-        if (!isInPlaceSparseStep(step) || shiftedInlineChildren) {
-          if (nextIdx.size > 256) {
-            allComposed = false;
-            break;
-          }
-          structurallyModifiedRoots.add(lowered.root);
-          buildRootMap(lowered.root, nextIdx);
+        if (
+          (!isInPlaceSparseStep(step) || shiftedInlineChildren) &&
+          !markRootModified(lowered.root, nextIdx, stepIdx)
+        ) {
+          allComposed = false;
+          break;
         }
       }
     }

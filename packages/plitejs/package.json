@@ -116,17 +116,7 @@
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
-    "./package.json": "./package.json",
-    "./yjs": {
-      "types": "./dist/yjs/index.d.ts",
-      "import": "./dist/yjs/index.js",
-      "default": "./dist/yjs/index.js"
-    },
-    "./yjs/react": {
-      "types": "./dist/yjs/react/index.d.ts",
-      "import": "./dist/yjs/react/index.js",
-      "default": "./dist/yjs/react/index.js"
-    }
+    "./package.json": "./package.json"
   },
   "publishConfig": {
     "access": "public"
@@ -147,7 +137,6 @@
     "lint:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react-virtualized",
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs sync",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing",
-    "lint:partition:yjs": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs yjs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs plitejs test",
     "test:bun": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun test --timeout 30000 --preload ../../config/plite-source-test-setup.ts --path-ignore-patterns 'test/react/**' --path-ignore-patterns 'test/sync/cloudflare/**'",
     "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs authored",
@@ -160,7 +149,6 @@
     "test:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs react-virtualized",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs sync",
     "test:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing",
-    "test:partition:yjs": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs yjs",
     "test:react": "vitest run --config ./vitest.config.mjs",
     "test:workers": "vitest run --config ./vitest.config.workers.mjs",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs plitejs"
@@ -189,15 +177,13 @@
     "jsdom": "20.0.3",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "vitest": "^4.1.0",
-    "yjs": "13.6.30"
+    "vitest": "^4.1.0"
   },
   "peerDependencies": {
     "@tanstack/react-virtual": "^3.13.25",
     "diff-match-patch-ts": "^0.6.0",
     "react": ">=19.2.0",
-    "react-dom": ">=19.2.0",
-    "yjs": ">=13.6.30"
+    "react-dom": ">=19.2.0"
   },
   "peerDependenciesMeta": {
     "@tanstack/react-virtual": {
@@ -210,9 +196,6 @@
       "optional": true
     },
     "react-dom": {
-      "optional": true
-    },
-    "yjs": {
       "optional": true
     }
   }

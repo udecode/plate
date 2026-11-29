@@ -23,7 +23,7 @@ const HOOK_DEP_KEYS = {
  * Creates a Plate editor for the component lifetime.
  *
  * The editor is memoized by `id`, `userId` and `deps`. Plugins take resources
- * outside the editor, such as a Yjs document, when React commits the
+ * outside the editor, such as a sync connection, when React commits the
  * component, and give them back when it unmounts or the editor is replaced.
  *
  * Examples:

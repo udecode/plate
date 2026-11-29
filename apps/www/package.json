@@ -31,7 +31,7 @@
     "postinstall": "fumadocs-mdx",
     "preview": "pnpm build && next start",
     "r": "concurrently \"pnpm build:registry\" \"pnpm build:tw\"",
-    "rc": "pnpm build:source && concurrently \"next dev\" \"PORT=4444 node ../../node_modules/y-webrtc/bin/server.js\"",
+    "rc": "pnpm build:source && next dev",
     "registry:capture": "tsx --tsconfig ./scripts/tsconfig.scripts.json ./scripts/capture-registry.mts",
     "start": "next start",
     "test:www-browser:chromium": "node scripts/run-www-browser.mjs chromium",
@@ -63,7 +63,6 @@
     "@excalidraw/excalidraw": "0.18.0",
     "@faker-js/faker": "9.8.0",
     "@floating-ui/react": "^0.26.23",
-    "@hocuspocus/provider": "3.4.4",
     "@hookform/resolvers": "5.1.1",
     "@hugeicons/core-free-icons": "^4.4.0",
     "@hugeicons/react": "^1.1.1",
@@ -144,8 +143,6 @@
     "ts-morph": "22.0.0",
     "use-file-picker": "2.1.2",
     "viz.js": "2.1.2",
-    "y-webrtc": "10.3.0",
-    "yjs": "13.6.30",
     "zod": "4.6.6"
   },
   "devDependencies": {

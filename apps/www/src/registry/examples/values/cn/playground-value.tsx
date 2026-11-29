@@ -447,7 +447,7 @@ export const playgroundValue: EditorDocumentValue = {
           children: [
             {
               children: [
-                { children: [{ text: '协作（Yjs）' }], type: 'paragraph' },
+                { children: [{ text: '实时协作' }], type: 'paragraph' },
               ],
               type: 'tableCell',
             },

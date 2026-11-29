@@ -5,12 +5,6 @@
 // why the module reaches no repository file. Globs are relative to the
 // repository root.
 export const testModuleEffects = {
-  'benchmarks/slate-v2/donor/core/current/yjs-collaboration.mjs': {
-    runs: [
-      'benchmarks/slate-v2/donor/core/current/yjs-collaboration.mjs',
-      'config/plite-source-aliases.ts',
-    ],
-  },
   'benchmarks/slate-v2/donor/shared/stats.mjs':
     'writes the benchmark summary to the path its caller names',
   'config/plite-source-aliases.ts':
@@ -118,20 +112,6 @@ export const testModuleEffects = {
   },
   'packages/plitejs/test/sync/websocket.spec.ts':
     'serves its WebSocket room on a free local port and reads no repository file',
-  'packages/plitejs/test/yjs/package-config-contract.spec.ts': {
-    reads: [
-      'apps/plite/package.json',
-      'apps/www/tsconfig.json',
-      'content/docs/**/yjs.mdx',
-      'package.json',
-      'packages/*/package.json',
-      'packages/*/tsconfig.json',
-    ],
-    runs: [
-      'benchmarks/slate-v2/donor/core/current/yjs-collaboration.mjs',
-      'config/plite-source-aliases.ts',
-    ],
-  },
   'packages/plitejs/vitest.config.mjs': {
     runs: ['packages/plitejs/test/react/vitest-setup.ts'],
   },

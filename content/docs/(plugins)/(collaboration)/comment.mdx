@@ -120,7 +120,7 @@ Click "overlapping" to open both conversations. Edit the highlighted text, then 
 
 Inserting text inside a range expands it; deleting text contracts it. Text inserted at either boundary stays outside. An intentional atomic replacement carries the target to its replacement text. Deleting the target and typing later is a separate edit, so the later text does not inherit the comment. Content that lands between a deleted range's ends can still join it, such as text typed into a paragraph the range emptied or a block moved into that spot. When no range can be shown, `attachment(id)` reports `unavailable`; **All comments** keeps the thread and its original excerpt reachable without a stale block badge. Undo and redo in the live session restore mapped coverage, including backward direction and overlaps.
 
-Drag a commented phrase, or cut it and paste it right away in the same editor, and the comment moves with the text. Undo and redo move it back and forth. When only part of the phrase moves, the comment keeps the part that stays, and letters the move brings from outside never join it. In Suggesting, the comment stays on the struck original until the move is accepted or rejected. A pasted copy, and a cut pasted a second time, carry no comment. A paste without formatting, a paste after another edit or into another editor, and any move in a document bound to Yjs map the comment by position, so a comment whose whole text moves reads `unavailable`.
+Drag a commented phrase, or cut it and paste it right away in the same editor, and the comment moves with the text. Undo and redo move it back and forth. When only part of the phrase moves, the comment keeps the part that stays, and letters the move brings from outside never join it. In Suggesting, the comment stays on the struck original until the move is accepted or rejected. A pasted copy, and a cut pasted a second time, carry no comment. A paste without formatting, a paste after another edit or into another editor, and any move in a document bound to a sync room map the comment by position, so a comment whose whole text moves reads `unavailable`.
 
 ### Save, reload, and retry
 
@@ -254,7 +254,7 @@ editor.plugin(CommentsPlugin).api.anchors();
 
 To load, create a fresh editor from `revision.document` with the same content plugins, and pass `{ threads, anchors: revision.commentAnchors }` as `initialComments`, with `threads` read from your table. The pair has the type `SavedComments`.
 
-When loading against a matching revision, Comments resolves anchors by exact block ID and offset. Against a different revision, Comments verifies the quote context before reattaching (falling back from exact offset to the same block, then to a context-verified root search for quotes with at least two meaningful characters). Anchors with ephemeral `fill.*` IDs only reattach on an exact revision match; save permanent element IDs alongside `anchors()` for cross-revision resilience. Structurally valid anchors that do not match the current document remain unresolved and retry lazily when matching block IDs arrive or on document hydration (`replace`, `collaboration`, or `remote-yjs-import`).
+When loading against a matching revision, Comments resolves anchors by exact block ID and offset. Against a different revision, Comments verifies the quote context before reattaching (falling back from exact offset to the same block, then to a context-verified root search for quotes with at least two meaningful characters). Anchors with ephemeral `fill.*` IDs only reattach on an exact revision match; save permanent element IDs alongside `anchors()` for cross-revision resilience. Structurally valid anchors that do not match the current document remain unresolved and retry lazily when matching block IDs arrive or on document hydration (`replace`).
 
 When a schema migration upgrades the document, pass the revision's anchors as `anchors` to the same `migrateDocument` call and save `output.document` and `anchors` together, as [Migrate comment anchors](/docs/editor#migrate-comment-anchors) shows.
 
@@ -419,7 +419,7 @@ comments.applyRemote({
 
 - **Monotonic versions and tombstones:** Assign an increasing integer `version` per thread on the server. `applyRemote` ignores stale upserts and stale deletes whose `version` is older than local state or a recorded delete tombstone.
 - **Echo reconciliation:** Include the initiating `mutationId` on echoed broadcasts. If the local `mutate` call is still in flight, `applyRemote` buffers the matching echo so local completion applies cleanly without tripping stale checks or breaking undo replay.
-- **Unresolved anchors during hydration:** If an upsert's anchor references blocks that have not yet arrived over Yjs or sync, Comments keeps the raw anchor and attaches it lazily as soon as its block IDs or document hydration arrive.
+- **Unresolved anchors during hydration:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily as soon as its block IDs or document hydration arrive.
 
 ### Ownership
 

@@ -67,8 +67,6 @@ export const plateAdditionalEntries = [
   'src/tabbable/index.ts',
   'src/tabbable/react/index.ts',
   'src/testing/index.ts',
-  'src/yjs/index.tsx',
-  'src/yjs/react/index.tsx',
 ] as const;
 
 export default createPlatePackageConfig({

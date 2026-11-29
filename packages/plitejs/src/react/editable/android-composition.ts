@@ -808,7 +808,7 @@ const rebuildDraftLine = (
 };
 
 // An app or remote edit reached the composing line. The draft is read before
-// that commit renders, and written once the update that made it, such as a Yjs
+// that commit renders, and written once the update that made it, such as a sync
 // import, has returned, so the word goes out as an ordinary local commit.
 const endOnLineEdit = (
   editor: ReactRuntimeEditor,

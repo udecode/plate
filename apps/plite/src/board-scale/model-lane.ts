@@ -411,8 +411,9 @@ if ((mode === 'production' ? 'production' : undefined) !== modeRead) {
 
 const stub = await import('./stub-board.ts');
 const { NodeApi, createEditorView } = await import('plitejs');
-const { yjs } = await import('plitejs/yjs');
-const Y = await import('yjs');
+const { sync } = await import('plitejs/sync');
+const { createSyncServer, loopbackTransport, memoryStorage } =
+  await import('plitejs/sync/server');
 
 const [cohort] = cohorts;
 const logPath = attemptPath(`${runStem}-${cohort}`);
@@ -624,25 +625,79 @@ type PeerTx = {
   text: { insert: (text: string) => void };
 };
 
-const createTeammate = (
+const createTeammate = async (
   driver: BoardDriver,
   fixture: BoardFixture,
   hear: Hear
 ) => {
-  const docA = new Y.Doc();
-  docA.clientID = 1;
-  const docB = new Y.Doc();
-  docB.clientID = 2;
+  const room = `board-scale-${Date.now()}`;
+  const server = createSyncServer({
+    authorize: ({ token }) => ({
+      access: 'edit',
+      actor: token || 'peer',
+      decide: true,
+    }),
+    editor: () => stub.createBoardDriver(layer, fixture.value).editor as never,
+    storage: memoryStorage(),
+  });
   driver.editor.install(
-    yjs({ doc: docA, initialReady: true, seed: true }) as never
+    sync({
+      actor: 'peer-a',
+      persistence: 'memory',
+      room,
+      transport: loopbackTransport(server, { room, token: 'peer-a' }),
+    }) as never
   );
-  Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
   const peer = stub.createBoardDriver(layer, fixture.value);
-  peer.editor.install(yjs({ doc: docB, initialReady: true }) as never);
-  const send = (
-    from: InstanceType<typeof Y.Doc>,
-    to: InstanceType<typeof Y.Doc>
-  ) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
+  peer.editor.install(
+    sync({
+      actor: 'peer-b',
+      persistence: 'memory',
+      room,
+      transport: loopbackTransport(server, { room, token: 'peer-b' }),
+    }) as never
+  );
+  const statusOf = (ed: unknown) =>
+    (
+      ed as {
+        api: {
+          sync: {
+            status: () => {
+              connection: string;
+              unsent: number;
+              version: number | null;
+            };
+          };
+        };
+      }
+    ).api.sync.status();
+  const settle = async () => {
+    const deadline = Date.now() + 5000;
+
+    while (true) {
+      const a = statusOf(driver.editor);
+      const b = statusOf(peer.editor);
+
+      if (
+        a.connection === 'connected' &&
+        b.connection === 'connected' &&
+        a.unsent === 0 &&
+        b.unsent === 0 &&
+        a.version !== null &&
+        a.version === b.version
+      ) {
+        return;
+      }
+      if (Date.now() > deadline) {
+        throw new Error('board-scale model-lane sync settle timed out');
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 2);
+      });
+    }
+  };
+
+  await settle();
   const { root } = fixture.typed;
   const [typedIndex] = fixture.typed.textPath;
   const shapes = driver.rootChildren(root) as ReadonlyArray<{ type?: string }>;
@@ -690,8 +745,8 @@ const createTeammate = (
   };
 
   return {
-    toB: () => send(docA, docB),
-    hear: (key: number): TextTarget | null => {
+    toB: () => settle(),
+    hear: async (key: number): Promise<TextTarget | null> => {
       heard += 1;
       if (hear === 'none') return null;
       if (
@@ -705,7 +760,7 @@ const createTeammate = (
 
         for (let typed = 0; typed < count; typed++) peer.type('q');
         peerLetters += count;
-        send(docB, docA);
+        await settle();
         const got = heardLetters([placed?.path[0] ?? typedIndex]);
 
         if (got !== peerLetters) {
@@ -720,7 +775,7 @@ const createTeammate = (
       if (hear === 'drop') {
         const place = { x: 10_000 + key, y: 10_000 };
         peerView.update((tx) => tx.nodes.set({ place }, { at: [far] }));
-        send(docB, docA);
+        await settle();
         const got = (driver.rootChildren(root)[far] as { place?: unknown })
           ?.place;
 
@@ -755,7 +810,7 @@ const createTeammate = (
         } else {
           peerView.update((tx) => tx.nodes.remove({ at: [at] }));
         }
-        send(docB, docA);
+        await settle();
         const got = driver.rootChildren(root).length;
         const want = shapeCount + (heard % 2);
 
@@ -780,11 +835,11 @@ const createTeammate = (
         tx.selection.set(stub.collapsedAt(start, 2));
       });
       for (let typed = 0; typed < 5; typed++) driver.type('k');
-      send(docA, docB);
+      await settle();
       peer.select(start, 2);
       peer.type('q');
       peerLetters += 1;
-      send(docB, docA);
+      await settle();
       const got = heardLetters(roundNotes);
 
       if (got !== peerLetters) {
@@ -797,9 +852,8 @@ const createTeammate = (
       return start;
     },
     observed: () => observed,
-    agree: () => {
-      send(docA, docB);
-      send(docB, docA);
+    agree: async () => {
+      await settle();
       const a = JSON.stringify(driver.stored());
       const b = JSON.stringify(peer.stored());
 
@@ -808,7 +862,7 @@ const createTeammate = (
   };
 };
 
-const measure = (name: string) => {
+const measure = async (name: string) => {
   const { keysBefore, workload } = workloadOf(name);
   const claimed = claimOf(name);
   const value =
@@ -838,7 +892,7 @@ const measure = (name: string) => {
 
   const teammate =
     line === 'h1' && workload.kind === 'board'
-      ? createTeammate(driver, workload.fixture, claimed.hear ?? 'none')
+      ? await createTeammate(driver, workload.fixture, claimed.hear ?? 'none')
       : undefined;
 
   entry.hear = claimed.hear ?? null;
@@ -882,7 +936,7 @@ const measure = (name: string) => {
   );
 
   for (let key = 0; key < warmup + keys; key++) {
-    teammate?.hear(key);
+    await teammate?.hear(key);
     const start = performance.now();
     const cpuStart = cpuNow();
     driver.type('x');
@@ -917,7 +971,7 @@ const measure = (name: string) => {
       cpuSamples.push(cpuNow() - cpuStart);
       samples.push(performance.now() - start);
     }
-    teammate?.toB();
+    await teammate?.toB();
   }
 
   entry.samples = samples;
@@ -948,7 +1002,7 @@ const measure = (name: string) => {
     const heard = teammate.observed();
 
     entry.heard = heard;
-    entry.collaboration = teammate.agree();
+    entry.collaboration = await teammate.agree();
     writeLog();
     if (heard !== heardWant) {
       fail(
@@ -1017,7 +1071,7 @@ const measure = (name: string) => {
   };
 };
 
-const result = measure(cohort);
+const result = await measure(cohort);
 const packageRoots = ['/packages/plitejs/', '/packages/platejs/'];
 const loaded = [
   fileURLToPath(import.meta.url),

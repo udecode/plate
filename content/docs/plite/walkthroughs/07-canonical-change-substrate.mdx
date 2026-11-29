@@ -58,9 +58,18 @@ awareness codec.
 
 ```tsx
 import { DocumentChange } from "plitejs";
-import { YjsUpdatePolicy } from "plitejs/yjs";
 
-editor.update(YjsUpdatePolicy.remote, (tx) => {
+const remoteImportPolicy = {
+  history: "skip",
+  tags: [
+    "collaboration",
+    "skip-dom-selection",
+    "skip-selection-focus",
+    "skip-scroll-into-view",
+  ],
+} as const;
+
+editor.update(remoteImportPolicy, (tx) => {
   tx.changes.apply(DocumentChange.fromJSON(message.change));
 
   for (const effect of decodeInstalledSharedEffects(editor, message.effects)) {
@@ -73,9 +82,9 @@ editor.update(YjsUpdatePolicy.remote, (tx) => {
 unknown keys and codec-version mismatches stay pending until the matching
 descriptor is installed.
 
-`YjsUpdatePolicy.remote` is also available to custom host adapters that do not
-install `yjs(...)`. It marks the canonical import; it does not own a provider,
-readiness source, or transport lifetime.
+Tagging a remote update with `"collaboration"` and `history: "skip"` lets custom
+host adapters import canonical changes without pushing them onto local undo or
+echoing them back out.
 
 Applying a change and its effects in one update keeps multi-root document and
 state transitions atomic. History, React, plugin listeners, and selectors
@@ -87,7 +96,7 @@ observe the same final commit.
 const unsubscribe = editor.subscribeCommit((commit) => {
   saveDocument(editor.read.value());
 
-  if (commit.tags.includes("remote-yjs-import")) return;
+  if (commit.tags.includes("collaboration")) return;
   if (commit.changes.empty) return;
 
   sendToPeers({
@@ -132,6 +141,5 @@ positions and awareness ids for cursors and presence.
 | Collaboration adapter | Admission, canonical change translation, effect codecs, and awareness projection.              |
 | React                 | Render the committed projection and subscribe through Plite React.                             |
 
-`plitejs/yjs` is Plite's Yjs adapter. Applications own providers,
-authentication, room naming, readiness, seed decisions, persistence, and server
-policy.
+`plitejs/sync` is Plite's built-in collaboration layer. Applications own
+WebSocket hosting, authentication tokens, room routing, and durable storage.

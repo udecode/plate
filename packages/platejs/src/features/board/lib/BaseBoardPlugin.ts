@@ -27,11 +27,11 @@ import {
 import {
   EditorRefusalError,
   getEditorCommitSnapshot,
-  getInstalledPlugin,
   getPluginContributions,
   getStateViewPresentation,
   getViewPresentation,
   hasNonWritableContributors,
+  isBoundToSharedRoom,
   nonWritableContent,
   registerEditorTransactionGuard,
   visitDocumentChangeSections,
@@ -570,7 +570,7 @@ export const BaseBoardPlugin = definePlugin('board', {
       intent === 'move' &&
       payload.kind === 'nodes' &&
       (payload.nodes.some(isShape) ||
-        (Boolean(getInstalledPlugin(view, 'yjs')) &&
+        (isBoundToSharedRoom(view) &&
           (holdsShape(view, targetPath) ||
             payload.parentKeys.some(
               (key) =>

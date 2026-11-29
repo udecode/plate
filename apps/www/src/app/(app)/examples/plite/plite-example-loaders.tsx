@@ -124,12 +124,6 @@ export const pliteExampleComponents = {
     () => import('./_examples/synced-blocks')
   ),
   tables: createPliteExampleLoader(() => import('./_examples/tables')),
-  'yjs-collaboration': createPliteExampleLoader(
-    () => import('./_examples/yjs-collaboration')
-  ),
-  'yjs-hocuspocus': createPliteExampleLoader(
-    () => import('./_examples/yjs-hocuspocus')
-  ),
 } satisfies Record<string, ComponentType>;
 
 export type PliteExampleId = keyof typeof pliteExampleComponents;

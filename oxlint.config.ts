@@ -134,7 +134,6 @@ const setRootImporters = [
   'packages/plitejs/src/core/view-carets.ts',
   'packages/plitejs/src/editor/delete-fragment.ts',
   'packages/plitejs/src/transforms-text/delete-text.ts',
-  'packages/plitejs/src/yjs/core/awareness-adapter.ts',
   'packages/plitejs/src/react/editable/input-target.ts',
 ];
 
@@ -174,9 +173,6 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/sync/react/index.tsx',
   'packages/platejs/src/sync/server/index.ts',
   'packages/platejs/src/testing/index.ts',
-  'packages/platejs/src/yjs/index.tsx',
-  'packages/platejs/src/yjs/react/YjsPlugin.tsx',
-  'packages/platejs/src/yjs/react/index.tsx',
 ];
 
 const isPlateReactOwnedEntrypoint = (
@@ -529,7 +525,6 @@ const config = defineConfig({
         'packages/plitejs/src/react/**',
         'packages/plitejs/src/pagination/react.tsx',
         'packages/plitejs/src/sync/react/**',
-        'packages/plitejs/src/yjs/react/**',
         'packages/plitejs/src/**/*.spec.*',
         'packages/plitejs/src/**/*.test.*',
         'packages/plitejs/src/**/__tests__/**',

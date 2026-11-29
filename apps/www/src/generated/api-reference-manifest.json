@@ -1320,7 +1320,7 @@
           "kind": "function",
           "name": "defineEffect",
           "runtime": true,
-          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSharedLatestEffectOptions<TValue, TEncoded> | DefineSharedLiveEffectOptions<TValue, TEncoded> | DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;",
+          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;",
           "source": null,
           "typeParameters": [
             "TValue = null",
@@ -2333,52 +2333,6 @@
             "THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind"
           ]
         },
-        "platejs:EditorEffectCollabDecodeContext": {
-          "aliases": [],
-          "documentation": "Yjs-agnostic helpers supplied by a collaboration adapter while decoding.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorEffectCollabDecodeContext",
-          "runtime": false,
-          "signature": "type EditorEffectCollabDecodeContext = Readonly<{\n  point: (value: unknown) => Point | null;\n  range: (value: unknown) => Range | null;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorEffectCollabEncodeContext": {
-          "aliases": [],
-          "documentation": "Yjs-agnostic helpers supplied by a collaboration adapter while encoding.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorEffectCollabEncodeContext",
-          "runtime": false,
-          "signature": "type EditorEffectCollabEncodeContext = Readonly<{\n  point: (point: Point) => unknown;\n  range: (range: Range) => unknown;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorEffectCollabReplay": {
-          "aliases": [],
-          "documentation": "Persistence semantics for a shared collaboration effect.\n\n`latest` is reserved for absolute, idempotent restore values. `live` effects\nare delivered exactly once to causally registered active peers and are\nintentionally absent from late-join checkpoints.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorEffectCollabReplay",
-          "runtime": false,
-          "signature": "type EditorEffectCollabReplay = 'latest' | 'live';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorEffectCollabTransport": {
-          "aliases": [],
-          "documentation": "Maps a persisted effect payload through collaboration-relative positions.\nReturning `undefined` while decoding drops an effect whose target vanished.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorEffectCollabTransport",
-          "runtime": false,
-          "signature": "type EditorEffectCollabTransport<TValue = unknown> = Readonly<{\n  decode: (value: unknown, context: EditorEffectCollabDecodeContext) => TValue | undefined;\n  encode: (value: TValue, context: EditorEffectCollabEncodeContext) => unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TValue = unknown"
-          ]
-        },
         "platejs:EditorEffectHistoryKind": {
           "aliases": [],
           "documentation": "How History treats an effect: `push` and `skip` effects ride along with the\nupdate that emits them, and `session` effects record through\n`editor.api.history.record`.",
@@ -2423,7 +2377,7 @@
           "kind": "type",
           "name": "EditorEffectType",
           "runtime": false,
-          "signature": "type EditorEffectType<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = EditorEffectLocalType<TValue, TEncoded, THistory> | ([Exclude<THistory, 'session'>] extends [never] ? never : EditorEffectSharedLatestType<TValue, TEncoded, Exclude<THistory, 'session'>> | EditorEffectSharedLiveType<TValue, TEncoded, Exclude<THistory, 'session'>>);",
+          "signature": "type EditorEffectType<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = EditorEffectTypeBase<TValue, TEncoded> & Readonly<{\n  collab: 'local';\n  history: EditorEffectHistoryOf<TValue, THistory>;\n}>;",
           "source": null,
           "typeParameters": [
             "TValue = any",
@@ -2583,7 +2537,7 @@
           "kind": "type",
           "name": "EditorLifecycleError",
           "runtime": false,
-          "signature": "type EditorLifecycleError<TEditor = Editor> = Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'cleanup' | 'measure' | 'publish';\n  source: 'pagination';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'mount' | 'update' | 'focus' | 'offsetAt' | 'scrollIntoView' | 'destroy';\n  source: 'external-text';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  phase: 'after-commit' | 'afterPublish' | 'cleanup' | 'commit-listener' | 'node-change-listener' | 'snapshot-listener' | 'source-listener' | 'text-change-listener';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  mimeType: string;\n  key: string;\n  phase: 'accept' | 'decode' | 'encode';\n  source: 'data-transfer-format';\n}> | Readonly<{\n  cause: unknown;\n  direction: 'redo' | 'undo';\n  editor: TEditor;\n  /**\n   * `replay` when the replay could not finish; `observer` when a step\n   * after its outcome threw, such as `onHistoryReplay` or focus repair.\n   */\n  phase: 'observer' | 'replay';\n  source: 'history';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  /**\n   * A session step's first write rejected or answered malformed, its\n   * settlement commit threw, or its record faulted after History\n   * published the step.\n   */\n  phase: 'apply';\n  source: 'history';\n}> | Readonly<{\n  cause: Error;\n  /** The editable child the renderer left without DOM or a DOM coverage boundary. */\n  childPath: Path;\n  editor: TEditor;\n  /** The element whose `renderElement` omitted the child. */\n  element: Element;\n  path: Path;\n  /**\n   * `commit` from the development check after an element renders;\n   * `selection-export` from a failed post-commit selection export.\n   */\n  phase: 'commit' | 'selection-export';\n  source: 'render-element';\n}> | Readonly<{\n  cause: Error;\n  editor: TEditor;\n  /** This peer's copy of the root, which the merge replaced. */\n  lost: readonly Descendant[];\n  /**\n   * `merge` when a teammate's concurrent write of a root replaced this\n   * peer's copy, such as when both restored one deleted board apart.\n   */\n  phase: 'merge';\n  root: NamedRootKey;\n  source: 'yjs';\n}>;",
+          "signature": "type EditorLifecycleError<TEditor = Editor> = Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'cleanup' | 'measure' | 'publish';\n  source: 'pagination';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'mount' | 'update' | 'focus' | 'offsetAt' | 'scrollIntoView' | 'destroy';\n  source: 'external-text';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  phase: 'after-commit' | 'afterPublish' | 'cleanup' | 'commit-listener' | 'node-change-listener' | 'snapshot-listener' | 'source-listener' | 'text-change-listener';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  mimeType: string;\n  key: string;\n  phase: 'accept' | 'decode' | 'encode';\n  source: 'data-transfer-format';\n}> | Readonly<{\n  cause: unknown;\n  direction: 'redo' | 'undo';\n  editor: TEditor;\n  /**\n   * `replay` when the replay could not finish; `observer` when a step\n   * after its outcome threw, such as `onHistoryReplay` or focus repair.\n   */\n  phase: 'observer' | 'replay';\n  source: 'history';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  /**\n   * A session step's first write rejected or answered malformed, its\n   * settlement commit threw, or its record faulted after History\n   * published the step.\n   */\n  phase: 'apply';\n  source: 'history';\n}> | Readonly<{\n  cause: Error;\n  /** The editable child the renderer left without DOM or a DOM coverage boundary. */\n  childPath: Path;\n  editor: TEditor;\n  /** The element whose `renderElement` omitted the child. */\n  element: Element;\n  path: Path;\n  /**\n   * `commit` from the development check after an element renders;\n   * `selection-export` from a failed post-commit selection export.\n   */\n  phase: 'commit' | 'selection-export';\n  source: 'render-element';\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor = Editor"
@@ -7322,7 +7276,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -18125,7 +18079,7 @@
           "kind": "function",
           "name": "defineEffect",
           "runtime": true,
-          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSharedLatestEffectOptions<TValue, TEncoded> | DefineSharedLiveEffectOptions<TValue, TEncoded> | DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;",
+          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;",
           "source": null,
           "typeParameters": [
             "TValue = null",
@@ -19412,52 +19366,6 @@
             "THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind"
           ]
         },
-        "platejs/react:EditorEffectCollabDecodeContext": {
-          "aliases": [],
-          "documentation": "Yjs-agnostic helpers supplied by a collaboration adapter while decoding.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorEffectCollabDecodeContext",
-          "runtime": false,
-          "signature": "type EditorEffectCollabDecodeContext = Readonly<{\n  point: (value: unknown) => Point | null;\n  range: (value: unknown) => Range | null;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorEffectCollabEncodeContext": {
-          "aliases": [],
-          "documentation": "Yjs-agnostic helpers supplied by a collaboration adapter while encoding.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorEffectCollabEncodeContext",
-          "runtime": false,
-          "signature": "type EditorEffectCollabEncodeContext = Readonly<{\n  point: (point: Point) => unknown;\n  range: (range: Range) => unknown;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorEffectCollabReplay": {
-          "aliases": [],
-          "documentation": "Persistence semantics for a shared collaboration effect.\n\n`latest` is reserved for absolute, idempotent restore values. `live` effects\nare delivered exactly once to causally registered active peers and are\nintentionally absent from late-join checkpoints.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorEffectCollabReplay",
-          "runtime": false,
-          "signature": "type EditorEffectCollabReplay = 'latest' | 'live';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorEffectCollabTransport": {
-          "aliases": [],
-          "documentation": "Maps a persisted effect payload through collaboration-relative positions.\nReturning `undefined` while decoding drops an effect whose target vanished.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorEffectCollabTransport",
-          "runtime": false,
-          "signature": "type EditorEffectCollabTransport<TValue = unknown> = Readonly<{\n  decode: (value: unknown, context: EditorEffectCollabDecodeContext) => TValue | undefined;\n  encode: (value: TValue, context: EditorEffectCollabEncodeContext) => unknown;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TValue = unknown"
-          ]
-        },
         "platejs/react:EditorEffectHistoryKind": {
           "aliases": [],
           "documentation": "How History treats an effect: `push` and `skip` effects ride along with the\nupdate that emits them, and `session` effects record through\n`editor.api.history.record`.",
@@ -19502,7 +19410,7 @@
           "kind": "type",
           "name": "EditorEffectType",
           "runtime": false,
-          "signature": "type EditorEffectType<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = EditorEffectLocalType<TValue, TEncoded, THistory> | ([Exclude<THistory, 'session'>] extends [never] ? never : EditorEffectSharedLatestType<TValue, TEncoded, Exclude<THistory, 'session'>> | EditorEffectSharedLiveType<TValue, TEncoded, Exclude<THistory, 'session'>>);",
+          "signature": "type EditorEffectType<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = EditorEffectTypeBase<TValue, TEncoded> & Readonly<{\n  collab: 'local';\n  history: EditorEffectHistoryOf<TValue, THistory>;\n}>;",
           "source": null,
           "typeParameters": [
             "TValue = any",
@@ -19747,7 +19655,7 @@
           "kind": "type",
           "name": "EditorLifecycleError",
           "runtime": false,
-          "signature": "type EditorLifecycleError<TEditor = Editor> = Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'cleanup' | 'measure' | 'publish';\n  source: 'pagination';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'mount' | 'update' | 'focus' | 'offsetAt' | 'scrollIntoView' | 'destroy';\n  source: 'external-text';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  phase: 'after-commit' | 'afterPublish' | 'cleanup' | 'commit-listener' | 'node-change-listener' | 'snapshot-listener' | 'source-listener' | 'text-change-listener';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  mimeType: string;\n  key: string;\n  phase: 'accept' | 'decode' | 'encode';\n  source: 'data-transfer-format';\n}> | Readonly<{\n  cause: unknown;\n  direction: 'redo' | 'undo';\n  editor: TEditor;\n  /**\n   * `replay` when the replay could not finish; `observer` when a step\n   * after its outcome threw, such as `onHistoryReplay` or focus repair.\n   */\n  phase: 'observer' | 'replay';\n  source: 'history';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  /**\n   * A session step's first write rejected or answered malformed, its\n   * settlement commit threw, or its record faulted after History\n   * published the step.\n   */\n  phase: 'apply';\n  source: 'history';\n}> | Readonly<{\n  cause: Error;\n  /** The editable child the renderer left without DOM or a DOM coverage boundary. */\n  childPath: Path;\n  editor: TEditor;\n  /** The element whose `renderElement` omitted the child. */\n  element: Element;\n  path: Path;\n  /**\n   * `commit` from the development check after an element renders;\n   * `selection-export` from a failed post-commit selection export.\n   */\n  phase: 'commit' | 'selection-export';\n  source: 'render-element';\n}> | Readonly<{\n  cause: Error;\n  editor: TEditor;\n  /** This peer's copy of the root, which the merge replaced. */\n  lost: readonly Descendant[];\n  /**\n   * `merge` when a teammate's concurrent write of a root replaced this\n   * peer's copy, such as when both restored one deleted board apart.\n   */\n  phase: 'merge';\n  root: NamedRootKey;\n  source: 'yjs';\n}>;",
+          "signature": "type EditorLifecycleError<TEditor = Editor> = Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'cleanup' | 'measure' | 'publish';\n  source: 'pagination';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  phase: 'mount' | 'update' | 'focus' | 'offsetAt' | 'scrollIntoView' | 'destroy';\n  source: 'external-text';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  phase: 'after-commit' | 'afterPublish' | 'cleanup' | 'commit-listener' | 'node-change-listener' | 'snapshot-listener' | 'source-listener' | 'text-change-listener';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  pluginName: string;\n  mimeType: string;\n  key: string;\n  phase: 'accept' | 'decode' | 'encode';\n  source: 'data-transfer-format';\n}> | Readonly<{\n  cause: unknown;\n  direction: 'redo' | 'undo';\n  editor: TEditor;\n  /**\n   * `replay` when the replay could not finish; `observer` when a step\n   * after its outcome threw, such as `onHistoryReplay` or focus repair.\n   */\n  phase: 'observer' | 'replay';\n  source: 'history';\n}> | Readonly<{\n  cause: unknown;\n  editor: TEditor;\n  /**\n   * A session step's first write rejected or answered malformed, its\n   * settlement commit threw, or its record faulted after History\n   * published the step.\n   */\n  phase: 'apply';\n  source: 'history';\n}> | Readonly<{\n  cause: Error;\n  /** The editable child the renderer left without DOM or a DOM coverage boundary. */\n  childPath: Path;\n  editor: TEditor;\n  /** The element whose `renderElement` omitted the child. */\n  element: Element;\n  path: Path;\n  /**\n   * `commit` from the development check after an element renders;\n   * `selection-export` from a failed post-commit selection export.\n   */\n  phase: 'commit' | 'selection-export';\n  source: 'render-element';\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor = Editor"
@@ -25091,7 +24999,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n  readonly yjs: 'yjs';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly excalidraw: 'excalidraw';\n  readonly exitBreak: 'exitBreak';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -28379,7 +28287,7 @@
         },
         "platejs/react:useCreateEditor": {
           "aliases": [],
-          "documentation": "Creates a Plate editor for the component lifetime.\n\nThe editor is memoized by `id`, `userId` and `deps`. Plugins take resources\noutside the editor, such as a Yjs document, when React commits the\ncomponent, and give them back when it unmounts or the editor is replaced.\n\nExamples:\n\n```ts\nconst editor = useCreateEditor({\n  plugins: [ParagraphPlugin, HeadingPlugin],\n  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello world!' }] }],\n});\n\n// Editor with custom dependencies\nconst editor = useCreateEditor(\n  {\n    plugins: [ParagraphPlugin],\n    initialValue,\n  },\n  [documentKey]\n); // Re-create when documentKey changes\n\n// Name the schema only when persisted or collaborative state needs lineage.\nconst persistedEditor = useCreateEditor({\n  schema: { id: 'acme-document', version: 1 },\n});\n```\n\nA change of `id`, or of the user that `userId` names, creates a new editor\nfrom the options of that render; a missing, empty or `'local'` `userId` all\nname the local user. The old editor's unsaved document and comments are\ndropped, so pass them in as the new editor's initial value and comments.",
+          "documentation": "Creates a Plate editor for the component lifetime.\n\nThe editor is memoized by `id`, `userId` and `deps`. Plugins take resources\noutside the editor, such as a sync connection, when React commits the\ncomponent, and give them back when it unmounts or the editor is replaced.\n\nExamples:\n\n```ts\nconst editor = useCreateEditor({\n  plugins: [ParagraphPlugin, HeadingPlugin],\n  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello world!' }] }],\n});\n\n// Editor with custom dependencies\nconst editor = useCreateEditor(\n  {\n    plugins: [ParagraphPlugin],\n    initialValue,\n  },\n  [documentKey]\n); // Re-create when documentKey changes\n\n// Name the schema only when persisted or collaborative state needs lineage.\nconst persistedEditor = useCreateEditor({\n  schema: { id: 'acme-document', version: 1 },\n});\n```\n\nA change of `id`, or of the user that `userId` names, creates a new editor\nfrom the options of that render; a missing, empty or `'local'` `userId` all\nname the local user. The old editor's unsaved document and comments are\ndropped, so pass them in as the new editor's initial value and comments.",
           "entrypoint": "platejs/react",
           "kind": "function",
           "name": "useCreateEditor",
@@ -31010,323 +30918,6 @@
           "name": "UploadPlugin",
           "runtime": true,
           "signature": "UploadPlugin: InternalPluginAuthorExtension<Plugin<Readonly<{\n  readonly initialState: {\n    readonly maxFiles: number;\n    readonly onError: ((failure: UploadFailure) => void) | null;\n    readonly rules: {\n      readonly audio?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly file?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly image?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly video?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n    };\n    readonly tasks: {\n      readonly [x: string & {\n        readonly '~nodeKey': true;\n      }]: {\n        readonly file: File;\n        readonly getSnapshot: () => UploadTaskState;\n        readonly subscribe: (listener: () => void) => () => void;\n      } | undefined;\n    };\n    readonly upload: UploadHandler | null;\n  };\n  readonly selectors: NormalizePluginSelectors<{\n    readonly maxFiles: number;\n    readonly onError: ((failure: UploadFailure) => void) | null;\n    readonly rules: {\n      readonly audio?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly file?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly image?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly video?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n    };\n    readonly tasks: {\n      readonly [x: string & {\n        readonly '~nodeKey': true;\n      }]: {\n        readonly file: File;\n        readonly getSnapshot: () => UploadTaskState;\n        readonly subscribe: (listener: () => void) => () => void;\n      } | undefined;\n    };\n    readonly upload: UploadHandler | null;\n  }, PluginSelectorMethods<{\n    readonly accept: (state: Readonly<NoInfer<UploadPluginState>>, kind: UploadKind) => readonly string[] | null;\n    readonly task: (state: Readonly<NoInfer<UploadPluginState>>, key: NodeKey) => Readonly<{\n      file: File;\n      getSnapshot: () => UploadTaskState;\n      subscribe: (listener: () => void) => () => void;\n    }> | undefined;\n  }>>;\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyEnumDescriptor<readonly [\"audio\", \"file\", \"image\", \"video\"], {\n      readonly required: true;\n    }>;\n    key: \"kind\";\n    localId: \"kind\";\n    ownerName: \"upload\";\n    placement: \"element\";\n    unaliased: true;\n    value: \"audio\" | \"file\" | \"image\" | \"video\";\n  }>;\n  readonly schema: {\n    readonly element: {\n      readonly type: \"upload\";\n      readonly properties: {\n        kind: PropertyEnumDescriptor<readonly [\"audio\", \"file\", \"image\", \"video\"], {\n          readonly required: true;\n        }>;\n      };\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"upload\";\n  readonly activate: true;\n  readonly api: {\n    readonly accept: (kind: UploadKind) => readonly string[] | null;\n    readonly cancel: (key: NodeKey) => void;\n    readonly fitsAfter: (key: NodeKey) => boolean;\n  };\n  readonly commands: true;\n  readonly contributions: true;\n  readonly effectTypes: true;\n  readonly formats: true;\n  readonly on: true;\n  readonly update: {\n    readonly admit: TxDeclaredMethod<(input: readonly File[] | FileList, options?: UploadAdmitOptions) => UploadAdmission | UploadRefusal | undefined>;\n    readonly retry: TxDeclaredMethod<(key: NodeKey) => boolean>;\n    readonly submit: TxDeclaredMethod<(input: readonly File[] | FileList, options?: UploadSubmitOptions) => boolean>;\n  };\n}>>, Readonly<{\n  readonly initialState: {\n    readonly maxFiles: number;\n    readonly onError: ((failure: UploadFailure) => void) | null;\n    readonly rules: {\n      readonly audio?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly file?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly image?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly video?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n    };\n    readonly tasks: {\n      readonly [x: string & {\n        readonly '~nodeKey': true;\n      }]: {\n        readonly file: File;\n        readonly getSnapshot: () => UploadTaskState;\n        readonly subscribe: (listener: () => void) => () => void;\n      } | undefined;\n    };\n    readonly upload: UploadHandler | null;\n  };\n  readonly selectors: NormalizePluginSelectors<{\n    readonly maxFiles: number;\n    readonly onError: ((failure: UploadFailure) => void) | null;\n    readonly rules: {\n      readonly audio?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly file?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly image?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n      readonly video?: {\n        readonly accept?: readonly string[];\n        readonly maxBytes?: number;\n        readonly maxFiles?: number;\n      } | undefined;\n    };\n    readonly tasks: {\n      readonly [x: string & {\n        readonly '~nodeKey': true;\n      }]: {\n        readonly file: File;\n        readonly getSnapshot: () => UploadTaskState;\n        readonly subscribe: (listener: () => void) => () => void;\n      } | undefined;\n    };\n    readonly upload: UploadHandler | null;\n  }, PluginSelectorMethods<{\n    readonly accept: (state: Readonly<NoInfer<UploadPluginState>>, kind: UploadKind) => readonly string[] | null;\n    readonly task: (state: Readonly<NoInfer<UploadPluginState>>, key: NodeKey) => Readonly<{\n      file: File;\n      getSnapshot: () => UploadTaskState;\n      subscribe: (listener: () => void) => () => void;\n    }> | undefined;\n  }>>;\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyEnumDescriptor<readonly [\"audio\", \"file\", \"image\", \"video\"], {\n      readonly required: true;\n    }>;\n    key: \"kind\";\n    localId: \"kind\";\n    ownerName: \"upload\";\n    placement: \"element\";\n    unaliased: true;\n    value: \"audio\" | \"file\" | \"image\" | \"video\";\n  }>;\n  readonly schema: {\n    readonly element: {\n      readonly type: \"upload\";\n      readonly properties: {\n        kind: PropertyEnumDescriptor<readonly [\"audio\", \"file\", \"image\", \"video\"], {\n          readonly required: true;\n        }>;\n      };\n      readonly void: \"block\";\n    };\n  };\n  readonly name: \"upload\";\n  readonly activate: true;\n  readonly api: {\n    readonly accept: (kind: UploadKind) => readonly string[] | null;\n    readonly cancel: (key: NodeKey) => void;\n    readonly fitsAfter: (key: NodeKey) => boolean;\n  };\n  readonly commands: true;\n  readonly contributions: true;\n  readonly effectTypes: true;\n  readonly formats: true;\n  readonly on: true;\n  readonly update: {\n    readonly admit: TxDeclaredMethod<(input: readonly File[] | FileList, options?: UploadAdmitOptions) => UploadAdmission | UploadRefusal | undefined>;\n    readonly retry: TxDeclaredMethod<(key: NodeKey) => boolean>;\n    readonly submit: TxDeclaredMethod<(input: readonly File[] | FileList, options?: UploadSubmitOptions) => boolean>;\n  };\n}>, \"on\", {}, {}, {}, {}, {}, readonly [], boolean, readonly []>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:yjs": {
-          "aliases": [],
-          "documentation": "Create one Yjs binding descriptor for an app-owned document.",
-          "entrypoint": "platejs/yjs",
-          "kind": "const",
-          "name": "yjs",
-          "runtime": true,
-          "signature": "yjs: typeof createYjsDescriptor & PluginFactoryTypeProvider<YjsFactoryType>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:YjsAdmissionStatus": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsAdmissionStatus",
-          "runtime": false,
-          "signature": "type YjsAdmissionStatus = Readonly<{\n  state: 'waiting';\n  reason: 'load' | 'reference' | 'seed';\n}> | Readonly<{\n  state: 'ready';\n}> | Readonly<{\n  state: 'error';\n  cause: unknown;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:YjsAwarenessChange": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsAwarenessChange",
-          "runtime": false,
-          "signature": "type YjsAwarenessChange = Readonly<{\n  added: readonly number[];\n  removed: readonly number[];\n  updated: readonly number[];\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:YjsAwarenessLike": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsAwarenessLike",
-          "runtime": false,
-          "signature": "type YjsAwarenessLike = Readonly<{\n  doc: Y.Doc;\n  getLocalState: () => YjsAwarenessState | null;\n  getStates: () => ReadonlyMap<number, YjsAwarenessState>;\n  off: (event: 'change', handler: (event: YjsAwarenessChange) => void) => void;\n  on: (event: 'change', handler: (event: YjsAwarenessChange) => void) => void;\n  setLocalStateField: (field: string, value: unknown) => void;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:YjsAwarenessState": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsAwarenessState",
-          "runtime": false,
-          "signature": "type YjsAwarenessState = Readonly<Record<string, unknown>>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:YjsCursorDataSchema": {
-          "aliases": [],
-          "documentation": "Runtime contract for cursor metadata received from other collaborators.",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsCursorDataSchema",
-          "runtime": false,
-          "signature": "type YjsCursorDataSchema<TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData> = Readonly<{\n  validate: (value: unknown) => value is TCursorData;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData"
-          ]
-        },
-        "platejs/yjs:YjsInitialReadiness": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsInitialReadiness",
-          "runtime": false,
-          "signature": "type YjsInitialReadiness = Readonly<{\n  doc: Y.Doc;\n  getSnapshot: () => boolean;\n  subscribe: (listener: () => void) => () => void;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:YjsPluginOptions": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsPluginOptions",
-          "runtime": false,
-          "signature": "type YjsPluginOptions<TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData> = Readonly<{\n  awareness?: YjsAwarenessLike;\n  doc: Y.Doc;\n  initialReady: true | YjsInitialReadiness;\n  rootName?: string;\n  seed?: true;\n  sharedEffectCompaction?: Readonly<{\n    /** Stable host identity for the sole active compaction authority. */\n    authorityId: string;\n    threshold?: number;\n  }>;\n}> & YjsCursorDataOption<TCursorData>;",
-          "source": null,
-          "typeParameters": [
-            "TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData"
-          ]
-        },
-        "platejs/yjs:YjsRemoteCursor": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsRemoteCursor",
-          "runtime": false,
-          "signature": "type YjsRemoteCursor<TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData> = Readonly<{\n  clientId: number;\n  selection: Range | null;\n  data?: TCursorData;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData"
-          ]
-        },
-        "platejs/yjs:YjsRemoteCursorData": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs",
-          "kind": "type",
-          "name": "YjsRemoteCursorData",
-          "runtime": false,
-          "signature": "type YjsRemoteCursorData = Readonly<Record<string, unknown>>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs:YjsUpdatePolicy": {
-          "aliases": [],
-          "documentation": "Update policies for host adapters that import canonical `DocumentChange`\nvalues without the built-in Yjs binding. `remote` marks the commit as a\nremote Yjs import, so history and outbound subscriptions treat it like the\nbinding's own imports.",
-          "entrypoint": "platejs/yjs",
-          "kind": "const",
-          "name": "YjsUpdatePolicy",
-          "runtime": true,
-          "signature": "YjsUpdatePolicy: Readonly<{\n  remote: Readonly<{\n    tags: readonly string[];\n  }>;\n}>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:useYjsAdmissionStatus": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "function",
-          "name": "useYjsAdmissionStatus",
-          "runtime": true,
-          "signature": "declare function useYjsAdmissionStatus<TApi extends YjsBaseApi>(editor: YjsEditorWithApi<TApi>): YjsAdmissionStatus;",
-          "source": null,
-          "typeParameters": [
-            "TApi extends YjsBaseApi"
-          ]
-        },
-        "platejs/yjs/react:useYjsRemoteCursor": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "function",
-          "name": "useYjsRemoteCursor",
-          "runtime": true,
-          "signature": "declare function useYjsRemoteCursor<TApi extends YjsPresenceReadApi>(editor: YjsEditorWithApi<TApi>, clientId: number): YjsRemoteCursor<YjsCursorDataForApi<TApi>> | null;",
-          "source": null,
-          "typeParameters": [
-            "TApi extends YjsPresenceReadApi"
-          ]
-        },
-        "platejs/yjs/react:useYjsRemoteCursorGeometry": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "function",
-          "name": "useYjsRemoteCursorGeometry",
-          "runtime": true,
-          "signature": "declare function useYjsRemoteCursorGeometry<TApi extends YjsPresenceReadApi>(editor: YjsEditorWithApi<TApi>, clientId: number, { editableRef }: Readonly<{\n  editableRef: RefObject<HTMLElement | null>;\n}>): RangeGeometry | null;",
-          "source": null,
-          "typeParameters": [
-            "TApi extends YjsPresenceReadApi"
-          ]
-        },
-        "platejs/yjs/react:useYjsRemoteCursorIds": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "function",
-          "name": "useYjsRemoteCursorIds",
-          "runtime": true,
-          "signature": "declare function useYjsRemoteCursorIds<TApi extends YjsPresenceReadApi>(editor: YjsEditorWithApi<TApi>): readonly number[];",
-          "source": null,
-          "typeParameters": [
-            "TApi extends YjsPresenceReadApi"
-          ]
-        },
-        "platejs/yjs/react:yjs": {
-          "aliases": [],
-          "documentation": "Create one Yjs binding descriptor for an app-owned document.",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "const",
-          "name": "yjs",
-          "runtime": true,
-          "signature": "yjs: typeof createYjsDescriptor & PluginFactoryTypeProvider<YjsFactoryType>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsAdmissionStatus": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsAdmissionStatus",
-          "runtime": false,
-          "signature": "type YjsAdmissionStatus = Readonly<{\n  state: 'waiting';\n  reason: 'load' | 'reference' | 'seed';\n}> | Readonly<{\n  state: 'ready';\n}> | Readonly<{\n  state: 'error';\n  cause: unknown;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsAwarenessChange": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsAwarenessChange",
-          "runtime": false,
-          "signature": "type YjsAwarenessChange = Readonly<{\n  added: readonly number[];\n  removed: readonly number[];\n  updated: readonly number[];\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsAwarenessLike": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsAwarenessLike",
-          "runtime": false,
-          "signature": "type YjsAwarenessLike = Readonly<{\n  doc: Y.Doc;\n  getLocalState: () => YjsAwarenessState | null;\n  getStates: () => ReadonlyMap<number, YjsAwarenessState>;\n  off: (event: 'change', handler: (event: YjsAwarenessChange) => void) => void;\n  on: (event: 'change', handler: (event: YjsAwarenessChange) => void) => void;\n  setLocalStateField: (field: string, value: unknown) => void;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsAwarenessState": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsAwarenessState",
-          "runtime": false,
-          "signature": "type YjsAwarenessState = Readonly<Record<string, unknown>>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsCursorDataSchema": {
-          "aliases": [],
-          "documentation": "Runtime contract for cursor metadata received from other collaborators.",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsCursorDataSchema",
-          "runtime": false,
-          "signature": "type YjsCursorDataSchema<TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData> = Readonly<{\n  validate: (value: unknown) => value is TCursorData;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData"
-          ]
-        },
-        "platejs/yjs/react:YjsInitialReadiness": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsInitialReadiness",
-          "runtime": false,
-          "signature": "type YjsInitialReadiness = Readonly<{\n  doc: Y.Doc;\n  getSnapshot: () => boolean;\n  subscribe: (listener: () => void) => () => void;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsPlugin": {
-          "aliases": [],
-          "documentation": "Creates complete Plate Yjs descriptors from app-owned resources.",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "const",
-          "name": "YjsPlugin",
-          "runtime": true,
-          "signature": "YjsPlugin: PluginFactory<YjsPluginFactoryType, YjsPluginOptions<Readonly<Record<string, unknown>>>>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsPluginOptions": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsPluginOptions",
-          "runtime": false,
-          "signature": "type YjsPluginOptions<TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData> = Readonly<{\n  awareness?: YjsAwarenessLike;\n  doc: Y.Doc;\n  initialReady: true | YjsInitialReadiness;\n  rootName?: string;\n  seed?: true;\n  sharedEffectCompaction?: Readonly<{\n    /** Stable host identity for the sole active compaction authority. */\n    authorityId: string;\n    threshold?: number;\n  }>;\n}> & YjsCursorDataOption<TCursorData>;",
-          "source": null,
-          "typeParameters": [
-            "TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData"
-          ]
-        },
-        "platejs/yjs/react:YjsRemoteCursor": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsRemoteCursor",
-          "runtime": false,
-          "signature": "type YjsRemoteCursor<TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData> = Readonly<{\n  clientId: number;\n  selection: Range | null;\n  data?: TCursorData;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TCursorData extends YjsRemoteCursorData = YjsRemoteCursorData"
-          ]
-        },
-        "platejs/yjs/react:YjsRemoteCursorData": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "type",
-          "name": "YjsRemoteCursorData",
-          "runtime": false,
-          "signature": "type YjsRemoteCursorData = Readonly<Record<string, unknown>>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/yjs/react:YjsUpdatePolicy": {
-          "aliases": [],
-          "documentation": "Update policies for host adapters that import canonical `DocumentChange`\nvalues without the built-in Yjs binding. `remote` marks the commit as a\nremote Yjs import, so history and outbound subscriptions treat it like the\nbinding's own imports.",
-          "entrypoint": "platejs/yjs/react",
-          "kind": "const",
-          "name": "YjsUpdatePolicy",
-          "runtime": true,
-          "signature": "YjsUpdatePolicy: Readonly<{\n  remote: Readonly<{\n    tags: readonly string[];\n  }>;\n}>",
           "source": null,
           "typeParameters": []
         }

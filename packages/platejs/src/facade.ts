@@ -374,6 +374,7 @@ export {
   normalizeSelectorDependencies,
   selectorDependenciesSubscriptionKey,
   createCompiledHotkeyMatcher,
+  isBoundToSharedRoom,
   isGeckoDOMHost,
   withPliteReactPreservedSelection,
 } from 'plitejs/internal';

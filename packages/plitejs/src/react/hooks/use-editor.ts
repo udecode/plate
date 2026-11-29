@@ -30,7 +30,7 @@ const HOOK_DEP_KEYS = {
  * Use this inside a component or custom hook that owns the editor lifetime.
  * `initialValue` seeds the editor once; replace document content later through
  * editor commands instead of changing props. Plugins take resources outside
- * the editor, such as a Yjs document, when React commits the component, and
+ * the editor, such as a sync connection, when React commits the component, and
  * give them back when it unmounts or `deps` change. Use `createEditor` when an
  * editor must be created outside React ownership.
  */

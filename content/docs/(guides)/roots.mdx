@@ -199,8 +199,7 @@ Copy and paste, `tx.blocks.duplicate` and drag carry each content root that a
 copied owner names, and the root's ownership decides the key it lands under.
 
 A copy of an exclusive root's owner gets its own copy of the root, under a key
-that no earlier copy took: `<root>:copy:<n>`, or `<root>:copy:<clientID>:<n>`
-in an editor bound to Yjs, so two collaborators' copies never share a key.
+that no earlier copy took: `<root>:copy:<n>`.
 
 A copy of a shared root's owner keeps the root's key, so both blocks show and
 edit the same content. When the document holds the root and every block that
@@ -218,7 +217,7 @@ pasted block to that root. Build the key from a random id, such as
 
 A shared root still gets its own copy, as an exclusive root does, when:
 
-- The editor is bound to a shared room or a Yjs document.
+- The editor is bound to a shared sync room.
 - A paste fills or replaces table cells, or pastes a copied table.
 - The paste lands inside the root's own content, directly or through another
   root that the shared root holds.

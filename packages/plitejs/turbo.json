@@ -33,8 +33,7 @@
         "lint:partition:react",
         "lint:partition:react-virtualized",
         "lint:partition:sync",
-        "lint:partition:testing",
-        "lint:partition:yjs"
+        "lint:partition:testing"
       ],
       "inputs": [
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
@@ -102,8 +101,6 @@
         "!src/sync/cloudflare/**",
         "!src/sync/react/**",
         "!src/testing/**",
-        "!src/yjs/**",
-        "!src/yjs/react/**",
         "test/compiler/**",
         "test/compiler.*",
         "test/compiler-*",
@@ -156,12 +153,6 @@
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
-        "!test/yjs/**",
-        "!test/yjs.*",
-        "!test/yjs-*",
-        "!test/yjs/react/**",
-        "!test/yjs/react.*",
-        "!test/yjs/react-*",
         "$TURBO_ROOT$/oxfmt.config.ts",
         "$TURBO_ROOT$/oxlint.config.ts",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
@@ -463,41 +454,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "lint:partition:yjs": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/yjs/**",
-        "src/yjs/react/**",
-        "test/yjs/**",
-        "test/yjs.*",
-        "test/yjs-*",
-        "test/yjs/react/**",
-        "test/yjs/react.*",
-        "test/yjs/react-*",
-        "$TURBO_ROOT$/oxfmt.config.ts",
-        "$TURBO_ROOT$/oxlint.config.ts",
-        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/anti-slop-plugin.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/entrypoint-dag-plugin.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/plate-plugin.mjs",
-        "$TURBO_ROOT$/tooling/scripts/finalize-plate-declarations.mjs",
-        "$TURBO_ROOT$/tooling/scripts/finding-baseline.mjs",
-        "$TURBO_ROOT$/tooling/scripts/private-files.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/plate-baseline.json",
-        "$TURBO_ROOT$/tooling/oxlint/plate-baseline.private.json",
-        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
-        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
-        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
-        "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
-        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:partition:authored": {
       "cache": true,
       "dependsOn": ["source-hash:partition:core", "source-hash:partition:diff"],
@@ -537,8 +493,6 @@
         "!src/sync/cloudflare/**",
         "!src/sync/react/**",
         "!src/testing/**",
-        "!src/yjs/**",
-        "!src/yjs/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -699,26 +653,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:yjs": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:core",
-        "source-hash:partition:react"
-      ],
-      "inputs": [
-        "src/yjs/**",
-        "src/yjs/react/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**",
-        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
-        "$TURBO_ROOT$/tsconfig.json"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test": {
       "cache": true,
       "dependsOn": [
@@ -731,8 +665,7 @@
         "test:partition:react",
         "test:partition:react-virtualized",
         "test:partition:sync",
-        "test:partition:testing",
-        "test:partition:yjs"
+        "test:partition:testing"
       ],
       "inputs": [
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
@@ -764,8 +697,7 @@
         "source-hash:partition:history",
         "source-hash:partition:react",
         "source-hash:partition:sync",
-        "source-hash:partition:testing",
-        "source-hash:partition:yjs"
+        "source-hash:partition:testing"
       ],
       "inputs": [
         "src/authored/**",
@@ -790,10 +722,10 @@
         "test/support/law-check.ts",
         "test/support/recording-laws.ts",
         "test/support/schema.ts",
+        "test/support/sync-client.ts",
+        "test/support/sync-host.ts",
         "test/support/unasked-ids.ts",
         "test/support/work-budget.ts",
-        "test/yjs/support/collaboration.ts",
-        "test/yjs/support/provider.ts",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
         "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
@@ -829,8 +761,7 @@
         "source-hash:partition:dom",
         "source-hash:partition:history",
         "source-hash:partition:sync",
-        "source-hash:partition:testing",
-        "source-hash:partition:yjs"
+        "source-hash:partition:testing"
       ],
       "inputs": [
         "src/compiler/**",
@@ -852,8 +783,6 @@
         "!src/sync/cloudflare/**",
         "!src/sync/react/**",
         "!src/testing/**",
-        "!src/yjs/**",
-        "!src/yjs/react/**",
         "test/compiler/**",
         "test/compiler.*",
         "test/compiler-*",
@@ -906,13 +835,6 @@
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
-        "!test/yjs/**/*.spec.*",
-        "!test/yjs/**/*.test.*",
-        "!test/yjs.*",
-        "!test/yjs-*",
-        "!test/yjs/react/**",
-        "!test/yjs/react.*",
-        "!test/yjs/react-*",
         "$TURBO_ROOT$/.changeset/*.md",
         "$TURBO_ROOT$/apps/plite/tests/plite-browser/**",
         "$TURBO_ROOT$/apps/www/src/app/*/examples/plite/**",
@@ -941,8 +863,6 @@
         "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
         "$TURBO_ROOT$/tooling/config/withoutUnaskedIds.ts",
         "$TURBO_ROOT$/tsconfig.json",
-        "test/yjs/support/collaboration.ts",
-        "test/yjs/support/provider.ts",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
         "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
@@ -1081,8 +1001,7 @@
         "source-hash:partition:history",
         "source-hash:partition:react",
         "source-hash:partition:sync",
-        "source-hash:partition:testing",
-        "source-hash:partition:yjs"
+        "source-hash:partition:testing"
       ],
       "inputs": [
         "src/history/**",
@@ -1112,8 +1031,6 @@
         "test/support/sync-host.ts",
         "test/support/unasked-ids.ts",
         "test/support/work-budget.ts",
-        "test/yjs/support/collaboration.ts",
-        "test/yjs/support/provider.ts",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
         "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
@@ -1206,8 +1123,7 @@
         "source-hash:partition:react",
         "source-hash:partition:react-virtualized",
         "source-hash:partition:sync",
-        "source-hash:partition:testing",
-        "source-hash:partition:yjs"
+        "source-hash:partition:testing"
       ],
       "inputs": [
         "src/react/**",
@@ -1239,8 +1155,6 @@
         "test/support/sync-client.ts",
         "test/support/sync-host.ts",
         "test/support/unasked-ids.ts",
-        "test/yjs/support/collaboration.ts",
-        "test/yjs/support/provider.ts",
         "vitest.config.mjs",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
@@ -1434,75 +1348,6 @@
         "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
         "$TURBO_ROOT$/tooling/config/withoutUnaskedIds.ts",
         "$TURBO_ROOT$/tsconfig.json",
-        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
-        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
-        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
-        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
-        "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
-        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs",
-        "$TURBO_ROOT$/bunfig.toml",
-        "$TURBO_ROOT$/config/*",
-        "$TURBO_ROOT$/tooling/config/*",
-        "bunfig.toml",
-        "vitest.config.*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLITE_*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:yjs": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:authored",
-        "source-hash:partition:core",
-        "source-hash:partition:dom",
-        "source-hash:partition:history",
-        "source-hash:partition:react",
-        "source-hash:partition:testing",
-        "source-hash:partition:yjs"
-      ],
-      "inputs": [
-        "src/yjs/**",
-        "src/yjs/react/**",
-        "test/yjs/**",
-        "test/yjs.*",
-        "test/yjs-*",
-        "test/yjs/react/**",
-        "test/yjs/react.*",
-        "test/yjs/react-*",
-        "$TURBO_ROOT$/apps/plite/package.json",
-        "$TURBO_ROOT$/apps/www/tsconfig.json",
-        "$TURBO_ROOT$/benchmarks/slate-v2/donor/core/current/yjs-collaboration.mjs",
-        "$TURBO_ROOT$/benchmarks/slate-v2/donor/shared/stats.mjs",
-        "$TURBO_ROOT$/config/plite-source-aliases.ts",
-        "$TURBO_ROOT$/config/plite-source-test-setup.ts",
-        "$TURBO_ROOT$/config/plite-test-jsx.js",
-        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
-        "$TURBO_ROOT$/content/docs/**/yjs.mdx",
-        "$TURBO_ROOT$/package.json",
-        "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/packages/*/tsconfig.json",
-        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json",
-        "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/bunTestSetup.ts",
-        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
-        "$TURBO_ROOT$/tooling/config/withoutUnaskedIds.ts",
-        "$TURBO_ROOT$/tsconfig.json",
-        "test/support/authored.ts",
-        "test/support/law-check.ts",
-        "test/support/record-work.ts",
-        "test/support/unasked-ids.ts",
-        "test/support/work-budget.ts",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/tooling/config/test-suites.mjs",
         "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",

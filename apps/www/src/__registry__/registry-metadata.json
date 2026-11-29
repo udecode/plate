@@ -1,5 +1,5 @@
 {
-  "generation": "de6e28ca123a182c8bb1328c2e50df7a786f8f671c96487813875939650a384f",
+  "generation": "60ba1360732dc7b7ee123f8f86d03350d70d086227fe49d2a09a616dfb276a53",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1346,7 +1346,7 @@
           "meta": {
             "docs": [
               {
-                "route": "/docs/collaboration"
+                "route": "/docs/sync"
               }
             ],
             "examples": [
@@ -1379,7 +1379,7 @@
           "meta": {
             "docs": [
               {
-                "route": "/docs/collaboration"
+                "route": "/docs/sync"
               }
             ],
             "examples": [
@@ -9694,7 +9694,7 @@
           "meta": {
             "docs": [
               {
-                "route": "/docs/collaboration"
+                "route": "/docs/sync"
               }
             ],
             "examples": [
@@ -9727,7 +9727,7 @@
           "meta": {
             "docs": [
               {
-                "route": "/docs/collaboration"
+                "route": "/docs/sync"
               }
             ],
             "examples": [

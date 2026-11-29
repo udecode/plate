@@ -248,6 +248,6 @@ final commit. Tags can identify an import and prevent echoing it back to peers;
 they do not replace the document change as the replay contract.
 
 Runtime `NodeKey` identities, browser state, and local selections are not remote
-identity. A collaboration adapter owns its concurrency model, relative
-positions, awareness codec, transport, and persistence. The [Yjs plugin](/docs/yjs)
-provides that document adapter; the app supplies its provider and server policy.
+identity. The [Sync plugin](/docs/sync) owns client outbox persistence, rebasing,
+presence projection, and server-authoritative room sequencing; the app supplies
+transport hosting, auth tokens, and durable storage.

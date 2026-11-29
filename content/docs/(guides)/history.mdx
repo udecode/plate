@@ -401,7 +401,7 @@ longer map onto the document is dropped and reported the same way. The batch
 right below a dropped batch maps by comparing documents, so it can drop too
 when the comparison cannot place it, such as a letter typed beside an equal
 letter that another change deleted. An error
-raised when the replay commits, such as a Yjs admission error, also reports and
+raised when the replay commits, such as a sync session guard error, also reports and
 returns `{ status: "failed" }`, but the batch stays at the head. Errors in the call itself, such as a replay
 inside `editor.update(...)`, still throw.
 
@@ -517,10 +517,10 @@ editor. It is not a local undo or an in-place document
 replacement. See [Comments](/docs/comment#document-history-and-versions) for the
 target join.
 
-When a collaborative document hydrates later over Yjs or sync, structurally valid
+When a collaborative document hydrates later over sync, structurally valid
 saved or remote `CommentAnchor` values stay unresolved until their matching
-permanent block IDs arrive and verify quote context before reattaching. Yjs
-admission does not support persisted local undo.
+permanent block IDs arrive and verify quote context before reattaching. Sync
+rooms do not support persisted local undo.
 
 ## Controlled previews
 

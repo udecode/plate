@@ -77,7 +77,6 @@ export {
   edges,
   first,
   fragment,
-  getCollabEffects,
   getPluginRegistry,
   getLastCommit,
   getPathByNodeKey,
@@ -361,4 +360,5 @@ export {
   setRetainedTextFlowRendererCapability,
 } from './dom-text-sync';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';
+export { isBoundToSharedRoom } from '../core/shared-room';
 export { withPliteReactPreservedSelection } from './update-policy';

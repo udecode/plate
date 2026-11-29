@@ -8,8 +8,9 @@ export const PLITE_TO_PLATE_MODULE_MAP: Readonly<Record<string, string>> = {
   'plitejs/react': 'platejs/react',
   'plitejs/react/virtualized': 'platejs/react/virtualized',
   'plitejs/sync': 'platejs/sync',
-  'plitejs/yjs': 'platejs/yjs',
-  'plitejs/yjs/react': 'platejs/yjs/react',
+  'plitejs/sync/cloudflare': 'platejs/sync/cloudflare',
+  'plitejs/sync/react': 'platejs/sync/react',
+  'plitejs/sync/server': 'platejs/sync/server',
 };
 
 export type SpecifierRenameRule = Readonly<{

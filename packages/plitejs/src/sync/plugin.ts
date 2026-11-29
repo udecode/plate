@@ -22,6 +22,7 @@ import {
   openSyncClient,
   type SyncClient,
   type SyncKeptItem,
+  SyncOpenCancelledError,
 } from './client/client';
 import type { SyncRemoteCursor } from './client/presence';
 import {
@@ -208,14 +209,12 @@ export const sync = (options: SyncPluginOptions) => {
   };
 
   return definePlugin('sync', {
-    activate: ({ editor, onCleanup }) => {
+    activate: ({ acquire, editor, onCleanup }) => {
       const owner = getEditorRuntimeOwner(editor);
       // Bind shared-room ownership synchronously at activation before async claim.
       const unbindRoom = bindSharedRoom(editor);
 
       let client: SyncClient | null = null;
-      let closed = false;
-      let opening = true;
       let desiredOnline: boolean | null = null;
       let cachedStatus: SyncStatus = INITIAL_STATUS;
       let cachedKept: readonly SyncKeptItem[] = EMPTY_KEPT;
@@ -230,19 +229,6 @@ export const sync = (options: SyncPluginOptions) => {
       let stopCursorsSub: (() => void) | null = null;
       let stopCursorIdsSub: (() => void) | null = null;
       const stopPerPeerSubs = new Map<string, () => void>();
-
-      // Hold user writes while async outbox claim is opening so pre-claim edits
-      // never mint unpersisted commits.
-      const unregisterOpeningGuard = registerEditorTransactionGuard(
-        editor,
-        ({ change }) => {
-          if (opening && !change.empty) {
-            throw new Error(
-              'Sync session is still opening; wait for initialization before editing.'
-            );
-          }
-        }
-      );
 
       const notify = (set: ReadonlySet<() => void>) => {
         notifyObservers(editor, set, 'snapshot-listener', (listener) => {
@@ -283,7 +269,7 @@ export const sync = (options: SyncPluginOptions) => {
       const controller: SyncController = {
         decide: (id, action, view) => {
           assertCanMutateSync(view, 'sync.decide');
-          if (closed || !client) return Promise.resolve(refused('stopped'));
+          if (!client) return Promise.resolve(refused('stopped'));
 
           return client.decideById(id, action, view);
         },
@@ -364,93 +350,152 @@ export const sync = (options: SyncPluginOptions) => {
       ACTIVE_CONTROLLERS.set(owner, controller);
       boundSchemas.set(owner, editor.read.schema.identity());
 
-      const actor = resolveActor(editor, options.actor);
-      const persistence = resolveSyncPersistence(options.persistence);
-      const { locks, store } = getSyncPersistenceDrivers(
-        persistence,
-        `${options.room}:${actor}`
-      );
-      const reopen = consumeReopenWriter(options.room, actor);
-
-      void openSyncClient({
-        actor,
-        delegatedActors: options.delegatedActors,
+      // Block user writes while dormant or while the async outbox claim is
+      // opening so pre-claim edits never bypass the outbox or get silently
+      // overwritten by the room snapshot. Only openSyncClient's own internal
+      // restore callback may write while opening is true.
+      let opening = true;
+      let restoringOutbox = false;
+      let pendingOpen: Promise<void> = Promise.resolve();
+      const unregisterOpeningGuard = registerEditorTransactionGuard(
         editor,
-        locks,
-        reopen,
-        room: options.room,
-        store,
-        transport: options.transport,
-      })
-        .then((openedClient) => {
-          if (closed) {
-            rememberReopenWriter(
-              options.room,
-              actor,
-              openedClient.state().writer
+        ({ change }) => {
+          if (opening && !change.empty && !restoringOutbox) {
+            throw new Error(
+              'Sync session is still opening; wait for initialization before editing.'
             );
-            openedClient.destroy();
-
-            return;
           }
+        }
+      );
 
-          client = openedClient;
-          opening = false;
-          unregisterOpeningGuard();
+      // Acquire transport & outbox only when the editor becomes live so React
+      // StrictMode/Suspense throwaway renders and dormant Activity trees never
+      // open spurious connections or claim outbox locks.
+      acquire(() => {
+        let released = false;
+        opening = true;
 
-          stopClientSub = openedClient.subscribe(syncSnapshots);
-          stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
+        const actor = resolveActor(editor, options.actor);
+        const persistence = resolveSyncPersistence(options.persistence);
+        const { locks, store } = getSyncPersistenceDrivers(
+          persistence,
+          `${options.room}:${actor}`
+        );
+        const reopen = consumeReopenWriter(options.room, actor);
+
+        const previousOpen = pendingOpen;
+        const currentOpen = previousOpen
+          .catch(() => {})
+          .then(() => {
+            if (released) throw new SyncOpenCancelledError();
+
+            return openSyncClient({
+              actor,
+              delegatedActors: options.delegatedActors,
+              editor,
+              initialOnline: () => desiredOnline ?? true,
+              isCancelled: () => released,
+              locks,
+              onReady: () => {
+                if (!released) opening = false;
+              },
+              reopen,
+              room: options.room,
+              runRestore: (fn) => {
+                if (released) throw new SyncOpenCancelledError();
+                restoringOutbox = true;
+                try {
+                  return fn();
+                } finally {
+                  restoringOutbox = false;
+                }
+              },
+              store,
+              transport: options.transport,
+            });
+          })
+          .then((openedClient) => {
+            if (released) {
+              openedClient.destroy();
+
+              return;
+            }
+
+            client = openedClient;
+            opening = false;
+
+            stopClientSub = openedClient.subscribe(syncSnapshots);
+            stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
+              notify(cursorListeners);
+            });
+            stopCursorIdsSub = openedClient.subscribeRemoteCursorIds(() => {
+              notify(cursorIdListeners);
+            });
+            for (const peer of perPeerListeners.keys()) {
+              attachPeerSub(peer);
+            }
+
+            if (desiredOnline !== null) {
+              openedClient.setOnline(desiredOnline);
+            }
+            syncSnapshots();
             notify(cursorListeners);
-          });
-          stopCursorIdsSub = openedClient.subscribeRemoteCursorIds(() => {
             notify(cursorIdListeners);
-          });
-          for (const peer of perPeerListeners.keys()) {
-            attachPeerSub(peer);
-          }
-
-          if (desiredOnline !== null) {
-            openedClient.setOnline(desiredOnline);
-          }
-          syncSnapshots();
-          notify(cursorListeners);
-          notify(cursorIdListeners);
-          for (const set of perPeerListeners.values()) notify(set);
-        })
-        .catch(() => {
-          opening = false;
-          unregisterOpeningGuard();
-          if (!closed) {
+            for (const set of perPeerListeners.values()) notify(set);
+          })
+          .catch((error: unknown) => {
+            if (released || error instanceof SyncOpenCancelledError) return;
+            opening = false;
             cachedStatus = Object.freeze({
               ...cachedStatus,
               connection: 'offline',
               saveFailed: true,
             });
             notify(statusListeners);
+          });
+
+        pendingOpen = currentOpen;
+
+        return () => {
+          released = true;
+          opening = true;
+          stopClientSub?.();
+          stopClientSub = null;
+          stopCursorsSub?.();
+          stopCursorsSub = null;
+          stopCursorIdsSub?.();
+          stopCursorIdsSub = null;
+          notifyObservers(
+            editor,
+            new Set(stopPerPeerSubs.values()),
+            'snapshot-listener',
+            (stop) => {
+              stop();
+            }
+          );
+          stopPerPeerSubs.clear();
+          if (client) {
+            rememberReopenWriter(options.room, actor, client.state().writer);
+            client.destroy();
+            client = null;
           }
-        });
+          if (!sameStatus(cachedStatus, INITIAL_STATUS)) {
+            cachedStatus = INITIAL_STATUS;
+            notify(statusListeners);
+          }
+          if (cachedKept.length > 0) {
+            cachedKept = EMPTY_KEPT;
+            notify(keptListeners);
+          }
+          notify(cursorListeners);
+          notify(cursorIdListeners);
+          for (const set of perPeerListeners.values()) notify(set);
+        };
+      });
 
       onCleanup(() => {
-        closed = true;
         opening = false;
         unregisterOpeningGuard();
-        stopClientSub?.();
-        stopCursorsSub?.();
-        stopCursorIdsSub?.();
-        notifyObservers(
-          editor,
-          new Set(stopPerPeerSubs.values()),
-          'snapshot-listener',
-          (stop) => {
-            stop();
-          }
-        );
-        stopPerPeerSubs.clear();
-        if (client) {
-          rememberReopenWriter(options.room, actor, client.state().writer);
-          client.destroy();
-          client = null;
-        }
         controllers.delete(owner);
         boundSchemas.delete(owner);
         if (ACTIVE_CONTROLLERS.get(owner) === controller) {

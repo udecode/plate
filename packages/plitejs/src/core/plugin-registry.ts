@@ -836,33 +836,11 @@ const assertEffectType = (pluginName: string, type: EditorEffectType): void => {
       `Editor effect "${key}" from "${pluginName}" must be created with defineEffect().`
     );
   }
-  if (candidate.collab !== 'local' && candidate.collab !== 'shared') {
+  if (candidate.collab !== 'local') {
     throw new Error(
       `Editor effect "${key}" has invalid collaboration policy "${String(
         candidate.collab
       )}."`
-    );
-  }
-  if (
-    (candidate.collab === 'shared' &&
-      candidate.collabReplay !== 'latest' &&
-      candidate.collabReplay !== 'live') ||
-    (candidate.collab === 'local' && candidate.collabReplay !== 'live')
-  ) {
-    throw new Error(
-      `Editor effect "${key}" has invalid collaboration replay policy "${String(
-        candidate.collabReplay
-      )}."`
-    );
-  }
-  if (
-    (candidate.collabReplay === 'latest' &&
-      typeof candidate.collabSnapshot !== 'function') ||
-    (candidate.collabReplay !== 'latest' &&
-      candidate.collabSnapshot !== undefined)
-  ) {
-    throw new Error(
-      `Editor effect "${key}" has an invalid collaboration snapshot policy.`
     );
   }
   const effectHistory = candidate.history;
@@ -880,11 +858,6 @@ const assertEffectType = (pluginName: string, type: EditorEffectType): void => {
       `Editor effect "${key}" has invalid history policy "${String(
         effectHistory
       )}."`
-    );
-  }
-  if (sessionHistory && candidate.collab !== 'local') {
-    throw new Error(
-      `Editor effect "${key}" has an invalid session history replay policy.`
     );
   }
   if (
@@ -912,24 +885,6 @@ const assertEffectType = (pluginName: string, type: EditorEffectType): void => {
       typeof persistence.decode !== 'function')
   ) {
     throw new Error(`Editor effect "${key}" has invalid persistence.`);
-  }
-  if (candidate.collab === 'shared' && !persistence) {
-    throw new Error(`Shared editor effect "${key}" requires persistence.`);
-  }
-  const collabTransport = candidate.collabTransport as
-    | { decode?: unknown; encode?: unknown }
-    | undefined;
-
-  if (
-    collabTransport &&
-    (candidate.collab !== 'shared' ||
-      !persistence ||
-      typeof collabTransport.encode !== 'function' ||
-      typeof collabTransport.decode !== 'function')
-  ) {
-    throw new Error(
-      `Editor effect "${key}" has an invalid collaboration transport.`
-    );
   }
 };
 

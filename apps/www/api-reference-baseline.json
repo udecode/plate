@@ -1442,30 +1442,6 @@
       "voidChildren"
     ],
     "platejs/toc": ["BaseTocPlugin", "Heading", "TocDefinition"],
-    "platejs/toc/react": ["TocPlugin"],
-    "platejs/yjs": [
-      "YjsAdmissionStatus",
-      "YjsAwarenessChange",
-      "YjsAwarenessLike",
-      "YjsAwarenessState",
-      "YjsInitialReadiness",
-      "YjsPluginOptions",
-      "YjsRemoteCursor",
-      "YjsRemoteCursorData"
-    ],
-    "platejs/yjs/react": [
-      "useYjsAdmissionStatus",
-      "useYjsRemoteCursor",
-      "useYjsRemoteCursorGeometry",
-      "useYjsRemoteCursorIds",
-      "YjsAdmissionStatus",
-      "YjsAwarenessChange",
-      "YjsAwarenessLike",
-      "YjsAwarenessState",
-      "YjsInitialReadiness",
-      "YjsPluginOptions",
-      "YjsRemoteCursor",
-      "YjsRemoteCursorData"
-    ]
+    "platejs/toc/react": ["TocPlugin"]
   }
 }

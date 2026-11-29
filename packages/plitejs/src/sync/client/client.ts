@@ -173,15 +173,26 @@ export type SyncClient = Readonly<{
 
 type Writer = ReturnType<typeof createWriter>;
 
+export class SyncOpenCancelledError extends Error {
+  constructor() {
+    super('Sync client open was cancelled before activation.');
+    this.name = 'SyncOpenCancelledError';
+  }
+}
+
 export type ClientOptions = Readonly<{
   actor: string;
   clock?: Clock;
   decisions?: SyncClientDecisions;
   delegatedActors?: readonly string[];
   editor: AnyEditor;
+  initialOnline?: () => boolean;
+  isCancelled?: () => boolean;
   locks: SyncLocks;
+  onReady?: () => void;
   reopen?: string;
   room: string;
+  runRestore?: <T>(fn: () => T) => T;
   store: OutboxStore;
   transport: SyncTransport;
 }>;
@@ -303,6 +314,8 @@ const startClient = (
     decisions,
     delegatedActors,
     editor,
+    initialOnline,
+    onReady,
     room,
     store,
     transport,
@@ -1042,7 +1055,12 @@ const startClient = (
   let deciding: Promise<unknown> = Promise.resolve();
 
   try {
-    writer.connect();
+    onReady?.();
+    if (initialOnline?.() === false) {
+      writer.setOffline(true);
+    } else {
+      writer.connect();
+    }
   } catch (error) {
     notice.close();
     detach();
@@ -1126,10 +1144,19 @@ export const openSyncClient = async (
   const held = claimed.map(({ release }) => release);
 
   try {
+    if (options.isCancelled?.()) {
+      throw new SyncOpenCancelledError();
+    }
     const { showDocument } = showsIn(editor);
     const shows = ({ record }: ClaimedOutbox) => {
       try {
-        showDocument(shownValue(record.confirmed.document, record.batches));
+        const value = shownValue(record.confirmed.document, record.batches);
+
+        if (options.runRestore) {
+          options.runRestore(() => showDocument(value));
+        } else {
+          showDocument(value);
+        }
 
         return true;
       } catch {
@@ -1148,6 +1175,9 @@ export const openSyncClient = async (
 
     if (!release) throw new Error('A new outbox found its lock taken.');
     if (!opened) held.push(release);
+    if (options.isCancelled?.()) {
+      throw new SyncOpenCancelledError();
+    }
 
     return startClient(options, {
       adopted,

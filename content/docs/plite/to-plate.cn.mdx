@@ -53,7 +53,7 @@ import { EditorRoot, EditorContent, useCreateEditor } from 'plitejs/react';
 import { EditorRoot, EditorContent, useCreateEditor } from 'platejs/react';
 ```
 
-Plate 以相同的绑定重新导出 Plite 的文档模型。除第 11 节列出的值之外，只需修改导入路径：`plitejs` 改为 `platejs`，`plitejs/<entrypoint>` 改为 `platejs/<entrypoint>`。`editor.read`、`editor.update`、`tx`、`NodeApi` 和其余文档 API 的用法不变。`platejs/diff`、`platejs/hyperscript`、`platejs/pagination`、`platejs/sync/cloudflare`、`platejs/sync/server`、`platejs/testing`、`platejs/yjs` 和 `platejs/yjs/react` 完整重新导出对应的 Plite 入口。
+Plate 以相同的绑定重新导出 Plite 的文档模型。除第 11 节列出的值之外，只需修改导入路径：`plitejs` 改为 `platejs`，`plitejs/<entrypoint>` 改为 `platejs/<entrypoint>`。`editor.read`、`editor.update`、`tx`、`NodeApi` 和其余文档 API 的用法不变。`platejs/diff`、`platejs/hyperscript`、`platejs/pagination`、`platejs/sync/cloudflare`、`platejs/sync/server` 和 `platejs/testing` 完整重新导出对应的 Plite 入口。
 
 `useCreateEditor`、`useEditor()` 和 `useOptionalEditor()` 在 Plite 和 Plate 中使用相同的名称和语义；Plate 版本接受 Plate 插件与选项，并返回 Plate 的 React `Editor`。
 

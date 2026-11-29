@@ -1,0 +1,256 @@
+---
+title: 实时同步
+description: 具备持久离线队列、远程光标和服务端权威房间的实时协作。
+toc: true
+---
+
+<ComponentPreview name="collaboration-demo" />
+
+预览通过本地回环传输将两个独立的编辑器连接到无需凭证的本地同步房间。每个编辑器保持自己的文档状态、本地历史记录和远程光标覆盖层，房间负责按顺序接收编辑并拒绝不匹配的 schema。
+
+<PackageInfo>
+
+## 功能特性
+
+- **服务端权威房间：** `platejs/sync/server` 根据房间 schema 校验每次提交的更改，检查每个连接的授权许可，并按日志顺序排定条目。
+- **持久离线队列：** `platejs/sync` 在浏览器中用 IndexedDB（无头环境中用内存）持久化未发送的本地批次，重连时自动变基，并将无法自动合并的编辑呈现给用户审核。
+- **远程光标：** `platejs/sync/react` 在并发编辑期间持续投影协作者选区，配合复制的 `remote-cursor-overlay` 组件渲染选区高亮、光标和标签。
+- **多根与署名更改：** 一次提交即可原子同步主 `children`、命名 `roots` 以及署名审阅标记和裁定。
+- **规范历史记录：** 本地与远程更新走同一条规范更改路径。历史记录只将本地编辑记入本地撤销栈。
+- **Cloudflare Durable Objects：** `platejs/sync/cloudflare` 提供 `syncRoom`，用于基于 SQLite 和可休眠 WebSocket 的房间。
+
+</PackageInfo>
+
+## 配置步骤
+
+<Steps>
+
+### 安装
+
+```bash
+npm install platejs
+```
+
+构建 React 编辑器时，添加复制的光标覆盖层和离线冲突审核组件：
+
+```bash
+npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review
+```
+
+### 添加同步服务端
+
+每个房间由 `platejs/sync/server` 的 `createSyncServer` 运行权威实例。提供返回 `SyncGrant`（或返回 `null` 拒绝连接）的 `authorize` 回调、与房间插件和 schema 一致的无头 `editor` 工厂，以及 `SyncStorage` 存储适配器。
+
+```ts
+import { createEditor } from "platejs";
+import {
+  createSyncServer,
+  memoryStorage,
+  parseSyncUpgradeProtocol,
+  SYNC_WEBSOCKET_PROTOCOL,
+  webSocketHandler,
+} from "platejs/sync/server";
+
+const syncServer = createSyncServer({
+  authorize: async ({ room, token }) => {
+    const session = await verifySessionToken(token, room);
+    if (!session) return null;
+
+    return {
+      access: session.canEdit ? "edit" : "suggest",
+      actor: session.userId,
+      decide: session.canDecide,
+    };
+  },
+  editor: () =>
+    createEditor({
+      plugins: BaseEditorKit,
+      schema: { id: "workspace-doc", version: 1 },
+    }),
+  storage: memoryStorage(),
+});
+
+const handleSocket = webSocketHandler(syncServer);
+```
+
+浏览器 WebSocket 无法设置自定义请求头，因此 `webSocketTransport` 通过 `Sec-WebSocket-Protocol` 发送 `editor-sync.1` 和认证令牌。升级时使用 `parseSyncUpgradeProtocol(request)` 解析请求头，并在响应中回显 `SYNC_WEBSOCKET_PROTOCOL`，再把连接交给 `handleSocket(socket, { room, token })`。
+
+本地开发和测试可使用 `memoryStorage()`。生产环境的 Node 或 Bun 服务应基于持久化数据库实现 `SyncStorage`，或使用 `platejs/sync/cloudflare` 部署到 Cloudflare Durable Objects。
+
+### 连接 React 编辑器
+
+从复制的 `remote-cursor-overlay` 组件传入 `CollaborationPlugin.create(...)`（或在自定义光标 UI 时使用 `platejs/sync/react` 的 `SyncReactPlugin.create(...)`），并提供传输和房间名。为每位协作者向 `createEditor` 传入 `userId`，`SyncPlugin` 会自动以此作为会话参与者标识。
+
+```tsx
+import { createEditor } from "platejs/react";
+import { webSocketTransport } from "platejs/sync";
+import { CollaborationPlugin } from "@/components/editor/remote-cursor-overlay";
+
+const transport = webSocketTransport({
+  url: `wss://sync.example.com/rooms/${roomId}`,
+  token: () => fetchSyncToken(roomId),
+});
+
+const editor = createEditor({
+  id: `doc-${roomId}`,
+  plugins: [
+    ...EditorKit,
+    CollaborationPlugin.create({
+      room: roomId,
+      transport,
+    }),
+  ],
+  schema: { id: "workspace-doc", version: 1 },
+  userId: currentUser.id,
+});
+```
+
+同一房间内的所有 peer 必须使用相同的编译后 schema 身份（`id` 和 `version`）。Schema 不匹配的 peer 会在加入时进入 `stalled` 状态，不会破坏房间。当 schema 语义变化时，提升 `version` 并运行显式文档迁移。
+
+默认情况下，`persistence` 在浏览器中使用 `'indexeddb'`，在无头运行时中使用 `'memory'`。临时演示或测试可传入 `persistence: 'memory'`。
+
+### 门控初始加载并渲染保留冲突
+
+使用 `useSyncStatus(editor)` 订阅连接与发送队列状态。在初始连接打开期间保持编辑区只读，等待房间状态就绪。渲染 `@/components/editor/sync-review` 中的 `SyncReview`，让用户应用、复制或丢弃无法自动变基的离线编辑。
+
+```tsx
+import { EditorRoot } from "platejs/react";
+import { useSyncStatus } from "platejs/sync/react";
+import { Editor, EditorContainer } from "@/components/editor/editor";
+import { SyncReview } from "@/components/editor/sync-review";
+
+function CollaborativeEditor({ editor }: { editor: AppEditor }) {
+  const status = useSyncStatus(editor);
+
+  return (
+    <EditorRoot editor={editor}>
+      <SyncReview editor={editor} />
+      <EditorContainer>
+        <Editor
+          aria-busy={status.connection === "connecting"}
+          readOnly={status.connection === "connecting"}
+        />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+### 控制离线模式与冲突处理
+
+通过 `editor.api.sync` 切换在线状态，或以编程方式处理保留的冲突条目：
+
+```tsx
+// 切换为离线以在本地排队编辑，随后重新连接
+editor.api.sync.setOnline(false);
+editor.api.sync.setOnline(true);
+
+// 检查或处理保留的离线冲突条目
+const kept = editor.api.sync.kept();
+for (const item of kept) {
+  await editor.api.sync.decide(item.id, "apply");
+}
+```
+
+</Steps>
+
+## Cloudflare Durable Objects
+
+`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。
+
+```ts
+import { createEditor } from "platejs";
+import { syncRoom } from "platejs/sync/cloudflare";
+
+export const DocumentRoom = syncRoom({
+  authorize: async ({ room, token }) => {
+    const session = await verifySessionToken(token, room);
+    if (!session) return null;
+
+    return {
+      access: session.canEdit ? "edit" : "suggest",
+      actor: session.userId,
+      decide: session.canDecide,
+    };
+  },
+  editor: () =>
+    createEditor({
+      plugins: BaseEditorKit,
+      schema: { id: "workspace-doc", version: 1 },
+    }),
+});
+```
+
+## 自定义光标 UI
+
+`CollaborationPlugin` 为 `SyncReactPlugin` 包装了选区高亮样式和 `afterEditable` 的 `RemoteCursorOverlay`。修改复制的 `remote-cursor-overlay.tsx` 即可定制颜色、透明度和标签。
+
+如需直接基于 `platejs/sync/react` 构建自定义光标 UI：
+
+- `SyncReactPlugin.create(options)` 将 `SyncPlugin` 与 `remoteCursorDecoration` 组合。
+- `useSyncRemoteCursorIds(editor?)` 订阅排序后的活跃远程 peer ID 列表。
+- `useSyncRemoteCursor(peer, editor?)` 订阅单个 peer 投影后的 `{ actor, peer, selection }`。
+- `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` 测量 `editableRef` 内光标和选区的 DOM 几何位置。当光标滚出 `clipRect` 时，`visible` 为 `null`，与 [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks) 一致。
+- `editor.api.sync.remoteCursors()` 和 `editor.api.sync.subscribeRemoteCursors(listener)` 提供无头快照与失效订阅回调。
+
+## API 参考
+
+### `SyncPlugin` 与 `SyncReactPlugin`
+
+无头编辑器从 `platejs/sync` 导入 `SyncPlugin`，React 编辑器从 `platejs/sync/react` 导入 `SyncReactPlugin`。
+
+| 选项              | 类型                        | 说明                                                                                |
+| ----------------- | --------------------------- | ----------------------------------------------------------------------------------- |
+| `room`            | `string`                    | 与同步服务端共享的房间标识符。                                                      |
+| `transport`       | `SyncTransport`             | 连接编辑器与服务端的传输（`webSocketTransport` 或 `loopbackTransport`）。           |
+| `persistence`     | `'indexeddb' \| 'memory'`   | 发送队列持久化模式。浏览器默认 `'indexeddb'`，其余环境默认 `'memory'`。             |
+| `delegatedActors` | `readonly string[]`         | 可选的受托参与者 ID 列表，需符合服务端授权许可。                                    |
+
+### `editor.api.sync`
+
+| 方法                               | 说明                                                             |
+| ---------------------------------- | ---------------------------------------------------------------- |
+| `status()`                         | 返回 `{ connection, saveFailed, unsent, version }`。             |
+| `subscribeStatus(listener)`        | 订阅状态快照变更，返回取消订阅函数。                             |
+| `setOnline(online)`                | 将同步客户端切换为离线（`false`）或在线（`true`）。              |
+| `kept()`                           | 返回等待用户审核的保留冲突条目（`SyncKeptItem[]`）。             |
+| `subscribeKept(listener)`          | 订阅保留冲突列表变更。                                           |
+| `decide(id, action)`               | 以 `'apply'` 或 `'discard'` 处理一条保留冲突。                   |
+| `remoteCursor(peer)`               | 返回指定 `peer` 投影后的 `SyncRemoteCursor`，不存在时返回 `null`。 |
+| `remoteCursors()`                  | 返回投影到当前文档上的全部活跃远程光标。                         |
+| `subscribeRemoteCursors(listener)` | 订阅远程光标更新，返回取消订阅函数。                             |
+
+### React hooks (`platejs/sync/react`)
+
+| Hook                                                          | 返回值                      |
+| ------------------------------------------------------------- | --------------------------- |
+| `useSyncStatus(editor?)`                                      | `SyncStatus`                |
+| `useSyncKept(editor?)`                                        | `readonly SyncKeptItem[]`   |
+| `useSyncRemoteCursorIds(editor?)`                             | `readonly string[]`         |
+| `useSyncRemoteCursor(peer, editor?)`                          | `SyncRemoteCursor \| null`  |
+| `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` | `RangeGeometry \| null`     |
+
+## 所有权
+
+| 关注点                           | 所有者                                             |
+| -------------------------------- | -------------------------------------------------- |
+| WebSocket 托管、认证令牌与路由   | 应用                                               |
+| 权威校验、排序与授权许可         | `platejs/sync/server` 或 `platejs/sync/cloudflare` |
+| 客户端发送队列、变基与光标投影   | `platejs/sync`                                     |
+| 远程选区装饰与 React hooks       | `platejs/sync/react`                               |
+| 光标、标签与冲突审核 UI          | 复制的 `remote-cursor-overlay` 与 `sync-review`    |
+| 选区、编辑与本地撤销/重做        | `platejs` 与 `platejs/history`                     |
+
+## 排错
+
+- 确认所有 peer 与服务端 `editor` 工厂使用完全一致的 `schema: { id, version }` 和插件。
+- 确认 WebSocket 升级处理器使用 `parseSyncUpgradeProtocol` 校验 `Sec-WebSocket-Protocol` 并回显 `editor-sync.1`。
+- 为每位协作者向 `createEditor` 传入唯一的 `userId`，确保远程光标和署名更改归属准确。
+- 渲染 `SyncReview`（或读取 `useSyncKept`），避免无法自动变基的离线冲突被静默忽略。
+
+## 相关资源
+
+- [协作演示](/docs/examples/collaboration-example)
+- [署名更改](/docs/authored-changes)
+- [History](/docs/history)
+- [Editor](/docs/editor)

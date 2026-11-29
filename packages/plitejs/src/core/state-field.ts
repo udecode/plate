@@ -134,32 +134,15 @@ export const defineStateField = <
     key: `state:${normalizedDescriptor.key}`,
   };
   let field!: EditorStateField<TValue, TEncoded>;
-  const effect =
-    normalizedDescriptor.collab === 'shared'
-      ? defineEffect<StateFieldTransition<TValue>>({
-          ...effectOptions,
-          persist: getDefined(transitionCodec),
-          collab: 'shared',
-          collabReplay: 'latest',
-          collabSnapshot: (state) => {
-            const value = state.getField(field);
-
-            return { previousValue: value, value };
-          },
-          invert: ({ previousValue, value }) => ({
-            previousValue: value,
-            value: previousValue,
-          }),
-        })
-      : defineEffect<StateFieldTransition<TValue>>({
-          ...effectOptions,
-          ...(transitionCodec ? { persist: transitionCodec } : {}),
-          collab: 'local',
-          invert: ({ previousValue, value }) => ({
-            previousValue: value,
-            value: previousValue,
-          }),
-        });
+  const effect = defineEffect<StateFieldTransition<TValue>>({
+    ...effectOptions,
+    ...(transitionCodec ? { persist: transitionCodec } : {}),
+    collab: 'local',
+    invert: ({ previousValue, value }) => ({
+      previousValue: value,
+      value: previousValue,
+    }),
+  });
   const definition = {
     ...normalizedDescriptor,
     deserialize(value) {

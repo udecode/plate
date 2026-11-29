@@ -39,6 +39,21 @@ export const defineEditorUser = (editor: Editor, userId: string) => {
 
 const warnedEditors = new WeakSet<object>();
 
+export const peekEditorAuthor = (editor: RuntimeAnyEditor): string => {
+  const viewAuthor = getViewAuthor(editor);
+
+  if (viewAuthor !== undefined) return viewAuthor;
+
+  const owner = getInternalEditorRuntimeOwner(editor);
+  const userId = editorUsers.get(owner);
+
+  if (userId === undefined) {
+    throw new Error('This editor has no user. Create it with createEditor.');
+  }
+
+  return userId;
+};
+
 export const readEditorAuthor = (editor: RuntimeAnyEditor): string => {
   const viewAuthor = getViewAuthor(editor);
 
@@ -51,10 +66,7 @@ export const readEditorAuthor = (editor: RuntimeAnyEditor): string => {
     throw new Error('This editor has no user. Create it with createEditor.');
   }
   if (userId !== LOCAL_USER_ID) return userId;
-  if (
-    !warnedEditors.has(owner) &&
-    (getInstalledPlugin(editor, 'sync') || getInstalledPlugin(editor, 'yjs'))
-  ) {
+  if (!warnedEditors.has(owner) && getInstalledPlugin(editor, 'sync')) {
     warnedEditors.add(owner);
     editor
       .plugin(DebugPlugin)

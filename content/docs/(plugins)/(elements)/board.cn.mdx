@@ -457,7 +457,7 @@ const boardMessages: BoardMessages = {
 
 ## 用代码插入图形
 
-每个白板命令都在 `editor.update` 内运行，不需要选区，因此同一 Yjs 文档上的 Node 代理与工具栏使用相同的调用。插入白板返回白板的 key；插入图形时指定所属白板，并返回新图形的 id。图形 id 在整个文档中唯一，所以后续命令只用 id 指定图形。
+每个白板命令都在 `editor.update` 内运行，不需要选区，因此连接到同一同步房间的 Node 代理与工具栏使用相同的调用。插入白板返回白板的 key；插入图形时指定所属白板，并返回新图形的 id。图形 id 在整个文档中唯一，所以后续命令只用 id 指定图形。
 
 ```ts
 import {
@@ -602,11 +602,11 @@ const value = {
 
 ## 协作
 
-每个图形都是文档中的块，因此 `SyncPlugin`（`platejs/sync`）和 `YjsPlugin`（`platejs/yjs`）无需额外配置即可同步白板。两人修改同一图形的不同属性时，例如一人移动、一人改色，两项修改都会保留。拖动在松开时作为一次变更发给协作者。
+每个图形都是文档中的块，因此 `SyncPlugin`（`platejs/sync`）无需额外配置即可同步白板。两人修改同一图形的不同属性时，例如一人移动、一人改色，两项修改都会保留。拖动在松开时作为一次变更发给协作者。
 
-### 在已有 Yjs 房间的应用中添加白板
+### 在已有同步房间的应用中添加白板
 
-添加白板会增加元素类型，因此会改变应用的 schema identity。Yjs 房间保留其创建时的 schema identity，所以带白板的编辑器会拒绝加入在此之前写入的房间。它会报 `Yjs schema mismatch` 错误；如果应用没有声明 `schema`，则报 `Yjs derived schema mismatch`。把每个房间的文档迁移到新房间：
+添加白板会增加元素类型，因此会改变应用的 schema identity。同步房间保留其创建时的 schema identity，所以带白板的编辑器尝试加入在此之前写入的房间时会进入 `stalled` 状态。把每个房间的文档迁移到新房间：
 
 <Steps>
 
@@ -650,32 +650,35 @@ const current = migrateDocument(
 ).output;
 ```
 
-### 为新房间写入初始内容
+### 启动新房间
 
-用迁移后的文档创建新房间的编辑器。只把 `seed: true` 交给一个编辑器，即应用选定来填充这个新空房间的那个。
+使用迁移后的文档、新插件和 `EditorSchema` 配置新同步房间的服务端 `editor` 工厂，然后用 `SyncReactPlugin` 连接各协作者：
 
 ```tsx
 import { createEditor } from 'platejs/react';
-import { YjsPlugin } from 'platejs/yjs/react';
+import { webSocketTransport } from 'platejs/sync';
+import { SyncReactPlugin } from 'platejs/sync/react';
 
 const editor = createEditor({
   initialValue: current,
   plugins: [
     ...EditorPlugins,
-    YjsPlugin.create({
-      doc: newRoomDocument,
-      initialReady: true,
-      rootName: newRoomId,
-      seed: true,
+    SyncReactPlugin.create({
+      room: newRoomId,
+      transport: webSocketTransport({
+        token: () => fetchSyncToken(newRoomId),
+        url: `wss://sync.example.com/rooms/${newRoomId}`,
+      }),
     }),
   ],
   schema: EditorSchema,
+  userId: currentUser.id,
 });
 ```
 
 </Steps>
 
-其他协作者使用新插件和新 schema 加入新房间，且不传 `seed`。参见 [Yjs](/cn/docs/yjs) 和[文档迁移](/cn/docs/editor#文档迁移)。
+其他协作者使用新插件和新 schema 加入新房间。参见[实时同步](/cn/docs/sync)和[文档迁移](/cn/docs/editor#文档迁移)。
 
 ## 限制
 

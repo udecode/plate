@@ -457,7 +457,7 @@ const boardMessages: BoardMessages = {
 
 ## Insert shapes from code
 
-Every board command runs inside `editor.update` with no selection, so a Node agent on the same Yjs document uses the same calls as the toolbar. A board insert returns the board's key, and a shape insert names its board and returns the new shape's id. Shape ids are unique in the whole document, so later commands name a shape by its id alone.
+Every board command runs inside `editor.update` with no selection, so a Node agent connected to the same sync room uses the same calls as the toolbar. A board insert returns the board's key, and a shape insert names its board and returns the new shape's id. Shape ids are unique in the whole document, so later commands name a shape by its id alone.
 
 ```ts
 import {
@@ -602,11 +602,11 @@ The camera, the tool, the tool lock, the next style, the selection handles and a
 
 ## Collaboration
 
-Each shape is a block of the document, so `SyncPlugin` (`platejs/sync`) and `YjsPlugin` (`platejs/yjs`) sync boards with no extra setup. When two people change different properties of one shape, such as a move and a recolor, both changes stay. A drag reaches teammates as one change when it is dropped.
+Each shape is a block of the document, so `SyncPlugin` (`platejs/sync`) syncs boards with no extra setup. When two people change different properties of one shape, such as a move and a recolor, both changes stay. A drag reaches teammates as one change when it is dropped.
 
-### Add the board to an app with Yjs rooms
+### Add the board to an app with sync rooms
 
-Adding the board adds element types, so it changes the app's schema identity. A Yjs room keeps the schema identity it was created with, so an editor with the board refuses to join a room written before it. It throws a `Yjs schema mismatch` error, or `Yjs derived schema mismatch` when the app declares no `schema`. Move each room's document to a new room:
+Adding the board adds element types, so it changes the app's schema identity. A sync room keeps the schema identity it was created with, so an editor with the board stalls when trying to join a room written before it. Move each room's document to a new room:
 
 <Steps>
 
@@ -650,32 +650,35 @@ const current = migrateDocument(
 ).output;
 ```
 
-### Seed a new room
+### Start the new room
 
-Create the new room's editor from the migrated document. Give `seed: true` to one editor only, the one your app picked to fill the new empty room.
+Configure the new sync room's server `editor` factory with the migrated document, new plugins, and `EditorSchema`, then connect peers with `SyncReactPlugin`:
 
 ```tsx
 import { createEditor } from 'platejs/react';
-import { YjsPlugin } from 'platejs/yjs/react';
+import { webSocketTransport } from 'platejs/sync';
+import { SyncReactPlugin } from 'platejs/sync/react';
 
 const editor = createEditor({
   initialValue: current,
   plugins: [
     ...EditorPlugins,
-    YjsPlugin.create({
-      doc: newRoomDocument,
-      initialReady: true,
-      rootName: newRoomId,
-      seed: true,
+    SyncReactPlugin.create({
+      room: newRoomId,
+      transport: webSocketTransport({
+        token: () => fetchSyncToken(newRoomId),
+        url: `wss://sync.example.com/rooms/${newRoomId}`,
+      }),
     }),
   ],
   schema: EditorSchema,
+  userId: currentUser.id,
 });
 ```
 
 </Steps>
 
-Every other peer joins the new room with the new plugins and schema, and without `seed`. See [Yjs](/docs/yjs) and [document migrations](/docs/editor#document-migrations).
+Every peer joins the new room with the new plugins and schema. See [Sync](/docs/sync) and [document migrations](/docs/editor#document-migrations).
 
 ## Limits
 

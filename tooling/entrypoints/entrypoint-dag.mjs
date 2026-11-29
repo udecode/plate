@@ -483,12 +483,6 @@ export const entrypointDags = {
           peerDependencies: ['react', 'tabbable'],
         })
       ),
-      yjs: headless(directory('yjs', [], ['plitejs/yjs'])),
-      'yjs/react': client(
-        directory('yjs/react', ['core', 'react-core'], ['plitejs/yjs/react'], {
-          peerDependencies: ['react'],
-        })
-      ),
     },
     fallbackEntrypoint: 'core',
     packageRoot: 'packages/platejs',
@@ -538,8 +532,6 @@ export const entrypointDags = {
         'tabbable',
         'tabbable/react',
         'testing',
-        'yjs',
-        'yjs/react',
       ]),
     },
   },
@@ -597,16 +589,6 @@ export const entrypointDags = {
       testing: headless(
         directory('testing', ['root', 'hyperscript', 'authored'])
       ),
-      yjs: headless(
-        directory('yjs', ['root'], [], {
-          peerDependencies: ['diff-match-patch-ts', 'yjs'],
-        })
-      ),
-      'yjs/react': client(
-        directory('yjs/react', ['root', 'react', 'yjs'], [], {
-          peerDependencies: ['react'],
-        })
-      ),
     },
     packageRoot: 'packages/plitejs',
     sourceMarker: '/packages/plitejs/src/',
@@ -627,7 +609,6 @@ export const entrypointDags = {
         'sync/react',
       ],
       testing: ['hyperscript', 'testing'],
-      yjs: ['yjs', 'yjs/react'],
     },
   },
   '@platejs/test': {

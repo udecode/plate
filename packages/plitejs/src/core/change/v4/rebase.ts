@@ -383,6 +383,27 @@ const transformDeleteTextWithDeletedInline = (
   return null;
 };
 
+const isOnlyAuthoredSplitEndAdd = (
+  step: Extract<V4Step, { op: 'set_props' }>
+): boolean => {
+  if (step.set || step.unset || step.remove || !step.add) return false;
+  const addKeys = Object.keys(step.add);
+
+  if (addKeys.length !== 1 || addKeys[0] !== 'authored') return false;
+  const added = step.add.authored;
+
+  return (
+    Array.isArray(added) &&
+    added.length > 0 &&
+    added.every(
+      (entry) =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        (entry as Record<string, unknown>).kind === 'end'
+    )
+  );
+};
+
 const transformSplitWithOther = (
   split: Extract<V4Step, { op: 'split_node' }>,
   other: V4Step,
@@ -540,6 +561,34 @@ const transformSplitWithOther = (
   }
 
   if (other.op === 'set_props' && other.id === split.id) {
+    if (isOnlyAuthoredSplitEndAdd(other)) {
+      const addedEnd = other.add?.authored ?? [];
+      const existingAuthored = Array.isArray(
+        (splitInfo.node as Record<string, unknown>).authored
+      )
+        ? ((splitInfo.node as Record<string, unknown>)
+            .authored as readonly unknown[])
+        : [];
+      const newlyAdded = addedEnd.filter(
+        (entry) =>
+          !existingAuthored.some((existing) => jsonEqual(existing, entry))
+      );
+      const splitPrime: V4Step[] = [split];
+
+      if (newlyAdded.length > 0) {
+        splitPrime.push({
+          id: split.id,
+          op: 'set_props',
+          remove: { authored: cloneJson(newlyAdded) },
+        });
+      }
+      if (split.props && 'authored' in split.props) {
+        splitPrime.push({ ...other, id: split.newId });
+      }
+
+      return wrapResult(splitPrime, [{ ...other, id: split.newId }]);
+    }
+
     const delta = propDeltaFromStep(other);
     const forNewId = stripFixedPropsFromDelta(delta, split.props);
     const otherSteps: V4Step[] = [other];
@@ -940,6 +989,24 @@ const transformJoinWithOther = (
 
   if (other.op === 'set_props') {
     if (other.id === join.source) {
+      if (isOnlyAuthoredSplitEndAdd(other)) {
+        const retargeted: V4Step = { ...other, id: join.target };
+
+        return joinIsA
+          ? {
+              aPrime: [join, retargeted],
+              bOutcome: 'applied',
+              bPrime: [retargeted],
+              ok: true,
+            }
+          : {
+              aPrime: [retargeted],
+              bOutcome: 'applied',
+              bPrime: [join, retargeted],
+              ok: true,
+            };
+      }
+
       return { ok: false, reason: 'target-deleted' };
     }
 

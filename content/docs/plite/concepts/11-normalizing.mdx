@@ -24,7 +24,7 @@ These constraints are the base document contract, not app preferences.
 Construction and contextual slice fitting produce this shape directly.
 Imported `DocumentChange` values are validated against the compiled schema
 instead of being accepted and repaired later. Changing a schema's content
-grammar changes its compiled identity, so persisted envelopes and Yjs rooms
+grammar changes its compiled identity, so persisted envelopes and sync rooms
 reject mismatched identities until migrated; see
 [Schema identity and persistence](19-schema#schema-identity-and-persistence).
 

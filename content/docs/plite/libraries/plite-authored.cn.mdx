@@ -154,7 +154,7 @@ if (card) {
 
 把 `editor.read.value()` 作为一个文档保存，包括节点的 review mark 和文档 record。安装 authored 的 editor 在加载时验证 mark 和 record。
 
-每个 peer 安装 `plitejs/yjs` 的 `yjs`，通过普通 Yjs binding 同步带 mark 的内容和文档 record。
+每个 peer 安装 `plitejs/sync` 的 `sync`，并在同步服务端的 `editor` 工厂中安装 `authored`，以同步带 mark 的内容、文档 record 以及按连接授予的审阅权限。
 
 ## Format helper
 

@@ -3899,11 +3899,11 @@ export const resolveV4HistoryDocumentChange = (
 ): Readonly<{ a: DocumentChange; b: DocumentChange }> | null => {
   if (hasHistoryRootLifecycleConflict(edit, step)) return null;
 
-  const isExternalYjs =
+  const hasExternalStepOrder =
     isExternalRootChangeOrigin(edit) ||
     hasInternalDocumentChangeStepFirstAt(edit);
 
-  if (isExternalYjs) {
+  if (hasExternalStepOrder) {
     const attachedStepFast = getV4Steps(step);
 
     if (
@@ -3950,7 +3950,10 @@ export const resolveV4HistoryDocumentChange = (
     return null;
   }
 
-  if (isExternalYjs && !editDocSteps.every((s) => s.op === 'format_text')) {
+  if (
+    hasExternalStepOrder &&
+    !editDocSteps.every((s) => s.op === 'format_text')
+  ) {
     return null;
   }
 

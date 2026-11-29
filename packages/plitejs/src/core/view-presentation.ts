@@ -56,13 +56,7 @@ export const isProposeOnlyEditor = (editor: object): boolean =>
   PROPOSE_ONLY_EDITORS.has(editor);
 
 export const PRIVILEGED_PROPOSE_ONLY_TAGS: ReadonlySet<EditorUpdateTag> =
-  new Set([
-    'collaboration',
-    'historic',
-    'history-restore',
-    'remote-yjs-import',
-    'skip-collab',
-  ]);
+  new Set(['collaboration', 'historic', 'history-restore', 'skip-collab']);
 
 export const HISTORY_PROPOSE_ONLY_TAGS: ReadonlySet<EditorUpdateTag> = new Set([
   'history-isolate',

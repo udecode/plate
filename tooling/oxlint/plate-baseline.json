@@ -265,9 +265,6 @@
       "export const jsxt = jsx;",
       "export type TestEditor = TestEditorFixture;"
     ],
-    "packages/plitejs/src/yjs/core/awareness-relative-selection.ts": [
-      "export const isYjsAwarenessSelectionValue = isYjsAwarenessSelection;"
-    ],
     "packages/test/src/react/createPlateTestEditor.ts": [
       "export type EditorTestRenderResult = RenderResult;"
     ]

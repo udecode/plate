@@ -520,8 +520,8 @@ function changes its accepted values):
   Plite's `createEditor({ initialValue })` takes a bare document or child array,
   not an envelope. For a named lineage, bump `version` and migrate persisted
   envelopes to the new lineage before loading them.
-- **Yjs rooms:** `plitejs/yjs` writes the schema identity into room metadata
-  and refuses to join, import, or reconfigure against a room whose stored
+- **Sync rooms:** `plitejs/sync` checks the schema identity against the room's
+  stored identity and stalls join or throws on local reconfiguration when the
   identity differs from the editor's compiled identity. Changing schema
   semantics requires migrating the room or starting a new room lineage.
 - **History:** `plitejs/history` embeds schema identity in `History.toJSON(editor)`

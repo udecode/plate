@@ -102,12 +102,6 @@
     },
     {
       "path": "./table-react.json"
-    },
-    {
-      "path": "./yjs.json"
-    },
-    {
-      "path": "./yjs-react.json"
     }
   ]
 }

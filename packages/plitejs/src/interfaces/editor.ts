@@ -42,7 +42,6 @@ import {
   getCurrentSelection,
   getCurrentSelectionRoot,
   getEditorUpdateRoot,
-  getCollabEffects as getEditorCollabEffects,
   isInTransaction,
   replaceSnapshot,
   withEditorUpdateRoot,
@@ -700,39 +699,6 @@ export type EditorStateField<
     serialize: (value: TValue) => SerializedEditorValue<TEncoded>;
   };
 
-/** Yjs-agnostic helpers supplied by a collaboration adapter while encoding. */
-export type EditorEffectCollabEncodeContext = Readonly<{
-  point: (point: Point) => unknown;
-  range: (range: Range) => unknown;
-}>;
-
-/** Yjs-agnostic helpers supplied by a collaboration adapter while decoding. */
-export type EditorEffectCollabDecodeContext = Readonly<{
-  point: (value: unknown) => Point | null;
-  range: (value: unknown) => Range | null;
-}>;
-
-/**
- * Maps a persisted effect payload through collaboration-relative positions.
- * Returning `undefined` while decoding drops an effect whose target vanished.
- */
-export type EditorEffectCollabTransport<TValue = unknown> = Readonly<{
-  decode: (
-    value: unknown,
-    context: EditorEffectCollabDecodeContext
-  ) => TValue | undefined;
-  encode: (value: TValue, context: EditorEffectCollabEncodeContext) => unknown;
-}>;
-
-/**
- * Persistence semantics for a shared collaboration effect.
- *
- * `latest` is reserved for absolute, idempotent restore values. `live` effects
- * are delivered exactly once to causally registered active peers and are
- * intentionally absent from late-join checkpoints.
- */
-export type EditorEffectCollabReplay = 'latest' | 'live';
-
 type EditorEffectHistoryReplay<TValue> = (
   editor: Editor,
   value: TValue,
@@ -764,48 +730,6 @@ type EditorEffectHistoryOf<
   THistory extends EditorEffectHistoryKind,
 > = THistory extends 'session' ? EditorEffectSessionHistory<TValue> : THistory;
 
-type EditorEffectLocalType<
-  TValue,
-  TEncoded extends EditorJsonValue,
-  THistory extends EditorEffectHistoryKind,
-> = EditorEffectTypeBase<TValue, TEncoded> &
-  Readonly<{
-    collab: 'local';
-    collabReplay: 'live';
-    collabSnapshot?: never;
-    collabTransport?: never;
-    history: EditorEffectHistoryOf<TValue, THistory>;
-  }>;
-
-type EditorEffectSharedLiveType<
-  TValue,
-  TEncoded extends EditorJsonValue,
-  THistory extends StateFieldHistoryPolicy,
-> = EditorEffectTypeBase<TValue, TEncoded> &
-  Readonly<{
-    persist: EditorValuePersistence<TValue, TEncoded>;
-    collab: 'shared';
-    collabReplay: 'live';
-    collabSnapshot?: never;
-    collabTransport?: EditorEffectCollabTransport<TValue>;
-    history: THistory;
-  }>;
-
-type EditorEffectSharedLatestType<
-  TValue,
-  TEncoded extends EditorJsonValue,
-  THistory extends StateFieldHistoryPolicy,
-> = EditorEffectTypeBase<TValue, TEncoded> &
-  Readonly<{
-    persist: EditorValuePersistence<TValue, TEncoded>;
-    collab: 'shared';
-    collabReplay: 'latest';
-    /** Pure capture of the current absolute value for late-join checkpoints. */
-    collabSnapshot: (state: EditorStateView<Value, any>) => TValue | undefined;
-    collabTransport?: EditorEffectCollabTransport<TValue>;
-    history: THistory;
-  }>;
-
 /**
  * `THistory` says how History treats the effect: `session` effects record
  * through `editor.api.history.record`, and the others emit through
@@ -815,21 +739,11 @@ export type EditorEffectType<
   TValue = any,
   TEncoded extends EditorJsonValue = EditorJsonValue,
   THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind,
-> =
-  | EditorEffectLocalType<TValue, TEncoded, THistory>
-  | ([Exclude<THistory, 'session'>] extends [never]
-      ? never
-      :
-          | EditorEffectSharedLatestType<
-              TValue,
-              TEncoded,
-              Exclude<THistory, 'session'>
-            >
-          | EditorEffectSharedLiveType<
-              TValue,
-              TEncoded,
-              Exclude<THistory, 'session'>
-            >);
+> = EditorEffectTypeBase<TValue, TEncoded> &
+  Readonly<{
+    collab: 'local';
+    history: EditorEffectHistoryOf<TValue, THistory>;
+  }>;
 
 export type EditorEffect<
   TValue = any,
@@ -3293,19 +3207,6 @@ export type EditorLifecycleError<TEditor = Editor> =
        */
       phase: 'commit' | 'selection-export';
       source: 'render-element';
-    }>
-  | Readonly<{
-      cause: Error;
-      editor: TEditor;
-      /** This peer's copy of the root, which the merge replaced. */
-      lost: readonly Descendant[];
-      /**
-       * `merge` when a teammate's concurrent write of a root replaced this
-       * peer's copy, such as when both restored one deleted board apart.
-       */
-      phase: 'merge';
-      root: NamedRootKey;
-      source: 'yjs';
     }>;
 
 export type EditorLifecycleErrorSink<TEditor = Editor> = (
@@ -4708,16 +4609,6 @@ export interface EditorStaticApi {
   ) => EditorCommit<V> | null;
 
   /**
-   * Return effects that are marked for collaboration.
-   */
-  getCollabEffects: <V extends Value>(
-    editor: AnyEditor<V>,
-    commit: EditorCommit<V>
-  ) => ReadonlyArray<
-    EditorEffect<any, EditorJsonValue, StateFieldHistoryPolicy>
-  >;
-
-  /**
    * Get the plugin registry for an editor.
    */
   getPluginRegistry: (editor: AnyEditor) => PluginRegistry;
@@ -5314,10 +5205,6 @@ const editorInternalApi: EditorInternalApiTable = {
     return getEditorRuntime<V>(editor).getLastCommit();
   },
 
-  getCollabEffects(editor, commit) {
-    return getEditorCollabEffects(editor, commit);
-  },
-
   getPluginRegistry(editor) {
     return getInternalPluginRegistry(editor);
   },
@@ -5687,7 +5574,6 @@ const {
   getFragment,
   getChildren,
   getLastCommit,
-  getCollabEffects,
   getPluginRegistry,
   getSnapshot,
   getPathByNodeKey,
@@ -5771,7 +5657,6 @@ export {
   first,
   fragment,
   getChildren,
-  getCollabEffects,
   getPluginRegistry,
   getFragment,
   getLastCommit,

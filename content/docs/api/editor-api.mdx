@@ -477,9 +477,9 @@ instead. Call the returned function to unsubscribe.
 
 Install Plate plugins when the editor is created. This preserves their
 inferred `read`, `update`, and `api` groups. `editor.install`, plugin slots and
-`tx.plugins.reconfigure` take only runtime plugins, such as the one `yjs(...)`
-returns, and never install a Plate plugin. To switch a Plate plugin's behavior after
-creation, set its store with `editor.plugin(MyPlugin).store.set({ ... })`.
+`tx.plugins.reconfigure` take only runtime plugins, never a Plate plugin. To
+switch a Plate plugin's behavior after creation, set its store with
+`editor.plugin(MyPlugin).store.set({ ... })`.
 
 ```javascript
 const editor = createEditor({ plugins: [myPlugin] as const });

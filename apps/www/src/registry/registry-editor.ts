@@ -708,7 +708,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/collaboration' }],
+      docs: [{ route: '/docs/sync' }],
       examples: ['collaboration-demo'],
     },
     name: 'remote-cursor-overlay',
@@ -726,7 +726,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/collaboration' }],
+      docs: [{ route: '/docs/sync' }],
       examples: ['collaboration-demo'],
     },
     name: 'sync-review',

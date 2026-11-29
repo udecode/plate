@@ -115,7 +115,7 @@
     "[Linting](/docs/lint)",
     "[Tabbable](/docs/tabbable)",
     "[Toolbar](/docs/toolbar)",
-    "[Yjs](/docs/yjs)",
+    "[Sync](/docs/sync)",
     "[Multi Select](/docs/multi-select)",
     "[DOCX](/docs/docx)",
     "---Components---",
@@ -639,7 +639,7 @@
               "titleCn": "Turn Into Toolbar Button"
             },
             {
-              "description": "A cursor overlay to display multiplayer cursors in the yjs plugin.",
+              "description": "A cursor overlay to display multiplayer cursors for collaborative sync.",
               "href": "/docs/components/remote-cursor-overlay",
               "title": "Remote Cursor Overlay",
               "titleCn": "Remote Cursor Overlay"
@@ -1983,9 +1983,9 @@
                 },
                 {
                   "description": "Collaborate with others in a single document.",
-                  "href": "/docs/yjs",
-                  "title": "Yjs",
-                  "titleCn": "Yjs"
+                  "href": "/docs/sync",
+                  "title": "Sync",
+                  "titleCn": "实时同步"
                 },
                 {
                   "description": "A rich multi-select editor.",
@@ -2613,10 +2613,10 @@
         "title": "Toolbar",
         "titleCn": "Toolbar"
       },
-      "/docs/yjs": {
+      "/docs/sync": {
         "description": "Collaborate with others in a single document.",
-        "title": "Yjs",
-        "titleCn": "Yjs"
+        "title": "Sync",
+        "titleCn": "实时同步"
       },
       "/docs/multi-select": {
         "description": "A rich multi-select editor.",
@@ -2819,7 +2819,7 @@
         "titleCn": "Turn Into Toolbar Button"
       },
       "/docs/components/remote-cursor-overlay": {
-        "description": "A cursor overlay to display multiplayer cursors in the yjs plugin.",
+        "description": "A cursor overlay to display multiplayer cursors for collaborative sync.",
         "title": "Remote Cursor Overlay",
         "titleCn": "Remote Cursor Overlay"
       },

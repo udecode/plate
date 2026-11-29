@@ -164,8 +164,6 @@
       "platejs/upload/react": [
         "../../packages/platejs/src/react/features/upload/index.ts"
       ],
-      "platejs/yjs": ["../../packages/platejs/src/yjs/index.tsx"],
-      "platejs/yjs/react": ["../../packages/platejs/src/yjs/react/index.tsx"],
       "plitejs": ["../../packages/plitejs/src/index.ts"],
       "plitejs/authored": ["../../packages/plitejs/src/authored/index.ts"],
       "plitejs/compiler": ["../../packages/plitejs/src/compiler/index.ts"],
@@ -193,8 +191,6 @@
         "../../packages/plitejs/src/sync/server/index.ts"
       ],
       "plitejs/testing": ["../../packages/plitejs/src/testing/index.ts"],
-      "plitejs/yjs": ["../../packages/plitejs/src/yjs/index.ts"],
-      "plitejs/yjs/react": ["../../packages/plitejs/src/yjs/react/index.ts"],
       "@platejs/test": ["../../packages/test/src/index.ts"],
       "registry": ["./public/r/registry.json"],
       "registry-shadcn": ["./registry-shadcn.json"]

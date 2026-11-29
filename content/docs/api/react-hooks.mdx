@@ -24,7 +24,7 @@ names or of an entry in the optional dependency list creates a replacement
 editor from that render's options; other option changes keep the current
 editor. A missing, empty or `'local'` `userId` all name the local user. Mount
 the component that calls `useCreateEditor` only after the session that supplies
-`userId` loads. Plugins take outside resources, such as a Yjs document, when
+`userId` loads. Plugins take outside resources, such as a sync room connection, when
 React commits the component, and give them back when it unmounts or the editor
 is replaced.
 
@@ -60,9 +60,9 @@ const switchUser = (nextUserId: string) => {
 A comment change still waiting on `mutate` at the switch reaches your tables
 but not the new editor, which shows it after the next load (or via `applyRemote`). A create's anchor is
 in `anchors()` while it waits, so the new editor keeps it as an orphan until its
-thread loads. The old editor lets go of its
-Yjs document when React commits the new one, so the new editor binds the same
-`rootName` in the same `Y.Doc`.
+thread loads. The old editor closes its
+sync room connection when React commits the new one, so the new editor joins the
+room cleanly without holding a duplicate lock.
 
 #### `useEditor(): Editor`
 

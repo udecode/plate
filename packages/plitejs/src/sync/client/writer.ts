@@ -511,7 +511,9 @@ export const createWriter = ({
     const crossedSince =
       (batch.origin?.since.length ?? 0) > 0 ||
       (sentBase !== null && version > sentBase + 1) ||
-      decision?.kind === 'redo';
+      (decision?.kind === 'redo' &&
+        batch.state === 'sent' &&
+        batch.takesBackSeq !== undefined);
 
     if (decision?.step) {
       if (

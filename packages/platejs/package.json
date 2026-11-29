@@ -377,16 +377,6 @@
       "types": "./dist/react/features/toc/index.d.ts",
       "import": "./dist/react/features/toc/index.js",
       "default": "./dist/react/features/toc/index.js"
-    },
-    "./yjs": {
-      "types": "./dist/yjs/index.d.ts",
-      "import": "./dist/yjs/index.js",
-      "default": "./dist/yjs/index.js"
-    },
-    "./yjs/react": {
-      "types": "./dist/yjs/react/index.d.ts",
-      "import": "./dist/yjs/react/index.js",
-      "default": "./dist/yjs/react/index.js"
     }
   },
   "publishConfig": {
@@ -480,8 +470,6 @@
     "lint:partition:toc-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs toc-react",
     "lint:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload",
     "lint:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload-react",
-    "lint:partition:yjs": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs yjs",
-    "lint:partition:yjs-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs yjs-react",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs platejs test",
     "test:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai",
@@ -549,8 +537,6 @@
     "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload-react",
-    "test:partition:yjs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs yjs",
-    "test:partition:yjs-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs yjs-react",
     "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },
@@ -610,8 +596,7 @@
     "remark-stringify": "^11.0.0",
     "tabbable": "^6.2.0",
     "unified": "^11.0.5",
-    "use-sync-external-store": "1.6.0",
-    "yjs": "13.6.30"
+    "use-sync-external-store": "1.6.0"
   },
   "peerDependencies": {
     "@codemirror/language": "^6.12.4",

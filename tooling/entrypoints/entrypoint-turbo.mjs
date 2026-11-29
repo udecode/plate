@@ -77,11 +77,6 @@ const typecheckedExternalTestFiles = {
     'test/document-change-relocation-scale.spec.ts',
     'test/history/history-soak-contract.spec.ts',
     'test/index.spec.ts',
-    'test/yjs/authored-key-work.spec.ts',
-    'test/yjs/collaborative-history-contract.spec.ts',
-    'test/yjs/lift-nodes-contract.spec.ts',
-    'test/yjs/remote-import-contract.spec.ts',
-    'test/yjs/structural-soak-contract.spec.ts',
   ],
 };
 // ultracite runs oxlint and oxfmt, which load their configs, oxlint's plugins
@@ -698,8 +693,8 @@ const packageTaskInputs = (definition, partitionName) => [
   ...partitionExternalTestOwnerGlobs(definition, partitionName),
 ];
 
-// Turbo applies `!` negations across the whole `inputs` list, so `!test/yjs/**`
-// would drop an explicit helper like `test/yjs/support/collaboration.ts` from
+// Turbo applies `!` negations across the whole `inputs` list, so `!test/sync/**`
+// would drop an explicit helper like `test/sync/client-contract.ts` from
 // the task hash. Relax any shadowed directory negation to exclude only test
 // files under it so shared test helpers stay in the hash.
 const narrowShadowedTestNegations = (baseInputs, explicitInputs) =>

@@ -76,8 +76,6 @@
       "platejs/toc/react": ["./src/react/features/toc/index.ts"],
       "platejs/upload": ["./src/features/upload/index.ts"],
       "platejs/upload/react": ["./src/react/features/upload/index.ts"],
-      "platejs/yjs": ["./src/yjs/index.tsx"],
-      "platejs/yjs/react": ["./src/yjs/react/index.tsx"],
       "plitejs": ["../plitejs/src/index.ts"],
       "plitejs/authored": ["../plitejs/src/authored/index.ts"],
       "plitejs/compiler": ["../plitejs/src/compiler/index.ts"],
@@ -94,9 +92,7 @@
       "plitejs/sync/cloudflare": ["../plitejs/src/sync/cloudflare/index.ts"],
       "plitejs/sync/react": ["../plitejs/src/sync/react/index.ts"],
       "plitejs/sync/server": ["../plitejs/src/sync/server/index.ts"],
-      "plitejs/testing": ["../plitejs/src/testing/index.ts"],
-      "plitejs/yjs": ["../plitejs/src/yjs/index.ts"],
-      "plitejs/yjs/react": ["../plitejs/src/yjs/react/index.ts"]
+      "plitejs/testing": ["../plitejs/src/testing/index.ts"]
     }
   },
   "include": ["src", "../../tooling/config/global.d.ts"],

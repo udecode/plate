@@ -190,23 +190,12 @@ export type CoreWork = {
   ownerPathWalks: number;
   shownWritableViewChecks: number;
   historyGateRootComparisons: number;
-  /** Yjs children a collaboration binding enumerated. */
-  yjsChildrenRead: number;
-  yjsItemSteps: number;
-  /** Lines the Yjs import's join search read beside a line the batch hid. */
-  yjsJoinSiblingsRead: number;
-  /** Changed lines a Yjs import built from the letters each text kept. */
-  yjsLetterLines: number;
-  /** Mark records a collaboration binding visits. */
-  yjsMarkRecordsVisited: number;
   recordLoads: number;
   recordsJsonObjects: number;
   /** Record set tables built, each when its set's JSON is first read. */
   recordTables: number;
   recordTexts: number;
   recordWrites: number;
-  /** Changed lines a Yjs import diffed by value, since the letters could not place them. */
-  yjsValueDiffLines: number;
   /** Retypes the authored recorder lowered to a replacement of the node. */
   retypeLowerings: number;
   /** Changes the authored recorder applied to lower a retype to a replacement. */
@@ -354,17 +343,11 @@ export const coreWork: CoreWork = {
   ownerPathWalks: 0,
   shownWritableViewChecks: 0,
   historyGateRootComparisons: 0,
-  yjsChildrenRead: 0,
-  yjsItemSteps: 0,
-  yjsJoinSiblingsRead: 0,
-  yjsLetterLines: 0,
-  yjsMarkRecordsVisited: 0,
   recordLoads: 0,
   recordsJsonObjects: 0,
   recordTables: 0,
   recordTexts: 0,
   recordWrites: 0,
-  yjsValueDiffLines: 0,
   retypeLowerings: 0,
   retypeLoweringApplies: 0,
   uniqueCrossingChecks: 0,
