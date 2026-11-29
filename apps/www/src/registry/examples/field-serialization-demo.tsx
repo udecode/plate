@@ -172,7 +172,7 @@ function FieldOutputs() {
   const [word, setWord] = React.useState<readonly DocxDiagnostic[]>([]);
   const outputs = useEditorSelector(
     (current) => ({
-      HTML: current.api.html.serialize({ lossPolicy: 'allow' }),
+      HTML: current.api.html.serialize(),
       Markdown: current.plugin(MarkdownPlugin).api.serialize(),
     }),
     { dependsOn: 'document' }

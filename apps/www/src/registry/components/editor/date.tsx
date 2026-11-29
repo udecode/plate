@@ -43,34 +43,19 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const readOnly = useEditorReadOnly();
   const openRef = React.useRef(false);
   const openAtPointerDownRef = React.useRef(false);
+  const pickedRef = React.useRef(false);
   const [open, setOpen] = React.useState(false);
   const selectedDate = parseCanonicalDateValue(element.value);
+  const year = new Date().getFullYear();
+  const selectedYear = selectedDate?.getFullYear() ?? year;
   const setOpenState = React.useCallback((nextOpen: boolean) => {
     openRef.current = nextOpen;
     setOpen(nextOpen);
   }, []);
-
-  const triggerProps = {
-    className: cn(
-      'w-fit cursor-pointer rounded-sm bg-muted px-1 text-muted-foreground',
-      inlineSuggestionVariants({ on: 'parent' })
-    ),
-    contentEditable: false as const,
-    draggable: true,
-    onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
-      const beganOpen =
-        event.detail === 0 ? openRef.current : openAtPointerDownRef.current;
-
-      if (readOnly || beganOpen) return;
-
-      event.preventDefault();
-      setOpenState(true);
-    },
-    onPointerDown: () => {
-      openAtPointerDownRef.current = openRef.current;
-    },
-    type: 'button' as const,
-  };
+  const className = cn(
+    'w-fit rounded-sm bg-muted px-1 text-muted-foreground',
+    inlineSuggestionVariants({ on: 'parent' })
+  );
   const label = getDateLabel(element.value);
 
   return (
@@ -83,28 +68,63 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
       }}
     >
       {readOnly ? (
-        <button {...triggerProps} type="button">
-          {label}
-        </button>
+        <span className={className}>{label}</span>
       ) : (
         <Popover open={open} onOpenChange={setOpenState}>
-          <PopoverTrigger {...triggerProps} type="button">
+          <PopoverTrigger
+            className={cn('cursor-pointer', className)}
+            contentEditable={false}
+            draggable
+            onClick={(event) => {
+              const beganOpen =
+                event.detail === 0
+                  ? openRef.current
+                  : openAtPointerDownRef.current;
+
+              if (beganOpen) return;
+
+              event.preventDefault();
+              pickedRef.current = false;
+              setOpenState(true);
+            }}
+            onFocus={() => {
+              if (!pickedRef.current) return;
+
+              // The popover returns focus to the chip on close; after a
+              // picked day, hand typing back to the caret after the date.
+              pickedRef.current = false;
+              editor.api.dom.focus();
+            }}
+            onPointerDown={() => {
+              openAtPointerDownRef.current = openRef.current;
+            }}
+            type="button"
+          >
             {label}
           </PopoverTrigger>
           <PopoverContent className="w-auto p-0">
             <Calendar
+              captionLayout="dropdown"
               defaultMonth={selectedDate}
+              endMonth={new Date(Math.max(year + 100, selectedYear), 11)}
               selected={selectedDate}
+              startMonth={new Date(Math.min(year - 100, selectedYear), 0)}
               onSelect={(date) => {
-                if (!date) return;
+                const value = formatDateValue(date);
+                const point = editor.read.points.after(element);
 
-                editor.update.nodes.set(
-                  { value: formatDateValue(date) },
-                  { at: element }
-                );
+                // Move the selection before saving, so undoing the save
+                // keeps the caret outside the chip.
+                if (point) editor.update.selection.set(point);
+                if (value !== element.value) {
+                  editor.update.nodes.set({ value }, { at: element });
+                }
+                pickedRef.current = true;
+                setOpenState(false);
               }}
               mode="single"
               autoFocus
+              required
             />
           </PopoverContent>
         </Popover>

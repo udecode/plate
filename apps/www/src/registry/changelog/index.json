@@ -110,6 +110,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-date-readonly-and-picker",
+      "href": "/registry/changelog/2026-11-29-date-readonly-and-picker.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Render read-only dates as plain text, close the calendar on pick with editor focus return, and add month/year dropdowns",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["date"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-direct-ooxml-docx-export",
       "href": "/registry/changelog/2026-11-29-direct-ooxml-docx-export.json",
       "status": "draft",

@@ -17,11 +17,12 @@ Date adds inline void elements that display a date label inside text. One requir
 ## Features
 
 - Inline void `date` element.
-- `date.insert` transaction command.
+- `date.insert` transaction command and `/date` slash command.
 - One required `value` for canonical dates or authored date text.
-- Calendar editing in the registry UI.
+- Calendar popover with month and year dropdown navigation in the registry UI.
 - Static renderer for read-only output and exports.
 - Markdown round-trip through `<date value="YYYY-MM-DD" />` and `<date text="…" />`, and reading of `<date>` child text.
+- HTML round-trip through `<time data-editor-html-date="true" data-editor-html-date-value="…" datetime="YYYY-MM-DD">`, Google Docs date smart-chip paste, and DOCX text export.
 
 </PackageInfo>
 
@@ -71,11 +72,12 @@ export const insertInlineMap = {
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
-| `platejs/date` | Package | Exports `BaseDatePlugin`, `formatDateValue` and `parseCanonicalDateValue`, and maps the `<date>` Markdown tag. |
+| `platejs/date` | Package | Exports `BaseDatePlugin`, `formatDateValue` and `parseCanonicalDateValue`, and maps Markdown, HTML and DOCX formats. |
 | `platejs/date/react` | Package | Exports `DatePlugin`. |
 | `date` | Registry | Adds `DatePlugin.configure({ component: DateElement })` and renders the label and calendar popover. |
 | `date-static` | Registry | Adds `BaseDatePlugin.configure({ component: DateElementStatic })` and renders the full-date label. |
 | `platejs/markdown` | Package | Runs `BaseDatePlugin`'s `<date>` mapping when Markdown is parsed or serialized. |
+| `platejs/docx/export` | Package | Runs `BaseDatePlugin`'s DOCX text encoder during Word export. |
 
 `BaseDatePlugin` is inline and void. The text child exists only to satisfy Plate's element shape.
 
@@ -167,19 +169,21 @@ Each copied component builds its own label. `DateElement` shows `Today`, `Yester
 
 ## Picker behavior
 
-The registry element is display-only while read-only. In editable mode, clicking the inline label opens a calendar popover.
+In read-only mode, `DateElement` renders a non-interactive inline `<span>`. In editable mode, clicking the inline label opens a calendar popover with month and year dropdowns.
 
 | State | Behavior |
 |-------|----------|
 | canonical `value` | The trigger shows `Today`, `Yesterday` or `Tomorrow` for nearby days and the full date otherwise. |
 | other `value` | The trigger shows the authored string. |
-| calendar selection | The node is set to `{ value: formatDateValue(date) }`. |
+| calendar selection | Sets the node to `{ value: formatDateValue(date) }`, closes the popover and returns focus to the editor after the date element. |
 
 The registry element uses `contentEditable={false}` on the inline wrapper, so users edit the date through the calendar instead of typing inside the void node.
 
-## Markdown
+## Formats
 
-Canonical values serialize as a self-closing date tag with a `value` attribute.
+### Markdown
+
+Canonical values serialize as a self-closing date tag with a `value` attribute, validated in UTC so host timezones do not change the output.
 
 ```md
 Date: <date value="2026-03-23" />
@@ -192,6 +196,12 @@ Date: <date text="sometime next week" />
 ```
 
 The reader also accepts child text, such as `<date>sometime next week</date>`. It reads `toDateString()` text in a `value` attribute or child text, such as `<date>Mon Mar 23 2026</date>`, as `value: '2026-03-23'` when its weekday matches.
+
+### HTML and DOCX
+
+HTML serialization writes `<time data-editor-html-date="true" data-editor-html-date-value="…">…</time>` and includes the standard `datetime="YYYY-MM-DD"` attribute for canonical calendar days. HTML parsing round-trips Plate `<time data-editor-html-date="true">` tags losslessly and imports pasted Google Docs date smart chips (`<span data-rich-links="…">`) as canonical UTC calendar days while leaving non-date rich links as text.
+
+DOCX export writes `node.value` as plain inline text.
 
 ## API Reference
 

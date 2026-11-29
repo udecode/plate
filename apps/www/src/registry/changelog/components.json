@@ -273,6 +273,18 @@
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
     ],
+    "date": [
+      "2026-11-29-date-readonly-and-picker",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-17-cn-package",
+      "2026-11-17-fix-date-picker-month",
+      "2026-10-20-date-copied-labels",
+      "2026-09-05-editor-feature-lifetimes",
+      "2026-08-30-fix-date-calendar-single-click",
+      "2026-08-25-base-first-registry",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
+    ],
     "docx-export": [
       "2026-11-29-direct-ooxml-docx-export",
       "2026-11-20-code-syntax-style",
@@ -1377,17 +1389,6 @@
       "2026-11-19-board-images",
       "2026-11-18-ai-menu-acts-on-board-note-text",
       "2026-11-18-comments-on-board-note-text"
-    ],
-    "date": [
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-17-cn-package",
-      "2026-11-17-fix-date-picker-month",
-      "2026-10-20-date-copied-labels",
-      "2026-09-05-editor-feature-lifetimes",
-      "2026-08-30-fix-date-calendar-single-click",
-      "2026-08-25-base-first-registry",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-flat-editor-registry"
     ],
     "media-file-static": [
       "2026-11-27-fix-base-and-phosphor-installs",
