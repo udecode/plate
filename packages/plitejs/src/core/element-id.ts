@@ -23,23 +23,11 @@ import {
 } from './schema-compiler';
 import { storedElementIdOf } from './stored-element-id';
 import {
-  documentRootsOf,
   renameChange,
-  rootChildrenOf,
   visitElements,
+  visitRootElements,
 } from './unique-values';
 import { countCoreWork } from './work';
-
-const visitRootElements = (
-  document: EditorDocumentValue,
-  visit: (node: JsonNode, root: string, path: readonly number[]) => void
-) => {
-  for (const root of documentRootsOf(document)) {
-    visitElements(rootChildrenOf(document, root), (node, path) =>
-      visit(node, root, path)
-    );
-  }
-};
 
 const withIdAt = (
   node: JsonNode,

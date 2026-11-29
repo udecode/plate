@@ -48,6 +48,17 @@ export const visitElements = (
   });
 };
 
+export const visitRootElements = (
+  document: EditorDocumentValue,
+  visit: (node: JsonNode, root: string, path: readonly number[]) => void
+) => {
+  for (const root of documentRootsOf(document)) {
+    visitElements(rootChildrenOf(document, root), (node, path) =>
+      visit(node, root, path)
+    );
+  }
+};
+
 const uniqueValuesOf = (
   properties: ReadonlyMap<string, CompiledSchemaProperty>,
   node: JsonNode
@@ -125,16 +136,14 @@ export const repairLoadedUniqueValues = (
   );
   const repeats: Array<Place & Readonly<{ key: string }>> = [];
 
-  for (const root of documentRootsOf(document)) {
-    visitElements(rootChildrenOf(document, root), (node, path) => {
-      for (const [key, value] of uniqueValuesOf(properties, node)) {
-        const values = getDefined(held.get(key));
+  visitRootElements(document, (node, root, path) => {
+    for (const [key, value] of uniqueValuesOf(properties, node)) {
+      const values = getDefined(held.get(key));
 
-        if (values.has(value)) repeats.push({ key, path, root });
-        else values.add(value);
-      }
-    });
-  }
+      if (values.has(value)) repeats.push({ key, path, root });
+      else values.add(value);
+    }
+  });
   if (repeats.length === 0) return null;
 
   const indexOf = (root: string) => valueRootIndex(document, root);

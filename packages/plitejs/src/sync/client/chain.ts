@@ -670,8 +670,8 @@ export const crossChain = (
       updateStepFirstSpots(
         stepFirstAtSpots,
         before,
-        getV4Steps(carried) ?? undefined,
-        getV4Steps(own) ?? undefined,
+        getV4Steps(carried),
+        getV4Steps(own),
         batch.decision === null
       );
       const moved = rebasedB.toJSON();
