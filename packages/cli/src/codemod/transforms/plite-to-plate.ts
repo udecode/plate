@@ -2609,13 +2609,17 @@ const runPass4 = (
         }
       }
 
-      if (callee.type === 'Identifier' && callee.name === 'definePluginSlot') {
+      if (
+        callee.type === 'Identifier' &&
+        (callee.name === 'definePluginCompartment' ||
+          callee.name === 'definePluginSlot')
+      ) {
         scheduleTodo(
           node,
           walk.ancestors,
           'manual',
-          'dynamic-plugin-slot',
-          'Verify definePluginSlot usage against Plate plugin configuration/extensions.'
+          'dynamic-plugin-compartment',
+          'Verify definePluginCompartment usage against Plate plugin configuration/extensions.'
         );
       }
       if (

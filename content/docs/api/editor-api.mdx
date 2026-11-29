@@ -546,11 +546,12 @@ removePlugin({ migrate: ({ document }) => withoutMyNodes(document) });
 Use creation-time installation when TypeScript should infer the plugin's
 groups. Dynamic installation does not rewrite the editor's static type.
 
-Use a named slot to reconfigure a runtime plugin. Reconfiguration is part of
-one atomic editor transaction rather than an immediate registry mutation.
+Use a named compartment to reconfigure a runtime plugin. Reconfiguration is
+part of one atomic editor transaction rather than an immediate registry
+mutation.
 
 ```javascript
-const feature = definePluginSlot("feature");
+const feature = definePluginCompartment("feature");
 const editor = createEditor({
   plugins: [feature.of(readModeRuntimePlugin)] as const,
 });
@@ -560,8 +561,9 @@ editor.update((tx) => {
 });
 ```
 
-To remove a slot's plugin and convert its content in the same commit, empty
-the slot and pass `migrate`: `tx.plugins.reconfigure(feature, [], { migrate })`.
+To remove a compartment's plugin and convert its content in the same commit,
+empty the compartment and pass `migrate`:
+`tx.plugins.reconfigure(feature, [], { migrate })`.
 
 Plugins add typed `state` and `tx` namespaces. Direct-safe transaction
 methods are also available through the matching `editor.update` group.

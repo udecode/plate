@@ -86,8 +86,11 @@ export type {
 } from './core/anchor';
 export { DocumentChange } from './core/document-change';
 export type { JsonEditorValue, JsonNode } from './core/document-change';
-export { definePluginSlot } from './core/plugin-slot';
-export type { PluginSlot, PluginSlotValue } from './core/plugin-slot';
+export { definePluginCompartment } from './core/plugin-compartment';
+export type {
+  PluginCompartment,
+  PluginCompartmentValue,
+} from './core/plugin-compartment';
 export { property, schema, target } from './core/schema-definition';
 export type { PropertyBuilderApi } from './core/schema-definition';
 export { EditorSchemaValidationError } from './core/schema-validation';
@@ -186,7 +189,6 @@ export type {
   PluginReadFactory,
   PluginReadFactoryContext,
   PluginReadMiddlewareFactory,
-  PluginSlotLike,
   PluginUpdateFactory,
   PluginUpdateFactoryContext,
   EditorNodeChangeContext,

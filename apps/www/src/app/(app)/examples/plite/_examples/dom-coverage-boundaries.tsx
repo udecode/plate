@@ -1,7 +1,7 @@
 import { parseAsBoolean, useQueryStates } from 'nuqs';
 import {
   definePlugin,
-  definePluginSlot,
+  definePluginCompartment,
   editorCommands,
   NodeApi,
   PathApi,
@@ -69,7 +69,9 @@ const isolateHiddenContent = definePlugin('domCoverageIsolating', {
   },
 });
 
-const hiddenSectionEnterSlot = definePluginSlot('domCoverageHiddenEnter');
+const hiddenSectionEnterSlot = definePluginCompartment(
+  'domCoverageHiddenEnter'
+);
 
 const exitHiddenSectionOnEnter = (hidden: HiddenBoundaryState) =>
   definePlugin('domCoverageHiddenEnter', {

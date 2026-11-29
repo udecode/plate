@@ -65,6 +65,10 @@ import {
   reportEditorLifecycleError,
   runEditorObserver,
 } from './lifecycle-error';
+import {
+  getPluginCompartmentInput,
+  getPluginCompartmentOwner,
+} from './plugin-compartment';
 import { createPluginUpdateProxy } from './plugin-dispatch';
 import { getPluginContributionValue } from './plugin-point';
 import {
@@ -98,7 +102,6 @@ import {
   setPluginTeardown,
   validateConfiguredPluginRegistry,
 } from './plugin-registry';
-import { getPluginSlotInput } from './plugin-slot';
 import { toPublicRoot } from './public-root';
 import {
   activateStateField,
@@ -324,6 +327,11 @@ const PUBLICATION_PHASE_LABELS = {
   beforePublish: 'before-publish callback',
 } as const;
 
+/**
+ * Error thrown when a plugin fails during acquisition, activation, or a
+ * before-publish callback, carrying the originating `cause` and any
+ * `rollbackErrors` raised while undoing partial work.
+ */
 export class PluginPublicationError extends Error {
   readonly pluginName: string;
   readonly phase: 'acquire' | 'activate' | 'beforePublish';
@@ -429,14 +437,18 @@ export const containsCompleteEditorSchema = (input: PluginInput): boolean => {
       const ownsCompleteDependency = (definition.dependencies ?? []).some(
         (dependency) => inspect(dependency)
       );
-      const slotInput = getPluginSlotInput(plugin);
-      const ownsCompleteSlotInput = slotInput ? inspect(slotInput) : false;
+      const compartmentInput = getPluginCompartmentInput(plugin);
+      const ownsCompleteCompartmentInput = compartmentInput
+        ? inspect(compartmentInput)
+        : false;
 
       visiting.delete(plugin);
       inspected.add(plugin);
 
       return (
-        ownsCompleteSchema || ownsCompleteDependency || ownsCompleteSlotInput
+        ownsCompleteSchema ||
+        ownsCompleteDependency ||
+        ownsCompleteCompartmentInput
       );
     });
 
@@ -510,15 +522,15 @@ const expandPluginInput = (
           : [];
       }
     );
-    const slotInput = getPluginSlotInput(descriptor);
+    const compartmentInput = getPluginCompartmentInput(descriptor);
 
-    if (!slotInput) {
+    if (!compartmentInput) {
       visiting.delete(descriptor);
       expanded.add(descriptor);
 
       return [...dependencies, entry];
     }
-    const slotEntries = normalizePluginInput(slotInput).flatMap(
+    const slotEntries = normalizePluginInput(compartmentInput).flatMap(
       (slotDescriptor) => {
         const slotEntry =
           entriesByReference.get(slotDescriptor) ??
@@ -1915,6 +1927,7 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
   let cachedConfiguredRegistry:
     | ReturnType<typeof getConfiguredPluginRegistry>
     | undefined;
+  let cachedRecords: ReadonlyMap<string, PluginRecord> | undefined;
   let cachedConfigurationRevision = -1;
   let apiGroups = new Map<string, unknown[]>();
   let descriptorApis = new Map<PluginReference, PluginApiMap>();
@@ -1922,6 +1935,7 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
   const refresh = () => {
     const registry = getPluginRegistry(source);
     const configuredRegistry = getConfiguredPluginRegistry(source);
+    const { records } = getPluginState(getEditorRuntimeOwner(source));
     // Read the revision directly: building the compiled configuration sorts
     // every plugin, and plugin portals refresh on every lookup.
     const { configurationRevision } = configuredRegistry;
@@ -1929,6 +1943,7 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
     if (
       registry === cachedRegistry &&
       configuredRegistry === cachedConfiguredRegistry &&
+      records === cachedRecords &&
       configurationRevision === cachedConfigurationRevision
     ) {
       return;
@@ -1936,12 +1951,14 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
 
     const previousRegistry = cachedRegistry;
     const previousConfiguredRegistry = cachedConfiguredRegistry;
+    const previousRecords = cachedRecords;
     const previousConfigurationRevision = cachedConfigurationRevision;
     const previousApiGroups = apiGroups;
     const previousDescriptorApis = descriptorApis;
 
     cachedRegistry = registry;
     cachedConfiguredRegistry = configuredRegistry;
+    cachedRecords = records;
     cachedConfigurationRevision = configurationRevision;
     apiGroups = new Map();
     descriptorApis = new Map();
@@ -1951,9 +1968,7 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
         if (registry.plugins.get(descriptor.name)?.descriptor !== descriptor) {
           continue;
         }
-        const record = getPluginState(
-          getEditorRuntimeOwner(source)
-        ).records.get(descriptor.name);
+        const record = records.get(descriptor.name);
 
         if (!record || record.descriptor !== descriptor) continue;
 
@@ -1980,6 +1995,7 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
     } catch (error) {
       cachedRegistry = previousRegistry;
       cachedConfiguredRegistry = previousConfiguredRegistry;
+      cachedRecords = previousRecords;
       cachedConfigurationRevision = previousConfigurationRevision;
       apiGroups = previousApiGroups;
       descriptorApis = previousDescriptorApis;
@@ -2221,26 +2237,6 @@ const validateCompletePluginGraph = (
       }
     }
   }
-
-  const visited = new Set<string>();
-  const visiting = new Set<string>();
-  const visit = (name: string) => {
-    if (visited.has(name)) return;
-    if (visiting.has(name)) {
-      throw new Error(`Editor plugin "${name}" has a cyclic dependency.`);
-    }
-
-    visiting.add(name);
-    for (const dependency of records.get(name)?.definition.dependencies ?? []) {
-      const dependencyRecord = recordsByReference.get(dependency);
-
-      if (dependencyRecord) visit(dependencyRecord.descriptor.name);
-    }
-    visiting.delete(name);
-    visited.add(name);
-  };
-
-  for (const name of records.keys()) visit(name);
 };
 
 const samePluginRecords = (
@@ -3269,6 +3265,21 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
         `Editor plugin definition "${entry.definition.name}" cannot back descriptor "${entry.descriptor.name}".`
       );
     }
+    const previous = previousRecords.get(entry.descriptor.name);
+
+    if (previous && entry.definition.enabled !== false) {
+      const previousOwner = getPluginCompartmentOwner(previous.descriptor);
+      const nextOwner = getPluginCompartmentOwner(entry.descriptor);
+
+      if (
+        (previousOwner !== undefined || nextOwner !== undefined) &&
+        previousOwner !== nextOwner
+      ) {
+        throw new Error(
+          `Editor plugin compartment "${entry.descriptor.name}" conflicts with another compartment identity.`
+        );
+      }
+    }
     for (const reference of getPluginLookupReferences(entry)) {
       const known = entriesByReference.get(reference);
 
@@ -3439,10 +3450,10 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       owners.add(record.descriptor.name);
       requiredBy.set(dependencyName, owners);
     }
-    const slotInput = getPluginSlotInput(record.descriptor);
+    const compartmentInput = getPluginCompartmentInput(record.descriptor);
 
-    if (!slotInput) continue;
-    for (const slotDescriptor of normalizePluginInput(slotInput)) {
+    if (!compartmentInput) continue;
+    for (const slotDescriptor of normalizePluginInput(compartmentInput)) {
       const slotEntry =
         entriesByReference.get(slotDescriptor) ??
         createAuthoredPluginInput(slotDescriptor, record.editor);
@@ -3545,7 +3556,7 @@ export const prepareInitialPluginPublication = (
   );
 
 const INSTALL_REFUSAL =
-  'editor.install cannot run while an editor update or read is open. Call it after the update or read returns, change a plugin slot inside an update with tx.plugins.reconfigure, or list a plugin another plugin needs in its dependencies.';
+  'editor.install cannot run while an editor update or read is open. Call it after the update or read returns, change a plugin compartment inside an update with tx.plugins.reconfigure, or list a plugin another plugin needs in its dependencies.';
 const UNINSTALL_REFUSAL =
   'The uninstall that editor.install returned cannot run while an editor update or read is open. Call it after the update or read returns, and pass migrate to convert the content the plugin leaves in the commit that removes it.';
 

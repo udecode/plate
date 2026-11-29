@@ -1802,7 +1802,9 @@ const createPluginShortcuts = (
                   commandEditor.update as unknown as Record<string, unknown>
                 )[plugin.name];
                 const command =
-                  updateGroup && typeof updateGroup === 'object'
+                  updateGroup &&
+                  (typeof updateGroup === 'object' ||
+                    typeof updateGroup === 'function')
                     ? (updateGroup as Record<string, unknown>)[originalKey]
                     : undefined;
 

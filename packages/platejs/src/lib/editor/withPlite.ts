@@ -44,7 +44,7 @@ import {
   type SnapshotInput,
   type Value,
   getCompiledEditorSchemaFromApi,
-  getPluginSlotInput,
+  getPluginCompartmentInput,
   mapSemanticUpdateMethodArguments,
   projectEditorView,
   setEditorStateViewTransform,
@@ -730,9 +730,11 @@ const assertNoPlatePluginInput = (
       `Plate plugin "${input.name}" cannot be installed or reconfigured at runtime. Pass it to createEditor({ plugins }) and update its runtime state with store.set({ ... }).`
     );
   }
-  const slotInput = getPluginSlotInput(input as RuntimePluginReference);
-  if (slotInput !== undefined) {
-    assertNoPlatePluginInput(slotInput, seen);
+  const compartmentInput = getPluginCompartmentInput(
+    input as RuntimePluginReference
+  );
+  if (compartmentInput !== undefined) {
+    assertNoPlatePluginInput(compartmentInput, seen);
   }
 };
 

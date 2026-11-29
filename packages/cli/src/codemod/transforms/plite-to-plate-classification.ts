@@ -26,6 +26,25 @@ export type SpecifierRenameRule = Readonly<{
 export const PLITE_TO_PLATE_SYMBOL_RENAMES: Readonly<
   Record<string, SpecifierRenameRule>
 > = {
+  'plitejs#PluginSlot': {
+    isTypeOnly: true,
+    targetModule: 'platejs',
+    targetName: 'PluginCompartment',
+  },
+  'plitejs#PluginSlotLike': {
+    isTypeOnly: true,
+    targetModule: 'platejs',
+    targetName: 'PluginCompartment',
+  },
+  'plitejs#PluginSlotValue': {
+    isTypeOnly: true,
+    targetModule: 'platejs',
+    targetName: 'PluginCompartmentValue',
+  },
+  'plitejs#definePluginSlot': {
+    targetModule: 'platejs',
+    targetName: 'definePluginCompartment',
+  },
   'plitejs/react#Editable': {
     targetModule: 'platejs/react',
     targetName: 'EditorContent',

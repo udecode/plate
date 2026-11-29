@@ -436,6 +436,10 @@ import {
 } from './node-selection';
 import { decodeMetaEntries } from './persisted-document';
 import {
+  isPluginCompartment,
+  type PluginCompartment,
+} from './plugin-compartment';
+import {
   dispatchPluginUpdate,
   PLUGIN_UPDATE_METHOD,
   PLUGIN_UPDATE_ORIGIN,
@@ -741,6 +745,7 @@ type TransactionSnapshot = {
   pluginReconfigurations: Map<
     string,
     Readonly<{
+      compartment?: PluginCompartment;
       editor?: Editor;
       input: PluginInput;
       migrate?: PluginReconfigureOptions['migrate'];
@@ -5485,7 +5490,8 @@ export const stagePluginCandidate = (
   input: PluginInput,
   onPublished?: (uninstall: ReturnType<Editor['install']>) => void,
   pluginEditor?: Editor,
-  options: PluginReconfigureOptions = {}
+  options: PluginReconfigureOptions = {},
+  compartment?: PluginCompartment
 ) => {
   const owner = getEditorRuntimeOwner(editor);
 
@@ -5498,9 +5504,22 @@ export const stagePluginCandidate = (
     );
   }
 
+  const existing = snapshot.pluginReconfigurations.get(key);
+
+  if (
+    existing &&
+    (existing.compartment !== undefined || compartment !== undefined) &&
+    existing.compartment !== compartment
+  ) {
+    throw new Error(
+      `Editor plugin compartment "${key}" conflicts with another compartment identity.`
+    );
+  }
+
   snapshot.pluginReconfigurations.set(
     key,
     Object.freeze({
+      compartment,
       editor: pluginEditor,
       input: Array.isArray(input) ? Object.freeze(input.slice()) : input,
       migrate: options.migrate,
@@ -11287,18 +11306,24 @@ export const getUpdateView = <
             ? registry.plugins.has(plugin)
             : registry.pluginsByDescriptor.has(plugin);
         }),
-      reconfigure: (slot, input, options) => {
+      reconfigure: (compartment, input, options) => {
         runActive(() => {
           if (activeProposeOnly(editor)) {
             refuseWritePolicy('plugins.reconfigure');
           }
+          if (!isPluginCompartment(compartment)) {
+            throw new Error(
+              'Editor plugin reconfiguration requires a compartment created by definePluginCompartment.'
+            );
+          }
           stagePluginCandidate(
             editor,
-            slot.key,
-            slot.of(input),
+            compartment.key,
+            compartment.of(input),
             undefined,
             undefined,
-            options
+            options,
+            compartment
           );
         });
       },

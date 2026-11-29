@@ -1368,6 +1368,17 @@
             "TViewState extends object = 'initialViewState' extends TKeys ? ReturnType<TInitialViewStateInput> : {}"
           ]
         },
+        "platejs:definePluginCompartment": {
+          "aliases": [],
+          "documentation": "Define a named plugin compartment that can be replaced as one atomic unit\ninside an update via `tx.plugins.reconfigure`.",
+          "entrypoint": "platejs",
+          "kind": "const",
+          "name": "definePluginCompartment",
+          "runtime": true,
+          "signature": "definePluginCompartment: <const TKey extends string>(key: TKey) => PluginCompartment<TKey>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:definePluginPoint": {
           "aliases": [],
           "documentation": "Define a typed plugin point for ordered cross-plugin contributions.",
@@ -1376,17 +1387,6 @@
           "name": "definePluginPoint",
           "runtime": true,
           "signature": "definePluginPoint: <TValue>(id: string) => PluginPoint<TValue>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:definePluginSlot": {
-          "aliases": [],
-          "documentation": "Define a named plugin boundary that can be replaced as one atomic unit.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "definePluginSlot",
-          "runtime": true,
-          "signature": "definePluginSlot: <const TKey extends string>(key: TKey) => PluginSlot<TKey>",
           "source": null,
           "typeParameters": []
         },
@@ -3837,7 +3837,7 @@
           "kind": "type",
           "name": "EditorTransactionPluginsApi",
           "runtime": false,
-          "signature": "type EditorTransactionPluginsApi = {\n  /** Whether the current editor has this plugin name or descriptor installed. */\n  has: (plugin: PluginReference | string) => boolean;\n  /** Replace one named plugin slot when the surrounding update commits. */\n  reconfigure: (slot: PluginSlotLike, input: PluginInput, options?: PluginReconfigureOptions) => void;\n};",
+          "signature": "type EditorTransactionPluginsApi = {\n  /** Whether the current editor has this plugin name or descriptor installed. */\n  has: (plugin: PluginReference | string) => boolean;\n  /** Replace one named plugin compartment when the surrounding update commits. */\n  reconfigure: (compartment: PluginCompartment, input: PluginInput, options?: PluginReconfigureOptions) => void;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -6967,6 +6967,33 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:PluginCompartment": {
+          "aliases": [],
+          "documentation": "Nominal handle for a replaceable plugin region created by\n`definePluginCompartment`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "PluginCompartment",
+          "runtime": false,
+          "signature": "type PluginCompartment<TKey extends string = string> = Readonly<{\n  readonly [PLUGIN_COMPARTMENT]: true;\n  key: TKey;\n  of: <const TInput extends PluginInput>(input: TInput) => PluginCompartmentValue<TKey, TInput>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string = string"
+          ]
+        },
+        "platejs:PluginCompartmentValue": {
+          "aliases": [],
+          "documentation": "Nominal plugin descriptor binding one compartment key to a replaceable plugin\ninput. Replaceable capabilities stay out of the editor's guaranteed static\ngroups and are read through `editor.plugin(...)` or `tx.plugins.has(...)`,\nwhile initial schema declarations still feed `initialValue` inference.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "PluginCompartmentValue",
+          "runtime": false,
+          "signature": "type PluginCompartmentValue<TKey extends string, TInput extends PluginInput> = PluginDependencyContractReference<Readonly<{\n  direct: Readonly<{\n    name: `compartment:${TKey}`;\n  }>;\n  installed: never;\n}>> & PluginReference & EditorSchemaPluginProvider<() => SchemaPluginsOf<TInput>> & {\n  name: `compartment:${TKey}`;\n};",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string",
+            "TInput extends PluginInput"
+          ]
+        },
         "platejs:PluginContribution": {
           "aliases": [],
           "documentation": "",
@@ -7170,7 +7197,7 @@
         },
         "platejs:PluginPublicationError": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Error thrown when a plugin fails during acquisition, activation, or a\nbefore-publish callback, carrying the originating `cause` and any\n`rollbackErrors` raised while undoing partial work.",
           "entrypoint": "platejs",
           "kind": "class",
           "name": "PluginPublicationError",
@@ -7430,44 +7457,6 @@
             "C extends AnyBasePluginDefinition",
             "TShortcuts extends Record<string, TShortcut | null | undefined>",
             "TShortcut = EditorShortcut"
-          ]
-        },
-        "platejs:PluginSlot": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "PluginSlot",
-          "runtime": false,
-          "signature": "type PluginSlot<TKey extends string> = Readonly<{\n  key: TKey;\n  of: <const TInput extends PluginInput>(input: TInput) => PluginSlotValue<TKey, TInput>;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TKey extends string"
-          ]
-        },
-        "platejs:PluginSlotLike": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "PluginSlotLike",
-          "runtime": false,
-          "signature": "type PluginSlotLike = Readonly<{\n  key: string;\n  of: (input: PluginInput) => PluginReference;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:PluginSlotValue": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "PluginSlotValue",
-          "runtime": false,
-          "signature": "type PluginSlotValue<TKey extends string, TInput extends PluginInput> = PluginDependencyContractReference<Readonly<{\n  direct: Readonly<{\n    name: `slot:${TKey}`;\n  }>;\n  installed: EditorResolvedInstalledPlugins<PluginTuple<TInput>>[number];\n}>> & PluginReference & EditorSchemaPluginProvider<() => SchemaPluginsOf<TInput>> & {\n  name: `slot:${TKey}`;\n};",
-          "source": null,
-          "typeParameters": [
-            "TKey extends string",
-            "TInput extends PluginInput"
           ]
         },
         "platejs:PluginsOf": {
@@ -18126,6 +18115,17 @@
             "TViewState extends object = 'initialViewState' extends TKeys ? ReturnType<TInitialViewStateInput> : {}"
           ]
         },
+        "platejs/react:definePluginCompartment": {
+          "aliases": [],
+          "documentation": "Define a named plugin compartment that can be replaced as one atomic unit\ninside an update via `tx.plugins.reconfigure`.",
+          "entrypoint": "platejs/react",
+          "kind": "const",
+          "name": "definePluginCompartment",
+          "runtime": true,
+          "signature": "definePluginCompartment: <const TKey extends string>(key: TKey) => PluginCompartment<TKey>",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:definePluginPoint": {
           "aliases": [],
           "documentation": "Define a typed plugin point for ordered cross-plugin contributions.",
@@ -18134,17 +18134,6 @@
           "name": "definePluginPoint",
           "runtime": true,
           "signature": "definePluginPoint: <TValue>(id: string) => PluginPoint<TValue>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:definePluginSlot": {
-          "aliases": [],
-          "documentation": "Define a named plugin boundary that can be replaced as one atomic unit.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "definePluginSlot",
-          "runtime": true,
-          "signature": "definePluginSlot: <const TKey extends string>(key: TKey) => PluginSlot<TKey>",
           "source": null,
           "typeParameters": []
         },
@@ -21066,7 +21055,7 @@
           "kind": "type",
           "name": "EditorTransactionPluginsApi",
           "runtime": false,
-          "signature": "type EditorTransactionPluginsApi = {\n  /** Whether the current editor has this plugin name or descriptor installed. */\n  has: (plugin: PluginReference | string) => boolean;\n  /** Replace one named plugin slot when the surrounding update commits. */\n  reconfigure: (slot: PluginSlotLike, input: PluginInput, options?: PluginReconfigureOptions) => void;\n};",
+          "signature": "type EditorTransactionPluginsApi = {\n  /** Whether the current editor has this plugin name or descriptor installed. */\n  has: (plugin: PluginReference | string) => boolean;\n  /** Replace one named plugin compartment when the surrounding update commits. */\n  reconfigure: (compartment: PluginCompartment, input: PluginInput, options?: PluginReconfigureOptions) => void;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -24643,6 +24632,33 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:PluginCompartment": {
+          "aliases": [],
+          "documentation": "Nominal handle for a replaceable plugin region created by\n`definePluginCompartment`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "PluginCompartment",
+          "runtime": false,
+          "signature": "type PluginCompartment<TKey extends string = string> = Readonly<{\n  readonly [PLUGIN_COMPARTMENT]: true;\n  key: TKey;\n  of: <const TInput extends PluginInput>(input: TInput) => PluginCompartmentValue<TKey, TInput>;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string = string"
+          ]
+        },
+        "platejs/react:PluginCompartmentValue": {
+          "aliases": [],
+          "documentation": "Nominal plugin descriptor binding one compartment key to a replaceable plugin\ninput. Replaceable capabilities stay out of the editor's guaranteed static\ngroups and are read through `editor.plugin(...)` or `tx.plugins.has(...)`,\nwhile initial schema declarations still feed `initialValue` inference.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "PluginCompartmentValue",
+          "runtime": false,
+          "signature": "type PluginCompartmentValue<TKey extends string, TInput extends PluginInput> = PluginDependencyContractReference<Readonly<{\n  direct: Readonly<{\n    name: `compartment:${TKey}`;\n  }>;\n  installed: never;\n}>> & PluginReference & EditorSchemaPluginProvider<() => SchemaPluginsOf<TInput>> & {\n  name: `compartment:${TKey}`;\n};",
+          "source": null,
+          "typeParameters": [
+            "TKey extends string",
+            "TInput extends PluginInput"
+          ]
+        },
         "platejs/react:PluginConfiguration": {
           "aliases": [],
           "documentation": "",
@@ -24893,7 +24909,7 @@
         },
         "platejs/react:PluginPublicationError": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Error thrown when a plugin fails during acquisition, activation, or a\nbefore-publish callback, carrying the originating `cause` and any\n`rollbackErrors` raised while undoing partial work.",
           "entrypoint": "platejs/react",
           "kind": "class",
           "name": "PluginPublicationError",
@@ -25153,44 +25169,6 @@
             "C extends AnyBasePluginDefinition",
             "TShortcuts extends Record<string, TShortcut | null | undefined>",
             "TShortcut = EditorShortcut"
-          ]
-        },
-        "platejs/react:PluginSlot": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "PluginSlot",
-          "runtime": false,
-          "signature": "type PluginSlot<TKey extends string> = Readonly<{\n  key: TKey;\n  of: <const TInput extends PluginInput>(input: TInput) => PluginSlotValue<TKey, TInput>;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TKey extends string"
-          ]
-        },
-        "platejs/react:PluginSlotLike": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "PluginSlotLike",
-          "runtime": false,
-          "signature": "type PluginSlotLike = Readonly<{\n  key: string;\n  of: (input: PluginInput) => PluginReference;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:PluginSlotValue": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "PluginSlotValue",
-          "runtime": false,
-          "signature": "type PluginSlotValue<TKey extends string, TInput extends PluginInput> = PluginDependencyContractReference<Readonly<{\n  direct: Readonly<{\n    name: `slot:${TKey}`;\n  }>;\n  installed: EditorResolvedInstalledPlugins<PluginTuple<TInput>>[number];\n}>> & PluginReference & EditorSchemaPluginProvider<() => SchemaPluginsOf<TInput>> & {\n  name: `slot:${TKey}`;\n};",
-          "source": null,
-          "typeParameters": [
-            "TKey extends string",
-            "TInput extends PluginInput"
           ]
         },
         "platejs/react:PluginsOf": {

@@ -3,7 +3,7 @@ import {
   type Editor as CoreEditor,
   createEditor,
   defineEditorSchema,
-  definePluginSlot,
+  definePluginCompartment,
   type Descendant,
   type EditorSchemaIdentity,
   type EditorUpdateTransaction,
@@ -11,7 +11,7 @@ import {
   type ElementIn,
   NodeApi,
   type Path,
-  type PluginSlotValue,
+  type PluginCompartmentValue,
   property,
   type Range,
   RangeApi,
@@ -87,7 +87,7 @@ const PEERS: readonly PeerDefinition[] = [
 ] as const;
 
 const ROOM_NAME = 'sync-collaboration-example';
-const schemaSlot = definePluginSlot('sync-collaboration-schema');
+const schemaSlot = definePluginCompartment('sync-collaboration-schema');
 
 const createCollaborationSchema = (version: number) =>
   defineEditorSchema('syncCollaborationExampleSchema', {
@@ -159,7 +159,7 @@ type SyncEditor = ReactViewEditor<
   CollaborationValue,
   readonly [
     typeof HistoryPlugin,
-    PluginSlotValue<
+    PluginCompartmentValue<
       'sync-collaboration-schema',
       ReturnType<typeof createCollaborationSchema>
     >,

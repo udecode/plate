@@ -37,6 +37,7 @@ import {
   getEditorRuntimeOwner,
   getEditorSchema,
 } from '../core/editor-runtime';
+import type { PluginCompartment } from '../core/plugin-compartment';
 import { getPluginRegistry as getInternalPluginRegistry } from '../core/plugin-registry';
 import {
   getCurrentSelection,
@@ -793,9 +794,9 @@ export type PluginReconfigureOptions = Readonly<{
 export type EditorTransactionPluginsApi = {
   /** Whether the current editor has this plugin name or descriptor installed. */
   has: (plugin: PluginReference | string) => boolean;
-  /** Replace one named plugin slot when the surrounding update commits. */
+  /** Replace one named plugin compartment when the surrounding update commits. */
   reconfigure: (
-    slot: PluginSlotLike,
+    compartment: PluginCompartment,
     input: PluginInput,
     options?: PluginReconfigureOptions
   ) => void;
@@ -2327,7 +2328,7 @@ export interface BaseEditor<
    * function that removes, in another commit, each plugin this call added that
    * nothing else still holds. Both throw while an editor update or read is
    * open; inside an update, change plugins with `tx.plugins.reconfigure` on a
-   * plugin slot.
+   * plugin compartment.
    */
   install: (
     plugin: PluginInput,
@@ -3662,11 +3663,6 @@ export type PluginDefinitionInput<
 };
 
 export type PluginInput = PluginReference | readonly PluginReference[];
-
-export type PluginSlotLike = Readonly<{
-  key: string;
-  of: (input: PluginInput) => PluginReference;
-}>;
 
 export type EditorSelectionMapContext = Readonly<{
   mapPoint: (

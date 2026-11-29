@@ -177,7 +177,7 @@ export {
   type CompiledEditorSchema,
 } from '../core/schema-compiler';
 export { getSchemaElementSourceReference } from '../core/schema-definition';
-export { getPluginSlotInput } from '../core/plugin-slot';
+export { getPluginCompartmentInput } from '../core/plugin-compartment';
 export { setDOMClipboardFormatKey } from './clipboard-format-key';
 export {
   containsCompleteEditorSchema,

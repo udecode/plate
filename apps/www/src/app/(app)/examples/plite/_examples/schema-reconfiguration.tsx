@@ -2,7 +2,7 @@
 
 import {
   defineEditorSchema,
-  definePluginSlot,
+  definePluginCompartment,
   ElementApi,
   schema,
 } from 'plitejs';
@@ -31,7 +31,7 @@ const profileVersions: Record<SchemaProfile, number> = {
   void: 3,
 };
 
-const schemaSlot = definePluginSlot('schema-reconfiguration');
+const schemaSlot = definePluginCompartment('schema-reconfiguration');
 
 const createSchema = (profile: SchemaProfile) =>
   defineEditorSchema('schemaReconfigurationProofSchema', {
