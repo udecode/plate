@@ -522,6 +522,38 @@ const readComposedSelectionRange = (
   }
 };
 
+export const readEditableDOMSelectionNodes = (
+  editable: Element,
+  selection: Selection | null
+): Readonly<{ anchorNode: Node | null; focusNode: Node | null }> => {
+  if (!selection) {
+    return { anchorNode: null, focusNode: null };
+  }
+
+  const tree = editable.getRootNode() as Document | ShadowRoot;
+
+  if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
+    const composed = readComposedSelectionRange(editable, selection);
+
+    if (composed) {
+      return selection.direction === 'backward'
+        ? {
+            anchorNode: composed.endContainer,
+            focusNode: composed.startContainer,
+          }
+        : {
+            anchorNode: composed.startContainer,
+            focusNode: composed.endContainer,
+          };
+    }
+  }
+
+  return {
+    anchorNode: selection.anchorNode,
+    focusNode: selection.focusNode,
+  };
+};
+
 export const readEditableDOMSelectionPoints = (
   editable: Element,
   selection: Selection | null

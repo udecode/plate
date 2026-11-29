@@ -85,6 +85,7 @@ type SliceFitFrontierState = Readonly<{
   boundaryIndex: number;
   cost: number;
   costOffset: number;
+  deferAfterStructural: boolean;
   family: SliceVariantFamily;
   kind: 'local' | 'structural';
   openEnd: number;
@@ -96,6 +97,7 @@ export type SliceFitSeed = Readonly<{
   boundary: SliceBoundaryCandidate | null;
   boundaryIndex: number;
   costOffset?: number;
+  deferAfterStructural?: boolean;
   family: SliceVariantFamily;
   kind: SliceFitFrontierState['kind'];
   openEnd: number;
@@ -151,6 +153,9 @@ const createSliceFitFrontier = (
     if (left.family.priority !== right.family.priority) {
       return left.family.priority - right.family.priority;
     }
+    if (left.deferAfterStructural !== right.deferAfterStructural) {
+      return left.deferAfterStructural ? 1 : -1;
+    }
     if (left.cost !== right.cost) return left.cost - right.cost;
     if (left.kind !== right.kind) return left.kind === 'local' ? -1 : 1;
     if (left.family.index !== right.family.index) {
@@ -192,7 +197,8 @@ const createSliceFitFrontier = (
     boundaryIndex: number,
     openStart: number,
     openEnd: number,
-    costOffset = 0
+    costOffset = 0,
+    deferAfterStructural = false
   ) => {
     if (
       openStart < 0 ||
@@ -235,6 +241,7 @@ const createSliceFitFrontier = (
       boundaryIndex,
       cost,
       costOffset,
+      deferAfterStructural,
       family,
       kind,
       openEnd,
@@ -311,7 +318,8 @@ export const selectSliceFitCandidate = (
       seed.boundaryIndex,
       seed.openStart,
       seed.openEnd,
-      seed.costOffset
+      seed.costOffset,
+      seed.deferAfterStructural
     );
   }
 
@@ -340,7 +348,8 @@ export const selectSliceFitCandidate = (
         state.boundaryIndex,
         state.openStart + startDelta,
         state.openEnd + endDelta,
-        state.costOffset
+        state.costOffset,
+        state.deferAfterStructural
       );
     }
 

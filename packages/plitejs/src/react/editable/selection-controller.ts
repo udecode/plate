@@ -49,7 +49,7 @@ import {
   focusedElementOnPage,
   getEventTargetInRoot,
   isElementFocused,
-  readEditableDOMSelectionPoints,
+  readEditableDOMSelectionNodes,
 } from '../../dom/plugin/dom-root-runtime';
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
 import { getFlatTreeParentElement } from '../../dom/utils/dom';
@@ -1584,13 +1584,8 @@ export const applyEditableDOMSelectionChange = ({
   activeElement ??= focusedElement;
 
   const domSelection = getSelection(root);
-  const selectionPoints = domSelection
-    ? readEditableDOMSelectionPoints(editorElement, domSelection)
-    : null;
-  const selectionAnchorNode =
-    selectionPoints?.anchor[0] ?? domSelection?.anchorNode ?? null;
-  const selectionFocusNode =
-    selectionPoints?.focus[0] ?? domSelection?.focusNode ?? null;
+  const { anchorNode: selectionAnchorNode, focusNode: selectionFocusNode } =
+    readEditableDOMSelectionNodes(editorElement, domSelection);
 
   if (
     getExternalTextHostOwner(activeElement)?.owner.root() === editorElement ||
@@ -1697,12 +1692,10 @@ const importDOMSelectionChange = ({
   selectionChangeOrigin: SelectionChangeOrigin;
 }) => {
   const { state } = inputController;
-  const selectionPoints = readEditableDOMSelectionPoints(
+  const { anchorNode, focusNode } = readEditableDOMSelectionNodes(
     editorElement,
     domSelection
   );
-  const anchorNode = selectionPoints?.anchor[0] ?? domSelection.anchorNode;
-  const focusNode = selectionPoints?.focus[0] ?? domSelection.focusNode;
 
   if (
     readPliteViewSelection(editor) &&
