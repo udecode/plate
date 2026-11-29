@@ -1,0 +1,25 @@
+---
+title: Local Docs
+description: Point coding agents at the Plite docs that ship with your installed version.
+---
+
+Every `plitejs` release ships its documentation as Markdown in
+`node_modules/plitejs/dist/docs/`. These files match the installed version, so
+a coding agent reads the API your project uses instead of Slate 0.x memory.
+
+## Point your agent at the docs
+
+Add this block to your project's `AGENTS.md`, or to the rules file your coding
+tool reads:
+
+```md prompt
+This project uses Plite (`plitejs`), whose API differs from Slate 0.x. Before
+you write editor code, read `node_modules/plitejs/dist/docs/llms.txt` and the
+pages it lists. They match the installed version.
+```
+
+`llms.txt` names the installed version and lists every page with its
+description. A `/docs/plite/<path>` link inside a page is the file `<path>.md`
+in `node_modules/plitejs/dist/docs/` when `llms.txt` lists it. In a monorepo,
+point the block at the `node_modules` folder your package resolves `plitejs`
+from.

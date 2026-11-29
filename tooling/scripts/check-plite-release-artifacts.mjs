@@ -27,7 +27,11 @@ import {
   resolvePublicEntrypoint,
 } from '../entrypoints/entrypoint-dag.mjs';
 import { createSsrRuntimeProofSource } from '../entrypoints/entrypoint-runtime.mjs';
-import { DOCS_DIR, docsIndexHeading } from './build-package-docs.mjs';
+import {
+  DOCS_DIR,
+  docsIndexHeading,
+  PLATE_SKILL_PATH,
+} from './build-package-docs.mjs';
 
 const compareStrings = (left, right) => {
   if (left < right) return -1;
@@ -66,6 +70,7 @@ export const PLITE_RELEASE_PACKAGES = [
   {
     allowedPlateRuntime: [],
     directory: 'packages/plitejs',
+    docs: DOCS_DIR,
     name: 'plitejs',
   },
   {
@@ -83,6 +88,7 @@ export const PLITE_RELEASE_PACKAGES = [
     directory: 'packages/platejs',
     docs: DOCS_DIR,
     name: 'platejs',
+    skills: [PLATE_SKILL_PATH],
   },
 ];
 
@@ -607,6 +613,7 @@ export function auditPackedPackage({
   docs,
   files,
   packageJson,
+  skills = [],
 }) {
   const errors = [];
   const packedFiles = new Set(files.map(normalizePackedPath));
@@ -731,6 +738,14 @@ export function auditPackedPackage({
   errors.push(...auditDeclarationImports(files));
 
   if (docs) errors.push(...auditPackedDocs({ docs, files, packageJson }));
+
+  for (const skillPath of skills) {
+    if (!packedFiles.has(skillPath)) {
+      errors.push(
+        `${skillPath} is missing, so the release would ship without its bundled skill`
+      );
+    }
+  }
 
   return errors;
 }
@@ -1992,6 +2007,7 @@ function auditInstalledPackage({
     docs: packageContract.docs,
     files,
     packageJson,
+    skills: packageContract.skills,
   });
 }
 

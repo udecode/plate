@@ -22,3 +22,12 @@ the installed version.
 `/docs/<path>` 链接在 `llms.txt` 列出该页面时，对应
 `node_modules/platejs/dist/docs/` 中的 `<path>.md` 文件。在 monorepo 中，
 请让这段内容指向应用解析 `platejs` 时使用的 `node_modules` 文件夹。
+
+## 安装 Plate skill（可选）
+
+每个 `platejs` 版本还在 `node_modules/platejs/dist/skills/plate/SKILL.md`
+中附带 `plate` skill。可以从 GitHub 安装，或从 `node_modules` 同步：
+
+```bash
+npx skills add udecode/plate --skill plate
+```

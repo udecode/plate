@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -8,36 +9,59 @@ import {
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import {
-  listDocPages,
-  proseChunks,
-  readRegistryItems,
-} from './docs-sources.mjs';
+import { listDocPages, readRegistryItems } from './docs-sources.mjs';
+
+const { replaceComponentTags } =
+  await import('../../apps/www/src/lib/docs-markdown.ts');
 
 export const DOCS_DIR = 'dist/docs';
+export const PLATE_SKILL_PATH = 'dist/skills/plate/SKILL.md';
 
 export const docsIndexHeading = ({ name, version }) =>
-  `# Plate docs for ${name}@${version}`;
+  `# ${name === 'plitejs' ? 'Plite' : 'Plate'} docs for ${name}@${version}`;
 
 export function renderDocsIndex(packageJson, pages) {
+  const isPlite = packageJson.name === 'plitejs';
+  const baseRoute = isPlite ? '/docs/plite' : '/docs';
+  const footer = isPlite
+    ? ''
+    : '\n\nCopied Plate UI components come from the shadcn registry (`npx shadcn@latest add @plate/<name>`) and are not listed as separate pages here.';
+
   return `${docsIndexHeading(packageJson)}
 
-These pages match the installed \`${packageJson.name}\` version. A \`/docs/<path>\` link in a page is the file \`<path>.md\` in this folder when the list below names it, and \`/docs\` is \`index.md\`. Read the pages your task needs before you write editor code.
+These pages match the installed \`${packageJson.name}\` version. A \`${baseRoute}/<path>\` link in a page is the file \`<path>.md\` in this folder when the list below names it, and \`${baseRoute}\` is \`index.md\`. Read the pages your task needs before you write editor code.
 
 ${pages
   .map(
     ({ description, out, title }) =>
       `- [${title}](${out})${description ? `: ${description}` : ''}`
   )
-  .join('\n')}
+  .join('\n')}${footer}
 `;
 }
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const PACKAGE_DIR = path.join(ROOT, 'packages/platejs');
-const REGISTRY_TAG =
-  /<Component(PreviewPro|Preview|Source|Installation)\b([^>]*?)\/>/g;
 const DOCS_SOURCE = 'content/docs';
+const PLITE_DOCS_SOURCE = 'content/docs/plite/';
+
+const PACKAGE_TARGETS = {
+  platejs: {
+    baseRoute: '/docs',
+    bundledSkill: {
+      source: 'skills/plate/SKILL.md',
+      target: PLATE_SKILL_PATH,
+    },
+    directory: 'packages/platejs',
+    includeFile: (file) =>
+      !file.endsWith('.cn.mdx') && !inSeparateDocsSite(file),
+  },
+  plitejs: {
+    baseRoute: '/docs/plite',
+    directory: 'packages/plitejs',
+    includeFile: (file) =>
+      !file.endsWith('.cn.mdx') && file.startsWith(PLITE_DOCS_SOURCE),
+  },
+};
 
 const inSeparateDocsSite = (file) => {
   for (
@@ -58,11 +82,7 @@ const inSeparateDocsSite = (file) => {
   return false;
 };
 
-const attribute = (attributes, name) =>
-  new RegExp(`\\b${name}="([^"]+)"`).exec(attributes)?.[1];
-
-function registryTagAsText(registryFiles, file, kind, attributes) {
-  const name = attribute(attributes, 'name');
+function registryTagAsText(registryFiles, file, { kind, name, src }) {
   const sourceNote = (label, files) =>
     `_${label} in the Plate repository: ${files
       .map((source) => `\`apps/www/src/registry/${source}\``)
@@ -72,7 +92,6 @@ function registryTagAsText(registryFiles, file, kind, attributes) {
     return `_Plate Pro example \`${name}\`, which is not in the free registry._`;
   }
   if (!name) {
-    const src = attribute(attributes, 'src');
     if (!src) throw new Error(`${file}: <Component${kind}> has no name or src`);
     return sourceNote('Source', [src]);
   }
@@ -97,16 +116,9 @@ function toMarkdown(registryFiles, file) {
   const title = field('title');
   if (!title) throw new Error(`${file} has no title`);
   const description = field('description');
-  const content = proseChunks(body)
-    .map(({ prose, text: chunk }) =>
-      prose
-        ? chunk.replace(REGISTRY_TAG, (_tag, kind, attributes) =>
-            registryTagAsText(registryFiles, file, kind, attributes)
-          )
-        : chunk
-    )
-    .join('\n')
-    .trim();
+  const content = replaceComponentTags(body, (tag) =>
+    registryTagAsText(registryFiles, file, tag)
+  ).trim();
 
   return {
     description,
@@ -118,11 +130,24 @@ function toMarkdown(registryFiles, file) {
   };
 }
 
-function writePackageDocs() {
+function routeToOutputPath(route, baseRoute) {
+  if (route === baseRoute) return 'index.md';
+  return `${route.slice(`${baseRoute}/`.length)}.md`;
+}
+
+export function writePackageDocs(targetName = 'platejs') {
+  const target = PACKAGE_TARGETS[targetName];
+  if (!target) {
+    throw new Error(
+      `Unknown package docs target "${targetName}". Expected one of: ${Object.keys(PACKAGE_TARGETS).join(', ')}`
+    );
+  }
+
+  const packageDir = path.join(ROOT, target.directory);
   const packageJson = JSON.parse(
-    readFileSync(path.join(PACKAGE_DIR, 'package.json'), 'utf-8')
+    readFileSync(path.join(packageDir, 'package.json'), 'utf-8')
   );
-  const outDir = path.join(PACKAGE_DIR, DOCS_DIR);
+  const outDir = path.join(packageDir, DOCS_DIR);
   const registryFiles = new Map(
     readRegistryItems(ROOT).map((item) => [
       item.name,
@@ -130,12 +155,9 @@ function writePackageDocs() {
     ])
   );
   const pages = listDocPages(ROOT)
-    .filter(
-      ({ file }) => !file.endsWith('.cn.mdx') && !inSeparateDocsSite(file)
-    )
+    .filter(({ file }) => target.includeFile(file))
     .map(({ file, route }) => ({
-      out:
-        route === '/docs' ? 'index.md' : `${route.slice('/docs/'.length)}.md`,
+      out: routeToOutputPath(route, target.baseRoute),
       ...toMarkdown(registryFiles, file),
     }))
     .sort((a, b) => (a.out < b.out ? -1 : 1));
@@ -151,8 +173,14 @@ function writePackageDocs() {
     path.join(outDir, 'llms.txt'),
     renderDocsIndex(packageJson, pages)
   );
+
+  if (target.bundledSkill) {
+    const skillDest = path.join(packageDir, target.bundledSkill.target);
+    mkdirSync(path.dirname(skillDest), { recursive: true });
+    copyFileSync(path.join(ROOT, target.bundledSkill.source), skillDest);
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  writePackageDocs();
+  writePackageDocs(process.argv[2] ?? 'platejs');
 }

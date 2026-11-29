@@ -855,11 +855,14 @@ export const steps = [
     run: 'pnpm plite:release:packages',
     affected: (files) =>
       touches(
+        'apps/www/src/lib/docs-markdown.ts',
         'content/docs/',
+        'skills/plate/SKILL.md',
         'tooling/config/tsdown.config.ts',
         'tooling/entrypoints/',
         'tooling/scripts/build-package-docs.mjs',
-        'tooling/scripts/check-plite-release-artifacts.mjs'
+        'tooling/scripts/check-plite-release-artifacts.mjs',
+        'tooling/scripts/docs-sources.mjs'
       )(files) ||
       files.some(
         (file) =>

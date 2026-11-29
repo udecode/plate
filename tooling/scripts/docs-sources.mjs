@@ -8,31 +8,12 @@ process.on('warning', (warning) => {
   if (warning.code === 'MODULE_TYPELESS_PACKAGE_JSON') return;
   for (const listener of warningListeners) listener(warning);
 });
+const { proseChunks } = await import('../../apps/www/src/lib/docs-markdown.ts');
 const { sourcePathToDocsRoute } =
   await import('../../apps/www/src/lib/docs-routes.ts');
 
 export const PLITE_EXAMPLES_DIR = 'apps/www/src/app/(app)/examples/plite';
-
-export function proseChunks(text) {
-  const chunks = [];
-  let fence = null;
-
-  for (const line of text.split('\n')) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    const prose = !fence && !marker;
-
-    if (!fence) fence = marker ?? null;
-    else if (marker?.startsWith(fence[0]) && marker.length >= fence.length) {
-      fence = null;
-    }
-
-    const last = chunks.at(-1);
-    if (last?.prose === prose) last.text += `\n${line}`;
-    else chunks.push({ prose, text: line });
-  }
-
-  return chunks;
-}
+export { proseChunks };
 
 function previewNames(text) {
   return proseChunks(text)

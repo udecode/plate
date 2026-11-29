@@ -137,6 +137,7 @@
     "lint:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react-virtualized",
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs sync",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing",
+    "prepack": "node ../../tooling/scripts/build-package-docs.mjs plitejs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs plitejs test",
     "test:bun": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun test --timeout 30000 --preload ../../config/plite-source-test-setup.ts --path-ignore-patterns 'test/react/**' --path-ignore-patterns 'test/sync/cloudflare/**'",
     "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs authored",

@@ -10,6 +10,7 @@ import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { getAbsoluteUrl } from '@/lib/llm';
 import {
   getRegistryChangelogEvent,
   getRegistryChangelogIndex,
@@ -118,7 +119,7 @@ function AgentSyncSection({ index }: { index: RegistryChangelogIndex }) {
   const latestEvent = index.events[0];
   const latestTarget = latestEvent?.targets[0] ?? 'code-block';
   const latestHref = latestEvent?.href ?? indexHref;
-  const prompt = `Use sync-plate-ui to sync \`${latestTarget}\` from:\nhttps://platejs.org${latestHref}`;
+  const prompt = `Use the plate skill to sync \`${latestTarget}\` from:\n${getAbsoluteUrl(latestHref)}`;
 
   return (
     <section
@@ -145,7 +146,7 @@ function AgentSyncSection({ index }: { index: RegistryChangelogIndex }) {
           <Step>Install the skill</Step>
           <pre className="mt-2 overflow-x-auto rounded-lg border bg-muted/40 px-4 py-3 text-foreground">
             <code className="font-mono text-sm">
-              npx skills add sync-plate-ui
+              npx skills add udecode/plate --skill plate
             </code>
           </pre>
 

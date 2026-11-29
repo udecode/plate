@@ -1,16 +1,28 @@
 import { frontmatter } from 'fumadocs-core/content/md/frontmatter';
+import type { Node as PageTreeNode } from 'fumadocs-core/page-tree';
+import {
+  llms,
+  type LoaderConfig,
+  type LoaderOutput,
+} from 'fumadocs-core/source';
 
+import { replaceComponentTags } from './docs-markdown';
 import { getDocsSidebar } from './docs-page-tree';
+import { hasComponentDocsPage } from './docs-routes';
 import { isMainDocsHref } from './docs-sidebar';
 import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
 import { getRegistryMetadata } from './registry-metadata';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org';
 const PLATE_REGISTRY_URL = `${SITE_URL}/r/${PLATE_DEFAULT_REGISTRY_STYLE}`;
+const REGISTRY_ITEMS = getRegistryMetadata().items;
 const PUBLISHED_REGISTRY_NAMES = new Set(
-  getRegistryMetadata()
-    .items.filter((item) => item.meta?.registry !== false)
-    .map((item) => item.name)
+  REGISTRY_ITEMS.filter((item) => item.meta?.registry !== false).map(
+    (item) => item.name
+  )
+);
+const COMPONENT_DOCS_BY_NAME = new Map(
+  REGISTRY_ITEMS.filter(hasComponentDocsPage).map((item) => [item.name, item])
 );
 
 type PlateLLMFrontmatter = {
@@ -113,6 +125,107 @@ export const getPlateLLMPageMarkdownFromPage = async ({
   });
 };
 
+export function filterMainDocsPages(pages: PlateLLMPage[]) {
+  const sidebar = getDocsSidebar();
+
+  return pages.filter((page) => isMainDocsHref(sidebar, page.url));
+}
+
+export function stripNestedRootNodes(nodes: PageTreeNode[]): PageTreeNode[] {
+  const result: PageTreeNode[] = [];
+
+  for (const node of nodes) {
+    if (node.type === 'folder') {
+      if (node.root) continue;
+
+      result.push({ ...node, children: stripNestedRootNodes(node.children) });
+      continue;
+    }
+
+    result.push(node);
+  }
+
+  return result;
+}
+
+export function getPlateLLMsIndex<C extends LoaderConfig>(
+  llmSource: LoaderOutput<C>,
+  lang = 'en'
+) {
+  const formatter = llms(llmSource);
+  const pageTree = llmSource.getPageTree(lang);
+  const title = typeof pageTree.name === 'string' ? pageTree.name : 'Docs';
+  const lines = [`# ${title}`, ''];
+
+  if (typeof pageTree.description === 'string' && pageTree.description.trim()) {
+    lines.push(`> ${pageTree.description.trim()}`, '');
+  }
+
+  for (const child of stripNestedRootNodes(pageTree.children)) {
+    lines.push(formatter.indexNode(child, lang));
+  }
+
+  return lines.join('\n');
+}
+
+export function getComponentLLMPageMarkdown({
+  docUrl,
+  slug,
+}: {
+  docUrl?: string;
+  slug: string[] | undefined;
+}) {
+  if (slug?.length !== 2 || slug[0] !== 'components') {
+    return null;
+  }
+
+  const item = COMPONENT_DOCS_BY_NAME.get(slug[1]);
+
+  if (!item) {
+    return null;
+  }
+
+  const sections: string[] = [];
+
+  if (item.description) {
+    sections.push(item.description);
+  }
+
+  sections.push(
+    `## Installation\n\n\`\`\`bash\nnpx shadcn@latest add @plate/${item.name}\n\`\`\``
+  );
+  sections.push(
+    `## Registry\n\n- JSON: ${PLATE_REGISTRY_URL}/${item.name}.json`
+  );
+
+  const filePaths = (item.files ?? []).map((file) => file.path);
+
+  if (filePaths.length > 0) {
+    sections.push(
+      `## Files\n\n${filePaths.map((filePath) => `- \`${filePath}\``).join('\n')}`
+    );
+  }
+
+  const dependencies = item.dependencies ?? [];
+  const registryDependencies = item.registryDependencies ?? [];
+
+  if (dependencies.length > 0 || registryDependencies.length > 0) {
+    const depLines = [
+      ...dependencies.map((dep) => `- Package: \`${dep}\``),
+      ...registryDependencies.map((dep) => `- Registry: \`${dep}\``),
+    ];
+
+    sections.push(`## Dependencies\n\n${depLines.join('\n')}`);
+  }
+
+  return getPlateLLMPageMarkdown({
+    content: sections.join('\n\n'),
+    docUrl: docUrl ?? getAbsoluteUrl(`/docs/components/${item.name}`),
+    includeRegistryUrls: true,
+    title: item.title || item.name,
+  });
+}
+
 export const getPlateLLMFullMarkdown = async (pages: PlateLLMPage[]) => {
   const content = await Promise.all(
     pages.map((page) => getPlateLLMPageMarkdownFromPage({ page }))
@@ -132,10 +245,22 @@ export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
 };
 
 export const processMdxForLLMs = (content: string) =>
-  content.replace(
-    /<Component(?:Preview|Source)[\s\S]*?name="([^"]+)"[\s\S]*?\/>/g,
-    (_match, name: string) =>
-      PUBLISHED_REGISTRY_NAMES.has(name)
-        ? `[${name} registry content](${PLATE_REGISTRY_URL}/${name}.json)`
-        : ''
-  );
+  replaceComponentTags(content, ({ kind, name, src }) => {
+    if (kind === 'PreviewPro') {
+      return name
+        ? `_Plate Pro example \`${name}\`, which is not in the free registry._`
+        : '';
+    }
+
+    if (!name) {
+      return src
+        ? `_Source in the Plate repository: \`apps/www/src/registry/${src}\`._`
+        : '';
+    }
+
+    if (PUBLISHED_REGISTRY_NAMES.has(name)) {
+      return `[${name} registry content](${PLATE_REGISTRY_URL}/${name}.json)`;
+    }
+
+    return '';
+  });
