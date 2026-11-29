@@ -254,12 +254,14 @@ const admissionMarks = (effects: readonly EditorEffect[]) =>
 const onceAcrossReplays = <TArgs extends unknown[]>(
   handler: (...args: TArgs) => void
 ) => {
-  let ran = false;
+  let pending: ((...args: TArgs) => void) | undefined = handler;
 
   return (...args: TArgs) => {
-    if (ran) return;
-    ran = true;
-    handler(...args);
+    const run = pending;
+
+    if (!run) return;
+    pending = undefined;
+    run(...args);
   };
 };
 
@@ -780,10 +782,18 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
         admission.uploads.map(({ key }) => key),
         admission.uploads.map(({ kind }) => kind)
       );
+      const { authored, authorId, upload: uploadHandler, uploads } = admission;
       let owner: typeof editor | undefined;
 
-      for (const upload of admission.uploads) {
+      for (const item of uploads) {
+        let pending: PreparedUpload | PastedPicture | undefined = item;
+
         afterCommit(({ commit }) => {
+          const upload = pending;
+
+          pending = undefined;
+          if (!upload) return;
+
           const record = records.get(upload.key);
           const waiting = record?.waiting;
 
@@ -822,12 +832,12 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               : record.picture?.file === upload.file
                 ? record.picture
                 : undefined;
-          owner ??= createOwnerView(admission.authorId, admission.authored);
+          owner ??= createOwnerView(authorId, authored);
           startTask(
             upload,
             record,
             waiting.admittedVersion,
-            admission.upload,
+            uploadHandler,
             owner
           );
         });
