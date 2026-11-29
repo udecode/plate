@@ -1,6 +1,7 @@
 import type { Editor, EditorDocumentValue } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
 import { valueRootIndex } from './change/document-change';
+import { copyFields } from './change/lazy-root';
 import {
   isElementNode,
   type JsonElementNode,
@@ -12,6 +13,7 @@ import {
   canonicalRecordJson,
   getValueRecords,
   hasValueRecords,
+  showsValueRecords,
   showValueRecords,
 } from './record-store';
 import { assertValidElementId } from './reserved-element-id';
@@ -279,14 +281,23 @@ export const loadElementIds = (
       if (
         repaired &&
         hasValueRecords(repaired.value) &&
-        repaired.value.records === undefined
+        showsValueRecords(document) &&
+        !showsValueRecords(repaired.value)
       ) {
+        const shown = showValueRecords(
+          copyFields(
+            {},
+            repaired.value as Readonly<Record<string, unknown>>
+          ) as EditorDocumentValue,
+          getValueRecords(repaired.value)
+        );
+
         repaired = {
           change: repaired.change,
-          value: showValueRecords(
-            { ...repaired.value },
-            getValueRecords(repaired.value)
-          ),
+          value:
+            Object.isFrozen(repaired.value) || Object.isFrozen(document)
+              ? Object.freeze(shown)
+              : shown,
         };
       }
 
