@@ -22,6 +22,7 @@ Every Potion task runs from a Plate session; nobody runs a session inside Potion
 
 A problem the port exposes is Plate's first. Potion never hacks around it and never edits a component, `src/registry` included, to hide it.
 
+- **Strict subset of Plate until Plate stabilizes (owner's call, 2026-11-29).** Until Plate's features and UI stabilize, never diverge Potion from Plate on your own. Potion's editor features and UI stay a strict subset of Plate's: do not add Potion-only editor features, UI divergences, or registry restyles without an explicit owner decision recorded in [the registry reference](./references/registry.md). Build missing editor capabilities and UI in Plate first, then sync them into Potion.
 - Plate fixes it, and Potion waits, when v54 lacks an API, when v54 behaves wrongly, or when the v54 migration misses data that a v53 first-party plugin left.
 - Potion changes only when it relied on a v53 pattern that v54 replaces properly. Fix it the v54 way.
 - To tell them apart, check Plate's `main` first. When Potion on v53 already behaves the same way, the problem is Potion's own. When unsure, treat it as Plate's.
@@ -47,6 +48,7 @@ Potion v54 runs on Cloudflare Workers, as Potion's `docs/plans/2026-11-24-potion
 
 Steps 2 to 4 of that plan replaced Next.js, Hono, tRPC, Prisma and the Yjs server. Uploads, PDF fonts, secrets and rate limits are its later steps. Build new server code on the target stack.
 
+- **No legacy data compatibility (owner's call, 2026-11-29).** Potion v54 starts from an empty D1 database and does not carry historical data, legacy columns, or deprecated document shapes. Remove obsolete columns, fallbacks, and seed data directly instead of adding backfills or compatibility paths.
 - A change to `src/server` or the database schema needs its row in the backend table of Potion's `docs/plate-v54/backend-changes.md` first, naming the plan step or blocker it answers.
 - TanStack's own skills load from the Potion worktree. `npx @tanstack/intent@latest list` lists them, and `npx @tanstack/intent@latest load <package>#<skill>` prints one. Load each skill a change touches, such as start-core's `server-functions`, before writing it. Skip `intent install`, which writes agent config into Potion.
 
