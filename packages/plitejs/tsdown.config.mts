@@ -6,6 +6,7 @@ export default defineDirectPackageConfig(
       index: 'src/index.ts',
       'internal/index': 'src/internal/index.ts',
       'authored/index': 'src/authored/index.ts',
+      'compiler/index': 'src/compiler/index.ts',
       'diff/index': 'src/diff/index.ts',
       'dom/index': 'src/dom/index.ts',
       'history/index': 'src/history/index.ts',
@@ -23,6 +24,10 @@ export default defineDirectPackageConfig(
     runtimeImportBoundaries: [
       {
         entry: 'dist/index.js',
+        forbiddenPackages: ['react', 'react-dom'],
+      },
+      {
+        entry: 'dist/compiler/index.js',
         forbiddenPackages: ['react', 'react-dom'],
       },
       {

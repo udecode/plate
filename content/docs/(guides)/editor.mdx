@@ -427,9 +427,12 @@ artifacts in CI:
 }
 ```
 
-The generated TypeScript module exports the exact `Value` type and static
-schema handles. The generated JSON contract carries the compiled schema
-fingerprint. Neither artifact owns runtime plugin composition:
+The generated TypeScript module exports the exact `Value` and `Document` types,
+named-root value types, narrowed per-element text interfaces (for example
+`CodeBlockText` on `contentMarks: false` blocks), prefix-tuple element children
+(for example `DetailsElement`), and static schema handles. The generated JSON
+contract (`formatVersion: 2`) carries the compiled schema fingerprint. Neither
+artifact owns runtime plugin composition:
 
 ```tsx title="src/document-editor.tsx"
 import { createEditor, EditorRoot, useCreateEditor } from "platejs/react";
@@ -463,10 +466,9 @@ export function DocumentEditor({ initialValue }: { initialValue: Value }) {
 }
 ```
 
-Use the generated `Value` at static boundaries such as storage and
-collaboration. A live editor's document type is the broad `Value` from
-`platejs`, so a live editor never has the generated `Editor` type. A helper
-that takes the editor uses the factory's return type, as
+Use the generated `Value` and `Document` types at static boundaries such as
+storage and collaboration. A live editor keeps the broad `Value` from `platejs`,
+so a helper that takes the editor uses the factory's return type, as
 `insertDocumentContent` does, or the plain `Editor` from `platejs/react` when it
 needs only core APIs. Runtime constructors and hooks consume the authored
 `EditorKit` and `EditorSchema` directly.
@@ -482,10 +484,11 @@ pnpm exec plate migrate new add-caption
 
 Pass `--entry <path>` when the editor module does not use the standard path.
 
-The scaffold contains typed `FromValue` and `ToValue` snapshots, their
-fingerprints, and the structural diff. Add the completed function to
-`EditorMigrations.steps` under the version it produces, and bind the exported
-`from` fingerprint in `sourceFingerprints`.
+The scaffold writes three files: `from.ts` (historical types and `fingerprint`),
+`to.ts` (target `Value` and `Document` types), and `migration.ts` (the typed
+`DocumentMigration` stub). Add the completed function to `EditorMigrations.steps`
+under the version it produces, and bind the exported `from` fingerprint in
+`sourceFingerprints`.
 
 For offline JSON files, the entry module exports its migrations as
 `EditorMigrations`. The runner reads that one export by name, so other exports
@@ -507,8 +510,9 @@ command reads every input as a raw document, so run persisted envelopes without 
 
 ### Compile schema artifacts
 
-Use `compileEditor` in build tooling that needs schema identity, property
-contracts and final plugin bindings. Ordinary editors use `createEditor` or
+Use `platejs/compiler` in build tooling that needs `compileEditor`,
+`readEditorSchemaContract`, `diffEditorSchemaContracts`, or the
+`EditorSchemaContract*` types. Ordinary editors use `createEditor` or
 `useCreateEditor` directly.
 
 ```ts title="scripts/compile-editor.ts" showLineNumbers
@@ -524,18 +528,18 @@ writeFileSync("editor.schema.json", JSON.stringify(artifact.schema, null, 2));
 
 The result contains recursively frozen JSON data:
 
-| Field      | Content                                                                                                                |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `schema`   | Validated schema contract, identity and fingerprint.                                                                   |
-| `bindings` | Installed capability names, final element types and mark keys; `authoredToggle` identifies an authored toggle command. |
+| Field      | Content                                                     |
+| ---------- | ----------------------------------------------------------- |
+| `schema`   | Validated schema contract, identity, and fingerprint.       |
+| `bindings` | Installed capability names, final element types, and marks. |
 
 Compilation evaluates configuration, API factories and validators. It does
 not activate plugins or generate an initial document. The result contains
 no editor, stores or callbacks. `schema` is optional, as with editor creation.
 
 `plate generate` also emits exact application types. Its type-only
-`EditorPropertyTypes` and `GeneratedEditorTypeProvider` imports belong to
-advanced tooling and generated files.
+`EditorPropertyTypes` import from `platejs/compiler` belongs to advanced tooling
+and generated files.
 
 ### Max length
 

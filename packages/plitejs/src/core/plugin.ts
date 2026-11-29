@@ -3508,7 +3508,7 @@ export const preparePluginPublication = (
 export const prepareInitialPluginPublication = (
   editor: Editor,
   input: PluginInput,
-  initializeDocument: boolean | 'schema-contract',
+  initializeDocument: boolean,
   expectedSchema?: EditorSchemaIdentity
 ): PreparedPluginPublication =>
   prepareScopedPluginPublication(
@@ -3516,13 +3516,11 @@ export const prepareInitialPluginPublication = (
     normalizePluginInput(input).map((plugin) =>
       getDefined(createAuthoredPluginInput(plugin, editor))
     ),
-    initializeDocument === 'schema-contract'
-      ? { initialPublication: true, validateDocument: false }
-      : {
-          ...(expectedSchema ? { expectedSchema } : {}),
-          initialPublication: true,
-          initializeDocument,
-        }
+    {
+      ...(expectedSchema ? { expectedSchema } : {}),
+      initialPublication: true,
+      initializeDocument,
+    }
   );
 
 const INSTALL_REFUSAL =

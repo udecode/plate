@@ -3,7 +3,6 @@ import type {
   RuntimePluginReference,
   Value,
 } from '../../facade';
-import type { GeneratedEditorMutations } from '../../internal/editor/generatedEditorTypes';
 import type {
   AnyBasePlugin,
   AnyBasePluginPortal,
@@ -22,7 +21,6 @@ import type {
   InternalEditorWithInstalledPluginDefinitions,
   EditorWithPlugins,
   InferEditorRuntimePlugins,
-  InternalEditorMutationProvider,
   InternalInstalledSchemaMutationProvider,
   MergeInstalledPluginDefinitions,
 } from './pluginRuntimeTypes';
@@ -90,12 +88,10 @@ export type InferBaseEditorPlugins<TPlugins> = MergeInstalledPluginDefinitions<
 >;
 
 export type InternalBaseEditorMutationProvider<
-  TPlugins,
+  _TPlugins,
   TRuntime,
   TSchema = undefined,
-> = [GeneratedEditorMutations<TPlugins>] extends [never]
-  ? InternalInstalledSchemaMutationProvider<TRuntime, TSchema>
-  : InternalEditorMutationProvider<GeneratedEditorMutations<TPlugins>>;
+> = InternalInstalledSchemaMutationProvider<TRuntime, TSchema>;
 
 /**
  * Base runtime projected from one authored plugin definition.

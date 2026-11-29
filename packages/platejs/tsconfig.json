@@ -76,6 +76,7 @@
       "platejs/yjs/react": ["./src/yjs/react/index.tsx"],
       "plitejs": ["../plitejs/src/index.ts"],
       "plitejs/authored": ["../plitejs/src/authored/index.ts"],
+      "plitejs/compiler": ["../plitejs/src/compiler/index.ts"],
       "plitejs/diff": ["../plitejs/src/diff/index.ts"],
       "plitejs/dom": ["../plitejs/src/dom/index.ts"],
       "plitejs/history": ["../plitejs/src/history/index.ts"],

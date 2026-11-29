@@ -103,8 +103,8 @@ export const identityKeysOf = (
 ): ReadonlySet<string> | null => {
   if (!declarative) return null;
   const keys = new Set(uniquePropertiesOf(declarative).keys());
-  if (declarative.everyElementHasId) keys.add('id');
-  return keys.size === 0 ? null : keys;
+  keys.add('id');
+  return keys;
 };
 
 export const createKeptBlockPropertyWrite = (

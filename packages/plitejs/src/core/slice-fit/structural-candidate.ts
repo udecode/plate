@@ -449,7 +449,7 @@ export const createStructuralHelpers = <V extends Value>(
       });
     }
 
-    const hasElementIds = declarative?.everyElementHasId === true;
+    const hasElementIds = declarative != null;
     const trustCanonical = !hasElementIds || filledIds === true;
 
     return Object.freeze({

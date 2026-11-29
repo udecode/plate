@@ -23,6 +23,9 @@
       "path": "./comments-react.json"
     },
     {
+      "path": "./compiler.json"
+    },
+    {
       "path": "./core.json"
     },
     {

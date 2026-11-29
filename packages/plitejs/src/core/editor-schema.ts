@@ -83,6 +83,7 @@ import {
 } from './element-owned-root-index';
 import { getPluginRegistry, type PluginRegistry } from './plugin-registry';
 import { profileCoreDuration } from './profiling';
+import { matchesPropertyScalarKind } from './property-kind';
 import { verdictOf } from './property-validity';
 import { evaluateSchemaCanWrap, getEditorDocumentValue } from './public-state';
 import { getValueRecords } from './record-store';
@@ -978,18 +979,7 @@ const canonicalizePropertyValue = (
       );
     }
 
-    const validKind =
-      descriptor.kind === 'json' ||
-      (descriptor.kind === 'enum'
-        ? typeof canonical === 'string' &&
-          (
-            descriptor as PropertyValueDescriptor & {
-              values: readonly string[];
-            }
-          ).values.includes(canonical)
-        : typeof canonical === descriptor.kind);
-
-    if (!validKind) {
+    if (!matchesPropertyScalarKind(descriptor, canonical)) {
       throw new EditorSchemaValidationError(
         `${owner} must be ${descriptor.kind}.`
       );

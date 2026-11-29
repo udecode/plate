@@ -21,6 +21,9 @@
   "include": ["../src/compiler/**/*"],
   "references": [
     {
+      "path": "../../plitejs/tsconfig.entrypoints/core.json"
+    },
+    {
       "path": "./core.json"
     }
   ]

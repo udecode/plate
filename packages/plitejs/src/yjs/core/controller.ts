@@ -1710,8 +1710,6 @@ export class YjsController<
   > | null {
     const compiled = getCompiledEditorSchema(this.editor);
 
-    if (!compiled.everyElementHasId) return null;
-
     const read = (yRoot: Y.XmlElement) =>
       readPliteValueFromYjs(
         yRoot,

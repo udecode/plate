@@ -2,6 +2,7 @@ import type {
   EditorSchemaDeclaration,
   EditorSchemaDelta,
 } from '../interfaces/schema';
+import { freezeMap } from './freeze-collections';
 import {
   compileEditorSchemaContributions,
   type CompiledEditorSchema,
@@ -65,36 +66,8 @@ const getDerivedBaseSchema = (revision: number) => {
   return compiled;
 };
 
-const immutableRegistryMutation = () => {
-  throw new Error('Published schema contribution registries are immutable.');
-};
-
-const freezeMap = <TKey, TValue>(source: ReadonlyMap<TKey, TValue>) => {
-  const map = new Map(source);
-  const immutable: Map<TKey, TValue> = new Proxy(map, {
-    get(target, property) {
-      if (property === 'clear' || property === 'delete' || property === 'set') {
-        return immutableRegistryMutation;
-      }
-      if (property === 'forEach') {
-        return (
-          callback: (value: TValue, key: TKey, map: Map<TKey, TValue>) => void,
-          thisArg?: unknown
-        ) => {
-          target.forEach((value, key) => {
-            callback.call(thisArg, value, key, immutable);
-          });
-        };
-      }
-
-      const value = Reflect.get(target, property, target);
-
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-
-  return Object.freeze(immutable) as ReadonlyMap<TKey, TValue>;
-};
+const IMMUTABLE_REGISTRY_MESSAGE =
+  'Published schema contribution registries are immutable.';
 
 export const createSchemaContributionRegistry = (
   revision = 0
@@ -112,7 +85,7 @@ export const finalizeSchemaContributionRegistry = (
     compiled: registry.compiled,
     declarationKey: registry.declarationKey,
     delta: registry.delta,
-    records: freezeMap(registry.records) as Map<
+    records: freezeMap(registry.records, IMMUTABLE_REGISTRY_MESSAGE) as Map<
       string,
       EditorSchemaContributionRegistration
     >,

@@ -1116,17 +1116,6 @@
             "TCommand extends EditorCommandDescriptor"
           ]
         },
-        "platejs:compileEditorSchemaContract": {
-          "aliases": [],
-          "documentation": "Compile plugins against one unchanged raw editor without publishing them.\nAPI factories and schema validators run; document defaults and activation do not.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "compileEditorSchemaContract",
-          "runtime": true,
-          "signature": "compileEditorSchemaContract: (editor: AnyEditor, input: PluginInput) => Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<readonly [string, readonly string[]]>;\n    allowedParents: ReadonlyArray<readonly [string, readonly string[]]>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<readonly [string, Readonly<{\n      allowedElementTypes: readonly string[];\n      allowsText: boolean;\n      allowsUnknownElements: boolean;\n      defaultPlan: CompiledSchemaConstructionPlan | null;\n      max: number | null;\n      min: number;\n      prefix?: readonly CompiledSchemaContentPrefixSlot[];\n      remainder?: EditorSchemaContractContentProgram;\n    }>]>;\n    defaultPlans: ReadonlyArray<readonly [string, CompiledSchemaConstructionPlan]>;\n    groups: ReadonlyArray<readonly [string, readonly string[]]>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  fingerprint: string;\n  formatVersion: 1;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<readonly [string, readonly string[]]>;\n    elementAllowedByType: ReadonlyArray<readonly [string, readonly string[]]>;\n    lifecycle: ReadonlyArray<readonly [string, Readonly<{\n      copy: 'drop' | 'preserve';\n      inclusive: boolean | null;\n      landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;\n      split: 'drop' | 'preserve';\n      typeChange: 'drop' | 'preserve-if-allowed';\n      unique?: true;\n    }>]>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<readonly [string, CompiledSchemaPropertyMergeStrategy]>;\n    membersByExclusiveGroup: ReadonlyArray<readonly [string, readonly string[]]>;\n    textAllowedByParentType: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:ConfiguredBasePlugin": {
           "aliases": [],
           "documentation": "",
@@ -1691,17 +1680,6 @@
           "typeParameters": [
             "N"
           ]
-        },
-        "platejs:diffEditorSchemaContracts": {
-          "aliases": [],
-          "documentation": "Classify structural compatibility without inventing a semantic migration.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "diffEditorSchemaContracts",
-          "runtime": true,
-          "signature": "diffEditorSchemaContracts: (previousInput: unknown, nextInput: unknown) => EditorSchemaContractDiff",
-          "source": null,
-          "typeParameters": []
         },
         "platejs:DocumentChange": {
           "aliases": [],
@@ -2845,94 +2823,6 @@
           "name": "EditorSchemaContentRoot",
           "runtime": false,
           "signature": "type EditorSchemaContentRoot = Readonly<{\n  content: EditorSchemaContent;\n  ownership: SchemaContentRootOwnership;\n  structure?: SchemaContentRootStructure;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContract": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContract",
-          "runtime": false,
-          "signature": "type EditorSchemaContract = Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    allowedParents: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentProgram>>;\n    defaultPlans: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaConstructionPlan>>;\n    groups: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  fingerprint: string;\n  formatVersion: typeof EDITOR_SCHEMA_CONTRACT_FORMAT;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    elementAllowedByType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    lifecycle: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaProperty['lifecycle']>>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaPropertyMergeStrategy>>;\n    membersByExclusiveGroup: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textAllowedByParentType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  /**\n   * Storage wire revision of the compiled schema. Revision 1 stores every\n   * written value, even one equal to its default, so a contract without it\n   * describes an editor that dropped such writes. Revision 2 also stores spare\n   * blocks, which an older editor would build with values of its own making.\n   * Revision 3 stores a reserved element id on every element. Revision 4\n   * includes set-structured content roots in the schema fingerprint.\n   */\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContractChange": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContractChange",
-          "runtime": false,
-          "signature": "type EditorSchemaContractChange = Readonly<{\n  from?: string;\n  impact: 'compatible' | 'migration-required';\n  kind: EditorSchemaContractChangeKind;\n  path: string;\n  to?: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContractChangeKind": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContractChangeKind",
-          "runtime": false,
-          "signature": "type EditorSchemaContractChangeKind = 'element-added' | 'element-changed' | 'element-content-expanded' | 'element-content-restricted' | 'element-removed' | 'element-renamed' | 'property-added' | 'property-changed' | 'property-removed' | 'property-renamed' | 'property-required' | 'root-added' | 'root-changed' | 'root-content-expanded' | 'root-content-restricted' | 'root-removed' | 'storage-revision-changed' | 'unknown-policy-expanded' | 'unknown-policy-restricted';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContractContentProgram": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContractContentProgram",
-          "runtime": false,
-          "signature": "type EditorSchemaContractContentProgram = Readonly<{\n  allowedElementTypes: readonly string[];\n  allowsText: boolean;\n  allowsUnknownElements: boolean;\n  defaultPlan: CompiledSchemaConstructionPlan | null;\n  max: number | null;\n  min: number;\n  prefix?: readonly CompiledSchemaContentPrefixSlot[];\n  remainder?: EditorSchemaContractContentProgram;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContractContentRoot": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContractContentRoot",
-          "runtime": false,
-          "signature": "type EditorSchemaContractContentRoot = Readonly<{\n  content: EditorSchemaContractContentProgram;\n  ownership: SchemaContentRootOwnership;\n  structure?: SchemaContentRootStructure;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContractDiff": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContractDiff",
-          "runtime": false,
-          "signature": "type EditorSchemaContractDiff = Readonly<{\n  changes: readonly EditorSchemaContractChange[];\n  fromFingerprint: string;\n  requiresMigration: boolean;\n  toFingerprint: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContractElement": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContractElement",
-          "runtime": false,
-          "signature": "type EditorSchemaContractElement = Readonly<{\n  behavior: EditorSchemaContractElementBehavior;\n  content: EditorSchemaContractContentProgram | null;\n  contentRoots: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentRoot>>;\n  construction: Readonly<{\n    materializedPropertyIds: readonly string[];\n    propertyIds: readonly string[];\n  }>;\n  groups: readonly string[];\n  propertyIds: readonly string[];\n  slice: Readonly<Omit<CompiledSchemaElement['slice'], 'endMatter' | 'plainText'> & {\n    endMatter?: boolean;\n    plainText?: boolean;\n  }>;\n  structure?: EditorSchemaElementStructure;\n  type: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorSchemaContractRoot": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorSchemaContractRoot",
-          "runtime": false,
-          "signature": "type EditorSchemaContractRoot = Readonly<{\n  content: EditorSchemaContractContentProgram;\n  name: string | null;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -8055,17 +7945,6 @@
             "T = Descendant"
           ]
         },
-        "platejs:readEditorSchemaContract": {
-          "aliases": [],
-          "documentation": "Strictly recognize a generated schema contract before runtime use.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "readEditorSchemaContract",
-          "runtime": true,
-          "signature": "readEditorSchemaContract: (value: unknown) => EditorSchemaContract | undefined",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:ReadElement": {
           "aliases": [],
           "documentation": "Stored element returned by editor readers, always carrying its reserved string `id`.",
@@ -8170,17 +8049,6 @@
           "name": "ResolvedInputRulesMeta",
           "runtime": false,
           "signature": "type ResolvedInputRulesMeta = Readonly<{\n  insertBreak: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertBreak';\n  }>>;\n  insertData: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertData';\n  }>>;\n  insertText: Readonly<{\n    all: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>;\n    byTrigger: Readonly<Record<string, ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>>>;\n  }>;\n  plugins: Readonly<Record<string, Readonly<{\n    rules: readonly ReadonlyResolvedInputRule[];\n  }>>>;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:restoreEditorSchemaContract": {
-          "aliases": [],
-          "documentation": "Restore a generated structural contract and bind current live validators.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "restoreEditorSchemaContract",
-          "runtime": true,
-          "signature": "restoreEditorSchemaContract: (input: unknown, records: readonly EditorSchemaContributionRecord[], revision?: number) => CompiledEditorSchema",
           "source": null,
           "typeParameters": []
         },
@@ -12314,6 +12182,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/compiler:diffEditorSchemaContracts": {
+          "aliases": [],
+          "documentation": "Classify structural compatibility without inventing a semantic migration.",
+          "entrypoint": "platejs/compiler",
+          "kind": "const",
+          "name": "diffEditorSchemaContracts",
+          "runtime": true,
+          "signature": "diffEditorSchemaContracts: (previousInput: unknown, nextInput: unknown) => EditorSchemaContractDiff",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/compiler:EditorCompilation": {
           "aliases": [],
           "documentation": "Detached schema and plugin facts emitted by `compileEditor`.",
@@ -12321,7 +12200,7 @@
           "kind": "type",
           "name": "EditorCompilation",
           "runtime": false,
-          "signature": "type EditorCompilation = Readonly<{\n  bindings: ReadonlyArray<Readonly<{\n    authoredToggle?: true;\n    key?: string;\n    name: string;\n    type?: string;\n  }>>;\n  schema: EditorSchemaContract;\n}>;",
+          "signature": "type EditorCompilation = Readonly<{\n  bindings: ReadonlyArray<Readonly<{\n    key?: string;\n    name: string;\n    type?: string;\n  }>>;\n  schema: EditorSchemaContract;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12332,24 +12211,111 @@
           "kind": "type",
           "name": "EditorPropertyTypes",
           "runtime": false,
-          "signature": "type EditorPropertyTypes<TPlugins extends readonly unknown[]> = Readonly<{\n  elements: { readonly [TName in EditorPropertyOwner<TPlugins>]: InternalEditorDefinitionElementProperties<TPlugins, TName>; };\n  owners: { readonly [TName in EditorPropertyOwner<TPlugins>]: InternalEditorDefinitionOwnedElementProperties<TPlugins, TName>; };\n  text: InternalEditorDefinitionTextProperties<TPlugins>;\n}>;",
+          "signature": "type EditorPropertyTypes<TPlugins extends readonly unknown[], TSchema = undefined> = Readonly<{\n  application: ApplicationSchemaPropertyTypes<TSchema>;\n  elementPrefixes: { readonly [TType in InstalledEditorElementType<TPlugins>]: SchemaPrefixPropertyRecord<SchemaPropertyMatchingElementType<Extract<InstalledSchemaContributionProperties<TPlugins>, SchemaElementProperty>, TType>>; };\n  elements: { readonly [TName in EditorPropertyOwner<TPlugins>]: InternalEditorDefinitionElementProperties<TPlugins, TName>; };\n  ownerPrefixes: { readonly [TName in EditorPropertyOwner<TPlugins>]: SchemaPrefixPropertyRecord<Extract<OwnedSchemaContributionProperties<TPlugins, TName>, SchemaElementProperty>>; };\n  owners: { readonly [TName in EditorPropertyOwner<TPlugins>]: InternalEditorDefinitionOwnedElementProperties<TPlugins, TName>; };\n  text: InternalEditorDefinitionTextProperties<TPlugins>;\n  textByParent: { readonly [TType in InstalledEditorElementType<TPlugins>]: SchemaPropertyRecord<SchemaPropertyMatchingElementType<Extract<InstalledSchemaContributionProperties<TPlugins>, Readonly<{\n    placement: 'text';\n  }>>, TType>>; };\n  textOwnerPrefixes: { readonly [TName in EditorPropertyOwner<TPlugins>]: SchemaPrefixPropertyRecord<Extract<OwnedSchemaContributionProperties<TPlugins, TName>, Readonly<{\n    placement: 'text';\n  }>>>; };\n  textOwners: { readonly [TName in EditorPropertyOwner<TPlugins>]: SchemaPropertyRecord<Extract<OwnedSchemaContributionProperties<TPlugins, TName>, Readonly<{\n    placement: 'text';\n  }>>>; };\n  textPrefixesByParent: { readonly [TType in InstalledEditorElementType<TPlugins>]: SchemaPrefixPropertyRecord<SchemaPropertyMatchingElementType<Extract<InstalledSchemaContributionProperties<TPlugins>, Readonly<{\n    placement: 'text';\n  }>>, TType>>; };\n}>;",
           "source": null,
           "typeParameters": [
-            "TPlugins extends readonly unknown[]"
+            "TPlugins extends readonly unknown[]",
+            "TSchema = undefined"
           ]
         },
-        "platejs/compiler:GeneratedEditorTypeProvider": {
+        "platejs/compiler:EditorSchemaContract": {
           "aliases": [],
-          "documentation": "Type-only exact contract emitted by `plate generate`.",
+          "documentation": "Deterministic validator-free JSON contract for a compiled editor schema.",
           "entrypoint": "platejs/compiler",
           "kind": "type",
-          "name": "GeneratedEditorTypeProvider",
+          "name": "EditorSchemaContract",
           "runtime": false,
-          "signature": "type GeneratedEditorTypeProvider<TTypes extends AnyGeneratedEditorTypes> = EditorNodeTypeProvider<() => TTypes['element'], () => TTypes['text']> & EditorValueTypeProvider<() => TTypes['value']> & Readonly<{\n  [generatedEditorTypes]: () => TTypes;\n}>;",
+          "signature": "type EditorSchemaContract = Readonly<{\n  elements: Readonly<{\n    byType: readonly EditorSchemaContractElement[];\n    groups: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  fingerprint: string;\n  formatVersion: typeof EDITOR_SCHEMA_CONTRACT_FORMAT;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    textAllowedByParentType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  roots: readonly EditorSchemaContractRoot[];\n  /**\n   * Storage wire revision of the compiled schema. Revision 1 stores every\n   * written value, even one equal to its default, so a contract without it\n   * describes an editor that dropped such writes. Revision 2 also stores spare\n   * blocks, which an older editor would build with values of its own making.\n   * Revision 3 stores a reserved element id on every element. Revision 4\n   * includes set-structured content roots in the schema fingerprint.\n   */\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n}>;",
           "source": null,
-          "typeParameters": [
-            "TTypes extends AnyGeneratedEditorTypes"
-          ]
+          "typeParameters": []
+        },
+        "platejs/compiler:EditorSchemaContractChange": {
+          "aliases": [],
+          "documentation": "Single compatibility or migration-requiring change between two schema contracts.",
+          "entrypoint": "platejs/compiler",
+          "kind": "type",
+          "name": "EditorSchemaContractChange",
+          "runtime": false,
+          "signature": "type EditorSchemaContractChange = Readonly<{\n  from?: string;\n  impact: 'compatible' | 'migration-required';\n  kind: EditorSchemaContractChangeKind;\n  path: string;\n  to?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:EditorSchemaContractChangeKind": {
+          "aliases": [],
+          "documentation": "Classification for one schema-level difference between two editor contracts.",
+          "entrypoint": "platejs/compiler",
+          "kind": "type",
+          "name": "EditorSchemaContractChangeKind",
+          "runtime": false,
+          "signature": "type EditorSchemaContractChangeKind = 'element-added' | 'element-changed' | 'element-content-expanded' | 'element-content-restricted' | 'element-removed' | 'element-renamed' | 'property-added' | 'property-changed' | 'property-removed' | 'property-renamed' | 'property-required' | 'root-added' | 'root-changed' | 'root-content-expanded' | 'root-content-restricted' | 'root-removed' | 'storage-revision-changed' | 'unknown-policy-expanded' | 'unknown-policy-restricted';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:EditorSchemaContractContentProgram": {
+          "aliases": [],
+          "documentation": "Serialized content grammar program for an element or document root.",
+          "entrypoint": "platejs/compiler",
+          "kind": "type",
+          "name": "EditorSchemaContractContentProgram",
+          "runtime": false,
+          "signature": "type EditorSchemaContractContentProgram = Readonly<{\n  allowedElementTypes: readonly string[];\n  allowsText: boolean;\n  allowsUnknownElements: boolean;\n  defaultPlan: Readonly<{\n    kind: 'element';\n    properties?: Readonly<Record<string, EditorJsonValue>>;\n    type: string;\n  }> | Readonly<{\n    kind: 'text';\n  }> | null;\n  max: number | null;\n  min: number;\n  prefix?: ReadonlyArray<Readonly<{\n    properties: Readonly<Record<string, EditorJsonValue>>;\n    type: string;\n  }>>;\n  remainder?: EditorSchemaContractContentProgram;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:EditorSchemaContractContentRoot": {
+          "aliases": [],
+          "documentation": "Serialized child content-root declaration on an element contract.",
+          "entrypoint": "platejs/compiler",
+          "kind": "type",
+          "name": "EditorSchemaContractContentRoot",
+          "runtime": false,
+          "signature": "type EditorSchemaContractContentRoot = Readonly<{\n  content: EditorSchemaContractContentProgram;\n  ownership: SchemaContentRootOwnership;\n  structure?: SchemaContentRootStructure;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:EditorSchemaContractDiff": {
+          "aliases": [],
+          "documentation": "Full structural diff between two compiled editor schema contracts.",
+          "entrypoint": "platejs/compiler",
+          "kind": "type",
+          "name": "EditorSchemaContractDiff",
+          "runtime": false,
+          "signature": "type EditorSchemaContractDiff = Readonly<{\n  changes: readonly EditorSchemaContractChange[];\n  fromFingerprint: string;\n  requiresMigration: boolean;\n  toFingerprint: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:EditorSchemaContractElement": {
+          "aliases": [],
+          "documentation": "Serialized element declaration in a schema contract.",
+          "entrypoint": "platejs/compiler",
+          "kind": "type",
+          "name": "EditorSchemaContractElement",
+          "runtime": false,
+          "signature": "type EditorSchemaContractElement = Readonly<{\n  behavior: EditorSchemaContractElementBehavior;\n  content: EditorSchemaContractContentProgram | null;\n  contentRoots: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentRoot>>;\n  construction: Readonly<{\n    materializedPropertyIds: readonly string[];\n    propertyIds: readonly string[];\n  }>;\n  groups: readonly string[];\n  propertyIds: readonly string[];\n  slice: Readonly<{\n    endMatter?: boolean;\n    plainText?: boolean;\n    preserveContext: boolean;\n    replaceWhenCovered: boolean;\n  }>;\n  structure?: EditorSchemaElementStructure;\n  type: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:EditorSchemaContractRoot": {
+          "aliases": [],
+          "documentation": "Serialized root content declaration in a schema contract.",
+          "entrypoint": "platejs/compiler",
+          "kind": "type",
+          "name": "EditorSchemaContractRoot",
+          "runtime": false,
+          "signature": "type EditorSchemaContractRoot = Readonly<{\n  content: EditorSchemaContractContentProgram;\n  name: string | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/compiler:readEditorSchemaContract": {
+          "aliases": [],
+          "documentation": "Strictly recognize a generated schema contract (v2, or historical v1 for\nmigrations) and verify its semantic fingerprint before use.",
+          "entrypoint": "platejs/compiler",
+          "kind": "const",
+          "name": "readEditorSchemaContract",
+          "runtime": true,
+          "signature": "readEditorSchemaContract: (value: unknown) => EditorSchemaContract | undefined",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/date:BaseDatePlugin": {
           "aliases": [],
@@ -17470,17 +17436,6 @@
             "TCommand extends EditorCommandDescriptor"
           ]
         },
-        "platejs/react:compileEditorSchemaContract": {
-          "aliases": [],
-          "documentation": "Compile plugins against one unchanged raw editor without publishing them.\nAPI factories and schema validators run; document defaults and activation do not.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "compileEditorSchemaContract",
-          "runtime": true,
-          "signature": "compileEditorSchemaContract: (editor: AnyEditor, input: PluginInput) => Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<readonly [string, readonly string[]]>;\n    allowedParents: ReadonlyArray<readonly [string, readonly string[]]>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<readonly [string, Readonly<{\n      allowedElementTypes: readonly string[];\n      allowsText: boolean;\n      allowsUnknownElements: boolean;\n      defaultPlan: CompiledSchemaConstructionPlan | null;\n      max: number | null;\n      min: number;\n      prefix?: readonly CompiledSchemaContentPrefixSlot[];\n      remainder?: EditorSchemaContractContentProgram;\n    }>]>;\n    defaultPlans: ReadonlyArray<readonly [string, CompiledSchemaConstructionPlan]>;\n    groups: ReadonlyArray<readonly [string, readonly string[]]>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  fingerprint: string;\n  formatVersion: 1;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<readonly [string, readonly string[]]>;\n    elementAllowedByType: ReadonlyArray<readonly [string, readonly string[]]>;\n    lifecycle: ReadonlyArray<readonly [string, Readonly<{\n      copy: 'drop' | 'preserve';\n      inclusive: boolean | null;\n      landing?: Exclude<SchemaPropertyLandingPolicy, 'preserve'>;\n      split: 'drop' | 'preserve';\n      typeChange: 'drop' | 'preserve-if-allowed';\n      unique?: true;\n    }>]>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<readonly [string, readonly string[]]>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<readonly [string, CompiledSchemaPropertyMergeStrategy]>;\n    membersByExclusiveGroup: ReadonlyArray<readonly [string, readonly string[]]>;\n    textAllowedByParentType: ReadonlyArray<readonly [string, readonly string[]]>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:ConfiguredBasePlugin": {
           "aliases": [],
           "documentation": "",
@@ -18079,17 +18034,6 @@
           "typeParameters": [
             "N"
           ]
-        },
-        "platejs/react:diffEditorSchemaContracts": {
-          "aliases": [],
-          "documentation": "Classify structural compatibility without inventing a semantic migration.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "diffEditorSchemaContracts",
-          "runtime": true,
-          "signature": "diffEditorSchemaContracts: (previousInput: unknown, nextInput: unknown) => EditorSchemaContractDiff",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:DocumentChange": {
           "aliases": [],
@@ -19679,94 +19623,6 @@
           "name": "EditorSchemaContentRoot",
           "runtime": false,
           "signature": "type EditorSchemaContentRoot = Readonly<{\n  content: EditorSchemaContent;\n  ownership: SchemaContentRootOwnership;\n  structure?: SchemaContentRootStructure;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContract": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContract",
-          "runtime": false,
-          "signature": "type EditorSchemaContract = Readonly<{\n  diagnostics: readonly EditorSchemaDiagnostic[];\n  elements: Readonly<{\n    allowedChildren: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    allowedParents: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    byType: readonly EditorSchemaContractElement[];\n    contentPrograms: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentProgram>>;\n    defaultPlans: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaConstructionPlan>>;\n    groups: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textGroups: readonly string[];\n    wrapperPlans: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  fingerprint: string;\n  formatVersion: typeof EDITOR_SCHEMA_CONTRACT_FORMAT;\n  identity: EditorSchemaIdentity;\n  primaryRoot: EditorSchemaContractRoot;\n  properties: Readonly<{\n    byId: readonly StructuralCompiledSchemaProperty[];\n    conflictsByPropertyId: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    elementAllowedByType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    lifecycle: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaProperty['lifecycle']>>;\n    lookup: Readonly<{\n      element: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n      text: Readonly<{\n        exact: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n        prefixes: readonly CompiledSchemaPropertyKeyPrefix[];\n      }>;\n    }>;\n    mergeStrategies: ReadonlyArray<EditorSchemaContractEntry<CompiledSchemaPropertyMergeStrategy>>;\n    membersByExclusiveGroup: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n    textAllowedByParentType: ReadonlyArray<EditorSchemaContractEntry<readonly string[]>>;\n  }>;\n  revision: number;\n  roots: readonly EditorSchemaContractRoot[];\n  /**\n   * Storage wire revision of the compiled schema. Revision 1 stores every\n   * written value, even one equal to its default, so a contract without it\n   * describes an editor that dropped such writes. Revision 2 also stores spare\n   * blocks, which an older editor would build with values of its own making.\n   * Revision 3 stores a reserved element id on every element. Revision 4\n   * includes set-structured content roots in the schema fingerprint.\n   */\n  storageRevision?: 1 | 2 | 3 | 4;\n  unknown: EditorSchemaUnknownPolicy;\n  vocabulary: CompiledSchemaVocabulary;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContractChange": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContractChange",
-          "runtime": false,
-          "signature": "type EditorSchemaContractChange = Readonly<{\n  from?: string;\n  impact: 'compatible' | 'migration-required';\n  kind: EditorSchemaContractChangeKind;\n  path: string;\n  to?: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContractChangeKind": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContractChangeKind",
-          "runtime": false,
-          "signature": "type EditorSchemaContractChangeKind = 'element-added' | 'element-changed' | 'element-content-expanded' | 'element-content-restricted' | 'element-removed' | 'element-renamed' | 'property-added' | 'property-changed' | 'property-removed' | 'property-renamed' | 'property-required' | 'root-added' | 'root-changed' | 'root-content-expanded' | 'root-content-restricted' | 'root-removed' | 'storage-revision-changed' | 'unknown-policy-expanded' | 'unknown-policy-restricted';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContractContentProgram": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContractContentProgram",
-          "runtime": false,
-          "signature": "type EditorSchemaContractContentProgram = Readonly<{\n  allowedElementTypes: readonly string[];\n  allowsText: boolean;\n  allowsUnknownElements: boolean;\n  defaultPlan: CompiledSchemaConstructionPlan | null;\n  max: number | null;\n  min: number;\n  prefix?: readonly CompiledSchemaContentPrefixSlot[];\n  remainder?: EditorSchemaContractContentProgram;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContractContentRoot": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContractContentRoot",
-          "runtime": false,
-          "signature": "type EditorSchemaContractContentRoot = Readonly<{\n  content: EditorSchemaContractContentProgram;\n  ownership: SchemaContentRootOwnership;\n  structure?: SchemaContentRootStructure;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContractDiff": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContractDiff",
-          "runtime": false,
-          "signature": "type EditorSchemaContractDiff = Readonly<{\n  changes: readonly EditorSchemaContractChange[];\n  fromFingerprint: string;\n  requiresMigration: boolean;\n  toFingerprint: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContractElement": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContractElement",
-          "runtime": false,
-          "signature": "type EditorSchemaContractElement = Readonly<{\n  behavior: EditorSchemaContractElementBehavior;\n  content: EditorSchemaContractContentProgram | null;\n  contentRoots: ReadonlyArray<EditorSchemaContractEntry<EditorSchemaContractContentRoot>>;\n  construction: Readonly<{\n    materializedPropertyIds: readonly string[];\n    propertyIds: readonly string[];\n  }>;\n  groups: readonly string[];\n  propertyIds: readonly string[];\n  slice: Readonly<Omit<CompiledSchemaElement['slice'], 'endMatter' | 'plainText'> & {\n    endMatter?: boolean;\n    plainText?: boolean;\n  }>;\n  structure?: EditorSchemaElementStructure;\n  type: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorSchemaContractRoot": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorSchemaContractRoot",
-          "runtime": false,
-          "signature": "type EditorSchemaContractRoot = Readonly<{\n  content: EditorSchemaContractContentProgram;\n  name: string | null;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -25475,17 +25331,6 @@
             "T = Descendant"
           ]
         },
-        "platejs/react:readEditorSchemaContract": {
-          "aliases": [],
-          "documentation": "Strictly recognize a generated schema contract before runtime use.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "readEditorSchemaContract",
-          "runtime": true,
-          "signature": "readEditorSchemaContract: (value: unknown) => EditorSchemaContract | undefined",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:ReadElement": {
           "aliases": [],
           "documentation": "Stored element returned by editor readers, always carrying its reserved string `id`.",
@@ -25736,17 +25581,6 @@
           "name": "ResolvedInputRulesMeta",
           "runtime": false,
           "signature": "type ResolvedInputRulesMeta = Readonly<{\n  insertBreak: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertBreak';\n  }>>;\n  insertData: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n    target: 'insertData';\n  }>>;\n  insertText: Readonly<{\n    all: ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>;\n    byTrigger: Readonly<Record<string, ReadonlyArray<Extract<ReadonlyResolvedInputRule, {\n      target: 'insertText';\n    }>>>>;\n  }>;\n  plugins: Readonly<Record<string, Readonly<{\n    rules: readonly ReadonlyResolvedInputRule[];\n  }>>>;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:restoreEditorSchemaContract": {
-          "aliases": [],
-          "documentation": "Restore a generated structural contract and bind current live validators.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "restoreEditorSchemaContract",
-          "runtime": true,
-          "signature": "restoreEditorSchemaContract: (input: unknown, records: readonly EditorSchemaContributionRecord[], revision?: number) => CompiledEditorSchema",
           "source": null,
           "typeParameters": []
         },

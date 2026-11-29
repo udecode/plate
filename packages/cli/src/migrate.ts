@@ -1,6 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 import {
@@ -8,10 +6,15 @@ import {
   readEditorSchemaContract,
   type EditorSchemaContract,
   type EditorSchemaContractDiff,
-} from 'platejs';
+} from 'platejs/compiler';
 
 import { compileEditor, replaceArtifacts } from './generate';
+import {
+  SCHEMA_TYPES_END_MARKER,
+  SCHEMA_TYPES_START_MARKER,
+} from './render-types';
 
+const EDITOR_JSON_VALUE_REF_PATTERN = /\bEditorJsonValue\b/;
 const FINGERPRINT_PREFIX_PATTERN = /^.*:/;
 const MIGRATION_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
@@ -28,13 +31,9 @@ export type CreateMigrationOptions = Readonly<{
 export type EditorMigrationArtifacts = Readonly<{
   diff: EditorSchemaContractDiff;
   directory: string;
-  manifestPath: string;
   migrationPath: string;
   paths: readonly string[];
 }>;
-
-const sha256 = (value: string) =>
-  createHash('sha256').update(value).digest('hex');
 
 const readGitFile = (path: string, cwd: string) => {
   try {
@@ -59,15 +58,45 @@ const readGitFile = (path: string, cwd: string) => {
   }
 };
 
-const schemaTypesSnapshot = (source: string, fingerprint: string) => {
+const extractSchemaTypesBody = (source: string): string => {
+  const lines = source.split(/\r?\n/);
+  const startLine = lines.indexOf(SCHEMA_TYPES_START_MARKER);
+  const endLine = lines.lastIndexOf(SCHEMA_TYPES_END_MARKER);
+
+  if (startLine !== -1 && endLine > startLine) {
+    return lines
+      .slice(startLine + 1, endLine)
+      .join('\n')
+      .trim();
+  }
+
   const start = source.indexOf('export interface EditorText');
   const end = source.indexOf('\nexport type Schema =');
 
   if (start === -1 || end < start) {
     throw new Error('Invalid generated editor type artifact.');
   }
+  const body = source.slice(start, end).trim();
 
-  return `/* Generated schema type snapshot. Do not edit. */\nimport type { EditorSchemaContract, Element, Text } from 'platejs';\n\n${source.slice(start, end).trim()}\n\nexport type SchemaContract = EditorSchemaContract;\nexport const fingerprint = ${JSON.stringify(fingerprint)};\n`;
+  return body.includes('export type Document =')
+    ? body
+    : `${body}\nexport type Document = EditorDocumentValue<Value>;`;
+};
+
+const schemaTypesSnapshot = (source: string, fingerprint?: string) => {
+  const body = extractSchemaTypesBody(source);
+  const imports = [
+    'EditorDocumentValue',
+    ...(EDITOR_JSON_VALUE_REF_PATTERN.test(body) ? ['EditorJsonValue'] : []),
+    'Element',
+    'Text',
+  ].join(', ');
+  const footer =
+    fingerprint === undefined
+      ? ''
+      : `\n\nexport const fingerprint = ${JSON.stringify(fingerprint)};`;
+
+  return `/* Generated schema type snapshot. Do not edit. */\nimport type { ${imports} } from 'platejs';\n\n${body}${footer}\n`;
 };
 
 const migrationDirectoryName = (schema: EditorSchemaContract, name: string) => {
@@ -139,75 +168,37 @@ export const createEditorMigration = async (
     'migrations',
     migrationDirectoryName(compiled.schema, name)
   );
-  const fromSchemaPath = join(directory, 'from.schema.json');
-  const toSchemaPath = join(directory, 'to.schema.json');
   const fromTypesPath = join(directory, 'from.ts');
   const toTypesPath = join(directory, 'to.ts');
-  const manifestPath = join(directory, 'manifest.json');
   const migrationPath = join(directory, 'migration.ts');
-  const paths = [
-    fromSchemaPath,
-    toSchemaPath,
-    fromTypesPath,
-    toTypesPath,
-    manifestPath,
-    migrationPath,
-  ];
-
-  if (paths.some(existsSync)) {
-    throw new Error(`Plate migration already exists: ${directory}`);
-  }
-
-  const fromSchema = `${JSON.stringify(previous, null, 2)}\n`;
-  const toSchema = compiled.schemaSource;
+  const paths = [fromTypesPath, toTypesPath, migrationPath];
   const fromTypes = schemaTypesSnapshot(
     previousTypesSource,
     previous.fingerprint
   );
-  const toTypes = schemaTypesSnapshot(
-    compiled.typesSource,
-    compiled.schema.fingerprint
-  );
+  const toTypes = schemaTypesSnapshot(compiled.typesSource);
   const fromVersion =
     previous.identity.kind === 'named' ? previous.identity.version : 'number';
   const toVersion =
     compiled.schema.identity.kind === 'named'
       ? compiled.schema.identity.version
       : 'number';
-  const migration = `import type { EditorDocumentValue } from 'platejs';\nimport type { DocumentMigration } from 'platejs/migrations';\n\nimport type { Value as FromValue } from './from';\nimport type { Value as ToValue } from './to';\n\ntype FromDocument = EditorDocumentValue<FromValue>;\ntype ToDocument = EditorDocumentValue<ToValue>;\n\n/** Add this target-version step to the application document migration chain. */\nexport const migrate: DocumentMigration<\n  FromDocument,\n  ToDocument,\n  ${fromVersion},\n  ${toVersion}\n> = ({ document, legacy }) => {\n  // Return { document }, plus legacy (remaining top-level fields) and mapRanges when comments must follow changed text.\n  void document;\n  void legacy;\n  throw new Error('Implement schema migration: ${name}');\n};\n`;
-  const manifest = `${JSON.stringify(
-    {
-      checksums: {
-        fromSchema: sha256(fromSchema),
-        fromTypes: sha256(fromTypes),
-        migration: sha256(migration),
-        toSchema: sha256(toSchema),
-        toTypes: sha256(toTypes),
-      },
-      diff,
-      editor: relative(cwd, compiled.entryPath).replaceAll('\\', '/'),
-      formatVersion: 1,
-      from: previous.identity,
-      name,
-      to: compiled.schema.identity,
-    },
-    null,
-    2
-  )}\n`;
+  const migration = `import type { DocumentMigration } from 'platejs/migrations';\n\nimport type { Document as FromDocument } from './from';\nimport type { Document as ToDocument } from './to';\n\n/** Add this target-version step to the application document migration chain. */\nexport const migrate: DocumentMigration<\n  FromDocument,\n  ToDocument,\n  ${fromVersion},\n  ${toVersion}\n> = ({ document, legacy }) => {\n  // Return { document }, plus legacy (remaining top-level fields) and mapRanges when comments must follow changed text.\n  void document;\n  void legacy;\n  throw new Error('Implement schema migration: ${name}');\n};\n`;
 
-  replaceArtifacts([
-    { content: fromSchema, path: fromSchemaPath },
-    { content: toSchema, path: toSchemaPath },
-    { content: fromTypes, path: fromTypesPath },
-    { content: toTypes, path: toTypesPath },
-    { content: manifest, path: manifestPath },
-    { content: migration, path: migrationPath },
-  ]);
+  replaceArtifacts(
+    [
+      { content: fromTypes, path: fromTypesPath },
+      { content: toTypes, path: toTypesPath },
+      { content: migration, path: migrationPath },
+    ],
+    {
+      requireAbsentMessage: `Plate migration already exists: ${directory}`,
+    }
+  );
 
   return Object.freeze({
     diff,
     directory,
-    manifestPath,
     migrationPath,
     paths: Object.freeze(paths),
   });

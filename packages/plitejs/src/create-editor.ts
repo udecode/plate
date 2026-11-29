@@ -492,60 +492,6 @@ const assertEditorSchemaBootstrap = (editor: AnyEditor) => {
   return hasDocument;
 };
 
-/**
- * Compile plugins against one unchanged raw editor without publishing them.
- * API factories and schema validators run; document defaults and activation do not.
- */
-export const compileEditorSchemaContract = (
-  editor: AnyEditor,
-  input: PluginInput
-) => {
-  assertPluginPublicationInactive(editor);
-  const hasDocument = assertEditorSchemaBootstrap(editor);
-
-  if (hasDocument || hasActiveAnchors(editor)) {
-    throw new Error(
-      'Editor schema compilation requires an empty editor without active anchors.'
-    );
-  }
-  const publication = prepareInitialPluginPublication(
-    editor,
-    input,
-    'schema-contract'
-  );
-
-  try {
-    return publication.schemaContract();
-  } finally {
-    publication.rollback();
-  }
-};
-
-/** Compile owner-provided plugin entries without publishing them. @internal */
-export const compileEditorSchemaContractEntries = (
-  editor: AnyEditor,
-  entries: readonly InternalPluginPublicationEntry[]
-) => {
-  assertPluginPublicationInactive(editor);
-  const hasDocument = assertEditorSchemaBootstrap(editor);
-
-  if (hasDocument || hasActiveAnchors(editor)) {
-    throw new Error(
-      'Editor schema compilation requires an empty editor without active anchors.'
-    );
-  }
-  const publication = prepareScopedPluginPublication(editor, entries, {
-    initialPublication: true,
-    validateDocument: false,
-  });
-
-  try {
-    return publication.schemaContract();
-  } finally {
-    publication.rollback();
-  }
-};
-
 /** Compile immutable schema and persistent-field authority without publishing it. @internal */
 export const withCompiledEditorSchemaCapabilityEntries = <T>(
   editor: AnyEditor,
@@ -594,21 +540,6 @@ export const withCompiledEditorSchemaCapabilityEntries = <T>(
     publication.rollback();
   }
 };
-
-export const compileEditorSchemaCapabilityEntries = (
-  editor: AnyEditor,
-  entries: readonly InternalPluginPublicationEntry[]
-): Readonly<{
-  authored?: NativeAuthoredDocumentCapability;
-  contract: EditorSchemaContract;
-  fields: ReadonlyArray<EditorStateField<any>>;
-  schema: CompiledEditorSchema;
-}> =>
-  withCompiledEditorSchemaCapabilityEntries(
-    editor,
-    entries,
-    (result) => result
-  );
 
 /** Read the single published authored document capability, when installed. @internal */
 export const getEditorAuthoredDocumentCapability = (

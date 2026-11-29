@@ -61,7 +61,8 @@ export type NativeTypeMaterialization = Readonly<{
   properties: Readonly<Record<string, NativeTypeProperties>>;
 }>;
 
-const NODE_MODULES_PATH_PATTERN = /(^|[\\/])node_modules([\\/]|$)/;
+const LIB_DTS_PATH_PATTERN = /(^|[\\/])lib(?:\.[^\\/]+)?\.d\.ts$/;
+const MAX_PRINT_DEPTH = 8;
 const PROPERTY_NAME_PATTERN = /^[$A-Z_a-z][$\w]*$/;
 
 const propertyName = (name: string) =>
@@ -127,12 +128,100 @@ const nodeName = (node: Node) => {
 
 const printedNamedTypes = new WeakMap<Checker, Map<string, string>>();
 
+const isLibHostSymbol = (
+  symbol: Awaited<ReturnType<Type['getSymbol']>>
+): boolean =>
+  Boolean(
+    symbol &&
+    (symbol.flags & (SymbolFlags.Interface | SymbolFlags.Class)) !== 0 &&
+    symbol.declarations.some((declaration) =>
+      LIB_DTS_PATH_PATTERN.test(declaration.path)
+    )
+  );
+
+const PLATE_PACKAGE_PATH_PATTERN =
+  /(?:^|[\\/])(?:plitejs|platejs)[\\/](?:src|dist)[\\/]/;
+
+const isEditorJsonValueAlias = (
+  aliasSymbol: Awaited<ReturnType<Type['getAliasSymbol']>>
+): boolean =>
+  Boolean(
+    aliasSymbol?.name === 'EditorJsonValue' &&
+    aliasSymbol.declarations.some((declaration) =>
+      PLATE_PACKAGE_PATH_PATTERN.test(declaration.path)
+    )
+  );
+
+const hasTopLevelBinaryOperator = (printed: string): boolean => {
+  let depth = 0;
+  let quote: string | null = null;
+
+  for (let index = 0; index < printed.length; index += 1) {
+    const ch = printed[index];
+
+    if (quote) {
+      if (ch === '\\') {
+        index += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{' || ch === '<') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}' || ch === '>') {
+      depth -= 1;
+      continue;
+    }
+    if (
+      depth === 0 &&
+      (printed.startsWith(' | ', index) || printed.startsWith(' & ', index))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const STRING_MAPPING_INTRINSICS = new Set([
+  'Capitalize',
+  'Lowercase',
+  'Uncapitalize',
+  'Uppercase',
+]);
+
+const parenthesizeTypeAtom = (printed: string) =>
+  printed.startsWith('readonly ') || hasTopLevelBinaryOperator(printed)
+    ? `(${printed})`
+    : printed;
+
+const hasCallableOrConstructableSignature = async (
+  checker: Checker,
+  type: Type
+): Promise<boolean> => {
+  const [callSignatures, constructSignatures] = await Promise.all([
+    checker.getSignaturesOfType(type, SignatureKind.Call),
+    checker.getSignaturesOfType(type, SignatureKind.Construct),
+  ]);
+
+  return callSignatures.length > 0 || constructSignatures.length > 0;
+};
+
 const printNamedType = async (
   checker: Checker,
   type: Type,
   seen: ReadonlySet<number>,
-  excludeUndefined = false
+  excludeUndefined = false,
+  depth = 0
 ): Promise<string> => {
+  if (depth > MAX_PRINT_DEPTH) return 'unknown';
   let cache = printedNamedTypes.get(checker);
 
   if (!cache) {
@@ -140,12 +229,20 @@ const printNamedType = async (
     printedNamedTypes.set(checker, cache);
   }
   const key = `${type.id}:${excludeUndefined ? 1 : 0}`;
-  const cacheable = seen.size === 0;
+  const cacheable = seen.size === 0 && depth === 0;
   const cached = cacheable ? cache.get(key) : undefined;
 
   if (cached && !seen.has(type.id)) return cached;
+  const aliasSymbol = await type.getAliasSymbol();
+
+  if (isEditorJsonValueAlias(aliasSymbol)) {
+    if (cacheable) cache.set(key, 'EditorJsonValue');
+
+    return 'EditorJsonValue';
+  }
   if (seen.has(type.id)) return 'unknown';
   const nextSeen = new Set(seen).add(type.id);
+  const nextDepth = depth + 1;
   try {
     const printed = await (async () => {
       if (type.isStringLiteralType()) return JSON.stringify(type.value);
@@ -160,19 +257,42 @@ const printNamedType = async (
       if (type.flags & TypeFlags.Unknown) return 'unknown';
       if (type.isTemplateLiteralType()) {
         const types = await type.getTypes();
-        const segments = await Promise.all(
-          type.texts.map(async (text, index) => {
-            const nested = types[index];
+        const nestedPrinted = await Promise.all(
+          types.map((nested) =>
+            printNamedType(checker, nested, nextSeen, false, nextDepth)
+          )
+        );
 
-            return `${escapeTemplateLiteralText(text)}${
-              nested
-                ? `\${${await printNamedType(checker, nested, nextSeen)}}`
-                : ''
-            }`;
-          })
+        if (nestedPrinted.includes('unknown')) return 'unknown';
+        const segments = type.texts.map(
+          (text, index) =>
+            `${escapeTemplateLiteralText(text)}${
+              nestedPrinted[index] ? `\${${nestedPrinted[index]}}` : ''
+            }`
         );
 
         return `\`${segments.join('')}\``;
+      }
+      if (type.isStringMappingType()) {
+        const [symbol, targetType] = await Promise.all([
+          type.getSymbol(),
+          type.getTarget(),
+        ]);
+
+        if (!symbol || !STRING_MAPPING_INTRINSICS.has(symbol.name)) {
+          return 'unknown';
+        }
+        const printedTarget = await printNamedType(
+          checker,
+          targetType,
+          nextSeen,
+          false,
+          nextDepth
+        );
+
+        return printedTarget === 'unknown'
+          ? 'unknown'
+          : `${symbol.name}<${printedTarget}>`;
       }
       if (type.flags & TypeFlags.StringLike) return 'string';
       if (type.flags & TypeFlags.NumberLike) return 'number';
@@ -192,7 +312,9 @@ const printNamedType = async (
                 !excludeUndefined ||
                 !(item.flags & (TypeFlags.Undefined | TypeFlags.Void))
             )
-            .map((item) => printNamedType(checker, item, nextSeen))
+            .map((item) =>
+              printNamedType(checker, item, nextSeen, false, nextDepth)
+            )
         );
         const unique = [...new Set(values)];
 
@@ -203,14 +325,29 @@ const printNamedType = async (
           unique.push('boolean');
         }
 
-        return unique.sort().join(' | ') || 'undefined';
+        const printedUnion = unique.sort().join(' | ') || 'undefined';
+
+        if (
+          printedUnion ===
+          'boolean | null | number | readonly (EditorJsonValue)[] | string | { readonly [key: string]: EditorJsonValue; }'
+        ) {
+          return 'EditorJsonValue';
+        }
+
+        return printedUnion;
       }
       if (type.isIntersectionType()) {
         const intersectionTypes = await type.getTypes();
         const printedTypes = await Promise.all(
           intersectionTypes.map(async (item) => ({
             item,
-            printed: await printNamedType(checker, item, nextSeen),
+            printed: await printNamedType(
+              checker,
+              item,
+              nextSeen,
+              false,
+              nextDepth
+            ),
           }))
         );
         const values = printedTypes.flatMap(
@@ -222,25 +359,36 @@ const printNamedType = async (
 
         return [...new Set(values)].join(' & ') || 'unknown';
       }
-      if (type.isTupleType()) {
-        const tuple = type;
-        const tupleTypes = await checker.getTypeArguments(tuple);
+      const tupleRef = type.isTypeReference() ? type : undefined;
+      const tupleTarget = type.isTupleType()
+        ? type
+        : tupleRef && (await checker.isTupleType(tupleRef))
+          ? await tupleRef.getTarget()
+          : undefined;
+
+      if (tupleRef && tupleTarget?.isTupleType()) {
+        const tupleTypes = await checker.getTypeArguments(tupleRef);
         const values = await Promise.all(
           tupleTypes.map(async (item, index) => {
-            const flag = tuple.elementFlags[index] ?? ElementFlags.Required;
+            const flag =
+              tupleTarget.elementFlags[index] ?? ElementFlags.Required;
             const innerPrinted2 = await printNamedType(
               checker,
               item,
               nextSeen,
-              Boolean(flag & ElementFlags.Optional)
+              Boolean(flag & ElementFlags.Optional),
+              nextDepth
             );
 
-            if (flag & (ElementFlags.Rest | ElementFlags.Variadic)) {
-              return `...${item.isUnionType() ? `(${innerPrinted2})` : innerPrinted2}[]`;
+            if (flag & ElementFlags.Rest) {
+              return `...${parenthesizeTypeAtom(innerPrinted2)}[]`;
+            }
+            if (flag & ElementFlags.Variadic) {
+              return `...${innerPrinted2}`;
             }
 
             return flag & ElementFlags.Optional
-              ? `${innerPrinted2}?`
+              ? `${parenthesizeTypeAtom(innerPrinted2)}?`
               : innerPrinted2;
           })
         );
@@ -253,9 +401,10 @@ const printNamedType = async (
           undefined,
           NodeBuilderFlags.NoTruncation | NodeBuilderFlags.InTypeAlias
         );
+        const tupleNode = node && isTypeOperatorNode(node) ? node.type : node;
 
-        if (node && isTupleTypeNode(node)) {
-          return printTypeNode(checker, node, nextSeen);
+        if (tupleNode && isTupleTypeNode(tupleNode)) {
+          return printTypeNode(checker, tupleNode, nextSeen, false, nextDepth);
         }
       }
       if (await checker.isArrayType(type)) {
@@ -264,42 +413,50 @@ const printNamedType = async (
           (index) => index.keyType.flags & TypeFlags.NumberLike
         )?.valueType;
 
-        return `readonly (${item ? await printNamedType(checker, item, nextSeen) : 'unknown'})[]`;
+        return `readonly (${item ? await printNamedType(checker, item, nextSeen, false, nextDepth) : 'unknown'})[]`;
       }
       if (type.isTypeParameter()) {
         const constraint = await checker.getBaseConstraintOfType(type);
 
         return constraint
-          ? printNamedType(checker, constraint, nextSeen)
+          ? printNamedType(checker, constraint, nextSeen, false, nextDepth)
           : 'unknown';
-      }
-      const symbol = (await type.getAliasSymbol()) ?? (await type.getSymbol());
-
-      if (
-        symbol?.declarations.some((declaration) =>
-          NODE_MODULES_PATH_PATTERN.test(declaration.path)
-        )
-      ) {
-        return 'unknown';
       }
       if (!type.isObjectType()) {
         throw new Error(
           `Cannot materialize editor property type "${await checker.typeToString(type)}".`
         );
       }
-      const callSignatures = await checker.getSignaturesOfType(
-        type,
-        SignatureKind.Call
-      );
+      const symbol = await type.getSymbol();
 
-      if (callSignatures.length > 0) {
+      if (isLibHostSymbol(symbol)) {
+        return 'unknown';
+      }
+      if (await hasCallableOrConstructableSignature(checker, type)) {
         return 'unknown';
       }
       const [symbols, indexInfos] = await Promise.all([
         checker.getPropertiesOfType(type),
         checker.getIndexInfosOfType(type),
       ]);
+
+      if (
+        symbols.some((property) => (property.flags & SymbolFlags.Method) !== 0)
+      ) {
+        return 'unknown';
+      }
       const types = await checker.getTypeOfSymbol(symbols);
+      const memberHasSignature = await Promise.all(
+        types.map((value) =>
+          value
+            ? hasCallableOrConstructableSignature(checker, value)
+            : Promise.resolve(false)
+        )
+      );
+
+      if (memberHasSignature.some(Boolean)) {
+        return 'unknown';
+      }
       const [fields, indexFields] = await Promise.all([
         Promise.all(
           symbols.map(async (property, index) => {
@@ -308,7 +465,13 @@ const printNamedType = async (
 
             return `readonly ${propertyName(property.name)}${optional ? '?' : ''}: ${
               value
-                ? await printNamedType(checker, value, nextSeen, optional)
+                ? await printNamedType(
+                    checker,
+                    value,
+                    nextSeen,
+                    optional,
+                    nextDepth
+                  )
                 : 'unknown'
             };`;
           })
@@ -316,16 +479,32 @@ const printNamedType = async (
         Promise.all(
           indexInfos.map(async (index) => {
             const innerKey =
-              index.keyType.flags & TypeFlags.NumberLike ? 'number' : 'string';
+              index.keyType.flags & TypeFlags.NumberLike
+                ? 'number'
+                : index.keyType.flags & TypeFlags.String
+                  ? 'string'
+                  : await printNamedType(
+                      checker,
+                      index.keyType,
+                      nextSeen,
+                      false,
+                      nextDepth
+                    );
+
+            if (innerKey === 'unknown') return undefined;
 
             return `readonly [key: ${innerKey}]: ${await printNamedType(
               checker,
               index.valueType,
-              nextSeen
+              nextSeen,
+              false,
+              nextDepth
             )};`;
           })
         ),
       ]);
+
+      if (indexFields.some((field) => field === undefined)) return 'unknown';
 
       return `{ ${[...fields, ...indexFields].join(' ')} }`;
     })();
@@ -343,8 +522,11 @@ const printTypeNode = async (
   checker: Checker,
   node: TypeNode,
   seen: ReadonlySet<number>,
-  excludeUndefined = false
+  excludeUndefined = false,
+  depth = 0
 ): Promise<string> => {
+  if (depth > MAX_PRINT_DEPTH) return 'unknown';
+  const nextDepth = depth + 1;
   switch (node.kind) {
     case SyntaxKind.AnyKeyword:
     case SyntaxKind.ObjectKeyword:
@@ -411,7 +593,7 @@ const printTypeNode = async (
     const printed: string[] = [];
 
     for (const item of values) {
-      printed.push(await printTypeNode(checker, item, seen));
+      printed.push(await printTypeNode(checker, item, seen, false, nextDepth));
     }
     const unique = [...new Set(printed)];
 
@@ -428,7 +610,7 @@ const printTypeNode = async (
     const printed: string[] = [];
 
     for (const item of node.types) {
-      const value = await printTypeNode(checker, item, seen);
+      const value = await printTypeNode(checker, item, seen, false, nextDepth);
 
       if (value !== 'unknown') {
         printed.push(isUnionTypeNode(item) ? `(${value})` : value);
@@ -439,11 +621,13 @@ const printTypeNode = async (
     return values.join(' & ') || 'unknown';
   }
   if (isParenthesizedTypeNode(node)) {
-    return printTypeNode(checker, node.type, seen);
+    return printTypeNode(checker, node.type, seen, excludeUndefined, depth);
   }
-  if (isTypeOperatorNode(node)) return printTypeNode(checker, node.type, seen);
+  if (isTypeOperatorNode(node)) {
+    return printTypeNode(checker, node.type, seen, excludeUndefined, depth);
+  }
   if (isArrayTypeNode(node)) {
-    return `readonly (${await printTypeNode(checker, node.elementType, seen)})[]`;
+    return `readonly (${await printTypeNode(checker, node.elementType, seen, false, nextDepth)})[]`;
   }
   if (isTupleTypeNode(node)) {
     const values: string[] = [];
@@ -454,32 +638,63 @@ const printTypeNode = async (
           checker,
           element.type,
           seen,
-          Boolean(element.questionToken)
+          Boolean(element.questionToken),
+          nextDepth
         );
 
         if (element.dotDotDotToken) {
           values.push(
             isArrayTypeNode(element.type)
-              ? `...${await printTypeNode(checker, element.type.elementType, seen)}[]`
+              ? `...${parenthesizeTypeAtom(
+                  await printTypeNode(
+                    checker,
+                    element.type.elementType,
+                    seen,
+                    false,
+                    nextDepth
+                  )
+                )}[]`
               : `...${printed}`
           );
         } else {
-          values.push(element.questionToken ? `${printed}?` : printed);
+          values.push(
+            element.questionToken
+              ? `${parenthesizeTypeAtom(printed)}?`
+              : printed
+          );
         }
       } else if (isRestTypeNode(element)) {
-        const printed = await printTypeNode(checker, element.type, seen);
+        const printed = await printTypeNode(
+          checker,
+          element.type,
+          seen,
+          false,
+          nextDepth
+        );
 
         values.push(
           isArrayTypeNode(element.type)
-            ? `...${await printTypeNode(checker, element.type.elementType, seen)}[]`
+            ? `...${parenthesizeTypeAtom(
+                await printTypeNode(
+                  checker,
+                  element.type.elementType,
+                  seen,
+                  false,
+                  nextDepth
+                )
+              )}[]`
             : `...${printed}`
         );
       } else if (isOptionalTypeNode(element)) {
         values.push(
-          `${await printTypeNode(checker, element.type, seen, true)}?`
+          `${parenthesizeTypeAtom(
+            await printTypeNode(checker, element.type, seen, true, nextDepth)
+          )}?`
         );
       } else {
-        values.push(await printTypeNode(checker, element, seen));
+        values.push(
+          await printTypeNode(checker, element, seen, false, nextDepth)
+        );
       }
     }
 
@@ -489,8 +704,17 @@ const printTypeNode = async (
     const spans: string[] = [];
 
     for (const span of node.templateSpans) {
+      const printedSpan = await printTypeNode(
+        checker,
+        span.type,
+        seen,
+        false,
+        nextDepth
+      );
+
+      if (printedSpan === 'unknown') return 'unknown';
       spans.push(
-        `\${${await printTypeNode(checker, span.type, seen)}}${escapeTemplateLiteralText(span.literal.text)}`
+        `\${${printedSpan}}${escapeTemplateLiteralText(span.literal.text)}`
       );
     }
 
@@ -511,19 +735,27 @@ const printTypeNode = async (
             checker,
             member.type,
             seen,
-            optional
+            optional,
+            nextDepth
           )};`
         );
       } else if (isIndexSignatureDeclaration(member)) {
         const keyType = member.parameters[0]?.type;
         const key =
-          keyType?.kind === SyntaxKind.NumberKeyword ? 'number' : 'string';
+          !keyType || keyType.kind === SyntaxKind.StringKeyword
+            ? 'string'
+            : keyType.kind === SyntaxKind.NumberKeyword
+              ? 'number'
+              : await printTypeNode(checker, keyType, seen, false, nextDepth);
 
+        if (key === 'unknown') return 'unknown';
         fields.push(
           `readonly [key: ${key}]: ${await printTypeNode(
             checker,
             member.type,
-            seen
+            seen,
+            false,
+            nextDepth
           )};`
         );
       } else {
@@ -535,11 +767,15 @@ const printTypeNode = async (
   }
 
   if (isTypeReferenceNode(node)) {
-    const type = await checker.getTypeFromTypeNode(node);
+    try {
+      const type = await checker.getTypeFromTypeNode(node);
 
-    return type
-      ? printNamedType(checker, type, seen, excludeUndefined)
-      : 'unknown';
+      return type
+        ? await printNamedType(checker, type, seen, excludeUndefined, depth)
+        : 'unknown';
+    } catch {
+      return 'unknown';
+    }
   }
 
   // Remaining named, callable, conditional, indexed, mapped, imported, and

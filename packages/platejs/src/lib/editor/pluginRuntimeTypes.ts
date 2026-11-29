@@ -55,6 +55,7 @@ import type {
   PropertyOptionsOf,
   SchemaContentRootContribution,
   SchemaContent,
+  SchemaContentRule,
   SchemaElement,
   SchemaElementConstructionPropertiesFor,
   SchemaElementFor,
@@ -754,25 +755,9 @@ type ElementToggleUpdate = Readonly<{
   toggle: (options?: Omit<EditorToggleBlockOptions, 'wrap'>) => boolean;
 }>;
 
-type GeneratedElementForSelector<TMutations, TSelector> =
-  TSelector extends ReadonlyArray<infer TItem>
-    ? GeneratedElementForSelector<TMutations, TItem>
-    : TSelector extends PluginReference
-      ? ElementForMutation<EditorMutationForPlugin<TMutations, TSelector>>
-      : TSelector extends string
-        ? Element & { type: TSelector }
-        : Element;
-
-type ElementInsertNode<TSchema, TMutations, TSelector> = [TMutations] extends [
-  never,
-]
-  ? ElementForSelector<TSchema, TSelector>
-  : GeneratedElementForSelector<TMutations, TSelector>;
-
 type ElementInsertOptions<
   TSchema,
   TSelector extends PluginNodeTypeSelector,
-  TMutations = never,
 > = Omit<
   WithNodeTarget<NodeInsertNodesOptions<Element>>,
   'match' | 'split' | 'type'
@@ -781,9 +766,7 @@ type ElementInsertOptions<
     NonNullable<NodeInsertNodesOptions<Element>['split']>,
     'match' | 'type'
   > & {
-    match?: NodeMatch<
-      ElementInsertNode<TSchema, TMutations, NoInfer<TSelector>>
-    >;
+    match?: NodeMatch<ElementForSelector<TSchema, NoInfer<TSelector>>>;
     type: TSelector & NoInfer<ElementSelectorGuard<TSelector>>;
   };
 };
@@ -793,20 +776,16 @@ type ElementInsertOptions<
  * inline void inserted at the caret leaves the caret after it unless `select`
  * is passed.
  */
-type ElementInsert<
-  TConstruction extends object,
-  TSchema,
-  TMutations = never,
-> = EditorGenericMethod<
+type ElementInsert<TConstruction extends object, TSchema> = EditorGenericMethod<
   <const TSelector extends PluginNodeTypeSelector>(
     ...args: {} extends TConstruction
       ? [
           properties?: TConstruction,
-          options?: ElementInsertOptions<TSchema, TSelector, TMutations>,
+          options?: ElementInsertOptions<TSchema, TSelector>,
         ]
       : [
           properties: TConstruction,
-          options?: ElementInsertOptions<TSchema, TSelector, TMutations>,
+          options?: ElementInsertOptions<TSchema, TSelector>,
         ]
   ) => void
 >;
@@ -835,37 +814,35 @@ type ElementUpsert<TConstruction extends object> = (
     : [properties: TConstruction, options?: BlockUpsertOptions]
 ) => boolean;
 
-type GeneratedElementUpdate<
-  TMutations,
-  TPlugin extends AnyBasePluginDefinition,
-> = TPlugin['name'] extends infer TName extends keyof TMutations
-  ? TMutations[TName] extends infer TMutation extends EditorElementMutation
-    ? Readonly<{
-        insert: TMutation extends Readonly<{ block: false }>
-          ? ElementInsert<
-              TMutation['construction'],
-              InternalEditorMutationProvider<TMutations>,
-              TMutations
-            >
-          : BlockElementInsert<TMutation['construction']>;
-        remove: (
-          options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
-        ) => void;
-        set: (
-          properties: Partial<TMutation['properties']>,
-          options?: SelectorOptions<NodeSetNodesOptions<Element>>
-        ) => void;
-      }> &
-        (TMutation extends Readonly<{ block: false }>
-          ? {}
-          : Readonly<{
-              upsert: ElementUpsert<TMutation['construction']>;
-            }>) &
-        (TMutation extends Readonly<{ toggle: true }>
-          ? ElementToggleUpdate
-          : {})
-    : {}
-  : {};
+type RawPluginElementUpdate<P extends AnyBasePluginDefinition, TSchema> = [
+  TSchema,
+] extends [InternalEditorApplicationSchemaProvider]
+  ? {}
+  : [RawEditorMutationForPlugin<P>] extends [never]
+    ? {}
+    : RawEditorMutationForPlugin<P> extends infer TMutation extends
+          EditorElementMutation
+      ? Readonly<{
+          insert: TMutation extends Readonly<{ block: false }>
+            ? ElementInsert<TMutation['construction'], TSchema>
+            : BlockElementInsert<TMutation['construction']>;
+          remove: (
+            options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
+          ) => void;
+          set: (
+            properties: Partial<TMutation['properties']>,
+            options?: SelectorOptions<NodeSetNodesOptions<Element>>
+          ) => void;
+        }> &
+          (TMutation extends Readonly<{ block: false }>
+            ? {}
+            : Readonly<{
+                upsert: ElementUpsert<TMutation['construction']>;
+              }>) &
+          (TMutation extends Readonly<{ toggle: true }>
+            ? ElementToggleUpdate
+            : {})
+      : {};
 
 type SchemaPluginDefinitionForRuntimePlugin<TSchemaDefinitions, D> =
   D extends Readonly<{ name: infer TName extends string }>
@@ -877,81 +854,79 @@ type DefaultElementUpdate<
   TPlugin extends AnyBasePluginDefinition,
 > = TSchemaDefinitions extends InternalEditorApplicationSchemaProvider
   ? {}
-  : TSchemaDefinitions extends InternalEditorMutationProvider<infer TMutations>
-    ? GeneratedElementUpdate<TMutations, TPlugin>
-    : [ElementPluginDefinition<TPlugin>] extends [never]
-      ? {}
-      : InstalledPluginElementType<TPlugin> extends infer TType extends string
-        ? TType extends SchemaElementTypes<
-            SchemaSourceForInstalledDefinitions<
-              InstalledSchemaDefinitionsOf<TSchemaDefinitions>
-            >
+  : [ElementPluginDefinition<TPlugin>] extends [never]
+    ? {}
+    : InstalledPluginElementType<TPlugin> extends infer TType extends string
+      ? TType extends SchemaElementTypes<
+          SchemaSourceForInstalledDefinitions<
+            InstalledSchemaDefinitionsOf<TSchemaDefinitions>
           >
-          ? Readonly<{
-              insert: EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
-                ? BlockElementInsert<
-                    SchemaElementConstructionPropertiesFor<
-                      SchemaSourceForInstalledDefinitions<
-                        InstalledSchemaDefinitionsOf<TSchemaDefinitions>
-                      >,
-                      TType
-                    >
-                  >
-                : ElementInsert<
-                    SchemaElementConstructionPropertiesFor<
-                      SchemaSourceForInstalledDefinitions<
-                        InstalledSchemaDefinitionsOf<TSchemaDefinitions>
-                      >,
-                      TType
-                    >,
-                    TSchemaDefinitions
-                  >;
-              remove: (
-                options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
-              ) => void;
-              set: (
-                properties: Partial<
-                  SchemaElementPropertiesFor<
+        >
+        ? Readonly<{
+            insert: EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
+              ? BlockElementInsert<
+                  SchemaElementConstructionPropertiesFor<
                     SchemaSourceForInstalledDefinitions<
                       InstalledSchemaDefinitionsOf<TSchemaDefinitions>
                     >,
                     TType
                   >
-                >,
-                options?: SelectorOptions<NodeSetNodesOptions<Element>>
-              ) => void;
-            }> &
-              (EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
-                ? Readonly<{
-                    upsert: ElementUpsert<
-                      SchemaElementConstructionPropertiesFor<
-                        SchemaSourceForInstalledDefinitions<
-                          InstalledSchemaDefinitionsOf<TSchemaDefinitions>
-                        >,
-                        TType
-                      >
-                    >;
-                  }>
-                : {}) &
-              ('toggle' extends keyof InferUpdate<TPlugin>
-                ? {}
-                : {} extends SchemaElementConstructionPropertiesFor<
+                >
+              : ElementInsert<
+                  SchemaElementConstructionPropertiesFor<
+                    SchemaSourceForInstalledDefinitions<
+                      InstalledSchemaDefinitionsOf<TSchemaDefinitions>
+                    >,
+                    TType
+                  >,
+                  TSchemaDefinitions
+                >;
+            remove: (
+              options?: SelectorOptions<NodeRemoveNodesOptions<Element>>
+            ) => void;
+            set: (
+              properties: Partial<
+                SchemaElementPropertiesFor<
+                  SchemaSourceForInstalledDefinitions<
+                    InstalledSchemaDefinitionsOf<TSchemaDefinitions>
+                  >,
+                  TType
+                >
+              >,
+              options?: SelectorOptions<NodeSetNodesOptions<Element>>
+            ) => void;
+          }> &
+            (EditorDefinitionElementSupportsBlockInsertion<TPlugin> extends true
+              ? Readonly<{
+                  upsert: ElementUpsert<
+                    SchemaElementConstructionPropertiesFor<
                       SchemaSourceForInstalledDefinitions<
                         InstalledSchemaDefinitionsOf<TSchemaDefinitions>
                       >,
                       TType
                     >
-                  ? EditorDefinitionElementSupportsToggle<
-                      SchemaPluginDefinitionForRuntimePlugin<
-                        TSchemaDefinitions,
-                        TPlugin
-                      >
-                    > extends true
-                    ? ElementToggleUpdate
-                    : {}
-                  : {})
-          : {}
-        : {};
+                  >;
+                }>
+              : {}) &
+            ('toggle' extends keyof InferUpdate<TPlugin>
+              ? {}
+              : {} extends SchemaElementConstructionPropertiesFor<
+                    SchemaSourceForInstalledDefinitions<
+                      InstalledSchemaDefinitionsOf<TSchemaDefinitions>
+                    >,
+                    TType
+                  >
+                ? EditorDefinitionElementSupportsToggle<
+                    SchemaPluginDefinitionForRuntimePlugin<
+                      TSchemaDefinitions,
+                      TPlugin
+                    >
+                  > extends true
+                  ? ElementToggleUpdate
+                  : {}
+                : {})
+        : {}
+      : {};
 
 type AuthoredUpdateKeys<
   D extends AnyBasePluginDefinition,
@@ -964,9 +939,7 @@ type PluginUpdateGroup<
 > = Omit<
   DefaultElementUpdate<
     TSchemaDefinitions,
-    TSchemaDefinitions extends InternalEditorMutationProvider<unknown>
-      ? D
-      : SchemaPluginDefinitionForRuntimePlugin<TSchemaDefinitions, D>
+    SchemaPluginDefinitionForRuntimePlugin<TSchemaDefinitions, D>
   > &
     DefaultMarkUpdate<D>,
   AuthoredUpdateKeys<D>
@@ -1026,6 +999,89 @@ type SchemaContributionElements<TContribution> =
     ? Extract<NonNullable<TElements>, Readonly<Record<string, SchemaElement>>>
     : never;
 
+type ThreeValuedTruth = 'no' | 'unknown' | 'yes';
+
+type NegateThreeValuedTruth<TTruth extends ThreeValuedTruth> = [
+  TTruth,
+] extends ['yes']
+  ? 'no'
+  : [TTruth] extends ['no']
+    ? 'yes'
+    : 'unknown';
+
+type AndThreeValuedTruth<TTruth extends ThreeValuedTruth> = [TTruth] extends [
+  never,
+]
+  ? 'yes'
+  : 'no' extends TTruth
+    ? 'no'
+    : 'unknown' extends TTruth
+      ? 'unknown'
+      : 'yes';
+
+type OrThreeValuedTruth<TTruth extends ThreeValuedTruth> = [TTruth] extends [
+  never,
+]
+  ? 'no'
+  : 'yes' extends TTruth
+    ? 'yes'
+    : 'unknown' extends TTruth
+      ? 'unknown'
+      : 'no';
+
+type SchemaContentRuleAllowsText<
+  TRule,
+  TDepth extends readonly unknown[] = [],
+> = TDepth['length'] extends 6
+  ? 'unknown'
+  : SchemaContentRule extends TRule
+    ? 'unknown'
+    : TRule extends Readonly<{ kind: 'text' }>
+      ? 'yes'
+      : TRule extends Readonly<{ kind: 'open-blocks' | 'type' | 'types' }>
+        ? 'no'
+        : TRule extends Readonly<{ group: infer TGroup; kind: 'group' }>
+          ? string extends TGroup
+            ? 'unknown'
+            : TGroup extends 'all' | 'inline' | 'text'
+              ? 'yes'
+              : 'unknown'
+          : TRule extends Readonly<{ kind: 'not'; rule: infer TInner }>
+            ? NegateThreeValuedTruth<
+                SchemaContentRuleAllowsText<TInner, [...TDepth, unknown]>
+              >
+            : TRule extends Readonly<{
+                  kind: 'any';
+                  rules: infer TRules extends readonly unknown[];
+                }>
+              ? OrThreeValuedTruth<
+                  SchemaContentRuleAllowsText<
+                    TRules[number],
+                    [...TDepth, unknown]
+                  >
+                >
+              : TRule extends Readonly<{
+                    kind: 'all';
+                    rules: infer TRules extends readonly unknown[];
+                  }>
+                ? AndThreeValuedTruth<
+                    SchemaContentRuleAllowsText<
+                      TRules[number],
+                      [...TDepth, unknown]
+                    >
+                  >
+                : 'unknown';
+
+type SchemaContentAllowsText<TContent> = SchemaContent extends TContent
+  ? false
+  : TContent extends Readonly<{ max: 0 }>
+    ? false
+    : TContent extends Readonly<{ allowed: infer TRule }>
+      ? [SchemaContentRuleAllowsText<TRule>] extends ['yes']
+        ? true
+        : false
+      : false;
+
 type SchemaElementSupportsToggle<TElement> =
   TElement extends Readonly<{
     blockContent: false;
@@ -1040,26 +1096,10 @@ type SchemaElementSupportsToggle<TElement> =
           }>
         ? false
         : TElement extends Readonly<{
-              content: SchemaContent<
-                Readonly<{
-                  kind: 'any';
-                  rules: readonly [
-                    Readonly<{ kind: 'text' }>,
-                    Readonly<{ group: 'inline'; kind: 'group' }>,
-                  ];
-                }>,
-                Readonly<{ default: 'text'; min: 1 }>
-              >;
+              content: infer TContent;
             }>
-          ? true
-          : TElement extends Readonly<{
-                content: SchemaContent<
-                  Readonly<{ kind: 'text' }>,
-                  Readonly<{ default: 'text'; min: 1 }>
-                >;
-              }>
-            ? true
-            : false;
+          ? SchemaContentAllowsText<TContent>
+          : false;
 
 type SchemaElementSupportsBlockInsertion<TElement> = [TElement] extends [never]
   ? true
@@ -1080,8 +1120,18 @@ type DirectPluginSchemaElement<D extends AnyBasePluginDefinition> =
       : never
     : never;
 
+type PluginSchemaElementForToggle<D extends AnyBasePluginDefinition> = [
+  DirectPluginSchemaElement<D>,
+] extends [never]
+  ? InstalledPluginElementType<D> extends infer TType extends string
+    ? TType extends keyof SchemaContributionElements<ExactSchemaContribution<D>>
+      ? SchemaContributionElements<ExactSchemaContribution<D>>[TType]
+      : never
+    : never
+  : DirectPluginSchemaElement<D>;
+
 type EditorDefinitionElementSupportsToggle<D extends AnyBasePluginDefinition> =
-  SchemaElementSupportsToggle<DirectPluginSchemaElement<D>>;
+  SchemaElementSupportsToggle<PluginSchemaElementForToggle<D>>;
 
 type EditorDefinitionElementSupportsBlockInsertion<
   D extends AnyBasePluginDefinition,
@@ -1440,21 +1490,243 @@ type EditorPropertyOwner<TPlugins extends readonly unknown[]> =
     ? TName
     : never;
 
+type PrefixSchemaPropertyKey<TProperty> =
+  TProperty extends Readonly<{
+    key: Readonly<{ kind: 'prefix'; prefix: infer TPrefix extends string }>;
+  }>
+    ? string extends TPrefix
+      ? never
+      : TPrefix
+    : never;
+
+type PrefixSchemaPropertyValueFor<TProperty, TPrefix extends string> =
+  TProperty extends Readonly<{
+    key: Readonly<{
+      kind: 'prefix';
+      prefix: infer TPropertyPrefix extends string;
+    }>;
+    value: infer TDescriptor extends PropertyValueDescriptor;
+  }>
+    ? TPrefix extends TPropertyPrefix
+      ? PropertyValueOf<TDescriptor>
+      : never
+    : never;
+
+type SchemaPrefixPropertyRecord<TProperty> = Readonly<{
+  [TPrefix in PrefixSchemaPropertyKey<TProperty>]: PrefixSchemaPropertyValueFor<
+    TProperty,
+    TPrefix
+  >;
+}>;
+
+type SchemaTargetAllowsElementType<
+  TTarget,
+  TType extends string,
+  TDepth extends readonly unknown[] = [],
+> = TDepth['length'] extends 6
+  ? 'unknown'
+  : [TTarget] extends [null | undefined]
+    ? 'yes'
+    : TTarget extends Readonly<{
+          kind: 'type';
+          type: infer TTargetType extends string;
+        }>
+      ? string extends TTargetType
+        ? 'unknown'
+        : TType extends TTargetType
+          ? 'yes'
+          : 'no'
+      : TTarget extends Readonly<{
+            kind: 'types';
+            types: ReadonlyArray<infer TTargetType extends string>;
+          }>
+        ? string extends TTargetType
+          ? 'unknown'
+          : TType extends TTargetType
+            ? 'yes'
+            : 'no'
+        : TTarget extends Readonly<{ kind: 'not'; target: infer TInner }>
+          ? NegateThreeValuedTruth<
+              SchemaTargetAllowsElementType<TInner, TType, [...TDepth, unknown]>
+            >
+          : TTarget extends Readonly<{
+                kind: 'and';
+                targets: ReadonlyArray<infer TChild>;
+              }>
+            ? AndThreeValuedTruth<
+                SchemaTargetAllowsElementType<
+                  TChild,
+                  TType,
+                  [...TDepth, unknown]
+                >
+              >
+            : TTarget extends Readonly<{
+                  kind: 'or';
+                  targets: ReadonlyArray<infer TChild>;
+                }>
+              ? OrThreeValuedTruth<
+                  SchemaTargetAllowsElementType<
+                    TChild,
+                    TType,
+                    [...TDepth, unknown]
+                  >
+                >
+              : 'unknown';
+
+type SchemaPropertyMatchingElementType<
+  TProperty,
+  TType extends string,
+> = TProperty extends SchemaProperty
+  ? [
+      Exclude<
+        SchemaTargetAllowsElementType<
+          TProperty extends Readonly<{ target?: infer TTarget }>
+            ? TTarget
+            : undefined,
+          TType
+        >,
+        'no'
+      >,
+    ] extends [never]
+    ? never
+    : TProperty
+  : never;
+
+type OwnedSchemaContributionProperties<
+  TPlugins extends readonly unknown[],
+  TName extends string,
+  TDefinitions = MergeInstalledPluginDefinitions<
+    CorePluginDefinition,
+    InferPlugins<TPlugins>
+  >,
+  TExplicitPlugin = ExplicitEditorDefinitionPlugin<TPlugins, TName>,
+  TPlugin = [TExplicitPlugin] extends [never]
+    ? Extract<TDefinitions, { name: TName }>
+    : TExplicitPlugin,
+> = TPlugin extends AnyBasePluginDefinition
+  ? SchemaContributionProperty<ExactSchemaContribution<TPlugin>>
+  : never;
+
+type InstalledSchemaContributionProperties<
+  TPlugins extends readonly unknown[],
+  TDefinitions = MergeInstalledPluginDefinitions<
+    CorePluginDefinition,
+    InferPlugins<TPlugins>
+  >,
+> = ResolvedSchemaContributionProperty<TDefinitions>;
+
+type InstalledEditorElementType<TPlugins extends readonly unknown[]> = Extract<
+  SchemaElementTypes<
+    SchemaSourceForInstalledDefinitions<
+      MergeInstalledPluginDefinitions<
+        CorePluginDefinition,
+        InferPlugins<TPlugins>
+      >
+    >
+  >,
+  string
+>;
+
+type ApplicationSchemaPropertyTypes<TSchema> =
+  TSchema extends Readonly<{
+    properties: infer TProperties extends Readonly<Record<string, unknown>>;
+  }>
+    ? {
+        readonly [
+          TLocalId in keyof TProperties
+        ]: TProperties[TLocalId] extends Readonly<{
+          value: infer TDescriptor extends PropertyValueDescriptor;
+        }>
+          ? PropertyValueOf<TDescriptor>
+          : never;
+      }
+    : Readonly<Record<never, never>>;
+
 /** Exact property projections for offline declaration emission. */
-export type EditorPropertyTypes<TPlugins extends readonly unknown[]> =
-  Readonly<{
-    elements: {
-      readonly [
-        TName in EditorPropertyOwner<TPlugins>
-      ]: InternalEditorDefinitionElementProperties<TPlugins, TName>;
-    };
-    owners: {
-      readonly [
-        TName in EditorPropertyOwner<TPlugins>
-      ]: InternalEditorDefinitionOwnedElementProperties<TPlugins, TName>;
-    };
-    text: InternalEditorDefinitionTextProperties<TPlugins>;
-  }>;
+export type EditorPropertyTypes<
+  TPlugins extends readonly unknown[],
+  TSchema = undefined,
+> = Readonly<{
+  application: ApplicationSchemaPropertyTypes<TSchema>;
+  elementPrefixes: {
+    readonly [
+      TType in InstalledEditorElementType<TPlugins>
+    ]: SchemaPrefixPropertyRecord<
+      SchemaPropertyMatchingElementType<
+        Extract<
+          InstalledSchemaContributionProperties<TPlugins>,
+          SchemaElementProperty
+        >,
+        TType
+      >
+    >;
+  };
+  elements: {
+    readonly [
+      TName in EditorPropertyOwner<TPlugins>
+    ]: InternalEditorDefinitionElementProperties<TPlugins, TName>;
+  };
+  ownerPrefixes: {
+    readonly [
+      TName in EditorPropertyOwner<TPlugins>
+    ]: SchemaPrefixPropertyRecord<
+      Extract<
+        OwnedSchemaContributionProperties<TPlugins, TName>,
+        SchemaElementProperty
+      >
+    >;
+  };
+  owners: {
+    readonly [
+      TName in EditorPropertyOwner<TPlugins>
+    ]: InternalEditorDefinitionOwnedElementProperties<TPlugins, TName>;
+  };
+  text: InternalEditorDefinitionTextProperties<TPlugins>;
+  textByParent: {
+    readonly [
+      TType in InstalledEditorElementType<TPlugins>
+    ]: SchemaPropertyRecord<
+      SchemaPropertyMatchingElementType<
+        Extract<
+          InstalledSchemaContributionProperties<TPlugins>,
+          Readonly<{ placement: 'text' }>
+        >,
+        TType
+      >
+    >;
+  };
+  textOwnerPrefixes: {
+    readonly [
+      TName in EditorPropertyOwner<TPlugins>
+    ]: SchemaPrefixPropertyRecord<
+      Extract<
+        OwnedSchemaContributionProperties<TPlugins, TName>,
+        Readonly<{ placement: 'text' }>
+      >
+    >;
+  };
+  textOwners: {
+    readonly [TName in EditorPropertyOwner<TPlugins>]: SchemaPropertyRecord<
+      Extract<
+        OwnedSchemaContributionProperties<TPlugins, TName>,
+        Readonly<{ placement: 'text' }>
+      >
+    >;
+  };
+  textPrefixesByParent: {
+    readonly [
+      TType in InstalledEditorElementType<TPlugins>
+    ]: SchemaPrefixPropertyRecord<
+      SchemaPropertyMatchingElementType<
+        Extract<
+          InstalledSchemaContributionProperties<TPlugins>,
+          Readonly<{ placement: 'text' }>
+        >,
+        TType
+      >
+    >;
+  };
+}>;
 
 type ElementPluginDefinition<D extends AnyBasePluginDefinition> =
   D extends unknown
@@ -1498,31 +1770,6 @@ type EditorDefinitionElementMutation<D extends AnyBasePluginDefinition> = [
       : never
     : never;
 
-type EditorDefinitionMutationsFromDefinitions<TDefinitions> = Materialize<
-  MergeObjectIntersection<
-    TDefinitions extends infer D extends AnyBasePluginDefinition
-      ? EditorDefinitionElementMutation<D> extends infer TMutation
-        ? [TMutation] extends [never]
-          ? never
-          : Readonly<{ [TName in D['name']]: TMutation }>
-        : never
-      : never
-  >
->;
-
-/**
- * Descriptor-local mutation types for an authored raw editor kit.
- *
- * @internal
- */
-export type InternalEditorDefinitionMutations<
-  TPlugins extends readonly unknown[],
-  TDefinitions = MergeInstalledPluginDefinitions<
-    CorePluginDefinition,
-    InferPlugins<TPlugins>
-  >,
-> = EditorDefinitionMutationsFromDefinitions<TDefinitions>;
-
 type DescriptorPluginDefinition<P> = Extract<
   PluginDefinitionOf<P>,
   AnyBasePluginDefinition
@@ -1532,20 +1779,6 @@ type RawEditorMutationForPlugin<TPlugin> =
   TPlugin extends AnyBasePluginDefinition
     ? EditorDefinitionElementMutation<TPlugin>
     : EditorDefinitionElementMutation<DescriptorPluginDefinition<TPlugin>>;
-
-type RawEditorMutationsForPlugin<TPlugin> = [
-  RawEditorMutationForPlugin<TPlugin>,
-] extends [never]
-  ? Readonly<Record<never, never>>
-  : (
-        TPlugin extends AnyBasePluginDefinition
-          ? TPlugin
-          : DescriptorPluginDefinition<TPlugin>
-      ) extends infer TDefinition extends AnyBasePluginDefinition
-    ? Readonly<{
-        [TName in TDefinition['name']]: RawEditorMutationForPlugin<TPlugin>;
-      }>
-    : Readonly<Record<never, never>>;
 
 type RawElementPluginGuard<TPlugin> = [
   RawEditorMutationForPlugin<TPlugin>,
@@ -1597,46 +1830,25 @@ export type InternalInstalledSchemaMutationProvider<D, TSchema> =
       ? InternalEditorApplicationSchemaProvider
       : {});
 
-/**
- * Descriptor-bound mutation projection for raw and generated kits.
- *
- * @internal
- */
-export interface InternalEditorMutationProvider<TMutations> {
-  readonly mutations: () => TMutations;
-}
-
-type EditorMutationForPlugin<TMutations, TPlugin> =
-  DescriptorPluginDefinition<TPlugin>['name'] extends infer TName extends
-    keyof TMutations
-    ? TMutations[TName] extends EditorElementMutation
-      ? TMutations[TName]
-      : never
-    : never;
-
 type ElementForMutation<TMutation> = TMutation extends EditorElementMutation
   ? Element & Readonly<{ type: TMutation['type'] }> & TMutation['properties']
   : never;
 
 type ElementForPlugin<TSchema, TPlugin> = [TSchema] extends [
-  InternalEditorMutationProvider<infer TMutations>,
+  InternalEditorApplicationSchemaProvider,
 ]
-  ? ElementForMutation<EditorMutationForPlugin<TMutations, TPlugin>>
-  : [TSchema] extends [InternalEditorApplicationSchemaProvider]
-    ? Element
-    : ElementForMutation<RawEditorMutationForPlugin<TPlugin>>;
+  ? Element
+  : ElementForMutation<RawEditorMutationForPlugin<TPlugin>>;
 
 type PropertiesForMutation<TMutation> = TMutation extends EditorElementMutation
   ? TMutation['properties']
   : Readonly<Record<string, unknown>>;
 
 type PropertiesForPlugin<TSchema, TPlugin> = [TSchema] extends [
-  InternalEditorMutationProvider<infer TMutations>,
+  InternalEditorApplicationSchemaProvider,
 ]
-  ? PropertiesForMutation<EditorMutationForPlugin<TMutations, TPlugin>>
-  : [TSchema] extends [InternalEditorApplicationSchemaProvider]
-    ? Readonly<Record<string, unknown>>
-    : PropertiesForMutation<RawEditorMutationForPlugin<TPlugin>>;
+  ? Readonly<Record<string, unknown>>
+  : PropertiesForMutation<RawEditorMutationForPlugin<TPlugin>>;
 
 type PluginNodeTypeSelector =
   | PluginReference
@@ -1875,70 +2087,6 @@ type SelectionQueries<TSelection, TSchema> = (TSelection extends (
     >;
   };
 
-type MutationPluginGuard<TMutations, TPlugin> = [
-  EditorMutationForPlugin<TMutations, TPlugin>,
-] extends [never]
-  ? never
-  : unknown;
-
-type MutationSchemaCreate<TMutations> = (<
-  const TPlugin extends PluginReference,
->(
-  plugin: TPlugin & NoInfer<MutationPluginGuard<TMutations, TPlugin>>,
-  ...properties: EditorMutationForPlugin<
-    TMutations,
-    TPlugin
-  > extends infer TMutation extends EditorElementMutation
-    ? {} extends TMutation['construction']
-      ? [properties?: NoInfer<TMutation['construction']>]
-      : [properties: NoInfer<TMutation['construction']>]
-    : never
-) => Element &
-  Readonly<{
-    type: EditorMutationForPlugin<TMutations, TPlugin>['type'];
-  }> &
-  EditorMutationForPlugin<TMutations, TPlugin>['properties']) &
-  EditorStateSchemaApi['create'];
-
-type MutationSchemaElement<TMutations> = (<
-  const TPlugin extends PluginReference,
->(
-  plugin: TPlugin & NoInfer<MutationPluginGuard<TMutations, TPlugin>>
-) => EditorSchemaElement | null) &
-  EditorStateSchemaApi['element'];
-
-type MutationSchemaAllowsElementType<TMutations> = (<
-  const TParent extends PluginReference,
-  const TChild extends PluginReference,
->(
-  parent: TParent & NoInfer<MutationPluginGuard<TMutations, TParent>>,
-  child: TChild & NoInfer<MutationPluginGuard<TMutations, TChild>>
-) => boolean) &
-  EditorStateSchemaApi['allowsElementType'];
-
-type MutationSchemaIsElementTypeInGroup<TMutations> = (<
-  const TPlugin extends PluginReference,
->(
-  plugin: TPlugin & NoInfer<MutationPluginGuard<TMutations, TPlugin>>,
-  group: string
-) => boolean) &
-  EditorStateSchemaApi['isElementTypeInGroup'];
-
-type MutationStateSchemaApi<
-  V extends Value,
-  TMutations,
-> = keyof TMutations extends never
-  ? EditorStateSchemaApi<V>
-  : Omit<
-      EditorStateSchemaApi<V>,
-      'allowsElementType' | 'create' | 'element' | 'isElementTypeInGroup'
-    > & {
-      allowsElementType: MutationSchemaAllowsElementType<TMutations>;
-      create: MutationSchemaCreate<TMutations>;
-      element: MutationSchemaElement<TMutations>;
-      isElementTypeInGroup: MutationSchemaIsElementTypeInGroup<TMutations>;
-    };
-
 type RawSchemaCreate = (<const TPlugin extends PluginReference>(
   plugin: TPlugin & NoInfer<RawElementPluginGuard<TPlugin>>,
   ...properties: RawEditorMutationForPlugin<TPlugin> extends infer TMutation extends
@@ -1988,11 +2136,7 @@ type SchemaRead = {
 };
 
 type PluginEditorStateSchemaApi<V extends Value, D> = SchemaRead &
-  (IsAny<D> extends true
-    ? EditorStateSchemaApi<V>
-    : D extends InternalEditorMutationProvider<infer TMutations>
-      ? MutationStateSchemaApi<V, TMutations>
-      : RawStateSchemaApi<V>);
+  (IsAny<D> extends true ? EditorStateSchemaApi<V> : RawStateSchemaApi<V>);
 
 type InstalledPluginApi<D> =
   IsAny<D> extends true
@@ -2860,18 +3004,32 @@ type OwnInstalledPlatePlugin<P> = {
 export type PluginReadCapability<P extends AnyBasePluginDefinition> =
   PluginRead<Extract<OwnInferencePluginDefinition<P>, AnyBasePluginDefinition>>;
 
+type PluginUpdateSchemaPolicy<S> =
+  IsAny<S> extends true
+    ? undefined
+    : [Extract<S, InternalEditorApplicationSchemaProvider>] extends [never]
+      ? undefined
+      : InternalEditorApplicationSchemaProvider;
+
+type PluginUpdateMethodsForOwn<
+  P extends AnyBasePluginDefinition,
+  D extends AnyBasePluginDefinition,
+  S,
+> = Materialize<
+  Omit<
+    RawPluginElementUpdate<P, S> & DefaultMarkUpdate<D>,
+    AuthoredUpdateKeys<D>
+  > &
+    InferUpdate<D>
+>;
+
 type PluginUpdateMethods<
   P extends AnyBasePluginDefinition,
   S = P,
-> = Materialize<
-  PluginUpdateGroup<
-    S extends InternalEditorMutationProvider<unknown>
-      ? S
-      : S extends InternalEditorApplicationSchemaProvider
-        ? S
-        : InternalEditorMutationProvider<RawEditorMutationsForPlugin<P>>,
-    Extract<OwnInferencePluginDefinition<P>, AnyBasePluginDefinition>
-  >
+> = PluginUpdateMethodsForOwn<
+  P,
+  Extract<OwnInferencePluginDefinition<P>, AnyBasePluginDefinition>,
+  PluginUpdateSchemaPolicy<S>
 >;
 
 /** One plugin's update methods and their policy form, transaction-only controls included. */

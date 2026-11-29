@@ -244,7 +244,7 @@ const singletonPartitions = (entrypointNames) =>
 export const entrypointDags = {
   platejs: {
     entrypoints: {
-      compiler: headless(directory('compiler', ['core'])),
+      compiler: headless(directory('compiler', ['core'], ['plitejs/compiler'])),
       ai: headless(
         directory('ai', ['core', 'markdown', 'table'], [], {
           peerDependencies: ['fastest-levenshtein'],
@@ -274,7 +274,10 @@ export const entrypointDags = {
         })
       ),
       core: headless(
-        privateRoot(['dom', 'history'], ['plitejs', 'plitejs/internal'])
+        privateRoot(
+          ['dom', 'history'],
+          ['plitejs', 'plitejs/compiler', 'plitejs/internal']
+        )
       ),
       'code-block/codemirror': client(
         directory('code-block/codemirror', ['react-core'], [], {
@@ -536,6 +539,7 @@ export const entrypointDags = {
   plitejs: {
     entrypoints: {
       authored: headless(directory('authored', ['root', 'diff'])),
+      compiler: headless(directory('compiler', ['root'])),
       diff: headless(
         directory('diff', ['root'], [], {
           peerDependencies: ['diff-match-patch-ts'],
@@ -590,7 +594,7 @@ export const entrypointDags = {
     sourceMarker: '/packages/plitejs/src/',
     taskPartitions: {
       authored: ['authored'],
-      core: ['internal', 'root'],
+      core: ['compiler', 'internal', 'root'],
       diff: ['diff'],
       dom: ['dom'],
       history: ['history'],

@@ -28,17 +28,14 @@ description: Plate 共享工具、类型、标识和插件的 API 参考。
 
 ## 类型工具
 
-使用 `ElementOf<typeof Plugin>` 获取单个 descriptor 拥有的 element shape，
-使用 `ValueOf<Editor>` 获取已安装 editor 的完整文档词汇表。
-
-下方的 `Editor` 从应用手写的 plugin module 生成，而不是由
-`@plate/editor-plugins` 安装。按照
+使用 `ElementOf<typeof Plugin>` 获取单个 descriptor 拥有的 element shape。需要已安装编辑器的完整文档词汇表时，导入从应用手写的 plugin module 生成的 `Value` 和 `Document` 类型（`@plate/editor-plugins` 不会安装生成文件）。按照
 [精确的生成编辑器类型](/cn/docs/editor#精确的生成编辑器类型)生成 contract，并在
 CI 中强制执行 `plate generate --check <entry>`。
 
-```ts title="推导编辑器值"
-import type { ValueOf } from 'platejs';
-import type { Editor } from '@/components/editor/plugins.generated';
+```ts title="使用生成的文档类型"
+import type { Document, Value } from '@/components/editor/plugins.generated';
 
-type MyValue = ValueOf<Editor>;
+export function saveDocument(value: Value, document: Document) {
+  return { document, value };
+}
 ```

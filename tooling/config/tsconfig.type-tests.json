@@ -154,6 +154,7 @@
       "platejs/yjs/react": ["../../packages/platejs/src/yjs/react/index.tsx"],
       "plitejs": ["../../packages/plitejs/src/index.ts"],
       "plitejs/authored": ["../../packages/plitejs/src/authored/index.ts"],
+      "plitejs/compiler": ["../../packages/plitejs/src/compiler/index.ts"],
       "plitejs/diff": ["../../packages/plitejs/src/diff/index.ts"],
       "plitejs/dom": ["../../packages/plitejs/src/dom/index.ts"],
       "plitejs/history": ["../../packages/plitejs/src/history/index.ts"],

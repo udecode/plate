@@ -340,7 +340,7 @@ export const compileDocumentFitter = <V extends Value>(
   const fillMissingReservedElementIds = (
     document: EditorDocumentValue
   ): EditorDocumentValue | null => {
-    if (!schema?.everyElementHasId || !generateReservedElementId) {
+    if (!schema || !generateReservedElementId) {
       return document;
     }
 

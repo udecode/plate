@@ -31,6 +31,6 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/internal/index.*", "../src/**/*"],
+  "include": ["../src/compiler/**/*", "../src/internal/index.*", "../src/**/*"],
   "references": []
 }

@@ -5,7 +5,6 @@ import type {
   RuntimePluginTypeProvider,
   Value,
 } from '../../facade';
-import type { GeneratedEditorMutations } from '../../internal/editor/generatedEditorTypes';
 import type {
   AnyBasePlugin,
   AnyBasePluginDefinition,
@@ -14,7 +13,6 @@ import type {
   EditorReference,
   InferPlugins,
   InferEditorRuntimePlugins,
-  InternalEditorMutationProvider,
   InternalInstalledSchemaMutationProvider,
   InternalBaseEditorWithInstalledPlugins,
   MergeInstalledPluginDefinitions,
@@ -127,12 +125,10 @@ export type InferPlateEditorSchemaPlugins<TPlugins> =
       >;
 
 export type InternalReactEditorMutationProvider<
-  TPlugins,
+  _TPlugins,
   TRuntime,
   TSchema = undefined,
-> = [GeneratedEditorMutations<TPlugins>] extends [never]
-  ? InternalInstalledSchemaMutationProvider<TRuntime, TSchema>
-  : InternalEditorMutationProvider<GeneratedEditorMutations<TPlugins>>;
+> = InternalInstalledSchemaMutationProvider<TRuntime, TSchema>;
 
 /**
  * React editor whose plugin definition union is already lowered.

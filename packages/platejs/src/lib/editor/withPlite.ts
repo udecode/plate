@@ -3,6 +3,7 @@ import type {
   AuthoredProjectionDiagnostic,
   EditorStateField,
 } from 'plitejs';
+import type { EditorSchemaContract } from 'plitejs/compiler';
 import {
   cloneEditorJsonValue,
   type CompiledEditorSchema,
@@ -34,7 +35,6 @@ import {
   type EditorCoreStateView,
   type EditorDocumentValue,
   type EditorStateSchemaApi,
-  type EditorSchemaContract,
   type RuntimePluginReference,
   type EditorLifecycleErrorSink,
   EditorSchemaValidationError,
@@ -961,7 +961,6 @@ export const buildEditor = <TEditor extends Editor = Editor>(
 export type EditorCompilation = Readonly<{
   bindings: ReadonlyArray<
     Readonly<{
-      authoredToggle?: true;
       key?: string;
       name: string;
       type?: string;
@@ -1026,11 +1025,6 @@ const withPlateEditorTargetCompilation = <T>(
               bindings: Object.freeze(
                 publication.model.bindings.map((binding) =>
                   Object.freeze({
-                    ...(publication.updateMethods[binding.name]?.includes(
-                      'toggle'
-                    )
-                      ? { authoredToggle: true as const }
-                      : {}),
                     ...(binding.propertyKey
                       ? { key: binding.propertyKey }
                       : {}),

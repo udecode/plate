@@ -8,7 +8,6 @@ import {
 } from './change/tokens';
 import type { DocumentAdmission } from './document-admission';
 import { withPropertyDraws } from './editor-schema';
-import { getCompiledEditorSchema } from './plugin-registry';
 import { canonicalRecordJson } from './record-store';
 import { assertValidElementId } from './reserved-element-id';
 import {
@@ -56,8 +55,6 @@ export const loadElementIds = (
   incoming: EditorDocumentValue,
   admission: DocumentAdmission | null
 ) => {
-  if (!schema.everyElementHasId) return null;
-
   const { descriptor } = getDefined(uniquePropertiesOf(schema).get('id'));
   const reserved = new Set<string>();
   const standIns = new Set<string>();
@@ -424,11 +421,8 @@ export const keepElementIdsInLists = <N extends JsonNode>(
 };
 
 export const keepElementIds = <N extends JsonNode>(
-  editor: Editor,
+  _editor: Editor,
   lists: ReadonlyArray<
     readonly [old: readonly JsonNode[], incoming: readonly N[]]
   >
-): Array<readonly N[]> =>
-  getCompiledEditorSchema(editor).everyElementHasId
-    ? keepElementIdsInLists(lists)
-    : lists.map(([, incoming]) => incoming);
+): Array<readonly N[]> => keepElementIdsInLists(lists);

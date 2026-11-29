@@ -409,8 +409,10 @@ module，不复制生成的 contract。
 }
 ```
 
-生成的 TypeScript 模块会导出精确的 `Value` 类型和静态 schema handle。
-编译后的 schema 指纹保存在生成的 JSON 合约中。两种产物都不负责运行时插件组合：
+生成的 TypeScript 模块会导出精确的 `Value` 和 `Document` 类型、命名根值类型、
+按元素收窄的文本接口（例如 `contentMarks: false` 块对应的 `CodeBlockText`）、
+带前缀元组的元素子节点类型（例如 `DetailsElement`）和静态 schema handle。
+编译后的 schema 指纹保存在生成的 JSON 合约（`formatVersion: 2`）中。两种产物都不负责运行时插件组合：
 
 ```tsx title="src/document-editor.tsx"
 import { createEditor, EditorRoot, useCreateEditor } from "platejs/react";
@@ -444,8 +446,8 @@ export function DocumentEditor({ initialValue }: { initialValue: Value }) {
 }
 ```
 
-生成的 `Value` 用于存储和协作等静态边界。运行中编辑器的文档类型是 `platejs` 的通用
-`Value`，所以它永远不是生成的 `Editor` 类型。接收编辑器的辅助函数使用工厂函数的返回类型，如 `insertDocumentContent`；只需要核心 API 时，使用 `platejs/react`
+生成的 `Value` 和 `Document` 类型用于存储和协作等静态边界。运行中编辑器的文档类型是 `platejs` 的通用
+`Value`，接收编辑器的辅助函数使用工厂函数的返回类型，如 `insertDocumentContent`；只需要核心 API 时，使用 `platejs/react`
 的普通 `Editor`。运行时 constructor 和 hook 直接使用手写的 `EditorKit` 和 `EditorSchema`。
 
 CI 命令会重新编译手写的 editor module，并在已提交的生成产物过期时失败。
@@ -458,7 +460,7 @@ pnpm exec plate migrate new add-caption
 
 editor module 不在标准路径时，传入 `--entry <path>`。
 
-scaffold 包含带类型的 `FromValue`、`ToValue` 快照、指纹和结构 diff。将完成的函数
+scaffold 会写入三个文件：`from.ts`（历史类型和 `fingerprint`）、`to.ts`（目标 `Value` 和 `Document` 类型）和 `migration.ts`（带类型的 `DocumentMigration` 模板）。将完成的函数
 加入 `EditorMigrations.steps`，key 是该步骤生成的版本，并把导出的 `from` 指纹绑定到
 `sourceFingerprints`。
 
@@ -480,7 +482,7 @@ cat document.json | pnpm exec plate migrate run --entry src/editor.ts --stdin
 
 ### 编译 Schema 产物
 
-构建工具需要 schema 身份、属性契约和最终插件绑定时，使用 `compileEditor`。
+构建工具需要 `compileEditor`、`readEditorSchemaContract`、`diffEditorSchemaContracts` 或 `EditorSchemaContract*` 类型时，使用 `platejs/compiler`。
 普通编辑器直接使用 `createEditor` 或 `useCreateEditor`。
 
 ```ts title="scripts/compile-editor.ts" showLineNumbers
@@ -496,16 +498,16 @@ writeFileSync("editor.schema.json", JSON.stringify(artifact.schema, null, 2));
 
 结果包含递归冻结的 JSON 数据：
 
-| 字段       | 内容                                                                                    |
-| ---------- | --------------------------------------------------------------------------------------- |
-| `schema`   | 已验证的 schema 契约、身份和指纹。                                                      |
-| `bindings` | 已安装能力的名称、最终元素类型和 mark 键；`authoredToggle` 标识插件声明的 toggle 命令。 |
+| 字段       | 内容                                       |
+| ---------- | ------------------------------------------ |
+| `schema`   | 已验证的 schema 契约、身份和指纹。         |
+| `bindings` | 已安装能力的名称、最终元素类型和 mark 键。 |
 
 编译会求值配置、API 工厂并执行验证器，不会激活扩展或生成初始文档。返回结果不包含
 编辑器、store 或回调。与创建编辑器时一样，`schema` 是可选的。
 
-`plate generate` 还会生成精确的应用类型。它使用的纯类型导入
-`EditorPropertyTypes` 和 `GeneratedEditorTypeProvider` 属于高级工具和生成文件。
+`plate generate` 还会生成精确的应用类型。它从 `platejs/compiler` 使用的纯类型导入
+`EditorPropertyTypes` 属于高级工具和生成文件。
 
 ### 最大长度
 

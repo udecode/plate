@@ -2,15 +2,12 @@
  * Regenerate with: pnpm exec plate generate -- src/registry/components/editor/plugins.ts
  * Do not edit.
  */
-import type { Element, Text } from 'platejs';
-import type { GeneratedEditorTypeProvider } from 'platejs/compiler';
-import type { Editor as BaseEditor } from 'platejs/react';
+import type { EditorDocumentValue, EditorJsonValue, Element, Text } from 'platejs';
 
-import type * as EditorModule from "./plugins";
-
+// plate-schema-types:start
 export interface EditorText extends Text {
   readonly text: string;
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly backgroundColor?: string;
   readonly bold?: boolean;
   readonly code?: boolean;
@@ -25,10 +22,27 @@ export interface EditorText extends Text {
   readonly underline?: boolean;
 }
 
+export interface CodeBlockText extends Text {
+  readonly text: string;
+  readonly authored?: readonly (EditorJsonValue)[];
+  readonly backgroundColor?: never;
+  readonly bold?: never;
+  readonly code?: never;
+  readonly color?: never;
+  readonly fontFamily?: never;
+  readonly fontSize?: never;
+  readonly highlight?: never;
+  readonly italic?: never;
+  readonly kbd?: never;
+  readonly script?: never;
+  readonly strikethrough?: never;
+  readonly underline?: never;
+}
+
 export interface AudioElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "audio";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly url: string;
@@ -38,11 +52,11 @@ export interface AudioElement extends Element {
 export interface BlockquoteElement extends Element {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "blockquote";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly checked?: boolean;
   readonly indent?: number;
   readonly listId?: string;
-  readonly listLevels?: unknown;
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -52,7 +66,7 @@ export interface BlockquoteElement extends Element {
 export interface CalloutElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "callout";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly backgroundColor?: string;
   readonly icon: string;
   readonly indent?: number;
@@ -60,14 +74,14 @@ export interface CalloutElement extends Element {
 }
 
 export interface CodeBlockElement extends Element {
-  readonly children: readonly (EditorText)[];
+  readonly children: readonly (CodeBlockText)[];
   readonly type: "codeBlock";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly checked?: boolean;
   readonly indent?: number;
   readonly language?: string;
   readonly listId?: string;
-  readonly listLevels?: unknown;
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -78,32 +92,32 @@ export interface CodeBlockElement extends Element {
 export interface ColumnElement extends Element {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "column";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly width?: number;
 }
 
 export interface ColumnGroupElement extends Element {
   readonly children: readonly (ColumnElement)[];
   readonly type: "columnGroup";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
 }
 
 export interface DateElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "date";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly value: string;
 }
 
 export interface DetailsElement extends Element {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | DetailsSummaryElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly [DetailsSummaryElement, ...(AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[]];
   readonly type: "details";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly checked?: boolean;
   readonly indent?: number;
   readonly listId?: string;
-  readonly listLevels?: unknown;
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -113,7 +127,7 @@ export interface DetailsElement extends Element {
 export interface EquationElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "equation";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
   readonly latex: string;
 }
@@ -121,7 +135,7 @@ export interface EquationElement extends Element {
 export interface FileElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "file";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
   readonly name?: string;
   readonly url: string;
@@ -131,27 +145,27 @@ export interface FileElement extends Element {
 export interface FootnoteDefinitionElement extends Element {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "footnoteDefinition";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly ref: string;
 }
 
 export interface FootnoteElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "footnoteReference";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly ref: string;
 }
 
 export interface HeadingElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "heading";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly checked?: boolean;
   readonly indent?: number;
   readonly level: 1 | 2 | 3 | 4 | 5 | 6;
   readonly lineHeight?: number;
   readonly listId?: string;
-  readonly listLevels?: unknown;
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -162,7 +176,7 @@ export interface HeadingElement extends Element {
 export interface HorizontalRuleElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "horizontalRule";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
 }
 
@@ -170,11 +184,11 @@ export interface ImageElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "image";
   readonly alt?: string;
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly checked?: boolean;
   readonly indent?: number;
   readonly listId?: string;
-  readonly listLevels?: unknown;
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -190,14 +204,14 @@ export interface ImageElement extends Element {
 export interface InlineEquationElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "inlineEquation";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly latex: string;
 }
 
 export interface LinkElement extends Element {
   readonly children: readonly (EditorText)[];
   readonly type: "link";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly target?: string;
   readonly url: string;
 }
@@ -205,7 +219,7 @@ export interface LinkElement extends Element {
 export interface MediaEmbedElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "mediaEmbed";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
   readonly provider?: string;
   readonly sourceUrl?: string;
@@ -217,7 +231,7 @@ export interface MediaEmbedElement extends Element {
 export interface MentionElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "mention";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly label?: string;
   readonly ref: string;
 }
@@ -225,12 +239,12 @@ export interface MentionElement extends Element {
 export interface ParagraphElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "paragraph";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly checked?: boolean;
   readonly indent?: number;
   readonly lineHeight?: number;
   readonly listId?: string;
-  readonly listLevels?: unknown;
+  readonly listLevels?: { readonly [key: string]: { readonly label?: string; readonly restartAfter?: number; readonly start?: number; }; };
   readonly listRestart?: number;
   readonly listStart?: number;
   readonly listStyle?: string;
@@ -241,14 +255,14 @@ export interface ParagraphElement extends Element {
 export interface DetailsSummaryElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "summary";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly level?: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export interface TableElement extends Element {
   readonly children: readonly (TableRowElement)[];
   readonly type: "table";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly columnWidths?: readonly (null | number)[];
   readonly marginLeft?: number;
 }
@@ -256,9 +270,9 @@ export interface TableElement extends Element {
 export interface TableCellElement extends Element {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "tableCell";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly backgroundColor?: string;
-  readonly borders?: unknown;
+  readonly borders?: { readonly bottom?: { readonly color?: string; readonly style?: string; readonly width?: number; }; readonly left?: { readonly color?: string; readonly style?: string; readonly width?: number; }; readonly right?: { readonly color?: string; readonly style?: string; readonly width?: number; }; readonly top?: { readonly color?: string; readonly style?: string; readonly width?: number; }; };
   readonly colSpan?: number;
   readonly header?: boolean;
   readonly rowSpan?: number;
@@ -267,21 +281,21 @@ export interface TableCellElement extends Element {
 export interface TableRowElement extends Element {
   readonly children: readonly (TableCellElement)[];
   readonly type: "tableRow";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly height?: number;
 }
 
 export interface TocElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "toc";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
 }
 
 export interface UploadElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "upload";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
   readonly kind: "audio" | "file" | "image" | "video";
 }
@@ -289,7 +303,7 @@ export interface UploadElement extends Element {
 export interface VideoElement extends Element {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "video";
-  readonly authored?: readonly (unknown)[];
+  readonly authored?: readonly (EditorJsonValue)[];
   readonly indent?: number;
   readonly provider?: string;
   readonly sourceUrl?: string;
@@ -300,6 +314,9 @@ export interface VideoElement extends Element {
 
 export type EditorElement = AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnElement | ColumnGroupElement | DateElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | FootnoteElement | HeadingElement | HorizontalRuleElement | ImageElement | InlineEquationElement | LinkElement | MediaEmbedElement | MentionElement | ParagraphElement | DetailsSummaryElement | TableElement | TableCellElement | TableRowElement | TocElement | UploadElement | VideoElement;
 export type Value = readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+export type Document = EditorDocumentValue<Value>;
+// plate-schema-types:end
+
 export type Schema = Readonly<{
   readonly plugins: Readonly<{
     readonly paragraph: Readonly<{ readonly type: "paragraph"; }>;
@@ -346,509 +363,6 @@ export type Schema = Readonly<{
     readonly lineHeight: Readonly<{ readonly key: "lineHeight"; }>;
   }>;
   readonly properties: Readonly<Record<PropertyKey, never>>;
-}>;
-export type Mutations = Readonly<{
-  readonly audio: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly type: "audio";
-  }>;
-  readonly blockquote: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-    }>;
-    readonly type: "blockquote";
-  }>;
-  readonly callout: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly backgroundColor?: string;
-      readonly icon?: string;
-      readonly indent?: number;
-      readonly variant?: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly backgroundColor?: string;
-      readonly icon: string;
-      readonly indent?: number;
-      readonly variant?: string;
-    }>;
-    readonly toggle: true;
-    readonly type: "callout";
-  }>;
-  readonly codeBlock: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly language?: string;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly meta?: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly language?: string;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly meta?: string;
-    }>;
-    readonly type: "codeBlock";
-  }>;
-  readonly column: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly width?: number;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly width?: number;
-    }>;
-    readonly type: "column";
-  }>;
-  readonly columnGroup: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-    }>;
-    readonly type: "columnGroup";
-  }>;
-  readonly date: Readonly<{
-    readonly block: false;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly value: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly value: string;
-    }>;
-    readonly type: "date";
-  }>;
-  readonly details: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-    }>;
-    readonly type: "details";
-  }>;
-  readonly equation: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly latex?: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly latex: string;
-    }>;
-    readonly type: "equation";
-  }>;
-  readonly file: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly name?: string;
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly name?: string;
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly type: "file";
-  }>;
-  readonly footnoteDefinition: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly ref: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly ref: string;
-    }>;
-    readonly type: "footnoteDefinition";
-  }>;
-  readonly footnote: Readonly<{
-    readonly block: false;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly ref: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly ref: string;
-    }>;
-    readonly type: "footnoteReference";
-  }>;
-  readonly heading: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly level: 1 | 2 | 3 | 4 | 5 | 6;
-      readonly lineHeight?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly level: 1 | 2 | 3 | 4 | 5 | 6;
-      readonly lineHeight?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-    }>;
-    readonly type: "heading";
-  }>;
-  readonly horizontalRule: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-    }>;
-    readonly type: "horizontalRule";
-  }>;
-  readonly image: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly alt?: string;
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly naturalHeight?: number;
-      readonly naturalWidth?: number;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly title?: string;
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly properties: Readonly<{
-      readonly alt?: string;
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly naturalHeight?: number;
-      readonly naturalWidth?: number;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly title?: string;
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly type: "image";
-  }>;
-  readonly inlineEquation: Readonly<{
-    readonly block: false;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly latex?: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly latex: string;
-    }>;
-    readonly type: "inlineEquation";
-  }>;
-  readonly link: Readonly<{
-    readonly block: false;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly target?: string;
-      readonly url: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly target?: string;
-      readonly url: string;
-    }>;
-    readonly type: "link";
-  }>;
-  readonly mediaEmbed: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly provider?: string;
-      readonly sourceUrl?: string;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly provider?: string;
-      readonly sourceUrl?: string;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly type: "mediaEmbed";
-  }>;
-  readonly mention: Readonly<{
-    readonly block: false;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly label?: string;
-      readonly ref: string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly label?: string;
-      readonly ref: string;
-    }>;
-    readonly type: "mention";
-  }>;
-  readonly paragraph: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly lineHeight?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly checked?: boolean;
-      readonly indent?: number;
-      readonly lineHeight?: number;
-      readonly listId?: string;
-      readonly listLevels?: unknown;
-      readonly listRestart?: number;
-      readonly listStart?: number;
-      readonly listStyle?: string;
-      readonly listType?: "bulleted" | "numbered" | "task";
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-    }>;
-    readonly toggle: true;
-    readonly type: "paragraph";
-  }>;
-  readonly detailsSummary: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly level?: 1 | 2 | 3 | 4 | 5 | 6;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly level?: 1 | 2 | 3 | 4 | 5 | 6;
-    }>;
-    readonly type: "summary";
-  }>;
-  readonly table: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly columnWidths?: readonly (null | number)[];
-      readonly marginLeft?: number;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly columnWidths?: readonly (null | number)[];
-      readonly marginLeft?: number;
-    }>;
-    readonly type: "table";
-  }>;
-  readonly tableCell: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly backgroundColor?: string;
-      readonly borders?: unknown;
-      readonly colSpan?: number;
-      readonly header?: boolean;
-      readonly rowSpan?: number;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly backgroundColor?: string;
-      readonly borders?: unknown;
-      readonly colSpan?: number;
-      readonly header?: boolean;
-      readonly rowSpan?: number;
-    }>;
-    readonly type: "tableCell";
-  }>;
-  readonly tableRow: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly height?: number;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly height?: number;
-    }>;
-    readonly type: "tableRow";
-  }>;
-  readonly toc: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-    }>;
-    readonly type: "toc";
-  }>;
-  readonly upload: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly kind: "audio" | "file" | "image" | "video";
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly kind: "audio" | "file" | "image" | "video";
-    }>;
-    readonly type: "upload";
-  }>;
-  readonly video: Readonly<{
-    readonly block: true;
-    readonly construction: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly provider?: string;
-      readonly sourceUrl?: string;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly properties: Readonly<{
-      readonly authored?: readonly (unknown)[];
-      readonly indent?: number;
-      readonly provider?: string;
-      readonly sourceUrl?: string;
-      readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
-      readonly url: string;
-      readonly width?: number | string;
-    }>;
-    readonly type: "video";
-  }>;
-}>;
-type Types = Readonly<{
-  element: EditorElement;
-  mutations: Mutations;
-  schema: Schema;
-  text: EditorText;
-  value: Value;
 }>;
 
 export const schema = Object.freeze({
@@ -898,7 +412,3 @@ export const schema = Object.freeze({
   }),
   properties: Object.freeze({}),
 }) satisfies Schema;
-
-type EditorPlugins = (typeof EditorModule)["EditorKit"] & GeneratedEditorTypeProvider<Types>;
-
-export type Editor = BaseEditor<Value, readonly [], EditorPlugins>;

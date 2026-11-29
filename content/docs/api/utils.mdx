@@ -83,19 +83,19 @@ export function getImageUrl(element: ImageElement) {
 }
 ```
 
-Use `ElementOf<typeof Plugin>` for one descriptor-owned element shape and
-`ValueOf<Editor>` for the complete installed document vocabulary.
-
-The `Editor` below is generated from the app's authored plugin module; it is
-not installed by `@plate/editor-plugins`. Follow
+Use `ElementOf<typeof Plugin>` for one descriptor-owned element shape. For the
+complete installed document vocabulary, import the generated `Value` and
+`Document` types emitted from your authored plugin module;
+`@plate/editor-plugins` does not install generated files. Follow
 [Exact Generated Editor Types](/docs/editor#exact-generated-editor-types) and
 enforce `plate generate --check <entry>` in CI.
 
-```ts title="Derive an editor value"
-import type { ValueOf } from 'platejs';
-import type { Editor } from '@/components/editor/plugins.generated';
+```ts title="Use generated document types"
+import type { Document, Value } from '@/components/editor/plugins.generated';
 
-type MyValue = ValueOf<Editor>;
+export function saveDocument(value: Value, document: Document) {
+  return { document, value };
+}
 ```
 
 ## Utility plugins and kits

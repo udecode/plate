@@ -1325,7 +1325,7 @@ const vacatedBlockId = (
   nodes: NodeList<Descendant>
 ) => {
   if (
-    !getCompiledEditorSchemaFromApi(schema)?.everyElementHasId ||
+    !getCompiledEditorSchemaFromApi(schema) ||
     !ElementApi.isElement(left) ||
     typeof left.id !== 'string'
   ) {

@@ -195,7 +195,7 @@ export const createLocalTextCandidate = <V extends Value>(
       return null;
     }
     const sourceBlocks = variant.content as readonly Element[];
-    const hasElementIds = declarative?.everyElementHasId === true;
+    const hasElementIds = declarative != null;
     const canFillPreparedIds =
       hasElementIds &&
       declarative?.reservedElementId != null &&

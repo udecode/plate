@@ -93,19 +93,6 @@ export { property, schema, target } from './core/schema-definition';
 export type { PropertyBuilderApi } from './core/schema-definition';
 export { EditorSchemaValidationError } from './core/schema-validation';
 export {
-  diffEditorSchemaContracts,
-  readEditorSchemaContract,
-  restoreEditorSchemaContract,
-  type EditorSchemaContract,
-  type EditorSchemaContractChange,
-  type EditorSchemaContractChangeKind,
-  type EditorSchemaContractContentProgram,
-  type EditorSchemaContractContentRoot,
-  type EditorSchemaContractDiff,
-  type EditorSchemaContractElement,
-  type EditorSchemaContractRoot,
-} from './core/schema-compiler';
-export {
   documentReplacement,
   setEditorReadOnly,
   setEditorViewing,
@@ -129,7 +116,7 @@ export type {
   TxMethodDeclarations,
   TxOnlyMethod,
 } from './core/tx-only';
-export { compileEditorSchemaContract, createEditor } from './create-editor';
+export { createEditor } from './create-editor';
 export { createEditorView } from './editor-runtime-view';
 export { isEditor } from './interfaces/editor';
 export type {

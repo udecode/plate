@@ -1,3 +1,15 @@
+export {
+  diffEditorSchemaContracts,
+  readEditorSchemaContract,
+  type EditorSchemaContract,
+  type EditorSchemaContractChange,
+  type EditorSchemaContractChangeKind,
+  type EditorSchemaContractContentProgram,
+  type EditorSchemaContractContentRoot,
+  type EditorSchemaContractDiff,
+  type EditorSchemaContractElement,
+  type EditorSchemaContractRoot,
+} from 'plitejs/compiler';
+
 export { compileEditor, type EditorCompilation } from './compileEditor';
 export type { EditorPropertyTypes } from '../lib/editor/pluginRuntimeTypes';
-export type { GeneratedEditorTypeProvider } from '../internal/editor/generatedEditorTypes';

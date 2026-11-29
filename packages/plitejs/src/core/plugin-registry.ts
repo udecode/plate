@@ -17,6 +17,10 @@ import type {
   ValueOf,
 } from '../interfaces/editor';
 import { assertEditorNotDestroyed } from './editor-lifetime';
+import {
+  freezeMap as freezeImmutableMap,
+  freezeSet as freezeImmutableSet,
+} from './freeze-collections';
 import type { CompiledEditorSchema } from './schema-compiler';
 import {
   createSchemaContributionRegistry,
@@ -220,63 +224,14 @@ export const createPluginRegistry = <TEditor extends Editor = Editor>(
   txGroups: new Map(),
 });
 
-const immutableCollectionMutation = () => {
-  throw new Error('Published editor plugin registries are immutable.');
-};
+const IMMUTABLE_REGISTRY_MESSAGE =
+  'Published editor plugin registries are immutable.';
 
-const freezeMap = <TKey, TValue>(source: ReadonlyMap<TKey, TValue>) => {
-  const map = new Map(source);
-  const immutable: Map<TKey, TValue> = new Proxy(map, {
-    get(target, property) {
-      if (property === 'clear' || property === 'delete' || property === 'set') {
-        return immutableCollectionMutation;
-      }
-      if (property === 'forEach') {
-        return (
-          callback: (value: TValue, key: TKey, map: Map<TKey, TValue>) => void,
-          thisArg?: unknown
-        ) => {
-          target.forEach((value, key) => {
-            callback.call(thisArg, value, key, immutable);
-          });
-        };
-      }
+const freezeMap = <TKey, TValue>(source: ReadonlyMap<TKey, TValue>) =>
+  freezeImmutableMap(source, IMMUTABLE_REGISTRY_MESSAGE) as Map<TKey, TValue>;
 
-      const value = Reflect.get(target, property, target);
-
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-
-  return Object.freeze(immutable);
-};
-
-const freezeSet = <TValue>(source: ReadonlySet<TValue>) => {
-  const set = new Set(source);
-  const immutable: Set<TValue> = new Proxy(set, {
-    get(target, property) {
-      if (property === 'add' || property === 'clear' || property === 'delete') {
-        return immutableCollectionMutation;
-      }
-      if (property === 'forEach') {
-        return (
-          callback: (value: TValue, key: TValue, set: Set<TValue>) => void,
-          thisArg?: unknown
-        ) => {
-          target.forEach((value) => {
-            callback.call(thisArg, value, value, immutable);
-          });
-        };
-      }
-
-      const value = Reflect.get(target, property, target);
-
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-
-  return Object.freeze(immutable);
-};
+const freezeSet = <TValue>(source: ReadonlySet<TValue>) =>
+  freezeImmutableSet(source, IMMUTABLE_REGISTRY_MESSAGE) as Set<TValue>;
 
 const freezeArrayMap = <TKey, T>(source: ReadonlyMap<TKey, readonly T[]>) =>
   freezeMap(

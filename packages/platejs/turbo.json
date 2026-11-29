@@ -3557,7 +3557,10 @@
     },
     "source-hash:partition:compiler": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core"],
+      "dependsOn": [
+        "plitejs#source-hash:partition:core",
+        "source-hash:partition:core"
+      ],
       "inputs": [
         "src/compiler/**",
         "!src/**/*.spec.*",
@@ -5723,6 +5726,7 @@
         "source-hash:partition:compiler",
         "source-hash:partition:core",
         "source-hash:partition:proxies",
+        "source-hash:partition:react",
         "source-hash:partition:root"
       ],
       "inputs": [

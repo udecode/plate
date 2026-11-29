@@ -78,7 +78,6 @@ export type {
   EditorReadMethods,
   EditorReadMethodTree,
   EditorSchemaContribution,
-  EditorSchemaContract,
   EditorSchemaDeclaration,
   EditorSchemaDerivedDefinition,
   EditorSchemaElement,

@@ -25,14 +25,18 @@ import {
 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import type {
-  EditorSchemaContract,
-  EditorSchemaContractContentProgram,
-  SchemaPropertyKey,
-} from 'platejs';
+import type { EditorSchemaContract } from 'platejs/compiler';
 
 import { build } from './esbuild';
-import { failInvariant } from './internal/failInvariant';
+import {
+  type CompiledApplicationProperty,
+  type CompiledPluginBinding,
+  createBindings,
+  type ElementBinding,
+  type MaterializedProperties,
+  needsJsonMaterialization,
+  renderGeneratedTypes,
+} from './render-types';
 import {
   artifactStateRoot,
   canonicalPath,
@@ -40,11 +44,7 @@ import {
   findProjectRoot,
   pathFingerprint,
 } from './state';
-import {
-  findEditorConfig,
-  NativeTypeScriptSession,
-  type NativeTypeProperties,
-} from './typescript';
+import { findEditorConfig, NativeTypeScriptSession } from './typescript';
 
 export type GenerateEditorOptions = Readonly<{
   check?: boolean;
@@ -67,54 +67,20 @@ export type CompiledEditorArtifacts = EditorArtifacts &
     typesSource: string;
   }>;
 
-type ElementBinding = Readonly<{
-  name: string;
-  type: string;
-  typeName: string;
-}>;
-
-type CompiledPluginBinding = Readonly<{
-  authoredToggle?: true;
-  key?: string;
-  name: string;
-  type?: string;
-}>;
-
-type CompiledApplicationProperty = Readonly<{
-  key: SchemaPropertyKey;
-  localId: string;
-}>;
-
 type CompiledEditor = Readonly<{
   applicationName: string;
   applicationProperties: readonly CompiledApplicationProperty[];
   bindings: readonly CompiledPluginBinding[];
   pluginExportName: string;
   schema: EditorSchemaContract;
-}>;
-
-type TypeProperties = NativeTypeProperties;
-
-type ContractPropertyDescriptor =
-  EditorSchemaContract['properties']['byId'][number]['descriptor'];
-
-type MaterializedProperties = Readonly<{
-  byPropertyId: Readonly<
-    Record<string, Readonly<{ optional: boolean; type: string }>>
-  >;
+  schemaExportName?: string;
 }>;
 
 const ANY_PATH_PATTERN = /.*/;
-const CAMEL_BOUNDARY_PATTERN = /([a-z\d])([A-Z])/g;
 const CSS_PATH_PATTERN = /\.css$/;
 const EDITOR_ENTRY_PATTERN = /^plate:editor$/;
-const LEADING_DIGIT_PATTERN = /^\d/;
-const NON_IDENTIFIER_PATTERN = /[^A-Z_a-z\d]+/;
-const PROPERTY_NAME_PATTERN = /^[$A-Z_a-z][$\w]*$/;
 const PORTABLE_SHELL_PATH_PATTERN = /^[./A-Z_a-z\d-]+$/;
 const SHELL_EXPANSION_PATTERN = /["$`%!\r\n]/;
-const REACT_LITE_YOUTUBE_EMBED_PATTERN = /^react-lite-youtube-embed$/;
-const SOURCE_EXTENSION_PATTERN = /\.[cm]?[jt]sx?$/;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -137,6 +103,7 @@ const bundleEditor = (entryPath: string) => {
     jsx: 'automatic',
     logLevel: 'info',
     logOverride: { 'ignored-bare-import': 'silent' },
+    mainFields: ['module', 'main'],
     platform: 'node',
     plugins: [
       {
@@ -160,32 +127,12 @@ const bundleEditor = (entryPath: string) => {
           );
         },
       },
-      {
-        name: 'plate-codegen-runtime-stubs',
-        setup(context) {
-          context.onResolve(
-            { filter: REACT_LITE_YOUTUBE_EMBED_PATTERN },
-            ({ path }) => ({ namespace: 'plate-codegen-runtime-stub', path })
-          );
-          context.onLoad(
-            {
-              filter: ANY_PATH_PATTERN,
-              namespace: 'plate-codegen-runtime-stub',
-            },
-            () => ({
-              contents:
-                'export default function PlateCodegenRuntimeStub() { return null; }',
-              loader: 'js',
-            })
-          );
-        },
-      },
     ],
     sourcemap: false,
     stdin: {
       contents: `import * as editorModule from 'plate:editor';
 import { compileEditor } from 'platejs/compiler';
-import { isNominalPluginDescriptor } from 'platejs';
+import { isNominalPluginDescriptor, schema as plateSchema } from 'platejs';
 
 const entryLabel = ${JSON.stringify(`Plate editor entry "${entryPath}"`)};
 const exports = Object.entries(editorModule);
@@ -229,7 +176,12 @@ const looksLikeApplicationSchema = (value) => {
       (!isRecord(value.properties) ||
         Object.values(value.properties).some(
           (property) => !isRecord(property)
-        )))
+        ))) ||
+    (value.root !== undefined &&
+      value.root !== null &&
+      (!isRecord(value.root) ||
+        !isRecord(value.root.allowed) ||
+        typeof value.root.allowed.kind !== 'string'))
   ) {
     return false;
   }
@@ -249,20 +201,30 @@ if (schemaCandidates.length > 1) {
       '.'
   );
 }
+const schemaExportName = schemaCandidates[0]?.[0];
 const applicationSchema = schemaCandidates[0]?.[1];
 const { bindings, schema } = compileEditor({ plugins, schema: applicationSchema });
 
 export default {
   applicationName: applicationSchema?.id ?? 'editor',
   applicationProperties: Object.entries(applicationSchema?.properties ?? {}).map(
-    ([localId, property]) => ({
-      key: property.key ?? localId,
-      localId,
-    })
+    ([localId, property]) => {
+      const authored = {
+        ...property,
+        ...('key' in property ? {} : { key: localId }),
+      };
+
+      return {
+        id: plateSchema.handle.property(authored).id,
+        key: authored.key,
+        localId,
+      };
+    }
   ),
   bindings,
   pluginExportName,
   schema,
+  ...(schemaExportName ? { schemaExportName } : {}),
 };
 `,
       loader: 'ts',
@@ -348,14 +310,15 @@ const readEditor = async (
   return imported as CompiledEditor;
 };
 
-const propertyName = (name: string) =>
-  PROPERTY_NAME_PATTERN.test(name) ? name : JSON.stringify(name);
 type MaterializationRequest = Readonly<{
-  entryPath: string;
+  applicationName: string;
+  applicationProperties: readonly CompiledApplicationProperty[];
   bindings: readonly ElementBinding[];
+  entryPath: string;
   owners: readonly string[];
   pluginExportName: string;
   schema: EditorSchemaContract;
+  schemaExportName?: string;
 }>;
 
 type MaterializationGroup = Readonly<{
@@ -394,7 +357,16 @@ const materializePropertyGroups = async (
 
   try {
     prepared = requests.map(
-      ({ bindings, entryPath, owners, pluginExportName, schema }) => {
+      ({
+        applicationName,
+        applicationProperties,
+        bindings,
+        entryPath,
+        owners,
+        pluginExportName,
+        schema,
+        schemaExportName,
+      }) => {
         const helperPath = session.helperPath(entryPath);
 
         helperPaths.push(helperPath);
@@ -408,6 +380,7 @@ const materializePropertyGroups = async (
         const bindingByType = new Map(
           bindings.map((binding) => [binding.type, binding])
         );
+        const applicationOwner = `schema:application:${applicationName}`;
         const groupMap = new Map<
           string,
           {
@@ -417,43 +390,122 @@ const materializePropertyGroups = async (
           }
         >();
 
+        const samePropertyKey = (
+          left: (typeof schema.properties.byId)[number]['key'],
+          right: (typeof schema.properties.byId)[number]['key']
+        ) =>
+          typeof left === 'string'
+            ? left === right
+            : typeof right !== 'string' && left.prefix === right.prefix;
+        const elementTypeIndex = new Map(
+          schema.elements.byType.map((element, index) => [element.type, index])
+        );
+
         schema.properties.byId.forEach((property) => {
-          if (
-            typeof property.key !== 'string' ||
-            property.descriptor.kind !== 'json'
-          ) {
+          if (!needsJsonMaterialization(property.descriptor)) {
             return;
           }
-          let groupKey = 'text';
-          let aliasName = '__PlateText';
-          let source = '__PlateProperties["text"]';
+          if (property.owner === applicationOwner && schemaExportName) {
+            const match = applicationProperties.find(
+              ({ id }) => id === property.id
+            );
+
+            if (!match) return;
+            const group = groupMap.get('application') ?? {
+              aliasName: '__PlateApplication',
+              properties: [],
+              source: '__PlateProperties["application"]',
+            };
+
+            group.properties.push({
+              key: match.localId,
+              propertyId: property.id,
+            });
+            groupMap.set('application', group);
+            return;
+          }
+          const isPrefix = typeof property.key !== 'string';
+          const lookupKey =
+            typeof property.key === 'string'
+              ? property.key
+              : property.key.prefix;
+          const hasIdentityCollision = schema.properties.byId.some(
+            (candidate) =>
+              candidate.id !== property.id &&
+              candidate.owner === property.owner &&
+              candidate.placement === property.placement &&
+              samePropertyKey(candidate.key, property.key)
+          );
+          const ownerIndex = owners.indexOf(property.owner);
+          let groupKey: string;
+          let aliasName: string;
+          let source: string;
 
           if (property.placement === 'element') {
-            const hasIdentityCollision = schema.properties.byId.some(
-              (candidate) =>
-                candidate.id !== property.id &&
-                candidate.owner === property.owner &&
-                candidate.key === property.key
-            );
             const element = hasIdentityCollision
               ? schema.elements.byType.find(({ propertyIds }) =>
                   propertyIds.includes(property.id)
                 )
               : undefined;
-            const binding = element
-              ? bindingByType.get(element.type)
+
+            if (isPrefix) {
+              if (element) {
+                const typeIndex = elementTypeIndex.get(element.type) ?? 0;
+
+                groupKey = `elementPrefix:${element.type}`;
+                aliasName = `__PlateElementPrefix${typeIndex}`;
+                source = `__PlateElementPrefixes<${JSON.stringify(element.type)}>`;
+              } else {
+                groupKey = `ownerPrefix:${property.owner}`;
+                aliasName = `__PlateOwnerPrefix${ownerIndex}`;
+                source = `__PlateOwnerPrefixes<${JSON.stringify(property.owner)}>`;
+              }
+            } else {
+              const binding = element
+                ? bindingByType.get(element.type)
+                : undefined;
+
+              if (binding) {
+                const bindingIndex = bindings.indexOf(binding);
+
+                groupKey = `element:${binding.name}`;
+                aliasName = `__PlateElement${bindingIndex}`;
+                source = `__PlateProperties["elements"][${JSON.stringify(binding.name)}]`;
+              } else {
+                groupKey = `owner:${property.owner}`;
+                aliasName = `__PlateOwner${ownerIndex}`;
+                source = `__PlateOwnerProperties<${JSON.stringify(property.owner)}>`;
+              }
+            }
+          } else {
+            const parentType = hasIdentityCollision
+              ? schema.properties.textAllowedByParentType.find(([, ids]) =>
+                  ids.includes(property.id)
+                )?.[0]
               : undefined;
 
-            if (binding) {
-              const bindingIndex = bindings.indexOf(binding);
+            if (isPrefix) {
+              if (parentType) {
+                const typeIndex = elementTypeIndex.get(parentType) ?? 0;
 
-              groupKey = `element:${binding.name}`;
-              aliasName = `__PlateElement${bindingIndex}`;
-              source = `__PlateProperties["elements"][${JSON.stringify(binding.name)}]`;
+                groupKey = `textPrefixParent:${parentType}`;
+                aliasName = `__PlateTextPrefixParent${typeIndex}`;
+                source = `__PlateTextPrefixesByParent<${JSON.stringify(parentType)}>`;
+              } else {
+                groupKey = `textOwnerPrefix:${property.owner}`;
+                aliasName = `__PlateTextOwnerPrefix${ownerIndex}`;
+                source = `__PlateTextOwnerPrefixes<${JSON.stringify(property.owner)}>`;
+              }
+            } else if (parentType) {
+              const typeIndex = elementTypeIndex.get(parentType) ?? 0;
+
+              groupKey = `textParent:${parentType}`;
+              aliasName = `__PlateTextParent${typeIndex}`;
+              source = `__PlateTextByParent<${JSON.stringify(parentType)}>`;
             } else {
-              groupKey = `owner:${property.owner}`;
-              aliasName = `__PlateOwner${owners.indexOf(property.owner)}`;
-              source = `__PlateOwnerProperties<${JSON.stringify(property.owner)}>`;
+              groupKey = `textOwner:${property.owner}`;
+              aliasName = `__PlateTextOwner${ownerIndex}`;
+              source = `__PlateTextOwnerProperties<${JSON.stringify(property.owner)}>`;
             }
           }
           const group = groupMap.get(groupKey) ?? {
@@ -462,14 +514,32 @@ const materializePropertyGroups = async (
             source,
           };
 
-          group.properties.push({ key: property.key, propertyId: property.id });
+          group.properties.push({ key: lookupKey, propertyId: property.id });
           groupMap.set(groupKey, group);
         });
         const groups: MaterializationGroup[] = [...groupMap.values()];
         const aliases = groups
           .map(({ aliasName, source }) => `type ${aliasName} = ${source};`)
           .join('\n');
-        const aliasSource = `type __PlatePlugins = (typeof EditorModule)[${JSON.stringify(pluginExportName)}];\ntype __PlateProperties = EditorPropertyTypes<__PlatePlugins>;\ntype __PlateOwnerProperties<N extends string> = N extends keyof __PlateProperties["owners"] ? __PlateProperties["owners"][N] : Readonly<Record<never, never>>;\n${aliases}\n`;
+        const schemaAlias = schemaExportName
+          ? `type __PlateSchema = (typeof EditorModule)[${JSON.stringify(schemaExportName)}];\n`
+          : '';
+        const propertiesAlias = schemaExportName
+          ? 'type __PlateProperties = EditorPropertyTypes<__PlatePlugins, __PlateSchema>;'
+          : 'type __PlateProperties = EditorPropertyTypes<__PlatePlugins>;';
+        const aliasSource = [
+          `type __PlatePlugins = (typeof EditorModule)[${JSON.stringify(pluginExportName)}];`,
+          ...(schemaAlias ? [schemaAlias.trimEnd()] : []),
+          propertiesAlias,
+          'type __PlateOwnerProperties<N extends string> = N extends keyof __PlateProperties["owners"] ? __PlateProperties["owners"][N] : Readonly<Record<never, never>>;',
+          'type __PlateOwnerPrefixes<N extends string> = N extends keyof __PlateProperties["ownerPrefixes"] ? __PlateProperties["ownerPrefixes"][N] : Readonly<Record<never, never>>;',
+          'type __PlateElementPrefixes<T extends string> = T extends keyof __PlateProperties["elementPrefixes"] ? __PlateProperties["elementPrefixes"][T] : Readonly<Record<never, never>>;',
+          'type __PlateTextOwnerProperties<N extends string> = N extends keyof __PlateProperties["textOwners"] ? __PlateProperties["textOwners"][N] : Readonly<Record<never, never>>;',
+          'type __PlateTextOwnerPrefixes<N extends string> = N extends keyof __PlateProperties["textOwnerPrefixes"] ? __PlateProperties["textOwnerPrefixes"][N] : Readonly<Record<never, never>>;',
+          'type __PlateTextByParent<T extends string> = T extends keyof __PlateProperties["textByParent"] ? __PlateProperties["textByParent"][T] : Readonly<Record<never, never>>;',
+          'type __PlateTextPrefixesByParent<T extends string> = T extends keyof __PlateProperties["textPrefixesByParent"] ? __PlateProperties["textPrefixesByParent"][T] : Readonly<Record<never, never>>;',
+          aliases,
+        ].join('\n');
         const helper = `import type * as EditorModule from ${JSON.stringify(entryImport)};\nimport type { EditorPropertyTypes } from 'platejs/compiler';\n${aliasSource}\n`;
         const nativeAliases = groups.map(({ aliasName, properties }) => ({
           name: aliasName,
@@ -521,142 +591,6 @@ const materializePropertyGroups = async (
   }
 };
 
-const toPascalCase = (value: string) => {
-  const result = value
-    .replace(CAMEL_BOUNDARY_PATTERN, '$1 $2')
-    .split(NON_IDENTIFIER_PATTERN)
-    .filter(Boolean)
-    .map((part) => `${part[0].toUpperCase()}${part.slice(1)}`)
-    .join('');
-
-  return LEADING_DIGIT_PATTERN.test(result)
-    ? `Node${result}`
-    : result || 'Node';
-};
-
-const createBindings = (
-  compiledBindings: readonly CompiledPluginBinding[],
-  schema: EditorSchemaContract
-) => {
-  const names = new Map(
-    compiledBindings.flatMap(({ name, type }) =>
-      type ? [[type, name] as const] : []
-    )
-  );
-  const used = new Map<string, number>([['EditorElement', 1]]);
-
-  return schema.elements.byType.map(({ type }) => {
-    const name = names.get(type);
-
-    if (!name) {
-      throw new Error(
-        `Compiled element type "${type}" has no Plate plugin owner.`
-      );
-    }
-    const base = `${toPascalCase(name)}Element`;
-    const count = used.get(base) ?? 0;
-
-    used.set(base, count + 1);
-
-    return Object.freeze({
-      name,
-      type,
-      typeName: count === 0 ? base : `${base}${count + 1}`,
-    });
-  });
-};
-
-const renderProperties = (properties: TypeProperties, indent: string) =>
-  Object.entries(properties)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(
-      ([name, value]) =>
-        `${indent}readonly ${propertyName(name)}${value.optional ? '?' : ''}: ${value.type};`
-    )
-    .join('\n');
-
-const renderExactReadonlyRecord = (fields: string, closingIndent = '') =>
-  fields
-    ? `Readonly<{\n${fields}\n${closingIndent}}>`
-    : 'Readonly<Record<PropertyKey, never>>';
-
-const propertyTypeFromContract = (
-  descriptor: ContractPropertyDescriptor
-): Readonly<{ optional: boolean; type: string }> => {
-  let type: string;
-
-  switch (descriptor.kind) {
-    case 'boolean': {
-      type = 'boolean';
-      break;
-    }
-    case 'enum': {
-      type =
-        descriptor.values?.map((value) => JSON.stringify(value)).join(' | ') ||
-        'string';
-      break;
-    }
-    case 'number': {
-      type = 'number';
-      break;
-    }
-    case 'set': {
-      type = `readonly (${descriptor.item ? propertyTypeFromContract(descriptor.item).type : 'unknown'})[]`;
-      break;
-    }
-    case 'string': {
-      type = 'string';
-      break;
-    }
-    default: {
-      type = 'unknown';
-    }
-  }
-
-  return Object.freeze({ optional: !descriptor.required, type });
-};
-
-const childUnion = (
-  program: EditorSchemaContractContentProgram,
-  bindingByType: ReadonlyMap<string, ElementBinding>,
-  textName: string
-) => {
-  const children = program.allowedElementTypes.map((type) => {
-    const binding = bindingByType.get(type);
-
-    return binding?.typeName ?? 'Element';
-  });
-
-  if (program.allowsUnknownElements) children.push('Element');
-  if (program.allowsText) children.push(textName);
-
-  return [...new Set(children)].join(' | ') || 'never';
-};
-
-const childrenType = (
-  program: EditorSchemaContractContentProgram | null,
-  bindingByType: ReadonlyMap<string, ElementBinding>,
-  textName: string
-) => {
-  if (!program) return 'readonly []';
-  const child = childUnion(program, bindingByType, textName);
-
-  if (program.max === 1 && program.min === 1) return `readonly [${child}]`;
-  if (program.max === 1 && program.min === 0) {
-    return `readonly [] | readonly [${child}]`;
-  }
-
-  return `readonly (${child})[]`;
-};
-
-const relativeImport = (fromPath: string, toPath: string) => {
-  const value = relative(dirname(fromPath), toPath)
-    .replaceAll('\\', '/')
-    .replace(SOURCE_EXTENSION_PATTERN, '');
-
-  return value.startsWith('.') ? value : `./${value}`;
-};
-
 const portableShellArgument = (value: string) => {
   if (SHELL_EXPANSION_PATTERN.test(value)) return undefined;
 
@@ -684,249 +618,6 @@ const generatedHeader = (entryPath: string) => {
         : undefined;
 
   return `/* Generated by @platejs/cli from ${commentSource}.\n * ${command ? `Regenerate with: ${command}` : 'Regenerate with @platejs/cli using the source path above.'}\n * Do not edit.\n */`;
-};
-
-const renderGeneratedTypes = (
-  entryPath: string,
-  typesPath: string,
-  pluginExportName: string,
-  schema: EditorSchemaContract,
-  bindings: readonly ElementBinding[],
-  properties: MaterializedProperties,
-  compiledBindings: readonly CompiledPluginBinding[],
-  applicationProperties: readonly CompiledApplicationProperty[],
-  applicationName: string
-) => {
-  const bindingByType = new Map(
-    bindings.map((binding) => [binding.type, binding])
-  );
-  const elementByType = new Map(
-    schema.elements.byType.map((element) => [element.type, element])
-  );
-  const compiledBindingByName = new Map(
-    compiledBindings.map((binding) => [binding.name, binding])
-  );
-  const propertyById = new Map(
-    schema.properties.byId.map((property) => [property.id, property])
-  );
-  const getProperty = (propertyId: string) => {
-    const property = propertyById.get(propertyId);
-
-    if (!property) {
-      throw new Error(
-        `Generated property binding "${propertyId}" does not exist in the compiled schema.`
-      );
-    }
-
-    return property;
-  };
-  const renderPropertyKeyType = (key: SchemaPropertyKey) =>
-    typeof key === 'string'
-      ? JSON.stringify(key)
-      : `Readonly<{ readonly kind: 'prefix'; readonly prefix: ${JSON.stringify(key.prefix)} }>`;
-  const renderPropertyKeyValue = (key: SchemaPropertyKey) =>
-    typeof key === 'string'
-      ? JSON.stringify(key)
-      : `Object.freeze({ kind: 'prefix' as const, prefix: ${JSON.stringify(key.prefix)} })`;
-  const renderPropertyHandleType = (propertyId: string) => {
-    const property = getProperty(propertyId);
-
-    return `SchemaPropertyHandle<${renderPropertyKeyType(property.key)}, ${propertyTypeFromContract(property.descriptor).type}, ${JSON.stringify(property.placement)}>`;
-  };
-  const renderPropertyHandleValue = (propertyId: string) => {
-    const property = getProperty(propertyId);
-
-    return `Object.freeze({ id: ${JSON.stringify(property.id)}, key: ${renderPropertyKeyValue(property.key)}, kind: 'schema-property' as const, placement: ${JSON.stringify(property.placement)} })`;
-  };
-  const applicationOwner = `schema:application:${applicationName}`;
-  const resolvedApplicationProperties = applicationProperties.map(
-    ({ key, localId }) => {
-      const matches = schema.properties.byId.filter(
-        (property) =>
-          property.owner === applicationOwner &&
-          (typeof property.key === 'string'
-            ? property.key === key
-            : typeof key !== 'string' && property.key.prefix === key.prefix)
-      );
-
-      if (matches.length !== 1) {
-        throw new Error(
-          `Application property "${localId}" must resolve to exactly one compiled property; found ${matches.length}.`
-        );
-      }
-
-      return Object.freeze({ localId, property: matches[0] });
-    }
-  );
-  const schemaPluginBindings = compiledBindings.filter(
-    (binding) => binding.type || binding.key
-  );
-  const schemaPluginTypeFields = schemaPluginBindings
-    .map((binding) => {
-      const identity = [
-        binding.type ? `readonly type: ${JSON.stringify(binding.type)};` : '',
-        binding.key ? `readonly key: ${JSON.stringify(binding.key)};` : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-
-      return `    readonly ${propertyName(binding.name)}: Readonly<{ ${identity} }>;`;
-    })
-    .join('\n');
-  const schemaApplicationTypeFields = resolvedApplicationProperties
-    .map(
-      ({ localId, property }) =>
-        `    readonly ${propertyName(localId)}: ${renderPropertyHandleType(property.id)};`
-    )
-    .join('\n');
-  const schemaPluginValueFields = schemaPluginBindings
-    .map((binding) => {
-      const identity = [
-        binding.type ? `type: ${JSON.stringify(binding.type)}` : '',
-        binding.key ? `key: ${JSON.stringify(binding.key)}` : '',
-      ]
-        .filter(Boolean)
-        .join(', ');
-
-      return `    ${propertyName(binding.name)}: Object.freeze({ ${identity} }),`;
-    })
-    .join('\n');
-  const schemaApplicationValueFields = resolvedApplicationProperties
-    .map(
-      ({ localId, property }) =>
-        `    ${propertyName(localId)}: ${renderPropertyHandleValue(property.id)},`
-    )
-    .join('\n');
-  const resolveElementProperties = (binding: ElementBinding) => {
-    const element =
-      elementByType.get(binding.type) ??
-      failInvariant('Expected value to be defined');
-    const persisted: Record<
-      string,
-      Readonly<{ optional: boolean; type: string }>
-    > = {};
-    const construction: Record<
-      string,
-      Readonly<{ optional: boolean; type: string }>
-    > = {};
-    const materializedPropertyIds = new Set(
-      element.construction.materializedPropertyIds
-    );
-
-    element.propertyIds.forEach((propertyId) => {
-      const property = propertyById.get(propertyId);
-
-      if (!property || typeof property.key !== 'string') return;
-      const fallback = propertyTypeFromContract(property.descriptor);
-      const type =
-        property.descriptor.kind === 'json'
-          ? (properties.byPropertyId[propertyId]?.type ?? fallback.type)
-          : fallback.type;
-
-      persisted[property.key] = Object.freeze({
-        optional:
-          !property.descriptor.required &&
-          (!materializedPropertyIds.has(propertyId) ||
-            property.descriptor.omitDefault),
-        type,
-      });
-      construction[property.key] = Object.freeze({
-        optional: !property.descriptor.required,
-        type,
-      });
-    });
-
-    return Object.freeze({ construction, persisted });
-  };
-  const resolvedProperties = new Map(
-    bindings.map((binding) => [binding.name, resolveElementProperties(binding)])
-  );
-  const resolvedTextProperties = Object.freeze(
-    Object.fromEntries(
-      schema.properties.byId.flatMap((property) =>
-        property.placement === 'text' && typeof property.key === 'string'
-          ? [
-              [
-                property.key,
-                properties.byPropertyId[property.id] ??
-                  propertyTypeFromContract(property.descriptor),
-              ] as const,
-            ]
-          : []
-      )
-    )
-  );
-  const elementDeclarations = bindings
-    .map((binding) => {
-      const element =
-        elementByType.get(binding.type) ??
-        failInvariant('Expected value to be defined');
-      const fields = renderProperties(
-        (
-          resolvedProperties.get(binding.name) ??
-          failInvariant('Expected value to be defined')
-        ).persisted,
-        '  '
-      );
-      const childRoots =
-        element.contentRoots.length > 0
-          ? `\n  readonly childRoots: Readonly<{ ${element.contentRoots
-              .map(([slot]) => `${propertyName(slot)}: string;`)
-              .join(' ')} }>;`
-          : '';
-
-      return `export interface ${binding.typeName} extends Element {\n  readonly children: ${childrenType(
-        element.content,
-        bindingByType,
-        'EditorText'
-      )};${childRoots}\n  readonly type: ${JSON.stringify(binding.type)};${fields ? `\n${fields}` : ''}\n}`;
-    })
-    .join('\n\n');
-  const allowedElementTypeSet = new Set(
-    schema.primaryRoot.content.allowedElementTypes
-  );
-  const mutationDeclarations = bindings
-    .map((binding) => {
-      const element =
-        elementByType.get(binding.type) ??
-        failInvariant('Expected value to be defined');
-      const mutation =
-        resolvedProperties.get(binding.name) ??
-        failInvariant('Expected value to be defined');
-      const construction = renderProperties(mutation.construction, '      ');
-      const persisted = renderProperties(mutation.persisted, '      ');
-      const block = `\n    readonly block: ${!element.behavior.inline};`;
-      const toggle =
-        element.groups.includes('textBlock') &&
-        allowedElementTypeSet.has(binding.type) &&
-        Object.values(mutation.construction).every(
-          (property) => property.optional
-        ) &&
-        compiledBindingByName.get(binding.name)?.authoredToggle !== true
-          ? '\n    readonly toggle: true;'
-          : '';
-
-      return `  readonly ${propertyName(binding.name)}: Readonly<{${block}\n    readonly construction: ${renderExactReadonlyRecord(construction, '    ')};\n    readonly properties: ${renderExactReadonlyRecord(persisted, '    ')};${toggle}\n    readonly type: ${JSON.stringify(binding.type)};\n  }>;`;
-    })
-    .join('\n');
-  const textFields = renderProperties(resolvedTextProperties, '  ');
-  const rootType = childrenType(
-    schema.primaryRoot.content,
-    bindingByType,
-    'EditorText'
-  );
-  const elementUnion =
-    bindings.map(({ typeName }) => typeName).join(' | ') || 'Element';
-  const editorImport = relativeImport(typesPath, entryPath);
-  const coreTypeImports = [
-    'Element',
-    // Plugin bindings emit only invariant type/key identities. Application
-    // properties are the sole generated SchemaPropertyHandle surface.
-    ...(schemaApplicationTypeFields ? ['SchemaPropertyHandle'] : []),
-    'Text',
-  ].join(', ');
-
-  return `${generatedHeader(entryPath)}\nimport type { ${coreTypeImports} } from 'platejs';\nimport type { GeneratedEditorTypeProvider } from 'platejs/compiler';\nimport type { Editor as BaseEditor } from 'platejs/react';\n\nimport type * as EditorModule from ${JSON.stringify(editorImport)};\n\nexport interface EditorText extends Text {\n  readonly text: string;${textFields ? `\n${textFields}` : ''}\n}\n\n${elementDeclarations}\n\nexport type EditorElement = ${elementUnion};\nexport type Value = ${rootType};\nexport type Schema = Readonly<{\n  readonly plugins: ${renderExactReadonlyRecord(schemaPluginTypeFields, '  ')};\n  readonly properties: ${renderExactReadonlyRecord(schemaApplicationTypeFields, '  ')};\n}>;\nexport type Mutations = ${renderExactReadonlyRecord(mutationDeclarations)};\ntype Types = Readonly<{\n  element: EditorElement;\n  mutations: Mutations;\n  schema: Schema;\n  text: EditorText;\n  value: Value;\n}>;\n\nexport const schema = Object.freeze({\n  plugins: Object.freeze({${schemaPluginValueFields ? `\n${schemaPluginValueFields}\n  ` : ''}}),\n  properties: Object.freeze({${schemaApplicationValueFields ? `\n${schemaApplicationValueFields}\n  ` : ''}}),\n}) satisfies Schema;\n\ntype EditorPlugins = (typeof EditorModule)[${JSON.stringify(pluginExportName)}] & GeneratedEditorTypeProvider<Types>;\n\nexport type Editor = BaseEditor<Value, readonly [], EditorPlugins>;\n`;
 };
 
 const outputPaths = (entryPath: string) => {
@@ -1049,58 +740,116 @@ const isProcessAlive = (pid: number) => {
   }
 };
 
+const LOCK_RETRY_ATTEMPTS = 20;
+const LOCK_SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
+
+const sleepSync = (ms: number) => {
+  Atomics.wait(LOCK_SLEEP_ARRAY, 0, 0, ms);
+};
+
 const acquireArtifactLock = (lockPath: string): ArtifactLock => {
   const directory = dirname(lockPath);
   const prefix = `${basename(lockPath)}.`;
-  const token = randomUUID();
-  const path = join(directory, `${prefix}${process.pid}-${token}.json`);
-
-  const temporary = `${path}.tmp`;
 
   mkdirSync(directory, { recursive: true });
-  try {
-    writeFileSync(
-      temporary,
-      `${JSON.stringify({ pid: process.pid, processToken: ARTIFACT_PROCESS_TOKEN, token, version: 1 } satisfies ArtifactLockOwner)}\n`
-    );
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-  try {
-    for (const name of readdirSync(directory)) {
-      if (!name.startsWith(prefix)) continue;
-      const candidate = join(directory, name);
+  for (let attempt = 0; attempt <= LOCK_RETRY_ATTEMPTS; attempt++) {
+    const token = randomUUID();
+    const path = join(directory, `${prefix}${process.pid}-${token}.json`);
+    const temporary = `${path}.tmp`;
 
-      if (candidate === path) continue;
-      const owner = JSON.parse(
-        readFileSync(candidate, 'utf-8')
-      ) as ArtifactLockOwner;
-
-      if (
-        owner.version !== 1 ||
-        typeof owner.pid !== 'number' ||
-        typeof owner.processToken !== 'string' ||
-        typeof owner.token !== 'string'
-      ) {
-        throw new Error(`Invalid Plate artifact lock: ${path}`);
-      }
-      if (
-        owner.processToken === ARTIFACT_PROCESS_TOKEN ||
-        (owner.pid !== process.pid && isProcessAlive(owner.pid))
-      ) {
-        throw new Error(
-          'Another process is already replacing these generated artifacts.'
-        );
-      }
-      rmSync(candidate, { force: true });
+    try {
+      writeDurableFile(
+        temporary,
+        `${JSON.stringify({ pid: process.pid, processToken: ARTIFACT_PROCESS_TOKEN, token, version: 1 } satisfies ArtifactLockOwner)}\n`
+      );
+      renameSync(temporary, path);
+    } finally {
+      rmSync(temporary, { force: true });
     }
 
-    return { path };
-  } catch (error) {
-    rmSync(path, { force: true });
-    throw error;
+    let retryableContention = false;
+
+    try {
+      for (const name of readdirSync(directory)) {
+        if (!name.startsWith(prefix) || !name.endsWith('.json')) continue;
+        const candidate = join(directory, name);
+
+        if (candidate === path) continue;
+        let raw: string;
+
+        try {
+          raw = readFileSync(candidate, 'utf-8');
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          throw error;
+        }
+        let owner: ArtifactLockOwner | undefined;
+        let parsed: Partial<ArtifactLockOwner> | undefined;
+
+        try {
+          parsed = JSON.parse(raw) as Partial<ArtifactLockOwner>;
+        } catch {
+          parsed = undefined;
+        }
+        if (
+          parsed &&
+          typeof parsed.version === 'number' &&
+          parsed.version !== 1
+        ) {
+          throw new Error(`Invalid Plate artifact lock: ${candidate}`);
+        }
+        if (
+          parsed?.version === 1 &&
+          typeof parsed.pid === 'number' &&
+          Number.isSafeInteger(parsed.pid) &&
+          parsed.pid > 0 &&
+          typeof parsed.processToken === 'string' &&
+          typeof parsed.token === 'string'
+        ) {
+          owner = parsed as ArtifactLockOwner;
+        }
+        if (owner) {
+          if (owner.processToken === ARTIFACT_PROCESS_TOKEN) {
+            throw new Error(
+              'Another process is already replacing these generated artifacts.'
+            );
+          }
+          if (owner.pid !== process.pid && isProcessAlive(owner.pid)) {
+            retryableContention = true;
+            break;
+          }
+        }
+        const reclaimed = `${candidate}.stale-${token}`;
+
+        try {
+          renameSync(candidate, reclaimed);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          throw error;
+        }
+        rmSync(reclaimed, { force: true });
+      }
+
+      if (!retryableContention) return { path };
+      rmSync(path, { force: true });
+    } catch (error) {
+      rmSync(path, { force: true });
+      throw error;
+    }
+
+    if (attempt === LOCK_RETRY_ATTEMPTS) {
+      throw new Error(
+        'Another process is already replacing these generated artifacts.'
+      );
+    }
+    const baseDelay = Math.min(10 * (attempt + 1), 50);
+
+    sleepSync(baseDelay + Math.floor(Math.random() * 15));
   }
+
+  throw new Error(
+    'Another process is already replacing these generated artifacts.'
+  );
 };
 
 const releaseArtifactLock = ({ path }: ArtifactLock) => {
@@ -1203,7 +952,16 @@ const recoverArtifactJournal = (
   const journal = readArtifactJournal(path, expectedPaths);
 
   if (!journal) return;
-  if (journal.phase === 'installed') {
+  const alreadyInstalled =
+    journal.phase === 'installed' ||
+    journal.artifacts.every(
+      ({ backup, existed, path: innerPath, temporary }) =>
+        existsSync(innerPath) &&
+        !existsSync(temporary) &&
+        (!existed || existsSync(backup))
+    );
+
+  if (alreadyInstalled) {
     journal.artifacts.forEach(({ backup, temporary }) => {
       rmSync(backup, { force: true });
       rmSync(temporary, { force: true });
@@ -1213,7 +971,6 @@ const recoverArtifactJournal = (
       ({ backup, existed, path: innerPath, temporary }) => {
         rmSync(temporary, { force: true });
         if (existsSync(backup)) {
-          rmSync(innerPath, { force: true });
           renameSync(backup, innerPath);
         } else if (!existed) {
           rmSync(innerPath, { force: true });
@@ -1225,6 +982,9 @@ const recoverArtifactJournal = (
       }
     );
   }
+  // Remove the journal before its references so a crash after deleting one
+  // reference cannot replay rollback against a later writer's new files.
+  rmSync(path, { force: true });
   new Set(journal.artifacts.map(({ backup }) => dirname(backup))).forEach(
     (directory) => {
       rmSync(directory, { force: true, recursive: true });
@@ -1233,7 +993,6 @@ const recoverArtifactJournal = (
   journal.artifacts.forEach(({ path: innerPath2 }) => {
     rmSync(artifactJournalReferencePath(innerPath2), { force: true });
   });
-  rmSync(path, { force: true });
 };
 
 const acquireArtifactRecoveryGates = (artifactPaths: readonly string[]) => {
@@ -1308,6 +1067,7 @@ const replaceArtifactsWithResult = (
     removeBackup = (path) => {
       rmSync(path, { force: true });
     },
+    requireAbsentMessage,
   }: Readonly<{
     afterInstall?: (path: string, index: number) => void;
     /** Test-only process interruption point. */
@@ -1315,6 +1075,7 @@ const replaceArtifactsWithResult = (
     /** Test-only interruption before artifacts can be modified. */
     interruptAfterReference?: number;
     removeBackup?: (path: string, index: number) => void;
+    requireAbsentMessage?: string;
   }> = {}
 ) => {
   if (artifacts.length === 0) return Object.freeze([] as string[]);
@@ -1337,6 +1098,9 @@ const replaceArtifactsWithResult = (
     recoverReferencedArtifactJournals(recovery.journalPaths);
     if (!recovery.journalPaths.has(journalPath)) {
       recoverArtifactJournal(journalPath, paths);
+    }
+    if (requireAbsentMessage && paths.some(existsSync)) {
+      throw new Error(requireAbsentMessage);
     }
     // Decide a no-op only while holding every artifact gate. This keeps an
     // unchanged generation serialized with concurrent publishers.
@@ -1404,7 +1168,15 @@ const replaceArtifactsWithResult = (
 
     try {
       prepared.forEach(({ backup, existed, path }) => {
-        if (existed) renameSync(path, backup);
+        if (!existed) return;
+        const backupTemporary = `${backup}.tmp`;
+
+        try {
+          writeDurableFile(backupTemporary, readFileSync(path, 'utf-8'));
+          renameSync(backupTemporary, backup);
+        } finally {
+          rmSync(backupTemporary, { force: true });
+        }
       });
       prepared.forEach(({ path, temporary }, index) => {
         renameSync(temporary, path);
@@ -1438,6 +1210,7 @@ const replaceArtifactsWithResult = (
         `Generated artifacts were committed, but backup cleanup failed: ${cleanupErrors.join('; ')}\n`
       );
     } else {
+      rmSync(journalPath, { force: true });
       new Set(prepared.map(({ backup }) => dirname(backup))).forEach(
         (directory) => {
           rmSync(directory, { force: true, recursive: true });
@@ -1446,7 +1219,6 @@ const replaceArtifactsWithResult = (
       prepared.forEach(({ path }) => {
         rmSync(artifactJournalReferencePath(path), { force: true });
       });
-      rmSync(journalPath, { force: true });
     }
     return Object.freeze(prepared.map(({ path }) => path));
   } finally {
@@ -1539,11 +1311,16 @@ export const compileEditors = async (
   });
   const materialized = await materializePropertyGroups(
     prepared.map(({ bindings, editor, entryPath, owners, schema }) => ({
+      applicationName: editor.applicationName,
+      applicationProperties: editor.applicationProperties,
       bindings,
       entryPath,
       owners,
       pluginExportName: editor.pluginExportName,
       schema,
+      ...(editor.schemaExportName
+        ? { schemaExportName: editor.schemaExportName }
+        : {}),
     })),
     cwd,
     session
@@ -1554,9 +1331,7 @@ export const compileEditors = async (
       const properties = materialized[index];
       const schemaSource = `${JSON.stringify(current.schema, null, 2)}\n`;
       const typesSource = renderGeneratedTypes(
-        current.entryPath,
-        current.typesPath,
-        current.editor.pluginExportName,
+        generatedHeader(current.entryPath),
         current.schema,
         current.bindings,
         properties,

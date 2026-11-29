@@ -2650,7 +2650,7 @@ const readUniqueHolder = (editor: Editor, property: string, value: unknown) => {
       `Property "${property}" is not unique in this editor's schema.`
     );
   }
-  if (property === 'id' && schema.everyElementHasId) {
+  if (property === 'id') {
     throw new Error(
       'This editor stores element ids: find an element by its id with nodes.byId(id).'
     );

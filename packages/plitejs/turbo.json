@@ -83,6 +83,7 @@
       "dependsOn": [],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "src/internal/index.*",
         "src/**",
         "!src/authored/**",
         "!src/diff/**",
@@ -97,6 +98,9 @@
         "!src/testing/**",
         "!src/yjs/**",
         "!src/yjs/react/**",
+        "test/compiler/**",
+        "test/compiler.*",
+        "test/compiler-*",
         "test/internal/index/**",
         "test/internal/index.*",
         "test/internal/index-*",
@@ -446,6 +450,7 @@
       "cache": true,
       "dependsOn": [],
       "inputs": [
+        "src/compiler/**",
         "src/internal/index.*",
         "src/**",
         "!src/authored/**",
@@ -729,6 +734,7 @@
         "source-hash:partition:yjs"
       ],
       "inputs": [
+        "src/compiler/**",
         "src/internal/index.*",
         "src/**",
         "!src/authored/**",
@@ -744,6 +750,9 @@
         "!src/testing/**",
         "!src/yjs/**",
         "!src/yjs/react/**",
+        "test/compiler/**",
+        "test/compiler.*",
+        "test/compiler-*",
         "test/internal/index/**",
         "test/internal/index.*",
         "test/internal/index-*",

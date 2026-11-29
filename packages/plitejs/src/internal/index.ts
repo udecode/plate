@@ -176,10 +176,8 @@ export {
   type DocumentChangeRelocation,
 } from '../core/change/mapping';
 export {
-  compileEditorSchemaCapabilityEntries,
   getEditorAuthoredDocumentCapability,
   withCompiledEditorSchemaCapabilityEntries,
-  compileEditorSchemaContractEntries,
   createDormantEditor,
   initializePluginEntries,
   initializePlugins,
@@ -215,24 +213,10 @@ export {
   startOwnedEditor,
 } from '../core/editor-owner';
 export {
-  compileEditorSchemaContributions,
-  EditorSchemaCompileError,
   getCompiledPropertyCandidates,
-  getCompiledSchemaPropertyId,
-  getCompiledPropertyMergeStrategy,
-  matchesCompiledSchemaTarget,
   preserveCompiledSchemaPropertyIdentity,
-  resolveCompiledSchemaProperty,
   tracksPlaces,
   type CompiledEditorSchema,
-  type CompiledSchemaConstructionPlan,
-  type CompiledSchemaContentProgram,
-  type CompiledSchemaElement,
-  type CompiledSchemaProperty,
-  type CompiledSchemaPropertyMergeStrategy,
-  type CompiledSchemaTargetContext,
-  type EditorSchemaContributionRecord,
-  type EditorSchemaDiagnostic,
 } from '../core/schema-compiler';
 export { getSchemaElementSourceReference } from '../core/schema-definition';
 export { getPluginSlotInput } from '../core/plugin-slot';
