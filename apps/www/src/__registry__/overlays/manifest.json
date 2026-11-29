@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "27c5efccd48c6676233953be4626796481fcf0852dbb6f705ead90580de9fb8a",
+  "generation": "a6f2d3886690c6bddeb533748e41deaefcf05c15f24a2727b064f1c6882a8355",
   "itemCount": 217,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "8a05e21a24775552a583ac4ad766268d6f61b3aed3ec437e5d0c01c3f9bc1a69",
@@ -307,9 +307,9 @@
     "r/comment-toolbar-button.json": "a4c82f13d5dc3fb0cc438e1569467fd81a8894c8fc2694aae1e693f37cf35dfa",
     "r/comment.json": "c54748c0064221346a062fe244a837fc054ff5a86a59150081cd3cbd183b7094",
     "r/controlled-demo.json": "dcb7a9d0a8db6dcfe00688e5b2b35b33fd7530ace0b79886f33627d8e0860c15",
-    "r/copilot-api.json": "7c9b9079b8082d61b2614a7c0addf00ef11af4ec4e2a335afbc1eea31476e2d3",
+    "r/copilot-api.json": "06e1937b7ebb34214b4358238d1756029526ee8a0ea855fc9e5e45a80d7b84ac",
     "r/copilot-demo.json": "599f6fdc71a8fa548ad0a0e955063c4ea90b20799a5c53db583700f3d4353659",
-    "r/copilot.json": "b59ecadeca8ae413dac69b86eb4ae46f3a4ddb1c58215acd7fd5055d4d83324d",
+    "r/copilot.json": "f0269e94d98a5821087dedf25ef656ee11937b1d3ed19bdedab031d7454b451e",
     "r/date-static.json": "776e1cb5a91303d0957e0ac8bf9328b6091beaeb4bfafd89ec8296d34c791d8a",
     "r/date.json": "8839967b0436e32274e5afc67bbb360b535125a6174de4749483a92fe20715ff",
     "r/details-static.json": "ea72cf419b636edc11f034f83ae345d37ea06754505a71fe30d24c1245670007",
@@ -525,9 +525,9 @@
     "rd/comment-toolbar-button.json": "052b79908696a54955c37f10ef61258484f03b2ffe9bbfcba78fb74361b420aa",
     "rd/comment.json": "e48f2e223853cd71611215ecf5bdc21efeaa3496d15f9b5e1fde5f41cff597da",
     "rd/controlled-demo.json": "0541a2855a2bc43ac813277e893f56bae5a1eda00d3292427bfd9398d913f66f",
-    "rd/copilot-api.json": "7c9b9079b8082d61b2614a7c0addf00ef11af4ec4e2a335afbc1eea31476e2d3",
+    "rd/copilot-api.json": "06e1937b7ebb34214b4358238d1756029526ee8a0ea855fc9e5e45a80d7b84ac",
     "rd/copilot-demo.json": "7c604eaafc2e76c4d59a63ae271a61cd52e0c313a27ca2c4794989072bda5c0e",
-    "rd/copilot.json": "967aed186246675d296ed0f5dee00653b52a6e28e04ba81ecca9877783bc95fd",
+    "rd/copilot.json": "1559e42a59fb51ef4066b30c66eb186425b57f7c18910f0a1eb50d07742894ec",
     "rd/date-static.json": "776e1cb5a91303d0957e0ac8bf9328b6091beaeb4bfafd89ec8296d34c791d8a",
     "rd/date.json": "aa1b6296c3b418645c8fa47c7f0f7ee6d69bc9e71604d33fb5d586f3c127ac1b",
     "rd/details-static.json": "ce4c4e8629f71f8d81a1ca322ea76fafbb6c49803d854c3bd2d12ee799fa2e7d",

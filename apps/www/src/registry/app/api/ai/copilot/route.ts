@@ -1,7 +1,38 @@
 import { createGateway } from '@ai-sdk/gateway';
-import { generateText } from 'ai';
+import { streamText } from 'ai';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+
+const createErrorResponse = (error: unknown, aborted: boolean) => {
+  if (aborted || (error instanceof Error && error.name === 'AbortError')) {
+    return NextResponse.json(null, { status: 408 });
+  }
+
+  const statusCode =
+    typeof error === 'object' &&
+    error !== null &&
+    'statusCode' in error &&
+    typeof (error as { statusCode?: unknown }).statusCode === 'number'
+      ? (error as { statusCode: number }).statusCode
+      : null;
+
+  if (statusCode !== null && statusCode >= 400 && statusCode <= 599) {
+    return NextResponse.json(
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Failed to process AI request',
+      },
+      { status: statusCode }
+    );
+  }
+
+  return NextResponse.json(
+    { error: 'Failed to process AI request' },
+    { status: 500 }
+  );
+};
 
 export async function POST(req: NextRequest) {
   const {
@@ -23,24 +54,95 @@ export async function POST(req: NextRequest) {
   const gateway = createGateway({ apiKey });
 
   try {
-    const result = await generateText({
+    const result = streamText({
       abortSignal: req.signal,
       instructions: system,
       maxOutputTokens: 50,
       model: gateway(model.includes('/') ? model : `openai/${model}`),
+      onError: () => {},
       prompt,
       temperature: 0.7,
     });
 
-    return NextResponse.json({ text: result.text });
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return NextResponse.json(null, { status: 408 });
+    const reader = result.stream.getReader();
+    let firstDelta: string | null = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      if (value.type === 'error') {
+        await reader.cancel().catch(() => {});
+
+        return createErrorResponse(value.error, req.signal.aborted);
+      }
+
+      if (value.type === 'text-delta' && value.text.length > 0) {
+        firstDelta = value.text;
+        break;
+      }
     }
 
-    return NextResponse.json(
-      { error: 'Failed to process AI request' },
-      { status: 500 }
-    );
+    if (firstDelta === null) {
+      if (req.signal.aborted) {
+        return NextResponse.json(null, { status: 408 });
+      }
+
+      return new Response('', {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        status: 200,
+      });
+    }
+
+    const encoder = new TextEncoder();
+    const initialDelta = firstDelta;
+
+    const stream = new ReadableStream<Uint8Array>({
+      cancel() {
+        return reader.cancel();
+      },
+      async pull(controller) {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+
+            if (done) {
+              controller.close();
+
+              return;
+            }
+
+            if (value.type === 'error') {
+              controller.error(
+                value.error instanceof Error
+                  ? value.error
+                  : new Error(String(value.error))
+              );
+
+              return;
+            }
+
+            if (value.type === 'text-delta' && value.text.length > 0) {
+              controller.enqueue(encoder.encode(value.text));
+
+              return;
+            }
+          }
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+      start(controller) {
+        controller.enqueue(encoder.encode(initialDelta));
+      },
+    });
+
+    return new Response(stream, {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      status: 200,
+    });
+  } catch (error) {
+    return createErrorResponse(error, req.signal.aborted);
   }
 }

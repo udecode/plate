@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-copilot-streaming",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-copilot-streaming.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Stream inline Copilot completions and render rich ghost text",
+  "targets": [
+    {
+      "name": "copilot",
+      "files": ["apps/www/src/registry/components/editor/copilot.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot-api",
+      "files": ["apps/www/src/registry/app/api/ai/copilot/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-copilot-stream-inline-completions-render-8197b7d4",
+      "kind": "behavior",
+      "summary": "Stream inline Copilot completions from `/api/ai/copilot` without the `\"0\"` sentinel, render parsed rich inline ghost nodes in `GhostText`, and wire visibility-filtered `<prefix>`/`<suffix>` FIM prompts.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["copilot", "copilot-api"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-copilot-streaming",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

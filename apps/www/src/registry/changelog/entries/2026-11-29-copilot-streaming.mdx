@@ -1,0 +1,14 @@
+---
+id: 2026-11-29-copilot-streaming
+date: 2026-11-29
+status: draft
+kind: behavior
+summary: 'Stream inline Copilot completions and render rich ghost text'
+change: { 'type': 'source', 'date': '2026-11-29', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-29-copilot-stream-inline-completions-render-8197b7d4","kind":"behavior","migrationNotes":[]} -->
+
+- **`copilot`**, **`copilot-api`**: Stream inline Copilot completions from `/api/ai/copilot` without the `"0"` sentinel, render parsed rich inline ghost nodes in `GhostText`, and wire visibility-filtered `<prefix>`/`<suffix>` FIM prompts.

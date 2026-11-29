@@ -294,9 +294,18 @@ export function commandDemoConfig(body: AICommandRequestBody): AiSeedConfig {
 }
 
 // remark-stringify writes a trailing space as a hex character reference, &#x20;.
-const quotedContextEndsWithSpace = (prompt: string) => {
+const extractCopilotPrefix = (prompt: string) => {
+  const prefixMatch = /<prefix>\n([\s\S]*?)\n<\/prefix>/.exec(prompt);
+
+  if (prefixMatch?.[1] !== undefined) return prefixMatch[1];
+
   const quoted = prompt.split('"""');
-  const context = (quoted.length > 2 && quoted.at(-2)?.trimEnd()) || prompt;
+
+  return (quoted.length > 2 && quoted.at(-2)?.trimEnd()) || prompt;
+};
+
+const quotedContextEndsWithSpace = (prompt: string) => {
+  const context = extractCopilotPrefix(prompt);
   const reference = /&#x([\da-f]+);$/i.exec(context);
   const last = reference
     ? String.fromCodePoint(Number.parseInt(reference[1], 16))
@@ -322,7 +331,7 @@ export function copilotDemoConfig({
     rules: [
       {
         id: 'completion',
-        match: { stream: false },
+        match: { stream: true },
         reply: [
           {
             text: quotedContextEndsWithSpace(prompt)
@@ -331,6 +340,7 @@ export function copilotDemoConfig({
             type: 'text',
           },
         ],
+        timing: { chunkDelayMs: 15, ttftMs: 40 },
       },
     ],
     strict: true,

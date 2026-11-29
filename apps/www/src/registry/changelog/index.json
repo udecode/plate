@@ -74,6 +74,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-copilot-streaming",
+      "href": "/registry/changelog/2026-11-29-copilot-streaming.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Stream inline Copilot completions and render rich ghost text",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["copilot", "copilot-api"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-direct-ooxml-docx-export",
       "href": "/registry/changelog/2026-11-29-direct-ooxml-docx-export.json",
       "status": "draft",

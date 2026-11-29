@@ -526,12 +526,6 @@
       "ValueOf",
       "WithAnyName"
     ],
-    "platejs/ai/react": [
-      "CopilotCompleteOptions",
-      "CopilotDefinition",
-      "CopilotPlugin",
-      "CopilotPluginState"
-    ],
     "platejs/authored": [
       "AuthoredChangeKind",
       "AuthoredDocumentProjection",

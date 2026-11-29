@@ -93,6 +93,7 @@
     ],
     "copilot-api": [
       "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-copilot-streaming",
       "2026-11-16-ai-routes-caller-key",
       "2026-09-08-ai-session",
       "2025-11-20-biome-ultracite"
@@ -248,6 +249,12 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
+    ],
+    "copilot": [
+      "2026-11-29-copilot-streaming",
+      "2026-09-08-ai-session",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
     ],
     "docx-export": [
       "2026-11-29-direct-ooxml-docx-export",
@@ -1992,11 +1999,6 @@
       "2026-08-18-isolate-docx-file-io"
     ],
     "plate": ["2026-09-18-ui-commands-and-installation"],
-    "copilot": [
-      "2026-09-08-ai-session",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
-    ],
     "transforms": [
       "2026-09-08-block-action-owners",
       "2026-09-08-inline-combobox-input",

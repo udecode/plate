@@ -24,6 +24,9 @@
       "path": "./ai.json"
     },
     {
+      "path": "./authored.json"
+    },
+    {
       "path": "./core.json"
     },
     {

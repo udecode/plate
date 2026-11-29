@@ -1,6 +1,6 @@
 ---
 title: Copilot
-description: AI 驱动的文本补全建议。
+description: 支持流式行内补全与富文本幽灵文本的 AI 写作助手。
 docs:
   - route: /docs/components/copilot
     title: 幽灵文本
@@ -10,18 +10,19 @@ docs:
 
 <ComponentPreview name="copilot-demo" />
 
-Copilot ghost text 是临时 UI，仅显示补全不会改变文档。接受补全时，文本的写入方式与输入相同，在 Editing 中是普通内容，在 Suggesting 中是建议的插入。
+Copilot 幽灵文本属于临时 UI，显示补全不会修改文档内容或撤销历史。接受补全时，解析后的行内节点会像正常输入一样写入文档，在 Editing 模式下写入普通内容，在 Suggesting 模式下写入建议插入。
 
 <PackageInfo>
 
 ## 功能特性
 
-- 在输入时渲染幽灵文本建议
+- 流式解析行内 Markdown 补全并渲染富文本幽灵文本（行内格式、链接、行内公式、日期与提及）
 - 两种触发模式：
-  - 快捷键（如 `Ctrl+Space`）。再次按下可获取替代建议。
-  - 防抖模式：在段落末尾空格后自动触发
-- 使用 Tab 接受建议或使用 `Cmd+→` 逐词接受
-- 内置支持 Vercel AI SDK 补全 API
+  - 快捷键（`Ctrl+Space`）。再次按下可请求新的补全。
+  - 防抖模式：在块末尾输入空格后自动触发
+- 使用 `Tab` 接受完整补全，使用 `Cmd+→` 逐词接受（保持行内空节点与链接原子化），或使用匹配格式直接继续输入
+- 基于可见性过滤的中间填充（`<prefix>` 与 `<suffix>`）上下文，自动跳过隐藏块、锁定块与代码块
+- 流式 AI SDK 路由，空的 HTTP 200 响应流表示无补全建议
 
 </PackageInfo>
 
@@ -31,11 +32,11 @@ Copilot ghost text 是临时 UI，仅显示补全不会改变文档。接受补�
 
 ### 安装
 
-添加 Copilot 功能最快的方式是使用 `CopilotKit`，它包含预配置的 `CopilotPlugin` 以及 `MarkdownKit` 和它们的 [Plate UI](/docs/installation/plate-ui) 组件。
+添加 Copilot 最快的方式是使用 `CopilotKit`，它包含预配置的 `CopilotPlugin`、`aiVisibilityFilter` 可见性过滤、Markdown 依赖以及 [Plate UI](/docs/installation/plate-ui) 的 `GhostText` 组件。
 
 <ComponentSource name="copilot" />
 
-- [`GhostText`](/docs/components/copilot): 渲染幽灵文本建议。
+- [`GhostText`](/docs/components/copilot)：在光标后渲染解析好的行内幽灵节点，不干扰可编辑 DOM 节点。
 
 ### 添加套件
 
@@ -51,11 +52,11 @@ const editor = createEditor({
 });
 ```
 
-Tab 优先接受可见的补全；没有补全时，Tab 保留缩进或表格导航等编辑器行为。
+`Tab` 优先接受可见补全；没有补全时，`Tab` 保留缩进或表格导航等编辑器行为。
 
 ### 添加 API 路由
 
-Copilot 需要一个服务器端 API 端点来与 AI 模型通信。添加预配置的 Copilot API 路由：
+Copilot 需要一个服务端流式端点来调用 AI 模型。添加预配置的 Copilot API 路由：
 
 <ComponentSource name="copilot-api" />
 
@@ -95,30 +96,29 @@ const editor = createEditor({
 });
 ```
 
-- `MarkdownPlugin`: 用于将编辑器内容序列化为提示词发送。
-- `CopilotPlugin`: 启用 AI 驱动的文本补全。
+- `MarkdownPlugin`：序列化 FIM 提示词上下文并解析流式行内 Markdown 补全。
+- `CopilotPlugin`：管理行内幽灵文本状态、流式解析、逐词接受、前瞻匹配与请求取消。
 
-Tab 优先接受可见的补全；没有补全时，Tab 保留缩进或表格导航等编辑器行为。
+`Tab` 优先接受可见补全；没有补全时，`Tab` 保留缩进或表格导航等编辑器行为。
 
 ### 配置插件
 
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin } from 'platejs/markdown';
+import { aiVisibilityFilter } from '@/components/editor/ai-config';
 import { GhostText } from '@/components/editor/copilot';
 
 const plugins = [
   // ...其他插件,
   MarkdownPlugin,
-  CopilotPlugin.configure(({ update }) => ({
+  CopilotPlugin.configure({
     initialState: {
       completeOptions: {
         api: '/api/ai/copilot',
-        onFinish: (_, completion) => {
-          if (completion === '0') update.reject();
-        },
       },
       debounceDelay: 500,
+      filter: aiVisibilityFilter,
       renderGhostText: GhostText,
     },
     shortcuts: {
@@ -127,23 +127,24 @@ const plugins = [
       reject: { keys: 'escape' },
       triggerSuggestion: { keys: 'ctrl+space' },
     },
-  })),
+  }),
 ];
 ```
 
-- `completeOptions`: 配置补全传输。
-  - `api`: 必需的 AI 补全路由端点。
-  - `onError`: 处理当前请求错误的回调。
-  - `onFinish`: 插件保存建议后调用此回调。示例拒绝应用约定的 `0` 响应。
-- `debounceDelay`: 用户停止输入后自动触发建议的延迟时间（毫秒）。
-- `renderGhostText`: 用于内联显示建议的 React 组件。
+- `completeOptions`：配置补全传输。
+  - `api`：必需的 AI 补全路由端点。
+  - `onError`：处理当前请求失败。
+  - `onFinish`：补全流结束后调用。空的 HTTP 200 流会安静结束，不产生补全也不报错。
+- `debounceDelay`：停止输入后自动触发补全的防抖延迟（毫秒）。
+- `filter`：应用于默认 FIM `getPrompt` 所有块的可见性过滤器（`EditorVisibilityFilter`）。
+- `renderGhostText`：用于在光标后行内渲染 `suggestionNodes` 的 React 组件。
+- `shortcuts`：接受、拒绝与触发补全的快捷键配置。
 
-Stop、关闭操作、只读切换和最后一个视图卸载都会取消待处理请求。安装了 `AIPlugin` 且其菜单处于打开状态，或其状态为 `'streaming'` 或 `'reviewing'` 时，Copilot 也会暂停触发。过期响应不能发布建议或清除新请求。`GhostText` 仅在显示时去除 Markdown；接受补全时写入原始补全文本，保留行内格式。
-- `shortcuts`: 定义与 Copilot 建议交互的键盘快捷键。
+完整 `accept`、`reject`、`stop`、光标移动、失焦、只读切换以及视图卸载都会中止进行中的请求。调用 `acceptNextWord` 会接受下一个已确认的单词或原子行内元素，同时保持进行中的流继续接收剩余内容。代码块、锁定块、IME 组合输入期间，以及安装了 `AIPlugin` 且菜单打开或状态为 `'streaming'` / `'reviewing'` 时，都会抑制触发。
 
 ### 添加 API 路由
 
-在 `app/api/ai/copilot/route.ts` 创建 API 路由处理程序来处理 AI 请求。此端点将接收来自编辑器的提示词并调用 AI 模型。
+在 `app/api/ai/copilot/route.ts` 创建流式路由处理程序，使用 `streamText` 输出 UTF-8 文本块，并在首个文本块之前遇到提供方错误时返回对应的非 2xx JSON 错误：
 
 <ComponentSource name="copilot-api" />
 
@@ -151,7 +152,7 @@ Stop、关闭操作、只读切换和最后一个视图卸载都会取消待处�
 
 ### 系统提示词
 
-系统提示词定义了 AI 的角色和行为。修改 `completeOptions` 中的 `body.system` 属性：
+系统提示词定义模型的续写规则。在 `completeOptions` 中配置 `body.system`：
 
 ```tsx
 CopilotPlugin.configure({
@@ -159,53 +160,50 @@ CopilotPlugin.configure({
     completeOptions: {
       api: '/api/ai/copilot',
       body: {
-        system: `您是一个高级 AI 写作助手，类似于 VSCode Copilot，但适用于通用文本。您的任务是根据给定上下文预测并生成文本的下一部分。
+        system: `您是一个行内 AI 写作助手，负责预测并流式输出光标处的下一段续写内容。
+
+提示词会将光标前的上下文包裹在 <prefix>...</prefix> 中，并将可选的后续上下文包裹在 <suffix>...</suffix> 中。
 
 规则：
-- 自然地继续文本直到下一个标点符号（., ,, ;, :, ? 或 !）。
-- 保持风格和语气。不要重复给定文本。
-- 对于不明确的上下文，提供最可能的延续。
-- 如果需要，处理代码片段、列表或结构化文本。
-- 不要在响应中包含 """。
-- 关键：始终以标点符号结尾。
-- 关键：避免开始新块。不要使用块格式化如 >, #, 1., 2., - 等。建议应继续在与上下文相同的块中。
-- 如果未提供上下文或无法生成延续，返回 "0" 而不解释。`,
+- 紧接 <prefix> 末尾续写，直到下一个标点符号（., ,, ;, :, ? 或 !）。
+- 在合适时保持原有风格、语气与行内 Markdown 格式（粗体、斜体、行内代码、链接、行内公式）。
+- 不要重复 <prefix> 或 <suffix>，也不要输出 <prefix> 或 <suffix> 标签。
+- 关键：保持在同一块的单行内。切勿输出换行或块级语法（>, #, -, 1., \`\`\`）。
+- 如果没有上下文或无法合理续写，直接返回空响应，无需解释。`,
       },
-      // ... 其他选项
     },
-    // ... 其他插件状态
   },
 });
 ```
 
 ### 用户提示词
 
-用户提示词（通过 `getPrompt`）决定发送给 AI 的上下文内容。您可以自定义它以包含更多上下文或以不同方式格式化：
+默认 `getPrompt` 会从当前根中当前块前后各最多 3 个可见、未锁定且非代码块的兄弟块构建有界中间填充提示词（`<prefix>...</prefix>` 及可选 `<suffix>...</suffix>`）。您可以覆盖 `getPrompt` 自定义序列化上下文：
 
 ```tsx
+import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin } from 'platejs/markdown';
 
 CopilotPlugin.configure({
   initialState: {
     getPrompt: ({ editor }) => {
-      const contextEntry = editor.read.nodes.block({ mode: 'highest' });
+      const contextEntry = editor.read.nodes.block();
 
       if (!contextEntry) return '';
 
       const result = editor.plugin(MarkdownPlugin).api.serialize({
         document: { children: [contextEntry[0]] },
-        projection: 'proposed',
+        lossPolicy: 'allow',
+        ...(editor.plugin(AuthoredPlugin).installed
+          ? { projection: 'proposed' as const }
+          : {}),
       });
 
       if (!result.ok) return '';
 
-      return `继续文本直到下一个标点符号：
-"""
-${result.data}
-"""`;
+      return `<prefix>\n${result.data.replace(/\n+$/, '')}\n</prefix>`;
     },
-    // ... 其他选项
   },
 });
 ```
@@ -220,11 +218,14 @@ ${result.data}
 
 ### 切换 AI 模型
 
-在 API 路由中配置不同的 AI 模型和 provider：
+在流式 API 路由中配置不同的 AI 模型和 provider：
 
 ```tsx title="app/api/ai/copilot/route.ts"
-import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createOpenAI } from '@ai-sdk/openai';
+import { streamText } from 'ai';
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
   const {
@@ -232,7 +233,7 @@ export async function POST(req: NextRequest) {
     model = 'gpt-4o-mini',
     provider = 'openai',
     prompt,
-    system
+    system,
   } = await req.json();
   const apiKey = typeof key === 'string' ? key.trim() : '';
 
@@ -240,28 +241,82 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Missing API key.' }, { status: 401 });
   }
 
-  let aiProvider;
+  const aiProvider =
+    provider === 'anthropic'
+      ? createAnthropic({ apiKey })
+      : createOpenAI({ apiKey });
 
-  switch (provider) {
-    case 'anthropic':
-      aiProvider = createAnthropic({ apiKey });
-      break;
-    case 'openai':
-    default:
-      aiProvider = createOpenAI({ apiKey });
-      break;
-  }
-
-  const result = await generateText({
+  const result = streamText({
     abortSignal: req.signal,
     instructions: system,
     maxOutputTokens: 50,
     model: aiProvider(model),
+    onError: () => {},
     prompt,
     temperature: 0.7,
   });
 
-  return NextResponse.json({ text: result.text });
+  const reader = result.stream.getReader();
+  let firstDelta: string | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+
+    if (done) break;
+    if (value.type === 'error') {
+      await reader.cancel().catch(() => {});
+
+      return NextResponse.json(
+        { error: 'Failed to process AI request' },
+        { status: req.signal.aborted ? 408 : 500 }
+      );
+    }
+    if (value.type === 'text-delta' && value.text.length > 0) {
+      firstDelta = value.text;
+      break;
+    }
+  }
+
+  if (firstDelta === null) {
+    return new Response('', {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      status: 200,
+    });
+  }
+
+  const encoder = new TextEncoder();
+  const initialDelta = firstDelta;
+
+  return new Response(
+    new ReadableStream({
+      cancel: () => reader.cancel(),
+      async pull(controller) {
+        while (true) {
+          const { done, value } = await reader.read();
+
+          if (done) {
+            controller.close();
+            return;
+          }
+          if (value.type === 'error') {
+            controller.error(value.error);
+            return;
+          }
+          if (value.type === 'text-delta' && value.text.length > 0) {
+            controller.enqueue(encoder.encode(value.text));
+            return;
+          }
+        }
+      },
+      start(controller) {
+        controller.enqueue(encoder.encode(initialDelta));
+      },
+    }),
+    {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      status: 200,
+    }
+  );
 }
 ```
 
@@ -273,12 +328,11 @@ CopilotPlugin.configure({
     completeOptions: {
       api: '/api/ai/copilot',
       body: {
-        model: 'claude-3-haiku-20240307', // 用于补全的快速模型
+        model: 'claude-haiku-4-5',
         provider: 'anthropic',
         system: '您的系统提示词...',
       },
     },
-    // ... 其他选项
   },
 });
 ```
@@ -287,7 +341,7 @@ CopilotPlugin.configure({
 
 ### 自定义触发条件
 
-控制何时自动触发建议：
+控制何时自动触发补全：
 
 ```tsx
 import { BaseParagraphPlugin } from 'platejs';
@@ -295,158 +349,136 @@ import { BaseParagraphPlugin } from 'platejs';
 CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }) => {
-      // 仅在段落块中触发
       const block = editor.read.nodes.block();
       const paragraph = editor.plugin(BaseParagraphPlugin);
+
       if (!block || block[0].type !== paragraph.schema.type) return false;
 
-      // 标准检查
       return (
         editor.read.selection.isCollapsed() &&
         editor.read.selection.isAtBlockEnd()
       );
     },
     autoTriggerQuery: ({ editor }) => {
-      // 自动触发的自定义条件
       const block = editor.read.nodes.block();
+
       if (!block) return false;
+
       const text = editor.read.text.string(block[1]);
-      // 在疑问词后触发
+
       return /\b(what|how|why|when|where)\s*$/i.test(text);
     },
-    // ... 其他选项
   },
 });
 ```
 
 ### 安全考虑
 
-为 Copilot API 实施安全最佳实践：
+在 Copilot API 路由中验证提示词并实施请求限制：
 
 ```tsx title="app/api/ai/copilot/route.ts"
 export async function POST(req: NextRequest) {
   const { prompt, system } = await req.json();
 
-  // 验证提示词长度
-  if (!prompt || prompt.length > 1000) {
+  if (!prompt || prompt.length > 4000) {
     return NextResponse.json({ error: '无效提示词' }, { status: 400 });
   }
 
-  // 速率限制（使用您偏好的解决方案实现）
-  // await rateLimit(req);
-
-  // 敏感内容过滤
-  if (containsSensitiveContent(prompt)) {
-    return NextResponse.json({ error: '内容被过滤' }, { status: 400 });
-  }
-
-  // 处理 AI 请求...
+  // 在调用模型前实施每用户身份验证与速率限制。
 }
 ```
 
-**安全指南:**
-- **输入验证**: 限制提示词长度并验证内容
-- **速率限制**: 通过请求限制防止滥用
-- **内容过滤**: 过滤敏感或不适当内容
-- **API 密钥安全**: 切勿在客户端暴露 API 密钥
-- **超时处理**: 优雅处理请求超时
+- **输入验证**：限制提示词长度并校验请求字段。
+- **可见性过滤**：在 `CopilotPlugin` 上配置 `filter`，确保敏感块不会离开客户端。
+- **速率限制**：在服务端限制每用户的补全请求频率。
+- **API 密钥安全**：切勿将共享密钥暴露在客户端代码或请求体中。
 
 ## 插件
 
 ### `CopilotPlugin`
 
-用于 AI 驱动的文本补全建议的插件。
+用于流式行内 AI 文本补全的插件。
 
 <API name="CopilotPlugin">
 <APIOptions>
   <APIItem name="autoTriggerQuery" type="(options: { editor: Editor }) => boolean" optional>
-    自动触发 copilot 的附加条件。
-    - **默认:** 检查：
-      - 上方块不为空
-      - 上方块以空格结尾
-      - 无现有建议
+    在选区变更时自动触发 Copilot 的附加条件。
+    - **默认：** 检查当前无激活建议、当前块非代码块、非空且以空格结尾。
   </APIItem>
   <APIItem name="completeOptions" type="CopilotCompleteOptions | null">
-    AI 补全传输配置。触发补全前必须配置明确的 `api`。
+    补全传输配置。触发补全前必须设置明确的 `api` 端点。
   </APIItem>
   <APIItem name="debounceDelay" type="number" optional>
-    自动触发建议的防抖延迟。
-    - **默认:** `0`
+    防抖自动触发补全的延迟时间（毫秒）。
+    - **默认：** `0`
+  </APIItem>
+  <APIItem name="filter" type="EditorVisibilityFilter" optional>
+    应用于默认 FIM `getPrompt` 所读取块的可见性过滤器。
+    - **默认：** `'allow-all'`
   </APIItem>
   <APIItem name="getNextWord" type="(options: { text: string }) => { firstWord: string; remainingText: string }" optional>
-    从建议文本中提取下一个单词的函数。
+    在 `acceptNextWord` 中用于拆分文本叶子的分词函数（支持拉丁文与中日韩字符边界）。
   </APIItem>
   <APIItem name="getPrompt" type="(options: { editor: Editor }) => string" optional>
-    生成 AI 补全提示词的函数。
-    - **默认:** 使用祖先节点的 markdown 序列化
+    构建发送到 `completeOptions.api` 的提示词。
+    - **默认：** 从当前根中可见、未锁定且非代码块的兄弟块生成有界 `<prefix>` 与可选 `<suffix>` FIM Markdown 上下文。
   </APIItem>
   <APIItem name="renderGhostText" type="(() => React.ReactNode) | null" optional>
-    渲染幽灵文本建议的组件。
+    当块存在建议时，渲染在块子节点之后的行内 React 组件。
+  </APIItem>
+  <APIItem name="suggestionNodes" type="readonly Descendant[]">
+    当前激活幽灵补全的解析后行内节点。
+  </APIItem>
+  <APIItem name="suggestionText" type="string | null">
+    从 `suggestionNodes` 派生的纯文本摘要；无激活建议时为 `null`。
   </APIItem>
   <APIItem name="triggerQuery" type="(options: { editor: Editor }) => boolean" optional>
-    触发 copilot 的条件。
-    - **默认:** 检查：
-      - 选择未展开
-      - 选择在块末尾
+    请求补全前需满足的条件。
+    - **默认：** 选区折叠、位于块末尾、可写且不在代码块内。
   </APIItem>
 </APIOptions>
 </API>
 
-## 转换
+## 更新方法
 
-### `editor.update.copilot.accept()`
+### `editor.plugin(CopilotPlugin).update.accept()`
 
-接受当前建议并将其应用到编辑器内容中。
+在单次可撤销事务中插入所有激活的 `suggestionNodes`，并中止进行中的补全请求。
 
-默认快捷键: `Tab`
+默认快捷键：`Tab`
 
-### `editor.update.copilot.acceptNextWord()`
+### `editor.plugin(CopilotPlugin).update.acceptNextWord()`
 
-仅接受当前建议的下一个单词，允许逐步接受建议。
+在单次可撤销事务中按保留格式的方式插入下一个已确认的单词或原子行内元素（`inlineEquation`、`date`、`mention`、`link`），同时保持进行中的流继续接收剩余内容。
 
-示例快捷键: `Cmd + →`
+示例快捷键：`Cmd+→`
 
-Stop、关闭操作、只读切换和最后一个视图卸载都会取消请求。过期响应不能发布建议或清除新请求。
+### `editor.plugin(CopilotPlugin).update.reject()`
+
+在不写入撤销历史的前提下清除当前幽灵建议，并中止进行中的补全请求。
+
+默认快捷键：`Escape`
+
+### `editor.plugin(CopilotPlugin).update.setBlockSuggestion()`
+
+解析行内 Markdown 并在不写入撤销历史的前提下为可写块设置幽灵建议。
+
+<API name="editor.plugin(CopilotPlugin).update.setBlockSuggestion">
+<APIParameters>
+  <APIItem name="options" type="{ key?: NodeKey | null; text: string }">
+    目标块键（默认为当前块）以及要解析为 `suggestionNodes` 的行内 Markdown 文本。
+  </APIItem>
+</APIParameters>
+</API>
 
 ## API
 
-### `editor.api.copilot.reject()`
+### `editor.plugin(CopilotPlugin).api.triggerSuggestion()`
 
-将插件状态重置为初始条件：
-默认快捷键: `Escape`
+使用 `getPrompt` 向 `completeOptions.api` 请求补全，按 `debounceDelay` 防抖。
 
-### `editor.api.copilot.triggerSuggestion()`
+示例快捷键：`Ctrl+Space`
 
-触发新的建议请求。请求可能会根据插件配置进行防抖。
+### `editor.plugin(CopilotPlugin).api.stop()`
 
-示例快捷键: `Ctrl + Space`
-
-### `editor.api.copilot.setBlockSuggestion()`
-
-为块设置建议文本。
-
-<API name="editor.api.copilot.setBlockSuggestion">
-<APIParameters>
-  <APIItem name="options" type="SetBlockSuggestionOptions">
-    设置块建议的选项。
-  </APIItem>
-</APIParameters>
-
-<APIOptions type="SetBlockSuggestionOptions">
-  <APIItem name="text" type="string">
-    要设置的建议文本。
-  </APIItem>
-  <APIItem name="id" type="string" optional>
-    目标块 ID。
-    - **默认:** 当前块
-  </APIItem>
-</APIOptions>
-</API>
-
-### `editor.api.copilot.stop()`
-
-停止正在进行的建议请求并清理：
-
-- 取消防抖的触发调用
-- 中止当前 API 请求
-- 重置中止控制器
+取消待执行的防抖触发，中止当前补全请求并清除加载状态。
