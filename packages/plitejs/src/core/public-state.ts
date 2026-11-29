@@ -625,6 +625,7 @@ import {
   withPlacement,
 } from './view-carets';
 import {
+  assertWritablePresentationMode,
   getBaseViewPresentation,
   getProposeOnlyCapability,
   HISTORY_PROPOSE_ONLY_TAGS,
@@ -14131,7 +14132,11 @@ const presentationOf = (editor: AnyPluginEditor) =>
  * is the lock `setEditorReadOnly` writes and leaving Viewing unlocks it.
  */
 export const setEditorViewing = (editor: AnyPluginEditor, viewing: boolean) => {
-  const { presentation } = getEditorRuntime(editor);
+  const runtime = getEditorRuntime(editor);
+
+  assertWritablePresentationMode(runtime, 'viewing');
+
+  const { presentation } = runtime;
 
   if (!presentation) {
     setEditorReadOnly(editor, viewing);

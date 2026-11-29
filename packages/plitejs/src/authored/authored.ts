@@ -144,6 +144,7 @@ import {
   subscribeCommittedPlacement,
 } from '../core/view-carets';
 import {
+  assertWritablePresentationMode,
   getBaseViewPresentation,
   isProposeOnlyPresentation,
   refuseWritePolicy,
@@ -1621,6 +1622,7 @@ export const createAuthoredPlugin = (
     if (isProposeOnlyPresentation(presentation)) {
       throw new Error('Cannot change authored mode on a propose-only view.');
     }
+    assertWritablePresentationMode(getEditorRuntime(editor), 'authored');
     const state = stateOf(editor);
     const waiting = state.pending.has(presentation);
 
@@ -2003,6 +2005,7 @@ export const createAuthoredPlugin = (
               'Cannot change authored mode on a propose-only view.'
             );
           }
+          assertWritablePresentationMode(getEditorRuntime(editor), 'authored');
           if (
             (view.preview !== undefined || view.intent === 'propose') &&
             !storesGeneratedValues(getCompiledEditorSchema(editor))
@@ -2640,6 +2643,7 @@ export const createAuthoredPlugin = (
         },
         requestView,
         setView: (view, value) => {
+          assertWritablePresentationMode(getEditorRuntime(view), 'authored');
           state.views.set(
             getViewPresentation(view),
             normalizeAuthoredView(value)

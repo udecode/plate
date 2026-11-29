@@ -31,6 +31,7 @@ import {
   readDocumentRecord,
 } from './core/document-shape';
 import {
+  isDocumentView,
   registerDocumentView,
   withDocumentViewRead,
 } from './core/document-view-read';
@@ -124,6 +125,7 @@ import {
   PRIVILEGED_PROPOSE_ONLY_TAGS,
   type ProposeOnlyCapability,
   refuseWritePolicy,
+  registerModeReadOnlyRuntime,
   registerProposeOnlyEditor,
   retainPresentation,
   type ViewPresentation,
@@ -1696,9 +1698,8 @@ const createViewRuntime = <V extends Value>(
       };
     },
     setViewState: (key, value) => {
+      if (viewState.document) return false;
       if (key === 'readOnly') {
-        if (viewState.document) return false;
-
         const changed = viewState.readOnly !== value;
         viewState.readOnly = value;
         return changed;
@@ -2009,7 +2010,8 @@ export const createEditorViewRuntime = <
       ? { policySource: followOf(policyTarget, root) }
       : {
           composing: false,
-          focused: seedsFocus && sourceEditor.read.view.isFocused(),
+          focused:
+            !document && seedsFocus && sourceEditor.read.view.isFocused(),
           policySource:
             sourceRuntime && !document
               ? { current: () => sourceRuntime }
@@ -2105,17 +2107,25 @@ export const createEditorViewRuntime = <
   const createViewKey: EditorKeyApi = (target) =>
     viewRead((state) => state.key(target as never));
   const hasConfinement = isProposeOnlyPresentation(resolvedPresentation);
-  const installView: EditorView<V, TPlugins>['install'] = hasConfinement
+  const installView: EditorView<V, TPlugins>['install'] = document
     ? () => {
-        throw new Error('A propose-only view cannot install plugins.');
+        throw new Error('A document view cannot install plugins.');
       }
-    : (plugin, innerOptions) =>
-        extendEditor(getDefined(viewEditor), plugin, innerOptions);
-  const destroyView: EditorView<V, TPlugins>['destroy'] = hasConfinement
+    : hasConfinement
+      ? () => {
+          throw new Error('A propose-only view cannot install plugins.');
+        }
+      : (plugin, innerOptions) =>
+          extendEditor(getDefined(viewEditor), plugin, innerOptions);
+  const destroyView: EditorView<V, TPlugins>['destroy'] = document
     ? () => {
-        throw new Error('A propose-only view cannot destroy the editor.');
+        throw new Error('A document view cannot destroy the editor.');
       }
-    : sourceEditor.destroy;
+    : hasConfinement
+      ? () => {
+          throw new Error('A propose-only view cannot destroy the editor.');
+        }
+      : sourceEditor.destroy;
   let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;
 
   const view = {
@@ -2156,12 +2166,17 @@ export const createEditorViewRuntime = <
     viewRuntime.read(() => withRootRead(runtimeEditor, viewState, fn))
   );
   inheritPluginRegistry(viewEditor, sourceEditor);
-  if (document) registerDocumentView(viewEditor);
-  else if (confine) {
+  if (document) {
+    registerDocumentView(viewEditor);
+    registerModeReadOnlyRuntime(viewRuntime, 'document');
+  } else if (confine) {
     if (!presentation || !isProposeOnlyPresentation(presentation)) {
       configureAuthoredView(viewEditor, { intent: 'propose' });
     }
   } else {
+    if (!presentation && !options.authored && sourceView !== undefined) {
+      registerModeReadOnlyRuntime(viewRuntime, 'joined');
+    }
     configureAuthoredView(viewEditor, options.authored);
   }
   pluginApis = createEditorViewPluginApis(viewEditor, sourceEditor);
@@ -2474,6 +2489,9 @@ export const getPublicEditorRuntimeOwner = <
 >(
   editor: TEditor
 ): EditorRuntimeOwnerOf<TEditor> => {
+  if (isDocumentView(editor)) {
+    throw new Error('Cannot access the runtime owner of a document view.');
+  }
   if (isProposeOnlyView(editor)) {
     throw new Error('Cannot access the runtime owner of a propose-only view.');
   }

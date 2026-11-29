@@ -14,6 +14,39 @@ export type ProposeOnlyCapability = Readonly<{
 const PROPOSE_ONLY = new WeakMap<ViewPresentation, ProposeOnlyCapability>();
 const PROPOSE_ONLY_EDITORS = new WeakSet<object>();
 
+export type ModeReadOnlyReason = 'document' | 'joined';
+
+const MODE_READ_ONLY_RUNTIMES = new WeakMap<object, ModeReadOnlyReason>();
+
+export const registerModeReadOnlyRuntime = (
+  runtime: object,
+  reason: ModeReadOnlyReason
+): void => {
+  MODE_READ_ONLY_RUNTIMES.set(runtime, reason);
+};
+
+export const assertWritablePresentationMode = (
+  runtime: object,
+  mode: 'authored' | 'viewing'
+): void => {
+  const reason = MODE_READ_ONLY_RUNTIMES.get(runtime);
+
+  if (reason === 'document') {
+    throw new Error(
+      mode === 'viewing'
+        ? 'Cannot change Viewing mode on a document view.'
+        : 'Cannot change authored mode on a document view.'
+    );
+  }
+  if (reason === 'joined') {
+    throw new Error(
+      mode === 'viewing'
+        ? 'Cannot change Viewing mode on a view derived from another view.'
+        : 'Cannot change authored mode on a view derived from another view.'
+    );
+  }
+};
+
 export const registerProposeOnlyEditor = (editor: object): void => {
   PROPOSE_ONLY_EDITORS.add(editor);
 };
