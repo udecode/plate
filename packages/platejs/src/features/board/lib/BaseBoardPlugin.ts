@@ -41,7 +41,6 @@ import { BaseBoardStrokePlugin } from './BaseBoardStrokePlugin';
 import { BaseBoardTextPlugin } from './BaseBoardTextPlugin';
 import {
   ARROW_SIDES,
-  BOARD_ARROW_TYPE,
   type BoardArrowEnds,
   boardTargetsOn,
   isBoundArrowEnd,
@@ -59,7 +58,6 @@ import {
   withSourcePaintOrder,
 } from './boardCopy.internal';
 import {
-  BOARD_FRAME_TYPE,
   boxesOverlap,
   isBoardFramePlace,
   isBoardShapePlace,
@@ -149,86 +147,91 @@ export type { BoardStrokePath } from './boardStroke.internal';
  * unique `shapeId`, and paints by its `zIndex`, a fractional key.
  */
 export const BaseBoardPlugin = definePlugin('board', {
-  schema: ({ targetElementTypes }) => ({
-    element: {
-      blockContent: true,
-      contentRoots: {
-        [BOARD_SHAPES_SLOT]: {
-          content: schema.content.types(targetElementTypes, { min: 0 }),
-          ownership: 'exclusive',
-          structure: { kind: 'set' },
+  schema: ({ plugins, targetElementTypes }) => {
+    const arrowType = plugins.targetType(BaseBoardArrowPlugin);
+    const frameType = plugins.targetType(BaseBoardFramePlugin);
+
+    return {
+      element: {
+        blockContent: true,
+        contentRoots: {
+          [BOARD_SHAPES_SLOT]: {
+            content: schema.content.types(targetElementTypes, { min: 0 }),
+            ownership: 'exclusive',
+            structure: { kind: 'set' },
+          },
         },
+        properties: {
+          height: property.number({ default: 480 }),
+        },
+        void: 'block',
       },
       properties: {
-        height: property.number({ default: 480 }),
-      },
-      void: 'block',
-    },
-    properties: {
-      place: schema.elementProperty(
-        property.json({
-          required: true,
-          validate: isBoardShapePlace,
-          validationVersion: 2,
-        }),
-        {
-          target: target.types(
-            targetElementTypes.filter(
-              (type) => type !== BOARD_ARROW_TYPE && type !== BOARD_FRAME_TYPE
-            )
-          ),
-          typeChange: 'preserve-if-allowed',
-        }
-      ),
-      shapeId: schema.elementProperty(property.string({ generate: nanoid }), {
-        landing: 'preserve',
-        role: 'metadata',
-        target: target.types(targetElementTypes),
-        typeChange: 'preserve-if-allowed',
-        unique: true,
-      }),
-      size: schema.elementProperty(
-        property.json({
-          required: true,
-          validate: isBoardSize,
-          validationVersion: 1,
-        }),
-        {
-          target: target.types(
-            targetElementTypes.filter((type) => type !== BOARD_ARROW_TYPE)
-          ),
-          typeChange: 'preserve-if-allowed',
-        }
-      ),
-      zIndex: schema.elementProperty(
-        property.string({
-          required: true,
-          validate: isStackingKey,
-          validationVersion: 1,
-        }),
-        {
+        place: schema.elementProperty(
+          property.json({
+            required: true,
+            validate: isBoardShapePlace,
+            validationVersion: 2,
+          }),
+          {
+            target: target.types(
+              targetElementTypes.filter(
+                (type) => type !== arrowType && type !== frameType
+              )
+            ),
+            typeChange: 'preserve-if-allowed',
+          }
+        ),
+        shapeId: schema.elementProperty(property.string({ generate: nanoid }), {
+          landing: 'preserve',
+          role: 'metadata',
           target: target.types(targetElementTypes),
           typeChange: 'preserve-if-allowed',
-        }
-      ),
-      ...(targetElementTypes.includes(BOARD_FRAME_TYPE)
-        ? {
-            framePlace: schema.elementProperty(
-              'place',
-              property.json({
-                required: true,
-                validate: isBoardFramePlace,
-                validationVersion: 1,
-              }),
-              {
-                target: target.types([BOARD_FRAME_TYPE]),
-                typeChange: 'preserve-if-allowed',
-              }
+          unique: true,
+        }),
+        size: schema.elementProperty(
+          property.json({
+            required: true,
+            validate: isBoardSize,
+            validationVersion: 1,
+          }),
+          {
+            target: target.types(
+              targetElementTypes.filter((type) => type !== arrowType)
             ),
+            typeChange: 'preserve-if-allowed',
           }
-        : {}),
-    },
-  }),
+        ),
+        zIndex: schema.elementProperty(
+          property.string({
+            required: true,
+            validate: isStackingKey,
+            validationVersion: 1,
+          }),
+          {
+            target: target.types(targetElementTypes),
+            typeChange: 'preserve-if-allowed',
+          }
+        ),
+        ...(frameType !== undefined
+          ? {
+              framePlace: schema.elementProperty(
+                'place',
+                property.json({
+                  required: true,
+                  validate: isBoardFramePlace,
+                  validationVersion: 1,
+                }),
+                {
+                  target: target.types([frameType]),
+                  typeChange: 'preserve-if-allowed',
+                }
+              ),
+            }
+          : {}),
+      },
+    };
+  },
   formats: ({ defineFormats }) =>
     defineFormats({
       html: {
@@ -361,8 +364,11 @@ export const BaseBoardPlugin = definePlugin('board', {
         ),
       ],
       read: ({ editor: view, state }) => {
-        const members = boardMembersOf(state, properties);
         const types = boardTypesOf(editor);
+        const members = boardMembersOf(state, properties, {
+          arrow: types.arrow(),
+          frame: types.frame(),
+        });
         const sized = (
           entry: BoardMemberEntry,
           heights: ReadonlyMap<string, BoardPictureMeasuredSize> | undefined
@@ -451,6 +457,8 @@ export const BaseBoardPlugin = definePlugin('board', {
     };
   })
   .extend(({ defineFormats, editor, plugin, schema: { properties, type } }) => {
+    const types = boardTypesOf(editor);
+    const memberTypes = () => ({ arrow: types.arrow(), frame: types.frame() });
     const isShape = (node: Node | undefined): node is Element =>
       !!node &&
       ElementApi.isElement(node) &&
@@ -569,7 +577,8 @@ export const BaseBoardPlugin = definePlugin('board', {
       ],
       readMiddleware: ({ around }) => [
         around(editorReads.slice.export, ({ input, next, state }) => {
-          const members = boardMembersOf(state, properties);
+          const resolvedTypes = memberTypes();
+          const members = boardMembersOf(state, properties, resolvedTypes);
           const pickedNodes = (): ReadonlyArray<Node | undefined> => {
             const { at } = input.options;
 
@@ -636,20 +645,33 @@ export const BaseBoardPlugin = definePlugin('board', {
             exported,
             isShape,
             members.membersIn,
-            members.arrowEnds
+            members.arrowEnds,
+            resolvedTypes
           );
           const shapes = shapesOf(slice);
 
           return together && shapes && sources.length === shapes.length
-            ? withSourcePaintOrder(slice, shapes, sources, members.arrowEnds)
+            ? withSourcePaintOrder(
+                slice,
+                shapes,
+                sources,
+                members.arrowEnds,
+                resolvedTypes
+              )
             : slice;
         }),
         around(editorReads.slice.landing, ({ input, next, state }) => {
           const landed = next();
           const { root } = input.target;
-          const kept = withCutSlotsLoose(input.source, landed.slice, isShape);
+          const resolvedTypes = memberTypes();
+          const kept = withCutSlotsLoose(
+            input.source,
+            landed.slice,
+            isShape,
+            resolvedTypes
+          );
           const shapes = shapesOf(kept);
-          const members = boardMembersOf(state, properties);
+          const members = boardMembersOf(state, properties, resolvedTypes);
           const slice = withFreshRootShapeIds(
             root !== undefined && shapes
               ? ContentSlice.withContent(
@@ -657,12 +679,14 @@ export const BaseBoardPlugin = definePlugin('board', {
                   placeShapeCopies(
                     shapes,
                     members.membersIn(root),
-                    members.arrowEnds
+                    members.arrowEnds,
+                    resolvedTypes
                   ),
                   { open: 'preserve' }
                 )
               : kept,
-            isShape
+            isShape,
+            resolvedTypes
           );
 
           return {
@@ -674,7 +698,8 @@ export const BaseBoardPlugin = definePlugin('board', {
                     ...landed.replaceEmpty,
                     slice: withFreshRootShapeIds(
                       landed.replaceEmpty.slice,
-                      isShape
+                      isShape,
+                      resolvedTypes
                     ),
                   },
                 }
@@ -683,9 +708,9 @@ export const BaseBoardPlugin = definePlugin('board', {
         }),
       ],
       update: ({ tx }) => {
-        const members = boardMembersOf(tx, properties);
+        const resolvedTypes = memberTypes();
+        const members = boardMembersOf(tx, properties, resolvedTypes);
         const keepsRatio = keepsBoardRatio(editor);
-        const types = boardTypesOf(editor);
         const entriesOf = (ids: readonly string[]) =>
           ids.flatMap((id) => members.member(id) ?? []);
         const membersOf = (frame: BoardFrameEntry) =>
@@ -764,7 +789,7 @@ export const BaseBoardPlugin = definePlugin('board', {
                   slice: place
                     ? ContentSlice.withContent(
                         slice,
-                        moveShapesTo(shapes, place),
+                        moveShapesTo(shapes, place, resolvedTypes),
                         { open: 'preserve' }
                       )
                     : slice,
@@ -1012,7 +1037,10 @@ export const BaseBoardPlugin = definePlugin('board', {
 
               const order = members
                 .membersIn(first.root)
-                .map((member) => ({ ...paintKeyOf(member), key: member.key }))
+                .map((member) => ({
+                  ...paintKeyOf(member, resolvedTypes.frame),
+                  key: member.key,
+                }))
                 .sort(paintOrder);
 
               for (const layer of [0, 1] as const) {

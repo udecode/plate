@@ -2,7 +2,6 @@ import * as React from 'react';
 
 import type { Element } from '../../../core';
 import type { BoardStrokePath } from '../../../features/board/lib';
-import { BOARD_ARROW_TYPE } from '../../../features/board/lib/boardArrow.internal';
 import { shapeIdOf } from '../../../features/board/lib/boardCopy.internal';
 import {
   EditorElement,
@@ -297,7 +296,7 @@ export function BoardShape({
   const [cursor] = React.useState(() => view.isCursor(id));
   const [resizeCorner] = React.useState(() => view.resizeCorner(id));
   const selected = useElementSelected({ mode: 'node' });
-  const arrow = props.element.type === BOARD_ARROW_TYPE;
+  const arrow = props.element.type === view.arrowType();
   const grow: BoardShapeGrow = placement?.grow ?? 'none';
   const rootRef = React.useRef<HTMLDivElement>(null);
   const composedRef = useComposedRef(rootRef, ref);

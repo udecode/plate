@@ -630,7 +630,7 @@ export const createBoardIndex = ({
 
     const ranks = new Map(
       read
-        .map(paintKeyOf)
+        .map((member) => paintKeyOf(member, types.frame()))
         .map((key, at) => ({ key, member: read[at] }))
         .sort((a, b) => paintOrder(a.key, b.key))
         .map(({ member }, at) => [member.key, at + 1])

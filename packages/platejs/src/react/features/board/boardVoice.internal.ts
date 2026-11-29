@@ -11,7 +11,6 @@ import type {
   BoardMemberEntry,
   BoardPlace,
 } from '../../../features/board/lib';
-import { BOARD_FRAME_TYPE } from '../../../features/board/lib/boardFrame.internal';
 import { boardTypesOf } from '../../../features/board/lib/boardTypes.internal';
 import type { Editor } from '../../core';
 import type {
@@ -233,8 +232,12 @@ type BoardUtterance =
   | Readonly<{ kind: 'toolLock'; locked: boolean }>
   | Readonly<{ kind: 'zoom'; percent: number }>;
 
-const textOf = (node: Element, imageType: string | undefined) => {
-  if (node.type === BOARD_FRAME_TYPE) {
+const textOf = (
+  node: Element,
+  frameType: string | undefined,
+  imageType: string | undefined
+) => {
+  if (node.type === frameType) {
     return typeof node.name === 'string' ? node.name : '';
   }
 
@@ -295,7 +298,7 @@ export const createBoardVoice = ({
   const kindOf = (
     type: string
   ): Exclude<BoardShapeDescription['kind'], 'arrow'> => {
-    if (type === BOARD_FRAME_TYPE) return 'frame';
+    if (type === types.frame()) return 'frame';
     if (type === types.geo()) return 'geo';
     if (type === types.image()) return 'image';
     if (type === types.note()) return 'note';
@@ -309,7 +312,7 @@ export const createBoardVoice = ({
     entry: BoardMemberEntry,
     entries: readonly BoardMemberEntry[]
   ): BoardShapeDescription => {
-    const text = textOf(entry.node, types.image());
+    const text = textOf(entry.node, types.frame(), types.image());
 
     if (entry.kind !== 'arrow') {
       return { kind: kindOf(entry.node.type), text };

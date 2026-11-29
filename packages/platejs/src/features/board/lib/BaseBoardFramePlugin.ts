@@ -22,7 +22,7 @@ import {
   appendBoardMember,
   boardShapesRootOf,
   stackingKeyAboveLayer,
-} from './boardShape.internal';
+} from './boardGeometry.internal';
 
 /**
  * A frame on a board: a void that holds the shapes whose places name it.
@@ -38,7 +38,7 @@ export const BaseBoardFramePlugin = definePlugin(BOARD_FRAME_TYPE, {
       void: 'block',
     },
   },
-  update: ({ tx }) => ({
+  update: ({ schema: { type }, tx }) => ({
     /**
      * Add a frame above every frame of the board block `board`, with its
      * origin at its place, and return its id. It takes in each shape that
@@ -69,12 +69,12 @@ export const BaseBoardFramePlugin = definePlugin(BOARD_FRAME_TYPE, {
         if (!root) return undefined;
 
         const shapes = tx.root(root);
-        const frames = boardFramesIn(shapes);
+        const frames = boardFramesIn(shapes, type);
         const shapeId = nanoid();
         const origin = { x, y };
         const box = { place: origin, size: { height, width } };
         const taken = shapes.flatMap((node) => {
-          if (!isFrameable(node)) return [];
+          if (!isFrameable(node, type)) return [];
 
           const { frame, point } = boardPointOf(node.place, (id) =>
             frames.get(id)
@@ -110,14 +110,15 @@ export const BaseBoardFramePlugin = definePlugin(BOARD_FRAME_TYPE, {
         appendBoardMember(
           tx,
           root,
-          tx.schema.create(BOARD_FRAME_TYPE, {
+          tx.schema.create(type, {
             ...(name === undefined ? {} : { name }),
             place: { origin, x, y },
             shapeId,
             size: { height, width },
             zIndex: stackingKeyAboveLayer(
               shapes,
-              boardLayerOf(BOARD_FRAME_TYPE)
+              boardLayerOf(type, type),
+              type
             ),
           })
         );

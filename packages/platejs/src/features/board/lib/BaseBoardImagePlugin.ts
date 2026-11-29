@@ -10,12 +10,13 @@ import {
   schema,
   txLocate,
 } from '../../../core';
+import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import { boardFramesIn, boardLayerOf, placeAmong } from './boardFrame.internal';
 import {
   appendBoardMember,
   boardShapesRootOf,
   stackingKeyAboveLayer,
-} from './boardShape.internal';
+} from './boardGeometry.internal';
 
 /**
  * A picture on a board: an object block holding at most one child, its image
@@ -39,7 +40,7 @@ export const BaseBoardImagePlugin = definePlugin('boardImage', {
     };
   },
   targetPlugins: [PLUGINS.image, PLUGINS.upload],
-  update: ({ schema: { type }, tx }) => ({
+  update: ({ editor, schema: { type }, tx }) => ({
     /**
      * Add an image shape holding `children`, one image element or upload
      * draft, at `x` and `y` above every shape of the board block `board`, and
@@ -72,10 +73,14 @@ export const BaseBoardImagePlugin = definePlugin('boardImage', {
 
         if (!root) return undefined;
 
+        const framePlugin = editor.plugin(BaseBoardFramePlugin);
+        const frameType = framePlugin.installed
+          ? framePlugin.schema.type
+          : undefined;
         const shapes = tx.root(root);
         const size = { height, width };
         const place = placeAmong(
-          boardFramesIn(shapes).values(),
+          boardFramesIn(shapes, frameType).values(),
           { place: { x, y }, size },
           { requested: frame }
         );
@@ -92,7 +97,11 @@ export const BaseBoardImagePlugin = definePlugin('boardImage', {
           shapeId,
           size,
           type,
-          zIndex: stackingKeyAboveLayer(shapes, boardLayerOf(type)),
+          zIndex: stackingKeyAboveLayer(
+            shapes,
+            boardLayerOf(type, frameType),
+            frameType
+          ),
         });
 
         return shapeId;

@@ -21,7 +21,6 @@ import {
   subscribeEditorViewState,
 } from '../../../facade';
 import {
-  BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
   BaseBoardGeoPlugin,
   BaseBoardImagePlugin,
@@ -726,8 +725,8 @@ export const createBoardView = (
   const toolShapes: Readonly<
     Partial<Record<BoardTool, () => string | undefined>>
   > = {
-    arrow: () => BaseBoardArrowPlugin.name,
-    frame: () => BaseBoardFramePlugin.name,
+    arrow: types.arrow,
+    frame: types.frame,
     geo: types.geo,
     note: types.note,
     pen: types.stroke,
@@ -2604,6 +2603,7 @@ export const createBoardView = (
       };
     },
     dropText: (id: string) => layOutText(new Map([[id, null]])),
+    arrowType: types.arrow,
     erasing: (id: string) => erasing.has(id),
     focusTarget,
     isCursor: (id: string) =>

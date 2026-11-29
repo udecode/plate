@@ -15,14 +15,13 @@ import {
   resolveBoardArrow,
 } from './boardArrow.internal';
 import {
-  BOARD_FRAME_TYPE,
   boardFrameOf,
   type BoardFramePlace,
   boardPointOf,
   type BoardShapePlace,
   isFrameable,
 } from './boardFrame.internal';
-import type { BoardPlace, BoardSize } from './boardShape.internal';
+import type { BoardPlace, BoardSize } from './boardGeometry.internal';
 
 /**
  * A board shape that a frame can hold, as the board reads it. `place` is its
@@ -102,13 +101,19 @@ const holderNodeOf =
       : undefined;
   };
 
+export type BoardMemberTypes = Readonly<{
+  arrow: string | undefined;
+  frame: string | undefined;
+}>;
+
 /**
  * The board's member reader over one state. It reads each property through
  * the board's schema handles.
  */
 export const boardMembersOf = (
   reader: BoardReader,
-  properties: BoardMemberProperties
+  properties: BoardMemberProperties,
+  memberTypes: BoardMemberTypes
 ) => {
   const { schema, unique } = reader;
   const nodeOf = holderNodeOf(reader);
@@ -116,7 +121,11 @@ export const boardMembersOf = (
     holder: EditorUniqueHolder,
     node: Element
   ): BoardFrameEntry | undefined => {
-    if (node.type !== BOARD_FRAME_TYPE || !properties.framePlace) {
+    if (
+      memberTypes.frame === undefined ||
+      node.type !== memberTypes.frame ||
+      !properties.framePlace
+    ) {
       return undefined;
     }
 
@@ -143,11 +152,13 @@ export const boardMembersOf = (
     node: Element,
     frameOn: (id: string) => BoardFrameEntry | undefined
   ): BoardMemberEntry | null => {
-    if (node.type === BOARD_FRAME_TYPE) return frameOf(holder, node) ?? null;
+    if (memberTypes.frame !== undefined && node.type === memberTypes.frame) {
+      return frameOf(holder, node) ?? null;
+    }
 
     const id = schema.getProperty(node, properties.shapeId);
     const zIndex = schema.getProperty(node, properties.zIndex);
-    const arrow = arrowEndsOf(node);
+    const arrow = arrowEndsOf(node, memberTypes.arrow);
 
     if (!id || !zIndex) return null;
     if (arrow) return { ...holder, ...arrow, id, kind: 'arrow', node, zIndex };
@@ -238,7 +249,8 @@ export type BoardMembers = ReturnType<typeof boardMembersOf>;
  * board declares, so it cannot read through `boardMembersOf`.
  */
 export const boardNodeMembersOf = (
-  reader: Pick<BoardReader, 'nodes' | 'unique'>
+  reader: Pick<BoardReader, 'nodes' | 'unique'>,
+  frameType: string | undefined
 ) => {
   const nodeOf = holderNodeOf(reader);
 
@@ -249,16 +261,18 @@ export const boardNodeMembersOf = (
       if (!found) return null;
 
       const [holder, node] = found;
-      const frame = boardFrameOf(node);
+      const frame = boardFrameOf(node, frameType);
 
       if (frame) return { ...holder, ...frame, kind: 'frame', node };
-      if (!isFrameable(node) || typeof node.zIndex !== 'string') return null;
+      if (!isFrameable(node, frameType) || typeof node.zIndex !== 'string') {
+        return null;
+      }
 
       const { frame: inFrame, point } = boardPointOf(node.place, (shape) => {
         const framed = nodeOf(shape);
 
         return framed?.[0].root === holder.root
-          ? boardFrameOf(framed[1])
+          ? boardFrameOf(framed[1], frameType)
           : undefined;
       });
 

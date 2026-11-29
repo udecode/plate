@@ -287,6 +287,7 @@ export const withEditorApplicationSchemaCandidate = <T>(
 };
 
 type ResolvedPluginTargetBinding = Readonly<{
+  authoredTypes: readonly string[];
   missingNames: readonly string[];
   names: readonly string[];
   plugins: readonly AnyBasePlugin[];
@@ -348,17 +349,23 @@ const compileResolvedPluginTargetBinding = (
     plugins.push(targetPlugin);
   }
 
+  const authoredTypes = Object.freeze(
+    plugins.map((targetPlugin) =>
+      resolvePluginElementType(editor, targetPlugin)
+    )
+  );
   const binding = Object.freeze({
+    authoredTypes,
     missingNames: Object.freeze(missingNames),
     names: Object.freeze(plugins.map(({ name }) => name)),
     plugins: Object.freeze(plugins),
     types: Object.freeze(
       plugins.map(
-        (targetPlugin) =>
+        (targetPlugin, index) =>
           getCandidateApplicationElementType(editor, targetPlugin) ??
           getPlateModelPublication(editor)?.model.byName[targetPlugin.name]
             ?.elementType ??
-          resolvePluginElementType(editor, targetPlugin)
+          authoredTypes[index]
       )
     ),
   });
@@ -497,12 +504,41 @@ export const evaluatePluginSchemaDeclaration = (
         ...(resolvedDefault !== undefined ? { default: resolvedDefault } : {}),
       });
     },
+    targetType: (targetPlugin) => {
+      if (
+        typeof targetPlugin !== 'string' &&
+        !isNominalPluginReference(targetPlugin)
+      ) {
+        throw new Error(
+          `Plate plugin "${plugin.name}" schema references an invalid plugin descriptor.`
+        );
+      }
+
+      const targetName =
+        typeof targetPlugin === 'string' ? targetPlugin : targetPlugin.name;
+      const index = targetBinding.names.indexOf(targetName);
+
+      if (index === -1) return undefined;
+
+      const matched = targetBinding.plugins[index];
+
+      if (
+        typeof targetPlugin !== 'string' &&
+        getPluginSchemaFamily(targetPlugin) !== getPluginSchemaFamily(matched)
+      ) {
+        throw new Error(
+          `Plate plugin "${plugin.name}" schema descriptor "${targetName}" does not match the installed plugin family.`
+        );
+      }
+
+      return targetBinding.authoredTypes[index];
+    },
   });
   const context: PluginSchemaContext = Object.freeze({
     initialState: plugin.initialState,
     name: plugin.name,
     plugins,
-    targetElementTypes: targetBinding.types,
+    targetElementTypes: targetBinding.authoredTypes,
   });
 
   const result = Reflect.apply(declaration, undefined, [context]);

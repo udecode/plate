@@ -10,10 +10,6 @@ export default createPlatePackageConfig({
   declarationsOnly: true,
   knownImportCycles: [
     [
-      'dist/features/board/lib/boardFrame.internal.js',
-      'dist/features/board/lib/boardShape.internal.js',
-    ],
-    [
       'dist/internal/plugin/compilePlateFormats.js',
       'dist/lib/editor/withPlite.js',
       'dist/lib/plugins/getCorePlugins.internal.js',

@@ -13,6 +13,7 @@ import {
   schema,
   txLocate,
 } from '../../../core';
+import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   BOARD_ARROW_TYPE,
   type BoardArrowAnchor,
@@ -24,14 +25,14 @@ import {
   resolveBoardArrow,
 } from './boardArrow.internal';
 import { boardLayerOf } from './boardFrame.internal';
-import { boardNodeMembersOf } from './boardMember.internal';
 import {
   appendBoardMember,
   type BoardPlace,
   boardShapesRootOf,
   definedProps,
   stackingKeyAboveLayer,
-} from './boardShape.internal';
+} from './boardGeometry.internal';
+import { boardNodeMembersOf } from './boardMember.internal';
 import {
   BOARD_ARROW_STYLES,
   type BoardStyles,
@@ -84,7 +85,10 @@ export const BaseBoardArrowPlugin = definePlugin(BOARD_ARROW_TYPE, {
     },
   }),
   targetPlugins: [BaseParagraphPlugin, PLUGINS.heading],
-  update: ({ schema: { type }, tx }) => {
+  update: ({ editor, schema: { type }, tx }) => {
+    const framePlugin = editor.plugin(BaseBoardFramePlugin);
+    const frameType = () =>
+      framePlugin.installed ? framePlugin.schema.type : undefined;
     const storedOf = (input: BoardArrowEndInput): BoardArrowEnd =>
       typeof input === 'string'
         ? { anchor: [0.5, 0.5], shape: input, x: 0, y: 0 }
@@ -101,7 +105,10 @@ export const BaseBoardArrowPlugin = definePlugin(BOARD_ARROW_TYPE, {
       root: string,
       sides: readonly BoardArrowSide[]
     ) => {
-      const targetOnBoard = boardTargetsOn(boardNodeMembersOf(tx).member, root);
+      const targetOnBoard = boardTargetsOn(
+        boardNodeMembersOf(tx, frameType()).member,
+        root
+      );
       const drawn = resolveBoardArrow(ends, targetOnBoard);
       const written: Partial<Record<BoardArrowSide, BoardArrowEnd>> = {};
 
@@ -160,12 +167,17 @@ export const BaseBoardArrowPlugin = definePlugin(BOARD_ARROW_TYPE, {
             return undefined;
           }
 
+          const resolvedFrameType = frameType();
           const shapeId = nanoid();
           const arrow = tx.schema.create(type, {
             ...definedProps(styles),
             ...written,
             shapeId,
-            zIndex: stackingKeyAboveLayer(tx.root(root), boardLayerOf(type)),
+            zIndex: stackingKeyAboveLayer(
+              tx.root(root),
+              boardLayerOf(type, resolvedFrameType),
+              resolvedFrameType
+            ),
           });
 
           appendBoardMember(

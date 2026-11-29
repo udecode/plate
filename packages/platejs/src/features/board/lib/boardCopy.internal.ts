@@ -20,13 +20,16 @@ import {
   placeAmong,
   savedPointOf,
 } from './boardFrame.internal';
-import type { BoardMemberEntry } from './boardMember.internal';
 import {
   type BoardPlace,
   type BoardSize,
   isStackingKey,
   stackingKeysBetween,
-} from './boardShape.internal';
+} from './boardGeometry.internal';
+import type {
+  BoardMemberEntry,
+  BoardMemberTypes,
+} from './boardMember.internal';
 
 export const BOARD_COPY_OFFSET = 24;
 
@@ -74,18 +77,23 @@ const linkedFrameIn =
     return undefined;
   };
 
-const copiedOf = (shapes: readonly Element[]): Copied[] => {
-  const frameAt = linkedFrameIn(shapes, boardFrameOf);
+const copiedOf = (
+  shapes: readonly Element[],
+  memberTypes: BoardMemberTypes
+): Copied[] => {
+  const frameAt = linkedFrameIn(shapes, (node) =>
+    boardFrameOf(node, memberTypes.frame)
+  );
 
   return shapes.map((node) => {
-    const arrow = arrowEndsOf(node);
+    const arrow = arrowEndsOf(node, memberTypes.arrow);
 
     if (arrow) return { ...arrow, kind: 'arrow', node };
 
-    const frame = boardFrameOf(node);
+    const frame = boardFrameOf(node, memberTypes.frame);
 
     if (frame) return { frame, kind: 'frame', node };
-    if (!isFrameable(node)) return { kind: 'other', node };
+    if (!isFrameable(node, memberTypes.frame)) return { kind: 'other', node };
 
     const { frame: framed, point } = boardPointOf(node.place, frameAt);
 
@@ -164,19 +172,23 @@ export const paintOrder = (a: PaintKey, b: PaintKey) =>
 
 /** The paint key of a board member, or of a node in slice content. */
 export const paintKeyOf = (
-  member: Readonly<{ id: string; node: Element; zIndex: string }>
+  member: Readonly<{ id: string; node: Element; zIndex: string }>,
+  frameType: string | undefined
 ): PaintKey => ({
   id: member.id,
-  layer: boardLayerOf(member.node.type),
+  layer: boardLayerOf(member.node.type, frameType),
   zIndex: member.zIndex,
 });
 
-const nodePaintKey = (node: Element) =>
-  paintKeyOf({
-    id: shapeIdOf(node),
-    node,
-    zIndex: isStackingKey(node.zIndex) ? node.zIndex : '',
-  });
+const nodePaintKey = (node: Element, frameType: string | undefined) =>
+  paintKeyOf(
+    {
+      id: shapeIdOf(node),
+      node,
+      zIndex: isStackingKey(node.zIndex) ? node.zIndex : '',
+    },
+    frameType
+  );
 
 /** Where an arrow of the board draws, by its id. */
 export type DrawnEndsOf = (id: string) => BoardArrowEnds | null;
@@ -184,15 +196,18 @@ export type DrawnEndsOf = (id: string) => BoardArrowEnds | null;
 const relinked = (
   shapes: readonly Element[],
   link: (shape: string) => string | undefined,
+  memberTypes: BoardMemberTypes,
   sourceOf: (index: number) => BoardMemberEntry | undefined = () => undefined,
   drawnOf: DrawnEndsOf = () => null
 ) =>
   shapes.map((shape, index) => {
-    const arrow = arrowEndsOf(shape);
+    const arrow = arrowEndsOf(shape, memberTypes.arrow);
     const source = sourceOf(index);
 
     if (!arrow) {
-      if (!isFrameable(shape) || !('frame' in shape.place)) return shape;
+      if (!isFrameable(shape, memberTypes.frame) || !('frame' in shape.place)) {
+        return shape;
+      }
 
       const { place } = shape;
       const frame = link(place.frame);
@@ -231,11 +246,17 @@ export const withSourcePaintOrder = (
   slice: ContentSlice,
   shapes: readonly Element[],
   sources: readonly BoardMemberEntry[],
-  drawnOf: DrawnEndsOf
+  drawnOf: DrawnEndsOf,
+  memberTypes: BoardMemberTypes
 ) => {
   const order = sources
     .map((source, index) => ({ index, source }))
-    .sort((a, b) => paintOrder(paintKeyOf(a.source), paintKeyOf(b.source)));
+    .sort((a, b) =>
+      paintOrder(
+        paintKeyOf(a.source, memberTypes.frame),
+        paintKeyOf(b.source, memberTypes.frame)
+      )
+    );
   const slots = new Map(
     order.map(({ source }, slot) => [source.id, slotOf(slot)])
   );
@@ -245,6 +266,7 @@ export const withSourcePaintOrder = (
     relinked(
       order.map(({ index }) => shapes[index]),
       (shape) => slots.get(shape),
+      memberTypes,
       (at) => order[at].source,
       drawnOf
     ),
@@ -252,7 +274,10 @@ export const withSourcePaintOrder = (
   );
 };
 
-export const withFreshShapeIds = (shapes: readonly Element[]): Element[] => {
+export const withFreshShapeIds = (
+  shapes: readonly Element[],
+  memberTypes: BoardMemberTypes
+): Element[] => {
   const fresh = shapes.map(() => nanoid());
   const bySlot = new Map(fresh.map((id, index) => [slotOf(index), id]));
   const byId = new Map(
@@ -261,9 +286,11 @@ export const withFreshShapeIds = (shapes: readonly Element[]): Element[] => {
     )
   );
 
-  return relinked(shapes, (shape) => bySlot.get(shape) ?? byId.get(shape)).map(
-    (shape, index) => ({ ...shape, shapeId: fresh[index] })
-  );
+  return relinked(
+    shapes,
+    (shape) => bySlot.get(shape) ?? byId.get(shape),
+    memberTypes
+  ).map((shape, index) => ({ ...shape, shapeId: fresh[index] }));
 };
 
 const offsetTo = (copies: readonly Copied[], place: BoardPlace) => {
@@ -278,9 +305,10 @@ const offsetTo = (copies: readonly Copied[], place: BoardPlace) => {
 /** Move copied shapes so that their top-left corner lands at `place`. */
 export const moveShapesTo = (
   shapes: readonly Element[],
-  place: BoardPlace
+  place: BoardPlace,
+  memberTypes: BoardMemberTypes
 ): Element[] => {
-  const copies = copiedOf(shapes);
+  const copies = copiedOf(shapes, memberTypes);
   const delta = offsetTo(copies, place);
   const moved = copies.map((copied) => shifted(copied, delta));
   const frameAt = linkedFrameIn(moved, frameOfCopied);
@@ -305,9 +333,10 @@ export const moveShapesTo = (
 export const placeShapeCopies = (
   shapes: readonly Element[],
   board: readonly BoardMemberEntry[],
-  drawnOf: DrawnEndsOf
+  drawnOf: DrawnEndsOf,
+  memberTypes: BoardMemberTypes
 ): Element[] => {
-  const copies = copiedOf(withFreshShapeIds(shapes));
+  const copies = copiedOf(withFreshShapeIds(shapes, memberTypes), memberTypes);
   const taken = new Set(
     board.map((member) => {
       const { x, y } =
@@ -343,7 +372,7 @@ export const placeShapeCopies = (
 
   for (const layer of [0, 1] as const) {
     const top = board
-      .map(paintKeyOf)
+      .map((member) => paintKeyOf(member, memberTypes.frame))
       .filter((key) => key.layer === layer)
       .reduce<PaintKey | null>(
         (highest, key) =>
@@ -351,7 +380,10 @@ export const placeShapeCopies = (
         null
       );
     const sourceOrder = shapes
-      .map((node, index) => ({ index, key: nodePaintKey(node) }))
+      .map((node, index) => ({
+        index,
+        key: nodePaintKey(node, memberTypes.frame),
+      }))
       .filter(({ key }) => key.layer === layer)
       .sort((a, b) => paintOrder(a.key, b.key));
     const keys = stackingKeysBetween(
@@ -410,27 +442,37 @@ const withShapeRoots = (
   return changed ? ContentSlice.fromJSON({ ...slice, roots }) : slice;
 };
 
-export const withFreshRootShapeIds = (slice: ContentSlice, isShape: IsShape) =>
-  withShapeRoots(slice, isShape, withFreshShapeIds);
+export const withFreshRootShapeIds = (
+  slice: ContentSlice,
+  isShape: IsShape,
+  memberTypes: BoardMemberTypes
+) =>
+  withShapeRoots(slice, isShape, (shapes) =>
+    withFreshShapeIds(shapes, memberTypes)
+  );
 
 const looseSlots = (
   source: readonly Descendant[] | undefined,
-  shapes: readonly Element[]
+  shapes: readonly Element[],
+  memberTypes: BoardMemberTypes
 ) =>
   source && source.length !== shapes.length
-    ? relinked(shapes, (link) =>
-        slotIndexOf(link) === undefined ? link : undefined
+    ? relinked(
+        shapes,
+        (link) => (slotIndexOf(link) === undefined ? link : undefined),
+        memberTypes
       )
     : undefined;
 
 export const withCutSlotsLoose = (
   source: ContentSlice,
   slice: ContentSlice,
-  isShape: IsShape
+  isShape: IsShape,
+  memberTypes: BoardMemberTypes
 ): ContentSlice => {
   const content =
     slice.content.length > 0 && slice.content.every(isShape)
-      ? looseSlots(source.content, slice.content)
+      ? looseSlots(source.content, slice.content, memberTypes)
       : undefined;
 
   return withShapeRoots(
@@ -439,7 +481,7 @@ export const withCutSlotsLoose = (
       : slice,
     isShape,
     (shapes, root) =>
-      looseSlots(readNamedRootChildren(source.roots, root), shapes)
+      looseSlots(readNamedRootChildren(source.roots, root), shapes, memberTypes)
   );
 };
 
@@ -447,7 +489,8 @@ export const withCarriedRootSlots = (
   slice: ContentSlice,
   isShape: IsShape,
   sourcesIn: (root: string) => readonly BoardMemberEntry[],
-  drawnOf: DrawnEndsOf
+  drawnOf: DrawnEndsOf,
+  memberTypes: BoardMemberTypes
 ) =>
   withShapeRoots(slice, isShape, (shapes, root) => {
     const sources = sourcesIn(root);
@@ -461,6 +504,7 @@ export const withCarriedRootSlots = (
     return relinked(
       shapes,
       (shape) => slots.get(shape),
+      memberTypes,
       (index) => sources[index],
       drawnOf
     );

@@ -6,6 +6,7 @@ import {
   type BoardMemberEntry,
   type BoardPlace,
 } from '../../../features/board/lib';
+import { boardTypesOf } from '../../../features/board/lib/boardTypes.internal';
 import {
   type BoardBox,
   type BoardShapeLayout,
@@ -221,7 +222,7 @@ export const attachBoardConnect = (host: HTMLElement, core: BoardViewCore) => {
       core.insertAndSelect((tx) =>
         tx.plugin(BaseBoardArrowPlugin).insert(
           {
-            ...core.styleFor(BaseBoardArrowPlugin.name, style),
+            ...core.styleFor(boardTypesOf(core.editor).arrow(), style),
             end: writtenOf(end),
             start: writtenOf(start),
           },

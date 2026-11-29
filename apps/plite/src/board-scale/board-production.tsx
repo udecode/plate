@@ -14,6 +14,7 @@ import * as React from 'react';
 import { BaseBoardPlugin } from '../../../../packages/platejs/src/features/board';
 import { boardMembersOf } from '../../../../packages/platejs/src/features/board/lib/boardMember.internal';
 import { boardShapesOf } from '../../../../packages/platejs/src/features/board/lib/boardShape.internal';
+import { boardTypesOf } from '../../../../packages/platejs/src/features/board/lib/boardTypes.internal';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -700,19 +701,26 @@ export const createProductionRenderer = (config: ProductionConfig) => {
   }
 
   const plugins = plateBoardPlugins('composed', [
-    BoardPlugin.extend(({ schema: { properties } }) => ({
-      read: ({ state }) => {
-        const members = boardMembersOf(state, properties);
+    BoardPlugin.extend(({ editor, schema: { properties } }) => {
+      const types = boardTypesOf(editor);
 
-        return {
-          shapes: (board: NodeKey) => {
-            stats.geometryScans += 1;
+      return {
+        read: ({ state }) => {
+          const members = boardMembersOf(state, properties, {
+            arrow: types.arrow(),
+            frame: types.frame(),
+          });
 
-            return boardShapesOf(state, members, board);
-          },
-        };
-      },
-    })).configure({
+          return {
+            shapes: (board: NodeKey) => {
+              stats.geometryScans += 1;
+
+              return boardShapesOf(state, members, board);
+            },
+          };
+        },
+      };
+    }).configure({
       component: (plant === 'render'
         ? TickingBoard
         : plant === 'view-scan'

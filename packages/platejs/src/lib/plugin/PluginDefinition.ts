@@ -415,6 +415,11 @@ type PluginBlockContentOptions = Omit<SchemaBlockContentOptions, 'default'> &
 export type PluginSchemaReferences = Readonly<{
   /** Plate normal-flow block content, excluding nested structural elements. */
   blockContent: (options?: PluginBlockContentOptions) => SchemaContent;
+  /**
+   * Authored element type of `plugin` when it is installed, enabled, and
+   * included in this plugin's `targetPlugins`; otherwise `undefined`.
+   */
+  targetType: (plugin: PluginReference | string) => string | undefined;
 }>;
 
 export type PluginSchemaContext<

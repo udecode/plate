@@ -567,7 +567,7 @@ export const attachBoardGestures = (
         core.insertAndSelect((tx) =>
           tx.plugin(BaseBoardArrowPlugin).insert(
             {
-              ...core.styleFor(BaseBoardArrowPlugin.name, done.style),
+              ...core.styleFor(boardTypesOf(core.editor).arrow(), done.style),
               end,
               start: done.start,
             },

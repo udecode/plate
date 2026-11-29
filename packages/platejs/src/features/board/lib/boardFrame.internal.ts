@@ -1,10 +1,13 @@
 import { type Element, ElementApi, type Node } from '../../../core';
 import {
+  boardLayerOf,
   type BoardPlace,
   type BoardSize,
   isBoardPlace,
   isBoardSize,
-} from './boardShape.internal';
+} from './boardGeometry.internal';
+
+export { boardLayerOf };
 
 export const BOARD_FRAME_TYPE = 'boardFrame';
 
@@ -57,10 +60,6 @@ export const isBoardFramePlace = (value: unknown): value is BoardFramePlace => {
   );
 };
 
-/** Frames paint behind every other member: layer 0 holds frames, 1 the rest. */
-export const boardLayerOf = (type: string): 0 | 1 =>
-  type === BOARD_FRAME_TYPE ? 0 : 1;
-
 export type BoardFrameBox = Readonly<{
   id: string;
   origin: BoardPlace;
@@ -77,11 +76,13 @@ export type BoardFrameBox = Readonly<{
  * read as empty.
  */
 export const boardFrameOf = (
-  node: Node | undefined
+  node: Node | undefined,
+  frameType: string | undefined
 ): BoardFrameBox | undefined =>
+  frameType !== undefined &&
   node &&
   ElementApi.isElement(node) &&
-  node.type === BOARD_FRAME_TYPE &&
+  node.type === frameType &&
   isBoardFramePlace(node.place) &&
   isBoardSize(node.size)
     ? {
@@ -96,19 +97,27 @@ export const boardFrameOf = (
 export type BoardFrameableNode = Element &
   Readonly<{ place: BoardShapePlace; size: BoardSize }>;
 
-export const isFrameable = (node: Node): node is BoardFrameableNode =>
+export const isFrameable = (
+  node: Node,
+  frameType: string | undefined
+): node is BoardFrameableNode =>
   ElementApi.isElement(node) &&
-  node.type !== BOARD_FRAME_TYPE &&
+  (frameType === undefined || node.type !== frameType) &&
   isBoardShapePlace(node.place) &&
   isBoardSize(node.size);
 
-export const boardFramesIn = (shapes: readonly Node[]) =>
+export const boardFramesIn = (
+  shapes: readonly Node[],
+  frameType: string | undefined
+) =>
   new Map(
-    shapes.flatMap((node) => {
-      const frame = boardFrameOf(node);
+    frameType === undefined
+      ? []
+      : shapes.flatMap((node) => {
+          const frame = boardFrameOf(node, frameType);
 
-      return frame ? [[frame.id, frame] as const] : [];
-    })
+          return frame ? [[frame.id, frame] as const] : [];
+        })
   );
 
 /**

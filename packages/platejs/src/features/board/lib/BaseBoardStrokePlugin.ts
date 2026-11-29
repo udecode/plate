@@ -8,13 +8,14 @@ import {
   property,
   txLocate,
 } from '../../../core';
+import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
 import { boardFramesIn, boardLayerOf, placeAmong } from './boardFrame.internal';
 import {
   appendBoardMember,
   boardShapesRootOf,
   definedProps,
   stackingKeyAboveLayer,
-} from './boardShape.internal';
+} from './boardGeometry.internal';
 import {
   BOARD_STROKE_REACH,
   BOARD_STROKE_TYPE,
@@ -50,7 +51,7 @@ export const BaseBoardStrokePlugin = definePlugin(BOARD_STROKE_TYPE, {
       void: 'block',
     },
   },
-  update: ({ schema: { type }, tx }) => ({
+  update: ({ editor, schema: { type }, tx }) => ({
     /**
      * Add a line drawn through `points` above every shape of the board block
      * `board`, with the styles given and the default of each other style, and
@@ -92,6 +93,10 @@ export const BaseBoardStrokePlugin = definePlugin(BOARD_STROKE_TYPE, {
           height: extent.height + 2 * reach,
           width: extent.width + 2 * reach,
         };
+        const framePlugin = editor.plugin(BaseBoardFramePlugin);
+        const frameType = framePlugin.installed
+          ? framePlugin.schema.type
+          : undefined;
         const shapes = tx.root(root);
         const shapeId = nanoid();
 
@@ -100,7 +105,10 @@ export const BaseBoardStrokePlugin = definePlugin(BOARD_STROKE_TYPE, {
           root,
           tx.schema.create(type, {
             ...definedProps(styles),
-            place: placeAmong(boardFramesIn(shapes).values(), { place, size }),
+            place: placeAmong(boardFramesIn(shapes, frameType).values(), {
+              place,
+              size,
+            }),
             points: points.flatMap(([x, y, pressure]) => [
               toFraction(x, from.x, extent.width),
               toFraction(y, from.y, extent.height),
@@ -108,7 +116,11 @@ export const BaseBoardStrokePlugin = definePlugin(BOARD_STROKE_TYPE, {
             ]),
             shapeId,
             size,
-            zIndex: stackingKeyAboveLayer(shapes, boardLayerOf(type)),
+            zIndex: stackingKeyAboveLayer(
+              shapes,
+              boardLayerOf(type, frameType),
+              frameType
+            ),
           })
         );
 

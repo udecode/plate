@@ -602,6 +602,7 @@ export const drawBoardPicture = async (
   const missing = bindStaticPresentation(picture, { plugins: kit });
   const shapes = getStaticRootView(picture, root);
   const types = boardTypesOf(picture);
+  const arrowType = types.arrow();
   const noteType = types.note();
   const textType = types.text();
   const document = host.ownerDocument;
@@ -731,7 +732,7 @@ export const drawBoardPicture = async (
 
     if (!node) continue;
 
-    const arrow = arrowEndsOf(node);
+    const arrow = arrowEndsOf(node, arrowType);
 
     if (arrow) {
       for (const end of [arrow.start, arrow.end]) {

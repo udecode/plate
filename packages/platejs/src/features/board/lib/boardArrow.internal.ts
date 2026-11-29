@@ -1,14 +1,14 @@
 import { ElementApi, type Node } from '../../../core';
+import {
+  type BoardPlace,
+  type BoardSize,
+  isBoardPlace,
+} from './boardGeometry.internal';
 import type {
   BoardFrameEntry,
   BoardMemberEntry,
   BoardShapeEntry,
 } from './boardMember.internal';
-import {
-  type BoardPlace,
-  type BoardSize,
-  isBoardPlace,
-} from './boardShape.internal';
 
 export const BOARD_ARROW_TYPE = 'boardArrow';
 
@@ -64,10 +64,12 @@ export type BoardArrowSide = 'end' | 'start';
 export const ARROW_SIDES: readonly BoardArrowSide[] = ['start', 'end'];
 
 export const arrowEndsOf = (
-  node: Node
+  node: Node,
+  arrowType: string | undefined
 ): Readonly<Record<BoardArrowSide, BoardArrowEnd>> | null =>
+  arrowType !== undefined &&
   ElementApi.isElement(node) &&
-  node.type === BOARD_ARROW_TYPE &&
+  node.type === arrowType &&
   isBoardArrowEnd(node.start) &&
   isBoardArrowEnd(node.end)
     ? { end: node.end, start: node.start }
