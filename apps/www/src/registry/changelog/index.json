@@ -133,6 +133,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-fix-link-refused-text-edit",
+      "href": "/registry/changelog/2026-11-29-fix-link-refused-text-edit.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Keep the link form open with an error when a text-only link edit is refused.",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["link"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-html-attribute-namespace",
       "href": "/registry/changelog/2026-11-29-html-attribute-namespace.json",
       "status": "draft",

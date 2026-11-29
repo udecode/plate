@@ -152,7 +152,10 @@ editor.update.marks.toggle("bold");
 editor.update.text.insert("Title");
 editor.update.selection.move({ distance: 1 });
 editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
+editor.update.blocks.insert({ type: "paragraph", children: [{ text: "Next" }] });
 ```
+
+`tx.blocks` (and `editor.update.blocks`) provides high-level block operations: `insert`, `duplicate`, `reset`, `set`, and `toggle`.
 
 #### `editor.update(policy).<group>.<method>()`
 
@@ -196,6 +199,29 @@ editor.update({ history: "new-batch", tags: "paste" }, (tx) => {
   tx.selection.collapse({ edge: "end" });
 });
 ```
+
+#### `editor.update.result(policy?, fn) => EditorUpdateResult<R>`
+
+Run one atomic update and inspect whether it committed, changed nothing, or was
+refused without publishing the refusal to UI refusal listeners.
+
+```typescript
+type EditorUpdateResult<R = void> =
+  | Readonly<{ status: "committed"; value: R }>
+  | Readonly<{ status: "unchanged"; value: R }>
+  | Readonly<{ refusal: unknown; status: "refused" }>;
+
+const outcome = editor.update.result({ history: "new-batch" }, (tx) =>
+  tx.text.insert("Saved")
+);
+
+if (outcome.status === "refused") {
+  showInlineError(outcome.refusal);
+}
+```
+
+Use `editor.update.result(...)` when UI or programmatic callers present their
+own refusal state or distinguish a refused write from a no-op.
 
 ```typescript
 type EditorUpdatePolicy = Readonly<{
@@ -296,8 +322,9 @@ editor.update.indent.increase(); // indents the selected footer blocks
 ```ts
 type EditorDocumentValue = {
   children: Descendant[];
-  roots?: Record<string, Descendant[]>;
-  meta?: Record<string, unknown>;
+  meta?: Readonly<Record<string, unknown>>;
+  records?: EditorDocumentRecords;
+  roots?: Readonly<Record<string, Descendant[]>>;
 };
 ```
 

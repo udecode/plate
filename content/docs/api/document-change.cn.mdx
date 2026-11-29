@@ -43,8 +43,7 @@ editor.update({ tags: 'remote-import' }, (tx) => {
 | `toJSON()` / `fromJSON(json)` | 序列化与解码版本 4 JSON。 |
 
 主文档的根标识为 `null`；具名根使用字符串。版本 4 JSON 使用可选的
-`steps`（按元素 ID 寻址的步骤）和 `records` 字段。提交中的 `changes`、`inverseChanges`、`effects`、
-`tags`、`selectionBefore`、`selectionAfter` 和 `changed` 共同描述原子更新。
+`steps`（按元素 ID 寻址的步骤）和 `records` 字段。`EditorCommit` 包含 `changes`、`inverseChanges`、`before`、`after`、`version`、`previousVersion`、`dirtyStateKeys`、`effects`、`annotations`、`tags`、`selectionBefore`、`selectionBeforeRoot`、`selectionAfter`、`selectionAfterRoot`、`selectionChanged` 和 `changed`。
 
 更新的每个步骤都会在提交发布前调用插件的 `on.transactionChange` 处理器。
 `changed.removed(root)` 列出该步骤从文档根中移除的节点：`key`、步骤前的 `node`，以及节点在步骤结果中留下的空位 `path`。

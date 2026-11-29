@@ -229,10 +229,15 @@ root-scoped editor views inherit their root automatically.
 | --- | --- |
 | `changes` | Root-aware change from the before document to the after document. |
 | `inverseChanges` | Exact inverse used by history and rollback. |
+| `before` / `after` | Immutable `EditorSnapshot` values captured before and after the commit. |
+| `version` / `previousVersion` | Monotonic editor commit version numbers after and before publication. |
+| `dirtyStateKeys` | State field keys whose values changed in this commit. |
 | `effects` | Typed state and integration effects. |
 | `annotations` | Transaction metadata combined by descriptor policy. |
 | `tags` | Ordered lifecycle labels. |
 | `selectionBefore` / `selectionAfter` | Model selections around the commit. |
+| `selectionBeforeRoot` / `selectionAfterRoot` | Named root key for each selection, or `undefined` for the primary document. |
+| `selectionChanged` | Whether the model selection or its root changed in this commit. |
 | `changed` | Lazy impact queries derived from the change and retained indexes. |
 
 ## Adapter boundary

@@ -377,14 +377,20 @@ export const linkPlugin = LinkPlugin.extend({
 
           // An unchanged link saves nothing, which is not a refusal.
           const urlMatchesLive = draft.url === liveLink.url;
-          const saved = update.upsert({
-            at: targetAt,
-            text: ui.text,
-            url: draft.url,
-            ...(ui.newTabDirty ? { target: ui.newTab ? '_blank' : null } : {}),
-          });
+          const outcome = editor.update.result((tx) =>
+            tx.plugin(linkPlugin).upsert({
+              at: targetAt,
+              text: ui.text,
+              url: draft.url,
+              ...(ui.newTabDirty
+                ? { target: ui.newTab ? '_blank' : null }
+                : {}),
+            })
+          );
 
-          return saved || urlMatchesLive ? null : REFUSED_LINK;
+          if (outcome.status === 'refused') return REFUSED_LINK;
+
+          return outcome.value || urlMatchesLive ? null : REFUSED_LINK;
         };
         const error = save();
 
