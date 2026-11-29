@@ -175,6 +175,11 @@ import {
   withSpecNodeKeyOverlay,
 } from '../utils/node-keys';
 import { normalizeNodeMatch } from '../utils/node-match';
+import {
+  getActiveScopeFrame,
+  pushActiveScopeFrame,
+  withActiveScopeFrame,
+} from './active-scope';
 import { createAnchor } from './anchor';
 import {
   beginAnchorTransaction,
@@ -814,15 +819,6 @@ const EDITOR_VIEW_STATE_LISTENERS: ViewStateListeners = new WeakMap();
 const VIEW_STATE_FOLLOWS: ViewStateListeners = new WeakMap();
 const LAST_COMMIT = new WeakMap<Editor, EditorCommit | null>();
 const SNAPSHOT_CACHE = new WeakMap<Editor, Map<string, EditorSnapshot>>();
-const READ_PROJECTIONS = new WeakMap<
-  Editor,
-  Readonly<{ lane: ProjectionLane; value: EditorDocumentValue }>
->();
-const READ_PROJECTION_ROOT = new WeakMap<Editor, string>();
-const READ_SELECTIONS = new WeakMap<
-  Editor,
-  Readonly<{ root: string; selection: () => Selection }>
->();
 const PROJECTION_SNAPSHOTS = new WeakMap<
   Editor,
   WeakMap<EditorDocumentValue, Map<string, EditorSnapshot>>
@@ -1108,28 +1104,19 @@ export const withEditorDocumentProjection = <T>(
   lane: ProjectionLane = 'document'
 ): T => {
   const owner = getEditorRuntimeOwner(editor);
-  const previous = READ_PROJECTIONS.get(owner);
-  const previousRoot = READ_PROJECTION_ROOT.get(owner);
-  const previousSelection = READ_SELECTIONS.get(owner);
   if (value) {
-    READ_PROJECTIONS.set(owner, { lane, value });
     registerDeferredProjectionDocument(owner, value, lane);
-  } else {
-    READ_PROJECTIONS.delete(owner);
   }
-  READ_PROJECTION_ROOT.delete(owner);
-  if (selection) READ_SELECTIONS.set(owner, selection);
-  else READ_SELECTIONS.delete(owner);
-  try {
-    return read();
-  } finally {
-    if (previous) READ_PROJECTIONS.set(owner, previous);
-    else READ_PROJECTIONS.delete(owner);
-    if (previousRoot === undefined) READ_PROJECTION_ROOT.delete(owner);
-    else READ_PROJECTION_ROOT.set(owner, previousRoot);
-    if (previousSelection) READ_SELECTIONS.set(owner, previousSelection);
-    else READ_SELECTIONS.delete(owner);
-  }
+
+  return withActiveScopeFrame(
+    owner,
+    {
+      readProjection: value ? { lane, value } : undefined,
+      readProjectionRoot: undefined,
+      readSelection: selection,
+    },
+    read
+  );
 };
 const TRANSACTION_VIEW_TRANSFORMS = new WeakMap<
   Editor,
@@ -1475,7 +1462,7 @@ const getReadProjectionFrame = (editor: Editor) => {
   const owner = getEditorRuntimeOwner(editor);
   // A finalized draft cannot be edited; reads can use its prepared view projection.
   return !getTransactionSpecContext(owner) || PREPARING_COMMIT.has(owner)
-    ? READ_PROJECTIONS.get(owner)
+    ? getActiveScopeFrame(owner).readProjection
     : undefined;
 };
 
@@ -1733,9 +1720,7 @@ export const snapshotInitialDocumentState = (editor: Editor) => {
 const copyDocumentState = (
   value: Readonly<Record<string, unknown>> | undefined
 ) => (value ? { ...value } : undefined);
-const ACTIVE_CHILDREN_ROOT = new WeakMap<Editor, string>();
 const CURRENT_CHILDREN_ROOT = new WeakMap<Editor, string>();
-const ACTIVE_UPDATE_ROOT = new WeakMap<Editor, string>();
 const MUTATION_VERSION = new WeakMap<Editor, number>();
 const READ_DEPTH = new WeakMap<Editor, number>();
 const SNAPSHOT_VERSION = new WeakMap<Editor, number>();
@@ -1914,19 +1899,18 @@ export const getEditorChildrenRoot = (editor: Editor): string | undefined => {
   const context = getTransactionSpecContext(editor);
 
   if (context) return context.activeChildrenRoot;
+  const scope = getActiveScopeFrame(editor);
+
   if (getReadProjection(editor)) {
-    return (
-      READ_PROJECTION_ROOT.get(getEditorRuntimeOwner(editor)) ??
-      ACTIVE_CHILDREN_ROOT.get(editor)
-    );
+    return scope.readProjectionRoot ?? scope.activeChildrenRoot;
   }
 
-  return ACTIVE_CHILDREN_ROOT.get(editor);
+  return scope.activeChildrenRoot;
 };
 
 export const getActiveUpdateRoot = (editor: Editor): string | undefined =>
   getTransactionSpecContext(editor)?.activeUpdateRoot ??
-  ACTIVE_UPDATE_ROOT.get(editor);
+  getActiveScopeFrame(editor).activeUpdateRoot;
 
 export const withEditorUpdateRoot = <T>(
   editor: Editor,
@@ -1946,19 +1930,7 @@ export const withEditorUpdateRoot = <T>(
     }
   }
 
-  const owner = getEditorRuntimeOwner(editor);
-  const previousRoot = ACTIVE_UPDATE_ROOT.get(owner);
-  ACTIVE_UPDATE_ROOT.set(owner, root);
-
-  try {
-    return fn();
-  } finally {
-    if (previousRoot === undefined) {
-      ACTIVE_UPDATE_ROOT.delete(owner);
-    } else {
-      ACTIVE_UPDATE_ROOT.set(owner, previousRoot);
-    }
-  }
+  return withActiveScopeFrame(editor, { activeUpdateRoot: root }, fn);
 };
 
 export const getEditorUpdateRoot = (editor: Editor): string =>
@@ -3274,7 +3246,7 @@ export const assertCanStartEditorWrite = (
     throw new Error('editor writes cannot be started inside editor.read');
   }
   assertNoDocumentViewRead(owner);
-  if (READ_PROJECTIONS.has(owner)) {
+  if (getActiveScopeFrame(owner).readProjection !== undefined) {
     throw new Error(
       'editor writes cannot be started while an editor view projection is active'
     );
@@ -3627,7 +3599,7 @@ const getCurrentChildrenRoot = (editor: Editor): string => {
   if (context) return context.currentChildrenRoot;
   if (getReadProjection(editor)) {
     return (
-      READ_PROJECTION_ROOT.get(getEditorRuntimeOwner(editor)) ??
+      getActiveScopeFrame(editor).readProjectionRoot ??
       CURRENT_CHILDREN_ROOT.get(editor) ??
       MAIN_ROOT_KEY
     );
@@ -3964,7 +3936,7 @@ const routeNodeTarget = <
 
   if (!holder) return null;
 
-  const viewReadRoot = VIEW_READ_ROOTS.get(getEditorRuntimeOwner(editor));
+  const { viewReadRoot } = getActiveScopeFrame(editor);
 
   if (viewReadRoot !== undefined && holder.root !== viewReadRoot) return null;
 
@@ -5099,8 +5071,6 @@ type RootScope = Readonly<
   >
 >;
 
-const ROUTED_CALLER_SCOPE = new WeakMap<Editor, RootScope>();
-
 const readRootScope = (context: TransactionSpecContext): RootScope => ({
   activeChildrenRoot: context.activeChildrenRoot,
   activeUpdateRoot: context.activeUpdateRoot,
@@ -5116,13 +5086,15 @@ const withRoutedCallerScope = <T>(editor: Editor, fn: () => T): T => {
   const owner = getEditorRuntimeOwner(editor);
   const context = getTransactionSpecContext(owner);
 
-  if (!context || ROUTED_CALLER_SCOPE.has(owner)) return fn();
-  ROUTED_CALLER_SCOPE.set(owner, readRootScope(context));
-  try {
+  if (!context || getActiveScopeFrame(owner).routedCallerScope !== undefined) {
     return fn();
-  } finally {
-    ROUTED_CALLER_SCOPE.delete(owner);
   }
+
+  return withActiveScopeFrame(
+    owner,
+    { routedCallerScope: readRootScope(context) },
+    fn
+  );
 };
 
 const withRoutedCallerScopeGenerator = <T>(
@@ -5156,21 +5128,22 @@ const inCallerScope =
   ) =>
   (...args: TArgs): TResult => {
     const owner = getEditorRuntimeOwner(editor);
-    const caller = ROUTED_CALLER_SCOPE.get(owner);
+    const caller = getActiveScopeFrame(owner).routedCallerScope;
     const context = getTransactionSpecContext(owner);
 
     if (!caller || !context) return fn(...args);
     const routed = readRootScope(context);
 
     if (isSameRootScope(caller, routed)) return fn(...args);
-    ROUTED_CALLER_SCOPE.delete(owner);
-    Object.assign(context, caller);
-    try {
-      return fn(...args);
-    } finally {
-      Object.assign(context, routed);
-      ROUTED_CALLER_SCOPE.set(owner, caller);
-    }
+
+    return withActiveScopeFrame(owner, { routedCallerScope: undefined }, () => {
+      Object.assign(context, caller);
+      try {
+        return fn(...args);
+      } finally {
+        Object.assign(context, routed);
+      }
+    });
   };
 
 const normalizeCallerMatch = <T extends PliteNode>(
@@ -13118,7 +13091,7 @@ export const updateEditor = <
     );
   }
   assertNoDocumentViewRead(owner);
-  if (READ_PROJECTIONS.has(owner)) {
+  if (getActiveScopeFrame(owner).readProjection !== undefined) {
     throw new Error(
       'editor.update cannot be started while an editor view projection is active'
     );
@@ -13295,16 +13268,10 @@ const enterEditorRootChildren = (
 
   const owner = getEditorRuntimeOwner(editor);
 
-  if (READ_PROJECTIONS.has(owner)) {
-    const previousRoot = READ_PROJECTION_ROOT.get(owner);
-    READ_PROJECTION_ROOT.set(owner, targetRoot);
-    return () => {
-      if (previousRoot === undefined) READ_PROJECTION_ROOT.delete(owner);
-      else READ_PROJECTION_ROOT.set(owner, previousRoot);
-    };
+  if (getActiveScopeFrame(owner).readProjection !== undefined) {
+    return pushActiveScopeFrame(owner, { readProjectionRoot: targetRoot });
   }
 
-  const previousActiveChildrenRoot = ACTIVE_CHILDREN_ROOT.get(editor);
   const previousRoot = getCurrentChildrenRoot(editor);
   const previousChildren = getStoredChildrenSource(editor);
   const previousRoots = getEditorDocumentRoots(editor);
@@ -13321,8 +13288,10 @@ const enterEditorRootChildren = (
 
   ROOTS.set(editor, previousRoots);
   CHILDREN.set(editor, rootSourceOf(previousRoots, targetRoot));
-  ACTIVE_CHILDREN_ROOT.set(editor, targetRoot);
   CURRENT_CHILDREN_ROOT.set(editor, targetRoot);
+  const restoreScope = pushActiveScopeFrame(owner, {
+    activeChildrenRoot: targetRoot,
+  });
 
   return () => {
     const currentRoots = ROOTS.get(editor) ?? previousRoots;
@@ -13333,11 +13302,7 @@ const enterEditorRootChildren = (
     CHILDREN.set(editor, rootSourceOf(nextRoots, previousRoot));
     ROOTS.set(editor, nextRoots);
     CURRENT_CHILDREN_ROOT.set(editor, previousRoot);
-    if (previousActiveChildrenRoot === undefined) {
-      ACTIVE_CHILDREN_ROOT.delete(editor);
-    } else {
-      ACTIVE_CHILDREN_ROOT.set(editor, previousActiveChildrenRoot);
-    }
+    restoreScope();
   };
 };
 
@@ -13705,18 +13670,39 @@ const publishTypedMarks = (editor: Editor, context: TransactionSpecContext) => {
 const readCurrentSelection = (editor: Editor): SettledSelection => {
   const owner = getEditorRuntimeOwner(editor);
   const context = getTransactionSpecContext(owner);
+  const scope = getActiveScopeFrame(owner);
 
-  const readRoot = VIEW_READ_ROOTS.get(owner);
+  const readRoot = scope.viewReadRoot;
   if (readRoot !== undefined && readRoot !== getCurrentSelectionRoot(owner)) {
     return null;
   }
-  const frame = READ_SELECTIONS.get(owner);
+  const frame = scope.readSelection;
 
   return context
     ? context.caret.selection
     : frame
       ? settleShown(getSetSite(owner), frame.root, frame.selection())
       : getSelectionStateCaret(owner).selection;
+};
+
+export const withActiveSchemaReadScope = <T>(
+  editor: Editor,
+  fn: () => T
+): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const activeReadView = getTransactionSpecContext(owner)
+    ? undefined
+    : getActiveScopeFrame(owner).activeReadViewWrapper;
+
+  return activeReadView ? activeReadView(fn) : fn();
+};
+
+export const getActiveSchemaDefaultRoot = (editor: Editor): RootKey => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  return (
+    getEditorChildrenRoot(owner) ?? getActiveUpdateRoot(owner) ?? MAIN_ROOT_KEY
+  );
 };
 
 export const evaluateSchemaCanWrap = <V extends Value>(
@@ -13776,12 +13762,8 @@ export const evaluateSchemaCanWrap = <V extends Value>(
       { selectionFallback: options.at === undefined }
     );
   };
-  const owner = getEditorRuntimeOwner(editor);
-  const activeReadView = getTransactionSpecContext(owner)
-    ? undefined
-    : ACTIVE_READ_VIEW_WRAPPER.get(owner);
 
-  return activeReadView ? activeReadView(run) : run();
+  return withActiveSchemaReadScope(editor, run);
 };
 
 export const getCurrentSelection = (editor: Editor): SettledSelection =>
@@ -13792,7 +13774,7 @@ export const getCurrentSelectionRoot = (editor: Editor): string => {
 
   return (
     getTransactionSpecContext(owner)?.caret.root ??
-    READ_SELECTIONS.get(owner)?.root ??
+    getActiveScopeFrame(owner).readSelection?.root ??
     getSelectionStateCaret(owner).root
   );
 };
@@ -19120,39 +19102,14 @@ const adoptEditorSchemaDocument = (
   clearSnapshotCache(editor);
 };
 
-const VIEW_READ_ROOTS = new WeakMap<Editor, string>();
-const ACTIVE_READ_VIEW_WRAPPER = new WeakMap<Editor, <T>(fn: () => T) => T>();
-
 export const withActiveReadViewScope = <T>(
   editor: Editor,
   wrap: (<R>(fn: () => R) => R) | undefined,
   read: () => T
-): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const previous = ACTIVE_READ_VIEW_WRAPPER.get(owner);
-  if (wrap === undefined) ACTIVE_READ_VIEW_WRAPPER.delete(owner);
-  else ACTIVE_READ_VIEW_WRAPPER.set(owner, wrap);
-  try {
-    return read();
-  } finally {
-    if (previous === undefined) ACTIVE_READ_VIEW_WRAPPER.delete(owner);
-    else ACTIVE_READ_VIEW_WRAPPER.set(owner, previous);
-  }
-};
+): T => withActiveScopeFrame(editor, { activeReadViewWrapper: wrap }, read);
 
 export const withEditorViewSelectionRead = <T>(
   editor: Editor,
   root: string | undefined,
   read: () => T
-): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const previous = VIEW_READ_ROOTS.get(owner);
-  if (root === undefined) VIEW_READ_ROOTS.delete(owner);
-  else VIEW_READ_ROOTS.set(owner, root);
-  try {
-    return read();
-  } finally {
-    if (previous === undefined) VIEW_READ_ROOTS.delete(owner);
-    else VIEW_READ_ROOTS.set(owner, previous);
-  }
-};
+): T => withActiveScopeFrame(editor, { viewReadRoot: root }, read);

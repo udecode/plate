@@ -1,13 +1,12 @@
+import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
-  getEditorRuntimeOwner,
   hasEditorRuntime,
 } from './editor-runtime';
 
 const DOCUMENT_VIEWS = new WeakSet<EditorRuntimeCarrier>();
 const DOCUMENT_VIEW_RUNTIMES = new WeakSet<object>();
-const DOCUMENT_VIEW_READS = new WeakMap<EditorRuntimeCarrier, number>();
 
 /** Whether a view renders its own document. @internal */
 export const isDocumentView = (view: object) => {
@@ -42,21 +41,19 @@ export const withDocumentViewRead = <T>(
 ): T => {
   if (!isDocumentView(editor)) return fn();
 
-  const owner = getEditorRuntimeOwner(editor);
-  const depth = DOCUMENT_VIEW_READS.get(owner) ?? 0;
-
-  DOCUMENT_VIEW_READS.set(owner, depth + 1);
-  try {
-    return fn();
-  } finally {
-    if (depth === 0) DOCUMENT_VIEW_READS.delete(owner);
-    else DOCUMENT_VIEW_READS.set(owner, depth);
-  }
+  return withActiveScopeFrame(
+    editor,
+    {
+      documentViewReadDepth:
+        getActiveScopeFrame(editor).documentViewReadDepth + 1,
+    },
+    fn
+  );
 };
 
 /** @internal */
 export const isDocumentViewReading = (editor: EditorRuntimeCarrier) =>
-  DOCUMENT_VIEW_READS.has(getEditorRuntimeOwner(editor));
+  getActiveScopeFrame(editor).documentViewReadDepth > 0;
 
 /** Refuse a source-editor read made while a document view is reading. @internal */
 export const assertNoDocumentViewRead = (editor: EditorRuntimeCarrier) => {

@@ -58,6 +58,25 @@ export const mapSemanticUpdateMethodArguments = <TMethod extends UpdateMethod>(
 };
 
 /**
+ * Copy semantic one-shot command lowering from `source` onto `wrapped` when
+ * `wrapped` forwards its arguments unchanged.
+ *
+ * @internal
+ */
+export const preserveSemanticUpdateMethod = <TMethod extends UpdateMethod>(
+  source: TMethod,
+  wrapped: TMethod
+): TMethod => {
+  const lower = SEMANTIC_UPDATE_METHODS.get(source);
+
+  if (lower) {
+    SEMANTIC_UPDATE_METHODS.set(wrapped, lower);
+  }
+
+  return wrapped;
+};
+
+/**
  * Copy semantic one-shot command lowering from each function property of
  * `source` onto the matching function property of `wrapped`.
  *
@@ -67,6 +86,12 @@ export const preserveSemanticUpdateGroup = <TGroup extends object>(
   source: TGroup,
   wrapped: TGroup
 ): TGroup => {
+  if (typeof source === 'function' && typeof wrapped === 'function') {
+    preserveSemanticUpdateMethod(
+      source as unknown as UpdateMethod,
+      wrapped as unknown as UpdateMethod
+    );
+  }
   for (const key of Object.keys(wrapped) as Array<keyof TGroup>) {
     const baseMethod = source[key];
     const wrappedMethod = wrapped[key];
@@ -75,11 +100,10 @@ export const preserveSemanticUpdateGroup = <TGroup extends object>(
       typeof baseMethod === 'function' &&
       typeof wrappedMethod === 'function'
     ) {
-      const lower = SEMANTIC_UPDATE_METHODS.get(baseMethod as UpdateMethod);
-
-      if (lower) {
-        SEMANTIC_UPDATE_METHODS.set(wrappedMethod as UpdateMethod, lower);
-      }
+      preserveSemanticUpdateMethod(
+        baseMethod as UpdateMethod,
+        wrappedMethod as UpdateMethod
+      );
     }
   }
 

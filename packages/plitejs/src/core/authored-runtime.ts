@@ -9,6 +9,7 @@ import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
+import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
 import type { DocumentChange } from './change/document-change';
 import { jsonEqual } from './change/json';
 import type { JsonEditorValue } from './change/tokens';
@@ -240,7 +241,6 @@ type AuthoredRuntime = {
 };
 
 const AUTHORED_RUNTIMES = new WeakMap<Editor, AuthoredRuntime>();
-const UPDATE_VIEWS = new WeakMap<Editor, Editor>();
 
 export const toStoredTarget = (
   view: Editor,
@@ -419,21 +419,10 @@ export const withAuthoredUpdateView = <T>(
   source: Editor,
   view: Editor,
   update: () => T
-): T => {
-  const owner = getEditorRuntimeOwner(source);
-  const previous = UPDATE_VIEWS.get(owner);
-
-  UPDATE_VIEWS.set(owner, view);
-  try {
-    return update();
-  } finally {
-    if (previous) UPDATE_VIEWS.set(owner, previous);
-    else UPDATE_VIEWS.delete(owner);
-  }
-};
+): T => withActiveScopeFrame(source, { authoredUpdateView: view }, update);
 
 export const getAuthoredUpdateView = (editor: Editor) =>
-  UPDATE_VIEWS.get(getEditorRuntimeOwner(editor)) ?? editor;
+  getActiveScopeFrame(editor).authoredUpdateView ?? editor;
 
 const VIEW_COMMIT_SOURCES = new WeakMap<EditorCommit, EditorCommit>();
 

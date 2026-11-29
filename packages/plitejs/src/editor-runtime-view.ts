@@ -41,7 +41,6 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
   hasEditorRuntime,
-  type InternalEditorReadRuntime,
   type InternalEditorRuntime,
   type ViewFocus,
   type ViewFollow,
@@ -99,7 +98,7 @@ import {
 } from './core/public-state';
 import { getValueRecords, type RecordStore } from './core/record-store';
 import { withElementIdMint } from './core/reserved-element-id';
-import { preserveSemanticUpdateGroup } from './core/semantic-update-method';
+import { preserveSemanticUpdateMethod } from './core/semantic-update-method';
 import { readSyncActorElementMint } from './core/shared-room';
 import {
   createProposeOnlyPresentation,
@@ -120,18 +119,25 @@ import {
 import type {
   AnyEditor as Editor,
   EditorAnchorApi,
+  EditorCoreStateView,
+  EditorCoreUpdateTransaction,
   EditorElementEntry,
   EditorCommitContext,
   EditorDocumentValue,
   PluginReference,
   EditorKeyApi,
-  EditorParentOptions,
   EditorSelectionBlockOptions,
   EditorSnapshot,
   EditorCommit,
   EditorCommitListener,
+  EditorStateNodesApi,
+  EditorStatePointsApi,
+  EditorStateRangesApi,
+  EditorStateRuntimeApi,
   EditorStateSchemaApi,
-  EditorStateSliceApi,
+  EditorStateSelectionApi,
+  EditorStateTextApi,
+  EditorStateUniqueApi,
   EditorStateView,
   EditorStateViewApi,
   EditorStateViewProvider,
@@ -151,17 +157,10 @@ import type {
   SnapshotInput,
   Value,
 } from './interfaces/editor';
-import type { ElementIn, ElementOrTextIn } from './interfaces/element';
-import type { Location } from './interfaces/location';
-import type { Ancestor, Descendant, NodeEntry } from './interfaces/node';
+import type { Descendant } from './interfaces/node';
 import { type Range, RangeApi } from './interfaces/range';
-import type {
-  EditorSchemaIdentity,
-  SchemaPropertyHandle,
-} from './interfaces/schema';
-import type { NodeSelection } from './interfaces/selection';
-import { SelectionApi } from './interfaces/selection';
-import type { NodeUnsetNodesOptions } from './interfaces/transforms/node';
+import type { EditorSchemaIdentity } from './interfaces/schema';
+import { SelectionApi, type SelectionValue } from './interfaces/selection';
 import { getDefined } from './internal/get-defined';
 import { withImplicitRangeRoot } from './internal/root-location';
 
@@ -293,27 +292,142 @@ type WithMountedPresentation = {
   ): EditorView<V, TPlugins>;
 };
 
-type ViewStateTransformInput<V extends Value> = Pick<
-  EditorStateView<V, any>,
-  | 'fragment'
-  | 'key'
-  | 'marks'
-  | 'nodes'
-  | 'points'
-  | 'ranges'
-  | 'revision'
-  | 'root'
-  | 'runtime'
-  | 'selection'
-  | 'text'
-  | 'unique'
-  | 'view'
-> & {
-  children: () => readonly unknown[];
-  slice: Pick<EditorStateSliceApi<V>, 'get'> &
-    Partial<Pick<EditorStateSliceApi<V>, 'export' | 'fit' | 'fitContent'>>;
-  transaction?: EditorStateView<V, any>['transaction'];
-};
+type ViewAnyFn = (...args: never[]) => unknown;
+
+const VIEW_CUSTOM = Symbol('view custom');
+const VIEW_VALUE = Symbol('view value');
+const VIEW_CALLABLE = Symbol('view callable');
+
+type ViewCustomPolicy<TMethod extends ViewAnyFn> = Readonly<{
+  [VIEW_CUSTOM]: (base: TMethod) => TMethod;
+}>;
+
+type ViewValuePolicyEntry<TValue> = Readonly<{
+  [VIEW_VALUE]: TValue;
+}>;
+
+type ViewMethodPolicy<TMethod extends ViewAnyFn> =
+  | 'passthrough'
+  | 'root-read'
+  | (ReturnType<TMethod> extends Generator<unknown, unknown, unknown>
+      ? 'root-generator'
+      : never)
+  | ViewCustomPolicy<TMethod>
+  | ViewValuePolicyEntry<TMethod>;
+
+type ViewCallPolicy<TMethod extends ViewAnyFn> =
+  | 'passthrough'
+  | 'root-read'
+  | ViewCustomPolicy<TMethod>
+  | ViewValuePolicyEntry<TMethod>;
+
+type ViewValuePolicy<TValue> = 'passthrough' | ViewValuePolicyEntry<TValue>;
+
+type CallSignatureOf<T extends ViewAnyFn> = T extends (
+  ...args: infer TArgs
+) => infer TResult
+  ? (...args: TArgs) => TResult
+  : never;
+
+type ViewCallableGroupTable<T extends ViewAnyFn> = Readonly<{
+  [VIEW_CALLABLE]: true;
+  call: ViewCallPolicy<CallSignatureOf<T>>;
+  members: ViewGroupTable<Omit<T, never>>;
+}>;
+
+type ViewGroupTable<
+  T extends object,
+  TOpaqueKeys extends keyof T = never,
+> = Readonly<{
+  [K in keyof T]-?: K extends TOpaqueKeys
+    ? ViewValuePolicy<T[K]>
+    : Exclude<T[K], undefined> extends ViewAnyFn
+      ? keyof Exclude<T[K], undefined> extends never
+        ? ViewMethodPolicy<Exclude<T[K], undefined>>
+        : ViewCallableGroupTable<Exclude<T[K], undefined>>
+      : Exclude<T[K], undefined> extends object
+        ? ViewGroupTable<Exclude<T[K], undefined>>
+        : ViewValuePolicy<T[K]>;
+}>;
+
+type ViewSchemaMethodPolicy = 'passthrough' | 'view-read';
+
+type ViewSchemaTable<V extends Value> = Readonly<{
+  [K in keyof EditorStateSchemaApi<V>]-?: ViewSchemaMethodPolicy;
+}>;
+
+type EditorCoreReadState<V extends Value> = EditorCoreStateView<V> &
+  Pick<EditorStateView<V, readonly unknown[]>, 'transaction'>;
+
+const customPolicy = <TMethod extends ViewAnyFn>(
+  wrap: (base: TMethod) => TMethod
+): ViewCustomPolicy<TMethod> => ({ [VIEW_CUSTOM]: wrap });
+
+const valuePolicy = <TValue>(value: TValue): ViewValuePolicyEntry<TValue> => ({
+  [VIEW_VALUE]: value,
+});
+
+const isPolicyRecord = (
+  value: unknown
+): value is Record<PropertyKey, unknown> =>
+  typeof value === 'object' && value !== null;
+
+const isCustomPolicy = (
+  value: unknown
+): value is ViewCustomPolicy<(...args: unknown[]) => unknown> =>
+  isPolicyRecord(value) && VIEW_CUSTOM in value;
+
+const isValuePolicy = (
+  value: unknown
+): value is ViewValuePolicyEntry<unknown> =>
+  isPolicyRecord(value) && VIEW_VALUE in value;
+
+const isCallableGroupTable = (
+  value: unknown
+): value is Readonly<{
+  [VIEW_CALLABLE]: true;
+  call: unknown;
+  members: Record<string, unknown>;
+}> => isPolicyRecord(value) && VIEW_CALLABLE in value;
+
+const isNestedGroupTable = (value: unknown): value is Record<string, unknown> =>
+  isPolicyRecord(value) &&
+  !isCustomPolicy(value) &&
+  !isValuePolicy(value) &&
+  !isCallableGroupTable(value);
+
+const VIEW_SCHEMA_TABLE: ViewSchemaTable<Value> = Object.freeze({
+  allowsElementType: 'passthrough',
+  assertDocument: 'passthrough',
+  assertFragment: 'passthrough',
+  canPlace: 'view-read',
+  canWrap: 'view-read',
+  copy: 'view-read',
+  create: 'passthrough',
+  createDefaultChild: 'view-read',
+  delta: 'passthrough',
+  element: 'passthrough',
+  findWrapping: 'passthrough',
+  fitDocument: 'passthrough',
+  getElementBehavior: 'passthrough',
+  getElementContentRoots: 'passthrough',
+  getElementSlicePolicy: 'passthrough',
+  getProperty: 'passthrough',
+  getVocabulary: 'passthrough',
+  hasContentRoots: 'passthrough',
+  identity: 'passthrough',
+  isAtom: 'passthrough',
+  isBlock: 'passthrough',
+  isElementTypeInGroup: 'passthrough',
+  isInline: 'passthrough',
+  isIsolating: 'passthrough',
+  isMarkableVoid: 'passthrough',
+  isObject: 'passthrough',
+  isReadOnly: 'passthrough',
+  isSelectable: 'passthrough',
+  isVoid: 'passthrough',
+  property: 'passthrough',
+});
 
 const shownOnlyReadOnly = ({ readOnly, writable }: ViewState['surfaces']) =>
   readOnly > 0 && writable === 0;
@@ -414,14 +528,15 @@ const assertViewWritable = (state: ViewState) => {
 const viewFocus = (state: ViewState): ViewFocus | undefined =>
   ownsFocus(state) ? state : state.policySource.focus();
 
-const createViewApi = (state: ViewState): EditorStateViewApi =>
-  Object.freeze({
-    isComposing: () => viewFocus(state)?.composing ?? false,
-    isFocused: () => viewFocus(state)?.focused ?? false,
-    isReadOnly: () => isViewReadOnly(state),
-    isViewing: () => isViewing(state),
-    root: () => toPublicRoot(state.root),
-  });
+const createViewApiTable = (
+  state: ViewState
+): ViewGroupTable<EditorStateViewApi> => ({
+  isComposing: valuePolicy(() => viewFocus(state)?.composing ?? false),
+  isFocused: valuePolicy(() => viewFocus(state)?.focused ?? false),
+  isReadOnly: valuePolicy(() => isViewReadOnly(state)),
+  isViewing: valuePolicy(() => isViewing(state)),
+  root: valuePolicy(() => toPublicRoot(state.root)),
+});
 
 const withRootRead = <T>(
   editor: Editor,
@@ -624,16 +739,128 @@ const withViewSnapshot = <V extends Value>(
   ) as EditorSnapshot<V>;
 };
 
-const withRootChildren = <
-  V extends Value,
-  T extends ViewStateTransformInput<V>,
->(
+const applyViewGroupTable = <T extends object>(
+  base: T,
+  table: Record<string, unknown>,
+  options: Readonly<{
+    editor: Editor;
+    omitKeys?: ReadonlySet<string>;
+    preserveSemanticUpdates?: boolean;
+    readScope: boolean;
+    viewState: ViewState;
+  }>
+): Record<PropertyKey, unknown> => {
+  const { editor, omitKeys, preserveSemanticUpdates, readScope, viewState } =
+    options;
+
+  const wrapMethod = (baseValue: unknown, policy: unknown): unknown => {
+    if (isValuePolicy(policy)) {
+      const value = policy[VIEW_VALUE];
+
+      return preserveSemanticUpdates &&
+        typeof baseValue === 'function' &&
+        typeof value === 'function'
+        ? preserveSemanticUpdateMethod(
+            baseValue as (...args: unknown[]) => unknown,
+            value as (...args: unknown[]) => unknown
+          )
+        : value;
+    }
+
+    if (typeof baseValue !== 'function') return baseValue;
+
+    const baseFn = baseValue as (...args: unknown[]) => unknown;
+    let wrapped: (...args: unknown[]) => unknown;
+
+    if (policy === 'passthrough') {
+      wrapped = baseFn;
+    } else if (policy === 'root-read') {
+      wrapped = rootMethod(editor, viewState, baseFn);
+    } else if (policy === 'root-generator') {
+      wrapped = rootGeneratorMethod(
+        editor,
+        viewState,
+        baseFn as (...args: unknown[]) => Iterable<unknown>,
+        readScope
+      );
+    } else if (isCustomPolicy(policy)) {
+      wrapped = policy[VIEW_CUSTOM](baseFn);
+    } else {
+      throw new Error('Unhandled view method policy.');
+    }
+
+    if (preserveSemanticUpdates && wrapped !== baseFn) {
+      preserveSemanticUpdateMethod(baseFn, wrapped);
+    }
+
+    return wrapped;
+  };
+
+  const buildGroup = (
+    source: object,
+    groupTable: Record<string, unknown>,
+    skipKeys?: ReadonlySet<string>,
+    freezeResult = true
+  ): Record<PropertyKey, unknown> => {
+    const out: Record<PropertyKey, unknown> = {};
+
+    for (const key of Object.keys(groupTable)) {
+      if (skipKeys?.has(key)) continue;
+
+      const policy = groupTable[key];
+      const baseValue = Reflect.get(source, key, source);
+
+      if (isCallableGroupTable(policy)) {
+        const callFn = wrapMethod(baseValue, policy.call) as (
+          ...args: unknown[]
+        ) => unknown;
+        const members = buildGroup(
+          baseValue as object,
+          policy.members,
+          undefined,
+          false
+        );
+        const callable = Object.assign(
+          (...args: unknown[]) => callFn(...args),
+          members
+        );
+
+        if (preserveSemanticUpdates && typeof baseValue === 'function') {
+          preserveSemanticUpdateMethod(
+            baseValue as (...args: unknown[]) => unknown,
+            callable
+          );
+        }
+        out[key] = Object.freeze(callable);
+      } else if (isNestedGroupTable(policy)) {
+        out[key] = buildGroup(baseValue as object, policy);
+      } else {
+        out[key] = wrapMethod(baseValue, policy);
+      }
+    }
+
+    return freezeResult ? Object.freeze(out) : out;
+  };
+
+  return buildGroup(base, table, omitKeys, false);
+};
+
+const copyDynamicKeys = (
+  target: Record<PropertyKey, unknown>,
+  source: object,
+  reservedKeys: ReadonlySet<string>
+) => {
+  for (const key of Object.keys(source)) {
+    if (reservedKeys.has(key) || Object.hasOwn(target, key)) continue;
+    target[key] = Reflect.get(source, key, source);
+  }
+};
+
+const createNodesReadTable = <V extends Value>(
   editor: Editor,
-  state: T,
   viewState: ViewState,
   readScope: boolean
-): T['nodes'] => {
-  // A view bound to a named root finds only elements of that root.
+): ViewGroupTable<EditorStateNodesApi<V>> => {
   const namesItsRoot = <TEntry extends EditorElementEntry>(
     entry: TEntry | null
   ) =>
@@ -641,140 +868,117 @@ const withRootChildren = <
       ? entry
       : null;
 
-  return Object.freeze({
-    ...state.nodes,
-    above: rootMethod(editor, viewState, state.nodes.above),
-    block: rootMethod(editor, viewState, state.nodes.block),
-    blocks: rootMethod(editor, viewState, state.nodes.blocks),
-    byId: rootMethod(editor, viewState, (id: string) =>
-      namesItsRoot(state.nodes.byId(id))
+  return {
+    above: 'root-read',
+    block: 'root-read',
+    blocks: 'root-read',
+    byId: customPolicy((base) =>
+      rootMethod(editor, viewState, (id: string) => namesItsRoot(base(id)))
     ),
-    children: rootMethod(editor, viewState, state.nodes.children),
-    elementReadOnly: rootMethod(editor, viewState, state.nodes.elementReadOnly),
-    entries: rootGeneratorMethod(
-      editor,
-      viewState,
-      state.nodes.entries,
-      readScope
+    children: 'root-read',
+    elementReadOnly: 'root-read',
+    entries: 'root-generator',
+    find: 'root-read',
+    first: 'root-read',
+    get: 'root-read',
+    isContent: 'passthrough',
+    isEmpty: 'passthrough',
+    isSelectable: 'passthrough',
+    last: 'root-read',
+    leaf: 'root-read',
+    levels: 'root-generator',
+    next: 'root-read',
+    parent: 'root-read',
+    path: 'root-read',
+    previous: 'root-read',
+    revision: customPolicy(
+      (base) => (id: string) =>
+        readScope
+          ? readStoredElementRevision(
+              editor,
+              id,
+              viewState.root,
+              viewState.document
+            )
+          : withEditorRootChildren(editor, viewState.root, () => base(id))
     ),
-    find: rootMethod(editor, viewState, state.nodes.find),
-    first: rootMethod(editor, viewState, state.nodes.first),
-    get: rootMethod(editor, viewState, state.nodes.get),
-    last: rootMethod(editor, viewState, state.nodes.last),
-    leaf: rootMethod(editor, viewState, state.nodes.leaf),
-    levels: rootGeneratorMethod(
-      editor,
-      viewState,
-      state.nodes.levels,
-      readScope
-    ),
-    next: rootMethod(editor, viewState, state.nodes.next),
-    parent: rootMethod(editor, viewState, state.nodes.parent),
-    path: rootMethod(editor, viewState, state.nodes.path),
-    previous: rootMethod(editor, viewState, state.nodes.previous),
-    revision: (id: string) =>
-      readScope
-        ? readStoredElementRevision(
-            editor,
-            id,
-            viewState.root,
-            viewState.document
-          )
-        : withEditorRootChildren(editor, viewState.root, () =>
-            state.nodes.revision(id)
-          ),
-    some: rootMethod(editor, viewState, state.nodes.some),
-    toArray: rootMethod(editor, viewState, state.nodes.toArray),
-    void: rootMethod(editor, viewState, state.nodes.void),
-  });
+    some: 'root-read',
+    toArray: 'root-read',
+    void: 'root-read',
+  };
 };
 
-const withRootPoints = <V extends Value, T extends ViewStateTransformInput<V>>(
-  editor: Editor,
-  state: T,
-  viewState: ViewState,
-  readScope: boolean
-): T['points'] =>
-  Object.freeze({
-    ...state.points,
-    after: rootMethod(editor, viewState, state.points.after),
-    before: rootMethod(editor, viewState, state.points.before),
-    end: rootMethod(editor, viewState, state.points.end),
-    get: rootMethod(editor, viewState, state.points.get),
-    isEdge: rootMethod(editor, viewState, state.points.isEdge),
-    isEnd: rootMethod(editor, viewState, state.points.isEnd),
-    isStart: rootMethod(editor, viewState, state.points.isStart),
-    isWordEnd: rootMethod(editor, viewState, state.points.isWordEnd),
-    positions: rootGeneratorMethod(
-      editor,
-      viewState,
-      state.points.positions,
-      readScope
-    ),
-    start: rootMethod(editor, viewState, state.points.start),
-  });
+const createPointsReadTable = (): ViewGroupTable<EditorStatePointsApi> => ({
+  after: 'root-read',
+  before: 'root-read',
+  end: 'root-read',
+  get: 'root-read',
+  isEdge: 'root-read',
+  isEnd: 'root-read',
+  isStart: 'root-read',
+  isWordEnd: 'root-read',
+  positions: 'root-generator',
+  start: 'root-read',
+});
 
-const withRootRanges = <V extends Value, T extends ViewStateTransformInput<V>>(
+const createRangesReadTable = (): ViewGroupTable<EditorStateRangesApi> => ({
+  edges: 'root-read',
+  fromEntries: 'root-read',
+  get: 'root-read',
+  isEmpty: 'root-read',
+  project: 'root-read',
+  unhang: 'root-read',
+});
+
+const createRuntimeReadTable = <V extends Value>(
   editor: Editor,
-  state: T,
   viewState: ViewState
-): T['ranges'] =>
-  Object.freeze({
-    ...state.ranges,
-    edges: rootMethod(editor, viewState, state.ranges.edges),
-    fromEntries: rootMethod(editor, viewState, state.ranges.fromEntries),
-    get: rootMethod(editor, viewState, state.ranges.get),
-    isEmpty: rootMethod(editor, viewState, state.ranges.isEmpty),
-    project: rootMethod(editor, viewState, state.ranges.project),
-    unhang: rootMethod(editor, viewState, state.ranges.unhang),
-  });
-
-const withRootMarks = <V extends Value, T extends ViewStateTransformInput<V>>(
-  editor: Editor,
-  state: T,
-  viewState: ViewState
-): T['marks'] =>
-  Object.freeze(
-    Object.assign(
-      () =>
-        withRootRead(editor, viewState, () => {
-          if (getCurrentSelectionRoot(editor) !== viewState.root) {
-            return null;
-          }
-
-          const selection = getCurrentSelection(editor);
-
-          if (!selection) {
-            return null;
-          }
-
-          return state.marks();
-        }),
-      state.marks
-    )
-  );
-
-const withRootRuntime = <V extends Value, T extends ViewStateTransformInput<V>>(
-  editor: Editor,
-  state: T,
-  viewState: ViewState
-): T['runtime'] =>
-  Object.freeze({
-    ...state.runtime,
-    snapshot: () =>
+): ViewGroupTable<EditorStateRuntimeApi<V>> => ({
+  snapshot: customPolicy(
+    (base) => () =>
       withViewSnapshot(
-        withRootRead(editor, viewState, () => state.runtime.snapshot()),
+        withRootRead(editor, viewState, base),
         viewState,
         getCurrentSelectionRoot(editor)
-      ),
-  });
+      )
+  ),
+});
 
-const withViewState = <V extends Value, T extends ViewStateTransformInput<V>>(
+const createMarksReadCall = <V extends Value>(
   editor: Editor,
-  state: T,
+  viewState: ViewState
+): ViewCallPolicy<EditorCoreStateView<V>['marks']> =>
+  customPolicy(
+    (base) => () =>
+      withRootRead(editor, viewState, () => {
+        if (getCurrentSelectionRoot(editor) !== viewState.root) {
+          return null;
+        }
+
+        const selection = getCurrentSelection(editor);
+
+        if (!selection) {
+          return null;
+        }
+
+        return base();
+      })
+  );
+
+const createTextReadTable = (): ViewGroupTable<EditorStateTextApi> => ({
+  string: 'root-read',
+});
+
+const createUniqueReadTable = (): ViewGroupTable<EditorStateUniqueApi> => ({
+  holder: 'root-read',
+});
+
+const createSelectionReadParts = <V extends Value>(
+  editor: Editor,
+  baseSelection: EditorStateSelectionApi<SelectionValue, V>,
   viewState: ViewState,
-  readScope: boolean
-): T & { view: EditorStateViewApi } => {
+  getScopedState: () => EditorCoreStateView<V>
+) => {
   const semanticSelection = () =>
     withRootRead(editor, viewState, () =>
       withViewSelection(
@@ -785,67 +989,13 @@ const withViewState = <V extends Value, T extends ViewStateTransformInput<V>>(
     );
   const selection = () =>
     withRootRead(editor, viewState, () =>
-      withViewRange(
-        state.selection(),
-        viewState,
-        getCurrentSelectionRoot(editor)
-      )
+      withViewRange(baseSelection(), viewState, getCurrentSelectionRoot(editor))
     );
-  const baseSliceFit = state.slice.fit;
-  const baseSliceFitContent = state.slice.fitContent;
-  const baseSliceExport = state.slice.export;
-  const fitSlice = baseSliceFit
-    ? (((slice, options) => {
-        const run = () =>
-          runRootTransform(editor, viewState, () =>
-            baseSliceFit(slice, options)
-          );
-
-        if (options?.at !== undefined) return run();
-
-        return runWithViewSelection(editor, viewState, run) ?? false;
-      }) satisfies EditorStateSliceApi<V>['fit'])
-    : undefined;
-  const fitSliceContent = baseSliceFitContent
-    ? (((slice, options) =>
-        runRootTransform(editor, viewState, () =>
-          baseSliceFitContent(slice, options)
-        )) satisfies EditorStateSliceApi<V>['fitContent'])
-    : undefined;
-  const transaction = state.transaction
-    ? Object.assign(
-        (fn: (transaction: EditorTransactionSpecBuilder<V, any>) => void) =>
-          withRootRead(editor, viewState, () =>
-            runRootTransform(editor, viewState, () =>
-              getDefined(state.transaction)((tx) =>
-                fn(withViewSpecTransaction(editor, tx, viewState))
-              )
-            )
-          ),
-        {
-          extend: (
-            base: Parameters<
-              EditorStateView<V, any>['transaction']['extend']
-            >[0],
-            fn: (transaction: EditorTransactionSpecBuilder<V, any>) => void
-          ) =>
-            withRootRead(editor, viewState, () =>
-              runRootTransform(editor, viewState, () =>
-                getDefined(state.transaction).extend(base, (tx) =>
-                  fn(withViewSpecTransaction(editor, tx, viewState))
-                )
-              )
-            ),
-        }
-      )
-    : undefined;
-  const ranges = withRootRanges<V, T>(editor, state, viewState);
-  const selectionRangeState = { ranges };
   const selectionRanges = () => {
     if (!semanticSelection()) return [];
 
     const projected = withRootRead(editor, viewState, () =>
-      state.selection.ranges()
+      baseSelection.ranges()
     );
 
     return viewState.root === MAIN_ROOT_KEY
@@ -855,131 +1005,203 @@ const withViewState = <V extends Value, T extends ViewStateTransformInput<V>>(
   const selectionNodes = (() =>
     getSelectionNodeEntries(
       editor,
-      scopedState,
+      getScopedState(),
       semanticSelection()
-    )) as T['selection']['nodes'];
+    )) as EditorStateSelectionApi<SelectionValue, V>['nodes'];
 
+  const members: ViewGroupTable<
+    Omit<EditorStateSelectionApi<SelectionValue, V>, never>
+  > = {
+    contains: valuePolicy((target: NodeTarget) =>
+      doesSelectionContain(
+        { ranges: getScopedState().ranges },
+        semanticSelection(),
+        target,
+        selectionRanges()
+      )
+    ),
+    intersects: valuePolicy((target: NodeTarget) =>
+      doesSelectionIntersect(
+        { ranges: getScopedState().ranges },
+        semanticSelection(),
+        target,
+        selectionRanges()
+      )
+    ),
+    isAcrossBlocks: valuePolicy((options?: EditorSelectionBlockOptions) =>
+      isSelectionAcrossBlocks(getScopedState(), selection(), options)
+    ),
+    isAtBlockEnd: valuePolicy((options?: EditorSelectionBlockOptions) =>
+      isSelectionAtBlockEnd(getScopedState(), selection(), options)
+    ),
+    isAtBlockStart: valuePolicy((options?: EditorSelectionBlockOptions) =>
+      isSelectionAtBlockStart(getScopedState(), selection(), options)
+    ),
+    isCollapsed: valuePolicy(() => {
+      const projected = selection();
+
+      return projected ? RangeApi.isCollapsed(projected) : false;
+    }),
+    isExpanded: valuePolicy(() => {
+      const projected = selection();
+
+      return projected ? RangeApi.isExpanded(projected) : false;
+    }),
+    isValid: 'root-read',
+    isWithinBlock: valuePolicy((options?: EditorSelectionBlockOptions) =>
+      isSelectionWithinBlock(getScopedState(), selection(), options)
+    ),
+    nodeMode: valuePolicy(() => {
+      const current = semanticSelection();
+
+      return SelectionApi.isNode(current) ? current.mode : null;
+    }),
+    nodes: valuePolicy(selectionNodes),
+    ranges: valuePolicy(selectionRanges),
+    value: valuePolicy(semanticSelection),
+  };
+
+  return {
+    call: valuePolicy(selection),
+    members,
+  };
+};
+
+const createLastCommitPolicy = <V extends Value>(
+  editor: Editor,
+  viewState: ViewState
+): ViewMethodPolicy<EditorCoreStateView<V>['lastCommit']> =>
+  viewState.document
+    ? valuePolicy((): EditorCommit<V> | null => null)
+    : customPolicy((base) => (): EditorCommit<V> | null => {
+        const commit = base();
+
+        return commit
+          ? getAuthoredViewCommit(viewState.editor ?? editor, commit)
+          : null;
+      });
+
+const createViewPageReader = (
+  editor: Editor,
+  viewState: ViewState,
+  readChildren: () => readonly Descendant[]
+) => rootMethod(editor, { ...viewState, root: MAIN_ROOT_KEY }, readChildren);
+
+const withViewReadState = <V extends Value>(
+  editor: Editor,
+  state: EditorStateView<V, any>,
+  viewState: ViewState
+): EditorStateView<V, any> => {
+  let scopedState: EditorStateView<V, any>;
   const viewDocument = viewState.document;
-  const scopedState: T & { view: EditorStateViewApi } = Object.freeze({
-    ...state,
-    ...(viewDocument
-      ? {
-          lastCommit: (): EditorCommit<V> | null => null,
-          meta: () => viewDocument.meta,
-          persisted: (options?: Readonly<{ selection?: boolean }>) =>
+  const selectionParts = createSelectionReadParts<V>(
+    editor,
+    state.selection,
+    viewState,
+    () => scopedState
+  );
+
+  const readStateTable: ViewGroupTable<EditorCoreReadState<V>, 'schema'> = {
+    children: valuePolicy(
+      rootMethod(editor, viewState, () =>
+        viewState.root === MAIN_ROOT_KEY
+          ? state.children()
+          : state.root(viewState.root)
+      )
+    ),
+    fragment: 'root-read',
+    getField: 'passthrough',
+    key: 'root-read',
+    lastCommit: createLastCommitPolicy<V>(editor, viewState),
+    marks: createMarksReadCall<V>(editor, viewState),
+    meta: viewDocument ? valuePolicy(() => viewDocument.meta) : 'passthrough',
+    nodes: createNodesReadTable<V>(editor, viewState, true),
+    persisted: viewDocument
+      ? valuePolicy(
+          (options?: Readonly<{ selection?: boolean }>) =>
             Object.freeze({
               document: viewDocument,
               schema: viewState.documentSchema ?? editor.read.schema.identity(),
               ...(options?.selection ? { selection: null } : {}),
-            }) as unknown as PersistedDocument<ReadValue<V>>,
-          value: () => viewDocument,
-        }
-      : typeof (state as { lastCommit?: () => EditorCommit<V> | null })
-            .lastCommit === 'function'
-        ? {
-            lastCommit: (): EditorCommit<V> | null => {
-              const commit = (
-                state as unknown as {
-                  lastCommit: () => EditorCommit<V> | null;
-                }
-              ).lastCommit();
-
-              return commit
-                ? getAuthoredViewCommit(viewState.editor ?? editor, commit)
-                : null;
-            },
-          }
-        : {}),
-    children: rootMethod(editor, viewState, () =>
-      viewState.root === MAIN_ROOT_KEY
-        ? state.children()
-        : state.root(viewState.root)
+            }) as unknown as PersistedDocument<ReadValue<V>>
+        )
+      : 'passthrough',
+    points: createPointsReadTable(),
+    ranges: createRangesReadTable(),
+    revision: valuePolicy(() =>
+      readStoredDocumentRevision(editor, viewState.document)
     ),
-    [VIEW_PAGE]: rootMethod(
+    root: 'root-read',
+    roots: 'root-read',
+    runtime: createRuntimeReadTable<V>(editor, viewState),
+    schema: 'passthrough',
+    selection: {
+      [VIEW_CALLABLE]: true,
+      call: selectionParts.call,
+      members: selectionParts.members,
+    },
+    slice: {
+      export: 'root-read',
+      fit: customPolicy((base) => (slice, options) => {
+        const run = () =>
+          runRootTransform(editor, viewState, () => base(slice, options));
+
+        if (options?.at !== undefined) return run();
+
+        return runWithViewSelection(editor, viewState, run) ?? false;
+      }),
+      fitContent: customPolicy(
+        (base) => (slice, options) =>
+          runRootTransform(editor, viewState, () => base(slice, options))
+      ),
+      get: 'root-read',
+    },
+    text: createTextReadTable(),
+    transaction: {
+      [VIEW_CALLABLE]: true,
+      call: customPolicy(
+        (base) => (fn) =>
+          withRootRead(editor, viewState, () =>
+            runRootTransform(editor, viewState, () =>
+              base((tx) => fn(withViewSpecTransaction(editor, tx, viewState)))
+            )
+          )
+      ),
+      members: {
+        extend: customPolicy(
+          (base) => (spec, fn) =>
+            withRootRead(editor, viewState, () =>
+              runRootTransform(editor, viewState, () =>
+                base(spec, (tx) =>
+                  fn(withViewSpecTransaction(editor, tx, viewState))
+                )
+              )
+            )
+        ),
+      },
+    },
+    unique: createUniqueReadTable(),
+    value: viewDocument
+      ? valuePolicy(
+          () => viewDocument as unknown as EditorDocumentValue<ReadValue<V>>
+        )
+      : 'passthrough',
+    view: createViewApiTable(viewState),
+  };
+
+  const built = applyViewGroupTable(
+    state as unknown as EditorCoreReadState<V>,
+    readStateTable as unknown as Record<string, unknown>,
+    {
       editor,
-      { ...viewState, root: MAIN_ROOT_KEY },
-      state.children
-    ),
-    fragment: Object.freeze(
-      Object.assign(
-        rootMethod(editor, viewState, state.fragment),
-        state.fragment
-      )
-    ),
-    key: rootMethod(editor, viewState, state.key),
-    marks: withRootMarks<V, T>(editor, state, viewState),
-    nodes: withRootChildren<V, T>(editor, state, viewState, readScope),
-    points: withRootPoints<V, T>(editor, state, viewState, readScope),
-    ranges,
-    revision: () =>
-      readScope
-        ? readStoredDocumentRevision(editor, viewState.document)
-        : state.revision(),
-    root: rootMethod(editor, viewState, state.root),
-    runtime: withRootRuntime<V, T>(editor, state, viewState),
-    slice: Object.freeze({
-      ...(fitSlice ? { fit: fitSlice } : {}),
-      ...(fitSliceContent ? { fitContent: fitSliceContent } : {}),
-      ...(baseSliceExport
-        ? { export: rootMethod(editor, viewState, baseSliceExport) }
-        : {}),
-      get: rootMethod(editor, viewState, state.slice.get),
-    }),
-    selection: Object.freeze(
-      Object.assign(selection, {
-        contains: (target: NodeTarget) =>
-          doesSelectionContain(
-            selectionRangeState,
-            semanticSelection(),
-            target,
-            selectionRanges()
-          ),
-        intersects: (target: NodeTarget) =>
-          doesSelectionIntersect(
-            selectionRangeState,
-            semanticSelection(),
-            target,
-            selectionRanges()
-          ),
-        isAcrossBlocks: (options?: EditorSelectionBlockOptions) =>
-          isSelectionAcrossBlocks(scopedState, selection(), options),
-        isAtBlockEnd: (options?: EditorSelectionBlockOptions) =>
-          isSelectionAtBlockEnd(scopedState, selection(), options),
-        isAtBlockStart: (options?: EditorSelectionBlockOptions) =>
-          isSelectionAtBlockStart(scopedState, selection(), options),
-        isCollapsed: () => {
-          const projected = selection();
+      readScope: true,
+      viewState,
+    }
+  );
 
-          return projected ? RangeApi.isCollapsed(projected) : false;
-        },
-        isExpanded: () => {
-          const projected = selection();
-
-          return projected ? RangeApi.isExpanded(projected) : false;
-        },
-        isWithinBlock: (options?: EditorSelectionBlockOptions) =>
-          isSelectionWithinBlock(scopedState, selection(), options),
-        nodeMode: () => {
-          const current = semanticSelection();
-
-          return SelectionApi.isNode(current) ? current.mode : null;
-        },
-        nodes: selectionNodes,
-        ranges: selectionRanges,
-        value: semanticSelection,
-      })
-    ),
-    text: Object.freeze({
-      ...state.text,
-      string: rootMethod(editor, viewState, state.text.string),
-    }),
-    ...(transaction ? { transaction } : {}),
-    unique: Object.freeze({
-      ...state.unique,
-      holder: rootMethod(editor, viewState, state.unique.holder),
-    }),
-    view: createViewApi(viewState),
-  });
+  built[VIEW_PAGE] = createViewPageReader(editor, viewState, state.children);
+  copyDynamicKeys(built, state, new Set(Object.keys(readStateTable)));
+  scopedState = Object.freeze(built) as unknown as EditorStateView<V, any>;
 
   return scopedState;
 };
@@ -1002,12 +1224,8 @@ const withViewTransaction = <V extends Value>(
   viewState: ViewState,
   getViewEditor?: () => Editor<V> | null
 ): EditorUpdateTransaction<V, any> => {
-  const state = withViewState<V, EditorUpdateTransaction<V, any>>(
-    editor,
-    transaction,
-    viewState,
-    false
-  );
+  let scopedTx: EditorUpdateTransaction<V, any>;
+  const viewDocument = viewState.document;
   const hasExplicitTarget = (options: { at?: unknown } | undefined) =>
     options?.at !== undefined;
   const runSelectionMutation = <T>(fn: () => T): T | undefined =>
@@ -1095,272 +1313,369 @@ const withViewTransaction = <V extends Value>(
       }
     });
   };
-  type ViewBlocksApi = EditorUpdateTransaction<V, any>['blocks'];
-  const setViewBlocks = (
-    props: Parameters<ViewBlocksApi['set']>[0],
-    options?: Parameters<ViewBlocksApi['set']>[1]
-  ) =>
-    runImplicitSelectionMutation(options, () =>
-      transaction.blocks.set(props, options)
-    ) ?? false;
-  const toggleViewBlocks: ViewBlocksApi['toggle'] = (props, options) =>
-    runImplicitSelectionMutation(options, () =>
-      transaction.blocks.toggle(props, options)
-    ) ?? false;
 
-  const deleteViewFragment: typeof transaction.fragment.delete = (
-    options = {}
-  ) => {
-    runImplicitSelectionMutation(options, () => {
-      transaction.fragment.delete(options);
-    });
-  };
+  const selectionParts = createSelectionReadParts<V>(
+    editor,
+    transaction.selection,
+    viewState,
+    () => scopedTx as unknown as EditorCoreStateView<V>
+  );
+  const nodesReadTable = createNodesReadTable<V>(editor, viewState, false);
 
-  const { persisted: _persisted, ...transactionState } = state;
-  const viewTransaction = Object.freeze<EditorUpdateTransaction<V, any>>({
-    ...transactionState,
-    ...(getViewEditor
-      ? {
-          command: ((definition, input) => {
-            const viewEditor = getViewEditor();
-
-            if (!viewEditor) {
-              throw new Error('Editor view is not initialized.');
-            }
-
-            return Reflect.apply(
-              getEditorRuntime(viewEditor).runCommand,
-              getEditorRuntime(viewEditor),
-              [definition, input]
-            );
-          }) as EditorUpdateTransaction<V, any>['command'],
-        }
-      : {}),
-    anchor: (value, anchorOptions) =>
-      runRootTransform(editor, viewState, () =>
-        transaction.anchor(value, anchorOptions)
+  const txTable: ViewGroupTable<EditorCoreUpdateTransaction<V>, 'schema'> = {
+    anchor: customPolicy(
+      (base) => (value, anchorOptions) =>
+        runRootTransform(editor, viewState, () => base(value, anchorOptions))
+    ),
+    annotations: {
+      get: 'passthrough',
+      set: 'passthrough',
+    },
+    blocks: {
+      duplicate: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[0], () => {
+              base(...args);
+            });
+          }) as typeof base
       ),
-    blocks: preserveSemanticUpdateGroup(transaction.blocks, {
-      duplicate: ((options?: { at?: NodeSelection | NodeTarget }) =>
-        runImplicitSelectionMutation(options, () => {
-          transaction.blocks.duplicate(options);
-        })) as EditorUpdateTransaction<V, any>['blocks']['duplicate'],
-      insert: (nodes, options) =>
-        runImplicitSelectionMutation(
-          { at: options?.at ?? options?.after ?? options?.before },
-          () => transaction.blocks.insert(nodes, options)
-        ),
-      reset: (options) =>
-        runImplicitSelectionMutation(options, () =>
-          transaction.blocks.reset(options)
-        ) ?? false,
-      set: setViewBlocks,
-      toggle: toggleViewBlocks,
-    } satisfies EditorUpdateTransaction<V, any>['blocks']),
-    break: preserveSemanticUpdateGroup(transaction.break, {
-      ...transaction.break,
-      insert: () => runSelectionMutation(transaction.break.insert),
-      insertSoft: () => runSelectionMutation(transaction.break.insertSoft),
-    }),
-    fragment: preserveSemanticUpdateGroup(
-      transaction.fragment,
-      Object.assign(
-        (...args: Parameters<typeof state.fragment>) => state.fragment(...args),
-        {
-          delete: deleteViewFragment,
-        }
+      insert: customPolicy(
+        (base) => (nodes, options) =>
+          runImplicitSelectionMutation(
+            { at: options?.at ?? options?.after ?? options?.before },
+            () => base(nodes, options)
+          )
+      ),
+      reset: customPolicy(
+        (base) => (options) =>
+          runImplicitSelectionMutation(options, () => base(options)) ?? false
+      ),
+      set: customPolicy(
+        (base) => (props, options) =>
+          runImplicitSelectionMutation(options, () => base(props, options)) ??
+          false
+      ),
+      toggle: customPolicy(
+        (base) => (props, options) =>
+          runImplicitSelectionMutation(options, () => base(props, options)) ??
+          false
+      ),
+    },
+    break: {
+      exit: customPolicy(
+        (base) => (options) =>
+          runSelectionMutation(() => base(options)) ?? false
+      ),
+      insert: customPolicy((base) => () => {
+        runSelectionMutation(base);
+      }),
+      insertSoft: customPolicy((base) => () => {
+        runSelectionMutation(base);
+      }),
+    },
+    changes: {
+      apply: 'passthrough',
+    },
+    children: valuePolicy(
+      rootMethod(editor, viewState, () =>
+        viewState.root === MAIN_ROOT_KEY
+          ? transaction.children()
+          : transaction.root(viewState.root)
       )
     ),
-    marks: preserveSemanticUpdateGroup(
-      transaction.marks,
-      Object.assign(() => state.marks(), {
-        add: (key: string, value: unknown) =>
+    effects: {
+      all: 'passthrough',
+      emit: 'passthrough',
+    },
+    fragment: {
+      [VIEW_CALLABLE]: true,
+      call: 'root-read',
+      members: {
+        delete: customPolicy((base) => (options) => {
+          runImplicitSelectionMutation(options, () => {
+            base(options);
+          });
+        }),
+      },
+    },
+    getField: 'passthrough',
+    key: 'root-read',
+    lastCommit: createLastCommitPolicy<V>(editor, viewState),
+    marks: {
+      [VIEW_CALLABLE]: true,
+      call: createMarksReadCall<V>(editor, viewState),
+      members: {
+        add: customPolicy((base) => (key, value) => {
           runSelectionMutation(() => {
-            transaction.marks.add(key, value);
-          }),
-        remove: (key: string) =>
+            base(key, value);
+          });
+        }),
+        remove: customPolicy((base) => (key) => {
           runSelectionMutation(() => {
-            transaction.marks.remove(key);
-          }),
-        set: (marks: Parameters<typeof transaction.marks.set>[0]) =>
+            base(key);
+          });
+        }),
+        set: customPolicy((base) => (marks) => {
           runSelectionMutation(() => {
-            transaction.marks.set(marks);
-          }),
-        toggle: (key: string, value?: unknown) =>
+            base(marks);
+          });
+        }),
+        toggle: customPolicy((base) => (key, value) => {
           runSelectionMutation(() => {
-            transaction.marks.toggle(key, value);
-          }),
-      }) satisfies typeof transaction.marks
-    ),
-    nodes: preserveSemanticUpdateGroup(transaction.nodes, {
-      ...state.nodes,
-      insert: (
-        nodes: ElementOrTextIn<V> | ReadonlyArray<ElementOrTextIn<V>>,
-        options?: { at?: NodeTarget }
-      ) =>
-        runImplicitSelectionMutation(options, () => {
-          transaction.nodes.insert(nodes, options);
+            base(key, value);
+          });
         }),
-      lift: (options?: { at?: NodeSelection | NodeTarget }) =>
-        runImplicitSelectionMutation(options, () => {
-          transaction.nodes.lift(options);
-        }),
-      merge: (options?: { at?: NodeSelection | NodeTarget }) =>
-        runImplicitSelectionMutation(options, () => {
-          transaction.nodes.merge(options);
-        }),
-      move: (options: { at?: NodeSelection | NodeTarget }) =>
-        runImplicitSelectionMutation(options, () => {
-          transaction.nodes.move(options as never);
-        }),
-      remove: (options?: { at?: NodeSelection | NodeTarget }) =>
-        runImplicitSelectionMutation(options, () => {
-          transaction.nodes.remove(options);
-        }),
-      replace: (nodes, options) =>
-        runImplicitSelectionMutation({ at: options.at }, () =>
-          transaction.nodes.replace(nodes, options)
-        ) ?? false,
-      replaceChildren: (children, options) =>
-        runImplicitSelectionMutation({ at: options.at }, () => {
-          transaction.nodes.replaceChildren(children, options);
-        }),
-      set: ((...args: Parameters<typeof transaction.nodes.set>) =>
+      },
+    },
+    meta: viewDocument ? valuePolicy(() => viewDocument.meta) : 'passthrough',
+    nodes: {
+      ...nodesReadTable,
+      insert: customPolicy((base) => (...args: Parameters<typeof base>) => {
         runImplicitSelectionMutation(args[1], () => {
-          transaction.nodes.set(...args);
-        })) as typeof transaction.nodes.set,
-      split: (options?: { at?: NodeTarget }) =>
-        runImplicitSelectionMutation(options, () => {
-          transaction.nodes.split(options);
-        }),
-      unset: ((
-        props: string | readonly string[] | SchemaPropertyHandle,
-        options?: NodeUnsetNodesOptions
-      ) =>
-        runImplicitSelectionMutation(options, () => {
-          (
-            transaction.nodes.unset as (
-              property: string | readonly string[] | SchemaPropertyHandle,
-              options?: NodeUnsetNodesOptions
-            ) => void
-          )(props, options);
-        })) as typeof transaction.nodes.unset,
-      unwrap: (options?: { at?: NodeSelection | NodeTarget }) =>
-        runImplicitSelectionMutation(options, () =>
-          transaction.nodes.unwrap(options)
-        ) ?? false,
-      wrap: (
-        element: ElementIn<V>,
-        options?: { at?: NodeSelection | NodeTarget }
-      ) =>
-        runImplicitSelectionMutation(options, () =>
-          transaction.nodes.wrap(element, options)
-        ) ?? false,
-    } satisfies EditorUpdateTransaction<V, any>['nodes']),
-    roots: Object.freeze({
-      ...transaction.roots,
-      fork: (root, options) =>
+          base(...args);
+        });
+      }),
+      lift: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[0], () => {
+              base(...args);
+            });
+          }) as typeof base
+      ),
+      merge: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[0], () => {
+              base(...args);
+            });
+          }) as typeof base
+      ),
+      move: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[0], () => {
+              base(...args);
+            });
+          }) as typeof base
+      ),
+      remove: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[0], () => {
+              base(...args);
+            });
+          }) as typeof base
+      ),
+      replace: customPolicy(
+        (base) => (nodes, options) =>
+          runImplicitSelectionMutation({ at: options.at }, () =>
+            base(nodes, options)
+          ) ?? false
+      ),
+      replaceChildren: customPolicy((base) => (children, options) => {
+        runImplicitSelectionMutation({ at: options.at }, () => {
+          base(children, options);
+        });
+      }),
+      set: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[1], () => {
+              base(...args);
+            });
+          }) as typeof base
+      ),
+      split: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[0], () => {
+              base(...args);
+            });
+          }) as typeof base
+      ),
+      unset: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) => {
+            runImplicitSelectionMutation(args[1], () => {
+              base(...args);
+            });
+          }) as typeof base
+      ),
+      unwrap: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) =>
+            runImplicitSelectionMutation(args[0], () => base(...args)) ??
+            false) as typeof base
+      ),
+      wrap: customPolicy(
+        (base) =>
+          ((...args: Parameters<typeof base>) =>
+            runImplicitSelectionMutation(args[1], () => base(...args)) ??
+            false) as typeof base
+      ),
+    },
+    plugins: {
+      has: 'passthrough',
+      reconfigure: 'passthrough',
+    },
+    points: createPointsReadTable(),
+    ranges: createRangesReadTable(),
+    records: {
+      drop: 'passthrough',
+      put: 'passthrough',
+    },
+    revision: 'passthrough',
+    root: 'root-read',
+    roots: {
+      create: 'passthrough',
+      delete: 'passthrough',
+      fork: customPolicy((base) => (root, options) => {
         runRootTransform(editor, viewState, () => {
-          transaction.roots.fork(root, options);
+          base(root, options);
+        });
+      }),
+      replace: 'passthrough',
+    },
+    runtime: createRuntimeReadTable<V>(editor, viewState),
+    schema: 'passthrough',
+    selection: {
+      [VIEW_CALLABLE]: true,
+      call: selectionParts.call,
+      members: {
+        ...selectionParts.members,
+        collapse: customPolicy((base) => (options) => {
+          runSelectionMutation(() => {
+            base(options);
+          });
         }),
-    }),
-    selection: preserveSemanticUpdateGroup(
-      transaction.selection,
-      Object.assign(() => state.selection(), {
-        contains: (target: NodeTarget) => state.selection.contains(target),
-        intersects: (target: NodeTarget) => state.selection.intersects(target),
-        isAcrossBlocks: (options?: EditorSelectionBlockOptions) =>
-          state.selection.isAcrossBlocks(options),
-        isAtBlockEnd: (options?: EditorSelectionBlockOptions) =>
-          state.selection.isAtBlockEnd(options),
-        isAtBlockStart: (options?: EditorSelectionBlockOptions) =>
-          state.selection.isAtBlockStart(options),
-        isCollapsed: () => state.selection.isCollapsed(),
-        isExpanded: () => state.selection.isExpanded(),
-        isValid: (value: unknown) => state.selection.isValid(value),
-        isWithinBlock: (options?: EditorSelectionBlockOptions) =>
-          state.selection.isWithinBlock(options),
-        nodeMode: () => state.selection.nodeMode(),
-        nodes: state.selection.nodes,
-        ranges: () => state.selection.ranges(),
-        value: () => state.selection.value(),
-        collapse: (options = {}) =>
+        move: customPolicy((base) => (options) => {
           runSelectionMutation(() => {
-            transaction.selection.collapse(options);
-          }),
-        move: (options = {}) =>
-          runSelectionMutation(() => {
-            transaction.selection.move(options);
-          }),
-        set: (target: Parameters<typeof transaction.selection.set>[0]) => {
+            base(options);
+          });
+        }),
+        set: customPolicy((base) => (target) => {
           if (target == null) {
             runSelectionMutation(() => {
-              transaction.selection.set(null);
+              base(null);
             });
             return;
           }
 
           runRootTransform(editor, viewState, () => {
-            transaction.selection.set(target);
+            base(target);
           });
-        },
-        setNodes: (
-          paths: Parameters<typeof transaction.selection.setNodes>[0],
-          options?: Parameters<typeof transaction.selection.setNodes>[1]
-        ) => {
+        }),
+        setNodes: customPolicy((base) => (targets, options) => {
           runRootTransform(editor, viewState, () => {
-            transaction.selection.setNodes(paths, options);
+            base(targets, options);
           });
-        },
-        setPoint: (
-          props: Parameters<typeof transaction.selection.setPoint>[0],
-          options?: Parameters<typeof transaction.selection.setPoint>[1]
-        ) =>
+        }),
+        setPoint: customPolicy((base) => (props, options) => {
           runSelectionMutation(() => {
-            transaction.selection.setPoint(props, options);
-          }),
-      }) satisfies typeof transaction.selection
-    ),
-    slice: preserveSemanticUpdateGroup(transaction.slice, {
-      get: (options?: Parameters<typeof transaction.slice.get>[0]) =>
-        state.slice.get(options),
-      replace: (slice, options) =>
-        runImplicitSelectionMutation(options, () =>
-          transaction.slice.replace(slice, options)
-        ) ?? false,
-    }),
-    text: preserveSemanticUpdateGroup(transaction.text, {
-      ...state.text,
-      delete: (options = {}) =>
+            base(props, options);
+          });
+        }),
+      },
+    },
+    setField: 'passthrough',
+    slice: {
+      get: 'root-read',
+      replace: customPolicy(
+        (base) => (slice, options) =>
+          runImplicitSelectionMutation(options, () => base(slice, options)) ??
+          false
+      ),
+    },
+    tags: {
+      add: 'passthrough',
+      has: 'passthrough',
+    },
+    text: {
+      ...createTextReadTable(),
+      delete: customPolicy((base) => (options) => {
         runImplicitSelectionMutation(options, () => {
-          transaction.text.delete(options);
-        }),
-      deleteBackward: (options = {}) =>
+          base(options);
+        });
+      }),
+      deleteBackward: customPolicy((base) => (options) => {
         runSelectionMutation(() => {
-          transaction.text.deleteBackward(options);
-        }),
-      deleteForward: (options = {}) =>
+          base(options);
+        });
+      }),
+      deleteForward: customPolicy((base) => (options) => {
         runSelectionMutation(() => {
-          transaction.text.deleteForward(options);
-        }),
-      insert: (
-        text: string,
-        options: Parameters<typeof transaction.text.insert>[1] = {}
-      ) =>
+          base(options);
+        });
+      }),
+      insert: customPolicy((base) => (text, options) => {
         runImplicitSelectionMutation(options, () => {
-          transaction.text.insert(text, options);
-        }),
-    }),
-    value: Object.freeze(
-      Object.assign(() => state.value(), {
-        replace: replaceValue,
-      })
-    ),
-  });
+          base(text, options);
+        });
+      }),
+    },
+    unique: createUniqueReadTable(),
+    value: {
+      [VIEW_CALLABLE]: true,
+      call: viewDocument
+        ? valuePolicy(
+            () => viewDocument as unknown as EditorDocumentValue<ReadValue<V>>
+          )
+        : 'passthrough',
+      members: {
+        replace: valuePolicy(replaceValue),
+      },
+    },
+    view: createViewApiTable(viewState),
+  };
+
+  const omitKeys = Object.hasOwn(transaction, 'plugins')
+    ? undefined
+    : new Set(['plugins']);
+  const built = applyViewGroupTable(
+    transaction as unknown as EditorCoreUpdateTransaction<V>,
+    txTable as unknown as Record<string, unknown>,
+    {
+      editor,
+      omitKeys,
+      preserveSemanticUpdates: true,
+      readScope: false,
+      viewState,
+    }
+  );
+
+  if (getViewEditor) {
+    built.command = ((definition, input) => {
+      const viewEditor = getViewEditor();
+
+      if (!viewEditor) {
+        throw new Error('Editor view is not initialized.');
+      }
+
+      return Reflect.apply(
+        getEditorRuntime(viewEditor).runCommand,
+        getEditorRuntime(viewEditor),
+        [definition, input]
+      );
+    }) as EditorUpdateTransaction<V, any>['command'];
+  }
+
+  built[VIEW_PAGE] = createViewPageReader(
+    editor,
+    viewState,
+    transaction.children
+  );
+  copyDynamicKeys(
+    built,
+    transaction,
+    new Set([...Object.keys(txTable), 'command', 'persisted', 'plugin'])
+  );
+  scopedTx = Object.freeze(built) as unknown as EditorUpdateTransaction<V, any>;
 
   return createEditorViewTransactionState(
     viewState.editor ?? editor,
-    viewTransaction,
+    scopedTx,
     viewState.presentation,
     (context) =>
       withViewUpdateContext(
@@ -1470,124 +1785,79 @@ const createViewRuntime = <V extends Value>(
       cachedBaseState = state;
       cachedViewState = createEditorViewReadState(
         getViewEditor() ?? editor,
-        {
-          ...withViewState<V, EditorStateView<V, any>>(
-            editor,
-            state,
-            viewState,
-            true
-          ),
-          roots: rootMethod(editor, viewState, state.roots),
-        },
+        withViewReadState<V>(editor, state, viewState),
         viewState.presentation
-      ) as EditorStateView<V, any>;
+      );
     }
 
     return getDefined(cachedViewState);
   };
 
-  return Object.freeze({
-    ...baseRuntime,
-    above: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.above(...args)),
-    after: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.after(...args)),
-    before: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.before(...args)),
-    edges: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.edges(...args)),
-    elementReadOnly: (...args) =>
-      withRootRead(editor, viewState, () =>
-        baseRuntime.elementReadOnly(...args)
-      ),
-    first: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.first(...args)),
-    fragment: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.fragment(...args)),
-    getChildList: () =>
-      withRootRead(editor, viewState, () => baseRuntime.getChildList()),
-    getChildren: () =>
-      withRootRead(editor, viewState, () => baseRuntime.getChildren()),
-    getFragment: () =>
-      withRootRead(editor, viewState, () => baseRuntime.getFragment()),
-    getLastCommit: () => {
+  const runtimeTable: ViewGroupTable<
+    InternalEditorRuntime<V>,
+    'mountedIn' | 'ownerRuntime' | 'policySource' | 'presentation' | 'schema'
+  > = {
+    above: 'root-read',
+    after: 'root-read',
+    before: 'root-read',
+    edges: 'root-read',
+    elementReadOnly: 'root-read',
+    first: 'root-read',
+    fragment: 'root-read',
+    getChildList: 'root-read',
+    getChildren: 'root-read',
+    getFragment: 'root-read',
+    getLastCommit: customPolicy((base) => () => {
       if (viewState.document) return null;
 
-      const commit = baseRuntime.getLastCommit();
+      const commit = base();
+
       return commit
         ? getAuthoredViewCommit(getViewEditor() ?? editor, commit)
         : null;
-    },
-    getPathByNodeKey: (...args) =>
-      withRootRead(editor, viewState, () =>
-        baseRuntime.getPathByNodeKey(...args)
-      ),
-    getNodeKey: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.getNodeKey(...args)),
-    getSelection: () =>
-      withRootRead(editor, viewState, () =>
-        withViewSelection(
-          baseRuntime.getSelection(),
-          viewState,
-          getCurrentSelectionRoot(editor)
+    }),
+    getNodeKey: 'root-read',
+    getPathByNodeKey: 'root-read',
+    getSelection: customPolicy(
+      (base) => () =>
+        withRootRead(editor, viewState, () =>
+          withViewSelection(base(), viewState, getCurrentSelectionRoot(editor))
         )
-      ),
-    getSnapshot: () =>
-      withRootRead(editor, viewState, () =>
-        withViewSnapshot(
-          baseRuntime.getSnapshot(),
-          viewState,
-          getCurrentSelectionRoot(editor)
+    ),
+    getSnapshot: customPolicy(
+      (base) => () =>
+        withRootRead(editor, viewState, () =>
+          withViewSnapshot(base(), viewState, getCurrentSelectionRoot(editor))
         )
-      ),
-    hasPath: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.hasPath(...args)),
-    isEdge: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.isEdge(...args)),
-    isEnd: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.isEnd(...args)),
-    isStart: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.isStart(...args)),
-    last: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.last(...args)),
-    leaf: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.leaf(...args)),
-    levels: (...args) =>
-      withRootGenerator(
-        editor,
-        viewState,
-        () => baseRuntime.levels(...args),
-        false
-      ),
-    next: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.next(...args)),
-    parent: ((at: Location, options?: EditorParentOptions) =>
-      withRootRead(editor, viewState, () =>
-        (
-          baseRuntime.parent as (
-            at: Location,
-            options?: EditorParentOptions
-          ) => NodeEntry<Ancestor> | undefined
-        )(at, options)
-      )) as InternalEditorReadRuntime['parent'],
-    path: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.path(...args)),
-    point: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.point(...args)),
-    positions: (...args) =>
-      withRootGenerator(
-        editor,
-        viewState,
-        () => baseRuntime.positions(...args),
-        false
-      ),
-    previous: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.previous(...args)),
-    projectRange: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.projectRange(...args)),
-    range: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.range(...args)),
-    read: (fn) =>
+    ),
+    hasBlocks: 'passthrough',
+    hasInlines: 'passthrough',
+    hasPath: 'root-read',
+    hasSurface: valuePolicy(() => isShown(viewState)),
+    hasTexts: 'passthrough',
+    install: 'passthrough',
+    isBlock: 'passthrough',
+    isEdge: 'root-read',
+    isEmpty: 'passthrough',
+    isEnd: 'root-read',
+    isStart: 'root-read',
+    last: 'root-read',
+    leaf: 'root-read',
+    levels: 'root-generator',
+    mountedIn: valuePolicy(viewState.mountedIn),
+    next: 'root-read',
+    ownerRuntime: valuePolicy(viewState.document ? undefined : baseRuntime),
+    parent: 'root-read',
+    path: 'root-read',
+    point: 'root-read',
+    policySource: valuePolicy(viewState.policySource),
+    positions: 'root-generator',
+    preparePluginPublication: 'passthrough',
+    presentation: valuePolicy(viewState.presentation),
+    previous: 'root-read',
+    projectRange: 'root-read',
+    range: 'root-read',
+    read: valuePolicy((fn) =>
       withDocumentViewRead(getViewEditor() ?? editor, () =>
         baseRuntime.read((state) =>
           withActiveReadViewScope(
@@ -1596,13 +1866,9 @@ const createViewRuntime = <V extends Value>(
             () => fn(projectState(state))
           )
         )
-      ),
-    hasSurface: () => isShown(viewState),
-    mountedIn: viewState.mountedIn,
-    ownerRuntime: viewState.document ? undefined : baseRuntime,
-    policySource: viewState.policySource,
-    presentation: viewState.presentation,
-    registerSurface: (readOnly) => {
+      )
+    ),
+    registerSurface: valuePolicy((readOnly) => {
       const kind = readOnly ? 'readOnly' : 'writable';
 
       viewState.surfaces[kind] += 1;
@@ -1610,8 +1876,22 @@ const createViewRuntime = <V extends Value>(
       return () => {
         viewState.surfaces[kind] -= 1;
       };
-    },
-    setViewState: (key, value) => {
+    }),
+    runCommand: valuePolicy(
+      createCommandDispatch(() => {
+        assertViewWritable(viewState);
+
+        const viewEditor = getViewEditor();
+
+        if (!viewEditor) {
+          throw new Error('Editor view is not initialized.');
+        }
+
+        return viewEditor;
+      })
+    ),
+    schema: 'passthrough',
+    setViewState: valuePolicy((key, value) => {
       if (viewState.document) return false;
       if (key === 'readOnly') {
         const changed = viewState.readOnly !== value;
@@ -1623,19 +1903,10 @@ const createViewRuntime = <V extends Value>(
       const changed = viewState[key] !== value;
       viewState[key] = value;
       return changed;
-    },
-    runCommand: createCommandDispatch(() => {
-      assertViewWritable(viewState);
-
-      const viewEditor = getViewEditor();
-
-      if (!viewEditor) {
-        throw new Error('Editor view is not initialized.');
-      }
-
-      return viewEditor;
     }),
-    subscribe: (listener) => {
+    shouldMergeNodesRemovePrevNode: 'passthrough',
+    string: 'root-read',
+    subscribe: valuePolicy((listener) => {
       if (viewState.document) return () => {};
 
       return baseRuntime.subscribe((sourceChange) =>
@@ -1647,8 +1918,8 @@ const createViewRuntime = <V extends Value>(
           listener
         )
       );
-    },
-    subscribeCommit: (listener) => {
+    }),
+    subscribeCommit: valuePolicy((listener) => {
       if (viewState.document) return () => {};
 
       return baseRuntime.subscribeCommit((sourceChange) =>
@@ -1660,8 +1931,8 @@ const createViewRuntime = <V extends Value>(
           listener
         )
       );
-    },
-    subscribeFence: (listener) => {
+    }),
+    subscribeFence: valuePolicy((listener) => {
       if (viewState.document) return () => {};
 
       return baseRuntime.subscribeFence((sourceChange) =>
@@ -1673,10 +1944,9 @@ const createViewRuntime = <V extends Value>(
           listener
         )
       );
-    },
-    string: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.string(...args)),
-    update: (fn, updateOptions) => {
+    }),
+    unhangRange: 'root-read',
+    update: valuePolicy((fn, updateOptions) => {
       assertViewWritable(viewState);
 
       const confined = isProposeOnlyPresentation(viewState.presentation);
@@ -1757,10 +2027,21 @@ const createViewRuntime = <V extends Value>(
       };
 
       return actorMint ? withElementIdMint(actorMint, runInView) : runInView();
-    },
-    void: (...args) =>
-      withRootRead(editor, viewState, () => baseRuntime.void(...args)),
-  });
+    }),
+    void: 'root-read',
+  };
+
+  return Object.freeze(
+    applyViewGroupTable(
+      baseRuntime as unknown as Required<InternalEditorRuntime<V>>,
+      runtimeTable as unknown as Record<string, unknown>,
+      {
+        editor,
+        readScope: false,
+        viewState,
+      }
+    )
+  ) as unknown as InternalEditorRuntime<V>;
 };
 
 /** Create a root-scoped editor view from an existing editor. */
@@ -1965,16 +2246,35 @@ export const createEditorViewRuntime = <
         ),
     }
   );
-  // Compiled schema methods belong to the shared model, including layered
-  // descriptor accessors; only canWrap scopes reads to this view's root/projection.
-  const viewSchemaCanWrap: EditorStateSchemaApi<V>['canWrap'] = (
-    element,
-    wrapOptions
-  ) => viewRuntime.read((state) => state.schema.canWrap(element, wrapOptions));
+  // Shared schema methods delegate through sourceEditor.read.schema so layered
+  // descriptor overloads stay intact; document-reading schema methods run in viewRuntime.read.
+  const viewSchemaMethods = new Map<string, (...args: unknown[]) => unknown>();
 
   viewRead.schema = new Proxy(sourceEditor.read.schema, {
     get(target, key, receiver) {
-      if (key === 'canWrap') return viewSchemaCanWrap;
+      if (
+        typeof key === 'string' &&
+        Object.hasOwn(VIEW_SCHEMA_TABLE, key) &&
+        VIEW_SCHEMA_TABLE[key as keyof EditorStateSchemaApi] === 'view-read'
+      ) {
+        let method = viewSchemaMethods.get(key);
+
+        if (!method) {
+          method = (...args: unknown[]) =>
+            viewRuntime.read((state) =>
+              Reflect.apply(
+                Reflect.get(state.schema, key, state.schema) as (
+                  ...innerArgs: unknown[]
+                ) => unknown,
+                state.schema,
+                args
+              )
+            );
+          viewSchemaMethods.set(key, method);
+        }
+
+        return method;
+      }
 
       return Reflect.get(target, key, receiver);
     },
@@ -2021,23 +2321,23 @@ export const createEditorViewRuntime = <
   const createViewKey: EditorKeyApi = (target) =>
     viewRead((state) => state.key(target as never));
   const hasConfinement = isProposeOnlyPresentation(resolvedPresentation);
-  const installView: EditorView<V, TPlugins>['install'] = document
+  const installView: EditorView<V, TPlugins>['install'] = hasConfinement
     ? () => {
-        throw new Error('A document view cannot install plugins.');
+        throw new Error('A propose-only view cannot install plugins.');
       }
-    : hasConfinement
+    : document
       ? () => {
-          throw new Error('A propose-only view cannot install plugins.');
+          throw new Error('A document view cannot install plugins.');
         }
       : (plugin, innerOptions) =>
           extendEditor(getDefined(viewEditor), plugin, innerOptions);
-  const destroyView: EditorView<V, TPlugins>['destroy'] = document
+  const destroyView: EditorView<V, TPlugins>['destroy'] = hasConfinement
     ? () => {
-        throw new Error('A document view cannot destroy the editor.');
+        throw new Error('A propose-only view cannot destroy the editor.');
       }
-    : hasConfinement
+    : document
       ? () => {
-          throw new Error('A propose-only view cannot destroy the editor.');
+          throw new Error('A document view cannot destroy the editor.');
         }
       : sourceEditor.destroy;
   let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;
@@ -2403,11 +2703,11 @@ export const getPublicEditorRuntimeOwner = <
 >(
   editor: TEditor
 ): EditorRuntimeOwnerOf<TEditor> => {
-  if (isDocumentView(editor)) {
-    throw new Error('Cannot access the runtime owner of a document view.');
-  }
   if (isProposeOnlyView(editor)) {
     throw new Error('Cannot access the runtime owner of a propose-only view.');
+  }
+  if (isDocumentView(editor)) {
+    throw new Error('Cannot access the runtime owner of a document view.');
   }
 
   return getEditorRuntimeOwner(

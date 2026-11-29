@@ -99,7 +99,12 @@ import {
 import { profileCoreDuration } from './profiling';
 import { matchesPropertyScalarKind } from './property-kind';
 import { verdictOf } from './property-validity';
-import { evaluateSchemaCanWrap, getEditorDocumentValue } from './public-state';
+import {
+  evaluateSchemaCanWrap,
+  getActiveSchemaDefaultRoot,
+  getEditorDocumentValue,
+  withActiveSchemaReadScope,
+} from './public-state';
 import { getValueRecords } from './record-store';
 import { assertValidElementId, isValidElementId } from './reserved-element-id';
 import {
@@ -1336,8 +1341,21 @@ export const createEditorSchema = <V extends Value = Value>(
   getEditor: () => Editor<V>,
   getRegistry: () => PluginRegistry<any> = () => getPluginRegistry(getEditor()),
   getDocument: () => EditorDocumentValue<V> = () =>
-    getEditorDocumentValue(getEditor())
+    getEditorDocumentValue(getEditor()),
+  detached = false
 ): InternalEditorSchemaApi<V> => {
+  const withSchemaDocumentScope = <T>(
+    root: RootKey | undefined,
+    read: (effectiveRoot: RootKey) => T
+  ): T => {
+    if (detached) return read(root ?? 'main');
+
+    const editor = getEditor();
+
+    return withActiveSchemaReadScope(editor, () =>
+      read(root ?? getActiveSchemaDefaultRoot(editor))
+    );
+  };
   const getDeclarativeSchema = () => {
     const registry = getRegistry().schemaContributions;
 
@@ -2535,12 +2553,14 @@ export const createEditorSchema = <V extends Value = Value>(
 
   const canPlace: EditorStateSchemaApi<V>['canPlace'] = (
     nodes,
-    { at, replace, root = 'main' }
+    { at, replace, root }
   ) =>
-    canPlaceAtPath(at, nodes, {
-      removing: replace ? at.slice(-1) : [],
-      root,
-    });
+    withSchemaDocumentScope(root, (effectiveRoot) =>
+      canPlaceAtPath(at, nodes, {
+        removing: replace ? at.slice(-1) : [],
+        root: effectiveRoot,
+      })
+    );
 
   const createDeclarativeAndFill = (
     schema: CompiledEditorSchema,
@@ -2861,13 +2881,18 @@ export const createEditorSchema = <V extends Value = Value>(
 
   const createDefaultChild: EditorStateSchemaApi<V>['createDefaultChild'] = ({
     at,
-    root = 'main',
-  }) => buildDefaultSlot(resolveDefaultSlot(at, root));
+    root,
+  }) =>
+    withSchemaDocumentScope(root, (effectiveRoot) =>
+      buildDefaultSlot(resolveDefaultSlot(at, effectiveRoot))
+    );
 
   const tryCreateDefaultChild: InternalEditorSchemaApi<V>['tryCreateDefaultChild'] =
-    ({ at, root = 'main' }) =>
-      refuseMissingProperty(() =>
-        buildDefaultSlot(resolveDefaultSlot(at, root))
+    ({ at, root }) =>
+      withSchemaDocumentScope(root, (effectiveRoot) =>
+        refuseMissingProperty(() =>
+          buildDefaultSlot(resolveDefaultSlot(at, effectiveRoot))
+        )
       );
 
   const placeDerivedElement: InternalEditorSchemaApi['placeElementAt'] = (
@@ -6475,7 +6500,11 @@ export const createEditorSchema = <V extends Value = Value>(
     assertFragment,
     create,
     copy: (node, options) =>
-      copyNodeAt(node, options.at, options.root ?? 'main') as typeof node,
+      withSchemaDocumentScope(
+        options.root,
+        (effectiveRoot) =>
+          copyNodeAt(node, options.at, effectiveRoot) as typeof node
+      ),
     createAt,
     createDefaultChild,
     emptyTextDrops,
@@ -6582,7 +6611,8 @@ export const createDetachedEditorSchema = <V extends Value = Value>(
       throw new Error(
         'Detached editor schema requires an explicit document for document-relative operations.'
       );
-    }
+    },
+    true
   );
 };
 
