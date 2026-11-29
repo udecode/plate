@@ -15,7 +15,7 @@ import {
 } from '../../../core';
 import {
   getEditorCommitSnapshot,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   isDocumentView,
   readShownPreview,
 } from '../../../facade';
@@ -212,10 +212,10 @@ const laneOf = (editor: Editor): ListIndexLane =>
   readShownPreview(editor) ?? 'stored';
 
 const getLaneRoots = (editor: Editor): Map<RootKey, RootIndex> | undefined =>
-  indexes.get(getEditorRuntimeOwner(editor))?.get(laneOf(editor));
+  indexes.get(getInternalEditorRuntimeOwner(editor))?.get(laneOf(editor));
 
 const ensureLaneRoots = (editor: Editor): Map<RootKey, RootIndex> => {
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
   const lane = laneOf(editor);
   let byLane = indexes.get(owner);
 

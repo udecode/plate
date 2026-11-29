@@ -2,7 +2,7 @@ import React from 'react';
 
 import {
   getCarriedCaretEditor,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   getViewPresentation,
   markRootViewInteraction,
   readCaretViewIn,
@@ -134,7 +134,7 @@ export const useAreaScope = (around: PlateScope): PlateScope => {
           around.subscribe(listener),
           model
             ? subscribeShownViewUse(
-                getEditorRuntimeOwner(model.editor),
+                getInternalEditorRuntimeOwner(model.editor),
                 listener
               )
             : stopNothing,
@@ -194,12 +194,12 @@ const createCaretScope = (
     getSnapshot,
     server: readServerFacts(first),
     subscribe: (listener) =>
-      subscribeCaretTarget(getEditorRuntimeOwner(view), listener),
+      subscribeCaretTarget(getInternalEditorRuntimeOwner(view), listener),
   };
 };
 
 const createCaretSlotScope = (own: PlateTarget) => {
-  const owner = getEditorRuntimeOwner(own.editor);
+  const owner = getInternalEditorRuntimeOwner(own.editor);
   return {
     getServerSnapshot: () => own,
     getSnapshot: () => {
@@ -244,7 +244,7 @@ export const createPlateController = () => {
 
     for (const [entry, isPrimary] of primaryOf) {
       const usedAt = readShownViewUse(
-        getEditorRuntimeOwner(entry.rootView),
+        getInternalEditorRuntimeOwner(entry.rootView),
         getViewPresentation(entry.rootView)
       );
       if (usedAt === null) continue;
@@ -263,7 +263,7 @@ export const createPlateController = () => {
     join(entry: PlateRootOutside, isPrimary: boolean) {
       primaryOf.set(entry, isPrimary);
       const stop = subscribeShownViewUse(
-        getEditorRuntimeOwner(entry.rootView),
+        getInternalEditorRuntimeOwner(entry.rootView),
         notify
       );
       notify();

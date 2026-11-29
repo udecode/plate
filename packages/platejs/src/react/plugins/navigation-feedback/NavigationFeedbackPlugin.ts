@@ -1,8 +1,9 @@
 import React from 'react';
 
 import {
+  type EditorRuntimeCarrier,
   ElementApi,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   type NodeKey,
 } from '../../../facade';
 import { DOMPlugin } from '../../../lib/plugins/dom/DOMPlugin';
@@ -28,8 +29,8 @@ type MountedFeedback = {
 };
 
 const feedbackByRoot = new WeakMap<HTMLElement, MountedFeedback>();
-const isModelEditor = (editor: Parameters<typeof getEditorRuntimeOwner>[0]) =>
-  getEditorRuntimeOwner(editor) === editor;
+const isModelEditor = (editor: EditorRuntimeCarrier) =>
+  getInternalEditorRuntimeOwner(editor) === editor;
 const emptySnapshot = () => null;
 
 const publish = (state: MountedFeedback, target: FeedbackTarget | null) => {

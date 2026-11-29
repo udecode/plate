@@ -14,7 +14,7 @@ import {
   RangeApi,
   TextApi,
   MAIN_ROOT_KEY,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   getReaderRange,
   withDocumentViewRead,
 } from '../../facade';
@@ -642,8 +642,8 @@ const isSameRenderedDocument = (
   // so only an unchanged document and root keep a document reader.
   prev.documentNodes === next.documentNodes && prev.rootNodes === next.rootNodes
     ? prev.editor === next.editor
-    : getEditorRuntimeOwner(prev.editor) ===
-        getEditorRuntimeOwner(next.editor) &&
+    : getInternalEditorRuntimeOwner(prev.editor) ===
+        getInternalEditorRuntimeOwner(next.editor) &&
       !next.block.readsDocument &&
       countUnchangedBlocks(prev.rootNodes, next.rootNodes) > next.path[0];
 

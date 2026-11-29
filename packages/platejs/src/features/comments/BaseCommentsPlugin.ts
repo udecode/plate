@@ -27,7 +27,7 @@ import {
   type AnchorValue,
   type EditorUpdateTransaction,
   getAnchorRuntimeId,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   getViewPresentation,
   isDocumentView,
   isProposeOnlyView,
@@ -182,7 +182,7 @@ const commentCreationHistoryEffect =
     history: {
       replay: (editor, transition) => {
         const replay = COMMENT_CREATION_HISTORY_REPLAYERS.get(
-          getEditorRuntimeOwner(editor)
+          getInternalEditorRuntimeOwner(editor)
         );
 
         return replay
@@ -637,7 +637,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     activeIds: EMPTY_IDS,
   }),
 }).extend(({ editor, store }) => {
-  const runtimeOwner = getEditorRuntimeOwner(editor);
+  const runtimeOwner = getInternalEditorRuntimeOwner(editor);
   const threads = new Map<string, CommentThread>();
   const anchors = new Map<string, Anchor<Range>>();
   // Live anchors saved while their thread is not loaded here; they paint nothing.

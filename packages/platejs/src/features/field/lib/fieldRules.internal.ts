@@ -1,7 +1,7 @@
 import {
   getActiveEditorTransaction,
   getActiveEditorUpdateId,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   getMutationVersion,
   getSnapshotVersion,
   readShownDocument,
@@ -894,7 +894,7 @@ export const sharedFieldLinks = (editor: RuntimeAnyEditor) => {
   if (shown) return linksOf(shown);
 
   const active = getActiveEditorTransaction(editor);
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
 
   if (active) return linksOf(active, getMutationVersion(owner));
   if (getActiveEditorUpdateId(editor)) return fieldLinks();
@@ -938,7 +938,7 @@ export const sharedFieldNames = (
   fields: () => readonly FieldElement[]
 ) => {
   const shown = readShownDocument(editor);
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
   const key = shown ?? owner;
   const version = shown ? undefined : getSnapshotVersion(owner);
   const kept = nameIndexes.get(key);
@@ -953,7 +953,7 @@ export const sharedFieldNames = (
 };
 
 export const holdsFieldNames = (editor: RuntimeAnyEditor) => {
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
 
   return nameIndexes.get(owner)?.version === getSnapshotVersion(owner);
 };
@@ -963,7 +963,7 @@ export const carryFieldNames = (
   from: number,
   to: number
 ) => {
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
   const kept = nameIndexes.get(owner);
 
   if (kept?.version === from) {
@@ -972,7 +972,7 @@ export const carryFieldNames = (
 };
 
 export const dropFieldNames = (editor: RuntimeAnyEditor, from: number) => {
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
 
   if (nameIndexes.get(owner)?.version === from) nameIndexes.delete(owner);
 };

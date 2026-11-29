@@ -337,6 +337,10 @@ export type {
 } from './core/selector-dependencies';
 export { PluginPublicationError } from './core/plugin';
 
+export type {
+  EditorRuntimeCarrier,
+  EditorRuntimeOwnerOf,
+} from './core/editor-runtime';
 export { getPublicEditorRuntimeOwner as getEditorRuntimeOwner } from './editor-runtime-view';
 
 export type * from './interfaces/decoration';

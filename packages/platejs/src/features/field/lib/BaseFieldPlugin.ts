@@ -21,7 +21,7 @@ import {
   type ElementPropertyWrite,
   getActiveEditorUpdateId,
   getActiveEditorUpdateTags,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   getMutationVersion,
   getSnapshotVersion,
   isAuthoredFormatOnlyPropertyWrite,
@@ -585,7 +585,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
       return { held, listed };
     };
-    const owner = getEditorRuntimeOwner(editor);
+    const owner = getInternalEditorRuntimeOwner(editor);
     let countAtCommit: number | null = null;
     let afterValueWrite: {
       count: number;

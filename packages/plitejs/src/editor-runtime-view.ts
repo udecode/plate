@@ -39,6 +39,8 @@ import {
   createEditorUpdateApi,
 } from './core/editor-lifecycle-api';
 import {
+  type EditorRuntimeCarrier,
+  type EditorRuntimeOwnerOf,
   getEditorRuntime,
   getEditorRuntimeOwner,
   hasEditorRuntime,
@@ -2491,14 +2493,18 @@ export const getCarriedCaretEditor = <TView extends Editor>(view: TView) =>
     toPublicRoot(getBaseCallRoot(getEditorRuntimeOwner(view)))
   ) as TView | undefined;
 
-export const getPublicEditorRuntimeOwner = (
-  editor: Parameters<typeof getEditorRuntimeOwner>[0]
-): Editor => {
+export const getPublicEditorRuntimeOwner = <
+  TEditor extends EditorRuntimeCarrier,
+>(
+  editor: TEditor
+): EditorRuntimeOwnerOf<TEditor> => {
   if (isProposeOnlyView(editor)) {
     throw new Error('Cannot access the runtime owner of a propose-only view.');
   }
 
-  return getEditorRuntimeOwner(editor);
+  return getEditorRuntimeOwner(
+    editor
+  ) as unknown as EditorRuntimeOwnerOf<TEditor>;
 };
 
 export const buildPluginRootTransaction = (

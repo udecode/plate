@@ -4,7 +4,7 @@ import {
   ElementApi,
   getActiveEditorUpdateId,
   getEditorCommitValue,
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   getRecordSetVersion,
   getSnapshotVersion,
   getValueRecords,
@@ -117,7 +117,7 @@ const emptyPlaces = (schema: InkState['schema']): InkPlaces => ({
 });
 
 const placesOf = (read: InkPlaceRead): InkPlaces => {
-  const owner = getEditorRuntimeOwner(read.editor);
+  const owner = getInternalEditorRuntimeOwner(read.editor);
   const version = getSnapshotVersion(owner);
   const identity = read.state.schema.identity();
   const document =
@@ -241,7 +241,7 @@ export const advanceInkPlaces = (
   editor: RuntimeAnyEditor,
   commit: EditorCommit
 ) => {
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
   const kept = committed.get(owner);
 
   if (!kept || commit.version <= kept.version) return;

@@ -348,6 +348,7 @@ import {
   projectEditorGetSlice,
 } from './editor-read-execution';
 import {
+  type EditorRuntimeCarrier,
   getEditorRuntime,
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
@@ -5796,11 +5797,10 @@ export const getLiveText = (editor: Editor, path: Path): Text | null => {
     : null;
 };
 
-// Typed by the runtime owner alone: relating a schema-typed editor to
+// Typed by the runtime carrier alone: relating a schema-typed editor to
 // `AnyEditor` depends on TypeScript's variance measurement order.
-export const getLiveSelection = (
-  editor: Parameters<typeof getEditorRuntimeOwner>[0]
-): Selection => getCurrentSelection(getEditorRuntimeOwner(editor));
+export const getLiveSelection = (editor: EditorRuntimeCarrier): Selection =>
+  getCurrentSelection(getEditorRuntimeOwner(editor));
 
 export const getNodeKey = <V extends Value>(
   editor: Editor<V>,

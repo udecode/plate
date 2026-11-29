@@ -369,7 +369,7 @@ export function useAIChat({
   ) => void;
 }) {
   const mountedEditor = useEditor();
-  const editor = getEditorRuntimeOwner(mountedEditor) as Editor;
+  const editor = getEditorRuntimeOwner(mountedEditor);
 
   const readOnly = useEditorSelector(
     mountedEditor,

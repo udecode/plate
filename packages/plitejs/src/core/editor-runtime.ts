@@ -251,11 +251,18 @@ export const getEditorRuntime = <V extends Value = Value>(
   return runtime as unknown as InternalEditorRuntime<V>;
 };
 
+/** Minimal structural shape shared by editor runtimes and views. */
 export type EditorRuntimeCarrier = Readonly<{
   id: string;
   read: object;
   update: object;
 }>;
+
+/** Owner editor type produced by stripping view-only members from an editor or view. */
+export type EditorRuntimeOwnerOf<TEditor extends EditorRuntimeCarrier> = Omit<
+  TEditor,
+  'blur' | 'focus' | 'root'
+>;
 
 export const getEditorRuntimeOwner = (editor: EditorRuntimeCarrier): Editor =>
   EDITOR_RUNTIME_OWNER.get(editor as Editor) ?? (editor as Editor);

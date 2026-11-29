@@ -1,5 +1,5 @@
 import {
-  getEditorRuntimeOwner,
+  getInternalEditorRuntimeOwner,
   getInstalledPlugin,
   getViewAuthor,
   isAuthorId,
@@ -44,7 +44,7 @@ export const readEditorAuthor = (editor: RuntimeAnyEditor): string => {
 
   if (viewAuthor !== undefined) return viewAuthor;
 
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = getInternalEditorRuntimeOwner(editor);
   const userId = editorUsers.get(owner);
 
   if (userId === undefined) {

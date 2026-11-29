@@ -2,7 +2,7 @@ import type {
   DecorationAttributes,
   Editor as RuntimeEditor,
 } from '../../facade';
-import { getEditorRuntimeOwner } from '../../facade';
+import { getInternalEditorRuntimeOwner } from '../../facade';
 import type { AnyBasePlugin, EditorShortcut } from '../../lib';
 import type { ResolvedInputRulesMeta } from '../../lib/plugins/input-rules/types';
 import type { CompiledPlateShortcut } from './compilePlateShortcuts';
@@ -97,7 +97,7 @@ export const isInnerWrapNodeChildren = (wrapper: unknown) =>
   typeof wrapper === 'function' && INNER_WRAP_NODE_CHILDREN.has(wrapper);
 
 export const getPlateRuntimeOwner = (editor: object): RuntimeEditor =>
-  getEditorRuntimeOwner(editor as RuntimeEditor);
+  getInternalEditorRuntimeOwner(editor as RuntimeEditor);
 
 export const clearPlateRuntimeCandidate = (editor: object) => {
   CANDIDATE_PLATE_RUNTIMES.delete(getPlateRuntimeOwner(editor));

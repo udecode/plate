@@ -11,7 +11,10 @@ import { getDefined } from '../internal/get-defined';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import type { ProjectionLane } from '../utils/node-keys';
 import { type NodeList, rootNodesOf } from './change/document-index';
-import { getEditorRuntimeOwner } from './editor-runtime';
+import {
+  type EditorRuntimeCarrier,
+  getEditorRuntimeOwner,
+} from './editor-runtime';
 import { NO_ROOT_OWNERS, type OwnerPlace } from './identity-owner';
 import { getCompiledEditorSchema } from './plugin-registry';
 import {
@@ -150,7 +153,7 @@ const rootListOf = (
 
 /** @internal */
 export const readRootEntries = (
-  editor: Parameters<typeof getEditorRuntimeOwner>[0]
+  editor: EditorRuntimeCarrier
 ): readonly EditorRootEntry[] => {
   const owner = getEditorRuntimeOwner(editor);
   const roots = getEditorDocumentRoots(owner);

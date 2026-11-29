@@ -1,12 +1,9 @@
 import {
+  type EditorRuntimeCarrier,
   getEditorRuntime,
   getEditorRuntimeOwner,
   hasEditorRuntime,
 } from './editor-runtime';
-
-// The guard needs only the runtime owner, so it takes any editor or view
-// without relating editor generics.
-type EditorRuntimeCarrier = Parameters<typeof getEditorRuntimeOwner>[0];
 
 const DOCUMENT_VIEWS = new WeakSet<EditorRuntimeCarrier>();
 const DOCUMENT_VIEW_RUNTIMES = new WeakSet<object>();
