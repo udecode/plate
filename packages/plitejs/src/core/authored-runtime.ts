@@ -213,6 +213,14 @@ type AuthoredRuntime = {
     range: Range,
     mode?: 'accepted' | 'proposed'
   ) => Range | null;
+  /** A preview location of `root` as stored coordinates, or null when unstored. Throws when out of bounds in the preview. */
+  mapFromView: <T extends AuthoredLocation>(
+    view: Editor,
+    root: string,
+    value: T,
+    association: 'backward' | 'forward' | 'inward' | 'outward',
+    deletion?: 'drop' | 'nearest'
+  ) => T | null;
   /** A stored location of `root` as `view` reads it, or null when it reads none of it. */
   mapToView: <T extends AuthoredLocation>(
     view: Editor,
@@ -258,6 +266,20 @@ export const withStoredAuthoredRead = <T>(view: Editor, read: () => T): T => {
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
 
   return installed ? installed.readStored(view, read) : read();
+};
+
+export const mapFromAuthoredView = <T extends AuthoredLocation>(
+  view: Editor,
+  root: string,
+  value: T,
+  association: 'backward' | 'forward' | 'inward' | 'outward',
+  deletion?: 'drop' | 'nearest'
+): T | null => {
+  const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+  return installed
+    ? installed.mapFromView(view, root, value, association, deletion)
+    : value;
 };
 
 export const mapToAuthoredView = <T extends AuthoredLocation>(

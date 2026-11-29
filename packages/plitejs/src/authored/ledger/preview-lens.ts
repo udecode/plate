@@ -59,6 +59,19 @@ export type PreviewLens = Readonly<{
    */
   liftRange: (range: Range, root: string) => Range | null;
   locations: (root: string) => AuthoredLocationMap;
+  storedLocations: (root: string) => Readonly<{
+    path: (path: Path, assoc: -1 | 1) => Path | null;
+    point: (
+      point: Point,
+      assoc: -1 | 1,
+      deletion?: 'drop' | 'nearest'
+    ) => Point | null;
+    range: (
+      range: Range,
+      association: 'backward' | 'forward' | 'inward' | 'outward',
+      deletion?: 'drop' | 'nearest'
+    ) => Range | null;
+  }>;
   toView: (selection: Selection, root: string, leans?: boolean) => Selection;
 }>;
 
@@ -528,15 +541,104 @@ export const createPreviewLens = ({
     locations: (root) => {
       const { toPreview } = waysOf(root);
       const index = storedIndex(root);
+      const shown = shownIndex(root);
 
       return {
-        path: (path) => (rawNodeAt(index, path) ? toPreview.path(path) : null),
+        path: (path) => {
+          if (path.length === 0) return [];
+          if (rawNodeAt(index, path)) return toPreview.path(path);
+          try {
+            const pos = index.childPosition(
+              path.slice(0, -1),
+              getDefined(path.at(-1))
+            );
+            const mapped = map.toProjected(root, pos, 'forward');
+            const boundary =
+              mapped === null ? null : shown.childBoundaryAt(mapped);
+
+            return boundary ? [...boundary.parentPath, boundary.index] : null;
+          } catch {
+            return null;
+          }
+        },
         point: (point, assoc) =>
           holds(index, point) ? toPreview.point(point, assoc) : null,
         range: (range) =>
           holds(index, range.anchor) && holds(index, range.focus)
             ? toPreview.range(range)
             : null,
+      };
+    },
+    storedLocations: (root) => {
+      const { toStored } = waysOf(root);
+      const index = shownIndex(root);
+      const stored = storedIndex(root);
+
+      return {
+        path: (path, assoc) => {
+          if (path.length === 0) return [];
+          if (rawNodeAt(index, path)) return toStored.path(path);
+
+          const pos = index.childPosition(
+            path.slice(0, -1),
+            getDefined(path.at(-1))
+          );
+          const mapped = map.toStored(root, pos, assoc);
+          const boundary =
+            mapped === null ? null : stored.childBoundaryAt(mapped);
+
+          return boundary ? [...boundary.parentPath, boundary.index] : null;
+        },
+        point: (point, assoc, deletion) => {
+          index.positionAt(point);
+          if (
+            deletion === 'drop' &&
+            point.path.length > 1 &&
+            toStored.path(point.path.slice(0, -1)) === null
+          ) {
+            return null;
+          }
+
+          return toStored.point(point, assoc);
+        },
+        range: (range, association, deletion) => {
+          index.positionAt(range.anchor);
+          index.positionAt(range.focus);
+
+          if (RangeApi.isCollapsed(range)) {
+            if (
+              deletion === 'drop' &&
+              range.anchor.path.length > 1 &&
+              toStored.path(range.anchor.path.slice(0, -1)) === null
+            ) {
+              return null;
+            }
+
+            const mapped = toStored.point(
+              range.anchor,
+              association === 'backward' ? -1 : 1
+            );
+
+            return mapped ? { anchor: mapped, focus: mapped } : null;
+          }
+
+          const backward = RangeApi.isBackward(range);
+          const [anchorAssoc, focusAssoc] = getRangeEndpointAssociations(
+            backward ? 'backward' : 'forward',
+            association
+          );
+          const anchor = toStored.point(range.anchor, anchorAssoc);
+          const focus = toStored.point(range.focus, focusAssoc);
+
+          if (!anchor || !focus) return null;
+
+          const from = backward ? focus : anchor;
+          const to = backward ? anchor : focus;
+
+          if (PointApi.compare(from, to) >= 0) return null;
+
+          return { anchor, focus };
+        },
       };
     },
     toView,

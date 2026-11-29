@@ -2583,6 +2583,46 @@ export const createAuthoredPlugin = (
 
           return ledger.lens(storedValue(view), mode).liftRange(range, root);
         },
+        mapFromView: (view, root, value, association, deletion) => {
+          const preview = previewModeOf(view);
+
+          if (!preview) return value;
+
+          const map = ledger
+            .lens(storedValue(owner), preview)
+            .storedLocations(root);
+          const preservePointRoot = (mapped: Point, original: Point): Point =>
+            original.root === undefined
+              ? { offset: mapped.offset, path: [...mapped.path] }
+              : {
+                  offset: mapped.offset,
+                  path: [...mapped.path],
+                  root: original.root,
+                };
+          const pointAssoc: -1 | 1 = association === 'backward' ? -1 : 1;
+
+          if (PathApi.isPath(value)) {
+            return map.path(value, pointAssoc) as typeof value | null;
+          }
+          if (PointApi.isPoint(value)) {
+            const mapped = map.point(value, pointAssoc, deletion);
+
+            return (mapped ? preservePointRoot(mapped, value) : null) as
+              | typeof value
+              | null;
+          }
+
+          const mapped = map.range(value, association, deletion);
+
+          return (
+            mapped
+              ? {
+                  anchor: preservePointRoot(mapped.anchor, value.anchor),
+                  focus: preservePointRoot(mapped.focus, value.focus),
+                }
+              : null
+          ) as typeof value | null;
+        },
         mapToView: (view, root, value) => {
           const preview = previewModeOf(view);
 

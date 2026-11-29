@@ -52,13 +52,19 @@ import {
   RECOVERY_ROOT,
   subscribeAnchorState,
 } from './anchor-state';
-import { mapToAuthoredView } from './authored-runtime';
+import {
+  mapFromAuthoredView,
+  mapToAuthoredView,
+  withStoredAuthoredRead,
+} from './authored-runtime';
 import {
   DocumentChange,
+  getAuthoritativeV4Steps,
   getInternalDocumentRootChange,
   getV4Steps,
   isLoweredV4DocumentChange,
   mapDocumentRangeReplacement,
+  valueRootIndex,
 } from './change/document-change';
 import { DocumentIndex, nodeAtPath } from './change/document-index';
 import { jsonEqual } from './change/json';
@@ -105,14 +111,14 @@ export type AnchorAssociation = 'backward' | 'forward';
 export type RangeAnchorAssociation = AnchorAssociation | 'inward' | 'outward';
 export type AnchorDeletionPolicy = 'drop' | 'nearest';
 
-/** Canonical stored token positions for mapping an effect's range across history edits. */
+/** Stored range snapshot paired with its document value for exact history effect rebasing. */
 export type HistoryRangeAnchor = Readonly<{
-  anchor: number;
-  anchorSide: -1 | 1;
-  focus: number;
-  focusSide: -1 | 1;
-  includeRoot?: boolean;
+  association: RangeAnchorAssociation;
+  deletion: AnchorDeletionPolicy;
+  range: Range;
   root?: NamedRootKey;
+  value: JsonEditorValue;
+  voidTypes?: readonly string[];
 }>;
 
 const anchorOwnerOf = (editor: Editor): object =>
@@ -149,7 +155,7 @@ const readStoredAnchorValue = (editor: Editor): JsonEditorValue => {
         ));
 };
 
-/** Capture canonical stored token positions for an existing range anchor. */
+/** Capture a stored range and its document snapshot for an existing range anchor. */
 export const captureHistoryAnchor = (
   editor: Editor,
   anchor: Anchor<Range>
@@ -166,29 +172,24 @@ export const captureHistoryAnchor = (
 
   if (!hasRoot(sourceValue, root)) return null;
 
-  const document = getAnchorRootIndex(
-    runtimeEditor,
-    sourceValue as EditorDocumentValue,
-    root
-  );
-  const [anchorSide, focusSide] = getRangeEndpointAssociations(
-    RangeApi.isBackward(range) ? 'backward' : 'forward',
-    anchor.association
-  );
-  const includeRoot =
-    range.anchor.root !== undefined || range.focus.root !== undefined;
+  const schema = getEditorSchema(runtimeEditor);
+  const voidTypes = schema
+    .getVocabulary()
+    .elementTypes.filter((type) =>
+      schema.isVoid({ children: [{ text: '' }], type })
+    );
 
   return Object.freeze({
-    anchor: document.positionAt(range.anchor),
-    anchorSide,
-    focus: document.positionAt(range.focus),
-    focusSide,
-    ...(includeRoot ? { includeRoot: true } : {}),
+    association: anchor.association,
+    deletion: anchor.deletion,
+    range: cloneAnchorValue(range) as Range,
     ...(anchor.root ? { root: anchor.root } : {}),
+    value: sourceValue,
+    ...(voidTypes.length > 0 ? { voidTypes: Object.freeze(voidTypes) } : {}),
   });
 };
 
-/** Map saved canonical history anchor positions through a committed change. */
+/** Map a saved history range anchor through a committed change against its tracked snapshot. */
 export const mapHistoryAnchor = (
   saved: HistoryRangeAnchor,
   change: DocumentChange
@@ -196,25 +197,200 @@ export const mapHistoryAnchor = (
   const root = saved.root ?? 'main';
 
   if (root !== 'main' && change.deleteRoots.has(root)) return null;
-  if (!getInternalDocumentRootChange(change, root)) return saved;
+  if (change.empty) return saved;
+
+  let nextValue: JsonEditorValue;
+
+  try {
+    nextValue = change.apply(saved.value);
+  } catch {
+    return null;
+  }
+
+  if (!hasRoot(nextValue, root)) return null;
+  if (!getInternalDocumentRootChange(change, root)) {
+    return Object.freeze({
+      ...saved,
+      value: nextValue,
+    });
+  }
+
+  const beforeDocument = valueRootIndex(saved.value, root);
+  const afterDocument = valueRootIndex(nextValue, root);
+  const wasCollapsed = PointApi.equals(saved.range.anchor, saved.range.focus);
+  const beforeAnchorPos = beforeDocument.positionAt(saved.range.anchor);
+  const beforeFocusPos = beforeDocument.positionAt(saved.range.focus);
+  const [anchorSide, focusSide] = getRangeEndpointAssociations(
+    wasCollapsed
+      ? 'collapsed'
+      : beforeAnchorPos <= beforeFocusPos
+        ? 'forward'
+        : 'backward',
+    saved.association
+  );
+  const associations = [anchorSide, focusSide] as const;
+  const endpoints = [saved.range.anchor, saved.range.focus] as const;
+  const includeRoots = [
+    saved.range.anchor.root !== undefined,
+    saved.range.focus.root !== undefined,
+  ] as const;
+
+  const v4Steps = getAuthoritativeV4Steps(change);
+  let v4Mapped: ReadonlyArray<Point | null> | null = null;
+  let v4RangeDeleted = false;
+  let v4AllResolved = false;
+
+  if (v4Steps && v4Steps.length > 0) {
+    const located: V4StreamPoint[] = [];
+
+    for (const pt of endpoints) {
+      const hit = locateV4StreamPointInIndex(beforeDocument, root, pt);
+
+      if (!hit) break;
+      located.push(hit);
+    }
+
+    if (located.length === 2) {
+      const result = mapV4StreamPoints(
+        v4Steps,
+        located,
+        associations.map((assoc) => ({
+          deletion: saved.deletion,
+          insertAssociation: assoc,
+          splitAssociation: assoc,
+        })),
+        saved.value
+      );
+
+      v4RangeDeleted = result.rangeDeleted;
+      v4Mapped = result.points.map((mappedPoint, index) => {
+        if (!mappedPoint) return null;
+
+        const resolved = resolveV4StreamPoint(
+          nextValue,
+          root,
+          mappedPoint,
+          mappedPoint.id === located[index].id
+            ? endpoints[index].path.slice(0, -1)
+            : undefined
+        );
+
+        return resolved
+          ? withPublicPointRoot(resolved, root, includeRoots[index])
+          : null;
+      });
+      v4AllResolved = v4Mapped.every((entry) => entry !== null);
+    }
+  }
+
+  const replacement =
+    saved.deletion === 'nearest' &&
+    !wasCollapsed &&
+    (!v4AllResolved || v4RangeDeleted)
+      ? mapDocumentRangeReplacement(
+          change,
+          root,
+          beforeAnchorPos,
+          beforeFocusPos,
+          associations
+        )
+      : null;
 
   const rootOption = saved.root ? { root: saved.root } : {};
-  const anchor = change.mapPosition(saved.anchor, {
-    ...rootOption,
-    association: saved.anchorSide === -1 ? 'backward' : 'forward',
-  });
-  const focus = change.mapPosition(saved.focus, {
-    ...rootOption,
-    association: saved.focusSide === -1 ? 'backward' : 'forward',
+  const mappedPoints = endpoints.map((pt, index) => {
+    if (replacement) {
+      const resolved = afterDocument.pointAt(
+        replacement[index],
+        associations[index]
+      );
+
+      return resolved
+        ? withPublicPointRoot(resolved, root, includeRoots[index])
+        : null;
+    }
+    if (v4Mapped) {
+      const mapped = v4Mapped[index];
+
+      if (mapped !== null) return mapped;
+      if (saved.deletion === 'drop') return null;
+    }
+
+    const mappedPos = mapAnchorPosition(
+      change,
+      index === 0 ? beforeAnchorPos : beforeFocusPos,
+      associations[index],
+      saved.deletion,
+      rootOption.root
+    );
+
+    if (mappedPos == null) return null;
+
+    const resolved = afterDocument.pointAt(mappedPos, associations[index]);
+
+    return resolved
+      ? withPublicPointRoot(resolved, root, includeRoots[index])
+      : null;
   });
 
-  if (anchor == null || focus == null) return null;
-  if (anchor === saved.anchor && focus === saved.focus) return saved;
+  const mappedAnchor = mappedPoints[0];
+  const mappedFocus = mappedPoints[1];
+
+  if (!mappedAnchor || !mappedFocus) return null;
+
+  let nextRange: Range = { anchor: mappedAnchor, focus: mappedFocus };
+
+  if (!wasCollapsed && !replacement) {
+    const afterAnchorPos = afterDocument.positionAt(mappedAnchor);
+    const afterFocusPos = afterDocument.positionAt(mappedFocus);
+    const sourceMin = Math.min(beforeAnchorPos, beforeFocusPos);
+    const sourceMax = Math.max(beforeAnchorPos, beforeFocusPos);
+    const afterMin = Math.min(afterAnchorPos, afterFocusPos);
+    const afterMax = Math.max(afterAnchorPos, afterFocusPos);
+    const crossed =
+      afterAnchorPos === afterFocusPos ||
+      (beforeAnchorPos < beforeFocusPos && afterAnchorPos > afterFocusPos) ||
+      (beforeAnchorPos > beforeFocusPos && afterAnchorPos < afterFocusPos);
+    const voidTypes = saved.voidTypes?.length ? new Set(saved.voidTypes) : null;
+    const contentSchema = {
+      isVoid: (node: unknown) => {
+        if (
+          voidTypes === null ||
+          typeof node !== 'object' ||
+          node === null ||
+          !('children' in node)
+        ) {
+          return false;
+        }
+        const { type } = node as { type?: unknown };
+
+        return typeof type === 'string' && voidTypes.has(type);
+      },
+    };
+    const deleted =
+      v4RangeDeleted ||
+      crossed ||
+      (!v4AllResolved &&
+        changeCoversSourceRange(change, root, sourceMin, sourceMax)) ||
+      (coversContent(beforeDocument, sourceMin, sourceMax, contentSchema) &&
+        !coversContent(afterDocument, afterMin, afterMax, contentSchema));
+
+    if (deleted) {
+      if (saved.deletion === 'drop') return null;
+
+      const startPoint =
+        beforeAnchorPos <= beforeFocusPos ? mappedAnchor : mappedFocus;
+
+      nextRange = {
+        anchor: withPublicPointRoot(startPoint, root, includeRoots[0]),
+        focus: withPublicPointRoot(startPoint, root, includeRoots[1]),
+      };
+    }
+  }
 
   return Object.freeze({
     ...saved,
-    anchor,
-    focus,
+    range: nextRange,
+    value: nextValue,
   });
 };
 
@@ -245,28 +421,27 @@ export const restoreHistoryAnchor = (
     sourceValue as EditorDocumentValue,
     root
   );
-  const anchorPoint = document.pointAt(saved.anchor, saved.anchorSide);
-  const focusPoint = document.pointAt(saved.focus, saved.focusSide);
 
-  if (!anchorPoint || !focusPoint) return null;
+  try {
+    document.positionAt(saved.range.anchor);
+    document.positionAt(saved.range.focus);
+  } catch {
+    return null;
+  }
 
-  const includeRoot = Boolean(saved.includeRoot);
-  const range: Range = {
-    anchor: withPublicPointRoot(anchorPoint, root, includeRoot),
-    focus: withPublicPointRoot(focusPoint, root, includeRoot),
-  };
+  assertPublicLocationRoot(saved.range);
 
-  assertPublicLocationRoot(range);
-
-  return createAnchor(
-    editor,
-    range,
-    {
-      ...options,
-      ...(saved.root ? { root: saved.root } : {}),
-    },
-    runtimeId ?? undefined,
-    root
+  return withStoredAuthoredRead(editor, () =>
+    createAnchor(
+      editor,
+      saved.range,
+      {
+        ...options,
+        ...(saved.root ? { root: saved.root } : {}),
+      },
+      runtimeId ?? undefined,
+      root
+    )
   );
 };
 
@@ -626,12 +801,11 @@ export function createAnchor<TValue extends AnchorValue>(
 
   if (!kind) throw new Error('Anchor value must be a path, point, or range.');
 
-  const capturedValue = cloneAnchorValue(value) as AnchorValue;
-  const pathValue = kind === 'path' ? (capturedValue as Path) : null;
-  const pointValue = kind === 'point' ? (capturedValue as Point) : null;
-  const rangeValue = kind === 'range' ? (capturedValue as Range) : null;
+  const rawCapturedValue = cloneAnchorValue(value) as AnchorValue;
+  const rawPointValue = kind === 'point' ? (rawCapturedValue as Point) : null;
+  const rawRangeValue = kind === 'range' ? (rawCapturedValue as Range) : null;
 
-  const firstPoint = pointValue ?? rangeValue?.anchor ?? null;
+  const firstPoint = rawPointValue ?? rawRangeValue?.anchor ?? null;
   const root =
     explicitRoot ??
     firstPoint?.root ??
@@ -641,16 +815,27 @@ export function createAnchor<TValue extends AnchorValue>(
       : getEditorUpdateRoot(viewEditor));
   assertDocumentRootKey(root);
 
-  if (rangeValue && pointRoot(rangeValue.focus, root) !== root) {
+  if (rawRangeValue && pointRoot(rawRangeValue.focus, root) !== root) {
     throw new Error('A range anchor cannot cross document roots.');
   }
 
   const association =
     options.association ?? (kind === 'range' ? 'inward' : 'forward');
+  const capturedValue = documentView
+    ? rawCapturedValue
+    : mapFromAuthoredView(
+        viewEditor,
+        root,
+        rawCapturedValue,
+        association,
+        options.deletion
+      );
+  const pathValue = kind === 'path' ? (capturedValue as Path | null) : null;
+  const pointValue = kind === 'point' ? (capturedValue as Point | null) : null;
+  const rangeValue = kind === 'range' ? (capturedValue as Range | null) : null;
   let sourceValue = documentViewDocument
     ? (documentViewDocument as unknown as JsonEditorValue)
-    : ((getAnchorStateValue(runtimeEditor) as JsonEditorValue | undefined) ??
-      readValue(runtimeEditor));
+    : readStoredAnchorValue(viewEditor);
   let released = false;
   let current: AnchorValue | null =
     pathValue?.length === 0 && !hasRoot(sourceValue, root)
@@ -661,15 +846,19 @@ export function createAnchor<TValue extends AnchorValue>(
     sourceValue as EditorDocumentValue,
     root
   );
+  const readStored = <T>(read: () => T): T =>
+    documentView
+      ? read()
+      : withEditorDocumentProjection(runtimeEditor, undefined, read);
   let pathNodeKey =
     pathValue && !documentView
-      ? (() => {
+      ? readStored(() => {
           try {
             return nodeKeyAt(runtimeEditor, root, pathValue);
           } catch {
             return null;
           }
-        })()
+        })
       : null;
   const pathMode =
     pathValue?.length === 0
@@ -692,13 +881,13 @@ export function createAnchor<TValue extends AnchorValue>(
     pathValue &&
     pathValue.length > 1 &&
     !documentView
-      ? (() => {
+      ? readStored(() => {
           try {
             return nodeKeyAt(runtimeEditor, root, pathValue.slice(0, -1));
           } catch {
             return null;
           }
-        })()
+        })
       : null;
   if (pathValue && pathMode !== 'root') {
     if (pathMode === 'node') {
@@ -710,37 +899,39 @@ export function createAnchor<TValue extends AnchorValue>(
       );
     }
   }
-  let pointStates = pointValue
-    ? [
-        createPointState(
-          runtimeEditor,
-          sourceValue,
-          pointValue,
-          root,
-          sourceDocument,
-          !documentView
-        ),
-      ]
-    : rangeValue
+  let pointStates = readStored(() =>
+    pointValue
       ? [
           createPointState(
             runtimeEditor,
             sourceValue,
-            rangeValue.anchor,
-            root,
-            sourceDocument,
-            !documentView
-          ),
-          createPointState(
-            runtimeEditor,
-            sourceValue,
-            rangeValue.focus,
+            pointValue,
             root,
             sourceDocument,
             !documentView
           ),
         ]
-      : [];
+      : rangeValue
+        ? [
+            createPointState(
+              runtimeEditor,
+              sourceValue,
+              rangeValue.anchor,
+              root,
+              sourceDocument,
+              !documentView
+            ),
+            createPointState(
+              runtimeEditor,
+              sourceValue,
+              rangeValue.focus,
+              root,
+              sourceDocument,
+              !documentView
+            ),
+          ]
+        : []
+  );
   const checkpoints: Array<{
     current: AnchorValue | null;
     pointStates: PointState[];
@@ -1431,21 +1622,8 @@ export function createAnchor<TValue extends AnchorValue>(
               association
             );
 
-      const replacement =
-        kind === 'range' &&
-        options.deletion === 'nearest' &&
-        !PointApi.equals(pointStates[0].point, getDefined(pointStates[1]).point)
-          ? mapDocumentRangeReplacement(
-              change,
-              root,
-              getSourceDocument().positionAt(pointStates[0].point),
-              getSourceDocument().positionAt(getDefined(pointStates[1]).point),
-              associations as readonly [-1 | 1, -1 | 1]
-            )
-          : null;
-
       const v4Steps =
-        replacement || !isLoweredV4DocumentChange(change)
+        context?.replace === true || !isLoweredV4DocumentChange(change)
           ? null
           : getV4Steps(change);
       let v4Mapped: ReadonlyArray<MappedPoint | null> | null = null;
@@ -1584,6 +1762,20 @@ export function createAnchor<TValue extends AnchorValue>(
           v4AllResolved = v4Mapped.every((entry) => entry !== null);
         }
       }
+
+      const replacement =
+        kind === 'range' &&
+        options.deletion === 'nearest' &&
+        targetWasExpanded &&
+        (!v4AllResolved || v4RangeDeleted)
+          ? mapDocumentRangeReplacement(
+              change,
+              root,
+              sourceFrom,
+              sourceTo,
+              associations as readonly [-1 | 1, -1 | 1]
+            )
+          : null;
 
       const mappedPoints = pointStates.map((state, index) => {
         if (replacement) {
@@ -1906,7 +2098,10 @@ export function createAnchor<TValue extends AnchorValue>(
           },
           root,
         },
-        () => readValue(runtimeEditor) as unknown as EditorDocumentValue,
+        () =>
+          withEditorDocumentProjection(runtimeEditor, undefined, () =>
+            readValue(runtimeEditor)
+          ) as unknown as EditorDocumentValue,
         runtimeId
       );
 

@@ -34,10 +34,10 @@ import {
   attachLazyV4Steps,
   bindDocumentChangeNodeKeys,
   type DocumentChange,
-  getAttachedV4Steps,
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
+  hasV4StepsSource,
   invertDocumentChangeWithMint,
   getInternalDocumentRootChange,
   valueRootIndex,
@@ -1523,7 +1523,7 @@ export const createEditorCommit = <V extends Value>(
     version: versions.version,
   } as EditorCommit<V>;
 
-  if (getAttachedV4Steps(body.changes) === null && !body.changes.empty) {
+  if (!hasV4StepsSource(body.changes) && !body.changes.empty) {
     const compiled = schemas?.after ?? getCompiledEditorSchema(editor);
     const isSetValued = compiled
       ? schemaSetValuedResolver(compiled)

@@ -30,7 +30,7 @@ export type MapV4PointOptions = Readonly<{
   splitAssociation: -1 | 1;
 }>;
 
-export type MapV4StreamPointsResult = Readonly<{
+type MapV4StreamPointsResult = Readonly<{
   points: ReadonlyArray<V4StreamPoint | null>;
   rangeDeleted: boolean;
 }>;
@@ -370,6 +370,118 @@ const toPublicStreamPoint = (
   };
 };
 
+const isInlineElementInDoc = (
+  value: JsonEditorValue,
+  targetId: string
+): boolean => {
+  const lookup = getValueIdLookup(value);
+
+  if (lookup) {
+    const hit = lookup(targetId);
+
+    if (!hit || hit.path.length <= 1) return false;
+
+    const parentPath = hit.path.slice(0, -1);
+    const index =
+      hit.root === MAIN_ROOT_KEY
+        ? lazyRootOf(value, 'children')
+        : lazyRootOf(value.roots, hit.root);
+
+    if (index) {
+      const parent = index.find(parentPath);
+
+      return Boolean(
+        parent && isElementNode(parent) && isTextBearingElement(parent)
+      );
+    }
+
+    const children = readDocumentRootChildren(value, hit.root);
+
+    if (!children) return false;
+
+    let list: readonly JsonNode[] = children;
+    let parent: JsonNode | undefined;
+
+    for (const idx of parentPath) {
+      parent = list[idx];
+      if (!parent || !isElementNode(parent)) return false;
+      list = parent.children;
+    }
+
+    return Boolean(
+      parent && isElementNode(parent) && isTextBearingElement(parent)
+    );
+  }
+
+  const search = (
+    nodes: readonly JsonNode[],
+    parentIsTextBearing: boolean
+  ): boolean | undefined => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (node.id === targetId) return parentIsTextBearing;
+
+      const nested = search(node.children, isTextBearingElement(node));
+
+      if (nested !== undefined) return nested;
+    }
+
+    return undefined;
+  };
+
+  const mainHit = search(value.children, false);
+
+  if (mainHit !== undefined) return mainHit;
+
+  if (value.roots) {
+    for (const root of visitRootNames(value.roots)) {
+      const nodes = readNamedRootChildren(value.roots, root);
+
+      if (!nodes) continue;
+
+      const hit = search(nodes, false);
+
+      if (hit !== undefined) return hit;
+    }
+  }
+
+  return false;
+};
+
+const needsStructuralState = (
+  steps: readonly V4Step[],
+  cursors: ReadonlyArray<MutableCursor | null>,
+  beforeDoc: JsonEditorValue | undefined
+): boolean => {
+  if (steps.some(isStructuralStep)) return true;
+  if (!beforeDoc) return false;
+
+  for (const step of steps) {
+    if (step.op === 'split_node' && isInlineElementInDoc(beforeDoc, step.id)) {
+      return true;
+    }
+    if (
+      step.op === 'join_nodes' &&
+      isInlineElementInDoc(beforeDoc, step.source)
+    ) {
+      return true;
+    }
+    if (
+      step.op === 'delete_text' &&
+      cursors.some(
+        (cursor) =>
+          cursor !== null &&
+          cursor.id !== step.target &&
+          isInlineElementInDoc(beforeDoc, cursor.id)
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 /**
  * Map one or more ID-addressed text-stream points through a v4 step batch in a
  * single pass. Uses a fast evolving-length path when no structural/inline ops
@@ -396,7 +508,7 @@ export const mapV4StreamPoints = (
     root: pt.root ?? MAIN_ROOT_KEY,
   }));
 
-  const structural = steps.some(isStructuralStep);
+  const structural = needsStructuralState(steps, cursors, beforeDoc);
   const needsLengths =
     structural ||
     steps.some((step) => step.op === 'split_node' || step.op === 'join_nodes');
@@ -594,12 +706,39 @@ export const mapV4StreamPoints = (
           state.rootOf.set(step.newId, root);
 
           if (parentId !== null) {
-            const siblings = state.blockChildren.get(parentId);
+            const parentInlines = state.inlineChildren.get(parentId);
+            const inlineOffset = parentInlines?.get(step.id);
 
-            if (siblings) {
-              const idx = siblings.indexOf(step.id);
+            if (inlineOffset !== undefined && parentInlines) {
+              for (const [siblingId, siblingOffset] of parentInlines) {
+                if (siblingOffset > inlineOffset) {
+                  parentInlines.set(siblingId, siblingOffset + 1);
+                }
+              }
+              parentInlines.set(step.newId, inlineOffset + 1);
 
-              if (idx !== -1) siblings.splice(idx + 1, 0, step.newId);
+              const prevParentLen = state.lengths.get(parentId);
+
+              if (prevParentLen !== undefined) {
+                state.lengths.set(parentId, prevParentLen + 1);
+              }
+              for (const cursor of cursors) {
+                if (
+                  cursor &&
+                  cursor.id === parentId &&
+                  cursor.offset > inlineOffset
+                ) {
+                  cursor.offset += 1;
+                }
+              }
+            } else {
+              const siblings = state.blockChildren.get(parentId);
+
+              if (siblings) {
+                const idx = siblings.indexOf(step.id);
+
+                if (idx !== -1) siblings.splice(idx + 1, 0, step.newId);
+              }
             }
           }
 
@@ -703,17 +842,7 @@ export const mapV4StreamPoints = (
             }
           }
 
-          const sourceParent = state.parentOf.get(step.source) ?? null;
-
-          if (sourceParent !== null) {
-            const siblings = state.blockChildren.get(sourceParent);
-
-            if (siblings) {
-              const idx = siblings.indexOf(step.source);
-
-              if (idx !== -1) siblings.splice(idx, 1);
-            }
-          }
+          detachFromParent(state, step.source, cursors);
 
           state.parentOf.delete(step.source);
           state.rootOf.delete(step.source);
@@ -1077,6 +1206,38 @@ export const mapV4StreamPoint = (
 ): V4StreamPoint | null =>
   mapV4StreamPoints(steps, [point], [options], beforeDoc).points[0] ?? null;
 
+const locateV4StreamPointInHost = (
+  hostNode: JsonNode | undefined,
+  root: string,
+  leafIndex: number,
+  initialOffset: number
+): V4StreamPoint | null => {
+  if (
+    !hostNode ||
+    !isElementNode(hostNode) ||
+    !isTextBearingElement(hostNode) ||
+    typeof hostNode.id !== 'string' ||
+    hostNode.id.length === 0
+  ) {
+    return null;
+  }
+
+  let offset = initialOffset;
+
+  for (let i = 0; i < leafIndex; i += 1) {
+    const child = hostNode.children[i];
+
+    if (!child) return null;
+    offset += isTextNode(child) ? child.text.length : 1;
+  }
+
+  return {
+    id: hostNode.id,
+    offset,
+    ...(root === MAIN_ROOT_KEY ? {} : { root }),
+  };
+};
+
 /** Locate a `JsonPoint` in `source` as an ID-addressed v4 text-stream point. */
 export const locateV4StreamPointInIndex = (
   source: DocumentIndex,
@@ -1098,29 +1259,7 @@ export const locateV4StreamPointInIndex = (
     return null;
   }
 
-  if (
-    !isElementNode(hostNode) ||
-    !isTextBearingElement(hostNode) ||
-    typeof hostNode.id !== 'string' ||
-    hostNode.id.length === 0
-  ) {
-    return null;
-  }
-
-  let { offset } = point;
-
-  for (let i = 0; i < leafIndex; i += 1) {
-    const child = hostNode.children[i];
-
-    if (!child) return null;
-    offset += isTextNode(child) ? child.text.length : 1;
-  }
-
-  return {
-    id: hostNode.id,
-    offset,
-    ...(root === MAIN_ROOT_KEY ? {} : { root }),
-  };
+  return locateV4StreamPointInHost(hostNode, root, leafIndex, point.offset);
 };
 
 /** Locate a `JsonPoint` in `value` as an ID-addressed v4 text-stream point. */
@@ -1156,30 +1295,7 @@ export const locateV4StreamPoint = (
     list = hostNode.children;
   }
 
-  if (
-    !hostNode ||
-    !isElementNode(hostNode) ||
-    !isTextBearingElement(hostNode) ||
-    typeof hostNode.id !== 'string' ||
-    hostNode.id.length === 0
-  ) {
-    return null;
-  }
-
-  let { offset } = point;
-
-  for (let i = 0; i < leafIndex; i += 1) {
-    const child = hostNode.children[i];
-
-    if (!child) return null;
-    offset += isTextNode(child) ? child.text.length : 1;
-  }
-
-  return {
-    id: hostNode.id,
-    offset,
-    ...(root === MAIN_ROOT_KEY ? {} : { root }),
-  };
+  return locateV4StreamPointInHost(hostNode, root, leafIndex, point.offset);
 };
 
 /** Resolve a stream offset inside a text-bearing element to a leaf `JsonPoint`. */

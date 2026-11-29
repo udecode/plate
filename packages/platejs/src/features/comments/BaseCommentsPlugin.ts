@@ -1103,7 +1103,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       : null;
   };
   const anchorAt = (range: Range) =>
-    editor.anchor(range, { association: 'inward', deletion: 'nearest' });
+    withStoredAuthoredRead(editor, () =>
+      editor.anchor(range, { association: 'inward', deletion: 'nearest' })
+    );
 
   const ensureUnresolvedRetrySubscription = () => {
     if (destroyed || stopUnresolvedRetry || unresolvedAnchors.size === 0) {

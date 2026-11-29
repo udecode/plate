@@ -848,6 +848,17 @@ export const copyV4StepsMetadata = (
 };
 
 /** @internal */
+export const getAuthoritativeV4Steps = (
+  change: DocumentChange
+): readonly V4Step[] | null => {
+  const state = requireDocumentChangeState(change);
+
+  if (!state.authoritative) return null;
+
+  return getV4Steps(change);
+};
+
+/** @internal */
 export const getV4Steps = (
   change: DocumentChange
 ): readonly V4Step[] | null => {
