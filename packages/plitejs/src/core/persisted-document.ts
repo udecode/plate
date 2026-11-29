@@ -50,9 +50,9 @@ export const decodeMetaEntries = (
   return decoded;
 };
 
-const isDefaultSharedFieldValue = (
-  field: EditorStateField<any>,
-  value: unknown
+const isDefaultSharedFieldValue = <TValue>(
+  field: EditorStateField<TValue>,
+  value: TValue
 ): boolean => {
   const initial = resolveStateFieldInitial(field);
 
@@ -60,8 +60,8 @@ const isDefaultSharedFieldValue = (
   if (value === undefined || initial === undefined) return false;
 
   return areEditorJsonValuesEqual(
-    field.serialize(value),
-    field.serialize(initial)
+    field.serialize(value as Exclude<TValue, undefined>),
+    field.serialize(initial as Exclude<TValue, undefined>)
   );
 };
 

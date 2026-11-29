@@ -1,6 +1,5 @@
 import {
   DocumentChange,
-  invertEffect,
   type Editor,
   type EditorDocumentValue,
   type EditorSchemaIdentity,
@@ -33,6 +32,7 @@ import { getEditorDocumentValue } from '../core/public-state';
 import { recordOpsToJson } from '../core/record-store';
 import { areEditorSchemaIdentitiesEqual } from '../core/schema-compiler';
 import { alike } from '../core/stored-element-id';
+import { invertEffect } from '../core/transaction-values';
 import { countCoreWork, readCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
 import type { Batch, History } from './history';

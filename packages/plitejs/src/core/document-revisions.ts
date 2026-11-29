@@ -64,7 +64,7 @@ export type DocumentRevisionsHost = Readonly<{
     editor: Editor;
     fields: ReadonlyMap<
       string,
-      Pick<EditorStateField, 'persist' | 'serialize'>
+      Pick<EditorStateField, 'collab' | 'persist' | 'serialize'>
     >;
     meta: Record<string, unknown> | undefined;
     records: RecordStore;
@@ -102,7 +102,10 @@ const getDocumentRevisionsHost = (): DocumentRevisionsHost => {
 
 type CommitDocumentValueSource = Readonly<{
   editor: Editor;
-  fields: ReadonlyMap<string, Pick<EditorStateField, 'persist' | 'serialize'>>;
+  fields: ReadonlyMap<
+    string,
+    Pick<EditorStateField, 'collab' | 'persist' | 'serialize'>
+  >;
   meta: Record<string, unknown> | undefined;
   records: RecordStore;
   roots: Readonly<Record<string, readonly Descendant[]>>;

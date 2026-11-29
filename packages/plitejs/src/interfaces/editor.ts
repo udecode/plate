@@ -660,19 +660,47 @@ export type SerializedEditorSelection<
     kind: string;
   }>;
 
-export type StateFieldDescriptor<
+/** Descriptor for a local editor state field stored in `meta` (when persisted) or memory. */
+export type LocalStateFieldDescriptor<
   TValue = unknown,
   TEncoded extends EditorJsonValue = EditorJsonValue,
 > = Readonly<{
-  collab?: StateFieldCollabPolicy;
+  collab?: 'local';
   /** Suppresses transitions whose stored values are semantically equal. */
   compare?: (left: TValue, right: TValue) => boolean;
   history?: StateFieldHistoryPolicy;
-  initial?: StateFieldInitial<TValue>;
   key: string;
   persist?: EditorValuePersistence<TValue, TEncoded>;
   reduce?: (value: TValue, effect: EditorEffect) => TValue;
-}>;
+}> &
+  ([undefined] extends [TValue]
+    ? Readonly<{ initial?: StateFieldInitial<TValue> }>
+    : Readonly<{ initial: StateFieldInitial<TValue> }>);
+
+/** Descriptor for a collaborative shared state field stored in `records['shared-state']`. */
+export type SharedStateFieldDescriptor<
+  TValue = unknown,
+  TEncoded extends EditorJsonValue = EditorJsonValue,
+> = Readonly<{
+  collab: 'shared';
+  /** Suppresses transitions whose stored values are semantically equal. */
+  compare?: (left: TValue, right: TValue) => boolean;
+  history?: StateFieldHistoryPolicy;
+  key: string;
+  persist: EditorValuePersistence<TValue, TEncoded>;
+  reduce?: never;
+}> &
+  ([undefined] extends [TValue]
+    ? Readonly<{ initial?: StateFieldInitial<TValue> }>
+    : Readonly<{ initial: StateFieldInitial<TValue> }>);
+
+/** Descriptor passed to `defineStateField` for a local or collaborative shared field. */
+export type StateFieldDescriptor<
+  TValue = unknown,
+  TEncoded extends EditorJsonValue = EditorJsonValue,
+> =
+  | LocalStateFieldDescriptor<TValue, TEncoded>
+  | SharedStateFieldDescriptor<TValue, TEncoded>;
 
 export type StateFieldValueInput<TValue> =
   | TValue
@@ -688,8 +716,8 @@ export type EditorStateField<
   TEncoded extends EditorJsonValue = EditorJsonValue,
 > = PluginReference &
   PluginDefinitionInput &
-  Readonly<{ name: string }> &
-  Omit<StateFieldDescriptor<TValue, TEncoded>, 'compare'> & {
+  Readonly<{
+    collab?: StateFieldCollabPolicy;
     compare: (left: TValue, right: TValue) => boolean;
     deserialize: (value: unknown) => TValue;
     effect: EditorEffectType<
@@ -697,8 +725,18 @@ export type EditorStateField<
       EditorJsonValue,
       StateFieldHistoryPolicy
     >;
-    serialize: (value: TValue) => SerializedEditorValue<TEncoded>;
-  };
+    history?: StateFieldHistoryPolicy;
+    initial?: StateFieldInitial<TValue>;
+    key: string;
+    name: string;
+    persist?:
+      | EditorValuePersistence<Exclude<TValue, undefined>, TEncoded>
+      | EditorValuePersistence<TValue, TEncoded>;
+    reduce?: (value: TValue, effect: EditorEffect) => TValue;
+    serialize: (
+      value: Exclude<TValue, undefined>
+    ) => SerializedEditorValue<TEncoded>;
+  }>;
 
 type EditorEffectHistoryReplay<TValue> = (
   editor: Editor,
@@ -1953,10 +1991,6 @@ export type EditorCoreStateView<
   /** Return the stable runtime key for a live node or location. */
   key: EditorKeyApi;
   marks: EditorStateMarksApi<V>;
-  /**
-   * Read persisted document metadata. Use state fields for typed access.
-   */
-  meta: () => Readonly<Record<string, unknown>> | undefined;
   nodes: EditorStateNodesApi<V>;
   /** Read the complete persisted envelope `{ document, schema, selection? }`. */
   persisted: (
@@ -4089,6 +4123,7 @@ export type EditorCommitListener<V extends Value = Value> = BivariantMethod<
 export type TopLevelRuntimeRange = readonly [number, number];
 
 export type EditorCommitChangeKind =
+  | 'configuration'
   | 'document'
   | 'marks'
   | 'properties'

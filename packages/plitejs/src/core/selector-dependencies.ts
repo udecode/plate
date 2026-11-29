@@ -72,6 +72,7 @@ const ALL_DEPENDENCIES: NormalizedSelectorDependencies = Object.freeze({
 const EMPTY_FROZEN_ARRAY = Object.freeze([]);
 
 const VALID_COMMIT_CHANGE_KINDS = new Set<EditorCommitChangeKind>([
+  'configuration',
   'document',
   'marks',
   'properties',
@@ -432,7 +433,7 @@ export const selectorDependenciesWantShownPreview = (
 ): boolean =>
   deps.allCommits ||
   deps.nodeEntries.length > 0 ||
-  deps.changeKinds.some((kind) => kind !== 'state');
+  deps.changeKinds.some((kind) => kind !== 'state' && kind !== 'configuration');
 
 export const selectorDependenciesViewSubscription = (
   deps: NormalizedSelectorDependencies
@@ -504,10 +505,7 @@ export const commitMatchesSelectorDependencies = (
       if (commit.selectionChanged || commit.changed.hasAny('selection')) {
         return true;
       }
-    } else if (
-      kind === 'document' &&
-      commit.dirtyStateKeys.includes('$configuration')
-    ) {
+    } else if (kind === 'document' && commit.changed.hasAny('configuration')) {
       return true;
     } else if (commit.changed.hasAny(kind)) {
       return true;
@@ -515,7 +513,7 @@ export const commitMatchesSelectorDependencies = (
   }
 
   if (deps.stateFieldKeys.length > 0) {
-    if (commit.dirtyStateKeys.includes('$configuration')) {
+    if (commit.changed.hasAny('configuration')) {
       return true;
     }
     for (const fieldKey of deps.stateFieldKeys) {

@@ -109,8 +109,6 @@ export {
 export {
   defineEffect,
   defineUpdateAnnotation,
-  invertEffect,
-  mapEffect,
 } from './core/transaction-values';
 export { locateAt, txLocate, txOnly, txSelection } from './core/tx-only';
 export type {
@@ -313,6 +311,8 @@ export type {
   SnapshotIndex,
   SnapshotInput,
   StateFieldCollabPolicy,
+  LocalStateFieldDescriptor,
+  SharedStateFieldDescriptor,
   StateFieldDescriptor,
   StateFieldHistoryPolicy,
   StateFieldInitial,

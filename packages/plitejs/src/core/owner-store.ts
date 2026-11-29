@@ -35,6 +35,7 @@ import type {
 import type { Path } from '../interfaces/path';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import type { NodeSelection } from '../interfaces/selection';
+import { getDefined } from '../internal/get-defined';
 import {
   readNamedRootChildren,
   stripLocationRoots,
@@ -59,6 +60,7 @@ import {
 import type { JsonEditorValue } from './change/tokens';
 import { applyV4RegisterSteps } from './change/v4/apply';
 import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
+import { areLiveValuesEqual } from './clone';
 import type { EditorCommitSettlement } from './commit';
 import type { DraftTrack } from './draft-track';
 import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
@@ -224,10 +226,13 @@ export type StagedSharedField = Readonly<{
   baselineValue: unknown;
   clearRegister?: boolean;
   compare: (left: unknown, right: unknown) => boolean;
-  effect: object;
+  effect?: EditorEffectType;
   forceRegisterWrite?: boolean;
   key: string;
-  serialize: (value: unknown) => Readonly<{ value: unknown; version: number }>;
+  rawEncoded?: string | null;
+  replaceFromAbsent?: boolean;
+  serialize?: (value: unknown) => Readonly<{ value: unknown; version: number }>;
+  sourceWriteId?: string;
   value: unknown;
 }>;
 
@@ -868,12 +873,18 @@ export const stateFieldValuesEqual = <TValue>(
   right: TValue
 ) => {
   if (Object.is(left, right)) return true;
-  if (!field.persist) return field.compare(left, right);
+  if (field.compare !== Object.is) {
+    if (!field.compare(left, right)) return false;
+    if (!field.persist) return true;
+  } else if (!areLiveValuesEqual(left, right)) {
+    return false;
+  }
+  if (!field.persist) return true;
   if (left === undefined || right === undefined) return false;
 
   return areEditorJsonValuesEqual(
-    field.serialize(left),
-    field.serialize(right)
+    field.serialize(left as Exclude<TValue, undefined>),
+    field.serialize(right as Exclude<TValue, undefined>)
   );
 };
 
@@ -887,7 +898,9 @@ const projectStagedSharedFields = (
 
   for (const entry of staged.values()) {
     if (
+      entry.rawEncoded === undefined &&
       !entry.clearRegister &&
+      !entry.forceRegisterWrite &&
       entry.compare(entry.baselineValue, entry.value)
     ) {
       continue;
@@ -895,9 +908,11 @@ const projectStagedSharedFields = (
 
     steps.push({
       after:
-        entry.clearRegister || entry.value === undefined
-          ? null
-          : canonicalRecordJson(entry.serialize(entry.value)),
+        entry.rawEncoded !== undefined
+          ? entry.rawEncoded
+          : entry.clearRegister || entry.value === undefined
+            ? null
+            : canonicalRecordJson(getDefined(entry.serialize)(entry.value)),
       id: entry.key,
       op: 'set_register',
       set: V4_REGISTER_SET,
@@ -915,15 +930,25 @@ const projectStagedSharedFields = (
  * @internal
  */
 export const getEditorDocumentRecords = (editor: Editor): RecordStore => {
-  const context = getTransactionSpecContext(editor);
+  const contexts = peekOwnerStore(editor)?.draft.specContexts;
+  const context = contexts?.at(-1);
 
-  if (!context) return peekOwnerStore(editor)?.records ?? EMPTY_RECORD_STORE;
+  if (!contexts || !context) {
+    return peekOwnerStore(editor)?.records ?? EMPTY_RECORD_STORE;
+  }
 
-  const base = getValueRecords(context.snapshot.builder.value);
+  let records = getValueRecords(context.snapshot.builder.value);
 
-  return context.snapshot.stagedSharedFields.size > 0
-    ? projectStagedSharedFields(base, context.snapshot.stagedSharedFields)
-    : base;
+  for (const frame of contexts) {
+    if (frame.snapshot.stagedSharedFields.size > 0) {
+      records = projectStagedSharedFields(
+        records,
+        frame.snapshot.stagedSharedFields
+      );
+    }
+  }
+
+  return records;
 };
 
 export const getCurrentChildrenRoot = (editor: Editor): string => {
@@ -998,6 +1023,7 @@ export type ApplyDocumentChangeOptions = Readonly<{
   checkedProposeOnlyRoot?: boolean;
   notifyTransactionListeners?: boolean;
   beforeListeners?: () => void;
+  reconcilingSharedFields?: boolean;
   selection?: Readonly<{ root: RootKey; value: Selection }>;
   selectionAssociation?: 'backward' | 'forward' | 'inward' | 'outward';
   selectionMapping?: 'representation';

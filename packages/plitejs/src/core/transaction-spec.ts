@@ -2,6 +2,8 @@ import type {
   AnyEditor as Editor,
   EditorCommitHandler,
   EditorDocumentValue,
+  EditorEffect,
+  EditorEffectType,
   EditorSnapshot,
   EditorStateField,
   EditorTransactionSpecBuilder,
@@ -9,6 +11,7 @@ import type {
   NodeKey,
   Selection,
   SnapshotIndex,
+  StateFieldTransition,
   TransactionSpec,
   Value,
 } from '../interfaces/editor';
@@ -26,11 +29,16 @@ import {
 } from '../utils/node-keys';
 import { enterAnchorScope } from './anchor-state';
 import type { ChangeDraft, DocumentChangeStep } from './change/builder';
-import { DocumentChange, getV4RegisterSteps } from './change/document-change';
+import {
+  DocumentChange,
+  filterDocumentChangeRegisterKeys,
+  getV4RegisterSteps,
+} from './change/document-change';
 import { DocumentIndex, rootNodesOf } from './change/document-index';
 import { lazyRootOf } from './change/lazy-root';
 import type { ChangeFacts } from './change/record';
 import type { JsonEditorValue } from './change/tokens';
+import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
 import { areLiveValuesEqual, cloneFrozen, cloneValue } from './clone';
 import {
   FRAMED_SPECS,
@@ -82,7 +90,12 @@ import {
 } from './owner-store';
 import { profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
-import { getValueRecords, type RecordStore } from './record-store';
+import {
+  getRecordSetVersion,
+  getValueRecords,
+  readRecord,
+  type RecordStore,
+} from './record-store';
 import { changedRootsOf } from './root-ownership';
 import { landAfterRemovedHolder } from './selection-protocol';
 import type { SettledCaret, SettledSelection } from './set-root';
@@ -91,8 +104,14 @@ import {
   getOwnStateValue,
   reconcileStagedSharedFields,
   setStateValueByKey,
+  stageSharedFieldWrite,
+  stripStagedFieldEffects,
 } from './state-field-runtime';
-import { getStateFieldIdentityMap, getStateFieldMap } from './state-fields';
+import {
+  getStateFieldIdentityMap,
+  getStateFieldMap,
+  resolveStateFieldInitial,
+} from './state-fields';
 import { createEditorEffect, mapEffect } from './transaction-values';
 import {
   projectedRootDirectory,
@@ -568,7 +587,7 @@ export const createTransactionSpecContext = (
     selection,
     selectionRoot: caret.root,
     skipCorrections: true,
-    stagedSharedFields: new Map(parentSnapshot?.stagedSharedFields),
+    stagedSharedFields: new Map(),
     tags: new Set(),
     transactionChangeObservers: new Set(),
     token,
@@ -1139,13 +1158,64 @@ const applyTransactionSpecContents = <V extends Value>(
       : {}),
   };
 
+  const specRegisterSteps = getV4RegisterSteps(spec.changes);
+  const specRegisterKeys = new Set(specRegisterSteps.map((step) => step.id));
+  const installedFields =
+    specRegisterKeys.size > 0 ? getStateFieldMap(editor) : undefined;
+  const preSpecSnapshot = getTransactionSnapshot(editor);
+  const strippedSharedEffectBaselines = new Map<EditorEffectType, unknown>();
+  const absorbedSpecRegisterSteps = new Map<string, V4RegisterStep>();
+
+  if (preSpecSnapshot && installedFields) {
+    const firstEffectByType = new Map<EditorEffectType, EditorEffect>();
+    const casRegisterKeys = new Set<string>();
+
+    for (const effect of preSpecSnapshot.effects) {
+      if (!firstEffectByType.has(effect.type)) {
+        firstEffectByType.set(effect.type, effect);
+      }
+    }
+    for (const step of specRegisterSteps) {
+      if (step.expectedWriteId !== undefined) {
+        casRegisterKeys.add(step.id);
+      }
+    }
+
+    for (const step of specRegisterSteps) {
+      const field = installedFields.get(step.id);
+
+      if (field?.collab !== 'shared') continue;
+      const existingEffect = firstEffectByType.get(field.effect);
+
+      if (existingEffect) {
+        strippedSharedEffectBaselines.set(
+          field.effect,
+          (existingEffect.value as StateFieldTransition<unknown>).previousValue
+        );
+      }
+      if (!casRegisterKeys.has(step.id)) {
+        absorbedSpecRegisterSteps.set(step.id, step);
+      }
+    }
+  }
+
+  const effectiveSpecChanges =
+    absorbedSpecRegisterSteps.size > 0
+      ? filterDocumentChangeRegisterKeys(
+          spec.changes,
+          (id) => !absorbedSpecRegisterSteps.has(id)
+        )
+      : spec.changes;
   const specBase = TRANSACTION_SPEC_BASE.get(spec);
   const applySpecChange = () => {
-    if (!spec.changes.empty) {
-      if (!applyPreparedTransactionSpecChange(editor, spec, options)) {
+    if (!effectiveSpecChanges.empty) {
+      if (
+        effectiveSpecChanges !== spec.changes ||
+        !applyPreparedTransactionSpecChange(editor, spec, options)
+      ) {
         getTransactionSpecHost().applyDocumentChange(
           editor,
-          spec.changes,
+          effectiveSpecChanges,
           options
         );
       }
@@ -1156,6 +1226,47 @@ const applyTransactionSpecContents = <V extends Value>(
         toInternalRoot(spec.selection.root)
       );
       getTransactionSpecHost().syncImplicitTargetToCurrentSelection(editor);
+    }
+
+    if (
+      preSpecSnapshot &&
+      installedFields &&
+      absorbedSpecRegisterSteps.size > 0
+    ) {
+      const rawSharedVer = getRecordSetVersion(
+        getValueRecords(preSpecSnapshot.builder.value),
+        V4_REGISTER_SET
+      );
+
+      for (const [key, step] of absorbedSpecRegisterSteps) {
+        const field = installedFields.get(key);
+
+        if (field?.collab !== 'shared') continue;
+        stripStagedFieldEffects(preSpecSnapshot, field.effect);
+
+        if (step.after === null) {
+          const hasRaw = readRecord(rawSharedVer, key) !== undefined;
+
+          stageSharedFieldWrite(
+            editor,
+            preSpecSnapshot,
+            field,
+            resolveStateFieldInitial(field),
+            hasRaw ? { clearRegister: true } : undefined
+          );
+        } else {
+          stageSharedFieldWrite(
+            editor,
+            preSpecSnapshot,
+            field,
+            cloneFrozen(field.deserialize(JSON.parse(step.after))),
+            {
+              replaceFromAbsent: readRecord(rawSharedVer, key) === undefined,
+              sourceWriteId: step.writeId,
+            }
+          );
+        }
+      }
     }
   };
 
@@ -1215,12 +1326,6 @@ const applyTransactionSpecContents = <V extends Value>(
     );
   }
 
-  const specRegisterKeys = new Set(
-    getV4RegisterSteps(spec.changes).map((step) => step.id)
-  );
-  const installedFields =
-    specRegisterKeys.size > 0 ? getStateFieldMap(editor) : undefined;
-
   for (const effect of spec.effects) {
     let appliedBySpecRegister = false;
 
@@ -1232,7 +1337,24 @@ const applyTransactionSpecContents = <V extends Value>(
           field?.collab === 'shared' &&
           Object.is(effect.type, field.effect)
         ) {
-          snapshot.effects.push(createEditorEffect(effect.type, effect.value));
+          if (strippedSharedEffectBaselines.has(field.effect)) {
+            const baseline = strippedSharedEffectBaselines.get(field.effect);
+            const nextValue = (effect.value as StateFieldTransition<unknown>)
+              .value;
+
+            if (!field.compare(baseline, nextValue)) {
+              snapshot.effects.push(
+                createEditorEffect(field.effect, {
+                  previousValue: cloneFrozen(baseline),
+                  value: cloneFrozen(nextValue),
+                })
+              );
+            }
+          } else {
+            snapshot.effects.push(
+              createEditorEffect(effect.type, effect.value)
+            );
+          }
           markTransactionChanged(editor);
           appliedBySpecRegister = true;
           break;

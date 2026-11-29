@@ -27,7 +27,6 @@ import {
   txOnly,
   type TxOnlyMethod,
   type Value,
-  invertEffect,
 } from '..';
 import {
   consumeAnchorHistoryCapture,
@@ -119,7 +118,7 @@ import {
   EditorNoncanonicalChangeError,
   EditorSchemaValidationError,
 } from '../core/schema-validation';
-import { createEditorEffect } from '../core/transaction-values';
+import { invertEffect, createEditorEffect } from '../core/transaction-values';
 import {
   HISTORY_ABSORB_DELETED_TAG,
   type InternalEditorUpdateOptions,

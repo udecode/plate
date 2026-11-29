@@ -926,7 +926,9 @@ export function PaginationSurface({
       if (!isStateFieldSource(page)) return NOOP_SUBSCRIBE();
 
       return editor.subscribeCommit(({ changed }) => {
-        if (!changed.hasAny('state')) return;
+        if (!changed.hasAny('state') && !changed.hasAny('configuration')) {
+          return;
+        }
         onStoreChange();
       });
     },

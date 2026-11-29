@@ -82,7 +82,8 @@ const shouldUpdatePlaceholderValue = (root: string, change?: EditorCommit) => {
 const shouldUpdateEditableRootCommit = (root: string, change?: EditorCommit) =>
   !change ||
   change.changed.has('structure', toPublicRootOption(root)) ||
-  change.changed.hasAny('state');
+  change.changed.hasAny('state') ||
+  change.changed.hasAny('configuration');
 
 const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
   left.length === right.length &&

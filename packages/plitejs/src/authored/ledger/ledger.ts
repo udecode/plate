@@ -1628,6 +1628,7 @@ export class ReviewLedger {
         beforeIndexAt,
         beforeValue: before,
         changes,
+        configurationChanged: commit.changed.hasAny('configuration'),
         dirtyStateKeys: commit.dirtyStateKeys,
         editor: this.owner,
         effects: commit.effects,

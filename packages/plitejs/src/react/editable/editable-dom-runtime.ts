@@ -1281,7 +1281,8 @@ export class EditableDOMRuntime {
       !commit.changed.hasAny('root-order') &&
       !commit.changed.hasAny('replace') &&
       !commit.changed.hasAny('marks') &&
-      !commit.changed.hasAny('state')
+      !commit.changed.hasAny('state') &&
+      !commit.changed.hasAny('configuration')
     );
   }
 

@@ -2,9 +2,9 @@ import {
   DocumentChange,
   type EditorDocumentValue,
   type EditorEffect,
-  mapEffect,
   type Value,
 } from '..';
+import { mapEffect } from '../core/transaction-values';
 import { countCoreWork } from '../core/work';
 
 export type SessionReplaySettlementInput<V extends Value> = Readonly<{

@@ -216,6 +216,7 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
+  getV4RegisterSteps,
   hasV4RegisterSteps,
   isInternalRecordsOnlyChange,
   isUnboundV4DocumentChange,
@@ -254,7 +255,7 @@ import type {
 import type { PropertyModification } from './change/transform';
 import { applyV4RegisterSteps } from './change/v4/apply';
 import { registerValueIdLookup } from './change/v4/lower';
-import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
+import { V4_REGISTER_SET } from './change/v4/types';
 import {
   cloneFrozen,
   cloneValue,
@@ -511,6 +512,7 @@ import {
   settleShown,
   valueSite,
 } from './set-root';
+import { isBoundToSharedRoom } from './shared-room';
 import {
   createCheckedSliceSpec,
   createSliceFitTransactionSpec,
@@ -548,6 +550,7 @@ import {
   setStateFieldValue,
   setStateValueByKey,
   stageSharedFieldWrite,
+  stripStagedFieldEffects,
   syncDirtySharedStateKeysAndEffects,
 } from './state-field-runtime';
 import {
@@ -2071,6 +2074,7 @@ export const readElementPropertyWrites = (
   const fields = getPluginRegistry(editor).stateFieldIdentities;
 
   if (
+    commit.changed.hasAny('configuration') ||
     commit.dirtyStateKeys.some((key) => savesStateKey(fields, key)) ||
     !documentChangeWritesOnlyElementProperties(commit.changes, before)
   ) {
@@ -2117,7 +2121,10 @@ const createEditorDocumentValue = <V extends Value>({
   roots,
 }: {
   editor: Editor;
-  fields: ReadonlyMap<string, Pick<EditorStateField, 'persist' | 'serialize'>>;
+  fields: ReadonlyMap<
+    string,
+    Pick<EditorStateField, 'collab' | 'persist' | 'serialize'>
+  >;
   meta: Record<string, unknown> | undefined;
   records: RecordStore;
   roots: Readonly<Record<string, readonly Descendant[]>>;
@@ -4997,7 +5004,6 @@ const getStateView = <
       key: getStateNodeKey,
       lastCommit: () => getLastCommit(editor) as EditorCommit<V> | null,
       marks: marksApi,
-      meta: () => getEditorDocumentValue(editor).meta,
       nodes: Object.freeze<EditorStateNodesApi<V>>({
         above: ((options = {}) =>
           readAtOptionsTarget(editor, options, undefined, (routedOptions) => {
@@ -11117,25 +11123,27 @@ const applyTransactionSpecDocumentChangeStep = (
   }
 
   snapshot.activeChange = { change: snapshot.builder.change };
-  const beforeSharedRecords = getRecordSetVersion(
-    getValueRecords(before),
-    V4_REGISTER_SET
-  );
-  const afterRecords = getValueRecords(after);
-  const afterSharedRecords = getRecordSetVersion(afterRecords, V4_REGISTER_SET);
+  if (!options.reconcilingSharedFields) {
+    const registerSteps = getV4RegisterSteps(step.change);
 
-  if (
-    beforeSharedRecords !== afterSharedRecords &&
-    snapshot.stagedSharedFields.size > 0
-  ) {
-    for (const key of [...snapshot.stagedSharedFields.keys()]) {
-      if (
-        !areEditorJsonValuesEqual(
-          readRecord(beforeSharedRecords, key),
-          readRecord(afterSharedRecords, key)
-        )
-      ) {
-        snapshot.stagedSharedFields.delete(key);
+    if (registerSteps.length > 0) {
+      const touchedKeys = new Set(registerSteps.map((regStep) => regStep.id));
+      let installedFields: ReadonlyMap<string, EditorStateField> | undefined;
+
+      for (const key of touchedKeys) {
+        const staged = snapshot.stagedSharedFields.get(key);
+
+        if (staged) {
+          snapshot.stagedSharedFields.delete(key);
+          if (staged.effect) stripStagedFieldEffects(snapshot, staged.effect);
+        } else {
+          installedFields ??= getStateFieldMap(editor);
+          const field = installedFields.get(key);
+
+          if (field?.collab === 'shared') {
+            stripStagedFieldEffects(snapshot, field.effect);
+          }
+        }
       }
     }
   }
@@ -11777,6 +11785,7 @@ export const runEditorTransaction = <R>(
 
     if (keepReplacementAnnotation) store.draft.inDocumentReplacement = true;
     try {
+      if (snapshot) reconcileStagedSharedFields(editor, snapshot);
       finalizeWithoutOrphanedRoots(editor);
 
       const hasDocumentChange = !(snapshot?.activeChange.change.empty ?? true);
@@ -11878,7 +11887,6 @@ export const runEditorTransaction = <R>(
         pluginPublication = undefined;
         snapshot.pluginReconfigurations.clear();
       } else {
-        snapshot.dirtyStateKeys.add('$configuration');
         pluginSchemaIdentity = pluginPublication.schemaContract().identity;
         pluginPublication.stage();
       }
@@ -11922,12 +11930,18 @@ export const runEditorTransaction = <R>(
         reconcileStagedSharedFields(editor, snapshot, {
           notifyTransactionListeners: false,
         });
-        syncDirtySharedStateKeysAndEffects(
-          editor,
-          snapshot,
-          snapshot.records,
-          getValueRecords(snapshot.builder.value)
-        );
+        const syncSharedFields = () =>
+          syncDirtySharedStateKeysAndEffects(
+            editor,
+            snapshot,
+            snapshot.records,
+            getValueRecords(snapshot.builder.value)
+          );
+        if (pluginPublication) {
+          pluginPublication.withCandidateRegistry(syncSharedFields);
+        } else {
+          syncSharedFields();
+        }
       } finally {
         if (keepBeforeCommit) store.draft.inDocumentReplacement = false;
       }
@@ -12166,6 +12180,9 @@ export const runEditorTransaction = <R>(
                     ? UNKNOWN_FACTS
                     : snapshot.builder.factsFor(canonicalChanges),
                   completedTextDeletion,
+                  configurationChanged: Boolean(
+                    pluginPublication?.configurationChanged
+                  ),
                   dirtyStateKeys: [...snapshot.dirtyStateKeys],
                   effects: [...snapshot.effects],
                   editor,
@@ -13019,6 +13036,9 @@ export const replaceTransformedSnapshot = (
         for (const field of installedFields.values()) {
           if (field.collab !== 'shared') continue;
 
+          stripStagedFieldEffects(activeSnapshot, field.effect);
+
+          const beforeEntry = readRecord(currentRawSharedVer, field.key);
           const inputEntry = readRecord(inputSharedVer, field.key);
           const hasInputRegister =
             isRecord(inputEntry) &&
@@ -13030,7 +13050,10 @@ export const replaceTransformedSnapshot = (
               field.deserialize(JSON.parse(inputEntry.encoded as string))
             );
 
-            stageSharedFieldWrite(editor, activeSnapshot, field, decoded);
+            stageSharedFieldWrite(editor, activeSnapshot, field, decoded, {
+              replaceFromAbsent: beforeEntry === undefined,
+              sourceWriteId: inputEntry.writeId as string,
+            });
             continue;
           }
 
@@ -13044,11 +13067,15 @@ export const replaceTransformedSnapshot = (
             continue;
           }
 
-          const hasCurrentRegister =
-            readRecord(currentRawSharedVer, field.key) !== undefined ||
-            activeSnapshot.stagedSharedFields.has(field.key);
+          const outerContexts = peekOwnerStore(editor)?.draft.specContexts;
+          const hasOuterStaged =
+            outerContexts?.some(
+              (frame) =>
+                frame.snapshot !== activeSnapshot &&
+                frame.snapshot.stagedSharedFields.has(field.key)
+            ) ?? false;
 
-          if (hasCurrentRegister) {
+          if (beforeEntry !== undefined || hasOuterStaged) {
             stageSharedFieldWrite(
               editor,
               activeSnapshot,
@@ -13056,53 +13083,117 @@ export const replaceTransformedSnapshot = (
               resolveStateFieldInitial(field),
               { clearRegister: true }
             );
+          } else {
+            activeSnapshot.stagedSharedFields.delete(field.key);
           }
         }
       }
 
-      if (hasExplicitSharedRecords) {
-        const uninstalledSteps: V4RegisterStep[] = [];
+      const identityFields = getStateFieldIdentityMap(editor);
+      const uninstalledLegacyKeys = Object.keys(legacySharedMeta).filter(
+        (key) => installedFields.get(key)?.collab !== 'shared'
+      );
+
+      if (hasExplicitSharedRecords || uninstalledLegacyKeys.length > 0) {
         const allSharedKeys = new Set([
-          ...recordSetIds(currentRawSharedVer),
-          ...recordSetIds(inputSharedVer),
+          ...(hasExplicitSharedRecords
+            ? [
+                ...recordSetIds(currentRawSharedVer),
+                ...recordSetIds(inputSharedVer),
+              ]
+            : []),
+          ...uninstalledLegacyKeys,
         ]);
+
+        const stageRawRegister = (
+          key: string,
+          rawEncoded: string | null,
+          replaceFromAbsent: boolean,
+          sourceWriteId?: string
+        ) => {
+          if (activeSnapshot) {
+            activeSnapshot.stagedSharedFields.set(key, {
+              baselineValue: undefined,
+              compare: Object.is,
+              key,
+              rawEncoded,
+              ...(replaceFromAbsent ? { replaceFromAbsent: true } : {}),
+              ...(sourceWriteId !== undefined ? { sourceWriteId } : {}),
+              value: undefined,
+            });
+            bumpMutationVersion(editor);
+            markTransactionChanged(editor);
+          } else {
+            applyRecordChange(
+              editor,
+              createRegisterDocumentChange([
+                {
+                  after: rawEncoded,
+                  id: key,
+                  op: 'set_register',
+                  set: V4_REGISTER_SET,
+                  writeId:
+                    sourceWriteId !== undefined &&
+                    !isBoundToSharedRoom(editor) &&
+                    replaceFromAbsent
+                      ? sourceWriteId
+                      : getCompiledEditorSchema(editor).elementIdMint.next(),
+                },
+              ])
+            );
+          }
+        };
 
         for (const key of [...allSharedKeys].sort()) {
           if (installedFields.get(key)?.collab === 'shared') continue;
 
           const beforeEntry = readRecord(currentRawSharedVer, key);
-          const afterEntry = readRecord(inputSharedVer, key);
+          const afterEntry = hasExplicitSharedRecords
+            ? readRecord(inputSharedVer, key)
+            : undefined;
 
-          if (areEditorJsonValuesEqual(beforeEntry, afterEntry)) continue;
-
-          if (afterEntry === undefined) {
-            uninstalledSteps.push({
-              after: null,
-              id: key,
-              op: 'set_register',
-              set: V4_REGISTER_SET,
-              writeId: getCompiledEditorSchema(editor).elementIdMint.next(),
-            });
-          } else if (
+          if (
             isRecord(afterEntry) &&
             typeof afterEntry.encoded === 'string' &&
             typeof afterEntry.writeId === 'string'
           ) {
-            uninstalledSteps.push({
-              after: afterEntry.encoded,
-              id: key,
-              op: 'set_register',
-              set: V4_REGISTER_SET,
-              writeId: getCompiledEditorSchema(editor).elementIdMint.next(),
-            });
+            if (areEditorJsonValuesEqual(beforeEntry, afterEntry)) continue;
+            stageRawRegister(
+              key,
+              afterEntry.encoded,
+              beforeEntry === undefined,
+              afterEntry.writeId
+            );
+            continue;
           }
-        }
 
-        if (uninstalledSteps.length > 0) {
-          applyRecordChange(
-            editor,
-            createRegisterDocumentChange(uninstalledSteps)
-          );
+          if (Object.hasOwn(legacySharedMeta, key)) {
+            const field = identityFields.get(key);
+
+            if (field?.collab === 'shared') {
+              const legacyValue = legacySharedMeta[key];
+              const initialValue = resolveStateFieldInitial(field);
+
+              if (!stateFieldValuesEqual(field, legacyValue, initialValue)) {
+                const encoded = canonicalRecordJson(
+                  field.serialize(legacyValue)
+                );
+
+                if (!isRecord(beforeEntry) || beforeEntry.encoded !== encoded) {
+                  stageRawRegister(key, encoded, beforeEntry === undefined);
+                }
+                continue;
+              }
+            }
+          }
+
+          if (
+            (hasExplicitSharedRecords ||
+              Object.hasOwn(legacySharedMeta, key)) &&
+            beforeEntry !== undefined
+          ) {
+            stageRawRegister(key, null, false);
+          }
         }
       }
 
@@ -13405,7 +13496,6 @@ export const toEditorCoreStateView = <V extends Value>(
     key: state.key,
     lastCommit: state.lastCommit,
     marks: state.marks,
-    meta: state.meta,
     nodes: state.nodes,
     persisted: state.persisted,
     points: state.points,

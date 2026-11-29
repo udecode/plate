@@ -31,9 +31,9 @@ export type StateFieldSetter<TValue> = (
 /**
  * Subscribe to one `defineStateField` value.
  *
- * The hook re-evaluates when the field key or `'$configuration'` appears in
- * the committed dirty state keys (for example on plugin uninstall or
- * reinstall), and re-renders only when the value changes. Use it for document
+ * The hook re-evaluates when the field key appears in `commit.dirtyStateKeys`
+ * or when `commit.changed.hasAny('configuration')` is true (for example on
+ * plugin uninstall or reinstall), and re-renders only when the value changes. Use it for document
  * meta controls such as title, page settings, or feature state that should not
  * subscribe to every editor change.
  */

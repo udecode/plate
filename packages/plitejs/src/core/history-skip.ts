@@ -48,6 +48,7 @@ export const shouldSkipHistoryForOnlyProperties = (
   const fields = getPluginRegistry(editor).stateFieldIdentities;
 
   if (
+    commit.changed.hasAny('configuration') ||
     commit.dirtyStateKeys.some((key) => {
       const field = fields.get(key);
 

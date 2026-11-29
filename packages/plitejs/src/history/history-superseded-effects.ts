@@ -1,10 +1,6 @@
-import {
-  DocumentChange,
-  type EditorDocumentValue,
-  mapEffect,
-  type Value,
-} from '..';
+import { DocumentChange, type EditorDocumentValue, type Value } from '..';
 import type { ChangeFacts } from '../core/change/record';
+import { mapEffect } from '../core/transaction-values';
 import type { Batch } from './history';
 import { copyBatchMeta } from './history-step-id';
 

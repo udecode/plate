@@ -222,7 +222,6 @@ export const createEditorReadApi = <
       )) as RuntimeReadMethods['getField'],
     lastCommit: (...args) => read((state) => state.lastCommit(...args)),
     marks: createCallableGroup('marks'),
-    meta: (...args) => read((state) => state.meta(...args)),
     nodes: createGroup('nodes'),
     persisted: (...args) => read((state) => state.persisted(...args)),
     points: createGroup('points'),

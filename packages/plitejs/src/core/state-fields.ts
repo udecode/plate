@@ -5,9 +5,9 @@ import type {
 } from '../interfaces/editor';
 import { areLiveValuesEqual, cloneFrozen, isolateReadValue } from './clone';
 import { getPluginRegistry } from './plugin-registry';
-import { areEditorJsonValuesEqual } from './value-codec';
 
 const HYDRATED_STATE_FIELDS = new WeakMap<Editor, Set<string>>();
+const SHARED_FIELD_INITIALS = new WeakMap<object, unknown>();
 const DEFAULT_FIELD_EQUALITY = new WeakMap<
   object,
   (left: unknown, right: unknown) => boolean
@@ -79,9 +79,23 @@ export const resolveStateFieldInitial = <TValue>(
 ): TValue | undefined => {
   if (field.initial === undefined) return undefined;
 
-  return typeof field.initial === 'function'
-    ? cloneFrozen((field.initial as () => TValue)())
-    : isolateReadValue(field.initial);
+  if (typeof field.initial === 'function') {
+    if (field.collab === 'shared') {
+      if (SHARED_FIELD_INITIALS.has(field)) {
+        return isolateReadValue(SHARED_FIELD_INITIALS.get(field)) as TValue;
+      }
+
+      const initial = cloneFrozen((field.initial as () => TValue)());
+
+      SHARED_FIELD_INITIALS.set(field, initial);
+
+      return isolateReadValue(initial);
+    }
+
+    return cloneFrozen((field.initial as () => TValue)());
+  }
+
+  return isolateReadValue(field.initial);
 };
 
 export const resolveStateFieldValue = <TValue>(
@@ -95,8 +109,8 @@ export const resolveStateFieldValue = <TValue>(
 /**
  * Default selector equality for `useStateFieldValue` in `plitejs/react` and
  * `platejs/react`. Respects custom `field.compare` verbatim; when `compare` is
- * default `Object.is`, compares serialized JSON (if persisted) or cloned
- * mutable built-in structure so React selectors stay stable across read clones.
+ * default `Object.is`, compares live structural equality so React selectors
+ * stay stable across read clones without ignoring unpersisted live properties.
  *
  * @internal
  */
@@ -114,12 +128,6 @@ export const getStateFieldEqualityFn = <TValue>(
   const equality = (left: unknown, right: unknown): boolean => {
     if (Object.is(left, right)) return true;
     if (left === undefined || right === undefined) return false;
-    if (field.persist) {
-      return areEditorJsonValuesEqual(
-        field.serialize(left as TValue),
-        field.serialize(right as TValue)
-      );
-    }
 
     return areLiveValuesEqual(left, right);
   };

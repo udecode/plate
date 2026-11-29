@@ -159,7 +159,6 @@ const builtInTransactionMembers: Record<
   key: true,
   lastCommit: true,
   marks: true,
-  meta: true,
   nodes: true,
   persisted: true,
   plugins: true,
@@ -1055,7 +1054,7 @@ export const registerStateFieldDescriptorInRegistry = <TEditor extends Editor>(
       `Editor plugin "${pluginName}" cannot install a state field with an empty key.`
     );
   }
-  if (field.key === '__proto__' || field.key === '$configuration') {
+  if (field.key === '__proto__') {
     throw new Error(
       `Editor plugin "${pluginName}" cannot install a state field keyed "${field.key}".`
     );

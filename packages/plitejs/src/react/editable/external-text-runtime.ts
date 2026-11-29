@@ -511,6 +511,7 @@ export class ExternalTextRuntime {
     }
     if (
       commit.changed.hasAny('state') ||
+      commit.changed.hasAny('configuration') ||
       (hasNonWritableContributors(editor) &&
         (commit.changed.hasAny('properties') ||
           commit.changed.hasAny('structure') ||

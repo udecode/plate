@@ -11,9 +11,9 @@ export const getSchemaInvalidatedNodeKeys = <
   TPlugins extends readonly unknown[],
 >(
   editor: Editor<V, TPlugins>,
-  commit: Pick<EditorCommit, 'dirtyStateKeys'>
+  commit: Pick<EditorCommit, 'changed'>
 ): readonly NodeKey[] => {
-  if (!commit.dirtyStateKeys.includes('$configuration')) return [];
+  if (!commit.changed.hasAny('configuration')) return [];
 
   return editor.read((state) => {
     const delta = state.schema.delta();

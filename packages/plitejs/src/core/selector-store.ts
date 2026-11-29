@@ -243,7 +243,7 @@ const getOrCreateDispatcher = (
 
     let hasConfigDirty: boolean | undefined;
     const isConfigDirty = () =>
-      (hasConfigDirty ??= commit.dirtyStateKeys.includes('$configuration'));
+      (hasConfigDirty ??= commit.changed.hasAny('configuration'));
 
     if (created.changeKindBuckets.size > 0) {
       for (const [kind, set] of [...created.changeKindBuckets.entries()]) {
@@ -261,7 +261,7 @@ const getOrCreateDispatcher = (
 
     if (
       created.stateFieldBuckets.size > 0 &&
-      commit.dirtyStateKeys.length > 0
+      (commit.dirtyStateKeys.length > 0 || isConfigDirty())
     ) {
       if (isConfigDirty()) {
         for (const set of [...created.stateFieldBuckets.values()]) {

@@ -160,10 +160,11 @@ Subscribe to one `defineStateField` value.
 const title = useStateFieldValue(documentTitle);
 ```
 
-The hook re-evaluates when that field key or `'$configuration'` appears in
-`change.dirtyStateKeys` (for example when the owning plugin is uninstalled or
-reinstalled), and re-renders only when the value changes. Use it for document
-title, page settings, spellcheck, and other document meta controls.
+The hook re-evaluates when that field key appears in `change.dirtyStateKeys`
+or when `change.changed.hasAny("configuration")` is true (for example when the
+owning plugin is uninstalled or reinstalled), and re-renders only when the value
+changes. Use it for document title, page settings, spellcheck, and other
+document meta controls.
 
 #### `useSetStateField<T>(field): (value, policy?) => void`
 

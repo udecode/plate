@@ -1171,7 +1171,6 @@ const withViewReadState = <V extends Value>(
     key: 'root-read',
     lastCommit: createLastCommitPolicy<V>(editor, viewState),
     marks: createMarksReadCall<V>(editor, viewState),
-    meta: viewDocument ? valuePolicy(() => viewDocument.meta) : 'passthrough',
     nodes: createNodesReadTable<V>(editor, viewState, true),
     persisted: viewDocument
       ? valuePolicy(
@@ -1475,7 +1474,6 @@ const withViewTransaction = <V extends Value>(
         }),
       },
     },
-    meta: viewDocument ? valuePolicy(() => viewDocument.meta) : 'passthrough',
     nodes: {
       ...nodesReadTable,
       insert: customPolicy((base) => (...args: Parameters<typeof base>) => {

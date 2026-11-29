@@ -1394,12 +1394,15 @@
           "aliases": [],
           "documentation": "Creates an editor-scoped state field from a keyed descriptor.\n\nState fields register when their plugin is installed and are read through\nthe editor state API.",
           "entrypoint": "platejs",
-          "kind": "const",
+          "kind": "function",
           "name": "defineStateField",
           "runtime": true,
-          "signature": "defineStateField: <TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>) => EditorStateField<TValue, TEncoded>",
+          "signature": "declare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}> | Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue, TEncoded>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue | undefined, effect: EditorEffect) => TValue | undefined;\n}> | Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue | undefined, TEncoded>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>): EditorStateField<TValue, TEncoded>;",
           "source": null,
-          "typeParameters": []
+          "typeParameters": [
+            "TValue",
+            "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
         },
         "platejs:defineUpdateAnnotation": {
           "aliases": [],
@@ -2185,7 +2188,7 @@
           "kind": "type",
           "name": "EditorCommitChangeKind",
           "runtime": false,
-          "signature": "type EditorCommitChangeKind = 'document' | 'marks' | 'properties' | 'replace' | 'root-order' | 'selection' | 'snapshot' | 'state' | 'structure' | 'text';",
+          "signature": "type EditorCommitChangeKind = 'configuration' | 'document' | 'marks' | 'properties' | 'replace' | 'root-order' | 'selection' | 'snapshot' | 'state' | 'structure' | 'text';",
           "source": null,
           "typeParameters": []
         },
@@ -2246,7 +2249,7 @@
           "kind": "type",
           "name": "EditorCoreStateView",
           "runtime": false,
-          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  /**\n   * Read persisted document metadata. Use state fields for typed access.\n   */\n  meta: () => Readonly<Record<string, unknown>> | undefined;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
+          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -3422,7 +3425,7 @@
           "kind": "type",
           "name": "EditorStateField",
           "runtime": false,
-          "signature": "type EditorStateField<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = PluginReference & PluginDefinitionInput & Readonly<{\n  name: string;\n}> & Omit<StateFieldDescriptor<TValue, TEncoded>, 'compare'> & {\n  compare: (left: TValue, right: TValue) => boolean;\n  deserialize: (value: unknown) => TValue;\n  effect: EditorEffectType<StateFieldTransition<TValue>, EditorJsonValue, StateFieldHistoryPolicy>;\n  serialize: (value: TValue) => SerializedEditorValue<TEncoded>;\n};",
+          "signature": "type EditorStateField<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = PluginReference & PluginDefinitionInput & Readonly<{\n  collab?: StateFieldCollabPolicy;\n  compare: (left: TValue, right: TValue) => boolean;\n  deserialize: (value: unknown) => TValue;\n  effect: EditorEffectType<StateFieldTransition<TValue>, EditorJsonValue, StateFieldHistoryPolicy>;\n  history?: StateFieldHistoryPolicy;\n  initial?: StateFieldInitial<TValue>;\n  key: string;\n  name: string;\n  persist?: EditorValuePersistence<Exclude<TValue, undefined>, TEncoded> | EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n  serialize: (value: Exclude<TValue, undefined>) => SerializedEditorValue<TEncoded>;\n}>;",
           "source": null,
           "typeParameters": [
             "TValue = unknown",
@@ -5277,17 +5280,6 @@
             "TEditor = Editor"
           ]
         },
-        "platejs:invertEffect": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "invertEffect",
-          "runtime": true,
-          "signature": "invertEffect: <TValue, TEncoded extends EditorJsonValue>(effect: EditorEffect<TValue, TEncoded>) => EditorEffect<TValue, TEncoded>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:IS_APPLE": {
           "aliases": [],
           "documentation": "",
@@ -5543,6 +5535,20 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:LocalStateFieldDescriptor": {
+          "aliases": [],
+          "documentation": "Descriptor for a local editor state field stored in `meta` (when persisted) or memory.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "LocalStateFieldDescriptor",
+          "runtime": false,
+          "signature": "type LocalStateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  collab?: 'local';\n  /** Suppresses transitions whose stored values are semantically equal. */\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}> & ([undefined] extends [TValue] ? Readonly<{\n  initial?: StateFieldInitial<TValue>;\n}> : Readonly<{\n  initial: StateFieldInitial<TValue>;\n}>);",
+          "source": null,
+          "typeParameters": [
+            "TValue = unknown",
+            "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
+        },
         "platejs:locateAt": {
           "aliases": [],
           "documentation": "A `txLocate` locate for a method whose argument at `index` is options\nholding targets under `keys`, `at` by default: it places each target\ngiven, and the method does nothing when one has no place.",
@@ -5595,17 +5601,6 @@
           "name": "LogLevel",
           "runtime": false,
           "signature": "type LogLevel = 'error' | 'info' | 'log' | 'warn';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:mapEffect": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "mapEffect",
-          "runtime": true,
-          "signature": "mapEffect: <TValue, TEncoded extends EditorJsonValue>(effect: EditorEffect<TValue, TEncoded>, changes: Parameters<EditorEffectType<TValue, TEncoded>['map']>[1]) => EditorEffect<TValue, TEncoded> | undefined",
           "source": null,
           "typeParameters": []
         },
@@ -9128,6 +9123,20 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:SharedStateFieldDescriptor": {
+          "aliases": [],
+          "documentation": "Descriptor for a collaborative shared state field stored in `records['shared-state']`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SharedStateFieldDescriptor",
+          "runtime": false,
+          "signature": "type SharedStateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  collab: 'shared';\n  /** Suppresses transitions whose stored values are semantically equal. */\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}> & ([undefined] extends [TValue] ? Readonly<{\n  initial?: StateFieldInitial<TValue>;\n}> : Readonly<{\n  initial: StateFieldInitial<TValue>;\n}>);",
+          "source": null,
+          "typeParameters": [
+            "TValue = unknown",
+            "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
+        },
         "platejs:SingleBlockPlugin": {
           "aliases": [],
           "documentation": "Forces editor to only have one block.",
@@ -9253,12 +9262,12 @@
         },
         "platejs:StateFieldDescriptor": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Descriptor passed to `defineStateField` for a local or collaborative shared field.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "StateFieldDescriptor",
           "runtime": false,
-          "signature": "type StateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  collab?: StateFieldCollabPolicy;\n  /** Suppresses transitions whose stored values are semantically equal. */\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>;",
+          "signature": "type StateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = LocalStateFieldDescriptor<TValue, TEncoded> | SharedStateFieldDescriptor<TValue, TEncoded>;",
           "source": null,
           "typeParameters": [
             "TValue = unknown",
@@ -18117,12 +18126,15 @@
           "aliases": [],
           "documentation": "Creates an editor-scoped state field from a keyed descriptor.\n\nState fields register when their plugin is installed and are read through\nthe editor state API.",
           "entrypoint": "platejs/react",
-          "kind": "const",
+          "kind": "function",
           "name": "defineStateField",
           "runtime": true,
-          "signature": "defineStateField: <TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>) => EditorStateField<TValue, TEncoded>",
+          "signature": "declare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}> | Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue, TEncoded>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue | undefined, effect: EditorEffect) => TValue | undefined;\n}> | Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue | undefined, TEncoded>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>): EditorStateField<TValue, TEncoded>;",
           "source": null,
-          "typeParameters": []
+          "typeParameters": [
+            "TValue",
+            "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
         },
         "platejs/react:defineUpdateAnnotation": {
           "aliases": [],
@@ -19133,7 +19145,7 @@
           "kind": "type",
           "name": "EditorCommitChangeKind",
           "runtime": false,
-          "signature": "type EditorCommitChangeKind = 'document' | 'marks' | 'properties' | 'replace' | 'root-order' | 'selection' | 'snapshot' | 'state' | 'structure' | 'text';",
+          "signature": "type EditorCommitChangeKind = 'configuration' | 'document' | 'marks' | 'properties' | 'replace' | 'root-order' | 'selection' | 'snapshot' | 'state' | 'structure' | 'text';",
           "source": null,
           "typeParameters": []
         },
@@ -19244,7 +19256,7 @@
           "kind": "type",
           "name": "EditorCoreStateView",
           "runtime": false,
-          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  /**\n   * Read persisted document metadata. Use state fields for typed access.\n   */\n  meta: () => Readonly<Record<string, unknown>> | undefined;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
+          "signature": "type EditorCoreStateView<V extends Value = Value, TSelection extends SelectionValue = SelectionValue> = {\n  /**\n   * Read the primary document children without cloning the full serializable\n   * document value. Treat the returned nodes as read-only live state.\n   */\n  children: () => ReadValue<V>;\n  fragment: EditorStateFragmentApi<V>;\n  getField: <TValue>(field: EditorStateField<TValue>) => TValue;\n  lastCommit: () => EditorCommit<V> | null;\n  /** Return the stable runtime key for a live node or location. */\n  key: EditorKeyApi;\n  marks: EditorStateMarksApi<V>;\n  nodes: EditorStateNodesApi<V>;\n  /** Read the complete persisted envelope `{ document, schema, selection? }`. */\n  persisted: (options?: Readonly<{\n    selection?: boolean;\n  }>) => PersistedDocument<ReadValue<V>>;\n  points: EditorStatePointsApi;\n  ranges: EditorStateRangesApi;\n  /**\n   * Deterministic fingerprint of the stored document (`children`, persisted\n   * `meta`, `records`, and named `roots`). Reload-stable and unaffected by\n   * preview projections.\n   */\n  revision: () => string;\n  /**\n   * Read a named secondary root. Use `children()` for the primary document.\n   */\n  root: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => ReadValue<V>;\n  /**\n   * List every named root in reading order, a root right after its first\n   * owner's place, with the elements that own it. Roots no chain of owners\n   * reaches from the page come last: each root no other root owns, in key\n   * order, then the roots it owns. Any root left, which only a ring of owners\n   * reaches, follows the same way.\n   */\n  roots: () => readonly EditorRootEntry[];\n  runtime: EditorStateRuntimeApi<V>;\n  schema: EditorStateSchemaApi<V>;\n  selection: EditorStateSelectionApi<TSelection, V>;\n  slice: EditorStateSliceApi<V>;\n  text: EditorStateTextApi;\n  unique: EditorStateUniqueApi;\n  value: EditorStateValueApi<V>;\n  view: EditorStateViewApi;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -20592,7 +20604,7 @@
           "kind": "type",
           "name": "EditorStateField",
           "runtime": false,
-          "signature": "type EditorStateField<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = PluginReference & PluginDefinitionInput & Readonly<{\n  name: string;\n}> & Omit<StateFieldDescriptor<TValue, TEncoded>, 'compare'> & {\n  compare: (left: TValue, right: TValue) => boolean;\n  deserialize: (value: unknown) => TValue;\n  effect: EditorEffectType<StateFieldTransition<TValue>, EditorJsonValue, StateFieldHistoryPolicy>;\n  serialize: (value: TValue) => SerializedEditorValue<TEncoded>;\n};",
+          "signature": "type EditorStateField<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = PluginReference & PluginDefinitionInput & Readonly<{\n  collab?: StateFieldCollabPolicy;\n  compare: (left: TValue, right: TValue) => boolean;\n  deserialize: (value: unknown) => TValue;\n  effect: EditorEffectType<StateFieldTransition<TValue>, EditorJsonValue, StateFieldHistoryPolicy>;\n  history?: StateFieldHistoryPolicy;\n  initial?: StateFieldInitial<TValue>;\n  key: string;\n  name: string;\n  persist?: EditorValuePersistence<Exclude<TValue, undefined>, TEncoded> | EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n  serialize: (value: Exclude<TValue, undefined>) => SerializedEditorValue<TEncoded>;\n}>;",
           "source": null,
           "typeParameters": [
             "TValue = unknown",
@@ -22712,17 +22724,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:invertEffect": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "invertEffect",
-          "runtime": true,
-          "signature": "invertEffect: <TValue, TEncoded extends EditorJsonValue>(effect: EditorEffect<TValue, TEncoded>) => EditorEffect<TValue, TEncoded>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:IS_APPLE": {
           "aliases": [],
           "documentation": "",
@@ -23046,6 +23047,20 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:LocalStateFieldDescriptor": {
+          "aliases": [],
+          "documentation": "Descriptor for a local editor state field stored in `meta` (when persisted) or memory.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "LocalStateFieldDescriptor",
+          "runtime": false,
+          "signature": "type LocalStateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  collab?: 'local';\n  /** Suppresses transitions whose stored values are semantically equal. */\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}> & ([undefined] extends [TValue] ? Readonly<{\n  initial?: StateFieldInitial<TValue>;\n}> : Readonly<{\n  initial: StateFieldInitial<TValue>;\n}>);",
+          "source": null,
+          "typeParameters": [
+            "TValue = unknown",
+            "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
+        },
         "platejs/react:locateAt": {
           "aliases": [],
           "documentation": "A `txLocate` locate for a method whose argument at `index` is options\nholding targets under `keys`, `at` by default: it places each target\ngiven, and the method does nothing when one has no place.",
@@ -23098,17 +23113,6 @@
           "name": "LogLevel",
           "runtime": false,
           "signature": "type LogLevel = 'error' | 'info' | 'log' | 'warn';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:mapEffect": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "mapEffect",
-          "runtime": true,
-          "signature": "mapEffect: <TValue, TEncoded extends EditorJsonValue>(effect: EditorEffect<TValue, TEncoded>, changes: Parameters<EditorEffectType<TValue, TEncoded>['map']>[1]) => EditorEffect<TValue, TEncoded> | undefined",
           "source": null,
           "typeParameters": []
         },
@@ -27058,6 +27062,20 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:SharedStateFieldDescriptor": {
+          "aliases": [],
+          "documentation": "Descriptor for a collaborative shared state field stored in `records['shared-state']`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SharedStateFieldDescriptor",
+          "runtime": false,
+          "signature": "type SharedStateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  collab: 'shared';\n  /** Suppresses transitions whose stored values are semantically equal. */\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}> & ([undefined] extends [TValue] ? Readonly<{\n  initial?: StateFieldInitial<TValue>;\n}> : Readonly<{\n  initial: StateFieldInitial<TValue>;\n}>);",
+          "source": null,
+          "typeParameters": [
+            "TValue = unknown",
+            "TEncoded extends EditorJsonValue = EditorJsonValue"
+          ]
+        },
         "platejs/react:Shortcut": {
           "aliases": [],
           "documentation": "",
@@ -27205,12 +27223,12 @@
         },
         "platejs/react:StateFieldDescriptor": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Descriptor passed to `defineStateField` for a local or collaborative shared field.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "StateFieldDescriptor",
           "runtime": false,
-          "signature": "type StateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  collab?: StateFieldCollabPolicy;\n  /** Suppresses transitions whose stored values are semantically equal. */\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>;",
+          "signature": "type StateFieldDescriptor<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue> = LocalStateFieldDescriptor<TValue, TEncoded> | SharedStateFieldDescriptor<TValue, TEncoded>;",
           "source": null,
           "typeParameters": [
             "TValue = unknown",

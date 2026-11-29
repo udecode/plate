@@ -87,6 +87,7 @@ type CommitChangedInput = {
   beforeIndex: () => SnapshotIndex;
   before: JsonEditorValue;
   changes: DocumentChange;
+  configurationChanged: boolean;
   recreatedRoots: ReadonlySet<RootKey>;
   rekeyedRoots: ReadonlySet<RootKey>;
   replace: boolean;
@@ -115,6 +116,7 @@ type CommitInput<V extends Value> = Omit<
   beforeIndexAt?: (root: RootKey) => SnapshotIndex | undefined;
   beforeValue: EditorDocumentValue<V>;
   completedTextDeletion?: CompletedTextDeletion | null;
+  configurationChanged?: boolean;
   carried?: readonly CarriedRun[];
   editor: Editor<V>;
   facts?: ChangeFacts;
@@ -633,6 +635,7 @@ const createCommitChanged = ({
   beforeIndexAt,
   before,
   changes,
+  configurationChanged,
   recreatedRoots,
   rekeyedRoots,
   replace,
@@ -1112,6 +1115,9 @@ const createCommitChanged = ({
     );
 
     switch (kind) {
+      case 'configuration': {
+        return configurationChanged;
+      }
       case 'document': {
         return (
           !!getInternalDocumentRootChange(changes, root) ||
@@ -1152,7 +1158,8 @@ const createCommitChanged = ({
           hasInRoot('document', root) ||
           hasInRoot('selection', root) ||
           hasInRoot('marks', root) ||
-          stateChanged
+          stateChanged ||
+          configurationChanged
         );
       }
       case 'state': {
@@ -1493,6 +1500,7 @@ export const createEditorCommit = <V extends Value>(
     completedTextDeletion,
     editor,
     facts = UNKNOWN_FACTS,
+    configurationChanged = false,
     groupingIntent,
     recreatedRoots = NO_RECREATED_ROOTS,
     rekeyedRoots = NO_RECREATED_ROOTS,
@@ -1543,6 +1551,7 @@ export const createEditorCommit = <V extends Value>(
       beforeIndexAt,
       before: beforeValue,
       changes: body.changes,
+      configurationChanged,
       recreatedRoots,
       rekeyedRoots,
       replace,

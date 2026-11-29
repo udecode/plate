@@ -11,13 +11,16 @@ import {
   applyDocumentChangeValue,
   attachV4Steps,
   createInternalDocumentChange,
+  createRegisterDocumentChange,
   type DocumentChange,
+  filterDocumentChangeRegisterKeys,
   filterDocumentChangeRoots,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRanges,
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
+  getV4RegisterSteps,
   getV4Steps,
   valueRoot,
   valueRootIndex,
@@ -1093,7 +1096,10 @@ const contentOf = (value: JsonEditorValue): JsonEditorValue => {
 };
 
 const contentChangeOf = (change: DocumentChange) =>
-  withDocumentChangeRecords(change, NO_RECORD_OPS);
+  filterDocumentChangeRegisterKeys(
+    withDocumentChangeRecords(change, NO_RECORD_OPS),
+    () => false
+  );
 
 /** Whether `change` only removes tokens, in roots it neither creates nor deletes. */
 const onlyRemovesTokens = (change: DocumentChange) =>
@@ -3159,9 +3165,18 @@ export const createAuthoredPlugin = (
           });
           const contentSteps = steps.filter((step) => step.origin !== 'root');
           const ownRecords = getInternalDocumentChangeRecords(input.change);
+          const ownRegisterSteps = getV4RegisterSteps(input.change);
 
           if (updateView.preview !== undefined) {
             throw new Error('A preview view does not take this write.');
+          }
+          if (
+            contentChange.empty &&
+            !input.removal &&
+            ownRecords.size === 0 &&
+            ownRegisterSteps.length > 0
+          ) {
+            return null;
           }
           if (!input.projection) {
             const written = writtenNamedRoots(contentSteps);
@@ -3945,7 +3960,16 @@ export const createAuthoredPlugin = (
               }
             }
 
-            const finalChange = withDocumentChangeRecords(later, finalRecords);
+            const baseFinalChange = withDocumentChangeRecords(
+              later,
+              finalRecords
+            );
+            const finalChange =
+              ownRegisterSteps.length > 0
+                ? baseFinalChange.compose(
+                    createRegisterDocumentChange(ownRegisterSteps)
+                  )
+                : baseFinalChange;
 
             if (
               editing &&
@@ -4012,13 +4036,15 @@ export const createAuthoredPlugin = (
                     );
 
                     if (partialSteps.some((step) => step.op === 'join_nodes')) {
-                      const registerSteps =
-                        finalRecords.size > 0
+                      const registerSteps = [
+                        ...(finalRecords.size > 0
                           ? extractRegisterSteps(
                               before,
                               deriveValue(before, {}, finalRecords)
                             )
-                          : [];
+                          : []),
+                        ...ownRegisterSteps,
+                      ];
 
                       attachV4Steps(finalChange, [
                         ...partialSteps,
