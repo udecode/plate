@@ -1,20 +1,27 @@
 import { isAuthoredPreview } from '../core/authored-runtime';
 import {
   attachLazyV4Steps,
+  bindV4DocumentChange,
   createInternalDocumentChange,
   DocumentChange,
   getAttachedV4Steps,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
   isUnboundV4DocumentChange,
+  valueRoot,
 } from '../core/change/document-change';
+import {
+  DocumentIndex,
+  type IndexedNodeRange,
+} from '../core/change/document-index';
 import { jsonEqual } from '../core/change/json';
-import { RootChange } from '../core/change/root-change';
+import { RootChange, type SectionData } from '../core/change/root-change';
 import {
   isElementNode,
   type JsonEditorValue,
   type JsonElementNode,
   type JsonNode,
+  PreparedTokenSlice,
 } from '../core/change/tokens';
 import {
   isEmptyPropDelta,
@@ -31,6 +38,7 @@ import { getValueRecords, withValueRecords } from '../core/record-store';
 import { publishEditorRefusal, EditorRefusalError } from '../core/refusal';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
 import { alike } from '../core/stored-element-id';
+import { gridRolesOf } from '../core/survival';
 import type { SpeculativeUpdate } from '../core/update-policy';
 import {
   COMPARISON_POLICY,
@@ -47,7 +55,7 @@ import type { EditorJsonObject } from '../interfaces/json';
 import { getDefined } from '../internal/get-defined';
 import { factsOf, membersOf, type ReviewFacts } from './facts/facts';
 import { isMetaDataObject } from './facts/records';
-import { unrepresentable } from './refusal';
+import { elementTouches, unrepresentable } from './refusal';
 import { authoredResolveSchemaOf } from './resolve-schema';
 import { AUTHORED_MARKS_KEY, readMembers } from './tree/marks';
 import { resolveAuthoredValue } from './tree/resolve';
@@ -239,14 +247,22 @@ export const proposeAuthoredComparison = <V extends Value>(
 
   const changeId = `comparison-import:${authorId}:${proposer.createChangeId()}`;
   const mappings = selectedIds.map((groupId) => ({ changeId, groupId }));
-  const exact = () => change;
+  const renew = (candidate: DocumentChange) =>
+    renewInsertedIds(editor, comparison.before.document, candidate);
+  const exact = () => renew(change);
   const wholeBase = () =>
-    DocumentChange.between(
-      comparison.before.document,
-      comparison.after.document
+    renew(
+      DocumentChange.between(
+        comparison.before.document,
+        comparison.after.document
+      )
     );
-  const wholeBlocks = () => plan.select(ids, 'blocks');
-  const forms = all ? [exact, wholeBase, wholeBlocks] : [exact, wholeBlocks];
+  const wholeBlocks = () => renew(plan.select(ids, 'blocks'));
+  const wholeGrids = () =>
+    wholeGridChange(editor, comparison.before.document, target, renew(change));
+  const forms = all
+    ? [exact, wholeBase, wholeBlocks, wholeGrids]
+    : [exact, wholeBlocks, wholeGrids];
   const guard = (written: JsonEditorValue) => {
     const read = compare(written);
     const imported = (id: string) => id === changeId;
@@ -262,7 +278,8 @@ export const proposeAuthoredComparison = <V extends Value>(
   const tried: unknown[] = [];
 
   for (const form of forms) {
-    const write = renewInsertedIds(editor, comparison.before.document, form());
+    const write = form();
+    if (!write) continue;
     const signature = isUnboundV4DocumentChange(write)
       ? write.toJSON()
       : {
@@ -286,7 +303,7 @@ export const proposeAuthoredComparison = <V extends Value>(
           );
           tx.changes.apply(write);
         },
-        { speculative: trial }
+        { skipCorrections: true, speculative: trial }
       );
     } catch (error) {
       if (
@@ -322,6 +339,226 @@ export const proposeAuthoredComparison = <V extends Value>(
   if (refusal) publishEditorRefusal(editor, refusal.value);
 
   return { reason: 'dependency', status: 'blocked' };
+};
+
+const pushRootSection = (
+  sections: number[],
+  data: SectionData[],
+  length: number,
+  inserted: number,
+  value: SectionData
+) => {
+  if (length === 0 && inserted === -1) return;
+  if (inserted === -1 && sections.length >= 2 && sections.at(-1) === -1) {
+    sections[sections.length - 2] += length;
+
+    return;
+  }
+  sections.push(length, inserted);
+  data.push(value);
+};
+
+const wholeGridChange = <V extends Value>(
+  editor: Editor<V>,
+  before: JsonEditorValue,
+  target: JsonEditorValue,
+  baseChange: DocumentChange
+): DocumentChange | null => {
+  const compiled = getCompiledEditorSchema(editor);
+  let hasGrid = false;
+
+  for (const element of compiled.elements.byType.values()) {
+    if (element.structure?.kind === 'grid') {
+      hasGrid = true;
+      break;
+    }
+  }
+  if (!hasGrid) return null;
+
+  const gridRoles = gridRolesOf(compiled);
+  const bound = isUnboundV4DocumentChange(baseChange)
+    ? bindV4DocumentChange(baseChange, before)
+    : baseChange;
+  const freshIds = (node: JsonNode): JsonNode => {
+    if (!isElementNode(node)) return node;
+
+    return {
+      ...node,
+      ...(compiled.reservedElementId
+        ? { id: compiled.elementIdMint.next() }
+        : {}),
+      children: node.children.map(freshIds),
+    };
+  };
+  const nextRoots = new Map<string, RootChange>();
+  let changed = false;
+
+  for (const [root, rootChange] of getInternalDocumentChangeEntries(bound)) {
+    if (rootChange.empty) {
+      nextRoots.set(root, rootChange);
+      continue;
+    }
+
+    const beforeIndex = DocumentIndex.fromValue(valueRoot(before, root));
+    const targetIndex = DocumentIndex.fromValue(valueRoot(target, root));
+    const touches = elementTouches(rootChange, beforeIndex, targetIndex, {
+      cutEnclosed: false,
+    });
+    const gridsByFrom = new Map<
+      number,
+      Readonly<{ after: IndexedNodeRange; before: IndexedNodeRange }>
+    >();
+
+    for (const { at, props, propsAfter, touch } of touches) {
+      if (
+        touch === 'content' ||
+        (!gridRoles.isPart(props) &&
+          !(propsAfter && gridRoles.isPart(propsAfter)))
+      ) {
+        continue;
+      }
+
+      const started = beforeIndex.nodeStartingAt(at);
+      const enclosing = [
+        ...beforeIndex.openContextAt(at),
+        ...(started ? [started] : []),
+      ].find(
+        (entry) =>
+          entry.kind === 'element' &&
+          entry.from <= at &&
+          at < entry.to &&
+          gridRoles.roleOf(beforeIndex.node(entry.path)) === 'grid'
+      );
+
+      if (!enclosing || gridsByFrom.has(enclosing.from)) continue;
+
+      const afterOpen = rootChange.mapPos(enclosing.from, 1, 'after');
+      const afterClose = rootChange.mapPos(enclosing.contentTo, 1, 'after');
+      const paired =
+        afterOpen === null ? undefined : targetIndex.nodeStartingAt(afterOpen);
+
+      if (
+        paired?.kind === 'element' &&
+        paired.from === afterOpen &&
+        paired.contentTo === afterClose &&
+        gridRoles.roleOf(targetIndex.node(paired.path)) === 'grid'
+      ) {
+        gridsByFrom.set(enclosing.from, { after: paired, before: enclosing });
+      }
+    }
+
+    const outerSpans: Array<
+      Readonly<{ after: IndexedNodeRange; before: IndexedNodeRange }>
+    > = [];
+
+    for (const span of [...gridsByFrom.values()].sort(
+      (left, right) => left.before.from - right.before.from
+    )) {
+      const prev = outerSpans.at(-1);
+
+      if (prev && span.before.from < prev.before.to) continue;
+
+      let clean = true;
+      let pos = 0;
+
+      for (let i = 0; i < rootChange.sections.length; i += 2) {
+        const length = rootChange.sections[i];
+        const inserted = rootChange.sections[i + 1];
+        const end = pos + length;
+
+        if (
+          inserted !== -1 &&
+          ((pos < span.before.from && span.before.from < end) ||
+            (pos < span.before.to && span.before.to < end))
+        ) {
+          clean = false;
+          break;
+        }
+        pos = end;
+      }
+      if (clean) outerSpans.push(span);
+    }
+
+    if (outerSpans.length === 0) {
+      nextRoots.set(root, rootChange);
+      continue;
+    }
+
+    changed = true;
+    const nextSections: number[] = [];
+    const nextData: SectionData[] = [];
+    let spanIndex = 0;
+    let skipUntil = 0;
+    let pos = 0;
+
+    for (let i = 0; i < rootChange.sections.length; i += 2) {
+      let length = rootChange.sections[i];
+      const inserted = rootChange.sections[i + 1];
+      const value = rootChange.data[i >> 1];
+
+      if (length === 0) {
+        if (pos >= skipUntil) {
+          pushRootSection(nextSections, nextData, 0, inserted, value);
+        }
+        continue;
+      }
+
+      while (length > 0) {
+        if (pos < skipUntil) {
+          const skip = Math.min(length, skipUntil - pos);
+
+          pos += skip;
+          length -= skip;
+          continue;
+        }
+
+        const span = outerSpans[spanIndex];
+
+        if (!span || pos + length <= span.before.from) {
+          pushRootSection(nextSections, nextData, length, inserted, value);
+          pos += length;
+          length = 0;
+          break;
+        }
+        if (pos < span.before.from) {
+          const head = span.before.from - pos;
+
+          pushRootSection(nextSections, nextData, head, -1, null);
+          pos += head;
+          length -= head;
+          continue;
+        }
+
+        const slice = PreparedTokenSlice.fromNodes([
+          freshIds(targetIndex.node(span.after.path)),
+        ]);
+
+        pushRootSection(
+          nextSections,
+          nextData,
+          span.before.to - span.before.from,
+          slice.length,
+          slice
+        );
+        skipUntil = span.before.to;
+        spanIndex += 1;
+      }
+    }
+
+    nextRoots.set(root, RootChange.fromSections(nextSections, nextData));
+  }
+
+  if (!changed) return null;
+
+  const next = createInternalDocumentChange(nextRoots, {
+    createRoots: bound.createRoots,
+    deleteRoots: bound.deleteRoots,
+    records: getInternalDocumentChangeRecords(bound),
+  });
+
+  attachLazyV4Steps(next, before, next.apply(before));
+
+  return next;
 };
 
 const renewInsertedIds = <V extends Value>(

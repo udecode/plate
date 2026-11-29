@@ -85,6 +85,7 @@ export const joinCompares = (
   key: string
 ) =>
   !STRUCTURE.has(key) &&
+  key !== 'id' &&
   !(
     schema &&
     getCompiledPropertyCandidates(schema, 'element', key).some(
