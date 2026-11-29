@@ -36,8 +36,10 @@ preview.read.children(); // blocks
 ```
 
 The document must be valid for the editor's schema. Reads, plugin reads and
-API factories resolve against it. The view is read-only, has no selection or
-last commit, and never notifies subscribers. Reading the source editor's document
+API factories resolve against it. The view is read-only, stays unfocused, has no
+selection or last commit, and never notifies subscribers. Calling `destroy()`,
+`install()`, `getEditorRuntimeOwner()`, `setEditorViewing()`, or authored mode
+writes on a `document` view throws. Reading the source editor's document
 through its own API while the view reads throws; schema queries stay allowed.
 Plugin code reads the document through the editor or state passed to it.
 
@@ -45,9 +47,10 @@ Create a view from another view to read another of its roots. The new view
 reads the requested root, or the primary root when `root` is omitted, and keeps
 the source view's document. It follows the source view's read-only state and
 authored view while both views exist, so it turns read-only when the source
-does. Its own `readOnly: true` keeps it read-only under an editable source, and
-its own `authored` option wins over the source's. It also keeps the source
-view's `authorId` unless it names its own; see
+does; change Viewing or authored mode through the owning source view rather than
+the derived view. Its own `readOnly: true` keeps it read-only under an editable
+source, and its own `authored` option gives it an independent authored mode. It
+also keeps the source view's `authorId` unless it names its own; see
 [Authored Changes](/docs/plite/libraries/plite-authored#authors). A view
 of a `document` follows nothing, because it stays read-only and takes no
 authored view:
