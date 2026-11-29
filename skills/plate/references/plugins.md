@@ -14,7 +14,7 @@ Read `node_modules/platejs/dist/docs/plugin.md`, `plugin-methods.md`, and `plugi
 
 - **Wrong:** importing `@udecode/plate-*` or `@platejs/*` feature packages. **Right:** import `platejs` and its subpaths (`platejs/table`, `platejs/markdown`, `platejs/ai`, `platejs/react`).
 - **Wrong:** reading or mutating nodes with legacy `Transforms.*` or `Editor.*` helpers from Slate 0.x. **Right:** read via `editor.read.*` and mutate via `editor.update((tx) => ...)` or `editor.plugin(MyPlugin)` commands.
-- **Wrong:** hand-rolling Markdown, HTML, DOCX, or static SSR converters. **Right:** use `platejs/markdown`, `platejs/html`, `platejs/docx`, and `platejs/static` (`EditorStatic`, `renderStaticHtml`).
+- **Wrong:** hand-rolling Markdown, HTML, DOCX, or static SSR converters. **Right:** use `platejs/markdown`, `platejs/html`, `platejs/docx/export`, `platejs/docx/import`, `platejs/docx/paste`, and `platejs/static` (`EditorStatic`, `renderStaticHtml`).
 - **Wrong:** mutating editor state directly inside React render or effect hooks on every render. **Right:** keep plugin runtime state in `initialState` and view-local presentation state in `initialViewState`.
 
 ## Schema and migrations

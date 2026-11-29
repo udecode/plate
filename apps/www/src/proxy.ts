@@ -78,5 +78,12 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/docs', '/docs/:path*', '/cn/docs', '/cn/docs/:path*'],
+  matcher: [
+    '/docs',
+    '/docs.md',
+    '/docs/:path*',
+    '/cn/docs',
+    '/cn/docs.md',
+    '/cn/docs/:path*',
+  ],
 };
