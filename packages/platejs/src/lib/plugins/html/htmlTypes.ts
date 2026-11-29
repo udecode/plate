@@ -63,6 +63,7 @@ export type HtmlDiagnostic =
   | (HtmlDiagnosticContext &
       Readonly<{
         code: 'html-parser-recovery';
+        impact: 'lossless';
         message: string;
         parserCode: string;
         severity: 'warning';
@@ -125,12 +126,14 @@ export type HtmlDiagnostic =
       }>)
   | Readonly<{
       code: 'html-unsupported-metadata';
+      impact: 'lossy';
       key: string;
       message: string;
       severity: 'warning';
     }>
   | Readonly<{
       code: 'html-unsupported-root';
+      impact: 'lossy';
       message: string;
       root: RootKey;
       severity: 'warning';

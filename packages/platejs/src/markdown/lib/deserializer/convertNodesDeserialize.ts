@@ -40,6 +40,7 @@ export const buildSlateNode = (
     if (repair && !(options.suppressEndTagRepair && repair.atEnd)) {
       options.report({
         code: 'markdown-tag-repair',
+        impact: 'lossless',
         message: `Markdown tag <${tag}> is ${repair.repair} and was closed at the end of its container.`,
         reason: repair.repair,
         severity: 'warning',

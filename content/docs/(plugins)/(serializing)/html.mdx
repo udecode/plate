@@ -254,10 +254,13 @@ If a browser transfer format owns a complete `text/html` payload, register a
 `DataTransferFormat` through `dataTransferFormats`. That owner can inspect the
 whole payload, prepare it, and return
 `decodeHtmlDataTransfer({ ...context, data: prepared })`, which decodes and
-reports as the built-in HTML format does. It returns an empty slice when
-nothing in the prepared payload is insertable. Return that slice to claim the
-paste, or return `null` to let the next format try. See
-[Clipboard](/docs/clipboard#custom-datatransfer-formats).
+reports as the built-in HTML format does. When `context.mimeType` is
+`'text/html'` and `prepared` is larger than 5 MiB while differing from a
+non-empty snapshot `'text/html'`, the 5 MiB byte limit applies to the raw
+transfer HTML and parser node and depth limits still apply to `prepared`. It
+returns an empty slice when nothing in the prepared payload is insertable.
+Return that slice to claim the paste, or return `null` to let the next format
+try. See [Clipboard](/docs/clipboard#custom-datatransfer-formats).
 
 ### Content roots
 
@@ -356,8 +359,11 @@ mapping owns reports `html-unsupported-content`, even when its fallback content
 is kept. Every `html-unsupported-content` report has `impact: 'lossy'`,
 because no installed mapping represents the content. A lost property
 (`kind: 'attribute'` or `'style'`) is a warning under
-every policy; serialization names it in `model.property`. Under the default `lossPolicy: 'reject'`, a lossy removal and a
-lost element are errors.
+every policy; serialization and continuation omissions name it in
+`model.property`. Under the default `lossPolicy: 'reject'`, a lossy removal and
+a lost element are errors. `html-parser-recovery` warnings carry
+`impact: 'lossless'`; `html-unsupported-metadata` and `html-unsupported-root`
+warnings carry `impact: 'lossy'`.
 
 Parsing reports each attribute Plate's own mappings write, such as
 `data-list-type` or `data-editor-media-provider`, that no installed mapping
@@ -389,7 +395,7 @@ the node/depth limits while parse5 builds the tree.
 | `editor.api.html.parse(source, options?)` | `HtmlPlugin` | Parse with the installed target. |
 | `editor.api.html.parseSlice(source, options?)` | `HtmlPlugin` | Parse a slice with the installed target. |
 | `editor.api.html.serialize(options?)` | `HtmlPlugin` | Serialize the current or supplied document. |
-| `decodeHtmlDataTransfer(context)` | `platejs/html` | Decode a transfer payload as the installed HTML format does, inside a `DataTransferFormat`. Returns `null` when the HTML fails to parse, or when it is the transfer's own `text/html` and only repeats `text/plain`. Returns an empty slice when nothing is insertable. |
+| `decodeHtmlDataTransfer(context)` | `platejs/html` | Decode a transfer payload as the installed HTML format does, inside a `DataTransferFormat`. When `context.mimeType` is `'text/html'` and `context.data` differs from a non-empty snapshot `'text/html'`, the 5 MiB byte limit applies to the raw transfer HTML if `context.data` exceeds 5 MiB, while node and depth limits still apply to `context.data`. Returns `null` when the HTML fails to parse, or when it is the transfer's own `text/html` and only repeats `text/plain`. Returns an empty slice when nothing is insertable. |
 
 Direct parse options require `plugins` and accept `schema`, `limits`,
 `lossPolicy`, and `collapseWhitespace`. Direct serialization options require

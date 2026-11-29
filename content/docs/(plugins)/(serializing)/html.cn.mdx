@@ -231,9 +231,11 @@ mapping 没有可映射的内容，会被跳过。语义 key 是 `html`，MIME n
 需要拥有完整 `text/html` browser payload 时，通过 `dataTransferFormats` 注册
 `DataTransferFormat`。该 owner 可以检查并准备完整 payload，然后返回
 `decodeHtmlDataTransfer({ ...context, data: prepared })`（按内置 HTML format 的
-方式解码并报告）。准备后的 payload 中没有可插入内容时，它返回空 slice。返回该
-slice 即认领 paste，返回 `null` 则让下一个 format 尝试。参阅
-[Clipboard](/cn/docs/clipboard#自定义-datatransfer-format)。
+方式解码并报告）。当 `context.mimeType` 为 `'text/html'` 且 `prepared` 超过
+5 MiB 并与非空 snapshot `'text/html'` 不同时，5 MiB 字节上限作用于原始 transfer
+HTML，node 与 depth 上限仍作用于 `prepared`。准备后的 payload 中没有可插入内容
+时，它返回空 slice。返回该 slice 即认领 paste，返回 `null` 则让下一个 format 尝
+试。参阅 [Clipboard](/cn/docs/clipboard#自定义-datatransfer-format)。
 
 ### Content root
 
@@ -309,10 +311,12 @@ media source、inline frame document 或加载资源的 style 为 `lossy`。在�
 没有已安装 mapping 的 embedded media（`img`、`video`、`audio`、`iframe`、
 `canvas`）即使保留 fallback content，也会报告 `html-unsupported-content`。每个
 `html-unsupported-content` 报告的 `impact` 都是 `'lossy'`，因为没有已安装的
-mapping 表示该内容。丢失的
-property（`kind: 'attribute'` 或 `'style'`）在任何策略下都是 warning，序列化会在
-`model.property` 中给出其名称。在默认的
-`lossPolicy: 'reject'` 下，lossy removal 与丢失的元素都是 error。
+mapping 表示该内容。丢失的 property（`kind: 'attribute'` 或 `'style'`）在任何
+策略下都是 warning，序列化与 continuation 省略会在 `model.property` 中给出其名称。
+在默认的 `lossPolicy: 'reject'` 下，lossy removal 与丢失的元素都是 error。
+`html-parser-recovery` warning 的 `impact` 为 `'lossless'`；
+`html-unsupported-metadata` 与 `html-unsupported-root` warning 的 `impact` 为
+`'lossy'`。
 
 解析会报告 Plate 自身 mapping 写出、但没有任何已安装 mapping 声明的 attribute，例如
 `data-list-type` 或 `data-editor-media-provider`。该报告为
@@ -343,7 +347,7 @@ attribute 的自定义 decoder 用 `preserve` 声明它。
 | `editor.api.html.parse(source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 document。 |
 | `editor.api.html.parseSlice(source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 slice。 |
 | `editor.api.html.serialize(options?)` | `HtmlPlugin` | 序列化当前或指定 document。 |
-| `decodeHtmlDataTransfer(context)` | `platejs/html` | 在 `DataTransferFormat` 中按已安装 HTML format 的方式解码 transfer payload。HTML 解析失败，或它就是 transfer 自身的 `text/html` 且只重复 `text/plain` 时，返回 `null`。没有可插入内容时返回空 slice。 |
+| `decodeHtmlDataTransfer(context)` | `platejs/html` | 在 `DataTransferFormat` 中按已安装 HTML format 的方式解码 transfer payload。当 `context.mimeType` 为 `'text/html'` 且 `context.data` 大于 5 MiB 并与非空 snapshot `'text/html'` 不同时，5 MiB 字节上限作用于原始 transfer HTML，node 与 depth 上限仍作用于 `context.data`。HTML 解析失败，或它就是 transfer 自身的 `text/html` 且只重复 `text/plain` 时，返回 `null`。没有可插入内容时返回空 slice。 |
 
 直接 parse 的 options 必须包含 `plugins`，并可包含 `schema`、`limits`、
 `lossPolicy` 与 `collapseWhitespace`。直接 serialize 的 options 必须包含

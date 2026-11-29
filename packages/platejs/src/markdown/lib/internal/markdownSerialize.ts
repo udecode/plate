@@ -353,6 +353,7 @@ export const serializeMarkdownWithRuntime = (
     .forEach((root) => {
       diagnostics.report({
         code: 'markdown-unsupported-root',
+        impact: 'lossy',
         message: `Semantic Markdown omits document root "${root}".`,
         root,
         severity: 'warning',
@@ -373,6 +374,7 @@ export const serializeMarkdownWithRuntime = (
     .forEach((key) => {
       diagnostics.report({
         code: 'markdown-unsupported-metadata',
+        impact: 'lossy',
         key,
         message: `Semantic Markdown omits document metadata "${key}".`,
         severity: 'warning',

@@ -57,6 +57,7 @@ export const convertPhrasingSerialize = (
       }
       options.report({
         code: 'markdown-property-omitted',
+        impact: 'lossy',
         key,
         message: `Markdown cannot represent text property "${key}"; it was omitted.`,
         model: { ...options.modelLocation(leaf), property: key },

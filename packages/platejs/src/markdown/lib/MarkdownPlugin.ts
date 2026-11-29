@@ -44,7 +44,6 @@ import {
 } from './internal/markdownSerialize';
 import { createMarkdownStream } from './internal/markdownStream';
 import type {
-  MarkdownDiagnostic,
   MarkdownDocumentParseResult,
   MarkdownEditorSerializeOptions,
   MarkdownParseOptions,
@@ -244,14 +243,6 @@ const serializeMarkdownDataTransferSlice = (
   return failed ? null : data;
 };
 
-// Repairs and removed script destinations keep the pasted meaning; anything
-// dropped, replaced or rejected does not.
-const isLosslessMarkdownDiagnostic = (diagnostic: MarkdownDiagnostic) =>
-  'impact' in diagnostic
-    ? diagnostic.impact === 'lossless'
-    : diagnostic.code === 'markdown-tag-repair' ||
-      diagnostic.code === 'markdown-unsupported-metadata';
-
 /**
  * Paste inserts what Markdown can represent and reports the rest, as HTML
  * paste does.
@@ -269,7 +260,7 @@ const parseMarkdownDataTransferSlice = (
 
   for (const diagnostic of result.diagnostics) {
     report({
-      impact: isLosslessMarkdownDiagnostic(diagnostic) ? 'lossless' : 'lossy',
+      impact: 'impact' in diagnostic ? diagnostic.impact : 'lossy',
       message: diagnostic.message,
     });
   }

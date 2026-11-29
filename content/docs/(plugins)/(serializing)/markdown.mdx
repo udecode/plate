@@ -731,13 +731,13 @@ reportWarnings(result.diagnostics);
 | --- | --- | --- |
 | `markdown-unsupported-node` | Warning when `lossless` or when the content stays; other `lossy` follows `lossPolicy` | Content no mapping accepts, refused content, or nodes dropped on export (`lossy`), such as a table when no remark plugin, like `remark-gfm`, writes tables. Raw HTML kept as text, HTML comments and removed `<block>` wrappers are `lossless`. A [table cell](#table-cells)'s folded paragraph boundary or collapsed block keeps its content and warns. |
 | `markdown-unsafe-content` | Warning when `lossless`; lossy follows `lossPolicy` | A removed link or image destination, or marked raw HTML whose block fails the raw HTML check on export. |
-| `markdown-tag-repair` | Warning | An `unclosed`, `unmatched`, or `misplaced` registered tag. |
-| `markdown-property-omitted` | Warning | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
+| `markdown-tag-repair` | Warning (`impact: 'lossless'`) | An `unclosed`, `unmatched`, or `misplaced` registered tag. |
+| `markdown-property-omitted` | Warning (`impact: 'lossy'`) | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
 | `markdown-limit-exceeded` | Error | Source bytes, node count, or depth above `limits`. |
 | `markdown-inline-blocks` | Error | `parseInline` input that produced blocks. |
 | `markdown-schema-repair` | Warning; error when lossy under `'reject'` | A schema repair applied to the parsed document. |
 | `markdown-schema-invalid` | Error | Parsed content the schema rejects. |
-| `markdown-unsupported-root`, `markdown-unsupported-metadata` | Warning | A named root that no mapping read through [`contentRoot`](#content-roots), or document metadata other than [front matter](#front-matter), omitted on export. |
+| `markdown-unsupported-root`, `markdown-unsupported-metadata` | Warning (`impact: 'lossy'`) | A named root that no mapping read through [`contentRoot`](#content-roots), or document metadata other than [front matter](#front-matter), omitted on export. |
 | `markdown-frontmatter-omitted` | Lossy: error under `'reject'`, warning under `'allow'` | Stored [front matter](#front-matter) that export cannot write back. Its `reason` is `shape` for a value that is not `{ format, value }` strings, `format` for a format other than `yaml` or `toml`, or `unreadable` for a value that holds a CR, is not well-formed Unicode, or would not read back the same. Under the default policy the export fails; `lossPolicy: 'allow'` exports the file without the block. |
 
 Authored projection diagnostics use the same result. Configuration failures and
@@ -756,6 +756,7 @@ parser returns because mdast does not expose a bounded construction hook.
 | `editor.api.markdown.parse(source, options?)` | Complete document using the installed target. |
 | `editor.api.markdown.parseSlice(source, options?)` | Closed, rootless block `ContentSlice`. |
 | `editor.api.markdown.parseInline(source, options?)` | Closed, rootless inline `ContentSlice`. |
+| `editor.api.markdown.parsePlaceholders(source, options)` | Ordered `segments` of decoded nodes and immutable placeholder refs for a self-closing block `tag`. |
 | `editor.api.markdown.stream(options?)` | Stateful `MarkdownStream` (`append`, `set`, `finish`, `reset`) for incremental previews and strict final slices. |
 | `editor.api.markdown.serialize(options?)` | Current or supplied document using the installed target. |
 

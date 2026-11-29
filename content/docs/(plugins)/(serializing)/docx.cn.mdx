@@ -120,7 +120,7 @@ const result = await importDocx(file, {
 });
 ```
 
-HTML mapping 丢失的属性或样式在两种策略下都只返回警告，不会使导入失败。它返回一个 `property-dropped` 警告，其 `feature` 指出丢失了什么，例如 `data-list-type`，`count` 是丢失它的 run、段落或单元格数量。mapping 未指明属性的损失按消息计数，因此目标地址不同的被拒链接各自发出一个警告。清理器拒绝链接的目标地址时，链接会保留文字。除非该地址可能运行脚本，否则链接会以同样方式发出警告。例如，未安装列表插件时导入的 Word 编号列表会以段落保留文字，并以这种方式报告其列表属性。如果两个已安装的 mark 不能用于同一段文字，schema 适配会保留其中一个，并改为返回有损的 `schema-repair` diagnostic，它遵循损失策略。
+HTML mapping 丢失的属性或样式在两种策略下都只返回警告，不会使导入失败。它返回一个 `property-dropped` 警告，其 `feature` 指出丢失了什么，例如 `data-list-type` 或 `listStart`，`count` 是丢失它的 run、段落或单元格数量。mapping 未指明属性或模型属性的损失按消息计数，因此目标地址不同的被拒链接各自发出一个警告。清理器拒绝链接的目标地址时，链接会保留文字。除非该地址可能运行脚本，否则链接会以同样方式发出警告。例如，未安装列表插件时导入的 Word 编号列表会以段落保留文字，并以这种方式报告其列表属性。如果两个已安装的 mark 不能用于同一段文字，schema 适配会保留其中一个，并改为返回有损的 `schema-repair` diagnostic，它遵循损失策略。
 
 ```tsx
 for (const diagnostic of result.diagnostics) {
@@ -136,7 +136,7 @@ for (const diagnostic of result.diagnostics) {
 
 文件的任一部分（包括图片）含有不是 U+10FFFF 以内十进制或十六进制数字的字符引用（例如 `&#example;`）时，导入不保留该文件中的任何文字颜色或背景色。每个被丢弃的颜色各计为一次丢失的 `text-color` 或 `background-color`。导入会忽略 `#` 与 `;` 之间不超过四个字符的此类引用，例如 `&#abcd;`。
 
-直接字号、字体、全部大写、小型大写、双删除线、字符间距、行距，以及编号列表之外段落中不为零的缩进，各按功能返回一个带计数的 `property-dropped` 警告。导入携带的 mark 或样式在没有已安装插件读取时也是如此，例如未安装下划线插件时的下划线。未安装引用块插件时导入的 Word `Quote` 段落会保留其段落，并返回一个带 `action: "unwrapped"` 的有损 `unsupported-content` diagnostic，它遵循损失策略。导入会忽略文件中存放在 `mammoth/style-map` 的样式映射，Word 从不写入它。该映射含有规则时，导入返回一个 `feature: "style-map"` 的 `property-dropped` 警告。规则是任何不为空白且不以 `#` 开头的行。Mammoth 1.11 会把 `Object.prototype` 上的 `includeEmbeddedStyleMap` 键复制到 Plate 的选项之上，而之前导入的精心构造的文件可以设置这个键。该键存在时，导入会拒绝其存储映射含有规则的文件，并为 `mammoth/style-map` 返回 `decode-failed` 错误。
+直接字号、字体、全部大写、小型大写、双删除线、字符间距、行距，以及编号列表之外段落中不为零的缩进，各按功能返回一个带计数的 `property-dropped` 警告。导入携带的 mark 或样式在没有已安装插件读取时也是如此，例如未安装下划线插件时的下划线。未安装引用块插件时导入的 Word `Quote` 段落会保留其段落，并返回一个带 `action: "unwrapped"` 的有损 `unsupported-content` diagnostic，它遵循损失策略。导入会忽略文件中存放在 `mammoth/style-map` 的样式映射，Word 从不写入它。该映射含有规则时，导入返回一个 `feature: "style-map"` 的 `property-dropped` 警告。规则是任何不为空白且不以 `#` 开头的行。Mammoth 会把 `Object.prototype` 上的 `includeEmbeddedStyleMap` 键复制到 Plate 的选项之上，而之前导入的精心构造的文件可以设置这个键。该键存在时，导入会拒绝其存储映射含有规则的文件，并为 `mammoth/style-map` 返回 `decode-failed` 错误。
 
 每个 `unsupported-content` diagnostic 都声明 `impact`。`lossless` 的 diagnostic 不会使导入失败。它报告导入移除或展开、但保留了读者可见内容的标记，例如智能标记、内容控件、可能运行脚本的链接目标地址，或 mapping 添加的 `<style>` 元素。有一种 `lossless` 报告仍会丢失内容。导入会省略自定义 XML 元素中的文字。
 

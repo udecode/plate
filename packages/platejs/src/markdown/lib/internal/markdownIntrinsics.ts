@@ -168,6 +168,7 @@ export const markdownIntrinsicDecoders = {
       if (repair.reported) {
         options.report({
           code: 'markdown-tag-repair',
+          impact: 'lossless',
           message: `Markdown tag ${value} is ${repair.repair} and was kept as text.`,
           reason: repair.repair,
           severity: 'warning',

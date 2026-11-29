@@ -640,13 +640,13 @@ reportWarnings(result.diagnostics);
 | --- | --- | --- |
 | `markdown-unsupported-node` | `lossless` 或内容保留时为 warning；其他 `lossy` 遵循 `lossPolicy` | 没有 mapping 接受的内容、被拒绝的内容，或导出时丢弃的 node（`lossy`），例如没有 remark plugin（如 `remark-gfm`）写出 table 时的 table。保留为文本的 raw HTML、HTML comment 与被移除的 `<block>` wrapper 为 `lossless`。[Table cell](#table-cell) 中折叠的 paragraph 边界或被折叠的 block 保留内容并报告 warning。 |
 | `markdown-unsafe-content` | `lossless` 时为 warning；`lossy` 遵循 `lossPolicy` | 被移除的 link 或 image destination，或 export 时所在 block 未通过 raw HTML 检查的已标记 raw HTML。 |
-| `markdown-tag-repair` | Warning | `unclosed`、`unmatched` 或 `misplaced` 的注册 tag。 |
-| `markdown-property-omitted` | Warning | 导出时 Markdown 无法携带的 property 或 mark（例如 paragraph 的 `textAlign`），或导入时无效的 tag attribute value。 |
+| `markdown-tag-repair` | Warning（`impact: 'lossless'`） | `unclosed`、`unmatched` 或 `misplaced` 的注册 tag。 |
+| `markdown-property-omitted` | Warning（`impact: 'lossy'`） | 导出时 Markdown 无法携带的 property 或 mark（例如 paragraph 的 `textAlign`），或导入时无效的 tag attribute value。 |
 | `markdown-limit-exceeded` | Error | Source byte、node 数量或深度超过 `limits`。 |
 | `markdown-inline-blocks` | Error | `parseInline` 输入产生了 block。 |
 | `markdown-schema-repair` | Warning；`'reject'` 下有损时为 error | 对解析结果应用的 schema repair。 |
 | `markdown-schema-invalid` | Error | Schema 拒绝的解析内容。 |
-| `markdown-unsupported-root`、`markdown-unsupported-metadata` | Warning | 导出时省略的、没有任何 mapping 通过 [`contentRoot`](#content-root) 读取的 named root，或 [front matter](#front-matter) 以外的 document metadata。 |
+| `markdown-unsupported-root`、`markdown-unsupported-metadata` | Warning（`impact: 'lossy'`） | 导出时省略的、没有任何 mapping 通过 [`contentRoot`](#content-root) 读取的 named root，或 [front matter](#front-matter) 以外的 document metadata。 |
 | `markdown-frontmatter-omitted` | 有损：`'reject'` 下为 error，`'allow'` 下为 warning | 导出时无法写回的已存储 [front matter](#front-matter)。`reason` 为 `shape`（value 不是由字符串组成的 `{ format, value }`）、`format`（format 不是 `yaml` 或 `toml`）或 `unreadable`（value 含 CR、不是 well-formed Unicode，或读回后不相同）。默认 policy 下导出失败；`lossPolicy: 'allow'` 导出不带该 block 的文件。 |
 
 Authored projection diagnostics 使用同一种 result。配置错误与 mapping contract
@@ -665,6 +665,7 @@ node/depth admission 在 parser 返回后执行。
 | `editor.api.markdown.parse(source, options?)` | 使用已安装 target 解析完整 document。 |
 | `editor.api.markdown.parseSlice(source, options?)` | 闭合、无 root 的 block `ContentSlice`。 |
 | `editor.api.markdown.parseInline(source, options?)` | 闭合、无 root 的 inline `ContentSlice`。 |
+| `editor.api.markdown.parsePlaceholders(source, options)` | 按顺序返回解码后的 node 片段与自闭合 block `tag` 的不可变 placeholder 引用（`segments`）。 |
 | `editor.api.markdown.stream(options?)` | 有状态 `MarkdownStream`（`append`、`set`、`finish`、`reset`），用于流式预览与严格最终切片。 |
 | `editor.api.markdown.serialize(options?)` | 使用已安装 target 序列化当前或指定 document。 |
 

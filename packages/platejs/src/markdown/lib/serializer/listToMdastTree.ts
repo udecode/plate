@@ -67,6 +67,7 @@ const reportListLoss = (
 ) =>
   options.report({
     code: 'markdown-property-omitted',
+    impact: 'lossy',
     key,
     message,
     model: options.modelLocation(node),

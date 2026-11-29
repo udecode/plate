@@ -468,6 +468,7 @@ const reportInvalidAttribute = (
       )
     : options.report({
         code: 'markdown-property-omitted',
+        impact: 'lossy',
         key: attribute,
         message: `Markdown attribute "${attribute}" on <${tag.name}> is not a valid value and was omitted.`,
         owner: compiled.owner,
@@ -575,6 +576,7 @@ const mappingDiagnostic = (
     return {
       ...diagnostic,
       code: 'markdown-property-omitted' as const,
+      impact: 'lossy' as const,
       owner: compiled.owner,
       phase,
       reason: 'unsupported' as const,
@@ -1015,6 +1017,7 @@ const createMarkWrapper =
     if (refused !== undefined) {
       options.report({
         code: 'markdown-property-omitted',
+        impact: 'lossy',
         key,
         message: refused,
         model: { ...options.modelLocation(node), property: key },
@@ -1029,6 +1032,7 @@ const createMarkWrapper =
     if (wrapper === undefined) {
       options.report({
         code: 'markdown-property-omitted',
+        impact: 'lossy',
         key,
         message: `Markdown cannot represent text property "${key}"; it was omitted.`,
         model: { ...options.modelLocation(node), property: key },

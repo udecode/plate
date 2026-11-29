@@ -55,11 +55,14 @@ const toastLosses = <D extends Readonly<{ impact?: string; severity: string }>>(
     }
 
     const loss = nameLoss(diagnostic);
+    const label = loss?.name
+      .replace(/^data-(?:editor-)?/i, '')
+      .replaceAll(/[-_]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, ' ')
+      .trim()
+      .toLowerCase();
 
-    if (loss) {
-      (loss.format ? formats : dropped).add(
-        loss.name.replaceAll(/-|(?=[A-Z])/g, ' ').toLowerCase()
-      );
+    if (loss && label) {
+      (loss.format ? formats : dropped).add(label);
     } else {
       other += 1;
     }
@@ -253,12 +256,22 @@ export function ImportToolbarButton({
 
       onImport(createImportedEditor(result.document));
       docxSource?.replaceSource(null);
-      toastLosses(result.diagnostics, (diagnostic) =>
-        diagnostic.code === 'markdown-unsupported-node' ||
-        diagnostic.code === 'markdown-unsafe-content'
-          ? { name: diagnostic.nodeType }
-          : undefined
-      );
+      toastLosses(result.diagnostics, (diagnostic) => {
+        if (diagnostic.code === 'markdown-unsupported-node') {
+          return diagnostic.action === 'unwrapped' &&
+            diagnostic.nodeType === 'link'
+            ? { format: true, name: 'link' }
+            : { name: diagnostic.nodeType };
+        }
+        if (diagnostic.code === 'markdown-unsafe-content') {
+          return { name: diagnostic.nodeType };
+        }
+        if (diagnostic.code === 'markdown-property-omitted') {
+          return { format: true, name: diagnostic.key };
+        }
+
+        return undefined;
+      });
     },
   });
 
@@ -280,14 +293,51 @@ export function ImportToolbarButton({
 
       onImport(createImportedEditor(result.document));
       docxSource?.replaceSource(null);
-      toastLosses(result.diagnostics, (diagnostic) =>
-        (diagnostic.code === 'html-unsafe-content' ||
-          diagnostic.code === 'html-unsupported-content') &&
-        diagnostic.kind === 'element' &&
-        diagnostic.source?.tag
-          ? { name: diagnostic.source.tag }
-          : undefined
-      );
+      toastLosses(result.diagnostics, (diagnostic) => {
+        if (diagnostic.code === 'html-unsafe-content') {
+          if (diagnostic.kind === 'element') {
+            return diagnostic.source?.tag
+              ? { name: diagnostic.source.tag }
+              : undefined;
+          }
+          if (diagnostic.kind === 'style') {
+            return { format: true, name: 'style' };
+          }
+          if (diagnostic.kind === 'url') {
+            return diagnostic.action === 'unwrapped'
+              ? { format: true, name: 'link' }
+              : { name: diagnostic.source?.tag ?? 'url' };
+          }
+
+          return { name: diagnostic.source?.tag ?? 'embedded content' };
+        }
+        if (diagnostic.code === 'html-unsupported-content') {
+          if (diagnostic.kind === 'element') {
+            return diagnostic.source?.tag
+              ? { name: diagnostic.source.tag }
+              : undefined;
+          }
+          if (diagnostic.kind === 'style') {
+            return {
+              format: true,
+              name:
+                diagnostic.owner !== 'core:html' ? diagnostic.owner : 'style',
+            };
+          }
+          const attribute =
+            diagnostic.source?.kind === 'tree'
+              ? diagnostic.source.attribute
+              : undefined;
+          const name =
+            attribute ??
+            diagnostic.model?.property ??
+            (diagnostic.owner !== 'core:html' ? diagnostic.owner : undefined);
+
+          return name ? { format: true, name } : undefined;
+        }
+
+        return undefined;
+      });
     },
   });
 

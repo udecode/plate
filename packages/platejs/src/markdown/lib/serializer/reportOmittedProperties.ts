@@ -41,6 +41,7 @@ export const reportOmittedProperties = (
     }
     options.report({
       code: 'markdown-property-omitted',
+      impact: 'lossy',
       key,
       message: `Markdown cannot represent "${key}" on "${node.type}"; it was omitted.`,
       model: options.modelLocation(node),

@@ -110,6 +110,7 @@
     ],
     "import-toolbar-button": [
       "2026-11-29-comments-v2-anchors-and-sync",
+      "2026-11-29-fix-import-toolbar-warnings",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-18-html-markdown-import-keeps-the-rest",
       "2026-11-18-registry-icon-library",

@@ -448,6 +448,7 @@ const landMarkdownParagraphs = (
       }
       diagnostics.report({
         code: 'markdown-property-omitted',
+        impact: 'lossy',
         key,
         message: `Markdown paragraph property "${key}" is not declared on "${fallback.type}" and was omitted.`,
         model: Object.freeze({ path: [index], property: key }),

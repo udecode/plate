@@ -27,6 +27,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-fix-import-toolbar-warnings",
+      "href": "/registry/changelog/2026-11-29-fix-import-toolbar-warnings.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Skip lossless HTML and Markdown recovery warnings and name lost formatting in import toasts",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["import-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-native-sync-collaboration-ui",
       "href": "/registry/changelog/2026-11-29-native-sync-collaboration-ui.json",
       "status": "draft",

@@ -14,7 +14,7 @@ import {
   traverseHtmlElements,
   traverseHtmlNode,
 } from '../../../lib/plugins/html/htmlDom';
-import { decodePreparedHtmlDataTransfer } from '../../../lib/plugins/html/HtmlPlugin';
+import { decodeHtmlDataTransfer } from '../../../lib/plugins/html/HtmlPlugin';
 import { cleanWordHtml, isWordHtml } from '../../html/cleanWordHtml.internal';
 import { parseDocxHtml } from '../../internal/domParser';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
@@ -537,7 +537,10 @@ export const WordPastePlugin = definePlugin(PLUGINS.wordPaste, {
           snapshot.getData('text/rtf'),
           markers
         );
-        const slice = decodePreparedHtmlDataTransfer(context, prepared.html);
+        const slice = decodeHtmlDataTransfer({
+          ...context,
+          data: prepared.html,
+        });
 
         const leftSomethingOut = prepared.leftOut.length > 0;
 

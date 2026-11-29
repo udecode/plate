@@ -6,6 +6,7 @@ import mammoth from 'mammoth';
 import { type AuthoredMark, projectAuthoredDocument } from '../../../authored';
 import {
   ElementApi,
+  HtmlPlugin,
   PointApi,
   TextApi,
   type Descendant,
@@ -27,13 +28,12 @@ import {
   type RuntimePluginReference,
 } from '../../../facade';
 import { withPlateFormatCompilation } from '../../../lib/editor/withPlite';
+import { compileHtmlElementDecoder } from '../../../lib/plugins/html/htmlDecode.internal';
 import {
-  coalesceAdjacentText,
-  compileHtmlElementDecoder,
   followsLossPolicy,
-  HtmlPlugin,
   type HtmlMappingLoss,
-} from '../../../lib/plugins/html/HtmlPlugin';
+} from '../../../lib/plugins/html/htmlRules.internal';
+import { coalesceAdjacentText } from '../../../lib/plugins/html/htmlWhitespace.internal';
 import { cleanWordHtml } from '../../html/cleanWordHtml.internal';
 import { throwIfDocxAborted } from '../../internal/abort';
 import { captureDocxDomParsers } from '../../internal/domParser';
@@ -635,12 +635,13 @@ const mappingLossDiagnostics = (
     }
     const attribute =
       loss.source?.kind === 'tree' ? loss.source.attribute : undefined;
-    const key = attribute ?? `${loss.kind}\u0000${loss.message}`;
+    const property = attribute ?? loss.model?.property;
+    const key = property ?? `${loss.kind}\u0000${loss.message}`;
     const counted = properties.get(key);
 
     properties.set(key, {
       count: (counted?.count ?? 0) + 1,
-      feature: attribute ?? loss.kind,
+      feature: property ?? loss.kind,
       message: counted?.message ?? loss.message,
     });
   }

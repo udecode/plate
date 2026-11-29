@@ -445,8 +445,11 @@ document 中的位置。更早运行的 mapping
 
 Whole-payload admission、source-string cleanup、Word/RTF 处理与 post-decode
 slice repair 属于 `DataTransferFormat`。该 owner 可以准备 payload，然后返回
-`platejs/html` 的 `decodeHtmlDataTransfer({ ...context, data: prepared })`。
-空结果会认领 paste；若要让下一个 format 尝试，改为返回 `null`。
+`platejs/html` 的 `decodeHtmlDataTransfer({ ...context, data: prepared })`。当
+`context.mimeType` 为 `'text/html'` 且 `prepared` 超过 5 MiB 并与非空 snapshot
+`'text/html'` 不同时，5 MiB 字节上限作用于原始 transfer HTML，node 与 depth 上
+限仍作用于 `prepared`。空结果会认领 paste；若要让下一个 format 尝试，改为返回
+`null`。
 
 ### 创建元素的 HTML mapping
 

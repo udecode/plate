@@ -218,13 +218,7 @@
       "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {"
     ]
   },
-  "plate/no-schema-placement-copy": {
-    "packages/platejs/src/lib/plugins/html/HtmlPlugin.ts": [
-      "(content.max !== null && children.length > content.max)",
-      "(content.max !== null && children.length > content.max)",
-      "children.length < content.min ||"
-    ]
-  },
+  "plate/no-schema-placement-copy": {},
   "plate/no-second-name": {
     "packages/platejs/src/docx/export/lib/internal/docx-document.ts": [
       "export type NumberingOptions = ListStyleDefaults;"

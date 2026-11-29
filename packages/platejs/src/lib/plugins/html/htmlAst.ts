@@ -460,10 +460,12 @@ export const parseHtmlAst = (
     ...DEFAULT_HTML_PARSE_LIMITS,
     ...limitOverrides,
   });
-  const bytes = getByteLength(source);
+  if (Number.isFinite(limits.maxBytes)) {
+    const bytes = getByteLength(source);
 
-  if (bytes > limits.maxBytes) {
-    return limitError('maxBytes', limits.maxBytes, bytes);
+    if (bytes > limits.maxBytes) {
+      return limitError('maxBytes', limits.maxBytes, bytes);
+    }
   }
   const diagnostics: HtmlWarningDiagnostic[] = [];
   const onParseError = (error: ParserError) => {
@@ -472,6 +474,7 @@ export const parseHtmlAst = (
     diagnostics.push(
       Object.freeze({
         code: 'html-parser-recovery' as const,
+        impact: 'lossless' as const,
         message: `The HTML parser recovered from ${error.code}.`,
         parserCode: error.code,
         severity: 'warning' as const,

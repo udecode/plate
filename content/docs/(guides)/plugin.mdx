@@ -483,6 +483,9 @@ Whole-payload admission, source-string cleanup, Word/RTF handling, and
 post-decode slice repair belong to a `DataTransferFormat`. That owner may
 prepare the payload and return
 `decodeHtmlDataTransfer({ ...context, data: prepared })` from `platejs/html`.
+When `context.mimeType` is `'text/html'` and `prepared` exceeds 5 MiB while
+differing from a non-empty snapshot `'text/html'`, the 5 MiB byte limit applies
+to the raw transfer HTML while node and depth limits still apply to `prepared`.
 An empty result claims the paste; return `null` instead to let the next format
 try.
 

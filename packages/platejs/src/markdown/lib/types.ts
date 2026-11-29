@@ -106,6 +106,7 @@ export type MarkdownDiagnostic =
   | (MarkdownDiagnosticContext &
       Readonly<{
         code: 'markdown-property-omitted';
+        impact: 'lossy';
         key: string;
         message: string;
         owner: string;
@@ -116,6 +117,7 @@ export type MarkdownDiagnostic =
   | (MarkdownDiagnosticContext &
       Readonly<{
         code: 'markdown-tag-repair';
+        impact: 'lossless';
         message: string;
         reason: 'misplaced' | 'unclosed' | 'unmatched';
         severity: 'warning';
@@ -140,6 +142,7 @@ export type MarkdownDiagnostic =
       }>)
   | Readonly<{
       code: 'markdown-unsupported-metadata';
+      impact: 'lossy';
       key: string;
       message: string;
       severity: 'warning';
@@ -160,6 +163,7 @@ export type MarkdownDiagnostic =
       }>)
   | Readonly<{
       code: 'markdown-unsupported-root';
+      impact: 'lossy';
       message: string;
       root: RootKey;
       severity: 'warning';
