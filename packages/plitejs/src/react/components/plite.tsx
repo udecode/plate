@@ -50,6 +50,7 @@ import {
   getCarriedMount,
   getViewAuthor,
   getViewPresentation,
+  isEditorViewOwnReadOnly,
   isProposeOnlyView,
   joinViewLockScope,
   linkViewLockScope,
@@ -207,7 +208,6 @@ type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
   onSelectionChange?: (context: SelectionChangeContext<E>) => void;
   onValueChange?: (context: ValueChangeContext<E>) => void;
   mountedIn?: AnyEditor;
-  policySource?: AnyEditor;
   presentation?: ViewPresentation;
   preserveReadOnlyOverride?: boolean;
   readOnly?: boolean;
@@ -298,26 +298,25 @@ const EditorRootContent = <
     return {
       authored: isDocumentView(editor) ? undefined : readAuthoredView(editor),
       authorId: getViewAuthor(editor),
+      readOnly: isEditorViewOwnReadOnly(editor),
       root: initialRoot === 'main' ? undefined : initialRoot,
     };
   }, [editor]);
   const enclosingLock = useContext(ViewLockScopeContext);
   const carried = getCarriedMount(editor);
   const followsEnclosingLock = carried !== undefined && !carried.mountedIn;
-  const policySource = !carried && editor !== owner ? editor : undefined;
   const content = (
     <EditorRuntimeView
       {...viewProps}
-      // A carried presentation already holds its editor root's mode.
+      // A carried presentation already holds its editor root's mode and lock.
       authored={carried ? undefined : (props.authored ?? defaults.authored)}
       authorId={defaults.authorId}
       lifetime={editor}
       lockLink={followsEnclosingLock ? enclosingLock : undefined}
       mountedIn={carried?.mountedIn}
-      policySource={policySource}
       presentation={carried?.presentation}
       preserveReadOnlyOverride={preserveReadOnlyOverride}
-      readOnly={props.readOnly ?? false}
+      readOnly={props.readOnly ?? (carried ? false : defaults.readOnly)}
       root={props.root ?? defaults.root}
     />
   );
@@ -346,7 +345,6 @@ export const EditorRuntimeView = <
   lifetime,
   lockLink,
   mountedIn,
-  policySource,
   presentation,
   preserveReadOnlyOverride = false,
 }: EditorRuntimeViewProps<E>) => {
@@ -378,22 +376,13 @@ export const EditorRuntimeView = <
         mountedIn,
         lifetime && isEditor(lifetime) && isDocumentView(lifetime)
           ? lifetime
-          : undefined,
-        policySource
+          : undefined
       )
     ) as unknown as E;
     // Authored and read-only policy updates reconcile below without replacing
     // the view. Their current values seed only a new input/root lifetime.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    directEditor,
-    getView,
-    lifetime,
-    mountedIn,
-    policySource,
-    presentation,
-    root,
-  ]);
+  }, [directEditor, getView, lifetime, mountedIn, presentation, root]);
   const reactEditor = editor;
   const viewPresentation = getViewPresentation(reactEditor);
   // Insertion effects survive StrictMode replays and Activity hides, so a

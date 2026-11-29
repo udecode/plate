@@ -430,19 +430,18 @@ const followedState = (state: ViewState) => {
   return source && VIEW_STATES.get(source);
 };
 
-const isViewReadOnly = (state: ViewState): boolean => {
-  if (
-    isPresentationViewing(state.presentation) ||
-    isLocked(state) ||
-    isModelEditorReadOnly(state.owner)
-  ) {
+const isViewOwnReadOnly = (state: ViewState): boolean => {
+  if (isPresentationViewing(state.presentation) || isLocked(state)) {
     return true;
   }
 
   const followed = followedState(state);
 
-  return followed ? isViewReadOnly(followed) : false;
+  return followed ? isViewOwnReadOnly(followed) : false;
 };
+
+const isViewReadOnly = (state: ViewState): boolean =>
+  isModelEditorReadOnly(state.owner) || isViewOwnReadOnly(state);
 
 // A nested view's own lock is not Viewing: only the outermost view's lock
 // puts its editor root in Viewing.
@@ -1849,8 +1848,7 @@ export const createEditorViewRuntime = <
   options: EditorViewOptions<TRoot> = {},
   presentation?: ViewPresentation,
   policyTarget?: ViewPolicyTarget,
-  mountedIn?: Editor,
-  policySourceEditor?: Editor
+  mountedIn?: Editor
 ): EditorView<V, TPlugins> => {
   const runtimeEditor = getEditorRuntimeOwner(sourceEditor) as Editor<
     V,
@@ -1858,8 +1856,6 @@ export const createEditorViewRuntime = <
   >;
   const sourceRuntime = viewRuntimeOf(sourceEditor);
   const sourceView = sourceRuntime && VIEW_STATES.get(sourceRuntime);
-  const policySourceRuntime =
-    (policySourceEditor && viewRuntimeOf(policySourceEditor)) || sourceRuntime;
   const viewInput =
     options.document && readViewDocument(sourceEditor, options.document);
   const document = viewInput
@@ -2002,8 +1998,8 @@ export const createEditorViewRuntime = <
           composing: false,
           focused: seedsFocus && sourceEditor.read.view.isFocused(),
           policySource:
-            policySourceRuntime && !document
-              ? { current: () => policySourceRuntime }
+            sourceRuntime && !document
+              ? { current: () => sourceRuntime }
               : undefined,
         }),
     presentation: resolvedPresentation,
@@ -2242,6 +2238,13 @@ export const getViewFollowTarget = (editor: Editor) =>
 
 export const getOwnViewReadOnly = (editor: Editor) =>
   VIEW_STATES.get(getEditorRuntime(editor))?.readOnly;
+
+export const isEditorViewOwnReadOnly = (editor: Editor): boolean => {
+  const runtime = viewRuntimeOf(editor);
+  const state = runtime && VIEW_STATES.get(runtime);
+
+  return state ? isViewOwnReadOnly(state) : false;
+};
 
 export const getViewDocument = (editor: Editor) =>
   VIEW_STATES.get(getEditorRuntime(editor))?.document;
