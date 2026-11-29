@@ -363,4 +363,3 @@ export {
   type DebugValueScrubber,
   setDebugValueScrubber,
 } from './utils/format-debug-value';
-export type { EditorSchemaSource } from './core/schema-source.internal';

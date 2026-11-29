@@ -1,7 +1,5 @@
 export type {
   AnyEditor,
-  BaseEditor,
-  EditorCommandContext,
   PluginDependencyReferenceFor,
   PluginDependencyContractReference,
   PluginFactoryTypeLambda,
@@ -19,13 +17,8 @@ export type {
   EditorUpdateTransactionOf,
   EditorUpdateTransactionProvider,
 } from '../interfaces/editor';
-
-export {
-  readEditorOptions,
-  type ReadEditorOptionsConfig,
-} from './editor-options';
+export { readEditorOptions } from './editor-options';
 export { failInvariant } from './fail-invariant';
-
 export {
   claimsHistoryReplay,
   getDocumentValueNode,
@@ -40,14 +33,10 @@ export {
 } from '../core/commit-publication';
 export { isEditorDraftView } from '../core/document-recorder';
 export { readingCovered } from '../core/property-validity';
-export {
-  observeAnchorStateWork,
-  type AnchorStateWork,
-} from '../core/anchor-state';
+export { observeAnchorStateWork } from '../core/anchor-state';
 export { getAnchorRuntimeId, restoreAnchor } from '../core/anchor';
-export { countCoreWork, readCoreWork, type CoreWork } from '../core/work';
+export { readCoreWork, type CoreWork } from '../core/work';
 export {
-  canonicalRecordJson,
   getRecordSetVersion,
   getValueRecords,
   readRecord,
@@ -68,7 +57,6 @@ export { readRootEntries } from '../core/root-entries';
 export { sameResult } from '../core/same-result';
 export { getNodeKeyDOMValue } from '../utils/node-keys';
 export { getTextSearchScope } from './text-run';
-
 export {
   above,
   addMark,
@@ -77,8 +65,6 @@ export {
   deleteFragment,
   deselect,
   edges,
-  elementReadOnly,
-  install,
   first,
   fragment,
   getCollabEffects,
@@ -94,15 +80,12 @@ export {
   insertNodes,
   insertSoftBreak,
   isEdge,
-  isElementReadOnly,
   isEmpty,
   isEnd,
   isInline,
-  isSelectable,
   isStart,
   isVoid,
   last,
-  leaf,
   levels,
   liftNodes,
   mergeNodes,
@@ -114,10 +97,8 @@ export {
   previous,
   projectRange,
   range,
-  read,
   removeMark,
   removeNodes,
-  replaceChildren,
   reset,
   select,
   setNodes,
@@ -125,62 +106,35 @@ export {
   setSelection,
   shouldMergeNodesRemovePrevNode,
   splitNodes,
-  toggleBlock,
   toggleMark,
   unsetNodes,
   unwrapNodes,
-  update,
-  void,
   wrapNodes,
 } from '../interfaces/editor';
-
 export {
   dispatchCommand,
   evaluateCommand,
   getActiveCommandEditor,
-  hasCommandHandler,
   probeCommandNativeEquivalent,
 } from '../core/command-registry';
 export { txStored } from '../core/tx-only';
-export type {
-  EditorCommandEvaluation,
-  EditorCommandNativeProbe,
-} from '../core/command-registry';
 export { createDetachedContentSlice } from '../core/content-slice';
 export {
   findEndMatterLandingIndex,
   splitTopLevelEndMatter,
 } from '../core/slice-end-matter';
-export type { InternalEditorRuntimeElementEntry } from '../core/snapshot-index';
-
-export {
-  createInternalRootChangeFromSections,
-  getInternalDocumentChangeClassification,
-  getInternalDocumentChangeClassificationEntries,
-  getInternalDocumentChangeRanges,
-  getInternalDocumentChangeRootKeys,
-  hasInternalDocumentChangeRoot,
-  mapInternalDocumentChangePoint,
-  mapInternalDocumentChangePosition,
-} from '../core/change/document-change';
+export { getInternalDocumentChangeRootKeys } from '../core/change/document-change';
 export {
   assertDetachedSelectionSupported,
   mapDetachedSelectionThroughChange,
 } from '../core/selection-protocol';
 export { completePersistedDocumentFields } from '../core/persisted-document';
 export {
-  getDocumentChangeRelocations,
-  getExactDocumentChangeRelocation,
-  getExactDocumentChangeRelocations,
-  type DocumentChangeRelocation,
-} from '../core/change/mapping';
-export {
   getEditorAuthoredDocumentCapability,
   withCompiledEditorSchemaCapabilityEntries,
   createDormantEditor,
   initializePluginEntries,
   initializePlugins,
-  type PluginsFromOptions,
 } from '../create-editor';
 export { isAuthorId } from '../core/authored-document-capability';
 export {
@@ -206,7 +160,7 @@ export {
   holdsCaret,
   setSelectionAsView,
 } from '../core/view-carets';
-export { createEditorOwner, type EditorOwner } from '../core/editor-owner';
+export { createEditorOwner } from '../core/editor-owner';
 export {
   getCompiledPropertyCandidates,
   preserveCompiledSchemaPropertyIdentity,
@@ -222,11 +176,9 @@ export {
   compilePlugin,
   compilePluginInput,
   getCompiledEditorConfiguration,
-  getCandidatePluginApi,
   getInstalledPlugin,
   getInstalledPluginApi,
   isPlugin,
-  queueAfterPluginAcquisition,
   reportEditorLifecycleError,
   resolveInstalledPlugin,
   startEditor,
@@ -235,7 +187,6 @@ export {
   withPluginPortalCandidates,
 } from '../core/plugin';
 export { notifyObservers, runEditorObserver } from '../core/lifecycle-error';
-export { toInternalRoot } from '../core/public-root';
 export {
   canPlaceBlocksAtPath,
   landNodePropertiesAt,
@@ -249,16 +200,12 @@ export type { NativeAuthoredDocumentCapability } from '../core/authored-document
 export type {
   EditorSchemaSourceProvider,
   EditorSchemaPluginProvider,
-  SchemaDescendantInValue,
-  SchemaElementInNode,
   SchemaNodeTypeProvider,
-  SchemaTextInNode,
 } from '../core/schema-source.internal';
 export {
   getEditorRuntimeOwner as getInternalEditorRuntimeOwner,
   getEditorRuntime,
   hasEditorRuntime,
-  setEditorRuntime,
 } from '../core/editor-runtime';
 export {
   callPluginUpdateMethod,
@@ -271,60 +218,41 @@ export type {
 export {
   getCompiledEditorSchema,
   getPluginContributions,
-  getPluginRegistry as getInternalPluginRegistry,
-  inheritPluginRegistry,
 } from '../core/plugin-registry';
 export { exportContentSlice } from '../core/editor-read-execution';
 export {
   serializeStructuralPlainText,
   type StructuralPlainTextDiagnostic,
   type StructuralPlainTextEncodeContext,
-  type StructuralPlainTextEncoder,
   type StructuralPlainTextResult,
 } from '../core/plain-text';
 export {
-  afterActiveTransactionEnds,
-  applyBuiltDocumentChange,
   attachTransactionSpecAfterCommit,
   didCommitChangePersistedValue,
   getActiveEditorUpdateId,
   getActiveEditorUpdateTags,
   getActiveEditorTransaction,
-  getCollabEffectTypes,
   getCommitDocumentValue,
-  getCurrentMarks as getEditorCurrentMarks,
   getCurrentSelectionRoot as getEditorSelectionRoot,
-  getEditorMaxLength,
-  getEditorRuntimeElementEntries,
   getEditorRuntimeRootKeys,
-  hasEditorRuntimeRoot,
-  getEditorStateView,
   getEditorUpdateRoot,
-  getEditorNodeKeyForNode,
   fitSlicePlacements,
   getLiveNode as getEditorLiveNode,
-  getLiveText as getEditorLiveText,
   getMutationVersion,
   getSnapshotVersion,
   getUpdateStartValue,
   withTransactionSpecDraftRead,
   withEditorDocumentProjection,
-  getStateFieldEffectTypes,
   isEditorPublishingCommit,
-  isOwnerComposing,
-  repairEditorValue,
   runTrustedUpdate,
   scheduleAfterCommitNotification,
   setChildren as setEditorChildren,
   setEditorComposing,
-  setEditorMaxLength,
   setEditorTransactionViewTransform,
   setEditorStateViewTransform,
   setCurrentMarks as setEditorMarks,
-  setCurrentSelection as setEditorSelection,
   setTargetRuntime as setEditorTargetRuntime,
   readEditorCommitHistoryEntry,
-  readEditorViewStateFacts,
   recordEditorHistoryEffect,
   readElementPropertyWrites,
   registerEditorTransactionGuard,
@@ -332,16 +260,10 @@ export {
   fingerprintEditorDocumentValue,
   subscribeCaretTarget,
   subscribeEditorViewState,
-  subscribeOwnerComposition,
   subscribeSharedEditorViewState,
-  viewStateFactsChanged,
   withEditorUpdateRootScope,
 } from '../core/public-state';
-export type {
-  EditorViewStateFacts,
-  ElementPropertyWrite,
-  SharedViewStateSubscription,
-} from '../core/public-state';
+export type { ElementPropertyWrite } from '../core/public-state';
 export { projectRangeInSnapshot } from '../range-projection';
 export {
   EditorRefusalError,
@@ -350,28 +272,20 @@ export {
 } from '../core/refusal';
 export {
   hasNonWritableAt,
-  hasNonWritableContributors,
   isElementNonWritable,
   nonWritableContent,
   nonWritableRoot,
-  type NonWritableContentPredicate,
-  type NonWritableRootPredicate,
 } from '../core/non-writable';
 export {
   readCommitRootIndex,
   visitDocumentChangeSections,
-  type DocumentChangeSection,
 } from '../core/change-sections';
 export {
   shouldSkipHistoryForOnlyProperties,
   skipHistoryIfOnlyProperties,
 } from '../core/history-skip';
 export { mapSemanticUpdateMethodArguments } from '../core/semantic-update-method';
-export {
-  assertSelectionSupported,
-  getSelectionDOMRange,
-} from '../core/selection-protocol';
-export { createEditorEffect } from '../core/transaction-values';
+export { getSelectionDOMRange } from '../core/selection-protocol';
 export {
   assertEditorDocumentContainers,
   EDITOR_DOCUMENT_FIELDS,
@@ -380,7 +294,6 @@ export {
   getEditorDocumentShapeIssueMessage,
   isEnvelopeInput,
   readDocumentRecord,
-  readEditorDocument,
   readPersistedEnvelope,
   readStoredEditorDocument,
   rejectEditorRecord,
@@ -405,7 +318,6 @@ export {
   readShownPreview,
   readAuthoredView,
   withStoredAuthoredRead,
-  type AuthoredChangeBridge,
 } from '../core/authored-runtime';
 export { isProposeOnlyView } from '../editor-runtime-view';
 export { projectAuthoredRange } from '../core/project-range';
@@ -416,26 +328,14 @@ export {
 } from '../core/document-view-read';
 export { formatDebugValue } from '../utils/format-debug-value';
 export { isObject } from '../utils/is-object';
-export { getRangeRoot, getReaderRange, MAIN_ROOT_KEY } from './root-location';
+export { getReaderRange, MAIN_ROOT_KEY } from './root-location';
 export { readDocumentRange } from './document-range';
 export { vetoesWrite } from '../core/node-write-veto';
 export {
-  commitMatchesSelectorDependencies,
   normalizeSelectorDependencies,
-  sameSelectorDependencies,
   selectorDependenciesSubscriptionKey,
-  selectorDependenciesViewSubscription,
-  selectorDependenciesWantCommits,
-  selectorDependenciesWantShownPreview,
-  selectorDependenciesWantViewKind,
-  type EditorViewStateBucket,
-  type NormalizedSelectorDependencies,
 } from '../core/selector-dependencies';
-export {
-  createEditorSelectorStore,
-  type EditorSelectorStore,
-  type EditorSelectorSubscribeOptions,
-} from '../core/selector-store';
+export { createEditorSelectorStore } from '../core/selector-store';
 export { isGeckoDOMHost } from './dom-host-engine';
 export {
   type DOMTextSyncRendererCapabilityContext,
@@ -443,5 +343,4 @@ export {
   setRetainedTextFlowRendererCapability,
 } from './dom-text-sync';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';
-export { isBoundToSharedRoom } from '../core/shared-room';
 export { withPliteReactPreservedSelection } from './update-policy';

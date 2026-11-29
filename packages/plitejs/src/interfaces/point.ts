@@ -8,14 +8,11 @@ import { type Path, PathApi } from './path';
  * offset refers to the distance into the node's string of text. Points can
  * only refer to `Text` nodes.
  */
-
-export interface BasePoint {
+export interface Point {
   readonly offset: number;
   readonly path: Path;
   readonly root?: string;
 }
-
-export type Point = BasePoint;
 
 export interface PointInterface {
   /**

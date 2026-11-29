@@ -52,7 +52,6 @@ import {
 import type {
   EditorSchemaPluginProvider,
   SchemaDescendantInValue,
-  EditorSchemaSource,
 } from '../core/schema-source.internal';
 import type { TxOnlyMethod } from '../core/tx-only';
 import { addMark as executeAddMarkCommand } from '../editor/add-mark';
@@ -100,6 +99,7 @@ import type {
   EditorSchemaIdentity,
   EditorSchemaProperty,
   EditorSchemaPropertyQuery,
+  EditorSchemaSource,
   SchemaElementConstructionPropertiesFor,
   SchemaElementFor,
   SchemaElementHandle,

@@ -7,6 +7,7 @@ import type {
   EditorSchemaDefinition,
   EditorSchemaNamedDefinition,
   EditorSchemaOverrideInput,
+  EditorSchemaSource,
   PropertyEnumDescriptor,
   PropertyJsonDescriptor,
   PropertyJsonOptions,
@@ -51,7 +52,6 @@ import {
   getCompiledSchemaPropertyId,
   uniqueRefusalOf,
 } from './schema-compiler';
-import type { EditorSchemaSource } from './schema-source.internal';
 
 const RESERVED_PRIMARY_ROOT = 'main';
 

@@ -899,10 +899,7 @@ const noSecondName = {
           declaration.typeAnnotation.typeName.type === 'Identifier' &&
           !declaration.typeAnnotation.typeArguments &&
           !declaration.typeParameters &&
-          declaration.typeAnnotation.typeName.name !== declaration.id.name &&
-          // `Point = BasePoint` is the CustomTypes extension point, not a rename.
-          declaration.typeAnnotation.typeName.name !==
-            `Base${declaration.id.name}`
+          declaration.typeAnnotation.typeName.name !== declaration.id.name
         ) {
           report(declaration.id, declaration.typeAnnotation.typeName.name);
         }

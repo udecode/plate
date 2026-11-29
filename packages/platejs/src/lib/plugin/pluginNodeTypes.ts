@@ -6,7 +6,7 @@ import type {
   PropertyValueOf,
   PropertyOptionsOf,
   SchemaKeyPrefix,
-  SchemaElementShapeFor,
+  SchemaElementFor,
   SchemaElementTypes,
   Text,
 } from '../../facade';
@@ -189,7 +189,7 @@ type FormatElementNode<D extends AnyBasePluginDefinition> = [
 ] extends [never]
   ? never
   : Extract<
-      SchemaElementShapeFor<
+      SchemaElementFor<
         FormatContributionSource<D>,
         FormatContributionElementType<D>
       >,

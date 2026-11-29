@@ -1,13 +1,12 @@
 import type {
-  EditorSchemaSource,
   EditorSchemaSourceProvider,
   EditorSchemaPluginProvider,
   SchemaNodeTypeProvider,
   SchemaValueBrand,
 } from '../core/schema-source.internal';
-import type { BaseElement } from './element';
+import type { Element } from './element';
 import type { EditorJsonValue } from './json';
-import type { BaseText } from './text';
+import type { Text } from './text';
 
 /** Stable semantic actions performed by coercive schema fitting. */
 export type EditorSchemaRepairCode =
@@ -955,6 +954,15 @@ export type EditorSchemaPlugin<
   schema: TDefinition;
 }>;
 
+/** Descriptor shape accepted by schema inference utilities. */
+export type EditorSchemaSource =
+  | EditorSchemaSourceProvider
+  | Readonly<{
+      schema:
+        | EditorSchemaDeclaration
+        | ((...args: any[]) => EditorSchemaDeclaration);
+    }>;
+
 type SchemaDefinitionOf<TSchema extends EditorSchemaSource> =
   TSchema extends EditorSchemaSourceProvider<infer TDeclarationFactory>
     ? ReturnType<TDeclarationFactory>
@@ -1753,7 +1761,7 @@ export type SchemaPropertyIds<TSchema extends EditorSchemaSource> =
 /** One text leaf inferred from a frozen schema definition. */
 export type SchemaText<TSchema extends EditorSchemaSource> =
   string extends SchemaElementTypes<TSchema>
-    ? BaseText
+    ? Text
     : Readonly<{ text: string }> & SchemaTextProperties<TSchema>;
 
 type SchemaAllElementPropertyEntry<
@@ -1772,7 +1780,7 @@ type PreservedSchemaElementProperties<TSchema extends EditorSchemaSource> = {
 
 type PreservedSchemaElement<TSchema extends EditorSchemaSource> = {
   readonly [key: string]: unknown;
-  readonly children: BaseElement['children'];
+  readonly children: Element['children'];
   readonly id?: string;
   readonly type: string;
 } & PreservedSchemaElementProperties<TSchema>;
@@ -1782,10 +1790,10 @@ type SchemaNodeElementFor<
   TType extends SchemaElementTypes<TSchema> = SchemaElementTypes<TSchema>,
 > =
   string extends SchemaElementTypes<TSchema>
-    ? BaseElement
+    ? Element
     : TType extends SchemaElementTypes<TSchema>
       ? Readonly<{
-          children: BaseElement['children'];
+          children: Element['children'];
           id?: string;
           type: TType;
         }> &
@@ -1796,8 +1804,8 @@ type SchemaNodeElementFor<
 type SchemaNodeTypeProviderFor<TSchema extends EditorSchemaSource> =
   TSchema extends EditorSchemaSource
     ? SchemaNodeTypeProvider<
-        Extract<SchemaNodeElementFor<TSchema>, BaseElement>,
-        Extract<SchemaText<TSchema>, BaseText>
+        Extract<SchemaNodeElementFor<TSchema>, Element>,
+        Extract<SchemaText<TSchema>, Text>
       >
     : never;
 
@@ -1812,25 +1820,7 @@ export type SchemaElementFor<
   TType extends SchemaElementTypes<TSchema> = SchemaElementTypes<TSchema>,
 > =
   string extends SchemaElementTypes<TSchema>
-    ? BaseElement
-    : TType extends SchemaElementTypes<TSchema>
-      ? Readonly<{
-          '~schema.node'?: SchemaNodeTypeProviderFor<TSchema>;
-        }> &
-          SchemaNodeElementFor<TSchema, TType>
-      : never;
-
-/**
- * One schema-owned element shape before it is placed in an installed editor.
- * A descriptor owns its discriminator and properties; runtime schema owns its
- * legal parent/child relationships.
- */
-export type SchemaElementShapeFor<
-  TSchema extends EditorSchemaSource,
-  TType extends SchemaElementTypes<TSchema> = SchemaElementTypes<TSchema>,
-> =
-  string extends SchemaElementTypes<TSchema>
-    ? BaseElement
+    ? Element
     : TType extends SchemaElementTypes<TSchema>
       ? Readonly<{
           '~schema.node'?: SchemaNodeTypeProviderFor<TSchema>;
@@ -1841,7 +1831,7 @@ export type SchemaElementShapeFor<
 /** Any descendant accepted by a closed schema definition. */
 export type SchemaDescendant<TSchema extends EditorSchemaSource> =
   string extends SchemaElementTypes<TSchema>
-    ? BaseElement | BaseText
+    ? Element | Text
     : SchemaElementFor<TSchema> | SchemaText<TSchema>;
 
 /**
@@ -1851,9 +1841,9 @@ export type SchemaDescendant<TSchema extends EditorSchemaSource> =
 export type SchemaValue<TSchema extends EditorSchemaPlugin> = ReadonlyArray<
   // A schema of properties alone, such as review marks, names no element.
   string extends SchemaElementTypes<TSchema>
-    ? BaseElement
+    ? Element
     : [SchemaElementTypes<TSchema>] extends [never]
-      ? BaseElement
+      ? Element
       :
           | SchemaElementFor<TSchema>
           | (SchemaDefinitionOf<TSchema>['unknown'] extends 'preserve'

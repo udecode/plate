@@ -6,7 +6,7 @@ import type {
   PropertyValueOf,
   SchemaContentRootContribution,
   SchemaElement,
-  SchemaElementShapeFor,
+  SchemaElementFor,
   SchemaElementPropertyDefinition,
   SchemaPropertyHandle,
   SchemaPropertyKey,
@@ -402,7 +402,7 @@ type InferPluginOwnElement<C extends AnyBasePluginDefinition> = [
   InferPluginOwnSchemaContribution<C>,
 ] extends [never]
   ? never
-  : Extract<SchemaElementShapeFor<PluginOwnSchemaSource<C>>, Element>;
+  : Extract<SchemaElementFor<PluginOwnSchemaSource<C>>, Element>;
 
 type InferPluginOwnText<C extends AnyBasePluginDefinition> = [
   InferPluginOwnSchemaContribution<C>,

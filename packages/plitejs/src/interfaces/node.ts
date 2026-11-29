@@ -14,7 +14,6 @@ import {
   isEditor as editorIsEditor,
 } from './editor';
 import {
-  type BaseElement,
   type Element,
   ElementApi,
   type ElementEntry,
@@ -33,16 +32,13 @@ import { type Text, TextApi, type TextOf } from './text';
 
 type AnyPluginEditor = EditorType;
 
-export type BaseNode = AnyPluginEditor | Element | Text;
 export type Node = AnyPluginEditor | Element | Text;
 
 /** Stored node returned by editor readers, typing elements with a required string `id`. */
-export type ReadNode<T = Node> = T extends BaseElement ? ReadElement<T> : T;
+export type ReadNode<T = Node> = T extends Element ? ReadElement<T> : T;
 
 /** Stored ancestor returned by editor readers, typing elements with a required string `id`. */
-export type ReadAncestor<T = Ancestor> = T extends BaseElement
-  ? ReadElement<T>
-  : T;
+export type ReadAncestor<T = Ancestor> = T extends Element ? ReadElement<T> : T;
 
 export type DescendantOf<N> = N extends { getChildren: () => infer V }
   ? V extends ReadonlyArray<infer Child>

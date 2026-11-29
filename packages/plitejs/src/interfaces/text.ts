@@ -16,13 +16,10 @@ type UnionToIntersection<U> = (
  * document along with any formatting properties. They are always leaf
  * nodes in the document tree as they cannot contain any children.
  */
-
-export interface BaseText {
+export interface Text {
   readonly text: string;
   readonly [key: string]: unknown;
 }
-
-export type Text = BaseText;
 
 export type TextIn<V extends readonly unknown[]> = TextOf<V[number]>;
 

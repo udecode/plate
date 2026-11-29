@@ -1,9 +1,9 @@
-import type { BaseElement } from '../interfaces/element';
+import type { Element } from '../interfaces/element';
 import type {
   EditorSchemaDeclaration,
   EditorSchemaPlugin,
 } from '../interfaces/schema';
-import type { BaseText } from '../interfaces/text';
+import type { Text } from '../interfaces/text';
 
 /**
  * Deferred exact schema declaration witness carried by host descriptors.
@@ -17,19 +17,10 @@ export interface EditorSchemaSourceProvider<
   readonly '~schema.source': TDeclarationFactory;
 }
 
-/** Descriptor shape accepted by schema inference utilities. */
-export type EditorSchemaSource =
-  | EditorSchemaSourceProvider
-  | Readonly<{
-      schema:
-        | EditorSchemaDeclaration
-        | ((...args: any[]) => EditorSchemaDeclaration);
-    }>;
-
 /** @internal */
 export interface SchemaNodeTypeProvider<
-  TElement extends BaseElement = BaseElement,
-  TText extends BaseText = BaseText,
+  TElement extends Element = Element,
+  TText extends Text = Text,
 > {
   readonly element: () => TElement;
   readonly text: () => TText;
@@ -41,7 +32,7 @@ export type SchemaElementInNode<TNode> = '~schema.node' extends keyof TNode
       element: infer TElement;
     }>
     ? TElement extends () => infer TElementResult
-      ? Extract<TElementResult, BaseElement> &
+      ? Extract<TElementResult, Element> &
           Pick<TNode, Extract<'~schema.node', keyof TNode>>
       : never
     : never
@@ -53,7 +44,7 @@ export type SchemaTextInNode<TNode> = '~schema.node' extends keyof TNode
       text: infer TText;
     }>
     ? TText extends () => infer TTextResult
-      ? Extract<TTextResult, BaseText> &
+      ? Extract<TTextResult, Text> &
           Pick<TNode, Extract<'~schema.node', keyof TNode>>
       : never
     : never
@@ -86,7 +77,7 @@ export type SchemaDescendantInValue<V extends readonly unknown[]> =
                 ? TElementResult
                 : never)
             | (TText extends () => infer TTextResult ? TTextResult : never),
-            BaseElement | BaseText
+            Element | Text
           >
         : never
       : never;

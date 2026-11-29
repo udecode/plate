@@ -8,13 +8,10 @@ import { type Point, PointApi, type PointEntry } from './point';
  * document. They can define a span inside a single node or can span across
  * multiple nodes.
  */
-
-export interface BaseRange {
+export interface Range {
   readonly anchor: Point;
   readonly focus: Point;
 }
-
-export type Range = BaseRange;
 
 export interface RangeEdgesOptions {
   reverse?: boolean;

@@ -1,36 +1,36 @@
 import type {
   EditorSchemaPluginProvider,
-  EditorSchemaSource,
   SchemaElementInNode,
 } from '../core/schema-source.internal';
 import { isObject } from '../utils/is-object';
 import type { BaseEditor, EditorNodeTypeProvider } from './editor';
 import { type Ancestor, type Descendant, NodeApi } from './node';
 import type { Path } from './path';
-import type { SchemaElementShapeFor, SchemaElementTypes } from './schema';
+import type {
+  EditorSchemaSource,
+  SchemaElementFor,
+  SchemaElementTypes,
+} from './schema';
 
 /**
  * `Element` objects are nodes in a document that contain other
  * element nodes or text nodes. They can be either "blocks" or "inlines"
  * depending on the editor's configuration.
  */
-
-export interface BaseElement {
+export interface Element {
   readonly children: readonly Descendant[];
   readonly id?: string;
   readonly type: string;
   readonly [key: string]: unknown;
 }
 
-export type Element = BaseElement;
-
 /** Stored element returned by editor readers, always carrying its reserved string `id`. */
-export type ReadElement<T = Element> = T extends BaseElement
+export type ReadElement<T = Element> = T extends Element
   ? T & Readonly<{ id: string }>
   : T;
 
 /** Stored descendant returned by editor readers, typing elements with a required string `id`. */
-export type ReadDescendant<T = Descendant> = T extends BaseElement
+export type ReadDescendant<T = Descendant> = T extends Element
   ? ReadElement<T>
   : T;
 
@@ -43,12 +43,12 @@ type ElementOfVariant<N> = Element extends N
     : N extends BaseEditor<infer V, any>
       ? ElementOf<V[number]>
       : N extends EditorSchemaPluginProvider<infer TSchemaFactory>
-        ? SchemaElementShapeFor<
+        ? SchemaElementFor<
             ReturnType<TSchemaFactory>,
             SchemaElementTypes<ReturnType<TSchemaFactory>>
           >
         : N extends EditorSchemaSource
-          ? SchemaElementShapeFor<N, SchemaElementTypes<N>>
+          ? SchemaElementFor<N, SchemaElementTypes<N>>
           : N extends { getChildren: () => infer V }
             ? V extends ReadonlyArray<infer Child>
               ? Extract<Child, Element> | ElementOf<Child>
