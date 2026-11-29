@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-tabbable-kit-fallback",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-tabbable-kit-fallback.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Simplify TabbableKit to rely on TabbablePlugin fallback ordering",
+  "targets": [
+    {
+      "name": "tabbable",
+      "files": ["apps/www/src/registry/components/editor/tabbable.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "tabbable-demo",
+      "files": [
+        "apps/www/src/registry/examples/tabbable-demo.tsx",
+        "apps/www/src/registry/examples/values/tabbable-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-tabbable-simplify-tabbablekit-rely-tabbableplugin-32e98b94",
+      "kind": "behavior",
+      "summary": "Remove the manual `query` blocklist for lists, code blocks, and tables; keep only the `Indent` shortcut override so `TabbablePlugin` runs as a fallback after other features.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["tabbable"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-tabbable-kit-fallback",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-29-tabbable-demo-fallback-copy",
+      "kind": "behavior",
+      "summary": "Update demo copy to reflect fallback Tab handling for lists and code blocks.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["tabbable-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-tabbable-kit-fallback",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

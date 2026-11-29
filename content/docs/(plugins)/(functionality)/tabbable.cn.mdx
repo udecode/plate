@@ -19,7 +19,7 @@ title: 可聚焦元素 (Tabbable)
 
 ### 安装
 
-最快捷的方式是使用 `TabbableKit`。该套件会保留 Indent，但关闭其 Tab 和 Shift+Tab 快捷键，因此在段落中按 Tab 会移动焦点而不是缩进。它的 `query` 在列表项、代码块和表格中不接管 Tab，由这些功能自行处理。
+最快捷的方式是使用 `TabbableKit`。该套件会保留 Indent，但关闭其 Tab 和 Shift+Tab 快捷键，因此在段落中按 Tab 会移动焦点而不是缩进。本身处理 Tab 的功能（列表、代码块、表格、引用块、Copilot 建议、打开的组合框和嵌套编辑器）会自动在 Tabbable 之前运行。
 
 <ComponentSource name="tabbable" />
 
@@ -92,8 +92,8 @@ const editor = createEditor({
 });
 ```
 
-- `initialState.query`: 决定 Tabbable 是否处理一次 Tab。在 Tabbable 接受的停靠点上按下的 Tab 会跳过 `query`，总是按标签顺序移动。停靠点是插入的 entry，或 `isTabbable` 接受的编辑器内可聚焦元素
-- `initialState.globalEventListener`: 为`true`时，将事件监听器添加到document而非编辑器
+- `initialState.query`: 决定 Tabbable 是否处理编辑器正文中未被其他功能消费的 Tab。在 Tabbable 接受的停靠点（插入的 entry，或 `isTabbable` 接受的编辑器内可聚焦元素）上按下的 Tab 会跳过 `query`，直接按标签顺序移动。
+- `initialState.globalEventListener`: 为 `true` 时，在编辑器的 `ownerDocument` 上监听由 `insertTabbableEntries` 返回的外部元素上未被处理的 Tab 按键。
 - `initialState.isTabbable`: 判断哪些元素应包含在标签顺序中的函数
 
 每个回调都会收到 Tabbable 所在视图的编辑器。请从这个 `editor` 读取光标，而不是从 `.configure` 中捕获的编辑器读取，后者可能不持有该视图的光标。
@@ -104,9 +104,11 @@ const editor = createEditor({
 
 ### 与其他插件的冲突
 
-Tabbable 在任何编辑器快捷键之前处理 Tab。当 `query` 不接管，或光标之后没有可停靠的位置时，其他功能才会收到该按键。列表、代码块、表格和缩进插件都会使用 Tab。即使关闭了 Indent 的快捷键，列表也会自行处理列表项上的 Tab 和 Shift+Tab。
+Tabbable 作为兜底在编辑器快捷键、打开的组合框、嵌套编辑器和 void 控件之后运行。列表、代码块、表格、引用块、Copilot 建议和打开的组合框会在 Tabbable 之前处理 `Tab` 和 `Shift+Tab`。当某个功能不消费该按键时（例如在表格第一个单元格按 `Shift+Tab`），Tabbable 会接管焦点移动。
 
-使用`query`选项，在`Tab`键应由其他功能处理时不接管：
+Indent 会在每个段落上消费 `Tab` 和 `Shift+Tab`，因此 `TabbableKit` 会关闭 Indent 的 `tab` 和 `untab` 快捷键。即使关闭了 Indent 的快捷键，列表也会自行处理列表项上的 `Tab` 和 `Shift+Tab`。
+
+如果要在没有快捷键阻止默认行为的自定义场景下禁用 Tabbable，请使用 `query` 选项：
 
 ```tsx
 TabbablePlugin.configure({
@@ -123,9 +125,7 @@ TabbablePlugin.configure({
 });
 ```
 
-如果编辑器中还有其他使用 Tab 的功能，例如 Copilot 建议或打开的组合框，请扩展 `query`。`TabbableKit` 只在列表项、代码块和表格中不接管。
-
-如果使用缩进插件，可以仅在选中特定类型节点(如void节点)时启用Tabbable插件：
+如果保留了 Indent 的快捷键，可以仅在选中特定类型节点（如 void 节点）时启用 Tabbable 插件：
 
 ```tsx
 query: ({ editor }) =>
@@ -186,11 +186,11 @@ insertTabbableEntries: ({ editor }) => {
 <API name="TabbablePlugin">
 <APIOptions>
   <APIItem name="query" type="(context: TabbableEventContext) => boolean" optional>
-    决定 Tabbable 是否处理一次 Tab。在 Tabbable 接受的停靠点上按下的 Tab 会跳过 `query`，总是按标签顺序移动。停靠点是插入的 entry，或 `isTabbable` 接受的编辑器内可聚焦元素。
+    决定 Tabbable 是否处理编辑器正文中未被消费的 Tab。在 Tabbable 接受的停靠点（插入的 entry，或 `isTabbable` 接受的编辑器内可聚焦元素）上按下的 Tab 会跳过 `query`，按标签顺序移动。
     - **默认值:** `() => true`
   </APIItem>
   <APIItem name="globalEventListener" type="boolean" optional>
-    将事件监听器添加到document而非编辑器。
+    在编辑器的 `ownerDocument` 上监听由 `insertTabbableEntries` 返回的外部元素上未被处理的 Tab 按键。
     - **默认值:** `false`
   </APIItem>
   <APIItem name="insertTabbableEntries" type="(context: TabbableEventContext) => TabbableEntry[]" optional>

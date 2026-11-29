@@ -8,7 +8,12 @@ import {
   focusedElementOnPage,
   isInactivePageFocus,
 } from '../../dom/plugin/dom-root-runtime';
-import { closestShadowAware, containsShadowAware } from '../../dom/utils/dom';
+import {
+  CHROME_ARIA_WIDGET_SELECTOR,
+  closestShadowAware,
+  containsShadowAware,
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
+} from '../../dom/utils/dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { writePliteViewSelection } from '../view-selection';
@@ -19,7 +24,7 @@ import {
 import type { EditableInputController } from './input-controller';
 import { setEditableSelectionOrigin } from './input-state';
 import { classifyEditableTarget } from './interaction-owner';
-import { INTERACTIVE_CONTROL_TARGET_SELECTOR } from './root-interaction-resolver';
+import { eventTargetToElement } from './root-interaction-resolver';
 import {
   dispatchCommand,
   editorCommands,
@@ -84,18 +89,13 @@ export const resolveEditableClickTarget = (
   }
 };
 
-export const isEditableControlTarget = (
+const NON_SELECTABLE_CHROME_SELECTOR = `${CHROME_ARIA_WIDGET_SELECTOR}, ${FOREIGN_CONTENTEDITABLE_SELECTOR}, [role="application"], [role="toolbar"], [data-editor-content-root-slot]`;
+
+export const isNonSelectableControlOrChrome = (
   target: EventTarget | null,
   editorElement?: HTMLElement | null
 ): boolean => {
-  const element = isDOMElement(target)
-    ? target
-    : isDOMText(target)
-      ? (target.parentElement ??
-        (target.parentNode && 'host' in target.parentNode
-          ? (target.parentNode as ShadowRoot).host
-          : null))
-      : null;
+  const element = eventTargetToElement(target);
 
   if (!element) return false;
 
@@ -104,19 +104,28 @@ export const isEditableControlTarget = (
 
   if (!root) return false;
 
-  const refused = closestShadowAware(
-    element,
-    INTERACTIVE_CONTROL_TARGET_SELECTOR
-  );
+  const { kind } = classifyEditableTarget(root, target);
 
-  return !!refused && refused !== root && containsShadowAware(root, refused);
+  if (
+    kind === 'outside' ||
+    kind === 'external-text' ||
+    kind === 'nested-editor' ||
+    kind === 'control' ||
+    kind === 'chrome-ignore'
+  ) {
+    return true;
+  }
+
+  const excluded = closestShadowAware(element, NON_SELECTABLE_CHROME_SELECTOR);
+
+  return !!excluded && excluded !== root && containsShadowAware(root, excluded);
 };
 
 export const resolveEditableVoidClickTarget = (
   editor: ReactRuntimeEditor,
   target: EventTarget
 ) => {
-  if (isEditableControlTarget(target)) {
+  if (isNonSelectableControlOrChrome(target)) {
     return null;
   }
 
@@ -187,7 +196,7 @@ export const resolveEditableSelectableOwnerClickTarget = (
   editor: ReactRuntimeEditor,
   target: EventTarget
 ) => {
-  if (!isDOMNode(target) || isEditableControlTarget(target)) {
+  if (!isDOMNode(target) || isNonSelectableControlOrChrome(target)) {
     return null;
   }
 
@@ -219,7 +228,7 @@ export const isOwnEditableContentTarget = (
   const { kind } = classifyEditableTarget(editorElement, target);
 
   if (!target || (kind !== 'editor' && kind !== 'chrome')) return false;
-  if (isEditableControlTarget(target, editorElement)) return false;
+  if (isNonSelectableControlOrChrome(target, editorElement)) return false;
   if (kind === 'editor') return true;
 
   return (
@@ -237,7 +246,7 @@ export const preferModelSelectionForVoidTarget = ({
   inputController: EditableInputController;
   target: EventTarget | null;
 }) => {
-  if (!isDOMNode(target) || isEditableControlTarget(target)) {
+  if (!isDOMNode(target) || isNonSelectableControlOrChrome(target)) {
     return false;
   }
 

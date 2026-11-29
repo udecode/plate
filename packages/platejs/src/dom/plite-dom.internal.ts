@@ -6,6 +6,8 @@ export {
   getSelection,
   Hotkeys,
   dataTransferFormats,
+  isDOMElement,
+  isDOMNode,
   isHotkey,
   readDOMSelectionRange,
   usesAppleDOMHotkeys,

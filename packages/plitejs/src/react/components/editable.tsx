@@ -81,6 +81,120 @@ import { usePliteViewSelectionPresence } from '../view-selection-decoration';
 import type { MountedTopLevelRange } from '../viewport-commands';
 import { EditableDOMCommitFence } from './editable-dom-commit-fence';
 
+const ARIA_MULTILINE_ROLES = new Set(['searchbox', 'textbox']);
+const ARIA_READONLY_ROLES = new Set([
+  'checkbox',
+  'columnheader',
+  'combobox',
+  'grid',
+  'gridcell',
+  'listbox',
+  'radiogroup',
+  'rowheader',
+  'searchbox',
+  'slider',
+  'spinbutton',
+  'switch',
+  'textbox',
+  'treegrid',
+]);
+const WAI_ARIA_CONCRETE_ROLES = new Set([
+  'alert',
+  'alertdialog',
+  'application',
+  'article',
+  'banner',
+  'blockquote',
+  'button',
+  'caption',
+  'cell',
+  'checkbox',
+  'code',
+  'columnheader',
+  'combobox',
+  'complementary',
+  'contentinfo',
+  'definition',
+  'deletion',
+  'dialog',
+  'directory',
+  'document',
+  'emphasis',
+  'feed',
+  'figure',
+  'form',
+  'generic',
+  'grid',
+  'gridcell',
+  'group',
+  'heading',
+  'img',
+  'insertion',
+  'link',
+  'list',
+  'listbox',
+  'listitem',
+  'log',
+  'main',
+  'marquee',
+  'math',
+  'menu',
+  'menubar',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'meter',
+  'navigation',
+  'none',
+  'note',
+  'option',
+  'paragraph',
+  'presentation',
+  'progressbar',
+  'radio',
+  'radiogroup',
+  'region',
+  'row',
+  'rowgroup',
+  'rowheader',
+  'scrollbar',
+  'search',
+  'searchbox',
+  'separator',
+  'slider',
+  'spinbutton',
+  'status',
+  'strong',
+  'subscript',
+  'superscript',
+  'switch',
+  'tab',
+  'table',
+  'tablist',
+  'tabpanel',
+  'term',
+  'textbox',
+  'time',
+  'timer',
+  'toolbar',
+  'tooltip',
+  'tree',
+  'treegrid',
+  'treeitem',
+]);
+
+const resolveEffectiveRole = (role: string | undefined): string | null => {
+  if (role === undefined) return 'textbox';
+
+  for (const token of role.trim().toLowerCase().split(/\s+/)) {
+    if (WAI_ARIA_CONCRETE_ROLES.has(token)) {
+      return token;
+    }
+  }
+
+  return null;
+};
+
 export type EditableViewportScrollAlign = 'auto' | 'center' | 'end' | 'start';
 
 export type EditableViewportRuntime = {
@@ -612,6 +726,23 @@ export const EditableDOMRoot = (
     { editor, onKeyDown: propsOnKeyDown }
   );
 
+  const role = guardedAttributes.role ?? 'textbox';
+  const effectiveRole = resolveEffectiveRole(guardedAttributes.role);
+  const ariaMultiline =
+    guardedAttributes['aria-multiline'] !== undefined
+      ? guardedAttributes['aria-multiline']
+      : effectiveRole !== null && ARIA_MULTILINE_ROLES.has(effectiveRole)
+        ? true
+        : undefined;
+  const ariaReadOnly =
+    guardedAttributes['aria-readonly'] !== undefined
+      ? guardedAttributes['aria-readonly']
+      : readOnly &&
+          effectiveRole !== null &&
+          ARIA_READONLY_ROLES.has(effectiveRole)
+        ? true
+        : undefined;
+
   return (
     <ReadOnlyContext value={readOnly}>
       <ComposingContext value={isComposing}>
@@ -619,11 +750,11 @@ export const EditableDOMRoot = (
           <HistoryStepPane runtime={runtime} />
           <EditableDOMCommitFence runtime={runtime}>
             <Component
-              aria-multiline
-              aria-readonly={readOnly ? true : undefined}
-              role="textbox"
               translate="no"
               {...guardedAttributes}
+              aria-multiline={ariaMultiline}
+              aria-readonly={ariaReadOnly}
+              role={role}
               autoCapitalize={
                 replacementInputFeaturesAllowed
                   ? guardedAttributes.autoCapitalize

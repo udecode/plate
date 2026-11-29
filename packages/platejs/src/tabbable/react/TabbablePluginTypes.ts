@@ -2,7 +2,7 @@ import type { FocusableElement } from 'tabbable';
 
 import type { Editor, Node, Path } from '../../core';
 
-/** A tabbable DOM node paired with its corresponding editor node and path. */
+/** A focusable DOM stop and its owning editor node and path. */
 export type TabbableEntry = {
   domNode: FocusableElement;
   path: Path;
@@ -15,11 +15,11 @@ export type TabbableEventContext = Readonly<{
   event: KeyboardEvent;
 }>;
 
-/** Runtime state and callbacks that configure tabbable navigation order. */
+/** Configuration state for `TabbablePlugin`. */
 export type TabbablePluginState = {
   /**
-   * When true, the plugin will add its event listener to the document instead
-   * of the editor, allowing it to capture events from outside the editor.
+   * When true, listens on the editor's `ownerDocument` for unhandled Tab keys
+   * fired on entries returned by `insertTabbableEntries` outside the editor.
    *
    * @default false
    */
@@ -40,9 +40,9 @@ export type TabbablePluginState = {
     context: TabbableEventContext & { entry: TabbableEntry }
   ) => boolean;
   /**
-   * Decide whether Tabbable handles a Tab. A Tab pressed on a stop Tabbable
-   * admits, which is an inserted entry or an in-editor tabbable that
-   * `isTabbable` accepts, skips `query` and always follows the tab order.
+   * Decide whether Tabbable handles an unhandled Tab key pressed in editor
+   * text. A Tab pressed on an admitted stop skips `query` and follows the tab
+   * order.
    *
    * @default () => true
    */

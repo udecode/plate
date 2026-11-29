@@ -460,14 +460,67 @@ export const pageOf = (document: Document): Document => {
   return frame ? pageOf(frame.ownerDocument) : document;
 };
 
+export const NATIVE_INTERACTIVE_CONTROL_SELECTOR =
+  'input, textarea, select, button, [role="button"]';
+
+export const FOREIGN_CONTENTEDITABLE_SELECTOR =
+  '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
+
+export const CHROME_ARIA_WIDGET_SELECTOR = [
+  'label',
+  'summary',
+  'a[href]:not([data-editor-inline="true"])',
+  '[role="checkbox"]',
+  '[role="combobox"]',
+  '[role="link"]:not([data-editor-inline="true"])',
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="radiogroup"]',
+  '[role="scrollbar"]',
+  '[role="searchbox"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="switch"]',
+  '[role="tab"]',
+  '[role="tablist"]',
+  '[role="textbox"]:not([data-editor="true"])',
+  '[role="treeitem"]',
+].join(', ');
+
 /**
  * Retrieves the deepest active element in the DOM, considering nested shadow DOMs.
  */
-export const getActiveElement = () => {
-  let { activeElement } = document;
+export const getActiveElement = (root?: Document | Node | null) => {
+  const rootNode = root?.getRootNode?.() ?? null;
+  let activeElement: Element | null =
+    rootNode &&
+    rootNode.nodeType === 11 &&
+    'activeElement' in rootNode &&
+    (rootNode as ShadowRoot).activeElement
+      ? (rootNode as ShadowRoot).activeElement
+      : null;
+
+  if (!activeElement) {
+    const ownerDocument =
+      root == null
+        ? typeof document === 'undefined'
+          ? null
+          : document
+        : root.nodeType === 9
+          ? (root as Document)
+          : (root.ownerDocument ??
+            (typeof document === 'undefined' ? null : document));
+    activeElement = ownerDocument?.activeElement ?? null;
+  }
 
   while (activeElement?.shadowRoot?.activeElement) {
-    activeElement = activeElement?.shadowRoot?.activeElement;
+    ({ activeElement } = activeElement.shadowRoot);
   }
 
   return activeElement;

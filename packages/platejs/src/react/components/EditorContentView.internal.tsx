@@ -42,7 +42,10 @@ import {
   DOM_HANDLERS,
   type DOMHandlerProp,
 } from '../utils/dom-attributes.internal';
-import { runClaimedEditableKeyDown } from '../utils/editableKeyDown.internal';
+import {
+  runClaimedEditableKeyDown,
+  runEditableKeyDownFallback,
+} from '../utils/editableKeyDown.internal';
 import { pipeHandler } from '../utils/pipeHandler.internal';
 import { pipeRenderElement } from '../utils/pipeRenderElement.internal';
 import { pipeRenderLeaf } from '../utils/pipeRenderLeaf.internal';
@@ -352,8 +355,22 @@ function EditorContentBranch<TExtra extends object>({
 
     const pipedKeyDown = nextProps.onKeyDown;
 
-    nextProps.onKeyDown = (event, context) =>
-      runClaimedEditableKeyDown(event) || pipedKeyDown?.(event, context);
+    nextProps.onKeyDown = (event, context) => {
+      const handled =
+        runClaimedEditableKeyDown(event) || pipedKeyDown?.(event, context);
+
+      if (
+        handled ||
+        event.isDefaultPrevented() ||
+        event.nativeEvent.defaultPrevented
+      ) {
+        return handled;
+      }
+
+      return runEditableKeyDownFallback(event.currentTarget, event)
+        ? undefined
+        : handled;
+    };
 
     return nextProps;
   }, [

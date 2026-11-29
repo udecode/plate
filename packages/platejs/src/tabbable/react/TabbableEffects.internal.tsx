@@ -1,5 +1,9 @@
 import React from 'react';
-import { isTabbable as isTabbableElement, tabbable } from 'tabbable';
+import {
+  type FocusableElement,
+  isTabbable as isTabbableElement,
+  tabbable,
+} from 'tabbable';
 
 import {
   NodeApi,
@@ -8,7 +12,13 @@ import {
   type EditorStateView,
   type Point,
 } from '../../core';
-import { useEditorReadOnly, useEditor, usePluginStore } from '../../react/core';
+import {
+  containsShadowAware,
+  isDOMElement,
+  isDOMNode,
+} from '../../dom/plite-dom.internal';
+import { useEditor, useEditorReadOnly, usePluginStore } from '../../react/core';
+import { registerEditableKeyDownFallback } from '../../react/utils/editableKeyDown.internal';
 import { TabbablePlugin } from './TabbablePlugin';
 import type { TabbableEntry } from './TabbablePluginTypes';
 
@@ -100,6 +110,103 @@ export function findTabDestination(
 
 type TabbableDOMNode = ReturnType<typeof tabbable>[number];
 
+const FOREIGN_CONTENTEDITABLE_SELECTOR =
+  '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
+
+const closestShadowAware = (
+  element: Element | null | undefined,
+  selector: string
+): Element | null => {
+  let current: Element | null = element ?? null;
+
+  while (current) {
+    const match = current.closest(selector);
+
+    if (match) return match;
+
+    const root = current.getRootNode();
+    current =
+      root.nodeType === 11 && 'host' in root ? (root as ShadowRoot).host : null;
+  }
+
+  return null;
+};
+
+const getActiveElement = (root: Node): Element | null => {
+  const rootNode = root.getRootNode?.() ?? null;
+  let activeElement: Element | null =
+    rootNode &&
+    rootNode.nodeType === 11 &&
+    'activeElement' in rootNode &&
+    (rootNode as ShadowRoot).activeElement
+      ? (rootNode as ShadowRoot).activeElement
+      : null;
+
+  if (!activeElement) {
+    const ownerDocument =
+      root.nodeType === 9 ? (root as Document) : root.ownerDocument;
+    activeElement = ownerDocument?.activeElement ?? null;
+  }
+
+  while (activeElement?.shadowRoot?.activeElement) {
+    ({ activeElement } = activeElement.shadowRoot);
+  }
+
+  return activeElement;
+};
+
+const DOCUMENT_POSITION_PRECEDING = 2;
+const DOCUMENT_POSITION_FOLLOWING = 4;
+
+const compareShadowAwareDOMOrder = (a: Element, b: Element): number => {
+  if (a === b) return 0;
+
+  const chain = (el: Element) => {
+    const nodes: Element[] = [];
+    let current: Element | null = el;
+
+    while (current) {
+      nodes.push(current);
+      const root = current.getRootNode();
+      current =
+        root.nodeType === 11 && 'host' in root
+          ? (root as ShadowRoot).host
+          : null;
+    }
+
+    return nodes;
+  };
+
+  const chainA = chain(a);
+  const chainB = chain(b);
+  let ia = chainA.length - 1;
+  let ib = chainB.length - 1;
+
+  while (ia > 0 && ib > 0 && chainA[ia] === chainB[ib]) {
+    ia -= 1;
+    ib -= 1;
+  }
+
+  const nodeA = chainA[ia];
+  const nodeB = chainB[ib];
+
+  if (nodeA === nodeB) {
+    return chainA.length - chainB.length;
+  }
+
+  const pos = nodeA.compareDocumentPosition(nodeB);
+
+  if (pos & DOCUMENT_POSITION_FOLLOWING) return -1;
+  if (pos & DOCUMENT_POSITION_PRECEDING) return 1;
+
+  return 0;
+};
+
+const isFocusableDOMElement = (
+  node: Element | null
+): node is FocusableElement =>
+  isDOMElement(node) && typeof (node as FocusableElement).focus === 'function';
+
 export function createTabIndexRestorationQueue() {
   const pending = new Map<
     TabbableDOMNode,
@@ -158,19 +265,53 @@ export function TabbableEffects() {
 
     const tabIndexRestorationQueue = createTabIndexRestorationQueue();
 
-    const handler = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || event.defaultPrevented) return;
+    const handleTab = (
+      event: KeyboardEvent,
+      {
+        externalOnly,
+        preventDefault,
+      }: {
+        externalOnly: boolean;
+        preventDefault: () => void;
+      }
+    ): boolean => {
+      if (event.key !== 'Tab' || event.defaultPrevented) return false;
 
       const { insertTabbableEntries, isTabbable, query } = editor
         .plugin(TabbablePlugin)
         .store.get();
       const context = { editor, event };
-      const { activeElement } = document;
+      const activeElement = getActiveElement(editorDOMNode);
       const focusInText = activeElement === editorDOMNode;
 
-      if (focusInText && !query?.(context)) return;
+      if (
+        externalOnly &&
+        (!activeElement || containsShadowAware(editorDOMNode, activeElement))
+      ) {
+        return false;
+      }
+      if (focusInText && !query?.(context)) return false;
+
+      const getEnclosingForeignEditable = (domNode: Element) => {
+        const foreignEditable = closestShadowAware(
+          domNode,
+          FOREIGN_CONTENTEDITABLE_SELECTOR
+        );
+
+        return foreignEditable &&
+          foreignEditable !== editorDOMNode &&
+          containsShadowAware(editorDOMNode, foreignEditable)
+          ? foreignEditable
+          : null;
+      };
 
       const toTabbableEntry = (domNode: TabbableDOMNode) => {
+        const foreignEditable = getEnclosingForeignEditable(domNode);
+
+        if (foreignEditable && foreignEditable !== domNode) {
+          return null;
+        }
+
         const slateNode = editor.api.dom.resolveNode(domNode);
 
         if (!slateNode || !NodeApi.isDescendant(slateNode)) return null;
@@ -184,64 +325,85 @@ export function TabbableEffects() {
         return isTabbable?.({ ...context, entry }) ? entry : null;
       };
 
-      /**
-       * Get the list of additional tabbable entries specified in the plugin
-       * options
-       */
       const insertedTabbableEntries = insertTabbableEntries?.(context) ?? [];
+      const focusableActive = isFocusableDOMElement(activeElement)
+        ? activeElement
+        : null;
+      const activeInsertedEntry = focusableActive
+        ? (insertedTabbableEntries.find(
+            ({ domNode }) => domNode === focusableActive
+          ) ?? null)
+        : null;
 
-      /**
-       * Clicking a control inside the editor keeps the old caret, so a Tab from
-       * a stop Tabbable admits skips `query`, which would judge that caret.
-       */
-      const focusOnAdmittedStop =
-        !focusInText &&
-        (activeElement instanceof HTMLElement ||
-          activeElement instanceof SVGElement) &&
-        (insertedTabbableEntries.some(
-          ({ domNode }) => domNode === activeElement
-        ) ||
-          (editorDOMNode.contains(activeElement) &&
-            isTabbableElement(activeElement) &&
-            toTabbableEntry(activeElement) !== null));
+      if (externalOnly) {
+        if (
+          !activeInsertedEntry ||
+          containsShadowAware(editorDOMNode, activeInsertedEntry.domNode)
+        ) {
+          return false;
+        }
 
-      if (!focusInText && !focusOnAdmittedStop && !query?.(context)) return;
+        const composedPath =
+          typeof event.composedPath === 'function' ? event.composedPath() : [];
+        const eventTarget = event.target;
+        const targetInEntry =
+          composedPath.includes(activeInsertedEntry.domNode) ||
+          (isDOMNode(eventTarget) &&
+            containsShadowAware(activeInsertedEntry.domNode, eventTarget));
 
-      /**
-       * Global event listener only. Do not handle the tab event if the keydown
-       * was sent to an element other than the editor or one of the additional
-       * tabbable elements.
-       */
-      const eventTarget = event.target;
-
-      if (
-        globalEventListener &&
-        eventTarget instanceof Node &&
-        ![
-          editorDOMNode,
-          ...insertedTabbableEntries.map(({ domNode }) => domNode),
-        ].some((container) => container.contains(eventTarget))
-      ) {
-        return;
+        if (!targetInEntry) return false;
       }
 
-      // Get all tabbable DOM nodes in the editor
-      const tabbableDOMNodes = tabbable(editorDOMNode);
+      const activeInEditorEntry =
+        !focusInText &&
+        !externalOnly &&
+        focusableActive !== null &&
+        activeInsertedEntry === null &&
+        containsShadowAware(editorDOMNode, focusableActive) &&
+        getEnclosingForeignEditable(focusableActive) === null &&
+        isTabbableElement(focusableActive, { getShadowRoot: true })
+          ? toTabbableEntry(focusableActive)
+          : null;
 
-      /**
-       * Construct a tabbable entry for each tabbable Slate node, filtered by
-       * the `isTabbable` option (defaulting to only void nodes).
-       */
+      const focusOnAdmittedStop =
+        !focusInText &&
+        focusableActive !== null &&
+        (activeInsertedEntry !== null || activeInEditorEntry !== null);
+
+      if (!focusInText && !focusOnAdmittedStop) return false;
+
+      const tabbableDOMNodes = tabbable(editorDOMNode, {
+        getShadowRoot: true,
+      });
+
       const defaultTabbableEntries = tabbableDOMNodes.flatMap((domNode) => {
         const entry = toTabbableEntry(domNode);
 
         return entry ? [entry] : [];
       });
 
-      /**
-       * The list of all tabbable entries. Sorting by path ensures a consistent
-       * tab order.
-       */
+      if (
+        activeInEditorEntry &&
+        !defaultTabbableEntries.some(
+          (entry) => entry.domNode === activeInEditorEntry.domNode
+        )
+      ) {
+        const insertIndex = defaultTabbableEntries.findIndex(
+          (entry) =>
+            PathApi.equals(entry.path, activeInEditorEntry.path) &&
+            compareShadowAwareDOMOrder(
+              activeInEditorEntry.domNode,
+              entry.domNode
+            ) < 0
+        );
+
+        if (insertIndex !== -1) {
+          defaultTabbableEntries.splice(insertIndex, 0, activeInEditorEntry);
+        } else {
+          defaultTabbableEntries.push(activeInEditorEntry);
+        }
+      }
+
       const tabbableEntries = [
         ...insertedTabbableEntries,
         ...defaultTabbableEntries,
@@ -250,13 +412,11 @@ export function TabbableEffects() {
           PathApi.compare(a.path, b.path) || a.path.length - b.path.length
       );
 
-      // Check if any tabbable entry is the active element
       const activeTabbableEntry =
-        (activeElement &&
-          tabbableEntries.find((entry) => entry.domNode === activeElement)) ??
+        (focusableActive &&
+          tabbableEntries.find((entry) => entry.domNode === focusableActive)) ??
         null;
 
-      // Find the next Slate node or DOM node to focus
       const tabDestination = editor.read((state) =>
         findTabDestination(state, {
           activeTabbableEntry,
@@ -266,7 +426,7 @@ export function TabbableEffects() {
       );
 
       if (tabDestination) {
-        event.preventDefault();
+        preventDefault();
 
         switch (tabDestination.type) {
           case 'dom-node': {
@@ -285,28 +445,42 @@ export function TabbableEffects() {
           }
         }
 
-        return;
+        return true;
       }
 
-      /**
-       * There was no tab destination, so let the browser handle the tab event.
-       * We don't want the browser to focus anything that could have been
-       * focused by us, so we make make all tabbable DOM nodes in the editor
-       * unfocusable. This ensures that the focus exits the editor cleanly.
-       */
-      tabbableDOMNodes.forEach((domNode) => {
-        tabIndexRestorationQueue.defer(domNode);
+      for (const entry of defaultTabbableEntries) {
+        tabIndexRestorationQueue.defer(entry.domNode);
+      }
+
+      return false;
+    };
+
+    const releaseFallback = registerEditableKeyDownFallback(
+      editorDOMNode,
+      (event) =>
+        handleTab(event.nativeEvent, {
+          externalOnly: false,
+          preventDefault: () => event.preventDefault(),
+        })
+    );
+
+    const { ownerDocument } = editorDOMNode;
+    const externalHandler = (event: KeyboardEvent) => {
+      handleTab(event, {
+        externalOnly: true,
+        preventDefault: () => event.preventDefault(),
       });
     };
 
-    const eventListenerNode = globalEventListener
-      ? document.body
-      : editorDOMNode;
-
-    eventListenerNode.addEventListener('keydown', handler, true);
+    if (globalEventListener) {
+      ownerDocument.addEventListener('keydown', externalHandler, false);
+    }
 
     return () => {
-      eventListenerNode.removeEventListener('keydown', handler, true);
+      releaseFallback();
+      if (globalEventListener) {
+        ownerDocument.removeEventListener('keydown', externalHandler, false);
+      }
       tabIndexRestorationQueue.restoreAll();
     };
   }, [editor, globalEventListener, readOnly]);

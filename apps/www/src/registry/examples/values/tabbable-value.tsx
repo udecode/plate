@@ -41,9 +41,9 @@ export const tabbableValue: Value = (
       {'}'}
     </hcodeblock>
     <hp>
-      In this example, the plugin is disabled when the cursor is inside a list
-      or a code block. You can customise this using the{' '}
-      <htext code>query</htext> option.
+      In this example, lists and code blocks handle tab before Tabbable runs.
+      You can restrict Tabbable further with the <htext code>query</htext>{' '}
+      option.
     </hp>
     <element type="tabbableElement">
       <htext />

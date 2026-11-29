@@ -359,4 +359,10 @@ export {
 } from './dom-text-sync';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';
 export { isBoundToSharedRoom } from '../core/shared-room';
+export {
+  type EditableKeyDownFallbackEvent,
+  type EditableKeyDownFallbackHandler,
+  registerEditableKeyDownFallback,
+  runEditableKeyDownFallback,
+} from './editable-key-down-fallback';
 export { withPliteReactPreservedSelection } from './update-policy';

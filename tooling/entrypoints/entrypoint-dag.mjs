@@ -469,7 +469,7 @@ export const entrypointDags = {
       ...rootFeatureEntrypoints,
       ...publicFeatureEntrypoints,
       'tabbable/react': client(
-        directory('tabbable/react', ['core', 'react-core'], [], {
+        directory('tabbable/react', ['core', 'dom', 'react-core'], [], {
           peerDependencies: ['react', 'tabbable'],
         })
       ),

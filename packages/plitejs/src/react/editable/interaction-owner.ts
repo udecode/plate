@@ -15,9 +15,12 @@ import {
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import {
+  CHROME_ARIA_WIDGET_SELECTOR,
   closestShadowAware,
   containsShadowAware,
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
   isDOMHTMLElement,
+  NATIVE_INTERACTIVE_CONTROL_SELECTOR,
 } from '../../dom/utils/dom';
 import { getViewPresentation } from '../../editor-runtime-view';
 import type {
@@ -91,11 +94,25 @@ export type NestedEditable =
     }>
   | Readonly<{ element: HTMLElement; kind: 'foreign' }>;
 
-const INTERACTIVE_CONTROL_SELECTOR =
-  'input, textarea, select, button, [role="button"]';
+const parentAcrossShadow = (element: Element): Element | null =>
+  element.parentElement ??
+  (element.parentNode?.nodeType === 11 && 'host' in element.parentNode
+    ? (element.parentNode as ShadowRoot).host
+    : null);
 
-const FOREIGN_CONTENTEDITABLE_SELECTOR =
-  '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
+const findInteractiveMatch = (
+  start: Element,
+  selector: string,
+  withinElement: (owner: Element | null | undefined) => owner is Element
+): Element | null => {
+  let match = closestShadowAware(start, selector);
+  while (match && !isDOMHTMLElement(match) && !match.hasAttribute('role')) {
+    const parent = parentAcrossShadow(match);
+    match = parent ? closestShadowAware(parent, selector) : null;
+  }
+
+  return withinElement(match) ? match : null;
+};
 
 const nodeToElement = (target: EventTarget | null): Element | null => {
   if (!target || !('nodeType' in target)) return null;
@@ -226,22 +243,13 @@ export const classifyEditableTarget = (
     owner !== root &&
     containsShadowAware(root, owner);
 
-  let control = closestShadowAware(element, INTERACTIVE_CONTROL_SELECTOR);
-  while (
-    control &&
-    !isDOMHTMLElement(control) &&
-    !control.matches('[role="button"]')
-  ) {
-    control = closestShadowAware(
-      control.parentElement ??
-        (control.parentNode?.nodeType === 11 && 'host' in control.parentNode
-          ? (control.parentNode as ShadowRoot).host
-          : null),
-      INTERACTIVE_CONTROL_SELECTOR
-    );
-  }
-  if (withinElement(control)) {
-    return { element: control, kind: 'control' };
+  const nativeControl = findInteractiveMatch(
+    element,
+    NATIVE_INTERACTIVE_CONTROL_SELECTOR,
+    withinElement
+  );
+  if (nativeControl) {
+    return { element: nativeControl, kind: 'control' };
   }
 
   const foreignEditable = closestShadowAware(
@@ -268,6 +276,28 @@ export const classifyEditableTarget = (
 
   const chrome = closestShadowAware(element, '[contenteditable="false" i]');
   if (within(chrome)) {
+    const ariaWidget = findInteractiveMatch(
+      element,
+      CHROME_ARIA_WIDGET_SELECTOR,
+      withinElement
+    );
+    if (ariaWidget) {
+      const nodeFocus = isDOMHTMLElement(root)
+        ? findDOMRootRuntime(root)?.nodeSelectionFocus()
+        : null;
+      const widgetChrome = closestShadowAware(
+        ariaWidget,
+        '[contenteditable="false" i]'
+      );
+      if (
+        withinElement(widgetChrome) &&
+        ariaWidget !== nodeFocus &&
+        (!nodeFocus || !containsShadowAware(nodeFocus, ariaWidget))
+      ) {
+        return { element: ariaWidget, kind: 'control' };
+      }
+    }
+
     return { element: chrome, kind: 'chrome' };
   }
 

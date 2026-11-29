@@ -10,6 +10,7 @@ import { getScreenReaderAnnouncements } from '../../core/screen-reader-announcem
 import {
   getActiveElement,
   getFlatTreeParentElement,
+  pageOf,
 } from '../../dom/utils/dom';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 
@@ -54,32 +55,73 @@ const isAudible = (region: HTMLElement) => {
   return true;
 };
 
+const focusedDocumentOf = (page: Document): Document => {
+  let current = page;
+
+  while (true) {
+    const active = getActiveElement(current);
+    const nextDoc =
+      active && 'contentDocument' in active
+        ? (active as HTMLIFrameElement).contentDocument
+        : null;
+
+    if (!nextDoc || nextDoc === current) return current;
+    current = nextDoc;
+  }
+};
+
 /**
- * Ranks regions: audible before hidden, then by the depth of the deepest
- * flat-tree ancestor shared with the focused element, then by registration
- * order.
+ * Ranks regions: audible before hidden, focused browsing context before
+ * unfocused frames, then by the depth of the deepest flat-tree ancestor shared
+ * with the focused element, then by registration order.
  */
 const chooseSpeaker = (regions: ReadonlySet<HTMLElement>) => {
-  const depths = new Map<Element, number>();
-  const focusPath: Element[] = [];
+  const focusDepthsByDocument = new Map<Document, Map<Element, number>>();
+  const focusedDocByPage = new Map<Document, Document>();
+  const getFocusedDoc = (doc: Document) => {
+    const page = pageOf(doc);
+    const cached = focusedDocByPage.get(page);
 
-  for (
-    let element = getActiveElement();
-    element;
-    element = getFlatTreeParentElement(element)
-  ) {
-    focusPath.push(element);
-  }
-  focusPath.reverse().forEach((element, depth) => depths.set(element, depth));
+    if (cached) return cached;
+
+    const focusedDoc = focusedDocumentOf(page);
+    focusedDocByPage.set(page, focusedDoc);
+
+    return focusedDoc;
+  };
+  const getFocusDepths = (doc: Document) => {
+    const cached = focusDepthsByDocument.get(doc);
+
+    if (cached) return cached;
+
+    const depths = new Map<Element, number>();
+    const focusPath: Element[] = [];
+
+    for (
+      let element = getActiveElement(doc);
+      element;
+      element = getFlatTreeParentElement(element)
+    ) {
+      focusPath.push(element);
+    }
+    focusPath.reverse().forEach((element, depth) => depths.set(element, depth));
+    focusDepthsByDocument.set(doc, depths);
+
+    return depths;
+  };
 
   let speaker: HTMLElement | null = null;
   let speakerAudible = false;
+  let speakerInFocusedDoc = false;
   let speakerDepth = -1;
 
   for (const region of regions) {
     if (!region.isConnected) continue;
 
     const audible = isAudible(region);
+    const inFocusedDoc =
+      region.ownerDocument === getFocusedDoc(region.ownerDocument);
+    const depths = getFocusDepths(region.ownerDocument);
     let depth = -1;
 
     for (
@@ -90,11 +132,17 @@ const chooseSpeaker = (regions: ReadonlySet<HTMLElement>) => {
       depth = depths.get(element) ?? -1;
     }
 
-    const better = audible === speakerAudible ? depth > speakerDepth : audible;
+    const better =
+      audible !== speakerAudible
+        ? audible
+        : inFocusedDoc !== speakerInFocusedDoc
+          ? inFocusedDoc
+          : depth > speakerDepth;
 
     if (speaker === null || better) {
       speaker = region;
       speakerAudible = audible;
+      speakerInFocusedDoc = inFocusedDoc;
       speakerDepth = depth;
     }
   }
@@ -102,10 +150,7 @@ const chooseSpeaker = (regions: ReadonlySet<HTMLElement>) => {
   return speaker;
 };
 
-const createAnnouncer = (
-  owner: Editor,
-  release: () => void
-): RegisterRegion => {
+const createAnnouncer = (owner: Editor): RegisterRegion => {
   const regions = new Set<HTMLElement>();
   const queue = createEditorCommitPublicationQueue<Value>(
     owner.read.lastCommit()?.version ?? 0
@@ -142,7 +187,7 @@ const createAnnouncer = (
       }
       if (regions.size === 0) {
         unsubscribe();
-        release();
+        ANNOUNCERS.delete(owner);
       }
     };
   };
@@ -159,7 +204,7 @@ const registerAnnouncementRegion = <
   let register = ANNOUNCERS.get(owner);
 
   if (!register) {
-    register = createAnnouncer(owner, () => ANNOUNCERS.delete(owner));
+    register = createAnnouncer(owner);
     ANNOUNCERS.set(owner, register);
   }
 

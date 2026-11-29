@@ -53,6 +53,7 @@ import {
   closestShadowAware,
   containsShadowAware,
   type DOMElement,
+  NATIVE_INTERACTIVE_CONTROL_SELECTOR,
   type DOMNode,
   type DOMPoint,
   type DOMRange,
@@ -2006,7 +2007,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
     const interactiveControl = closestShadowAware(
       targetEl,
-      'button, input, select, textarea, [role="button"]'
+      NATIVE_INTERACTIVE_CONTROL_SELECTOR
     );
     const isInternalControl =
       !!interactiveControl &&
@@ -2573,7 +2574,12 @@ const DOMEditorImpl: DOMEditorInterface = {
 
   resolveNode: (editor, domNode) => {
     const editorEl = DOMEditorImpl.editable(editor);
-    const domTargetEl = isDOMElement(domNode) ? domNode : domNode.parentElement;
+    const domTargetEl = isDOMElement(domNode)
+      ? domNode
+      : (domNode.parentElement ??
+        (domNode.parentNode?.nodeType === 11 && 'host' in domNode.parentNode
+          ? (domNode.parentNode as ShadowRoot).host
+          : null));
 
     if (
       !editorEl ||
@@ -2596,7 +2602,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     let domEl: DOMElement | null = domTargetEl;
 
     if (!domEl.hasAttribute('data-editor-node')) {
-      domEl = domEl.closest('[data-editor-node]');
+      domEl = closestShadowAware(domEl, '[data-editor-node]');
     }
 
     const belongsToEditor =

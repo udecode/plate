@@ -114,7 +114,7 @@ import {
   getTripleClickRange,
 } from './selection-triple-click';
 import {
-  isEditableControlTarget,
+  isNonSelectableControlOrChrome,
   preferModelSelectionForSelectableOwnerTarget,
   preferModelSelectionForVoidTarget,
   resolveEditableClickTarget,
@@ -402,7 +402,7 @@ export const applyEditableClick = ({
     if (
       event.detail === TRIPLE_CLICK &&
       path.length >= 1 &&
-      !isEditableControlTarget(event.target, event.currentTarget)
+      !isNonSelectableControlOrChrome(event.target, event.currentTarget)
     ) {
       const { block, range } = getTripleClickRange(
         editor,
@@ -481,7 +481,7 @@ export const applyEditableClick = ({
       startVoid &&
       endVoid &&
       PathApi.equals(startVoid[1], endVoid[1]) &&
-      !isEditableControlTarget(event.target, event.currentTarget)
+      !isNonSelectableControlOrChrome(event.target, event.currentTarget)
     ) {
       const range = withViewRangeRoot(editor, editorRange(editor, start));
       selectThenFocusUnlessMoved(editor, () =>

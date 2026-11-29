@@ -342,6 +342,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-tabbable-kit-fallback",
+      "href": "/registry/changelog/2026-11-29-tabbable-kit-fallback.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Simplify TabbableKit to rely on TabbablePlugin fallback ordering",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["tabbable", "tabbable-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-table-active-resize-and-column-handles",
       "href": "/registry/changelog/2026-11-29-table-active-resize-and-column-handles.json",
       "status": "draft",

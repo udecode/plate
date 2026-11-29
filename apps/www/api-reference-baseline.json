@@ -1297,7 +1297,6 @@
       "StaticHtmlDiagnostic",
       "StaticHtmlResult"
     ],
-    "platejs/tabbable/react": ["TabbableDefinition", "TabbablePlugin"],
     "platejs/table": [
       "BaseTableCellPlugin",
       "BaseTablePlugin",

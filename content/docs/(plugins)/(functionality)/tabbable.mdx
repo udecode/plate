@@ -19,7 +19,7 @@ title: Tabbable
 
 ### Installation
 
-The fastest way to add the tabbable plugin is with `TabbableKit`. The kit keeps Indent installed and turns off its Tab and Shift+Tab shortcuts, so Tab in a paragraph moves focus instead of indenting. Its `query` declines in list items, code blocks and tables, which handle Tab themselves.
+The fastest way to add the tabbable plugin is with `TabbableKit`. The kit keeps Indent installed and turns off its Tab and Shift+Tab shortcuts, so Tab in a paragraph moves focus instead of indenting. Features that claim Tab (lists, code blocks, tables, blockquotes, Copilot suggestions, open comboboxes, and nested editors) run before Tabbable automatically.
 
 <ComponentSource name="tabbable" />
 
@@ -92,8 +92,8 @@ const editor = createEditor({
 });
 ```
 
-- `initialState.query`: Decides whether Tabbable handles a Tab. A Tab pressed on a stop Tabbable admits, which is an inserted entry or an in-editor tabbable that `isTabbable` accepts, skips `query` and always follows the tab order.
-- `initialState.globalEventListener`: When `true`, adds event listener to document instead of editor.
+- `initialState.query`: Decides whether Tabbable handles an unhandled Tab key pressed in editor text. A Tab pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order.
+- `initialState.globalEventListener`: When `true`, listens on the editor's `ownerDocument` for unhandled Tab keys pressed on external entries returned by `insertTabbableEntries`.
 - `initialState.isTabbable`: Function to determine which elements should be included in tab order.
 
 Each callback receives the editor of the view Tabbable runs in. Read the caret from that `editor`, not from an editor captured in `.configure`, which may not hold the caret of that view.
@@ -104,9 +104,11 @@ Each callback receives the editor of the view Tabbable runs in. Read the caret f
 
 ### Conflicts with other plugins
 
-Tabbable handles Tab before any editor shortcut. Another feature gets the key when `query` declines or when no stop follows the caret. Lists, code blocks, tables and the Indent plugin all use Tab. Lists take Tab and Shift+Tab on list items themselves, even with Indent's shortcuts turned off.
+Tabbable runs as a fallback after editor shortcuts, open comboboxes, nested editors, and void controls. Lists, code blocks, tables, blockquotes, Copilot suggestions, and open comboboxes handle `Tab` and `Shift+Tab` before Tabbable runs. When a feature declines the key (for example, `Shift+Tab` in the first cell of a table), Tabbable takes over.
 
-Use the `query` option to decline where another feature should handle the `Tab` key:
+Indent claims `Tab` and `Shift+Tab` on every paragraph, so `TabbableKit` disables Indent's `tab` and `untab` shortcuts. Lists handle `Tab` and `Shift+Tab` on list items themselves even with Indent's shortcuts turned off.
+
+Use `query` when you want to disable Tabbable in a custom context where no shortcut prevents default:
 
 ```tsx
 TabbablePlugin.configure({
@@ -123,9 +125,7 @@ TabbablePlugin.configure({
 });
 ```
 
-Extend `query` for any other feature in your editor that uses Tab, such as a Copilot suggestion or an open combobox. `TabbableKit` declines only in list items, code blocks and tables.
-
-Alternatively, if you're using the Indent plugin, you can enable the Tabbable plugin only when a specific type of node is selected, such as voids:
+Alternatively, if you keep Indent's shortcuts enabled, enable Tabbable only when a specific type of node is selected, such as voids:
 
 ```tsx
 query: ({ editor }) =>
@@ -186,11 +186,11 @@ Plugin for managing tab order between tabbable elements.
 <API name="TabbablePlugin">
 <APIOptions>
   <APIItem name="query" type="(context: TabbableEventContext) => boolean" optional>
-    Decide whether Tabbable handles a Tab. A Tab pressed on a stop Tabbable admits, which is an inserted entry or an in-editor tabbable that `isTabbable` accepts, skips `query` and always follows the tab order.
+    Decide whether Tabbable handles an unhandled Tab key pressed in editor text. A Tab pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order.
     - **Default:** `() => true`
   </APIItem>
   <APIItem name="globalEventListener" type="boolean" optional>
-    Add event listener to document instead of editor.
+    Listen on the editor's `ownerDocument` for unhandled Tab keys pressed on external entries returned by `insertTabbableEntries`.
     - **Default:** `false`
   </APIItem>
   <APIItem name="insertTabbableEntries" type="(context: TabbableEventContext) => TabbableEntry[]" optional>

@@ -26,6 +26,12 @@ import {
   isSelectableDOMSelection,
   watchFocusSuperseded,
 } from '../../dom/plugin/dom-editor';
+import {
+  closestShadowAware,
+  containsShadowAware,
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
+} from '../../dom/utils/dom';
+import { runEditableKeyDownFallback } from '../../internal/editable-key-down-fallback';
 import type { EditableKeyDownHandler } from '../components/editable';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import { focusPliteEditable } from '../hooks/focus-plite-editable';
@@ -617,6 +623,26 @@ export const applyEditableKeyDown = ({
 
     if (nested?.kind === 'view') {
       return keyDownUnhandled();
+    }
+    const foreignEditable =
+      classified.kind === 'control'
+        ? closestShadowAware(
+            classified.element,
+            FOREIGN_CONTENTEDITABLE_SELECTOR
+          )
+        : null;
+    const insideForeignEditable =
+      foreignEditable !== null &&
+      foreignEditable !== root &&
+      containsShadowAware(root, foreignEditable);
+    if (
+      !readOnly &&
+      classified.kind === 'control' &&
+      !insideForeignEditable &&
+      !event.isDefaultPrevented() &&
+      !nativeEvent.defaultPrevented
+    ) {
+      runEditableKeyDownFallback(root, event);
     }
     event.stopPropagation();
     return keyDownHandled();
@@ -1320,6 +1346,14 @@ export const applyEditableKeyDown = ({
         return keyDownHandled();
       }
     }
+  } else if (
+    !readOnly &&
+    classified.kind === 'chrome' &&
+    !event.isDefaultPrevented() &&
+    !event.nativeEvent.defaultPrevented &&
+    runEditableKeyDownFallback(root, event)
+  ) {
+    return keyDownHandled();
   }
 
   return keyDownUnhandled();

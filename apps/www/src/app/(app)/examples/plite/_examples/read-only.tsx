@@ -15,7 +15,11 @@ const ReadOnlyExample = () => {
   });
   return (
     <EditorRoot editor={editor}>
-      <EditorContent placeholder="Enter some plain text..." readOnly />
+      <EditorContent
+        aria-label="Read-only editor"
+        placeholder="Enter some plain text..."
+        readOnly
+      />
     </EditorRoot>
   );
 };

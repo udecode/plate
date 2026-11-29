@@ -580,6 +580,19 @@
       "2026-11-28-inline-combobox-trigger-props",
       "2026-11-21-prompt-editor"
     ],
+    "tabbable": [
+      "2026-11-29-tabbable-kit-fallback",
+      "2026-10-11-tabbable-kit-view-caret",
+      "2026-09-01-plugin-render-contract",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "tabbable-demo": [
+      "2026-11-29-tabbable-kit-fallback",
+      "2026-11-17-cn-package",
+      "2026-10-11-tabbable-kit-view-caret",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-12-canonical-node-props"
+    ],
     "table": [
       "2026-11-29-table-active-resize-and-column-handles",
       "2026-11-29-table-ux-controls",
@@ -1777,12 +1790,6 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2025-11-20-biome-ultracite"
     ],
-    "tabbable-demo": [
-      "2026-11-17-cn-package",
-      "2026-10-11-tabbable-kit-view-caret",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-12-canonical-node-props"
-    ],
     "upload-r2": ["2026-11-17-files-sdk-3", "2026-09-21-upload-provider-items"],
     "upload-s3": ["2026-11-17-files-sdk-3", "2026-09-21-upload-provider-items"],
     "format-painter": ["2026-11-17-format-painter"],
@@ -2015,11 +2022,6 @@
     ],
     "plugin-rules-demo": ["2026-10-11-fix-demo-values"],
     "align-demo": ["2026-10-11-fix-demo-values"],
-    "tabbable": [
-      "2026-10-11-tabbable-kit-view-caret",
-      "2026-09-01-plugin-render-contract",
-      "2026-08-17-flat-editor-registry"
-    ],
     "markdown-joiner-transform": [
       "2026-09-29-markdown-joiner-removal",
       "2025-11-20-biome-ultracite"

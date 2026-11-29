@@ -1,5 +1,10 @@
 import type React from 'react';
 
+export {
+  registerEditableKeyDownFallback,
+  runEditableKeyDownFallback,
+} from '../../facade';
+
 type EditableKeyDownHandler = (
   event: React.KeyboardEvent<HTMLDivElement>
 ) => boolean;
