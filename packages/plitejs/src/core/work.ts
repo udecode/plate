@@ -125,8 +125,6 @@ export type CoreWork = {
   relocationReads: number;
   /** Nodes a mapping bound as they landed. */
   landedNodeBinds: number;
-  /** Spans of typed letters a draft carried through one of its steps. */
-  letterMarks: number;
   /** Root snapshots built from a root's current children. */
   rootSnapshots: number;
   rootVisits: number;
@@ -304,7 +302,6 @@ export const coreWork: CoreWork = {
   relocations: 0,
   relocationReads: 0,
   landedNodeBinds: 0,
-  letterMarks: 0,
   rootSnapshots: 0,
   rootVisits: 0,
   spareReads: 0,

@@ -34,7 +34,6 @@ import {
   getInternalDocumentRootChange,
   getV4RegisterSteps,
   isInternalRecordsOnlyChange,
-  markExternalRootChangeOrigin,
   rootsComposeRebuilds,
   valueRootIndex,
 } from './document-change';
@@ -48,13 +47,6 @@ import {
 import { jsonEqual, type JsonRecord } from './json';
 import { visitRootNames } from './lazy-root';
 import type { CarriedDrop, Relocation } from './lineage';
-import {
-  landMarks,
-  type LetterSpan,
-  mergeSpans,
-  type NewLetters,
-  textSpansIn,
-} from './new-letters';
 import {
   type Carry,
   type ChangeFacts,
@@ -259,30 +251,6 @@ export const UNSCOPED_ORIGINS: ReadonlySet<DraftStepOrigin> = new Set([
   'migration',
 ]);
 
-const lettersBeyond = (letters: NewLetters, covered: NewLetters) => {
-  const beyond = new Map<string, LetterSpan[]>();
-
-  for (const [root, spans] of letters) {
-    const held = mergeSpans(covered.get(root) ?? []);
-    const rest: LetterSpan[] = [];
-    let next = 0;
-
-    for (const [from, to] of mergeSpans(spans)) {
-      let start = from;
-
-      while (next < held.length && held[next][1] <= start) next += 1;
-      for (let at = next; at < held.length && held[at][0] < to; at += 1) {
-        if (held[at][0] > start) rest.push([start, held[at][0]]);
-        start = Math.max(start, held[at][1]);
-      }
-      if (start < to) rest.push([start, to]);
-    }
-    if (rest.length > 0) beyond.set(root, rest);
-  }
-
-  return beyond;
-};
-
 const isClassified = (change: DocumentChange) =>
   [...getInternalDocumentChangeEntries(change)].every(([root]) =>
     getInternalDocumentChangeClassification(change, root)
@@ -450,8 +418,6 @@ export type DraftStep = Readonly<{
   drops?: readonly CarriedDrop[];
   /** The composition whose claimed text write applied this step. */
   composition?: CompositionStamp;
-  /** Letters this step's author wrote, in its after document. */
-  letters?: NewLetters;
   fit?: Readonly<{ lookAlike?: RootChange; paste: object }>;
   facts: ChangeFacts;
 }>;
@@ -479,10 +445,9 @@ type DraftCursor = {
   validationCursor: DraftValidationCursor;
 };
 
-/** Optional legacy provenance sidecar (`DraftFacts`, `NewLetters`). */
+/** Optional legacy provenance sidecar (`DraftFacts`). */
 type DraftProvenance = {
   facts: DraftFacts | null;
-  letters: NewLetters;
 };
 
 /** @internal */
@@ -501,7 +466,6 @@ export type DraftCheckpoint = Readonly<{
   indexedAfter: ReadonlyMap<string, DocumentIndex>;
   provenance: Readonly<{
     facts: DraftFacts | null;
-    letters: NewLetters;
   }> | null;
   steps: readonly DraftStep[];
   v4: V4RecorderSnapshot;
@@ -558,7 +522,6 @@ export class ChangeDraft {
   private provenance: DraftProvenance | null = null;
   private stepComposition: CompositionStamp | null = null;
   private stepMove: DraftStepMove | null = null;
-  private keepsLetters = false;
   private stepOrigin: DraftStepOrigin | null = null;
   private stepSource: DraftStepSource = 'command';
   private readonly assertCanonical?: (
@@ -583,11 +546,8 @@ export class ChangeDraft {
   private readonly sourceIndexes = new Map<string, DocumentIndex>();
   private readonly preparationAuthority: object;
   private readonly recordV4: boolean;
-  private externalRootChangeApplied = false;
   private readonly trackChanges: boolean;
   readonly tracksPlaces: boolean;
-  /** Whether a collaboration binding reads which letters are new or moved. */
-  readonly tracksLetters: boolean;
   private readonly view?: () => boolean;
   private readonly runtimeCandidatesByChange = new WeakMap<
     DocumentChange,
@@ -635,7 +595,6 @@ export class ChangeDraft {
       recordV4?: boolean;
       trackChanges?: boolean;
       tracksPlaces?: boolean;
-      tracksLetters?: boolean;
       /** Whether the draft is a view a recorder judges; see `carried`. */
       view?: () => boolean;
       validate?: (value: JsonEditorValue, change: DocumentChange) => void;
@@ -668,7 +627,6 @@ export class ChangeDraft {
     if (!this.recordV4) this.v4Recorder.invalidate();
     this.trackChanges = options.trackChanges ?? true;
     this.tracksPlaces = options.tracksPlaces ?? false;
-    this.tracksLetters = options.tracksLetters ?? false;
     this.view = options.view;
     this.validate = options.validate;
     this.validateConstructed = options.validateConstructed;
@@ -690,9 +648,6 @@ export class ChangeDraft {
           fromBuilder: true,
           isSetValued: this.isSetValued,
         });
-      }
-      if (this.externalRootChangeApplied) {
-        markExternalRootChangeOrigin(accumulated);
       }
     }
 
@@ -738,9 +693,6 @@ export class ChangeDraft {
       return;
     }
 
-    if (this.tracksLetters) {
-      this.externalRootChangeApplied = true;
-    }
     this.v4Recorder.invalidate();
   }
 
@@ -879,21 +831,11 @@ export class ChangeDraft {
 
   /** @internal */
   get recordsRelocations() {
-    return this.tracksPlaces || this.tracksLetters;
-  }
-
-  /** @internal */
-  get marksLetters() {
-    return this.tracksLetters && !this.keepsLetters;
+    return this.tracksPlaces;
   }
 
   private ensureProvenance(): DraftProvenance {
-    return (this.provenance ??= { facts: null, letters: new Map() });
-  }
-
-  /** The letters a user wrote, in the draft's current document. @internal */
-  get newLetters(): NewLetters {
-    return this.provenance?.letters ?? new Map();
+    return (this.provenance ??= { facts: null });
   }
 
   /** @internal */
@@ -917,7 +859,6 @@ export class ChangeDraft {
       provenance: this.provenance
         ? {
             facts: this.provenance.facts?.clone() ?? null,
-            letters: this.provenance.letters,
           }
         : null,
       steps: [...this.appliedSteps],
@@ -950,7 +891,6 @@ export class ChangeDraft {
     this.provenance = checkpoint.provenance
       ? {
           facts: checkpoint.provenance.facts?.clone() ?? null,
-          letters: checkpoint.provenance.letters,
         }
       : null;
     this.v4Recorder.restore(checkpoint.v4);
@@ -1117,69 +1057,8 @@ export class ChangeDraft {
   }
 
   private land(step: DraftStep) {
-    const existingLetters = this.provenance?.letters;
-
-    if ((!existingLetters || existingLetters.size === 0) && !step.letters) {
-      this.appliedSteps.push(step);
-      this.cursor.stepCount = this.appliedSteps.length;
-      return;
-    }
-
-    const marks = landMarks(existingLetters ?? new Map(), step);
-    const unlanded = step.letters && lettersBeyond(step.letters, marks);
-
-    for (const [root, spans] of unlanded ?? []) {
-      marks.set(root, mergeSpans([...(marks.get(root) ?? []), ...spans]));
-    }
-    this.appliedSteps.push(unlanded ? { ...step, letters: unlanded } : step);
+    this.appliedSteps.push(step);
     this.cursor.stepCount = this.appliedSteps.length;
-    this.ensureProvenance().letters = marks;
-  }
-
-  /**
-   * Leave the letters `run` writes unmarked, because it read them from the
-   * document, so they keep their identity in a binding.
-   *
-   * @internal
-   */
-  withKeptLetters<T>(run: () => T): T {
-    const previous = this.keepsLetters;
-
-    this.keepsLetters = true;
-    try {
-      return run();
-    } finally {
-      this.keepsLetters = previous;
-    }
-  }
-
-  /**
-   * Mark the text between the positions `from` and `to` as written by the
-   * last step, when that step came after the draft's first `since` steps.
-   *
-   * @internal
-   */
-  markLetters(since: number, root: string, from: number, to: number) {
-    const last = this.appliedSteps.length - 1;
-    const step = this.appliedSteps[last];
-
-    if (!this.marksLetters || last < since) return;
-    const spans = textSpansIn(this.getIndex(root), from, to);
-
-    if (spans.length === 0) return;
-
-    const provenance = this.ensureProvenance();
-    const marks = new Map(provenance.letters);
-
-    marks.set(root, mergeSpans([...(marks.get(root) ?? []), ...spans]));
-    provenance.letters = marks;
-    this.appliedSteps[last] = {
-      ...step,
-      letters: new Map(step.letters).set(
-        root,
-        mergeSpans([...(step.letters?.get(root) ?? []), ...spans])
-      ),
-    };
   }
 
   /** @internal */
@@ -1233,7 +1112,6 @@ export class ChangeDraft {
       recordV4: this.recordV4,
       trackChanges: this.trackChanges,
       tracksPlaces: this.tracksPlaces,
-      tracksLetters: this.tracksLetters,
       view: this.view,
       checkConstructed: this.checkConstructed,
       ...(options.validation === 'defer-to-parent'
@@ -1381,19 +1259,12 @@ export class ChangeDraft {
         this.land(this.composed(step));
         continue;
       }
-      const { letters, ...rest } = step;
-      const moved = {
-        ...rest,
-        facts: this.landedAsUnknown(rest.facts),
-        move: this.stepMove,
-      };
-      // A move fits its landing in a prepared fork, whose paste path marks
-      // the landed letters as new. A move carries only letters read from the
-      // document, so its landing keeps no marks.
-      const landing = this.stepMove.role === 'landing';
-
       this.land(
-        this.composed(letters && !landing ? { ...moved, letters } : moved)
+        this.composed({
+          ...step,
+          facts: this.landedAsUnknown(step.facts),
+          move: this.stepMove,
+        })
       );
     }
     if (wasEmpty) {
@@ -1489,7 +1360,6 @@ export class ChangeDraft {
       facts?: ChangeFacts;
       fit?: DraftStep['fit'];
       indexedAfter?: ReadonlyMap<string, DocumentIndex>;
-      letters?: NewLetters;
       origin?: DraftStepOrigin;
       relocations?: readonly Relocation[];
       v4Recorded?: boolean;
@@ -1638,7 +1508,6 @@ export class ChangeDraft {
             ...(relocations?.length ? { relocations } : {}),
             ...(carried?.length ? { carried } : {}),
             ...(options.drops?.length ? { drops: options.drops } : {}),
-            ...(options.letters ? { letters: options.letters } : {}),
             ...(options.fit ? { fit: options.fit } : {}),
             facts,
           })
@@ -2472,9 +2341,6 @@ export class ChangeDraft {
     text: string
   ) {
     const document = this.getIndex(root);
-    const from = this.marksLetters
-      ? document.positionAt({ path, offset })
-      : null;
 
     this.v4Recorder.recordInsertText(document, path, offset, text);
 
@@ -2482,9 +2348,7 @@ export class ChangeDraft {
       root,
       'text',
       insertTextChange(document, path, offset, text),
-      document.withText(path, offset, offset, text),
-      undefined,
-      from === null ? undefined : [[from, from + text.length]]
+      document.withText(path, offset, offset, text)
     );
   }
 
@@ -2505,7 +2369,6 @@ export class ChangeDraft {
       root,
       'merge',
       change,
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -2532,7 +2395,6 @@ export class ChangeDraft {
       change,
       undefined,
       this.recordsRelocations ? moved : undefined,
-      undefined,
       carriedRunOfMove(root, document, document.nodeRange(path), change),
       {
         carries: moved.flatMap(({ at, length, source }): Carry[] =>
@@ -2833,7 +2695,6 @@ export class ChangeDraft {
         ? [{ at: heir[0], length: 1, root, source: heir[1] }]
         : undefined,
       undefined,
-      undefined,
       { carries: [], cuts, heirs: [heir], merges: [] }
     );
   }
@@ -2948,7 +2809,6 @@ export class ChangeDraft {
     change: RootChange,
     indexedAfter?: DocumentIndex,
     relocations?: readonly Relocation[],
-    letters?: readonly LetterSpan[],
     carried?: readonly CarriedRun[],
     facts?: Readonly<{
       carries: Carry[];
@@ -2968,10 +2828,6 @@ export class ChangeDraft {
         indexedAfter: indexedAfter
           ? new Map([[root, indexedAfter]])
           : undefined,
-        letters:
-          letters?.length && this.marksLetters
-            ? new Map([[root, letters]])
-            : undefined,
         origin,
         relocations,
         v4Recorded: true,

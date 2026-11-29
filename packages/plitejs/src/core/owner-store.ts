@@ -319,7 +319,6 @@ export interface ActiveTransactionDraft {
   depth: number;
   inCommandFrame: boolean;
   inDocumentReplacement: boolean;
-  letterTrackers: number;
   movingSelection: boolean;
   placements: number | undefined;
   preparingCommit: boolean;
@@ -401,7 +400,6 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
     depth: 0,
     inCommandFrame: false,
     inDocumentReplacement: false,
-    letterTrackers: 0,
     movingSelection: false,
     placements: undefined,
     preparingCommit: false,

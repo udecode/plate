@@ -537,9 +537,8 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
 
       applyBuiltDocumentChange(
         editor,
-        (builder) => {
-          const since = builder.draftSteps.length;
-          const step = builder.replaceChildren(
+        (builder) =>
+          builder.replaceChildren(
             root,
             [],
             0,
@@ -549,13 +548,7 @@ export const applyInsertText: TextMutationMethods['insertText'] = (
               text,
               replacementMarks
             ) as Value
-          );
-
-          if (builder.marksLetters) {
-            builder.markLetters(since, root, 0, builder.getIndex(root).length);
-          }
-          return step;
-        },
+          ),
         selectionOption
       );
       if (options.at == null) {

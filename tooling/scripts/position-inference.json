@@ -9,7 +9,6 @@
     "packages/plitejs/src/core/change/join.ts",
     "packages/plitejs/src/core/change/lineage.ts",
     "packages/plitejs/src/core/change/mapping.ts",
-    "packages/plitejs/src/core/change/new-letters.ts",
     "packages/plitejs/src/core/change/root-change.ts",
     "packages/plitejs/src/core/change/slice-facts.ts",
     "packages/plitejs/src/core/change/transform.ts",

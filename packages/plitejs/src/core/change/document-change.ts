@@ -490,7 +490,6 @@ type LazyV4Source =
 
 type DocumentChangeState = {
   authoritative: boolean;
-  externalOrigin: boolean;
   fromLoweredV4: boolean;
   lazySteps: LazyV4Source | null;
   readonly primaryClassification: DocumentChangeRootClassification | null;
@@ -720,19 +719,6 @@ export const attachLazyV4Compute = (
 };
 
 /** @internal */
-export const markExternalRootChangeOrigin = (
-  change: DocumentChange
-): DocumentChange => {
-  requireDocumentChangeState(change).externalOrigin = true;
-
-  return change;
-};
-
-/** @internal */
-export const isExternalRootChangeOrigin = (change: DocumentChange): boolean =>
-  requireDocumentChangeState(change).externalOrigin;
-
-/** @internal */
 export const getV4RegisterSteps = (
   change: DocumentChange
 ): readonly V4RegisterStep[] => {
@@ -817,9 +803,6 @@ export const copyV4StepsMetadata = (
   const fromState = requireDocumentChangeState(from);
   const toState = requireDocumentChangeState(to);
 
-  if (fromState.externalOrigin) {
-    toState.externalOrigin = true;
-  }
   if (fromState.fromLoweredV4) {
     toState.fromLoweredV4 = true;
   }
@@ -1912,7 +1895,6 @@ export class DocumentChange {
 
     this.#state = {
       authoritative: initialSteps !== null,
-      externalOrigin: false,
       fromLoweredV4: false,
       lazySteps: null,
       primaryClassification,
@@ -3323,8 +3305,6 @@ const mayRebaseV4ForReplay = (
   if (
     a.empty ||
     b.empty ||
-    isExternalRootChangeOrigin(a) ||
-    isExternalRootChangeOrigin(b) ||
     a.createRoots.size > 0 ||
     a.deleteRoots.size > 0 ||
     b.createRoots.size > 0 ||
@@ -3899,9 +3879,7 @@ export const resolveV4HistoryDocumentChange = (
 ): Readonly<{ a: DocumentChange; b: DocumentChange }> | null => {
   if (hasHistoryRootLifecycleConflict(edit, step)) return null;
 
-  const hasExternalStepOrder =
-    isExternalRootChangeOrigin(edit) ||
-    hasInternalDocumentChangeStepFirstAt(edit);
+  const hasExternalStepOrder = hasInternalDocumentChangeStepFirstAt(edit);
 
   if (hasExternalStepOrder) {
     const attachedStepFast = getV4Steps(step);
@@ -4020,9 +3998,7 @@ const tryRebaseV4DirectInternal = (
     a.createRoots.size > 0 ||
     a.deleteRoots.size > 0 ||
     b.createRoots.size > 0 ||
-    b.deleteRoots.size > 0 ||
-    isExternalRootChangeOrigin(a) ||
-    isExternalRootChangeOrigin(b)
+    b.deleteRoots.size > 0
   ) {
     return null;
   }

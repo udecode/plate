@@ -35,7 +35,6 @@ import {
 } from './change/document-change';
 import type { DocumentIndex, NodeList } from './change/document-index';
 import { copyRoot, copyRoots, visitRootNames } from './change/lazy-root';
-import type { NewLetters } from './change/new-letters';
 import { mapRootChangePositionBackward } from './change/root-change';
 import type { JsonPoint, JsonToken } from './change/tokens';
 import { cloneValue } from './clone';
@@ -1487,7 +1486,6 @@ export const runInEditorCommandFrame = (
       frame: EditorDocumentState;
     } | null = null;
     let storedToWritten: PositionMap | undefined;
-    let letters: NewLetters | undefined;
     let steps: readonly DraftStep[] = [];
     let hadFrameSteps = false;
     let landing: Readonly<{
@@ -1642,7 +1640,6 @@ export const runInEditorCommandFrame = (
               ? ensureContextSpecKeyOverlay(editor, outer)
               : (outer.specKeyOverlay ?? null)
           );
-          letters = snapshot.builder.newLetters;
 
           const converted = recordedCarets(framed, recorded);
 
@@ -1759,7 +1756,6 @@ export const runInEditorCommandFrame = (
     commitRecordedDraft(editor, outer, recorded, frame.caret.root, {
       carried,
       writtenLanding: landing,
-      letters,
       plainSteps: { steps, toStored: projected.map.toStored },
       storedToWritten,
       typed: typedAfter,

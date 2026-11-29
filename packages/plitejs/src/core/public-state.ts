@@ -259,13 +259,6 @@ import {
   visitRootNames,
   setLazyRoot,
 } from './change/lazy-root';
-import {
-  type LetterSpan,
-  markLetterOrigins,
-  mapNewLetters,
-  mergeSpans,
-  type NewLetters,
-} from './change/new-letters';
 import { coversContent } from './change/range-content';
 import {
   type ChangeFacts,
@@ -1807,27 +1800,6 @@ export const registerEditorTransactionGuard = (
   };
 };
 
-/**
- * Make the editor's drafts track which letters each step keeps, moves or a
- * user writes, until the returned release runs. A draft already open keeps
- * its setting.
- *
- * @internal
- */
-export const trackEditorLetters = (editor: Editor) => {
-  const store = getOwnerStore(editor);
-  let active = true;
-
-  store.draft.letterTrackers += 1;
-
-  return () => {
-    if (!active) return;
-
-    active = false;
-    store.draft.letterTrackers -= 1;
-  };
-};
-
 /** @internal */
 export const withDraftMove = <T>(
   editor: Editor,
@@ -2009,7 +1981,6 @@ export const commitRecordedDraft = (
   {
     carried,
     writtenLanding,
-    letters,
     plain,
     plainSteps,
     storedToWritten,
@@ -2021,8 +1992,6 @@ export const commitRecordedDraft = (
       root: string;
       spans: readonly DraftSpan[];
     }> | null;
-    /** A frame draft's new letters, in its written document. */
-    letters?: NewLetters;
     plain?: PlainDraft;
     plainSteps?: Readonly<{
       steps: readonly DraftStep[];
@@ -2046,23 +2015,10 @@ export const commitRecordedDraft = (
         return written === null ? null : mapPosition(root, written, assoc);
       }
     : null;
-  const recordedLetters = new Map<string, LetterSpan[]>();
   const recordedRuns =
     mapPosition && plainSteps
       ? recordedCarriedRuns(plainSteps.steps, mapPosition, plainSteps.toStored)
       : [];
-
-  if (mapPosition && plainToRecorded) {
-    for (const [root, spans] of [
-      ...mapNewLetters(plainBuilder.newLetters, plainToRecorded),
-      ...(letters ? mapNewLetters(letters, mapPosition) : []),
-    ]) {
-      recordedLetters.set(
-        root,
-        mergeSpans([...(recordedLetters.get(root) ?? []), ...spans])
-      );
-    }
-  }
 
   if (plain) carryDraftNodeKeys(editor, snapshot, recorded, plain);
 
@@ -2128,7 +2084,6 @@ export const commitRecordedDraft = (
         ...(recorded.indexedAfter
           ? { indexedAfter: recorded.indexedAfter }
           : {}),
-        ...(recordedLetters.size > 0 ? { letters: recordedLetters } : {}),
         ...(recordedRuns.length > 0 ? { carried: recordedRuns } : {}),
       }),
       { notifyTransactionListeners: false }
@@ -7178,7 +7133,6 @@ const writeSliceAtRange = <V extends Value>(
   const landings: DraftTrack[] = [];
   const fit = () => {
     const builder = getActiveDocumentChangeBuilder(editor);
-    const since = builder.draftSteps.length;
 
     return getEditorSchema(editor).fit(slice, {
       apply: (step, selection, landing) => {
@@ -7196,17 +7150,6 @@ const writeSliceAtRange = <V extends Value>(
             : {}
         );
         if (!landing) return;
-        if (builder.marksLetters) {
-          const root = landing.anchor.root ?? MAIN_ROOT_KEY;
-          const index = builder.getIndex(root);
-
-          builder.markLetters(
-            since,
-            root,
-            index.positionAt(landing.anchor),
-            index.positionAt(landing.focus)
-          );
-        }
         if (options.landed) landings.push(trackLandedRange(editor, landing));
       },
       builder,
@@ -7218,9 +7161,7 @@ const writeSliceAtRange = <V extends Value>(
         kind: 'range',
         paste: options.paste,
         ...(emptyBlock ? { replaceEmptyBlock: true } : {}),
-        ...(options.landed || builder.marksLetters
-          ? { reportLanding: true }
-          : {}),
+        ...(options.landed ? { reportLanding: true } : {}),
       },
     });
   };
@@ -8025,8 +7966,7 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
     if (
       parents.length <= 1 ||
       getEditorMaxLength(editor) !== undefined ||
-      getEditorFitsByLook(editor) !== undefined ||
-      builder.marksLetters
+      getEditorFitsByLook(editor) !== undefined
     ) {
       return 'fallback';
     }
@@ -16060,7 +16000,6 @@ export const createEditorDocumentChangeBuilder = (
   const compiled = getCompiledEditorSchema(editor);
 
   return new ChangeDraft(value, {
-    tracksLetters: (peekOwnerStore(editor)?.draft.letterTrackers ?? 0) > 0,
     tracksPlaces: tracksPlaces(compiled),
     view: options.view ? () => true : () => isEditorDraftView(editor),
     adoptCanonicalBaseline: (candidate) => {
@@ -18083,14 +18022,6 @@ export const runEditorTransaction = <R>(
               getChangeValue(draftRoots, getValueRecords(draftValue))
             ) as EditorDocumentValue;
             const canonicalChanges = snapshot.activeChange.change;
-            if (
-              snapshot.builder.tracksLetters &&
-              canonicalChanges === snapshot.builder.change
-            ) {
-              markLetterOrigins(canonicalChanges, [
-                ...snapshot.builder.draftSteps,
-              ]);
-            }
             const completedTextDeletion =
               canonicalChanges === snapshot.builder.change
                 ? snapshot.builder.completedTextDeletion()

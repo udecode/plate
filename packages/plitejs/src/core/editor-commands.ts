@@ -78,7 +78,6 @@ import {
 } from './node-selection';
 import { toPublicRoot } from './public-root';
 import {
-  getActiveDocumentChangeBuilder,
   getCurrentSelection,
   getEditorUpdateRoot,
   getSetSite,
@@ -1376,12 +1375,8 @@ export const editorCommands: EditorCommands = Object.freeze({
         path: [...start.path],
       };
 
-      const editor = getActiveCommandEditor();
-
       return state.transaction((tx) => {
-        getActiveDocumentChangeBuilder(editor).withKeptLetters(() =>
-          tx.text.insert(swapped, { at: { anchor: start, focus: end } })
-        );
+        tx.text.insert(swapped, { at: { anchor: start, focus: end } });
         tx.selection.set({ anchor: caret, focus: caret });
       });
     },

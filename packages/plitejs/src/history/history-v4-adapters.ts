@@ -10,7 +10,6 @@ import {
   getInternalDocumentRootChange,
   getV4RegisterSteps,
   getV4Steps,
-  isExternalRootChangeOrigin,
   resolveV4HistoryDocumentChange,
   valueRootIndex,
   withInternalDocumentRootChange,
@@ -760,9 +759,7 @@ export const tryExternalCarriedFormat = (
   stepAfter: JsonEditorValue,
   isSetValued: DocumentSetPropertyResolver
 ): Readonly<{ a: DocumentChange; b: DocumentChange }> | null => {
-  const hasExternalStepOrder =
-    isExternalRootChangeOrigin(edit) ||
-    hasInternalDocumentChangeStepFirstAt(edit);
+  const hasExternalStepOrder = hasInternalDocumentChangeStepFirstAt(edit);
 
   if (!hasExternalStepOrder) return null;
 
