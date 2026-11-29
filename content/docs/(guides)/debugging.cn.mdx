@@ -174,15 +174,15 @@ Zustand 以及 zustand-x 可以与 Redux DevTools 浏览器扩展一起使用。
 
 ## 调试错误类型
 
-`editor.api.debug.error(message, type, details)` 使用传入的类型作为日志前缀。
-开发环境中启用 `throwErrors` 时会抛出 `EditorError`，默认类型为 `DEFAULT`。
+`editor.api.debug.error(message, type, details)` 使用传入的类型（`DebugErrorType`：`'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`）作为日志前缀。
+当 `throwErrors` 为 `true`（默认值）时会抛出 `EditorError`，默认类型为 `DEFAULT`。
 应用可以传入自己的字符串来标记诊断信息。
 
 插件配置还会校验描述符、依赖关系和 schema 所有权：
 
 | 信息 | 检查项 |
 | --- | --- |
-| `USE_CREATE_PLUGIN` | 使用 `definePlugin` 或 `definePlugin` 创建插件。 |
+| `INVALID_PLUGIN` | 使用 `definePlugin` 创建插件。 |
 | `Pass a plugin descriptor, not its name.` | 在 `dependencies` 中传入描述符，而不是字符串。 |
 | `requires disabled plugin` | 保持必需的依赖插件启用。 |
 | `Circular plugin dependency` | 移除错误信息中列出的依赖循环。 |

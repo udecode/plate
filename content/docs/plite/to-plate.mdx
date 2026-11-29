@@ -367,7 +367,7 @@ Plite plugin factory and its plugin-only types.
 
 | Plite | Plate | Notes |
 | --- | --- | --- |
-| `history(options)` from `plitejs/history` | `HistoryPlugin.configure({ initialState: { maxDepth, newBatchDelay } })` from `platejs` | Disable history with `HistoryPlugin.configure({ enabled: false })`. Turning history off uninstalls it at runtime while keeping `api.history` in the editor types. |
+| `history(options)` from `plitejs/history` | `HistoryPlugin.configure({ initialState: { maxDepth, newBatchDelay } })` from `platejs` | Required core plugins (`debug`, `html`, `override`, `inputRules`) cannot be disabled. Disabling an optional core plugin (`HistoryPlugin.configure({ enabled: false })` or `AffinityPlugin.configure({ enabled: false })`) uninstalls it at runtime and subtracts its namespace from the concrete `createEditor` types (respecting last-wins tuple order). Erased `Editor` parameters, callback `.configure()`, and `override` keep `CoreEditorApi` intact. |
 | `HistoryOptions` | `HistoryPluginState` from `platejs` | Passed through `HistoryPlugin.configure({ initialState })`. |
 | `HistoryPlugin`, `HistoryPluginTypes`, `HistoryPluginTypeProvider` from `plitejs/history` | `typeof HistoryPlugin` from `platejs` | Plate's `HistoryPlugin` is a core plugin descriptor. |
 

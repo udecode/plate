@@ -347,7 +347,7 @@ const editor = useCreateEditor({
 
 | Plite | Plate | 说明 |
 | --- | --- | --- |
-| 来自 `plitejs/history` 的 `history(options)` | 来自 `platejs` 的 `HistoryPlugin.configure({ initialState: { maxDepth, newBatchDelay } })` | 通过 `HistoryPlugin.configure({ enabled: false })` 关闭历史记录。关闭后运行时不再安装历史插件，但编辑器类型仍保留 `api.history`。 |
+| 来自 `plitejs/history` 的 `history(options)` | 来自 `platejs` 的 `HistoryPlugin.configure({ initialState: { maxDepth, newBatchDelay } })` | 必需核心插件（`debug`、`html`、`override`、`inputRules`）不可禁用。通过静态禁用可选核心插件（如 `HistoryPlugin.configure({ enabled: false })` 或 `AffinityPlugin.configure({ enabled: false })`）会在运行时卸载该插件，并按元组中“后者优先”的顺序从具体 `createEditor` 类型中移除其命名空间；擦除后的 `Editor` 参数、回调形式的 `.configure()` 和 `override` 仍保留完整的 `CoreEditorApi`。 |
 | `HistoryOptions` | 来自 `platejs` 的 `HistoryPluginState` | 通过 `HistoryPlugin.configure({ initialState })` 传入。 |
 | 来自 `plitejs/history` 的 `HistoryPlugin`、`HistoryPluginTypes`、`HistoryPluginTypeProvider` | 来自 `platejs` 的 `typeof HistoryPlugin` | Plate 的 `HistoryPlugin` 是核心插件描述符。 |
 

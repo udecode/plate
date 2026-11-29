@@ -140,8 +140,9 @@ initialViewState: (): BaseDetailsViewState => ({
   static/RSC and live rendering. Replace it with one terminal
   `.configure({component})`. Base `.extend()` does not accept it. Use
   `toReactPlugin()` at the owning React adapter to publish a reusable
-  Plate-layer descriptor or add Plate-only authoring; a terminal consumer does
-  not convert merely to set `component`.
+  Plate-layer descriptor or add Plate-only authoring; copied kits and terminal
+  consumers that only configure `component` or existing fields do not call
+  `toReactPlugin()`.
 </APIItem>
 
 <APIItem
@@ -199,8 +200,10 @@ type OnTextChange = (
 
 </APISubListItem>
 <APISubListItem parent="on" name="keyDown" type="DOMHandler" optional>
-Handles a React `keydown` event. DOM events use prefixless camelCase names;
-capture handlers use names such as `keyDownCapture`.
+Handles a React `keydown` event. Return `true` to stop Plate from running
+default editor behavior, shortcuts, or later handlers for that event;
+returning `false` or `undefined` lets editor handling continue. DOM events use
+prefixless camelCase names; capture handlers use names such as `keyDownCapture`.
 </APISubListItem>
 <APISubListItem parent="on" name="paste" type="DOMHandler" optional>
 Handles a React `paste` event.
@@ -744,9 +747,22 @@ direct maps, add a manual `target`, or annotate mapping callback parameters.
 field, including `api`, `read`, `selectors`, `update`, editor fields, and
 `formats`.
 
+`definePlugin`, `.extend()`, `.configure()`, and `toReactPlugin()` validate their
+input keys against closed allowlists at runtime and throw a `TypeError` when an
+object contains an unknown field.
+
 </APIItem>
 </APIMethods>
 </API>
+
+### Parameterized plugin factories
+
+Plugin factories such as `SyncPlugin` instantiate a descriptor from per-editor
+options without mutating a shared plugin:
+
+- `.create(options)`: builds a plugin descriptor for `options`.
+- `.require(...keys)`: returns a factory that throws if any named option key is `null` or `undefined` when `.create(options)` runs.
+- `.map(stage)`: returns a factory that applies an `.extend(stage)` step to each created descriptor.
 
 ## Plugin context
 

@@ -363,7 +363,11 @@ export type DisabledExplicitNames<T extends readonly unknown[]> = [
     ? DisabledExplicitNamesFromElement<T[number]>
     : TupleDisabledExplicitNames<T>;
 
-export type OptionalCorePluginName = 'affinity' | 'history';
+export type OptionalCorePluginName =
+  | 'affinity'
+  | 'dom'
+  | 'history'
+  | 'transfer';
 
 export type DisabledOptionalCoreNames<T extends readonly unknown[]> = Extract<
   DisabledExplicitNames<T>,

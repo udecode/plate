@@ -126,7 +126,7 @@ initialViewState: (): BaseDetailsViewState => ({
   插件普通节点使用的组件或原生 HTML 标签。在 `definePlugin(name, { component })` 中声明，可用于 static/RSC 和 live rendering；
   使用一次最终 `.configure({component})` 替换。Base `.extend()` 不接受该字段。
   `toReactPlugin()` 只在所属 React adapter 中发布可复用 Plate-layer descriptor
-  或添加 Plate-only authoring；terminal consumer 不为设置 `component` 而转换。
+  或添加 Plate-only authoring；只配置 `component` 或已有字段的 copied kit 和 terminal consumer 无需调用 `toReactPlugin()`。
 </APIItem>
 
 <APIItem
@@ -184,7 +184,7 @@ type OnTextChange = (
 
 </APISubListItem>
 <APISubListItem parent="on" name="keyDown" type="DOMHandler" optional>
-处理 React `keydown` 事件。DOM 事件使用无前缀的 camelCase 名称；capture
+处理 React `keydown` 事件。返回 `true` 可阻止 Plate 继续执行该事件的默认编辑行为、快捷键或后续处理函数；返回 `false` 或 `undefined` 则继续传递。DOM 事件使用无前缀的 camelCase 名称；capture
 handler 使用 `keyDownCapture` 等名称。
 </APISubListItem>
 <APISubListItem parent="on" name="paste" type="DOMHandler" optional>
@@ -663,12 +663,22 @@ Self mapping 使用 `defineFormats(map)`；foreign mapping 使用
 rule 或非空有序 tuple。Whole-payload MIME 处理属于 `dataTransferFormats`。
 不要直接声明 format map、手动添加 `target` 或标注 mapping callback 参数。
 
-`definePlugin()` / `definePlugin()` 拥有所有互相独立的 declaration
+`definePlugin()` 拥有所有互相独立的 declaration
 字段，包括 `api`、`read`、`selectors`、`update`、编辑器字段和 `formats`。
+
+`definePlugin`、`.extend()`、`.configure()` 和 `toReactPlugin()` 在运行时按闭合白名单校验输入键；若传入未知字段，会抛出 `TypeError`。
 
 </APIItem>
 </APIMethods>
 </API>
+
+### 参数化插件工厂
+
+`SyncPlugin` 等插件工厂根据每个编辑器的选项创建描述符，而不会修改共享插件：
+
+- `.create(options)`：根据 `options` 构建插件描述符。
+- `.require(...keys)`：返回一个工厂，在调用 `.create(options)` 时若指定选项键为 `null` 或 `undefined` 则抛出错误。
+- `.map(stage)`：返回一个工厂，对每个创建的描述符应用 `.extend(stage)` 阶段。
 
 ## 插件上下文
 

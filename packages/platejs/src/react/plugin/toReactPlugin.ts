@@ -134,7 +134,7 @@ const isRawPliteDescriptor = (value: unknown) =>
   isRuntimePlugin(value) && !isNominalPluginDescriptor(value);
 
 const isObjectRecord = (value: unknown): value is PluginRecord =>
-  typeof value === 'object' && value !== null;
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isRuntimeBasePlugin = (value: unknown): value is AnyBasePlugin =>
   isNominalPluginDescriptor(value) &&

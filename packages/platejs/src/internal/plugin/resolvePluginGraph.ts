@@ -335,14 +335,9 @@ const mergeDuplicateRootOrigins = (
     const originLayers = getPluginDescriptorMetadata(
       origin.descriptor
     ).configurationLayers;
-    const originSetsEnabled = originLayers.some(
-      (layer) =>
-        layer.kind === 'context' || Object.hasOwn(layer.value, 'enabled')
-    );
 
     if (
       hadPriorDisableOrDynamicEnabled &&
-      !originSetsEnabled &&
       origin.descriptor.enabled !== false
     ) {
       mergedConfigurationLayers.push(
@@ -355,7 +350,7 @@ const mergeDuplicateRootOrigins = (
 
     mergedConfigurationLayers.push(...originLayers);
 
-    const originDisablesOrIsDynamic =
+    hadPriorDisableOrDynamicEnabled =
       origin.descriptor.enabled === false ||
       originLayers.some(
         (layer) =>
@@ -363,19 +358,6 @@ const mergeDuplicateRootOrigins = (
           (Object.hasOwn(layer.value, 'enabled') &&
             Reflect.get(layer.value, 'enabled') === false)
       );
-
-    if (originDisablesOrIsDynamic) {
-      hadPriorDisableOrDynamicEnabled = true;
-    } else if (
-      originLayers.some(
-        (layer) =>
-          layer.kind === 'object' &&
-          Object.hasOwn(layer.value, 'enabled') &&
-          Reflect.get(layer.value, 'enabled') === true
-      )
-    ) {
-      hadPriorDisableOrDynamicEnabled = false;
-    }
   }
 
   setPluginDescriptorMetadata(descriptor, {

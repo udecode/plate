@@ -2,7 +2,7 @@ import React from 'react';
 
 import type { AuthoredProjectionDiagnostic } from '../authored';
 import { type EditorDocumentValue, projectEditorView } from '../facade';
-import type { BasePluginInput, Editor } from '../lib';
+import type { BasePluginInput, Editor, EditorReference } from '../lib';
 import { projectPlateFormatDocument } from '../lib/editor/withPlite';
 import {
   EditorStatic,
@@ -86,15 +86,17 @@ export type RenderStaticHtmlOptions<
 export const renderStaticHtml = async <
   T extends EditorStaticProps = EditorStaticProps,
 >(
-  editor: Editor,
+  editor: EditorReference,
   {
     component: Component = EditorStatic as React.ComponentType<T>,
-    document = editor.read.value(),
+    document: documentOption,
     presentation,
     projection,
     props = {},
   }: RenderStaticHtmlOptions<T> = {}
 ): Promise<StaticHtmlResult> => {
+  const plateEditor = editor as unknown as Editor;
+  const document = documentOption ?? plateEditor.read.value();
   const appearance = { ...props } as Record<string, unknown>;
 
   for (const key of ['document', 'editor'] as const) {
@@ -104,13 +106,17 @@ export const renderStaticHtml = async <
       );
     }
   }
-  const projected = projectPlateFormatDocument(editor, document, projection);
-  const renderEditor = projectEditorView(editor, {
+  const projected = projectPlateFormatDocument(
+    plateEditor,
+    document,
+    projection
+  );
+  const renderEditor = projectEditorView(plateEditor, {
     document: projected.document,
   }) as unknown as Editor;
 
   if (projection === 'proposed') {
-    recordStaticPendingMedia(editor, document, renderEditor);
+    recordStaticPendingMedia(plateEditor, document, renderEditor);
   }
 
   const missing = bindStaticPresentation(renderEditor, {

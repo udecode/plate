@@ -88,6 +88,14 @@ description: \platejs 的 API 参考文档。
 省略 `root` 时保留 Plate 标准的最少一个段落语法。Root 语法参与编译指纹和生成的值
 合约。
 
+当 `schema` 声明应用策略时，`editor.plugin(Plugin).update` 和
+`tx.plugin(Plugin)` 按方法投影元素变更：
+
+- `remove` 和 `set` 在所有应用 schema 策略下保持可用（在 `properties` 或 `overrides` 下 `set` 的属性补丁会放宽）。
+- `insert` 和 `upsert` 在仅含 `root` 的 schema 下保持可用，在 `properties` 或 `overrides` 下省略。
+- `toggle` 在任何应用 schema 策略下都会省略，因为其安全性依赖最终语法。
+- 使用放宽后的 `string` 调用 `tx.plugin(name)` 返回 `unknown`；传入插件描述符可获得类型化访问，否则需收窄返回值。
+
 ### `defineDocumentMigrations`
 
 为命名应用 schema 定义一条目标版本迁移链。每个数字 key 表示对应步骤生成的 schema
@@ -407,6 +415,8 @@ const generic = useElement();
 ```
 
 ## 核心插件
+
+必需核心插件（`debug`、`html`、`override` 和 `inputRules`）不可禁用；若其中任意一个配置了 `enabled: false`，`createEditor` 会直接抛出错误。可选核心插件（`HistoryPlugin` 和 `AffinityPlugin`）在静态禁用时会卸载，并按元组中“后者优先”的顺序从具体 `createEditor` 类型中移除其命名空间。擦除后的 `Editor` 参数、回调形式的 `.configure()` 和 `override` 仍保留完整的 `CoreEditorApi`。
 
 ### `DebugPlugin`
 

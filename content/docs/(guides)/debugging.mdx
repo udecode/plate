@@ -180,8 +180,8 @@ Follow the [zustand documentation](https://zustand.docs.pmnd.rs/middlewares/devt
 
 ## Debug error types
 
-`editor.api.debug.error(message, type, details)` uses the supplied type as
-a log prefix. In development, enabling `throwErrors` makes it throw an `EditorError`;
+`editor.api.debug.error(message, type, details)` uses the supplied type (`DebugErrorType`: `'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`) as
+a log prefix. When `throwErrors` is `true` (default), it throws an `EditorError`;
 the default type is `DEFAULT`. You can supply an application-specific
 string for your own diagnostics.
 
@@ -189,7 +189,7 @@ Plugin setup also validates descriptors, dependencies, and schema ownership:
 
 | Message | Check |
 | --- | --- |
-| `USE_CREATE_PLUGIN` | Create plugins with `definePlugin` from the appropriate entrypoint. |
+| `INVALID_PLUGIN` | Create plugins with `definePlugin` from the appropriate entrypoint. |
 | `Pass a plugin descriptor, not its name.` | Put descriptors in `dependencies`, not strings. |
 | `requires disabled plugin` | Keep required dependencies enabled. |
 | `Circular plugin dependency` | Remove the dependency cycle shown in the error. |

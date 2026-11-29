@@ -99,7 +99,7 @@ type PluginRecord = Record<PropertyKey, unknown> & {
 };
 
 const isObjectRecord = (value: unknown): value is PluginRecord =>
-  typeof value === 'object' && value !== null;
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const assertInputRules = (value: PluginRecord) => {
   if (

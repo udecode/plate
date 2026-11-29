@@ -161,11 +161,19 @@ const ExamplePlugin = definePlugin("example", {
       console.info(editor, snapshot.children);
     },
     keyDown: ({ editor, event }) => {
+      if (event.key === "Escape") {
+        // Return true to stop Plate shortcuts and default key handling.
+        return true;
+      }
       console.info(`You pressed ${event.key}`);
     },
   },
 });
 ```
+
+Return `true` from `on.keyDown` when a plugin handles the key and must prevent
+Plate's default editing behavior, shortcuts, or later key handlers. Returning
+`undefined` or `false` lets editor handling continue.
 
 ### Inject props
 
@@ -569,6 +577,35 @@ editor.api.snippet.getLanguage();
 // Type-safe updates
 editor.update.snippet.insertCurrentLanguage();
 ```
+
+### Parameterized plugin factories
+
+Resource-bound plugins such as `SyncPlugin` expose a frozen factory with
+`.create(options)`, `.require(...keys)`, and `.map(stage)`:
+
+```ts
+import { SyncPlugin, type SyncTransport } from "platejs/sync";
+
+const CustomSyncPlugin = SyncPlugin.require("room").map({
+  on: {
+    commit: ({ commit }) => {
+      console.info(commit.version);
+    },
+  },
+});
+
+const editor = createEditor({
+  plugins: [CustomSyncPlugin.create({ room: "doc-1", transport })],
+});
+```
+
+### Closed-key validation and `toReactPlugin`
+
+`definePlugin`, `.extend()`, `.configure()`, and `toReactPlugin()` reject
+unknown fields at runtime with a `TypeError`. In copied kits and application
+code, configure `component` or existing fields directly on the plugin; use
+`toReactPlugin()` only when lifting a headless base plugin to publish a reusable
+React-layer descriptor or add React-only authoring fields.
 
 ## See also
 

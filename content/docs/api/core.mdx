@@ -110,6 +110,14 @@ Defines application-owned schema policy. Its optional fields are:
 Omitting `root` preserves Plate's standard minimum-one paragraph grammar. Root
 grammar participates in the compiled fingerprint and generated value contract.
 
+When `schema` declares application policy, `editor.plugin(Plugin).update` and
+`tx.plugin(Plugin)` project element mutations by method:
+
+- `remove` and `set` stay available across all application schema policies (`set` widens its property patch under `properties` or `overrides`).
+- `insert` and `upsert` stay available under `root`-only schemas and are omitted under `properties` or `overrides`.
+- `toggle` is omitted under any application schema policy because its safety depends on the final grammar.
+- Calling `tx.plugin(name)` with a widened `string` returns `unknown`; pass a plugin descriptor for typed access or narrow the returned value.
+
 ### `defineDocumentMigrations`
 
 Defines one target-version migration chain for a named application schema.
@@ -481,6 +489,13 @@ const generic = useElement();
 ```
 
 ## Core plugins
+
+Required core plugins (`debug`, `html`, `override`, and `inputRules`) cannot be
+disabled; `createEditor` throws if any of them has `enabled: false`. Optional
+core plugins (`HistoryPlugin` and `AffinityPlugin`) uninstall when statically
+disabled and subtract their namespaces from concrete `createEditor` types,
+respecting last-wins tuple order. Erased `Editor` parameters, callback
+`.configure()`, and `override` keep `CoreEditorApi` intact.
 
 ### `DebugPlugin`
 

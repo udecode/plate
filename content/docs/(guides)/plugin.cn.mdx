@@ -154,11 +154,17 @@ const ExamplePlugin = definePlugin("example", {
       console.info(editor, snapshot.children);
     },
     keyDown: ({ editor, event }) => {
+      if (event.key === "Escape") {
+        // 返回 true 以阻止 Plate 快捷键和默认按键处理。
+        return true;
+      }
       console.info(`You pressed ${event.key}`);
     },
   },
 });
 ```
+
+当插件已处理该按键并需要阻止 Plate 的默认编辑行为、快捷键或后续处理函数时，从 `on.keyDown` 返回 `true`；返回 `undefined` 或 `false` 则继续编辑器处理。
 
 ### 注入属性
 
@@ -529,6 +535,30 @@ editor.api.snippet.getLanguage();
 // 类型安全的更新
 editor.update.snippet.insertCurrentLanguage();
 ```
+
+### 参数化插件工厂
+
+`SyncPlugin` 等绑定资源的插件提供不可变工厂，包含 `.create(options)`、`.require(...keys)` 和 `.map(stage)`：
+
+```ts
+import { SyncPlugin, type SyncTransport } from "platejs/sync";
+
+const CustomSyncPlugin = SyncPlugin.require("room").map({
+  on: {
+    commit: ({ commit }) => {
+      console.info(commit.version);
+    },
+  },
+});
+
+const editor = createEditor({
+  plugins: [CustomSyncPlugin.create({ room: "doc-1", transport })],
+});
+```
+
+### 闭合键校验与 `toReactPlugin`
+
+`definePlugin`、`.extend()`、`.configure()` 和 `toReactPlugin()` 在运行时遇到未知字段会抛出 `TypeError`。在 copied kit 和应用代码中，直接在插件上配置 `component` 或已有字段即可；只有将无头基础插件提升为可复用的 React 层描述符或添加 React 专用字段时，才使用 `toReactPlugin()`。
 
 ## 另请参阅
 
