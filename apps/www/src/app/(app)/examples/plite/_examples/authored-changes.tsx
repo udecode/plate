@@ -491,6 +491,7 @@ const ReviewCards = ({ authoring }: { authoring: AuthoredPlugin }) => {
     changes: readonly AuthoredChange[]
   ) => {
     const outcome = review.update.decide({ action, changes });
+    if (!outcome) return;
     setResult(
       outcome.status === 'applied'
         ? `${action === 'accept' ? 'Accepted' : 'Rejected'} ${

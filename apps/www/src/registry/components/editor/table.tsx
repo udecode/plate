@@ -625,7 +625,7 @@ function TableControls({
       entries.find(({ info }) => info.col === colIndex && info.colSpan === 1) ??
       entries.find(({ info }) => info.col === colIndex) ??
       entries[0];
-    const key = entry ? editor.read.key(entry.path) : null;
+    const key = entry ? editor.key(entry.path) : null;
 
     return entry && key ? { colOffset: colIndex - entry.info.col, key } : null;
   };
@@ -642,10 +642,10 @@ function TableControls({
       type: TablePlugin,
     });
 
-    if (!ownerTable || editor.read.key(ownerTable[1]) !== tableNodeKey) {
+    if (!ownerTable || editor.key(ownerTable[1]) !== tableNodeKey) {
       return null;
     }
-    const info = editor.plugin(TablePlugin).read.cell({ at: cellEntry[0] });
+    const info = editor.plugin(TablePlugin).read.cell({ at: cellEntry[1] });
 
     if (!info || anchor.colOffset >= info.colSpan) return null;
 
