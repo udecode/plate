@@ -744,6 +744,8 @@ const isCovered = <K extends OrdinaryKind>(
   write: WriteOf<K>,
   judge: Judge
 ) => {
+  if (judge.grant.access === 'read') return false;
+
   const rule = RULES[kind];
 
   return (
@@ -825,6 +827,8 @@ const requestsOf = (
   step: AuthoredStep,
   { book }: DecisionSite
 ): readonly DecisionRequest[] => {
+  if (grant.access === 'read') return [];
+
   const mint = () => token;
   const withdraws = [...actions].every(([change, verdict]) => {
     const list = book.occurrences(change);
@@ -1853,6 +1857,10 @@ export function grantCovers(
   schema: CompiledEditorSchema,
   head?: SyncHead
 ): Cover | SyncAtHead {
+  if (grant.access === 'read') {
+    return { kind: 'refused', why: { kind: 'unreadable' } };
+  }
+
   const boundStep: AuthoredStep = isUnboundV4DocumentChange(step.change)
     ? { ...step, change: bindV4DocumentChange(step.change, step.before) }
     : step;

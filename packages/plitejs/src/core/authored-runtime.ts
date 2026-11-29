@@ -19,14 +19,29 @@ import { definePluginPoint } from './plugin-point';
 import { toInternalRoot } from './public-root';
 import type { CompiledEditorSchema } from './schema-compiler';
 
+/** Access level granted by a sync room for a connection or server turn. */
+export type SyncAccess = 'read' | 'suggest' | 'edit';
+
 /** Neutral sync/authored capability contracts shared between core, authored, and sync without cross-entrypoint imports. */
 export type SyncGrant = Readonly<{
-  access: 'edit' | 'suggest';
+  /** Immutable actor identity for this session (1..256 chars, no NUL). */
   actor: string;
-  decide: boolean;
-  /** Optional delegated actors this session may propose on behalf of (always downgraded to suggest-only). */
-  delegatedActors?: readonly string[];
-}>;
+  /** Optional Unix epoch milliseconds when this grant expires. */
+  expiresAt?: number;
+}> &
+  (
+    | Readonly<{
+        access: 'read';
+        decide: false;
+        delegatedActors?: readonly [];
+      }>
+    | Readonly<{
+        access: 'edit' | 'suggest';
+        decide: boolean;
+        /** Optional delegated actors this session may propose on behalf of (always downgraded to suggest-only). */
+        delegatedActors?: readonly string[];
+      }>
+  );
 
 export type SyncStep = Readonly<{
   after: JsonEditorValue;
