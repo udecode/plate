@@ -191,19 +191,6 @@ type AnchorScope = {
   state: ActiveAnchorState;
 };
 const ANCHOR_SCOPES = new WeakMap<object, AnchorScope[]>();
-const BOUND_ANCHORS = new WeakMap<object, number>();
-
-export const registerBoundAnchor = (editor: Editor) => {
-  BOUND_ANCHORS.set(editor, (BOUND_ANCHORS.get(editor) ?? 0) + 1);
-  let active = true;
-  return () => {
-    if (!active) return;
-    active = false;
-    const remaining = (BOUND_ANCHORS.get(editor) ?? 1) - 1;
-    if (remaining) BOUND_ANCHORS.set(editor, remaining);
-    else BOUND_ANCHORS.delete(editor);
-  };
-};
 const ANCHOR_STATE_WORK_OBSERVERS = new WeakMap<
   Editor,
   (work: AnchorStateWork) => void
@@ -459,9 +446,6 @@ export const rebuildUnderAnchors = (
 
 export const hasScopedAnchorListeners = (editor: object) =>
   (getActiveAnchorState(editor)?.listeners.size ?? 0) > 0;
-
-export const hasActiveAnchors = (editor: object) =>
-  hasScopedAnchorListeners(editor) || (BOUND_ANCHORS.get(editor) ?? 0) > 0;
 
 export const getAnchorStateValue = (editor: Editor) =>
   getActiveAnchorState(editor)?.value;

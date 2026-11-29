@@ -54,12 +54,6 @@ export {
   type ValueChangeContext,
 } from './components/plite';
 export { EditorPlaceholder } from './components/plite-placeholder';
-export type {
-  DecorationAttributes,
-  Decoration,
-  DecorationRefresh,
-  DecorationSource,
-} from './decoration-source';
 export {
   useEditorContext,
   useOptionalEditorContext,

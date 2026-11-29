@@ -81,7 +81,6 @@ export type {
   AnchorDeletionPolicy,
   AnchorOptions,
   AnchorValue,
-  EditorDocumentRange,
   RangeAnchorAssociation,
   ReadonlyAnchor,
 } from './core/anchor';

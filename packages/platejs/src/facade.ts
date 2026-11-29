@@ -187,7 +187,14 @@ export {
 } from 'plitejs/internal';
 export { type CoreWork, readCoreWork } from 'plitejs/internal';
 export { exportContentSlice } from 'plitejs/internal';
-export { getAnchorRuntimeId, restoreAnchor } from 'plitejs/internal';
+export {
+  captureHistoryAnchor,
+  getAnchorRuntimeId,
+  type HistoryRangeAnchor,
+  mapHistoryAnchor,
+  resolveStoredAnchor,
+  restoreHistoryAnchor,
+} from 'plitejs/internal';
 export {
   getRecordSetVersion,
   getValueRecords,

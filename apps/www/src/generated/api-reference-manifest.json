@@ -2045,17 +2045,6 @@
             "TEditor = Editor"
           ]
         },
-        "platejs:EditorDocumentRange": {
-          "aliases": [],
-          "documentation": "Opaque, versioned range JSON saved alongside its document.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorDocumentRange",
-          "runtime": false,
-          "signature": "type EditorDocumentRange = Readonly<{\n  kind: 'range';\n  version: 1;\n  value: unknown;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:EditorDocumentRecords": {
           "aliases": [],
           "documentation": "Keyed data a plugin keeps beside the document's children, by record set and\nthen by record id. Records have no position, so no read of `children` or\n`roots` meets them, and a set never drops a record while people edit.",
@@ -7898,7 +7887,7 @@
           "kind": "interface",
           "name": "ReadonlyAnchor",
           "runtime": false,
-          "signature": "interface ReadonlyAnchor<TValue extends AnchorValue> {\n  readonly association: TValue extends Range ? RangeAnchorAssociation : AnchorAssociation;\n  readonly deletion: AnchorDeletionPolicy;\n  readonly kind: TValue extends Range ? 'range' : TValue extends Point ? 'point' : 'path';\n  readonly root: NamedRootKey | undefined;\n  /**\n   * Resolve in the stored document, or as `view` reads it. `view` must be a\n   * view of the same editor whose root is the anchor's root or the page.\n   */\n  resolve(view?: AnyEditor): TValue | null;\n}",
+          "signature": "interface ReadonlyAnchor<TValue extends AnchorValue> {\n  readonly association: TValue extends Range ? RangeAnchorAssociation : AnchorAssociation;\n  readonly deletion: AnchorDeletionPolicy;\n  readonly kind: TValue extends Range ? 'range' : TValue extends Point ? 'point' : 'path';\n  readonly root: NamedRootKey | undefined;\n  /**\n   * Resolve in the view that captured this anchor, or as `view` reads it.\n   * `view` must be a view of the same editor whose root is the anchor's root\n   * or the page.\n   */\n  resolve(view?: AnyEditor): TValue | null;\n}",
           "source": null,
           "typeParameters": [
             "TValue extends AnchorValue"
@@ -19048,17 +19037,6 @@
             "TEditor = Editor"
           ]
         },
-        "platejs/react:EditorDocumentRange": {
-          "aliases": [],
-          "documentation": "Opaque, versioned range JSON saved alongside its document.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorDocumentRange",
-          "runtime": false,
-          "signature": "type EditorDocumentRange = Readonly<{\n  kind: 'range';\n  version: 1;\n  value: unknown;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:EditorDocumentRecords": {
           "aliases": [],
           "documentation": "Keyed data a plugin keeps beside the document's children, by record set and\nthen by record id. Records have no position, so no read of `children` or\n`roots` meets them, and a set never drops a record while people edit.",
@@ -25659,7 +25637,7 @@
           "kind": "interface",
           "name": "ReadonlyAnchor",
           "runtime": false,
-          "signature": "interface ReadonlyAnchor<TValue extends AnchorValue> {\n  readonly association: TValue extends Range ? RangeAnchorAssociation : AnchorAssociation;\n  readonly deletion: AnchorDeletionPolicy;\n  readonly kind: TValue extends Range ? 'range' : TValue extends Point ? 'point' : 'path';\n  readonly root: NamedRootKey | undefined;\n  /**\n   * Resolve in the stored document, or as `view` reads it. `view` must be a\n   * view of the same editor whose root is the anchor's root or the page.\n   */\n  resolve(view?: AnyEditor): TValue | null;\n}",
+          "signature": "interface ReadonlyAnchor<TValue extends AnchorValue> {\n  readonly association: TValue extends Range ? RangeAnchorAssociation : AnchorAssociation;\n  readonly deletion: AnchorDeletionPolicy;\n  readonly kind: TValue extends Range ? 'range' : TValue extends Point ? 'point' : 'path';\n  readonly root: NamedRootKey | undefined;\n  /**\n   * Resolve in the view that captured this anchor, or as `view` reads it.\n   * `view` must be a view of the same editor whose root is the anchor's root\n   * or the page.\n   */\n  resolve(view?: AnyEditor): TValue | null;\n}",
           "source": null,
           "typeParameters": [
             "TValue extends AnchorValue"

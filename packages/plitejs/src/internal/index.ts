@@ -37,7 +37,14 @@ export {
 export { isEditorDraftView } from '../core/document-recorder';
 export { readingCovered } from '../core/property-validity';
 export { observeAnchorStateWork } from '../core/anchor-state';
-export { getAnchorRuntimeId, restoreAnchor } from '../core/anchor';
+export {
+  captureHistoryAnchor,
+  getAnchorRuntimeId,
+  type HistoryRangeAnchor,
+  mapHistoryAnchor,
+  resolveStoredAnchor,
+  restoreHistoryAnchor,
+} from '../core/anchor';
 export { readCoreWork, type CoreWork } from '../core/work';
 export {
   getRecordSetVersion,

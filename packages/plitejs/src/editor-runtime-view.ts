@@ -2451,16 +2451,8 @@ export const createEditorViewRuntime = <
         withRootRead(runtimeEditor, viewState, fn)
       )
     );
-  const createViewAnchor: EditorAnchorApi = Object.assign(
-    ((value, anchorOptions) =>
-      runViewAnchor(() => anchorApi(value, anchorOptions))) as EditorAnchorApi,
-    {
-      save: (anchor: Parameters<EditorAnchorApi['save']>[0]) =>
-        runViewAnchor(() => anchorApi.save(anchor)),
-      restore: (saved: unknown) =>
-        runViewAnchor(() => anchorApi.restore(saved)),
-    }
-  );
+  const createViewAnchor: EditorAnchorApi = (value, anchorOptions) =>
+    runViewAnchor(() => anchorApi(value, anchorOptions));
   const createViewKey: EditorKeyApi = (target) =>
     viewRead((state) => state.key(target as never));
   const hasConfinement = isProposeOnlyPresentation(resolvedPresentation);

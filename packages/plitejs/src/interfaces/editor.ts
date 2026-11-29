@@ -25,7 +25,6 @@ import type {
   Anchor,
   AnchorOptions,
   AnchorValue,
-  EditorDocumentRange,
   ReadonlyAnchor,
 } from '../core/anchor';
 import type { DocumentChange } from '../core/change/document-change';
@@ -3163,16 +3162,13 @@ export type PluginPortal<TPlugin, V extends Value = Value> = Readonly<{
   update: EditorDirectUpdate<EditorUpdateValueFromPlugin<V, TPlugin>>;
 }>;
 
-export type EditorAnchorApi = {
-  <TValue extends AnchorValue, const TRoot extends RootKey>(
-    value: TValue,
-    options: AnchorOptions<TValue, TRoot>
-  ): Anchor<TValue>;
-  /** Save a mapped range with the document; the JSON owns no live resources. */
-  save: (anchor: Anchor<Range>) => EditorDocumentRange;
-  /** Restore a saved range in this view. Release the returned live handle. */
-  restore: (range: unknown) => Anchor<Range>;
-};
+export type EditorAnchorApi = <
+  TValue extends AnchorValue,
+  const TRoot extends RootKey,
+>(
+  value: TValue,
+  options: AnchorOptions<TValue, TRoot>
+) => Anchor<TValue>;
 
 export type EditorKeyApi = {
   (node: Descendant): NodeKey;

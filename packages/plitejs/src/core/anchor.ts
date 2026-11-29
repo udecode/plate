@@ -15,7 +15,6 @@ import type { Text } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import {
   assertDocumentRootKey,
-  isDocumentRootKey,
   readDocumentRootChildren,
 } from '../internal/root-location';
 import { getNodeKeyForNode } from '../utils/node-keys';
@@ -52,7 +51,6 @@ import {
   RECOVERY_PATH_MODE_SHIFT,
   RECOVERY_ROOT,
   subscribeAnchorState,
-  registerBoundAnchor,
 } from './anchor-state';
 import { mapToAuthoredView } from './authored-runtime';
 import {
@@ -87,72 +85,175 @@ import {
   withEditorDocumentProjection,
   withEditorRootChildren,
 } from './public-state';
-import { snapshotEditorJsonValue } from './value-codec';
 
 export type AnchorValue = Path | Point | Range;
 export type AnchorAssociation = 'backward' | 'forward';
 export type RangeAnchorAssociation = AnchorAssociation | 'inward' | 'outward';
 export type AnchorDeletionPolicy = 'drop' | 'nearest';
 
-/** Opaque, versioned range JSON saved alongside its document. */
-export type EditorDocumentRange = Readonly<{
-  kind: 'range';
-  version: 1;
-  value: unknown;
+/** Canonical stored token positions for mapping an effect's range across history edits. */
+export type HistoryRangeAnchor = Readonly<{
+  anchor: number;
+  anchorSide: -1 | 1;
+  focus: number;
+  focusSide: -1 | 1;
+  includeRoot?: boolean;
+  root?: NamedRootKey;
 }>;
-
-type SavedRange = Readonly<{
-  association: RangeAnchorAssociation;
-  deletion: AnchorDeletionPolicy;
-  range: Range | null;
-  root: string;
-}>;
-
-const SAVED_RANGES = new WeakMap<
-  Anchor<Range>,
-  {
-    owner: object;
-    save: () => SavedRange;
-  }
->();
 
 const anchorOwnerOf = (editor: Editor): object =>
   isDocumentView(editor)
     ? (getDocumentViewDocument(editor) ?? getEditorRuntime(editor))
     : getEditorRuntimeOwner(editor);
-const RELEASED_RANGES = new WeakSet<Anchor<Range>>();
 const ANCHOR_RUNTIME_IDS = new WeakMap<object, number>();
+const ANCHOR_STORED_RESOLVERS = new WeakMap<object, () => AnchorValue | null>();
 
 /** The runtime ID that history's anchor records name this anchor by. */
 export const getAnchorRuntimeId = (anchor: object) =>
   ANCHOR_RUNTIME_IDS.get(anchor) ?? null;
 
 /**
- * Restore a saved range under the runtime ID of the anchor it was saved from,
- * when no live anchor holds that ID, so redoing a step that moved the released
- * anchor moves the restored one.
+ * Resolve an anchor in stored document coordinates regardless of the capture
+ * view's authored preview mode.
  */
-export const restoreAnchor = (
+export const resolveStoredAnchor = <TValue extends AnchorValue>(
+  anchor: ReadonlyAnchor<TValue>
+): TValue | null => {
+  const resolver = ANCHOR_STORED_RESOLVERS.get(anchor);
+
+  return resolver ? (resolver() as TValue | null) : anchor.resolve();
+};
+
+const readStoredAnchorValue = (editor: Editor): JsonEditorValue => {
+  const runtimeEditor = getEditorRuntimeOwner(editor);
+
+  return isDocumentView(editor)
+    ? readValue(editor)
+    : ((getAnchorStateValue(runtimeEditor) as JsonEditorValue | undefined) ??
+        withEditorDocumentProjection(runtimeEditor, undefined, () =>
+          readValue(runtimeEditor)
+        ));
+};
+
+/** Capture canonical stored token positions for an existing range anchor. */
+export const captureHistoryAnchor = (
   editor: Editor,
-  input: unknown,
+  anchor: Anchor<Range>
+): HistoryRangeAnchor | null => {
+  const runtimeEditor = getEditorRuntimeOwner(editor);
+
+  if (!isDocumentView(editor)) assertNoDocumentViewRead(runtimeEditor);
+  const range = resolveStoredAnchor(anchor);
+
+  if (!range) return null;
+
+  const root = anchor.root ?? 'main';
+  const sourceValue = readStoredAnchorValue(editor);
+
+  if (!hasRoot(sourceValue, root)) return null;
+
+  const document = getAnchorRootIndex(
+    runtimeEditor,
+    sourceValue as EditorDocumentValue,
+    root
+  );
+  const [anchorSide, focusSide] = getRangeEndpointAssociations(
+    RangeApi.isBackward(range) ? 'backward' : 'forward',
+    anchor.association
+  );
+  const includeRoot =
+    range.anchor.root !== undefined || range.focus.root !== undefined;
+
+  return Object.freeze({
+    anchor: document.positionAt(range.anchor),
+    anchorSide,
+    focus: document.positionAt(range.focus),
+    focusSide,
+    ...(includeRoot ? { includeRoot: true } : {}),
+    ...(anchor.root ? { root: anchor.root } : {}),
+  });
+};
+
+/** Map saved canonical history anchor positions through a committed change. */
+export const mapHistoryAnchor = (
+  saved: HistoryRangeAnchor,
+  change: DocumentChange
+): HistoryRangeAnchor | null => {
+  const root = saved.root ?? 'main';
+
+  if (root !== 'main' && change.deleteRoots.has(root)) return null;
+  if (!getInternalDocumentRootChange(change, root)) return saved;
+
+  const rootOption = saved.root ? { root: saved.root } : {};
+  const anchor = change.mapPosition(saved.anchor, {
+    ...rootOption,
+    association: saved.anchorSide === -1 ? 'backward' : 'forward',
+  });
+  const focus = change.mapPosition(saved.focus, {
+    ...rootOption,
+    association: saved.focusSide === -1 ? 'backward' : 'forward',
+  });
+
+  if (anchor == null || focus == null) return null;
+  if (anchor === saved.anchor && focus === saved.focus) return saved;
+
+  return Object.freeze({
+    ...saved,
+    anchor,
+    focus,
+  });
+};
+
+/**
+ * Restore a history range anchor under its prior runtime ID when no live anchor
+ * holds that ID, so redoing a step that moved the released anchor moves this one.
+ */
+export const restoreHistoryAnchor = (
+  editor: Editor,
+  saved: HistoryRangeAnchor,
+  options: AnchorOptions<Range>,
   runtimeId: number | null
-): Anchor<Range> => {
-  const saved = decodeSavedRange(input);
-  const options: AnchorOptions<Range> = {
-    association: saved.association,
-    deletion: saved.deletion,
-    ...(saved.root === 'main' ? {} : { root: saved.root }),
+): Anchor<Range> | null => {
+  assertPublicRootKey(saved.root);
+  assertPublicRootKey(options.root);
+  const runtimeEditor = getEditorRuntimeOwner(editor);
+
+  if (!isDocumentView(editor)) assertNoDocumentViewRead(runtimeEditor);
+
+  const root = saved.root ?? options.root ?? 'main';
+  assertDocumentRootKey(root);
+  const sourceValue = readStoredAnchorValue(editor);
+
+  if (!hasRoot(sourceValue, root)) return null;
+
+  const document = getAnchorRootIndex(
+    runtimeEditor,
+    sourceValue as EditorDocumentValue,
+    root
+  );
+  const anchorPoint = document.pointAt(saved.anchor, saved.anchorSide);
+  const focusPoint = document.pointAt(saved.focus, saved.focusSide);
+
+  if (!anchorPoint || !focusPoint) return null;
+
+  const includeRoot = Boolean(saved.includeRoot);
+  const range: Range = {
+    anchor: withPublicPointRoot(anchorPoint, root, includeRoot),
+    focus: withPublicPointRoot(focusPoint, root, includeRoot),
   };
 
-  return saved.range
-    ? createAnchor(
-        editor,
-        saved.range,
-        options,
-        runtimeId ?? undefined,
-        saved.root
-      )
-    : createBoundAnchor<Range>(editor, saved, undefined, 'range');
+  assertPublicLocationRoot(range);
+
+  return createAnchor(
+    editor,
+    range,
+    {
+      ...options,
+      ...(saved.root ? { root: saved.root } : {}),
+    },
+    runtimeId ?? undefined,
+    root
+  );
 };
 
 const assertAnchorView = (editor: Editor, root: string, view?: Editor) => {
@@ -169,139 +270,6 @@ const assertAnchorView = (editor: Editor, root: string, view?: Editor) => {
   }
 };
 
-const createBoundAnchor = <TValue extends AnchorValue>(
-  editor: Editor,
-  saved: Omit<SavedRange, 'range'>,
-  binding:
-    | {
-        deleted?: () => boolean;
-        resolve: (view?: Editor) => TValue | null;
-      }
-    | undefined,
-  kind: 'path' | 'point' | 'range'
-): Anchor<TValue> => {
-  let released = false;
-  let activeBinding = binding;
-  let releaseBinding = binding
-    ? registerBoundAnchor(getEditorRuntimeOwner(editor))
-    : undefined;
-  const availableViews = new WeakSet<object>();
-  const captureRuntime = getEditorRuntime(editor);
-  const initial = activeBinding?.resolve();
-  if (initial !== null && initial !== undefined) {
-    availableViews.add(captureRuntime);
-  }
-  const drop = () => {
-    activeBinding = undefined;
-    releaseBinding?.();
-    releaseBinding = undefined;
-  };
-  const anchor = Object.freeze({
-    association: saved.association,
-    deletion: saved.deletion,
-    kind,
-    root: toPublicRoot(saved.root),
-    release() {
-      if (!isDocumentView(editor)) {
-        assertNoDocumentViewRead(getEditorRuntimeOwner(editor));
-      }
-      const value = this.resolve();
-      released = true;
-      drop();
-      if (kind === 'range') {
-        SAVED_RANGES.delete(anchor as Anchor<Range>);
-        RELEASED_RANGES.add(anchor as Anchor<Range>);
-      }
-      return value;
-    },
-    resolve(view?: Editor) {
-      if (!isDocumentView(editor) && (!view || !isDocumentView(view))) {
-        assertNoDocumentViewRead(getEditorRuntimeOwner(editor));
-      }
-      if (released) return null;
-      assertAnchorView(editor, saved.root, view);
-      const bindingValue = activeBinding;
-      if (!bindingValue) return null;
-      const runtime = view ? getEditorRuntime(view) : captureRuntime;
-      const value = toViewValue(
-        editor,
-        saved.root,
-        view,
-        bindingValue.resolve(view)
-      ) as TValue | null;
-      if (value !== null) {
-        availableViews.add(runtime);
-        return value;
-      }
-      if (
-        saved.deletion === 'drop' &&
-        availableViews.has(runtime) &&
-        bindingValue.deleted?.()
-      ) {
-        drop();
-      } else {
-        availableViews.delete(runtime);
-      }
-      return null;
-    },
-  }) as Anchor<TValue>;
-  if (kind === 'range') {
-    SAVED_RANGES.set(anchor as Anchor<Range>, {
-      owner: anchorOwnerOf(editor),
-      save() {
-        if (released) throw new Error('Cannot save a released range anchor.');
-        return { ...saved, range: anchor.resolve() as Range | null };
-      },
-    });
-  }
-  return anchor;
-};
-
-const decodeSavedRange = (input: unknown): SavedRange => {
-  const value = snapshotEditorJsonValue(input, 'Saved editor range');
-  const record = (data: unknown): Record<string, unknown> => {
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      throw new Error('Invalid saved editor range.');
-    }
-    return data as Record<string, unknown>;
-  };
-  const envelope = record(value);
-  if (
-    envelope.kind !== 'range' ||
-    envelope.version !== 1 ||
-    Object.keys(envelope).length !== 3 ||
-    !Object.hasOwn(envelope, 'value')
-  ) {
-    throw new Error('Invalid saved editor range envelope.');
-  }
-  const data = record(envelope.value);
-  if (
-    Object.keys(data).some(
-      (key) => !['association', 'deletion', 'range', 'root'].includes(key)
-    ) ||
-    !['backward', 'forward', 'inward', 'outward'].includes(
-      String(data.association)
-    ) ||
-    (data.deletion !== 'drop' && data.deletion !== 'nearest') ||
-    typeof data.root !== 'string' ||
-    !isDocumentRootKey(data.root) ||
-    data.root.includes('\u0000') ||
-    (data.range !== null && !RangeApi.isRange(data.range))
-  ) {
-    throw new Error('Invalid saved editor range data.');
-  }
-  const { range } = data;
-  if (range) assertPublicLocationRoot(range);
-  if (
-    range &&
-    ((range.anchor.root ?? data.root) !== (range.focus.root ?? data.root) ||
-      (range.anchor.root ?? data.root) !== data.root)
-  ) {
-    throw new Error('Saved range endpoints must address the same root.');
-  }
-  return data as SavedRange;
-};
-
 /** @internal */
 export const createEditorAnchorApi = (
   getEditor: () => Editor
@@ -314,38 +282,16 @@ export const createEditorAnchorApi = (
     return editor;
   };
 
-  return Object.assign(
-    <TValue extends AnchorValue>(
-      value: TValue,
-      options: AnchorOptions<TValue>
-    ) => {
-      const editor = resolveEditor();
+  return <TValue extends AnchorValue>(
+    value: TValue,
+    options: AnchorOptions<TValue>
+  ) => {
+    const editor = resolveEditor();
 
-      assertPublicLocationRoot(value);
-      assertPublicRootKey(options.root);
-      return createAnchor(editor, value, options);
-    },
-    {
-      save(anchor: Anchor<Range>): EditorDocumentRange {
-        const editor = resolveEditor();
-
-        if (RELEASED_RANGES.has(anchor)) {
-          throw new Error('Cannot save a released range anchor.');
-        }
-        const saved = SAVED_RANGES.get(anchor);
-        if (!saved || saved.owner !== anchorOwnerOf(editor)) {
-          throw new Error('Save a range anchor owned by this editor.');
-        }
-        return snapshotEditorJsonValue(
-          { kind: 'range', version: 1, value: saved.save() },
-          'Saved editor range'
-        );
-      },
-      restore(input: unknown): Anchor<Range> {
-        return restoreAnchor(resolveEditor(), input, null);
-      },
-    }
-  );
+    assertPublicLocationRoot(value);
+    assertPublicRootKey(options.root);
+    return createAnchor(editor, value, options);
+  };
 };
 
 export type AnchorOptions<
@@ -375,8 +321,9 @@ export interface ReadonlyAnchor<TValue extends AnchorValue> {
       : 'path';
   readonly root: NamedRootKey | undefined;
   /**
-   * Resolve in the stored document, or as `view` reads it. `view` must be a
-   * view of the same editor whose root is the anchor's root or the page.
+   * Resolve in the view that captured this anchor, or as `view` reads it.
+   * `view` must be a view of the same editor whose root is the anchor's root
+   * or the page.
    */
   resolve(view?: Editor): TValue | null;
 }
@@ -1778,6 +1725,31 @@ export function createAnchor<TValue extends AnchorValue>(
         runtimeId
       );
 
+  const resolveRawValue = (): TValue | null => {
+    if (released) return null;
+    if (documentView) {
+      return cloneAnchorValue(current) as TValue | null;
+    }
+
+    return withEditorDocumentProjection(runtimeEditor, undefined, () => {
+      const innerValue3 =
+        (getAnchorStateValue(runtimeEditor) as JsonEditorValue | undefined) ??
+        readValue(runtimeEditor);
+
+      if (innerValue3 !== sourceValue) {
+        if (!subscription.isShadowed()) {
+          mapTo(innerValue3);
+        } else {
+          return readMappedTo(innerValue3, () =>
+            cloneAnchorValue(current)
+          ) as TValue | null;
+        }
+      }
+
+      return current as TValue | null;
+    });
+  };
+
   const anchor = Object.freeze({
     association,
     deletion: options.deletion,
@@ -1790,10 +1762,6 @@ export function createAnchor<TValue extends AnchorValue>(
         released = true;
         current = null;
         subscription.unsubscribe();
-        if (kind === 'range') {
-          SAVED_RANGES.delete(anchor as Anchor<Range>);
-          RELEASED_RANGES.add(anchor as Anchor<Range>);
-        }
       }
 
       return resolved;
@@ -1804,51 +1772,26 @@ export function createAnchor<TValue extends AnchorValue>(
       }
       if (released) return null;
       assertAnchorView(viewEditor, root, view);
-      if (documentView) {
-        return cloneAnchorValue(current) as TValue | null;
-      }
+      const raw = resolveRawValue();
 
-      const resolved = withEditorDocumentProjection(
-        runtimeEditor,
-        undefined,
-        () => {
-          const innerValue3 =
-            (getAnchorStateValue(runtimeEditor) as
-              | JsonEditorValue
-              | undefined) ?? readValue(runtimeEditor);
-
-          if (innerValue3 !== sourceValue) {
-            if (!subscription.isShadowed()) {
-              mapTo(innerValue3);
-            } else {
-              return readMappedTo(innerValue3, () => cloneAnchorValue(current));
-            }
-          }
-
-          return current;
-        }
-      );
-
-      return toViewValue(runtimeEditor, root, view, resolved) as TValue | null;
+      return documentView
+        ? raw
+        : (toViewValue(
+            runtimeEditor,
+            root,
+            view ?? viewEditor,
+            raw
+          ) as TValue | null);
     },
     root: toPublicRoot(root),
   }) as Anchor<TValue>;
+  ANCHOR_STORED_RESOLVERS.set(anchor, () => {
+    if (!documentView) assertNoDocumentViewRead(runtimeEditor);
+
+    return resolveRawValue();
+  });
   if (subscription.runtimeId !== undefined) {
     ANCHOR_RUNTIME_IDS.set(anchor, subscription.runtimeId);
-  }
-  if (kind === 'range') {
-    SAVED_RANGES.set(anchor as Anchor<Range>, {
-      owner: anchorOwnerOf(viewEditor),
-      save() {
-        if (released) throw new Error('Cannot save a released range anchor.');
-        return {
-          association,
-          deletion: options.deletion,
-          range: anchor.resolve() as Range | null,
-          root,
-        };
-      },
-    });
   }
   return anchor;
 }

@@ -14,7 +14,6 @@ import {
   type Anchor,
   type Descendant,
   type Editor,
-  type EditorDocumentRange,
   type EditorEffectHistoryReplayResult,
   type Location,
   type NamedRootKey,
@@ -25,15 +24,18 @@ import {
 } from '../../core';
 import {
   type AnchorValue,
+  captureHistoryAnchor,
   type EditorUpdateTransaction,
   getAnchorRuntimeId,
   getInternalEditorRuntimeOwner,
   getViewPresentation,
+  type HistoryRangeAnchor,
   isDocumentView,
   isProposeOnlyView,
   liftAuthoredRange,
   liftAuthoredViewRange,
   MAIN_ROOT_KEY,
+  mapHistoryAnchor,
   notifyObservers,
   onPresentationRelease,
   type ReadonlyAnchor,
@@ -42,7 +44,8 @@ import {
   readDocumentRange,
   recordEditorHistoryEffect,
   reportEditorLifecycleError,
-  restoreAnchor,
+  resolveStoredAnchor,
+  restoreHistoryAnchor,
   type RuntimeAnyEditor,
   runEditorObserver,
   type ViewPresentation,
@@ -162,7 +165,7 @@ export type CommentThread = Readonly<{
 
 type CommentCreationHistoryTransition = Readonly<{
   anchorId: number | null;
-  attachment: EditorDocumentRange | null;
+  attachment: HistoryRangeAnchor | null;
   messageId: string;
   previous: CommentThread | null;
   value: CommentThread | null;
@@ -200,6 +203,17 @@ const commentCreationHistoryEffect =
       value: previous,
     }),
     key: 'comments.creation',
+    map: (transition, changes) => {
+      if (!transition.attachment) return transition;
+      const attachment = mapHistoryAnchor(transition.attachment, changes);
+
+      if (attachment === transition.attachment) return transition;
+
+      return Object.freeze({
+        ...transition,
+        attachment,
+      });
+    },
   });
 
 export type PendingComment = Readonly<{ excerpt: string }>;
@@ -856,7 +870,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const hasAttachedLiveAnchor = (anchor: Anchor<Range> | undefined) => {
     if (!anchor) return false;
     return withStoredAuthoredRead(editor, () => {
-      const resolved = anchor.resolve();
+      const resolved = resolveStoredAnchor(anchor);
       return Boolean(resolved && !editor.read.ranges.isEmpty(resolved));
     });
   };
@@ -1058,7 +1072,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
   };
   const storedText = (anchor: Anchor<Range>) =>
-    withStoredAuthoredRead(editor, () => textIn(editor, anchor.resolve()));
+    withStoredAuthoredRead(editor, () =>
+      textIn(editor, resolveStoredAnchor(anchor))
+    );
   const syncSource = () => {
     sourcesByRoot = new Map();
     anchorIds = new Map();
@@ -2221,7 +2237,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       let encodedAnchor: CommentAnchor | null = null;
       if (location) {
         const written = () =>
-          allowEmpty ? location.resolve() : storedText(location);
+          allowEmpty ? resolveStoredAnchor(location) : storedText(location);
         if (written()) {
           rangesAwaitingMutate.set(id, location);
           announceAnchors();
@@ -2639,18 +2655,29 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             };
           }
           const kept = orphans.get(thread.id);
-          restoredAnchor =
+          const candidate =
             kept &&
             transition.anchorId !== null &&
             getAnchorRuntimeId(kept) === transition.anchorId
               ? kept
-              : restoreAnchor(
+              : restoreHistoryAnchor(
                   editor,
                   transition.attachment,
+                  { association: 'inward', deletion: 'nearest' },
                   transition.anchorId
                 );
+          if (!candidate) {
+            return {
+              status: 'applied',
+              value: {
+                reason: 'comments-attachment-unavailable',
+                status: 'blocked',
+              } as const,
+            };
+          }
+          restoredAnchor = candidate;
           hold(restoredAnchor);
-          if (!restoredAnchor.resolve()) {
+          if (!resolveStoredAnchor(restoredAnchor)) {
             return {
               status: 'applied',
               value: {
@@ -2663,6 +2690,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
         let value: CommentThread | null = null;
         const removed = transition.value ? undefined : anchors.get(thread.id);
+        const nextAttachment = removed
+          ? captureHistoryAnchor(editor, removed)
+          : transition.attachment;
         const mutation = await commitMutation(
           thread.id,
           transition.value ? 'createThread' : 'removeThread',
@@ -2701,6 +2731,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               anchorId: removed
                 ? getAnchorRuntimeId(removed)
                 : transition.anchorId,
+              attachment: nextAttachment,
               previous: current,
               value,
             }),
@@ -3001,7 +3032,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                     }
                     const step = {
                       anchorId: anchor ? getAnchorRuntimeId(anchor) : null,
-                      attachment: anchor ? editor.anchor.save(anchor) : null,
+                      attachment: anchor
+                        ? captureHistoryAnchor(editor, anchor)
+                        : null,
                       messageId: canonical.messages[0].id,
                       previous: null,
                       value: canonical,
@@ -3047,7 +3080,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           anchorsToSave().forEach((token, id) => {
             if ('resolve' in token) {
               const range = withStoredAuthoredRead(editor, () => {
-                const resolved = token.resolve();
+                const resolved = resolveStoredAnchor(token);
                 return resolved && !editor.read.ranges.isEmpty(resolved)
                   ? resolved
                   : null;

@@ -1,6 +1,6 @@
 import { extendEditor, getFragment } from './core';
 import { createEditorAnchorApi } from './core/anchor';
-import { hasActiveAnchors } from './core/anchor-state';
+import { hasScopedAnchorListeners } from './core/anchor-state';
 import {
   authoredDocumentCapabilityPoint,
   type NativeAuthoredDocumentCapability,
@@ -192,7 +192,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
   }> = {},
   compiledEntries = false
 ) => {
-  if (hasActiveAnchors(editor)) {
+  if (hasScopedAnchorListeners(editor)) {
     throw new Error(
       'Editor schema initialization requires an editor without active anchors.'
     );
@@ -508,7 +508,7 @@ export const withCompiledEditorSchemaCapabilityEntries = <T>(
   assertPluginPublicationInactive(editor);
   const hasDocument = assertEditorSchemaBootstrap(editor);
 
-  if (hasDocument || hasActiveAnchors(editor)) {
+  if (hasDocument || hasScopedAnchorListeners(editor)) {
     throw new Error(
       'Editor schema compilation requires an empty editor without active anchors.'
     );

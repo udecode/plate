@@ -20,6 +20,7 @@ import {
   notifyObservers,
   type ReadonlyAnchor,
   readShownPreview,
+  resolveStoredAnchor,
   subscribeEditorViewState,
   type ViewPresentation,
   withStoredAuthoredRead,
@@ -555,7 +556,7 @@ export const createCommentThreadIndex = ({
     withStoredAuthoredRead(editor, () => {
       targetIds.forEach((id) => {
         const result = updateThreadEntry(storedIndex, id, editor, (anchor) =>
-          anchor.resolve()
+          resolveStoredAnchor(anchor)
         );
         if (result.changed) changed.set(id, result);
       });
@@ -1202,7 +1203,7 @@ export const createCommentThreadIndex = ({
         editor,
         passiveStored.index,
         root,
-        (target) => target.resolve(),
+        (target) => resolveStoredAnchor(target),
         observedViews.size > 0 ? storedIndex : undefined
       );
       if (hadFault) {
