@@ -13,6 +13,7 @@ import { removeNodes } from '../transforms-node/remove-nodes';
 import { deleteText } from '../transforms-text/delete-text';
 import type { TextUnit } from '../types/types';
 import type { WithEditorFirstArg } from '../utils/types';
+import { refusesReadOnlyNodeSelection } from './element-read-only';
 
 export const deleteNodeSelection = (
   editor: Editor,
@@ -25,6 +26,8 @@ export const deleteNodeSelection = (
   direction: DeleteCommand['direction'],
   writesSelection = true
 ) => {
+  if (refusesReadOnlyNodeSelection(editor, selection)) return;
+
   const root = selection.root ?? editor.read.view.root() ?? 'main';
 
   withEditorUpdateRootScope(editor, root, () => {

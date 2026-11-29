@@ -422,6 +422,7 @@ import {
   getNodeSelectionReplacement,
   replaceSelectedBlocks,
 } from './node-selection';
+import { hasReadOnlyAncestorOrOwner } from './non-writable';
 import {
   type CaretTarget,
   type ChildrenSource,
@@ -10168,11 +10169,20 @@ export const getUpdateView = <
                 (property) => state.schema.property(property)?.key
               ),
             ].flat();
-      const patches = prepareBlockResets(
-        state.nodes.blocks(resolvedOptions).map(([, path]) => path),
-        root,
-        keys
-      );
+      const blockPaths = state.nodes
+        .blocks(resolvedOptions)
+        .map(([, path]) => path);
+
+      if (
+        blockPaths.length === 0 ||
+        blockPaths.some((path) =>
+          hasReadOnlyAncestorOrOwner(editor, path, root)
+        )
+      ) {
+        return false;
+      }
+
+      const patches = prepareBlockResets(blockPaths, root, keys);
 
       return !!patches && applyBlockPatches(patches, root);
     }) ?? false;
@@ -10198,7 +10208,14 @@ export const getUpdateView = <
             .blocks({ at: routedTarget, voids })
             .map(([, path]) => path);
 
-          if (selectedBlockPaths.length === 0) return false;
+          if (
+            selectedBlockPaths.length === 0 ||
+            selectedBlockPaths.some((path) =>
+              hasReadOnlyAncestorOrOwner(editor, path, root)
+            )
+          ) {
+            return false;
+          }
 
           const propsMatch = (node: PliteNode) =>
             NodeApi.isElement(node) && ElementApi.matches(node, props);
@@ -10355,6 +10372,10 @@ export const getUpdateView = <
             : PathApi.next(landedTarget[1]);
       }
     }
+    if (hasReadOnlyAncestorOrOwner(editor, PathApi.parent(insertPath), root)) {
+      return;
+    }
+
     const roots: Record<string, readonly Descendant[]> = {};
     const visited = new Set<string>();
     const document = getActiveDocumentChangeBuilder(editor)
@@ -10573,6 +10594,11 @@ export const getUpdateView = <
     const landAt = (slot: Path, replacedEmpty?: NodeEntry<Element>) => {
       const index = slot.at(-1);
       const parentPath = PathApi.parent(slot);
+      const root = getActiveUpdateRoot(editor) ?? MAIN_ROOT_KEY;
+
+      if (hasReadOnlyAncestorOrOwner(editor, parentPath, root)) {
+        return undefined;
+      }
       const childCount = () => {
         if (parentPath.length === 0) return getChildren(editor).length;
         const parent = state.nodes.get(parentPath)?.[0];
@@ -10720,6 +10746,9 @@ export const getUpdateView = <
 
       if (
         entries.length === 0 ||
+        entries.some(({ path }) =>
+          hasReadOnlyAncestorOrOwner(editor, path, root)
+        ) ||
         !entries.every(({ path, props }) =>
           canApplyBlockProps(path, root, props)
         )
@@ -11033,6 +11062,22 @@ export const getUpdateView = <
         ),
         set: (marks: EditorMarks<V> | null) => {
           runSelectionMutation(() => {
+            if (marks !== null) {
+              const selection = getCurrentSelection(editor);
+
+              if (
+                selection &&
+                RangeApi.isRange(selection) &&
+                RangeApi.isCollapsed(selection) &&
+                hasReadOnlyAncestorOrOwner(
+                  editor,
+                  selection.anchor.path,
+                  getSelectionRoot(editor, selection)
+                )
+              ) {
+                return;
+              }
+            }
             setCurrentMarks(editor, marks);
             if (marks === null) setTypedMarks(editor, null);
           });

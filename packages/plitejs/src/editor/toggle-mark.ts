@@ -19,6 +19,8 @@ import { RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';
 import { stripLocationRoots } from '../internal/root-location';
 import { applyAddMark } from './add-mark';
+import { isWritableMarkLeaf } from './element-read-only';
+import { node as editorNode } from './node';
 import { applyRemoveMark } from './remove-mark';
 
 export const applyToggleMark = (
@@ -49,24 +51,12 @@ export const applyToggleMark = (
                   voids: true,
                 })
               )
-              .filter(([, path]) => {
-                const parentEntry = state.nodes.parent(path);
-
-                return (
-                  !!parentEntry &&
-                  NodeApi.isElement(parentEntry[0]) &&
-                  schema.isTextPropertyAllowedAt(key, path, root) &&
-                  (!schema.isVoid(parentEntry[0]) ||
-                    schema.isMarkableVoid(parentEntry[0]))
-                );
-              })
+              .filter(([, path]) => isWritableMarkLeaf(editor, path, root, key))
           )
         )
       );
-      if (
-        entries.length > 0 &&
-        entries.every(([node]) => isActive(node[key as keyof typeof node]))
-      ) {
+      if (entries.length === 0) return;
+      if (entries.every(([node]) => isActive(node[key as keyof typeof node]))) {
         applyRemoveMark(editor, key);
         return;
       }
@@ -100,7 +90,7 @@ export const applyToggleMark = (
     let { marks } = tx;
     let canonicalPath = selection.focus.path;
 
-    if (!marks && RangeApi.isExpanded(selection)) {
+    if (RangeApi.isExpanded(selection)) {
       const [rawStart, rawEnd] = RangeApi.edges(stripLocationRoots(selection));
       const eligible = withTransactionSpecDraftRead(editor, () =>
         withEditorRootChildren(editor, root, () =>
@@ -132,15 +122,8 @@ export const applyToggleMark = (
                 ) {
                   return false;
                 }
-                const parentEntry = state.nodes.parent(path);
 
-                return (
-                  !!parentEntry &&
-                  NodeApi.isElement(parentEntry[0]) &&
-                  schema.isTextPropertyAllowedAt(key, path, root) &&
-                  (!schema.isVoid(parentEntry[0]) ||
-                    schema.isMarkableVoid(parentEntry[0]))
-                );
+                return isWritableMarkLeaf(editor, path, root, key);
               });
           })
         )
@@ -149,12 +132,20 @@ export const applyToggleMark = (
       if (eligible.length === 0) return;
 
       const [[firstNode, firstPath]] = eligible;
-      const { text: _text, ...rest } = firstNode;
 
-      marks = rest;
+      if (!marks) {
+        const { text: _text, ...rest } = firstNode;
+
+        marks = rest;
+      }
       canonicalPath = firstPath;
-    } else if (!marks) {
-      marks = tx.getSelectionMarks();
+    } else {
+      const [, currentPath] = editorNode(editor, selection);
+
+      if (!isWritableMarkLeaf(editor, currentPath, root, key)) return;
+      if (!marks) {
+        marks = tx.getSelectionMarks();
+      }
     }
 
     if (isActive(marks?.[key])) {

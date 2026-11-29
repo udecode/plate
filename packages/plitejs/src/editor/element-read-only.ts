@@ -1,22 +1,28 @@
 import { getEditorSchema } from '../core/editor-runtime';
 import { getCompiledEditorSchemaFromApi } from '../core/editor-schema';
-import { hasReadOnlyOwnerRoot } from '../core/non-writable';
+import {
+  hasReadOnlyAncestorOrOwner,
+  hasReadOnlyOwnerRoot,
+  schemaHasReadOnlyElement,
+} from '../core/non-writable';
 import {
   getEditorUpdateRoot,
   withEditorUpdateRootScope,
 } from '../core/public-state';
-import type { AnyEditor, EditorStaticApi } from '../interfaces/editor';
+import type { AnyEditor, EditorStaticApi, RootKey } from '../interfaces/editor';
 import {
   above as editorAbove,
   isElementReadOnly as editorIsElementReadOnly,
   isInline as editorIsInline,
+  parent as editorParent,
   point as editorPoint,
 } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
-import { PathApi } from '../interfaces/path';
+import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
+import type { NodeSelection } from '../interfaces/selection';
 import { getLocationRoot, stripLocationRoots } from '../internal/root-location';
 
 export const elementReadOnly: EditorStaticApi['elementReadOnly'] = (
@@ -114,6 +120,8 @@ export const refusesReadOnlyWrite = (
   editor: AnyEditor,
   at: Point | Range
 ): boolean => {
+  if (!schemaHasReadOnlyElement(editor)) return false;
+
   if (
     RangeApi.isRange(at) &&
     at.anchor.root !== undefined &&
@@ -168,3 +176,42 @@ export const hasEdgeInReadOnlyInline = (editor: AnyEditor, at: Point | Range) =>
   (RangeApi.isRange(at) ? RangeApi.edges(at) : [at]).some(
     (edge) => !!readOnlyInlineAt(editor, edge)
   );
+
+export const isWritableMarkLeaf = (
+  editor: AnyEditor,
+  path: Path,
+  root: RootKey,
+  key?: string
+): boolean => {
+  if (hasReadOnlyAncestorOrOwner(editor, path, root)) {
+    return false;
+  }
+
+  const [parentNode] = editorParent(editor, path);
+
+  if (!NodeApi.isElement(parentNode)) {
+    return false;
+  }
+
+  const schema = getEditorSchema(editor);
+
+  return (
+    (key === undefined || schema.isTextPropertyAllowedAt(key, path, root)) &&
+    (!schema.isVoid(parentNode) || schema.isMarkableVoid(parentNode))
+  );
+};
+
+export const refusesReadOnlyNodeSelection = (
+  editor: AnyEditor,
+  selection: NodeSelection
+): boolean => {
+  if (!schemaHasReadOnlyElement(editor)) return false;
+
+  const root = selection.root ?? getEditorUpdateRoot(editor);
+
+  if (hasReadOnlyOwnerRoot(editor, root)) return true;
+
+  return selection.paths.some((path) =>
+    hasReadOnlyAncestorOrOwner(editor, PathApi.parent(path), root)
+  );
+};

@@ -66,7 +66,8 @@ const ROOT_ENTRIES_BY_ROOT = new WeakMap<
   ReadonlyMap<RootKey, EditorRootEntry>
 >();
 
-const schemaHasReadOnlyElement = (editor: AnyEditor): boolean => {
+/** @internal */
+export const schemaHasReadOnlyElement = (editor: AnyEditor): boolean => {
   const schema = getCompiledEditorSchema(getEditorRuntimeOwner(editor));
 
   if (!schema) return false;

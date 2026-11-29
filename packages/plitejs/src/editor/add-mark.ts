@@ -13,6 +13,7 @@ import type { Path } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';
 import { setNodes } from '../transforms-node/set-nodes';
+import { isWritableMarkLeaf } from './element-read-only';
 import { node } from './node';
 
 export const applyAddMark: EditorStaticApi['addMark'] = (
@@ -30,20 +31,8 @@ export const applyAddMark: EditorStaticApi['addMark'] = (
         ? getSelectionRoot(editor, selection)
         : 'main';
 
-    const match = (innerNode: Node, path: Path) => {
-      if (!NodeApi.isText(innerNode)) {
-        // marks can only be applied to text
-        return false;
-      }
-      const [parentNode] = editorParent(editor, path);
-      if (!NodeApi.isElement(parentNode)) {
-        return false;
-      }
-      return (
-        schema.isTextPropertyAllowedAt(key, path, root) &&
-        (!schema.isVoid(parentNode) || schema.isMarkableVoid(parentNode))
-      );
-    };
+    const match = (innerNode: Node, path: Path) =>
+      NodeApi.isText(innerNode) && isWritableMarkLeaf(editor, path, root, key);
     if (SelectionApi.isNode(selection)) {
       const ranges = withTransactionSpecDraftRead(editor, () =>
         editor.read.selection.ranges()
@@ -102,12 +91,8 @@ export const applyAddMark: EditorStaticApi['addMark'] = (
       );
     } else {
       const [, currentPath] = node(editor, selection);
-      const [parentNode] = editorParent(editor, currentPath);
 
-      if (
-        !NodeApi.isElement(parentNode) ||
-        !schema.isTextPropertyAllowedAt(key, currentPath, root)
-      ) {
+      if (!isWritableMarkLeaf(editor, currentPath, root, key)) {
         return;
       }
       const currentMarks = tx.marks ?? tx.getSelectionMarks() ?? {};

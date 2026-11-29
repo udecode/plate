@@ -2,6 +2,7 @@ import { dispatchCommand } from '../core/command-registry';
 import { editorCommands } from '../core/editor-commands';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
+  getSelectionRoot,
   runEditorTransaction,
   withTransactionSpecDraftRead,
 } from '../core/public-state';
@@ -12,6 +13,7 @@ import type { Path } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';
 import { unsetNodes } from '../transforms-node/unset-nodes';
+import { isWritableMarkLeaf } from './element-read-only';
 import { node } from './node';
 
 export const applyRemoveMark: EditorStaticApi['removeMark'] = (editor, key) => {
@@ -20,20 +22,12 @@ export const applyRemoveMark: EditorStaticApi['removeMark'] = (editor, key) => {
 
     if (!selection) return;
 
-    const match = (innerNode: Node, path: Path) => {
-      if (!NodeApi.isText(innerNode)) {
-        // marks can only be applied to text
-        return false;
-      }
-      const [parentNode] = editorParent(editor, path);
-      if (!NodeApi.isElement(parentNode)) {
-        return false;
-      }
-      return (
-        !getEditorSchema(editor).isVoid(parentNode) ||
-        getEditorSchema(editor).isMarkableVoid(parentNode)
-      );
-    };
+    const root =
+      SelectionApi.isNode(selection) || RangeApi.isRange(selection)
+        ? getSelectionRoot(editor, selection)
+        : 'main';
+    const match = (innerNode: Node, path: Path) =>
+      NodeApi.isText(innerNode) && isWritableMarkLeaf(editor, path, root);
     if (SelectionApi.isNode(selection)) {
       const ranges = withTransactionSpecDraftRead(editor, () =>
         editor.read.selection.ranges()
@@ -76,6 +70,12 @@ export const applyRemoveMark: EditorStaticApi['removeMark'] = (editor, key) => {
         voids: true,
       });
     } else {
+      const [, currentPath] = node(editor, selection);
+
+      if (!isWritableMarkLeaf(editor, currentPath, root)) {
+        return;
+      }
+
       const marks = { ...tx.getSelectionMarks() };
       delete marks[key as keyof Node];
       tx.setMarks(marks);
