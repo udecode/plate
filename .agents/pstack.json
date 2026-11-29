@@ -19,11 +19,35 @@
   "audit": {
     "model": "gemini-4-neon",
     "reopen": {
+      "accessibility": "2026-11-29T00:23:02Z",
+      "android-input": "2026-11-29T00:23:02Z",
+      "annotations": "2026-11-29T00:23:02Z",
+      "basic": "2026-11-29T00:23:02Z",
+      "board": "2026-11-29T00:23:02Z",
+      "board-keyboard": "2026-11-29T00:23:02Z",
+      "canvas": "2026-11-29T00:23:02Z",
       "clipboard": "2026-11-28T10:35:00Z",
+      "commands": "2026-11-29T00:23:02Z",
       "distribution": "2026-11-28T10:35:00Z",
       "dom-lookup-names": "2026-11-28T10:35:00Z",
+      "drawing": "2026-11-29T00:23:02Z",
+      "editing": "2026-11-29T00:23:02Z",
+      "fields": "2026-11-29T00:23:02Z",
+      "format-mappings": "2026-11-29T00:23:02Z",
+      "geometry": "2026-11-29T00:23:02Z",
+      "html": "2026-11-29T00:23:02Z",
+      "large-documents": "2026-11-29T00:23:02Z",
       "list": "2026-11-28T10:35:00Z",
-      "persistence": "2026-11-28T10:35:00Z"
+      "lock": "2026-11-29T00:23:02Z",
+      "markdown": "2026-11-29T00:23:02Z",
+      "mentions": "2026-11-29T00:23:02Z",
+      "persistence": "2026-11-28T10:35:00Z",
+      "placed-drag-endpoint": "2026-11-29T00:23:02Z",
+      "plate-api": "2026-11-29T00:23:02Z",
+      "react": "2026-11-29T00:23:02Z",
+      "runtime": "2026-11-29T00:23:02Z",
+      "schema": "2026-11-29T00:23:02Z",
+      "transactions": "2026-11-29T00:23:02Z"
     }
   },
   "stepBudget": {
