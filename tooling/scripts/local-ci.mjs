@@ -15,6 +15,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -38,10 +39,12 @@ import {
   localCiFiles,
   localCiRedSince,
   readLocalCiEvents,
+  readLocalCiEventsWithLines,
   readLocalCiState,
   searchFirstBad,
   settleCheckCommand,
   startsBrokenStreak,
+  tryAcquireLockDir,
 } from './local-ci-events.mjs';
 import {
   isSplit,
@@ -67,7 +70,8 @@ const USAGE = `Usage: node tooling/scripts/local-ci.mjs <command>
   status     the last run, the last green commit, this Mac's steps and the
              latest events
   wait       block until an event the operator acts on, print it and exit
-             --after <iso time>   only events written after that time
+             --after-line <n>     only events written after 1-based line n
+             --after <iso time>   legacy timestamp filter (prefer --after-line)
   settle-check  judge which threads can be settled against state.tip
              [--stdin | --session <id>...] [--ref <ref>]
   friction   queue what got in a zbot session's way for the operator;
@@ -109,8 +113,12 @@ const worktree = join(main, '.claude', 'worktrees', 'local-ci');
 const plist = join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
 
 const readState = () => readLocalCiState(common);
-const writeState = (state) =>
-  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
+const writeState = (state) => {
+  mkdirSync(home, { recursive: true });
+  const tmp = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(tmp, statePath);
+};
 
 const valueOf = (args, name) => {
   const at = args.indexOf(name);
@@ -168,16 +176,8 @@ const alive = (pid) => {
   }
 };
 const takeLock = () => {
-  try {
-    mkdirSync(lockDir);
-  } catch {
-    const holder = Number(readFileSync(join(lockDir, 'pid'), 'utf-8'));
-    if (alive(holder)) return holder;
-    rmSync(lockDir, { force: true, recursive: true });
-    mkdirSync(lockDir);
-  }
-  writeFileSync(join(lockDir, 'pid'), String(process.pid));
-  return null;
+  const { acquired, holder } = tryAcquireLockDir(lockDir);
+  return acquired ? null : (holder ?? -1);
 };
 
 const node = (cwd, args, env = {}) =>
@@ -1046,11 +1046,33 @@ const uninstall = () => {
 // Exits once it prints, because the operator's background command wakes its
 // session only when the command exits.
 const wait = async (args) => {
-  const at = args.indexOf('--after');
-  const after = at === -1 ? new Date().toISOString() : args[at + 1];
+  const lineAt = args.indexOf('--after-line');
+  const timeAt = args.indexOf('--after');
+  if (lineAt !== -1 && timeAt !== -1) {
+    console.error('[local-ci] wait: pass either --after-line or --after');
+    return 1;
+  }
+  let afterLine = null;
+  let afterTime = null;
+  if (lineAt !== -1) {
+    const parsed = Number(args[lineAt + 1]);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      console.error(
+        '[local-ci] wait: --after-line requires a non-negative integer'
+      );
+      return 1;
+    }
+    afterLine = parsed;
+  } else if (timeAt !== -1) {
+    afterTime = args[timeAt + 1];
+  } else {
+    afterLine = readLocalCiEventsWithLines(common).length;
+  }
   for (;;) {
-    const fresh = readEvents().filter(
-      (event) => event.wake && event.at > after
+    const fresh = readLocalCiEventsWithLines(common).filter((event) =>
+      afterLine !== null
+        ? event.wake && event.line > afterLine
+        : event.wake && event.at > afterTime
     );
     if (fresh.length > 0) {
       for (const event of fresh) console.info(JSON.stringify(event));

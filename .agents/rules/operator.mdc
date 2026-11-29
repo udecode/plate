@@ -40,7 +40,7 @@ Run `<ci> install` (or `node tooling/scripts/local-ci.mjs install` first) for `d
 Keep one pinned `operator` T3 Code thread (own worktree, commands prefixed `cd <main> && `). Prompt: `"Read <main>/.claude/worktrees/local-ci/.agents/skills/operator/SKILL.md in full and run watch mode. Prefix every <main> shell call with cd <main> && ."`
 
 1. If this thread is already titled `operator`, run `watch` here.
-2. Find an unarchived `operator` thread (or legacy `Local CI`, renaming to `operator` via `t3_thread_update`). If mid-turn, stop; if idle, send the prompt via `t3_thread_send` and stop.
+2. Find an unarchived `operator` thread. If mid-turn, stop; if idle, send the prompt via `t3_thread_send` and stop.
 3. Otherwise launch a fresh worktree thread titled `operator` with `t3_thread_launch`, send the prompt, and pin it via `t3_thread_organize(action: "pin")`.
 
 ## watch
@@ -49,7 +49,7 @@ Never edit or land directly. `operator` runs on `gemini-4-hydrogen` or `gemini-4
 
 Read effective `maxAutoStart` from `readProjectConfig()` in `.agents/pstack/lead.mjs` (merges `.agents/pstack.json` with main checkout's gitignored `.agents/pstack.local.json`, default `0`).
 
-1. Start/restart/compaction/swap: run **Settle sweep** against `state.json.tip`, run step 3, then arm `<ci> wait --after <after>` in background (`<after>` = last handled event `at`, `settle-check` `lastRunAt`, or now).
+1. Start/restart/compaction/swap: run **Settle sweep** against `state.json.tip`, run step 3, then arm `<ci> wait --after-line <line>` in background (`<line>` = last handled event `line` or `settle-check` `lastLine`).
 2. Handle each waking JSON event, then run step 3:
    - `green`, `passed`, or completed run (`state.tip` advance on main CI): run the **Settle sweep**: pipe unarchived, non-pinned (`📌`), non-running `⚪`/`🔴` threads (settled included) as JSON `[{threadId, title, settled, status}]` to `<ci> settle-check`. For each `eligible` thread, read its last reply: if an owner question or optional go/stop call remains, rename `🟠 <name>` and `unsettle`; else strip `⚪`/`🔴` (`t3_thread_update`) and `settle` (`t3_thread_organize`, never auto-archive). For `demoteToPending` (`🔴` fix landed after `tip`), rename `⚪ <name>`.
    - `red`/`flake` (`wake: true`): queue 1 per step; prioritize big reds (`failures.length >= 3` with bisected `culprit`). On `red` with bisected `culprit` and `event.session`, `unsettle`/`unarchive`/`mark_unread` if needed, rename `🔴 <name>` (skip pinned), and wake via `t3_thread_send` per the 3-step loop. Streak: 1st Neon `@high`; escalate 2nd once to `@xhigh` if still red without clean revert.
@@ -58,16 +58,16 @@ Read effective `maxAutoStart` from `readProjectConfig()` in `.agents/pstack/lead
    - `broken`: check `output` and `plate-local-ci/launchd.log`; if install broke, run `pnpm install --frozen-lockfile` in `.claude/worktrees/local-ci`, else report without Discord.
    - `release` (`wake: true` only): main CI only (drop if `config.json` exists or release runs); spawn **Release brief** (daily betas run via `release.yml`).
    - `friction`: continue to step 3.
-   - **Agent friction (`FRICTION [tooling|skill|pstack|t3]`):** deduplicate by signature (file/command/error); if a fix runs, append new `blocking: yes` `threadId`s to its wakeup list. For `plate`/`ustack` fixes, spawn **Agent friction fix brief**, land on `origin/next` (or push `ustack` `main`), and wake paused reporters via `t3_thread_send` (`"Fixed in <sha>, pull origin/next and resume"`). For external T3 bugs, log once in `<main>/docs/plans/artifacts/local-ci/<day>/t3-friction.md` and reply to `blocking: yes` reporters with a fallback or clean stop.
+   - **Agent friction (`FRICTION [tooling|skill|pstack|t3]`):** persist via `<friction> add-agent` (`{"sig","kind","detail","blocking"?}`) so compaction never loses dedupe or waiter lists. If `action === "deduped"`, stop (waiter already added). If `action === "opened"`, spawn **Agent friction fix brief** for `plate`/`ustack` fixes, close via `<friction> done --item <id> --commit <sha>` (or `--reason` for external T3 bugs, logging once in `<main>/docs/plans/artifacts/local-ci/<day>/t3-friction.md`), and wake every returned `waiters` thread via `t3_thread_send`.
    - **`SLOT_FREE`:** check active non-pinned Plate threads against `maxAutoStart` and fill open slots via step 3 (CI events remain fallback).
 3. Dispatch:
    - **P0 Local CI reds (exempt from `maxAutoStart`):** fill up to 3 fix agents from the red queue (1 per step, max 1 heavy) using **Fix brief**.
    - **Friction:** if 0 fixes run and red queue is empty, run `<friction> next`; if `item`, run `<friction> start --item <id>` and spawn **Friction fix brief**. If no judge runs and `<friction> next` shows `unjudged`/`stuck`, spawn **Friction brief**.
    - **Opt-in auto-start (`maxAutoStart > 0`):** skip at `0`. Pause P1-P3 only when (a) a foundational gate (`typecheck`, `www-build`, `plite-app-typecheck`, or `broken` install) is red on `origin/next` without a newer fix, or (b) `>= 3` steps are red with no fix landed or running (localized test/lint or fixed reds do not pause). While active non-pinned `🥔` threads `< maxAutoStart` and unpaused, launch via `t3_thread_launch` (`workspaceStrategy: { type: "worktree", baseRef: "origin/next", startFromOrigin: true }`) on `gemini-4-hydrogen @low` (docs/changelog/registry/sync), `@medium` (triage classify/link), and `gemini-4-neon @high` (triage fix, verdicts, complex work):
-     1. **P1 Team sweep (`plate-private`/Beta):** run `pnpm triage claim --next --repo plate-private` first (atomic claim; skips claimed work), then launch `triage fix <domain>`.
+     1. **P1 Team sweep (`plate-private`/Beta):** run `pnpm triage claim --next --repo plate-private` first (atomic claim; skips claimed work; covers teammate QA bugs and verified `agent-found` P0/P1 defects), then launch `triage fix <domain>`.
      2. **P2 Roadmaps & auto-resume:** owner `/start` threads (counted in `active`); drain `<main>/docs/plans/artifacts/local-ci/auto-resume-verdicts.json` `pending` entries whose `after` threads are settled/done before P3 due verdicts (queued threads wear `⏳ <name>` and flip to `🥔 <name>` when woken).
-     3. **P3 Background fill:** deduplicate live threads, then pick `node tooling/scripts/relapse.mjs` (`card`) -> `<main>/docs/plans/artifacts/queue.tsv` (P0 then P1, <=14d; group same-scope) -> `node tooling/scripts/review-ledger.mjs due` (max 2 concurrent; brief requires HHF per `verdict.md`, forbids shrinking to dodge `api-plan`/`🟠`, auto-goes Pursue into Plan+Build, stops at `🟠` only for product/UX bets, huge feature/package/SDK cuts, Vision repeals, or owner ops/workflow).
-4. Arm `<ci> wait --after <newest handled event at>` in background and repeat from step 2.
+     3. **P3 Background fill:** deduplicate live threads, then pick `node tooling/scripts/relapse.mjs` (`card`) -> `node tooling/scripts/review-ledger.mjs due` (max 2 concurrent; brief requires HHF per `verdict.md`, forbids shrinking to dodge `api-plan`/`🟠`, auto-goes Pursue into Plan+Build, stops at `🟠` only for product/UX bets, huge feature/package/SDK cuts, Vision repeals, or owner ops/workflow).
+4. Arm `<ci> wait --after-line <newest handled event line>` in background and repeat from step 2.
 
 Save reports to `<main>/docs/plans/artifacts/local-ci/<day>/` (`fix-<step>.md`, `fix-friction-<id>-<HHMMSS>.md`, `release-<day>.md`, `friction-<HHMMSS>.md`), run `<friction> failed --item <id>` after friction fixes, run step 3, and reply with 1 line per finished agent plus active steps and queued reds.
 
@@ -95,9 +95,9 @@ Save reports to `<main>/docs/plans/artifacts/local-ci/<day>/` (`fix-<step>.md`, 
 
 > Judge zbot friction via `node <main>/tooling/scripts/local-ci.mjs friction`. Work from `<main>`; edit no files, land nothing, send no messages.
 > 1. Run `friction list` and `git -C <main> fetch --quiet origin next`; read files via `git show origin/next:<path>`.
-> 2. Classify each `unjudged` line (`<report>-<n>`): `fixed` (`same`/`commit`/`fix`), `chip` (queued in `<main>/docs/plans/artifacts/queue.tsv` with id `q_<hex>` for product bug, zbot/zstack, or owner call), or `dropped` (`reason`).
+> 2. Classify each `unjudged` line (`<report>-<n>`): `fixed` (`same`/`commit`/`fix`), `issue` (`issue`: filed `plate-private#<N>` for verified P0/P1 product bug labeled `agent-found`, or `zstack:<note>` for zbot), or `dropped` (`reason`).
 > 3. Submit all verdicts in one `friction judged` stdin JSON call (`{"verdicts":[...]}`).
-> 4. For any `stuck` item, append a row to `<main>/docs/plans/artifacts/queue.tsv` and run `friction done --item <id> --task <queue-id>`.
+> 4. For any `stuck` item, file a verified P0/P1 `plate-private` issue labeled `agent-found` and run `friction done --item <id> --issue plate-private#<N>` (or `--reason "<why>"` if out of scope).
 > 5. End with 1 line per judged line and stuck item.
 
 ### Friction fix brief
@@ -105,8 +105,8 @@ Save reports to `<main>/docs/plans/artifacts/local-ci/<day>/` (`fix-<step>.md`, 
 > Fix queued zbot friction `<item JSON>` via `node <main>/tooling/scripts/local-ci.mjs friction`.
 > 1. Cut worktree from `origin/next` (or owning repo's main). If fixed, run `friction done --item <id> --commit <sha>` and stop.
 > 2. If `after` is set and persists, run `/pstack:correct` on its class; else fix the skill/rule/script/helper.
-> 3. Land via `land.mjs` (or repo rules), then run `friction done --item <id> --commit <sha>` (if unlandable, append to `<main>/docs/plans/artifacts/queue.tsv` and run `friction done --item <id> --task <queue-id>`).
-> 4. Send no team message. End with 1 line: commit or queue id, and why.
+> 3. Land via `land.mjs` (or repo rules), then run `friction done --item <id> --commit <sha>` (if unlandable, file a `plate-private` issue labeled `agent-found` and run `friction done --item <id> --issue plate-private#<N>`, or `--reason "<why>"`).
+> 4. Send no team message. End with 1 line: commit, issue, or reason, and why.
 
 ### Agent friction fix brief
 

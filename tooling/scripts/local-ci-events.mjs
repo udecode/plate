@@ -1,7 +1,16 @@
 // Local CI keeps its state and events in the clone's git common directory, so
 // every worktree of the clone, the beta release job's included, reads one copy.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { failureFile } from './step-failures.mjs';
 
@@ -57,6 +66,19 @@ export const readLocalCiState = (gitCommonDir) => {
   return existsSync(state) ? JSON.parse(readFileSync(state, 'utf-8')) : {};
 };
 
+export const readLocalCiEventsWithLines = (gitCommonDir) => {
+  const { events } = localCiFiles(gitCommonDir);
+  if (!existsSync(events)) return [];
+  const rows = [];
+  let lineNumber = 0;
+  for (const raw of readFileSync(events, 'utf-8').split('\n')) {
+    if (!raw) continue;
+    lineNumber += 1;
+    rows.push({ ...JSON.parse(raw), line: lineNumber });
+  }
+  return rows;
+};
+
 export const readLocalCiEvents = (gitCommonDir) => {
   const { events } = localCiFiles(gitCommonDir);
   return existsSync(events)
@@ -75,6 +97,71 @@ export const appendLocalCiEvent = (gitCommonDir, event) => {
   return line;
 };
 
+const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const sleepSync = (ms) => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+// Acquires a directory lock with atomic stale-lock rename so two racing
+// processes never unlink each other's fresh lock directory.
+export const tryAcquireLockDir = (lockDir) => {
+  mkdirSync(dirname(lockDir), { recursive: true });
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    try {
+      mkdirSync(lockDir);
+      writeFileSync(join(lockDir, 'pid'), String(process.pid));
+      return { acquired: true, holder: null };
+    } catch {
+      let holder = Number.NaN;
+      try {
+        holder = Number(readFileSync(join(lockDir, 'pid'), 'utf-8').trim());
+      } catch {
+        // Contender just created lockDir and has not written pid yet.
+        sleepSync(15);
+        continue;
+      }
+      if (pidAlive(holder)) return { acquired: false, holder };
+      const stale = `${lockDir}.stale.${process.pid}.${Date.now()}.${attempt}`;
+      try {
+        renameSync(lockDir, stale);
+        rmSync(stale, { force: true, recursive: true });
+      } catch {
+        // Another process already retired or replaced lockDir.
+      }
+    }
+  }
+  return { acquired: false, holder: null };
+};
+
+export const withDirLock = (lockDir, fn, { timeoutMs = 5000 } = {}) => {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const attempt = tryAcquireLockDir(lockDir);
+    if (attempt.acquired) {
+      try {
+        return fn();
+      } finally {
+        rmSync(lockDir, { force: true, recursive: true });
+      }
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `timed out waiting for lock ${lockDir}${attempt.holder ? ` (held by pid ${attempt.holder})` : ''}`
+      );
+    }
+    sleepSync(25);
+  }
+};
+
 const RUN_KINDS = new Set(['red', 'flake', 'passed', 'green', 'broken']);
 export const isRunEvent = (event) => RUN_KINDS.has(event.kind);
 
@@ -88,25 +175,6 @@ export const localCiRedSince = (
 ) => ({
   redSince: new Date(Math.min(now, redStart, ...taskRowTimes)).toISOString(),
 });
-
-const whereFailed = (event) =>
-  event.kind === 'flake'
-    ? `once and passing its rerun${event.loaded ? ' under load' : ''}`
-    : event.culprit
-      ? `since ${event.culprit.slice(0, 10)} (${event.subject})${event.author ? ` by ${event.author}` : ''}`
-      : event.range?.startsWith('..')
-        ? `since ${event.range.slice(2, 12)} or earlier`
-        : `somewhere in ${event.range}`;
-
-export const localCiTaskFinding = (event, eventsPath) => {
-  const results = event.results
-    ? ` Failed tests' results: ${event.results}.`
-    : '';
-  if (event.kind === 'flake') {
-    return `Local CI found ${event.step} failing on next ${whereFailed(event)}, so a test it names depends on timing or host load. Log: ${event.log}.${results} The newest flake event in ${eventsPath} names its failures. A passing pnpm check ${event.step} does not clear it: remove that dependence, such as a wall-clock bound, a raised timeout or a fixed wait, prove each failing test with five warm runs without retries and land through land.mjs. Follow operator's 3-step green-convergence loop (escalate once to Neon @xhigh if a first fix attempt fails; never freeze on a P0 decide chip).`;
-  }
-  return `Local CI found ${event.step} failing on next ${whereFailed(event)}. Log: ${event.log}.${results} The newest ${event.kind} event in ${eventsPath} names the commits. Follow operator's 3-step green-convergence loop: on a big red (3 or more failures with a bisected culprit), try a clean code-only revert via land.mjs and wake event.session; on a small red, unknown culprit, or tangled revert, wake the live culprit session or fix forward and land through land.mjs; if a first fix attempt leaves ${event.step} red, escalate once to Neon @xhigh instead of freezing on a P0 decide chip.`;
-};
 
 export const searchFirstBad = (commits, fails, deadline) => {
   if (Date.now() < deadline && fails(commits[0])) {
@@ -124,7 +192,7 @@ export const searchFirstBad = (commits, fails, deadline) => {
     : { range: `${commits[good]}..${commits[bad]}` };
 };
 
-const OUTCOMES = ['fixed', 'chip', 'dropped'];
+const OUTCOMES = ['fixed', 'issue', 'dropped'];
 const FIXED_BY = ['fix', 'same', 'commit'];
 const MAX_FAILURES = 2;
 
@@ -136,15 +204,39 @@ const lineOf = (ref) => {
 const opensItem = (verdict) =>
   verdict.outcome === 'fixed' && verdict.commit === undefined;
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
+const agentFrictionId = (sig) =>
+  `agent-${createHash('sha1').update(sig).digest('hex').slice(0, 10)}`;
 
 export const frictionQueue = (events) => {
   const reports = new Map();
   const judged = new Set();
   const items = new Map();
+  const agentItems = new Map();
   const history = [];
   for (const event of events) {
     if (event.kind === 'friction' && !reports.has(event.id)) {
       reports.set(event.id, event);
+    } else if (event.kind === 'friction-agent' && !agentItems.has(event.id)) {
+      agentItems.set(event.id, {
+        at: event.at,
+        closed: null,
+        detail: event.detail,
+        id: event.id,
+        kind: event.category ?? 'tooling',
+        sig: event.sig,
+        waiters: [
+          ...new Set(Array.isArray(event.waiters) ? event.waiters : []),
+        ],
+      });
+    } else if (
+      event.kind === 'friction-waiter' &&
+      agentItems.has(event.item) &&
+      filled(event.threadId)
+    ) {
+      const entry = agentItems.get(event.item);
+      if (!entry.closed && !entry.waiters.includes(event.threadId)) {
+        entry.waiters.push(event.threadId);
+      }
     } else if (event.kind === 'friction-judged') {
       for (const verdict of event.verdicts) {
         const { id, n } = lineOf(verdict.line);
@@ -166,6 +258,13 @@ export const frictionQueue = (events) => {
           });
         }
       }
+    } else if (event.kind === 'friction-done' && agentItems.has(event.item)) {
+      const entry = agentItems.get(event.item);
+      entry.closed = event.commit
+        ? { commit: event.commit }
+        : event.issue
+          ? { issue: event.issue }
+          : { reason: event.reason };
     } else if (event.kind?.startsWith('friction-') && items.has(event.item)) {
       const item = items.get(event.item);
       item.running = event.kind === 'friction-start';
@@ -173,14 +272,25 @@ export const frictionQueue = (events) => {
       if (event.kind === 'friction-done') {
         item.closed = event.commit
           ? { commit: event.commit }
-          : { task: event.task };
+          : event.issue
+            ? { issue: event.issue }
+            : event.reason
+              ? { reason: event.reason }
+              : { task: event.task };
       }
     }
   }
   for (const item of items.values()) {
     const target = items.get(item.entry.same);
-    if (!item.closed && target?.closed?.task) {
-      item.closed = { task: target.closed.task };
+    const propagated = target?.closed?.issue
+      ? { issue: target.closed.issue }
+      : target?.closed?.reason
+        ? { reason: target.closed.reason }
+        : target?.closed?.task
+          ? { task: target.closed.task }
+          : null;
+    if (!item.closed && propagated) {
+      item.closed = propagated;
     }
     if (item.closed) Object.assign(item.entry, item.closed);
     item.state = item.closed
@@ -208,7 +318,18 @@ export const frictionQueue = (events) => {
         line: item.entry.text,
         running: item.running,
       }));
+  const agentOpen = [...agentItems.values()]
+    .filter((entry) => !entry.closed)
+    .map(({ at, detail, id, kind, sig, waiters }) => ({
+      at,
+      detail,
+      id,
+      kind,
+      sig,
+      waiters: [...waiters],
+    }));
   return {
+    agentOpen,
     history,
     open: inState('open'),
     stuck: inState('stuck'),
@@ -221,8 +342,8 @@ const outcomeError = (verdict, items) => {
   if (!OUTCOMES.includes(verdict.outcome)) {
     return `the outcome is ${OUTCOMES.join(', ')}`;
   }
-  if (verdict.outcome === 'chip') {
-    return filled(verdict.task) ? null : 'a chip names its task';
+  if (verdict.outcome === 'issue') {
+    return filled(verdict.issue) ? null : 'an issue outcome names its issue';
   }
   if (verdict.outcome === 'dropped') {
     return filled(verdict.reason) ? null : 'a dropped line names its reason';
@@ -277,20 +398,23 @@ const reportError = (report) =>
       : null;
 
 const FRICTION_USAGE = `Usage: node tooling/scripts/local-ci.mjs friction <command>
-  add      queue one zbot session's report, read as JSON from stdin:
-           {"id": "<report id>", "from": "<where>", "lines": ["<what | fix>"]}
-           a report id already queued adds nothing
-  list     print the queue as JSON: unjudged reports, open, waiting and
-           stuck fix items, and every verdict
-  next     print the first open fix item and how many reports and stuck
-           items wait for the judge
-  judged   record the verdicts JSON read from stdin
-  start    --item <id>   a fix agent starts on an open item
-  failed   --item <id>   the fix agent ended and left its item open
-  done     --item <id> (--commit <sha> | --task <id>)   close the item`;
+  add        queue one zbot session's report, read as JSON from stdin:
+             {"id": "<report id>", "from": "<where>", "lines": ["<what | fix>"]}
+             a report id already queued adds nothing
+  add-agent  persist an agent FRICTION ping from stdin JSON:
+             {"sig": "<signature>", "kind": "<tooling|skill|pstack|t3>", "detail": "<text>", "blocking"?: "<threadId>"}
+             deduplicates open signatures and records blocking waiter threadIds
+  list       print the queue as JSON: unjudged reports, open, waiting, stuck,
+             agentOpen items, and every verdict
+  next       print the first open fix item and counts of unjudged, stuck, and
+             agentOpen items
+  judged     record the verdicts JSON read from stdin
+  start      --item <id>   a fix agent starts on an open item
+  failed     --item <id>   the fix agent ended and left its item open
+  done       --item <id> (--commit <sha> | --issue <ref> | --reason <text>)   close the item`;
 
 const FLAGS = {
-  done: { need: ['--item'], one: ['--commit', '--task'] },
+  done: { need: ['--item'], one: ['--commit', '--issue', '--reason'] },
   failed: { need: ['--item'] },
   start: { need: ['--item'] },
 };
@@ -314,6 +438,15 @@ const readStdin = (input) => {
   }
 };
 
+const agentFrictionError = (report) =>
+  !filled(report?.sig) || !filled(report?.detail)
+    ? 'an agent friction report names its sig and detail'
+    : report.kind !== undefined && !filled(report.kind)
+      ? 'kind must be non-empty when given'
+      : report.blocking !== undefined && !filled(report.blocking)
+        ? 'blocking must be a non-empty threadId when given'
+        : null;
+
 export const frictionCommand = (gitCommonDir, [command, ...args], input) => {
   const refuse = (why) => {
     console.error(
@@ -321,47 +454,14 @@ export const frictionCommand = (gitCommonDir, [command, ...args], input) => {
     );
     return 1;
   };
-  if (command === 'add' || command === 'judged') {
-    if (args.length > 0) return refuse();
-    const { error, value } = readStdin(input);
-    if (error) return refuse(error);
-    const events = readLocalCiEvents(gitCommonDir);
-    if (command === 'judged') {
-      const why = verdictsError(events, value?.verdicts);
-      if (why) return refuse(why);
-      appendLocalCiEvent(gitCommonDir, {
-        kind: 'friction-judged',
-        verdicts: value.verdicts,
-      });
-      console.info(
-        `[local-ci] friction judged ${value.verdicts.length} line(s)`
-      );
-      return 0;
-    }
-    const why = reportError(value);
-    if (why) return refuse(why);
-    const id = value.id.trim();
-    if (events.some((event) => event.kind === 'friction' && event.id === id)) {
-      console.info(`[local-ci] friction ${id} is already queued`);
-      return 0;
-    }
-    appendLocalCiEvent(gitCommonDir, {
-      from: value.from.trim(),
-      id,
-      kind: 'friction',
-      lines: value.lines.map((line) => line.trim()),
-      wake: true,
-    });
-    console.info(`[local-ci] friction ${id}: ${value.lines.length} line(s)`);
-    return 0;
-  }
-  const queue = frictionQueue(readLocalCiEvents(gitCommonDir));
   if (command === 'list' || command === 'next') {
     if (args.length > 0) return refuse();
+    const queue = frictionQueue(readLocalCiEvents(gitCommonDir));
     console.info(
       command === 'list'
         ? JSON.stringify(queue, null, 2)
         : JSON.stringify({
+            agentOpen: queue.agentOpen.length,
             item: queue.open[0] ?? null,
             stuck: queue.stuck.length,
             unjudged: queue.unjudged.length,
@@ -369,34 +469,121 @@ export const frictionCommand = (gitCommonDir, [command, ...args], input) => {
     );
     return 0;
   }
-  const flags = FLAGS[command] && readFlags(args, FLAGS[command]);
-  if (!flags) return refuse();
-  const id = flags['--item'];
-  const open = queue.open.find((item) => item.id === id);
-  const stuck = queue.stuck.find((item) => item.id === id);
-  if (command === 'failed' && !open?.running) {
-    console.info(`[local-ci] friction ${id} has no running fix to count`);
+  const { home } = localCiFiles(gitCommonDir);
+  return withDirLock(join(home, 'events.lock'), () => {
+    if (command === 'add' || command === 'add-agent' || command === 'judged') {
+      if (args.length > 0) return refuse();
+      const { error, value } = readStdin(input);
+      if (error) return refuse(error);
+      const events = readLocalCiEvents(gitCommonDir);
+      if (command === 'judged') {
+        const why = verdictsError(events, value?.verdicts);
+        if (why) return refuse(why);
+        appendLocalCiEvent(gitCommonDir, {
+          kind: 'friction-judged',
+          verdicts: value.verdicts,
+        });
+        console.info(
+          `[local-ci] friction judged ${value.verdicts.length} line(s)`
+        );
+        return 0;
+      }
+      if (command === 'add-agent') {
+        const why = agentFrictionError(value);
+        if (why) return refuse(why);
+        const sig = value.sig.trim();
+        const blocking = value.blocking?.trim() || null;
+        const queue = frictionQueue(events);
+        const existing = queue.agentOpen.find((entry) => entry.sig === sig);
+        if (existing) {
+          const waiters = [...existing.waiters];
+          if (blocking && !waiters.includes(blocking)) {
+            appendLocalCiEvent(gitCommonDir, {
+              item: existing.id,
+              kind: 'friction-waiter',
+              threadId: blocking,
+            });
+            waiters.push(blocking);
+          }
+          console.info(
+            JSON.stringify({ action: 'deduped', id: existing.id, waiters })
+          );
+          return 0;
+        }
+        const id = agentFrictionId(sig);
+        const waiters = blocking ? [blocking] : [];
+        appendLocalCiEvent(gitCommonDir, {
+          category: value.kind?.trim() || 'tooling',
+          detail: value.detail.trim(),
+          id,
+          kind: 'friction-agent',
+          sig,
+          waiters,
+          wake: false,
+        });
+        console.info(JSON.stringify({ action: 'opened', id, waiters }));
+        return 0;
+      }
+      const why = reportError(value);
+      if (why) return refuse(why);
+      const id = value.id.trim();
+      if (
+        events.some((event) => event.kind === 'friction' && event.id === id)
+      ) {
+        console.info(`[local-ci] friction ${id} is already queued`);
+        return 0;
+      }
+      appendLocalCiEvent(gitCommonDir, {
+        from: value.from.trim(),
+        id,
+        kind: 'friction',
+        lines: value.lines.map((line) => line.trim()),
+        wake: true,
+      });
+      console.info(`[local-ci] friction ${id}: ${value.lines.length} line(s)`);
+      return 0;
+    }
+    const queue = frictionQueue(readLocalCiEvents(gitCommonDir));
+    const flags = FLAGS[command] && readFlags(args, FLAGS[command]);
+    if (!flags) return refuse();
+    const id = flags['--item'];
+    const open = queue.open.find((item) => item.id === id);
+    const stuck = queue.stuck.find((item) => item.id === id);
+    const agentItem = queue.agentOpen.find((item) => item.id === id);
+    if (command === 'failed' && !open?.running) {
+      console.info(`[local-ci] friction ${id} has no running fix to count`);
+      return 0;
+    }
+    if (command === 'start' && !open) {
+      return refuse(`${id} is no open friction item`);
+    }
+    if (command === 'done') {
+      if (!open && !stuck && !agentItem) {
+        return refuse(`${id} is no open or stuck friction item`);
+      }
+      const closes = ['--commit', '--issue', '--reason'].filter(
+        (flag) => flag in flags
+      );
+      if (closes.length !== 1) {
+        return refuse(
+          'done takes exactly one of --commit, --issue, or --reason'
+        );
+      }
+    }
+    appendLocalCiEvent(gitCommonDir, {
+      item: id,
+      kind: `friction-${command}`,
+      ...(flags['--commit'] ? { commit: flags['--commit'] } : {}),
+      ...(flags['--issue'] ? { issue: flags['--issue'] } : {}),
+      ...(flags['--reason'] ? { reason: flags['--reason'] } : {}),
+    });
+    if (command === 'done' && agentItem) {
+      console.info(JSON.stringify({ id, waiters: agentItem.waiters }));
+    } else {
+      console.info(`[local-ci] friction ${command} ${id}`);
+    }
     return 0;
-  }
-  if (command === 'start' && !open) {
-    return refuse(`${id} is no open friction item`);
-  }
-  if (command === 'done') {
-    if (!open && !stuck) {
-      return refuse(`${id} is no open or stuck friction item`);
-    }
-    if (Boolean(flags['--commit']) === Boolean(flags['--task'])) {
-      return refuse('done takes --commit or --task');
-    }
-  }
-  appendLocalCiEvent(gitCommonDir, {
-    item: id,
-    kind: `friction-${command}`,
-    ...(flags['--commit'] ? { commit: flags['--commit'] } : {}),
-    ...(flags['--task'] ? { task: flags['--task'] } : {}),
   });
-  console.info(`[local-ci] friction ${command} ${id}`);
-  return 0;
 };
 
 const RUNNING_STATUSES = new Set([
@@ -587,7 +774,15 @@ export const evaluateSettleCheck = ({
     eligible.push(entry);
   }
 
-  return { demoteToPending, eligible, lastRunAt, redSteps, skip, tip };
+  return {
+    demoteToPending,
+    eligible,
+    lastLine: events.length,
+    lastRunAt,
+    redSteps,
+    skip,
+    tip,
+  };
 };
 
 const SETTLE_USAGE = `Usage: node tooling/scripts/local-ci.mjs settle-check [--stdin | --session <id>...] [--ref <ref>]`;

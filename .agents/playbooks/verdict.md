@@ -18,7 +18,7 @@ Owns Intake (input -> outcomes + Open work), Deep path (scope judgment via `best
 
 Split input into items (one per claim, proposal, defect or question) and assign one outcome:
 
-- **Bug:** breaks law/decision/job; read path:line within `docs/vision/common.md` Claim Width -> list in `## Open work` (or append a verified P0/P1 defect with repro to main checkout's `docs/plans/artifacts/queue.tsv`).
+- **Bug:** breaks law/decision/job; read path:line within `docs/vision/common.md` Claim Width -> list in `## Open work` (or file a verified P0/P1 defect with repro in `udecode/plate-private` labeled `agent-found`).
 - **Settled:** law, `matching` head, topic decision or tested code answers it -> none (`open <n>` reverses).
 - **Stop:** false premise, unargued law break or shipped incumbent covers it (missing evidence is never Stop) -> none (`open <n>` reverses).
 - **Defer:** named observation/prerequisite can flip answer -> list in `## Open work` with `stop:`.
