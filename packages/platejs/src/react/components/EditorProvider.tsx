@@ -4,6 +4,7 @@ import type { Editor } from '../editor/Editor';
 import {
   getPlateTarget,
   PlateScopeContext,
+  type PlateTarget,
   useFixedScope,
 } from '../internal/plate-context';
 
@@ -15,15 +16,28 @@ export function EditorProvider({
   children: React.ReactNode;
   editor: Editor | null;
 }) {
-  const containerRef = React.useRef<HTMLDivElement>(null);
-  const editableRef = React.useRef<HTMLDivElement>(null);
-  const target = React.useMemo(
+  const target = React.useMemo<PlateTarget | null>(
     () =>
       editor
-        ? (getPlateTarget(editor) ?? { editor, containerRef, editableRef })
+        ? {
+            editor,
+            containerRef: {
+              get current() {
+                return getPlateTarget(editor)?.containerRef.current ?? null;
+              },
+            },
+            editableRef: {
+              get current() {
+                return (
+                  getPlateTarget(editor)?.editableRef.current ??
+                  editor.api.dom.editable()
+                );
+              },
+            },
+          }
         : null,
     [editor]
   );
-  const scope = useFixedScope(target);
+  const scope = useFixedScope(target, { fromProvider: true });
   return <PlateScopeContext value={scope}>{children}</PlateScopeContext>;
 }

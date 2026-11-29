@@ -1,17 +1,21 @@
 import { dequal } from 'dequal';
-import { useRef } from 'react';
+import { useState } from 'react';
 
-// oxlint-disable react/refs -- Render-pure deep comparison must retain the prior inputs and value without scheduling an update.
 export function useDeepCompareMemo<T>(
   factory: () => T,
   dependencies: unknown[]
 ) {
-  const cache = useRef<{ dependencies: unknown[]; value: T }>(undefined);
+  const [cache, setCache] = useState<{ dependencies: unknown[]; value: T }>(
+    () => ({ dependencies, value: factory() })
+  );
 
-  if (!cache.current || !dequal(cache.current.dependencies, dependencies)) {
-    cache.current = { dependencies, value: factory() };
+  if (!dequal(cache.dependencies, dependencies)) {
+    const next = { dependencies, value: factory() };
+
+    setCache(next);
+
+    return next.value;
   }
 
-  return cache.current.value;
+  return cache.value;
 }
-// oxlint-enable react/refs

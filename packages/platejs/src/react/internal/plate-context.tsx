@@ -36,6 +36,7 @@ export type PlateScope = Readonly<{
   server: ServerFacts | null;
   subscribe: (listener: () => void) => () => void;
   fixed?: PlateTarget | null;
+  fromProvider?: true;
   views?: AreaViews;
 }>;
 
@@ -67,19 +68,29 @@ const noTarget: PlateScope = {
   subscribe: subscribeNothing,
 };
 
-export const useFixedScope = (target: PlateTarget | null): PlateScope => {
+const noProviderTarget: PlateScope = {
+  ...noTarget,
+  fromProvider: true,
+};
+
+export const useFixedScope = (
+  target: PlateTarget | null,
+  options?: { fromProvider?: true }
+): PlateScope => {
   const [server] = React.useState(() => target && readServerFacts(target));
+  const fromProvider = options?.fromProvider;
   return React.useMemo(() => {
-    if (!target) return noTarget;
+    if (!target) return fromProvider ? noProviderTarget : noTarget;
     const read = () => target;
     return {
       fixed: target,
+      ...(fromProvider ? { fromProvider: true as const } : {}),
       getServerSnapshot: read,
       getSnapshot: read,
       server,
       subscribe: subscribeNothing,
     };
-  }, [server, target]);
+  }, [fromProvider, server, target]);
 };
 
 const createAreaViews = () => {
@@ -157,13 +168,18 @@ export const outsideEveryProvider: PlateScope = {
 };
 
 const targets = new WeakMap<object, PlateTarget>();
-export const getPlateTarget = (editor: Editor) => targets.get(editor);
+const fallbackTargets = new WeakMap<object, PlateTarget>();
+export const getPlateTarget = (editor: Editor) =>
+  targets.get(editor) ?? fallbackTargets.get(editor);
 
 const targetOf = (
   editor: Editor,
   containerRef: PlateTarget['containerRef']
 ): PlateTarget => {
-  let target = targets.get(editor);
+  const mounted = targets.get(editor);
+  if (mounted) return mounted;
+
+  let target = fallbackTargets.get(editor);
   if (!target) {
     target = {
       editor,
@@ -174,7 +190,7 @@ const targetOf = (
         },
       },
     };
-    targets.set(editor, target);
+    fallbackTargets.set(editor, target);
   }
   return target;
 };
@@ -226,6 +242,7 @@ type PlateModel = Readonly<{
   containerRef: React.RefObject<HTMLDivElement | null>;
 }>;
 export const PlateModelContext = React.createContext<PlateModel | null>(null);
+export const PlateMountedViewContext = React.createContext<Editor | null>(null);
 export const PlateReadOnlyContext = React.createContext(false);
 export const PlateEditorPlaceholderContext = React.createContext(false);
 
@@ -461,12 +478,21 @@ export function PlateMountedView({
   const editor = useEditorContext();
   const element = useEditorRootElement(editor);
   const area = React.useContext(PlateScopeContext).views;
-  const target = React.useMemo(() => {
-    const value = { editor, containerRef: model.containerRef, editableRef };
-    targets.set(editor, value);
-    return value;
-  }, [editableRef, editor, model.containerRef]);
+  const target = React.useMemo(
+    () => ({ editor, containerRef: model.containerRef, editableRef }),
+    [editableRef, editor, model.containerRef]
+  );
   const scope = useFixedScope(target);
+
+  React.useInsertionEffect(() => {
+    targets.set(editor, target);
+    return () => {
+      if (targets.get(editor) === target) {
+        targets.delete(editor);
+      }
+    };
+  }, [editor, target]);
+
   React.useLayoutEffect(() => {
     const root = editor.api.dom.root();
     if (!root) return undefined;
@@ -481,5 +507,10 @@ export function PlateMountedView({
       release?.();
     };
   }, [area, editor, element, target]);
-  return <PlateScopeContext value={scope}>{children}</PlateScopeContext>;
+
+  return (
+    <PlateMountedViewContext value={editor}>
+      <PlateScopeContext value={scope}>{children}</PlateScopeContext>
+    </PlateMountedViewContext>
+  );
 }

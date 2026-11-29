@@ -148,9 +148,11 @@ export { isAuthorId } from '../core/authored-document-capability';
 export {
   createAuthoredEditorView,
   getCarriedCaretEditor,
+  getCarriedRootEditor,
   getViewAuthor,
   getViewPresentation,
   projectEditorView,
+  readOptionalRuntimeRootEditorLookup,
   readShownDocument,
   readShownElementById,
   readShownRecords,

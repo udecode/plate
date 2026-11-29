@@ -2842,7 +2842,10 @@ export const flushViewLockScope = (scope: ViewLockScope) => {
   for (const view of linkedViews(scope)) flushEditorViewState(view);
 };
 
-type RootEditorOf = (root: NamedRootKey | undefined) => Editor;
+type RootEditorOf = (
+  root: NamedRootKey | undefined,
+  readOnly?: boolean
+) => Editor;
 
 const ROOT_EDITORS = new WeakMap<object, RootEditorOf>();
 
@@ -2854,6 +2857,26 @@ export const getCarriedCaretEditor = <TView extends Editor>(view: TView) =>
   ROOT_EDITORS.get(view)?.(
     toPublicRoot(getBaseCallRoot(getEditorRuntimeOwner(view)))
   ) as TView | undefined;
+
+export const getCarriedRootEditor = <TView extends Editor>(
+  view: TView,
+  root?: NamedRootKey,
+  readOnly?: boolean
+) => ROOT_EDITORS.get(view)?.(root, readOnly) as TView | undefined;
+
+type OptionalRuntimeRootEditorLookup = () => RootEditorOf | null;
+
+let optionalRuntimeRootEditorLookup: OptionalRuntimeRootEditorLookup | null =
+  null;
+
+export const registerOptionalRuntimeRootEditorLookup = (
+  lookup: OptionalRuntimeRootEditorLookup
+) => {
+  optionalRuntimeRootEditorLookup = lookup;
+};
+
+export const readOptionalRuntimeRootEditorLookup = (): RootEditorOf | null =>
+  optionalRuntimeRootEditorLookup?.() ?? null;
 
 export const getPublicEditorRuntimeOwner = <
   TEditor extends EditorRuntimeCarrier,

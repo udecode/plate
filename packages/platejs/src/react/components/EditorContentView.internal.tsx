@@ -14,9 +14,9 @@ import {
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import type { Editor } from '../editor/Editor';
 import {
-  getPlateTarget,
   PlateCaretSlots,
   PlateEditorPlaceholderContext,
+  PlateMountedViewContext,
   PlateReadOnlyContext,
   usePlateModel,
 } from '../internal/plate-context';
@@ -141,28 +141,28 @@ export function EditorContentView<TExtra extends object>({
 }) {
   const { editor } = usePlateModel();
   const plateReadOnly = React.use(PlateReadOnlyContext);
+  const mountedView = React.use(PlateMountedViewContext);
   const enclosingView = useOptionalEditorContext();
   const editableRef = useRef<HTMLDivElement | null>(null);
+  const generationRef = useRef(0);
   const previousElementRef = useRef<{
     element: HTMLDivElement;
     generation: number;
   } | null>(null);
   const [viewGeneration, setViewGeneration] = React.useState(0);
-  const bindEditable = React.useCallback(
-    (element: HTMLDivElement | null) => {
-      editableRef.current = element;
-      if (!element) return;
-      const previous = previousElementRef.current;
-      previousElementRef.current = { element, generation: viewGeneration };
-      if (
-        previous?.generation === viewGeneration &&
-        previous.element !== element
-      ) {
-        setViewGeneration((generation) => generation + 1);
-      }
-    },
-    [viewGeneration]
-  );
+  React.useInsertionEffect(() => {
+    generationRef.current = viewGeneration;
+  }, [viewGeneration]);
+  const bindEditable = React.useCallback((element: HTMLDivElement | null) => {
+    editableRef.current = element;
+    if (!element) return;
+    const generation = generationRef.current;
+    const previous = previousElementRef.current;
+    previousElementRef.current = { element, generation };
+    if (previous?.generation === generation && previous.element !== element) {
+      setViewGeneration((current) => current + 1);
+    }
+  }, []);
   const combinedRef = useComposedRef(ref, bindEditable);
 
   const readOnly = getPlateContentReadOnly({
@@ -179,7 +179,7 @@ export function EditorContentView<TExtra extends object>({
 
   const followsRootLock =
     readOnlyProp === undefined &&
-    (enclosingView === null || getPlateTarget(enclosingView) === undefined);
+    (enclosingView === null || mountedView !== enclosingView);
 
   return (
     <EditorReadOnlyProvider readOnly={followsRootLock ? undefined : readOnly}>
@@ -243,15 +243,16 @@ function EditorContentBranch<TExtra extends object>({
 
     return pipeRenderText(editor);
   }, [editor, modelRevision]);
+  const scrollSelectionIntoViewProp = editableInput.scrollSelectionIntoView;
   const scrollSelectionIntoView = React.useMemo<
     RuntimeEditableProps['scrollSelectionIntoView']
   >(() => {
-    if (!editableInput.scrollSelectionIntoView) return undefined;
+    if (!scrollSelectionIntoViewProp) return undefined;
 
     return (_editor, domRange) => {
-      editableInput.scrollSelectionIntoView?.(editor, domRange);
+      scrollSelectionIntoViewProp(editor, domRange);
     };
-  }, [editableInput, editor]);
+  }, [editor, scrollSelectionIntoViewProp]);
   const pipedProps: RuntimeEditableProps = useDeepCompareMemo(() => {
     const nextProps: RuntimeEditableProps = {
       renderElement,
@@ -340,6 +341,7 @@ function EditorContentBranch<TExtra extends object>({
     renderElement,
     renderLeaf,
     renderText,
+    scrollSelectionIntoView,
     shortcutTable,
   ]);
   const editableProps = useDeepCompareMemo(() => {

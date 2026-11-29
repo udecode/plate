@@ -66,6 +66,7 @@ import {
   getOwnViewReadOnly,
   getViewAuthor,
   getViewPresentation,
+  registerOptionalRuntimeRootEditorLookup,
 } from '../../editor-runtime-view';
 import type { Editor } from '../../interfaces/editor';
 import { EditorAnnouncementLiveRegion } from '../components/editor-announcement-live-region';
@@ -359,6 +360,9 @@ const withRootEditors = (
         departed.delete(key);
       } else {
         editor = createPliteRootEditor(lookups, root, readOnly);
+        if (!readOnly) {
+          carryRootEditors(editor, context.rootEditor);
+        }
         const weakEditor = new WeakRef(editor);
 
         onOwnViewReadOnlyChange(editor, (nextReadOnly) => {
@@ -481,6 +485,12 @@ export const EditingAreaRootEditors = ({
 
 export const PliteRuntimeContext =
   createContext<PliteRuntimeContextValue | null>(null);
+
+function useOptionalRuntimeRootEditorLookup() {
+  return useContext(PliteRuntimeContext)?.rootEditor ?? null;
+}
+
+registerOptionalRuntimeRootEditorLookup(useOptionalRuntimeRootEditorLookup);
 
 export type ReactRuntimeViewEditor<
   V extends Value = Value,

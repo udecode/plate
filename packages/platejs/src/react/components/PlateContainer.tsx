@@ -12,7 +12,7 @@ import {
   usePlateScope,
   useScopeTarget,
 } from '../internal/plate-context';
-import { useComposedRef } from '../internal/react-helpers';
+import { useIsomorphicLayoutEffect } from '../internal/react-helpers';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import { useEditorScrollElementRef } from '../plite-react';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
@@ -37,7 +37,34 @@ export const EditorContainer = ({
   const scrollElementRef = useEditorScrollElementRef(editor, {
     fallback: true,
   });
-  const ref = useComposedRef(containerRef, scrollElementRef);
+  const scrollRefRef = React.useRef(scrollElementRef);
+  const attachedScrollRef = React.useRef<typeof scrollElementRef | null>(null);
+
+  React.useInsertionEffect(() => {
+    scrollRefRef.current = scrollElementRef;
+  }, [scrollElementRef]);
+
+  const ref = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      containerRef.current = node;
+      if (node) {
+        attachedScrollRef.current = scrollRefRef.current;
+        scrollRefRef.current(node);
+      } else {
+        attachedScrollRef.current?.(null);
+        attachedScrollRef.current = null;
+      }
+    },
+    [containerRef]
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    const node = containerRef.current;
+    if (!node || attachedScrollRef.current === scrollElementRef) return;
+    attachedScrollRef.current?.(null);
+    attachedScrollRef.current = scrollElementRef;
+    scrollElementRef(node);
+  }, [containerRef, scrollElementRef]);
 
   let afterContainer: React.ReactNode = null;
   let beforeContainer: React.ReactNode = null;

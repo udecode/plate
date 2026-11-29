@@ -1,9 +1,12 @@
 import React from 'react';
 
 import {
+  createEditorView,
   type EditorStateField,
+  getCarriedRootEditor,
   getStateFieldEqualityFn,
   type NamedRootKey,
+  readOptionalRuntimeRootEditorLookup,
   type RootKey,
   withPliteReactPreservedSelection,
 } from '../../../facade';
@@ -11,6 +14,8 @@ import type { Editor } from '../../editor';
 import {
   outsideEveryProvider,
   PlateModelContext,
+  PlateScopeContext,
+  underController,
   usePickedRoot,
   usePlateScope,
   usePlateTarget,
@@ -21,11 +26,49 @@ import {
   type StateFieldSetter,
   type UseRootEditorOptions,
   type UseStateFieldValueOptions,
-  useRootEditor as usePliteRootEditor,
 } from '../../plite-react';
 import { useEditorSelector } from './useEditorSelector';
 
-/** Get the editor selected by the nearest Plate, PlateController, or EditorProvider. */
+const PROVIDER_ROOT_EDITORS = new WeakMap<
+  Editor,
+  { entries: Map<string, WeakRef<Editor>>; nextPruneSize: number }
+>();
+
+const getProviderRootEditor = (
+  editor: Editor,
+  root?: NamedRootKey,
+  readOnly?: boolean
+): Editor => {
+  let cache = PROVIDER_ROOT_EDITORS.get(editor);
+
+  if (!cache) {
+    cache = { entries: new Map(), nextPruneSize: 16 };
+    PROVIDER_ROOT_EDITORS.set(editor, cache);
+  }
+
+  if (cache.entries.size >= cache.nextPruneSize) {
+    for (const [entryKey, ref] of cache.entries) {
+      if (!ref.deref()) cache.entries.delete(entryKey);
+    }
+    cache.nextPruneSize = Math.max(16, cache.entries.size * 2);
+  }
+
+  const key = `${readOnly === true}\u0000${root ?? 'main'}`;
+  const existing = cache.entries.get(key)?.deref();
+
+  if (existing) return existing;
+
+  const view = createEditorView(editor, {
+    readOnly,
+    root,
+  }) as unknown as Editor;
+
+  cache.entries.set(key, new WeakRef(view));
+
+  return view;
+};
+
+/** Get the editor selected by the nearest EditorRoot, EditorController, or EditorProvider. */
 export function useEditor(): Editor {
   if (arguments.length > 0) {
     throw new Error(
@@ -57,12 +100,47 @@ export function useOptionalEditor(): Editor | null {
   return usePlateTarget()?.editor ?? null;
 }
 
-/** Return a command-capable Plate editor for one root under the nearest EditorRoot. */
+/** Return a command-capable Plate editor for one root under the active EditorRoot, EditorController, or EditorProvider. */
 export function useRootEditor<const TRoot extends RootKey = RootKey>(
   root?: NamedRootKey<TRoot>,
   options?: UseRootEditorOptions
 ): Editor {
-  return usePliteRootEditor(root, options) as unknown as Editor;
+  if (root === 'main') {
+    throw new Error('Omit root to create an editor for the primary document.');
+  }
+
+  const rawScope = React.use(PlateScopeContext);
+  const picked = usePickedRoot();
+  const target = usePlateTarget();
+  const runtimeRootEditor = readOptionalRuntimeRootEditorLookup();
+
+  if (rawScope === underController) {
+    if (!picked) {
+      throw new Error('useRootEditor() requires an active Plate editor.');
+    }
+
+    return (
+      getCarriedRootEditor(picked.rootView, root, options?.readOnly) ??
+      getProviderRootEditor(picked.rootView, root, options?.readOnly)
+    );
+  }
+
+  if (rawScope.fromProvider) {
+    if (!target) {
+      throw new Error('useRootEditor() requires an active Plate editor.');
+    }
+
+    return (
+      getCarriedRootEditor(target.editor, root, options?.readOnly) ??
+      getProviderRootEditor(target.editor, root, options?.readOnly)
+    );
+  }
+
+  if (runtimeRootEditor) {
+    return runtimeRootEditor(root, options?.readOnly) as unknown as Editor;
+  }
+
+  throw new Error('useRootEditor() requires an active Plate editor.');
 }
 
 /** Whether the selected command view is currently focused. */
