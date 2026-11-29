@@ -133,6 +133,7 @@ const plugins = [
 
 - `completeOptions`：配置补全传输。
   - `api`：必需的 AI 补全路由端点。
+  - `body`：静态附加 JSON 字段，或每次请求时动态求值的 `() => Record<string, unknown>` 回调（例如读取 `getAIConfig()`）。
   - `onError`：处理当前请求失败。
   - `onFinish`：补全流结束后调用。空的 HTTP 200 流会安静结束，不产生补全也不报错。
 - `debounceDelay`：停止输入后自动触发补全的防抖延迟（毫秒）。

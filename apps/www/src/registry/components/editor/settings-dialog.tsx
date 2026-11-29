@@ -12,8 +12,6 @@ import {
   Settings,
   Wand2Icon,
 } from 'lucide-react';
-import { CopilotPlugin } from 'platejs/ai/react';
-import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -225,8 +223,6 @@ const DEFAULT_MODEL =
 export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 
 export function SettingsDialog() {
-  const editor = useEditor();
-
   const [tempModel, setTempModel] = React.useState(
     () => models.find((m) => m.value === getAIConfig().model) ?? DEFAULT_MODEL
   );
@@ -256,25 +252,6 @@ export function SettingsDialog() {
     });
 
     setOpen(false);
-
-    const copilotPlugin = editor.plugin(CopilotPlugin);
-
-    if (copilotPlugin.installed) {
-      const { completeOptions } = copilotPlugin.store.get();
-
-      if (completeOptions) {
-        copilotPlugin.store.set({
-          completeOptions: {
-            ...completeOptions,
-            body: {
-              ...completeOptions.body,
-              apiKey: tempKeys.aiGatewayApiKey,
-              model: tempModel.value,
-            },
-          },
-        });
-      }
-    }
   };
 
   const toggleKeyVisibility = (key: string) => {

@@ -27,6 +27,26 @@ export const isAIPathNonWritable = (editor: Editor, path: Path): boolean => {
 };
 
 /**
+ * Return `true` when the parent container or owning root of `path` is
+ * non-writable (excluding `path` itself and its siblings/descendants), used
+ * for sibling insertions beside a potentially self-locked anchor block.
+ *
+ * @internal
+ */
+export const isAIParentPathNonWritable = (
+  editor: Editor,
+  path: Path
+): boolean => {
+  const root = editor.read.view.root();
+  const parentPath = path.length > 0 ? PathApi.parent(path) : [];
+
+  return hasNonWritableAt(editor, parentPath, {
+    includeReadOnly: false,
+    ...(root ? { root } : {}),
+  });
+};
+
+/**
  * Result of resolving the active AI selection into target block entries.
  *
  * @internal

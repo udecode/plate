@@ -54,7 +54,7 @@ const nonCjkMatchRegex =
 type CallCompletionOptions = {
   api: string;
   prompt: string;
-  body?: Record<string, unknown>;
+  body?: Record<string, unknown> | (() => Record<string, unknown>);
   credentials?: RequestCredentials;
   fetch?: typeof fetch;
   headers?: HeadersInit;
@@ -425,7 +425,10 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
         }
 
         const response = await fetcher(api, {
-          body: JSON.stringify({ prompt, ...body }),
+          body: JSON.stringify({
+            prompt,
+            ...(typeof body === 'function' ? body() : body),
+          }),
           credentials,
           headers: requestHeaders,
           method: 'POST',

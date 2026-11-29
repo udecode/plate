@@ -133,6 +133,7 @@ const plugins = [
 
 - `completeOptions`: Configures the completion transport.
   - `api`: Required endpoint for your AI completion route.
+  - `body`: Static extra JSON fields or a `() => Record<string, unknown>` callback evaluated on each request (such as reading `getAIConfig()`).
   - `onError`: Handles a current request failure.
   - `onFinish`: Runs after a completion stream finishes. An empty HTTP 200 stream ends cleanly with no completion and no error.
 - `debounceDelay`: Delay in milliseconds for auto-triggering suggestions after typing stops.

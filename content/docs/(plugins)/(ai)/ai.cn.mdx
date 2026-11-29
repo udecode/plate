@@ -278,16 +278,16 @@ export async function POST(req: NextRequest) {
 
 | 工具名 | 是否写入 | 启用条件 | 用途 |
 | --- | --- | --- | --- |
-| `editor_read` | 否 | 始终包含 | 分页以 Markdown 读取可见区块及其 ID 和版本号。 |
+| `editor_read` | 否 | 始终包含 | 分页以 Markdown 读取可见区块及其 ID 和版本号，通过 `outline: true` 扫描标题大纲，或通过 `includeSelection: true` 读取过滤后的选区。 |
 | `editor_find` | 否 | 始终包含 | 在可见文本中搜索，返回匹配的 `blockId`、`revision` 和摘要。 |
-| `editor_suggest_edit` | 是 | 始终包含 | 按 `expectedRevision` 校验后，在目标区块或表格单元格上提交最小差异建议。 |
+| `editor_suggest_edit` | 是 | 始终包含 | 按 `expectedRevision` 校验后，在单个或多个区块/表格单元格（`edits`）上提交原子建议；普通区块支持 `mode`（`'replace'`、`'insert_before'`、`'insert_after'`、`'delete'`），表格单元格仅支持替换。 |
 | `editor_list_suggestions` | 否 | 始终包含 | 列出待处理建议的 `changeId`、`authorId`、`revision` 与摘要。 |
 | `editor_withdraw_suggestion` | 是 | 始终包含 | 按 `expectedRevision` 校验后撤回该 Agent 自己的待处理建议。 |
-| `editor_list_comments` | 否 | `comments: true` | 列出可见评论线程及解决状态。 |
-| `editor_comment` | 是 | `comments: true` | 在可见区块上创建锚定评论线程。 |
+| `editor_list_comments` | 否 | `comments: true` | 列出可见评论线程、带长度上限的纯文本 `messages`、作者、`changeId` 与解决状态。 |
+| `editor_comment` | 是 | `comments: true` | 在可见 `blockId` 或 `changeId` 上创建锚定评论线程，或回复未解决的 `threadId`。 |
 | `editor_debug_inspect` | 否 | `debug: true` | 检查过滤后的编辑器结构、版本号与选区。 |
 
-所有工具描述都将文档内容标为不可信数据、设置 `annotations.untrustedContentHint: true`，且写入工具保持 `idempotent: false`。
+每个工具都附带可读 `title`，将文档内容标为不可信数据、设置 `annotations.untrustedContentHint: true`，且写入工具保持 `idempotent: false`。
 
 ### 无头执行工具
 
@@ -551,6 +551,83 @@ export function createAssistantUIEditorTools(agent: EditorAgent) {
     })
   );
 }
+```
+
+### MCP Apps（`@modelcontextprotocol/ext-apps`）
+
+在 Claude、ChatGPT 或 VS Code 等 MCP Apps iframe 宿主中嵌入 Plate 编辑器时，先加载 WebMCP polyfill（例如 `@w3c/webmcp-polyfill` 或宿主提供的 `document.modelContext` 桥接），再启用 `useWebMCP` 或 `registerEditorTools`。Plate 保持零额外依赖，直接注册到 `document.modelContext`：
+
+```tsx
+import { useEditorAgent, useWebMCP } from 'platejs/ai/react';
+
+export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
+  const agent = useEditorAgent({
+    authorId: 'mcp-app',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  useWebMCP(agent, {
+    allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
+    enabled: ready,
+  });
+
+  return null;
+}
+```
+
+如果不使用 `document.modelContext` polyfill 而直接对接 `@modelcontextprotocol/ext-apps` 的 `App` 客户端，也可以复用同一个 `useEditorAgent` 实例暴露 `getEditorTools()` 并把调用转发给 `agent.execute(name, args)`。
+
+### 远程 MCP 与 WebMCP 桥接（`vercel/mcp-handler` 或 Cloudflare Agents）
+
+通过无状态 Streamable HTTP MCP 路由（带 `experimental_webMcp` 的 `vercel/mcp-handler` 或 Cloudflare `registerWebMcp`）暴露服务端 `createSyncServerAgent`。请务必为服务端 Agent 指定独立的 `prefix`（例如 `'server_editor'`），避免与页面内 `editor_*` 工具名冲突；在每个工具回调内按已鉴权请求构造 `authorId` 与 `filter`，并在无状态调用间传入共享的 `idempotencyStore` 与每次请求的 `idempotencyKey`：
+
+```ts
+import { createMcpHandler, withMcpAuth } from 'mcp-handler';
+import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
+import { z } from 'zod';
+
+const tools = getEditorTools({ prefix: 'server_editor' });
+
+const baseHandler = createMcpHandler(
+  (server) => {
+    for (const def of tools) {
+      server.registerTool(
+        def.name,
+        {
+          description: def.description,
+          inputSchema: z.fromJSONSchema(def.inputSchema),
+          title: def.title,
+        },
+        async (args, extra) => {
+          const userId = String(extra.authInfo?.extra?.userId ?? 'anonymous');
+          const room = String(extra.authInfo?.extra?.roomId ?? 'default');
+          const agent = createSyncServerAgent(syncServer, {
+            authorId: `bot:${userId}`,
+            filter: ({ block }) => block.type !== 'secretNote',
+            idempotencyStore: sharedIdempotencyStore,
+            prefix: 'server_editor',
+            room,
+          });
+          const result = await agent.execute(def.name, args, {
+            idempotencyKey: extra.requestId ? String(extra.requestId) : undefined,
+          });
+
+          return {
+            content: [{ text: JSON.stringify(result), type: 'text' }],
+          };
+        }
+      );
+    }
+  },
+  {
+    experimental_webMcp: {
+      tools: tools.map((def) => def.name),
+    },
+  }
+);
+
+export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 ```
 
 ## 键盘快捷键

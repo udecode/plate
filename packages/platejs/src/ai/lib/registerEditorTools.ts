@@ -16,6 +16,7 @@ export type WebMCPProducerContext = Readonly<{
       ) => Promise<unknown>;
       inputSchema: Readonly<Record<string, unknown>>;
       name: string;
+      title?: string;
     }>,
     options?: Readonly<{ exposedTo?: readonly string[]; signal?: AbortSignal }>
   ) => Promise<void> | void;
@@ -466,6 +467,7 @@ export const registerEditorTools = (
             execute,
             inputSchema: tool.inputSchema,
             name: tool.name,
+            ...(tool.title !== undefined ? { title: tool.title } : {}),
           },
           {
             ...(normalizedExposed.values !== undefined

@@ -4766,11 +4766,7 @@
       "name": "settings-dialog",
       "dependencies": [
         "platejs",
-        "cn",
-        "diff-match-patch-ts@^0.6.0",
-        "remark-parse@^11.0.0",
-        "remark-stringify@^11.0.0",
-        "unified@^11.0.5"
+        "cn"
       ],
       "registryDependencies": [
         "https://platejs.org/r/ai.json",

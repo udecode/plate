@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-ai-agent-webmcp-and-copilot-fixes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix WebMCP origin/stale errors, AgentChat streaming/error/jump markers, and CopilotKit dynamic config",
+  "targets": [
+    {
+      "name": "webmcp",
+      "files": ["apps/www/src/registry/components/editor/webmcp.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot",
+      "files": ["apps/www/src/registry/components/editor/copilot.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "settings-dialog",
+      "files": ["apps/www/src/registry/components/editor/settings-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-webmcp-fix-origin-stale-errors-93ad6497",
+      "kind": "fix",
+      "summary": "Fix WebMCP origin/stale errors, AgentChat streaming/error/jump markers, and CopilotKit dynamic config",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["webmcp", "agent-chat", "copilot", "settings-dialog"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

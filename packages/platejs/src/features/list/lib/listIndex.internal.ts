@@ -134,6 +134,15 @@ export const getHeadingType = (editor: Editor) => {
   return heading.installed ? heading.schema.type : undefined;
 };
 
+export const getHeadingLevel = (
+  editor: Editor,
+  node: Readonly<Element>
+): number | undefined => {
+  const heading = editor.plugin(BaseHeadingPlugin);
+
+  return heading.installed ? heading.read.level(node) : undefined;
+};
+
 const readListFacts = (element: Element): ListFacts | undefined => {
   if (!isListItem(element)) return undefined;
 

@@ -57,11 +57,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * returns to the model as a tool error.
  */
 export const createMemoryModelContext = (
-  origin = typeof location === 'undefined' ? 'memory:' : location.origin
+  explicitOrigin?: string
 ): MemoryModelContext => {
-  // One owner for every tool keeps the transport's tool names stable when a
-  // tool registers again.
-  const source = Object.freeze({ origin });
+  // Resolve lazily on the client so an SSR-created instance does not freeze
+  // `origin: 'memory:'` after hydration, while keeping one stable source object.
+  let cachedOrigin = explicitOrigin;
+  let cachedSource: Readonly<{ origin: string }> | undefined;
+  const resolveOriginAndSource = () => {
+    const origin =
+      cachedOrigin ??
+      (typeof location === 'undefined' ? 'memory:' : location.origin);
+
+    if (cachedOrigin === undefined && typeof location !== 'undefined') {
+      cachedOrigin = origin;
+    }
+    if (!cachedSource || cachedSource.origin !== origin) {
+      cachedSource = Object.freeze({ origin });
+    }
+
+    return { origin, source: cachedSource };
+  };
   const registrations = new Map<
     string,
     Readonly<{ execute: ToolExecute; tool: Experimental_WebMCPTool }>
@@ -74,7 +89,7 @@ export const createMemoryModelContext = (
       if (registration?.tool !== tool) {
         throw new DOMException(
           `The tool "${tool.name}" is no longer registered.`,
-          'InvalidStateError'
+          'NotFoundError'
         );
       }
 
@@ -109,6 +124,7 @@ export const createMemoryModelContext = (
         );
       }
 
+      const { origin, source } = resolveOriginAndSource();
       const registration = Object.freeze({
         execute: tool.execute,
         tool: {
@@ -118,6 +134,7 @@ export const createMemoryModelContext = (
           name: tool.name,
           origin,
           source,
+          ...(tool.title !== undefined ? { title: tool.title } : {}),
         },
       });
 
@@ -135,22 +152,6 @@ export const createMemoryModelContext = (
   };
 };
 
-const isProducerContext = (value: unknown): value is WebMCPProducerContext =>
-  typeof value === 'object' &&
-  value !== null &&
-  'registerTool' in value &&
-  typeof value.registerTool === 'function';
-
-const resolveNativeModelContext = (): WebMCPProducerContext | null => {
-  if (typeof document === 'undefined') return null;
-
-  const host: unknown =
-    Reflect.get(document, 'modelContext') ??
-    Reflect.get(navigator, 'modelContext');
-
-  return isProducerContext(host) ? host : null;
-};
-
 /**
  * Registers `agent`'s tools on the browser's WebMCP model context, for
  * external browser agents, and on an in-memory one, for the in-app chat.
@@ -162,11 +163,10 @@ export function useWebMCPTools(
   options: Omit<UseWebMCPOptions, 'modelContext'>
 ) {
   const [memory] = React.useState(() => createMemoryModelContext());
-  const [native] = React.useState(resolveNativeModelContext);
-  const modelContext = React.useMemo(() => [native, memory], [native, memory]);
   const clientRef = React.useRef<Promise<MCPClient> | null>(null);
 
-  useWebMCP(agent, { ...options, modelContext });
+  useWebMCP(agent, { ...options, modelContext: memory });
+  useWebMCP(agent, options);
 
   React.useEffect(
     () => () => {

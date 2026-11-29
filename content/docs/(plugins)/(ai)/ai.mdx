@@ -278,16 +278,16 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 | Tool name | Writes | Included when | Purpose |
 | --- | --- | --- | --- |
-| `editor_read` | No | Always | Paginate visible blocks as Markdown with block IDs and revisions. |
+| `editor_read` | No | Always | Paginate visible blocks as Markdown with block IDs and revisions, scan headings with `outline: true`, or read the filtered selection with `includeSelection: true`. |
 | `editor_find` | No | Always | Search visible text and return matching `blockId`, `revision`, and excerpt. |
-| `editor_suggest_edit` | Yes | Always | Propose a minimal-diff suggestion on a block or table cells checked against `expectedRevision`. |
+| `editor_suggest_edit` | Yes | Always | Propose a single or atomic multi-block/cell (`edits`) suggestion checked against `expectedRevision`; blocks support `mode` (`'replace'`, `'insert_before'`, `'insert_after'`, `'delete'`), while table cells are replace-only. |
 | `editor_list_suggestions` | No | Always | List pending suggestions with `changeId`, `authorId`, `revision`, and summary. |
 | `editor_withdraw_suggestion` | Yes | Always | Withdraw the agent's own pending suggestion checked against `expectedRevision`. |
-| `editor_list_comments` | No | `comments: true` | List visible comment threads and resolution state. |
-| `editor_comment` | Yes | `comments: true` | Create an anchored comment thread on a visible block. |
+| `editor_list_comments` | No | `comments: true` | List visible comment threads with bounded plain-text `messages`, authors, `changeId`, and resolution state. |
+| `editor_comment` | Yes | `comments: true` | Create an anchored comment thread on a visible `blockId` or `changeId`, or reply to an unresolved `threadId`. |
 | `editor_debug_inspect` | No | `debug: true` | Inspect filtered editor structure, revision, and selection. |
 
-Every tool description marks document text as untrusted data, sets `annotations.untrustedContentHint: true`, and keeps `idempotent: false` on write tools.
+Every tool includes a human-readable `title`, marks document text as untrusted data, sets `annotations.untrustedContentHint: true`, and keeps `idempotent: false` on write tools.
 
 ### Executing tools headlessly
 
@@ -551,6 +551,83 @@ export function createAssistantUIEditorTools(agent: EditorAgent) {
     })
   );
 }
+```
+
+### MCP Apps (`@modelcontextprotocol/ext-apps`)
+
+When embedding a Plate editor inside an MCP Apps iframe host (such as Claude, ChatGPT, or VS Code), load a WebMCP polyfill (for example `@w3c/webmcp-polyfill` or the host's `document.modelContext` bridge) before enabling `useWebMCP` or `registerEditorTools`. Plate stays dependency-free and registers onto `document.modelContext`:
+
+```tsx
+import { useEditorAgent, useWebMCP } from 'platejs/ai/react';
+
+export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
+  const agent = useEditorAgent({
+    authorId: 'mcp-app',
+    comments: true,
+    filter: 'allow-all',
+  });
+
+  useWebMCP(agent, {
+    allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
+    enabled: ready,
+  });
+
+  return null;
+}
+```
+
+If you integrate directly with `@modelcontextprotocol/ext-apps`'s `App` client without a `document.modelContext` polyfill, expose `getEditorTools()` and forward calls to `agent.execute(name, args)` from the same `useEditorAgent` instance.
+
+### Remote MCP & WebMCP bridge (`vercel/mcp-handler` or Cloudflare Agents)
+
+Expose a server-side `createSyncServerAgent` through a stateless Streamable HTTP MCP route (`vercel/mcp-handler` with `experimental_webMcp`, or Cloudflare `registerWebMcp`). Always give the server agent a distinct `prefix` (such as `'server_editor'`) so its tools never collide with in-page `editor_*` registrations, construct `authorId` and `filter` from the authenticated request inside each tool callback, and pass both a shared `idempotencyStore` and a per-request `idempotencyKey` across stateless invocations:
+
+```ts
+import { createMcpHandler, withMcpAuth } from 'mcp-handler';
+import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
+import { z } from 'zod';
+
+const tools = getEditorTools({ prefix: 'server_editor' });
+
+const baseHandler = createMcpHandler(
+  (server) => {
+    for (const def of tools) {
+      server.registerTool(
+        def.name,
+        {
+          description: def.description,
+          inputSchema: z.fromJSONSchema(def.inputSchema),
+          title: def.title,
+        },
+        async (args, extra) => {
+          const userId = String(extra.authInfo?.extra?.userId ?? 'anonymous');
+          const room = String(extra.authInfo?.extra?.roomId ?? 'default');
+          const agent = createSyncServerAgent(syncServer, {
+            authorId: `bot:${userId}`,
+            filter: ({ block }) => block.type !== 'secretNote',
+            idempotencyStore: sharedIdempotencyStore,
+            prefix: 'server_editor',
+            room,
+          });
+          const result = await agent.execute(def.name, args, {
+            idempotencyKey: extra.requestId ? String(extra.requestId) : undefined,
+          });
+
+          return {
+            content: [{ text: JSON.stringify(result), type: 'text' }],
+          };
+        }
+      );
+    }
+  },
+  {
+    experimental_webMcp: {
+      tools: tools.map((def) => def.name),
+    },
+  }
+);
+
+export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 ```
 
 ## Keyboard shortcuts

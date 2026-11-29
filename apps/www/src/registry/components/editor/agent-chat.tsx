@@ -18,10 +18,11 @@ import {
   SquareIcon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi, NodeApi } from 'platejs';
+import { type EditorDocumentValue, ElementApi, NodeApi } from 'platejs';
 import { useEditorAgent } from 'platejs/ai/react';
-import { parseMarkdown } from 'platejs/markdown';
-import { useCreateEditor, useEditorSelector } from 'platejs/react';
+import { AuthoredPlugin } from 'platejs/authored';
+import { MarkdownPlugin } from 'platejs/markdown';
+import { useCreateEditor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -93,20 +94,82 @@ const describeError = (error: Error) => {
 const toolLabel = (name: string) =>
   name.replace(/^[a-z]+_/, '').replaceAll('_', ' ');
 
+type ToolReceipt = Readonly<{
+  affectedBlockIds?: readonly string[];
+  changeId?: string;
+  ok?: boolean;
+  reason?: string;
+}>;
+
+const readToolReceipt = (output: unknown): ToolReceipt | null => {
+  let candidate = output;
+
+  if (Array.isArray(output)) {
+    const firstText = output.find(
+      (item): item is { text: string; type: string } =>
+        isRecord(item) && item.type === 'text' && typeof item.text === 'string'
+    );
+
+    if (firstText) {
+      try {
+        candidate = JSON.parse(firstText.text);
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  if (!isRecord(candidate)) return null;
+
+  const affectedBlockIds = Array.isArray(candidate.affectedBlockIds)
+    ? candidate.affectedBlockIds.filter(
+        (id): id is string => typeof id === 'string' && id.length > 0
+      )
+    : undefined;
+
+  return {
+    ...(affectedBlockIds && affectedBlockIds.length > 0
+      ? { affectedBlockIds }
+      : {}),
+    ...(typeof candidate.changeId === 'string' && candidate.changeId.length > 0
+      ? { changeId: candidate.changeId }
+      : {}),
+    ...(typeof candidate.ok === 'boolean' ? { ok: candidate.ok } : {}),
+    ...(typeof candidate.reason === 'string' && candidate.reason.length > 0
+      ? { reason: candidate.reason }
+      : {}),
+  };
+};
+
 /**
- * Renders a reply's Markdown with the static editor. Its editor is inert for
- * remote media, so a URL in a reply never loads.
+ * Renders a reply's Markdown with the static editor using `markdown.stream()`.
+ * Its editor is inert for remote media, so a URL in a reply never loads.
  */
-function AgentMarkdown({ markdown }: { markdown: string }) {
+function AgentMarkdown({
+  markdown,
+  streaming = false,
+}: {
+  markdown: string;
+  streaming?: boolean;
+}) {
   const editor = useCreateEditor({
     plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
   });
   const deferred = React.useDeferredValue(markdown);
-  const document = React.useMemo(() => {
-    const parsed = parseMarkdown(deferred, { plugins: BaseEditorKit });
+  const stream = React.useMemo(
+    () => editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' }),
+    [editor]
+  );
+  const document = React.useMemo<EditorDocumentValue | undefined>(() => {
+    const preview = stream.set(deferred);
+    const snapshot = streaming ? preview : stream.finish();
 
-    return parsed.ok ? parsed.document : undefined;
-  }, [deferred]);
+    if (!snapshot.ok || !ElementApi.isElementList(snapshot.nodes)) {
+      return undefined;
+    }
+
+    return { children: snapshot.nodes };
+  }, [deferred, stream, streaming]);
 
   if (!document) {
     return <p className="whitespace-pre-wrap">{markdown}</p>;
@@ -149,7 +212,41 @@ function UserText({ text }: { text: string }) {
   return <p className="whitespace-pre-wrap">{pieces}</p>;
 }
 
-function AgentMessage({ message }: { message: UIMessage }) {
+function AgentMessage({
+  message,
+  streaming = false,
+}: {
+  message: UIMessage;
+  streaming?: boolean;
+}) {
+  const editor = useEditor();
+
+  const jumpToReceipt = (receipt: ToolReceipt) => {
+    if (receipt.changeId) {
+      const authored = editor.plugin(AuthoredPlugin);
+
+      if (authored.installed) {
+        const range = authored.read.change(receipt.changeId)?.ranges[0];
+
+        if (range) {
+          editor.api.dom.scrollIntoView(range, { scrollMode: 'if-needed' });
+
+          return;
+        }
+      }
+    }
+
+    const firstBlockId = receipt.affectedBlockIds?.[0];
+
+    if (firstBlockId) {
+      const target = editor.read.nodes.byId(firstBlockId);
+
+      if (target) {
+        editor.api.dom.scrollIntoView(target.path, { scrollMode: 'if-needed' });
+      }
+    }
+  };
+
   if (message.role === 'user') {
     const text = message.parts
       .flatMap((part) => (part.type === 'text' ? [part.text] : []))
@@ -178,15 +275,26 @@ function AgentMessage({ message }: { message: UIMessage }) {
             return part.text.trim() ? (
               <Bubble key={key} variant="ghost">
                 <BubbleContent>
-                  <AgentMarkdown markdown={part.text} />
+                  <AgentMarkdown markdown={part.text} streaming={streaming} />
                 </BubbleContent>
               </Bubble>
             ) : null;
           }
           if (!isToolUIPart(part)) return null;
 
-          const failed = part.state === 'output-error';
-          const done = part.state === 'output-available';
+          const receipt =
+            part.state === 'output-available'
+              ? readToolReceipt(part.output)
+              : null;
+          const failed = part.state === 'output-error' || receipt?.ok === false;
+          const errorMessage =
+            part.state === 'output-error' ? part.errorText : receipt?.reason;
+          const done = part.state === 'output-available' && !failed;
+          const canJump =
+            done &&
+            Boolean(
+              receipt?.changeId || (receipt?.affectedBlockIds?.length ?? 0) > 0
+            );
 
           return (
             <Marker
@@ -204,8 +312,19 @@ function AgentMessage({ message }: { message: UIMessage }) {
                 )}
               </MarkerIcon>
               <MarkerContent>
-                {toolLabel(getToolName(part))}
-                {failed && part.errorText ? `: ${part.errorText}` : ''}
+                {canJump && receipt ? (
+                  <button
+                    className="cursor-pointer underline-offset-2 hover:underline"
+                    data-slot="agent-chat-jump"
+                    onClick={() => jumpToReceipt(receipt)}
+                    type="button"
+                  >
+                    {toolLabel(getToolName(part))}
+                  </button>
+                ) : (
+                  toolLabel(getToolName(part))
+                )}
+                {failed && errorMessage ? `: ${errorMessage}` : ''}
               </MarkerContent>
             </Marker>
           );
@@ -372,10 +491,7 @@ export function AgentChat({
         if (!pruned) return [];
 
         const label = NodeApi.string(pruned).trim().slice(0, 48);
-        const ref =
-          typeof node.id === 'string'
-            ? node.id
-            : String(editor.key(node) ?? '');
+        const ref = typeof node.id === 'string' ? node.id : '';
 
         return label && ref ? [{ label, ref }] : [];
       });
@@ -432,13 +548,19 @@ export function AgentChat({
                   </p>
                 </div>
               )}
-              {chat.messages.map((message) => (
+              {chat.messages.map((message, index) => (
                 <MessageScrollerItem
                   key={message.id}
                   messageId={message.id}
                   scrollAnchor={message.role === 'user'}
                 >
-                  <AgentMessage message={message} />
+                  <AgentMessage
+                    message={message}
+                    streaming={
+                      chat.status === 'streaming' &&
+                      index === chat.messages.length - 1
+                    }
+                  />
                 </MessageScrollerItem>
               ))}
               {chat.status === 'submitted' && (

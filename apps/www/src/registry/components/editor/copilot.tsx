@@ -5,7 +5,7 @@ import { CopilotPlugin } from 'platejs/ai/react';
 import { useEditor, useElement, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
-import { aiVisibilityFilter } from './ai-config';
+import { aiVisibilityFilter, getAIConfig } from './ai-config';
 
 export function GhostText() {
   const editor = useEditor();
@@ -207,13 +207,7 @@ function GhostTextContent() {
   );
 }
 
-export const CopilotKit = [
-  CopilotPlugin.configure({
-    initialState: {
-      completeOptions: {
-        api: '/api/ai/copilot',
-        body: {
-          system: `You are an inline AI writing assistant. Predict and stream the immediate next continuation at the cursor.
+const COPILOT_SYSTEM_PROMPT = `You are an inline AI writing assistant. Predict and stream the immediate next continuation at the cursor.
 
 The prompt wraps text before the cursor in <prefix>...</prefix> and optional following text in <suffix>...</suffix>.
 
@@ -222,7 +216,21 @@ Rules:
 - Maintain style, tone, and inline Markdown formatting (bold, italic, inline code, links, inline math) when appropriate.
 - Do not repeat <prefix> or <suffix>, and never output <prefix> or <suffix> tags.
 - CRITICAL: Stay in the same block on a single line. Never output newlines or block syntax (>, #, -, 1., \`\`\`).
-- If no context is provided or no continuation makes sense, return an empty response without explanation.`,
+- If no context is provided or no continuation makes sense, return an empty response without explanation.`;
+
+export const CopilotKit = [
+  CopilotPlugin.configure({
+    initialState: {
+      completeOptions: {
+        api: '/api/ai/copilot',
+        body: () => {
+          const { apiKey, model } = getAIConfig();
+
+          return {
+            ...(apiKey ? { apiKey } : {}),
+            ...(model ? { model } : {}),
+            system: COPILOT_SYSTEM_PROMPT,
+          };
         },
       },
       debounceDelay: 500,

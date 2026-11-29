@@ -71,8 +71,14 @@
       "2026-01-09-support-using-ai-features-tables-improve-prompts",
       "2025-11-20-biome-ultracite"
     ],
-    "agent-chat": ["2026-11-29-ai-agent-and-webmcp"],
-    "webmcp": ["2026-11-29-ai-agent-and-webmcp"],
+    "agent-chat": [
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
+    ],
+    "webmcp": [
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
+    ],
     "inert-remote-media": ["2026-11-29-ai-agent-and-webmcp"],
     "ai-api": [
       "2026-11-29-ai-agent-and-webmcp",
@@ -97,6 +103,23 @@
       "2026-11-16-ai-routes-caller-key",
       "2026-09-08-ai-session",
       "2025-11-20-biome-ultracite"
+    ],
+    "copilot": [
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
+      "2026-11-29-copilot-streaming",
+      "2026-09-08-ai-session",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "settings-dialog": [
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-08-registry-install-dependencies",
+      "2026-09-05-bound-editor-selection-styles",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-26-plugin-store-state"
     ],
     "board": [
       "2026-11-29-board-handles-locks-and-toolbar",
@@ -249,12 +272,6 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
-    ],
-    "copilot": [
-      "2026-11-29-copilot-streaming",
-      "2026-09-08-ai-session",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
     ],
     "docx-export": [
       "2026-11-29-direct-ooxml-docx-export",
@@ -1597,15 +1614,6 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-08-04-infer-node-props-from-plugins",
       "2025-11-20-biome-ultracite"
-    ],
-    "settings-dialog": [
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-08-registry-install-dependencies",
-      "2026-09-05-bound-editor-selection-styles",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-26-plugin-store-state"
     ],
     "rtl-demo": ["2026-11-19-rtl-editor-ui"],
     "caption-static": [

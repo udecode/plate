@@ -31,6 +31,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
+      "href": "/registry/changelog/2026-11-29-ai-agent-webmcp-and-copilot-fixes.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix WebMCP origin/stale errors, AgentChat streaming/error/jump markers, and CopilotKit dynamic config",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["webmcp", "agent-chat", "copilot", "settings-dialog"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-board-handles-locks-and-toolbar",
       "href": "/registry/changelog/2026-11-29-board-handles-locks-and-toolbar.json",
       "status": "draft",
