@@ -117,11 +117,6 @@ export const EDITOR_TO_PENDING_DIFFS = new WeakMap<
   TextDiff[]
 >();
 
-export const EDITOR_TO_ROOT_VIEW_EDITORS = new WeakMap<
-  object,
-  Set<AnyPluginEditor>
->();
-
 export const EDITOR_TO_PENDING_ACTION = new WeakMap<
   AnyPluginEditor,
   Action | null

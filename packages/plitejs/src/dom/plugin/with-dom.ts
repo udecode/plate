@@ -7,6 +7,7 @@ import {
   LocationApi,
   type Editor as EditorType,
 } from '../..';
+import { readMountedRootViewEditors } from '../../core/root-target';
 import {
   type TextDiff,
   transformPendingPoint,
@@ -19,7 +20,6 @@ import {
   EDITOR_TO_PENDING_DIFFS,
   EDITOR_TO_PENDING_INSERTION_MARKS,
   EDITOR_TO_PENDING_SELECTION,
-  EDITOR_TO_ROOT_VIEW_EDITORS,
   EDITOR_TO_SCHEDULE_FLUSH,
   EDITOR_TO_USER_MARKS,
   EDITOR_TO_USER_SELECTION,
@@ -62,7 +62,7 @@ const handleDOMCommit = (editor: EditorType, commit: EditorCommit) => {
   if (!commit.selectionChanged) return;
 
   clearUserSelectionRef(editor);
-  EDITOR_TO_ROOT_VIEW_EDITORS.get(editor)?.forEach(clearUserSelectionRef);
+  readMountedRootViewEditors(editor).forEach(clearUserSelectionRef);
 };
 
 const handleDOMTransactionChange = (
@@ -102,7 +102,7 @@ const handleDOMTransactionChange = (
   };
 
   transformPendingState(editor);
-  EDITOR_TO_ROOT_VIEW_EDITORS.get(editor)?.forEach(transformPendingState);
+  readMountedRootViewEditors(editor).forEach(transformPendingState);
   IS_NODE_MAP_DIRTY.set(editor, true);
 };
 

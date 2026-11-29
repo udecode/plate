@@ -9,10 +9,10 @@ import {
 } from '..';
 import { getEditorRuntimeRoot } from '../core/editor-runtime';
 import { subscribeEditorViewState } from '../core/public-state';
+import { readMountedRootViewEditors } from '../core/root-target';
 import {
   DOMEditor,
   EDITOR_TO_ELEMENT,
-  EDITOR_TO_ROOT_VIEW_EDITORS,
   hasUsableDOMRect,
   scheduleEditorDOMPhase,
 } from '../dom/internal';
@@ -232,7 +232,7 @@ const resolveViewEditor = (
   const owner = getEditorRuntimeOwner(editor);
   const candidates = new Set<GeometryEditor>([
     editor,
-    ...(EDITOR_TO_ROOT_VIEW_EDITORS.get(owner) ?? []),
+    ...readMountedRootViewEditors(owner),
   ]);
 
   for (const candidate of candidates) {

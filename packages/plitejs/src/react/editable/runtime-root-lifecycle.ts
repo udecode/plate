@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 
+import { runCleanupsLifo } from '../../core/editor-view-lifetime';
 import {
   clearCaretUnlessHeldElsewhere,
   mayClearCaret,
@@ -241,22 +242,33 @@ export const useEditableRootGlobalLifecycle = ({
         state,
         targetDocument,
       });
-    const detachOutsideFocusBoundaryListener =
-      attachEditableOutsideFocusBoundaryListener({
-        domPhaseScheduler,
-        editor,
-        publishFocusState: runtime.publishFocusState,
-        readOnly,
-        rootRef,
-        state,
-        subscribeRootChange: (listener) =>
-          runtime.subscribeRootChange(listener),
-        targetDocument,
-      });
+    let detachOutsideFocusBoundaryListener: () => void;
+    try {
+      detachOutsideFocusBoundaryListener =
+        attachEditableOutsideFocusBoundaryListener({
+          domPhaseScheduler,
+          editor,
+          publishFocusState: runtime.publishFocusState,
+          readOnly,
+          rootRef,
+          state,
+          subscribeRootChange: (listener) =>
+            runtime.subscribeRootChange(listener),
+          targetDocument,
+        });
+    } catch (error) {
+      detachGlobalDragLifecycleListeners();
+      throw error;
+    }
 
     return runtime.installDisposable('global-listeners', () => {
-      detachGlobalDragLifecycleListeners();
-      detachOutsideFocusBoundaryListener();
+      runCleanupsLifo(
+        [
+          detachGlobalDragLifecycleListeners,
+          detachOutsideFocusBoundaryListener,
+        ],
+        'global-listeners'
+      );
     });
   }, [domPhaseScheduler, editor, readOnly, rootRef, runtime, state]);
 };

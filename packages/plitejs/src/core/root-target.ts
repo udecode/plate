@@ -81,6 +81,7 @@ const ENTRIES = new WeakMap<
   Editor,
   Map<ViewPresentation, Map<RootKey, Entry>>
 >();
+const MOUNTED_VIEWS_BY_OWNER = new WeakMap<Editor, Map<Editor, number>>();
 // Keyed by view runtime, which a mounted React view editor shares with its view.
 const VIEW_ENTRIES = new WeakMap<object, Entry>();
 // Kept while the view is unmounted: a use can arrive before its view mounts,
@@ -478,6 +479,14 @@ export const subscribeShownViewUse = (owner: Editor, listener: () => void) => {
   };
 };
 
+export const readMountedRootViewEditors = (
+  editor: EditorRuntimeCarrier
+): readonly Editor[] => {
+  const views = MOUNTED_VIEWS_BY_OWNER.get(getEditorRuntimeOwner(editor));
+
+  return views ? [...views.keys()] : [];
+};
+
 export const mountRootView = (
   owner: Editor,
   presentation: ViewPresentation,
@@ -492,6 +501,11 @@ export const mountRootView = (
     if (change === 'readOnly') announcePresentation(presentation);
   });
 
+  const mountedViews =
+    MOUNTED_VIEWS_BY_OWNER.get(owner) ?? new Map<Editor, number>();
+
+  MOUNTED_VIEWS_BY_OWNER.set(owner, mountedViews);
+  mountedViews.set(view, (mountedViews.get(view) ?? 0) + 1);
   entry.views.add(view);
   VIEW_ENTRIES.set(runtime, entry);
   placeByUse(entry, view);
@@ -500,8 +514,25 @@ export const mountRootView = (
   recordPresentationContentUse(presentation, view, true);
   tellViewUse(owner);
 
+  let unmounted = false;
+
   return () => {
+    if (unmounted) return;
+    unmounted = true;
+
     stopReadOnly();
+    const remaining = (mountedViews.get(view) ?? 1) - 1;
+    if (remaining > 0) {
+      mountedViews.set(view, remaining);
+    } else {
+      mountedViews.delete(view);
+      if (
+        mountedViews.size === 0 &&
+        MOUNTED_VIEWS_BY_OWNER.get(owner) === mountedViews
+      ) {
+        MOUNTED_VIEWS_BY_OWNER.delete(owner);
+      }
+    }
     entry.views.delete(view);
     entry.usedLatestFirst = entry.usedLatestFirst.filter(
       (used) => used !== view

@@ -19,15 +19,13 @@ import {
   isPliteViewSelectionCollapsed,
   type PliteViewSelection,
 } from '../view-selection';
-import {
-  getContentRootOwnerFromTarget,
-  isSameOwner as isSameContentRootOwner,
-} from './content-root-owner-target';
+import { getContentRootOwnerFromTarget } from './content-root-owner-target';
 import {
   type PliteViewBoundaryOwner,
   createContentRootViewBoundaryGraph,
   findCrossingContentRootOwners,
   isKnownContentRootOwner,
+  isSameContentRootOwner,
 } from './content-root-owners';
 import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { toInternalRoot } from './runtime-editor-api';

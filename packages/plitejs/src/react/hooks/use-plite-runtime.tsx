@@ -29,7 +29,10 @@ import { subscribePublishedCommits } from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { assertEditorNotDestroyed } from '../../core/editor-lifetime';
 import type { ViewPolicyTarget } from '../../core/editor-runtime';
-import { releaseEditorViewLifetime } from '../../core/editor-view-lifetime';
+import {
+  releaseEditorViewLifetime,
+  runCleanupsLifo,
+} from '../../core/editor-view-lifetime';
 import { createEditorViewPluginApis } from '../../core/plugin';
 import { toPublicRoot } from '../../core/public-root';
 import {
@@ -44,6 +47,7 @@ import {
 import {
   continueRootViewUse,
   mountRootView,
+  readMountedRootViewEditors,
   readNestedRootView,
   readRootContentTarget,
   readRootTarget,
@@ -55,11 +59,7 @@ import {
 } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
 import type { DOMApi } from '../../dom';
-import {
-  createDOMEditorCapability,
-  DOMEditor,
-  EDITOR_TO_ROOT_VIEW_EDITORS,
-} from '../../dom/internal';
+import { createDOMEditorCapability, DOMEditor } from '../../dom/internal';
 import {
   carryRootEditors,
   createEditorViewRuntime,
@@ -750,47 +750,61 @@ export function EditorRuntimeProvider({
       instance: ViewInstanceInfo | null
     ) => {
       const presentation = getViewPresentation(editor);
-      const rootViewEditors =
-        EDITOR_TO_ROOT_VIEW_EDITORS.get(runtime) ?? new Set();
-
-      rootViewEditors.add(editor);
-      EDITOR_TO_ROOT_VIEW_EDITORS.set(runtime, rootViewEditors);
       const unmountRootView = mountRootView(
         runtime,
         presentation,
         root,
         editor
       );
-      const unmountArrivalView = slotArrivalHost.onViewMounted(
-        editor,
-        root,
-        instance
-      );
+      let unmountArrivalView: () => void;
+      try {
+        unmountArrivalView = slotArrivalHost.onViewMounted(
+          editor,
+          root,
+          instance
+        );
+      } catch (error) {
+        unmountRootView();
+        throw error;
+      }
 
       return () => {
-        unmountArrivalView();
-        unmountRootView();
-        releaseEditorViewLifetime(editor);
-        rootViewEditors.delete(editor);
-        const owner = getRegisteredViewEditorContentRootOwner(editor);
-        const ownerViewEditors =
-          contentRootOwnerViewEditorsRef.current.get(presentation);
+        const clearOwnerMaps = () => {
+          const owner = getRegisteredViewEditorContentRootOwner(editor);
+          const ownerViewEditors =
+            contentRootOwnerViewEditorsRef.current.get(presentation);
 
-        deleteViewEditorContentRootOwner(editor);
-        if (owner && ownerViewEditors) {
-          unregisterContentRootOwnerViewEditor(ownerViewEditors, owner, editor);
-        }
+          deleteViewEditorContentRootOwner(editor);
+          if (owner && ownerViewEditors) {
+            unregisterContentRootOwnerViewEditor(
+              ownerViewEditors,
+              owner,
+              editor
+            );
+          }
 
-        if (rootViewEditors.size === 0) {
-          EDITOR_TO_ROOT_VIEW_EDITORS.delete(runtime);
-        }
-        const presentationStillMounted = [...rootViewEditors].some(
-          (viewEditor) => getViewPresentation(viewEditor) === presentation
+          const presentationStillMounted = readMountedRootViewEditors(
+            runtime
+          ).some(
+            (viewEditor) => getViewPresentation(viewEditor) === presentation
+          );
+
+          if (!presentationStillMounted) {
+            contentRootOwnerViewEditorsRef.current.delete(presentation);
+          }
+        };
+
+        runCleanupsLifo(
+          [
+            clearOwnerMaps,
+            () => {
+              releaseEditorViewLifetime(editor);
+            },
+            unmountRootView,
+            unmountArrivalView,
+          ],
+          'registerViewEditor'
         );
-
-        if (!presentationStillMounted) {
-          contentRootOwnerViewEditorsRef.current.delete(presentation);
-        }
       };
     },
     [runtime, slotArrivalHost]

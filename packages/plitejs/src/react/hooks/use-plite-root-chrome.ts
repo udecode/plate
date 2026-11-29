@@ -7,10 +7,12 @@ import {
 
 import type { NamedRootKey, RootKey } from '../..';
 import { resolveDOMTargetView } from '../../dom/internal';
-import { mouseEventTargetToElement } from '../editable/content-root-owner-target';
 import { markCopyChainUsed } from '../editable/interaction-owner';
 import { useRootInteractionController } from '../editable/root-interaction-controller';
-import { resolveRootInteractionTarget } from '../editable/root-interaction-resolver';
+import {
+  eventTargetToElement,
+  resolveRootInteractionTarget,
+} from '../editable/root-interaction-resolver';
 import { MAIN_ROOT_KEY } from '../root-key';
 import {
   useRequiredPliteRuntimeContext,
@@ -99,7 +101,7 @@ const followSurroundedCopy = (
   event: MouseEvent<HTMLElement>
 ) => {
   const chrome = event.currentTarget;
-  const target = mouseEventTargetToElement(event.target);
+  const target = eventTargetToElement(event.target);
   const { kind } = resolveRootInteractionTarget({
     control,
     currentTarget: chrome,

@@ -80,7 +80,9 @@ export type RootInteractionMouseUpAction =
 
 export type RootInteractionSelectionMode = 'end' | 'restore';
 
-const eventTargetToElement = (target: EventTarget | null): Element | null => {
+export const eventTargetToElement = (
+  target: EventTarget | null
+): Element | null => {
   if (isDOMElement(target)) {
     return target;
   }

@@ -763,16 +763,18 @@ export const clearEditableDOMSelection = (
 };
 
 export const resolveInnermostElementAtPoint = (
-  document: Document,
+  root: Document | ShadowRoot,
   x: number,
   y: number
 ) => {
-  let element = document.elementFromPoint(x, y);
+  if (typeof root.elementFromPoint !== 'function') return null;
+
+  let element = root.elementFromPoint(x, y);
 
   for (
-    let inner = element && shadowRootOf(element)?.elementFromPoint(x, y);
+    let inner = element && shadowRootOf(element)?.elementFromPoint?.(x, y);
     inner && inner !== element;
-    inner = shadowRootOf(element)?.elementFromPoint(x, y)
+    inner = shadowRootOf(element)?.elementFromPoint?.(x, y)
   ) {
     element = inner;
   }

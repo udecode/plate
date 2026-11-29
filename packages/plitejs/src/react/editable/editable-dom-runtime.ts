@@ -106,11 +106,11 @@ import {
 } from './android-composition';
 import { isElementDrawn } from './caret-engine';
 import { CompositionLease } from './composition-lease';
+import { getContentRootOwnerFromTarget } from './content-root-owner-target';
 import {
-  getContentRootOwnerFromTarget,
-  isSameOwner,
-} from './content-root-owner-target';
-import { isRangeAcrossContentRootOwners } from './content-root-owners';
+  isRangeAcrossContentRootOwners,
+  isSameContentRootOwner,
+} from './content-root-owners';
 import type { DOMRepairQueue } from './dom-repair-queue';
 import { ExternalTextRuntime } from './external-text-runtime';
 import {
@@ -199,7 +199,7 @@ const doesUndoRangeReachView = (
         current;
         current = current.parent
       ) {
-        if (isSameOwner(current, owner)) return true;
+        if (isSameContentRootOwner(current, owner)) return true;
       }
 
       return false;

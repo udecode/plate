@@ -1,20 +1,39 @@
 import type { Path, RootKey } from '../..';
-import { isDOMElement, isDOMText } from '../../dom';
-import { isDOMHTMLElement } from '../../dom/utils/dom';
+import { isDOMElement } from '../../dom';
+import {
+  closestShadowAware,
+  getFlatTreeParentElement,
+  isDOMHTMLElement,
+} from '../../dom/utils/dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { MAIN_ROOT_KEY } from '../root-key';
 import type { PliteViewBoundaryOwner } from './content-root-navigation';
-import { isSameContentRootOwner } from './content-root-owners';
+import { eventTargetToElement } from './root-interaction-resolver';
 
-export const mouseEventTargetToElement = (
-  target: EventTarget | null
-): Element | null => {
-  if (isDOMElement(target)) {
-    return target;
-  }
+const findEditableRootInSubtree = (root: Element): Element | null => {
+  const stack: Array<Element | ShadowRoot> = [root];
 
-  if (isDOMText(target)) {
-    return target.parentElement;
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (!current) continue;
+    if (
+      current !== root &&
+      isDOMElement(current) &&
+      current.matches('[data-editor="true"]')
+    ) {
+      return current;
+    }
+
+    const { children } = current;
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index];
+      if (child) stack.push(child);
+    }
+
+    if (isDOMElement(current) && current.shadowRoot) {
+      stack.push(current.shadowRoot);
+    }
   }
 
   return null;
@@ -23,8 +42,8 @@ export const mouseEventTargetToElement = (
 export const getEditableRootFromTarget = (
   target: EventTarget | null
 ): RootKey => {
-  const element = mouseEventTargetToElement(target);
-  const editableRoot = element?.closest('[data-editor="true"]');
+  const element = eventTargetToElement(target);
+  const editableRoot = closestShadowAware(element, '[data-editor="true"]');
 
   return editableRoot?.getAttribute('data-editor-root') ?? MAIN_ROOT_KEY;
 };
@@ -55,10 +74,15 @@ const readSlotOwnerHop = (
   const slotOwnerRoot = htmlSlotElement
     ? htmlSlotElement.getAttribute('data-editor-content-root-owner-root')
     : null;
-  const ownerElement = slotElement.parentElement?.closest(
+  const parentElement = getFlatTreeParentElement(slotElement);
+  const ownerElement = closestShadowAware(
+    parentElement,
     '[data-editor-node="element"][data-editor-path]'
   );
-  const ownerEditorElement = ownerElement?.closest('[data-editor="true"]');
+  const ownerEditorElement = closestShadowAware(
+    ownerElement,
+    '[data-editor="true"]'
+  );
   const ownerPath =
     slotOwnerPath ??
     (isDOMHTMLElement(ownerElement)
@@ -79,7 +103,7 @@ const readSlotOwnerHop = (
       ownerPath,
       ownerRoot,
     },
-    nextSearchStart: slotElement.parentElement,
+    nextSearchStart: parentElement,
   };
 };
 
@@ -96,11 +120,12 @@ export const getContentRootOwnerFromTarget = ({
 
   const hops: PliteViewBoundaryOwner[] = [];
   const seenSlots = new Set<Element>();
-  let currentElement = mouseEventTargetToElement(target);
+  let currentElement = eventTargetToElement(target);
   let expectedChildRoot: RootKey = childRoot;
 
   while (currentElement) {
-    const slotElement = currentElement.closest(
+    const slotElement = closestShadowAware(
+      currentElement,
       '[data-editor-content-root-slot]'
     );
 
@@ -111,9 +136,9 @@ export const getContentRootOwnerFromTarget = ({
 
     if (hops.length > 0) {
       const slotChildRoot =
-        slotElement
-          .querySelector('[data-editor="true"]')
-          ?.getAttribute('data-editor-root') ?? MAIN_ROOT_KEY;
+        findEditableRootInSubtree(slotElement)?.getAttribute(
+          'data-editor-root'
+        ) ?? MAIN_ROOT_KEY;
 
       if (slotChildRoot !== expectedChildRoot) {
         break;
@@ -144,8 +169,3 @@ export const getContentRootOwnerFromTarget = ({
 
   return chained;
 };
-
-export const isSameOwner = (
-  left: PliteViewBoundaryOwner | null | undefined,
-  right: PliteViewBoundaryOwner | null | undefined
-) => isSameContentRootOwner(left, right);

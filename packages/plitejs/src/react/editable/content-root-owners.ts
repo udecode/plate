@@ -297,11 +297,6 @@ export const isKnownContentRootOwner = (
   return true;
 };
 
-const getSingleHopOwnerKey = (owner: PliteViewBoundaryOwner) =>
-  `${owner.ownerRoot}\u0000${owner.ownerPath.join('.')}\u0000${
-    owner.childRoot
-  }`;
-
 export const isSameContentRootOwner = (
   left: PliteViewBoundaryOwner | null | undefined,
   right: PliteViewBoundaryOwner | null | undefined
@@ -473,7 +468,7 @@ const walkContentRootView = <V extends Value>(
         const childOwner = getTopLevelOwner(owners, root, path);
 
         if (childOwner) {
-          const edgeKey = getSingleHopOwnerKey(childOwner);
+          const edgeKey = getPliteViewBoundaryOwnerKey(childOwner);
 
           if (!ownerStack.has(edgeKey)) {
             const chainedOwner: PliteViewBoundaryOwner = owner
