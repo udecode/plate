@@ -29,6 +29,7 @@ import {
   readDocumentRecord,
 } from './core/document-shape';
 import {
+  assertNoDocumentViewRead,
   isDocumentView,
   registerDocumentView,
   withDocumentViewRead,
@@ -568,6 +569,8 @@ const withRootRead = <T>(
   viewState: ViewState,
   fn: () => T
 ): T => {
+  if (!viewState.document) assertNoDocumentViewRead(editor);
+
   const read = () =>
     withEditorRootChildren(editor, viewState.root, () =>
       withEditorViewSelectionRead(editor, viewState.root, fn)
@@ -1949,8 +1952,10 @@ const createViewRuntime = <V extends Value>(
     previous: 'root-read',
     projectRange: 'root-read',
     range: 'root-read',
-    read: valuePolicy((fn) =>
-      withDocumentViewRead(getViewEditor() ?? editor, () =>
+    read: valuePolicy((fn) => {
+      if (!viewState.document) assertNoDocumentViewRead(editor);
+
+      return withDocumentViewRead(getViewEditor() ?? editor, () =>
         baseRuntime.read((state) =>
           withActiveReadViewScope(
             editor,
@@ -1958,8 +1963,8 @@ const createViewRuntime = <V extends Value>(
             () => fn(projectState(state))
           )
         )
-      )
-    ),
+      );
+    }),
     registerSurface: valuePolicy((readOnly) => {
       const kind = readOnly ? 'readOnly' : 'writable';
 
@@ -1983,6 +1988,13 @@ const createViewRuntime = <V extends Value>(
       })
     ),
     schema: 'passthrough',
+    getViewState: valuePolicy((key) =>
+      key === 'composing'
+        ? (viewFocus(viewState)?.composing ?? false)
+        : key === 'focused'
+          ? (viewFocus(viewState)?.focused ?? false)
+          : isViewReadOnly(viewState)
+    ),
     setViewState: valuePolicy((key, value) => {
       if (viewState.document) return false;
       if (key === 'readOnly') {
@@ -2413,7 +2425,9 @@ export const createEditorViewRuntime = <
   const anchorApi = createEditorAnchorApi(() => getDefined(viewEditor));
   const runViewAnchor = <T>(fn: () => T): T =>
     withDocumentViewRead(getDefined(viewEditor), () =>
-      withRootRead(runtimeEditor, viewState, fn)
+      withEditorUpdateRoot(runtimeEditor, viewState.root, () =>
+        withRootRead(runtimeEditor, viewState, fn)
+      )
     );
   const createViewAnchor: EditorAnchorApi = Object.assign(
     ((value, anchorOptions) =>
@@ -2488,7 +2502,7 @@ export const createEditorViewRuntime = <
   );
   inheritPluginRegistry(viewEditor, sourceEditor);
   if (document) {
-    registerDocumentView(viewEditor);
+    registerDocumentView(viewEditor, document);
     registerModeReadOnlyRuntime(viewRuntime, 'document');
   } else if (confine) {
     if (!presentation || !isProposeOnlyPresentation(presentation)) {

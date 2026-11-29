@@ -102,16 +102,24 @@ export const toolForInkKind = (
   return { brush: prefs[kind], type: 'draw' };
 };
 
+const brushOwnerKey = (editor: Editor): Editor => {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+};
+
 /** The brush preferences of the editor `editor` belongs to. */
 export const getInkBrushPrefs = (editor: Editor): InkBrushPrefs =>
-  brushEntry(getEditorRuntimeOwner(editor)).prefs;
+  brushEntry(brushOwnerKey(editor)).prefs;
 
 /** Replace the editor's brush preferences with what `update` returns. */
 export const updateInkBrushPrefs = (
   editor: Editor,
   update: (prefs: InkBrushPrefs) => InkBrushPrefs
 ) => {
-  const entry = brushEntry(getEditorRuntimeOwner(editor));
+  const entry = brushEntry(brushOwnerKey(editor));
   const next = update(entry.prefs);
 
   if (samePrefs(next, entry.prefs)) return;
@@ -145,7 +153,7 @@ const rememberTool = (editor: Editor, tool: InkTool) => {
  */
 export function useInkBrushPrefs(): InkBrushPrefs {
   const editor = useEditor();
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = brushOwnerKey(editor);
   const subscribe = React.useCallback(
     (listener: () => void) => {
       const entry = brushEntry(owner);

@@ -5,6 +5,7 @@ import type { ChatTransport, DataUIPart, UIMessage } from 'ai';
 import * as React from 'react';
 
 import { getEditorRuntimeOwner } from '../../core';
+import { isDocumentView } from '../../facade';
 import { type Editor, useEditor, useEditorSelector } from '../../react/core';
 import { AIChatPlugin, getAIChatCommandEditor } from './AIChatPlugin';
 
@@ -369,7 +370,9 @@ export function useAIChat({
   ) => void;
 }) {
   const mountedEditor = useEditor();
-  const editor = getEditorRuntimeOwner(mountedEditor);
+  const editor = isDocumentView(mountedEditor)
+    ? null
+    : getEditorRuntimeOwner(mountedEditor);
 
   const readOnly = useEditorSelector(
     mountedEditor,
@@ -386,6 +389,7 @@ export function useAIChat({
     const element = editableRef.current;
     const previous = attachment.current;
     if (
+      editor &&
       previous?.element === element &&
       previous.session === sessions.get(editor) &&
       previous.session.transport === transport
@@ -395,7 +399,7 @@ export function useAIChat({
     }
     previous?.detach();
     attachment.current = null;
-    if (!element) return;
+    if (!editor || !element) return;
     let session = sessions.get(editor);
     if (session && session.transport !== transport) {
       session.dispose();
@@ -421,6 +425,6 @@ export function useAIChat({
     []
   );
   React.useEffect(() => {
-    sessions.get(editor)?.refresh();
+    if (editor) sessions.get(editor)?.refresh();
   }, [editor, readOnly]);
 }

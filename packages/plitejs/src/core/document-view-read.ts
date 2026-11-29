@@ -7,6 +7,7 @@ import {
 
 const DOCUMENT_VIEWS = new WeakSet<EditorRuntimeCarrier>();
 const DOCUMENT_VIEW_RUNTIMES = new WeakSet<object>();
+const DOCUMENT_VIEW_DOCUMENTS = new WeakMap<object, object>();
 
 /** Whether a view renders its own document. @internal */
 export const isDocumentView = (view: object) => {
@@ -19,11 +20,30 @@ export const isDocumentView = (view: object) => {
   );
 };
 
+/** The document object bound to a document view, if registered. @internal */
+export const getDocumentViewDocument = (view: object): object | undefined => {
+  const carrier = view as EditorRuntimeCarrier;
+
+  return (
+    DOCUMENT_VIEW_DOCUMENTS.get(carrier) ??
+    (hasEditorRuntime(carrier)
+      ? DOCUMENT_VIEW_DOCUMENTS.get(getEditorRuntime(carrier))
+      : undefined)
+  );
+};
+
 /** Mark a view bound to its own document. @internal */
-export const registerDocumentView = (view: EditorRuntimeCarrier) => {
+export const registerDocumentView = (
+  view: EditorRuntimeCarrier,
+  document?: object
+) => {
   DOCUMENT_VIEWS.add(view);
+  if (document) DOCUMENT_VIEW_DOCUMENTS.set(view, document);
   if (hasEditorRuntime(view)) {
-    DOCUMENT_VIEW_RUNTIMES.add(getEditorRuntime(view));
+    const runtime = getEditorRuntime(view);
+
+    DOCUMENT_VIEW_RUNTIMES.add(runtime);
+    if (document) DOCUMENT_VIEW_DOCUMENTS.set(runtime, document);
   }
 };
 

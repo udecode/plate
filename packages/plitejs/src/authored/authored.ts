@@ -2646,11 +2646,19 @@ export const createAuthoredPlugin = (
         },
         requestView,
         setView: (view, value) => {
+          const normalized = normalizeAuthoredView(value);
+
+          if (
+            isProposeOnlyPresentation(getViewPresentation(view)) &&
+            (isDocumentView(view) || normalized.intent !== 'propose')
+          ) {
+            throw new Error(
+              'Cannot change authored mode on a propose-only view.'
+            );
+          }
+
           assertWritablePresentationMode(getEditorRuntime(view), 'authored');
-          state.views.set(
-            getViewPresentation(view),
-            normalizeAuthoredView(value)
-          );
+          state.views.set(getViewPresentation(view), normalized);
         },
         sync: AUTHORED_SYNC_CAPABILITY,
         toStored: (view, root, target) => {

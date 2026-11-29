@@ -1,7 +1,6 @@
 import type { Path, RootKey } from '../..';
 import { isDOMElement } from '../../dom';
 import {
-  closestShadowAware,
   getFlatTreeParentElement,
   isDOMHTMLElement,
 } from '../../dom/utils/dom';
@@ -10,19 +9,54 @@ import { MAIN_ROOT_KEY } from '../root-key';
 import type { PliteViewBoundaryOwner } from './content-root-navigation';
 import { eventTargetToElement } from './root-interaction-resolver';
 
-const findEditableRootInSubtree = (root: Element): Element | null => {
+const closestFlatTree = (
+  element: Element | null | undefined,
+  selector: string
+): Element | null => {
+  let current: Element | null = element ?? null;
+
+  while (current) {
+    if (current.matches?.(selector)) return current;
+    current = getFlatTreeParentElement(current);
+  }
+
+  return null;
+};
+
+export const findElementInFlatSubtree = (
+  root: Element,
+  selector: string
+): Element | null => {
   const stack: Array<Element | ShadowRoot> = [root];
+  const seen = new Set<Element | ShadowRoot>();
 
   while (stack.length > 0) {
     const current = stack.pop();
 
-    if (!current) continue;
+    if (!current || seen.has(current)) continue;
+    seen.add(current);
+
     if (
       current !== root &&
       isDOMElement(current) &&
-      current.matches('[data-editor="true"]')
+      current.matches(selector)
     ) {
       return current;
+    }
+
+    if (
+      isDOMElement(current) &&
+      current.tagName === 'SLOT' &&
+      typeof (current as HTMLSlotElement).assignedElements === 'function'
+    ) {
+      const assigned = (current as HTMLSlotElement).assignedElements({
+        flatten: true,
+      });
+
+      for (let index = assigned.length - 1; index >= 0; index -= 1) {
+        const element = assigned[index];
+        if (element) stack.push(element);
+      }
     }
 
     const { children } = current;
@@ -43,7 +77,7 @@ export const getEditableRootFromTarget = (
   target: EventTarget | null
 ): RootKey => {
   const element = eventTargetToElement(target);
-  const editableRoot = closestShadowAware(element, '[data-editor="true"]');
+  const editableRoot = closestFlatTree(element, '[data-editor="true"]');
 
   return editableRoot?.getAttribute('data-editor-root') ?? MAIN_ROOT_KEY;
 };
@@ -75,11 +109,11 @@ const readSlotOwnerHop = (
     ? htmlSlotElement.getAttribute('data-editor-content-root-owner-root')
     : null;
   const parentElement = getFlatTreeParentElement(slotElement);
-  const ownerElement = closestShadowAware(
+  const ownerElement = closestFlatTree(
     parentElement,
     '[data-editor-node="element"][data-editor-path]'
   );
-  const ownerEditorElement = closestShadowAware(
+  const ownerEditorElement = closestFlatTree(
     ownerElement,
     '[data-editor="true"]'
   );
@@ -124,7 +158,7 @@ export const getContentRootOwnerFromTarget = ({
   let expectedChildRoot: RootKey = childRoot;
 
   while (currentElement) {
-    const slotElement = closestShadowAware(
+    const slotElement = closestFlatTree(
       currentElement,
       '[data-editor-content-root-slot]'
     );
@@ -136,9 +170,10 @@ export const getContentRootOwnerFromTarget = ({
 
     if (hops.length > 0) {
       const slotChildRoot =
-        findEditableRootInSubtree(slotElement)?.getAttribute(
-          'data-editor-root'
-        ) ?? MAIN_ROOT_KEY;
+        findElementInFlatSubtree(
+          slotElement,
+          '[data-editor="true"]'
+        )?.getAttribute('data-editor-root') ?? MAIN_ROOT_KEY;
 
       if (slotChildRoot !== expectedChildRoot) {
         break;

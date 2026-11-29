@@ -28,6 +28,7 @@ import {
 } from '../../core/public-root';
 import {
   getActiveEditorTransaction,
+  getEditorViewState,
   getNodeTargetRoot,
   resolveEditorNodeKeyForNode,
   setEditorFocused,
@@ -2068,18 +2069,23 @@ const DOMEditorImpl: DOMEditorInterface = {
     },
   },
 
-  isComposing: (editor) => editor.read.view.isComposing(),
+  isComposing: (editor) => getEditorViewState(editor, 'composing'),
 
-  isFocused: (editor) => editor.read.view.isFocused(),
+  isFocused: (editor) => getEditorViewState(editor, 'focused'),
 
-  isReadOnly: (editor) => editor.read.view.isReadOnly(),
+  isReadOnly: (editor) => getEditorViewState(editor, 'readOnly'),
 
   isTargetInsideNonReadonlyVoid: (editor, target) =>
-    !editor.read.view.isReadOnly() &&
+    !getEditorViewState(editor, 'readOnly') &&
     !(
       isDOMNode(target) &&
       closestShadowAware(
-        isDOMElement(target) ? target : target.parentElement,
+        isDOMElement(target)
+          ? target
+          : (target.parentElement ??
+              (target.parentNode && 'host' in target.parentNode
+                ? (target.parentNode as ShadowRoot).host
+                : null)),
         '[data-editor="true"]'
       )?.getAttribute('contenteditable') === 'false'
     ) &&
@@ -3493,8 +3499,11 @@ export const DOMEditor: DOMEditorInterface = {
   },
   isComposing: (editor) => DOMEditorImpl.isComposing(reachView(editor)),
   isFocused: (editor) => DOMEditorImpl.isFocused(reachView(editor)),
-  isReadOnly: (editor) => DOMEditorImpl.isReadOnly(reachView(editor)),
+  isReadOnly: (editor) =>
+    DOMEditorImpl.isReadOnly(editor) ||
+    DOMEditorImpl.isReadOnly(reachView(editor)),
   isTargetInsideNonReadonlyVoid: (editor, target) =>
+    !DOMEditorImpl.isReadOnly(editor) &&
     DOMEditorImpl.isTargetInsideNonReadonlyVoid(
       reachTarget(editor, target),
       target

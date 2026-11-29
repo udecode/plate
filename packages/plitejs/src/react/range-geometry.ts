@@ -1,13 +1,10 @@
 import { useSyncExternalStore, type RefObject } from 'react';
 
+import { RangeApi, type Editor, type Range, type Value } from '..';
 import {
   getEditorRuntimeOwner,
-  RangeApi,
-  type Editor,
-  type Range,
-  type Value,
-} from '..';
-import { getEditorRuntimeRoot } from '../core/editor-runtime';
+  getEditorRuntimeRoot,
+} from '../core/editor-runtime';
 import { subscribeEditorViewState } from '../core/public-state';
 import { readMountedRootViewEditors } from '../core/root-target';
 import {

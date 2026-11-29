@@ -88,6 +88,7 @@ import {
   findContentRootOwners,
 } from './content-root-navigation';
 import {
+  findElementInFlatSubtree,
   getContentRootOwnerFromTarget,
   getEditableRootFromTarget,
 } from './content-root-owner-target';
@@ -237,6 +238,7 @@ type RootInteractionDragEndpoint = {
 
 type PendingProjectedDrag = {
   browserOwned: boolean;
+  cancel: () => void;
   clientX: number;
   clientY: number;
   editableElement: HTMLElement | null;
@@ -336,7 +338,7 @@ const finishPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
 
 const cancelPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
   projectedDrag.releaseCleanup();
-  setNativeSelectionDragActive(projectedDrag.runtime, false);
+  projectedDrag.cancel();
   if (pendingProjectedDrag === projectedDrag) {
     pendingProjectedDrag = null;
   }
@@ -621,9 +623,9 @@ const resolveContentRootOwnerChromeEdge = ({
       ','
     )}"]`
   );
-  const slotElement = ownerElement?.querySelector<HTMLElement>(
-    '[data-editor-content-root-slot]'
-  );
+  const slotElement = ownerElement
+    ? findElementInFlatSubtree(ownerElement, '[data-editor-content-root-slot]')
+    : null;
 
   if (!slotElement) {
     return 'start';
@@ -647,8 +649,9 @@ const resolveContentRootOwnerChromeEndpoint = ({
   point: Point;
   root: RootKey;
 }): RootInteractionDragEndpoint | null => {
+  const composedTarget = getComposedMouseEventTarget(event);
   const owner =
-    findOwnerAtChromeTarget(owners, root, event.target) ??
+    findOwnerAtChromeTarget(owners, root, composedTarget) ??
     findOwnerContainingPoint(owners, root, point);
 
   if (!owner) {
@@ -665,7 +668,7 @@ const resolveContentRootOwnerChromeEndpoint = ({
 
   return childPoint
     ? {
-        isDOMCoverageBoundary: isDOMCoverageBoundaryTarget(event.target),
+        isDOMCoverageBoundary: isDOMCoverageBoundaryTarget(composedTarget),
         owner,
         point: toRootedPoint(childPoint, owner.childRoot),
         root: owner.childRoot,
@@ -778,10 +781,10 @@ const resolveExistingSelectionProjectedDragEndpoint = ({
   }
 
   return {
-    isDOMCoverageBoundary: isDOMCoverageBoundaryTarget(event.target),
+    isDOMCoverageBoundary: isDOMCoverageBoundaryTarget(composedTarget),
     owner: getContentRootOwnerFromTarget({
       childRoot: targetRoot,
-      target: event.target,
+      target: composedTarget,
     }),
     point: toRootedPoint(RangeApi.start(selection), targetRoot),
     root: targetRoot,
@@ -2264,6 +2267,17 @@ export const useRootInteractionController = ({
             clientX: event.clientX,
             clientY: event.clientY,
             browserOwned: nativeSelectionOwnsInteraction,
+            cancel: () => {
+              setNativeSelectionDragActive(rootRuntime, false);
+              if (
+                !nextProjectedDrag.browserOwned &&
+                (!nativeShiftPress ||
+                  nextProjectedDrag.wroteViewSelection ||
+                  nextProjectedDrag.ownsSettledSelection)
+              ) {
+                selectionBridge?.finishProjectedDrag();
+              }
+            },
             editableElement: resolveInteractionEditable(
               event,
               projectedDragEditor

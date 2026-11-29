@@ -348,7 +348,7 @@ import {
   readPersistedEnvelope,
   rejectEditorRecord,
 } from './document-shape';
-import { assertNoDocumentViewRead } from './document-view-read';
+import { assertNoDocumentViewRead, isDocumentView } from './document-view-read';
 import {
   type DraftSpan,
   type DraftTrack,
@@ -14052,6 +14052,20 @@ const selectionPositionEquals = (left: Selection, right: Selection) => {
   );
 };
 
+export const getEditorViewState = (
+  editor: AnyPluginEditor,
+  key: 'composing' | 'focused' | 'readOnly'
+): boolean => {
+  const { getViewState } = getEditorRuntime(editor);
+
+  if (getViewState) return getViewState(key);
+
+  if (key === 'composing') return EDITOR_COMPOSING.get(editor) ?? false;
+  if (key === 'focused') return EDITOR_FOCUSED.get(editor) ?? false;
+
+  return EDITOR_READ_ONLY.get(editor) ?? false;
+};
+
 const writeEditorViewStateFlag = (
   editor: AnyPluginEditor,
   key: 'composing' | 'focused' | 'readOnly',
@@ -14131,6 +14145,8 @@ export const setEditorCompositionPending = (
   input: object,
   pending: boolean
 ) => {
+  if (isDocumentView(editor)) return;
+
   const runtime = getEditorRuntime(editor);
   const inputs = EDITOR_COMPOSITION_PENDING.get(runtime) ?? new Set();
   const was = inputs.size > 0;

@@ -255,7 +255,14 @@ export function DigitizeAllToolbarButton() {
   const hasLiveMarks = useEditorSelector(
     (current) => liveShownInkMarkIds(current).length > 0
   );
-  const locked = useDigitizeLocked(getEditorRuntimeOwner(editor));
+  const ownerKey = React.useMemo(() => {
+    try {
+      return getEditorRuntimeOwner(editor);
+    } catch {
+      return editor;
+    }
+  }, [editor]);
+  const locked = useDigitizeLocked(ownerKey);
 
   return (
     <ToolbarButton
@@ -266,8 +273,7 @@ export function DigitizeAllToolbarButton() {
         const trigger =
           (editable && digitizeAllByEditable.get(editable)) ??
           digitizeAllByView.get(editor) ??
-          digitizeAllByOwner.get(getEditorRuntimeOwner(editor))?.values().next()
-            .value;
+          digitizeAllByOwner.get(ownerKey)?.values().next().value;
 
         trigger?.();
       }}
@@ -444,7 +450,13 @@ function SwatchRow({
 export function InkDock() {
   const editor = useEditor();
   const editableRef = useEditableRef();
-  const owner = getEditorRuntimeOwner(editor);
+  const owner = React.useMemo(() => {
+    try {
+      return getEditorRuntimeOwner(editor);
+    } catch {
+      return editor;
+    }
+  }, [editor]);
   const prefs = useInkBrushPrefs();
   const tool = useViewStore(InkPlugin, (state) => state.tool);
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);

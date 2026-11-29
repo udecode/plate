@@ -87,7 +87,12 @@ const readCommentTarget = (
 const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
   if (target.status !== 'attached') return undefined;
   if (target.type === 'change') return target.range;
-  const owner = getEditorRuntimeOwner(editor);
+  let owner: Editor;
+  try {
+    owner = getEditorRuntimeOwner(editor);
+  } catch {
+    return target.range;
+  }
   const authored = owner.plugin(AuthoredPlugin);
   const storedView =
     authored.installed && authored.read.view().preview !== undefined
@@ -173,7 +178,12 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
           setOpen(true);
           return;
         }
-        const model = getEditorRuntimeOwner(editor);
+        let model: Editor;
+        try {
+          model = getEditorRuntimeOwner(editor);
+        } catch {
+          return;
+        }
         model.update.selection.set(range);
         setRevealing(true);
       });

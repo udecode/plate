@@ -2283,7 +2283,28 @@ const runPass4 = (
     if (edit) edits.push(edit);
   };
 
+  const editorViewVarNames = new Set<string>();
+  const isCreateEditorViewCall = (
+    expr: AstNode | null | undefined,
+    walk: WalkContext
+  ) => {
+    if (!expr || expr.type !== 'CallExpression') return false;
+    const callee = expr.callee as AstNode;
+    if (callee.type !== 'Identifier') return false;
+    const binding = resolveBinding(String(callee.name), walk);
+    return binding?.importedName === 'createEditorView';
+  };
+
   walkAst(ast, (node, walk) => {
+    if (
+      node.type === 'VariableDeclarator' &&
+      isAstNode(node.id) &&
+      node.id.type === 'Identifier' &&
+      isCreateEditorViewCall(node.init as AstNode | null | undefined, walk)
+    ) {
+      editorViewVarNames.add(String(node.id.name));
+    }
+
     if (
       node.type === 'JSXOpeningElement' &&
       (node.name as AstNode).type === 'JSXIdentifier'
@@ -2545,6 +2566,30 @@ const runPass4 = (
           'dynamic-plugin-slot',
           'Verify definePluginSlot usage against Plate plugin configuration/extensions.'
         );
+      }
+      if (
+        callee.type === 'MemberExpression' &&
+        !callee.computed &&
+        (callee.property as AstNode).type === 'Identifier' &&
+        ((callee.property as AstNode).name === 'focus' ||
+          (callee.property as AstNode).name === 'blur')
+      ) {
+        const obj = callee.object as AstNode;
+        const isTrackedView =
+          (obj.type === 'Identifier' &&
+            editorViewVarNames.has(String(obj.name))) ||
+          isCreateEditorViewCall(obj, walk);
+
+        if (isTrackedView) {
+          const methodName = String((callee.property as AstNode).name);
+          scheduleTodo(
+            node,
+            walk.ancestors,
+            'manual',
+            'removed-editor-view-focus',
+            `EditorView.${methodName}() was removed; use view.api.dom.${methodName}() for DOM focus or setEditorFocused(view, ${methodName === 'focus' ? 'true' : 'false'}) from plitejs/testing in headless tests.`
+          );
+        }
       }
       if (
         callee.type === 'MemberExpression' &&

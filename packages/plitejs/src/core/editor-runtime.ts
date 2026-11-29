@@ -208,6 +208,7 @@ export type InternalEditorRuntime<V extends Value = Value> =
     InternalEditorReadRuntime &
     InternalEditorSnapshotRuntime<V> &
     InternalEditorTransactionRuntime<V> & {
+      getViewState?: (key: 'composing' | 'focused' | 'readOnly') => boolean;
       setViewState?: (
         key: 'composing' | 'focused' | 'readOnly',
         value: boolean

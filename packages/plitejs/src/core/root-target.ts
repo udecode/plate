@@ -520,7 +520,6 @@ export const mountRootView = (
     if (unmounted) return;
     unmounted = true;
 
-    stopReadOnly();
     const remaining = (mountedViews.get(view) ?? 1) - 1;
     if (remaining > 0) {
       mountedViews.set(view, remaining);
@@ -533,25 +532,32 @@ export const mountRootView = (
         MOUNTED_VIEWS_BY_OWNER.delete(owner);
       }
     }
-    entry.views.delete(view);
-    entry.usedLatestFirst = entry.usedLatestFirst.filter(
-      (used) => used !== view
-    );
-    entry.contentUsedLatestFirst = entry.contentUsedLatestFirst.filter(
-      (used) => used !== view
-    );
-    if (VIEW_ENTRIES.get(runtime) === entry) VIEW_ENTRIES.delete(runtime);
 
-    const notice = NOTICES.get(presentation);
-    if (notice?.latestUsed === view) {
-      refreshPresentationLatestContent(owner, presentation);
+    try {
+      stopReadOnly();
+    } finally {
+      if (remaining === 0) {
+        entry.views.delete(view);
+        entry.usedLatestFirst = entry.usedLatestFirst.filter(
+          (used) => used !== view
+        );
+        entry.contentUsedLatestFirst = entry.contentUsedLatestFirst.filter(
+          (used) => used !== view
+        );
+        if (VIEW_ENTRIES.get(runtime) === entry) VIEW_ENTRIES.delete(runtime);
+
+        const notice = NOTICES.get(presentation);
+        if (notice?.latestUsed === view) {
+          refreshPresentationLatestContent(owner, presentation);
+        }
+
+        entry.contentStale = true;
+        invalidate(entry);
+        announcePresentation(presentation);
+        dropUnusedEntry(key, entry);
+        tellViewUse(owner);
+      }
     }
-
-    entry.contentStale = true;
-    invalidate(entry);
-    announcePresentation(presentation);
-    dropUnusedEntry(key, entry);
-    tellViewUse(owner);
   };
 };
 

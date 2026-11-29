@@ -35,12 +35,23 @@ type OwnerState = {
 
 const OWNERS = new WeakMap<object, OwnerState>();
 const UNRELEASED_RETIREES = new Set<OwnerState>();
+const IN_PROGRESS_RELEASES = new WeakSet<OwnerState>();
 
 const release = (state: OwnerState) => {
-  UNRELEASED_RETIREES.delete(state);
-  if (state.released) return;
-  releaseEditor(state.editor);
-  state.released = true;
+  if (state.released) {
+    UNRELEASED_RETIREES.delete(state);
+    return;
+  }
+  if (IN_PROGRESS_RELEASES.has(state)) return;
+
+  IN_PROGRESS_RELEASES.add(state);
+  try {
+    releaseEditor(state.editor);
+    state.released = true;
+    UNRELEASED_RETIREES.delete(state);
+  } finally {
+    IN_PROGRESS_RELEASES.delete(state);
+  }
 };
 
 const destroy = (state: OwnerState) => {
@@ -70,10 +81,23 @@ const releaseRetirees = () => {
 
 const start = (state: OwnerState) => {
   if (state.retired) return;
+
+  const errors: unknown[] = [];
+
   try {
     releaseRetirees();
-  } finally {
+  } catch (error) {
+    errors.push(error);
+  }
+  try {
     startEditor(state.editor);
+  } catch (error) {
+    errors.push(error);
+  }
+
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(errors, 'Editor lifecycle transition failed.');
   }
 };
 

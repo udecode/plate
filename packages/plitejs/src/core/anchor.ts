@@ -65,7 +65,11 @@ import { jsonEqual } from './change/json';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { coversContent } from './change/range-content';
 import type { JsonEditorValue, JsonNode } from './change/tokens';
-import { assertNoDocumentViewRead, isDocumentView } from './document-view-read';
+import {
+  assertNoDocumentViewRead,
+  getDocumentViewDocument,
+  isDocumentView,
+} from './document-view-read';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
@@ -114,7 +118,7 @@ const SAVED_RANGES = new WeakMap<
 
 const anchorOwnerOf = (editor: Editor): object =>
   isDocumentView(editor)
-    ? getEditorRuntime(editor)
+    ? (getDocumentViewDocument(editor) ?? getEditorRuntime(editor))
     : getEditorRuntimeOwner(editor);
 const RELEASED_RANGES = new WeakSet<Anchor<Range>>();
 const ANCHOR_RUNTIME_IDS = new WeakMap<object, number>();
@@ -141,7 +145,13 @@ export const restoreAnchor = (
   };
 
   return saved.range
-    ? createAnchor(editor, saved.range, options, runtimeId ?? undefined)
+    ? createAnchor(
+        editor,
+        saved.range,
+        options,
+        runtimeId ?? undefined,
+        saved.root
+      )
     : createBoundAnchor<Range>(editor, saved, undefined, 'range');
 };
 
@@ -150,6 +160,7 @@ const assertAnchorView = (editor: Editor, root: string, view?: Editor) => {
   const viewRoot = getEditorRuntimeRoot(view);
   if (
     getEditorRuntimeOwner(view) !== getEditorRuntimeOwner(editor) ||
+    (isDocumentView(editor) && anchorOwnerOf(view) !== anchorOwnerOf(editor)) ||
     (viewRoot !== root && viewRoot !== 'main')
   ) {
     throw new Error(
@@ -191,6 +202,9 @@ const createBoundAnchor = <TValue extends AnchorValue>(
     kind,
     root: toPublicRoot(saved.root),
     release() {
+      if (!isDocumentView(editor)) {
+        assertNoDocumentViewRead(getEditorRuntimeOwner(editor));
+      }
       const value = this.resolve();
       released = true;
       drop();
@@ -201,6 +215,9 @@ const createBoundAnchor = <TValue extends AnchorValue>(
       return value;
     },
     resolve(view?: Editor) {
+      if (!isDocumentView(editor)) {
+        assertNoDocumentViewRead(getEditorRuntimeOwner(editor));
+      }
       if (released) return null;
       assertAnchorView(editor, saved.root, view);
       const bindingValue = activeBinding;
@@ -571,12 +588,29 @@ const createPointState = (
   };
 };
 
+const cloneAnchorValue = (
+  anchorValue: AnchorValue | null
+): AnchorValue | null => {
+  if (anchorValue == null) return null;
+  if (LocationApi.isPath(anchorValue)) return [...anchorValue];
+  if (PointApi.isPoint(anchorValue)) {
+    return { ...anchorValue, path: [...anchorValue.path] };
+  }
+
+  return {
+    ...anchorValue,
+    anchor: { ...anchorValue.anchor, path: [...anchorValue.anchor.path] },
+    focus: { ...anchorValue.focus, path: [...anchorValue.focus.path] },
+  };
+};
+
 /** Create one root-aware anchor mapped by canonical document changes. */
 export function createAnchor<TValue extends AnchorValue>(
   editor: BaseEditor<any, any>,
   value: TValue,
   options: Omit<AnchorOptions<TValue>, 'root'> & Readonly<{ root?: RootKey }>,
-  runtimeId?: number
+  runtimeId?: number,
+  explicitRoot?: string
 ): Anchor<TValue> {
   const viewEditor = editor as Editor;
   const runtimeEditor = getEditorRuntimeOwner(viewEditor);
@@ -591,13 +625,19 @@ export function createAnchor<TValue extends AnchorValue>(
 
   if (!kind) throw new Error('Anchor value must be a path, point, or range.');
 
-  const pathValue = kind === 'path' ? (value as Path) : null;
-  const pointValue = kind === 'point' ? (value as Point) : null;
-  const rangeValue = kind === 'range' ? (value as Range) : null;
+  const capturedValue = cloneAnchorValue(value) as AnchorValue;
+  const pathValue = kind === 'path' ? (capturedValue as Path) : null;
+  const pointValue = kind === 'point' ? (capturedValue as Point) : null;
+  const rangeValue = kind === 'range' ? (capturedValue as Range) : null;
 
   const firstPoint = pointValue ?? rangeValue?.anchor ?? null;
   const root =
-    firstPoint?.root ?? options.root ?? getEditorUpdateRoot(viewEditor);
+    explicitRoot ??
+    firstPoint?.root ??
+    options.root ??
+    (documentView
+      ? getEditorRuntimeRoot(viewEditor)
+      : getEditorUpdateRoot(viewEditor));
   assertDocumentRootKey(root);
 
   if (rangeValue && pointRoot(rangeValue.focus, root) !== root) {
@@ -612,7 +652,9 @@ export function createAnchor<TValue extends AnchorValue>(
       readValue(runtimeEditor));
   let released = false;
   let current: AnchorValue | null =
-    pathValue?.length === 0 && !hasRoot(sourceValue, root) ? null : value;
+    pathValue?.length === 0 && !hasRoot(sourceValue, root)
+      ? null
+      : capturedValue;
   let pathNodeKey = pathValue
     ? (() => {
         try {
@@ -687,20 +729,6 @@ export function createAnchor<TValue extends AnchorValue>(
     pathBoundaryParentNodeKey: NodeKey | null;
     pathNodeKey: NodeKey | null;
   }> = [];
-
-  const cloneAnchorValue = (anchorValue: AnchorValue | null) => {
-    if (anchorValue == null) return null;
-    if (LocationApi.isPath(anchorValue)) return [...anchorValue];
-    if (PointApi.isPoint(anchorValue)) {
-      return { ...anchorValue, path: [...anchorValue.path] };
-    }
-
-    return {
-      ...anchorValue,
-      anchor: { ...anchorValue.anchor, path: [...anchorValue.anchor.path] },
-      focus: { ...anchorValue.focus, path: [...anchorValue.focus.path] },
-    };
-  };
 
   const recoveryAssociation =
     association === 'backward'
@@ -1717,6 +1745,7 @@ export function createAnchor<TValue extends AnchorValue>(
     deletion: options.deletion,
     kind,
     release() {
+      if (!documentView) assertNoDocumentViewRead(runtimeEditor);
       const resolved = this.resolve();
 
       if (!released) {
@@ -1732,6 +1761,7 @@ export function createAnchor<TValue extends AnchorValue>(
       return resolved;
     },
     resolve(view?: Editor) {
+      if (!documentView) assertNoDocumentViewRead(runtimeEditor);
       if (released) return null;
       assertAnchorView(viewEditor, root, view);
       if (documentView) {
