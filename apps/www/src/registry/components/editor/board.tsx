@@ -585,7 +585,7 @@ export function BoardToolbar() {
       const lock = editor.plugin(BaseLockPlugin);
 
       if (!lock.installed) return selectedFrame.id;
-      if (lock.read.containsLocked(selectedFrame.key)) return null;
+      if (lock.read.isLocked(selectedFrame.key)) return null;
 
       const owner = editor.read
         .roots()
@@ -606,7 +606,7 @@ export function BoardToolbar() {
             (shape) =>
               shape.kind === 'shape' &&
               shape.frame === selectedFrame.id &&
-              lock.read.containsLocked(shape.key)
+              lock.read.isLocked(shape.key)
           )
       ) {
         return null;

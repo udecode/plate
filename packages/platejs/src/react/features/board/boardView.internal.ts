@@ -290,6 +290,7 @@ export type BoardViewCore = Readonly<{
   fit: () => void;
   focusBoard: () => boolean;
   focusTarget: React.RefObject<HTMLDivElement | null>;
+  hasLocks: () => boolean;
   inView: (layout: BoardShapeLayout) => boolean;
   index: BoardIndex;
   insertAndSelect: (
@@ -310,6 +311,8 @@ export type BoardViewCore = Readonly<{
   leaveBoard: (backward: boolean) => boolean;
   /** Mark the shapes `ids` as ones the eraser will remove. */
   markErasing: (ids: readonly string[]) => void;
+  /** Unmark any erasing shapes for which `keep(id)` returns false. */
+  pruneErasing: (keep: (id: string) => boolean) => void;
   measure: () => void;
   mounted: Editor;
   pan: (viewFraction: BoardPlace) => void;
@@ -796,9 +799,9 @@ export const createBoardView = (
   const camera = createBoardCamera({
     camera: () => state.camera,
     index,
+    onAfterCamera: () => gestures?.follow(),
     onCamera: (nextCamera) => {
       publish({ ...state, camera: nextCamera });
-      gestures?.follow();
     },
     onRefresh: (force) => refresh(force),
     onSettleCheck: () => textFit.requeuePendingConfirm(),
@@ -1198,6 +1201,7 @@ export const createBoardView = (
     fit: camera.fit,
     focusBoard,
     focusTarget,
+    hasLocks: () => hasNonWritableContributors(editor),
     inView: camera.inView,
     index,
     insertAndSelect,
@@ -1230,6 +1234,13 @@ export const createBoardView = (
 
       for (const id of added) erasing.add(id);
       notifyErasing(added);
+    },
+    pruneErasing: (keep) => {
+      const removed = [...erasing].filter((id) => !keep(id));
+
+      if (removed.length === 0) return;
+      for (const id of removed) erasing.delete(id);
+      notifyErasing(removed);
     },
     measure: camera.measure,
     mounted,

@@ -467,6 +467,7 @@ export type SerializeMdContext = Readonly<
   }
 > &
   MarkdownConversionContext & {
+    clipboardUnwrapTypes?: ReadonlySet<string>;
     document: EditorDocumentValue;
     emptyParagraphPlaceholder?: Text;
     /** Attempt-local scope isolating speculative encoder caches and list audits. */

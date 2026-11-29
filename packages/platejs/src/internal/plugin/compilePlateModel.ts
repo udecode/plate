@@ -431,8 +431,7 @@ const resolveReference = <const TPlugin extends PluginReference | string>(
   }
   references.push(Object.freeze({ owner: owner.name, target: target.name }));
 
-  return (getCandidateApplicationElementType(editor, target) ??
-    resolvePluginElementType(editor, target)) as TPlugin extends Readonly<{
+  return resolvePluginElementType(editor, target) as TPlugin extends Readonly<{
     schema: Readonly<{
       element: Readonly<{ type: infer TType extends string }>;
     }>;

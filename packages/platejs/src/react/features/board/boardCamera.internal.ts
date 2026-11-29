@@ -84,6 +84,7 @@ const toolbarScrollsWith = (host: HTMLElement, event: WheelEvent) => {
 export const createBoardCamera = ({
   camera,
   index,
+  onAfterCamera,
   onCamera,
   onRefresh,
   onSettleCheck,
@@ -91,6 +92,7 @@ export const createBoardCamera = ({
 }: Readonly<{
   camera: () => BoardCamera;
   index: BoardIndex;
+  onAfterCamera: () => void;
   onCamera: (camera: BoardCamera) => void;
   onRefresh: (force?: boolean) => void;
   onSettleCheck: () => void;
@@ -163,6 +165,7 @@ export const createBoardCamera = ({
           iterations: Number.POSITIVE_INFINITY,
         }
       ) ?? null;
+    onAfterCamera();
   };
 
   const clearOfToolbar = (): BoardToolbarClearance => {

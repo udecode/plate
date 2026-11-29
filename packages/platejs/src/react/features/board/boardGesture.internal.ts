@@ -545,11 +545,15 @@ export const attachBoardGestures = (
     if (done.kind === 'erase') {
       index.update();
 
-      // Since the drag marked them, a shape may be gone or retyped into a frame.
+      // Since the drag marked them, a shape may be gone, locked, or retyped into a frame.
       const ids = erased.filter((id) => {
-        const kind = index.byId(id)?.kind;
+        const layout = index.byId(id);
 
-        return kind === 'arrow' || kind === 'shape';
+        return (
+          !!layout &&
+          (layout.kind === 'arrow' || layout.kind === 'shape') &&
+          core.shapeWritable(layout.key)
+        );
       });
 
       if (ids.length > 0) core.commit({ ids, kind: 'remove' });
@@ -811,6 +815,7 @@ export const attachBoardGestures = (
         ids.size > 0 &&
         core.writable() &&
         (copying ||
+          !core.hasLocks() ||
           [...carried].every((id) => {
             const layout = index.byId(id);
 
@@ -1165,6 +1170,12 @@ export const attachBoardGestures = (
         });
 
         if (blocked) cancel();
+      } else if (gesture.kind === 'erase') {
+        core.pruneErasing((id) => {
+          const layout = index.byId(id);
+
+          return !!layout && core.shapeWritable(layout.key);
+        });
       }
     },
   };

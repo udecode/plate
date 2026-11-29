@@ -264,7 +264,8 @@ export const getMergedOptionsSerialize = (
   options: MarkdownSerializePolicy = {},
   documentOverride?: MarkdownSerializeDocumentValue,
   diagnostics = new MarkdownDiagnostics(),
-  readRoots = new Set<RootKey>()
+  readRoots = new Set<RootKey>(),
+  clipboardUnwrapTypes?: ReadonlySet<string>
 ): SerializeMdContext => {
   const { plainMarks } = runtime.options;
   const document = documentOverride ?? runtime.state.value();
@@ -274,6 +275,7 @@ export const getMergedOptionsSerialize = (
 
   return {
     ...createConversionContext(runtime),
+    ...(clipboardUnwrapTypes ? { clipboardUnwrapTypes } : {}),
     document,
     lossPolicy: options.lossPolicy ?? 'reject',
     mappings: runtime.formats,

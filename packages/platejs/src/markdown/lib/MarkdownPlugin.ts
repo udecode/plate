@@ -17,10 +17,7 @@ import {
 } from '../../core';
 import type { RuntimePluginReference } from '../../facade';
 import { getPlateNodeMappingContributions } from '../../internal/plugin/collectPlateNodeMappings';
-import {
-  getCompiledPlateModel,
-  isPlateBlockContent,
-} from '../../internal/plugin/compilePlateModel';
+import { getCompiledPlateModel } from '../../internal/plugin/compilePlateModel';
 import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
 import { getPluginStore } from '../../internal/plugin/pluginStore';
 import { readVSCodeLanguage } from '../../internal/utils/vscodeClipboard';
@@ -155,37 +152,44 @@ const toMarkdownBlocks = (
     paragraphType: runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph',
   });
 
-const unwrapClipboardObjectMembers = (
-  runtime: MarkdownRuntime,
-  nodes: readonly Descendant[],
-  state: EditorCoreStateView
-): readonly Descendant[] =>
-  nodes.flatMap((node) => {
-    if (
-      ElementApi.isElement(node) &&
-      !runtime.formats.encodeByType.has(node.type) &&
-      state.schema.isObject(node) &&
-      !isPlateBlockContent(state.schema, node)
-    ) {
-      return node.children;
-    }
+const EMPTY_UNWRAP_TYPES: ReadonlySet<string> = new Set();
 
-    return [node];
-  });
+const getBoardMemberTypes = (
+  runtime: MarkdownRuntime,
+  state: EditorCoreStateView
+): ReadonlySet<string> => {
+  const boardType = runtime.registry.type('board');
+
+  if (!boardType) return EMPTY_UNWRAP_TYPES;
+
+  const contentRoots = state.schema.element(boardType)?.contentRoots;
+
+  if (!contentRoots) return EMPTY_UNWRAP_TYPES;
+
+  const allowed = new Set<string>();
+
+  for (const rootSpec of Object.values(contentRoots)) {
+    for (const type of rootSpec.content.allowedElementTypes) {
+      allowed.add(type);
+    }
+  }
+
+  return allowed;
+};
 
 const serializeMarkdownDataTransferSlice = (
   runtime: MarkdownRuntime,
   slice: ContentSlice,
   state: EditorCoreStateView
 ): string | null => {
+  const unwrapTypes = getBoardMemberTypes(runtime, state);
+
   if (slice.openStart === 0 && slice.openEnd === 0) {
     const result = serializeMarkdownSliceWithRuntime(
       runtime,
-      toMarkdownBlocks(
-        runtime,
-        unwrapClipboardObjectMembers(runtime, slice.content, state)
-      ),
-      slice.roots
+      toMarkdownBlocks(runtime, slice.content),
+      slice.roots,
+      unwrapTypes
     );
 
     return result.ok ? result.data : null;
@@ -194,11 +198,9 @@ const serializeMarkdownDataTransferSlice = (
   const serialize = (children: readonly Descendant[]) => {
     const result = serializeMarkdownSliceWithRuntime(
       runtime,
-      toMarkdownBlocks(
-        runtime,
-        unwrapClipboardObjectMembers(runtime, children, state)
-      ),
-      slice.roots
+      toMarkdownBlocks(runtime, children),
+      slice.roots,
+      unwrapTypes
     );
 
     if (!result.ok) {

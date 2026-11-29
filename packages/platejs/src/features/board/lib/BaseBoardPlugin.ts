@@ -4,6 +4,7 @@ import {
   type BlockInsertOptions,
   ContentSlice,
   definePlugin,
+  documentReplacement,
   editorCommands,
   editorReads,
   type Element,
@@ -25,11 +26,15 @@ import {
 } from '../../../core';
 import {
   EditorRefusalError,
+  getEditorCommitSnapshot,
   getInstalledPlugin,
+  getPluginContributions,
   getStateViewPresentation,
   getViewPresentation,
-  hasNonWritableAt,
   hasNonWritableContributors,
+  nonWritableContent,
+  registerEditorTransactionGuard,
+  visitDocumentChangeSections,
   withEditorUpdateRootScope,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
@@ -883,6 +888,139 @@ export const BaseBoardPlugin = definePlugin('board', {
           };
         }),
       ],
+      activate: ({ onCleanup }) => {
+        onCleanup(
+          registerEditorTransactionGuard(editor, ({ change, commit }) => {
+            if (commit.tags.includes('collaboration')) return;
+            if (commit.annotations[documentReplacement.key] === true) return;
+            if (change.empty || !hasNonWritableContributors(editor)) return;
+
+            const contentPredicates = getPluginContributions(
+              editor,
+              nonWritableContent
+            );
+
+            if (contentPredicates.length === 0) return;
+
+            const frameType = types.frame();
+
+            if (!frameType || !properties.framePlace) return;
+
+            const placeKey = properties.framePlace.key;
+            const memberPlaceKey = properties.place.key;
+            const isNonWritable = (element: Element) =>
+              contentPredicates.some((predicate) => predicate(element, editor));
+            const touchedRoots = new Set<string>();
+
+            visitDocumentChangeSections(change, (section) => {
+              touchedRoots.add(section.root);
+            });
+
+            const blockingKeys = new Set<NodeKey>();
+
+            for (const root of touchedRoots) {
+              const beforeSnap = getEditorCommitSnapshot(
+                commit,
+                root,
+                'before'
+              );
+              const beforeFrames = new Map<
+                string,
+                Readonly<{ locked: boolean; origin: BoardPlace }>
+              >();
+
+              for (const child of beforeSnap.children) {
+                if (!ElementApi.isElement(child) || child.type !== frameType) {
+                  continue;
+                }
+
+                const frameId = shapeIdOf(child);
+                const framePlace = child[placeKey];
+
+                if (!frameId || !isBoardFramePlace(framePlace)) continue;
+                beforeFrames.set(frameId, {
+                  locked: isNonWritable(child),
+                  origin: framePlace.origin,
+                });
+              }
+
+              if (beforeFrames.size === 0) continue;
+
+              const afterSnap = getEditorCommitSnapshot(commit, root, 'after');
+              const afterFrames = new Map<string, BoardPlace>();
+
+              for (const child of afterSnap.children) {
+                if (!ElementApi.isElement(child) || child.type !== frameType) {
+                  continue;
+                }
+
+                const frameId = shapeIdOf(child);
+                const framePlace = child[placeKey];
+
+                if (!frameId || !isBoardFramePlace(framePlace)) continue;
+                afterFrames.set(frameId, framePlace.origin);
+              }
+
+              for (
+                let index = 0;
+                index < beforeSnap.children.length;
+                index += 1
+              ) {
+                const sibling = beforeSnap.children[index];
+
+                if (!ElementApi.isElement(sibling)) continue;
+
+                const memberPlace = sibling[memberPlaceKey];
+
+                if (
+                  !isBoardShapePlace(memberPlace) ||
+                  !('frame' in memberPlace)
+                ) {
+                  continue;
+                }
+
+                const beforeFrame = beforeFrames.get(memberPlace.frame);
+
+                if (!beforeFrame || beforeFrame.locked) continue;
+
+                const afterOrigin =
+                  afterFrames.get(memberPlace.frame) ?? memberPlace.frameOrigin;
+
+                if (
+                  beforeFrame.origin.x === afterOrigin.x &&
+                  beforeFrame.origin.y === afterOrigin.y
+                ) {
+                  continue;
+                }
+
+                const memberKey = beforeSnap.index.keyAt([index]);
+
+                if (!memberKey) continue;
+
+                const afterPath = afterSnap.index.pathOf(memberKey);
+                const afterMember =
+                  afterPath?.length === 1
+                    ? afterSnap.children[afterPath[0]]
+                    : undefined;
+
+                if (
+                  ElementApi.isElement(afterMember) &&
+                  isNonWritable(afterMember)
+                ) {
+                  blockingKeys.add(memberKey);
+                }
+              }
+            }
+
+            if (blockingKeys.size > 0) {
+              throw new EditorRefusalError(
+                { blockingKeys: [...blockingKeys], reason: 'non-writable' },
+                'Cannot move a frame that holds a non-writable shape.'
+              );
+            }
+          })
+        );
+      },
       update: ({ tx }) => {
         const resolvedTypes = memberTypes();
         const members = boardMembersOf(tx, properties, resolvedTypes);
@@ -1034,38 +1172,6 @@ export const BaseBoardPlugin = definePlugin('board', {
               y: y + delta.y,
             });
             const entries = entriesOf(ids);
-            if (
-              (delta.x !== 0 || delta.y !== 0) &&
-              hasNonWritableContributors(editor)
-            ) {
-              const blockingKeys: NodeKey[] = [];
-
-              for (const entry of entries) {
-                if (
-                  entry.kind !== 'frame' ||
-                  hasNonWritableAt(editor, entry.key, {
-                    includeReadOnly: false,
-                  })
-                ) {
-                  continue;
-                }
-                for (const member of membersOf(entry)) {
-                  if (
-                    hasNonWritableAt(editor, member.key, {
-                      includeReadOnly: false,
-                    })
-                  ) {
-                    blockingKeys.push(member.key);
-                  }
-                }
-              }
-              if (blockingKeys.length > 0) {
-                throw new EditorRefusalError(
-                  { blockingKeys, reason: 'non-writable' },
-                  'Cannot move a frame that holds a non-writable shape.'
-                );
-              }
-            }
             const moved = new Set(
               entries.flatMap((entry) =>
                 entry.kind === 'frame' ? [entry.id] : []

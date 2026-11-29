@@ -5,6 +5,7 @@ import {
   getMarkdownParagraphType,
   landsMarkdownParagraph,
 } from '../../../internal/plugin/markdownParagraph';
+import { groupMarkdownInlineRuns } from '../internal/markdownDocument';
 import {
   encodeMarkdownParagraph,
   getMarkdownParagraphLanding,
@@ -127,6 +128,20 @@ export const encodeMdastNode = (
     return {
       claimed: NO_CLAIMS,
       nodes: [encodeMarkdownParagraph(node, options)],
+      owner: 'markdown',
+    };
+  }
+  if (options.clipboardUnwrapTypes?.has(node.type)) {
+    const blocks = options.state.schema.isVoid(node)
+      ? []
+      : groupMarkdownInlineRuns(node.children, {
+          isBlock: (child) => !options.isInline(child),
+          paragraphType: getMarkdownParagraphType(options.registry),
+        });
+
+    return {
+      claimed: NO_CLAIMS,
+      nodes: convertNodesSerialize(blocks, options),
       owner: 'markdown',
     };
   }

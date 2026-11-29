@@ -388,7 +388,8 @@ export const serializeMarkdownWithRuntime = (
 export const serializeMarkdownSliceWithRuntime = (
   runtime: MarkdownRuntime,
   children: Element[],
-  roots?: ContentSlice['roots']
+  roots?: ContentSlice['roots'],
+  clipboardUnwrapTypes?: ReadonlySet<string>
 ) => {
   const diagnostics = new MarkdownDiagnostics();
   const { data } = writeMarkdownBody(
@@ -397,7 +398,9 @@ export const serializeMarkdownSliceWithRuntime = (
       runtime,
       {},
       createContentFormatDocument({ content: children, roots }),
-      diagnostics
+      diagnostics,
+      undefined,
+      clipboardUnwrapTypes
     )
   );
 

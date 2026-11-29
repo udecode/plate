@@ -388,9 +388,14 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     };
 
     const onDragDown = (event: PointerEvent) => {
-      const frame =
+      const frameType = resolvedTypes?.frame();
+      const shape =
         event.target instanceof Element
-          ? event.target.closest<HTMLElement>('[data-shape-type="boardFrame"]')
+          ? event.target.closest<HTMLElement>('[data-shape-type]')
+          : null;
+      const frame =
+        shape && frameType && shape.dataset.shapeType === frameType
+          ? shape
           : null;
 
       handle.dragFrame =
@@ -586,7 +591,19 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     if (view) instrumentView(view);
     useShapeMount();
 
-    const arrow = shape.type === 'boardArrow';
+    const types = resolvedTypes;
+    const arrow = types ? shape.type === types.arrow() : false;
+    const lookKey = !types
+      ? (shape.type ?? '')
+      : shape.type === types.geo()
+        ? 'boardGeo'
+        : shape.type === types.text()
+          ? 'boardText'
+          : shape.type === types.frame()
+            ? 'boardFrame'
+            : shape.type === types.stroke()
+              ? 'boardStroke'
+              : (shape.type ?? '');
 
     return (
       <BoardShape
@@ -598,9 +615,9 @@ export const createProductionRenderer = (config: ProductionConfig) => {
         style={
           arrow
             ? ARROW_LOOK
-            : shape.type === 'boardNote'
+            : types && shape.type === types.note()
               ? NOTE_ROOT_LOOK
-              : LOOK[shape.type ?? '']
+              : LOOK[lookKey]
         }
       />
     );
@@ -700,9 +717,12 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     );
   }
 
+  let resolvedTypes: ReturnType<typeof boardTypesOf> | null = null;
   const plugins = plateBoardPlugins('composed', [
     BoardPlugin.extend(({ editor, schema: { properties } }) => {
       const types = boardTypesOf(editor);
+
+      resolvedTypes = types;
 
       return {
         read: ({ state }) => {
