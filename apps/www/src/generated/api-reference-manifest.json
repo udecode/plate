@@ -2804,6 +2804,30 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:EditorRuntimeCarrier": {
+          "aliases": [],
+          "documentation": "Minimal structural shape shared by editor runtimes and views.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorRuntimeCarrier",
+          "runtime": false,
+          "signature": "type EditorRuntimeCarrier = Readonly<{\n  id: string;\n  read: object;\n  update: object;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:EditorRuntimeOwnerOf": {
+          "aliases": [],
+          "documentation": "Owner editor type produced by stripping view-only members from an editor or view.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "EditorRuntimeOwnerOf",
+          "runtime": false,
+          "signature": "type EditorRuntimeOwnerOf<TEditor extends EditorRuntimeCarrier> = Omit<TEditor, 'root'>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier"
+          ]
+        },
         "platejs:EditorSchemaContent": {
           "aliases": [],
           "documentation": "Immutable compiled content facts exposed by `state.schema.element()`.",
@@ -4012,7 +4036,7 @@
           "kind": "type",
           "name": "EditorView",
           "runtime": false,
-          "signature": "type EditorView<V extends Value = Value, TPlugins extends readonly unknown[] = readonly []> = BaseEditor<V, TPlugins> & {\n  blur: () => void;\n  focus: () => void;\n  /** Named view root, or `undefined` for the primary document. */\n  readonly root: NamedRootKey | undefined;\n};",
+          "signature": "type EditorView<V extends Value = Value, TPlugins extends readonly unknown[] = readonly []> = BaseEditor<V, TPlugins> & {\n  /** Named view root, or `undefined` for the primary document. */\n  readonly root: NamedRootKey | undefined;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -4314,7 +4338,7 @@
           "kind": "const",
           "name": "getEditorRuntimeOwner",
           "runtime": true,
-          "signature": "getPublicEditorRuntimeOwner: (editor: Parameters<typeof getEditorRuntimeOwner>[0]) => AnyEditor",
+          "signature": "getPublicEditorRuntimeOwner: <TEditor extends EditorRuntimeCarrier>(editor: TEditor) => EditorRuntimeOwnerOf<TEditor>",
           "source": null,
           "typeParameters": []
         },
@@ -19724,6 +19748,30 @@
             "E extends EditorReference = Editor"
           ]
         },
+        "platejs/react:EditorRuntimeCarrier": {
+          "aliases": [],
+          "documentation": "Minimal structural shape shared by editor runtimes and views.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorRuntimeCarrier",
+          "runtime": false,
+          "signature": "type EditorRuntimeCarrier = Readonly<{\n  id: string;\n  read: object;\n  update: object;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:EditorRuntimeOwnerOf": {
+          "aliases": [],
+          "documentation": "Owner editor type produced by stripping view-only members from an editor or view.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "EditorRuntimeOwnerOf",
+          "runtime": false,
+          "signature": "type EditorRuntimeOwnerOf<TEditor extends EditorRuntimeCarrier> = Omit<TEditor, 'root'>;",
+          "source": null,
+          "typeParameters": [
+            "TEditor extends EditorRuntimeCarrier"
+          ]
+        },
         "platejs/react:EditorSchemaContent": {
           "aliases": [],
           "documentation": "Immutable compiled content facts exposed by `state.schema.element()`.",
@@ -20956,7 +21004,7 @@
           "kind": "type",
           "name": "EditorView",
           "runtime": false,
-          "signature": "type EditorView<V extends Value = Value, TPlugins extends readonly unknown[] = readonly []> = BaseEditor<V, TPlugins> & {\n  blur: () => void;\n  focus: () => void;\n  /** Named view root, or `undefined` for the primary document. */\n  readonly root: NamedRootKey | undefined;\n};",
+          "signature": "type EditorView<V extends Value = Value, TPlugins extends readonly unknown[] = readonly []> = BaseEditor<V, TPlugins> & {\n  /** Named view root, or `undefined` for the primary document. */\n  readonly root: NamedRootKey | undefined;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -21444,7 +21492,7 @@
           "kind": "const",
           "name": "getEditorRuntimeOwner",
           "runtime": true,
-          "signature": "getPublicEditorRuntimeOwner: (editor: Parameters<typeof getEditorRuntimeOwner>[0]) => AnyEditor",
+          "signature": "getPublicEditorRuntimeOwner: <TEditor extends EditorRuntimeCarrier>(editor: TEditor) => EditorRuntimeOwnerOf<TEditor>",
           "source": null,
           "typeParameters": []
         },
@@ -30235,7 +30283,7 @@
           "kind": "const",
           "name": "getEditorLiveSelection",
           "runtime": true,
-          "signature": "getLiveSelection: (editor: Parameters<typeof getEditorRuntimeOwner>[0]) => Selection",
+          "signature": "getLiveSelection: (editor: EditorRuntimeCarrier) => Selection",
           "source": null,
           "typeParameters": []
         },
