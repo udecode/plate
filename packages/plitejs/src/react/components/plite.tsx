@@ -18,7 +18,6 @@ import {
   type NamedRootKey,
   type ReadValue,
   type RootKey,
-  type Selection,
   SelectionApi,
   type ValueOf,
 } from '../..';
@@ -27,6 +26,7 @@ import {
   requestAuthoredView,
   readShownPreview,
 } from '../../core/authored-runtime';
+import { isRootSelectionChanged } from '../../core/commit';
 import {
   createEditorCommitPublicationQueue,
   resetEditorCommitPublicationQueue,
@@ -126,21 +126,6 @@ import {
 } from '../view-selection-decoration';
 import { ImperativeTextFlowContext } from './editable-text-flow';
 
-const selectionIsInRoot = (
-  selection: Selection,
-  selectionRoot: RootKey | undefined,
-  root: RootKey
-) => selection !== null && toInternalRoot(selectionRoot) === root;
-
-const isRootSelectionChanged = (root: RootKey, commit: EditorCommit) =>
-  commit.selectionChanged &&
-  (selectionIsInRoot(
-    commit.selectionBefore,
-    commit.selectionBeforeRoot,
-    root
-  ) ||
-    selectionIsInRoot(commit.selectionAfter, commit.selectionAfterRoot, root));
-
 type PliteChangeCallbacks<E extends ReactEditorType<any, any>> = {
   onCommit?: (context: CommitContext<E>) => void;
   onSelectionChange?: (context: SelectionChangeContext<E>) => void;
@@ -200,7 +185,6 @@ type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
   authorId?: string;
   children: React.ReactNode;
   decorations?: ReadonlyArray<DecorationSource<E>> | null;
-  directEditor?: E;
   lifetime?: object;
   lockLink?: ViewLockScope;
   onCommit?: (context: CommitContext<E>) => void;
@@ -340,7 +324,6 @@ export const EditorRuntimeView = <
   onValueChange,
   readOnly = false,
   root,
-  directEditor,
   lifetime,
   lockLink,
   mountedIn,
@@ -362,26 +345,24 @@ export const EditorRuntimeView = <
   const [paneKey] = useState(createContentRootPaneKey);
   const { selectorContext, onChange } = useEditorSelectorContext();
   const [lockScope] = useState(() => createViewLockScope(readOnly));
-  const editor = useMemo(() => {
-    if (directEditor) {
-      return directEditor;
-    }
-
-    return createReactRuntimeViewEditor(
-      getView(
-        { authored, authorId, readOnly, root },
-        presentation,
-        undefined,
-        mountedIn,
-        lifetime && isEditor(lifetime) && isDocumentView(lifetime)
-          ? lifetime
-          : undefined
-      )
-    ) as unknown as E;
+  const editor = useMemo(
+    () =>
+      createReactRuntimeViewEditor(
+        getView(
+          { authored, authorId, readOnly, root },
+          presentation,
+          undefined,
+          mountedIn,
+          lifetime && isEditor(lifetime) && isDocumentView(lifetime)
+            ? lifetime
+            : undefined
+        )
+      ) as unknown as E,
     // Authored and read-only policy updates reconcile below without replacing
     // the view. Their current values seed only a new input/root lifetime.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [directEditor, getView, lifetime, mountedIn, presentation, root]);
+    [getView, lifetime, mountedIn, presentation, root]
+  );
   const reactEditor = editor;
   const viewPresentation = getViewPresentation(reactEditor);
   // Insertion effects survive StrictMode replays and Activity hides, so a
@@ -402,18 +383,17 @@ export const EditorRuntimeView = <
       (authored.intent !== undefined ? authored.intent : authored.preview),
     reactEditor,
   ]);
-  useInsertionEffect(() => {
-    if (directEditor) return undefined;
-    return () => setEditorReadOnly(reactEditor, true);
-  }, [directEditor, reactEditor]);
+  useInsertionEffect(
+    () => () => setEditorReadOnly(reactEditor, true),
+    [reactEditor]
+  );
   useInsertionEffect(() => {
     setViewLockScopeLocked(lockScope, readOnly);
-    if (!directEditor) setEditorReadOnly(reactEditor, readOnly);
-  }, [directEditor, lockScope, reactEditor, readOnly]);
+    setEditorReadOnly(reactEditor, readOnly);
+  }, [lockScope, reactEditor, readOnly]);
   useInsertionEffect(
-    () =>
-      directEditor ? undefined : joinViewLockScope(lockScope, reactEditor),
-    [directEditor, lockScope, reactEditor]
+    () => joinViewLockScope(lockScope, reactEditor),
+    [lockScope, reactEditor]
   );
   useInsertionEffect(() => {
     linkViewLockScope(lockScope, lockLink);
@@ -501,7 +481,6 @@ export const EditorRuntimeView = <
         link={lockLink}
         readOnly={readOnly}
         scope={lockScope}
-        skip={Boolean(directEditor)}
       />
       <FirstChildViewStart
         editor={reactEditor}
@@ -574,20 +553,19 @@ class ViewReadOnlyLock extends Component<{
   link: ViewLockScope | undefined;
   readOnly: boolean;
   scope: ViewLockScope;
-  skip: boolean;
 }> {
   getSnapshotBeforeUpdate(prev: this['props']) {
-    const { editor, link, readOnly, scope, skip } = this.props;
+    const { editor, link, readOnly, scope } = this.props;
 
     if (prev.link !== link) linkViewLockScope(scope, link);
     if (!readOnly) return null;
-    if (!prev.skip && prev.editor !== editor) {
+    if (prev.editor !== editor) {
       setEditorReadOnly(prev.editor, true);
     }
     if (prev.editor === editor && prev.readOnly) return null;
 
     setViewLockScopeLocked(scope, true);
-    if (!skip) setEditorReadOnly(editor, true);
+    setEditorReadOnly(editor, true);
 
     return null;
   }

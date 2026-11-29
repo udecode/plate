@@ -1,12 +1,19 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
 import type { NamedRootKey, RootKey } from '../..';
+import {
+  getEditorRuntimeOwner,
+  hasEditorRuntime,
+} from '../../core/editor-runtime';
 import type { DOMApi } from '../../dom';
 import {
+  EDITOR_TO_DOM_ROOT,
   getEditorDOMHostScrollElement,
+  hasMountedDOMRoot,
   setEditorDOMScrollElement,
   subscribeEditorDOMScope,
 } from '../../dom/internal';
+import { getViewFollowTarget } from '../../editor-runtime-view';
 
 type DOMScopeEditor = {
   api: {
@@ -39,11 +46,22 @@ export const useEditorEditableElement = <const TRoot extends RootKey = RootKey>(
     useCallback(() => editor.api.dom.editable(root), [editor, root])
   );
 
+const isUnmountedNonFollowingView = (editor: DOMScopeEditor) =>
+  hasEditorRuntime(editor) &&
+  editor !== getEditorRuntimeOwner(editor) &&
+  !hasMountedDOMRoot(editor) &&
+  !EDITOR_TO_DOM_ROOT.has(editor) &&
+  !getViewFollowTarget(editor);
+
 /** Return the mounted editor root element. */
 export const useEditorRootElement = (editor: DOMScopeEditor) =>
   useEditorDOMScopeElement(
     editor,
-    useCallback(() => editor.api.dom.root(), [editor])
+    useCallback(
+      () =>
+        isUnmountedNonFollowingView(editor) ? null : editor.api.dom.root(),
+      [editor]
+    )
   );
 
 /** Return the editor scroll container element. */

@@ -25,11 +25,14 @@ export {
   getEditorCommitNode,
   getEditorCommitSnapshot,
   getEditorCommitValue,
+  isRootSelectionChanged,
 } from '../core/commit';
 export {
   createEditorCommitPublicationQueue,
+  type PublishedCommitListener,
   publishEditorCommitInVersionOrder,
   resetEditorCommitPublicationQueue,
+  subscribePublishedCommits,
 } from '../core/commit-publication';
 export { isEditorDraftView } from '../core/document-recorder';
 export { readingCovered } from '../core/property-validity';

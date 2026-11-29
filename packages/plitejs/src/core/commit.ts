@@ -1603,3 +1603,33 @@ export const createEditorCommit = <V extends Value>(
 
   return Object.freeze(commit);
 };
+
+const selectionIsInRoot = (
+  selection: Selection,
+  selectionRoot: RootKey | undefined,
+  root: RootKey
+) => selection !== null && toInternalRoot(selectionRoot) === root;
+
+/**
+ * Return whether a commit changed selection inside or across `root`.
+ *
+ * @internal
+ */
+export const isRootSelectionChanged = (
+  root: RootKey,
+  commit: Pick<
+    EditorCommit,
+    | 'selectionAfter'
+    | 'selectionAfterRoot'
+    | 'selectionBefore'
+    | 'selectionBeforeRoot'
+    | 'selectionChanged'
+  >
+): boolean =>
+  commit.selectionChanged &&
+  (selectionIsInRoot(
+    commit.selectionBefore,
+    commit.selectionBeforeRoot,
+    root
+  ) ||
+    selectionIsInRoot(commit.selectionAfter, commit.selectionAfterRoot, root));

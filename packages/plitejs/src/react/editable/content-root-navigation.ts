@@ -12,6 +12,7 @@ import {
   type RootKey,
 } from '../..';
 import { asSelectionMotion } from '../../core/public-state';
+import { readRootContentTarget } from '../../core/root-target';
 import { setShownSelectionAsView } from '../../core/view-carets';
 import { isDOMNode } from '../../dom';
 import {
@@ -23,6 +24,7 @@ import {
   isInactivePageFocus,
 } from '../../dom/plugin/dom-root-runtime';
 import { containsShadowAware } from '../../dom/utils/dom';
+import { getOwnViewPresentation } from '../../editor-runtime-view';
 import type { EditorSelectionTarget } from '../../interfaces/editor';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { readRootChildren } from '../root-key';
@@ -77,7 +79,6 @@ import {
   findCrossingContentRootOwners,
   getOwnerForCurrentViewEditor,
   getOwnerForRoot,
-  getRegisteredRootViewEditor,
   hasContentRootOwner,
   isKnownContentRootOwner,
   isSameContentRootOwner,
@@ -99,6 +100,7 @@ import {
   dispatchCommand,
   editorCommands,
   getEditorRuntimeOwner,
+  hasEditorRuntime,
   toInternalRoot,
 } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
@@ -386,6 +388,23 @@ const chainContentRootOwner = (
   parent: PliteViewBoundaryOwner | null | undefined
 ): PliteViewBoundaryOwner => (parent ? { ...owner, parent } : owner);
 
+const getMountedSurfaceRootViewEditor = (
+  editor: ContentRootNavigationEditor,
+  root: RootKey
+): ReactRuntimeEditor | null => {
+  if (!hasEditorRuntime(editor)) return null;
+
+  const presentation = getOwnViewPresentation(editor);
+
+  if (!presentation) return null;
+
+  return (readRootContentTarget(
+    getEditorRuntimeOwner(editor),
+    presentation,
+    root
+  )?.view ?? null) as ReactRuntimeEditor | null;
+};
+
 const getRootViewEditor = ({
   editor,
   getMountedViewEditor,
@@ -396,7 +415,7 @@ const getRootViewEditor = ({
   root: RootKey;
 }): ReactRuntimeEditor | null =>
   getMountedViewEditor?.(root) ??
-  getRegisteredRootViewEditor(editor as ReactRuntimeEditor, root) ??
+  getMountedSurfaceRootViewEditor(editor, root) ??
   (toInternalRoot(editor.read((state) => state.view.root())) === root
     ? (editor as ReactRuntimeEditor)
     : null);

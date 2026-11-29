@@ -25,10 +25,7 @@ import {
   type Value,
   type ValueOf,
 } from '../..';
-import {
-  createEditorCommitPublicationQueue,
-  publishEditorCommitInVersionOrder,
-} from '../../core/commit-publication';
+import { subscribePublishedCommits } from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { assertEditorNotDestroyed } from '../../core/editor-lifetime';
 import type { ViewPolicyTarget } from '../../core/editor-runtime';
@@ -79,6 +76,7 @@ import {
 } from '../context';
 import {
   deleteViewEditorContentRootOwner,
+  getRegisteredViewEditorContentRootOwner,
   setViewEditorContentRootOwner,
 } from '../editable/content-root-owners';
 import {
@@ -96,7 +94,6 @@ import {
   failInvariant,
   setEditorRuntime,
   getLastCommit as editorGetLastCommit,
-  getSnapshot as editorGetSnapshot,
 } from '../editable/runtime-editor-api';
 import { getSchemaInvalidatedNodeKeys } from '../editable/schema-runtime-invalidation';
 import { subscribeTypedText } from '../editable/typed-text';
@@ -616,6 +613,61 @@ export function useRequiredPliteRuntimeContext(): PliteRuntimeContextValue {
   return context;
 }
 
+function RuntimeModelCommitSubscriber({
+  editor: runtime,
+  onChange: handleSelectorChange,
+}: {
+  editor: ReactEditorType;
+  onChange: ReturnType<typeof useEditorSelectorContext>['onChange'];
+}) {
+  const baseline = useMemo(
+    () => ({ version: editorGetLastCommit(runtime)?.version ?? 0 }),
+    [runtime]
+  );
+  const baselineRef = useRef<typeof baseline | null>(null);
+  const lastVersionRef = useRef(baseline.version);
+
+  useIsomorphicLayoutEffect(() => {
+    if (baselineRef.current !== baseline) {
+      baselineRef.current = baseline;
+      lastVersionRef.current = baseline.version;
+    }
+
+    const maybeBatchUpdates =
+      REACT_MAJOR_VERSION < 18
+        ? ReactDOM.unstable_batchedUpdates
+        : (callback: () => void) => {
+            callback();
+          };
+
+    const deliverCommit = (
+      commit: NonNullable<ReturnType<typeof editorGetLastCommit>>
+    ) => {
+      if (commit.version <= lastVersionRef.current) return;
+      lastVersionRef.current = commit.version;
+      maybeBatchUpdates(() => {
+        handleSelectorChange(
+          commit,
+          getSchemaInvalidatedNodeKeys(runtime, commit)
+        );
+      });
+    };
+
+    const unsubscribe = subscribePublishedCommits(runtime, (commit) => {
+      deliverCommit(commit);
+    });
+    const latestCommit = editorGetLastCommit(runtime);
+
+    if (latestCommit && latestCommit.version > lastVersionRef.current) {
+      deliverCommit(latestCommit);
+    }
+
+    return unsubscribe;
+  }, [baseline, handleSelectorChange, runtime]);
+
+  return null;
+}
+
 export function EditorRuntimeProvider({
   children,
   editor: runtime,
@@ -625,11 +677,6 @@ export function EditorRuntimeProvider({
 }) {
   const { selectorContext, onChange: handleSelectorChange } =
     useEditorSelectorContext();
-  const [commitPublicationQueue] = useState(() =>
-    createEditorCommitPublicationQueue(
-      editorGetLastCommit(runtime)?.version ?? 0
-    )
-  );
   const reactEditor = toReactRuntimeEditor(runtime);
   const [historyStepViews] = useState(() => createHistoryStepViews(runtime));
   const [slotArrivalHost] = useState(() => createSlotArrivalHost(runtime));
@@ -637,9 +684,6 @@ export function EditorRuntimeProvider({
     (replay: EditableHistoryReplay) =>
       completeHistoryFocus(replay, historyStepViews),
     [historyStepViews]
-  );
-  const contentRootOwnersRef = useRef(
-    new Map<typeof reactEditor, PliteViewBoundaryOwner>()
   );
   const contentRootOwnerViewEditorsRef = useRef(
     new Map<ViewPresentation, Map<string, typeof reactEditor>>()
@@ -728,11 +772,10 @@ export function EditorRuntimeProvider({
         unmountRootView();
         releaseEditorViewLifetime(editor);
         rootViewEditors.delete(editor);
-        const owner = contentRootOwnersRef.current.get(editor);
+        const owner = getRegisteredViewEditorContentRootOwner(editor);
         const ownerViewEditors =
           contentRootOwnerViewEditorsRef.current.get(presentation);
 
-        contentRootOwnersRef.current.delete(editor);
         deleteViewEditorContentRootOwner(editor);
         if (owner && ownerViewEditors) {
           unregisterContentRootOwnerViewEditor(ownerViewEditors, owner, editor);
@@ -772,7 +815,6 @@ export function EditorRuntimeProvider({
       if (lastUse) {
         continueRootViewUse(editor, lastUse.content, lastUse.interaction);
       }
-      contentRootOwnersRef.current.set(editor, owner);
       setViewEditorContentRootOwner(editor, owner);
       ownerViewEditors.set(getPliteViewBoundaryOwnerKey(owner), editor);
 
@@ -781,8 +823,7 @@ export function EditorRuntimeProvider({
           content: readRootViewContentUse(editor),
           interaction: readRootViewUse(editor),
         });
-        if (contentRootOwnersRef.current.get(editor) === owner) {
-          contentRootOwnersRef.current.delete(editor);
+        if (getRegisteredViewEditorContentRootOwner(editor) === owner) {
           deleteViewEditorContentRootOwner(editor, owner);
           unregisterContentRootOwnerViewEditor(ownerViewEditors, owner, editor);
         }
@@ -829,59 +870,11 @@ export function EditorRuntimeProvider({
       const activeViewEditor = findMountedContentViewEditor(root, presentation);
 
       return activeViewEditor
-        ? (contentRootOwnersRef.current.get(activeViewEditor) ?? null)
+        ? getRegisteredViewEditorContentRootOwner(activeViewEditor)
         : null;
     },
     [findMountedContentViewEditor]
   );
-  useIsomorphicLayoutEffect(() => {
-    const maybeBatchUpdates =
-      REACT_MAJOR_VERSION < 18
-        ? ReactDOM.unstable_batchedUpdates
-        : (callback: () => void) => {
-            callback();
-          };
-
-    const publishCommit: Parameters<typeof runtime.subscribeCommit>[0] = (
-      commit
-    ) => {
-      maybeBatchUpdates(() => {
-        handleSelectorChange(
-          commit,
-          getSchemaInvalidatedNodeKeys(runtime, commit)
-        );
-      });
-    };
-
-    const onContextChange: Parameters<typeof runtime.subscribeCommit>[0] = (
-      commit,
-      snapshot
-    ) => {
-      publishEditorCommitInVersionOrder(
-        commitPublicationQueue,
-        commit,
-        snapshot,
-        publishCommit
-      );
-    };
-    const unsubscribe = runtime.subscribeCommit(onContextChange);
-    const latestCommit = editorGetLastCommit(runtime);
-
-    if (
-      latestCommit &&
-      latestCommit.version > commitPublicationQueue.lastVersion
-    ) {
-      publishEditorCommitInVersionOrder(
-        commitPublicationQueue,
-        latestCommit,
-        editorGetSnapshot(runtime),
-        publishCommit,
-        { allowVersionGap: true }
-      );
-    }
-
-    return unsubscribe;
-  }, [commitPublicationQueue, handleSelectorChange, reactEditor, runtime]);
 
   const provider = useMemo(
     () => ({
@@ -924,6 +917,10 @@ export function EditorRuntimeProvider({
     <PliteContentRootInstanceContext value={null}>
       <ProviderContext value={provider}>
         <SurfaceRuntimeScope mountedEditor={null} presentation={null}>
+          <RuntimeModelCommitSubscriber
+            editor={runtime}
+            onChange={handleSelectorChange}
+          />
           <EditorAnnouncementLiveRegion editor={runtime} />
           {children}
         </SurfaceRuntimeScope>

@@ -14403,7 +14403,13 @@ const startPolicyFollow = (
 
     stops.push(
       joinPolicyFollow(target, {
-        hearFocus: () => {},
+        hearFocus: source.follows
+          ? (change) => {
+              const now = source.focus()?.[change] ?? false;
+
+              tell((follower) => follower.hearFocus(change, now));
+            }
+          : () => {},
         hearPolicy: hearTarget,
         hearSwitch: tellSwitch,
       })

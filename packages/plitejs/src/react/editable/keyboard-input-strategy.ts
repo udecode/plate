@@ -124,35 +124,19 @@ const keyDownHandled = (
 });
 const keyDownUnhandled = (): EditableKeyDownResult => ({ handled: false });
 
-type SelectionFocusOwnerApi = {
-  getActiveContentRootOwner?: (root: RootKey) => PliteViewBoundaryOwner | null;
-  getContentRootOwnerViewEditor?: (
-    owner: PliteViewBoundaryOwner
-  ) => ReactRuntimeEditor | null;
-  getMountedViewEditor?: (root: RootKey) => ReactRuntimeEditor | null;
-};
-
 const getSelectionFocusEditor = ({
   editor,
-  getActiveContentRootOwner,
-  getContentRootOwnerViewEditor,
   getMountedViewEditor,
 }: {
   editor: ReactRuntimeEditor;
-} & SelectionFocusOwnerApi) => {
+  getMountedViewEditor?: (root: RootKey) => ReactRuntimeEditor | null;
+}) => {
   const selection = readRuntimeSelection(getEditorRuntimeOwner(editor));
   const root = selection
     ? (SelectionApi.root(selection) ?? MAIN_ROOT_KEY)
     : toInternalRoot(editor.read((state) => state.view.root()));
-  const owner = getActiveContentRootOwner?.(root);
 
-  return (
-    (owner?.childRoot === root
-      ? getContentRootOwnerViewEditor?.(owner)
-      : null) ??
-    getMountedViewEditor?.(root) ??
-    editor
-  );
+  return getMountedViewEditor?.(root) ?? editor;
 };
 
 const DEFAULT_MODEL_COMMAND_REPAIR: EditableRepairRequest = {
@@ -581,8 +565,6 @@ export const applyEditableKeyDown = ({
         repair,
         getSelectionFocusEditor({
           editor,
-          getActiveContentRootOwner,
-          getContentRootOwnerViewEditor,
           getMountedViewEditor,
         })
       );
@@ -601,8 +583,6 @@ export const applyEditableKeyDown = ({
         DEFAULT_MODEL_COMMAND_REPAIR,
         getSelectionFocusEditor({
           editor,
-          getActiveContentRootOwner,
-          getContentRootOwnerViewEditor,
           getMountedViewEditor,
         })
       );
@@ -756,8 +736,6 @@ export const applyEditableKeyDown = ({
         repair,
         getSelectionFocusEditor({
           editor,
-          getActiveContentRootOwner,
-          getContentRootOwnerViewEditor,
           getMountedViewEditor,
         })
       );
@@ -1199,8 +1177,6 @@ export const applyEditableKeyDown = ({
         },
         getSelectionFocusEditor({
           editor,
-          getActiveContentRootOwner,
-          getContentRootOwnerViewEditor,
           getMountedViewEditor,
         })
       );
@@ -1224,8 +1200,6 @@ export const applyEditableKeyDown = ({
         },
         getSelectionFocusEditor({
           editor,
-          getActiveContentRootOwner,
-          getContentRootOwnerViewEditor,
           getMountedViewEditor,
         })
       );

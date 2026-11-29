@@ -1,6 +1,7 @@
 import React from 'react';
 
 import type {
+  EditorCommit,
   EditorCommitContext,
   EditorDocumentValue,
   EditorNodeChangeContext,
@@ -9,12 +10,14 @@ import type {
   Selection,
 } from '../../facade';
 import {
-  createEditorCommitPublicationQueue,
   didCommitChangePersistedValue,
   getCommitDocumentValue,
-  publishEditorCommitInVersionOrder,
-  resetEditorCommitPublicationQueue,
+  getEditorCommitSnapshot,
+  isDocumentView,
+  isRootSelectionChanged,
   runEditorObserver,
+  SelectionApi,
+  subscribePublishedCommits,
 } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
@@ -65,7 +68,7 @@ export interface EditorRootProps<E extends EditorReference = Editor> {
   /** Observe canonical node changes for this editor. */
   onNodeChange?: (context: NodeChangeContext<E>) => void;
 
-  /** Observe commits that change the primary-root selection. */
+  /** Observe commits that change this root's selection. */
   onSelectionChange?: (context: SelectionChangeContext<E>) => void;
 
   /** Observe canonical text changes for this editor. */
@@ -102,16 +105,18 @@ function PlateEditorObservers({
 > & {
   editor: Editor;
 }) {
+  const hasCommitObserver =
+    !isDocumentView(editor) &&
+    Boolean(onCommit || onSelectionChange || onValueChange);
   const observerBaseline = React.useMemo(
-    () => ({ version: editor.read.lastCommit()?.version ?? 0 }),
-    [editor]
+    () =>
+      hasCommitObserver
+        ? { version: editor.read.lastCommit()?.version ?? 0 }
+        : null,
+    [editor, hasCommitObserver]
   );
-  const [commitPublicationQueue] = React.useState(() =>
-    createEditorCommitPublicationQueue(observerBaseline.version)
-  );
-  const observerBaselineRef = React.useRef<typeof observerBaseline | null>(
-    null
-  );
+  const observerBaselineRef = React.useRef<typeof observerBaseline>(null);
+  const lastVersionRef = React.useRef(observerBaseline?.version ?? 0);
   const observersRef = React.useRef({
     onCommit,
     onNodeChange,
@@ -151,18 +156,25 @@ function PlateEditorObservers({
   );
 
   useIsomorphicLayoutEffect(() => {
-    if (observerBaselineRef.current !== observerBaseline) {
-      observerBaselineRef.current = observerBaseline;
-      resetEditorCommitPublicationQueue(
-        commitPublicationQueue,
-        observerBaseline.version
-      );
+    if (!observerBaseline) {
+      observerBaselineRef.current = null;
+      return undefined;
     }
 
-    const observeCommit: Parameters<typeof editor.subscribeCommit>[0] = (
-      commit,
-      snapshot
+    if (observerBaselineRef.current !== observerBaseline) {
+      observerBaselineRef.current = observerBaseline;
+      lastVersionRef.current = observerBaseline.version;
+    }
+
+    const mountedRoot = editor.read((state) => state.view.root()) ?? 'main';
+
+    const observeCommit = (
+      commit: EditorCommit,
+      mainSnapshot?: EditorCommitContext['snapshot']
     ) => {
+      if (commit.version <= lastVersionRef.current) return;
+      lastVersionRef.current = commit.version;
+
       const {
         onCommit: innerOnCommit,
         onSelectionChange: innerOnSelectionChange,
@@ -172,6 +184,10 @@ function PlateEditorObservers({
         return;
       }
 
+      const snapshot =
+        mountedRoot === 'main' && mainSnapshot
+          ? mainSnapshot
+          : getEditorCommitSnapshot(commit, mountedRoot, 'after');
       const valueChanged = didCommitChangePersistedValue(editor, commit);
       const context = { commit, editor, snapshot };
 
@@ -201,15 +217,18 @@ function PlateEditorObservers({
       }
 
       if (
-        commit.selectionChanged &&
-        (commit.selectionBeforeRoot === undefined ||
-          commit.selectionAfterRoot === undefined)
+        innerOnSelectionChange &&
+        isRootSelectionChanged(mountedRoot, commit) &&
+        !SelectionApi.equals(
+          getEditorCommitSnapshot(commit, mountedRoot, 'before').selection,
+          snapshot.selection
+        )
       ) {
         runEditorObserver(
           editor,
           'commit-listener',
           () => {
-            innerOnSelectionChange?.({
+            innerOnSelectionChange({
               ...context,
               selection: snapshot.selection,
             });
@@ -219,32 +238,20 @@ function PlateEditorObservers({
       }
     };
 
-    const unsubscribe = editor.subscribeCommit((commit, snapshot) => {
-      publishEditorCommitInVersionOrder(
-        commitPublicationQueue,
-        commit,
-        snapshot,
-        observeCommit,
-        { allowVersionGap: false }
-      );
-    });
+    const unsubscribe = subscribePublishedCommits(
+      editor,
+      (commit, snapshot) => {
+        observeCommit(commit, snapshot);
+      }
+    );
     const latestCommit = editor.read.lastCommit();
 
-    if (
-      latestCommit &&
-      latestCommit.version > commitPublicationQueue.lastVersion
-    ) {
-      publishEditorCommitInVersionOrder(
-        commitPublicationQueue,
-        latestCommit,
-        editor.read((state) => state.runtime.snapshot()),
-        observeCommit,
-        { allowVersionGap: true }
-      );
+    if (latestCommit && latestCommit.version > lastVersionRef.current) {
+      observeCommit(latestCommit);
     }
 
     return unsubscribe;
-  }, [commitPublicationQueue, editor, observerBaseline]);
+  }, [editor, observerBaseline]);
 
   return null;
 }

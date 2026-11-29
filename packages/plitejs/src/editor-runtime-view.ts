@@ -2203,15 +2203,28 @@ export const createEditorViewRuntime = <
     owner: runtimeEditor,
     ...(policyTarget && !document
       ? { policySource: followOf(policyTarget, root) }
-      : {
-          composing: false,
-          focused:
-            !document && seedsFocus && sourceEditor.read.view.isFocused(),
-          policySource:
-            sourceRuntime && !document
-              ? { current: () => sourceRuntime }
-              : undefined,
-        }),
+      : !document &&
+          !options.authored &&
+          sourceRuntime &&
+          sourceView &&
+          !ownsFocus(sourceView) &&
+          sourceView.root === root
+        ? {
+            policySource: {
+              current: () => sourceRuntime,
+              focus: sourceView.policySource.focus,
+              follows: sourceView.policySource.follows,
+            },
+          }
+        : {
+            composing: false,
+            focused:
+              !document && seedsFocus && sourceEditor.read.view.isFocused(),
+            policySource:
+              sourceRuntime && !document
+                ? { current: () => sourceRuntime }
+                : undefined,
+          }),
     presentation: resolvedPresentation,
     readOnly: Boolean(document || options.readOnly),
     root,
