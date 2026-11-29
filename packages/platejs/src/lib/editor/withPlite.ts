@@ -4,51 +4,49 @@ import type {
   EditorStateField,
 } from 'plitejs';
 import type { EditorSchemaContract } from 'plitejs/compiler';
+
 import {
   cloneEditorJsonValue,
   type CompiledEditorSchema,
-  createDetachedEditorSchema,
-  EDITOR_DOCUMENT_FIELDS,
-  type EditorRecordIssue,
-  getCompiledEditorSchema,
-  isEnvelopeInput,
-  readDocumentRecord,
-  readEditorOptions,
-  readPersistedEnvelope,
-  getEditorAuthoredDocumentCapability,
-  initializePluginEntries,
-  type InternalPluginPublicationEntry,
-  type NativeAuthoredDocumentCapability,
-  withCompiledEditorSchemaCapabilityEntries,
-  withEditorDocumentProjection,
-  createDormantEditor,
-  readingCovered,
-  withPluginPortalCandidates,
-} from 'plitejs/internal';
-
-import {
   containsCompleteEditorSchema,
+  createDetachedEditorSchema,
+  createDormantEditor,
   createEditor as createPliteEditor,
   defineRuntimePlugin,
   defineEditorSchema,
   type Editor as RuntimeEditor,
+  EDITOR_DOCUMENT_FIELDS,
   type EditorCoreStateView,
   type EditorDocumentValue,
+  type EditorRecordIssue,
   type EditorStateSchemaApi,
   type RuntimePluginReference,
   type EditorLifecycleErrorSink,
   EditorSchemaValidationError,
+  getCompiledEditorSchema,
+  getCompiledEditorSchemaFromApi,
+  getEditorAuthoredDocumentCapability,
+  getPluginCompartmentInput,
+  initializePluginEntries,
   type InitialValue,
+  type InternalPluginPublicationEntry,
+  isEnvelopeInput,
+  mapSemanticUpdateMethodArguments,
+  type NativeAuthoredDocumentCapability,
   type PersistedDocument,
   type PersistedSelection,
-  type SnapshotInput,
-  type Value,
-  getCompiledEditorSchemaFromApi,
-  getPluginCompartmentInput,
-  mapSemanticUpdateMethodArguments,
   projectEditorView,
+  readDocumentRecord,
+  readEditorOptions,
+  readingCovered,
+  readPersistedEnvelope,
   setEditorStateViewTransform,
   setEditorTransactionViewTransform,
+  type SnapshotInput,
+  type Value,
+  withCompiledEditorSchemaCapabilityEntries,
+  withEditorDocumentProjection,
+  withPluginPortalCandidates,
 } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import { compilePlateFormats } from '../../internal/plugin/compilePlateFormats';
@@ -440,6 +438,7 @@ const createPlateSchemaPlugins = (
         schema: applicationSchema.contribution,
       })
     : undefined;
+  let publishedPluginList: readonly AnyBasePlugin[] | undefined;
   const modelPlugin = defineRuntimePlugin('coreModel', {
     validate: ({ schema: schemaApi }) => {
       const compiledSchema = getCompiledEditorSchemaFromApi(schemaApi);
@@ -466,9 +465,11 @@ const createPlateSchemaPlugins = (
         schemaApi,
         apiByPlugin,
         shortcutApiByPlugin,
-        runtime.updateMethods
+        runtime.updateMethods,
+        publishedPluginList
       );
 
+      publishedPluginList ??= publication.pluginList;
       attachPlateModelPublication(editor, compiledSchema, publication);
     },
   });

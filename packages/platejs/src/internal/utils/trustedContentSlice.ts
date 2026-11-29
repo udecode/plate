@@ -1,4 +1,4 @@
-import { createDetachedContentSlice } from 'plitejs/internal';
+import { createDetachedContentSlice } from '../../facade';
 
 /**
  * Build a slice from deeply frozen nodes that `schema` already validated, so

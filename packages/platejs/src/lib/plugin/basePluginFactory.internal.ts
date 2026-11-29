@@ -1,8 +1,3 @@
-import {
-  freezePluginDescriptorValue,
-  isConfiguredPluginDescriptor,
-  isNominalPluginDescriptor,
-} from '../../internal/utils/mergePlugins';
 import type {
   AnyBasePlugin,
   BasePluginContext,
@@ -14,48 +9,25 @@ import type {
   InternalBasePluginAuthorStageKeys,
   InternalBasePluginAuthorState,
 } from './BasePlugin';
-import type {
-  AnyBasePluginDefinition,
-  PluginReference,
-  PluginSelectors,
-} from './PluginDefinition';
-import type { InternalPluginDefinitionOf } from './pluginDefinitionLookup.internal';
-
-interface BasePluginFactoryTypeLambda {
-  readonly input: object;
-  readonly output: object;
-}
-
-type ApplyBasePluginFactory<
-  TType extends BasePluginFactoryTypeLambda,
-  TInput extends TType['input'],
-> = (TType & Readonly<{ input: TInput }>)['output'];
-
-type BasePluginFactoryDefinition<
-  TType extends BasePluginFactoryTypeLambda,
-  TInput extends TType['input'],
-> =
-  InternalPluginDefinitionOf<
-    ApplyBasePluginFactory<TType, TInput>
-  > extends infer C
-    ? C extends AnyBasePluginDefinition
-      ? C
-      : never
-    : never;
-
-type RequireDefined<TInput, TKey extends keyof TInput> = Omit<TInput, TKey> & {
-  readonly [K in TKey]-?: NonNullable<TInput[K]>;
-};
+import type { PluginReference, PluginSelectors } from './PluginDefinition';
+import {
+  type ApplyPluginFactory,
+  createPluginFactoryRuntime,
+  type PluginFactoryDefinition,
+  type PluginFactoryTypeLambda,
+  type RequireDefined,
+  type RuntimePluginFactorySource,
+} from './pluginFactoryRuntime.internal';
 
 declare class PrivateBasePluginFactoryWitness<
-  TType extends BasePluginFactoryTypeLambda,
+  TType extends PluginFactoryTypeLambda,
   TAllowedInput extends TType['input'],
 > {
   protected readonly basePluginFactory: readonly [TType, TAllowedInput];
 }
 
 interface MappedBasePluginFactoryType<
-  TSource extends BasePluginFactoryTypeLambda,
+  TSource extends PluginFactoryTypeLambda,
   TKeys extends PropertyKey,
   S extends object,
   TApi extends object,
@@ -65,11 +37,11 @@ interface MappedBasePluginFactoryType<
   TConflictNames extends readonly string[],
   TEnabled extends boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string>,
-> extends BasePluginFactoryTypeLambda {
+> extends PluginFactoryTypeLambda {
   readonly input: TSource['input'];
   readonly output: InternalBasePluginAuthorExtension<
-    ApplyBasePluginFactory<TSource, this['input']>,
-    BasePluginFactoryDefinition<TSource, this['input']>,
+    ApplyPluginFactory<TSource, this['input']>,
+    PluginFactoryDefinition<TSource, this['input']>,
     TKeys,
     S,
     TApi,
@@ -83,7 +55,7 @@ interface MappedBasePluginFactoryType<
 }
 
 type MappedBasePluginFactory<
-  TSource extends BasePluginFactoryTypeLambda,
+  TSource extends PluginFactoryTypeLambda,
   TAllowedInput extends TSource['input'],
   TKeys extends PropertyKey,
   S extends object,
@@ -111,24 +83,24 @@ type MappedBasePluginFactory<
 >;
 
 export interface BasePluginFactory<
-  TType extends BasePluginFactoryTypeLambda,
+  TType extends PluginFactoryTypeLambda,
   TAllowedInput extends TType['input'] = TType['input'],
 > extends PrivateBasePluginFactoryWitness<TType, TAllowedInput> {
   create<const TInput extends TAllowedInput>(
     input: TInput
-  ): ApplyBasePluginFactory<TType, TInput>;
+  ): ApplyPluginFactory<TType, TInput>;
   map<
     const TKeys extends InternalBasePluginAuthorStageKeys<
-      BasePluginFactoryDefinition<TType, TAllowedInput>
+      PluginFactoryDefinition<TType, TAllowedInput>
     >,
     S extends object = {},
     const TApi extends object = {},
     const TRead extends InternalBasePluginAuthorRead<
-      BasePluginFactoryDefinition<TType, TAllowedInput>
+      PluginFactoryDefinition<TType, TAllowedInput>
     > = {},
     const TSelectors extends PluginSelectors<
       InternalBasePluginAuthorState<
-        BasePluginFactoryDefinition<TType, TAllowedInput>
+        PluginFactoryDefinition<TType, TAllowedInput>
       >
     > = {},
     const TUpdate extends object = {},
@@ -139,11 +111,9 @@ export interface BasePluginFactory<
     const TShortcuts extends BasePluginShortcutRecord = {},
   >(
     stage: (
-      context: BasePluginContext<
-        BasePluginFactoryDefinition<TType, TAllowedInput>
-      >
+      context: BasePluginContext<PluginFactoryDefinition<TType, TAllowedInput>>
     ) => InternalBasePluginAuthorStageInput<
-      BasePluginFactoryDefinition<TType, TAllowedInput>,
+      PluginFactoryDefinition<TType, TAllowedInput>,
       TKeys,
       S,
       TApi,
@@ -156,7 +126,7 @@ export interface BasePluginFactory<
       TShortcuts
     >,
     ...compatibility: InternalBasePluginAuthorStageCompatibility<
-      BasePluginFactoryDefinition<TType, TAllowedInput>,
+      PluginFactoryDefinition<TType, TAllowedInput>,
       S,
       TApi,
       TRead,
@@ -178,16 +148,16 @@ export interface BasePluginFactory<
   >;
   map<
     const TKeys extends InternalBasePluginAuthorStageKeys<
-      BasePluginFactoryDefinition<TType, TAllowedInput>
+      PluginFactoryDefinition<TType, TAllowedInput>
     >,
     S extends object = {},
     const TApi extends object = {},
     const TRead extends InternalBasePluginAuthorRead<
-      BasePluginFactoryDefinition<TType, TAllowedInput>
+      PluginFactoryDefinition<TType, TAllowedInput>
     > = {},
     const TSelectors extends PluginSelectors<
       InternalBasePluginAuthorState<
-        BasePluginFactoryDefinition<TType, TAllowedInput>
+        PluginFactoryDefinition<TType, TAllowedInput>
       >
     > = {},
     const TUpdate extends object = {},
@@ -199,7 +169,7 @@ export interface BasePluginFactory<
   >(
     stage: Readonly<{ call?: never }> &
       InternalBasePluginAuthorStageInput<
-        BasePluginFactoryDefinition<TType, TAllowedInput>,
+        PluginFactoryDefinition<TType, TAllowedInput>,
         TKeys,
         S,
         TApi,
@@ -212,7 +182,7 @@ export interface BasePluginFactory<
         TShortcuts
       >,
     ...compatibility: InternalBasePluginAuthorStageCompatibility<
-      BasePluginFactoryDefinition<TType, TAllowedInput>,
+      PluginFactoryDefinition<TType, TAllowedInput>,
       S,
       TApi,
       TRead,
@@ -241,110 +211,11 @@ export interface BasePluginFactory<
   >;
 }
 
-type RuntimeBasePluginFactorySource = (input: never) => unknown;
-type RuntimeBasePluginFactoryStage = object | ((context: unknown) => object);
-
-type RuntimeBasePluginFactory = Readonly<{
-  create: (input: object) => AnyBasePlugin;
-  map: (stage: RuntimeBasePluginFactoryStage) => RuntimeBasePluginFactory;
-  require: (
-    key: PropertyKey,
-    ...keys: readonly PropertyKey[]
-  ) => RuntimeBasePluginFactory;
-}>;
-
-const isObject = (value: unknown): value is object =>
-  typeof value === 'object' && value !== null;
-
-const isBasePluginFactoryOutput = (value: unknown): value is AnyBasePlugin =>
-  isNominalPluginDescriptor(value) &&
-  !isConfiguredPluginDescriptor(value) &&
-  typeof Reflect.get(value, 'extend') === 'function' &&
-  typeof Reflect.get(value, 'configure') === 'function';
-
-const createBasePluginFactoryRuntime = (
-  source: RuntimeBasePluginFactorySource,
-  requiredKeys: readonly PropertyKey[] = [],
-  stages: readonly RuntimeBasePluginFactoryStage[] = []
-): RuntimeBasePluginFactory => {
-  const capturedRequiredKeys = Object.freeze([...requiredKeys]);
-  const capturedStages = Object.freeze([...stages]);
-
-  return Object.freeze({
-    create(input: object) {
-      if (!isObject(input)) {
-        throw new TypeError('Plugin factory input must be an object.');
-      }
-      for (const key of capturedRequiredKeys) {
-        if (Reflect.get(input, key) == null) {
-          throw new Error(`Plugin factory requires \`${String(key)}\`.`);
-        }
-      }
-
-      const created: unknown = Reflect.apply(source, undefined, [input]);
-
-      if (!isBasePluginFactoryOutput(created)) {
-        throw new TypeError('Plugin factory source must create a descriptor.');
-      }
-
-      let plugin = created;
-
-      for (const stage of capturedStages) {
-        const extend = Reflect.get(plugin, 'extend');
-
-        if (typeof extend !== 'function') {
-          throw new TypeError(
-            'Plugin factory source must create a descriptor.'
-          );
-        }
-        const next: unknown = Reflect.apply(extend, plugin, [stage]);
-
-        if (!isBasePluginFactoryOutput(next)) {
-          throw new TypeError(
-            'Plugin factory mapping must create a descriptor.'
-          );
-        }
-        plugin = next;
-      }
-
-      return plugin;
-    },
-    map(stage: RuntimeBasePluginFactoryStage) {
-      if (typeof stage !== 'function' && !isObject(stage)) {
-        throw new TypeError('Plugin factory .map() requires an author stage.');
-      }
-
-      const capturedStage =
-        typeof stage === 'function'
-          ? stage
-          : freezePluginDescriptorValue(stage);
-
-      return createBasePluginFactoryRuntime(source, capturedRequiredKeys, [
-        ...capturedStages,
-        capturedStage,
-      ]);
-    },
-    require(key: PropertyKey, ...keys: readonly PropertyKey[]) {
-      if (key === undefined) {
-        throw new TypeError(
-          'Plugin factory .require() requires at least one key.'
-        );
-      }
-
-      return createBasePluginFactoryRuntime(
-        source,
-        [...capturedRequiredKeys, key, ...keys],
-        capturedStages
-      );
-    },
-  });
-};
-
-export function createBasePluginFactory<
-  TType extends BasePluginFactoryTypeLambda,
->(source: (input: TType['input']) => AnyBasePlugin): BasePluginFactory<TType>;
+export function createBasePluginFactory<TType extends PluginFactoryTypeLambda>(
+  source: (input: TType['input']) => AnyBasePlugin
+): BasePluginFactory<TType>;
 export function createBasePluginFactory(
-  source: RuntimeBasePluginFactorySource
+  source: RuntimePluginFactorySource
 ): object {
-  return createBasePluginFactoryRuntime(source);
+  return createPluginFactoryRuntime(source);
 }

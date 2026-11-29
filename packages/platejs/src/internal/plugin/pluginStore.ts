@@ -1,11 +1,11 @@
 import { create } from 'mutative';
+
 import {
   getViewPresentation,
   onPresentationRelease,
   reportEditorLifecycleError,
   type ViewPresentation,
-} from 'plitejs/internal';
-
+} from '../../facade';
 import type {
   AnyBasePluginDefinition,
   AnyBasePlugin,

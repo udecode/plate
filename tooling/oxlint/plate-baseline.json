@@ -133,9 +133,6 @@
     "packages/platejs/src/internal/plugin/getPlateDecorationSources.ts": [
       "? attributes({"
     ],
-    "packages/platejs/src/internal/plugin/resolvePlugins.ts": [
-      "context.tx.nodes.insert(element, insertOptions as never);"
-    ],
     "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
       "accessCache.set(input, access as never);"
     ],
@@ -203,11 +200,7 @@
     "packages/plitejs/src/react/plugin/with-react.ts": ["export type Editor<"],
     "packages/test/src/device/lane.ts": ["export type DeviceEditor = Pick<"]
   },
-  "plate/no-plite-jsdoc": {
-    "packages/platejs/src/internal/plugin/resolvePlugins.ts": [
-      "* Lower every resolved Plate plugin to exactly one native Plite plugin."
-    ]
-  },
+  "plate/no-plite-jsdoc": {},
   "plate/no-raised-test-timeout": {},
   "plate/no-relative-plite-source": {},
   "plate/no-resolved-point-equals": {

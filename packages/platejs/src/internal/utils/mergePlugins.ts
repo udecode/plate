@@ -1,7 +1,9 @@
 import mergeWith from 'lodash/mergeWith.js';
-import { brandPluginDescriptor as brandRuntimePluginDescriptor } from 'plitejs/internal';
 
-import type { RuntimePluginReference } from '../../facade';
+import {
+  brandRuntimePluginDescriptor,
+  type RuntimePluginReference,
+} from '../../facade';
 import type {
   BasePlugin,
   ErasedPluginCallable,

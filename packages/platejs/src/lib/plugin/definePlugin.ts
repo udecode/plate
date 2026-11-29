@@ -1,11 +1,10 @@
-import { setPluginPortalFactory } from 'plitejs/internal';
-
-import type {
-  RuntimePluginReference,
-  EditorReadMethodRecord,
-  EditorReadMethodTree,
-  EditorUpdateContext,
-  TxMethodDeclarations,
+import {
+  type EditorReadMethodRecord,
+  type EditorReadMethodTree,
+  type EditorUpdateContext,
+  type RuntimePluginReference,
+  setPluginPortalFactory,
+  type TxMethodDeclarations,
 } from '../../facade';
 import type {
   PluginReadState,

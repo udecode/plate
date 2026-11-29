@@ -1,12 +1,9 @@
 import {
-  serializeStructuralPlainText,
-  type StructuralPlainTextResult,
-} from 'plitejs/internal';
-
-import {
   type ContentSlice,
   type EditorCoreStateView,
   ElementApi,
+  serializeStructuralPlainText,
+  type StructuralPlainTextResult,
 } from '../../facade';
 import type { Editor } from '../../lib/editor';
 import type { AnyBasePlugin } from '../../lib/plugin';

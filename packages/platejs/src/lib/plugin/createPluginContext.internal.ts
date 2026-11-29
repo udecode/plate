@@ -5,14 +5,11 @@ import {
   type InternalCompiledPluginPublicationEntry,
   resolveInstalledPlugin,
   resolvePluginMethod,
-} from 'plitejs/internal';
-
-import type {
-  RuntimePluginReference,
-  SchemaPropertyHandle,
-  Value,
+  type RuntimePluginReference,
+  type SchemaPropertyHandle,
+  type Value,
+  withTransactionSpecDraftRead,
 } from '../../facade';
-import { withTransactionSpecDraftRead } from '../../facade';
 import {
   evaluatePluginSchemaDeclaration,
   getAuthoredPluginPropertyHandle,

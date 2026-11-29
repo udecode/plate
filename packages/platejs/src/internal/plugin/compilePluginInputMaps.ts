@@ -1,0 +1,257 @@
+import type { AnyBasePlugin, BasePlugin } from '../../lib';
+import {
+  readMarkInputRuleMeta,
+  type ResolvedInputRule,
+} from '../../lib/plugins/input-rules/inputRules.internal';
+import type { InputRule } from '../../lib/plugins/input-rules/types';
+import { mergePlugins } from '../utils/mergePlugins';
+import { compilePlateShortcuts } from './compilePlateShortcuts';
+import {
+  isApiRecord,
+  type ShortcutApiOwner,
+} from './createPlateRuntimePlugins';
+
+export type MutableResolvedInputRulesMeta = {
+  insertBreak: Array<Extract<ResolvedInputRule, { target: 'insertBreak' }>>;
+  insertData: Array<Extract<ResolvedInputRule, { target: 'insertData' }>>;
+  insertText: {
+    all: Array<Extract<ResolvedInputRule, { target: 'insertText' }>>;
+    byTrigger: Record<
+      string,
+      Array<Extract<ResolvedInputRule, { target: 'insertText' }>>
+    >;
+  };
+  plugins: Record<string, { rules: ResolvedInputRule[] }>;
+};
+
+export const createMutableResolvedInputRulesMeta =
+  (): MutableResolvedInputRulesMeta => ({
+    insertBreak: [],
+    insertData: [],
+    insertText: { all: [], byTrigger: Object.create(null) },
+    plugins: Object.create(null),
+  });
+
+export const createPluginShortcuts = (
+  pluginList: readonly AnyBasePlugin[],
+  shortcutApiByPlugin?: Readonly<Record<string, ShortcutApiOwner | undefined>>,
+  updateMethods?: Readonly<Record<string, readonly string[] | undefined>>
+) => {
+  const shortcuts = Object.create(null) as Record<
+    string,
+    BasePlugin['shortcuts'][string]
+  >;
+  const compilerInputs: Array<{
+    declarationIndex: number;
+    id: string;
+    pluginIndex: number;
+    shortcut: NonNullable<BasePlugin['shortcuts'][string]>;
+  }> = [];
+
+  pluginList.forEach((plugin, pluginIndex) => {
+    Object.entries(plugin.shortcuts).forEach(
+      ([originalKey, hotkey], declarationIndex) => {
+        const namespacedKey = `${plugin.name}.${originalKey}`;
+
+        if (hotkey === null) {
+          delete shortcuts[namespacedKey];
+        } else if (hotkey && typeof hotkey === 'object') {
+          const { handler: declaredHandler, target, ...options } = hotkey;
+          const unknownField = Object.entries(options).find(
+            ([field, value]) =>
+              value !== undefined && field !== 'keys' && field !== 'priority'
+          )?.[0];
+          let handler = declaredHandler;
+
+          if (unknownField) {
+            throw new TypeError(
+              `Plate shortcut "${namespacedKey}" has unknown field \`${unknownField}\`. A shortcut takes \`keys\`, \`priority\`, and a \`handler\` or a \`target\`.`
+            );
+          }
+          if (handler && target !== undefined) {
+            throw new Error(
+              `Plate shortcut "${namespacedKey}" cannot define \`target\` together with a custom handler.`
+            );
+          }
+
+          if (!handler && updateMethods) {
+            if (
+              target !== undefined &&
+              target !== 'api' &&
+              target !== 'update'
+            ) {
+              throw new Error(
+                `Plate shortcut "${namespacedKey}" target must be "update" or "api".`
+              );
+            }
+            const hasUpdate =
+              updateMethods[plugin.name]?.includes(originalKey) === true;
+            const apiScopes = shortcutApiByPlugin?.[plugin.name];
+            const apiOwner = apiScopes?.api;
+            const apiCommand = apiOwner?.[originalKey];
+            const hasApi = typeof apiCommand === 'function';
+            const route = (() => {
+              if (target === 'update') {
+                if (!hasUpdate) {
+                  throw new Error(
+                    `Plate shortcut "${namespacedKey}" targets missing update command "${plugin.name}.${originalKey}".`
+                  );
+                }
+
+                return 'update';
+              }
+              if (target === 'api') {
+                if (!hasApi) {
+                  throw new Error(
+                    `Plate shortcut "${namespacedKey}" targets missing API command "${plugin.name}.${originalKey}".`
+                  );
+                }
+
+                return 'api';
+              }
+              if (hasUpdate && hasApi) {
+                throw new Error(
+                  `Plate shortcut "${namespacedKey}" matches both update and API commands. Set target to "update" or "api".`
+                );
+              }
+              if (hasUpdate) return 'update';
+              if (hasApi) return 'api';
+
+              throw new Error(
+                `Plate shortcut "${namespacedKey}" does not match a public update or API command. Add a custom handler or define the command.`
+              );
+            })();
+
+            if (route === 'update') {
+              handler = ({ editor: commandEditor }) => {
+                const updateGroup = (
+                  commandEditor.update as unknown as Record<string, unknown>
+                )[plugin.name];
+                const command =
+                  updateGroup &&
+                  (typeof updateGroup === 'object' ||
+                    typeof updateGroup === 'function')
+                    ? (updateGroup as Record<string, unknown>)[originalKey]
+                    : undefined;
+
+                if (typeof command !== 'function') {
+                  throw new Error(
+                    `Plate shortcut "${namespacedKey}" lost its compiled update command.`
+                  );
+                }
+
+                const result = Reflect.apply(command, updateGroup, []);
+
+                return result === false ? false : undefined;
+              };
+            } else {
+              handler = ({ editor: commandEditor }) => {
+                const commandApi = Reflect.get(commandEditor.api, plugin.name);
+                const command = isApiRecord(commandApi)
+                  ? commandApi[originalKey]
+                  : undefined;
+
+                if (typeof command !== 'function') {
+                  throw new Error(
+                    `Plate shortcut "${namespacedKey}" lost its compiled API command.`
+                  );
+                }
+
+                return Reflect.apply(command, commandApi, []);
+              };
+            }
+          }
+
+          const priority = options.priority ?? 0;
+          const resolvedHotkey = handler
+            ? { ...options, handler, priority }
+            : { ...options, priority };
+
+          shortcuts[namespacedKey] = resolvedHotkey;
+          compilerInputs.push({
+            declarationIndex,
+            id: namespacedKey,
+            pluginIndex,
+            shortcut: resolvedHotkey,
+          });
+        }
+      }
+    );
+  });
+
+  return {
+    shortcutTable: compilePlateShortcuts(compilerInputs),
+    shortcuts,
+  };
+};
+
+export const createPluginInputRules = (
+  pluginList: readonly AnyBasePlugin[]
+) => {
+  const resolvedMeta = createMutableResolvedInputRulesMeta();
+
+  pluginList.forEach((plugin, pluginIndex) => {
+    const definitionRules = plugin.inputRules ?? [];
+    const ruleDefinitions = definitionRules as InputRule[];
+
+    resolvedMeta.plugins[plugin.name] = {
+      rules: [],
+    };
+
+    ruleDefinitions.forEach((definition, ruleIndex) => {
+      if (!definition) return;
+
+      const markMeta = readMarkInputRuleMeta(definition);
+      const mergedRule = mergePlugins(
+        {},
+        definition
+      ) as unknown as ResolvedInputRule;
+      const resolvedRule = {
+        ...mergedRule,
+        ...(markMeta ? { markMeta } : {}),
+        id: `${plugin.name}.${ruleIndex}`,
+        pluginIndex,
+        plugin,
+        priority: mergedRule.priority ?? 0,
+        ruleIndex,
+      };
+
+      resolvedMeta.plugins[plugin.name].rules.push(resolvedRule);
+
+      if (resolvedRule.target === 'insertText') {
+        const triggers = Array.isArray(resolvedRule.trigger)
+          ? [...resolvedRule.trigger]
+          : [resolvedRule.trigger];
+
+        resolvedMeta.insertText.all.push(resolvedRule);
+        triggers.forEach((trigger) => {
+          if (!resolvedMeta.insertText.byTrigger[trigger]) {
+            resolvedMeta.insertText.byTrigger[trigger] = [];
+          }
+
+          resolvedMeta.insertText.byTrigger[trigger].push(resolvedRule);
+        });
+      } else if (resolvedRule.target === 'insertBreak') {
+        resolvedMeta.insertBreak.push(resolvedRule);
+      } else if (resolvedRule.target === 'insertData') {
+        resolvedMeta.insertData.push(resolvedRule);
+      }
+    });
+  });
+
+  const sortRules = (a: ResolvedInputRule, b: ResolvedInputRule) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    if (a.pluginIndex !== b.pluginIndex) return a.pluginIndex - b.pluginIndex;
+
+    return a.ruleIndex - b.ruleIndex;
+  };
+
+  resolvedMeta.insertBreak.sort(sortRules);
+  resolvedMeta.insertData.sort(sortRules);
+  resolvedMeta.insertText.all.sort(sortRules);
+  Object.values(resolvedMeta.insertText.byTrigger).forEach((rules) => {
+    rules.sort(sortRules);
+  });
+
+  return resolvedMeta;
+};
