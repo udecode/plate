@@ -29,6 +29,7 @@ import {
   createEditorCommitPublicationQueue,
   publishEditorCommitInVersionOrder,
 } from '../../core/commit-publication';
+import { isDocumentView } from '../../core/document-view-read';
 import { assertEditorNotDestroyed } from '../../core/editor-lifetime';
 import type { ViewPolicyTarget } from '../../core/editor-runtime';
 import { releaseEditorViewLifetime } from '../../core/editor-view-lifetime';
@@ -978,22 +979,28 @@ function createPliteRootEditor(
   const authorId = mountedEditor ? getViewAuthor(mountedEditor) : undefined;
 
   return createReactRuntimeViewEditor(
-    getView({ authorId, readOnly, root }, presentation ?? undefined, {
-      current: () =>
-        findRootViewEditor(lookups, shownRoot) ?? mountedEditor ?? undefined,
-      subscribe: (listener) => {
-        const stopTarget = lookups.subscribeRootTarget(shownRoot, listener);
+    getView(
+      { authorId, readOnly, root },
+      presentation ?? undefined,
+      {
+        current: () =>
+          findRootViewEditor(lookups, shownRoot) ?? mountedEditor ?? undefined,
+        subscribe: (listener) => {
+          const stopTarget = lookups.subscribeRootTarget(shownRoot, listener);
 
-        if (!mountedEditor || !presentation) return stopTarget;
+          if (!mountedEditor || !presentation) return stopTarget;
 
-        const stopOwn = subscribeRootViewPresentation(presentation, listener);
+          const stopOwn = subscribeRootViewPresentation(presentation, listener);
 
-        return () => {
-          stopTarget();
-          stopOwn();
-        };
+          return () => {
+            stopTarget();
+            stopOwn();
+          };
+        },
       },
-    })
+      undefined,
+      mountedEditor && isDocumentView(mountedEditor) ? mountedEditor : undefined
+    )
   );
 }
 
