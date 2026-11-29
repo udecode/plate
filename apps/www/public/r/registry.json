@@ -1282,7 +1282,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/turn-into-block.json"
       ],
       "files": [
         {
@@ -1421,8 +1422,8 @@
       "title": "Floating Popover",
       "description": "Provider-neutral anchored floating content for Plate UI.",
       "dependencies": [
+        "@floating-ui/react",
         "platejs",
-        "@base-ui/react",
         "cn",
         "diff-match-patch-ts@^0.6.0"
       ],
@@ -1431,7 +1432,7 @@
       ],
       "files": [
         {
-          "path": "src/registry/bases/base/floating-popover.tsx",
+          "path": "src/registry/components/editor/floating-popover.tsx",
           "type": "registry:component",
           "target": "@components/editor/floating-popover.tsx"
         }
@@ -2977,7 +2978,8 @@
       "registryDependencies": [
         "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/editor-context-menu.json",
-        "https://platejs.org/r/editor-dropdown-menu.json"
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/turn-into-block.json"
       ],
       "files": [
         {
@@ -5116,6 +5118,21 @@
       "files": [
         {
           "path": "src/registry/lib/ink-digitize.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "type": "registry:lib"
+    },
+    {
+      "name": "turn-into-block",
+      "description": "Shared leaf block conversion helpers for Block Menu and Turn Into.",
+      "dependencies": [
+        "platejs",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "files": [
+        {
+          "path": "src/registry/lib/turn-into-block.ts",
           "type": "registry:lib"
         }
       ],

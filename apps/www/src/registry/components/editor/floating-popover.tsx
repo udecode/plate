@@ -1,0 +1,843 @@
+'use client';
+
+import {
+  autoUpdate,
+  flip,
+  FloatingPortal,
+  limitShift,
+  offset,
+  shift,
+  size,
+  useFloating,
+} from '@floating-ui/react';
+import { cn } from 'cn';
+import { useComposedRef } from 'platejs/react';
+import * as React from 'react';
+
+import {
+  isToolbarSwipe,
+  useToolbarScrollDismiss,
+} from '@/registry/components/editor/toolbar-overlay';
+
+type FloatingAnchor =
+  | Element
+  | React.ReactElement
+  | {
+      contextElement?: Element;
+      getBoundingClientRect: () => DOMRect | DOMRectReadOnly;
+    }
+  | null;
+
+type FloatingAnchorTarget = Exclude<FloatingAnchor, React.ReactElement>;
+
+type FloatingContentCallbacks = {
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
+  onFinalFocus?: (event: Event) => void;
+  onInitialFocus?: (event: Event) => void;
+};
+
+type FloatingReactTreeHandlers = {
+  onBlurCapture: () => void;
+  onFocusCapture: () => void;
+  onKeyDown: (event: React.KeyboardEvent) => void;
+  onKeyDownCapture: (event: React.KeyboardEvent) => void;
+  onPointerDownCapture: () => void;
+  onTouchStartCapture: () => void;
+};
+
+type FloatingPopoverContextValue = {
+  anchor: FloatingAnchorTarget;
+  contentCallbacksRef: React.RefObject<FloatingContentCallbacks>;
+  floatingRef: React.RefObject<HTMLDivElement | null>;
+  hostRef: React.RefObject<Element | null>;
+  open: boolean;
+  pinned: boolean;
+  reactTreeHandlers: FloatingReactTreeHandlers;
+  setAnchor: React.Dispatch<React.SetStateAction<FloatingAnchorTarget>>;
+  setFloatingElement: (node: HTMLDivElement | null) => void;
+  setHost: (host: Element | null) => void;
+  setOpen: (
+    nextOpen: boolean,
+    options?: { suppressFinalFocus?: boolean }
+  ) => void;
+};
+
+const TOUCH_SWIPE_SLOP_PX = 8;
+const openPopoverStack: symbol[] = [];
+
+const FloatingPopoverContext = React.createContext<
+  FloatingPopoverContextValue | undefined
+>(undefined);
+
+function resolveTargetElement(target: EventTarget | null) {
+  if (!target || typeof target !== 'object' || !('ownerDocument' in target)) {
+    return null;
+  }
+
+  const node = target as Node;
+  const view = node.ownerDocument?.defaultView;
+
+  if (!view) return null;
+  if (node instanceof view.Element) return node;
+
+  return node.parentElement;
+}
+
+function matchesInside(
+  element: Element | null | undefined,
+  predicate: ((target: Element) => boolean) | undefined,
+  target: EventTarget | null
+) {
+  if (element) {
+    const NodeClass = element.ownerDocument.defaultView?.Node;
+
+    if (
+      !!NodeClass &&
+      target instanceof NodeClass &&
+      element.contains(target)
+    ) {
+      return true;
+    }
+  }
+
+  if (!predicate) return false;
+
+  const targetElement = resolveTargetElement(target);
+
+  return !!targetElement && predicate(targetElement);
+}
+
+// Safari with an input method such as WeType can send a tap's click to the
+// common ancestor of the previous press and this release, so the element under
+// the pointer names the pressed one.
+// https://bugs.webkit.org/show_bug.cgi?id=219670
+function isPressInside(
+  element: Element | null | undefined,
+  predicate: ((target: Element) => boolean) | undefined,
+  ownerDocument: Document | null | undefined,
+  event: Event
+) {
+  if (!element && !predicate) return false;
+  if (matchesInside(element, predicate, event.target)) return true;
+
+  const doc = element?.ownerDocument ?? ownerDocument;
+  const defaultView = doc?.defaultView;
+
+  return (
+    !!doc &&
+    !!defaultView &&
+    event instanceof defaultView.MouseEvent &&
+    matchesInside(
+      element,
+      predicate,
+      doc.elementFromPoint(event.clientX, event.clientY)
+    )
+  );
+}
+
+function isNodeContained(
+  container: Element | null | undefined,
+  target: EventTarget | null
+) {
+  if (!container || !target) return false;
+
+  const NodeClass = container.ownerDocument.defaultView?.Node ?? Node;
+
+  return target instanceof NodeClass && container.contains(target);
+}
+
+function getTransformOrigin(placedSide: string, placedAlign: string) {
+  const along =
+    placedAlign === 'start' ? '0%' : placedAlign === 'end' ? '100%' : '50%';
+
+  if (placedSide === 'top') return `${along} 100%`;
+  if (placedSide === 'left') return `100% ${along}`;
+  if (placedSide === 'right') return `0% ${along}`;
+
+  return `${along} 0%`;
+}
+
+function focusFirstInside(container: HTMLElement) {
+  const doc = container.ownerDocument;
+  const active = doc.activeElement;
+
+  if (active && container.contains(active)) return;
+
+  const focusable = container.querySelector<HTMLElement>(
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+
+  (focusable ?? container).focus({ preventScroll: true });
+}
+
+function useFloatingPopoverContext() {
+  const context = React.useContext(FloatingPopoverContext);
+
+  if (!context) {
+    throw new Error('FloatingPopover parts must be inside FloatingPopover.');
+  }
+
+  return context;
+}
+
+export function FloatingPopover({
+  children,
+  defaultOpen = false,
+  insideElement,
+  isInside,
+  onBeforeClose,
+  onOpenChange,
+  open,
+}: React.PropsWithChildren<{
+  defaultOpen?: boolean;
+  /** Presses on this element or with the pointer over it, and focus moving into it, never dismiss the popover. */
+  insideElement?: Element | null;
+  /** Return true for targets whose presses and focus never dismiss the popover. */
+  isInside?: (target: Element) => boolean;
+  modal?: boolean;
+  /** Return false to refuse a close from Escape or an outside press. */
+  onBeforeClose?: () => boolean;
+  onOpenChange?: (open: boolean) => void;
+  open?: boolean;
+}>) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
+  const [anchor, setAnchor] = React.useState<FloatingAnchorTarget>(null);
+  const [floatingElement, setFloatingElement] =
+    React.useState<HTMLDivElement | null>(null);
+  const floatingRef = React.useRef<HTMLDivElement | null>(null);
+  const hostRef = React.useRef<Element | null>(null);
+  const contentCallbacksRef = React.useRef<FloatingContentCallbacks>({});
+  const pointerInsideReactTreeRef = React.useRef(false);
+  const focusInsideReactTreeRef = React.useRef(false);
+  const focusWasInsideReactTreeRef = React.useRef(false);
+  const escapePreventedBeforeReactTreeRef = React.useRef(false);
+  const escapePreventedInReactTreeRef = React.useRef(false);
+  const suppressFinalFocusRef = React.useRef(false);
+  const wasOpenRef = React.useRef(false);
+  const previousFocusRef = React.useRef<HTMLElement | null>(null);
+  const livePropsRef = React.useRef({
+    insideElement,
+    isInside,
+    onBeforeClose,
+    onOpenChange,
+  });
+
+  React.useInsertionEffect(() => {
+    livePropsRef.current = {
+      insideElement,
+      isInside,
+      onBeforeClose,
+      onOpenChange,
+    };
+  });
+
+  const resolvedOpen = open ?? uncontrolledOpen;
+  const pinned = open !== undefined && !onOpenChange;
+
+  const setFloating = React.useCallback((node: HTMLDivElement | null) => {
+    floatingRef.current = node;
+    setFloatingElement(node);
+  }, []);
+
+  const setHost = React.useCallback((host: Element | null) => {
+    hostRef.current = host;
+  }, []);
+
+  const setOpen = React.useCallback(
+    (nextOpen: boolean, options?: { suppressFinalFocus?: boolean }) => {
+      if (!nextOpen && livePropsRef.current.onBeforeClose?.() === false) {
+        return;
+      }
+
+      suppressFinalFocusRef.current =
+        !nextOpen && !!options?.suppressFinalFocus;
+      setUncontrolledOpen(nextOpen);
+      livePropsRef.current.onOpenChange?.(nextOpen);
+    },
+    []
+  );
+
+  const toolbar = useToolbarScrollDismiss(resolvedOpen, hostRef, () => {
+    setOpen(false, { suppressFinalFocus: true });
+  });
+
+  // Manage open/close focus transitions in useEffect (after parent
+  // useLayoutEffect hooks such as openRef updates have committed) without
+  // FloatingFocusManager (which injects DOM focus guards inside contenteditable).
+  React.useEffect(() => {
+    if (pinned) {
+      wasOpenRef.current = resolvedOpen;
+      return;
+    }
+
+    if (!wasOpenRef.current && resolvedOpen && floatingElement) {
+      wasOpenRef.current = true;
+      suppressFinalFocusRef.current = false;
+
+      const doc = floatingElement.ownerDocument;
+      const view = doc.defaultView;
+
+      previousFocusRef.current =
+        view && doc.activeElement instanceof view.HTMLElement
+          ? doc.activeElement
+          : null;
+
+      const event = new Event('openAutoFocus', { cancelable: true });
+
+      contentCallbacksRef.current.onInitialFocus?.(event);
+      if (!event.defaultPrevented) {
+        focusFirstInside(floatingElement);
+      }
+    }
+  }, [floatingElement, pinned, resolvedOpen]);
+
+  React.useEffect(() => {
+    if (pinned || resolvedOpen || !wasOpenRef.current) return undefined;
+
+    wasOpenRef.current = false;
+
+    const suppress = suppressFinalFocusRef.current;
+
+    suppressFinalFocusRef.current = false;
+
+    const previousFocus = previousFocusRef.current;
+
+    previousFocusRef.current = null;
+
+    if (suppress) return undefined;
+
+    // Defer past the closing pointerdown's default mousedown blur (matching
+    // Radix FocusScope) so focus restoration on non-focusable outside clicks
+    // and unmount-driven closes sticks.
+    const timer = setTimeout(() => {
+      const event = new Event('closeAutoFocus', { cancelable: true });
+
+      contentCallbacksRef.current.onFinalFocus?.(event);
+
+      if (!event.defaultPrevented) {
+        const host = hostRef.current;
+        const doc =
+          host?.ownerDocument ??
+          previousFocus?.ownerDocument ??
+          (typeof document !== 'undefined' ? document : null);
+        const active = doc?.activeElement;
+
+        if (
+          active &&
+          active !== doc?.body &&
+          !isNodeContained(floatingRef.current, active)
+        ) {
+          return;
+        }
+
+        const target =
+          host &&
+          host.ownerDocument.defaultView &&
+          host instanceof host.ownerDocument.defaultView.HTMLElement &&
+          host.isConnected
+            ? host
+            : previousFocus?.isConnected
+              ? previousFocus
+              : null;
+
+        target?.focus({ preventScroll: true });
+      }
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [pinned, resolvedOpen]);
+
+  React.useEffect(() => {
+    if (pinned || !resolvedOpen) {
+      pointerInsideReactTreeRef.current = false;
+      focusInsideReactTreeRef.current = false;
+      focusWasInsideReactTreeRef.current = false;
+      return undefined;
+    }
+
+    const doc =
+      floatingRef.current?.ownerDocument ??
+      hostRef.current?.ownerDocument ??
+      (typeof document !== 'undefined' ? document : null);
+
+    if (!doc) return undefined;
+
+    const win = doc.defaultView;
+    const token = Symbol('floating-popover');
+
+    openPopoverStack.push(token);
+
+    const isInsideAll = (event: Event, target: EventTarget | null) => {
+      const { insideElement: insideEl, isInside: insidePred } =
+        livePropsRef.current;
+
+      return (
+        isNodeContained(floatingRef.current, target) ||
+        isNodeContained(hostRef.current, target) ||
+        isPressInside(insideEl, insidePred, doc, event)
+      );
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      const insideReactTree = pointerInsideReactTreeRef.current;
+
+      pointerInsideReactTreeRef.current = false;
+
+      if (event.pointerType === 'touch') return;
+      if (insideReactTree || isInsideAll(event, event.target)) return;
+
+      setOpen(false, { suppressFinalFocus: false });
+    };
+
+    let touchState: {
+      inToolbar: boolean;
+      moved: boolean;
+      startScrollLeft: number;
+      startX: number;
+      startY: number;
+    } | null = null;
+
+    const onTouchStart = (event: TouchEvent) => {
+      const insideReactTree = pointerInsideReactTreeRef.current;
+
+      pointerInsideReactTreeRef.current = false;
+
+      if (insideReactTree || isInsideAll(event, event.target)) {
+        touchState = null;
+        return;
+      }
+
+      const touch = event.touches[0];
+
+      touchState = {
+        inToolbar: isNodeContained(toolbar, event.target),
+        moved: false,
+        startScrollLeft: toolbar?.scrollLeft ?? 0,
+        startX: touch?.clientX ?? 0,
+        startY: touch?.clientY ?? 0,
+      };
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (isToolbarSwipe(toolbar, event)) {
+        if (touchState) touchState.moved = true;
+        return;
+      }
+
+      if (!touchState) return;
+
+      const touch = event.touches[0] ?? event.changedTouches[0];
+
+      if (
+        touch &&
+        Math.hypot(
+          touch.clientX - touchState.startX,
+          touch.clientY - touchState.startY
+        ) > TOUCH_SWIPE_SLOP_PX
+      ) {
+        touchState.moved = true;
+      }
+
+      if (touchState.inToolbar) return;
+
+      if (isInsideAll(event, event.target)) {
+        touchState = null;
+        return;
+      }
+
+      touchState = null;
+      setOpen(false, { suppressFinalFocus: !!toolbar });
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      const current = touchState;
+
+      touchState = null;
+
+      if (!current) return;
+      if (current.inToolbar) {
+        const scrolled =
+          !!toolbar && toolbar.scrollLeft !== current.startScrollLeft;
+
+        if (current.moved || scrolled) return;
+        if (isInsideAll(event, event.target)) return;
+
+        setOpen(false, { suppressFinalFocus: true });
+
+        return;
+      }
+
+      if (isInsideAll(event, event.target)) return;
+
+      setOpen(false, { suppressFinalFocus: current.moved && !!toolbar });
+    };
+
+    const onTouchCancel = () => {
+      touchState = null;
+    };
+
+    // Listen on window so document-level Escape handlers on portaled child menus run first.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+
+      const preventedInReactTree = escapePreventedInReactTreeRef.current;
+
+      escapePreventedInReactTreeRef.current = false;
+
+      if (openPopoverStack.at(-1) !== token) return;
+
+      // A background Radix Tooltip DismissableLayer runs in document capture
+      // phase, calls preventDefault() on Escape, and unmounts synchronously
+      // before window bubble phase. Yield to pre-existing defaultPrevented
+      // only when our React tree or another interactive overlay handled it.
+      if (event.defaultPrevented) {
+        const targetElement = resolveTargetElement(event.target);
+        const inChildLayer =
+          !!targetElement?.closest(
+            '[role="menu"], [role="listbox"], [role="alertdialog"]'
+          ) ||
+          (!!targetElement?.closest('[role="dialog"]') &&
+            !isNodeContained(floatingRef.current, targetElement));
+        const otherOverlayOpen =
+          !!doc.querySelector(
+            '[role="menu"], [role="listbox"], [role="alertdialog"]'
+          ) ||
+          Array.from(doc.querySelectorAll('[role="dialog"]')).some(
+            (dialog) =>
+              dialog !== floatingRef.current &&
+              !isNodeContained(floatingRef.current, dialog)
+          );
+
+        if (preventedInReactTree || inChildLayer || otherOverlayOpen) return;
+      }
+
+      let vetoed = false;
+      const { onEscapeKeyDown } = contentCallbacksRef.current;
+
+      if (onEscapeKeyDown) {
+        if (event.defaultPrevented) {
+          const originalPreventDefault = event.preventDefault.bind(event);
+
+          event.preventDefault = () => {
+            vetoed = true;
+            originalPreventDefault();
+          };
+          try {
+            onEscapeKeyDown(event);
+          } finally {
+            delete (event as { preventDefault?: unknown }).preventDefault;
+          }
+        } else {
+          onEscapeKeyDown(event);
+          vetoed = event.defaultPrevented;
+        }
+      }
+      if (vetoed) return;
+
+      setOpen(false, { suppressFinalFocus: false });
+    };
+
+    const onFocusIn = (event: FocusEvent) => {
+      if (focusInsideReactTreeRef.current) return;
+
+      const { insideElement: insideEl, isInside: insidePred } =
+        livePropsRef.current;
+
+      if (
+        !floatingRef.current ||
+        isNodeContained(floatingRef.current, event.target) ||
+        isNodeContained(hostRef.current, event.target) ||
+        matchesInside(insideEl, insidePred, event.target)
+      ) {
+        return;
+      }
+
+      if (
+        focusWasInsideReactTreeRef.current ||
+        (event.relatedTarget &&
+          isNodeContained(floatingRef.current, event.relatedTarget))
+      ) {
+        focusWasInsideReactTreeRef.current = false;
+        setOpen(false, { suppressFinalFocus: false });
+      }
+    };
+
+    const keyTarget = win ?? doc;
+
+    // Bubble phase lets React capture handlers mark portaled descendants first.
+    doc.addEventListener('pointerdown', onPointerDown);
+    doc.addEventListener('touchstart', onTouchStart);
+    doc.addEventListener('touchmove', onTouchMove, true);
+    doc.addEventListener('touchend', onTouchEnd, true);
+    doc.addEventListener('touchcancel', onTouchCancel, true);
+    keyTarget.addEventListener('keydown', onKeyDown as EventListener);
+    doc.addEventListener('focusin', onFocusIn);
+
+    return () => {
+      const index = openPopoverStack.lastIndexOf(token);
+
+      if (index !== -1) openPopoverStack.splice(index, 1);
+      doc.removeEventListener('pointerdown', onPointerDown);
+      doc.removeEventListener('touchstart', onTouchStart);
+      doc.removeEventListener('touchmove', onTouchMove, true);
+      doc.removeEventListener('touchend', onTouchEnd, true);
+      doc.removeEventListener('touchcancel', onTouchCancel, true);
+      keyTarget.removeEventListener('keydown', onKeyDown as EventListener);
+      doc.removeEventListener('focusin', onFocusIn);
+    };
+  }, [pinned, resolvedOpen, setOpen, toolbar]);
+
+  const reactTreeHandlers = React.useMemo<FloatingReactTreeHandlers>(
+    () => ({
+      onBlurCapture: () => {
+        focusInsideReactTreeRef.current = false;
+      },
+      onFocusCapture: () => {
+        focusInsideReactTreeRef.current = true;
+        focusWasInsideReactTreeRef.current = true;
+      },
+      onKeyDown: (event) => {
+        if (
+          event.key === 'Escape' &&
+          event.defaultPrevented &&
+          !escapePreventedBeforeReactTreeRef.current
+        ) {
+          escapePreventedInReactTreeRef.current = true;
+        }
+      },
+      onKeyDownCapture: (event) => {
+        if (event.key === 'Escape') {
+          escapePreventedBeforeReactTreeRef.current = event.defaultPrevented;
+        }
+      },
+      onPointerDownCapture: () => {
+        pointerInsideReactTreeRef.current = true;
+      },
+      onTouchStartCapture: () => {
+        pointerInsideReactTreeRef.current = true;
+      },
+    }),
+    []
+  );
+
+  const context = React.useMemo<FloatingPopoverContextValue>(
+    () => ({
+      anchor,
+      contentCallbacksRef,
+      floatingRef,
+      hostRef,
+      open: resolvedOpen,
+      pinned,
+      reactTreeHandlers,
+      setAnchor,
+      setFloatingElement: setFloating,
+      setHost,
+      setOpen,
+    }),
+    [
+      anchor,
+      pinned,
+      reactTreeHandlers,
+      resolvedOpen,
+      setFloating,
+      setHost,
+      setOpen,
+    ]
+  );
+
+  return (
+    <FloatingPopoverContext.Provider value={context}>
+      {children}
+    </FloatingPopoverContext.Provider>
+  );
+}
+
+export function FloatingPopoverAnchor({
+  element,
+}: {
+  element: FloatingAnchor;
+}) {
+  const { setAnchor, setHost } = useFloatingPopoverContext();
+  const reactElement = React.isValidElement(element)
+    ? (element as React.ReactElement<{ ref?: React.Ref<Element> }>)
+    : null;
+  const ref = useComposedRef(reactElement?.props.ref, setAnchor, setHost);
+
+  React.useLayoutEffect(() => {
+    if (React.isValidElement(element)) return undefined;
+
+    setAnchor(element);
+    setHost(element instanceof Element ? element : null);
+
+    return () => {
+      setAnchor(null);
+      setHost(null);
+    };
+  }, [element, setAnchor, setHost]);
+
+  return reactElement ? React.cloneElement(reactElement, { ref }) : null;
+}
+
+export function FloatingPopoverTrigger({
+  children,
+}: {
+  children: React.ReactElement;
+}) {
+  const { open, pinned, setAnchor, setHost, setOpen } =
+    useFloatingPopoverContext();
+  const trigger = children as React.ReactElement<{
+    'aria-expanded'?: boolean;
+    'aria-haspopup'?: React.AriaAttributes['aria-haspopup'];
+    onClick?: React.MouseEventHandler;
+    ref?: React.Ref<Element>;
+  }>;
+  const ref = useComposedRef(trigger.props.ref, setAnchor, setHost);
+
+  return React.cloneElement(trigger, {
+    'aria-expanded': pinned ? undefined : open,
+    'aria-haspopup': pinned ? undefined : 'dialog',
+    onClick: (event: React.MouseEvent) => {
+      trigger.props.onClick?.(event);
+      if (pinned || event.defaultPrevented) return;
+
+      setOpen(!open);
+    },
+    ref,
+  });
+}
+
+export function FloatingPopoverContent({
+  align = 'center',
+  alignOffset,
+  anchorHidden = false,
+  className,
+  onEscapeKeyDown,
+  onFinalFocus,
+  onInitialFocus,
+  onPlaced,
+  ref,
+  side = 'bottom',
+  sideOffset = 4,
+  style,
+  ...props
+}: Omit<React.ComponentProps<'div'>, 'onAbort'> & {
+  align?: 'center' | 'end' | 'start';
+  alignOffset?: number;
+  /** Hides the open popover and lets clicks through, without closing it. */
+  anchorHidden?: boolean;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
+  onFinalFocus?: (event: Event) => void;
+  onInitialFocus?: (event: Event) => void;
+  /** Called after the content has been positioned against its anchor. */
+  onPlaced?: () => void;
+  side?: 'bottom' | 'left' | 'right' | 'top';
+  sideOffset?: number;
+}) {
+  const {
+    anchor,
+    contentCallbacksRef,
+    open,
+    pinned,
+    reactTreeHandlers,
+    setFloatingElement,
+  } = useFloatingPopoverContext();
+  const placedAnchorRef = React.useRef<FloatingAnchorTarget>(null);
+  const onPlacedRef = React.useRef(onPlaced);
+  const { floatingStyles, isPositioned, placement, refs } = useFloating({
+    middleware: [
+      offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
+      shift({ crossAxis: false, limiter: limitShift() }),
+      flip(),
+      size({
+        apply: ({ availableHeight, elements, rects }) => {
+          elements.floating.style.setProperty(
+            '--floating-popover-anchor-width',
+            `${rects.reference.width}px`
+          );
+          elements.floating.style.setProperty(
+            '--floating-popover-available-height',
+            `${availableHeight}px`
+          );
+        },
+      }),
+    ],
+    open: open && !!anchor,
+    placement: align === 'center' ? side : `${side}-${align}`,
+    strategy: 'fixed',
+    whileElementsMounted: autoUpdate,
+  });
+  const [placedSide, placedAlign = 'center'] = placement.split('-');
+  const floatingRef = useComposedRef(refs.setFloating);
+  const contentRef = useComposedRef(ref, setFloatingElement);
+
+  React.useInsertionEffect(() => {
+    onPlacedRef.current = onPlaced;
+    contentCallbacksRef.current = {
+      onEscapeKeyDown,
+      onFinalFocus,
+      onInitialFocus,
+    };
+  });
+
+  React.useLayoutEffect(() => {
+    refs.setPositionReference(anchor);
+  }, [anchor, refs]);
+
+  React.useEffect(() => {
+    if (!anchor || !open) {
+      placedAnchorRef.current = null;
+      return;
+    }
+    if (!isPositioned || placedAnchorRef.current === anchor) return;
+
+    placedAnchorRef.current = anchor;
+    onPlacedRef.current?.();
+  }, [anchor, isPositioned, open]);
+
+  if (!open || !anchor) return null;
+
+  return (
+    <FloatingPortal>
+      <div
+        ref={floatingRef}
+        className="isolate z-50"
+        data-slot="floating-popover"
+        {...reactTreeHandlers}
+        style={{
+          ...floatingStyles,
+          minWidth: 'max-content',
+          transform: isPositioned
+            ? floatingStyles.transform
+            : 'translate(0, -200%)',
+          // A modal dialog or drawer below turns off pointer events on the body.
+          ...(anchorHidden
+            ? { pointerEvents: 'none', visibility: 'hidden' }
+            : { pointerEvents: 'auto' }),
+        }}
+      >
+        <div
+          data-align={placedAlign}
+          data-open=""
+          data-side={placedSide}
+          data-state="open"
+          role={pinned ? undefined : 'dialog'}
+          tabIndex={pinned ? undefined : -1}
+          {...props}
+          ref={contentRef}
+          className={cn(
+            'cn-popover-content z-50 w-72 outline-hidden',
+            className,
+            // Visibility is transitionable, so each element inside waits out its
+            // own transition duration before the inherited hide stops its paint.
+            anchorHidden && 'transition-none **:transition-none!'
+          )}
+          style={{
+            transformOrigin: getTransformOrigin(placedSide, placedAlign),
+            ...style,
+            animation: isPositioned ? undefined : 'none',
+          }}
+        />
+      </div>
+    </FloatingPortal>
+  );
+}

@@ -8,6 +8,12 @@ const ToolbarOverlayContext = React.createContext<
 >(() => {});
 const ToolbarElementContext = React.createContext<HTMLElement | null>(null);
 
+const CLIPPING_OVERFLOW_PATTERN = /^(auto|clip|hidden|overlay|scroll)$/;
+const POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
+const CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
+const CONTAINING_WILL_CHANGE_PATTERN = /\b(filter|perspective|transform)\b/;
+const TOUCH_SWIPE_SLOP_PX = 8;
+
 let heightWithoutKeyboard = 0;
 let viewportWidth = 0;
 let viewportWatchers = 0;
@@ -81,29 +87,64 @@ export function softKeyboardUp() {
   );
 }
 
+function isSet(value: string | undefined) {
+  return !!value && value !== 'none';
+}
+
+function isContainingBlock(style: CSSStyleDeclaration) {
+  return (
+    isSet(style.transform) ||
+    isSet(style.perspective) ||
+    isSet(style.filter) ||
+    isSet(style.getPropertyValue('backdrop-filter')) ||
+    CONTAINING_CONTAIN_PATTERN.test(style.contain ?? '') ||
+    CONTAINING_WILL_CHANGE_PATTERN.test(style.willChange ?? '')
+  );
+}
+
+function getFlatTreeParent(element: Element): Element | null {
+  const parent = element.parentNode;
+
+  if (!parent) return null;
+
+  const view = element.ownerDocument?.defaultView;
+
+  if (view && parent instanceof view.ShadowRoot) return parent.host;
+  if (view && parent instanceof view.Element) return parent;
+
+  return parent instanceof Element ? parent : null;
+}
+
 function clippingBoxes(toolbar: HTMLElement) {
   const boxes: Element[] = [toolbar];
-  let { position } = getComputedStyle(toolbar);
+  const doc = toolbar.ownerDocument;
+  const view = doc?.defaultView;
+
+  if (!view) return boxes;
+
+  let { position } = view.getComputedStyle(toolbar);
 
   for (
-    let element = toolbar.parentElement;
-    element && position !== 'fixed';
-    element = element.parentElement
+    let element = getFlatTreeParent(toolbar);
+    element && element !== doc.body && element !== doc.documentElement;
+    element = getFlatTreeParent(element)
   ) {
-    const style = getComputedStyle(element);
+    const style = view.getComputedStyle(element);
+    const escapes =
+      (position === 'fixed' ||
+        (position === 'absolute' &&
+          !POSITIONED_PATTERN.test(style.position))) &&
+      !isContainingBlock(style);
 
-    if (
-      style.display === 'contents' ||
-      (position === 'absolute' &&
-        style.position === 'static' &&
-        style.transform === 'none')
-    ) {
-      continue;
-    }
+    if (escapes) continue;
 
     ({ position } = style);
 
-    if (style.display !== 'inline' && style.overflowX !== 'visible') {
+    if (
+      style.display !== 'contents' &&
+      style.display !== 'inline' &&
+      CLIPPING_OVERFLOW_PATTERN.test(style.overflowX)
+    ) {
       boxes.push(element);
     }
   }
@@ -117,13 +158,16 @@ function shownShare(boxes: Element[], host: Element | null) {
   if (!box?.width) return 1;
 
   let left = 0;
-  let right = document.documentElement.clientWidth;
+  let right = host?.ownerDocument.documentElement.clientWidth ?? 0;
 
   for (const element of boxes) {
-    const edge = element.getBoundingClientRect().left + element.clientLeft;
+    const clip = element.getBoundingClientRect();
+    const { offsetWidth } = element as Partial<HTMLElement>;
+    const scaleX = offsetWidth ? clip.width / offsetWidth : 1;
+    const edge = clip.left + element.clientLeft * scaleX;
 
     left = Math.max(left, edge);
-    right = Math.min(right, edge + element.clientWidth);
+    right = Math.min(right, edge + element.clientWidth * scaleX);
   }
 
   return (
@@ -132,12 +176,147 @@ function shownShare(boxes: Element[], host: Element | null) {
   );
 }
 
+function isNodeTarget(
+  owner: Element,
+  target: EventTarget | null
+): target is Node {
+  const NodeClass = owner.ownerDocument?.defaultView?.Node ?? Node;
+
+  return target instanceof NodeClass;
+}
+
 export function isToolbarSwipe(toolbar: HTMLElement | null, event?: Event) {
   return (
     !!toolbar &&
     (event?.type === 'touchmove' || event?.type === 'touchend') &&
-    event.target instanceof Node &&
+    isNodeTarget(toolbar, event.target) &&
     toolbar.contains(event.target)
+  );
+}
+
+export function isToolbarTouchPointerDown(
+  toolbar: HTMLElement | null,
+  event?: Event
+) {
+  if (!toolbar || !event || event.type !== 'pointerdown') return false;
+
+  const view = toolbar.ownerDocument?.defaultView;
+  const isTouch =
+    view && event instanceof view.PointerEvent
+      ? event.pointerType === 'touch'
+      : (event as { pointerType?: string }).pointerType === 'touch';
+
+  return (
+    isTouch &&
+    isNodeTarget(toolbar, event.target) &&
+    toolbar.contains(event.target)
+  );
+}
+
+/**
+ * Defers dismissal for a touch press inside a toolbar until the gesture
+ * resolves: a clean tap dismisses via `onTapDismiss`, while a horizontal swipe
+ * stays open so `useToolbarScrollDismiss` owns closing once the trigger hides.
+ */
+export function useToolbarTouchDismiss(
+  open: boolean,
+  toolbar: HTMLElement | null,
+  hostRef: React.RefObject<Element | null>,
+  onTapDismiss: (event: Event) => void
+) {
+  const onTapDismissRef = React.useRef(onTapDismiss);
+  const cleanupRef = React.useRef<(() => void) | null>(null);
+
+  React.useInsertionEffect(() => {
+    onTapDismissRef.current = onTapDismiss;
+  });
+
+  React.useEffect(() => {
+    if (open) return undefined;
+
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+
+    return undefined;
+  }, [open]);
+
+  React.useEffect(
+    () => () => {
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+    },
+    []
+  );
+
+  return React.useCallback(
+    (event: Event) => {
+      if (!open || !toolbar || !isToolbarTouchPointerDown(toolbar, event)) {
+        return false;
+      }
+
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+
+      // Let the overlay's own trigger handle its tap/click toggle without
+      // closing prematurely on touchstart.
+      if (
+        hostRef.current &&
+        isNodeTarget(hostRef.current, event.target) &&
+        hostRef.current.contains(event.target)
+      ) {
+        return true;
+      }
+
+      const doc = toolbar.ownerDocument;
+      const startX = 'clientX' in event ? Number(event.clientX) : 0;
+      const startY = 'clientY' in event ? Number(event.clientY) : 0;
+      const startScrollLeft = toolbar.scrollLeft;
+      let moved = false;
+
+      const stop = () => {
+        doc.removeEventListener('touchmove', onTouchMove, true);
+        doc.removeEventListener('touchend', onTouchEnd, true);
+        doc.removeEventListener('touchcancel', onTouchCancel, true);
+        toolbar.removeEventListener('scroll', onScroll);
+        if (cleanupRef.current === stop) cleanupRef.current = null;
+      };
+
+      const onScroll = () => {
+        if (toolbar.scrollLeft !== startScrollLeft) moved = true;
+      };
+
+      const onTouchMove = (moveEvent: TouchEvent) => {
+        const touch = moveEvent.touches[0] ?? moveEvent.changedTouches[0];
+
+        if (!touch) return;
+        if (
+          Math.hypot(touch.clientX - startX, touch.clientY - startY) >
+          TOUCH_SWIPE_SLOP_PX
+        ) {
+          moved = true;
+        }
+      };
+
+      const onTouchEnd = (endEvent: TouchEvent) => {
+        const didMove = moved || toolbar.scrollLeft !== startScrollLeft;
+
+        stop();
+        if (!didMove) onTapDismissRef.current(endEvent);
+      };
+
+      const onTouchCancel = () => {
+        stop();
+      };
+
+      doc.addEventListener('touchmove', onTouchMove, true);
+      doc.addEventListener('touchend', onTouchEnd, true);
+      doc.addEventListener('touchcancel', onTouchCancel, true);
+      toolbar.addEventListener('scroll', onScroll, { passive: true });
+      cleanupRef.current = stop;
+
+      return true;
+    },
+    [hostRef, open, toolbar]
   );
 }
 

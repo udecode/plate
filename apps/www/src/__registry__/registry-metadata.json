@@ -1,5 +1,5 @@
 {
-  "generation": "35f1a6572649fd380add2b00664b4e2868891ce9f4e8ebfe331a0d814c86aa47",
+  "generation": "4c2e5844813facf8bd3f79f2e33a53ba1c71ccc1b6aeda7d7d95a3a4e52869a3",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1331,7 +1331,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/turn-into-block"
           ]
         },
         {
@@ -1449,17 +1450,17 @@
         },
         {
           "dependencies": [
+            "@floating-ui/react",
             "platejs",
-            "@base-ui/react",
             "cn",
             "diff-match-patch-ts@^0.6.0"
           ],
           "description": "Provider-neutral anchored floating content for Plate UI.",
           "files": [
             {
-              "path": "bases/base/floating-popover.tsx",
-              "target": "@components/editor/floating-popover.tsx",
-              "type": "registry:component"
+              "path": "components/editor/floating-popover.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/floating-popover.tsx"
             }
           ],
           "name": "floating-popover",
@@ -3038,7 +3039,8 @@
           "registryDependencies": [
             "@plate/dnd",
             "@plate/editor-context-menu",
-            "@plate/editor-dropdown-menu"
+            "@plate/editor-dropdown-menu",
+            "@plate/turn-into-block"
           ]
         },
         {
@@ -5178,6 +5180,21 @@
           "registryDependencies": [
             "@plate/ink-digitize-api"
           ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "diff-match-patch-ts@^0.6.0"
+          ],
+          "description": "Shared leaf block conversion helpers for Block Menu and Turn Into.",
+          "files": [
+            {
+              "path": "lib/turn-into-block.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "turn-into-block",
+          "type": "registry:lib"
         },
         {
           "cssVars": {
@@ -9661,7 +9678,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/turn-into-block"
           ]
         },
         {
@@ -9775,18 +9793,17 @@
         },
         {
           "dependencies": [
-            "platejs",
             "@floating-ui/react",
+            "platejs",
             "cn",
-            "diff-match-patch-ts@^0.6.0",
-            "radix-ui"
+            "diff-match-patch-ts@^0.6.0"
           ],
           "description": "Provider-neutral anchored floating content for Plate UI.",
           "files": [
             {
-              "path": "bases/radix/floating-popover.tsx",
-              "target": "@components/editor/floating-popover.tsx",
-              "type": "registry:component"
+              "path": "components/editor/floating-popover.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/floating-popover.tsx"
             }
           ],
           "name": "floating-popover",
@@ -11365,7 +11382,8 @@
           "registryDependencies": [
             "@plate/dnd",
             "@plate/editor-context-menu",
-            "@plate/editor-dropdown-menu"
+            "@plate/editor-dropdown-menu",
+            "@plate/turn-into-block"
           ]
         },
         {
@@ -13505,6 +13523,21 @@
           "registryDependencies": [
             "@plate/ink-digitize-api"
           ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "diff-match-patch-ts@^0.6.0"
+          ],
+          "description": "Shared leaf block conversion helpers for Block Menu and Turn Into.",
+          "files": [
+            {
+              "path": "lib/turn-into-block.ts",
+              "type": "registry:lib"
+            }
+          ],
+          "name": "turn-into-block",
+          "type": "registry:lib"
         },
         {
           "cssVars": {

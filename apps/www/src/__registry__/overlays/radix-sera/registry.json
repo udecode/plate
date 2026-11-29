@@ -46,29 +46,6 @@
       "type": "registry:component"
     },
     {
-      "name": "floating-popover",
-      "title": "Floating Popover",
-      "description": "Provider-neutral anchored floating content for Plate UI.",
-      "dependencies": [
-        "platejs",
-        "@floating-ui/react",
-        "cn",
-        "diff-match-patch-ts@^0.6.0",
-        "radix-ui"
-      ],
-      "registryDependencies": [
-        "@plate/toolbar-overlay"
-      ],
-      "files": [
-        {
-          "path": "src/registry/bases/radix/floating-popover.tsx",
-          "type": "registry:component",
-          "target": "@components/editor/floating-popover.tsx"
-        }
-      ],
-      "type": "registry:component"
-    },
-    {
       "name": "toolbar",
       "title": "Toolbar",
       "description": "A customizable toolbar component with various button styles and group",

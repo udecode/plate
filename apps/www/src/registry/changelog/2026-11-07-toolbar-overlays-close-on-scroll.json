@@ -38,10 +38,7 @@
     },
     {
       "name": "floating-popover",
-      "files": [
-        "apps/www/src/registry/bases/base/floating-popover.tsx",
-        "apps/www/src/registry/bases/radix/floating-popover.tsx"
-      ],
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },

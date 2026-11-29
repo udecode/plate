@@ -39,4 +39,17 @@ export const registryLib: Registry['items'] = [
     title: 'Ink Digitize',
     type: 'registry:lib',
   },
+  {
+    dependencies: ['platejs'],
+    description:
+      'Shared leaf block conversion helpers for Block Menu and Turn Into.',
+    files: [
+      {
+        path: 'lib/turn-into-block.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'turn-into-block',
+    type: 'registry:lib',
+  },
 ];

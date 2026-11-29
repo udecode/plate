@@ -15,9 +15,6 @@
       "@/registry/components/editor/dropdown-menu": [
         "./src/components/site-registry/dropdown-menu"
       ],
-      "@/registry/components/editor/floating-popover": [
-        "./src/components/site-registry/floating-popover"
-      ],
       "@/registry/components/editor/toolbar": [
         "./src/components/site-registry/toolbar"
       ],

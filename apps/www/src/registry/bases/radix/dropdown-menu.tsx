@@ -24,6 +24,7 @@ import {
   takeFinalFocus,
   useMenuRoot,
 } from '@/registry/components/editor/menu-close-focus';
+import { useToolbarTouchDismiss } from '@/registry/components/editor/toolbar-overlay';
 
 export {
   DropdownMenuGroup,
@@ -172,8 +173,21 @@ export function DropdownMenuContent({
   sideOffset?: number;
 }) {
   const root = React.useContext(MenuRootContext);
+  const setOpen = React.useContext(SetOpenContext);
+  const emptyHostRef = React.useRef<Element | null>(null);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const finalFocusRef = root?.finalFocusRef ?? contentFinalFocusRef;
+  const deferToolbarTouch = useToolbarTouchDismiss(
+    !!root?.open,
+    root?.toolbar ?? null,
+    root?.triggerRef ?? emptyHostRef,
+    (endEvent) => {
+      if (root) {
+        finalFocusRef.current = outsideFinalFocus(endEvent, root);
+      }
+      setOpen?.(false);
+    }
+  );
 
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
@@ -205,6 +219,14 @@ export function DropdownMenuContent({
             root?.keepEditorFocus &&
             event.detail.originalEvent instanceof FocusEvent
           ) {
+            event.preventDefault();
+
+            return;
+          }
+          // @radix-ui/react-dismissable-layer@1.1.13 fires onInteractOutside
+          // synchronously on touch pointerdown, so defer toolbar touch presses
+          // until the gesture resolves as a tap or a horizontal swipe.
+          if (deferToolbarTouch(event.detail.originalEvent)) {
             event.preventDefault();
 
             return;

@@ -52,7 +52,7 @@ export function outsideFinalFocus(
   const trigger = triggerRef.current;
   const owner = trigger?.closest('[role="toolbar"]') ?? trigger;
   const path = event.composedPath();
-  // Radix reports a touch press from the click that follows it, after the press's own dispatch has emptied its path.
+  // A deferred or re-dispatched press may arrive after its original composedPath has emptied.
   const ownPress =
     !!owner &&
     (path.length > 0

@@ -22,11 +22,8 @@ import {
   BaseCodeBlockPlugin,
   BaseHeadingPlugin,
   BaseListPlugin,
-  defineCommand,
   ElementApi,
   PathApi,
-  SelectionApi,
-  type Element,
 } from 'platejs';
 import { BaseColumnGroupPlugin } from 'platejs/column';
 import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
@@ -51,18 +48,14 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-
-type LeafFormat =
-  | 'bulleted'
-  | 'heading-1'
-  | 'heading-2'
-  | 'heading-3'
-  | 'heading-4'
-  | 'heading-5'
-  | 'heading-6'
-  | 'numbered'
-  | 'task'
-  | 'text';
+import {
+  getLeafFormat,
+  getRefusedLeafFormats,
+  type LeafFormat,
+  readBlocks,
+  setLeafFormat,
+  toggleBlockquote,
+} from '@/registry/lib/turn-into-block';
 
 type LeafItem = {
   icon: React.ReactNode;
@@ -82,59 +75,6 @@ type StructuralState = {
   columns: StructuralActionState & { count: number };
   details: StructuralActionState;
   quote: StructuralActionState;
-};
-
-const turnIntoList = defineCommand<
-  Readonly<{ type: 'bulleted' | 'numbered' | 'task' }>,
-  Editor
->('turn-into:list', {
-  build: ({ input: { type }, state }) => {
-    let applied = false;
-    const result = state.transaction((tx) => {
-      const selection = tx.selection();
-
-      if (!selection) return;
-
-      const root = SelectionApi.root(selection);
-      const [first, ...rest] = tx.nodes
-        .blocks({ mode: 'lowest' })
-        .map(([, path]) => path);
-
-      if (
-        first &&
-        !tx.blocks.reset({
-          at: SelectionApi.nodes([first, ...rest], {
-            mode: 'block',
-            ...(root ? { root } : {}),
-          }),
-          unset: ['level'],
-        })
-      ) {
-        return;
-      }
-      applied = tx.plugin(BaseListPlugin).set({ type });
-    });
-
-    return applied ? result : false;
-  },
-  locate: false,
-});
-
-const readBlocks = (
-  editor: Editor,
-  mode: 'highest' | 'lowest'
-): ReturnType<Editor['read']['nodes']['blocks']> => {
-  const selection = editor.read.selection();
-
-  if (
-    !selection ||
-    (SelectionApi.isText(selection) &&
-      !editor.read.selection.isValid(selection))
-  ) {
-    return [];
-  }
-
-  return editor.read.nodes.blocks({ mode });
 };
 
 const isContiguousSiblingRun = (
@@ -260,16 +200,8 @@ const getNoRefusedItems = () => noRefusedItems;
 const getRefusedItems = (editor: Editor) => {
   const [highest] = readBlocks(editor, 'highest');
   const root = editor.read.view.root();
-  const heading = editor.plugin(BaseHeadingPlugin);
-  const refused: RefusedItem[] = [];
+  const refused: RefusedItem[] = [...getRefusedLeafFormats(editor)];
 
-  if (heading.installed) {
-    for (const level of [1, 2, 3, 4, 5, 6] as const) {
-      if (!heading.read.canSetLevel(level)) {
-        refused.push(`heading-${level}`);
-      }
-    }
-  }
   for (const [value, plugin] of [
     ['quote', BaseBlockquotePlugin],
     ['details', BaseDetailsPlugin],
@@ -291,31 +223,6 @@ const getRefusedItems = (editor: Editor) => {
   }
 
   return refused;
-};
-
-const getLeafFormat = (editor: Editor, node: Element): LeafFormat => {
-  const list = editor.plugin(BaseListPlugin);
-
-  if (list.installed && node.listType) {
-    if (node.listType === 'numbered') return 'numbered';
-    if (node.listType === 'task') return 'task';
-
-    return 'bulleted';
-  }
-
-  const heading = editor.plugin(BaseHeadingPlugin);
-  const level = heading.installed ? heading.read.level(node) : undefined;
-
-  return level === undefined ? 'text' : `heading-${level}`;
-};
-
-const isLeafFormatActive = (editor: Editor, value: LeafFormat) => {
-  const entries = readBlocks(editor, 'lowest');
-
-  return (
-    entries.length > 0 &&
-    entries.every(([node]) => getLeafFormat(editor, node) === value)
-  );
 };
 
 const getTurnIntoLabel = (value: LeafFormat | undefined) => {
@@ -407,60 +314,26 @@ export function TurnIntoToolbarButton() {
       icon: <PilcrowIcon />,
       label: 'Text',
       value: 'text',
-      onSelect: () => {
-        if (
-          editor.read.view.isReadOnly() ||
-          (isLeafFormatActive(editor, 'text') &&
-            readBlocks(editor, 'lowest').every(
-              ([node]) => node.level === undefined
-            ))
-        ) {
-          return;
-        }
-
-        editor.update((tx) => {
-          if (!tx.blocks.reset({ unset: ['level'] })) return;
-          if (editor.plugin(BaseListPlugin).installed) {
-            tx.plugin(BaseListPlugin).clear();
-          }
-        });
-      },
+      onSelect: () => setLeafFormat(editor, 'text', { skipIfActive: true }),
     },
   ];
 
   if (heading.installed) {
     (
       [
-        ['heading-1', 'Heading 1', <Heading1Icon key="heading-1" />, 1],
-        ['heading-2', 'Heading 2', <Heading2Icon key="heading-2" />, 2],
-        ['heading-3', 'Heading 3', <Heading3Icon key="heading-3" />, 3],
-        ['heading-4', 'Heading 4', <Heading4Icon key="heading-4" />, 4],
-        ['heading-5', 'Heading 5', <Heading5Icon key="heading-5" />, 5],
-        ['heading-6', 'Heading 6', <Heading6Icon key="heading-6" />, 6],
+        ['heading-1', 'Heading 1', <Heading1Icon key="heading-1" />],
+        ['heading-2', 'Heading 2', <Heading2Icon key="heading-2" />],
+        ['heading-3', 'Heading 3', <Heading3Icon key="heading-3" />],
+        ['heading-4', 'Heading 4', <Heading4Icon key="heading-4" />],
+        ['heading-5', 'Heading 5', <Heading5Icon key="heading-5" />],
+        ['heading-6', 'Heading 6', <Heading6Icon key="heading-6" />],
       ] as const
-    ).forEach(([value, label, icon, level]) => {
+    ).forEach(([value, label, icon]) => {
       leafItems.push({
         icon,
         label,
         value,
-        onSelect: () => {
-          const current = editor.plugin(BaseHeadingPlugin);
-
-          if (
-            !current.installed ||
-            editor.read.view.isReadOnly() ||
-            isLeafFormatActive(editor, value)
-          ) {
-            return;
-          }
-
-          editor.update((tx) => {
-            if (!tx.plugin(BaseHeadingPlugin).setLevel(level)) return;
-            if (editor.plugin(BaseListPlugin).installed) {
-              tx.plugin(BaseListPlugin).clear();
-            }
-          });
-        },
+        onSelect: () => setLeafFormat(editor, value, { skipIfActive: true }),
       });
     });
   }
@@ -481,16 +354,7 @@ export function TurnIntoToolbarButton() {
         icon,
         label,
         value: type,
-        onSelect: () => {
-          if (
-            !editor.plugin(BaseListPlugin).installed ||
-            editor.read.view.isReadOnly()
-          ) {
-            return;
-          }
-
-          editor.update.command(turnIntoList, { type });
-        },
+        onSelect: () => setLeafFormat(editor, type),
       });
     });
   }
@@ -508,14 +372,7 @@ export function TurnIntoToolbarButton() {
 
               if (!current.eligible || editor.read.view.isReadOnly()) return;
 
-              editor.update((tx) => {
-                if (
-                  tx.plugin(BaseBlockquotePlugin).toggle() &&
-                  editor.plugin(BaseListPlugin).installed
-                ) {
-                  tx.plugin(BaseListPlugin).clear();
-                }
-              });
+              toggleBlockquote(editor);
             },
           },
         ]

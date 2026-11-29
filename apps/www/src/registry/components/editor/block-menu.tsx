@@ -6,17 +6,12 @@ import {
   BaseIndentPlugin,
   BaseListPlugin,
   BaseTextAlignPlugin,
-  defineCommand,
   ElementApi,
-  SelectionApi,
-  type Element,
-  type ListType,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   definePlugin,
-  type Editor,
   type WrapContentProps,
   useEditor,
   useEditorReadOnly,
@@ -50,8 +45,15 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import {
+  getLeafFormat,
+  getRefusedLeafFormats,
+  type LeafFormat,
+  readBlocks,
+  setLeafFormat,
+  toggleBlockquote,
+} from '@/registry/lib/turn-into-block';
 
-type LeafFormat = `heading-${1 | 2 | 3 | 4 | 5 | 6}` | ListType | 'text';
 type Value = 'askAI' | null;
 
 const alignItems = [
@@ -61,75 +63,6 @@ const alignItems = [
   { label: 'Right', value: 'right' },
   { label: 'Justify', value: 'justify' },
 ] as const;
-
-const readBlocks = (
-  editor: ReturnType<typeof useEditor>
-): ReturnType<ReturnType<typeof useEditor>['read']['nodes']['blocks']> => {
-  const selection = editor.read.selection();
-
-  if (
-    !selection ||
-    (SelectionApi.isText(selection) &&
-      !editor.read.selection.isValid(selection))
-  ) {
-    return [];
-  }
-
-  return editor.read.nodes.blocks({ mode: 'highest' });
-};
-
-const getLeafFormat = (
-  editor: ReturnType<typeof useEditor>,
-  node: Element
-): LeafFormat => {
-  if (editor.plugin(BaseListPlugin).installed && node.listType) {
-    if (node.listType === 'numbered') return 'numbered';
-    if (node.listType === 'task') return 'task';
-
-    return 'bulleted';
-  }
-
-  const heading = editor.plugin(BaseHeadingPlugin);
-  const level = heading.installed ? heading.read.level(node) : undefined;
-
-  return level === undefined ? 'text' : `heading-${level}`;
-};
-
-const turnIntoList = defineCommand<Readonly<{ type: ListType }>, Editor>(
-  'block-menu:list',
-  {
-    build: ({ input: { type }, state }) => {
-      let applied = false;
-      const result = state.transaction((tx) => {
-        const selection = tx.selection();
-
-        if (!selection) return;
-
-        const root = SelectionApi.root(selection);
-        const [first, ...rest] = tx.nodes
-          .blocks({ mode: 'lowest' })
-          .map(([, path]) => path);
-
-        if (
-          first &&
-          !tx.blocks.reset({
-            at: SelectionApi.nodes([first, ...rest], {
-              mode: 'block',
-              ...(root ? { root } : {}),
-            }),
-            unset: ['level'],
-          })
-        ) {
-          return;
-        }
-        applied = tx.plugin(BaseListPlugin).set({ type });
-      });
-
-      return applied ? result : false;
-    },
-    locate: false,
-  }
-);
 
 /** The selection's block state both block menus render from. */
 function useBlockMenuState() {
@@ -186,39 +119,19 @@ function useBlockMenuState() {
     {
       label: 'Text',
       value: 'text' as const,
-      onSelect: () => {
-        if (editor.read.view.isReadOnly()) return;
-
-        editor.update((tx) => {
-          if (!tx.blocks.reset({ unset: ['level'] })) return;
-          if (editor.plugin(BaseListPlugin).installed) {
-            tx.plugin(BaseListPlugin).clear();
-          }
-        });
-      },
+      onSelect: () => setLeafFormat(editor, 'text'),
     },
     ...(editor.plugin(BaseHeadingPlugin).installed
       ? (
           [
-            ['heading-1', 'Heading 1', 1],
-            ['heading-2', 'Heading 2', 2],
-            ['heading-3', 'Heading 3', 3],
+            ['heading-1', 'Heading 1'],
+            ['heading-2', 'Heading 2'],
+            ['heading-3', 'Heading 3'],
           ] as const
-        ).map(([value, label, level]) => ({
+        ).map(([value, label]) => ({
           label,
           value,
-          onSelect: () => {
-            const heading = editor.plugin(BaseHeadingPlugin);
-
-            if (!heading.installed || editor.read.view.isReadOnly()) return;
-
-            editor.update((tx) => {
-              if (!tx.plugin(BaseHeadingPlugin).setLevel(level)) return;
-              if (editor.plugin(BaseListPlugin).installed) {
-                tx.plugin(BaseListPlugin).clear();
-              }
-            });
-          },
+          onSelect: () => setLeafFormat(editor, value),
         }))
       : []),
     ...(editor.plugin(BaseListPlugin).installed
@@ -231,16 +144,7 @@ function useBlockMenuState() {
         ).map(([value, label]) => ({
           label,
           value,
-          onSelect: () => {
-            if (
-              !editor.plugin(BaseListPlugin).installed ||
-              editor.read.view.isReadOnly()
-            ) {
-              return;
-            }
-
-            editor.update.command(turnIntoList, { type: value });
-          },
+          onSelect: () => setLeafFormat(editor, value),
         }))
       : []),
   ];
@@ -279,7 +183,11 @@ type MenuParts = {
     value: string;
     onValueChange: (value: string) => void;
   }>;
-  RadioItem: React.ComponentType<{ children: React.ReactNode; value: string }>;
+  RadioItem: React.ComponentType<{
+    children: React.ReactNode;
+    disabled?: boolean;
+    value: string;
+  }>;
   Sub: React.ComponentType<{ children: React.ReactNode }>;
   SubContent: React.ComponentType<{
     children: React.ReactNode;
@@ -313,61 +221,75 @@ const dropdownMenuParts: MenuParts = {
   SubTrigger: DropdownMenuSubTrigger,
 };
 
-function TurnIntoItems({
-  parts: { CheckboxItem, RadioGroup, RadioItem, Sub, SubContent, SubTrigger },
+function TurnIntoSubContent({
+  parts: { CheckboxItem, RadioGroup, RadioItem },
   state,
 }: {
   parts: MenuParts;
   state: BlockMenuState;
 }) {
   const editor = useEditor();
+  const refused = useEditorSelector(getRefusedLeafFormats);
+
+  return (
+    <>
+      <RadioGroup
+        value={state.leafValue ?? ''}
+        onValueChange={(value) => {
+          state.leafItems
+            .find((candidate) => candidate.value === value)
+            ?.onSelect();
+        }}
+      >
+        {state.leafItems.map((item) => (
+          <RadioItem
+            key={item.value}
+            disabled={refused.includes(item.value)}
+            value={item.value}
+          >
+            {item.label}
+          </RadioItem>
+        ))}
+      </RadioGroup>
+
+      {state.quoteInstalled && (
+        <CheckboxItem
+          checked={state.quoteActive}
+          onSelect={() => {
+            const quote = editor.plugin(BaseBlockquotePlugin);
+
+            if (
+              !quote.installed ||
+              !readBlocks(editor).length ||
+              editor.read.view.isReadOnly()
+            ) {
+              return;
+            }
+
+            toggleBlockquote(editor);
+          }}
+        >
+          Blockquote
+        </CheckboxItem>
+      )}
+    </>
+  );
+}
+
+function TurnIntoItems({
+  parts,
+  state,
+}: {
+  parts: MenuParts;
+  state: BlockMenuState;
+}) {
+  const { Sub, SubContent, SubTrigger } = parts;
 
   return (
     <Sub>
       <SubTrigger disabled={!state.editable}>Turn into</SubTrigger>
       <SubContent className="w-48">
-        <RadioGroup
-          value={state.leafValue ?? ''}
-          onValueChange={(value) => {
-            state.leafItems
-              .find((candidate) => candidate.value === value)
-              ?.onSelect();
-          }}
-        >
-          {state.leafItems.map((item) => (
-            <RadioItem key={item.value} value={item.value}>
-              {item.label}
-            </RadioItem>
-          ))}
-        </RadioGroup>
-
-        {state.quoteInstalled && (
-          <CheckboxItem
-            checked={state.quoteActive}
-            onSelect={() => {
-              const quote = editor.plugin(BaseBlockquotePlugin);
-
-              if (
-                !quote.installed ||
-                !readBlocks(editor).length ||
-                editor.read.view.isReadOnly()
-              ) {
-                return;
-              }
-
-              editor.update((tx) => {
-                if (
-                  tx.plugin(BaseBlockquotePlugin).toggle() &&
-                  editor.plugin(BaseListPlugin).installed
-                ) {
-                  tx.plugin(BaseListPlugin).clear();
-                }
-              });
-            }}
-          >
-            Blockquote
-          </CheckboxItem>
-        )}
+        <TurnIntoSubContent parts={parts} state={state} />
       </SubContent>
     </Sub>
   );

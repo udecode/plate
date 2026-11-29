@@ -1,0 +1,22 @@
+---
+id: 2026-11-29-ui-floating-popover-and-toolbar-touch
+date: 2026-11-29
+status: draft
+kind: behavior
+summary: 'Unify FloatingPopover onto Floating UI, fix Radix phone toolbar swipe dismissal, and share block turn-into helpers'
+change: { 'type': 'source', 'date': '2026-11-29', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-29-floating-popover-unify-floatingpopover-onto-ui-987b5e4a","kind":"behavior","migrationNotes":["Remove `onOpenChangeComplete` from any custom `FloatingPopover` caller if you passed it.","Re-copy `floating-popover`, `toolbar-overlay`, `editor-dropdown-menu`, `block-menu`, `turn-into-toolbar-button`, and `turn-into-block` together so imports resolve."]} -->
+
+- **`floating-popover`**: `FloatingPopover` now ships as one provider-neutral component on `@floating-ui/react` instead of separate Base UI and Radix forks. Both Base UI and Radix projects receive the same file without pulling `@base-ui/react` or `radix-ui` for popovers. The unused `onOpenChangeComplete` prop was removed.
+
+<!-- entry: {"id":"2026-11-29-radix-toolbar-touch-swipe-deferral","kind":"fix","migrationNotes":[]} -->
+
+- **`toolbar-overlay`**, **`editor-dropdown-menu`**: In the Radix variant, swiping a horizontally scrolling toolbar on touch devices no longer closes an open toolbar menu on `touchstart`. `toolbar-overlay` now shares `useToolbarTouchDismiss` so clean taps inside the toolbar still dismiss while swipes defer to `useToolbarScrollDismiss`, and its horizontal clip calculation now respects iframes, Shadow DOM, CSS containing blocks, and `scaleX` transforms.
+
+<!-- entry: {"id":"2026-11-29-shared-turn-into-block-helpers","kind":"behavior","migrationNotes":[]} -->
+
+- **`turn-into-block`**, **`block-menu`**, **`turn-into-toolbar-button`**: Leaf block conversion helpers (`readBlocks`, `getLeafFormat`, `isLeafFormatActive`, `turnIntoList`, `setLeafFormat`, `getRefusedLeafFormats`, `toggleBlockquote`) now live in the shared `turn-into-block` library item. `BlockContextMenu` now disables heading items that the surrounding schema refuses when its Turn into submenu opens.

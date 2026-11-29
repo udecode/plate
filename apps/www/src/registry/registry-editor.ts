@@ -764,12 +764,11 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
+    dependencies: ['@floating-ui/react', 'platejs'],
     description: 'Provider-neutral anchored floating content for Plate UI.',
     files: [
       {
-        path: 'bases/base/floating-popover.tsx',
-        target: '@components/editor/floating-popover.tsx',
+        path: 'components/editor/floating-popover.tsx',
         type: 'registry:component',
       },
     ],

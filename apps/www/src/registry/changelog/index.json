@@ -146,6 +146,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-ui-floating-popover-and-toolbar-touch",
+      "href": "/registry/changelog/2026-11-29-ui-floating-popover-and-toolbar-touch.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Unify FloatingPopover onto Floating UI, fix Radix phone toolbar swipe dismissal, and share block turn-into helpers",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "floating-popover",
+        "toolbar-overlay",
+        "editor-dropdown-menu",
+        "turn-into-block",
+        "block-menu",
+        "turn-into-toolbar-button"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-28-ai-safe-locked-clauses",
       "href": "/registry/changelog/2026-11-28-ai-safe-locked-clauses.json",
       "status": "draft",
