@@ -4,7 +4,9 @@ import {
   ElementApi,
   NodeApi,
   PathApi,
-  shouldMergeNodesRemovePrevNode,
+  RangeApi,
+  SelectionApi,
+  type Descendant,
   type Path,
   type Element,
 } from '../../facade';
@@ -189,26 +191,103 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
           if (defaultAction !== null) return defaultAction;
 
+          const isAcrossBlocks = state.selection.isAcrossBlocks();
+          const startBlock = isAcrossBlocks
+            ? state.nodes.block({ at: RangeApi.start(selection) })
+            : block;
+
           if (
-            resolveStructuralRule('break.splitReset', blockNode, blockPath) ===
-              true &&
-            !state.selection.isAcrossBlocks()
+            startBlock &&
+            resolveStructuralRule(
+              'break.splitReset',
+              startBlock[0],
+              startBlock[1]
+            ) === true
           ) {
-            const isAtStart = state.selection.isAtBlockStart();
-            const following = state.nodes.get(PathApi.next(blockPath))?.[0];
+            const [, startBlockPath] = startBlock;
+            const isAtStart =
+              !isAcrossBlocks && state.selection.isAtBlockStart();
+            const selectionRoot = SelectionApi.root(selection);
+            const root = selectionRoot ?? state.view.root();
+            const preIndex =
+              root === state.view.root()
+                ? state.runtime.snapshot().index
+                : null;
+            const readKeyAt = (
+              view: Pick<typeof state, 'key' | 'root'>,
+              path: Path
+            ) => {
+              if (root && root !== state.view.root()) {
+                let list: readonly Descendant[] = view.root(root);
+                let target: Descendant | undefined;
+
+                for (let i = 0; i < path.length; i += 1) {
+                  target = list[path[i]];
+
+                  if (!target) return null;
+                  if (i < path.length - 1) {
+                    if (!ElementApi.isElement(target)) return null;
+                    list = target.children;
+                  }
+                }
+
+                return target ? view.key(target) : null;
+              }
+
+              return view.key(path);
+            };
+            const startKeyBefore = state.key(startBlock[0]);
+            const nextPath = PathApi.next(startBlockPath);
+            const nextKeyBefore = readKeyAt(state, nextPath);
+            const endBlock = isAcrossBlocks
+              ? state.nodes.block({ at: RangeApi.end(selection) })
+              : undefined;
+            const endKeyBefore = endBlock ? state.key(endBlock[0]) : null;
+            const nextAfterEndKeyBefore = endBlock
+              ? readKeyAt(state, PathApi.next(endBlock[1]))
+              : null;
             const result = next();
 
             if (result === false) return false;
 
             return state.transaction.extend(result, (tx) => {
-              const splitInside =
-                tx.nodes.get(PathApi.next(blockPath))?.[0] === following;
+              if (isAtStart) {
+                const startKeyAfter = readKeyAt(tx, startBlockPath);
+                const nextKeyAfter = readKeyAt(tx, nextPath);
+                const createdAtStart =
+                  startKeyAfter !== null && startKeyAfter !== startKeyBefore;
+                const createdAtNext =
+                  nextKeyAfter !== null && nextKeyAfter !== nextKeyBefore;
 
-              if (splitInside) return;
+                if ((!createdAtStart && !createdAtNext) || !startKeyAfter) {
+                  return;
+                }
 
-              tx.blocks.reset({
-                at: isAtStart ? blockPath : PathApi.next(blockPath),
-              });
+                tx.blocks.reset({ at: startKeyAfter });
+
+                return;
+              }
+
+              const afterSelection = tx.selection();
+              const afterBlock = afterSelection
+                ? tx.nodes.block({ at: afterSelection.anchor })
+                : undefined;
+
+              if (!afterBlock) return;
+
+              const afterKey = tx.key(afterBlock[0]);
+
+              if (
+                afterKey === startKeyBefore ||
+                afterKey === nextKeyBefore ||
+                afterKey === endKeyBefore ||
+                afterKey === nextAfterEndKeyBefore ||
+                (preIndex !== null && preIndex.pathOf(afterKey) !== null)
+              ) {
+                return;
+              }
+
+              tx.blocks.reset({ at: afterKey });
             });
           }
 
@@ -222,7 +301,9 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             if (
               !adjacent ||
               !ElementApi.isElement(adjacent[0]) ||
-              !state.schema.isVoid(adjacent[0])
+              !state.schema.isBlock(adjacent[0]) ||
+              !state.schema.isVoid(adjacent[0]) ||
+              !state.nodes.isSelectable(adjacent[0])
             ) {
               return null;
             }
@@ -237,6 +318,58 @@ export const OverridePlugin = definePlugin('override', {}).extend(
                 tx.nodes.remove({ at: current[1] });
               }
             });
+          };
+          const getStructuralSibling = (
+            path: Path,
+            direction: 'backward' | 'forward'
+          ): readonly [Element, Path] | undefined => {
+            if (path.length === 0) return undefined;
+
+            const siblingPath =
+              direction === 'forward'
+                ? PathApi.next(path)
+                : PathApi.hasPrevious(path)
+                  ? PathApi.previous(path)
+                  : undefined;
+
+            if (!siblingPath) return undefined;
+
+            const sibling = state.nodes.get(siblingPath);
+
+            return sibling && ElementApi.isElement(sibling[0])
+              ? [sibling[0], sibling[1]]
+              : undefined;
+          };
+          const getFacingEdgeBlockVoid = (
+            candidate: readonly [Element, Path],
+            direction: 'backward' | 'forward'
+          ): readonly [Element, Path] | undefined => {
+            let entry = candidate;
+
+            while (true) {
+              const [node, path] = entry;
+
+              if (state.schema.isVoid(node)) {
+                return state.schema.isBlock(node) ? entry : undefined;
+              }
+              if (
+                state.schema.isIsolating(node) ||
+                state.schema.isReadOnly(node) ||
+                node.children.length === 0
+              ) {
+                return undefined;
+              }
+
+              const childIndex =
+                direction === 'forward' ? 0 : node.children.length - 1;
+              const child = node.children[childIndex];
+
+              if (!ElementApi.isElement(child)) {
+                return undefined;
+              }
+
+              entry = [child, [...path, childIndex]];
+            }
           };
           const runDeleteAction = (
             action: string | undefined,
@@ -285,13 +418,12 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               if (!atEdge) return null;
 
               if (includeDirect || checkedDirect) {
-                const sibling =
-                  direction === 'forward'
-                    ? state.nodes.next({ at: current[1] })
-                    : state.nodes.previous({ at: current[1] });
+                const sibling = getStructuralSibling(current[1], direction);
 
                 if (sibling) {
-                  return selectAdjacentBlockVoid(sibling, current);
+                  const target = getFacingEdgeBlockVoid(sibling, direction);
+
+                  return selectAdjacentBlockVoid(target, current);
                 }
               }
 
@@ -327,27 +459,16 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             const [blockNode, blockPath] = block;
 
             if (state.points.isStart(selection.anchor, blockPath)) {
-              const previous = state.nodes.previous({ at: blockPath });
-
-              if (
-                previous &&
-                ElementApi.isElement(previous[0]) &&
-                !state.schema.isVoid(previous[0]) &&
-                !state.schema.isIsolating(previous[0]) &&
-                previous[0].children.length > 0 &&
-                NodeApi.string(previous[0]).length === 0 &&
-                (!shouldRemoveEmptyMergeTarget(previous[0], previous[1]) ||
-                  (state.nodes.isEmpty(previous[0]) &&
-                    !shouldMergeNodesRemovePrevNode(editor, previous, block)))
-              ) {
-                return state.transaction((tx) => {
-                  tx.nodes.merge({ at: blockPath });
-                });
-              }
-
-              const selectAdjacent = state.schema.isIsolating(blockNode)
-                ? null
-                : selectAdjacentBlockVoid(previous, [blockNode, blockPath]);
+              const directSibling = state.schema.isIsolating(blockNode)
+                ? undefined
+                : getStructuralSibling(blockPath, 'backward');
+              const directVoid = directSibling
+                ? getFacingEdgeBlockVoid(directSibling, 'backward')
+                : undefined;
+              const selectAdjacent = selectAdjacentBlockVoid(directVoid, [
+                blockNode,
+                blockPath,
+              ]);
 
               if (selectAdjacent) return selectAdjacent;
 

@@ -113,7 +113,6 @@ export {
   setNodes,
   setPoint,
   setSelection,
-  shouldMergeNodesRemovePrevNode,
   splitNodes,
   toggleMark,
   unsetNodes,

@@ -215,7 +215,8 @@ const getBlockVoidBoundaryDeleteSpec = (state: CommandStateView) => {
     !previous ||
     !NodeApi.isElement(previous) ||
     !state.schema.isBlock(previous) ||
-    !state.schema.isVoid(previous)
+    !state.schema.isVoid(previous) ||
+    !state.nodes.isSelectable(previous)
   ) {
     return null;
   }

@@ -183,7 +183,6 @@ export {
   normalizeSetValues,
   readEditorCommitHistoryEntry,
   recordEditorHistoryEffect,
-  shouldMergeNodesRemovePrevNode,
 } from 'plitejs/internal';
 export { type CoreWork, readCoreWork } from 'plitejs/internal';
 export { exportContentSlice } from 'plitejs/internal';

@@ -1,5 +1,4 @@
 import { getEditorSchema } from '../core/editor-runtime';
-import { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import { getActiveUpdateRoot, getChildList } from '../core/public-state';
 import { isEditablePath, isWritablePoint } from '../core/writable-text';
@@ -21,6 +20,7 @@ import {
   isBlock as editorIsBlock,
   isEmpty as editorIsEmpty,
   point as editorPoint,
+  shouldMergeNodesRemovePrevNode as editorShouldMergeNodesRemovePrevNode,
 } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
 import { readGridRole } from './delete-text-grid';
@@ -113,7 +113,7 @@ export const getPreviousEmptyBlockPathAtBlockStart = (
     !getEditorSchema(editor).isVoid(previousBlock) &&
     !getEditorSchema(editor).isReadOnly(previousBlock) &&
     editorIsEmpty(editor, previousBlock) &&
-    !joinKeepsPrefixOccupant(
+    editorShouldMergeNodesRemovePrevNode(
       editor,
       [previousBlock, previousBlockPath],
       [currentBlockNode, currentBlockPath]
