@@ -491,6 +491,7 @@ type LazyV4Source =
 type DocumentChangeState = {
   authoritative: boolean;
   externalOrigin: boolean;
+  fromLoweredV4: boolean;
   lazySteps: LazyV4Source | null;
   readonly primaryClassification: DocumentChangeRootClassification | null;
   readonly projection: PositionProjection | null;
@@ -572,15 +573,14 @@ export const compactV4Steps = (steps: readonly V4Step[]): readonly V4Step[] => {
   const out: V4Step[] = [];
 
   for (const step of steps) {
-    if (step.op === 'insert_text' && step.text.length === 0) continue;
-    if (step.op === 'delete_text' && step.length === 0) continue;
-
     const prev = out.at(-1);
 
     if (
       prev &&
       prev.op === 'insert_text' &&
       step.op === 'insert_text' &&
+      prev.text.length > 0 &&
+      step.text.length > 0 &&
       prev.target === step.target &&
       step.offset === prev.offset + prev.text.length &&
       jsonEqual(prev.marks ?? {}, step.marks ?? {})
@@ -593,6 +593,8 @@ export const compactV4Steps = (steps: readonly V4Step[]): readonly V4Step[] => {
       prev &&
       prev.op === 'delete_text' &&
       step.op === 'delete_text' &&
+      prev.length > 0 &&
+      step.length > 0 &&
       prev.target === step.target
     ) {
       if (step.offset === prev.offset) {
@@ -616,6 +618,8 @@ export const compactV4Steps = (steps: readonly V4Step[]): readonly V4Step[] => {
       prev &&
       prev.op === 'insert_text' &&
       step.op === 'delete_text' &&
+      prev.text.length > 0 &&
+      step.length > 0 &&
       prev.target === step.target &&
       step.offset >= prev.offset &&
       step.offset + step.length <= prev.offset + prev.text.length
@@ -625,12 +629,16 @@ export const compactV4Steps = (steps: readonly V4Step[]): readonly V4Step[] => {
       const remaining =
         prev.text.slice(0, localStart) + prev.text.slice(localEnd);
 
-      if (remaining.length === 0) {
-        out.pop();
-      } else {
+      if (remaining.length > 0) {
         out[out.length - 1] = { ...prev, text: remaining };
+        continue;
       }
-      continue;
+      // At offset 0, deleting the entire insert can empty a block that started
+      // with a marked empty leaf (clearing its marks); only cancel when offset > 0.
+      if (prev.offset > 0) {
+        out.pop();
+        continue;
+      }
     }
 
     out.push(step);
@@ -677,6 +685,7 @@ export const attachLazyV4Steps = (
       isSetValued: options.isSetValued,
       kind: 'snapshot',
     };
+    state.authoritative = false;
   }
 
   return change;
@@ -810,6 +819,9 @@ export const copyV4StepsMetadata = (
 
   if (fromState.externalOrigin) {
     toState.externalOrigin = true;
+  }
+  if (fromState.fromLoweredV4) {
+    toState.fromLoweredV4 = true;
   }
 
   const stepFirstAt = getInternalDocumentChangeStepFirstAt(from);
@@ -955,7 +967,8 @@ export const bindV4DocumentChange = (
   const boundState = requireDocumentChangeState(bound);
 
   boundState.steps = resolvedSteps;
-  boundState.authoritative = true;
+  boundState.authoritative = state.authoritative;
+  boundState.fromLoweredV4 = true;
 
   const registerSteps = resolvedSteps.filter(
     (step): step is V4RegisterStep => step.op === 'set_register'
@@ -1889,6 +1902,7 @@ export class DocumentChange {
     this.#state = {
       authoritative: initialSteps !== null,
       externalOrigin: false,
+      fromLoweredV4: false,
       lazySteps: null,
       primaryClassification,
       projection: input.unbound ? null : Object.freeze({ primary, roots }),
@@ -1995,9 +2009,14 @@ export class DocumentChange {
    * value-free change algebra can recover.
    */
   compose(other: DocumentChange, value?: JsonEditorValue): DocumentChange {
+    const otherState = requireDocumentChangeState(other);
+
     if (this.empty) return other;
     if (other.empty) return this;
-    if (this.#state.projection === null || other.#state.projection === null) {
+
+    if (this.#state.projection === null || otherState.projection === null) {
+      const bothAuthoritative =
+        hasAuthoritativeV4Source(this) && hasAuthoritativeV4Source(other);
       const leftSteps = getV4Steps(this);
       const rightSteps = getV4Steps(other);
 
@@ -2005,16 +2024,19 @@ export class DocumentChange {
         const compacted = compactV4Steps([...leftSteps, ...rightSteps]);
         const composedRecords = composeRecordOps(
           this.#state.records,
-          other.#state.records
+          otherState.records
         );
 
         if (compacted.length === 0 && composedRecords.size === 0) {
           return DocumentChange.empty;
         }
 
-        return createV4DocumentChange(compacted, {
+        const result = createV4DocumentChange(compacted, {
           records: composedRecords,
         });
+
+        requireDocumentChangeState(result).authoritative = bothAuthoritative;
+        return result;
       }
       if (!value) {
         throw new Error(
@@ -2129,17 +2151,22 @@ export class DocumentChange {
       deleteRoots,
       records,
     });
-    const composedState = requireDocumentChangeState(composed);
     const combinedRegisters = [
       ...getV4RegisterSteps(this),
       ...getV4RegisterSteps(other),
     ];
 
+    if (composed.empty && combinedRegisters.length === 0) {
+      return DocumentChange.empty;
+    }
+
+    const composedState = requireDocumentChangeState(composed);
+
     if (combinedRegisters.length > 0) {
       composedState.registerSteps = Object.freeze(combinedRegisters);
     }
     const leftImmediate = this.#state.steps;
-    const rightImmediate = other.#state.steps;
+    const rightImmediate = otherState.steps;
 
     if (leftImmediate && rightImmediate) {
       composedState.steps = Object.freeze([
@@ -2147,7 +2174,7 @@ export class DocumentChange {
         ...rightImmediate,
       ]);
       composedState.authoritative =
-        this.#state.authoritative && other.#state.authoritative;
+        this.#state.authoritative && otherState.authoritative;
     } else if (hasV4StepsSource(this) && hasV4StepsSource(other)) {
       composedState.lazySteps = {
         compute: () => {
@@ -2764,6 +2791,9 @@ const hasUnresolvedV4NodeId = (steps: readonly V4Step[]): boolean =>
       nodeHasMissingId(step.node)
   );
 
+export const isLoweredV4DocumentChange = (change: DocumentChange): boolean =>
+  requireDocumentChangeState(change).fromLoweredV4;
+
 const hasAuthoritativeV4Source = (change: DocumentChange): boolean =>
   change.empty || requireDocumentChangeState(change).authoritative;
 
@@ -3306,56 +3336,91 @@ const mayRebaseV4ForReplay = (
 
   if (aUnbound || bUnbound) {
     const roots = new Set<string>();
+    const lookup = getValueIdLookup(value);
+    const addStepRoots = (
+      steps: readonly V4Step[] | null | undefined
+    ): boolean => {
+      if (!lookup || !steps) return false;
+      let resolvedAllSteps = true;
+
+      for (const step of steps) {
+        let stepResolved = false;
+
+        if ('to' in step) {
+          if ('root' in step.to) {
+            roots.add(step.to.root);
+            stepResolved = true;
+          } else {
+            const loc = lookup(step.to.id);
+
+            if (loc) {
+              roots.add(loc.root);
+              stepResolved = true;
+            }
+          }
+        }
+        if ('target' in step) {
+          const loc = lookup(step.target);
+
+          if (loc) {
+            roots.add(loc.root);
+            stepResolved = true;
+          }
+        }
+        if ('id' in step) {
+          const loc = lookup(step.id);
+
+          if (loc) {
+            roots.add(loc.root);
+            stepResolved = true;
+          }
+        }
+        if ('source' in step) {
+          const loc = lookup(step.source);
+
+          if (loc) {
+            roots.add(loc.root);
+            stepResolved = true;
+          }
+        }
+        if ('parent' in step) {
+          const loc = lookup(step.parent);
+
+          if (loc) {
+            roots.add(loc.root);
+            stepResolved = true;
+          }
+        }
+        if (step.op === 'create_root' || step.op === 'delete_root') {
+          roots.add(step.root);
+          stepResolved = true;
+        }
+        if (step.op === 'set_register') {
+          stepResolved = true;
+        }
+        if (!stepResolved) resolvedAllSteps = false;
+      }
+
+      return resolvedAllSteps;
+    };
+
+    let resolvedAll = true;
 
     if (!aUnbound) {
       for (const [root] of getInternalDocumentChangeEntries(a)) roots.add(root);
-    } else if (!bUnbound) {
+    } else if (!addStepRoots(cachedA)) {
+      resolvedAll = false;
+    }
+
+    if (!bUnbound) {
       for (const [root] of getInternalDocumentChangeEntries(b)) roots.add(root);
-    } else {
-      const lookup = getValueIdLookup(value);
+    } else if (!addStepRoots(cachedB)) {
+      resolvedAll = false;
+    }
 
-      if (lookup && cachedA && cachedB) {
-        const addStepRoots = (steps: readonly V4Step[]) => {
-          for (const step of steps) {
-            if ('to' in step) {
-              if ('root' in step.to) {
-                roots.add(step.to.root);
-              } else {
-                const loc = lookup(step.to.id);
-
-                if (loc) roots.add(loc.root);
-              }
-            }
-            if ('target' in step) {
-              const loc = lookup(step.target);
-
-              if (loc) roots.add(loc.root);
-            }
-            if ('id' in step) {
-              const loc = lookup(step.id);
-
-              if (loc) roots.add(loc.root);
-            }
-            if ('source' in step) {
-              const loc = lookup(step.source);
-
-              if (loc) roots.add(loc.root);
-            }
-            if ('parent' in step) {
-              const loc = lookup(step.parent);
-
-              if (loc) roots.add(loc.root);
-            }
-          }
-        };
-
-        addStepRoots(cachedA);
-        addStepRoots(cachedB);
-      }
-      if (roots.size === 0) {
-        roots.add('main');
-        for (const root of visitRootNames(value.roots)) roots.add(root);
-      }
+    if (!resolvedAll || roots.size === 0) {
+      roots.add('main');
+      for (const root of visitRootNames(value.roots)) roots.add(root);
     }
 
     if (roots.size === 0) return null;

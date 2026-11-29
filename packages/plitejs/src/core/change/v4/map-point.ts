@@ -5,7 +5,7 @@ import {
   readNamedRootChildren,
 } from '../../../internal/root-location';
 import type { DocumentIndex } from '../document-index';
-import { visitRootNames } from '../lazy-root';
+import { lazyRootOf, visitRootNames } from '../lazy-root';
 import {
   isElementNode,
   isTextNode,
@@ -15,6 +15,7 @@ import {
   type JsonPoint,
 } from '../tokens';
 import { elementStreamLength, isTextBearingElement } from './apply';
+import { getValueIdLookup } from './lower';
 import type { V4Step } from './types';
 
 export type V4StreamPoint = Readonly<{
@@ -235,6 +236,47 @@ const findElementLength = (
   value: JsonEditorValue,
   targetId: string
 ): number | undefined => {
+  const lookup = getValueIdLookup(value);
+
+  if (lookup) {
+    const hit = lookup(targetId);
+
+    if (!hit) return undefined;
+
+    const index =
+      hit.root === MAIN_ROOT_KEY
+        ? lazyRootOf(value, 'children')
+        : lazyRootOf(value.roots, hit.root);
+
+    if (index) {
+      const node = index.find(hit.path);
+
+      return node && isElementNode(node) && isTextBearingElement(node)
+        ? elementStreamLength(node)
+        : undefined;
+    }
+
+    const children = readDocumentRootChildren(value, hit.root);
+
+    if (!children) return undefined;
+
+    let list: readonly JsonNode[] = children;
+    let current: JsonNode | undefined;
+
+    for (const idx of hit.path) {
+      current = list[idx];
+      if (!current || !isElementNode(current)) {
+        current = undefined;
+        break;
+      }
+      list = current.children;
+    }
+
+    return current && isElementNode(current) && isTextBearingElement(current)
+      ? elementStreamLength(current)
+      : undefined;
+  }
+
   const search = (nodes: readonly JsonNode[]): number | undefined => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
@@ -337,7 +379,8 @@ export const mapV4StreamPoints = (
   steps: readonly V4Step[],
   points: readonly V4StreamPoint[],
   options: readonly MapV4PointOptions[],
-  beforeDoc?: JsonEditorValue
+  beforeDoc?: JsonEditorValue,
+  lookupBeforeLength?: (targetId: string) => number | undefined
 ): MapV4StreamPointsResult => {
   if (points.length === 0) {
     return { points: [], rangeDeleted: false };
@@ -376,6 +419,15 @@ export const mapV4StreamPoints = (
     if (state) return state.lengths.get(targetId);
     if (!needsLengths) return undefined;
     if (lengths.has(targetId)) return lengths.get(targetId);
+
+    const hintedLen = lookupBeforeLength?.(targetId);
+
+    if (hintedLen !== undefined) {
+      lengths.set(targetId, hintedLen);
+
+      return hintedLen;
+    }
+
     if (!beforeDoc) return undefined;
 
     const len = findElementLength(beforeDoc, targetId);
@@ -1077,6 +1129,15 @@ export const locateV4StreamPoint = (
   root: string,
   point: JsonPoint
 ): V4StreamPoint | null => {
+  const lazyIndex =
+    root === MAIN_ROOT_KEY
+      ? lazyRootOf(value, 'children')
+      : lazyRootOf(value.roots, root);
+
+  if (lazyIndex) {
+    return locateV4StreamPointInIndex(lazyIndex, root, point);
+  }
+
   const children = readDocumentRootChildren(value, root);
 
   if (!children || point.path.length < 2) return null;
@@ -1185,16 +1246,84 @@ const findElementPathInList = (
   return null;
 };
 
+/**
+ * Search top-level changed slices of a `DocumentIndex` for an element by id
+ * without materializing untouched blocks.
+ */
+export const findElementInIndexRanges = (
+  index: DocumentIndex,
+  ranges: ReadonlyArray<readonly [number, number]>,
+  targetId: string
+): Readonly<{ node: JsonElementNode; path: Path }> | null => {
+  for (const [from, to] of ranges) {
+    for (let i = from; i < to; i += 1) {
+      const child = index.child(i);
+
+      if (!child || !isElementNode(child)) continue;
+
+      const path = [i];
+
+      if (child.id === targetId) return { node: child, path };
+
+      const nested = findElementPathInList(child.children, targetId, path);
+
+      if (nested) return nested;
+    }
+  }
+
+  return null;
+};
+
 /** Resolve a mapped `V4StreamPoint` back to a `JsonPoint` in `after` for `root`. */
 export const resolveV4StreamPoint = (
   after: JsonEditorValue,
   root: string,
   point: V4StreamPoint,
-  pathHint?: Path
+  pathHint?: Path,
+  findElement?: (
+    targetId: string
+  ) => Readonly<{ node: JsonElementNode; path: Path }> | null
 ): JsonPoint | null => {
   const targetRoot = point.root ?? root;
 
   if (targetRoot !== root) return null;
+
+  const lazyIndex =
+    root === MAIN_ROOT_KEY
+      ? lazyRootOf(after, 'children')
+      : lazyRootOf(after.roots, root);
+
+  if (lazyIndex) {
+    if (pathHint && pathHint.length > 0) {
+      const hinted = lazyIndex.find(pathHint);
+
+      if (hinted && isElementNode(hinted) && hinted.id === point.id) {
+        return resolveStreamOffsetInHost(hinted, pathHint, point.offset);
+      }
+    }
+
+    const lookup = getValueIdLookup(after);
+
+    if (lookup) {
+      const hit = lookup(point.id);
+
+      if (!hit || hit.root !== root) return null;
+
+      const node = lazyIndex.find(hit.path);
+
+      if (!node || !isElementNode(node)) return null;
+
+      return resolveStreamOffsetInHost(node, hit.path, point.offset);
+    }
+
+    if (findElement) {
+      const found = findElement(point.id);
+
+      if (found) {
+        return resolveStreamOffsetInHost(found.node, found.path, point.offset);
+      }
+    }
+  }
 
   const children = readDocumentRootChildren(after, root);
 

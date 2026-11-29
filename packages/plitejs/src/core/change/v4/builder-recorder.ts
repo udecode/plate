@@ -422,7 +422,13 @@ export class V4BuilderRecorder {
   get recorded(): readonly V4Step[] | null {
     if (this.steps === null || this.hasPending) return null;
 
-    return this.steps;
+    return [...this.steps];
+  }
+
+  sliceRecorded(from: number): readonly V4Step[] | null {
+    if (this.steps === null || this.hasPending) return null;
+
+    return from < this.steps.length ? this.steps.slice(from) : null;
   }
 
   snapshot(): V4RecorderSnapshot {
@@ -463,6 +469,297 @@ export class V4BuilderRecorder {
     this.nextPlaceholder += 1;
     this.pendingPlaceholders.push({ path: [...path], placeholderId, root });
     return placeholderId;
+  }
+
+  private transformPendingPaths(
+    root: string,
+    mapPath: (path: readonly number[]) => readonly number[] | null
+  ) {
+    if (!this.hasPending) return;
+
+    for (let i = 0; i < this.pending.length; i += 1) {
+      const entry = getDefined(this.pending[i]);
+
+      if (entry.root !== root) continue;
+      const mapped = mapPath(entry.path);
+
+      if (mapped === null) {
+        this.invalidate();
+        return;
+      }
+      if (mapped !== entry.path) {
+        this.pending[i] = { ...entry, path: [...mapped] };
+      }
+    }
+
+    for (let i = 0; i < this.pendingPlaceholders.length; i += 1) {
+      const entry = getDefined(this.pendingPlaceholders[i]);
+
+      if (entry.root !== root) continue;
+      const mapped = mapPath(entry.path);
+
+      if (mapped === null) {
+        this.invalidate();
+        return;
+      }
+      if (mapped !== entry.path) {
+        this.pendingPlaceholders[i] = { ...entry, path: [...mapped] };
+      }
+    }
+  }
+
+  private shiftPendingForSplice(
+    root: string,
+    parentPath: readonly number[],
+    index: number,
+    removeCount: number,
+    insertCount: number
+  ) {
+    if (!this.hasPending || (removeCount === 0 && insertCount === 0)) return;
+    const depth = parentPath.length;
+    const delta = insertCount - removeCount;
+
+    this.transformPendingPaths(root, (path) => {
+      if (path.length <= depth) return path;
+      for (let i = 0; i < depth; i += 1) {
+        if (path[i] !== parentPath[i]) return path;
+      }
+      const childIdx = getDefined(path[depth]);
+
+      if (childIdx >= index && childIdx < index + removeCount) {
+        return null;
+      }
+      if (delta !== 0 && childIdx >= index + removeCount) {
+        const next = [...path];
+
+        next[depth] = childIdx + delta;
+        return next;
+      }
+
+      return path;
+    });
+  }
+
+  private shiftPendingForMove(
+    root: string,
+    fromPath: readonly number[],
+    toPath: readonly number[]
+  ) {
+    if (!this.hasPending) return;
+    const fromParent = fromPath.slice(0, -1);
+    const fromIdx = getDefined(fromPath.at(-1));
+    const toParent = toPath.slice(0, -1);
+    const toIdx = getDefined(toPath.at(-1));
+
+    // moveNodeChange resolves toParent against the pre-removal document;
+    // shift toParent into post-removal coordinates before mapping paths.
+    let effectiveToParent = toParent;
+
+    if (
+      toParent.length > fromParent.length &&
+      fromParent.every((seg, i) => seg === toParent[i]) &&
+      getDefined(toParent[fromParent.length]) > fromIdx
+    ) {
+      const shifted = [...toParent];
+
+      shifted[fromParent.length] = getDefined(shifted[fromParent.length]) - 1;
+      effectiveToParent = shifted;
+    }
+    const effectiveToPath = [...effectiveToParent, toIdx];
+
+    this.transformPendingPaths(root, (path) => {
+      if (
+        path.length >= fromPath.length &&
+        fromPath.every((seg, i) => seg === path[i])
+      ) {
+        return [...effectiveToPath, ...path.slice(fromPath.length)];
+      }
+
+      let cur = path;
+
+      if (
+        cur.length > fromParent.length &&
+        fromParent.every((seg, i) => seg === cur[i]) &&
+        getDefined(cur[fromParent.length]) > fromIdx
+      ) {
+        const next = [...cur];
+
+        next[fromParent.length] = getDefined(next[fromParent.length]) - 1;
+        cur = next;
+      }
+      if (
+        cur.length > effectiveToParent.length &&
+        effectiveToParent.every((seg, i) => seg === cur[i]) &&
+        getDefined(cur[effectiveToParent.length]) >= toIdx
+      ) {
+        const next = [...cur];
+
+        next[effectiveToParent.length] =
+          getDefined(next[effectiveToParent.length]) + 1;
+        cur = next;
+      }
+
+      return cur;
+    });
+  }
+
+  private shiftPendingForSplit(
+    root: string,
+    splitPath: readonly number[],
+    position: number
+  ) {
+    if (!this.hasPending) return;
+    const parent = splitPath.slice(0, -1);
+    const idx = getDefined(splitPath.at(-1));
+
+    this.transformPendingPaths(root, (path) => {
+      if (
+        path.length > splitPath.length &&
+        splitPath.every((seg, i) => seg === path[i])
+      ) {
+        const childIdx = getDefined(path[splitPath.length]);
+
+        if (childIdx >= position) {
+          return [
+            ...parent,
+            idx + 1,
+            childIdx - position,
+            ...path.slice(splitPath.length + 1),
+          ];
+        }
+        return path;
+      }
+      if (
+        path.length > parent.length &&
+        parent.every((seg, i) => seg === path[i]) &&
+        getDefined(path[parent.length]) > idx
+      ) {
+        const next = [...path];
+
+        next[parent.length] = getDefined(next[parent.length]) + 1;
+        return next;
+      }
+
+      return path;
+    });
+  }
+
+  private shiftPendingForMerge(
+    root: string,
+    mergePath: readonly number[],
+    prevChildCount: number
+  ) {
+    if (!this.hasPending) return;
+    const parent = mergePath.slice(0, -1);
+    const idx = getDefined(mergePath.at(-1));
+
+    this.transformPendingPaths(root, (path) => {
+      if (
+        path.length === mergePath.length &&
+        mergePath.every((seg, i) => seg === path[i])
+      ) {
+        return null;
+      }
+      if (
+        path.length > mergePath.length &&
+        mergePath.every((seg, i) => seg === path[i])
+      ) {
+        return [
+          ...parent,
+          idx - 1,
+          prevChildCount + getDefined(path[mergePath.length]),
+          ...path.slice(mergePath.length + 1),
+        ];
+      }
+      if (
+        path.length > parent.length &&
+        parent.every((seg, i) => seg === path[i]) &&
+        getDefined(path[parent.length]) > idx
+      ) {
+        const next = [...path];
+
+        next[parent.length] = getDefined(next[parent.length]) - 1;
+        return next;
+      }
+
+      return path;
+    });
+  }
+
+  private shiftPendingForWrap(
+    root: string,
+    parentPath: readonly number[],
+    index: number,
+    count: number
+  ) {
+    if (!this.hasPending) return;
+    const depth = parentPath.length;
+
+    this.transformPendingPaths(root, (path) => {
+      if (path.length <= depth) return path;
+      for (let i = 0; i < depth; i += 1) {
+        if (path[i] !== parentPath[i]) return path;
+      }
+      const childIdx = getDefined(path[depth]);
+
+      if (childIdx >= index && childIdx < index + count) {
+        return [
+          ...parentPath,
+          index,
+          childIdx - index,
+          ...path.slice(depth + 1),
+        ];
+      }
+      if (childIdx >= index + count) {
+        const next = [...path];
+
+        next[depth] = childIdx - count + 1;
+        return next;
+      }
+
+      return path;
+    });
+  }
+
+  private shiftPendingForUnwrap(
+    root: string,
+    unwrapPath: readonly number[],
+    childCount: number
+  ) {
+    if (!this.hasPending) return;
+    const parent = unwrapPath.slice(0, -1);
+    const idx = getDefined(unwrapPath.at(-1));
+
+    this.transformPendingPaths(root, (path) => {
+      if (
+        path.length === unwrapPath.length &&
+        unwrapPath.every((seg, i) => seg === path[i])
+      ) {
+        return null;
+      }
+      if (
+        path.length > unwrapPath.length &&
+        unwrapPath.every((seg, i) => seg === path[i])
+      ) {
+        return [
+          ...parent,
+          idx + getDefined(path[unwrapPath.length]),
+          ...path.slice(unwrapPath.length + 1),
+        ];
+      }
+      if (
+        path.length > parent.length &&
+        parent.every((seg, i) => seg === path[i]) &&
+        getDefined(path[parent.length]) > idx
+      ) {
+        const next = [...path];
+
+        next[parent.length] = getDefined(next[parent.length]) + childCount - 1;
+        return next;
+      }
+
+      return path;
+    });
   }
 
   private assignPlaceholders(
@@ -550,6 +847,13 @@ export class V4BuilderRecorder {
     deletedChildren?: readonly JsonNode[] | (() => readonly JsonNode[])
   ) {
     if (this.steps === null) return;
+    if (
+      this.pending.some((entry) => entry.root === root) ||
+      this.pendingPlaceholders.some((entry) => entry.root === root)
+    ) {
+      this.invalidate();
+      return;
+    }
     if (
       this.steps.some((step) => step.op === 'create_root' && step.root === root)
     ) {
@@ -663,7 +967,14 @@ export class V4BuilderRecorder {
     if (this.steps === null) return;
     if (path.length === 1) this.ensureRootExists(root);
     if (isTextNode(node)) {
-      if (node.text.length === 0) return;
+      this.shiftPendingForSplice(
+        root,
+        path.slice(0, -1),
+        getDefined(path.at(-1)),
+        0,
+        1
+      );
+      if (this.steps === null || node.text.length === 0) return;
       const info = parentElementOf(document, path);
 
       if (!info) {
@@ -690,6 +1001,15 @@ export class V4BuilderRecorder {
       return;
     }
 
+    this.shiftPendingForSplice(
+      root,
+      path.slice(0, -1),
+      getDefined(path.at(-1)),
+      0,
+      1
+    );
+    if (this.steps === null) return;
+
     const cloned = cloneJson(node);
     const stepIndex = this.steps.length;
 
@@ -704,9 +1024,22 @@ export class V4BuilderRecorder {
     }
   }
 
-  recordRemoveNode(document: DocumentIndex, path: readonly number[]) {
+  recordRemoveNode(
+    document: DocumentIndex,
+    root: string,
+    path: readonly number[]
+  ) {
     if (this.steps === null) return;
     const target = document.node(path);
+
+    this.shiftPendingForSplice(
+      root,
+      path.slice(0, -1),
+      getDefined(path.at(-1)),
+      1,
+      0
+    );
+    if (this.steps === null) return;
 
     if (isTextNode(target)) {
       if (target.text.length === 0) return;
@@ -803,6 +1136,8 @@ export class V4BuilderRecorder {
       }
     }
 
+    this.shiftPendingForMove(root, path, newPath);
+    if (this.steps === null) return;
     this.steps.push({ id: movedId, op: 'move_node', to });
   }
 
@@ -817,6 +1152,13 @@ export class V4BuilderRecorder {
     const node = document.node(path);
 
     if (isTextNode(node)) {
+      this.shiftPendingForSplice(
+        root,
+        path.slice(0, -1),
+        getDefined(path.at(-1)) + 1,
+        0,
+        1
+      );
       // Splitting a text leaf into two identically marked text leaves is a
       // no-op in the canonical 1D UTF-16 stream.
       return;
@@ -841,6 +1183,9 @@ export class V4BuilderRecorder {
         propsDiff[key] = cloneJson(value);
       }
     }
+
+    this.shiftPendingForSplit(root, path, position);
+    if (this.steps === null) return;
 
     const newId =
       typeof properties.id === 'string' && properties.id.length > 0
@@ -868,23 +1213,37 @@ export class V4BuilderRecorder {
     }
   }
 
-  recordMergeNode(document: DocumentIndex, path: readonly number[]) {
+  recordMergeNode(
+    document: DocumentIndex,
+    root: string,
+    path: readonly number[]
+  ) {
     if (this.steps === null) return;
     const node = document.node(path);
 
     if (isTextNode(node)) {
+      this.shiftPendingForSplice(
+        root,
+        path.slice(0, -1),
+        getDefined(path.at(-1)),
+        1,
+        0
+      );
       // Merging two text leaves is canonicalized in the 1D stream.
       return;
     }
 
     const prevPath = [...path.slice(0, -1), getDefined(path.at(-1)) - 1];
-    const targetId = idOf(document.node(prevPath));
+    const prevNode = document.node(prevPath);
+    const targetId = idOf(prevNode);
     const sourceId = idOf(node);
 
-    if (!targetId || !sourceId) {
+    if (!targetId || !sourceId || !isElementNode(prevNode)) {
       this.invalidate();
       return;
     }
+    this.shiftPendingForMerge(root, path, prevNode.children.length);
+    if (this.steps === null) return;
     this.steps.push({ op: 'join_nodes', source: sourceId, target: targetId });
   }
 
@@ -988,6 +1347,15 @@ export class V4BuilderRecorder {
       }
 
       if (isTextBearingElement(parent)) {
+        this.shiftPendingForSplice(
+          root,
+          path,
+          index,
+          removeCount,
+          children.length
+        );
+        if (this.steps === null) return;
+
         const offset = textOffsetAtChildPath(parent, index);
         let removeLength = 0;
 
@@ -1037,6 +1405,34 @@ export class V4BuilderRecorder {
               text,
             });
             cursor += text.length;
+          } else if (
+            children.length === 1 &&
+            index === 0 &&
+            removeCount === parent.children.length
+          ) {
+            const { text: _t, ...nextMarks } = child;
+            const prevMarks: JsonRecord =
+              removeLength === 0 &&
+              parent.children.length === 1 &&
+              parent.children[0] &&
+              isTextNode(parent.children[0])
+                ? (() => {
+                    const { text: _pt, ...rest } = parent.children[0];
+
+                    return rest;
+                  })()
+                : {};
+            const delta = propDeltaBetween(prevMarks, nextMarks, () => false);
+
+            if (!isEmptyPropDelta(delta)) {
+              this.steps.push({
+                ...delta,
+                length: 0,
+                offset: 0,
+                op: 'format_text',
+                target: parentId,
+              });
+            }
           }
         }
         return;
@@ -1053,6 +1449,9 @@ export class V4BuilderRecorder {
       this.invalidate();
       return;
     }
+
+    this.shiftPendingForSplice(root, path, index, removeCount, children.length);
+    if (this.steps === null) return;
 
     for (let i = 0; i < removeCount; i += 1) {
       const removed =
@@ -1116,6 +1515,9 @@ export class V4BuilderRecorder {
         return;
       }
       if (isTextBearingElement(parent)) {
+        this.shiftPendingForWrap(root, path, index, count);
+        if (this.steps === null) return;
+
         const offset = textOffsetAtChildPath(parent, index);
         let length = 0;
 
@@ -1146,6 +1548,9 @@ export class V4BuilderRecorder {
         return;
       }
     }
+
+    this.shiftPendingForWrap(root, path, index, count);
+    if (this.steps === null) return;
 
     // Block-level wrap: insert wrapper then move children into it.
     let wrapperId = idOf(shell);
@@ -1196,6 +1601,9 @@ export class V4BuilderRecorder {
       this.invalidate();
       return;
     }
+
+    this.shiftPendingForUnwrap(root, path, node.children.length);
+    if (this.steps === null) return;
 
     if (path.length > 1) {
       const info = parentElementOf(document, path);
@@ -1259,8 +1667,6 @@ export class V4BuilderRecorder {
         document.childPosition(right.path, right.index) -
         document.childPosition(left.path, left.index)
     );
-    const pendingBefore = this.pending.length;
-    const placeholdersBefore = this.pendingPlaceholders.length;
 
     for (const run of ordered) {
       if (this.steps === null) return;
@@ -1272,46 +1678,6 @@ export class V4BuilderRecorder {
         run.removeCount,
         run.children
       );
-    }
-
-    if (ordered.length > 1) {
-      const adjustPath = (path: readonly number[]) => {
-        const next = [...path];
-
-        for (const run of ordered) {
-          if (
-            next.length > run.path.length &&
-            run.path.every((segment, idx) => segment === next[idx])
-          ) {
-            const childIdx = getDefined(next[run.path.length]);
-
-            if (childIdx > run.index) {
-              next[run.path.length] =
-                childIdx + run.children.length - run.removeCount;
-            }
-          }
-        }
-
-        return next;
-      };
-
-      for (let i = pendingBefore; i < this.pending.length; i += 1) {
-        const entry = getDefined(this.pending[i]);
-
-        this.pending[i] = { ...entry, path: adjustPath(entry.path) };
-      }
-      for (
-        let i = placeholdersBefore;
-        i < this.pendingPlaceholders.length;
-        i += 1
-      ) {
-        const entry = getDefined(this.pendingPlaceholders[i]);
-
-        this.pendingPlaceholders[i] = {
-          ...entry,
-          path: adjustPath(entry.path),
-        };
-      }
     }
   }
 
@@ -1477,6 +1843,13 @@ export class V4BuilderRecorder {
     isSetValued: DocumentSetPropertyResolver
   ) {
     if (this.steps === null) return;
+    if (
+      this.pending.some((entry) => entry.root === root) ||
+      this.pendingPlaceholders.some((entry) => entry.root === root)
+    ) {
+      this.invalidate();
+      return;
+    }
     this.recordScopedSliceDiff(
       beforeDoc,
       afterDoc,
@@ -1504,6 +1877,15 @@ export class V4BuilderRecorder {
     );
     const unchangedSuffix = Math.max(0, beforeDoc.size - beforeEnd);
     const afterEnd = Math.max(startBlock, afterDoc.size - unchangedSuffix);
+
+    this.shiftPendingForSplice(
+      root,
+      [],
+      startBlock,
+      beforeEnd - startBlock,
+      afterEnd - startBlock
+    );
+    if (this.steps === null) return;
 
     this.recordScopedSliceDiff(
       beforeDoc,

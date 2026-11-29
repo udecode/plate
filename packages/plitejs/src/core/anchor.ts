@@ -57,14 +57,21 @@ import {
   DocumentChange,
   getInternalDocumentRootChange,
   getV4Steps,
+  isLoweredV4DocumentChange,
   mapDocumentRangeReplacement,
 } from './change/document-change';
 import { DocumentIndex, nodeAtPath } from './change/document-index';
 import { jsonEqual } from './change/json';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { coversContent } from './change/range-content';
-import type { JsonEditorValue, JsonNode } from './change/tokens';
 import {
+  isElementNode,
+  type JsonEditorValue,
+  type JsonNode,
+} from './change/tokens';
+import { elementStreamLength, isTextBearingElement } from './change/v4/apply';
+import {
+  findElementInIndexRanges,
   locateV4StreamPointInIndex,
   mapV4StreamPoints,
   resolveV4StreamPoint,
@@ -1437,7 +1444,10 @@ export function createAnchor<TValue extends AnchorValue>(
             )
           : null;
 
-      const v4Steps = replacement ? null : getV4Steps(change);
+      const v4Steps =
+        replacement || !isLoweredV4DocumentChange(change)
+          ? null
+          : getV4Steps(change);
       let v4Mapped: ReadonlyArray<MappedPoint | null> | null = null;
       let v4RangeDeleted = false;
       let v4AllResolved = false;
@@ -1457,6 +1467,38 @@ export function createAnchor<TValue extends AnchorValue>(
         }
 
         if (located.length === pointStates.length) {
+          let cachedChangedRanges: ReturnType<
+            DocumentIndex['changedChildren']
+          > | null = null;
+          const getChangedRanges = () => {
+            cachedChangedRanges ??=
+              beforeDocument.changedChildren(nextDocument());
+
+            return cachedChangedRanges;
+          };
+          const lookupBeforeLength = (targetId: string): number | undefined => {
+            for (let i = 0; i < located.length; i += 1) {
+              if (located[i].id !== targetId) continue;
+
+              const host = beforeDocument.find(
+                pointStates[i].point.path.slice(0, -1)
+              );
+
+              if (host && isElementNode(host) && isTextBearingElement(host)) {
+                return elementStreamLength(host);
+              }
+            }
+
+            const hit = findElementInIndexRanges(
+              beforeDocument,
+              getChangedRanges().map(([from, to]) => [from, to] as const),
+              targetId
+            );
+
+            return hit && isTextBearingElement(hit.node)
+              ? elementStreamLength(hit.node)
+              : undefined;
+          };
           const result = mapV4StreamPoints(
             v4Steps,
             located,
@@ -1465,7 +1507,8 @@ export function createAnchor<TValue extends AnchorValue>(
               insertAssociation: assoc,
               splitAssociation: assoc,
             })),
-            sourceValue
+            sourceValue,
+            lookupBeforeLength
           );
 
           v4RangeDeleted = result.rangeDeleted;
@@ -1473,13 +1516,58 @@ export function createAnchor<TValue extends AnchorValue>(
             if (!mappedPoint) return null;
 
             const state = pointStates[index];
+            const afterDoc = nextDocument();
+            const findInAfter = (targetId: string) => {
+              const ranges = getChangedRanges();
+              const beforeTop = state.point.path[0];
+
+              if (
+                beforeTop !== undefined &&
+                mappedPoint.id === located[index].id
+              ) {
+                let delta = 0;
+                let insideChanged = false;
+
+                for (const [bFrom, bTo, aFrom, aTo] of ranges) {
+                  if (bTo <= beforeTop) {
+                    delta += aTo - aFrom - (bTo - bFrom);
+                  } else if (bFrom <= beforeTop) {
+                    insideChanged = true;
+                    break;
+                  }
+                }
+
+                if (!insideChanged) {
+                  const shiftedPath = [
+                    beforeTop + delta,
+                    ...state.point.path.slice(1, -1),
+                  ];
+                  const shifted = afterDoc.find(shiftedPath);
+
+                  if (
+                    shifted &&
+                    isElementNode(shifted) &&
+                    shifted.id === targetId
+                  ) {
+                    return { node: shifted, path: shiftedPath };
+                  }
+                }
+              }
+
+              return findElementInIndexRanges(
+                afterDoc,
+                ranges.map((range) => [range[2], range[3]] as const),
+                targetId
+              );
+            };
             const resolved = resolveV4StreamPoint(
               nextValue,
               root,
               mappedPoint,
               mappedPoint.id === located[index].id
                 ? state.point.path.slice(0, -1)
-                : undefined
+                : undefined,
+              findInAfter
             );
 
             if (!resolved) return null;

@@ -1459,21 +1459,21 @@ export class ChangeDraft {
       classifiedChange,
       freezeReadonlyMap(runtimeCandidates)
     );
-    const attachedSteps =
-      getAttachedV4Steps(change) ??
-      (change === this.accumulated ? this.v4Recorder.recorded : null);
+    const existingSteps = getAttachedV4Steps(change);
+    const recordedSteps =
+      existingSteps === null && change === this.accumulated
+        ? this.v4Recorder.recorded
+        : null;
 
     if (!classifiedChange.empty) {
-      if (attachedSteps) {
-        attachV4Steps(classifiedChange, attachedSteps);
-      } else {
-        copyV4StepsMetadata(change, classifiedChange);
-        if (change === this.accumulated) {
-          attachLazyV4Steps(classifiedChange, this.source, this.current, {
-            fromBuilder: true,
-            isSetValued: this.isSetValued,
-          });
-        }
+      copyV4StepsMetadata(change, classifiedChange);
+      if (recordedSteps) {
+        attachV4Steps(classifiedChange, recordedSteps);
+      } else if (existingSteps === null && change === this.accumulated) {
+        attachLazyV4Steps(classifiedChange, this.source, this.current, {
+          fromBuilder: true,
+          isSetValued: this.isSetValued,
+        });
       }
     }
 
@@ -1566,11 +1566,9 @@ export class ChangeDraft {
     );
 
     if (!attachedSteps && !classifiedChange.empty) {
-      const recorded = options.v4Recorded ? this.v4Recorder.recorded : null;
-      const recordedSlice =
-        recorded && recorded.length > this.cursor.recordMark
-          ? recorded.slice(this.cursor.recordMark)
-          : null;
+      const recordedSlice = options.v4Recorded
+        ? this.v4Recorder.sliceRecorded(this.cursor.recordMark)
+        : null;
 
       if (recordedSlice) {
         attachV4Steps(classifiedChange, recordedSlice);
@@ -1792,6 +1790,7 @@ export class ChangeDraft {
 
     if (registerSteps.length > 0) {
       this.v4Recorder.appendRaw(registerSteps);
+      this.cursor.recordMark = this.v4Recorder.stepCount;
     }
 
     this.appendAccumulated(change);
@@ -2040,6 +2039,7 @@ export class ChangeDraft {
       this.runtimeCandidatesByChange.set(change, frozenRuntimeCandidates);
     }
     this.syncExternalV4Change(change, indexedBefore, indexedAfter);
+    this.cursor.recordMark = this.v4Recorder.stepCount;
 
     this.current = current;
     this.standValidated();
@@ -2158,6 +2158,8 @@ export class ChangeDraft {
             constructionChange.deleteRoots.size === 0 &&
             getInternalDocumentChangeRecords(constructionChange).size === 0
           ) {
+            const beforeRepairSnap = this.v4Recorder.snapshot();
+
             recordedRepair = true;
             for (const [root, rootChange] of getInternalDocumentChangeEntries(
               constructionChange
@@ -2182,10 +2184,14 @@ export class ChangeDraft {
                 break;
               }
             }
+            if (!recordedRepair) {
+              this.v4Recorder.restore(beforeRepairSnap);
+            }
           }
 
           if (!recordedRepair) {
             const total = this.getAccumulated();
+            const preservedRegisters = getV4RegisterSteps(total);
 
             if (
               this.recordV4 &&
@@ -2194,6 +2200,8 @@ export class ChangeDraft {
               total.deleteRoots.size === 0 &&
               getInternalDocumentChangeRecords(total).size === 0
             ) {
+              const beforeResetSnap = this.v4Recorder.snapshot();
+
               this.v4Recorder.resetTo([]);
               recordedRepair = true;
               for (const [root, rootChange] of getInternalDocumentChangeEntries(
@@ -2211,6 +2219,13 @@ export class ChangeDraft {
                   recordedRepair = false;
                   break;
                 }
+              }
+              if (recordedRepair) {
+                if (preservedRegisters.length > 0) {
+                  this.v4Recorder.appendRaw(preservedRegisters);
+                }
+              } else {
+                this.v4Recorder.restore(beforeResetSnap);
               }
             }
           }
@@ -2484,7 +2499,7 @@ export class ChangeDraft {
         ? [[from - 1]]
         : [];
 
-    this.v4Recorder.recordMergeNode(document, path);
+    this.v4Recorder.recordMergeNode(document, root, path);
 
     return this.applyRoot(
       root,
@@ -2539,7 +2554,7 @@ export class ChangeDraft {
   removeNode(root: string, path: readonly number[]) {
     const document = this.getIndex(root);
 
-    this.v4Recorder.recordRemoveNode(document, path);
+    this.v4Recorder.recordRemoveNode(document, root, path);
 
     return this.applyRoot(
       root,

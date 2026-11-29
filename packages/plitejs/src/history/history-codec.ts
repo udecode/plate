@@ -451,6 +451,8 @@ const alignRootChangeToCarriedRuns = (
   return RootChange.fromJSON(sections);
 };
 
+const RETAINED_EMPTY_BATCHES = new WeakSet<object>();
+
 const remintRestoredBatch = <V extends Value>(
   batch: Batch<V>,
   liveIds: ReadonlySet<string>,
@@ -515,6 +517,7 @@ const remintRestoredBatch = <V extends Value>(
   const fallback = historyFallbackOf(batch);
 
   if (fallback !== undefined) withHistoryFallback(next, fallback);
+  if (RETAINED_EMPTY_BATCHES.has(batch)) RETAINED_EMPTY_BATCHES.add(next);
 
   return next;
 };
@@ -564,6 +567,7 @@ const bindHistoryBatch = <V extends Value>(
   withHistoryFacts(rebound, facts);
   if (step) withHistoryStep(rebound, step);
   if (fallback !== undefined) withHistoryFallback(rebound, fallback);
+  if (RETAINED_EMPTY_BATCHES.has(batch)) RETAINED_EMPTY_BATCHES.add(rebound);
 
   return rebound;
 };
@@ -951,7 +955,7 @@ const decodeBatch = <V extends Value>(
   effectTypes: ReadonlyMap<string, { type: EditorEffectType }>,
   direction: 'redo' | 'undo',
   nested = false
-): Batch<V> => {
+): { batch: Batch<V>; emptiedByRetention: boolean } => {
   if (
     !isObject(input) ||
     (input.fallback !== undefined && (direction !== 'redo' || nested)) ||
@@ -1021,11 +1025,16 @@ const decodeBatch = <V extends Value>(
       DocumentChange.fromJSON(change as ReturnType<DocumentChange['toJSON']>),
       recordSets
     );
+  const rawChange = DocumentChange.fromJSON(
+    input.change as ReturnType<DocumentChange['toJSON']>
+  );
+  const mainChange = withoutRetainedRecordSets(rawChange, recordSets);
+  const emptiedByRetention = !rawChange.empty && mainChange.empty;
   const batch: Batch<V> = withHistoryCarried(
     withHistoryRest(
       withHistoryUnsettle(
         {
-          change: decode(input.change),
+          change: mainChange,
           effects,
           selectionAfter,
           ...(input.selectionAfterRoot
@@ -1048,14 +1057,18 @@ const decodeBatch = <V extends Value>(
     typeof input.id === 'string' ? input.id : undefined
   );
 
-  return input.fallback === undefined
-    ? recorded
-    : withHistoryFallback(
-        recorded,
-        freezeHistoryBatch(
-          decodeBatch(editor, input.fallback, effectTypes, direction, true)
-        )
-      );
+  const result =
+    input.fallback === undefined
+      ? recorded
+      : withHistoryFallback(
+          recorded,
+          freezeHistoryBatch(
+            decodeBatch(editor, input.fallback, effectTypes, direction, true)
+              .batch
+          )
+        );
+
+  return { batch: result, emptiedByRetention };
 };
 
 export const decodeHistoryValue = <V extends Value>(
@@ -1084,12 +1097,15 @@ export const decodeHistoryValue = <V extends Value>(
   const { effectTypes } = getInternalPluginRegistry(editor);
   const decodeStack = (direction: 'redo' | 'undo') =>
     json[direction === 'redo' ? 'redos' : 'undos'].flatMap((input) => {
-      const batch = freezeHistoryBatch(
-        decodeBatch(editor, input, effectTypes, direction)
-      );
+      const decoded = decodeBatch(editor, input, effectTypes, direction);
+      const batch = freezeHistoryBatch(decoded.batch);
+
+      if (decoded.emptiedByRetention) {
+        RETAINED_EMPTY_BATCHES.add(batch);
+      }
 
       return options.restore &&
-        batch.change.empty &&
+        decoded.emptiedByRetention &&
         batch.effects.length === 0 &&
         jsonEqual(batch.selectionBefore, batch.selectionAfter)
         ? []
@@ -1268,8 +1284,11 @@ export const normalizeRestoredHistory = <V extends Value>(
         recordSets,
         direction
       );
+      const emptiedByRetention =
+        RETAINED_EMPTY_BATCHES.has(raw) ||
+        (!raw.change.empty && batch.change.empty);
 
-      return batch.change.empty &&
+      return emptiedByRetention &&
         batch.effects.length === 0 &&
         jsonEqual(batch.selectionBefore, batch.selectionAfter)
         ? []

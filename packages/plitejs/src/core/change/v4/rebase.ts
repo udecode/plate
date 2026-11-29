@@ -2350,11 +2350,12 @@ const tryScopeBaseForV4Rebase = (
 
   if (!lookup) return null;
 
-  const createdIds = new Set<string>();
   const referencedIds = new Set<string>();
   const rootTargets = new Map<string, number[]>();
 
   const scanSteps = (steps: readonly V4Step[]) => {
+    const createdIds = new Set<string>();
+
     for (const step of steps) {
       if (step.op === 'create_root' || step.op === 'delete_root') return false;
       if (step.op === 'insert_node') {
@@ -2492,12 +2493,18 @@ const tryScopeBaseForV4Rebase = (
           remCount += 1;
         } else if (step.op === 'insert_node' || step.op === 'split_node') {
           insCount += 1;
+        } else if (step.op === 'move_node') {
+          remCount += 1;
+          insCount += 1;
         }
       }
       for (const step of bSteps) {
         if (step.op === 'remove_node' || step.op === 'join_nodes') {
           remCount += 1;
         } else if (step.op === 'insert_node' || step.op === 'split_node') {
+          insCount += 1;
+        } else if (step.op === 'move_node') {
+          remCount += 1;
           insCount += 1;
         }
       }
@@ -2660,6 +2667,133 @@ const spliceScopedAfterIntoBase = (
   return result;
 };
 
+type CachedBaseLocation = Readonly<{
+  path: readonly number[];
+  root: string;
+}>;
+
+// Caches id -> location for plain-JSON bases without a registered DocumentIndex;
+// stores only strings and paths so no editor or record store is retained.
+const COLD_BASE_ID_LOOKUP = new WeakMap<
+  JsonEditorValue,
+  (id: string) => CachedBaseLocation | null
+>();
+
+const lookupForDocFreeCheck = (base: JsonEditorValue) => {
+  const indexed = getValueIdLookup(base);
+
+  if (indexed) return indexed;
+  const cached = COLD_BASE_ID_LOOKUP.get(base);
+
+  if (cached) return cached;
+
+  const map = new Map<string, CachedBaseLocation>();
+  const walk = (root: string, nodes: readonly JsonNode[], prefix: number[]) => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+
+      if (!node || !isElementNode(node)) continue;
+      const path = [...prefix, i];
+      const id =
+        typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
+
+      if (id) map.set(id, { path, root });
+      if (node.children.length > 0) walk(root, node.children, path);
+    }
+  };
+
+  walk('main', base.children, []);
+  if (base.roots) {
+    for (const root of visitRootNames(base.roots)) {
+      const nodes = readNamedRootChildren(base.roots, root);
+
+      if (nodes) walk(root, nodes, []);
+    }
+  }
+
+  const fn = (id: string) => map.get(id) ?? null;
+
+  COLD_BASE_ID_LOOKUP.set(base, fn);
+  return fn;
+};
+
+const canUseDocFreeFastPath = (
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[]
+): boolean => {
+  if (!aSteps.every(isDocFreeStep) || !bSteps.every(isDocFreeStep)) {
+    return false;
+  }
+
+  let lookup: ((id: string) => CachedBaseLocation | null) | null = null;
+  const peerCouldBeDeletedInline = (
+    deletes: readonly V4Step[],
+    peer: readonly V4Step[]
+  ) => {
+    let delTargets: Set<string> | null = null;
+
+    for (const step of deletes) {
+      if (step.op !== 'delete_text') continue;
+      delTargets ??= new Set();
+      delTargets.add(step.target);
+    }
+    if (!delTargets) return false;
+
+    const peerTargets = new Set<string>();
+
+    for (const step of peer) {
+      for (const id of referencedElementIds(step)) {
+        if (!delTargets.has(id) || delTargets.size > 1) {
+          peerTargets.add(id);
+        }
+      }
+    }
+    if (peerTargets.size === 0) return false;
+
+    lookup ??= lookupForDocFreeCheck(base);
+
+    // Only nested peer targets (path.length > 1) can be inline descendants of a
+    // delete_text target; top-level blocks (path.length === 1) never can.
+    let delLocs: Map<string, CachedBaseLocation> | null = null;
+
+    for (const id of peerTargets) {
+      const peerLoc = lookup(id);
+
+      if (!peerLoc) return true;
+      if (peerLoc.path.length <= 1) continue;
+
+      if (!delLocs) {
+        delLocs = new Map();
+        for (const delId of delTargets) {
+          const loc = lookup(delId);
+
+          if (!loc) return true;
+          delLocs.set(delId, loc);
+        }
+      }
+
+      for (const [delId, delLoc] of delLocs) {
+        if (delId === id) continue;
+        if (
+          peerLoc.root === delLoc.root &&
+          peerLoc.path.length > delLoc.path.length &&
+          delLoc.path.every((seg, i) => seg === peerLoc.path[i])
+        ) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  };
+
+  return (
+    !peerCouldBeDeletedInline(aSteps, bSteps) &&
+    !peerCouldBeDeletedInline(bSteps, aSteps)
+  );
+};
+
 /**
  * Full 2D multi-step OT diamond tracking exact cell documents and
  * per-original-step outcomes (`applied` | `satisfied`).
@@ -2693,7 +2827,12 @@ export const rebaseV4Changes = (
     };
   }
 
-  if (skipAfter && !options?.gridSpec && !options?.keepEqualEdits) {
+  if (
+    skipAfter &&
+    !options?.gridSpec &&
+    !options?.keepEqualEdits &&
+    canUseDocFreeFastPath(base, aSteps, bSteps)
+  ) {
     const docFree = rebaseDocFreeV4Steps(aSteps, bSteps, options);
 
     if (docFree) {
