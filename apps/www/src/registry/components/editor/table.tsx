@@ -456,13 +456,14 @@ function TableControls({
         if (!ElementApi.isElement(row)) continue;
         for (const cell of row.children) {
           if (!ElementApi.isElement(cell)) continue;
-          const info = tableRead.cell({ at: cell });
+          const cellKey = editor.key(cell);
+          const info = tableRead.cell({ at: cellKey });
 
           if (
             info &&
             info.col <= index &&
             info.col + info.colSpan - 1 >= index &&
-            lock.read.containsLocked(editor.key(cell))
+            lock.read.containsLocked(cellKey)
           ) {
             return true;
           }
@@ -494,7 +495,7 @@ function TableControls({
           ElementApi.isElement(row) &&
           row.children.some((cell) => {
             if (!ElementApi.isElement(cell)) return false;
-            const info = tableRead.cell({ at: cell });
+            const info = tableRead.cell({ at: editor.key(cell) });
 
             return Boolean(info && (info.colSpan > 1 || info.rowSpan > 1));
           })
@@ -1581,7 +1582,7 @@ function RowDragHandle() {
         if (!ElementApi.isElement(row)) continue;
         for (const cell of row.children) {
           if (!ElementApi.isElement(cell)) continue;
-          const info = tableRead.cell({ at: cell });
+          const info = tableRead.cell({ at: editor.key(cell) });
 
           if (!info) continue;
           if (info.colSpan > 1 || info.rowSpan > 1) hasSpans = true;
