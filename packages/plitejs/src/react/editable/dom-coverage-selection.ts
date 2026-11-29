@@ -9,7 +9,6 @@ import {
 import { getEditorRuntime } from '../../core/editor-runtime';
 import { getRangeBreakCount } from '../../core/view-carets';
 import { containsShadowAware, getSelection } from '../../dom';
-import { isSoftLineTextStale } from '../../dom/dom-soft-line-end';
 import {
   type DOMCoverageBoundary,
   type DOMCoverageSession,
@@ -383,13 +382,7 @@ export const applyDOMCoverageSelectionPolicy = ({
     }
   }
 
-  if (
-    !SelectionApi.equals(runtime.getSelection(), placed) ||
-    (editorElement &&
-      [selection.anchor, selection.focus].some((point) =>
-        isSoftLineTextStale(editor, point, editorElement)
-      ))
-  ) {
+  if (!SelectionApi.equals(runtime.getSelection(), placed)) {
     return true;
   }
 

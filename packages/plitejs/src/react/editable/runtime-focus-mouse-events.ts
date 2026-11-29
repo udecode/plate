@@ -378,8 +378,7 @@ export const useRuntimeFocusMouseEvents = ({
 
       if (
         externalMouseGestureRef.current ||
-        mountedRuntime?.takeOwnedPressClick() ||
-        (event.detail > 0 && mountedRuntime?.takeNextClickSelected())
+        mountedRuntime?.takeOwnedPressClick()
       ) {
         externalMouseGestureRef.current = false;
         onClick?.(event);

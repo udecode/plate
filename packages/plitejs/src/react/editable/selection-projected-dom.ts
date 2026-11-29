@@ -43,8 +43,7 @@ type ProjectedDOMSelectionEndpoint = {
 export const resolveViewBoundaryDOMPoint = (
   editor: ReactRuntimeEditor<any>,
   boundary: PliteViewBoundaryPoint,
-  editorElement?: HTMLElement,
-  { rejectStaleText = false }: { rejectStaleText?: boolean } = {}
+  editorElement?: HTMLElement
 ) => {
   if (
     (boundary.point.root ?? MAIN_ROOT_KEY) !==
@@ -56,8 +55,7 @@ export const resolveViewBoundaryDOMPoint = (
     editor,
     boundary.point,
     editorElement,
-    boundary.affinity,
-    { rejectStaleText }
+    boundary.affinity
   );
 };
 
@@ -84,22 +82,19 @@ export const canUseNativeViewSelection = (
 export const resolveNativeViewSelectionDOMRange = (
   editor: ReactRuntimeEditor<any>,
   selection: PliteViewSelection,
-  editorElement: HTMLElement,
-  options: { rejectStaleText?: boolean } = {}
+  editorElement: HTMLElement
 ) => {
   if (!canUseNativeViewSelection(editor, selection)) return null;
 
   const anchor = resolveViewBoundaryDOMPoint(
     editor,
     selection.anchor,
-    editorElement,
-    options
+    editorElement
   );
   const focus = resolveViewBoundaryDOMPoint(
     editor,
     selection.focus,
-    editorElement,
-    options
+    editorElement
   );
   if (!anchor || !focus) return null;
   if (

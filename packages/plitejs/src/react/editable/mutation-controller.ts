@@ -32,7 +32,6 @@ import {
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import { domCommands } from '../../dom/internal';
 import { readClipboardCut } from '../../dom/utils/dom';
-import type { DOMSelectionPoints } from '../../dom/utils/selection-writes';
 import { getViewPresentation } from '../../editor-runtime-view';
 import { getDefined } from '../../internal/get-defined';
 import { dividesTextCell } from '../../transforms-node/split-nodes';
@@ -876,7 +875,6 @@ export const applyModelOwnedDataTransferInput = ({
 
 export type EditableRepairOptions<TEditor> = Readonly<{
   focusEditor?: TEditor;
-  replacing?: DOMSelectionPoints;
 }>;
 
 export type EditableRepairRequest =
@@ -1228,7 +1226,6 @@ export const applyEditableRepairRequest = ({
   focusEditor,
   forceRender,
   inputController,
-  replacing,
   request,
   requestFocusAfterRender,
   syncDOMSelectionToEditor,
@@ -1239,7 +1236,6 @@ export const applyEditableRepairRequest = ({
   focusEditor?: ReactRuntimeEditor;
   forceRender: () => void;
   inputController: EditableInputController;
-  replacing?: DOMSelectionPoints;
   request: EditableRepairRequest;
   requestFocusAfterRender?: (editor: ReactRuntimeEditor) => void;
   syncDOMSelectionToEditor: (options?: EditableDOMSelectionSyncOptions) => void;
@@ -1459,7 +1455,7 @@ export const applyEditableRepairRequest = ({
 
       if (request.kind === 'repair-caret') {
         profilePliteReactDuration('repair.dom-repair-queue', () => {
-          domRepairQueue.repair(repairPolicy, { replacing });
+          domRepairQueue.repair(repairPolicy);
         });
         return;
       }

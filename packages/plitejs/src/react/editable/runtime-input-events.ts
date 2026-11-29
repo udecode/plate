@@ -43,7 +43,7 @@ const syncModelOwnedTextInputSelectionToDOM = ({
 }) => {
   const receipt = getPlacementGeneration(editor);
   const sync = () => {
-    syncDOMSelectionToEditor({ compositionCaret: true });
+    syncDOMSelectionToEditor();
   };
   const syncDeferred = () => {
     if (placedSince(editor, receipt)) return;

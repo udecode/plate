@@ -111,6 +111,5 @@ export const isInsideVirtualizedDOM = (element: Element) =>
     [
       '[data-editor-virtualized-row="true"]',
       '[data-editor-virtualized-viewport="true"]',
-      '[data-editor-paged-editable-page-virtualization="true"]',
     ].join(',')
   );

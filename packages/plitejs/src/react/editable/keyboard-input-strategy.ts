@@ -106,7 +106,6 @@ import {
 } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
 import { getTextDirection } from './text-direction';
-import type { ViewLines } from './view-lines';
 
 export type EditableKeyDownResult = {
   focusEditor?: ReactRuntimeEditor;
@@ -447,7 +446,6 @@ export const applyEditableKeyDown = ({
   getMountedViewEditor,
   setExplicitViewportBackedSelection,
   setComposing,
-  viewLines,
   viewportBackedSelection,
 }: {
   androidInputManagerRef: RefObject<AndroidInputManager | null | undefined>;
@@ -469,7 +467,6 @@ export const applyEditableKeyDown = ({
   getMountedViewEditor?: (root: RootKey) => ReactRuntimeEditor | null;
   setExplicitViewportBackedSelection: (nextValue: boolean) => void;
   setComposing: EditableCompositionStateSetter;
-  viewLines?: ViewLines | null;
   viewportBackedSelection: boolean;
 }): EditableKeyDownResult => {
   const replay = (direction: 'redo' | 'undo') => {
@@ -1099,7 +1096,6 @@ export const applyEditableKeyDown = ({
           event,
           inputController,
           preferredVerticalX,
-          viewLines,
         });
 
     if (renderedLineMove) {

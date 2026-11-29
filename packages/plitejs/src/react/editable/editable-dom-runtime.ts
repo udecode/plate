@@ -42,11 +42,6 @@ import {
   getSelection,
 } from '../../dom';
 import {
-  clearAfterInsertCaret,
-  isSoftLineTextStale,
-  noteAfterInsertCaret,
-} from '../../dom/dom-soft-line-end';
-import {
   DOMRootRuntime,
   type DOMRootRuntimeOptions,
   type DOMRootSelectionExportOptions,
@@ -608,7 +603,6 @@ export class EditableDOMRuntime {
     | undefined;
 
   private externalMouseGesture = false;
-  private nextClickSelected = false;
   private ownedPressClick = false;
   private ownedPressMouseDown = false;
   private cancelPressTask: (() => void) | null = null;
@@ -1069,10 +1063,7 @@ export class EditableDOMRuntime {
       !preference.anchor.node.isConnected ||
       !editorElement.contains(preference.anchor.node) ||
       !preference.focus.node.isConnected ||
-      !editorElement.contains(preference.focus.node) ||
-      [selection.anchor, selection.focus].some((point) =>
-        isSoftLineTextStale(this.editorValue, point, editorElement)
-      )
+      !editorElement.contains(preference.focus.node)
     ) {
       this.clearModelSelectionDOMPreference();
       return null;
@@ -1340,21 +1331,6 @@ export class EditableDOMRuntime {
 
   setExternalMouseGesture(active: boolean) {
     this.externalMouseGesture = active;
-  }
-
-  markNextClickSelected() {
-    this.nextClickSelected = true;
-  }
-
-  clearNextClickSelected() {
-    this.nextClickSelected = false;
-  }
-
-  takeNextClickSelected() {
-    const selected = this.nextClickSelected;
-
-    this.nextClickSelected = false;
-    return selected;
   }
 
   markOwnedPressGesture() {
@@ -2340,11 +2316,6 @@ export class EditableDOMRuntime {
         state: this.inputController.state,
       }
     );
-    const clearCaret = () => clearAfterInsertCaret(this.editorValue);
-    const releaseCommits = this.editorValue.subscribeCommit((commit) =>
-      noteAfterInsertCaret(this.editorValue, commit)
-    );
-
     const detachPointerPress = observeRootBoundaryEvent(
       node,
       'pointerdown',
@@ -2355,7 +2326,6 @@ export class EditableDOMRuntime {
     node.addEventListener('compositionstart', handleCompositionStart);
     node.addEventListener('beforeinput', handleBeforeInput);
     node.addEventListener('input', handleInput);
-    node.addEventListener('pointerdown', clearCaret, true);
     node.addEventListener('keydown', cancelPressOnKey, true);
     node.addEventListener('keyup', clearNodeSelectionDOMRangeOnKeyUp, true);
     node.addEventListener('dragstart', cancelPress, true);
@@ -2366,9 +2336,7 @@ export class EditableDOMRuntime {
     ownerWindow?.addEventListener('mouseup', releasePress, true);
     ownerWindow?.addEventListener('blur', cancelPress);
     this.nativeInputListenersCleanup = () => {
-      releaseCommits();
       detachPointerPress();
-      node.removeEventListener('pointerdown', clearCaret, true);
       node.removeEventListener('keydown', cancelPressOnKey, true);
       node.removeEventListener(
         'keyup',

@@ -25505,36 +25505,14 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:RenderTextHostProps": {
-          "aliases": [],
-          "documentation": "One `renderText` call for a whole text, which owns the text's identity.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "RenderTextHostProps",
-          "runtime": false,
-          "signature": "type RenderTextHostProps = {\n  attributes: {\n    'data-editor-dom-sync'?: true;\n    'data-editor-node': 'text';\n    'data-editor-dom-sync-reason'?: DOMTextSyncOptOutReason;\n    'data-editor-path'?: string;\n    'data-editor-node-key'?: string;\n    ref?: Ref<HTMLSpanElement>;\n  };\n  children: ReactNode;\n  piece?: undefined;\n  text: Text;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:RenderTextPieceProps": {
-          "aliases": [],
-          "documentation": "One `renderText` call for one piece of a paged text: a measured run of the\ntext on a drawn page, the lines of a page not drawn yet, or a whole text\nthat no layout measures. One line can hold several runs of a text. Its\nchildren hold only that piece's leaves, and its attributes carry no text\nidentity. `piece.index` is the piece's position among the text's pieces.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "RenderTextPieceProps",
-          "runtime": false,
-          "signature": "type RenderTextPieceProps = {\n  attributes: Readonly<{\n    'data-editor-node'?: never;\n    'data-editor-node-key'?: never;\n    'data-editor-path'?: never;\n    'data-editor-text-piece': true;\n    ref?: never;\n  }>;\n  children: ReactNode;\n  piece: Readonly<{\n    index: number;\n  }>;\n  text: Text;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:RenderTextProps": {
           "aliases": [],
-          "documentation": "Props of a `renderText` call. Outside a paged view each text gets one call\nwith its host attributes. In a paged view each piece of a text gets its own\ncall with `piece`, and the editor renders the text host around them.",
+          "documentation": "Props of a `renderText` call for a text node.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "RenderTextProps",
           "runtime": false,
-          "signature": "type RenderTextProps = RenderTextHostProps | RenderTextPieceProps;",
+          "signature": "type RenderTextProps = {\n  attributes: {\n    'data-editor-dom-sync'?: true;\n    'data-editor-node': 'text';\n    'data-editor-dom-sync-reason'?: DOMTextSyncOptOutReason;\n    'data-editor-path'?: string;\n    'data-editor-node-key'?: string;\n    ref?: Ref<HTMLSpanElement>;\n  };\n  children: ReactNode;\n  text: Text;\n};",
           "source": null,
           "typeParameters": []
         },

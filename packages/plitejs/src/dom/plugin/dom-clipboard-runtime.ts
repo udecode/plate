@@ -69,7 +69,6 @@ import {
   setDOMClipboardFormatKey,
 } from '../../internal/clipboard-format-key';
 import { failInvariant } from '../../internal/fail-invariant';
-import { SOFT_LINE_END_SELECTOR } from '../dom-soft-line-end';
 import {
   type DOMNode,
   type DOMRange,
@@ -720,18 +719,6 @@ const stripRenderOnlyTrailingNewlines = (
   });
 };
 
-const replaceRenderOnlyContainers = (root: ParentNode) => {
-  root
-    .querySelectorAll('[data-editor-render-only="container"]')
-    .forEach((container) => {
-      const span = container.ownerDocument.createElement('span');
-
-      span.style.whiteSpace = 'pre-wrap';
-      span.append(...Array.from(container.childNodes));
-      container.replaceWith(span);
-    });
-};
-
 const PAINTED_ATTRIBUTE_RE =
   /^(?:aria-|data-|on)|^(?:class|contenteditable|draggable|id|role|spellcheck|tabindex)$/;
 
@@ -863,10 +850,6 @@ export const writeDOMRangeData = <V extends Value>(
     endVoid ? DOMEditor.resolveDOMNode(editor, endVoid[0]) : null
   );
 
-  contents
-    .querySelectorAll(SOFT_LINE_END_SELECTOR)
-    .forEach((softLineEnd) => softLineEnd.remove());
-  replaceRenderOnlyContainers(contents);
   stripRenderOnlyTrailingNewlines(contents, domRange);
 
   const voidAttach = startVoid

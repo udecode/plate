@@ -48,14 +48,6 @@ import {
   void as editorVoid,
 } from '../../interfaces/editor';
 import { failInvariant } from '../../internal/fail-invariant';
-import {
-  isSoftLineEndBetween,
-  isSoftLineEndTarget,
-  isSoftLineTextStale,
-  readAfterInsertCaret,
-  readLiveSoftLineSide,
-  resolveSoftLineEndDOMPoint,
-} from '../dom-soft-line-end';
 import type { TextDiff } from '../utils/diff-text';
 import {
   closestShadowAware,
@@ -84,7 +76,6 @@ import { isAndroidDOMHost, isGeckoDOMHost } from '../utils/environment';
 import { Key } from '../utils/key';
 import {
   getDOMRangeSelectionPoints,
-  readDOMSelectionPoints,
   readDOMSelectionRange,
 } from '../utils/selection-writes';
 import {
@@ -1312,17 +1303,8 @@ export const resolveDOMPointInRoot = (
   affinity?: 'backward' | 'forward',
   {
     checkPageText = false,
-    liveSide = () => true,
-    rejectStaleText = false,
   }: {
     checkPageText?: boolean;
-    /** Whether a soft line end inside one text may take the live selection's side. */
-    liveSide?: () => boolean;
-    /**
-     * Resolve nothing while the point's text holds a soft line end and its
-     * page still shows old strings, so a selection writer waits for the render.
-     */
-    rejectStaleText?: boolean;
   } = {}
 ): DOMPoint | null => {
   if (root?.isConnected === false) return null;
@@ -1342,9 +1324,6 @@ export const resolveDOMPointInRoot = (
     nodeKey !== undefined &&
     !isDOMTextPainted(editor, el, nodeKey, node)
   ) {
-    return null;
-  }
-  if (rejectStaleText && isSoftLineTextStale(editor, resolvedPoint, el)) {
     return null;
   }
 
@@ -1398,32 +1377,6 @@ export const resolveDOMPointInRoot = (
         nextText.textContent?.startsWith('\uFEFF') ? 1 : 0,
       ];
       break;
-    }
-
-    if (resolvedPoint.offset === end && nextText) {
-      const lowerText = nextText.childNodes[0];
-      const softLineEnd = resolveSoftLineEndDOMPoint([
-        domNode,
-        Math.min(length, trueLength),
-      ]);
-
-      if (
-        softLineEnd?.side === 'upper' &&
-        softLineEnd.lower?.[0] === lowerText &&
-        softLineEnd.upper &&
-        liveSide()
-      ) {
-        const caret = readAfterInsertCaret(editor);
-        const live =
-          caret && PointApi.equals(caret, point)
-            ? null
-            : readLiveSoftLineSide(softLineEnd.upper, softLineEnd.lower);
-
-        if (live) {
-          domPoint = live;
-          break;
-        }
-      }
     }
 
     if (
@@ -1499,28 +1452,6 @@ const resolvePaintedDOMPoint = (editor: DOMEditor<any>, point: Point) =>
 const resolvePaintedDOMRange = (editor: DOMEditor<any>, range: Range) =>
   resolveDOMRangeInRoot(editor, range, undefined, { checkPageText: true });
 
-type LiveRange = Readonly<{ anchor: Point; focus: Point }>;
-
-const readLiveRange = (
-  editor: DOMEditor<any>,
-  root?: HTMLElement | null
-): LiveRange | null => {
-  const element = root ?? DOMEditor.resolveDOMNode(editor, editor);
-  const selection =
-    element && getSelection(element.getRootNode() as Document | ShadowRoot);
-  const live = selection ? readDOMSelectionPoints(selection) : null;
-
-  if (!live) return null;
-  const anchor = DOMEditor.resolvePoint(editor, live.anchor, {
-    exactMatch: false,
-  });
-  const focus = DOMEditor.resolvePoint(editor, live.focus, {
-    exactMatch: false,
-  });
-
-  return anchor && focus ? { anchor, focus } : null;
-};
-
 /** Resolve native coordinates within an exact mounted DOM root. @internal */
 export const resolveDOMRangeInRoot = (
   editor: DOMEditor<any>,
@@ -1528,48 +1459,19 @@ export const resolveDOMRangeInRoot = (
   root?: HTMLElement | null,
   {
     checkPageText = false,
-    exportingSelection = false,
-    rejectStaleText = false,
   }: {
     checkPageText?: boolean;
-    exportingSelection?: boolean;
-    rejectStaleText?: boolean;
   } = {}
 ): DOMRange | null => {
   const { anchor, focus } = range;
   const isBackward = RangeApi.isBackward(range);
   const collapsed = RangeApi.isCollapsed(range);
-  let live: LiveRange | null | undefined;
-  const readLive = () =>
-    live === undefined ? (live = readLiveRange(editor, root)) : live;
-  const liveIsThisRange = () => {
-    const current = readLive();
-
-    return (
-      !!current &&
-      PointApi.equals(current.anchor, anchor) &&
-      PointApi.equals(current.focus, focus)
-    );
-  };
-  const exportKeepsLiveAnchor = () => {
-    const current = readLive();
-
-    return (
-      exportingSelection && !!current && PointApi.equals(current.anchor, anchor)
-    );
-  };
   const domAnchor = resolveDOMPointInRoot(
     editor,
     anchor,
     root,
     collapsed ? undefined : isBackward ? 'backward' : 'forward',
-    {
-      checkPageText,
-      liveSide: collapsed
-        ? () => true
-        : () => liveIsThisRange() || exportKeepsLiveAnchor(),
-      rejectStaleText,
-    }
+    { checkPageText }
   );
 
   if (!domAnchor) {
@@ -1583,7 +1485,7 @@ export const resolveDOMRangeInRoot = (
         focus,
         root,
         isBackward ? 'forward' : 'backward',
-        { checkPageText, liveSide: liveIsThisRange, rejectStaleText }
+        { checkPageText }
       );
 
   if (!domFocus) {
@@ -1918,11 +1820,7 @@ const DOMEditorImpl: DOMEditorInterface = {
         return;
       }
       const domRange =
-        view &&
-        resolveDOMRangeInRoot(view, projectedSelection, undefined, {
-          exportingSelection: true,
-          rejectStaleText: true,
-        });
+        view && resolveDOMRangeInRoot(view, projectedSelection, undefined);
 
       if (domRange) {
         writeEditableDOMSelection(
@@ -2163,8 +2061,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
   hasSelectableTarget: (editor, target) =>
     DOMEditor.hasEditableTarget(editor, target) ||
-    isTargetInsideVoid(editor, target) ||
-    (DOMEditor.hasTarget(editor, target) && isSoftLineEndTarget(target)),
+    isTargetInsideVoid(editor, target),
 
   hasTarget: (editor, target): target is DOMNode =>
     isDOMNode(target) && DOMEditor.hasDOMNode(editor, target),
@@ -2772,12 +2669,9 @@ const DOMEditorImpl: DOMEditorInterface = {
       return boundaryPlitePoint;
     }
 
-    const softLineEnd = resolveSoftLineEndDOMPoint(domPoint);
-    const [nearestNode, nearestOffset] = softLineEnd
-      ? softLineEnd.point
-      : exactMatch
-        ? domPoint
-        : normalizeDOMPoint(domPoint);
+    const [nearestNode, nearestOffset] = exactMatch
+      ? domPoint
+      : normalizeDOMPoint(domPoint);
     const editorEl = DOMEditorImpl.editable(editor);
     const nearestEl = isDOMElement(nearestNode)
       ? nearestNode
@@ -3394,10 +3288,6 @@ const resolveEffectiveDOMPointNode = (
     return domPoint[0];
   }
 
-  const softLineEnd = resolveSoftLineEndDOMPoint(domPoint);
-
-  if (softLineEnd) return softLineEnd.point[0];
-
   return exactMatch ? domPoint[0] : normalizeDOMPoint(domPoint)[0];
 };
 
@@ -3461,7 +3351,6 @@ export const resolveWrittenDOMRange = <
     view &&
     resolveDOMRangeInRoot(view, range, undefined, {
       checkPageText,
-      rejectStaleText: true,
     })
   );
 };
@@ -3777,11 +3666,6 @@ export const createDOMEditorCapability = <
           }
         : null;
 
-    const block = view.read((state) =>
-      state.nodes.block({ at: point, mode: 'lowest' })
-    )?.[0];
-    const blockElement = block ? DOMEditor.resolveDOMNode(view, block) : null;
-
     try {
       selection.collapse(domPoint[0], domPoint[1]);
       Reflect.apply(modify, selection, [
@@ -3796,14 +3680,6 @@ export const createDOMEditorCapability = <
         selection.focusOffset,
       ];
 
-      // WebKit's move across a soft line end can leave the block.
-      if (
-        blockElement &&
-        !blockElement.contains(nextDOMPoint[0]) &&
-        isSoftLineEndBetween(domPoint, nextDOMPoint, blockElement)
-      ) {
-        return null;
-      }
       const rawNext = DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
         exactMatch: false,
       });

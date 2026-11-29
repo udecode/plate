@@ -186,7 +186,6 @@ export const useRuntimeRepairEngine = ({
         focusEditor: options?.focusEditor,
         forceRender,
         inputController,
-        replacing: options?.replacing,
         request,
         requestFocusAfterRender: (focusEditor) => {
           pendingFocusEditorAfterRenderRef.current = focusEditor;

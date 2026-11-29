@@ -31,10 +31,6 @@ import {
   isDOMText,
 } from '../../dom';
 import {
-  readAfterInsertCaret,
-  readLowerSoftLineEnd,
-} from '../../dom/dom-soft-line-end';
-import {
   type DOMCoverageSession,
   IS_FOCUSED,
   IS_NODE_MAP_DIRTY,
@@ -354,12 +350,6 @@ export const shouldUseModelBackedSelectAllSelection = ({
 
 export type EditableDOMSelectionSyncOptions = {
   clearDelayMs?: number;
-  /**
-   * The export writes a model-owned composition's caret, where the composition
-   * started, while the browser's composed text that follows it is not yet in
-   * the model.
-   */
-  compositionCaret?: boolean;
   coverageMode?: 'all' | 'model-only';
   forceModelExport?: boolean;
   mode?: 'direct' | 'reconcile';
@@ -2193,8 +2183,7 @@ export const syncEditableDOMSelectionToEditor = ({
         const range = resolveNativeViewSelectionDOMRange(
           editor,
           viewSelection,
-          editorElement,
-          { rejectStaleText: true }
+          editorElement
         );
         if (!range) return false;
         const points = getDOMRangeSelectionPoints(
@@ -2216,12 +2205,7 @@ export const syncEditableDOMSelectionToEditor = ({
         return true;
       }
       if (collapsedViewSelection) {
-        const point = resolveViewBoundaryDOMPoint(
-          editor,
-          viewSelection.focus,
-          undefined,
-          { rejectStaleText: true }
-        );
+        const point = resolveViewBoundaryDOMPoint(editor, viewSelection.focus);
         if (!point) return false;
         exportEditableDOMSelection(
           state,
@@ -2396,18 +2380,7 @@ export const syncEditableDOMSelectionToEditor = ({
             pliteRange &&
             projectedSelection &&
             samePliteRootRange(editor, pliteRange, projectedSelection) &&
-            !isCollapsedElementSelection &&
-            !(
-              (readLowerSoftLineEnd(
-                domSelection.anchorNode,
-                domSelection.anchorOffset
-              ) ||
-                readLowerSoftLineEnd(
-                  domSelection.focusNode,
-                  domSelection.focusOffset
-                )) &&
-              readAfterInsertCaret(editor)
-            )
+            !isCollapsedElementSelection
           ) {
             recordPliteReactRender({
               id: 'selection-export-skip-equal',
@@ -2500,10 +2473,7 @@ export const syncEditableDOMSelectionToEditor = ({
             editorElement,
             selection: projectedSelection,
           }) ??
-          resolveDOMRangeInRoot(editor, projectedSelection, editorElement, {
-            exportingSelection: true,
-            rejectStaleText: !options?.compositionCaret,
-          }))
+          resolveDOMRangeInRoot(editor, projectedSelection, editorElement))
         : null;
 
       if (!domRange) {

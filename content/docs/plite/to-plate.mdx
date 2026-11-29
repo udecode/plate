@@ -336,7 +336,7 @@ them. Every other value keeps its binding, as
 | --- | --- | --- |
 | `EditorContentProps`, `VirtualizedEditorContentProps` | The same names | Plate's versions omit Plite's render props and type handler `context.editor` as Plate's React `Editor`. |
 | `PaginationSurfaceProps` from `plitejs/pagination/react` | `PaginationContentProps` from `platejs/pagination/react` | Used when customizing page chrome through `PaginationPlugin.configure({ slots: { wrapContent } })`. |
-| `RenderElementProps`, `RenderLeafProps`, `RenderTextProps`, `RenderTextHostProps`, `RenderTextPieceProps` | The same names from `platejs/react` | Root `platejs` does not export render prop types. Import `StaticRenderLeafProps` and `RenderStaticNodeWrapper*` from `platejs/static`. |
+| `RenderElementProps`, `RenderLeafProps`, `RenderTextProps` | The same names from `platejs/react` | Root `platejs` does not export render prop types. Import `StaticRenderLeafProps` and `RenderStaticNodeWrapper*` from `platejs/static`. |
 | `EditableHandlerContext`, `EditableInputEventContext`, `EditableDOMBeforeInputContext`, `EditableDOMBeforeInputHandler`, `EditableKeyDownHandler`, `EditablePointerSelectionEndHandler` | The same names from `platejs/react` | `context.editor` is Plate's React `Editor`. |
 | `CreateEditorOptions` | `CreateEditorOptions` from `platejs` or `platejs/react` | Takes Plate plugins and options; `platejs/react`'s adds `clipboardFormatKey`. |
 | `EditorRootProps`, `CommitContext`, `SelectionChangeContext`, `ValueChangeContext` | The same names | `CommitContext`, `SelectionChangeContext`, and `ValueChangeContext` type `editor` as Plate's `Editor`. |

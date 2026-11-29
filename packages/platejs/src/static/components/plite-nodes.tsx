@@ -218,11 +218,7 @@ export type EditorLeafProps<TPlugin extends NodePropsDescriptor> =
     : never;
 
 const NonBreakingSpace = () => (
-  <span
-    style={{ fontSize: 0, lineHeight: 0 }}
-    contentEditable={false}
-    data-editor-inset
-  >
+  <span style={{ fontSize: 0, lineHeight: 0 }} contentEditable={false}>
     {String.fromCodePoint(160)}
   </span>
 );

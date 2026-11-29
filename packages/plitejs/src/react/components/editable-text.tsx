@@ -3,22 +3,11 @@ import React, {
   type ReactNode,
   type Ref,
   useCallback,
-  useContext,
   useInsertionEffect,
   useRef,
 } from 'react';
 
-import type {
-  DecorationAttributes,
-  Path,
-  NodeKey,
-  Text as TextNode,
-} from '../..';
-import {
-  recordSoftLineEnd,
-  SOFT_LINE_END,
-  SOFT_LINE_FLAG,
-} from '../../dom/dom-soft-line-end';
+import type { Path, NodeKey, Text as TextNode } from '../..';
 import { usePliteDecorationEntries } from '../decoration-context';
 import type { DecorationSlice } from '../decoration-source';
 import {
@@ -33,7 +22,6 @@ import {
   useEditableDOMRuntime,
 } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
-import { useInheritedReadOnly } from '../hooks/use-editor-read-only';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   type EditorTextSelectorContext,
@@ -45,31 +33,20 @@ import {
   usePliteNodeKeyDOMValue,
   usePliteNodeRef,
 } from '../hooks/use-plite-node-ref';
-import {
-  type EditableTextPart,
-  partitionTextContainers,
-} from './editable-text-containers';
 import { compileTextFlowSegments } from './editable-text-flow';
 import {
-  groupTextPieces,
+  type EditableTextPart,
   RenderCallback,
   renderEmptyTextLeaf,
   renderTextLeaf,
   sameMarks,
   samePath,
   sameZeroWidth,
-  TextPiece,
-  TextRenderScopeContext,
   toTextLeaves,
   type ZeroWidthOptions,
-} from './editable-text-pieces';
+} from './editable-text-leaves';
 import type { PlaceholderIntrinsicTag } from './plite-placeholder';
 import { EditorText } from './plite-text';
-
-export {
-  SOFT_LINE_END_SELECTOR,
-  SOFT_LINE_FLAG,
-} from '../../dom/dom-soft-line-end';
 
 const EMPTY_MARKS: Omit<TextNode, 'text'> = {};
 const EMPTY_BOUND_TEXT = Object.freeze({
@@ -160,15 +137,8 @@ export type RenderLeafProps = {
   text: Omit<TextNode, 'text'>;
 };
 
-/**
- * Props of a `renderText` call. Outside a paged view each text gets one call
- * with its host attributes. In a paged view each piece of a text gets its own
- * call with `piece`, and the editor renders the text host around them.
- */
-export type RenderTextProps = RenderTextHostProps | RenderTextPieceProps;
-
-/** One `renderText` call for a whole text, which owns the text's identity. */
-export type RenderTextHostProps = {
+/** Props of a `renderText` call for a text node. */
+export type RenderTextProps = {
   attributes: {
     'data-editor-dom-sync'?: true;
     'data-editor-node': 'text';
@@ -178,27 +148,6 @@ export type RenderTextHostProps = {
     ref?: Ref<HTMLSpanElement>;
   };
   children: ReactNode;
-  piece?: undefined;
-  text: TextNode;
-};
-
-/**
- * One `renderText` call for one piece of a paged text: a measured run of the
- * text on a drawn page, the lines of a page not drawn yet, or a whole text
- * that no layout measures. One line can hold several runs of a text. Its
- * children hold only that piece's leaves, and its attributes carry no text
- * identity. `piece.index` is the piece's position among the text's pieces.
- */
-export type RenderTextPieceProps = {
-  attributes: Readonly<{
-    'data-editor-node'?: never;
-    'data-editor-node-key'?: never;
-    'data-editor-path'?: never;
-    'data-editor-text-piece': true;
-    ref?: never;
-  }>;
-  children: ReactNode;
-  piece: Readonly<{ index: number }>;
   text: TextNode;
 };
 
@@ -298,16 +247,6 @@ class EditableTextContent extends React.Component<{
   }
 }
 
-const withoutSoftLineFlag = (
-  attributes: DecorationAttributes | undefined,
-  readOnly: boolean
-) => {
-  if (readOnly || !attributes) return attributes;
-  const { [SOFT_LINE_FLAG]: _flag, ...rest } = attributes;
-
-  return rest;
-};
-
 const RenderEditableText = ({
   decorations,
   isLast = false,
@@ -347,12 +286,9 @@ const RenderEditableText = ({
 }) => {
   useClaimEditableDOMCommit();
   const runtime = useEditableDOMRuntime();
-  const scope = useContext(TextRenderScopeContext);
-  const readOnly = useInheritedReadOnly();
   const contentRef = useRef<EditableTextContent>(null);
   const releaseNativeClaimRef = useRef<(() => void) | null>(null);
-  const shouldPreClaimNative =
-    !!runtime && !!nodeKey && (scope === 'paged' || !renderText);
+  const shouldPreClaimNative = !!runtime && !!nodeKey && !renderText;
   useInsertionEffect(() => {
     if (!shouldPreClaimNative) return undefined;
     releaseNativeClaimRef.current?.();
@@ -400,69 +336,6 @@ const RenderEditableText = ({
     placeholderStyle,
     zeroWidth,
   };
-
-  if (scope === 'paged') {
-    const { containers, parts, textContainer } = partitionTextContainers(
-      segments,
-      decorations
-    );
-    const pieces = groupTextPieces(
-      toTextLeaves(parts, isLast),
-      containers,
-      textContainer
-    );
-
-    return (
-      <EditableTextContent ref={contentRef} runtime={runtime} textRef={textRef}>
-        {(bindTextRef) => (
-          <EditorText
-            domSync={domTextSync.enabled}
-            domSyncReason={domTextSync.reason}
-            nodeKey={nodeKey}
-            path={path}
-            ref={bindTextRef}
-          >
-            {pieces.map((piece, index) => (
-              // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A slice's key holds its page and block path, so the index keeps a line's span and its soft line end mounted when either moves.
-              <React.Fragment key={index}>
-                <span
-                  {...withoutSoftLineFlag(
-                    piece.container?.attributes,
-                    readOnly
-                  )}
-                  data-editor-render-only={
-                    piece.container ? 'container' : undefined
-                  }
-                >
-                  <TextPiece
-                    empty={empty}
-                    index={index}
-                    leaves={piece.leaves}
-                    marks={resolvedMarks}
-                    path={path}
-                    readRef={readRef}
-                    renderLeaf={renderLeaf}
-                    renderPlaceholder={renderPlaceholder}
-                    renderRevision={renderRevision}
-                    renderText={renderText}
-                    text={resolvedText}
-                  />
-                </span>
-                {!readOnly &&
-                  piece.container?.attributes[SOFT_LINE_FLAG] === true && (
-                    <span
-                      contentEditable={false}
-                      data-editor-render-only={SOFT_LINE_END}
-                      ref={recordSoftLineEnd}
-                    />
-                  )}
-              </React.Fragment>
-            ))}
-          </EditorText>
-        )}
-      </EditableTextContent>
-    );
-  }
 
   const content =
     segments.length > 0
@@ -633,11 +506,10 @@ const BoundEditableText = ({
       nodeKey: selectorNodeKey,
     }
   );
-  const scope = useContext(TextRenderScopeContext);
   const resolvedNodeKey = boundText.nodeKey;
   const boundRef = usePliteNodeRef(resolvedNodeKey, {
     editorNode: boundText.editorNode,
-    skipNativeClaim: scope === 'paged' || !props.renderText,
+    skipNativeClaim: !props.renderText,
   });
   const decorations = usePliteDecorationEntries(resolvedNodeKey);
 
@@ -690,10 +562,9 @@ const DecoratedEditableText = ({
   zeroWidth?: ZeroWidthOptions;
 }) => {
   const editor = useEditorContext();
-  const scope = useContext(TextRenderScopeContext);
   const boundRef = usePliteNodeRef(nodeKey, {
     editorNode,
-    skipNativeClaim: scope === 'paged' || !props.renderText,
+    skipNativeClaim: !props.renderText,
   });
   const decorations = usePliteDecorationEntries(nodeKey);
   const { text: currentText } = readTextByKey(editor, nodeKey);

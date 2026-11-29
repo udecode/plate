@@ -216,17 +216,10 @@
   "plate/no-raised-test-timeout": {},
   "plate/no-relative-plite-source": {},
   "plate/no-resolved-point-equals": {
-    "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
-      "if (point && PointApi.equals(point, caret)) clearAfterInsertCaret(editor);"
-    ],
     "packages/plitejs/src/react/editable/selection-reconciler.ts": [
       "(!nextSelection || !RangeApi.equals(nextSelection, range))",
       "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {",
       "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {"
-    ],
-    "packages/plitejs/src/react/editable/soft-line-end-delete.ts": [
-      "return PointApi.equals(anchor, from) || PointApi.equals(anchor, to)",
-      "return PointApi.equals(anchor, from) || PointApi.equals(anchor, to)"
     ]
   },
   "plate/no-schema-placement-copy": {

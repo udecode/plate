@@ -125,7 +125,6 @@ import {
   usePliteViewSelectionPresence,
 } from '../view-selection-decoration';
 import { ImperativeTextFlowContext } from './editable-text-flow';
-import { TextRenderScopeContext } from './editable-text-pieces';
 
 const selectionIsInRoot = (
   selection: Selection,
@@ -536,24 +535,22 @@ export const EditorRuntimeView = <
                         <ImperativeTextFlowContext
                           value={Boolean(parentEditor) || inheritedTextFlow}
                         >
-                          <TextRenderScopeContext value="flat">
-                            <SurfaceRuntimeScope
-                              mountedEditor={reactEditor}
-                              presentation={viewPresentation}
+                          <SurfaceRuntimeScope
+                            mountedEditor={reactEditor}
+                            presentation={viewPresentation}
+                          >
+                            <PliteContentRootOwnerContext
+                              value={ownContentRootOwner}
                             >
-                              <PliteContentRootOwnerContext
-                                value={ownContentRootOwner}
+                              <PliteContentRootInstanceContext
+                                value={descendantInstanceContext}
                               >
-                                <PliteContentRootInstanceContext
-                                  value={descendantInstanceContext}
-                                >
-                                  <ViewLockScopeContext value={lockScope}>
-                                    {children}
-                                  </ViewLockScopeContext>
-                                </PliteContentRootInstanceContext>
-                              </PliteContentRootOwnerContext>
-                            </SurfaceRuntimeScope>
-                          </TextRenderScopeContext>
+                                <ViewLockScopeContext value={lockScope}>
+                                  {children}
+                                </ViewLockScopeContext>
+                              </PliteContentRootInstanceContext>
+                            </PliteContentRootOwnerContext>
+                          </SurfaceRuntimeScope>
                         </ImperativeTextFlowContext>
                       </FocusedContext>
                     </ReadOnlyContext>

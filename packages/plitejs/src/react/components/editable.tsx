@@ -1,6 +1,5 @@
 import React, {
   useCallback,
-  useContext,
   useInsertionEffect,
   useSyncExternalStore,
 } from 'react';
@@ -18,7 +17,6 @@ import { type DOMRange, isDOMNode } from '../../dom';
 import {
   createDOMGeometryKernel,
   findDOMRootRuntime,
-  getPliteStringPlacementDOMPoint,
   scrollDOMRangeFocusIntoViewIfNeeded,
 } from '../../dom/internal';
 import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
@@ -48,7 +46,6 @@ import {
   registerEnclosingEditableRuntime,
   resolveEditableEventTarget,
 } from '../editable/interaction-owner';
-import { getPlacedDropPlacement } from '../editable/placed-drag';
 import { useRootInteractionController } from '../editable/root-interaction-controller';
 import {
   isVoid as editorIsVoid,
@@ -63,7 +60,6 @@ import {
   resolveEditableSelectableOwnerClickTarget,
 } from '../editable/selection-void-target';
 import { activateViewCaret } from '../editable/view-caret-restore';
-import { type ViewLines, ViewLinesContext } from '../editable/view-lines';
 import {
   EditableDOMRuntimeContext,
   useEditableDOMHostFact,
@@ -148,12 +144,10 @@ const getEditableDropCursorRect = ({
   editor,
   event,
   rootElement,
-  viewLines,
 }: {
   editor: ReactRuntimeEditor;
   event: React.DragEvent<HTMLDivElement>;
   rootElement: HTMLElement;
-  viewLines: ViewLines | null;
 }): DropCursorRect | null => {
   const targetElement = getDropCursorTargetElement(event.nativeEvent.target);
 
@@ -176,24 +170,15 @@ const getEditableDropCursorRect = ({
       root: rootElement,
       target: targetElement,
     });
-    const placement =
-      viewLines && getPlacedDropPlacement(viewLines, event.nativeEvent);
-    const placedPoint = placement
-      ? getPliteStringPlacementDOMPoint(placement)
+    const point = geometry.pointAtCoordinates({
+      x: event.nativeEvent.clientX,
+      y: event.nativeEvent.clientY,
+    });
+    const caretRect = point
+      ? geometry.pointRect(point.point, {
+          association: point.association,
+        })
       : null;
-    const point = placedPoint
-      ? null
-      : geometry.pointAtCoordinates({
-          x: event.nativeEvent.clientX,
-          y: event.nativeEvent.clientY,
-        });
-    const caretRect = placedPoint
-      ? geometry.pointRect(placedPoint)
-      : point
-        ? geometry.pointRect(point.point, {
-            association: point.association,
-          })
-        : null;
 
     if (!caretRect || caretRect.height <= 0) {
       return null;
@@ -462,7 +447,6 @@ export const EditableDOMRoot = (
   );
   const hydrated = useHydrated();
   const replacementInputFeaturesAllowed = !hydrated || supportsBeforeInput;
-  const viewLines = useContext(ViewLinesContext);
   const rootInteraction = useRootInteractionController({
     disabled: readOnly,
     editor,
@@ -473,7 +457,6 @@ export const EditableDOMRoot = (
     runtime,
     selection: 'restore',
     selectionBridge: rootInteractionSelectionBridge,
-    viewLines,
   });
   const {
     onMouseDownCapture: onRootMouseDownCapture,
@@ -516,7 +499,6 @@ export const EditableDOMRoot = (
           editor,
           event,
           rootElement: event.currentTarget,
-          viewLines,
         })
       );
     },
@@ -546,7 +528,6 @@ export const EditableDOMRoot = (
       propsOnFocusCapture?.(event);
     },
     onKeyDownCapture: (event: React.KeyboardEvent<HTMLDivElement>) => {
-      runtime.clearNextClickSelected();
       runtime.clearOwnedPressGesture();
       const { root, target } = resolveEditableEventTarget(event);
       if (
@@ -560,7 +541,6 @@ export const EditableDOMRoot = (
     },
     onMouseDownCapture: (event: React.MouseEvent<HTMLDivElement>) => {
       runtime.beginMousePress();
-      runtime.clearNextClickSelected();
       runtime.clearOwnedPressGesture();
       runtime.setExternalMouseGesture(event.defaultPrevented);
 

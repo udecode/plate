@@ -1,4 +1,3 @@
-import { isSoftLineEnd } from '../dom-soft-line-end';
 import { containsShadowAware, getSelection } from '../utils/dom';
 import type { DOMSelectionPoints } from '../utils/selection-writes';
 import {
@@ -89,15 +88,8 @@ const isElement = (node: Node): node is Element =>
 const closestElement = (node: Node) =>
   isElement(node) ? node : node.parentElement;
 
-const nonEditableOwnerOf = (mutation: MutationRecord) => {
-  const owner = closestElement(mutation.target)?.closest(
-    '[contenteditable="false"]'
-  );
-
-  return owner && isSoftLineEnd(owner)
-    ? owner.parentElement?.closest('[contenteditable="false"]')
-    : owner;
-};
+const nonEditableOwnerOf = (mutation: MutationRecord) =>
+  closestElement(mutation.target)?.closest('[contenteditable="false"]');
 
 const isInsideOwnedRoot = (
   root: HTMLElement,
@@ -184,18 +176,11 @@ const EDITOR_DOM_ATTRIBUTES = new Set([
   'data-editor-mark-placeholder',
   'data-editor-node',
   'data-editor-node-key',
-  'data-editor-page',
   'data-editor-page-index',
-  'data-editor-page-mount-item-index',
   'data-editor-page-surface',
-  'data-editor-paged-editable',
-  'data-editor-paged-editable-editor',
-  'data-editor-paged-editable-editor-overlay',
-  'data-editor-paged-editable-page-virtualization',
   'data-editor-path',
   'data-editor-placeholder',
   'data-editor-placeholder-anchor',
-  'data-editor-render-only',
   'data-editor-root',
   'data-editor-root-chrome',
   'data-editor-root-chrome-ignore',
@@ -203,7 +188,6 @@ const EDITOR_DOM_ATTRIBUTES = new Set([
   'data-editor-string',
   'data-editor-text-flow',
   'data-editor-text-flow-host',
-  'data-editor-text-piece',
   'data-editor-view-selection',
   'data-editor-viewport-boundary',
   'data-editor-viewport-selection',

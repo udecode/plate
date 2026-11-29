@@ -44,10 +44,8 @@ import {
   isElementFocused,
   isFocusInsideElement,
   isInactivePageFocus,
-  readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
-import type { DOMSelectionPoints } from '../../dom/utils/selection-writes';
 import { readOnlyInlineAt } from '../../editor/element-read-only';
 import { readTextEdge } from '../../editor/point';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
@@ -118,7 +116,6 @@ import {
   selectEditableVoidTarget,
   selectThenFocusUnlessMoved,
 } from './selection-void-target';
-import { decideSoftLineEndDelete } from './soft-line-end-delete';
 
 export {
   selectEditableSelectableOwnerPath,
@@ -602,7 +599,6 @@ export const syncSelectionForBeforeInput = ({
   inputController,
   inputType: type,
   isCompositionChange,
-  liveSelection = null,
   native,
   pendingNativeTextInputRepairOffset = null,
   pendingNativeTextInputRepairPathKey = null,
@@ -621,11 +617,6 @@ export const syncSelectionForBeforeInput = ({
   inputController?: EditableInputController;
   inputType: string;
   isCompositionChange: boolean;
-  /**
-   * The root's DOM selection when the event arrived, for the five character
-   * and word deletes.
-   */
-  liveSelection?: DOMSelectionPoints | null;
   native: boolean;
   pendingNativeTextInputRepairOffset?: number | null;
   pendingNativeTextInputRepairPathKey?: string | null;
@@ -635,12 +626,6 @@ export const syncSelectionForBeforeInput = ({
   selection: Range | null;
   textInputOwnership?: EditableInputController['state']['textInputOwnership'];
 }): {
-  /**
-   * Set when the delete removes nothing; `replacing` is the page's selection
-   * when the model selection collapsed, or null when it did not collapse or
-   * the page has no selection.
-   */
-  deletesNothing?: Readonly<{ replacing: DOMSelectionPoints | null }>;
   native: boolean;
   nativeBlocker?: string;
   selection: Range | null;
@@ -778,71 +763,18 @@ export const syncSelectionForBeforeInput = ({
           editorElement.contains(targetRange.endContainer)
         : ReactEditor.hasSelectableTarget(editor, targetRange.startContainer) &&
           ReactEditor.hasSelectableTarget(editor, targetRange.endContainer));
-    let resolvedTarget: Range | null | undefined;
-    const resolveTarget = () => {
-      if (resolvedTarget === undefined) {
-        resolvedTarget =
-          textHostRange ??
-          (nodeMapDirty || !targetRange
-            ? null
-            : ReactEditor.resolveRange(editor, targetRange, {
-                exactMatch: false,
-              }));
-      }
-      return resolvedTarget;
-    };
-
-    const softLineEndDelete =
-      targetRange && targetRangeBelongsToEditor
-        ? decideSoftLineEndDelete({
-            editor,
-            editorElement,
-            inputType: type,
-            liveSelection,
-            resolveTarget,
-            target: targetRange,
-          })
-        : null;
-
-    if (softLineEndDelete) {
-      const point =
-        softLineEndDelete.kind === 'caret'
-          ? softLineEndDelete.at
-          : softLineEndDelete.collapse;
-      const replacing =
-        softLineEndDelete.kind === 'nothing' && point && domSelection
-          ? readEditableDOMSelectionPoints(editorElement, domSelection)
-          : null;
-
-      if (point) {
-        const caret = { anchor: point, focus: point };
-
-        writePliteViewSelection(editor, null, {
-          place: () => {
-            editor.update((tx) => {
-              tx.selection.set(caret);
-            });
-          },
-        });
-        nextSelection = caret;
-      }
-
-      return {
-        ...(softLineEndDelete.kind === 'nothing'
-          ? { deletesNothing: { replacing } }
-          : {}),
-        native: false,
-        nativeBlocker: 'soft-line-end-delete',
-        selection: nextSelection,
-      };
-    }
-
     if (
       targetRange &&
       domSelectionBelongsToEditor &&
       targetRangeBelongsToEditor
     ) {
-      const range = resolveTarget();
+      const range =
+        textHostRange ??
+        (nodeMapDirty
+          ? null
+          : ReactEditor.resolveRange(editor, targetRange, {
+              exactMatch: false,
+            }));
       const staleBackwardInsertTextTargetRange =
         type === 'insertText' &&
         range &&

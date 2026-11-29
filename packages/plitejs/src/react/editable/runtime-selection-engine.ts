@@ -2,13 +2,8 @@ import debounce from 'lodash/debounce.js';
 import throttle from 'lodash/throttle.js';
 import type { RefObject } from 'react';
 
-import { PointApi, RangeApi } from '../..';
+import { RangeApi } from '../..';
 import { getSelection } from '../../dom';
-import {
-  clearAfterInsertCaret,
-  readAfterInsertCaret,
-  readLowerSoftLineEnd,
-} from '../../dom/dom-soft-line-end';
 import { findEditorDOMRootRuntime } from '../../dom/internal';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
@@ -176,23 +171,6 @@ const shouldCancelStaleCompositionSelectionChangeFlush = ({
   );
 };
 
-const clearAfterInsertCaretOnLowerSide = (
-  editor: ReactRuntimeEditor,
-  domSelection: Selection
-) => {
-  const { focusNode, focusOffset } = domSelection;
-
-  if (!focusNode || !readLowerSoftLineEnd(focusNode, focusOffset)) return;
-  const caret = readAfterInsertCaret(editor);
-
-  if (!caret) return;
-  const point = ReactEditor.resolvePoint(editor, [focusNode, focusOffset], {
-    exactMatch: false,
-  });
-
-  if (point && PointApi.equals(point, caret)) clearAfterInsertCaret(editor);
-};
-
 export const createRuntimeSelectionChangeHandler = ({
   androidInputManagerRef,
   domRepairQueueRef,
@@ -237,15 +215,6 @@ export const createRuntimeSelectionChangeHandler = ({
       getSelectionChangeOrigin(inputController.state) ?? 'native-user';
     const modelSelectionPreferred =
       isEditableModelSelectionPreferred(inputController);
-
-    if (
-      domSelection &&
-      !ReactEditor.isComposing(editor) &&
-      !androidInputManagerRef.current?.hasPendingAction() &&
-      ReactEditor.isFocused(editor)
-    ) {
-      clearAfterInsertCaretOnLowerSide(editor, domSelection);
-    }
 
     if (
       shouldSkipModelOwnedRepairSelectionChange({

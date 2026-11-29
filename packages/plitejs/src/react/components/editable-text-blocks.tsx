@@ -43,9 +43,7 @@ import {
   PliteEditingAreaContext,
 } from '../context';
 import {
-  DecorationContext,
   DecorationSourcesContext,
-  type PliteDecorationStore,
   useRegisterPliteDecorationSource,
 } from '../decoration-context';
 import { canSkipRendererForRetainedTextFlow } from '../dom-text-sync';
@@ -80,7 +78,6 @@ import {
   readRuntimeNode,
 } from '../editable/runtime-live-state';
 import { resolveViewBoundaryDOMPoint } from '../editable/selection-projected-dom';
-import { type ViewLines, ViewLinesContext } from '../editable/view-lines';
 import type { ExternalTextOptions } from '../external-text';
 import {
   useEditableDOMRuntime,
@@ -144,11 +141,6 @@ import {
   isEditableTextNode,
   readEditableDescendantBinding,
 } from './editable-descendant-binding';
-import {
-  type EditableElementLayout,
-  EditableElementLayoutsProvider,
-  useEditableElementPlacementRef,
-} from './editable-element-placement';
 import { EditableExternalText } from './editable-external-text';
 import { sameDescendantBinding, sameNodeKeys } from './editable-node-equality';
 import { getEditableElementRenderer } from './editable-rendered-element';
@@ -1080,10 +1072,6 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     hasClientDOM &&
     !renderChildrenOverride;
   const bindNodeRef = usePliteNodeRef(nodeKey, { editorNode: node });
-  const elementRef = useEditableElementPlacementRef(
-    bindNodeRef,
-    node && !isEditableTextNode(node) ? path : null
-  );
 
   if (!node || !path) {
     return null;
@@ -1154,7 +1142,7 @@ const EditableDescendantNodeInner = <TElement extends ElementNode>({
     'data-editor-node-key': nodeKeyDOMValue,
     'data-editor-void': voidNode ? (true as const) : undefined,
     dir: direction,
-    ref: elementRef,
+    ref: bindNodeRef,
   };
   const held = drawnChildren !== node.children;
   const childPathAt = (childNodeKey: NodeKey, index: number) =>
@@ -1476,15 +1464,11 @@ const EditableInner = <TElement extends ElementNode>({
   scrollSelectionIntoView,
   spellCheck,
   style,
-  elementLayouts,
   nodeSelectionFocus,
-  viewLines = null,
   viewportPlan = null,
   ...callerProps
 }: EditorContentProps<TElement> & {
-  elementLayouts?: ReadonlyMap<string, EditableElementLayout>;
   nodeSelectionFocus?: NodeSelectionFocus;
-  viewLines?: ViewLines | null;
   viewportPlan?: EditableViewportPlan | null;
 }) => {
   const editor = useEditorContext();
@@ -1785,67 +1769,60 @@ const EditableInner = <TElement extends ElementNode>({
 
   return (
     <OwnerHandlersContext value={ownerHandlers}>
-      <EditableElementLayoutsProvider layouts={elementLayouts ?? null}>
-        <PliteEditingAreaContext value={true}>
-          <PliteEditableRootContext value={editableRoot}>
-            <ViewLinesContext value={viewLines}>
-              <EditableDOMRoot
-                autoFocus={autoFocus}
-                {...attributes}
-                className={className}
-                deferNativeTextInputRepair={viewportPlan != null}
-                disableDefaultStyles={disableDefaultStyles}
-                viewportRuntime={
-                  viewportPlan
-                    ? {
-                        mountedTopLevelNodeKeys:
-                          viewportPlan.mountedTopLevelNodeKeys,
-                        mountedTopLevelRanges:
-                          viewportPlan.mountedTopLevelRanges,
-                        scrollToPath: scrollViewportPathIntoView,
-                        type: 'virtualized',
-                      }
-                    : null
-                }
-                id={id}
-                ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
-                nodeSelectionFocus={nodeSelectionFocus}
-                onBeforeInput={onBeforeInput}
-                onBlurCapture={handleBlurCapture}
-                onDOMBeforeInput={onDOMBeforeInput}
-                onFocusCapture={handleFocusCapture}
-                onHistoryReplay={onHistoryReplay}
-                onKeyDown={onKeyDown}
-                onPaste={onPaste}
-                onDropResult={onDropResult}
-                onPasteResult={onPasteResult}
-                onPointerSelectionEnd={onPointerSelectionEnd}
-                readOnly={effectiveReadOnly}
-                ref={editableRootRef}
-                scrollSelectionIntoView={scrollSelectionIntoView}
-                spellCheck={spellCheck}
-                style={rootStyle}
-              >
-                {viewportPlan && (
-                  <EditableCoverageMaterializer
-                    materialize={materializeViewportBoundary}
-                  />
-                )}
-                {renderedNodes}
-                <InactiveSelectionCaret
-                  editableRef={inactiveSelectionEditableRef}
-                  store={inactiveSelectionStore}
-                />
-                {!effectiveReadOnly && (
-                  <ViewSelectionCaret
-                    editableRef={inactiveSelectionEditableRef}
-                  />
-                )}
-              </EditableDOMRoot>
-            </ViewLinesContext>
-          </PliteEditableRootContext>
-        </PliteEditingAreaContext>
-      </EditableElementLayoutsProvider>
+      <PliteEditingAreaContext value={true}>
+        <PliteEditableRootContext value={editableRoot}>
+          <EditableDOMRoot
+            autoFocus={autoFocus}
+            {...attributes}
+            className={className}
+            deferNativeTextInputRepair={viewportPlan != null}
+            disableDefaultStyles={disableDefaultStyles}
+            viewportRuntime={
+              viewportPlan
+                ? {
+                    mountedTopLevelNodeKeys:
+                      viewportPlan.mountedTopLevelNodeKeys,
+                    mountedTopLevelRanges: viewportPlan.mountedTopLevelRanges,
+                    scrollToPath: scrollViewportPathIntoView,
+                    type: 'virtualized',
+                  }
+                : null
+            }
+            id={id}
+            ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
+            nodeSelectionFocus={nodeSelectionFocus}
+            onBeforeInput={onBeforeInput}
+            onBlurCapture={handleBlurCapture}
+            onDOMBeforeInput={onDOMBeforeInput}
+            onFocusCapture={handleFocusCapture}
+            onHistoryReplay={onHistoryReplay}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            onDropResult={onDropResult}
+            onPasteResult={onPasteResult}
+            onPointerSelectionEnd={onPointerSelectionEnd}
+            readOnly={effectiveReadOnly}
+            ref={editableRootRef}
+            scrollSelectionIntoView={scrollSelectionIntoView}
+            spellCheck={spellCheck}
+            style={rootStyle}
+          >
+            {viewportPlan && (
+              <EditableCoverageMaterializer
+                materialize={materializeViewportBoundary}
+              />
+            )}
+            {renderedNodes}
+            <InactiveSelectionCaret
+              editableRef={inactiveSelectionEditableRef}
+              store={inactiveSelectionStore}
+            />
+            {!effectiveReadOnly && (
+              <ViewSelectionCaret editableRef={inactiveSelectionEditableRef} />
+            )}
+          </EditableDOMRoot>
+        </PliteEditableRootContext>
+      </PliteEditingAreaContext>
     </OwnerHandlersContext>
   );
 };
@@ -1853,31 +1830,11 @@ const EditableInner = <TElement extends ElementNode>({
 export const EditableViewportSurface = <
   TElement extends ElementNode = ElementNode,
 >({
-  decorationStore,
-  elementLayouts,
   viewportPlan,
   ...props
 }: EditorContentProps<TElement> & {
-  decorationStore?: PliteDecorationStore | null;
-  elementLayouts?: ReadonlyMap<string, EditableElementLayout>;
-  viewLines?: ViewLines | null;
   viewportPlan: EditableViewportPlan | null;
-}) => {
-  const inheritedDecorationStore = React.useContext(DecorationContext);
-  const content = (
-    <EditableInner
-      {...props}
-      elementLayouts={elementLayouts}
-      viewportPlan={viewportPlan}
-    />
-  );
-
-  return decorationStore && decorationStore !== inheritedDecorationStore ? (
-    <DecorationContext value={decorationStore}>{content}</DecorationContext>
-  ) : (
-    content
-  );
-};
+}) => <EditableInner {...props} viewportPlan={viewportPlan} />;
 const InactiveSelectionCaret = ({
   editableRef,
   store,

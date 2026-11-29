@@ -11,7 +11,6 @@ import {
   isDOMElement,
   isDOMText,
 } from '../../dom';
-import { isSoftLineTextStale } from '../../dom/dom-soft-line-end';
 import {
   type DOMPhaseScheduler,
   ensureDOMStringDisplaySentinel,
@@ -28,14 +27,9 @@ import {
 } from '../../dom/plugin/dom-geometry';
 import {
   isElementFocused,
-  readEditableDOMSelectionPoints,
   writeEditableDOMSelection,
 } from '../../dom/plugin/dom-root-runtime';
-import {
-  type DOMSelectionPoints,
-  readDOMSelectionRange,
-  sameDOMSelectionPoints,
-} from '../../dom/utils/selection-writes';
+import { readDOMSelectionRange } from '../../dom/utils/selection-writes';
 import {
   getPliteNodeElementByPath,
   getPliteNodePathFromDOMElement,
@@ -114,13 +108,6 @@ export type DOMCaretRepairOptions = Readonly<{
   afterSeq?: number;
   ownedRepair?: Readonly<{ offset: number; pathKey: string }> | null;
   receipt?: number;
-  /**
-   * The page's selection when the model selection collapsed. The caret then
-   * takes its point's default side, not the side the live focus shows across
-   * a soft line end, and the repair writes nothing once the page no longer
-   * holds that selection.
-   */
-  replacing?: DOMSelectionPoints;
 }>;
 
 const REPAIR_INDUCED_SELECTION_ORIGIN_GUARD_MS = 150;
@@ -879,7 +866,6 @@ export const createDOMRepairQueue = ({
         afterSeq,
         ownedRepair: initialOwnedRepair,
         receipt: initialReceipt,
-        replacing,
       }: DOMCaretRepairOptions = {}
     ) {
       const currentFrameId = profileDOMRepairDuration(
@@ -1036,9 +1022,7 @@ export const createDOMRepairQueue = ({
             resolveDOMPointInRoot(
               editor,
               { path, offset: pliteOffset },
-              rootRef.current ?? undefined,
-              undefined,
-              { liveSide: () => !replacing, rejectStaleText: true }
+              rootRef.current ?? undefined
             )
           );
           const targetElement = domPoint
@@ -1054,14 +1038,6 @@ export const createDOMRepairQueue = ({
 
           if (!domPoint || !textHost) {
             if (kind === 'repair-caret-after-text-insert') {
-              return false;
-            }
-            const root = rootRef.current;
-
-            if (
-              root &&
-              isSoftLineTextStale(editor, { path, offset: pliteOffset }, root)
-            ) {
               return false;
             }
 
@@ -1221,29 +1197,9 @@ export const createDOMRepairQueue = ({
           return repairDOMPoint(domPoint[0], domOffset);
         });
 
-      const readPageSelection = () => {
-        const editable = rootRef.current;
-        const tree = editable?.getRootNode() as
-          | Document
-          | ShadowRoot
-          | undefined;
-        const selection = tree ? getSelection(tree) : null;
-
-        return editable
-          ? readEditableDOMSelectionPoints(editable, selection)
-          : null;
-      };
       let repairCompleted = false;
       const attemptRepair = () => {
         if (repairCompleted) {
-          return true;
-        }
-        if (
-          replacing &&
-          !sameDOMSelectionPoints(replacing, readPageSelection())
-        ) {
-          repairCompleted = true;
-
           return true;
         }
         if (!claimPageSelection()) {

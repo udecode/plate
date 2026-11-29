@@ -1,9 +1,4 @@
-import React, {
-  type CSSProperties,
-  type ReactNode,
-  type Ref,
-  createContext,
-} from 'react';
+import React, { type CSSProperties, type ReactNode, type Ref } from 'react';
 
 import type { Path, Text as TextNode } from '../..';
 import {
@@ -11,12 +6,7 @@ import {
   type DecorationSlice,
 } from '../decoration-source';
 import { useEditorComposing } from '../hooks/use-editor-composing';
-import type {
-  RenderLeafProps,
-  RenderPlaceholderProps,
-  RenderTextProps,
-} from './editable-text';
-import type { EditableTextPart } from './editable-text-containers';
+import type { RenderLeafProps, RenderPlaceholderProps } from './editable-text';
 import { EditorLeaf } from './plite-leaf';
 import {
   getPlitePlaceholderStyle,
@@ -26,20 +16,21 @@ import {
 import { DecoratedTextString, TextString } from './text-string';
 import { ZeroWidthString } from './zero-width-string';
 
-export const TextRenderScopeContext = createContext<'flat' | 'paged' | 'piece'>(
-  'flat'
-);
-
-const TEXT_PIECE_ATTRIBUTES = Object.freeze({
-  'data-editor-text-piece': true as const,
-});
-
 const PLACEHOLDER_ANCHOR_STYLE: CSSProperties = {
   display: 'inline-block',
   maxWidth: '100%',
   position: 'relative',
   verticalAlign: 'top',
   width: '100%',
+};
+
+export type EditableTextPart = {
+  decorations: readonly DecorationSlice[];
+  end: number;
+  identity: string;
+  marks: Omit<TextNode, 'text'>;
+  start: number;
+  text: string;
 };
 
 export type ZeroWidthOptions = {
@@ -181,32 +172,6 @@ export const toTextLeaves = (
     segment,
   }));
 
-export const groupTextPieces = (
-  leaves: readonly TextLeaf[],
-  containers: ReadonlyArray<DecorationSlice | null>,
-  textContainer: DecorationSlice | null
-) => {
-  if (leaves.length === 0) return [{ container: textContainer, leaves }];
-
-  const pieces: Array<{
-    container: DecorationSlice | null;
-    leaves: TextLeaf[];
-  }> = [];
-
-  leaves.forEach((leaf, index) => {
-    const container = containers[index] ?? null;
-    const current = pieces.at(-1);
-
-    if (current && current.container === container) {
-      current.leaves.push(leaf);
-    } else {
-      pieces.push({ container, leaves: [leaf] });
-    }
-  });
-
-  return pieces;
-};
-
 export const renderTextLeaf = ({
   leaf: { isTrailing, leafPosition, segment },
   path,
@@ -329,116 +294,3 @@ export const renderEmptyTextLeaf = ({
     <EditorLeaf key="empty">{content}</EditorLeaf>
   );
 };
-
-type TextPieceProps = {
-  empty: EmptyTextOptions;
-  index: number;
-  leaves: readonly TextLeaf[];
-  marks: Omit<TextNode, 'text'>;
-  path?: Path;
-  readRef?: Ref<HTMLSpanElement>;
-  renderLeaf?: (props: RenderLeafProps) => ReactNode;
-  renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
-  renderRevision: number | string;
-  renderText?: (props: RenderTextProps) => ReactNode;
-  text: string;
-};
-
-const sameDecorations = (
-  left: readonly DecorationSlice[],
-  right: readonly DecorationSlice[]
-) =>
-  left.length === right.length &&
-  left.every((decoration, index) => {
-    const other = right[index];
-
-    return (
-      decoration === other ||
-      (getDecorationSliceIdentity(decoration) ===
-        getDecorationSliceIdentity(other) &&
-        decoration.attributes === other.attributes)
-    );
-  });
-
-const sameLeaf = (left: TextLeaf, right: TextLeaf) =>
-  left.isTrailing === right.isTrailing &&
-  left.leafPosition?.start === right.leafPosition?.start &&
-  left.leafPosition?.end === right.leafPosition?.end &&
-  left.leafPosition?.isFirst === right.leafPosition?.isFirst &&
-  left.leafPosition?.isLast === right.leafPosition?.isLast &&
-  left.segment.text === right.segment.text &&
-  sameMarks(left.segment.marks, right.segment.marks) &&
-  sameDecorations(left.segment.decorations, right.segment.decorations);
-
-const sameEmptyText = (left: EmptyTextOptions, right: EmptyTextOptions) =>
-  left.placeholder === right.placeholder &&
-  left.placeholderAs === right.placeholderAs &&
-  left.placeholderDir === right.placeholderDir &&
-  left.placeholderRef === right.placeholderRef &&
-  left.placeholderStyle === right.placeholderStyle &&
-  sameZeroWidth(left.zeroWidth, right.zeroWidth);
-
-const sameTextPiece = (left: TextPieceProps, right: TextPieceProps) =>
-  left.index === right.index &&
-  left.text === right.text &&
-  left.renderRevision === right.renderRevision &&
-  left.readRef === right.readRef &&
-  left.renderLeaf === right.renderLeaf &&
-  left.renderPlaceholder === right.renderPlaceholder &&
-  left.renderText === right.renderText &&
-  sameMarks(left.marks, right.marks) &&
-  samePath(left.path ?? null, right.path ?? null) &&
-  left.leaves.length === right.leaves.length &&
-  left.leaves.every((leaf, index) => sameLeaf(leaf, right.leaves[index])) &&
-  (left.text.length > 0 || sameEmptyText(left.empty, right.empty));
-
-const TextPieceInner = ({
-  empty,
-  index,
-  leaves,
-  marks,
-  path,
-  readRef,
-  renderLeaf,
-  renderPlaceholder,
-  renderRevision,
-  renderText,
-  text,
-}: TextPieceProps) => {
-  const children =
-    leaves.length === 0
-      ? renderEmptyTextLeaf({
-          empty,
-          path,
-          renderLeaf,
-          renderPlaceholder,
-          text: marks,
-        })
-      : leaves.map((leaf) => (
-          <React.Fragment
-            key={JSON.stringify([renderRevision, leaf.segment.identity])}
-          >
-            {renderTextLeaf({ leaf, path, readRef, renderLeaf, text: marks })}
-          </React.Fragment>
-        ));
-
-  return (
-    <TextRenderScopeContext value="piece">
-      {renderText ? (
-        <RenderCallback
-          props={{
-            attributes: TEXT_PIECE_ATTRIBUTES,
-            children,
-            piece: { index },
-            text: { text, ...marks },
-          }}
-          render={renderText}
-        />
-      ) : (
-        children
-      )}
-    </TextRenderScopeContext>
-  );
-};
-
-export const TextPiece = React.memo(TextPieceInner, sameTextPiece);

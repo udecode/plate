@@ -38,10 +38,6 @@ import {
 } from '../../dom/plugin/dom-drag';
 import { getDragAutoScrollTarget } from '../../dom/plugin/dom-drag-scroll';
 import { writeViewSelectionPart } from '../../dom/plugin/dom-editor';
-import {
-  eventCarriesBlockFragment,
-  resolveBlockFragmentDropRange,
-} from '../../dom/plugin/dom-event-range-targets';
 import { isDOMInputOrTextArea } from '../../dom/utils/dom';
 import {
   beginDragSession,
@@ -70,7 +66,6 @@ import {
   resolveEditableEventTarget,
 } from './interaction-owner';
 import { applyEditableCommand } from './mutation-controller';
-import { resolvePlacedDropPoint } from './placed-drag';
 import { writeProjectedViewSelectionClipboardData } from './projected-clipboard';
 import { resolveProjectedSelectionTarget } from './projected-selection-target';
 import {
@@ -92,7 +87,6 @@ import {
   readRuntimeSelection,
   readRuntimeSelectionRange,
 } from './runtime-selection-state';
-import type { ViewLines } from './view-lines';
 
 type EditablePasteHandler = (
   event: ClipboardEvent<HTMLDivElement>
@@ -726,10 +720,8 @@ const followDOMDropTargetOnScroll = (
 
 const resolveSessionTextDropPoint = (
   editor: ReactRuntimeEditor,
-  event: DragEvent<HTMLDivElement>,
-  viewLines: ViewLines | null
+  event: DragEvent<HTMLDivElement>
 ) =>
-  (viewLines && resolvePlacedDropPoint(editor, viewLines, event.nativeEvent)) ??
   resolveTextDropRangeFromEvent(editor, event)?.anchor ??
   pointAt(editor, dropInputOf(event));
 
@@ -738,13 +730,11 @@ export const applyEditableDragOver = ({
   event,
   onDragOver,
   state,
-  viewLines = null,
 }: {
   editor: ReactRuntimeEditor;
   event: DragEvent<HTMLDivElement>;
   onDragOver?: EditableDragHandler;
   state: EditableDragState;
-  viewLines?: ViewLines | null;
 }): 'block' | boolean => {
   const doc = dragEventDocument(event);
   const session = doc ? readDragSession(doc, event.dataTransfer) : null;
@@ -794,7 +784,7 @@ export const applyEditableDragOver = ({
   if (session && !session.draggedBlock && session.source.kind === 'text') {
     const copy = copyIntentOf(dropInputOf(event), session);
     const range = session.source.anchor.resolve();
-    const dropPoint = resolveSessionTextDropPoint(editor, event, viewLines);
+    const dropPoint = resolveSessionTextDropPoint(editor, event);
 
     if (
       range &&
@@ -951,13 +941,11 @@ const applySessionDrop = ({
   event,
   reportDrop,
   session,
-  viewLines,
 }: {
   editor: ReactRuntimeEditor;
   event: DragEvent<HTMLDivElement>;
   reportDrop: (outcome: TransferOutcome) => void;
   session: DragSession;
-  viewLines: ViewLines | null;
 }): EditableClipboardResult => {
   const copy = copyIntentOf(dropInputOf(event), session);
   const { transfer } = editor.api;
@@ -980,7 +968,7 @@ const applySessionDrop = ({
       : { range: range as Range };
   const dropPoint = session.draggedBlock
     ? null
-    : resolveSessionTextDropPoint(editor, event, viewLines);
+    : resolveSessionTextDropPoint(editor, event);
   const resolved = session.draggedBlock
     ? resolveDOMDropTarget(editor, dropInputOf(event), {
         copy,
@@ -1034,7 +1022,6 @@ export const applyEditableDrop = ({
   readOnly,
   reportDrop = () => {},
   runDrop = (drop) => drop(),
-  viewLines = null,
 }: {
   editor: ReactRuntimeEditor;
   event: DragEvent<HTMLDivElement>;
@@ -1042,7 +1029,6 @@ export const applyEditableDrop = ({
   readOnly: boolean;
   reportDrop?: (outcome: TransferOutcome) => void;
   runDrop?: <T>(drop: () => T) => T;
-  viewLines?: ViewLines | null;
 }): EditableClipboardResult => {
   indicateDOMDropTarget(editor, null);
 
@@ -1084,25 +1070,13 @@ export const applyEditableDrop = ({
           event,
           reportDrop,
           session,
-          viewLines,
         });
       } finally {
         settleDragSession(session);
       }
     }
 
-    const placed = viewLines
-      ? resolvePlacedDropPoint(editor, viewLines, event.nativeEvent)
-      : null;
-    const range = placed
-      ? ((eventCarriesBlockFragment(editor, event.nativeEvent)
-          ? resolveBlockFragmentDropRange(editor, {
-              path: placed.path,
-              resolveDOMNode: (node) => editor.api.dom.resolveDOMNode(node),
-              y: event.clientY,
-            })
-          : null) ?? { anchor: placed, focus: placed })
-      : ReactEditor.resolveEventRange(editor, event);
+    const range = ReactEditor.resolveEventRange(editor, event);
 
     if (!range) return clipboardResult({ command: null });
     if (hasNonWritableAt(editor, range, { includeReadOnly: false })) {

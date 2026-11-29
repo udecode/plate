@@ -46,7 +46,6 @@ import {
 import {
   clearExpiredTextInputRepairEcho,
   type EditableInputController,
-  endNativeMoveHold,
   getSelectionChangeOrigin,
   getSelectionSource,
   runTrackedEditableCompositionMutation,
@@ -81,7 +80,6 @@ import {
   restoreUserSelectionAfterBeforeInput,
   syncSelectionForBeforeInput,
 } from './selection-reconciler';
-import { captureSoftLineEndDeleteSelection } from './soft-line-end-delete';
 
 type ReactBeforeInputHandler = (
   event: FormEvent<HTMLDivElement>
@@ -466,10 +464,6 @@ export const useRuntimeBeforeInputEvents = ({
       profilePliteReactDuration('beforeinput-total', () => {
         const { root: eventRoot, target: eventTarget } =
           resolveEditableEventTarget(event, runtime.rootRef.current);
-        const liveSelection = captureSoftLineEndDeleteSelection(
-          event.inputType,
-          runtime.rootRef.current
-        );
 
         const shouldFlushPendingTextInput =
           deferNativeTextInputRepair &&
@@ -1017,7 +1011,6 @@ export const useRuntimeBeforeInputEvents = ({
                 inputController,
                 inputType: type,
                 isCompositionChange,
-                liveSelection,
                 native,
                 pendingNativeTextInputRepairPathKey:
                   inputController.state.pendingNativeTextInputRepairPathKey,
@@ -1198,19 +1191,6 @@ export const useRuntimeBeforeInputEvents = ({
             profilePliteReactDuration('beforeinput-prevent-default', () =>
               event.preventDefault()
             );
-          }
-
-          if (beforeInputSelection.deletesNothing) {
-            const { replacing } = beforeInputSelection.deletesNothing;
-
-            if (replacing) {
-              endNativeMoveHold(inputController);
-              repair.requestEditableRepair(
-                { focus: false, kind: 'repair-caret' },
-                { replacing }
-              );
-            }
-            return;
           }
 
           const queuedPendingNativeTextRepair =

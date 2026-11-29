@@ -9,7 +9,6 @@ import {
 } from 'react';
 
 import {
-  type NodeKey,
   PathApi,
   type Point,
   PointApi,
@@ -19,8 +18,6 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
-import { tripleClickedBlock } from '../../core/editor-commands';
-import { readLastCommitAnnotation } from '../../core/transaction-values';
 import {
   getPlacementGeneration,
   liftShownTarget,
@@ -39,7 +36,6 @@ import {
   getTextFlowPointAtCoordinates,
   hasMountedDOMRoot,
   isSelectionOwnedByEditable,
-  observeRootBoundaryEvent,
   resolveDOMTargetView,
   writeEditableDOMSelection,
 } from '../../dom/internal';
@@ -107,19 +103,6 @@ import { getDeferredSelectionWriteStatus } from './input-state';
 import { findNestedEditable } from './interaction-owner';
 import { writeCollapsedModelSelectionDOMPreference } from './model-selection-dom-preference';
 import {
-  classifyPlacedPress,
-  getPlacedUnit,
-  getShiftSpanFrom,
-  isTapOnTextBlock,
-  type PlacedPointer,
-  type PlacedPress,
-  type PlacedPressKind,
-  type PlacedUnit,
-  placedSelectionWord,
-  spanPlacedUnits,
-  watchSelectionDrag,
-} from './placed-drag';
-import {
   getEditableRootPliteStringCoordinatePlacement,
   getPliteStringPlacementDOMPoint,
   type PliteStringCoordinatePlacement,
@@ -153,7 +136,6 @@ import {
 import { canUseNativeViewSelection } from './selection-projected-dom';
 import { settleViewFocus } from './set-root-endpoints';
 import { activateViewCaret } from './view-caret-restore';
-import type { ViewLines } from './view-lines';
 
 export { shouldReplayMouseUpDOMSelection } from './root-interaction-dom-selection-replay';
 
@@ -194,7 +176,6 @@ export type RootInteractionControllerOptions = {
       options?: EditableDOMSelectionSyncOptions
     ) => void;
   };
-  viewLines?: ViewLines | null;
 };
 
 export type RootInteractionController = {
@@ -273,7 +254,6 @@ type PendingDragAutoScroll = {
   currentRange: Range;
   dragAnchor?: Point | null;
   editor: RootInteractionEditor;
-  follow?: (clientX: number, clientY: number) => void;
   releaseCleanup: (() => void) | null;
   root: RootKey;
   rootElement: HTMLElement;
@@ -285,29 +265,48 @@ type PendingDragAutoScrollRef = {
   current: PendingDragAutoScroll | null;
 };
 
-type PlacedDrag = {
-  currentRange: Range;
-  detach: () => void;
-  editor: RootInteractionEditor;
-  kind: PlacedPressKind;
-  moved: boolean;
-  placementDOMPoint: PliteStringPlacementDOMPoint | null;
-  pressInRoot: Readonly<{ x: number; y: number }>;
-  pressSelection: Range;
-  projecting: boolean;
-  rootElement: HTMLElement;
-  spanFrom: PlacedUnit;
-  viewLines: ViewLines;
-  word: Range | null;
-};
+// Chromium shows its touch handles only beside a caret the tap placed itself,
+// and marks the mouse events it synthesizes from that tap.
+const isTapOnTextBlock = (event: MouseEvent<HTMLElement>, target: Element) =>
+  (
+    event.nativeEvent as globalThis.MouseEvent & {
+      sourceCapabilities?: { firesTouchEvents: boolean } | null;
+    }
+  ).sourceCapabilities?.firesTouchEvents === true &&
+  isDOMHTMLElement(target) &&
+  target.isContentEditable &&
+  !target.matches('[data-editor-void="true"]') &&
+  target
+    .querySelector('[data-editor-node="text"]')
+    ?.closest('[data-editor-node="element"]') === target;
 
-type ArmedPress = Readonly<{
-  detach: () => void;
-  lines: ViewLines;
-  pressInRoot: Readonly<{ x: number; y: number }>;
-  rootElement: HTMLElement;
-  target: Element;
-}>;
+// WebKit on macOS and iOS, and Blink on macOS, keep the end of the selection
+// farther from the click. Elsewhere, and in Gecko, the anchor stays.
+const getShiftSpanFrom = ({
+  editor,
+  keepsFarEnd,
+  point,
+  selection,
+}: Readonly<{
+  editor: ReactRuntimeEditor;
+  keepsFarEnd: boolean;
+  point: Point;
+  selection: Range;
+}>): Range => {
+  if (!keepsFarEnd) {
+    return { anchor: selection.anchor, focus: selection.anchor };
+  }
+  const [start, end] = RangeApi.edges(selection);
+  const pivot =
+    PointApi.compare(point, start) < 0 ||
+    (PointApi.compare(point, end) <= 0 &&
+      editor.read.text.string({ anchor: start, focus: point }).length <=
+        editor.read.text.string({ anchor: point, focus: end }).length)
+      ? end
+      : start;
+
+  return { anchor: pivot, focus: pivot };
+};
 
 let pendingProjectedDrag: PendingProjectedDrag | null = null;
 
@@ -360,60 +359,6 @@ const onNextPress = (rootElement: HTMLElement, run: () => void) => {
   };
 
   document.addEventListener('mousedown', next, true);
-};
-
-const attachPlacedDragListeners = (
-  rootElement: HTMLElement,
-  {
-    onBlur,
-    onMove,
-    onUp,
-  }: {
-    onBlur: () => void;
-    onMove: (pointer: globalThis.MouseEvent) => void;
-    onUp: (pointer: globalThis.MouseEvent) => void;
-  }
-) => {
-  const document = rootElement.ownerDocument;
-  const window = document.defaultView;
-  const detachMove = observeRootBoundaryEvent(
-    rootElement,
-    'mousemove',
-    (pointer) => onMove(pointer),
-    { capture: true, filter: 'outside', scope: 'document' }
-  );
-  const detachUp = observeRootBoundaryEvent(
-    rootElement,
-    'mouseup',
-    (pointer) => onUp(pointer),
-    { capture: true, filter: 'outside', scope: 'document' }
-  );
-
-  window?.addEventListener('blur', onBlur);
-
-  return () => {
-    detachMove();
-    detachUp();
-    window?.removeEventListener('blur', onBlur);
-  };
-};
-
-const getKeptTripleClickedBlock = (drag: PlacedDrag, range: Range) =>
-  drag.spanFrom.block && RangeApi.equals(range, drag.spanFrom.range)
-    ? drag.spanFrom.block
-    : null;
-
-const PLACED_DRAG_DEAD_ZONE_PX = 4;
-
-const hasPlacedPointerMoved = (drag: PlacedDrag, pointer: PlacedPointer) => {
-  const root = drag.rootElement.getBoundingClientRect();
-
-  return (
-    Math.abs(pointer.clientX - root.left - drag.pressInRoot.x) >
-      PLACED_DRAG_DEAD_ZONE_PX ||
-    Math.abs(pointer.clientY - root.top - drag.pressInRoot.y) >
-      PLACED_DRAG_DEAD_ZONE_PX
-  );
 };
 
 const withInteractionRangeRoot = (range: Range, root: RootKey): Range => {
@@ -1373,21 +1318,15 @@ const applyProjectedDragSelectionFromEvent = ({
 };
 
 const applyModelDragSelection = ({
-  block = null,
   editor,
-  projecting = false,
   range,
   root,
   selectionBridge,
-  word = null,
 }: {
-  block?: NodeKey | null;
   editor: RootInteractionEditor;
-  projecting?: boolean;
   range: Range;
   root: RootKey;
   selectionBridge?: RootInteractionControllerOptions['selectionBridge'];
-  word?: Range | null;
 }) => {
   const rootedRange = withInteractionRangeRoot(range, root);
   const useViewSelection =
@@ -1408,8 +1347,7 @@ const applyModelDragSelection = ({
       },
     });
 
-  if (projecting) selectionBridge?.beginProjectedDrag();
-  else selectionBridge?.beforeModelSelection();
+  selectionBridge?.beforeModelSelection();
   writePliteViewSelection(
     editor,
     useViewSelection
@@ -1426,10 +1364,8 @@ const applyModelDragSelection = ({
       : null,
     {
       place: () =>
-        editor.update({ tags: 'skip-scroll-into-view' }, (tx) => {
+        editor.update({ tags: 'skip-scroll-into-view' }, () => {
           selectShown(editor, rootedRange);
-          if (block) tx.annotations.set(tripleClickedBlock, block);
-          if (word) tx.annotations.set(placedSelectionWord, word);
         }),
     }
   );
@@ -1510,10 +1446,6 @@ const extendDragAutoScrollSelection = (
     delta,
   }: { clientX: number; clientY: number; delta: number }
 ) => {
-  if (state.follow) {
-    state.follow(clientX, clientY);
-    return;
-  }
   const eventRange = resolveDragAutoScrollEventRange({
     clientX,
     clientY,
@@ -1641,7 +1573,6 @@ export const useRootInteractionController = ({
   runtime: rootRuntime,
   selection,
   selectionBridge,
-  viewLines = null,
 }: RootInteractionControllerOptions): RootInteractionController => {
   const slotOwner = useContext(PliteContentRootOwnerContext);
   const viewOwner = slotOwner?.childRoot === root ? slotOwner : null;
@@ -1650,23 +1581,11 @@ export const useRootInteractionController = ({
   }));
   const interactionEpochRef = useRef(0);
   const pendingDragAutoScrollRef = useRef<PendingDragAutoScroll | null>(null);
-  const placedDragRef = useRef<PlacedDrag | null>(null);
-  const armedPressRef = useRef<ArmedPress | null>(null);
-  const endPlacedDrag = useCallback(() => {
-    const armed = armedPressRef.current;
-    const drag = placedDragRef.current;
-
-    armedPressRef.current = null;
-    placedDragRef.current = null;
-    armed?.detach();
-    drag?.detach();
-    stopDragAutoScroll(pendingDragAutoScrollRef);
-  }, []);
   useEffect(
     () => () => {
-      endPlacedDrag();
+      stopDragAutoScroll(pendingDragAutoScrollRef);
     },
-    [endPlacedDrag]
+    []
   );
   const scheduleInteractionFrame = useCallback(
     (
@@ -1763,12 +1682,10 @@ export const useRootInteractionController = ({
     (
       action: RootInteractionMouseUpAction,
       options: {
-        block?: NodeKey | null;
         keepScroll?: boolean;
         placementDOMPoint?: PliteStringPlacementDOMPoint | null;
         receipt?: number;
         superseded?: ReturnType<typeof watchFocusSuperseded>;
-        word?: Range | null;
       } = {}
     ) => {
       if (action.type === 'ignore') {
@@ -1834,15 +1751,13 @@ export const useRootInteractionController = ({
                 range,
                 options.placementDOMPoint ?? null
               );
-              const { block, keepScroll, word } = options;
+              const { keepScroll } = options;
               const select = () => selectShown(focusEditor, range);
 
-              if (block || keepScroll || word) {
+              if (keepScroll) {
                 focusEditor.update((tx) => {
                   select();
-                  if (keepScroll) tx.tags.add('skip-scroll-into-view');
-                  if (block) tx.annotations.set(tripleClickedBlock, block);
-                  if (word) tx.annotations.set(placedSelectionWord, word);
+                  tx.tags.add('skip-scroll-into-view');
                 });
               } else {
                 select();
@@ -1893,378 +1808,6 @@ export const useRootInteractionController = ({
     ]
   );
 
-  const resolvePlacedRange = useCallback(
-    (drag: PlacedDrag, x: number, y: number, target: Element | null) => {
-      const placement = drag.viewLines.placementAt({
-        reach: 'drag',
-        target,
-        x,
-        y,
-      });
-      const point = placement
-        ? resolvePliteStringPlacementRange({ editor: drag.editor, placement })
-            ?.focus
-        : null;
-
-      return placement && point
-        ? spanPlacedUnits(
-            drag.spanFrom.range,
-            getPlacedUnit({
-              editor: drag.editor,
-              kind: drag.kind,
-              overLetterBefore: placement.overLetterBefore,
-              point,
-            }).range
-          )
-        : null;
-    },
-    []
-  );
-  const followPlacedDrag = useCallback(
-    (drag: PlacedDrag, x: number, y: number, target: Element | null) => {
-      const range = resolvePlacedRange(drag, x, y, target);
-
-      if (!range || RangeApi.equals(range, drag.currentRange)) return;
-      applyModelDragSelection({
-        block: getKeptTripleClickedBlock(drag, range),
-        editor: drag.editor,
-        projecting: drag.projecting,
-        range,
-        root,
-        selectionBridge,
-        word: drag.word,
-      });
-      drag.currentRange = range;
-    },
-    [resolvePlacedRange, root, selectionBridge]
-  );
-  const movePlacedDrag = useCallback(
-    (drag: PlacedDrag, pointer: PlacedPointer) => {
-      if (pointer.buttons === 0) {
-        endPlacedDrag();
-        return;
-      }
-      if (!drag.moved && !hasPlacedPointerMoved(drag, pointer)) return;
-      drag.moved = true;
-      followPlacedDrag(
-        drag,
-        pointer.clientX,
-        pointer.clientY,
-        mouseEventTargetToElement(pointer.target)
-      );
-      const phaseScheduler =
-        rootRuntime?.domPhaseScheduler ??
-        findMountedEditableDOMRuntime(drag.rootElement)?.domPhaseScheduler;
-
-      if (!phaseScheduler) {
-        stopDragAutoScroll(pendingDragAutoScrollRef);
-        return;
-      }
-      updateDragAutoScroll(
-        pendingDragAutoScrollRef,
-        {
-          clientX: pointer.clientX,
-          clientY: pointer.clientY,
-          currentRange: drag.currentRange,
-          editor: drag.editor,
-          follow: (x, y) => followPlacedDrag(drag, x, y, null),
-          root,
-          rootElement: drag.rootElement,
-          selectionBridge,
-          startRange: drag.spanFrom.range,
-        },
-        phaseScheduler
-      );
-    },
-    [endPlacedDrag, followPlacedDrag, root, rootRuntime, selectionBridge]
-  );
-  const releasePlacedDrag = useCallback(
-    (drag: PlacedDrag, pointer: PlacedPointer) => {
-      const moved = drag.moved || hasPlacedPointerMoved(drag, pointer);
-
-      endPlacedDrag();
-      const range = moved
-        ? (resolvePlacedRange(
-            drag,
-            pointer.clientX,
-            pointer.clientY,
-            mouseEventTargetToElement(pointer.target)
-          ) ?? drag.currentRange)
-        : drag.pressSelection;
-
-      applyInteractionAction(
-        { range, type: 'set-selection' },
-        {
-          block: getKeptTripleClickedBlock(drag, range),
-          keepScroll: true,
-          placementDOMPoint: moved ? null : drag.placementDOMPoint,
-          word: drag.word,
-        }
-      );
-    },
-    [applyInteractionAction, endPlacedDrag, resolvePlacedRange]
-  );
-  const createPlacedDrag = useCallback(
-    (
-      rootElement: HTMLElement,
-      lines: ViewLines,
-      fields: Pick<
-        PlacedDrag,
-        | 'kind'
-        | 'placementDOMPoint'
-        | 'pressInRoot'
-        | 'pressSelection'
-        | 'projecting'
-        | 'spanFrom'
-        | 'word'
-      >,
-      release = () => {}
-    ) => {
-      const drag: PlacedDrag = {
-        ...fields,
-        currentRange: fields.pressSelection,
-        detach: () => {},
-        editor: getMountedViewEditor(root) ?? editor,
-        moved: false,
-        rootElement,
-        viewLines: lines,
-      };
-      const detachListeners = attachPlacedDragListeners(rootElement, {
-        onBlur: endPlacedDrag,
-        onMove: (pointer) => {
-          if (placedDragRef.current === drag) movePlacedDrag(drag, pointer);
-        },
-        onUp: (pointer) => {
-          if (placedDragRef.current === drag) releasePlacedDrag(drag, pointer);
-        },
-      });
-
-      drag.detach = () => {
-        detachListeners();
-        release();
-      };
-      placedDragRef.current = drag;
-      return drag;
-    },
-    [
-      editor,
-      endPlacedDrag,
-      getMountedViewEditor,
-      movePlacedDrag,
-      releasePlacedDrag,
-      root,
-    ]
-  );
-  const beginPlacedDrag = useCallback(
-    (
-      event: MouseEvent<HTMLElement>,
-      lines: ViewLines,
-      fields: Pick<
-        PlacedDrag,
-        'kind' | 'placementDOMPoint' | 'pressSelection' | 'spanFrom' | 'word'
-      >
-    ) => {
-      event.preventDefault();
-      pendingProjectedDrag?.releaseCleanup();
-      pendingProjectedDrag?.finish();
-      pendingProjectedDrag = null;
-      pendingInteractionRef.current = ignoreInteraction();
-
-      const rootElement = event.currentTarget;
-      const rootRect = rootElement.getBoundingClientRect();
-
-      createPlacedDrag(rootElement, lines, {
-        ...fields,
-        pressInRoot: {
-          x: event.clientX - rootRect.left,
-          y: event.clientY - rootRect.top,
-        },
-        projecting: false,
-      });
-      applyInteractionAction(
-        { range: fields.pressSelection, type: 'set-selection' },
-        {
-          block: fields.spanFrom.block,
-          keepScroll: true,
-          placementDOMPoint: fields.placementDOMPoint,
-          word: fields.word,
-        }
-      );
-    },
-    [applyInteractionAction, createPlacedDrag, pendingInteractionRef]
-  );
-  // Chromium keeps extending its own selection drag after the cancelled
-  // `selectstart`.
-  const holdAdoptedSelection = useCallback(
-    (drag: PlacedDrag) => {
-      let cancel: (() => void) | undefined;
-      const hold = () => {
-        if (placedDragRef.current !== drag) return;
-        profilePliteReactDuration('placed-drag.hold-selection', () =>
-          selectionBridge?.syncDOMSelectionToEditor({ preserveScroll: true })
-        );
-        cancel = scheduleInteractionFrame('placed-drag-hold-selection', hold, {
-          target: drag.rootElement,
-        });
-      };
-
-      cancel = scheduleInteractionFrame('placed-drag-hold-selection', hold, {
-        target: drag.rootElement,
-      });
-      return () => cancel?.();
-    },
-    [scheduleInteractionFrame, selectionBridge]
-  );
-  const adoptSelectionDrag = useCallback(
-    (armed: ArmedPress, pointer: PlacedPointer) => {
-      if (armedPressRef.current !== armed) return false;
-      const view = getMountedViewEditor(root) ?? editor;
-      const rootRect = armed.rootElement.getBoundingClientRect();
-      const placement = armed.lines.placementAt({
-        reach: 'press',
-        target: armed.target,
-        x: rootRect.left + armed.pressInRoot.x,
-        y: rootRect.top + armed.pressInRoot.y,
-      });
-      const point = placement
-        ? resolvePliteStringPlacementRange({ editor: view, placement })?.focus
-        : null;
-
-      if (!point) return false;
-      armedPressRef.current = null;
-      pendingInteractionRef.current = ignoreInteraction();
-      if (pendingProjectedDrag) {
-        finishPendingProjectedDrag(pendingProjectedDrag);
-      }
-      setNativeSelectionDragActive(rootRuntime, false);
-
-      const pressSelection = { anchor: point, focus: point };
-      let releaseHold = () => {};
-      const drag = createPlacedDrag(
-        armed.rootElement,
-        armed.lines,
-        {
-          kind: 'plain',
-          placementDOMPoint: null,
-          pressInRoot: armed.pressInRoot,
-          pressSelection,
-          projecting: true,
-          spanFrom: { block: null, range: pressSelection },
-          word: null,
-        },
-        () => {
-          armed.detach();
-          releaseHold();
-          selectionBridge?.finishProjectedDrag();
-        }
-      );
-
-      applyModelDragSelection({
-        editor: drag.editor,
-        projecting: true,
-        range: pressSelection,
-        root,
-        selectionBridge,
-      });
-      releaseHold = holdAdoptedSelection(drag);
-      drag.moved = true;
-      movePlacedDrag(drag, pointer);
-      return true;
-    },
-    [
-      createPlacedDrag,
-      editor,
-      getMountedViewEditor,
-      holdAdoptedSelection,
-      movePlacedDrag,
-      pendingInteractionRef,
-      root,
-      rootRuntime,
-      selectionBridge,
-    ]
-  );
-  const armSelectedPress = useCallback(
-    (event: MouseEvent<HTMLElement>, lines: ViewLines, target: Element) => {
-      const rootElement = event.currentTarget;
-      const rootRect = rootElement.getBoundingClientRect();
-      const armed: ArmedPress = {
-        detach: watchSelectionDrag(rootElement, {
-          onEnd: endPlacedDrag,
-          onSelectionDrag: (pointer) => adoptSelectionDrag(armed, pointer),
-        }),
-        lines,
-        pressInRoot: {
-          x: event.clientX - rootRect.left,
-          y: event.clientY - rootRect.top,
-        },
-        rootElement,
-        target,
-      };
-
-      armedPressRef.current = armed;
-    },
-    [adoptSelectionDrag, endPlacedDrag]
-  );
-  const startPlacedDrag = useCallback(
-    (event: MouseEvent<HTMLElement>, lines: ViewLines, press: PlacedPress) => {
-      const view = getMountedViewEditor(root) ?? editor;
-      const held =
-        press.kind === 'shift' ? view.read((state) => state.selection()) : null;
-      const shiftFrom =
-        RangeApi.isRange(held) && isRootLocalRange(held, root) ? held : null;
-
-      if (press.kind === 'shift' && !shiftFrom) return false;
-      const placement = lines.placementAt({
-        reach: press.kind === 'shift' ? 'drag' : 'press',
-        target: press.target,
-        x: event.clientX,
-        y: event.clientY,
-      });
-      const point = placement
-        ? resolvePliteStringPlacementRange({ editor: view, placement })?.focus
-        : null;
-
-      if (!placement || !point) return false;
-      const gecko = isGeckoDOMHost(event.nativeEvent);
-      const word = shiftFrom
-        ? view.read((state) =>
-            readLastCommitAnnotation(state, placedSelectionWord, shiftFrom)
-          )
-        : null;
-      // Chromium and WebKit extend a double-click's selection by words,
-      // Firefox by characters.
-      const kind = word && !gecko ? 'word' : press.kind;
-      const spanFrom = shiftFrom
-        ? getShiftSpanFrom({
-            editor: view,
-            keepsFarEnd: usesAppleDOMHotkeys(event.nativeEvent) && !gecko,
-            point,
-            selection: shiftFrom,
-            word,
-          })
-        : null;
-      const unit = getPlacedUnit({
-        editor: view,
-        kind,
-        overLetterBefore: placement.overLetterBefore,
-        point,
-      });
-
-      beginPlacedDrag(event, lines, {
-        kind,
-        placementDOMPoint:
-          kind === 'plain' ? getPliteStringPlacementDOMPoint(placement) : null,
-        pressSelection: spanFrom
-          ? spanPlacedUnits(spanFrom, unit.range)
-          : unit.range,
-        spanFrom: spanFrom ? { block: null, range: spanFrom } : unit,
-        word: word ?? (kind === 'word' ? unit.range : null),
-      });
-      return true;
-    },
-    [beginPlacedDrag, editor, getMountedViewEditor, root]
-  );
-
   const onMouseDownCapture = useCallback<MouseEventHandler<HTMLElement>>(
     (event) => {
       profilePliteReactDuration('root-mousedown.capture', () => {
@@ -2274,29 +1817,13 @@ export const useRootInteractionController = ({
 
         interactionEpochRef.current += 1;
 
-        endPlacedDrag();
+        stopDragAutoScroll(pendingDragAutoScrollRef);
 
         const target = resolveRootInteractionTarget({
           control: editor,
           currentTarget: event.currentTarget,
           target: event.target,
         });
-
-        const classified = viewLines
-          ? classifyPlacedPress(event, target)
-          : null;
-        const placedPress = classified?.takes === 'press' ? classified : null;
-
-        if (
-          viewLines &&
-          placedPress &&
-          startPlacedDrag(event, viewLines, placedPress)
-        ) {
-          return;
-        }
-        if (viewLines && classified?.takes === 'selection-drag') {
-          armSelectedPress(event, viewLines, classified.target);
-        }
         const editableRoot =
           target.kind === 'editable-root' || target.kind === 'native-editable'
             ? target.editableRoot
@@ -2308,7 +1835,6 @@ export const useRootInteractionController = ({
           target,
         });
         const rawTextFlowPressHost =
-          !viewLines &&
           target.kind === 'native-editable' &&
           event.button === 0 &&
           event.detail <= 1 &&
@@ -2514,7 +2040,6 @@ export const useRootInteractionController = ({
             }
           : startRange;
         const isPrimaryShiftPlacementPress =
-          !viewLines &&
           !viewOwner &&
           action.type === 'place-native-editable' &&
           !nativeEditableTextTarget &&
@@ -2557,7 +2082,6 @@ export const useRootInteractionController = ({
                   keepsFarEnd,
                   point: pressedPoint,
                   selection: shiftFrom,
-                  word: null,
                 }).anchor,
                 root
               )
@@ -2622,35 +2146,6 @@ export const useRootInteractionController = ({
 
         if (ignoreBlankEditableRootClick && !startRange) {
           action = { type: 'ignore' };
-        }
-        const placedDragTakesCoordinateDrag =
-          viewLines &&
-          placedPress &&
-          placedPress.kind !== 'shift' &&
-          (placedPress.kind === 'plain' || !ownerChromeClickEndpoint) &&
-          coordinateDragRootChromePlacement &&
-          clickRange;
-
-        if (placedDragTakesCoordinateDrag) {
-          const { kind } = placedPress;
-          const spanFrom =
-            kind === 'plain'
-              ? { block: null, range: clickRange }
-              : getPlacedUnit({
-                  editor: focusEditor,
-                  kind,
-                  overLetterBefore: false,
-                  point: clickRange.focus,
-                });
-
-          beginPlacedDrag(event, viewLines, {
-            kind,
-            placementDOMPoint: kind === 'plain' ? placementDOMPoint : null,
-            pressSelection: spanFrom.range,
-            spanFrom,
-            word: kind === 'word' ? spanFrom.range : null,
-          });
-          return;
         }
 
         const existingSelectionProjectedDragEndpoint = nativeEditableTextTarget
@@ -2908,11 +2403,8 @@ export const useRootInteractionController = ({
     },
     [
       applyInteractionAction,
-      armSelectedPress,
-      beginPlacedDrag,
       disabled,
       editor,
-      endPlacedDrag,
       getMountedViewEditor,
       ignoreBlankEditableRootClicks,
       pendingInteractionRef,
@@ -2921,25 +2413,12 @@ export const useRootInteractionController = ({
       scheduleHeldFrame,
       selection,
       selectionBridge,
-      startPlacedDrag,
-      viewLines,
       viewOwner,
     ]
   );
 
   const onMouseMoveCapture = useCallback<MouseEventHandler<HTMLElement>>(
     (event) => {
-      const placedDrag = placedDragRef.current;
-
-      if (placedDrag) {
-        // A portal's events reach these handlers too; the document listener
-        // owns every event outside the root.
-        if (containsShadowAware(event.currentTarget, event.target as Node)) {
-          event.preventDefault();
-          movePlacedDrag(placedDrag, event.nativeEvent);
-        }
-        return;
-      }
       const pendingInteraction = pendingInteractionRef.current;
       const projectedDrag = pendingProjectedDrag;
 
@@ -3046,7 +2525,6 @@ export const useRootInteractionController = ({
       disabled,
       editor,
       getMountedViewEditor,
-      movePlacedDrag,
       pendingInteractionRef,
       root,
       rootRuntime,
@@ -3056,18 +2534,6 @@ export const useRootInteractionController = ({
 
   const onMouseUpCapture = useCallback<MouseEventHandler<HTMLElement>>(
     (event) => {
-      const placedDrag = placedDragRef.current;
-
-      if (placedDrag) {
-        if (containsShadowAware(event.currentTarget, event.target as Node)) {
-          event.preventDefault();
-          if (placedDrag.kind === 'word' || placedDrag.kind === 'block') {
-            rootRuntime?.markNextClickSelected();
-          }
-          releasePlacedDrag(placedDrag, event.nativeEvent);
-        }
-        return;
-      }
       const pendingInteraction = pendingInteractionRef.current;
       pendingInteractionRef.current = ignoreInteraction();
       stopDragAutoScroll(pendingDragAutoScrollRef);
@@ -3378,7 +2844,6 @@ export const useRootInteractionController = ({
       editor,
       getMountedViewEditor,
       pendingInteractionRef,
-      releasePlacedDrag,
       root,
       rootRuntime,
       scheduleHeldFrame,
