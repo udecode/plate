@@ -1,5 +1,6 @@
 import {
   ElementApi,
+  type CompiledEditorSchema,
   type EditorSchemaContribution,
   type EditorSchemaOverride,
   type EditorStateSchemaApi,
@@ -14,6 +15,7 @@ import {
   type SchemaTarget,
   type RuntimePluginReference,
   schema,
+  getCompiledEditorSchema,
   getSchemaElementSourceReference,
   preserveCompiledSchemaPropertyIdentity,
 } from '../../facade';
@@ -189,7 +191,11 @@ const EMPTY_MODEL: CompiledPlateModel = Object.freeze({
   revision: Object.freeze({}),
 });
 
-const PLATE_MODEL_PUBLICATIONS = new WeakMap<object, PlateModelPublication>();
+const PLATE_MODEL_PUBLICATIONS = new WeakMap<
+  object,
+  WeakMap<CompiledEditorSchema, PlateModelPublication>
+>();
+const detachedPublicationSchemas = new WeakMap<object, CompiledEditorSchema>();
 
 const candidateModels = new WeakMap<object, CompiledPlateModel>();
 const candidateApplicationElementTypes = new WeakMap<
@@ -1723,18 +1729,60 @@ export const applyEditorApplicationSchema = (
 
 export const attachPlateModelPublication = (
   editor: object,
+  compiledSchema: CompiledEditorSchema,
   publication: PlateModelPublication
 ) => {
-  PLATE_MODEL_PUBLICATIONS.set(getPlateRuntimeOwner(editor), publication);
+  const owner = getPlateRuntimeOwner(editor);
+  let publications = PLATE_MODEL_PUBLICATIONS.get(owner);
+
+  if (!publications) {
+    publications = new WeakMap();
+    PLATE_MODEL_PUBLICATIONS.set(owner, publications);
+  }
+  publications.set(compiledSchema, publication);
   clearPlateRuntimeCandidate(editor);
 };
 
 export const clearPlateModelPublication = (editor: object) => {
-  PLATE_MODEL_PUBLICATIONS.delete(getPlateRuntimeOwner(editor));
+  const owner = getPlateRuntimeOwner(editor);
+
+  PLATE_MODEL_PUBLICATIONS.delete(owner);
+  detachedPublicationSchemas.delete(owner);
 };
 
-export const getPlateModelPublication = (editor: object) =>
-  PLATE_MODEL_PUBLICATIONS.get(getPlateRuntimeOwner(editor));
+export const getPlateModelPublication = (
+  editor: object,
+  compiledSchema?: CompiledEditorSchema
+) => {
+  const owner = getPlateRuntimeOwner(editor);
+  const publications = PLATE_MODEL_PUBLICATIONS.get(owner);
+
+  if (!publications) return undefined;
+
+  const targetSchema =
+    compiledSchema ??
+    detachedPublicationSchemas.get(owner) ??
+    getCompiledEditorSchema(owner);
+
+  return publications.get(targetSchema);
+};
+
+export const withPlateModelPublicationSchema = <T>(
+  editor: object,
+  compiledSchema: CompiledEditorSchema,
+  run: () => T
+): T => {
+  const owner = getPlateRuntimeOwner(editor);
+  const previous = detachedPublicationSchemas.get(owner);
+
+  detachedPublicationSchemas.set(owner, compiledSchema);
+  try {
+    return run();
+  } finally {
+    if (previous) detachedPublicationSchemas.set(owner, previous);
+    else detachedPublicationSchemas.delete(owner);
+  }
+};
 
 /**
  * Runtime projection compiled from the installed Plate model.

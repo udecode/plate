@@ -1,9 +1,11 @@
+import { isRuntimePlugin } from '../../facade';
 import { isFunction } from '../../internal/utils/isFunction';
 import {
   brandPluginDescriptor,
   freezePluginDescriptorValue,
   getPluginDescriptorMetadata,
   isConfiguredPluginDescriptor,
+  isNominalPluginDescriptor,
   mergePlugins,
   setPluginDescriptorMetadata,
 } from '../../internal/utils/mergePlugins';
@@ -12,6 +14,81 @@ import type { AnyBasePlugin, AnyBasePluginContext } from './BasePlugin';
 import type { PluginReference } from './PluginDefinition';
 
 const PLUGIN_NAME_PATTERN = /^[a-z][A-Za-z0-9]*$/;
+
+export const PLATE_PLUGIN_EXTEND_KEYS: ReadonlySet<string> = new Set([
+  'activate',
+  'api',
+  'commands',
+  'conflicts',
+  'contributions',
+  'corrections',
+  'dataTransferFormats',
+  'decorate',
+  'editOnly',
+  'effectTypes',
+  'enabled',
+  'formats',
+  'initialState',
+  'initialViewState',
+  'inject',
+  'inputRules',
+  'on',
+  'override',
+  'read',
+  'readMiddleware',
+  'render',
+  'rules',
+  'selectors',
+  'shortcuts',
+  'slots',
+  'stateFields',
+  'targetPlugins',
+  'update',
+  'validate',
+]);
+
+const PLATE_PLUGIN_DEFINITION_KEYS: ReadonlySet<string> = new Set([
+  ...PLATE_PLUGIN_EXTEND_KEYS,
+  'component',
+  'dependencies',
+  'name',
+  'schema',
+]);
+
+const PLATE_PLUGIN_CONFIGURE_KEYS: ReadonlySet<string> = new Set([
+  'component',
+  'decorate',
+  'editOnly',
+  'enabled',
+  'initialState',
+  'inject',
+  'inputRules',
+  'on',
+  'override',
+  'render',
+  'rules',
+  'selectors',
+  'shortcuts',
+  'slots',
+  'targetPlugins',
+]);
+
+const isRawPliteDescriptor = (value: unknown) =>
+  isRuntimePlugin(value) && !isNominalPluginDescriptor(value);
+
+export const assertAllowedPluginKeys = (
+  value: object,
+  allowed: ReadonlySet<string>,
+  surface: string
+) => {
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
+      throw new TypeError(
+        `${surface} does not support unknown field "${key}".`
+      );
+    }
+  }
+};
 
 type MutableBasePlugin = AnyBasePlugin & {
   targetPlugins: ReadonlyArray<PluginReference | string>;
@@ -73,6 +150,11 @@ const assertBaseDefinition: (
   }
   assertInputRules(value);
   assertDataTransferFormats(value);
+  assertAllowedPluginKeys(
+    value,
+    PLATE_PLUGIN_DEFINITION_KEYS,
+    `Plate plugin "${value.name}"`
+  );
 };
 
 const assertExtendObject = (value: object) => {
@@ -106,6 +188,12 @@ const assertExtendObject = (value: object) => {
       );
     }
   }
+
+  assertAllowedPluginKeys(
+    value,
+    PLATE_PLUGIN_EXTEND_KEYS,
+    'Plate plugin .extend()'
+  );
 };
 
 const assertConfigureObject = (value: object) => {
@@ -139,6 +227,12 @@ const assertConfigureObject = (value: object) => {
       );
     }
   }
+
+  assertAllowedPluginKeys(
+    value,
+    PLATE_PLUGIN_CONFIGURE_KEYS,
+    'Plate plugin .configure()'
+  );
 };
 
 const normalizeConfiguration = (configuration: PluginRecord) => {
@@ -289,7 +383,7 @@ const attachPluginMethods = (
               );
             }
             assertNoPrepareDocument(contribution);
-            if (!Object.hasOwn(contribution, 'name')) {
+            if (!isRawPliteDescriptor(contribution)) {
               assertExtendObject(contribution);
             }
 
@@ -304,9 +398,7 @@ const attachPluginMethods = (
 
       assertNoPrepareDocument(input);
 
-      // A named object is a canonical raw Plite descriptor. Its name is
-      // validated by the resolver and its native fields are adopted flat.
-      if (!Object.hasOwn(input, 'name')) assertExtendObject(input);
+      if (!isRawPliteDescriptor(input)) assertExtendObject(input);
 
       const contribution = freezePluginDescriptorValue(input);
 

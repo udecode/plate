@@ -1,4 +1,4 @@
-import type { RuntimePluginReference } from '../../facade';
+import { isRuntimePlugin, type RuntimePluginReference } from '../../facade';
 import {
   brandPluginDescriptor,
   freezePluginDescriptorValue,
@@ -12,6 +12,11 @@ import type {
   ConfiguredPluginDescriptor,
   PluginReference,
 } from '../../lib';
+import { assertNoPrepareDocument } from '../../lib/plugin/assertNoPrepareDocument.internal';
+import {
+  assertAllowedPluginKeys,
+  PLATE_PLUGIN_EXTEND_KEYS,
+} from '../../lib/plugin/defineBasePlugin.internal';
 import type { PluginDefinitionWitness } from '../../lib/plugin/PluginDefinition';
 import type { InternalPluginDefinitionOf } from '../../lib/plugin/pluginDefinitionLookup.internal';
 import type { MergePluginDefinitions } from '../../lib/plugin/pluginDefinitionMerge.internal';
@@ -119,6 +124,15 @@ export type InternalReactPluginAdapterResult<
 
 type PluginRecord = Record<PropertyKey, unknown>;
 
+const TO_REACT_PLUGIN_KEYS: ReadonlySet<string> = new Set([
+  ...PLATE_PLUGIN_EXTEND_KEYS,
+  'component',
+  'dependencies',
+]);
+
+const isRawPliteDescriptor = (value: unknown) =>
+  isRuntimePlugin(value) && !isNominalPluginDescriptor(value);
+
 const isObjectRecord = (value: unknown): value is PluginRecord =>
   typeof value === 'object' && value !== null;
 
@@ -128,6 +142,7 @@ const isRuntimeBasePlugin = (value: unknown): value is AnyBasePlugin =>
   typeof Reflect.get(value, 'extend') === 'function';
 
 const assertAdapterObject = (value: PluginRecord) => {
+  assertNoPrepareDocument(value);
   for (const field of ['name', 'schema', 'type'] as const) {
     if (Object.hasOwn(value, field)) {
       throw new Error(
@@ -135,6 +150,10 @@ const assertAdapterObject = (value: PluginRecord) => {
       );
     }
   }
+  if (Object.hasOwn(value, 'api') && typeof value.api !== 'function') {
+    throw new Error('Plate plugin `api` must be a factory.');
+  }
+  assertAllowedPluginKeys(value, TO_REACT_PLUGIN_KEYS, 'toReactPlugin()');
 };
 
 const assertPlateExtendObject = (value: PluginRecord) => {
@@ -157,9 +176,6 @@ const prepareAdapterObject = (
   value: PluginRecord
 ): Readonly<{ binding: PlateBinding; contribution: PluginRecord }> => {
   assertAdapterObject(value);
-  if (Object.hasOwn(value, 'api') && typeof value.api !== 'function') {
-    throw new Error('Plate plugin `api` must be a factory.');
-  }
   const { component, dependencies, ...contribution } = value;
 
   return {
@@ -257,7 +273,7 @@ const wrapPlatePlugin = (
               );
             }
 
-            if (!Object.hasOwn(contribution, 'name')) {
+            if (!isRawPliteDescriptor(contribution)) {
               assertPlateExtendObject(contribution);
             }
 
@@ -265,7 +281,7 @@ const wrapPlatePlugin = (
           }
         : (() => {
             if (!isObjectRecord(input)) return input;
-            if (!Object.hasOwn(input, 'name')) {
+            if (!isRawPliteDescriptor(input)) {
               assertPlateExtendObject(input);
             }
 

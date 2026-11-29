@@ -68,6 +68,7 @@ import {
   withEditorApplicationSchemaCandidate,
   withCompiledPlateModelCandidate,
   withCompiledPlatePluginCandidate,
+  withPlateModelPublicationSchema,
 } from '../../internal/plugin/compilePlateModel';
 import { createPlateChangeHandlersPlugin } from '../../internal/plugin/plateChangeHandlers';
 import { clearPlateRuntimeCandidate } from '../../internal/plugin/plateRuntime';
@@ -370,6 +371,22 @@ const resolveBaseInitialValue = (
   };
 };
 
+const assertPlateOwnedElementTypes = (
+  model: ReturnType<typeof compilePlateModel>,
+  compiledSchema: CompiledEditorSchema
+) => {
+  for (const binding of model.bindings) {
+    if (
+      binding.elementType &&
+      !compiledSchema.elements.byType.has(binding.elementType)
+    ) {
+      throw new Error(
+        `Plate plugin "${binding.name}" expects compiled element type "${binding.elementType}", which was renamed or removed by a schema override.`
+      );
+    }
+  }
+};
+
 const createPlateSchemaPlugins = (
   editor: Editor,
   identityOptions: EditorSchemaIdentity | undefined,
@@ -423,8 +440,6 @@ const createPlateSchemaPlugins = (
         schema: applicationSchema.contribution,
       })
     : undefined;
-  let publication: ReturnType<typeof createPlateModelPublication> | undefined;
-
   const modelPlugin = defineRuntimePlugin('coreModel', {
     validate: ({ schema: schemaApi }) => {
       const compiledSchema = getCompiledEditorSchemaFromApi(schemaApi);
@@ -434,10 +449,12 @@ const createPlateSchemaPlugins = (
           'Generated editor validation requires a compiled schema.'
         );
       }
+      assertPlateOwnedElementTypes(model, compiledSchema);
+      if (getPlateModelPublication(editor, compiledSchema)) return;
+
       const { apiByPlugin, shortcutApiByPlugin } =
         runtime.resolveApiPublication();
-
-      publication ??= createPlateModelPublication(
+      const publication = createPlateModelPublication(
         editor,
         identityOptions ?? null,
         publicationSchema,
@@ -449,7 +466,8 @@ const createPlateSchemaPlugins = (
         shortcutApiByPlugin,
         runtime.updateMethods
       );
-      attachPlateModelPublication(editor, publication);
+
+      attachPlateModelPublication(editor, compiledSchema, publication);
     },
   });
 
@@ -1020,7 +1038,10 @@ const withPlateEditorTargetCompilation = <T>(
           editor,
           configuration.entries,
           (capability) => {
-            const publication = getPlateModelPublication(editor);
+            const publication = getPlateModelPublication(
+              editor,
+              capability.schema
+            );
 
             if (!publication) {
               throw new Error(
@@ -1044,17 +1065,22 @@ const withPlateEditorTargetCompilation = <T>(
               schema: capability.contract,
             });
 
-            return run(
-              Object.freeze({
-                artifact,
-                ...(capability.authored
-                  ? { authored: capability.authored }
-                  : {}),
-                editor,
-                fields: capability.fields,
-                modelBindings: publication.model.bindings,
-                schema: capability.schema,
-              })
+            return withPlateModelPublicationSchema(
+              editor,
+              capability.schema,
+              () =>
+                run(
+                  Object.freeze({
+                    artifact,
+                    ...(capability.authored
+                      ? { authored: capability.authored }
+                      : {}),
+                    editor,
+                    fields: capability.fields,
+                    modelBindings: publication.model.bindings,
+                    schema: capability.schema,
+                  })
+                )
             );
           }
         )

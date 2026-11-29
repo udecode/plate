@@ -738,7 +738,8 @@ export type PublishedConfiguredPluginRegistry = Readonly<{
 export const publishConfiguredPluginRegistry = <TEditor extends Editor>(
   editor: TEditor,
   registry: PluginRegistry<TEditor>,
-  afterPublish: () => void = () => {}
+  afterPublish: () => void = () => {},
+  mergedCurrent?: PluginRegistry<TEditor>
 ): PublishedConfiguredPluginRegistry => {
   const store = getPluginRegistryStore(editor);
 
@@ -752,11 +753,13 @@ export const publishConfiguredPluginRegistry = <TEditor extends Editor>(
   const configured = registry as PluginRegistry;
   const previousConfigured = store.configured;
   const previousCurrent = store.current;
-  const current = mergeRegistries(
-    configured,
-    store.base,
-    previousCurrent.schemaContributions
-  );
+  const current =
+    (mergedCurrent as PluginRegistry | undefined) ??
+    mergeRegistries(
+      configured,
+      store.base,
+      previousCurrent.schemaContributions
+    );
   let publishedConfigured = configured;
   let publishedCurrent = current;
   let active = true;

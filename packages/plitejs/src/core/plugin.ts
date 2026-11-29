@@ -1028,6 +1028,25 @@ const createAuthoredPluginInput = (
   });
 };
 
+const PLITE_PLUGIN_DEFINITION_KEYS: ReadonlySet<string> = new Set([
+  'activate',
+  'api',
+  'commands',
+  'conflicts',
+  'contributions',
+  'corrections',
+  'dependencies',
+  'effectTypes',
+  'enabled',
+  'on',
+  'read',
+  'readMiddleware',
+  'schema',
+  'stateFields',
+  'update',
+  'validate',
+]);
+
 /**
  * Define one editor plugin from an immutable name and contextually typed
  * author definition.
@@ -1036,7 +1055,30 @@ const createAuthoredPluginInput = (
 export const definePlugin = ((
   name: string,
   definition: PluginDefinitionInput
-) => canonicalizePlugin({ ...definition, name })) as DefinePlugin;
+) => {
+  if (
+    typeof definition !== 'object' ||
+    definition === null ||
+    Array.isArray(definition)
+  ) {
+    throw new TypeError(
+      `Editor plugin "${name}" definition must be an object.`
+    );
+  }
+  assertNoUnsupportedSlots({
+    ...definition,
+    name,
+  });
+  for (const key of Object.keys(definition)) {
+    if (!PLITE_PLUGIN_DEFINITION_KEYS.has(key)) {
+      throw new TypeError(
+        `Editor plugin "${name}" does not support unknown field "${key}".`
+      );
+    }
+  }
+
+  return canonicalizePlugin({ ...definition, name });
+}) as DefinePlugin;
 
 export function carryPluginFactoryType<
   TProvider extends PluginFactoryTypeLambda,
@@ -2380,11 +2422,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     previousSchemaRevision + (declarativeSchemaChanged ? 1 : 0);
 
   const candidate = finalizePluginRegistry(registry);
-  const mergedCandidate = validateConfiguredPluginRegistry(
-    editor,
-    candidate,
-    preview.schemaContributions
-  );
+  const mergedCandidate = validateConfiguredPluginRegistry(editor, candidate);
   const schema: InternalEditorSchemaApi<ValueOf<TEditor>> = createEditorSchema<
     ValueOf<TEditor>
   >(
@@ -3123,7 +3161,8 @@ const prepareRecordPublication = <TEditor extends Editor>(
             installResolvedApis();
             state.records = nextRecords;
             state.nextOrder = nextOrder;
-          }
+          },
+          mergedCandidate
         );
         phase = 'published';
       } catch (error) {
