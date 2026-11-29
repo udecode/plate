@@ -637,7 +637,9 @@ const blockReplacing = (
   marks: Record<string, unknown> | null
 ): Descendant | null => {
   const publicRoot = toPublicRoot(root);
-  const defaultChild = state.schema.createDefaultChild({
+  const defaultChild = getInternalEditorSchemaFromApi(
+    state.schema
+  ).tryCreateDefaultChild({
     at,
     root: publicRoot,
   });

@@ -7335,9 +7335,9 @@ const getWholeBlockReplacements = (
   aliased: ReadonlySet<string>
 ) => {
   const inline = getDefaultChildContent(state, slice, aliased);
-  const defaultChild =
-    inline && state.schema.createDefaultChild({ at, root: toPublicRoot(root) });
   const schema = getInternalEditorSchemaFromApi(state.schema);
+  const defaultChild =
+    inline && schema.tryCreateDefaultChild({ at, root: toPublicRoot(root) });
 
   if (
     inline &&
@@ -7377,7 +7377,9 @@ const replaceBlocksAtSite = (
   const state = getStateView(editor);
 
   if (slice.content.length === 0) {
-    const [first, ...rest] = place.blocks.map(([block]) => state.key(block));
+    const [first, ...rest] = place.blocks.map(([block]) =>
+      transaction.key(block)
+    );
     const range = state.ranges.get(getDefined(first));
 
     if (!range || !transaction.slice.replace(slice, { at: range })) {
@@ -9828,6 +9830,24 @@ const defineLazyUpdateGroup = (
   });
 };
 
+const readOwnDescriptorValue = (
+  target: object,
+  property: PropertyKey
+): Readonly<{ descriptor: PropertyDescriptor; value: unknown }> | null => {
+  const descriptor = Object.getOwnPropertyDescriptor(target, property);
+
+  if (!descriptor) return null;
+  if ('value' in descriptor) return { descriptor, value: descriptor.value };
+  if (descriptor.get) {
+    return {
+      descriptor,
+      value: Reflect.get(target, property, target),
+    };
+  }
+
+  return null;
+};
+
 const guardTransactionValue = (
   value: unknown,
   assertActive: () => void,
@@ -9862,19 +9882,17 @@ const guardTransactionValue = (
   const guardMember = (property: PropertyKey, member: unknown) => {
     const known = members.get(property);
     if (known && known[0] === member) return known[1];
-    const updateDescriptor =
+    const updateEntry =
       updateValue !== null &&
       (typeof updateValue === 'object' || typeof updateValue === 'function')
-        ? Object.getOwnPropertyDescriptor(updateValue, property)
-        : undefined;
+        ? readOwnDescriptorValue(updateValue, property)
+        : null;
 
     const guardedMember = guardTransactionValue(
       member,
       assertActive,
       cache,
-      updateDescriptor && 'value' in updateDescriptor
-        ? updateDescriptor.value
-        : undefined,
+      updateEntry ? updateEntry.value : undefined,
       dispatch && {
         ...dispatch,
         path: [...dispatch.path, property],
@@ -9923,11 +9941,11 @@ const guardTransactionValue = (
         return typeof updateValue === 'function';
       }
 
-      const descriptor = Object.getOwnPropertyDescriptor(objectValue, property);
+      const own = readOwnDescriptorValue(objectValue, property);
 
-      if (!descriptor || !('value' in descriptor)) return undefined;
+      if (!own) return undefined;
 
-      return guardMember(property, descriptor.value);
+      return guardMember(property, own.value);
     },
     getOwnPropertyDescriptor(target, property) {
       const targetDescriptor = Object.getOwnPropertyDescriptor(
@@ -9938,14 +9956,14 @@ const guardTransactionValue = (
       if (targetDescriptor && !targetDescriptor.configurable) {
         return targetDescriptor;
       }
-      const descriptor = Object.getOwnPropertyDescriptor(objectValue, property);
+      const own = readOwnDescriptorValue(objectValue, property);
 
-      if (!descriptor || !('value' in descriptor)) return undefined;
+      if (!own) return undefined;
 
       return {
         configurable: true,
-        enumerable: descriptor.enumerable,
-        value: guardMember(property, descriptor.value),
+        enumerable: own.descriptor.enumerable,
+        value: guardMember(property, own.value),
         writable: false,
       };
     },
@@ -10113,10 +10131,15 @@ export const getUpdateView = <
 
     if (!entry || !ElementApi.isElement(entry[0])) return false;
 
-    const candidate: Record<string, unknown> = { ...entry[0], ...props };
+    const candidate: Record<string, unknown> = { ...entry[0] };
 
     for (const key of unset) {
       if (!NON_SETTABLE_NODE_PROPERTIES.has(key)) delete candidate[key];
+    }
+    for (const [key, value] of Object.entries(props)) {
+      if (NON_SETTABLE_NODE_PROPERTIES.has(key)) continue;
+      if (value == null) delete candidate[key];
+      else candidate[key] = value;
     }
 
     const parent = state.nodes.parent(path)?.[0];
@@ -10989,7 +11012,7 @@ export const getUpdateView = <
           }
 
           assertChangeDoesNotMutateElementId(editor, bound);
-          applyDocumentChange(editor, bound);
+          applyDocumentChange(editor, bound, { checkedProposeOnlyRoot: true });
         });
       },
     }),
@@ -16408,6 +16431,8 @@ export const withTransactionDocumentChangeObserver = <T>(
 type ApplyDocumentChangeOptions = Readonly<{
   /** Bookmarks a spec carries, which it installs after its step. */
   carried?: CarriedCarets;
+  /** Caller already ran `assertProposeOnlyStepRoot` for this step. */
+  checkedProposeOnlyRoot?: boolean;
   notifyTransactionListeners?: boolean;
   beforeListeners?: () => void;
   selection?: Readonly<{ root: RootKey; value: Selection }>;
@@ -17337,7 +17362,9 @@ export const applyDocumentChange = (
   const bound = isUnboundV4DocumentChange(change)
     ? bindV4DocumentChange(change, snapshot.builder.value)
     : change;
-  assertProposeOnlyStepRoot(editor, bound);
+  if (!options.checkedProposeOnlyRoot) {
+    assertProposeOnlyStepRoot(editor, bound);
+  }
   const step = snapshot.builder.applyCanonical(bound, facts);
 
   applyTransactionSpecDocumentChangeStep(editor, step, options);
@@ -18409,23 +18436,51 @@ export const runEditorTransaction = <R>(
             }
             assertRootDirectory(owner, named, store.rootDirectory);
           }
-          withoutUpdateTagContext(editor, () => {
-            notifyAuthoredCommit(owner, change);
+          let notificationError: Readonly<{ value: unknown }> | null = null;
+          const runPostCommitStep = (step: () => void) => {
+            try {
+              step();
+            } catch (error) {
+              if (!notificationError) {
+                notificationError = { value: error };
+              } else {
+                reportEditorLifecycleError({
+                  cause: error,
+                  editor,
+                  phase: 'after-commit',
+                  pluginName: '$editor',
+                });
+              }
+            }
+          };
+
+          runPostCommitStep(() => {
+            withoutUpdateTagContext(editor, () => {
+              notifyAuthoredCommit(owner, change);
+            });
           });
           const registered = snapshot.afterCommitHandlers;
-          const afterCommitHandlers = materializeAfterCommitHandlers(
-            editor,
-            change,
-            registered
-          );
+          let afterCommitHandlers: readonly MaterializedAfterCommitHandler[] =
+            [];
 
-          withoutUpdateTagContext(editor, () => {
-            runEndedHandlers(editor, registered, 'before');
-            anchorPublication?.notify();
+          runPostCommitStep(() => {
+            afterCommitHandlers = materializeAfterCommitHandlers(
+              editor,
+              change,
+              registered
+            );
           });
-
-          let notificationError: Readonly<{ value: unknown }> | null = null;
-          try {
+          runPostCommitStep(() => {
+            withoutUpdateTagContext(editor, () => {
+              runEndedHandlers(editor, registered, 'before');
+            });
+          });
+          runPostCommitStep(() => {
+            withoutUpdateTagContext(editor, () => {
+              anchorPublication?.notify();
+            });
+          });
+          runPostCommitStep(() => {
             withoutUpdateTagContext(editor, () => {
               if (hasPluginChangeListeners(editor)) {
                 profileCoreDuration('notify-plugin-change-listeners', () => {
@@ -18437,26 +18492,38 @@ export const runEditorTransaction = <R>(
                   );
                 });
               }
+            });
+          });
+          runPostCommitStep(() => {
+            withoutUpdateTagContext(editor, () => {
               profileCoreDuration('notify-listeners', () => {
                 anchorPublication?.freezeAnchors();
                 notifyListeners(editor, change);
               });
+            });
+          });
+          runPostCommitStep(() => {
+            withoutUpdateTagContext(editor, () => {
               profileCoreDuration('run-after-commit-handlers', () => {
                 runAfterCommitHandlers(afterCommitHandlers);
                 runEndedHandlers(editor, registered, 'after');
               });
+            });
+          });
+          runPostCommitStep(() => {
+            withoutUpdateTagContext(editor, () => {
               profileCoreDuration('transaction-flush-post-commit', () => {
                 flushPostCommitNotificationQueue(editor);
               });
             });
-          } catch (error) {
-            notificationError = { value: error };
-          }
-          withoutUpdateTagContext(editor, () =>
-            pluginPublication?.afterPublish()
-          );
+          });
+          runPostCommitStep(() => {
+            withoutUpdateTagContext(editor, () => {
+              pluginPublication?.afterPublish();
+            });
+          });
           if (notificationError) {
-            throw notificationError.value;
+            throw (notificationError as Readonly<{ value: unknown }>).value;
           }
         }
       }
@@ -18504,6 +18571,14 @@ export const runEditorTransaction = <R>(
       if (drainError) throw drainError.value;
 
       return undefined;
+    }
+    if (drainError) {
+      reportEditorLifecycleError({
+        cause: drainError.value,
+        editor,
+        phase: 'after-commit',
+        pluginName: '$editor',
+      });
     }
 
     throw transactionError.value;
