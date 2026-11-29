@@ -33,6 +33,7 @@ import {
   isOnlyBrHtml,
   markCharacterReferenceLength,
   normalizeMarkdownLineEndings,
+  preserveCharacterReferenceMeta,
   stripEmptyParagraphMarkers,
   withoutLoneBreakSeparators,
   withoutTrailingBreakMarkup,
@@ -272,6 +273,7 @@ export const joinMarkdownTexts = (parent: MdParent) => {
 
     if (last?.type === 'text' && child.type === 'text') {
       last.value += child.value;
+      preserveCharacterReferenceMeta(child, last);
       last.position =
         last.position && child.position
           ? { end: child.position.end, start: last.position.start }

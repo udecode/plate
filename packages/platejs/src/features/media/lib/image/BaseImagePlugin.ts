@@ -391,9 +391,6 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
               return undefined;
             }
 
-            readTagAttributes();
-            if (figcaption) readTagAttributes(figcaption);
-            const { attributes, properties } = readTagAttributes(image);
             const captionChildren = figcaption
               ? caption(decode(figcaption.children))
               : [{ text: '' }];
@@ -403,6 +400,54 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
                 'Media captions must contain one Markdown paragraph.'
               );
             }
+
+            const aliasedProps = new Set<string>(
+              Object.keys(markdownImageAttributes)
+            );
+            const aliasByAttribute = new Map<string, string>(
+              Object.entries(markdownImageAttributes).map(([prop, attr]) => [
+                attr,
+                prop,
+              ])
+            );
+            const reportIgnoredWrapperAttributes = (
+              target: typeof node,
+              decoded: ReturnType<typeof readTagAttributes>
+            ) => {
+              for (const [key, value] of Object.entries(decoded.attributes)) {
+                if (aliasedProps.has(key) && !aliasByAttribute.has(key)) {
+                  continue;
+                }
+                const ownedKey = aliasByAttribute.get(key) ?? key;
+
+                if (
+                  key === 'src' &&
+                  typeof decoded.properties.url !== 'string' &&
+                  !(typeof value === 'string' && isScriptUrl(value))
+                ) {
+                  report({
+                    key: 'src',
+                    message: `Markdown attribute "src" on <${target.name}> is not supported and was omitted.`,
+                  });
+                  continue;
+                }
+                if (Object.hasOwn(decoded.properties, ownedKey)) {
+                  report({
+                    key,
+                    message: `Markdown attribute "${key}" on <${target.name}> is not supported and was omitted.`,
+                  });
+                }
+              }
+            };
+
+            reportIgnoredWrapperAttributes(node, readTagAttributes());
+            if (figcaption) {
+              reportIgnoredWrapperAttributes(
+                figcaption,
+                readTagAttributes(figcaption)
+              );
+            }
+            const { attributes, properties } = readTagAttributes(image);
             if (
               typeof attributes.src === 'string' &&
               typeof properties.url !== 'string'

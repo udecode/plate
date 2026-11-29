@@ -384,6 +384,7 @@ type LinkSnapshot = Readonly<{
   next: Nodes | undefined;
   parentType: string;
   prev: Nodes | undefined;
+  title: string | null;
   url: string;
 }>;
 
@@ -403,6 +404,7 @@ const collectLinkSnapshots = (
         next: parent.children[index + 1],
         parentType: parent.type,
         prev: parent.children[index - 1],
+        title: child.title ?? null,
         url: child.url,
       });
     }
@@ -420,6 +422,7 @@ const sameSibling = (left: Nodes | undefined, right: Nodes | undefined) => {
 
 const sameLinkSnapshot = (left: LinkSnapshot, right: LinkSnapshot) =>
   left.url === right.url &&
+  left.title === right.title &&
   left.label === right.label &&
   left.parentType === right.parentType &&
   sameSibling(left.prev, right.prev) &&
@@ -501,6 +504,27 @@ export const collectSafeBareLinks = (
     collectLinkSnapshots(parsedTrial, trialSnapshots);
     if (baseSnapshots.length !== allLinkCount) continue;
 
+    const siblingKey = (node: Nodes | undefined) =>
+      node === undefined
+        ? ''
+        : node.type === 'text' ||
+            node.type === 'html' ||
+            node.type === 'inlineCode'
+          ? `${node.type}:${node.value}`
+          : node.type;
+    const snapshotKey = (snapshot: LinkSnapshot) =>
+      `${snapshot.url}\0${snapshot.title ?? ''}\0${snapshot.parentType}\0${snapshot.label ?? ''}\0${siblingKey(snapshot.prev)}\0${siblingKey(snapshot.next)}`;
+    const trialByKey = new Map<string, number[]>();
+
+    trialSnapshots.forEach((snapshot, index) => {
+      const key = snapshotKey(snapshot);
+      const list = trialByKey.get(key);
+
+      if (list) list.push(index);
+      else trialByKey.set(key, [index]);
+    });
+
+    const trialKeyCursor = new Map<string, number>();
     const survivors = new Set<Link>();
     let cursor = 0;
 
@@ -509,14 +533,29 @@ export const collectSafeBareLinks = (
 
       if (!expected) continue;
 
+      const key = snapshotKey(expected);
+      const indices = trialByKey.get(key);
+
+      if (!indices) continue;
+
+      let pos = trialKeyCursor.get(key) ?? 0;
+
+      while (pos < indices.length && indices[pos] < cursor) {
+        pos += 1;
+      }
+
       let matched = -1;
 
-      for (let index = cursor; index < trialSnapshots.length; index += 1) {
-        if (sameLinkSnapshot(expected, trialSnapshots[index])) {
-          matched = index;
+      for (let scan = pos; scan < indices.length; scan += 1) {
+        const trialIndex = indices[scan];
+
+        if (sameLinkSnapshot(expected, trialSnapshots[trialIndex])) {
+          matched = trialIndex;
+          pos = scan + 1;
           break;
         }
       }
+      trialKeyCursor.set(key, pos);
       if (matched !== -1) {
         survivors.add(link);
         cursor = matched + 1;

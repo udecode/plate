@@ -187,14 +187,31 @@ const shiftMdastPositions = (
   }
 };
 
-const shiftBomPositions = (node: Nodes): void => {
-  if (node.position) {
-    const { end, start } = node.position;
+const shiftBomPosition = (position: NonNullable<Nodes['position']>): void => {
+  const { end, start } = position;
 
-    if (start.offset !== undefined) start.offset += 1;
-    if (start.line === 1) start.column += 1;
-    if (end.offset !== undefined) end.offset += 1;
-    if (end.line === 1) end.column += 1;
+  if (start.offset !== undefined) start.offset += 1;
+  if (start.line === 1) start.column += 1;
+  if (end.offset !== undefined) end.offset += 1;
+  if (end.line === 1) end.column += 1;
+};
+
+const shiftBomPositions = (node: Nodes): void => {
+  if (node.position) shiftBomPosition(node.position);
+  const tagData = (
+    node as {
+      data?: {
+        markdownTag?: {
+          close?: NonNullable<Nodes['position']>;
+          open: NonNullable<Nodes['position']>;
+        };
+      };
+    }
+  ).data?.markdownTag;
+
+  if (tagData) {
+    shiftBomPosition(tagData.open);
+    if (tagData.close) shiftBomPosition(tagData.close);
   }
   if ('children' in node) {
     for (const child of node.children) {

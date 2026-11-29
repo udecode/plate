@@ -1,4 +1,4 @@
-import type { PhrasingContent, Root } from 'mdast';
+import type { PhrasingContent, Root, Text as MdText } from 'mdast';
 import type {
   MdxJsxAttribute,
   MdxJsxExpressionAttribute,
@@ -7,6 +7,8 @@ import type {
 } from 'mdast-util-mdx';
 import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 import type { Point, Position } from 'unist';
+
+import { preserveCharacterReferenceMeta } from './markdownBreaks';
 
 /**
  * Registered Plate tags: CommonMark + GFM + math plus `<name …>` elements whose
@@ -698,7 +700,8 @@ const rereadLegacyIndentation = (
   tree: AnyNode,
   source: string,
   index: SourceIndex,
-  parse: (text: string) => Root
+  parse: (text: string) => Root,
+  tags: MarkdownTagRegistry
 ) => {
   const reread = (code: AnyNode): AnyNode[] => {
     if (!code.position) return [code];
@@ -716,7 +719,19 @@ const rereadLegacyIndentation = (
       texts.push(source.slice(lineStart + removed, index.lineEnd(line)));
     }
 
-    const fragment = parse(texts.join('\n')) as unknown as AnyNode;
+    const fragmentSource = texts.join('\n');
+    const fragment = parse(fragmentSource) as unknown as AnyNode;
+    const fragmentIndex = createSourceIndex(fragmentSource);
+
+    rereadLegacyIndentation(
+      fragment,
+      fragmentSource,
+      fragmentIndex,
+      parse,
+      tags
+    );
+    normalizeBlocks(fragment, tags, fragmentSource, fragmentIndex);
+
     const fragmentStarts = [0];
 
     for (const text of texts.slice(0, -1)) {
@@ -776,9 +791,6 @@ const rereadLegacyIndentation = (
   visit(tree);
 };
 
-const isWhitespaceText = (node: AnyNode) =>
-  node.type === 'text' && (node.value ?? '').trim() === '';
-
 const LEADING_LINE_ENDING = /^[ \t]*(?:\r\n|\r|\n)/;
 const TRAILING_LINE_ENDING = /(?:\r\n|\r|\n)[ \t]*$/;
 
@@ -788,37 +800,82 @@ const TRAILING_LINE_ENDING = /(?:\r\n|\r|\n)[ \t]*$/;
 const normalizeBlocks = (
   tree: AnyNode,
   tags: MarkdownTagRegistry,
+  source: string,
   index: SourceIndex
 ) => {
   const isBlockElement = (node: AnyNode | undefined) =>
     node?.type === 'mdxJsxTextElement' &&
     tags.get((node as unknown as MarkdownTagElement).name ?? '') === 'block';
 
+  const rawSlice = (node: AnyNode): string | undefined => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+
+    return typeof start === 'number' && typeof end === 'number'
+      ? source.slice(start, end)
+      : undefined;
+  };
+
+  const isWhitespaceText = (node: AnyNode) =>
+    node.type === 'text' && (rawSlice(node) ?? node.value ?? '').trim() === '';
+
   const trimText = (node: AnyNode, side: 'end' | 'start'): AnyNode | null => {
     if (node.type !== 'text') return node;
     const text = node.value ?? '';
     const pattern =
       side === 'start' ? LEADING_LINE_ENDING : TRAILING_LINE_ENDING;
-    const match = pattern.exec(text);
+    const raw = rawSlice(node);
+    const match = pattern.exec(raw ?? text);
 
     if (!match) return node;
+    const matched = match[0];
+    const normalized = matched.replaceAll(/\r\n?/g, '\n');
+    const textLength = (
+      side === 'start' ? text.startsWith(matched) : text.endsWith(matched)
+    )
+      ? matched.length
+      : (
+            side === 'start'
+              ? text.startsWith(normalized)
+              : text.endsWith(normalized)
+          )
+        ? normalized.length
+        : 0;
+
+    if (textLength === 0) return node;
     const value =
       side === 'start'
-        ? text.slice(match[0].length)
-        : text.slice(0, match.index);
+        ? text.slice(textLength)
+        : text.slice(0, text.length - textLength);
 
     if (!value) return null;
-    if (!node.position) return { ...node, value };
-    const { end, start } = node.position;
+    const trimmed: AnyNode = node.position
+      ? {
+          ...node,
+          position:
+            side === 'start'
+              ? {
+                  end: node.position.end,
+                  start: index.pointAt(
+                    (node.position.start.offset ?? 0) + matched.length
+                  ),
+                }
+              : {
+                  end: index.pointAt(
+                    (node.position.end.offset ?? 0) - matched.length
+                  ),
+                  start: node.position.start,
+                },
+          value,
+        }
+      : { ...node, value };
 
-    return {
-      ...node,
-      position:
-        side === 'start'
-          ? { end, start: index.pointAt((start.offset ?? 0) + match[0].length) }
-          : { end: index.pointAt((end.offset ?? 0) - match[0].length), start },
-      value,
-    };
+    preserveCharacterReferenceMeta(
+      node as unknown as MdText,
+      trimmed as unknown as MdText
+    );
+
+    return trimmed;
   };
 
   const toFlow = (element: AnyNode): AnyNode => ({
@@ -844,7 +901,9 @@ const normalizeBlocks = (
       return (
         previous === undefined ||
         (previous.type === 'text' &&
-          TRAILING_LINE_ENDING.test(previous.value ?? '')) ||
+          TRAILING_LINE_ENDING.test(
+            rawSlice(previous) ?? previous.value ?? ''
+          )) ||
         (at > 0 && kids.slice(0, at).every(isWhitespaceText))
       );
     };
@@ -853,7 +912,8 @@ const normalizeBlocks = (
 
       return (
         next === undefined ||
-        (next.type === 'text' && LEADING_LINE_ENDING.test(next.value ?? '')) ||
+        (next.type === 'text' &&
+          LEADING_LINE_ENDING.test(rawSlice(next) ?? next.value ?? '')) ||
         kids.slice(at + 1).every(isWhitespaceText)
       );
     };
@@ -1126,9 +1186,10 @@ export const remarkMarkdownTags: UnifiedPlugin<
       tree as unknown as AnyNode,
       source,
       index,
-      (text) => this.parse(text) as Root
+      (text) => this.parse(text) as Root,
+      tags
     );
-    normalizeBlocks(tree as unknown as AnyNode, tags, index);
+    normalizeBlocks(tree as unknown as AnyNode, tags, source, index);
     markUnclosedAtEnd(tree as unknown as AnyNode, source);
   };
 };

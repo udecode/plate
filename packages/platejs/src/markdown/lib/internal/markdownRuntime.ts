@@ -539,26 +539,77 @@ const COMMONMARK = unified().use(remarkParse).freeze();
 export const readCommonMark: MarkdownReader = (source) =>
   COMMONMARK.parse(source);
 
+type ToMarkdownUnsafePattern = Readonly<{
+  after?: string;
+  before?: string;
+  character?: string;
+  inConstruct?: unknown;
+  notInConstruct?: unknown;
+}>;
+
+type ToMarkdownExtensionShape = Readonly<{
+  extensions?: readonly ToMarkdownExtensionShape[] | null;
+  unsafe?: readonly ToMarkdownUnsafePattern[] | null;
+}>;
+
+const hasToMarkdownUnsafe = (
+  extensions: readonly ToMarkdownExtensionShape[] | null | undefined,
+  predicate: (pattern: ToMarkdownUnsafePattern) => boolean
+): boolean =>
+  !!extensions?.some(
+    (extension) =>
+      !!extension.unsafe?.some(predicate) ||
+      hasToMarkdownUnsafe(extension.extensions, predicate)
+  );
+
 // mdast-util-math declares its `$` pattern with an `after` key even when that key
 // is undefined, so mdast-util-to-markdown treats the escape as conditional and
 // drops it before an escaped character: `x$*$y` writes `x$\*\$y`, which reads
 // back as math. The same pattern without the key clears that condition.
 const remarkEscapeDollars: UnifiedPlugin<[], Root> = function () {
   const data = this.data() as {
-    toMarkdownExtensions?: Array<{
-      unsafe?: Array<{ character?: string; inConstruct?: unknown }>;
-    }>;
+    toMarkdownExtensions?: ToMarkdownExtensionShape[];
   };
   const extensions = data.toMarkdownExtensions ?? [];
-  const escapesDollars = extensions.some((extension) =>
-    extension.unsafe?.some(
-      (pattern) =>
-        pattern.character === '$' && pattern.inConstruct === 'phrasing'
-    )
+  const escapesDollars = hasToMarkdownUnsafe(
+    extensions,
+    (pattern) => pattern.character === '$' && pattern.inConstruct === 'phrasing'
   );
 
   if (escapesDollars) {
     extensions.push({ unsafe: [{ character: '$', inConstruct: 'phrasing' }] });
+  }
+};
+
+// mdast-util-gfm-autolink-literal only escapes `.` after `www` when the next
+// character matches `[-.\w]`, so `www.` before `*` or at line end reads back as
+// a fabricated `http://www...` autolink.
+const remarkEscapeWwwAutolinks: UnifiedPlugin<
+  [Readonly<{ force?: boolean }>],
+  Root
+> = function ({ force = false } = {}) {
+  const data = this.data() as {
+    toMarkdownExtensions?: ToMarkdownExtensionShape[];
+  };
+  const extensions = data.toMarkdownExtensions ?? [];
+  const hasWwwAutolink =
+    force ||
+    hasToMarkdownUnsafe(
+      extensions,
+      (pattern) => pattern.character === '.' && pattern.before === '[Ww]'
+    );
+
+  if (hasWwwAutolink) {
+    extensions.push({
+      unsafe: [
+        {
+          before: '(?:^|[^A-Za-z0-9])[Ww]{3}',
+          character: '.',
+          inConstruct: 'phrasing',
+          notInConstruct: ['autolink', 'link', 'image', 'label'],
+        },
+      ],
+    });
   }
 };
 
@@ -654,6 +705,7 @@ const addMarkdownWriterKinds = (
 const buildMarkdownStringifier = (
   serializePlugins: DeserializeMdContext['remarkPlugins'],
   escapes: boolean,
+  escapeWwwAutolinks: boolean,
   remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'],
   unwritable?: MarkdownWriterExtension
 ) => {
@@ -662,6 +714,7 @@ const buildMarkdownStringifier = (
     .use(remarkBareLinkWriter)
     .use(serializePlugins)
     .use(remarkEscapeDollars)
+    .use(remarkEscapeWwwAutolinks, { force: escapeWwwAutolinks })
     .use(escapes ? [remarkEscapeEmojiShortcodes] : [])
     .use(remarkFootnoteDefinitionWriter, { read: readCommonMark });
 
@@ -691,6 +744,7 @@ export type CachedMarkdownStringifier = Readonly<{
   configuredWriters: ReadonlySet<string>;
   emptyRootHasBom: boolean;
   escapes: boolean;
+  escapeWwwAutolinks: boolean;
   processor: FrozenMarkdownStringifier;
   remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'];
   serializePlugins: DeserializeMdContext['remarkPlugins'];
@@ -704,6 +758,7 @@ const stringifierCache = new WeakMap<
   {
     entries: CachedMarkdownStringifier[];
     escapes: boolean;
+    escapeWwwAutolinks: boolean;
     remarkPlugins: readonly unknown[];
     serializePlugins: DeserializeMdContext['remarkPlugins'];
   }
@@ -733,6 +788,7 @@ export const getMarkdownStringifier = (
     bucket = {
       entries: [],
       escapes,
+      escapeWwwAutolinks: supportsBareAutolinks(runtime),
       remarkPlugins,
       serializePlugins,
     };
@@ -750,6 +806,7 @@ export const getMarkdownStringifier = (
   const processor = buildMarkdownStringifier(
     bucket.serializePlugins,
     bucket.escapes,
+    bucket.escapeWwwAutolinks,
     remarkStringifyOptions
   );
   const configuredWriters = new Set<string>();
@@ -774,6 +831,7 @@ export const getMarkdownStringifier = (
     configuredWriters,
     emptyRootHasBom,
     escapes: bucket.escapes,
+    escapeWwwAutolinks: bucket.escapeWwwAutolinks,
     processor,
     remarkStringifyOptions,
     serializePlugins: bucket.serializePlugins,
@@ -795,6 +853,7 @@ export const createFallbackMarkdownStringifier = (
   buildMarkdownStringifier(
     cached.serializePlugins,
     cached.escapes,
+    cached.escapeWwwAutolinks,
     cached.remarkStringifyOptions,
     unwritable
   );

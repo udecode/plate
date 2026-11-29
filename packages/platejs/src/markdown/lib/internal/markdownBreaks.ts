@@ -34,16 +34,26 @@ export const LITERAL_EMPTY_PARAGRAPH_HTML = '&#x200B;';
 export const LITERAL_CARRIAGE_RETURN_HTML = '&#xD;';
 
 const characterReferenceLengths = new WeakMap<MdText, number>();
+const literalEmptyParagraphMarkers = new WeakSet<MdText>();
 
 export const markCharacterReferenceLength = (
   node: MdText,
   length: number
 ): void => {
   characterReferenceLengths.set(node, length);
+  if (node.value.includes(EMPTY_PARAGRAPH_TEXT)) {
+    literalEmptyParagraphMarkers.add(node);
+  }
 };
 
-export const isCharacterReferenceText = (node: MdText): boolean =>
-  characterReferenceLengths.has(node);
+export const preserveCharacterReferenceMeta = (
+  from: MdText,
+  to: MdText
+): void => {
+  if (literalEmptyParagraphMarkers.has(from)) {
+    literalEmptyParagraphMarkers.add(to);
+  }
+};
 
 export const isSingleBrHtml = (node: MdRootContent): node is Html =>
   node.type === 'html' && SINGLE_BR_TAG.test(node.value);
@@ -58,21 +68,27 @@ export const encodeLiteralText = (
   value: string,
   options: Readonly<{ allowEmptyParagraphMarker?: boolean }> = {}
 ): PhrasingContent[] => {
-  if (value === EMPTY_PARAGRAPH_TEXT && !options.allowEmptyParagraphMarker) {
-    return [{ type: 'html', value: LITERAL_EMPTY_PARAGRAPH_HTML }];
-  }
-  if (!value.includes('\r')) {
+  const escapeEmptyMarker =
+    !options.allowEmptyParagraphMarker && value.trim() === EMPTY_PARAGRAPH_TEXT;
+  const hasCarriageReturn = value.includes('\r');
+
+  if (!escapeEmptyMarker && !hasCarriageReturn) {
     return [{ type: 'text', value }];
   }
 
   return value
-    .split(/(\r)/)
+    .split(escapeEmptyMarker ? /(\r|\u200B)/ : /(\r)/)
     .filter(Boolean)
-    .map((part): PhrasingContent =>
-      part === '\r'
-        ? { type: 'html', value: LITERAL_CARRIAGE_RETURN_HTML }
-        : { type: 'text', value: part }
-    );
+    .map((part): PhrasingContent => {
+      if (part === '\r') {
+        return { type: 'html', value: LITERAL_CARRIAGE_RETURN_HTML };
+      }
+      if (escapeEmptyMarker && part === EMPTY_PARAGRAPH_TEXT) {
+        return { type: 'html', value: LITERAL_EMPTY_PARAGRAPH_HTML };
+      }
+
+      return { type: 'text', value: part };
+    });
 };
 
 const stripEmptyParagraphMarkerNode = (
@@ -80,7 +96,7 @@ const stripEmptyParagraphMarkerNode = (
 ): PhrasingContent => {
   if (node.type === 'text') {
     return node.value === EMPTY_PARAGRAPH_TEXT &&
-      !characterReferenceLengths.has(node)
+      !literalEmptyParagraphMarkers.has(node)
       ? { ...node, value: '' }
       : node;
   }
@@ -144,11 +160,14 @@ export const withoutTrailingBreakMarkup = (
   // The writer keeps a trailing line break as a line ending plus `<br />`:
   // the line ending is not content, the `<br>` is.
   if (previous.type === 'text' && previous.value.endsWith('\n')) {
-    return [
-      ...children.slice(0, -2),
-      { ...previous, value: previous.value.slice(0, -1) },
-      last,
-    ];
+    const trimmed: MdText = {
+      ...previous,
+      value: previous.value.slice(0, -1),
+    };
+
+    preserveCharacterReferenceMeta(previous, trimmed);
+
+    return [...children.slice(0, -2), trimmed, last];
   }
   // After text ending in two spaces, that line ending reads as a hard break,
   // which the `<br>` repeats.

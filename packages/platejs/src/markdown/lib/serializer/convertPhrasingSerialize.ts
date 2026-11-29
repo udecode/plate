@@ -24,6 +24,13 @@ const SPANNING_KINDS: ReadonlySet<string> = new Set([
 const LEADING_SPACES = /^ +/;
 const TRAILING_SPACES = / +$/;
 
+const hasNonEmptyText = (nodes: readonly Descendant[]): boolean =>
+  nodes.some((child) =>
+    TextApi.isText(child)
+      ? child.text.length > 0
+      : hasNonEmptyText(child.children)
+  );
+
 const collectSplitCrLeaves = (
   nodes: readonly Descendant[],
   options: SerializeMdContext
@@ -41,7 +48,10 @@ const collectSplitCrLeaves = (
         previous = child;
         continue;
       }
-      if (options.state.schema.element(child.type)?.behavior.void) {
+      if (
+        options.state.schema.element(child.type)?.behavior.void ||
+        !hasNonEmptyText(child.children)
+      ) {
         previous = undefined;
         continue;
       }

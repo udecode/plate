@@ -8,6 +8,7 @@ import { isMdPhrasingContent } from '../serializer/mdastContent';
 import type { DeserializeMdContext, MdMarks } from '../types';
 import {
   LONE_BREAK_HTML,
+  preserveCharacterReferenceMeta,
   startsWithLineBreak,
   stripEmptyParagraphMarkers,
   TRAILING_BREAK_HTML,
@@ -344,6 +345,9 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
     case 'paragraph': {
       // The image mapping writes an image as a paragraph holding only it.
       const [only] = block.children;
+      const phrasing = lowerPhrasing(block.children, line);
+
+      if (phrasing.length === 0) return [];
 
       return [
         {
@@ -351,7 +355,7 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
             block.children.length === 1 && only.type === 'image'
               ? 'block'
               : 'text',
-          phrasing: lowerPhrasing(block.children, line),
+          phrasing,
         },
       ];
     }
@@ -360,8 +364,9 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
     }
     case 'heading': {
       collapse();
+      const phrasing = lowerPhrasing(block.children, line);
 
-      return [{ kind: 'text', phrasing: lowerPhrasing(block.children, line) }];
+      return phrasing.length === 0 ? [] : [{ kind: 'text', phrasing }];
     }
     case 'blockquote': {
       collapse();
@@ -371,13 +376,12 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
     case 'code':
     case 'math': {
       collapse();
+      const phrasing = lowerPhrasing(
+        [{ type: 'text', value: block.value }],
+        line
+      );
 
-      return [
-        {
-          kind: 'text',
-          phrasing: lowerPhrasing([{ type: 'text', value: block.value }], line),
-        },
-      ];
+      return phrasing.length === 0 ? [] : [{ kind: 'text', phrasing }];
     }
     default: {
       if (block.type === 'mdxJsxFlowElement' && block.children.length === 0) {
@@ -582,100 +586,159 @@ const createListReader = (
 ) => {
   const { close, listDepth } = matchListTags(tokens);
 
-  const readItem = (
-    start: number,
-    allowsTask: boolean
-  ): Readonly<{ end: number; item: ListItem }> | null => {
-    let index = start + 1;
-    let checked: boolean | null = null;
-    const inline: PhrasingContent[] = [];
-    const nested: List[] = [];
-    const first = tokens[index];
-
-    if (allowsTask && first?.kind === 'checkbox') {
-      ({ checked } = first);
-      index += 1;
-
-      const text = nodes[index];
-
-      // The writer puts one space between the checkbox and the item text.
-      if (text?.type === 'text' && text.value.startsWith(' ')) {
-        if (text.value.length > 1) {
-          inline.push({ ...text, value: text.value.slice(1) });
-        }
-        index += 1;
+  type ListStackFrame =
+    | {
+        end: number;
+        index: number;
+        items: ListItem[];
+        kind: 'list';
+        ordered: boolean;
+        start: number | null;
       }
-    }
-    for (; index < nodes.length; index++) {
-      const token = tokens[index];
-
-      if (token?.kind === 'item-close') {
-        // An item always starts with its own paragraph, which List builds as
-        // the item's text; a nested list never stands in for it.
-        const paragraph: Paragraph = { children: inline, type: 'paragraph' };
-
-        return {
-          end: index + 1,
-          item: {
-            checked,
-            children: [paragraph, ...nested],
-            spread: false,
-            type: 'listItem',
-          },
-        };
-      }
-      if (token?.kind === 'open') {
-        const list = readList(index);
-
-        if (!list) return null;
-        nested.push(list.list);
-        index = list.end - 1;
-        continue;
-      }
-      if (token) return null;
-      if (nested.length > 0) {
-        if (isBlank(nodes[index])) continue;
-
-        return null;
-      }
-      inline.push(nodes[index]);
-    }
-
-    return null;
-  };
+    | {
+        checked: boolean | null;
+        index: number;
+        inline: PhrasingContent[];
+        kind: 'item';
+        nested: List[];
+        parentEnd: number;
+      };
 
   const readList = (
     start: number
   ): Readonly<{ end: number; list: List }> | null => {
-    const end = close.get(start);
-    const open = tokens[start];
+    const rootEnd = close.get(start);
+    const rootOpen = tokens[start];
 
-    if (end === undefined || open?.kind !== 'open') return null;
+    if (rootEnd === undefined || rootOpen?.kind !== 'open') return null;
 
-    const items: ListItem[] = [];
-
-    for (let index = start + 1; index < end; index++) {
-      if (isBlank(nodes[index])) continue;
-      if (tokens[index]?.kind !== 'item-open') return null;
-
-      const item = readItem(index, !open.ordered);
-
-      if (!item || item.end > end) return null;
-      items.push(item.item);
-      index = item.end - 1;
-    }
-    if (items.length === 0) return null;
-
-    return {
-      end: end + 1,
-      list: {
-        children: items,
-        ordered: open.ordered,
-        spread: false,
-        start: open.ordered ? (open.start ?? 1) : null,
-        type: 'list',
+    const stack: ListStackFrame[] = [
+      {
+        end: rootEnd,
+        index: start + 1,
+        items: [],
+        kind: 'list',
+        ordered: rootOpen.ordered,
+        start: rootOpen.ordered ? (rootOpen.start ?? 1) : null,
       },
-    };
+    ];
+
+    while (stack.length > 0) {
+      const top = stack.at(-1);
+
+      if (!top) return null;
+
+      if (top.kind === 'list') {
+        while (top.index < top.end && isBlank(nodes[top.index])) {
+          top.index += 1;
+        }
+        if (top.index === top.end) {
+          if (top.items.length === 0) return null;
+          stack.pop();
+          const list: List = {
+            children: top.items,
+            ordered: top.ordered,
+            spread: false,
+            start: top.start,
+            type: 'list',
+          };
+          const nextIndex = top.end + 1;
+
+          if (stack.length === 0) return { end: nextIndex, list };
+          const parent = stack.at(-1);
+
+          if (parent?.kind !== 'item') return null;
+          parent.nested.push(list);
+          parent.index = nextIndex;
+          continue;
+        }
+        if (tokens[top.index]?.kind !== 'item-open') return null;
+
+        let itemIndex = top.index + 1;
+        let checked: boolean | null = null;
+        const inline: PhrasingContent[] = [];
+        const first = tokens[itemIndex];
+
+        if (!top.ordered && first?.kind === 'checkbox') {
+          ({ checked } = first);
+          itemIndex += 1;
+
+          const text = nodes[itemIndex];
+
+          // The writer puts one space between the checkbox and the item text.
+          if (text?.type === 'text' && text.value.startsWith(' ')) {
+            if (text.value.length > 1) {
+              const sliced = { ...text, value: text.value.slice(1) };
+
+              preserveCharacterReferenceMeta(text, sliced);
+              inline.push(sliced);
+            }
+            itemIndex += 1;
+          }
+        }
+        stack.push({
+          checked,
+          index: itemIndex,
+          inline,
+          kind: 'item',
+          nested: [],
+          parentEnd: top.end,
+        });
+        continue;
+      }
+
+      if (top.index >= top.parentEnd) return null;
+      const token = tokens[top.index];
+
+      if (token?.kind === 'item-close') {
+        stack.pop();
+        // An item always starts with its own paragraph, which List builds as
+        // the item's text; a nested list never stands in for it.
+        const paragraph: Paragraph = {
+          children: top.inline,
+          type: 'paragraph',
+        };
+        const item: ListItem = {
+          checked: top.checked,
+          children: [paragraph, ...top.nested],
+          spread: false,
+          type: 'listItem',
+        };
+        const parent = stack.at(-1);
+
+        if (parent?.kind !== 'list') return null;
+        parent.items.push(item);
+        parent.index = top.index + 1;
+        continue;
+      }
+      if (token?.kind === 'open') {
+        const childEnd = close.get(top.index);
+
+        if (childEnd === undefined || childEnd >= top.parentEnd) return null;
+        stack.push({
+          end: childEnd,
+          index: top.index + 1,
+          items: [],
+          kind: 'list',
+          ordered: token.ordered,
+          start: token.ordered ? (token.start ?? 1) : null,
+        });
+        continue;
+      }
+      if (token) return null;
+      if (top.nested.length > 0) {
+        if (isBlank(nodes[top.index])) {
+          top.index += 1;
+          continue;
+        }
+
+        return null;
+      }
+      top.inline.push(nodes[top.index]);
+      top.index += 1;
+    }
+
+    return null;
   };
 
   return {
@@ -684,9 +747,12 @@ const createListReader = (
       const level = listDepth.get(start);
 
       if (level === undefined) return null;
+      const parsed = readList(start);
 
-      // Guard stack depth on pathological nesting before structural parsing.
-      const reportDepthExceeded = () => {
+      if (!parsed) return null;
+      // Below the line, each list level adds a list item and a paragraph,
+      // and the paragraph's text sits one deeper.
+      if (2 * level + 1 > options.limits.maxDepth) {
         options.report({
           actual: 2 * level + 1,
           code: 'markdown-limit-exceeded',
@@ -697,19 +763,6 @@ const createListReader = (
         });
 
         throw new ReportedMarkdownFailureError();
-      };
-
-      if (level > Math.max(options.limits.maxDepth, 256)) {
-        reportDepthExceeded();
-      }
-
-      const parsed = readList(start);
-
-      if (!parsed) return null;
-      // Below the line, each list level adds a list item and a paragraph,
-      // and the paragraph's text sits one deeper.
-      if (2 * level + 1 > options.limits.maxDepth) {
-        reportDepthExceeded();
       }
 
       return parsed;
