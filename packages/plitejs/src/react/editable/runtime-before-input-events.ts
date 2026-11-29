@@ -57,6 +57,7 @@ import { openInputTarget, textSealedElsewhere } from './input-target';
 import {
   findNestedEditable,
   findSelectionNestedEditable,
+  resolveEditableEventTarget,
 } from './interaction-owner';
 import {
   applyModelOwnedBeforeInputMutation,
@@ -463,19 +464,12 @@ export const useRuntimeBeforeInputEvents = ({
   const handleDOMBeforeInput = useCallback(
     (event: InputEvent) => {
       profilePliteReactDuration('beforeinput-total', () => {
+        const { root: eventRoot, target: eventTarget } =
+          resolveEditableEventTarget(event, runtime.rootRef.current);
         const liveSelection = captureSoftLineEndDeleteSelection(
           event.inputType,
           runtime.rootRef.current
         );
-        const compositionTarget =
-          runtime.isAndroidHost && !dropsNativeEdits(editor, readOnly)
-            ? settleAndroidCompositionBeforeInput({
-                editor,
-                event,
-                inputController,
-                setComposing,
-              })
-            : null;
 
         const shouldFlushPendingTextInput =
           deferNativeTextInputRepair &&
@@ -494,6 +488,7 @@ export const useRuntimeBeforeInputEvents = ({
             editor,
             event,
             inputController,
+            root: eventRoot,
           })
         );
         inputController.state.activeIntent = decision.intent;
@@ -503,7 +498,7 @@ export const useRuntimeBeforeInputEvents = ({
             family: 'beforeinput',
             intent: decision.intent,
             ownership: decision.ownership,
-            target: event.target,
+            target: eventTarget,
           })
         );
         if (
@@ -543,13 +538,23 @@ export const useRuntimeBeforeInputEvents = ({
           event.stopImmediatePropagation();
           return;
         }
+
+        const compositionTarget =
+          runtime.isAndroidHost && !dropsNativeEdits(editor, readOnly)
+            ? settleAndroidCompositionBeforeInput({
+                editor,
+                event,
+                inputController,
+                setComposing,
+              })
+            : null;
         const el = profilePliteReactDuration('beforeinput-root-node', () =>
           ReactEditor.editable(editor)
         );
         if (
           !el ||
           profilePliteReactDuration('beforeinput-nested-editable-target', () =>
-            findNestedEditable(el, event.target)
+            findNestedEditable(el, eventTarget)
           )
         ) {
           return;

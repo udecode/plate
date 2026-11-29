@@ -51,7 +51,9 @@ import {
   canWriteDOMSelection,
   canWriteEditableDOMSelection,
   focusedElementOnPage,
+  getEventTargetInRoot,
   isElementFocused,
+  readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
 import { getFlatTreeParentElement } from '../../dom/utils/dom';
@@ -1579,15 +1581,32 @@ export const applyEditableDOMSelectionChange = ({
     return;
   }
 
-  const activeElement = focusedElementOnPage(editorElement);
+  const focusedElement = focusedElementOnPage(editorElement);
+  let activeElement = focusedElement;
+
+  while (
+    activeElement &&
+    activeElement.ownerDocument !== editorElement.ownerDocument
+  ) {
+    activeElement =
+      activeElement.ownerDocument.defaultView?.frameElement ?? null;
+  }
+  activeElement ??= focusedElement;
+
   const domSelection = getSelection(root);
+  const selectionPoints = domSelection
+    ? readEditableDOMSelectionPoints(editorElement, domSelection)
+    : null;
+  const selectionAnchorNode =
+    selectionPoints?.anchor[0] ?? domSelection?.anchorNode ?? null;
+  const selectionFocusNode =
+    selectionPoints?.focus[0] ?? domSelection?.focusNode ?? null;
 
   if (
     getExternalTextHostOwner(activeElement)?.owner.root() === editorElement ||
-    getExternalTextHostOwner(domSelection?.anchorNode ?? null)?.owner.root() ===
+    getExternalTextHostOwner(selectionAnchorNode)?.owner.root() ===
       editorElement ||
-    getExternalTextHostOwner(domSelection?.focusNode ?? null)?.owner.root() ===
-      editorElement
+    getExternalTextHostOwner(selectionFocusNode)?.owner.root() === editorElement
   ) {
     return;
   }
@@ -1688,7 +1707,12 @@ const importDOMSelectionChange = ({
   selectionChangeOrigin: SelectionChangeOrigin;
 }) => {
   const { state } = inputController;
-  const { anchorNode, focusNode } = domSelection;
+  const selectionPoints = readEditableDOMSelectionPoints(
+    editorElement,
+    domSelection
+  );
+  const anchorNode = selectionPoints?.anchor[0] ?? domSelection.anchorNode;
+  const focusNode = selectionPoints?.focus[0] ?? domSelection.focusNode;
 
   if (
     readPliteViewSelection(editor) &&
@@ -2599,7 +2623,10 @@ export const syncEditableDOMSelectionToEditor = ({
     let pressed = false;
     const notePress = (event: PointerEvent) => {
       pressed ||=
-        classifyEditableTarget(editorElement, event.target).kind === 'editor';
+        classifyEditableTarget(
+          editorElement,
+          getEventTargetInRoot(editorElement, event)
+        ).kind === 'editor';
     };
 
     editorElement.addEventListener('pointerdown', notePress, true);

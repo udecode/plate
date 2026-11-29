@@ -15,20 +15,9 @@ import {
 import { hasNonWritableAt } from '../../../core/non-writable';
 import { subscribeEditorRefusals } from '../../../core/refusal';
 import { setShownSelectionAsView } from '../../../core/view-carets';
+import { isDOMElement, isDOMSelection, isDOMText } from '../../../dom';
 import {
   applyStringDiff,
-  isDOMElement,
-  isDOMSelection,
-  isDOMText,
-  mergeStringDiffs,
-  normalizePoint,
-  normalizeRange,
-  normalizeStringDiff,
-  type StringDiff,
-  targetRange,
-  verifyDiffState,
-} from '../../../dom';
-import {
   type DOMPhaseScheduler,
   EDITOR_TO_FORCE_RENDER,
   EDITOR_TO_PENDING_ACTION,
@@ -40,6 +29,13 @@ import {
   isDOMSyncMutation,
   isTrackedMutation,
   IS_NODE_MAP_DIRTY,
+  mergeStringDiffs,
+  normalizePoint,
+  normalizeRange,
+  normalizeStringDiff,
+  type StringDiff,
+  targetRange,
+  verifyDiffState,
 } from '../../../dom/internal';
 import type { OpenedInput } from '../../../dom/utils/weak-maps';
 import { hasEdgeInReadOnlyInline } from '../../../editor/element-read-only';

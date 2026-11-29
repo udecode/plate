@@ -71,6 +71,7 @@ import {
 } from '../../dom/plugin/dom-editor';
 import {
   focusedElementOnPage,
+  getEventTargetInRoot,
   isElementFocused,
   isSelectionOwnedByEditable,
   readEditableDOMSelectionPoints,
@@ -445,6 +446,7 @@ export const hasMountedEditableCompositionOwner = (
   ].some(
     (runtime) =>
       runtime.connected &&
+      runtime.editor === editor &&
       runtime.inputController !== excludedInputController &&
       runtime.inputController.state.isComposing
   );
@@ -558,6 +560,11 @@ export class EditableDOMRuntime {
   readonly inputController: ReturnType<typeof createEditableInputController>;
 
   readonly webKitProbeActive: MutableCell<boolean> = { current: false };
+
+  private readonly pendingDeferredCompositionWrites = new Map<
+    globalThis.Node,
+    () => void
+  >();
 
   readonly receivedUserInput: MutableCell<boolean> = { current: false };
 
@@ -781,6 +788,7 @@ export class EditableDOMRuntime {
         ];
 
         this.browserHandleRangeAnchors.current.clear();
+        this.pendingDeferredCompositionWrites.clear();
         runAllRuntimeSteps([
           () => {
             this.disposeExternalTextScroll?.();
@@ -1135,11 +1143,30 @@ export class EditableDOMRuntime {
 
     if (writes.length === 0) return;
 
+    for (const [node, write] of writes) {
+      this.pendingDeferredCompositionWrites.set(node, write);
+    }
+
     this.domPhaseScheduler.schedule(
       'dom-write',
       'composition-deferred-dom-write',
       () => {
-        runAllRuntimeSteps(writes);
+        if (this.pendingDeferredCompositionWrites.size === 0) return;
+        const ready: Array<() => void> = [];
+
+        for (const [node, write] of this.pendingDeferredCompositionWrites) {
+          this.pendingDeferredCompositionWrites.delete(node);
+          if (
+            !this.compositionLease.queue(node, write, {
+              preserveExisting: true,
+            })
+          ) {
+            ready.push(write);
+          }
+        }
+        if (ready.length > 0) {
+          runAllRuntimeSteps(ready);
+        }
       },
       { key: 'composition-deferred-dom-write' }
     );
@@ -1163,7 +1190,10 @@ export class EditableDOMRuntime {
     return !!(
       this.state.isComposing &&
       anchors.some(
-        (anchor) => isDOMNode(anchor) && this.rootElement?.contains(anchor)
+        (anchor) =>
+          isDOMNode(anchor) &&
+          !!this.rootElement &&
+          containsShadowAware(this.rootElement, anchor)
       ) &&
       epoch?.phase !== 'committing'
     );
@@ -1181,6 +1211,8 @@ export class EditableDOMRuntime {
       (pendingCompositionEnd !== null &&
         pendingCompositionEnd.ownership !== 'settled') ||
       this.compositionLease.held ||
+      this.compositionLease.hasPendingWrites ||
+      this.pendingDeferredCompositionWrites.size > 0 ||
       !!this.androidInputManagerRef.current?.hasPendingAction()
     );
   }
@@ -2159,13 +2191,19 @@ export class EditableDOMRuntime {
     // A composition takes the view's caret before the input method writes,
     // because moving the caret after it writes reverts its text.
     const handleCompositionStart = (event: CompositionEvent) => {
-      const { kind } = classifyEditableTarget(node, event.target);
+      const { kind } = classifyEditableTarget(
+        node,
+        getEventTargetInRoot(node, event)
+      );
 
       this.pressFence.cancel();
       compositionTookViewCaret = takesViewCaret(kind);
     };
     const handleBeforeInput = (event: InputEvent) => {
-      const { kind } = classifyEditableTarget(node, event.target);
+      const { kind } = classifyEditableTarget(
+        node,
+        getEventTargetInRoot(node, event)
+      );
 
       if (kind === 'external-text') return;
       if (
@@ -2182,7 +2220,10 @@ export class EditableDOMRuntime {
       this.nativeInputHandlers.beforeInput?.(event);
     };
     const handleInput = (event: Event) => {
-      if (classifyEditableTarget(node, event.target).kind === 'external-text') {
+      if (
+        classifyEditableTarget(node, getEventTargetInRoot(node, event)).kind ===
+        'external-text'
+      ) {
         return;
       }
       if (
@@ -2255,7 +2296,8 @@ export class EditableDOMRuntime {
     const clearNodeSelectionDOMRangeOnKeyUp = (event: KeyboardEvent) => {
       if (
         !isElementFocused(node) ||
-        classifyEditableTarget(node, event.target).kind !== 'editor' ||
+        classifyEditableTarget(node, getEventTargetInRoot(node, event)).kind !==
+          'editor' ||
         !SelectionApi.isNode(readRuntimeSelection(this.editorValue))
       ) {
         return;
@@ -2402,6 +2444,7 @@ export class EditableDOMRuntime {
         this.cancelUserInputFrame();
         this.externalMouseGesture = false;
         this.cancelPressTask?.();
+        this.pendingDeferredCompositionWrites.clear();
         this.compositionLease.release({ flushDeferred: false });
       },
       () => this.renderContract.beforeRootTeardown(),

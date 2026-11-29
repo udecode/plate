@@ -338,11 +338,9 @@ const editor = useCreateEditor({
 | `dom`、`DOMEditorOptions`、`DOMPlugin`、`DOMPluginTypes` | 无 | Plate 会自动安装核心 DOM 插件；在来自 `platejs/react` 的 `createEditor` 或 `useCreateEditor` 中配置 `clipboardFormatKey`。 |
 | `cleanDOMClipboardContents` | `editor.api.dom.clipboard` 和插件的 `dataTransferFormats` | |
 | `Hotkeys` | 来自 `platejs` 的 `Hotkeys` | Plate 的集合成员不同。 |
-| `createCompiledHotkeyMatcher` | `isHotkey`，或插件的 `shortcuts` | |
 | `readDOMSelectionRange`、`writeDOMSelection`、`DOMSelectionPoints` | 无 | `EditorContent` 负责读写 DOM 选区。 |
-| `isEditor`、`isElement`、`isLeaf`、`isNode`、`isString`、`isText`、`isVoid`、`getElements`、`getNodeDataAttributeKeys`、`keyToDataAttribute` | 无 | 它们读取 Plite 的 DOM 数据属性。来自 `platejs` 的 `isEditor` 是另一个函数，用于检查编辑器对象。 |
-| `getSelection`、`getActiveElement`、`getDefaultView`、`isDOMNode`、`isDOMElement`、`isDOMText`、`isDOMSelection`、`hasShadowRoot`、`closestShadowAware`、`containsShadowAware`、`isAfter`、`isBefore`、`normalizeDOMPoint`、`CAN_USE_DOM`、`isGeckoDOMHost`、`TRIPLE_CLICK` | 无 | 使用 DOM API。 |
-| `DOMCoverageBoundary`、`DOMCoverageBoundaryAnchor`、`DOMCoverageBoundaryState`、`DOMCoverageCopyPolicy`、`DOMCoverageMaterializeRangeRole`、`DOMCoverageMaterializeReason`、`DOMCoveragePathRange`、`DOMCoverageReason`、`DOMCoverageRuntimeRange`、`DOMCoverageSelectionPolicy`、`applyStringDiff`、`mergeStringDiffs`、`normalizeStringDiff`、`normalizePoint`、`normalizeRange`、`targetRange`、`verifyDiffState`、`StringDiff`、`TextDiff` | 无 | `EditorContent` 负责 DOM 覆盖和 Android 输入差异。 |
+| `getSelection`、`getActiveElement`、`getDefaultView`、`isDOMNode`、`isDOMElement`、`isDOMText`、`isDOMSelection`、`hasShadowRoot`、`closestShadowAware`、`containsShadowAware`、`isAfter`、`isBefore`、`normalizeDOMPoint`、`CAN_USE_DOM` | 无 | 使用 DOM API。 |
+| `DOMCoverageBoundary`、`DOMCoverageBoundaryAnchor`、`DOMCoverageBoundaryState`、`DOMCoverageCopyPolicy`、`DOMCoverageMaterializeRangeRole`、`DOMCoverageMaterializeReason`、`DOMCoveragePathRange`、`DOMCoverageReason`、`DOMCoverageRuntimeRange`、`DOMCoverageSelectionPolicy` | 无 | `EditorContent` 负责 DOM 覆盖。 |
 
 ### 历史记录
 

@@ -15,6 +15,7 @@ import {
   PLITE_ONLY_DIAGNOSTICS,
   PLITE_TO_PLATE_MODULE_MAP,
   PLITE_TO_PLATE_SYMBOL_RENAMES,
+  REMOVED_PLITE_DOM_DIAGNOSTICS,
   REMOVED_PLITE_REACT_DIAGNOSTICS,
   SAFE_DOM_EDITOR_CLIPBOARD_METHODS,
   SAFE_DOM_EDITOR_METHODS,
@@ -1762,9 +1763,7 @@ const runPass3 = (
             ctx.filePath,
             spec,
             'manual',
-            importedName === 'isEditor' && mod === 'plitejs/dom'
-              ? 'dom-is-editor-collision'
-              : 'plite-only-export',
+            'plite-only-export',
             pliteOnlyMessage
           )
         );
@@ -1826,6 +1825,25 @@ const runPass3 = (
             'manual',
             'plite-only-export',
             `Kept "${importedName}" from "plitejs/annotations" for manual migration: plitejs/annotations was removed; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.`
+          )
+        );
+        keptPliteSpecs.push({ importKind, importedName, localName });
+        continue;
+      }
+
+      if (
+        mod === 'plitejs/dom' &&
+        Object.hasOwn(REMOVED_PLITE_DOM_DIAGNOSTICS, importedName)
+      ) {
+        ctx.diagnostics.push(
+          makeDiagnostic(
+            ctx.filePath,
+            spec,
+            'manual',
+            importedName === 'isEditor'
+              ? 'dom-is-editor-collision'
+              : 'removed-plite-export',
+            REMOVED_PLITE_DOM_DIAGNOSTICS[importedName]
           )
         );
         keptPliteSpecs.push({ importKind, importedName, localName });

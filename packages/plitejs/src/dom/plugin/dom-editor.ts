@@ -2112,7 +2112,12 @@ const DOMEditorImpl: DOMEditorInterface = {
     // https://github.com/ianstormtaylor/slate/issues/1819
     try {
       targetEl = (
-        isDOMElement(target) ? target : target.parentElement
+        isDOMElement(target)
+          ? target
+          : (target.parentElement ??
+            (target.parentNode?.nodeType === 11 && 'host' in target.parentNode
+              ? (target.parentNode as ShadowRoot).host
+              : null))
       ) as HTMLElement;
     } catch (error) {
       if (

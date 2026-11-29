@@ -405,5 +405,7 @@ export {
   type EditorSelectorSubscribeOptions,
   type EditorViewStateBucket,
   type NormalizedSelectorDependencies,
+  createCompiledHotkeyMatcher,
+  isGeckoDOMHost,
   withPliteReactPreservedSelection,
 } from 'plitejs/internal';

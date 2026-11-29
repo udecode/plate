@@ -555,7 +555,11 @@ export const closestShadowAware = (
 
     if (current.parentElement) {
       current = current.parentElement;
-    } else if (current.parentNode && 'host' in current.parentNode) {
+    } else if (
+      current.parentNode &&
+      current.parentNode.nodeType === 11 &&
+      'host' in current.parentNode
+    ) {
       current = (current.parentNode as ShadowRoot).host;
     } else {
       return null;
@@ -589,7 +593,7 @@ export const containsShadowAware = (
     }
 
     if (current.parentNode) {
-      if ('host' in current.parentNode) {
+      if (current.parentNode.nodeType === 11 && 'host' in current.parentNode) {
         current = (current.parentNode as ShadowRoot).host;
       } else {
         current = current.parentNode;

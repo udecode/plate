@@ -32,6 +32,7 @@ import {
 import {
   getExternalTextHostOwner,
   isInteractiveEditableTarget,
+  resolveEditableEventTarget,
 } from './interaction-owner';
 import { setEditorComposing } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
@@ -247,11 +248,12 @@ export const classifyKeyboardIntent = ({
     return 'composition';
   }
 
-  const internalTarget = isInteractiveEditableTarget(editor, event.target);
+  const { root, target } = resolveEditableEventTarget(event);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
 
   if (
     (Hotkeys.isUndo(nativeEvent) || Hotkeys.isRedo(nativeEvent)) &&
-    !(internalTarget && isNativeTextControlTarget(event.target))
+    !(internalTarget && isNativeTextControlTarget(target))
   ) {
     return 'history';
   }
@@ -345,19 +347,31 @@ export const classifyKeyboardIntent = ({
 export const classifyBeforeInputIntent = ({
   editor,
   event,
-  internalTarget = isInteractiveEditableTarget(editor, event.target),
+  internalTarget,
+  root: explicitRoot,
+  target: explicitTarget,
 }: {
   editor: ReactRuntimeEditor;
   event: InputEvent;
   internalTarget?: boolean;
+  root?: Element | null;
+  target?: EventTarget | null;
 }): InputIntent | null => {
-  if (internalTarget && isNativeTextControlTarget(event.target)) {
+  const resolved =
+    explicitTarget !== undefined
+      ? { root: explicitRoot ?? null, target: explicitTarget }
+      : resolveEditableEventTarget(event, explicitRoot);
+  const resolvedInternalTarget =
+    internalTarget ??
+    isInteractiveEditableTarget(editor, resolved.target, resolved.root);
+
+  if (resolvedInternalTarget && isNativeTextControlTarget(resolved.target)) {
     return 'internal-control';
   }
 
   const intent = DOMRootRuntime.classifyBeforeInputIntent({
     inputType: event.inputType,
-    internalTarget,
+    internalTarget: resolvedInternalTarget,
   });
 
   return intent === 'format' ? null : intent;
@@ -370,7 +384,9 @@ export const classifyClipboardIntent = ({
   editor: ReactRuntimeEditor;
   event: ReactClipboardEvent<HTMLDivElement> | ReactDragEvent<HTMLDivElement>;
 }): InputIntent => {
-  if (isInteractiveEditableTarget(editor, event.target)) {
+  const { root, target } = resolveEditableEventTarget(event);
+
+  if (isInteractiveEditableTarget(editor, target, root)) {
     return 'internal-control';
   }
 
@@ -384,7 +400,9 @@ export const classifyCompositionIntent = ({
   editor: ReactRuntimeEditor;
   event: ReactCompositionEvent<HTMLDivElement>;
 }): InputIntent => {
-  if (isInteractiveEditableTarget(editor, event.target)) {
+  const { root, target } = resolveEditableEventTarget(event);
+
+  if (isInteractiveEditableTarget(editor, target, root)) {
     return 'internal-control';
   }
 

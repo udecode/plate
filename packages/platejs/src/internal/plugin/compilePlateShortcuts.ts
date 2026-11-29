@@ -1,8 +1,8 @@
 import {
-  createCompiledHotkeyMatcher,
   type HotkeySpec,
   usesAppleDOMHotkeys,
 } from '../../dom/plite-dom.internal';
+import { createCompiledHotkeyMatcher } from '../../facade';
 import type { EditorShortcut } from '../../lib';
 
 export type CompiledPlateShortcut = Readonly<{

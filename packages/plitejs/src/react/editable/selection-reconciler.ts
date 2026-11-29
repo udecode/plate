@@ -16,7 +16,6 @@ import {
   isDOMElement,
   isDOMNode,
   isDOMText,
-  TRIPLE_CLICK,
 } from '../../dom';
 import {
   type DOMPhaseScheduler,
@@ -30,6 +29,7 @@ import {
   IS_FOCUSED,
   IS_NODE_MAP_DIRTY,
   NODE_TO_ELEMENT,
+  TRIPLE_CLICK,
 } from '../../dom/internal';
 import {
   isSelectableDOMSelection,
@@ -40,6 +40,7 @@ import {
   canWriteDOMSelection,
   clearEditableDOMSelection,
   focusedElementOnPage,
+  getEventTargetInRoot,
   isElementFocused,
   isFocusInsideElement,
   isInactivePageFocus,
@@ -332,7 +333,17 @@ export const applyEditableClick = ({
   onClick?: EditableMouseHandler;
   readOnly: boolean;
 }) => {
-  if (isInteractiveEditableTarget(editor, event.target)) {
+  const clickTarget = isDOMElement(event.currentTarget)
+    ? getEventTargetInRoot(event.currentTarget, event.nativeEvent)
+    : event.target;
+
+  if (
+    isInteractiveEditableTarget(
+      editor,
+      clickTarget,
+      isDOMElement(event.currentTarget) ? event.currentTarget : null
+    )
+  ) {
     setEditableModelSelectionPreference({
       inputController,
       preferModelSelection: true,
@@ -505,7 +516,17 @@ export const applyEditableMouseDown = ({
     inputController.state.activeIntent = null;
   }
 
-  if (isInteractiveEditableTarget(editor, event.target)) {
+  const clickTarget = isDOMElement(event.currentTarget)
+    ? getEventTargetInRoot(event.currentTarget, event.nativeEvent)
+    : event.target;
+
+  if (
+    isInteractiveEditableTarget(
+      editor,
+      clickTarget,
+      isDOMElement(event.currentTarget) ? event.currentTarget : null
+    )
+  ) {
     setEditableModelSelectionPreference({
       inputController,
       preferModelSelection: true,
@@ -1281,7 +1302,8 @@ export const useEditableSelectionReconciler = ({
       !editorElementForActiveTarget ||
       isInteractiveEditableTarget(
         editor,
-        focusedElementOnPage(editorElementForActiveTarget)
+        focusedElementOnPage(editorElementForActiveTarget),
+        editorElementForActiveTarget
       )
     ) {
       return undefined;

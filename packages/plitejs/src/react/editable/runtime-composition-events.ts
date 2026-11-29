@@ -144,6 +144,7 @@ export const useRuntimeCompositionEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
+      if (decision.internalTarget) return;
       runtime.runOwnedDOMMutation('composition', () => {
         applyEditableCompositionEnd({
           editor,
@@ -190,6 +191,7 @@ export const useRuntimeCompositionEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
+      if (decision.internalTarget) return;
       runtime.runOwnedDOMMutation('composition', () => {
         applyEditableCompositionStart({
           editor,
@@ -230,6 +232,7 @@ export const useRuntimeCompositionEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
+      if (decision.internalTarget) return;
       runtime.runOwnedDOMMutation('composition', () => {
         applyEditableCompositionUpdate({
           editor,

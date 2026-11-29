@@ -1,6 +1,5 @@
 import isEqual from 'lodash/isEqual.js';
 
-import { isGeckoDOMHost } from '../../../dom/plite-dom.internal';
 import {
   type Element,
   type EditorStateView,
@@ -9,6 +8,7 @@ import {
   type Text,
   editorCommands,
   ElementApi,
+  isGeckoDOMHost,
   NodeApi,
   PathApi,
   TextApi,

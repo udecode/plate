@@ -184,30 +184,16 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'DOMSelectionPoints is a low-level Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#Hotkeys':
     'Use isHotkey from platejs/dom or plugin shortcuts instead of Hotkeys.',
-  'plitejs/dom#StringDiff':
-    'StringDiff is a Plite low-level DOM text-diff helper not re-exported by platejs/dom.',
-  'plitejs/dom#TRIPLE_CLICK':
-    'TRIPLE_CLICK is a Plite DOM constant not re-exported by platejs/dom.',
-  'plitejs/dom#TextDiff':
-    'TextDiff is a Plite low-level DOM text-diff helper not re-exported by platejs/dom.',
-  'plitejs/dom#applyStringDiff':
-    'applyStringDiff is a Plite DOM internal helper not re-exported by platejs/dom.',
   'plitejs/dom#cleanDOMClipboardContents':
     'cleanDOMClipboardContents is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#closestShadowAware':
     'closestShadowAware is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#containsShadowAware':
     'containsShadowAware is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#createCompiledHotkeyMatcher':
-    'Use isHotkey from platejs/dom or plugin shortcuts instead of createCompiledHotkeyMatcher.',
   'plitejs/dom#getActiveElement':
     'getActiveElement is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#getDefaultView':
     'getDefaultView is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#getElements':
-    'getElements is a Plite DOM marker helper not re-exported by platejs/dom.',
-  'plitejs/dom#getNodeDataAttributeKeys':
-    'getNodeDataAttributeKeys is a Plite DOM marker helper not re-exported by platejs/dom.',
   'plitejs/dom#getSelection':
     'getSelection is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#hasShadowRoot':
@@ -224,44 +210,14 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'isDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#isDOMText':
     'isDOMText is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#isEditor':
-    'Do not replace plitejs/dom isEditor with core isEditor from platejs: plitejs/dom isEditor checks a DOM node marker, not an editor instance.',
-  'plitejs/dom#isElement':
-    'isElement from plitejs/dom checks a DOM marker attribute (not ElementApi.isElement); keep plitejs/dom or check data-editor-node directly.',
-  'plitejs/dom#isGeckoDOMHost':
-    'isGeckoDOMHost is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#isLeaf':
-    'isLeaf from plitejs/dom checks a DOM marker attribute; not re-exported by platejs/dom.',
-  'plitejs/dom#isNode':
-    'isNode from plitejs/dom checks a DOM marker attribute (not NodeApi.isNode); not re-exported by platejs/dom.',
-  'plitejs/dom#isString':
-    'isString from plitejs/dom checks a DOM marker attribute; not re-exported by platejs/dom.',
-  'plitejs/dom#isText':
-    'isText from plitejs/dom checks a DOM marker attribute (not TextApi.isText); not re-exported by platejs/dom.',
-  'plitejs/dom#isVoid':
-    'isVoid from plitejs/dom checks a DOM marker attribute; not re-exported by platejs/dom.',
-  'plitejs/dom#keyToDataAttribute':
-    'keyToDataAttribute is a Plite DOM marker helper not re-exported by platejs/dom.',
-  'plitejs/dom#mergeStringDiffs':
-    'mergeStringDiffs is a Plite DOM text-diff helper not re-exported by platejs/dom.',
   'plitejs/dom#normalizeDOMPoint':
     'normalizeDOMPoint is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#normalizePoint':
-    'normalizePoint is a Plite DOM text-diff helper not re-exported by platejs/dom.',
-  'plitejs/dom#normalizeRange':
-    'normalizeRange is a Plite DOM text-diff helper not re-exported by platejs/dom.',
-  'plitejs/dom#normalizeStringDiff':
-    'normalizeStringDiff is a Plite DOM text-diff helper not re-exported by platejs/dom.',
   'plitejs/pagination/react#PaginationSurface':
     'Install PaginationPlugin from platejs/pagination/react (or customize via PaginationContent in slots.wrapContent) on standard <EditorContent /> instead of wrapping with Plite PaginationSurface.',
   'plitejs/pagination/react#PaginationSurfaceProps':
     'Use PaginationContentProps or PaginationPlugin.configure(...) from platejs/pagination/react instead of Plite PaginationSurfaceProps.',
   'plitejs/dom#readDOMSelectionRange':
     'readDOMSelectionRange is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#targetRange':
-    'targetRange is a Plite DOM text-diff helper not re-exported by platejs/dom.',
-  'plitejs/dom#verifyDiffState':
-    'verifyDiffState is a Plite DOM text-diff helper not re-exported by platejs/dom.',
   'plitejs/dom#writeDOMSelection':
     'writeDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/history#HistoryPlugin':
@@ -364,11 +320,62 @@ export const REMOVED_PLITE_REACT_DIAGNOSTICS: Readonly<Record<string, string>> =
       'useTextSelector was removed from plitejs/react; migrate to useEditorSelector with { nodeKey } in platejs/react.',
   };
 
+/**
+ * Removed `plitejs/dom` internal helper exports that no longer exist on public `plitejs/dom` or `platejs/dom`.
+ */
+export const REMOVED_PLITE_DOM_DIAGNOSTICS: Readonly<Record<string, string>> = {
+  StringDiff:
+    'StringDiff was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  TRIPLE_CLICK:
+    'TRIPLE_CLICK was removed from public plitejs/dom; check event.detail === 3 directly.',
+  TextDiff:
+    'TextDiff was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  applyStringDiff:
+    'applyStringDiff was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  createCompiledHotkeyMatcher:
+    'createCompiledHotkeyMatcher was removed from public plitejs/dom; use isHotkey from platejs/dom or plugin shortcuts.',
+  getElements:
+    'getElements was removed from public plitejs/dom; query DOM elements directly.',
+  getNodeDataAttributeKeys:
+    'getNodeDataAttributeKeys was removed from public plitejs/dom; read Plite DOM attributes directly if needed.',
+  isEditor:
+    'Do not replace plitejs/dom isEditor with core isEditor from platejs: plitejs/dom isEditor was a removed DOM node marker check, not an editor instance check.',
+  isElement:
+    'isElement was removed from public plitejs/dom (it checked a DOM marker attribute, not ElementApi.isElement); check data-editor-node directly or use ElementApi.isElement for model nodes.',
+  isGeckoDOMHost:
+    'isGeckoDOMHost was removed from public plitejs/dom; rely on browser behavior or inspect navigator.userAgent directly.',
+  isLeaf:
+    'isLeaf was removed from public plitejs/dom; check data-editor-leaf directly if needed.',
+  isNode:
+    'isNode was removed from public plitejs/dom (it checked Plite DOM marker attributes, not NodeApi.isNode); check data-editor-node, data-editor-leaf, data-editor-string, or data-editor-void directly, or use NodeApi.isNode for model nodes.',
+  isString:
+    'isString was removed from public plitejs/dom; check data-editor-string directly if needed.',
+  isText:
+    'isText was removed from public plitejs/dom (it checked a DOM marker attribute, not TextApi.isText); check data-editor-node="text" directly or use TextApi.isText for model nodes.',
+  isVoid:
+    'isVoid was removed from public plitejs/dom; check data-editor-void directly if needed.',
+  keyToDataAttribute:
+    'keyToDataAttribute was removed from public plitejs/dom; format data-* attributes directly.',
+  mergeStringDiffs:
+    'mergeStringDiffs was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  normalizePoint:
+    'normalizePoint was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  normalizeRange:
+    'normalizeRange was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  normalizeStringDiff:
+    'normalizeStringDiff was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  targetRange:
+    'targetRange was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  verifyDiffState:
+    'verifyDiffState was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+};
+
 export const PLITE_TO_PLATE_CLASSIFICATION = Object.freeze({
   astRewrittenSymbols: AST_REWRITTEN_SYMBOLS,
   legacyShellExports: LEGACY_PLITE_SHELL_EXPORTS,
   moduleMap: PLITE_TO_PLATE_MODULE_MAP,
   pliteOnlyDiagnostics: PLITE_ONLY_DIAGNOSTICS,
+  removedDomDiagnostics: REMOVED_PLITE_DOM_DIAGNOSTICS,
   removedReactDiagnostics: REMOVED_PLITE_REACT_DIAGNOSTICS,
   safeDomClipboardMethods: SAFE_DOM_EDITOR_CLIPBOARD_METHODS,
   safeDomEditorMethods: SAFE_DOM_EDITOR_METHODS,

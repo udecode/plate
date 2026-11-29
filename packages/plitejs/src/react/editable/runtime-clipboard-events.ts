@@ -111,6 +111,15 @@ export const useRuntimeClipboardEvents = ({
           inputController,
         });
         recordEditableInputIntent(inputController, decision.intent);
+        if (decision.internalTarget) {
+          trace.recordKernelEventTrace({
+            family: 'paste',
+            intent: decision.intent,
+            ownership: decision.ownership,
+            target: event.target,
+          });
+          return;
+        }
         trace.beginKernelEventFrame({
           family: 'paste',
           intent: decision.intent,
@@ -169,6 +178,7 @@ export const useRuntimeClipboardEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
+      if (decision.internalTarget) return;
       applyEditableCopy({
         editor,
         event,
@@ -187,6 +197,15 @@ export const useRuntimeClipboardEvents = ({
         inputController,
       });
       recordEditableInputIntent(inputController, decision.intent);
+      if (decision.internalTarget) {
+        trace.recordKernelEventTrace({
+          family: 'cut',
+          intent: decision.intent,
+          ownership: decision.ownership,
+          target: event.target,
+        });
+        return;
+      }
       trace.beginKernelEventFrame({
         family: 'cut',
         intent: decision.intent,

@@ -87,9 +87,9 @@ import {
   endEditableSelectionUpdate,
 } from './input-state';
 import {
-  findNestedEditable,
-  isInteractiveEditableTarget,
+  classifyEditorEditableTarget,
   type NestedEditable,
+  resolveEditableEventTarget,
 } from './interaction-owner';
 import {
   applyEditableCommand,
@@ -485,12 +485,16 @@ export const applyEditableKeyDown = ({
     return true;
   };
 
-  const editorElement = ReactEditor.editable(editor);
-  const nested = editorElement
-    ? findNestedEditable(editorElement, event.target)
-    : null;
+  const { root, target } = resolveEditableEventTarget(event);
+  const classified = classifyEditorEditableTarget(editor, target, root);
+  const nested = classified.kind === 'nested-editor' ? classified.nested : null;
 
-  if (isInteractiveEditableTarget(editor, event.target)) {
+  if (
+    classified.kind === 'external-text' ||
+    classified.kind === 'nested-editor' ||
+    classified.kind === 'control' ||
+    classified.kind === 'chrome-ignore'
+  ) {
     const { nativeEvent } = event;
 
     if (isImeKeyDown(nativeEvent)) {

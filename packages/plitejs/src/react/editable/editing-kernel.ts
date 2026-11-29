@@ -49,7 +49,10 @@ import {
   type SelectionChangeOrigin,
   type SelectionSource,
 } from './input-state';
-import { isInteractiveEditableTarget } from './interaction-owner';
+import {
+  isInteractiveEditableTarget,
+  resolveEditableEventTarget,
+} from './interaction-owner';
 import type { EditableRepairRequest } from './mutation-controller';
 import { type AnyEditor, toInternalRoot } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
@@ -1028,6 +1031,7 @@ export const prepareEditableKeyDownKernel = ({
   viewportRuntime: unknown;
 }): EditableKeyDownKernelDecision => {
   const selectionBefore = readRuntimeSelection(editor);
+  const { root, target } = resolveEditableEventTarget(event);
   const intent = classifyKeyboardIntent({
     editor,
     event,
@@ -1035,7 +1039,7 @@ export const prepareEditableKeyDownKernel = ({
     selection: selectionBefore,
     viewportRuntime,
   });
-  const internalTarget = isInteractiveEditableTarget(editor, event.target);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
   const plainVerticalDocumentBoundary = isPlainVerticalDocumentBoundary({
     editor,
     event: event.nativeEvent,
@@ -1057,7 +1061,7 @@ export const prepareEditableKeyDownKernel = ({
           });
   const targetOwner: EditableEventTargetOwner = internalTarget
     ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, event.target)
+    : ReactEditor.hasEditableTarget(editor, target)
       ? 'editor'
       : 'unknown';
   const collapsesAtParkedCaret =
@@ -1095,21 +1099,26 @@ export const prepareEditableBeforeInputKernel = ({
   editor,
   event,
   inputController,
+  root: explicitRoot,
 }: {
   editor: ReactRuntimeEditor;
   event: InputEvent;
   inputController: EditableInputController;
+  root?: Element | null;
 }): EditableBeforeInputKernelDecision => {
-  const internalTarget = isInteractiveEditableTarget(editor, event.target);
+  const { root, target } = resolveEditableEventTarget(event, explicitRoot);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
   const intent = classifyBeforeInputIntent({
     editor,
     event,
     internalTarget,
+    root,
+    target,
   });
   const selectionBefore = readRuntimeSelection(editor);
   const targetOwner: EditableEventTargetOwner = internalTarget
     ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, event.target)
+    : ReactEditor.hasEditableTarget(editor, target)
       ? 'editor'
       : 'unknown';
 
@@ -1144,10 +1153,11 @@ export const prepareEditableClipboardKernel = ({
     editor,
     event,
   });
-  const internalTarget = isInteractiveEditableTarget(editor, event.target);
+  const { root, target } = resolveEditableEventTarget(event);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
   const targetOwner: EditableEventTargetOwner = internalTarget
     ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, event.target)
+    : ReactEditor.hasEditableTarget(editor, target)
       ? 'editor'
       : 'unknown';
 
@@ -1173,10 +1183,11 @@ export const prepareEditableCompositionKernel = ({
     editor,
     event,
   });
-  const internalTarget = isInteractiveEditableTarget(editor, event.target);
+  const { root, target } = resolveEditableEventTarget(event);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
   const targetOwner: EditableEventTargetOwner = internalTarget
     ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, event.target)
+    : ReactEditor.hasEditableTarget(editor, target)
       ? 'editor'
       : 'unknown';
 
@@ -1198,12 +1209,13 @@ export const prepareEditableFocusMouseKernel = ({
   event: ReactFocusEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>;
   inputController: EditableInputController;
 }): EditableFocusMouseKernelDecision => {
-  const internalTarget = isInteractiveEditableTarget(editor, event.target);
+  const { root, target } = resolveEditableEventTarget(event);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
   const targetOwner: EditableEventTargetOwner = internalTarget
     ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, event.target)
+    : ReactEditor.hasEditableTarget(editor, target)
       ? 'editor'
-      : ReactEditor.hasTarget(editor, event.target)
+      : ReactEditor.hasTarget(editor, target)
         ? 'app-owned'
         : 'unknown';
 
@@ -1224,13 +1236,14 @@ export const prepareEditableInputKernel = ({
   event: React.FormEvent<HTMLDivElement>;
   inputController: EditableInputController;
 }): EditableInputKernelDecision => {
-  const internalTarget = isInteractiveEditableTarget(editor, event.target);
+  const { root, target } = resolveEditableEventTarget(event);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
   const intent = internalTarget
     ? 'internal-control'
     : inputController.state.activeIntent;
   const targetOwner: EditableEventTargetOwner = internalTarget
     ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, event.target)
+    : ReactEditor.hasEditableTarget(editor, target)
       ? 'editor'
       : 'unknown';
 

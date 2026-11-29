@@ -10,7 +10,10 @@ import {
 } from '../../core/root-target';
 import { getSelection, isDOMElement, isDOMNode } from '../../dom';
 import { findDOMRootRuntime } from '../../dom/internal';
-import { readEditableDOMSelectionPoints } from '../../dom/plugin/dom-root-runtime';
+import {
+  getEventTargetInRoot,
+  readEditableDOMSelectionPoints,
+} from '../../dom/plugin/dom-root-runtime';
 import {
   closestShadowAware,
   containsShadowAware,
@@ -71,7 +74,10 @@ export const getExternalTextHostOwner = (target: EventTarget | null) => {
       }
     }
     node =
-      node.parentNode ?? ('host' in node ? (node as ShadowRoot).host : null);
+      node.parentNode ??
+      (node.nodeType === 11 && 'host' in node
+        ? (node as ShadowRoot).host
+        : null);
   }
   return null;
 };
@@ -88,6 +94,9 @@ export type NestedEditable =
 const INTERACTIVE_CONTROL_SELECTOR =
   'input, textarea, select, button, [role="button"]';
 
+const FOREIGN_CONTENTEDITABLE_SELECTOR =
+  '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
+
 const nodeToElement = (target: EventTarget | null): Element | null => {
   if (!target || !('nodeType' in target)) return null;
   const node = target as Node;
@@ -97,7 +106,9 @@ const nodeToElement = (target: EventTarget | null): Element | null => {
 
   const parent = node.parentNode;
 
-  return parent && 'host' in parent ? (parent as ShadowRoot).host : null;
+  return parent && parent.nodeType === 11 && 'host' in parent
+    ? (parent as ShadowRoot).host
+    : null;
 };
 
 export const findNestedEditable = (
@@ -165,7 +176,7 @@ export type EditableTarget =
       owner: ExternalHostOwner;
     }>
   | Readonly<{ kind: 'nested-editor'; nested: NestedEditable }>
-  | Readonly<{ element: HTMLElement; kind: 'control' }>
+  | Readonly<{ element: Element; kind: 'control' }>
   | Readonly<{ element: HTMLElement; kind: 'chrome-ignore' }>
   | Readonly<{ element: HTMLElement; kind: 'chrome' }>
   | Readonly<{ element: Element; kind: 'editor' }>;
@@ -207,14 +218,44 @@ export const classifyEditableTarget = (
     return { kind: 'outside' };
   }
 
+  const withinElement = (owner: Element | null | undefined): owner is Element =>
+    isDOMElement(owner) && owner !== root && containsShadowAware(root, owner);
+
   const within = (owner: Element | null | undefined): owner is HTMLElement =>
     isDOMHTMLElement(owner) &&
     owner !== root &&
     containsShadowAware(root, owner);
 
-  const control = closestShadowAware(element, INTERACTIVE_CONTROL_SELECTOR);
-  if (within(control)) {
+  let control = closestShadowAware(element, INTERACTIVE_CONTROL_SELECTOR);
+  while (
+    control &&
+    !isDOMHTMLElement(control) &&
+    !control.matches('[role="button"]')
+  ) {
+    control = closestShadowAware(
+      control.parentElement ??
+        (control.parentNode?.nodeType === 11 && 'host' in control.parentNode
+          ? (control.parentNode as ShadowRoot).host
+          : null),
+      INTERACTIVE_CONTROL_SELECTOR
+    );
+  }
+  if (withinElement(control)) {
     return { element: control, kind: 'control' };
+  }
+
+  const foreignEditable = closestShadowAware(
+    element,
+    FOREIGN_CONTENTEDITABLE_SELECTOR
+  );
+  if (withinElement(foreignEditable)) {
+    const enclosingChrome = closestShadowAware(
+      foreignEditable,
+      '[contenteditable="false" i]'
+    );
+    if (within(enclosingChrome)) {
+      return { element: foreignEditable, kind: 'control' };
+    }
   }
 
   const chromeIgnore = closestShadowAware(
@@ -225,7 +266,7 @@ export const classifyEditableTarget = (
     return { element: chromeIgnore, kind: 'chrome-ignore' };
   }
 
-  const chrome = closestShadowAware(element, '[contenteditable="false"]');
+  const chrome = closestShadowAware(element, '[contenteditable="false" i]');
   if (within(chrome)) {
     return { element: chrome, kind: 'chrome' };
   }
@@ -233,16 +274,37 @@ export const classifyEditableTarget = (
   return { element, kind: 'editor' };
 };
 
-const matchesRuntimeEditor = (
+export const resolveEditableEventTarget = (
+  event: Readonly<{
+    composedPath?: () => EventTarget[];
+    currentTarget?: EventTarget | null;
+    nativeEvent?: Event;
+    target: EventTarget | null;
+  }>,
+  explicitRoot?: Element | null
+): { root: Element | null; target: EventTarget | null } => {
+  const root =
+    explicitRoot ??
+    (isDOMElement(event.currentTarget) ? event.currentTarget : null);
+  const nativeEvent =
+    event.nativeEvent ??
+    (typeof event.composedPath === 'function' ? (event as Event) : undefined);
+  const target =
+    root && nativeEvent
+      ? getEventTargetInRoot(root, nativeEvent)
+      : event.target;
+
+  return { root, target };
+};
+
+const matchesStrictRuntimeEditor = (
   runtimeEditor: unknown,
   editor: ReactRuntimeEditor
 ) => {
   if (runtimeEditor === editor) return true;
   if (!runtimeEditor) return false;
   const candidate = runtimeEditor as ReactRuntimeEditor;
-  if (editor.api !== undefined && candidate.api === editor.api) return true;
-  const owner = getEditorRuntimeOwner(editor);
-  return editor === owner && getEditorRuntimeOwner(candidate) === owner;
+  return editor.api !== undefined && candidate.api === editor.api;
 };
 
 const findEditorRootForTarget = (
@@ -250,17 +312,28 @@ const findEditorRootForTarget = (
   target: EventTarget | null
 ): HTMLElement | null => {
   let cursor = nodeToElement(target);
+  let ownerMatch: HTMLElement | null = null;
+  const owner = getEditorRuntimeOwner(editor);
 
   while (cursor) {
     const runtime = findDOMRootRuntime(cursor);
     const root = runtime?.rootRef.current ?? null;
 
     if (!root) {
-      return null;
+      break;
     }
 
-    if (matchesRuntimeEditor(runtime?.editor, editor)) {
+    if (matchesStrictRuntimeEditor(runtime?.editor, editor)) {
       return root;
+    }
+
+    if (
+      !ownerMatch &&
+      editor === owner &&
+      runtime?.editor &&
+      getEditorRuntimeOwner(runtime.editor as ReactRuntimeEditor) === owner
+    ) {
+      ownerMatch = root;
     }
 
     const parent = root.parentElement;
@@ -268,40 +341,34 @@ const findEditorRootForTarget = (
       cursor = parent;
     } else {
       const rootNode = root.getRootNode();
-      cursor = 'host' in rootNode ? (rootNode.host as Element) : null;
+      cursor =
+        rootNode.nodeType === 11 && 'host' in rootNode
+          ? (rootNode.host as Element)
+          : null;
     }
   }
 
-  return null;
+  return ownerMatch;
 };
 
 export const classifyEditorEditableTarget = (
   editor: ReactRuntimeEditor,
-  target: EventTarget | null
+  target: EventTarget | null,
+  root?: Element | null
 ): EditableTarget => {
-  const external = getExternalTextHostOwner(target);
+  const resolvedRoot = root ?? findEditorRootForTarget(editor, target);
 
-  if (
-    external &&
-    matchesRuntimeEditor(findDOMRootRuntime(external.host)?.editor, editor)
-  ) {
-    return {
-      host: external.host,
-      kind: 'external-text',
-      owner: external.owner,
-    };
-  }
-
-  const root = findEditorRootForTarget(editor, target);
-
-  return root ? classifyEditableTarget(root, target) : { kind: 'outside' };
+  return resolvedRoot
+    ? classifyEditableTarget(resolvedRoot, target)
+    : { kind: 'outside' };
 };
 
 export const isInteractiveEditableTarget = (
   editor: ReactRuntimeEditor,
-  target: EventTarget | null
+  target: EventTarget | null,
+  root?: Element | null
 ) => {
-  const { kind } = classifyEditorEditableTarget(editor, target);
+  const { kind } = classifyEditorEditableTarget(editor, target, root);
 
   return (
     kind === 'external-text' ||
@@ -454,12 +521,14 @@ export const createViewHandlerBinder = (context: EditableHandlerContext) => {
         let viewHandler = bound.get(handler);
 
         if (!viewHandler) {
-          viewHandler = (event, handlerContext) =>
-            isDOMElement(event.currentTarget) &&
-            classifyEditableTarget(event.currentTarget, event.target).kind ===
-              'nested-editor'
+          viewHandler = (event, handlerContext) => {
+            const { root, target } = resolveEditableEventTarget(event);
+
+            return root &&
+              classifyEditableTarget(root, target).kind === 'nested-editor'
               ? undefined
               : handler(event, handlerContext ?? context);
+          };
           bound.set(handler, viewHandler);
         }
         return [name, viewHandler];
@@ -468,8 +537,10 @@ export const createViewHandlerBinder = (context: EditableHandlerContext) => {
 };
 
 type GuardedEvent = Readonly<{
+  composedPath?: () => EventTarget[];
   currentTarget: HTMLElement;
   defaultPrevented: boolean;
+  nativeEvent?: Event;
   relatedTarget?: EventTarget | null;
   target: EventTarget | null;
 }>;
@@ -477,15 +548,14 @@ type GuardedEvent = Readonly<{
 const routeExternalEvent = (
   event: GuardedEvent
 ): ExternalHostOwner | 'drop' | 'outer' => {
+  const { target } = resolveEditableEventTarget(event);
+
   // React bubbles a portal's events through its React parents, so a
   // popover an element renders reaches here from outside the editor.
-  if (
-    isDOMNode(event.target) &&
-    !containsShadowAware(event.currentTarget, event.target)
-  ) {
+  if (isDOMNode(target) && !containsShadowAware(event.currentTarget, target)) {
     return 'drop';
   }
-  const external = getExternalTextHostOwner(event.target);
+  const external = getExternalTextHostOwner(target);
   if (!external || !containsShadowAware(event.currentTarget, external.host)) {
     return 'outer';
   }

@@ -24,6 +24,7 @@ import {
   setEditorDOMRootElement,
   supportsDOMBeforeInput,
 } from '../../dom/internal';
+import { getEventTargetInRoot } from '../../dom/plugin/dom-root-runtime';
 import { containsShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
 import { clearDragSession } from '../../dom/utils/drag-session';
 import { publishDropIndicator } from '../../dom/utils/drop-indicator';
@@ -1322,7 +1323,11 @@ export const useEditableDOMInputHandler = ({
       profilePliteReactDuration('dom-input-total', () => {
         const nativeInput = event as InputEvent;
 
-        if (isInteractiveEditableTarget(editor, event.target)) {
+        const eventTarget = rootRef.current
+          ? getEventTargetInRoot(rootRef.current, event)
+          : event.target;
+
+        if (isInteractiveEditableTarget(editor, eventTarget, rootRef.current)) {
           return;
         }
 
@@ -1577,7 +1582,11 @@ export const useEditableReactBeforeInputHandler = ({
 }) =>
   useCallback(
     (event: React.InputEvent<HTMLDivElement>) => {
-      if (isInteractiveEditableTarget(editor, event.target)) {
+      const target =
+        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+        event.target;
+
+      if (isInteractiveEditableTarget(editor, target, event.currentTarget)) {
         event.stopPropagation();
         return;
       }

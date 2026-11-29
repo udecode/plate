@@ -8,6 +8,7 @@ import {
   findDOMRootRuntime,
 } from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
+import { getEventTargetInRoot } from '../../dom/plugin/dom-root-runtime';
 import { isPasteWithoutFormatting } from '../../dom/utils/hotkeys';
 import type { EditableKeyDownHandler } from '../components/editable';
 import { useOptionalPliteRuntimeContext } from '../hooks/use-plite-runtime';
@@ -311,13 +312,17 @@ export const useRuntimeKeyboardEvents = ({
   const viewLines = useContext(ViewLinesContext);
   const recordKeyboardUserGesture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      const target =
+        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+        event.target;
+
       if (
         event.nativeEvent.isComposing ||
         event.key === 'Process' ||
         event.key === 'Escape' ||
         MODIFIER_ONLY_KEYS.has(event.key) ||
         inputController.state.isComposing ||
-        isInteractiveEditableTarget(editor, event.target)
+        isInteractiveEditableTarget(editor, target, event.currentTarget)
       ) {
         return;
       }
@@ -328,7 +333,10 @@ export const useRuntimeKeyboardEvents = ({
 
   const runKeyDownEvent = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      const nested = findNestedEditable(event.currentTarget, event.target);
+      const target =
+        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+        event.target;
+      const nested = findNestedEditable(event.currentTarget, target);
 
       if (nested) {
         if (nested.kind === 'foreign') {
@@ -458,7 +466,7 @@ export const useRuntimeKeyboardEvents = ({
         !modelOwnsContentRootVerticalMove &&
         !modelOwnsPlainVerticalDocumentBoundary &&
         isVerticalArrowKey &&
-        !isInteractiveEditableTarget(editor, event.target) &&
+        !isInteractiveEditableTarget(editor, target, event.currentTarget) &&
         (nativeMountedVerticalShift ||
           isNativeVerticalKeyFastPathFullyMounted({
             viewportRuntime,
@@ -643,7 +651,10 @@ export const useRuntimeKeyboardEvents = ({
 
   const handleKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      const nested = findNestedEditable(event.currentTarget, event.target);
+      const target =
+        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+        event.target;
+      const nested = findNestedEditable(event.currentTarget, target);
 
       if (!nested) {
         recordKeyboardUserGesture(event);
@@ -690,8 +701,8 @@ export const useRuntimeKeyboardEvents = ({
         readPliteViewSelection(editor) !== null;
       const shouldCaptureTextHistory =
         decision.intent === 'history' &&
-        !isNativeTextControlTarget(event.target) &&
-        (nestedReadOnlyView || !!getExternalTextHostOwner(event.target));
+        !isNativeTextControlTarget(target) &&
+        (nestedReadOnlyView || !!getExternalTextHostOwner(target));
       const shouldCapture =
         decision.targetOwner === 'internal-control' &&
         (shouldCaptureTextHistory ||

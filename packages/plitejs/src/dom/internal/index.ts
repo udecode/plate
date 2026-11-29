@@ -172,6 +172,17 @@ export type {
   DOMGeometryRect,
   PliteStringCoordinatePlacement,
 } from '../plugin/dom-geometry';
+export { TRIPLE_CLICK } from '../utils/constants';
+export type { StringDiff, TextDiff } from '../utils/diff-text';
+export {
+  applyStringDiff,
+  mergeStringDiffs,
+  normalizePoint,
+  normalizeRange,
+  normalizeStringDiff,
+  targetRange,
+  verifyDiffState,
+} from '../utils/diff-text';
 export {
   getNodeDataAttributeKeys,
   getElements,

@@ -436,4 +436,6 @@ export {
   type EditorSelectorStore,
   type EditorSelectorSubscribeOptions,
 } from '../core/selector-store';
+export { isGeckoDOMHost } from './dom-host-engine';
+export { createCompiledHotkeyMatcher } from './hotkey-matcher';
 export { withPliteReactPreservedSelection } from './update-policy';

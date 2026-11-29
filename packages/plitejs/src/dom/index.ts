@@ -56,17 +56,6 @@ export type {
 } from './plugin/data-transfer-format';
 
 // Utils
-export { TRIPLE_CLICK } from './utils/constants';
-export type { StringDiff, TextDiff } from './utils/diff-text';
-export {
-  applyStringDiff,
-  mergeStringDiffs,
-  normalizePoint,
-  normalizeRange,
-  normalizeStringDiff,
-  targetRange,
-  verifyDiffState,
-} from './utils/diff-text';
 export type {
   DOMElement,
   DOMNode,
@@ -92,11 +81,7 @@ export {
   normalizeDOMPoint,
 } from './utils/dom';
 
-export {
-  CAN_USE_DOM,
-  isGeckoDOMHost,
-  usesAppleDOMHotkeys,
-} from './utils/environment';
+export { CAN_USE_DOM, usesAppleDOMHotkeys } from './utils/environment';
 export type {
   HotkeyMatchOptions,
   HotkeyPlatform,
@@ -104,26 +89,10 @@ export type {
   KeyboardEventLike,
 } from './utils/hotkeys';
 export { Hotkeys, isHotkey } from './utils/hotkeys';
-export {
-  ariaKeyShortcuts,
-  createCompiledHotkeyMatcher,
-} from './utils/hotkey-match';
+export { ariaKeyShortcuts } from './utils/hotkey-match';
 
 export type { DOMSelectionPoints } from './utils/selection-writes';
 export {
   readDOMSelectionRange,
   writeDOMSelection,
 } from './utils/selection-writes';
-
-export {
-  getElements,
-  getNodeDataAttributeKeys,
-  isEditor,
-  isElement,
-  isLeaf,
-  isNode,
-  isString,
-  isText,
-  isVoid,
-  keyToDataAttribute,
-} from './utils/plite-dom-markers';

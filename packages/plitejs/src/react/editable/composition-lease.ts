@@ -12,7 +12,11 @@ import {
   RangeApi,
 } from '../..';
 import { getSelection, isDOMElement } from '../../dom';
-import { writeEditableDOMSelection } from '../../dom/plugin/dom-root-runtime';
+import {
+  readEditableDOMSelectionPoints,
+  writeEditableDOMSelection,
+} from '../../dom/plugin/dom-root-runtime';
+import { closestShadowAware, containsShadowAware } from '../../dom/utils/dom';
 import type { PliteDecorationStore } from '../decoration-context';
 import { holdsPliteNodeKeyElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
@@ -67,6 +71,7 @@ type CompositionLeaseState = {
   hostBlockKey: NodeKey | null;
   leafKey: NodeKey | null;
   line: HeldLine | null;
+  mode: 'deferred' | 'desktop';
   restoredLine: 'owed' | 'reentered' | null;
   snapshot: CompositionLeaseSnapshot | null;
   writes: Map<globalThis.Node, () => void>;
@@ -271,7 +276,11 @@ export class CompositionLease {
   private settledSinceRender = false;
 
   get held() {
-    return this.state !== null;
+    return this.state?.mode === 'desktop';
+  }
+
+  get hasPendingWrites() {
+    return (this.state?.writes.size ?? 0) > 0;
   }
 
   get hasSnapshot() {
@@ -305,6 +314,7 @@ export class CompositionLease {
       hostBlockKey: hostBlockKey ?? previous?.hostBlockKey ?? null,
       leafKey,
       line,
+      mode: 'desktop',
       restoredLine: null,
       snapshot: host ? snapshotCompositionHost(host) : null,
       writes: previous ? new Map(previous.writes) : new Map(),
@@ -321,6 +331,7 @@ export class CompositionLease {
       hostBlockKey: null,
       leafKey: null,
       line: null,
+      mode: 'deferred',
       restoredLine: null,
       snapshot: null,
       writes: previousWrites ? new Map(previousWrites) : new Map(),
@@ -347,21 +358,22 @@ export class CompositionLease {
       hostBlockKey: hostBlockKey ?? previous?.hostBlockKey ?? null,
       leafKey: previous?.leafKey ?? null,
       line: previous?.line ?? null,
+      mode: previous?.mode ?? 'desktop',
       restoredLine: previous?.restoredLine ?? null,
       snapshot: null,
       writes: previous ? new Map(previous.writes) : new Map(),
     };
   }
 
-  releaseDeferredHosts(): Array<() => void> {
+  releaseDeferredHosts(): Array<[globalThis.Node, () => void]> {
     const { state } = this;
 
-    if (!state || state.snapshot !== null || state.deferredHosts.length === 0) {
+    if (!state || state.mode !== 'deferred') {
       return [];
     }
     this.state = null;
     this.settledSinceRender = false;
-    return [...state.writes.values()];
+    return [...state.writes.entries()];
   }
 
   keepsDrawn(nodeKey: NodeKey) {
@@ -419,7 +431,8 @@ export class CompositionLease {
 
   private protectsDeferredHost(node: globalThis.Node) {
     return !!this.state?.deferredHosts.some(
-      (host) => node.contains(host) || host.contains(node)
+      (host) =>
+        containsShadowAware(node, host) || containsShadowAware(host, node)
     );
   }
 
@@ -441,18 +454,26 @@ export class CompositionLease {
     return state.hostBlockKey;
   }
 
-  queue(node: globalThis.Node, write: () => void) {
+  queue(
+    node: globalThis.Node,
+    write: () => void,
+    options?: Readonly<{ preserveExisting?: boolean }>
+  ) {
     if (!this.state || !this.defersWrite(node)) return false;
 
-    this.state.writes.set(node, write);
+    if (!options?.preserveExisting || !this.state.writes.has(node)) {
+      this.state.writes.set(node, write);
+    }
     return true;
   }
 
   take() {
     const { state } = this;
 
+    if (!state || state.mode !== 'desktop') return null;
+
     this.state = null;
-    if (state) this.settledSinceRender = true;
+    this.settledSinceRender = true;
     return state;
   }
 
@@ -462,11 +483,7 @@ export class CompositionLease {
     this.state = null;
     this.settledSinceRender = false;
     if (!state) return;
-    if (
-      !flushDeferred &&
-      state.snapshot === null &&
-      state.deferredHosts.length > 0
-    ) {
+    if (!flushDeferred && state.mode === 'deferred') {
       return;
     }
     try {
@@ -514,14 +531,23 @@ const readDOMFocusHost = (root: HTMLElement) => {
   const domSelection = getSelection(
     root.getRootNode() as Document | ShadowRoot
   );
-  const focus = domSelection?.focusNode;
+  const points = domSelection
+    ? readEditableDOMSelectionPoints(root, domSelection)
+    : null;
+  const focus = points?.focus[0] ?? domSelection?.focusNode ?? null;
+  const focusOffset = points?.focus[1] ?? domSelection?.focusOffset ?? 0;
 
   if (!domSelection || !focus) return null;
-  const element = isDOMElement(focus) ? focus : focus.parentElement;
-  const host = element?.closest(TEXT_HOST_SELECTOR) ?? null;
+  const element = isDOMElement(focus)
+    ? focus
+    : (focus.parentElement ??
+      (focus.parentNode?.nodeType === 11 && 'host' in focus.parentNode
+        ? (focus.parentNode as ShadowRoot).host
+        : null));
+  const host = element ? closestShadowAware(element, TEXT_HOST_SELECTOR) : null;
 
-  return host && root.contains(host)
-    ? { host, node: focus, offset: domSelection.focusOffset }
+  return host && containsShadowAware(root, host)
+    ? { host, node: focus, offset: focusOffset }
     : null;
 };
 
@@ -624,11 +650,17 @@ export const protectLateCompositionHost = ({
   const targetElement = targetNode
     ? isDOMElement(targetNode)
       ? targetNode
-      : targetNode.parentElement
+      : (targetNode.parentElement ??
+        (targetNode.parentNode?.nodeType === 11 &&
+        'host' in targetNode.parentNode
+          ? (targetNode.parentNode as ShadowRoot).host
+          : null))
     : null;
   const targetHost =
-    targetElement && root.contains(targetElement)
-      ? (targetElement.closest(LINE_HOST_SELECTOR) ?? targetElement)
+    targetElement &&
+    targetElement !== root &&
+    containsShadowAware(root, targetElement)
+      ? (closestShadowAware(targetElement, LINE_HOST_SELECTOR) ?? targetElement)
       : null;
   const host = targetHost ?? readDOMFocusHost(root)?.host ?? null;
   const hostBlockKey = selection
@@ -734,7 +766,7 @@ export const settleCompositionLease = ({
     if (!blockKey || rebuilt.has(blockKey)) return;
     const element = ReactEditor.resolveDOMNode(editor, blockKey);
 
-    if (!element || !root?.contains(element)) return;
+    if (!element || !root || !containsShadowAware(root, element)) return;
     rebuilt.add(blockKey);
     rebuild(blockKey);
   };
@@ -772,6 +804,25 @@ export const settleCompositionLease = ({
       runWrites(state.writes.values());
     } finally {
       line?.refresh();
+    }
+  } else if (state.writes.size > 0) {
+    const rebuiltElements = [...rebuilt].flatMap((blockKey) => {
+      const element = ReactEditor.resolveDOMNode(editor, blockKey);
+
+      return element ? [element] : [];
+    });
+    const remainingWrites: Array<() => void> = [];
+
+    for (const [node, write] of state.writes) {
+      if (
+        !rebuiltElements.some((element) => containsShadowAware(element, node))
+      ) {
+        remainingWrites.push(write);
+      }
+    }
+
+    if (remainingWrites.length > 0) {
+      runWrites(remainingWrites);
     }
   }
 

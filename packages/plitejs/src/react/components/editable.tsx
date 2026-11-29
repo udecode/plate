@@ -46,6 +46,7 @@ import {
   isOwnEditableTarget,
   markCopyChainUsed,
   registerEnclosingEditableRuntime,
+  resolveEditableEventTarget,
 } from '../editable/interaction-owner';
 import { getPlacedDropPlacement } from '../editable/placed-drag';
 import { useRootInteractionController } from '../editable/root-interaction-controller';
@@ -547,10 +548,10 @@ export const EditableDOMRoot = (
     onKeyDownCapture: (event: React.KeyboardEvent<HTMLDivElement>) => {
       runtime.clearNextClickSelected();
       runtime.clearOwnedPressGesture();
+      const { root, target } = resolveEditableEventTarget(event);
       if (
         CARET_KEYS.has(event.key) &&
-        classifyEditableTarget(event.currentTarget, event.target).kind ===
-          'editor'
+        classifyEditableTarget(root, target).kind === 'editor'
       ) {
         activateViewCaret(editor);
         runtime.beginCaretKey();

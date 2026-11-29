@@ -65,7 +65,10 @@ import {
 import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits, type EditableCommand } from './editing-kernel';
 import type { EditableRepairRequest } from './input-controller';
-import { isInteractiveEditableTarget } from './interaction-owner';
+import {
+  isInteractiveEditableTarget,
+  resolveEditableEventTarget,
+} from './interaction-owner';
 import { applyEditableCommand } from './mutation-controller';
 import { resolvePlacedDropPoint } from './placed-drag';
 import { writeProjectedViewSelectionClipboardData } from './projected-clipboard';
@@ -185,12 +188,17 @@ const shouldHandleEditorDragEvent = ({
   editor: ReactRuntimeEditor;
   event: DragEvent<HTMLDivElement>;
   handler?: EditableDragHandler;
-}) =>
-  ReactEditor.hasTarget(editor, event.target) &&
-  !isDragEventHandled({ event, handler }) &&
-  // A block drag over a control resolves against the block that holds it;
-  // other drags yield to the control.
-  (blockDrag || !isInteractiveEditableTarget(editor, event.target));
+}) => {
+  const { root, target } = resolveEditableEventTarget(event);
+
+  return (
+    ReactEditor.hasTarget(editor, target) &&
+    !isDragEventHandled({ event, handler }) &&
+    // A block drag over a control resolves against the block that holds it;
+    // other drags yield to the control.
+    (blockDrag || !isInteractiveEditableTarget(editor, target, root))
+  );
+};
 
 const resolveDragTarget = (editor: ReactRuntimeEditor, target: EventTarget) => {
   if (!isDOMNode(target)) {
