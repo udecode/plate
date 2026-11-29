@@ -20,17 +20,11 @@ import {
   Wand,
   X,
 } from 'lucide-react';
-import {
-  definePlugin,
-  ElementApi,
-  isHotkey,
-  NodeApi,
-  RangeApi,
-  TextApi,
-} from 'platejs';
+import { definePlugin, ElementApi, NodeApi, RangeApi, TextApi } from 'platejs';
 import type { AIDraftActionResult } from 'platejs/ai';
 import { AIPlugin } from 'platejs/ai/react';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { isHotkey } from 'platejs/dom';
 import {
   type Editor,
   useCreateEditor,
@@ -363,12 +357,12 @@ export function AIMenu() {
               )}
               value={input}
               onKeyDown={(event) => {
-                if (isHotkey('backspace')(event) && input.length === 0) {
+                if (isHotkey('backspace', event) && input.length === 0) {
                   event.preventDefault();
                   close();
                   editor.api.dom.focus();
                 }
-                if (isHotkey('enter')(event) && !event.shiftKey && !value) {
+                if (isHotkey('enter', event) && !event.shiftKey && !value) {
                   event.preventDefault();
                   submit(input);
                 }

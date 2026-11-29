@@ -4,7 +4,8 @@ import 'katex/dist/katex.min.css';
 import { cn } from 'cn';
 import katex, { type KatexOptions } from 'katex';
 import { CornerDownLeftIcon, RadicalIcon } from 'lucide-react';
-import { isHotkey, NodeApi } from 'platejs';
+import { NodeApi } from 'platejs';
+import { isHotkey } from 'platejs/dom';
 import { MathRules } from 'platejs/math';
 import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
 import {
@@ -329,10 +330,10 @@ function EquationPopoverContent({
         }
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
-          if (isHotkey('enter')(event)) {
+          if (isHotkey('enter', event)) {
             event.preventDefault();
             close(true);
-          } else if (isHotkey('escape')(event)) {
+          } else if (isHotkey('escape', event)) {
             event.preventDefault();
             close(false);
           } else if (isInline) {
@@ -340,11 +341,11 @@ function EquationPopoverContent({
             const atLeftEdge =
               selectionStart === 0 &&
               selectionEnd === 0 &&
-              isHotkey('ArrowLeft')(event);
+              isHotkey('left', event);
             const atRightEdge =
               selectionStart === value.length &&
               selectionEnd === value.length &&
-              isHotkey('ArrowRight')(event);
+              isHotkey('right', event);
 
             if (atLeftEdge || atRightEdge) {
               event.preventDefault();

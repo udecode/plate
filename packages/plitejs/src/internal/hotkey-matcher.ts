@@ -220,12 +220,18 @@ const expandOptionalModifiers = (compiled: CompiledHotkey) => {
   return combos;
 };
 
-const ariaKeyName = (key: string, optionOnApple: boolean) => {
+const ariaKeyName = (
+  key: string,
+  {
+    appleBareOption,
+    appleOption,
+  }: { appleBareOption: boolean; appleOption: boolean }
+) => {
   if (SINGLE_LETTER_RE.test(key)) {
-    return optionOnApple ? undefined : key.toUpperCase();
+    return appleBareOption ? undefined : key.toUpperCase();
   }
   if (key === ' ') {
-    return optionOnApple ? undefined : 'Space';
+    return appleOption ? undefined : 'Space';
   }
 
   const lower = key.toLowerCase();
@@ -245,9 +251,9 @@ const ariaKeyName = (key: string, optionOnApple: boolean) => {
  * Names the combos of a hotkey the way the `aria-keyshortcuts` attribute does,
  * such as `Control+Shift+X`, joined by spaces. Each name is a combo the hotkey
  * matcher matches on a US layout for `platform`. A combo whose key is a literal
- * digit or punctuation character, or a letter or Space with Option on Apple,
- * gets no name. To name a letter, digit or punctuation key, write its code,
- * such as `digit1` or `keyi`.
+ * digit or punctuation character, a letter with bare Option on Apple, or Space
+ * with Option on Apple gets no name. To name a digit, punctuation, or bare
+ * Option key, write its code, such as `digit1` or `keyi`.
  * Returns `undefined` when no combo has a name, and throws the matcher's
  * `TypeError` for a hotkey it rejects.
  */
@@ -261,7 +267,12 @@ export const ariaKeyShortcuts = (
   for (const combo of compileHotkeys(hotkey, options).flatMap(
     expandOptionalModifiers
   )) {
-    const key = ariaKeyName(combo.key, apple && combo.altKey === true);
+    const appleOption = apple && combo.altKey === true;
+    const key = ariaKeyName(combo.key, {
+      appleBareOption:
+        appleOption && combo.metaKey !== true && combo.ctrlKey !== true,
+      appleOption,
+    });
 
     if (key) {
       names.add(
@@ -321,10 +332,26 @@ const matchDigitCode = (event: KeyboardEventLike, expectedKey: string) =>
   !SINGLE_DIGIT_RE.test(event.key) &&
   event.code === `Digit${expectedKey}`;
 
+// On Apple, Safari reports ASCII non-letters such as '^' or '~' for
+// Command+Option+letter and Control+Option+letter chords.
+const matchAppleOptionLetterCode = (
+  event: KeyboardEventLike,
+  expectedKey: string,
+  platform: HotkeyPlatform
+) =>
+  isApplePlatform(platform) &&
+  isSingleLetter(expectedKey) &&
+  Boolean(event.altKey && (event.metaKey || event.ctrlKey)) &&
+  typeof event.key === 'string' &&
+  isAscii(event.key) &&
+  !isSingleLetter(event.key) &&
+  event.code === `Key${expectedKey.toUpperCase()}`;
+
 const matchHotkey = (
   compiled: CompiledHotkey,
   event: KeyboardEventLike,
-  ignoreModifiers: boolean
+  ignoreModifiers: boolean,
+  platform: HotkeyPlatform
 ) => {
   if (ignoreModifiers) {
     return matchKey(event, compiled.key);
@@ -343,7 +370,9 @@ const matchHotkey = (
     matchModifier(event, 'ctrlKey', compiled.ctrlKey) &&
     matchModifier(event, 'metaKey', compiled.metaKey) &&
     matchModifier(event, 'shiftKey', compiled.shiftKey) &&
-    (matchKey(event, compiled.key) || matchDigitCode(event, compiled.key))
+    (matchKey(event, compiled.key) ||
+      matchDigitCode(event, compiled.key) ||
+      matchAppleOptionLetterCode(event, compiled.key, platform))
   );
 };
 
@@ -363,5 +392,7 @@ export const createCompiledHotkeyMatcher = (
   const compiled = compileHotkeys(hotkey, { platform });
 
   return (event: KeyboardEventLike) =>
-    compiled.some((entry) => matchHotkey(entry, event, ignoreModifiers));
+    compiled.some((entry) =>
+      matchHotkey(entry, event, ignoreModifiers, platform)
+    );
 };

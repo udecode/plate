@@ -2,7 +2,8 @@
 
 import { cn } from 'cn';
 import { ArrowLeft, ArrowRight, Download, Minus, Plus, X } from 'lucide-react';
-import { type Element, type NodeKey, type Path, isHotkey } from 'platejs';
+import type { Element, NodeKey, Path } from 'platejs';
+import { isHotkey } from 'platejs/dom';
 import { BaseImagePlugin } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 import { useComposedRef, useEditor, usePluginStore } from 'platejs/react';
@@ -264,7 +265,7 @@ export function MediaPreviewDialog() {
     if (!isOpen) return undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isHotkey('escape')(event)) return;
+      if (!isHotkey('escape', event)) return;
 
       event.stopPropagation();
       api.preview.close();
@@ -483,7 +484,7 @@ function ScaleInput({
         event.currentTarget.select();
       }}
       onKeyDown={(event) => {
-        if (!isHotkey('enter')(event)) return;
+        if (!isHotkey('enter', event)) return;
 
         event.preventDefault();
 

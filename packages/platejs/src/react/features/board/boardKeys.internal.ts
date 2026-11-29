@@ -1,7 +1,10 @@
 import type * as React from 'react';
 
-import { Hotkeys } from '../../../core';
-import { isHotkey, usesAppleDOMHotkeys } from '../../../dom/plite-dom.internal';
+import {
+  Hotkeys,
+  isHotkey,
+  usesAppleDOMHotkeys,
+} from '../../../dom/plite-dom.internal';
 import type {
   BoardPlace,
   BoardRestackDirection,

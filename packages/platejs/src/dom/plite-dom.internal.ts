@@ -4,6 +4,7 @@ export {
   domCommands,
   dom,
   getSelection,
+  Hotkeys,
   dataTransferFormats,
   isHotkey,
   readDOMSelectionRange,

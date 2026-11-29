@@ -9,7 +9,6 @@ import {
   editorCommands,
   ElementApi,
   getLinkHref,
-  isHotkey,
   linkUrlValidation,
   type Node,
   type Path,
@@ -20,6 +19,7 @@ import {
   TextApi,
   txLocate,
 } from 'platejs';
+import { isHotkey } from 'platejs/dom';
 import {
   definePlugin,
   EditorElement,

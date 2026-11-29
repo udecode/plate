@@ -7,7 +7,6 @@ export * from './defaultsDeepToNodes';
 export * from './environment';
 export * from './getFragmentProp';
 export * from './getInjectMatch';
-export * from './hotkeys';
 export * from './isDefined';
 export * from './isUrl';
 export * from './mergeDeepToNodes';

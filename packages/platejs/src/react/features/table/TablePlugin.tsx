@@ -3,7 +3,6 @@ import type React from 'react';
 import {
   type Descendant,
   ElementApi,
-  Hotkeys,
   type NodeKey,
   NodeApi,
   PathApi,
@@ -12,7 +11,11 @@ import {
   SelectionApi,
   TextApi,
 } from '../../../core';
-import { getSelection } from '../../../dom/plite-dom.internal';
+import {
+  getSelection,
+  isHotkey,
+  usesAppleDOMHotkeys,
+} from '../../../dom/plite-dom.internal';
 import { isDocumentView, readShownPreview } from '../../../facade';
 import {
   BaseTableCellPlugin,
@@ -808,11 +811,11 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         return true;
       }
 
-      if (
-        hasSelectedCells &&
-        (Hotkeys.isMoveUpward(event) || Hotkeys.isMoveDownward(event))
-      ) {
-        const reverse = Hotkeys.isMoveUpward(event);
+      const isMoveUp = isHotkey('up', event);
+      const isMoveDown = isHotkey('down', event);
+
+      if (hasSelectedCells && (isMoveUp || isMoveDown)) {
+        const reverse = isMoveUp;
 
         editor.update((tx) => {
           const view = readTableSelection(tx, {
@@ -866,13 +869,11 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         return true;
       }
 
-      if (
-        hasSelectedCells &&
-        (Hotkeys.isMoveBackward(event) || Hotkeys.isMoveForward(event))
-      ) {
-        const toStart = tableRtl
-          ? Hotkeys.isMoveForward(event)
-          : Hotkeys.isMoveBackward(event);
+      const isMoveLeft = isHotkey('left', event);
+      const isMoveRight = isHotkey('right', event);
+
+      if (hasSelectedCells && (isMoveLeft || isMoveRight)) {
+        const toStart = tableRtl ? isMoveRight : isMoveLeft;
         const cellPath = (
           toStart ? selectedNodes[0] : selectedNodes.at(-1)
         )?.[1];
@@ -890,10 +891,10 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       }
 
       const extended = {
-        'shift+down': Hotkeys.isExtendDownward(event),
-        'shift+left': Hotkeys.isExtendBackward(event),
-        'shift+right': Hotkeys.isExtendForward(event),
-        'shift+up': Hotkeys.isExtendUpward(event),
+        'shift+down': isHotkey('shift+down', event),
+        'shift+left': isHotkey('shift+left', event),
+        'shift+right': isHotkey('shift+right', event),
+        'shift+up': isHotkey('shift+up', event),
       };
 
       for (const key of Object.keys(extended) as Array<keyof typeof extended>) {
@@ -918,12 +919,13 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         }
       }
 
+      const isApple = usesAppleDOMHotkeys(event);
       const handled =
-        Hotkeys.isMoveUpward(event) || Hotkeys.isMoveLineBackward(event)
+        isMoveUp || (isApple && isHotkey('opt+up', event))
           ? moveLine(true)
-          : Hotkeys.isMoveDownward(event) || Hotkeys.isMoveLineForward(event)
+          : isMoveDown || (isApple && isHotkey('opt+down', event))
             ? moveLine(false)
-            : Hotkeys.isSelectAll(event)
+            : isHotkey('mod+a', event)
               ? selectAllTable(editor)
               : false;
 

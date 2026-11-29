@@ -700,9 +700,6 @@ importers:
 
   packages/platejs:
     dependencies:
-      '@types/is-hotkey':
-        specifier: 0.1.10
-        version: 0.1.10
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
@@ -724,9 +721,6 @@ importers:
       fractional-indexing:
         specifier: 3.2.0
         version: 3.2.0
-      is-hotkey:
-        specifier: ^0.2.0
-        version: 0.2.0
       lodash:
         specifier: ^4.17.23
         version: 4.17.23
@@ -5693,7 +5687,6 @@ packages:
 
   bun@1.4.4:
     resolution: {integrity: sha512-hj0ASdG6PNjLZGFAXktWb3Uaj/dcv/1wCsIttoEXADNIQBsGjTr+5uLKYbrDkuc7NT0Tkj4yPIqJI2jDxXdvVg==}
-    cpu: [arm64, x64]
     os: [darwin, linux, android, freebsd, win32]
     hasBin: true
 

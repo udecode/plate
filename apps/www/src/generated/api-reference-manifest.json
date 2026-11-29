@@ -4626,17 +4626,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:Hotkeys": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "Hotkeys",
-          "runtime": true,
-          "signature": "Hotkeys: {\n  isBold: (event: KeyboardEventLike) => boolean;\n  isCompose: (event: KeyboardEventLike) => boolean;\n  isDeleteBackward: (event: KeyboardEventLike) => boolean;\n  isDeleteForward: (event: KeyboardEventLike) => boolean;\n  isDeleteLineBackward: (event: KeyboardEventLike) => boolean;\n  isDeleteLineForward: (event: KeyboardEventLike) => boolean;\n  isDeleteWordBackward: (event: KeyboardEventLike) => boolean;\n  isDeleteWordForward: (event: KeyboardEventLike) => boolean;\n  isEscape: (event: KeyboardEventLike) => boolean;\n  isExtendBackward: (event: KeyboardEventLike) => boolean;\n  isExtendDownward: (event: KeyboardEventLike) => boolean;\n  isExtendForward: (event: KeyboardEventLike) => boolean;\n  isExtendLineBackward: (event: KeyboardEventLike) => boolean;\n  isExtendLineForward: (event: KeyboardEventLike) => boolean;\n  isExtendUpward: (event: KeyboardEventLike) => boolean;\n  isItalic: (event: KeyboardEventLike) => boolean;\n  isMoveBackward: (event: KeyboardEventLike) => boolean;\n  isMoveDownward: (event: KeyboardEventLike) => boolean;\n  isMoveForward: (event: KeyboardEventLike) => boolean;\n  isMoveLineBackward: (event: KeyboardEventLike) => boolean;\n  isMoveLineForward: (event: KeyboardEventLike) => boolean;\n  isMoveUpward: (event: KeyboardEventLike) => boolean;\n  isMoveWordBackward: (event: KeyboardEventLike) => boolean;\n  isMoveWordForward: (event: KeyboardEventLike) => boolean;\n  isRedo: (event: KeyboardEventLike) => boolean;\n  isSelectAll: (event: KeyboardEventLike) => boolean;\n  isSoftBreak: (event: KeyboardEventLike) => boolean;\n  isSplitBlock: (event: KeyboardEventLike) => boolean;\n  isTab: (editor: Editor, event: KeyboardEventLike, { composing }?: {\n    /** Ignore the event if composing. */\n    composing?: boolean;\n  }) => boolean;\n  isTransposeCharacter: (event: KeyboardEventLike) => boolean;\n  isUndo: (event: KeyboardEventLike) => boolean;\n  isUntab: (editor: Editor, event: KeyboardEventLike, { composing }?: {\n    composing?: boolean;\n  }) => boolean;\n}",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:HtmlAttributes": {
           "aliases": [],
           "documentation": "Map of serialized HTML attribute values.",
@@ -5280,17 +5269,6 @@
           "name": "isEditor",
           "runtime": true,
           "signature": "isEditor: (value: unknown, options?: EditorIsEditorOptions) => value is AnyEditor",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:isHotkey": {
-          "aliases": [],
-          "documentation": "Is hotkey?",
-          "entrypoint": "platejs",
-          "kind": "function",
-          "name": "isHotkey",
-          "runtime": true,
-          "signature": "export function isHotkey(\n    hotkey: string | readonly string[],\n    options?: HotKeyOptions,\n): (event: KeyboardEventLike) => boolean;\nexport function isHotkey(hotkey: string | readonly string[], event: KeyboardEventLike): boolean;\nexport function isHotkey(\n    hotkey: string | readonly string[],\n    options: HotKeyOptions,\n    event: KeyboardEventLike,\n): boolean;",
           "source": null,
           "typeParameters": []
         },
@@ -13214,7 +13192,7 @@
         },
         "platejs/dom:ariaKeyShortcuts": {
           "aliases": [],
-          "documentation": "Names the combos of a hotkey the way the `aria-keyshortcuts` attribute does,\nsuch as `Control+Shift+X`, joined by spaces. Each name is a combo the hotkey\nmatcher matches on a US layout for `platform`. A combo whose key is a literal\ndigit or punctuation character, or a letter or Space with Option on Apple,\ngets no name. To name a letter, digit or punctuation key, write its code,\nsuch as `digit1` or `keyi`.\nReturns `undefined` when no combo has a name, and throws the matcher's\n`TypeError` for a hotkey it rejects.",
+          "documentation": "Names the combos of a hotkey the way the `aria-keyshortcuts` attribute does,\nsuch as `Control+Shift+X`, joined by spaces. Each name is a combo the hotkey\nmatcher matches on a US layout for `platform`. A combo whose key is a literal\ndigit or punctuation character, a letter with bare Option on Apple, or Space\nwith Option on Apple gets no name. To name a digit, punctuation, or bare\nOption key, write its code, such as `digit1` or `keyi`.\nReturns `undefined` when no combo has a name, and throws the matcher's\n`TypeError` for a hotkey it rejects.",
           "entrypoint": "platejs/dom",
           "kind": "const",
           "name": "ariaKeyShortcuts",
@@ -22053,17 +22031,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:Hotkeys": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "Hotkeys",
-          "runtime": true,
-          "signature": "Hotkeys: {\n  isBold: (event: KeyboardEventLike) => boolean;\n  isCompose: (event: KeyboardEventLike) => boolean;\n  isDeleteBackward: (event: KeyboardEventLike) => boolean;\n  isDeleteForward: (event: KeyboardEventLike) => boolean;\n  isDeleteLineBackward: (event: KeyboardEventLike) => boolean;\n  isDeleteLineForward: (event: KeyboardEventLike) => boolean;\n  isDeleteWordBackward: (event: KeyboardEventLike) => boolean;\n  isDeleteWordForward: (event: KeyboardEventLike) => boolean;\n  isEscape: (event: KeyboardEventLike) => boolean;\n  isExtendBackward: (event: KeyboardEventLike) => boolean;\n  isExtendDownward: (event: KeyboardEventLike) => boolean;\n  isExtendForward: (event: KeyboardEventLike) => boolean;\n  isExtendLineBackward: (event: KeyboardEventLike) => boolean;\n  isExtendLineForward: (event: KeyboardEventLike) => boolean;\n  isExtendUpward: (event: KeyboardEventLike) => boolean;\n  isItalic: (event: KeyboardEventLike) => boolean;\n  isMoveBackward: (event: KeyboardEventLike) => boolean;\n  isMoveDownward: (event: KeyboardEventLike) => boolean;\n  isMoveForward: (event: KeyboardEventLike) => boolean;\n  isMoveLineBackward: (event: KeyboardEventLike) => boolean;\n  isMoveLineForward: (event: KeyboardEventLike) => boolean;\n  isMoveUpward: (event: KeyboardEventLike) => boolean;\n  isMoveWordBackward: (event: KeyboardEventLike) => boolean;\n  isMoveWordForward: (event: KeyboardEventLike) => boolean;\n  isRedo: (event: KeyboardEventLike) => boolean;\n  isSelectAll: (event: KeyboardEventLike) => boolean;\n  isSoftBreak: (event: KeyboardEventLike) => boolean;\n  isSplitBlock: (event: KeyboardEventLike) => boolean;\n  isTab: (editor: Editor, event: KeyboardEventLike, { composing }?: {\n    /** Ignore the event if composing. */\n    composing?: boolean;\n  }) => boolean;\n  isTransposeCharacter: (event: KeyboardEventLike) => boolean;\n  isUndo: (event: KeyboardEventLike) => boolean;\n  isUntab: (editor: Editor, event: KeyboardEventLike, { composing }?: {\n    composing?: boolean;\n  }) => boolean;\n}",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:HtmlAttributes": {
           "aliases": [],
           "documentation": "Map of serialized HTML attribute values.",
@@ -22729,17 +22696,6 @@
           "name": "isEditor",
           "runtime": true,
           "signature": "isEditor: (value: unknown, options?: EditorIsEditorOptions) => value is AnyEditor",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:isHotkey": {
-          "aliases": [],
-          "documentation": "Is hotkey?",
-          "entrypoint": "platejs/react",
-          "kind": "function",
-          "name": "isHotkey",
-          "runtime": true,
-          "signature": "export function isHotkey(\n    hotkey: string | readonly string[],\n    options?: HotKeyOptions,\n): (event: KeyboardEventLike) => boolean;\nexport function isHotkey(hotkey: string | readonly string[], event: KeyboardEventLike): boolean;\nexport function isHotkey(\n    hotkey: string | readonly string[],\n    options: HotKeyOptions,\n    event: KeyboardEventLike,\n): boolean;",
           "source": null,
           "typeParameters": []
         },
