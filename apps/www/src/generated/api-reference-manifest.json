@@ -2,17 +2,6 @@
   "packages": {
     "platejs": {
       "symbols": {
-        "platejs:AddMarkCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "AddMarkCommand",
-          "runtime": false,
-          "signature": "type AddMarkCommand = {\n  key: string;\n  value: unknown;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:AffinityDefinition": {
           "aliases": [],
           "documentation": "",
@@ -990,17 +979,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:CollapseSelectionCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "CollapseSelectionCommand",
-          "runtime": false,
-          "signature": "type CollapseSelectionCommand = {\n  options?: SelectionCollapseOptions;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:CompatibleEditorCommand": {
           "aliases": [],
           "documentation": "A command accepted only when the actual editor meets its requirements.",
@@ -1270,12 +1248,15 @@
           ],
           "documentation": "Define a semantic command with descriptor-owned identity and pure behavior.",
           "entrypoint": "platejs",
-          "kind": "const",
+          "kind": "function",
           "name": "defineCommand",
           "runtime": true,
-          "signature": "defineCommand$1: <Input = void, TEditor extends BaseEditor<any, any> = Editor>(id: string, spec?: CommandDefinitionSpec<Input, TEditor>) => EditorCommand<Input, TEditor>",
+          "signature": "declare function defineCommand$1<Input extends void = void, TEditor extends BaseEditor<any, any> = Editor>(id: string, spec?: VoidCommandDefinitionSpec<Input, TEditor>): EditorCommand<Input, TEditor>;\ndeclare function defineCommand$1<Input, TEditor extends BaseEditor<any, any> = Editor>(id: string, spec: ParameterizedCommandDefinitionSpec<Input, TEditor>): EditorCommand<Input, TEditor>;",
           "source": null,
-          "typeParameters": []
+          "typeParameters": [
+            "Input extends void = void",
+            "TEditor extends BaseEditor<any, any> = Editor"
+          ]
         },
         "platejs:DefinedInsertDataFollowUpInputRule": {
           "aliases": [],
@@ -1417,17 +1398,6 @@
             "P"
           ]
         },
-        "platejs:DeleteCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "DeleteCommand",
-          "runtime": false,
-          "signature": "type DeleteCommand = {\n  direction: 'backward' | 'forward';\n  unit: TextUnit;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:DeleteRules": {
           "aliases": [],
           "documentation": "",
@@ -1440,17 +1410,6 @@
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
-        },
-        "platejs:DeleteSliceCommand": {
-          "aliases": [],
-          "documentation": "Input for the `slice.delete` command.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "DeleteSliceCommand",
-          "runtime": false,
-          "signature": "type DeleteSliceCommand = {\n  at?: TextTarget;\n  direction: 'backward' | 'forward';\n};",
-          "source": null,
-          "typeParameters": []
         },
         "platejs:DelimitedInlineInputRuleMatch": {
           "aliases": [],
@@ -2132,17 +2091,6 @@
           "name": "editorCommands",
           "runtime": true,
           "signature": "editorCommands: EditorCommands",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorCommands": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorCommands",
-          "runtime": false,
-          "signature": "type EditorCommands = Readonly<{\n  addMark: EditorCommand<AddMarkCommand>;\n  collapse: EditorCommand<CollapseSelectionCommand>;\n  delete: EditorCommand<DeleteCommand>;\n  deleteSlice: EditorCommand<DeleteSliceCommand>;\n  insertBreak: EditorCommand;\n  insertNodes: EditorCommand<InsertNodesCommand>;\n  insertSoftBreak: EditorCommand;\n  insertText: EditorCommand<InsertTextCommand>;\n  move: EditorCommand<MoveSelectionCommand>;\n  removeMark: EditorCommand<RemoveMarkCommand>;\n  removeNodes: EditorCommand<RemoveNodesCommand>;\n  replaceSlice: EditorCommand<ReplaceSliceCommand>;\n  select: EditorCommand<SelectCommand>;\n  setNodes: EditorCommand<SetNodesCommand>;\n  setSelection: EditorCommand<SetSelectionCommand>;\n  toggleBlock: EditorCommand<ToggleBlockCommand>;\n  toggleMark: EditorCommand<ToggleMarkCommand>;\n  transposeCharacter: EditorCommand;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -5048,17 +4996,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:InsertBreakCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InsertBreakCommand",
-          "runtime": false,
-          "signature": "type InsertBreakCommand = void;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:InsertBreakInputRule": {
           "aliases": [],
           "documentation": "",
@@ -5165,39 +5102,6 @@
           "typeParameters": [
             "TEditor = Editor"
           ]
-        },
-        "platejs:InsertNodesCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InsertNodesCommand",
-          "runtime": false,
-          "signature": "type InsertNodesCommand = {\n  nodes: Descendant | readonly Descendant[];\n  options?: CommandTargetOptions<NodeInsertNodesOptions<Node, NodeTypeSelector | undefined>>;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:InsertSoftBreakCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InsertSoftBreakCommand",
-          "runtime": false,
-          "signature": "type InsertSoftBreakCommand = void;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:InsertTextCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "InsertTextCommand",
-          "runtime": false,
-          "signature": "type InsertTextCommand = {\n  options?: CommandTargetOptions<TextInsertTextOptions, TextTarget>;\n  text: string;\n};",
-          "source": null,
-          "typeParameters": []
         },
         "platejs:InsertTextInputRule": {
           "aliases": [],
@@ -5851,17 +5755,6 @@
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
-        },
-        "platejs:MoveSelectionCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "MoveSelectionCommand",
-          "runtime": false,
-          "signature": "type MoveSelectionCommand = {\n  options?: SelectionMoveOptions;\n};",
-          "source": null,
-          "typeParameters": []
         },
         "platejs:MoveUnit": {
           "aliases": [],
@@ -7912,39 +7805,6 @@
             "V extends Value = Value"
           ]
         },
-        "platejs:RemoveMarkCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "RemoveMarkCommand",
-          "runtime": false,
-          "signature": "type RemoveMarkCommand = {\n  key: string;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:RemoveNodesCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "RemoveNodesCommand",
-          "runtime": false,
-          "signature": "type RemoveNodesCommand = {\n  options?: CommandTargetOptions<NodeRemoveNodesOptions>;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:ReplaceSliceCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ReplaceSliceCommand",
-          "runtime": false,
-          "signature": "type ReplaceSliceCommand = {\n  options?: CommandTargetOptions<TextInsertFragmentOptions, TextTarget>;\n  slice: ContentSlice;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:RootKey": {
           "aliases": [],
           "documentation": "",
@@ -8832,17 +8692,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:SelectCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "SelectCommand",
-          "runtime": false,
-          "signature": "type SelectCommand = {\n  target: EditorSelection | Location;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:Selection": {
           "aliases": [],
           "documentation": "",
@@ -9038,28 +8887,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:SetNodesCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "SetNodesCommand",
-          "runtime": false,
-          "signature": "type SetNodesCommand = {\n  options?: CommandTargetOptions<NodeSetNodesOptions>;\n  props: Partial<NodeProps>;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:SetSelectionCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "SetSelectionCommand",
-          "runtime": false,
-          "signature": "type SetSelectionCommand = {\n  props: Partial<Range>;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:SharedStateFieldDescriptor": {
           "aliases": [],
           "documentation": "Descriptor for a collaborative shared state field stored in `records['shared-state']`.",
@@ -9244,7 +9071,7 @@
           "kind": "type",
           "name": "StructuralRuleContext",
           "runtime": false,
-          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n} & PluginBaseContext<C>;",
+          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n  read: StructuralRuleRead;\n} & Omit<PluginRuntimeContext<C>, 'read'> & PluginAuthorSchemaField<C> & Readonly<{\n  /**\n   * This plugin's state in the view a read state or transaction runs in: a\n   * reader for a read state, a writer for a transaction.\n   */\n  viewStoreOf: PluginViewStoreOf<C>;\n}>;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -9258,6 +9085,17 @@
           "name": "StructuralRuleEditor",
           "runtime": false,
           "signature": "type StructuralRuleEditor = Omit<Editor$1, 'plugin'> & {\n  plugin<const P extends PluginReference>(plugin: P): StructuralRulePluginPortal<P>;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:StructuralRuleRead": {
+          "aliases": [],
+          "documentation": "Root-scoped editor read surface available while resolving a structural rule.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "StructuralRuleRead",
+          "runtime": false,
+          "signature": "type StructuralRuleRead = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
           "source": null,
           "typeParameters": []
         },
@@ -9588,17 +9426,6 @@
             "TRequired extends SchemaPropertyRequiredLocalId<SchemaPropertyEntriesOf<TSource, 'text'>> = never"
           ]
         },
-        "platejs:ToggleBlockCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ToggleBlockCommand",
-          "runtime": false,
-          "signature": "type ToggleBlockCommand = {\n  options?: EditorToggleBlockOptions;\n  props: Partial<NodeProps<Element>> & {\n    type: string;\n  };\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:ToggleHeadingOptions": {
           "aliases": [],
           "documentation": "",
@@ -9607,17 +9434,6 @@
           "name": "ToggleHeadingOptions",
           "runtime": false,
           "signature": "type ToggleHeadingOptions = {\n  level: HeadingLevel;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:ToggleMarkCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ToggleMarkCommand",
-          "runtime": false,
-          "signature": "type ToggleMarkCommand = {\n  key: string;\n  options?: EditorToggleMarkOptions;\n  value: unknown;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -16582,17 +16398,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:AddMarkCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "AddMarkCommand",
-          "runtime": false,
-          "signature": "type AddMarkCommand = {\n  key: string;\n  value: unknown;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:AffinityDefinition": {
           "aliases": [],
           "documentation": "",
@@ -17669,17 +17474,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:CollapseSelectionCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "CollapseSelectionCommand",
-          "runtime": false,
-          "signature": "type CollapseSelectionCommand = {\n  options?: SelectionCollapseOptions;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:CommitContext": {
           "aliases": [],
           "documentation": "",
@@ -17986,12 +17780,15 @@
           ],
           "documentation": "Define a semantic command with descriptor-owned identity and pure behavior.",
           "entrypoint": "platejs/react",
-          "kind": "const",
+          "kind": "function",
           "name": "defineCommand",
           "runtime": true,
-          "signature": "defineCommand$1: <Input = void, TEditor extends BaseEditor<any, any> = Editor>(id: string, spec?: CommandDefinitionSpec<Input, TEditor>) => EditorCommand<Input, TEditor>",
+          "signature": "declare function defineCommand$1<Input extends void = void, TEditor extends BaseEditor<any, any> = Editor>(id: string, spec?: VoidCommandDefinitionSpec<Input, TEditor>): EditorCommand<Input, TEditor>;\ndeclare function defineCommand$1<Input, TEditor extends BaseEditor<any, any> = Editor>(id: string, spec: ParameterizedCommandDefinitionSpec<Input, TEditor>): EditorCommand<Input, TEditor>;",
           "source": null,
-          "typeParameters": []
+          "typeParameters": [
+            "Input extends void = void",
+            "TEditor extends BaseEditor<any, any> = Editor"
+          ]
         },
         "platejs/react:DefinedInsertDataFollowUpInputRule": {
           "aliases": [],
@@ -18132,17 +17929,6 @@
             "P"
           ]
         },
-        "platejs/react:DeleteCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "DeleteCommand",
-          "runtime": false,
-          "signature": "type DeleteCommand = {\n  direction: 'backward' | 'forward';\n  unit: TextUnit;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:DeleteRules": {
           "aliases": [],
           "documentation": "",
@@ -18155,17 +17941,6 @@
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
-        },
-        "platejs/react:DeleteSliceCommand": {
-          "aliases": [],
-          "documentation": "Input for the `slice.delete` command.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "DeleteSliceCommand",
-          "runtime": false,
-          "signature": "type DeleteSliceCommand = {\n  at?: TextTarget;\n  direction: 'backward' | 'forward';\n};",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:DelimitedInlineInputRuleMatch": {
           "aliases": [],
@@ -19072,17 +18847,6 @@
           "name": "editorCommands",
           "runtime": true,
           "signature": "editorCommands: EditorCommands",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorCommands": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorCommands",
-          "runtime": false,
-          "signature": "type EditorCommands = Readonly<{\n  addMark: EditorCommand<AddMarkCommand>;\n  collapse: EditorCommand<CollapseSelectionCommand>;\n  delete: EditorCommand<DeleteCommand>;\n  deleteSlice: EditorCommand<DeleteSliceCommand>;\n  insertBreak: EditorCommand;\n  insertNodes: EditorCommand<InsertNodesCommand>;\n  insertSoftBreak: EditorCommand;\n  insertText: EditorCommand<InsertTextCommand>;\n  move: EditorCommand<MoveSelectionCommand>;\n  removeMark: EditorCommand<RemoveMarkCommand>;\n  removeNodes: EditorCommand<RemoveNodesCommand>;\n  replaceSlice: EditorCommand<ReplaceSliceCommand>;\n  select: EditorCommand<SelectCommand>;\n  setNodes: EditorCommand<SetNodesCommand>;\n  setSelection: EditorCommand<SetSelectionCommand>;\n  toggleBlock: EditorCommand<ToggleBlockCommand>;\n  toggleMark: EditorCommand<ToggleMarkCommand>;\n  transposeCharacter: EditorCommand;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -22464,17 +22228,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:InsertBreakCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InsertBreakCommand",
-          "runtime": false,
-          "signature": "type InsertBreakCommand = void;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:InsertBreakInputRule": {
           "aliases": [],
           "documentation": "",
@@ -22581,39 +22334,6 @@
           "typeParameters": [
             "TEditor = Editor"
           ]
-        },
-        "platejs/react:InsertNodesCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InsertNodesCommand",
-          "runtime": false,
-          "signature": "type InsertNodesCommand = {\n  nodes: Descendant | readonly Descendant[];\n  options?: CommandTargetOptions<NodeInsertNodesOptions<Node, NodeTypeSelector | undefined>>;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:InsertSoftBreakCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InsertSoftBreakCommand",
-          "runtime": false,
-          "signature": "type InsertSoftBreakCommand = void;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:InsertTextCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "InsertTextCommand",
-          "runtime": false,
-          "signature": "type InsertTextCommand = {\n  options?: CommandTargetOptions<TextInsertTextOptions, TextTarget>;\n  text: string;\n};",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:InsertTextInputRule": {
           "aliases": [],
@@ -23346,17 +23066,6 @@
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
           ]
-        },
-        "platejs/react:MoveSelectionCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "MoveSelectionCommand",
-          "runtime": false,
-          "signature": "type MoveSelectionCommand = {\n  options?: SelectionMoveOptions;\n};",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:MoveUnit": {
           "aliases": [],
@@ -25660,28 +25369,6 @@
             "V extends Value = Value"
           ]
         },
-        "platejs/react:RemoveMarkCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "RemoveMarkCommand",
-          "runtime": false,
-          "signature": "type RemoveMarkCommand = {\n  key: string;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:RemoveNodesCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "RemoveNodesCommand",
-          "runtime": false,
-          "signature": "type RemoveNodesCommand = {\n  options?: CommandTargetOptions<NodeRemoveNodesOptions>;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:RenderElementProps": {
           "aliases": [],
           "documentation": "",
@@ -25805,17 +25492,6 @@
           "typeParameters": [
             "TElement extends Element$1 = Element$1"
           ]
-        },
-        "platejs/react:ReplaceSliceCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ReplaceSliceCommand",
-          "runtime": false,
-          "signature": "type ReplaceSliceCommand = {\n  options?: CommandTargetOptions<TextInsertFragmentOptions, TextTarget>;\n  slice: ContentSlice;\n};",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:RootChromeController": {
           "aliases": [],
@@ -26741,17 +26417,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:SelectCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "SelectCommand",
-          "runtime": false,
-          "signature": "type SelectCommand = {\n  target: EditorSelection | Location;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:Selection": {
           "aliases": [],
           "documentation": "",
@@ -26957,28 +26622,6 @@
           "name": "setEditorViewing",
           "runtime": true,
           "signature": "setEditorViewing: (editor: AnyEditor, viewing: boolean) => void",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:SetNodesCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "SetNodesCommand",
-          "runtime": false,
-          "signature": "type SetNodesCommand = {\n  options?: CommandTargetOptions<NodeSetNodesOptions>;\n  props: Partial<NodeProps>;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:SetSelectionCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "SetSelectionCommand",
-          "runtime": false,
-          "signature": "type SetSelectionCommand = {\n  props: Partial<Range>;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -27212,7 +26855,7 @@
           "kind": "type",
           "name": "StructuralRuleContext",
           "runtime": false,
-          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n} & PluginBaseContext<C>;",
+          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n  read: StructuralRuleRead;\n} & Omit<PluginRuntimeContext<C>, 'read'> & PluginAuthorSchemaField<C> & Readonly<{\n  /**\n   * This plugin's state in the view a read state or transaction runs in: a\n   * reader for a read state, a writer for a transaction.\n   */\n  viewStoreOf: PluginViewStoreOf<C>;\n}>;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -27226,6 +26869,17 @@
           "name": "StructuralRuleEditor",
           "runtime": false,
           "signature": "type StructuralRuleEditor = Omit<Editor$1, 'plugin'> & {\n  plugin<const P extends PluginReference>(plugin: P): StructuralRulePluginPortal<P>;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:StructuralRuleRead": {
+          "aliases": [],
+          "documentation": "Root-scoped editor read surface available while resolving a structural rule.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "StructuralRuleRead",
+          "runtime": false,
+          "signature": "type StructuralRuleRead = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
           "source": null,
           "typeParameters": []
         },
@@ -27567,17 +27221,6 @@
             "TRequired extends SchemaPropertyRequiredLocalId<SchemaPropertyEntriesOf<TSource, 'text'>> = never"
           ]
         },
-        "platejs/react:ToggleBlockCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ToggleBlockCommand",
-          "runtime": false,
-          "signature": "type ToggleBlockCommand = {\n  options?: EditorToggleBlockOptions;\n  props: Partial<NodeProps<Element>> & {\n    type: string;\n  };\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:ToggleHeadingOptions": {
           "aliases": [],
           "documentation": "",
@@ -27586,17 +27229,6 @@
           "name": "ToggleHeadingOptions",
           "runtime": false,
           "signature": "type ToggleHeadingOptions = {\n  level: HeadingLevel;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:ToggleMarkCommand": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ToggleMarkCommand",
-          "runtime": false,
-          "signature": "type ToggleMarkCommand = {\n  key: string;\n  options?: EditorToggleMarkOptions;\n  value: unknown;\n};",
           "source": null,
           "typeParameters": []
         },
