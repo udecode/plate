@@ -71,6 +71,7 @@ import { type DraftSpan, settleDraftTrack } from './draft-track';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
 import { topologyHolding } from './identity-owner';
 import { combineHistoryGroupingIntent } from './native-grouping-input';
+import { getOwnerStore, peekOwnerStore } from './owner-store';
 import { MAIN_ROOT_KEY } from './public-root';
 import {
   advanceSnapshotIndex,
@@ -134,11 +135,8 @@ import { countCoreWork } from './work';
  *
  * @internal
  */
-const COMMAND_FRAMES = new WeakSet<Editor>();
-
-/** @internal */
 export const isInCommandFrame = (editor: Editor): boolean =>
-  COMMAND_FRAMES.has(getEditorRuntimeOwner(editor));
+  peekOwnerStore(editor)?.draft.inCommandFrame ?? false;
 
 type FramedOn = Readonly<{
   children: readonly Descendant[];
@@ -255,9 +253,9 @@ export const probeInEditorCommandFrame = <T>(
   const frame = createTransactionSpecContext(editor);
   const { snapshot } = frame;
 
-  const frameOwner = getEditorRuntimeOwner(editor);
+  const store = getOwnerStore(editor);
 
-  COMMAND_FRAMES.add(frameOwner);
+  store.draft.inCommandFrame = true;
   try {
     enterFrameDraft(
       editor,
@@ -284,7 +282,7 @@ export const probeInEditorCommandFrame = <T>(
 
     return { located: placed.located(), moved, stored, value };
   } finally {
-    COMMAND_FRAMES.delete(frameOwner);
+    store.draft.inCommandFrame = false;
     disposeTransactionSpecContext(editor, frame);
   }
 };
@@ -431,11 +429,6 @@ export const refusesTextStartInStruck = (
   at: TextTarget | NodeSelection
 ) => TEXT_STARTS.get(place)?.(at) ?? false;
 
-const LAST_FRAME_INDEXES = new WeakMap<
-  Editor,
-  Map<string, Readonly<{ index: SnapshotIndex; root: DocumentIndex }>>
->();
-
 const frameIndexOf = (
   editor: Editor,
   stored: EditorDocumentValue,
@@ -444,7 +437,13 @@ const frameIndexOf = (
   storedIndex: () => SnapshotIndex
 ) => {
   const carried = projected.carried?.get(rootName);
-  const indexes = LAST_FRAME_INDEXES.get(editor) ?? new Map();
+  const store = getOwnerStore(editor);
+  let indexes = store.lastFrameIndexes;
+
+  if (!indexes) {
+    indexes = new Map();
+    store.lastFrameIndexes = indexes;
+  }
   const last = indexes.get(rootName);
   const root = valueRootIndex(projected.value, rootName);
   // A block the projection shows away from its stored place is deleted and
@@ -489,7 +488,6 @@ const frameIndexOf = (
           );
 
   indexes.set(rootName, { index, root });
-  LAST_FRAME_INDEXES.set(editor, indexes);
 
   return index;
 };
@@ -1497,9 +1495,9 @@ export const runInEditorCommandFrame = (
       spans: readonly DraftSpan[];
     }> | null = null;
 
-    const frameOwner = getEditorRuntimeOwner(editor);
+    const store = getOwnerStore(editor);
 
-    COMMAND_FRAMES.add(frameOwner);
+    store.draft.inCommandFrame = true;
     try {
       enterFrameDraft(
         editor,
@@ -1748,7 +1746,7 @@ export const runInEditorCommandFrame = (
       }
       typedAfter = getTypedMarks(editor);
     } finally {
-      COMMAND_FRAMES.delete(frameOwner);
+      store.draft.inCommandFrame = false;
       disposeTransactionSpecContext(editor, frame);
     }
     if (!recorded) {
