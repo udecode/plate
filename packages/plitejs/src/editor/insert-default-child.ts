@@ -1,5 +1,6 @@
 import { assertFrameSelectionPlaced } from '../core/command-frame';
 import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
+import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
 import { toPublicRoot } from '../core/public-root';
 import {
   continueTransactionSpecOrDiscardPrefix,
@@ -15,7 +16,7 @@ import type {
 import { parent as editorParent } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
-import type { Path } from '../interfaces/path';
+import { type Path, PathApi } from '../interfaces/path';
 import { insertNodes } from '../transforms-node/insert-nodes';
 
 export const lastChildChain = (landing: Element) => {
@@ -38,6 +39,11 @@ const endsInText = (block: Element) =>
 export const buildDefaultChild = (editor: AnyEditor, at: Path) => {
   const schema = getEditorSchema(editor);
   const root = getActiveUpdateRoot(editor) ?? 'main';
+
+  if (hasReadOnlyAncestorOrOwner(editor, PathApi.parent(at), root)) {
+    return null;
+  }
+
   const [parent] = editorParent(editor, at);
 
   if (NodeApi.isElement(parent) && !schema.element(parent.type)?.content) {

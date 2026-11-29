@@ -20,7 +20,7 @@ title: 退出块结构
 
 ### 安装
 
-最快捷的方式是使用 `ExitBreakKit`，它包含预配置的 `ExitBreakPlugin` 及键盘快捷键。
+最快捷的方式是使用 `ExitBreakKit`，它将 `Mod+Enter` 和 `Mod+Shift+Enter` 绑定到 `tx.break.exit`。
 
 <ComponentSource name="exit-break" />
 
@@ -42,45 +42,34 @@ const editor = createEditor({
 
 ## 手动配置
 
-<Steps>
-
-### 添加插件
+使用 `definePlugin` 将快捷键直接绑定到 [`tx.break.exit`](/docs/api/editor-transforms#txbreakexitoptions)：
 
 ```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor, definePlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件,
-    ExitBreakPlugin,
-  ],
-});
-```
-
-### 配置插件
-
-```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
-
-const editor = createEditor({
-  plugins: [
-    // ...其他插件,
-    ExitBreakPlugin.configure({
+    definePlugin('exitBreak', {
+      editOnly: true,
       shortcuts: {
-        insert: { keys: 'mod+enter' },
-        insertBefore: { keys: 'mod+shift+enter' },
+        insert: {
+          handler: ({ editor }) =>
+            !editor.read.view.isReadOnly() &&
+            editor.update((tx) => tx.break.exit()) !== false,
+          keys: 'mod+enter',
+        },
+        insertBefore: {
+          handler: ({ editor }) =>
+            !editor.read.view.isReadOnly() &&
+            editor.update((tx) => tx.break.exit({ before: true })) !== false,
+          keys: 'mod+shift+enter',
+        },
       },
     }),
   ],
 });
 ```
-
-- `shortcuts.insert`: 定义退出并在之后插入新块的键盘[快捷键](/docs/plugin-shortcuts)
-- `shortcuts.insertBefore`: 定义退出并在之前插入新块的键盘[快捷键](/docs/plugin-shortcuts)
-
-</Steps>
 
 ## 快捷键
 
@@ -93,41 +82,24 @@ const editor = createEditor({
   </KeyTableItem>
 </KeyTable>
 
-## 插件
+## 转换 API
 
-### `ExitBreakPlugin`
+在 `editor.update(...)` 中调用 [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions)，或直接调用 `editor.update.break.exit(options?)`。
 
-提供通过 [`tx.break.exit`](/docs/api/editor-transforms#txbreakexitoptions) 退出当前块结构的快捷键。
-
-<API name="ExitBreakPlugin">
-<APIOptions>
-  <APIItem name="shortcuts" type="object" optional>
-    键盘快捷键配置
-    <APISubList>
-      <APISubListItem parent="shortcuts" name="insert" type="Shortcut" optional>
-        退出并在之后插入块的快捷键
-        - **示例:** `{ keys: 'mod+enter' }`
-      </APISubListItem>
-      <APISubListItem parent="shortcuts" name="insertBefore" type="Shortcut" optional>
-        退出并在之前插入块的快捷键
-        - **示例:** `{ keys: 'mod+shift+enter' }`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIOptions>
-</API>
+- `before?: boolean`: 在退出的结构之前而不是之后插入新块。
+- `match?: (node: Element, path: Path) => boolean`: 过滤允许退出的层级。
 
 ## 工作原理
 
-退出块功能只退出光标周围最近的结构。代码块、提示框、图片和分割线本身就是结构，因此退出会在它们之后插入新块，仍在同一容器中。在其他块中，退出会离开最近一个旁边能放入段落的容器：引用中的段落会离开该引用，列中的段落会离开整个分栏组，因为分栏组只能容纳列。新块是该结构的父节点声明的默认块。
+退出块功能会退出折叠选区或单个块节点选区（例如选中的图片、分割线或白板）周围最近的结构。代码块、提示框、图片和分割线本身就是结构，因此退出会在它们之后插入新块，仍在同一容器中。在其他块中，退出会离开最近一个旁边能放入段落的容器：引用中的段落会离开该引用，列中的段落会离开整个分栏组，因为分栏组只能容纳列。新块是该结构的父节点声明的默认块。
 
 ### 退出点判定
 
 触发退出块时：
 
-1. 从光标所在的块开始
+1. 从光标所在的块或选中的块节点开始
 2. 如果该块自己负责退出，就停在该块：分割线这样的 void、图片这样的 object，或声明了 `ownsExit` 的文本块，例如代码块和提示框
-3. 否则向上遍历祖先节点，停在第一个直接位于文档中、或其父节点能容纳文本块（例如段落）的祖先
+3. 否则向上遍历祖先节点（选中非文本容器块时从该容器本身开始），停在第一个直接位于文档中、或其父节点能容纳文本块（例如段落）的祖先
 4. 在退出点旁插入其父节点的默认块，并把光标移入新块
 
 如果自己负责退出的块的父节点无法在它旁边放入一个普通文本块，退出会跳过该块，转而离开其容器。父节点已无空间或没有默认块，或其默认块需要一个无人提供的属性、不含文本或本身也自己负责退出时，就会这样。在顶层以下，如果某个容器的默认块会把光标放回同类型的容器中，遍历也会跳过该容器。

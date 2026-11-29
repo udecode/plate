@@ -1,12 +1,29 @@
 'use client';
 
-import { ExitBreakPlugin } from 'platejs';
+import { definePlugin } from 'platejs/react';
 
 export const ExitBreakKit = [
-  ExitBreakPlugin.configure({
+  definePlugin('exitBreak', {
+    editOnly: true,
     shortcuts: {
-      insert: { keys: 'mod+enter' },
-      insertBefore: { keys: 'mod+shift+enter' },
+      insert: {
+        handler: ({ editor }) => {
+          if (editor.read.view.isReadOnly()) return false;
+
+          return editor.update((tx) => tx.break.exit()) !== false;
+        },
+        keys: 'mod+enter',
+      },
+      insertBefore: {
+        handler: ({ editor }) => {
+          if (editor.read.view.isReadOnly()) return false;
+
+          return (
+            editor.update((tx) => tx.break.exit({ before: true })) !== false
+          );
+        },
+        keys: 'mod+shift+enter',
+      },
     },
   }),
 ];

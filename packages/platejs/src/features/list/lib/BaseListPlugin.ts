@@ -348,8 +348,8 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
       toggleTask: {
         handler: ({ editor: viewEditor }) => handleTaskModEnter(viewEditor),
         keys: 'mod+enter',
-        // Above ExitBreakPlugin (0) so Mod+Enter toggles tasks instead of
-        // inserting a paragraph break.
+        // Above exit-break shortcuts (priority 0) so Mod+Enter toggles tasks
+        // instead of inserting a paragraph break.
         priority: 5,
       },
       untab: {

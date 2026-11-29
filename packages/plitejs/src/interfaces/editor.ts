@@ -1672,18 +1672,20 @@ export type EditorBreakExitOptions = {
 
 export type EditorTransactionBreakApi = {
   /**
-   * Leave the nearest structure around the collapsed selection. The selected
-   * block is that structure when it owns its exit, as a void, an object or an
-   * `ownsExit` text block does, and its parent can build a default beside it
-   * that does not put the caret in another block that owns its exit. Otherwise
-   * it is the nearest ancestor that is a root child or sits in a parent that
-   * declares no content or whose content after any leading prefix admits a text
-   * block, skipping one that is not a root child when its landing would put the
-   * caret back in its own type; with none, it is the selected block. Inserts
-   * and selects the default that the structure's parent declares at the landing
-   * position. Returns whether a block landed; false changes nothing, as when
-   * that parent declares no content, its default needs a property nobody
-   * supplies, or that default ends without text.
+   * Leave the nearest structure around a collapsed selection or single-block
+   * `NodeSelection`. The selected block is that structure when it owns its
+   * exit, as a void, an object or an `ownsExit` text block does, and its
+   * parent can build a default beside it that does not put the caret in
+   * another block that owns its exit. Otherwise it is the nearest ancestor
+   * (including a selected non-textBlock container itself) that is a root child
+   * or sits in a parent that declares no content or whose content after any
+   * leading prefix admits a text block, skipping one that is not a root child
+   * when its landing would put the caret back in its own type; with none, it
+   * is the selected block. Inserts and selects the default that the
+   * structure's parent declares at the landing position. Returns whether a
+   * block landed; false changes nothing, as when the destination parent or
+   * owning root is read-only, that parent declares no content, its default
+   * needs a property nobody supplies, or that default ends without text.
    */
   exit: (options?: EditorBreakExitOptions) => boolean;
   insert: () => void;

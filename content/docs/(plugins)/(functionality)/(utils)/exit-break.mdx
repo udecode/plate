@@ -20,7 +20,7 @@ title: Exit Break
 
 ### Installation
 
-The fastest way to add exit break functionality is with the `ExitBreakKit`, which includes pre-configured `ExitBreakPlugin` with keyboard shortcuts.
+The fastest way to add exit break shortcuts is `ExitBreakKit`, which binds `Mod+Enter` and `Mod+Shift+Enter` to `tx.break.exit`.
 
 <ComponentSource name="exit-break" />
 
@@ -42,45 +42,34 @@ const editor = createEditor({
 
 ## Manual usage
 
-<Steps>
-
-### Add plugin
+Bind keyboard shortcuts directly to [`tx.break.exit`](/docs/api/editor-transforms#txbreakexitoptions) with `definePlugin`:
 
 ```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor, definePlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    ExitBreakPlugin,
-  ],
-});
-```
-
-### Configure plugin
-
-```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
-
-const editor = createEditor({
-  plugins: [
-    // ...otherPlugins,
-    ExitBreakPlugin.configure({
+    definePlugin('exitBreak', {
+      editOnly: true,
       shortcuts: {
-        insert: { keys: 'mod+enter' },
-        insertBefore: { keys: 'mod+shift+enter' },
+        insert: {
+          handler: ({ editor }) =>
+            !editor.read.view.isReadOnly() &&
+            editor.update((tx) => tx.break.exit()) !== false,
+          keys: 'mod+enter',
+        },
+        insertBefore: {
+          handler: ({ editor }) =>
+            !editor.read.view.isReadOnly() &&
+            editor.update((tx) => tx.break.exit({ before: true })) !== false,
+          keys: 'mod+shift+enter',
+        },
       },
     }),
   ],
 });
 ```
-
-- `shortcuts.insert`: Defines a keyboard [shortcut](/docs/plugin-shortcuts) to exit and insert block after.
-- `shortcuts.insertBefore`: Defines a keyboard [shortcut](/docs/plugin-shortcuts) to exit and insert block before.
-
-</Steps>
 
 ## Keyboard shortcuts
 
@@ -93,47 +82,31 @@ const editor = createEditor({
   </KeyTableItem>
 </KeyTable>
 
-## Plugins
+## Transform API
 
-### `ExitBreakPlugin`
+Call [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions) inside `editor.update(...)` or directly via `editor.update.break.exit(options?)`.
 
-Provides shortcuts that leave the current block structure through [`tx.break.exit`](/docs/api/editor-transforms#txbreakexitoptions).
-
-<API name="ExitBreakPlugin">
-<APIOptions>
-  <APIItem name="shortcuts" type="object" optional>
-    Keyboard shortcuts configuration.
-    <APISubList>
-      <APISubListItem parent="shortcuts" name="insert" type="Shortcut" optional>
-        Shortcut to exit and insert block after.
-        - **Example:** `{ keys: 'mod+enter' }`
-      </APISubListItem>
-      <APISubListItem parent="shortcuts" name="insertBefore" type="Shortcut" optional>
-        Shortcut to exit and insert block before.
-        - **Example:** `{ keys: 'mod+shift+enter' }`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIOptions>
-</API>
+- `before?: boolean`: Land before the exited structure instead of after it.
+- `match?: (node: Element, path: Path) => boolean`: Filter which levels may be exited.
 
 ## How exit break works
 
-Exit break leaves the nearest structure around the caret. A code block,
-callout, image or divider is a structure of its own, so exit inserts the new
-block right after it, inside the same container. From any other block, exit
-leaves the nearest container that can take a paragraph beside it: a paragraph
-in a quote leaves the quote, and a paragraph in a column leaves the whole
-column group, because the group holds only columns. The new block is the
+Exit break leaves the nearest structure around a collapsed selection or a
+single-block node selection (such as a selected image, divider, or board). A
+code block, callout, image, or divider is a structure of its own, so exit
+inserts the new block right after it, inside the same container. From any other
+block, exit leaves the nearest container that can take a paragraph beside it: a
+paragraph in a quote leaves the quote, and a paragraph in a column leaves the
+whole column group, because the group holds only columns. The new block is the
 default that the structure's parent declares.
 
 ### Exit point determination
 
 When you trigger exit break:
 
-1. Starts from the block that holds the caret
+1. Starts from the block that holds the caret or the selected block node
 2. Stops at that block when it owns its exit: a void such as a divider, an object such as an image, or a text block that declares `ownsExit`, such as a code block or a callout
-3. Otherwise walks up its ancestors and stops at the first one that sits directly in the document, or whose parent can hold a text block such as a paragraph
+3. Otherwise walks up its ancestors (starting at the selected container itself for a non-text container node selection) and stops at the first one that sits directly in the document, or whose parent can hold a text block such as a paragraph
 4. Inserts that parent's default block next to the exit point and moves the caret into it
 
 Exit passes over a block that owns its exit, and leaves the container instead, when its parent cannot put a plain text block beside it. That happens when the parent has no room or no default block, or when its default needs a property nothing supplies, holds no text, or owns its exit too. Below the top level, the walk also passes a container whose default would put the caret back into a container of the same type.

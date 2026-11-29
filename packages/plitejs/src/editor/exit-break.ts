@@ -3,18 +3,21 @@ import type { AnyEditor, EditorBreakExitOptions } from '../interfaces/editor';
 import {
   above as editorAbove,
   getSelection as editorGetSelection,
+  hasPath as editorHasPath,
   levels as editorLevels,
   parent as editorParent,
 } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
-import { NodeApi } from '../interfaces/node';
+import { NodeApi, type NodeEntry } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
+import { SelectionApi } from '../interfaces/selection';
 import {
   buildDefaultChild,
   insertDefaultChild,
   lastChildChain,
 } from './insert-default-child';
+import { node as editorNode } from './node';
 
 export const exitBreak = (
   editor: AnyEditor,
@@ -22,21 +25,45 @@ export const exitBreak = (
 ) => {
   const selection = editorGetSelection(editor);
 
-  if (
-    !selection ||
-    !RangeApi.isRange(selection) ||
-    !RangeApi.isCollapsed(selection)
-  ) {
+  if (!selection) {
     return false;
   }
 
   const schema = getEditorSchema(editor);
-  const block = editorAbove(editor, {
-    at: selection.anchor,
-    match: (node): node is Element =>
-      NodeApi.isElement(node) && schema.isBlock(node),
-    voids: true,
-  });
+  let block: NodeEntry<Element> | undefined;
+  let isNodeSelection = false;
+
+  if (SelectionApi.isNode(selection)) {
+    if (selection.paths.length !== 1) return false;
+
+    const [selectedPath] = selection.paths;
+
+    if (
+      !selectedPath ||
+      selectedPath.length === 0 ||
+      !editorHasPath(editor, selectedPath)
+    ) {
+      return false;
+    }
+
+    const [selectedNode] = editorNode(editor, selectedPath);
+
+    if (!NodeApi.isElement(selectedNode) || !schema.isBlock(selectedNode)) {
+      return false;
+    }
+
+    block = [selectedNode, selectedPath];
+    isNodeSelection = true;
+  } else if (RangeApi.isRange(selection) && RangeApi.isCollapsed(selection)) {
+    block = editorAbove(editor, {
+      at: selection.anchor,
+      match: (node): node is Element =>
+        NodeApi.isElement(node) && schema.isBlock(node),
+      voids: true,
+    });
+  } else {
+    return false;
+  }
 
   if (!block) return false;
 
@@ -70,8 +97,15 @@ export const exitBreak = (
     );
   };
 
+  const levelsStart =
+    isNodeSelection &&
+    !ownsExit(node) &&
+    !schema.isElementTypeInGroup(node.type, 'textBlock')
+      ? blockPath
+      : PathApi.parent(blockPath);
+
   for (const [ancestor, path] of editorLevels(editor, {
-    at: PathApi.parent(blockPath),
+    at: levelsStart,
     reverse: true,
     voids: true,
   })) {

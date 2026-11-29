@@ -266,6 +266,24 @@ export const hasReadOnlyOwnerRoot = (
   );
 };
 
+/** @internal */
+export const hasReadOnlyAncestorOrOwner = (
+  editor: AnyEditor,
+  path: Path,
+  root: RootKey
+): boolean => {
+  if (!schemaHasReadOnlyElement(editor)) {
+    return false;
+  }
+
+  const roots = getEditorDocumentRoots(editor);
+
+  return (
+    hasNonWritableOwnerRoot(editor, roots, root, true, false) ||
+    hasNonWritableElementInAncestors(editor, roots, path, root, true, false)
+  );
+};
+
 const hasNonWritableChildRoots = (
   editor: AnyEditor,
   node: Element,

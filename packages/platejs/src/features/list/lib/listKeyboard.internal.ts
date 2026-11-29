@@ -159,7 +159,7 @@ export const handleTaskModEnter = (editor: Editor) => {
     ([, path]) => !hasNonWritableBlock(editor, path, root)
   );
 
-  // Consume Mod+Enter on locked tasks so ExitBreakPlugin does not insert a
+  // Consume Mod+Enter on locked tasks so exit-break shortcuts do not insert a
   // paragraph underneath them.
   if (writable.length === 0) return true;
 

@@ -21,7 +21,6 @@ export const PLUGINS = {
   dom: 'dom',
   equation: 'equation',
   excalidraw: 'excalidraw',
-  exitBreak: 'exitBreak',
   file: 'file',
   fixedToolbar: 'fixedToolbar',
   floatingToolbar: 'floatingToolbar',
