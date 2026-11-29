@@ -582,7 +582,9 @@ const withRootGenerator = <T>(
   const runStep = <TResult>(fn: () => TResult): TResult =>
     readScope || !isInTransaction(editor)
       ? runViewReadStep(editor, viewState, fn)
-      : withRootRead(editor, viewState, fn);
+      : withDocumentViewRead(viewState.editor ?? editor, () =>
+          withRootRead(editor, viewState, fn)
+        );
   const iterator = runStep(() => create()[Symbol.iterator]());
 
   return (function* iterateViewRoot() {
@@ -614,7 +616,9 @@ const rootMethod = <TMethod extends (...args: any[]) => any>(
   method: TMethod
 ): TMethod =>
   ((...args: Parameters<TMethod>): ReturnType<TMethod> =>
-    withRootRead(editor, viewState, () => method(...args))) as TMethod;
+    withDocumentViewRead(viewState.editor ?? editor, () =>
+      withRootRead(editor, viewState, () => method(...args))
+    )) as TMethod;
 
 const rootGeneratorMethod = <TMethod extends (...args: any[]) => Iterable<any>>(
   editor: Editor,
@@ -1820,14 +1824,22 @@ const createViewRuntime = <V extends Value>(
     getPathByNodeKey: 'root-read',
     getSelection: customPolicy(
       (base) => () =>
-        withRootRead(editor, viewState, () =>
-          withViewSelection(base(), viewState, getCurrentSelectionRoot(editor))
+        withDocumentViewRead(getViewEditor() ?? editor, () =>
+          withRootRead(editor, viewState, () =>
+            withViewSelection(
+              base(),
+              viewState,
+              getCurrentSelectionRoot(editor)
+            )
+          )
         )
     ),
     getSnapshot: customPolicy(
       (base) => () =>
-        withRootRead(editor, viewState, () =>
-          withViewSnapshot(base(), viewState, getCurrentSelectionRoot(editor))
+        withDocumentViewRead(getViewEditor() ?? editor, () =>
+          withRootRead(editor, viewState, () =>
+            withViewSnapshot(base(), viewState, getCurrentSelectionRoot(editor))
+          )
         )
     ),
     hasBlocks: 'passthrough',
@@ -2319,16 +2331,18 @@ export const createEditorViewRuntime = <
     }
   );
   const anchorApi = createEditorAnchorApi(() => getDefined(viewEditor));
+  const runViewAnchor = <T>(fn: () => T): T =>
+    withDocumentViewRead(getDefined(viewEditor), () =>
+      withRootRead(runtimeEditor, viewState, fn)
+    );
   const createViewAnchor: EditorAnchorApi = Object.assign(
     ((value, anchorOptions) =>
-      withRootRead(runtimeEditor, viewState, () =>
-        anchorApi(value, anchorOptions)
-      )) as EditorAnchorApi,
+      runViewAnchor(() => anchorApi(value, anchorOptions))) as EditorAnchorApi,
     {
       save: (anchor: Parameters<EditorAnchorApi['save']>[0]) =>
-        anchorApi.save(anchor),
+        runViewAnchor(() => anchorApi.save(anchor)),
       restore: (saved: unknown) =>
-        withRootRead(runtimeEditor, viewState, () => anchorApi.restore(saved)),
+        runViewAnchor(() => anchorApi.restore(saved)),
     }
   );
   const createViewKey: EditorKeyApi = (target) =>

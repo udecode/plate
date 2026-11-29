@@ -56,6 +56,7 @@ import {
 } from '../internal/root-location';
 import type { InternalEditorReadRuntime } from './editor-runtime';
 import { getFragment } from './get-fragment';
+import { usesImplicitSelectionLocation } from './public-root';
 import {
   getCurrentSelectionRoot,
   getEditorChildrenRoot,
@@ -101,10 +102,6 @@ const withOptionsQueryRoot = <T>(
   fn: () => T,
   queryOptions?: { selectionFallback?: boolean }
 ): T => withQueryRoot(editor, [options?.at], fn, queryOptions);
-
-const usesImplicitSelectionLocation = (
-  options: { at?: Location | Span } | undefined
-) => options?.at === undefined;
 
 const withQueryRootGenerator = <T>(
   editor: Editor,

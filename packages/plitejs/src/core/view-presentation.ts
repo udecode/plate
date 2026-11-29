@@ -1,4 +1,5 @@
 import type { EditorUpdateTag, RootKey } from '../interfaces/editor';
+import { runCleanupsLifo } from './editor-view-lifetime';
 import { EditorRefusalError } from './refusal';
 
 declare const viewPresentationBrand: unique symbol;
@@ -246,7 +247,7 @@ export const retainPresentation = (
     if (life.retainers > 0) return;
 
     LIVES.delete(presentation);
-    for (const listener of life.listeners) listener();
+    runCleanupsLifo(life.listeners, 'View presentation release failed.');
   };
 };
 

@@ -39,8 +39,8 @@ const UNRELEASED_RETIREES = new Set<OwnerState>();
 const release = (state: OwnerState) => {
   UNRELEASED_RETIREES.delete(state);
   if (state.released) return;
-  state.released = true;
   releaseEditor(state.editor);
+  state.released = true;
 };
 
 const destroy = (state: OwnerState) => {
@@ -51,13 +51,30 @@ const destroy = (state: OwnerState) => {
 };
 
 const releaseRetirees = () => {
-  for (const retiree of [...UNRELEASED_RETIREES]) release(retiree);
+  const retirees = [...UNRELEASED_RETIREES].reverse();
+  const errors: unknown[] = [];
+
+  for (const retiree of retirees) {
+    try {
+      release(retiree);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(errors, 'Retired editor release failed.');
+  }
 };
 
 const start = (state: OwnerState) => {
   if (state.retired) return;
-  releaseRetirees();
-  startEditor(state.editor);
+  try {
+    releaseRetirees();
+  } finally {
+    startEditor(state.editor);
+  }
 };
 
 /** @internal */

@@ -68,7 +68,10 @@ export const unhangRange: EditorStaticApi['unhangRange'] = (
   });
   const blockPath = endBlock ? endBlock[1] : [];
   const first = editorPoint(editor, start, { edge: 'start' });
-  const before = { anchor: first, focus: end };
+  const before = {
+    anchor: { offset: first.offset, path: first.path },
+    focus: { offset: end.offset, path: end.path },
+  };
   let skip = true;
 
   for (const [node, path] of nodes(editor, {
