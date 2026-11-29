@@ -2930,5 +2930,3 @@ export const ensureTransactionViewRuntimeHostRegistered = (): void => {
     getViewPresentation,
   });
 };
-
-ensureTransactionViewRuntimeHostRegistered();

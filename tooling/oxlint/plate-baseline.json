@@ -189,13 +189,7 @@
   "plate/no-plite-jsdoc": {},
   "plate/no-raised-test-timeout": {},
   "plate/no-relative-plite-source": {},
-  "plate/no-resolved-point-equals": {
-    "packages/plitejs/src/react/editable/selection-reconciler.ts": [
-      "(!nextSelection || !RangeApi.equals(nextSelection, range))",
-      "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {",
-      "if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {"
-    ]
-  },
+  "plate/no-resolved-point-equals": {},
   "plate/no-schema-placement-copy": {},
   "plate/no-second-name": {
     "packages/platejs/src/features/media/lib/BaseMediaPlugin.ts": [

@@ -466,5 +466,3 @@ export const ensureCoreStateHostsRegistered = (): void => {
     withActiveReadViewScope,
   });
 };
-
-ensureCoreStateHostsRegistered();

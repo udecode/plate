@@ -36,7 +36,6 @@ import type {
   EditorParentOptions,
   EditorPreviousOptions,
   EditorSelectionBlockOptions,
-  EditorSelection,
   EditorStateSelectionApi,
   EditorTransactionSelectionApi,
   Node,
@@ -2679,10 +2678,7 @@ type WithPluginWritableNodes<TTransaction, D, S = D> = Omit<
 > &
   Readonly<{
     nodes: PluginTransactionNodes<D, S>;
-    selection: SelectionQueries<
-      EditorTransactionSelectionApi<EditorSelection>,
-      S
-    >;
+    selection: SelectionQueries<EditorTransactionSelectionApi, S>;
   }>;
 
 type PluginTransactionForInstalledDefinitions<
@@ -2737,7 +2733,7 @@ type PluginEditorStateView<
   'nodes' | 'selection' | 'transaction'
 > & {
   nodes: PluginEditorStateNodes<V, S>;
-  selection: SelectionQueries<EditorStateSelectionApi<EditorSelection>, S>;
+  selection: SelectionQueries<EditorStateSelectionApi, S>;
   transaction: ((
     fn: (
       transaction: PluginEditorTransactionBuilder<
@@ -2787,7 +2783,7 @@ type PluginEditorRead<
 > &
   Readonly<{
     nodes: PluginEditorStateNodes<V, S>;
-    selection: SelectionQueries<EditorStateSelectionApi<EditorSelection>, S>;
+    selection: SelectionQueries<EditorStateSelectionApi, S>;
   }> &
   (<T>(
     fn: (

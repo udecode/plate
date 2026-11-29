@@ -31,10 +31,14 @@ export const withViewPointRoot = (editor: Editor, point: Point): Point => {
     : point;
 };
 
-export const withViewRangeRoot = (editor: Editor, range: Range): Range => ({
-  anchor: withViewPointRoot(editor, range.anchor),
-  focus: withViewPointRoot(editor, range.focus),
-});
+export const withViewRangeRoot = (editor: Editor, range: Range): Range => {
+  const anchor = withViewPointRoot(editor, range.anchor);
+  const focus = withViewPointRoot(editor, range.focus);
+
+  return anchor === range.anchor && focus === range.focus
+    ? range
+    : { ...range, anchor, focus };
+};
 
 const resolvePliteTextPointFromDOMPoint = (
   editor: Editor,
