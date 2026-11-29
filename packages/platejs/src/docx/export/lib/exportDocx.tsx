@@ -324,6 +324,12 @@ const docxFormatsOf = (
     targetPlugin,
     targetType,
   } of getPlateNodeMappingContributions(editor, 'docx')) {
+    if (
+      typeof declaration.encode === 'function' &&
+      declaration.dropped === undefined
+    ) {
+      continue;
+    }
     if (typeof declaration.dropped !== 'string') {
       throw new Error(
         `DOCX node mapping "${owner}" must define a dropped warning message.`

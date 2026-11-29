@@ -9,7 +9,6 @@ import { parseDocxXml } from '../../internal/domParser';
 import {
   contentTypeFor,
   decodeXml,
-  elements,
   readContentTypes,
   readRelationships,
   relationshipPartFor,
@@ -22,6 +21,12 @@ import {
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
 import type { DocxDiagnostic } from '../../internal/types';
+import {
+  serializeXmlTree,
+  xmlAppendChild,
+  xmlAttr,
+  xmlCreateElement,
+} from '../../internal/xmlTree';
 import { footerFileName } from './internal/constants';
 
 const DOCX_MIME =
@@ -51,6 +56,9 @@ type Candidate =
     }>;
 
 const encodeXml = (source: string) => new TextEncoder().encode(source);
+
+const elements = (document: Document | Element) =>
+  Array.from(document.getElementsByTagName('*'));
 
 const activePart = (part: string) =>
   /(?:^|\/)(?:_xmlsignatures|activex|controls|embeddings)(?:\/|$)/i.test(
@@ -688,14 +696,13 @@ export const preserveDocxSource = async (
 
   for (const [part, contentType] of copiedContentTypes) {
     if (contentTypeFor(generatedContentTypes, part) === contentType) continue;
-    const override = generatedContentTypes.document.createElementNS(
-      generatedContentTypes.document.documentElement.namespaceURI,
-      'Override'
+    const override = xmlCreateElement(
+      'Override',
+      generatedContentTypes.document.root.uri,
+      [xmlAttr('PartName', `/${part}`), xmlAttr('ContentType', contentType)]
     );
 
-    override.setAttribute('PartName', `/${part}`);
-    override.setAttribute('ContentType', contentType);
-    generatedContentTypes.document.documentElement.append(override);
+    xmlAppendChild(generatedContentTypes.document.root, override);
   }
 
   replacements.set(
@@ -712,9 +719,7 @@ export const preserveDocxSource = async (
   }
   replacements.set(
     '[Content_Types].xml',
-    encodeXml(
-      new XMLSerializer().serializeToString(generatedContentTypes.document)
-    )
+    encodeXml(serializeXmlTree(generatedContentTypes.document))
   );
   for (const [part, value] of replacements) generatedZip.file(part, value);
 

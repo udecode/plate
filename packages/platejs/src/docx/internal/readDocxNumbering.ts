@@ -1,3 +1,12 @@
+import {
+  xmlElements,
+  xmlFindChild,
+  xmlFindChildren,
+  xmlGetAttribute,
+  type XmlDocument,
+  type XmlElement,
+} from './xmlTree';
+
 /** The list plugin's `ListLevel`, restated because `docx/import` cannot depend on the list feature. */
 export type DocxListLevel = Readonly<{
   label?: string;
@@ -57,23 +66,6 @@ const CHECKED_BY_BULLET: ReadonlyMap<string, boolean> = new Map([
   ['☒', true],
 ]);
 
-const childrenNamed = (element: Element | undefined, name: string) =>
-  element
-    ? Array.from(element.children).filter((child) => child.localName === name)
-    : [];
-
-const childNamed = (element: Element | undefined, name: string) =>
-  childrenNamed(element, name)[0];
-
-const attribute = (element: Element | undefined, name: string) =>
-  element
-    ? (Array.from(element.attributes).find(
-        (candidate) =>
-          candidate.localName === name ||
-          candidate.name.split(':').at(-1) === name
-      )?.value ?? undefined)
-    : undefined;
-
 const integer = (value: string | undefined) => {
   if (value === undefined || value.trim() === '') return undefined;
 
@@ -82,14 +74,17 @@ const integer = (value: string | undefined) => {
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 };
 
-const readLevel = (element: Element): WordLevel => {
-  const restart = integer(attribute(childNamed(element, 'lvlRestart'), 'val'));
-  const label = attribute(childNamed(element, 'lvlText'), 'val');
-  const style = attribute(childNamed(element, 'pStyle'), 'val');
+const readLevel = (element: XmlElement): WordLevel => {
+  const restart = integer(
+    xmlGetAttribute(xmlFindChild(element, 'lvlRestart'), 'val')
+  );
+  const label = xmlGetAttribute(xmlFindChild(element, 'lvlText'), 'val');
+  const style = xmlGetAttribute(xmlFindChild(element, 'pStyle'), 'val');
 
   return {
-    format: attribute(childNamed(element, 'numFmt'), 'val') ?? 'decimal',
-    start: integer(attribute(childNamed(element, 'start'), 'val')) ?? 1,
+    format:
+      xmlGetAttribute(xmlFindChild(element, 'numFmt'), 'val') ?? 'decimal',
+    start: integer(xmlGetAttribute(xmlFindChild(element, 'start'), 'val')) ?? 1,
     ...(label === undefined ? {} : { label }),
     ...(restart === undefined ? {} : { restart }),
     ...(style === undefined ? {} : { style }),
@@ -99,12 +94,12 @@ const readLevel = (element: Element): WordLevel => {
 // Word ignores w:start and w:lvlRestart inside a level override (MS-OI29500
 // 17.9.25 and 17.9.10).
 const overrideLevel = (
-  element: Element,
+  element: XmlElement,
   base: WordLevel | undefined
 ): WordLevel => {
-  const format = attribute(childNamed(element, 'numFmt'), 'val');
-  const label = attribute(childNamed(element, 'lvlText'), 'val');
-  const style = attribute(childNamed(element, 'pStyle'), 'val');
+  const format = xmlGetAttribute(xmlFindChild(element, 'numFmt'), 'val');
+  const label = xmlGetAttribute(xmlFindChild(element, 'lvlText'), 'val');
+  const style = xmlGetAttribute(xmlFindChild(element, 'pStyle'), 'val');
 
   return {
     ...base,
@@ -115,11 +110,11 @@ const overrideLevel = (
   };
 };
 
-const readLevels = (element: Element | undefined) => {
+const readLevels = (element: XmlElement | undefined) => {
   const levels = new Map<number, WordLevel>();
 
-  for (const level of childrenNamed(element, 'lvl')) {
-    const index = integer(attribute(level, 'ilvl'));
+  for (const level of xmlFindChildren(element, 'lvl')) {
+    const index = integer(xmlGetAttribute(level, 'ilvl'));
 
     if (index !== undefined) levels.set(index, readLevel(level));
   }
@@ -129,29 +124,27 @@ const readLevels = (element: Element | undefined) => {
 
 type StyleNumbering = Readonly<{ level?: number; numId?: string }>;
 
-const readStyles = (styles: Document | undefined) => {
+const readStyles = (styles: XmlDocument | undefined) => {
   const byId = new Map<
     string,
     Readonly<{ basedOn?: string; numbering?: StyleNumbering }>
   >();
 
   for (const style of styles
-    ? Array.from(styles.getElementsByTagName('*')).filter(
-        (element) => element.localName === 'style'
-      )
+    ? xmlElements(styles).filter((element) => element.local === 'style')
     : []) {
-    const id = attribute(style, 'styleId');
+    const id = xmlGetAttribute(style, 'styleId');
 
     if (!id) continue;
 
-    const numPr = childNamed(childNamed(style, 'pPr'), 'numPr');
+    const numPr = xmlFindChild(xmlFindChild(style, 'pPr'), 'numPr');
 
     byId.set(id, {
-      basedOn: attribute(childNamed(style, 'basedOn'), 'val'),
+      basedOn: xmlGetAttribute(xmlFindChild(style, 'basedOn'), 'val'),
       numbering: numPr
         ? {
-            level: integer(attribute(childNamed(numPr, 'ilvl'), 'val')),
-            numId: attribute(childNamed(numPr, 'numId'), 'val'),
+            level: integer(xmlGetAttribute(xmlFindChild(numPr, 'ilvl'), 'val')),
+            numId: xmlGetAttribute(xmlFindChild(numPr, 'numId'), 'val'),
           }
         : undefined,
     });
@@ -161,24 +154,23 @@ const readStyles = (styles: Document | undefined) => {
 };
 
 const readNums = (
-  numbering: Document | undefined,
+  numbering: XmlDocument | undefined,
   styles: ReturnType<typeof readStyles>
 ) => {
   const nums = new Map<string, WordNum>();
 
   if (!numbering) return nums;
 
-  const elements = Array.from(numbering.getElementsByTagName('*'));
-  const abstracts = new Map<string, Element>();
-  const numElements = new Map<string, Element>();
+  const abstracts = new Map<string, XmlElement>();
+  const numElements = new Map<string, XmlElement>();
 
-  for (const element of elements) {
-    if (element.localName === 'abstractNum') {
-      const id = attribute(element, 'abstractNumId');
+  for (const element of xmlElements(numbering)) {
+    if (element.local === 'abstractNum') {
+      const id = xmlGetAttribute(element, 'abstractNumId');
 
       if (id !== undefined) abstracts.set(id, element);
-    } else if (element.localName === 'num') {
-      const id = attribute(element, 'numId');
+    } else if (element.local === 'num') {
+      const id = xmlGetAttribute(element, 'numId');
 
       if (id !== undefined) numElements.set(id, element);
     }
@@ -189,17 +181,17 @@ const readNums = (
   const resolveAbstract = (
     id: string,
     seen = new Set<string>()
-  ): { element: Element | undefined; id: string } => {
+  ): { element: XmlElement | undefined; id: string } => {
     const element = abstracts.get(id);
 
     if (!element || seen.has(id)) return { element, id };
     seen.add(id);
 
-    const link = attribute(childNamed(element, 'numStyleLink'), 'val');
+    const link = xmlGetAttribute(xmlFindChild(element, 'numStyleLink'), 'val');
     const linkedNum = link ? styles.get(link)?.numbering?.numId : undefined;
     const linkedAbstract = linkedNum
-      ? attribute(
-          childNamed(numElements.get(linkedNum), 'abstractNumId'),
+      ? xmlGetAttribute(
+          xmlFindChild(numElements.get(linkedNum), 'abstractNumId'),
           'val'
         )
       : undefined;
@@ -210,7 +202,10 @@ const readNums = (
   };
 
   for (const [id, element] of numElements) {
-    const abstractRef = attribute(childNamed(element, 'abstractNumId'), 'val');
+    const abstractRef = xmlGetAttribute(
+      xmlFindChild(element, 'abstractNumId'),
+      'val'
+    );
 
     if (abstractRef === undefined) continue;
 
@@ -218,14 +213,14 @@ const readNums = (
     const levels = readLevels(abstract.element);
     const startOverrides = new Map<number, number>();
 
-    for (const override of childrenNamed(element, 'lvlOverride')) {
-      const index = integer(attribute(override, 'ilvl'));
+    for (const override of xmlFindChildren(element, 'lvlOverride')) {
+      const index = integer(xmlGetAttribute(override, 'ilvl'));
 
       if (index === undefined) continue;
 
-      const level = childNamed(override, 'lvl');
+      const level = xmlFindChild(override, 'lvl');
       const start = integer(
-        attribute(childNamed(override, 'startOverride'), 'val')
+        xmlGetAttribute(xmlFindChild(override, 'startOverride'), 'val')
       );
 
       if (level) levels.set(index, overrideLevel(level, levels.get(index)));
@@ -238,15 +233,15 @@ const readNums = (
 };
 
 const readParagraphNumbering = (
-  paragraph: Element,
+  paragraph: XmlElement,
   nums: ReadonlyMap<string, WordNum>,
   styles: ReturnType<typeof readStyles>
 ): NumberedParagraph | undefined => {
-  const properties = childNamed(paragraph, 'pPr');
-  const numPr = childNamed(properties, 'numPr');
-  let numId = attribute(childNamed(numPr, 'numId'), 'val');
-  let level = integer(attribute(childNamed(numPr, 'ilvl'), 'val'));
-  let styleId = attribute(childNamed(properties, 'pStyle'), 'val');
+  const properties = xmlFindChild(paragraph, 'pPr');
+  const numPr = xmlFindChild(properties, 'numPr');
+  let numId = xmlGetAttribute(xmlFindChild(numPr, 'numId'), 'val');
+  let level = integer(xmlGetAttribute(xmlFindChild(numPr, 'ilvl'), 'val'));
+  let styleId = xmlGetAttribute(xmlFindChild(properties, 'pStyle'), 'val');
   const paragraphStyle = styleId;
   const seen = new Set<string>();
 
@@ -295,18 +290,18 @@ const toListLevels = (levels: ReadonlyMap<number, WordLevel>) => {
 };
 
 export const readDocxNumbering = (
-  document: Document,
-  parts: Readonly<{ numbering?: Document; styles?: Document }>
-): ReadonlyMap<Element, DocxListItem> => {
+  document: XmlDocument,
+  parts: Readonly<{ numbering?: XmlDocument; styles?: XmlDocument }>
+): ReadonlyMap<XmlElement, DocxListItem> => {
   const styles = readStyles(parts.styles);
   const nums = readNums(parts.numbering, styles);
-  const items = new Map<Element, DocxListItem>();
+  const items = new Map<XmlElement, DocxListItem>();
   const seen = new Set<string>();
 
   if (nums.size === 0) return items;
 
-  for (const paragraph of document.getElementsByTagName('*')) {
-    if (paragraph.localName !== 'p') continue;
+  for (const paragraph of xmlElements(document)) {
+    if (paragraph.local !== 'p') continue;
 
     const numbered = readParagraphNumbering(paragraph, nums, styles);
 

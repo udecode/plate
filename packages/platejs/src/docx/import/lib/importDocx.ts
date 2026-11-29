@@ -38,6 +38,7 @@ import { cleanWordHtml } from '../../html/cleanWordHtml.internal';
 import { throwIfDocxAborted } from '../../internal/abort';
 import { captureDocxDomParsers } from '../../internal/domParser';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
+import { decodeXml } from '../../internal/packageParts';
 import {
   type DocxListItem,
   readDocxNumbering,
@@ -50,7 +51,6 @@ import {
   reviewBindingBookmarks,
   reviewBindingFingerprints,
   reviewPackageKeys,
-  wordAttribute,
   type ReviewPart,
   type ReviewPartBinding,
 } from '../../internal/reviewPart';
@@ -71,6 +71,7 @@ import {
   instrumentWordMath,
   materializeEquations,
 } from '../../internal/wordMath';
+import { parseXmlTree, xmlElements } from '../../internal/xmlTree';
 import {
   DocxPackageError,
   readBoundedDocxPackage,
@@ -885,19 +886,60 @@ const insertParagraphMarker = (paragraph: Element, token: string) => {
   else paragraph.prepend(run);
 };
 
+const WORD_XML_NS =
+  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+const wordAttribute = (element: Element, name: string) =>
+  element.getAttributeNS(WORD_XML_NS, name) ??
+  element.getAttribute(`w:${name}`) ??
+  element.getAttribute(name);
+
+const parsedXmlTreePart = (
+  entries: BoundedDocxPackage['entries'],
+  name: string
+) => {
+  const source = entries.get(name);
+
+  if (!source) return undefined;
+  try {
+    return parseXmlTree(decodeXml(source));
+  } catch {
+    return undefined;
+  }
+};
+
 const instrumentNumbering = (
   document: Document,
+  documentXml: string,
   codec: ReturnType<typeof createMarkerCodec>,
-  parts: DocxParts
+  entries: BoundedDocxPackage['entries']
 ) => {
   const items = new Map<string, DocxListItem>();
+  const xmlDocument = parseXmlTree(documentXml);
+  const numbered = readDocxNumbering(xmlDocument, {
+    numbering: parsedXmlTreePart(entries, 'word/numbering.xml'),
+    styles: parsedXmlTreePart(entries, 'word/styles.xml'),
+  });
 
-  for (const [paragraph, item] of readDocxNumbering(document, parts)) {
+  if (numbered.size === 0) return items;
+
+  const xmlParagraphs = xmlElements(xmlDocument).filter(
+    (element) => element.local === 'p'
+  );
+  const domParagraphs = Array.from(document.getElementsByTagName('*')).filter(
+    (element) => element.localName === 'p'
+  );
+
+  xmlParagraphs.forEach((xmlParagraph, index) => {
+    const item = numbered.get(xmlParagraph);
+    const paragraph = domParagraphs[index];
+
+    if (!(item && paragraph)) return;
     const { token } = codec.marker('list-item', String(items.size));
 
     insertParagraphMarker(paragraph, token);
     items.set(token, item);
-  }
+  });
 
   return items;
 };
@@ -1409,12 +1451,40 @@ const readReviewPart = (
   return undefined;
 };
 
+const domReviewBindingBookmarks = (
+  document: Document,
+  names: ReadonlySet<string>
+) => {
+  const bookmarks = new Map<string, { end?: Element; start: Element }>();
+  const nameById = new Map<string, string>();
+
+  for (const element of Array.from(document.getElementsByTagName('*'))) {
+    if (element.namespaceURI !== WORD_XML_NS) continue;
+    const id = wordAttribute(element, 'id') ?? '';
+
+    if (element.localName === 'bookmarkStart') {
+      const name = wordAttribute(element, 'name') ?? '';
+
+      if (names.has(name) && !bookmarks.has(name)) {
+        bookmarks.set(name, { start: element });
+        nameById.set(id, name);
+      }
+    } else if (element.localName === 'bookmarkEnd') {
+      const bookmark = bookmarks.get(nameById.get(id) ?? '');
+
+      if (bookmark && !bookmark.end) bookmark.end = element;
+    }
+  }
+
+  return bookmarks;
+};
+
 const instrumentReviewBindings = (
   dom: DocxDomRealm,
   entries: BoundedDocxPackage['entries'],
   document: Document,
+  documentXml: string,
   codec: ReturnType<typeof createMarkerCodec>,
-  parts: DocxParts,
   diagnostics: DocxDiagnostic[]
 ): ReviewBindings | null => {
   const part = readReviewPart(dom, entries);
@@ -1430,18 +1500,24 @@ const instrumentReviewBindings = (
     return null;
   }
   const names = new Set(part.bindings.map(({ name }) => name));
-  const bookmarks = reviewBindingBookmarks(document, names);
+  const xmlDocument = parseXmlTree(documentXml);
+  const xmlBookmarks = reviewBindingBookmarks(xmlDocument, names);
   const fingerprints = reviewBindingFingerprints(
-    bookmarks,
+    xmlBookmarks,
     reviewPackageKeys(
-      document,
+      xmlDocument,
       {
-        ...parts,
-        relationships: parsedPart(dom, entries, 'word/_rels/document.xml.rels'),
+        numbering: parsedXmlTreePart(entries, 'word/numbering.xml'),
+        relationships: parsedXmlTreePart(
+          entries,
+          'word/_rels/document.xml.rels'
+        ),
+        styles: parsedXmlTreePart(entries, 'word/styles.xml'),
       },
       (path) => entries.get(path)
     )
   );
+  const bookmarks = domReviewBindingBookmarks(document, names);
   const bindings = new Map<string, ReviewPartBinding>();
 
   part.bindings.forEach((binding, index) => {
@@ -2334,8 +2410,8 @@ const importBoundedDocx = async <V extends Value>(
     target.dom,
     pkg.entries,
     document,
+    documentXml,
     codec,
-    parts,
     diagnostics
   );
 
@@ -2361,7 +2437,7 @@ const importBoundedDocx = async <V extends Value>(
   }
   const revisions = collectDocxRevisions(document, limits, diagnostics);
   const comments = commentMetadata(target.dom, pkg.entries, limits);
-  const lists = instrumentNumbering(document, codec, parts);
+  const lists = instrumentNumbering(document, documentXml, codec, pkg.entries);
   const formatting = createWordFormatting({
     entries: pkg.entries,
     styles: parts.styles,

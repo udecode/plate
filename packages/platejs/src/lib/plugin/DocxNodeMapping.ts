@@ -1,9 +1,22 @@
-import type { AnyBasePluginDefinition } from './PluginDefinition';
+import type { Descendant } from '../../facade';
+import type {
+  AnyBasePluginDefinition,
+  PluginDefinitionWitness,
+  PluginReference,
+} from './PluginDefinition';
+import type {
+  PluginFormatContext,
+  PluginFormatModelView,
+} from './PluginFormatContext';
 import type {
   PluginFormatElementPropertyKey,
   PluginFormatHasElement,
+  PluginFormatHasTextProperty,
   PluginFormatNode,
+  PluginFormatTextValue,
 } from './pluginNodeTypes';
+
+declare const docxEncodedFragment: unique symbol;
 
 type IsUnion<T, TWhole = T> = T extends TWhole
   ? [TWhole] extends [T]
@@ -11,56 +24,439 @@ type IsUnion<T, TWhole = T> = T extends TWhole
     : true
   : never;
 
-type DocxElementNodeMapping<D extends AnyBasePluginDefinition> = Readonly<{
-  /**
-   * What Word keeps and drops of each element, such as "Word keeps each
-   * field answer and drops its name and settings." It is the warning's
-   * message.
-   */
-  dropped: string;
-  property?: never;
-  /** The text Word export writes in place of `node`. */
-  text: (context: Readonly<{ node: PluginFormatNode<D> }>) => string;
+/**
+ * Opaque compiled DOCX fragment returned by `encodeBlocks` or `encodeInlines`.
+ * Preserves source provenance for comment anchoring, authored review bindings,
+ * and rendered named-root tracking.
+ */
+export type DocxEncodedFragment = Readonly<{
+  readonly [docxEncodedFragment]: 'fragment';
 }>;
 
-type DocxPropertyNodeMapping<
-  TKey extends string,
-  TOptional extends boolean,
-> = TOptional extends true
-  ? Readonly<{
-      /** Warning message reported when an element property is omitted on export. */
-      dropped: string;
-      /** Optional element property key to scan (defaults to the plugin's primary property key). */
-      property?: TKey;
-      text?: never;
+/** Border styling for a table cell edge in the DOCX export IR. */
+export type DocxBorder = Readonly<{
+  /** Border color (CSS hex, rgb/rgba, hsl/hsla, or named color). */
+  color?: string;
+  /** Border width in points (`pt`). */
+  sizePt?: number;
+  /** Word border line style. */
+  style?: 'dashed' | 'dotted' | 'double' | 'none' | 'single';
+}>;
+
+/** Paragraph-level properties produced by element-property DOCX mappings. */
+export type DocxBlockProps = Readonly<{
+  /** Horizontal paragraph alignment. */
+  align?: 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
+  /** Paragraph left/start indentation in CSS pixels (`px`). */
+  indentPx?: number;
+  /** Paragraph line-height multiplier (for example `1.5`). */
+  lineHeight?: number;
+}>;
+
+/** Character-level marks produced by text-mark DOCX mappings or inline runs. */
+export type DocxRunMarks = Readonly<{
+  /** Background shading color (CSS hex, rgb/rgba, hsl/hsla, or named color). */
+  backgroundColor?: string;
+  /** Render the run bold. */
+  bold?: boolean;
+  /** Apply inline code styling (`HTMLCode`). */
+  code?: boolean;
+  /** Foreground text color (CSS hex, rgb/rgba, hsl/hsla, or named color). */
+  color?: string;
+  /** Font family name. */
+  fontFamily?: string;
+  /** Font size in typographic points (`pt`). */
+  fontSizePt?: number;
+  /** Highlight shading mark. */
+  highlight?: boolean;
+  /** Render the run italic. */
+  italic?: boolean;
+  /** Apply inline keyboard styling (`HTMLKeyboard`). */
+  kbd?: boolean;
+  /** Subscript or superscript vertical alignment. */
+  script?: 'sub' | 'sup';
+  /** Single strikethrough. */
+  strikethrough?: boolean;
+  /** Single underline. */
+  underline?: boolean;
+}>;
+
+/** Inline node in the DOCX export intermediate representation. */
+export type DocxInline =
+  | DocxEncodedFragment
+  | Readonly<{
+      /** Inline text content. */
+      text: string;
+      kind: 'text';
+      /** Optional run formatting marks for this text run. */
+      marks?: DocxRunMarks;
+      /** Mark this run as placeholder text (styled by `styles.placeholder`). */
+      placeholder?: 'equation' | 'toc' | true;
     }>
-  : Readonly<{
-      /** Warning message reported when an element property is omitted on export. */
+  | Readonly<{
+      /** Encoded inline children inside the hyperlink. */
+      children: readonly DocxInline[];
+      kind: 'link';
+      /** Destination URL or `#bookmark` anchor. */
+      url: string;
+    }>
+  | Readonly<{
+      kind: 'inlineEquation';
+      /** LaTeX source expression rendered to OMML. */
+      latex: string;
+    }>
+  | Readonly<{
+      kind: 'lineBreak';
+    }>
+  | Readonly<{
+      /** Accessible image description. */
+      alt?: string;
+      /** Rendered image height in CSS pixels (`px`). */
+      heightPx?: number;
+      kind: 'inlineImage';
+      /** Source image URL or data URL. */
+      url: string;
+      /** Rendered image width in CSS pixels (`px`). */
+      widthPx?: number;
+    }>
+  | Readonly<{
+      /** Inline children that inherit `marks`. */
+      children: readonly DocxInline[];
+      kind: 'inlineGroup';
+      /** Run marks merged onto descendant runs. */
+      marks?: DocxRunMarks;
+    }>;
+
+/** Table cell in the DOCX export intermediate representation. */
+export type DocxTableCell = Readonly<{
+  /** Optional cell background fill color. */
+  backgroundColor?: string;
+  /** Optional per-edge border overrides. */
+  borders?: Readonly<{
+    bottom?: DocxBorder;
+    left?: DocxBorder;
+    right?: DocxBorder;
+    top?: DocxBorder;
+  }>;
+  /** Block content inside the cell. */
+  children: readonly DocxBlock[];
+  /** Number of grid columns spanned by this cell. */
+  colSpan?: number;
+  /** Whether this cell is a header cell (`th`). */
+  header?: boolean;
+  /** Number of grid rows spanned by this cell. */
+  rowSpan?: number;
+  /** Vertical alignment inside the cell. */
+  verticalAlign?: 'bottom' | 'center' | 'top';
+  /** Explicit cell width in CSS pixels (`px`). */
+  widthPx?: number;
+}>;
+
+/** Table row in the DOCX export intermediate representation. */
+export type DocxTableRow = Readonly<{
+  /** Cells in this row (may be empty for rows fully covered by vertical spans). */
+  cells: readonly DocxTableCell[];
+  /** Whether every cell in this row repeats as a table header row. */
+  header?: boolean;
+  /** Minimum row height in CSS pixels (`px`). */
+  minHeightPx?: number;
+}>;
+
+/** Block node in the DOCX export intermediate representation. */
+export type DocxBlock =
+  | DocxEncodedFragment
+  | Readonly<{
+      /** Horizontal paragraph alignment override. */
+      align?: DocxBlockProps['align'];
+      /** Optional Word bookmark name wrapped around this paragraph. */
+      bookmark?: string;
+      /** Inline content of the paragraph. */
+      children: readonly DocxInline[];
+      /** Optional language identifier when `isCodeBlock` is true. */
+      codeLanguage?: string;
+      /** Left/start indentation in CSS pixels (`px`). */
+      indentPx?: number;
+      /** Mark this paragraph as part of a fenced code block. */
+      isCodeBlock?: boolean;
+      kind: 'paragraph';
+      /** Line-height multiplier override. */
+      lineHeight?: number;
+      /** Preserve leading, trailing, and repeated spaces on runs. */
+      preserveWhitespace?: boolean;
+      /** Word built-in paragraph style name. */
+      style?:
+        | 'Heading1'
+        | 'Heading2'
+        | 'Heading3'
+        | 'Heading4'
+        | 'Heading5'
+        | 'Heading6'
+        | 'Normal'
+        | 'Quote';
+    }>
+  | Readonly<{
+      /** Callout shading color override. */
+      backgroundColor?: string;
+      /** Block content inside the callout body cell. */
+      children: readonly DocxBlock[];
+      /** Callout icon glyph (for example `'💡'`). */
+      icon: string;
+      kind: 'callout';
+    }>
+  | Readonly<{
+      /** Table border mode (`'default'` draws grid borders; `'none'` draws none). */
+      borders?: 'default' | 'none';
+      /** Column widths in CSS pixels (`px`). */
+      columnWidthsPx?: readonly number[];
+      kind: 'table';
+      /** Left table offset in CSS pixels (`px`). */
+      marginLeftPx?: number;
+      /** Table rows in document order. */
+      rows: readonly DocxTableRow[];
+    }>
+  | Readonly<{
+      /** Accessible image description. */
+      alt?: string;
+      /** Optional caption rendered below the image. */
+      caption?: readonly DocxInline[];
+      /** Rendered image height in CSS pixels (`px`). */
+      heightPx?: number;
+      kind: 'blockImage';
+      /** Source image URL or data URL. */
+      url: string;
+      /** Rendered image width in CSS pixels (`px`). */
+      widthPx?: number;
+    }>
+  | Readonly<{
+      kind: 'blockEquation';
+      /** LaTeX source expression rendered to a block OMML equation. */
+      latex: string;
+    }>
+  | Readonly<{
+      kind: 'horizontalRule';
+    }>
+  | Readonly<{
+      kind: 'pageBreak';
+    }>
+  | Readonly<{
+      /** Blocks inside the blockquote container. */
+      children: readonly DocxBlock[];
+      kind: 'blockquote';
+    }>
+  | Readonly<{
+      /** Grouped child blocks emitted sequentially. */
+      children: readonly DocxBlock[];
+      kind: 'group';
+    }>;
+
+/** Diagnostic payload a `formats.docx` encoder may emit for the current node. */
+export type DocxFormatDiagnosticInput = Readonly<{
+  action?: 'dropped' | 'replaced' | 'unwrapped';
+  code:
+    | 'lossy-content'
+    | 'property-dropped'
+    | 'resource-omitted'
+    | 'unsupported-content';
+  feature?: string;
+  impact?: 'lossless' | 'lossy';
+  message: string;
+}>;
+
+/** Context passed to an element plugin's `formats.docx.encode` callback. */
+export type DocxEncodeContext<
+  D extends AnyBasePluginDefinition = AnyBasePluginDefinition,
+> = PluginFormatContext<D> &
+  Omit<PluginFormatModelView, 'node'> &
+  Readonly<{
+    /**
+     * Read the descendants of a named content root owned by this element slot.
+     * Passing them to `encodeBlocks` or `encodeInlines` records the root as
+     * rendered and tracks provenance.
+     */
+    contentRoot: (slot: string) => readonly Descendant[];
+    /** Compile child descendants into opaque block fragments. */
+    encodeBlocks: (
+      children?: readonly Descendant[]
+    ) => readonly DocxEncodedFragment[];
+    /** Compile child descendants into opaque inline fragments. */
+    encodeInlines: (
+      children?: readonly Descendant[]
+    ) => readonly DocxEncodedFragment[];
+    /** Stable node key in the current story's projected state view. */
+    key: () => string | undefined;
+    /** Element node narrowed to this plugin's schema contribution. */
+    node: PluginFormatNode<D>;
+    /**
+     * Read an installed plugin's projected `read` methods on this story's state
+     * view, or pass no argument for this plugin's own `read` API.
+     */
+    readPlugin: <T extends PluginReference = never>(
+      plugin?: T
+    ) => [T] extends [never]
+      ? D extends Readonly<{ read: infer TRead extends object }>
+        ? TRead
+        : Readonly<Record<string, unknown>>
+      : T extends PluginDefinitionWitness<infer TD>
+        ? TD extends Readonly<{ read: infer TRead extends object }>
+          ? TRead | undefined
+          : undefined
+        : Readonly<Record<string, unknown>> | undefined;
+    /** Report an export diagnostic attributed to this node. */
+    report: (diagnostic: DocxFormatDiagnosticInput) => void;
+  }>;
+
+/** Context passed to a mark plugin's `formats.docx.encode` callback. */
+export type DocxMarkEncodeContext<
+  D extends AnyBasePluginDefinition = AnyBasePluginDefinition,
+> = PluginFormatContext<D> &
+  Readonly<{
+    /** Text leaf node narrowed to this plugin's schema contribution. */
+    node: PluginFormatNode<D>;
+    /** Report an export diagnostic attributed to this text leaf. */
+    report: (diagnostic: DocxFormatDiagnosticInput) => void;
+    /** Present mark value read from the text leaf. */
+    value: PluginFormatTextValue<D>;
+  }>;
+
+/** Context passed to an element-property plugin's `formats.docx.encode` callback. */
+export type DocxPropertyEncodeContext<
+  D extends AnyBasePluginDefinition = AnyBasePluginDefinition,
+  TKey extends string = string,
+> = PluginFormatContext<D> &
+  Readonly<{
+    /** Property key being encoded. */
+    key: TKey;
+    /** Element node narrowed to this plugin's schema contribution. */
+    node: PluginFormatNode<D>;
+    /** Report an export diagnostic attributed to this element. */
+    report: (diagnostic: DocxFormatDiagnosticInput) => void;
+    /** Present property value on `node`. */
+    value: unknown;
+  }>;
+
+type DocxElementEncodeResult =
+  | DocxBlock
+  | DocxInline
+  | readonly DocxBlock[]
+  | readonly DocxInline[]
+  | null;
+
+type DocxElementNodeMapping<D extends AnyBasePluginDefinition> =
+  | Readonly<{
+      /**
+       * What Word keeps and drops of each element, such as "Word keeps each
+       * field answer and drops its name and settings." It is the warning's
+       * message.
+       */
       dropped: string;
-      /** Element property key to scan when the plugin owns multiple properties without a primary key. */
-      property: TKey;
+      encode?: never;
+      property?: never;
+      /** The text Word export writes in place of `node`. */
+      text: (context: Readonly<{ node: PluginFormatNode<D> }>) => string;
+    }>
+  | Readonly<{
+      dropped?: never;
+      /** Encode `node` into DOCX intermediate representation nodes, or `null` to omit. */
+      encode: (context: DocxEncodeContext<D>) => DocxElementEncodeResult;
+      property?: never;
       text?: never;
     }>;
 
+type DocxMarkNodeMapping<D extends AnyBasePluginDefinition> =
+  | Readonly<{
+      /** Warning message reported when this mark is omitted on export. */
+      dropped: string;
+      encode?: never;
+      property?: never;
+      text?: never;
+    }>
+  | Readonly<{
+      dropped?: never;
+      /** Encode this text mark's value into Word run marks, or `null` to skip. */
+      encode: (context: DocxMarkEncodeContext<D>) => DocxRunMarks | null;
+      property?: never;
+      text?: never;
+    }>;
+
+type DocxPropertyNodeMapping<
+  D extends AnyBasePluginDefinition,
+  TKey extends string,
+  TOptional extends boolean,
+> = TOptional extends true
+  ?
+      | Readonly<{
+          /** Warning message reported when an element property is omitted on export. */
+          dropped: string;
+          encode?: never;
+          /** Optional element property key to scan (defaults to the plugin's primary property key). */
+          property?: TKey;
+          text?: never;
+        }>
+      | Readonly<{
+          dropped?: never;
+          /** Encode this element property into Word paragraph properties, or `null` to skip. */
+          encode: (
+            context: DocxPropertyEncodeContext<D, TKey>
+          ) => DocxBlockProps | null;
+          /** Optional element property key to encode (defaults to the plugin's primary property key). */
+          property?: TKey;
+          text?: never;
+        }>
+  :
+      | Readonly<{
+          /** Warning message reported when an element property is omitted on export. */
+          dropped: string;
+          encode?: never;
+          /** Element property key to scan when the plugin owns multiple properties without a primary key. */
+          property: TKey;
+          text?: never;
+        }>
+      | Readonly<{
+          dropped?: never;
+          /** Encode this element property into Word paragraph properties, or `null` to skip. */
+          encode: (
+            context: DocxPropertyEncodeContext<D, TKey>
+          ) => DocxBlockProps | null;
+          /** Element property key to encode when the plugin owns multiple properties without a primary key. */
+          property: TKey;
+          text?: never;
+        }>;
+
 /**
- * How Word export handles an element or element property Word has no form for.
- * Element mappings provide `text` to write a fallback run; element-property
- * mappings provide `dropped` (and `property` when the plugin owns multiple
- * element properties without a primary key) to report a `property-dropped`
- * warning.
+ * How Word export handles an element, text mark, or element property.
+ * Plugins either provide `encode` to emit structured DOCX IR nodes/marks/props,
+ * or `dropped` (plus `text` for elements) to declare a deliberate fallback.
  */
 export type DocxNodeMapping<D extends AnyBasePluginDefinition> =
   string extends D['name']
-    ? DocxElementNodeMapping<D> | DocxPropertyNodeMapping<string, true>
+    ?
+        | DocxElementNodeMapping<D>
+        | DocxMarkNodeMapping<D>
+        | DocxPropertyNodeMapping<D, string, true>
     : PluginFormatHasElement<D> extends true
       ? DocxElementNodeMapping<D>
-      : [PluginFormatElementPropertyKey<D>] extends [never]
-        ? never
-        : DocxPropertyNodeMapping<
-            PluginFormatElementPropertyKey<D>,
-            IsUnion<PluginFormatElementPropertyKey<D>> extends false
-              ? true
-              : D['name'] extends PluginFormatElementPropertyKey<D>
+      : PluginFormatHasTextProperty<D> extends true
+        ? [PluginFormatElementPropertyKey<D>] extends [never]
+          ? DocxMarkNodeMapping<D>
+          :
+              | DocxMarkNodeMapping<D>
+              | DocxPropertyNodeMapping<
+                  D,
+                  PluginFormatElementPropertyKey<D>,
+                  IsUnion<PluginFormatElementPropertyKey<D>> extends false
+                    ? true
+                    : D['name'] extends PluginFormatElementPropertyKey<D>
+                      ? true
+                      : false
+                >
+        : [PluginFormatElementPropertyKey<D>] extends [never]
+          ? never
+          : DocxPropertyNodeMapping<
+              D,
+              PluginFormatElementPropertyKey<D>,
+              IsUnion<PluginFormatElementPropertyKey<D>> extends false
                 ? true
-                : false
-          >;
+                : D['name'] extends PluginFormatElementPropertyKey<D>
+                  ? true
+                  : false
+            >;

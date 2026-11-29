@@ -1,5 +1,14 @@
 import type { EditorDocumentRecords, Value } from '../../core';
 import { readDocxNumbering } from './readDocxNumbering';
+import {
+  xmlChildElements,
+  xmlElements,
+  xmlGetAttribute,
+  xmlNextElementSibling,
+  xmlTextContent,
+  type XmlDocument,
+  type XmlElement,
+} from './xmlTree';
 
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const MATH = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
@@ -75,30 +84,33 @@ export const parseReviewPart = (source: string): ReviewPart | null => {
   });
 };
 
-/** A WordprocessingML attribute, read the way every DOM in use parses it. */
-export const wordAttribute = (element: Element, name: string) =>
-  element.getAttributeNS(WORD, name) ??
-  element.getAttribute(`w:${name}`) ??
-  element.getAttribute(name);
+/** A WordprocessingML attribute read by namespace URI or unprefixed local name. */
+export const wordAttribute = (
+  element: XmlElement,
+  name: string
+): string | null =>
+  xmlGetAttribute(element, name, WORD) ??
+  xmlGetAttribute(element, name, '') ??
+  null;
 
-const isWord = (element: Element, ...names: string[]) =>
-  element.namespaceURI === WORD && names.includes(element.localName);
+const isWord = (element: XmlElement, ...names: string[]) =>
+  element.uri === WORD && names.includes(element.local);
 
 // Word drops the milliseconds of a revision date when it saves.
-const revisionKey = (element: Element) => {
+const revisionKey = (element: XmlElement) => {
   const time = Date.parse(wordAttribute(element, 'date') ?? '');
   const date = Number.isFinite(time)
     ? new Date(Math.floor(time / 1000) * 1000).toISOString()
     : '';
 
-  return `${element.localName} ${wordAttribute(element, 'author') ?? ''} ${date}`;
+  return `${element.local} ${wordAttribute(element, 'author') ?? ''} ${date}`;
 };
 
 export const CONTENT_REVISIONS = ['del', 'ins', 'moveFrom', 'moveTo'];
 
-const childOf = (element: Element | null | undefined, name: string) =>
+const childOf = (element: XmlElement | null | undefined, name: string) =>
   element
-    ? Array.from(element.children).find((child) => isWord(child, name))
+    ? xmlChildElements(element).find((child) => isWord(child, name))
     : undefined;
 
 const FINGERPRINTED_RUN_PROPERTIES = [
@@ -130,7 +142,7 @@ const INDENTS = [
   ['hanging'],
 ];
 
-const valueOf = (element: Element, name: string) => {
+const valueOf = (element: XmlElement, name: string) => {
   if (name === 'ind') {
     return INDENTS.flatMap(([side, ...aliases]) => {
       const value = [side, ...aliases]
@@ -144,7 +156,10 @@ const valueOf = (element: Element, name: string) => {
   return wordAttribute(element, name === 'shd' ? 'fill' : 'val');
 };
 
-const formatOf = (properties: Element | undefined, names: readonly string[]) =>
+const formatOf = (
+  properties: XmlElement | undefined,
+  names: readonly string[]
+) =>
   names
     .flatMap((name) => {
       const element = childOf(properties, name);
@@ -162,21 +177,21 @@ const formatOf = (properties: Element | undefined, names: readonly string[]) =>
     })
     .join(',');
 
-const paragraphMark = (paragraph: Element) => {
+const paragraphMark = (paragraph: XmlElement) => {
   const properties = childOf(paragraph, 'pPr');
-  const marks = Array.from(childOf(properties, 'rPr')?.children ?? []).filter(
-    (child) => isWord(child, ...CONTENT_REVISIONS)
+  const marks = xmlChildElements(childOf(properties, 'rPr')).filter((child) =>
+    isWord(child, ...CONTENT_REVISIONS)
   );
   const change = childOf(properties, 'pPrChange');
 
   return [...marks, ...(change ? [change] : [])].map(revisionKey).join('/');
 };
 
-const runOf = (element: Element) => {
+const runOf = (element: XmlElement) => {
   for (
-    let ancestor: Element | null = element;
+    let ancestor: XmlElement | null = element;
     ancestor;
-    ancestor = ancestor.parentElement
+    ancestor = ancestor.parent
   ) {
     if (isWord(ancestor, 'r')) return ancestor;
   }
@@ -210,12 +225,9 @@ const fnv1a64Hex = (value: string | Uint8Array) => {
 
 type RelationshipKey = (id: string) => string;
 
-// happy-dom parses a prefixed attribute without its namespace.
-const relationshipIdsOf = (element: Element) =>
-  Array.from(element.attributes).flatMap((attribute) =>
-    attribute.namespaceURI === RELATIONSHIPS || attribute.name.startsWith('r:')
-      ? [attribute.value]
-      : []
+const relationshipIdsOf = (element: XmlElement) =>
+  element.attributes.flatMap((attribute) =>
+    attribute.uri === RELATIONSHIPS ? [attribute.value] : []
   );
 
 const packagePathOf = (target: string) => {
@@ -230,17 +242,23 @@ const packagePathOf = (target: string) => {
 };
 
 const relationshipKeys = (
-  relationships: Document | undefined,
+  relationships: XmlDocument | undefined,
   part: (path: string) => Uint8Array | undefined
 ): RelationshipKey => {
   const targets = new Map(
-    Array.from(relationships?.getElementsByTagName('Relationship') ?? []).map(
+    (relationships
+      ? xmlElements(relationships).filter(
+          (element) => element.local === 'Relationship'
+        )
+      : []
+    ).map(
       (relationship) =>
         [
-          relationship.getAttribute('Id') ?? '',
+          xmlGetAttribute(relationship, 'Id') ?? '',
           {
-            external: relationship.getAttribute('TargetMode') === 'External',
-            target: relationship.getAttribute('Target') ?? '',
+            external:
+              xmlGetAttribute(relationship, 'TargetMode') === 'External',
+            target: xmlGetAttribute(relationship, 'Target') ?? '',
           },
         ] as const
     )
@@ -264,16 +282,16 @@ const relationshipKeys = (
 };
 
 type ReviewPackageKeys = Readonly<{
-  listItem: (paragraph: Element) => string;
+  listItem: (paragraph: XmlElement) => string;
   relationship: RelationshipKey;
 }>;
 
 export const reviewPackageKeys = (
-  document: Document,
+  document: XmlDocument,
   parts: Readonly<{
-    numbering?: Document;
-    relationships?: Document;
-    styles?: Document;
+    numbering?: XmlDocument;
+    relationships?: XmlDocument;
+    styles?: XmlDocument;
   }>,
   part: (path: string) => Uint8Array | undefined
 ): ReviewPackageKeys => {
@@ -294,8 +312,8 @@ export const reviewPackageKeys = (
 };
 
 const stackOf = (
-  run: Element,
-  stacks: Map<Element, string>,
+  run: XmlElement,
+  stacks: Map<XmlElement, string>,
   relationship: RelationshipKey
 ) => {
   let stack = stacks.get(run);
@@ -303,11 +321,7 @@ const stackOf = (
   if (stack === undefined) {
     const keys: string[] = [];
 
-    for (
-      let ancestor = run.parentElement;
-      ancestor;
-      ancestor = ancestor.parentElement
-    ) {
+    for (let ancestor = run.parent; ancestor; ancestor = ancestor.parent) {
       if (isWord(ancestor, ...CONTENT_REVISIONS)) {
         keys.unshift(revisionKey(ancestor));
       } else if (isWord(ancestor, 'hyperlink')) {
@@ -328,24 +342,27 @@ const stackOf = (
   return stack;
 };
 
-const objectKeysOf = (element: Element, relationship: RelationshipKey) =>
-  [element, ...Array.from(element.getElementsByTagName('*'))]
+const objectKeysOf = (element: XmlElement, relationship: RelationshipKey) =>
+  xmlElements(element)
     .flatMap((part) => [
       ...relationshipIdsOf(part).map(relationship),
-      ...(part.localName === 'docPr'
-        ? [part.getAttribute('descr') ?? '', part.getAttribute('title') ?? '']
+      ...(part.local === 'docPr'
+        ? [
+            xmlGetAttribute(part, 'descr') ?? '',
+            xmlGetAttribute(part, 'title') ?? '',
+          ]
         : []),
     ])
     .join(' ');
 
 const fingerprintOf = (
-  blocks: readonly Element[],
+  blocks: readonly XmlElement[],
   { listItem, relationship }: ReviewPackageKeys
 ) => {
   const tokens: string[] = [];
-  const stacks = new Map<Element, string>();
+  const stacks = new Map<XmlElement, string>();
   let last: string | null = null;
-  const text = (element: Element, value: string) => {
+  const text = (element: XmlElement, value: string) => {
     const stack = stackOf(runOf(element), stacks, relationship);
 
     if (stack === last) {
@@ -361,18 +378,13 @@ const fingerprintOf = (
   };
 
   for (const block of blocks) {
-    for (const element of [
-      block,
-      ...Array.from(block.getElementsByTagName('*')),
-    ]) {
-      const inRun = element.parentElement
-        ? isWord(element.parentElement, 'r')
-        : false;
+    for (const element of xmlElements(block)) {
+      const inRun = element.parent ? isWord(element.parent, 'r') : false;
 
-      if (element.namespaceURI === MATH && element.localName === 't') {
-        text(element, element.textContent ?? '');
+      if (element.uri === MATH && element.local === 't') {
+        text(element, xmlTextContent(element));
       } else if (isWord(element, 't', 'delText')) {
-        text(element, element.textContent ?? '');
+        text(element, xmlTextContent(element));
       } else if (inRun && isWord(element, 'tab')) {
         text(element, '\t');
       } else if (inRun && isWord(element, 'br', 'cr')) {
@@ -384,7 +396,7 @@ const fingerprintOf = (
           `p ${paragraphMark(element)} ${formatOf(childOf(element, 'pPr'), FINGERPRINTED_PARAGRAPH_PROPERTIES)} ${listItem(element)}`
         );
       } else if (isWord(element, 'tbl', 'tc', 'tr')) {
-        boundary(element.localName);
+        boundary(element.local);
       }
     }
   }
@@ -392,17 +404,17 @@ const fingerprintOf = (
   return fnv1a64Hex(JSON.stringify(tokens));
 };
 
-export type ReviewBindingBookmark = { end?: Element; start: Element };
+export type ReviewBindingBookmark = { end?: XmlElement; start: XmlElement };
 
 /** The first bookmark of each name in `names`, with its end once found. */
 export const reviewBindingBookmarks = (
-  document: Document,
+  document: XmlDocument,
   names: ReadonlySet<string>
 ) => {
   const bookmarks = new Map<string, ReviewBindingBookmark>();
   const nameById = new Map<string, string>();
 
-  for (const element of Array.from(document.getElementsByTagName('*'))) {
+  for (const element of xmlElements(document)) {
     const id = wordAttribute(element, 'id') ?? '';
 
     if (isWord(element, 'bookmarkStart')) {
@@ -433,11 +445,11 @@ export const reviewBindingFingerprints = (
   bookmarks: ReadonlyMap<string, ReviewBindingBookmark>,
   keys: ReviewPackageKeys
 ) => {
-  const topLevelBlockOf = (element: Element) => {
+  const topLevelBlockOf = (element: XmlElement) => {
     let block = element;
 
-    while (block.parentElement && !isWord(block.parentElement, 'body')) {
-      block = block.parentElement;
+    while (block.parent && !isWord(block.parent, 'body')) {
+      block = block.parent;
     }
 
     return block;
@@ -448,12 +460,12 @@ export const reviewBindingFingerprints = (
     if (!end) continue;
 
     const last = topLevelBlockOf(end);
-    const blocks: Element[] = [];
+    const blocks: XmlElement[] = [];
 
     for (
-      let block: Element | null = topLevelBlockOf(start);
+      let block: XmlElement | null = topLevelBlockOf(start);
       block;
-      block = block.nextElementSibling
+      block = xmlNextElementSibling(block)
     ) {
       blocks.push(block);
       if (block === last) break;

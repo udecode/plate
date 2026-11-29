@@ -1,4 +1,9 @@
-import { parseDocxXml } from './domParser';
+import {
+  parseXmlTree,
+  xmlElements,
+  xmlGetAttribute,
+  type XmlDocument,
+} from './xmlTree';
 
 export type DocxRelationship = Readonly<{
   external: boolean;
@@ -10,15 +15,12 @@ export type DocxRelationship = Readonly<{
 
 export type DocxContentTypeIndex = Readonly<{
   defaults: ReadonlyMap<string, string>;
-  document: Document;
+  document: XmlDocument;
   overrides: ReadonlyMap<string, string>;
 }>;
 
 export const decodeXml = (source: Uint8Array) =>
   new TextDecoder().decode(source);
-
-export const elements = (document: Document | Element) =>
-  Array.from(document.getElementsByTagName('*'));
 
 export const relationshipPartFor = (part: string) => {
   if (part === '') return '_rels/.rels';
@@ -68,42 +70,42 @@ export const readRelationships = (
   const source = entries.get(relationshipPartFor(owner));
 
   if (!source) return Object.freeze([]);
-  const document = parseDocxXml(decodeXml(source));
+  const document = parseXmlTree(decodeXml(source));
 
   return Object.freeze(
-    elements(document)
-      .filter((element) => element.localName === 'Relationship')
+    xmlElements(document)
+      .filter((element) => element.local === 'Relationship')
       .map((element) => {
-        const target = element.getAttribute('Target') ?? '';
+        const target = xmlGetAttribute(element, 'Target') ?? '';
         const external =
-          element.getAttribute('TargetMode')?.toLowerCase() === 'external';
+          xmlGetAttribute(element, 'TargetMode')?.toLowerCase() === 'external';
 
         return Object.freeze({
           external,
-          id: element.getAttribute('Id') ?? '',
+          id: xmlGetAttribute(element, 'Id') ?? '',
           target,
           targetPart: external ? null : resolveTarget(owner, target),
-          type: element.getAttribute('Type') ?? '',
+          type: xmlGetAttribute(element, 'Type') ?? '',
         });
       })
   );
 };
 
 export const readContentTypes = (source: Uint8Array): DocxContentTypeIndex => {
-  const document = parseDocxXml(decodeXml(source));
+  const document = parseXmlTree(decodeXml(source));
   const defaults = new Map<string, string>();
   const overrides = new Map<string, string>();
 
-  for (const element of elements(document)) {
-    const contentType = element.getAttribute('ContentType');
+  for (const element of xmlElements(document)) {
+    const contentType = xmlGetAttribute(element, 'ContentType');
 
     if (!contentType) continue;
-    if (element.localName === 'Default') {
-      const extension = element.getAttribute('Extension');
+    if (element.local === 'Default') {
+      const extension = xmlGetAttribute(element, 'Extension');
 
       if (extension) defaults.set(extension.toLowerCase(), contentType);
-    } else if (element.localName === 'Override') {
-      const part = element.getAttribute('PartName')?.replace(/^\//, '');
+    } else if (element.local === 'Override') {
+      const part = xmlGetAttribute(element, 'PartName')?.replace(/^\//, '');
 
       if (part) overrides.set(part, contentType);
     }

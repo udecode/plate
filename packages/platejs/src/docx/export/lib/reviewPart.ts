@@ -7,10 +7,10 @@ import {
   reviewBindingBookmarks,
   reviewBindingFingerprints,
   reviewPackageKeys,
-  wordAttribute,
   type ReviewPart,
 } from '../../internal/reviewPart';
 import type { DocxDiagnostic } from '../../internal/types';
+import { parseXmlTree } from '../../internal/xmlTree';
 import {
   addMetadataDeclaration,
   createTextTokenReplacer,
@@ -25,6 +25,10 @@ import {
 } from './reviewProjection';
 
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const domWordAttribute = (element: Element, name: string) =>
+  element.getAttributeNS(WORD, name) ??
+  element.getAttribute(`w:${name}`) ??
+  element.getAttribute(name);
 const RELATIONSHIPS =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const CUSTOM_XML =
@@ -161,7 +165,7 @@ const previousProperties = (
         child.namespaceURI === WORD &&
         child.localName === runProperty.name &&
         (runProperty.value === undefined ||
-          wordAttribute(child, 'val') === runProperty.value)
+          domWordAttribute(child, 'val') === runProperty.value)
       ) {
         child.remove();
       }
@@ -291,7 +295,7 @@ export const addDocxReview = async (
             element.namespaceURI === WORD &&
             element.localName === 'bookmarkStart'
         )
-        .map((element) => Number(wordAttribute(element, 'id')))
+        .map((element) => Number(domWordAttribute(element, 'id')))
         .filter(Number.isSafeInteger)
     ) + 1;
   const bound = review.bindings.flatMap((binding, index) => {
@@ -325,21 +329,26 @@ export const addDocxReview = async (
         )
     )
   );
+  const serializedDocument = new XMLSerializer().serializeToString(document);
+  const xmlDocument = parseXmlTree(
+    serializedDocument,
+    () => new Error('Generated DOCX XML is invalid.')
+  );
   const xmlOf = (path: string) => {
     const bytes = parts.get(path);
 
     return (
       bytes &&
-      parseDocxXml(
+      parseXmlTree(
         new TextDecoder().decode(bytes),
         () => new Error('Generated DOCX XML is invalid.')
       )
     );
   };
   const fingerprints = reviewBindingFingerprints(
-    reviewBindingBookmarks(document, new Set(bound.map(({ name }) => name))),
+    reviewBindingBookmarks(xmlDocument, new Set(bound.map(({ name }) => name))),
     reviewPackageKeys(
-      document,
+      xmlDocument,
       {
         numbering: xmlOf('word/numbering.xml'),
         relationships: xmlOf('word/_rels/document.xml.rels'),
@@ -358,10 +367,7 @@ export const addDocxReview = async (
     version: 1,
   };
 
-  zip.file(
-    'word/document.xml',
-    new XMLSerializer().serializeToString(document)
-  );
+  zip.file('word/document.xml', serializedDocument);
   if (part.bindings.length > 0 || part.records !== undefined) {
     let item = 1;
 

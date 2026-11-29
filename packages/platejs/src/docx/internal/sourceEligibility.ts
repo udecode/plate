@@ -257,52 +257,135 @@ const CONTENT_VOCABULARY: RelationshipVocabulary = new Map([
   [`${OFFICE_RELATIONSHIPS}/image`, RASTER_TYPES],
 ]);
 
-const MAIN_DOCUMENT_VOCABULARY: RelationshipVocabulary = new Map([
-  ...CONTENT_VOCABULARY,
-  [`${OFFICE_RELATIONSHIPS}/comments`, [`${WORDML}.comments+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/customXml`, [CUSTOM_XML_ITEM]],
-  [`${OFFICE_RELATIONSHIPS}/endnotes`, [`${WORDML}.endnotes+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/fontTable`, [`${WORDML}.fontTable+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/footer`, [`${WORDML}.footer+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/footnotes`, [`${WORDML}.footnotes+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/header`, [`${WORDML}.header+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/numbering`, [`${WORDML}.numbering+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/settings`, [`${WORDML}.settings+xml`]],
-  [`${OFFICE_RELATIONSHIPS}/styles`, [`${WORDML}.styles+xml`]],
+/**
+ * What a source-aware export does with a retained main-document relationship
+ * part once it regenerates the document: `regenerate` marks parts export owns
+ * and rebuilds (not reported as dropped), `header-footer` marks parts carried
+ * through section header/footer overlay, `body` marks body-level targets such
+ * as hyperlinks/images, and `drop` marks unmodeled parts reported as dropped.
+ */
+export type MainPartOnEdit = 'body' | 'drop' | 'header-footer' | 'regenerate';
+
+const MAIN_DOCUMENT_PARTS: ReadonlyMap<
+  string,
+  Readonly<{ contentTypes: readonly string[]; onEdit: MainPartOnEdit }>
+> = new Map([
+  [HYPERLINK, { contentTypes: [], onEdit: 'body' }],
+  [
+    `${OFFICE_RELATIONSHIPS}/image`,
+    { contentTypes: RASTER_TYPES, onEdit: 'body' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/comments`,
+    { contentTypes: [`${WORDML}.comments+xml`], onEdit: 'regenerate' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/customXml`,
+    { contentTypes: [CUSTOM_XML_ITEM], onEdit: 'regenerate' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/endnotes`,
+    { contentTypes: [`${WORDML}.endnotes+xml`], onEdit: 'drop' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/fontTable`,
+    { contentTypes: [`${WORDML}.fontTable+xml`], onEdit: 'regenerate' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/footer`,
+    { contentTypes: [`${WORDML}.footer+xml`], onEdit: 'header-footer' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/footnotes`,
+    { contentTypes: [`${WORDML}.footnotes+xml`], onEdit: 'drop' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/header`,
+    { contentTypes: [`${WORDML}.header+xml`], onEdit: 'header-footer' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/numbering`,
+    { contentTypes: [`${WORDML}.numbering+xml`], onEdit: 'regenerate' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/settings`,
+    { contentTypes: [`${WORDML}.settings+xml`], onEdit: 'regenerate' },
+  ],
+  [
+    `${OFFICE_RELATIONSHIPS}/styles`,
+    { contentTypes: [`${WORDML}.styles+xml`], onEdit: 'regenerate' },
+  ],
   [
     `${OFFICE_RELATIONSHIPS}/theme`,
-    ['application/vnd.openxmlformats-officedocument.theme+xml'],
+    {
+      contentTypes: ['application/vnd.openxmlformats-officedocument.theme+xml'],
+      onEdit: 'regenerate',
+    },
   ],
-  [`${OFFICE_RELATIONSHIPS}/webSettings`, [`${WORDML}.webSettings+xml`]],
+  [
+    `${OFFICE_RELATIONSHIPS}/webSettings`,
+    { contentTypes: [`${WORDML}.webSettings+xml`], onEdit: 'regenerate' },
+  ],
   [
     'http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects',
-    ['application/vnd.ms-word.stylesWithEffects+xml'],
+    {
+      contentTypes: ['application/vnd.ms-word.stylesWithEffects+xml'],
+      onEdit: 'regenerate',
+    },
   ],
   // The comment family in both the writer's and Word's spellings.
   [
     'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
-    [
-      `${WORDML}.commentsExtended+xml`,
-      'application/vnd.ms-word.commentsExtended+xml',
-    ],
+    {
+      contentTypes: [
+        `${WORDML}.commentsExtended+xml`,
+        'application/vnd.ms-word.commentsExtended+xml',
+      ],
+      onEdit: 'regenerate',
+    },
   ],
   [
     'http://schemas.microsoft.com/office/2011/relationships/people',
-    [`${WORDML}.people+xml`],
+    { contentTypes: [`${WORDML}.people+xml`], onEdit: 'regenerate' },
   ],
   [
     'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds',
-    [`${WORDML}.commentsIds+xml`, 'application/vnd.ms-word.commentsIds+xml'],
+    {
+      contentTypes: [
+        `${WORDML}.commentsIds+xml`,
+        'application/vnd.ms-word.commentsIds+xml',
+      ],
+      onEdit: 'regenerate',
+    },
   ],
   [
     'http://schemas.microsoft.com/office/2016/relationships/commentsIds',
-    [`${WORDML}.commentsIds+xml`, 'application/vnd.ms-word.commentsIds+xml'],
+    {
+      contentTypes: [
+        `${WORDML}.commentsIds+xml`,
+        'application/vnd.ms-word.commentsIds+xml',
+      ],
+      onEdit: 'regenerate',
+    },
   ],
   [
     'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible',
-    [`${WORDML}.commentsExtensible+xml`],
+    {
+      contentTypes: [`${WORDML}.commentsExtensible+xml`],
+      onEdit: 'regenerate',
+    },
   ],
 ]);
+
+const MAIN_DOCUMENT_VOCABULARY: RelationshipVocabulary = new Map(
+  Array.from(MAIN_DOCUMENT_PARTS, ([type, { contentTypes }]) => [
+    type,
+    contentTypes,
+  ])
+);
+
+export const docxMainPartOnEdit = (type: string): MainPartOnEdit | undefined =>
+  MAIN_DOCUMENT_PARTS.get(type)?.onEdit;
 
 const RELATIONSHIPS_BY_OWNER: ReadonlyMap<string, RelationshipVocabulary> =
   new Map([

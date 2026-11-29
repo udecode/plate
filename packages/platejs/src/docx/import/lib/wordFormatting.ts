@@ -4,8 +4,15 @@ import {
   MAMMOTH_WORD_CONTAINERS,
 } from '../../internal/docxPackage';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
-import { wordAttribute } from '../../internal/reviewPart';
 import type { DocxDiagnostic } from '../../internal/types';
+
+const WORD_NAMESPACE =
+  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+const wordAttribute = (element: Element, name: string) =>
+  element.getAttributeNS(WORD_NAMESPACE, name) ??
+  element.getAttribute(`w:${name}`) ??
+  element.getAttribute(name);
 
 const STRICT_WORD_NAMESPACE =
   'http://purl.oclc.org/ooxml/wordprocessingml/main';
