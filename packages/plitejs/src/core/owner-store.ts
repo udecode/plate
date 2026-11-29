@@ -8,6 +8,7 @@ import type {
   EditorEffectType,
   EditorMarks,
   EditorSnapshot,
+  EditorStateField,
   EditorTransaction,
   EditorTransactionChangeHandler,
   EditorUpdateAnnotation,
@@ -15,6 +16,7 @@ import type {
   EditorUpdateTransaction,
   HistoryRecordResult,
   NodeKey,
+  NodeTarget,
   PluginInput,
   PluginReconfigureOptions,
   RootKey,
@@ -22,24 +24,69 @@ import type {
   SnapshotIndex,
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
-import type { Descendant, Node as PliteNode } from '../interfaces/node';
+import { type Location, LocationApi } from '../interfaces/location';
+import type {
+  Descendant,
+  NodeMatch,
+  NodeMatchPredicate,
+  NodeTypeSelector,
+  Node as PliteNode,
+} from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
-import type { ProjectionLane, SpecNodeKeyOverlay } from '../utils/node-keys';
+import type { NodeSelection } from '../interfaces/selection';
+import {
+  readNamedRootChildren,
+  stripLocationRoots,
+} from '../internal/root-location';
+import {
+  createSpecNodeKeyOverlay,
+  type ProjectionLane,
+  setActiveSpecNodeKeyOverlay,
+  type SpecNodeKeyOverlay,
+} from '../utils/node-keys';
+import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
 import type { ChangeDraft } from './change/builder';
 import type { DocumentChange } from './change/document-change';
-import type { DocumentIndex, NodeList } from './change/document-index';
+import { DocumentIndex, type NodeList } from './change/document-index';
+import {
+  copyRoot,
+  copyRoots,
+  isFrozenWithRoots,
+  lazyRootOf,
+  setLazyRoot,
+} from './change/lazy-root';
 import type { JsonEditorValue } from './change/tokens';
+import { applyV4RegisterSteps } from './change/v4/apply';
+import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
 import type { EditorCommitSettlement } from './commit';
 import type { DraftTrack } from './draft-track';
-import { getEditorRuntimeOwner } from './editor-runtime';
-import type { HistoryGroupingIntent } from './native-grouping-input';
+import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
+import {
+  combineHistoryGroupingIntent,
+  type HistoryGroupingIntent,
+} from './native-grouping-input';
 import type { PluginCompartment } from './plugin-compartment';
 import { MAIN_ROOT_KEY } from './public-root';
-import { EMPTY_RECORD_STORE, type RecordStore } from './record-store';
+import {
+  canonicalRecordJson,
+  EMPTY_RECORD_STORE,
+  getValueRecords,
+  type RecordStore,
+  recordStoreToJson,
+} from './record-store';
 import type { SlotForkRecord } from './root-target';
 import type { RootDirectory } from './snapshot-index';
-import type { CaretPair, CaretState, Placement } from './view-carets';
+import { defineUpdateAnnotation } from './transaction-values';
+import { getCurrentUpdateTags } from './update-context';
+import { reduceEditorUpdateTags } from './update-policy';
+import { areEditorJsonValuesEqual } from './value-codec';
+import type {
+  CaretPair,
+  CaretState,
+  CarriedCarets,
+  Placement,
+} from './view-carets';
 import type { ViewPresentation } from './view-presentation';
 
 export type ChildrenSource = DocumentIndex | readonly Descendant[];
@@ -455,4 +502,518 @@ export const hasInitializedOwnerStore = (editor: Editor): boolean => {
   const store = peekOwnerStore(editor);
 
   return store?.children !== undefined && store.roots !== undefined;
+};
+
+export const documentReplacement = defineUpdateAnnotation<boolean>({
+  key: 'document.replace',
+});
+
+export const ensureContextSpecKeyOverlay = (
+  editor: Editor,
+  context: TransactionSpecContext
+): SpecNodeKeyOverlay => {
+  if (!context.specKeyOverlay) {
+    context.specKeyOverlay = createSpecNodeKeyOverlay();
+    const owner = getEditorRuntimeOwner(editor);
+
+    if (getTransactionSpecContext(owner) === context) {
+      syncActiveSpecKeyOverlay(owner);
+    }
+  }
+
+  return context.specKeyOverlay;
+};
+
+export const syncActiveSpecKeyOverlay = (owner: Editor) => {
+  setActiveSpecNodeKeyOverlay(
+    owner,
+    peekOwnerStore(owner)?.draft.specContexts.at(-1)?.specKeyOverlay ?? null
+  );
+};
+
+export const getTransactionSpecContext = (editor: Editor) =>
+  peekOwnerStore(editor)?.draft.specContexts.at(-1);
+
+export const getReadProjectionFrame = (editor: Editor) => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  // A finalized draft cannot be edited; reads can use its prepared view projection.
+  return !getTransactionSpecContext(owner) ||
+    (peekOwnerStore(owner)?.draft.preparingCommit ?? false)
+    ? getActiveScopeFrame(owner).readProjection
+    : undefined;
+};
+
+export const getReadProjection = (editor: Editor) =>
+  getReadProjectionFrame(editor)?.value;
+
+export const withContextsBelow = <T>(
+  editor: Editor,
+  context: TransactionSpecContext,
+  fn: () => T
+): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const contexts = getOwnerStore(owner).draft.specContexts;
+  const above = contexts.splice(contexts.indexOf(context));
+
+  syncActiveSpecKeyOverlay(owner);
+  try {
+    return fn();
+  } finally {
+    contexts.push(...above);
+    syncActiveSpecKeyOverlay(owner);
+  }
+};
+
+export const getTransactionSnapshot = (editor: Editor) =>
+  getTransactionSpecContext(editor)?.snapshot;
+
+export const getUpdateStartSnapshot = (editor: Editor) =>
+  peekOwnerStore(editor)?.draft.specContexts.at(0)?.snapshot;
+
+/**
+ * Final semantic tags visible to the active command layer.
+ *
+ * @internal
+ */
+export const getActiveEditorUpdateTags = (
+  editor: Editor
+): readonly EditorUpdateTag[] => {
+  const owner = getEditorRuntimeOwner(editor);
+  const contexts = peekOwnerStore(owner)?.draft.specContexts ?? [];
+
+  return reduceEditorUpdateTags([
+    ...getCurrentUpdateTags(owner),
+    ...contexts.flatMap((context) => [...context.snapshot.tags]),
+  ]);
+};
+
+/**
+ * Identity of the outermost update the active command layer runs in, shared
+ * by every frame and nested update inside it.
+ *
+ * @internal
+ */
+export const getActiveEditorUpdateId = (editor: Editor): object | null =>
+  peekOwnerStore(editor)?.draft.specContexts[0]?.id ?? null;
+
+/**
+ * Identities of the outermost active update and any prebuilt transaction specs
+ * applied inside it.
+ *
+ * @internal
+ */
+export const getActiveEditorUpdateIds = (editor: Editor): readonly object[] => {
+  const outer = peekOwnerStore(editor)?.draft.specContexts[0];
+
+  if (!outer) return [];
+
+  const applied = outer.snapshot.appliedUpdateIds;
+
+  if (!applied || applied.size === 0) return [outer.id];
+
+  const ids = new Set<object>([outer.id]);
+
+  for (const id of applied) ids.add(id);
+
+  return [...ids];
+};
+
+export const closeScopedTransactionAnchors = (
+  snapshot: TransactionSnapshot
+) => {
+  snapshot.token.active = false;
+  for (const anchor of snapshot.scopedAnchors) anchor.release();
+  snapshot.scopedAnchors.clear();
+};
+
+export const getDocumentState = (editor: Editor) => {
+  const context = getTransactionSpecContext(editor);
+
+  return context
+    ? context.documentState
+    : peekOwnerStore(editor)?.documentState;
+};
+
+export const setDocumentState = (
+  editor: Editor,
+  value: Record<string, unknown> | undefined
+) => {
+  const context = getTransactionSpecContext(editor);
+
+  if (context) {
+    context.documentState = value;
+    return;
+  }
+
+  getOwnerStore(editor).documentState = value;
+};
+
+export const copyDocumentState = (
+  value: Readonly<Record<string, unknown>> | undefined
+) => (value ? { ...value } : undefined);
+
+export const scheduleMicrotask =
+  typeof queueMicrotask === 'function'
+    ? queueMicrotask
+    : (callback: () => void) => {
+        void Promise.resolve().then(callback);
+      };
+
+export const getEditorChildrenRoot = (editor: Editor): string | undefined => {
+  const context = getTransactionSpecContext(editor);
+
+  if (context) return context.activeChildrenRoot;
+  const scope = getActiveScopeFrame(editor);
+
+  if (getReadProjection(editor)) {
+    return scope.readProjectionRoot ?? scope.activeChildrenRoot;
+  }
+
+  return scope.activeChildrenRoot;
+};
+
+export const getActiveUpdateRoot = (editor: Editor): string | undefined =>
+  getTransactionSpecContext(editor)?.activeUpdateRoot ??
+  getActiveScopeFrame(editor).activeUpdateRoot;
+
+export const withEditorUpdateRoot = <T>(
+  editor: Editor,
+  root: string,
+  fn: () => T
+): T => {
+  const context = getTransactionSpecContext(editor);
+
+  if (context) {
+    const previousRoot = context.activeUpdateRoot;
+    context.activeUpdateRoot = root;
+
+    try {
+      return fn();
+    } finally {
+      context.activeUpdateRoot = previousRoot;
+    }
+  }
+
+  return withActiveScopeFrame(editor, { activeUpdateRoot: root }, fn);
+};
+
+export const getEditorUpdateRoot = (editor: Editor): string =>
+  getActiveUpdateRoot(getEditorRuntimeOwner(editor)) ??
+  getEditorRuntimeRoot(editor);
+
+export const isInTransaction = (editor: Editor) =>
+  getEditorTransactionDepth(editor) > 0;
+
+export const getEditorTransactionDepth = (editor: Editor) =>
+  getTransactionSpecContext(editor)?.depth ??
+  peekOwnerStore(editor)?.draft.depth ??
+  0;
+
+/** Run a pure text-insert operation while marking stored history grouping intent. */
+export const withHistoryTextInsertIntent = <T>(
+  editor: Editor,
+  fn: () => T
+): T => {
+  const snapshot = getTransactionSnapshot(editor);
+
+  if (!snapshot) return fn();
+
+  const beforeSteps = snapshot.builder.draftSteps.length;
+
+  snapshot.textInsertIntentDepth = (snapshot.textInsertIntentDepth ?? 0) + 1;
+  try {
+    return fn();
+  } finally {
+    snapshot.textInsertIntentDepth -= 1;
+    if (snapshot.builder.draftSteps.length > beforeSteps) {
+      snapshot.groupingIntent = combineHistoryGroupingIntent(
+        snapshot.groupingIntent,
+        Object.freeze({ kind: 'text-insert' })
+      );
+    }
+  }
+};
+
+export const getVersion = (editor: Editor) =>
+  peekOwnerStore(editor)?.snapshotVersion ?? 0;
+
+/** @internal */
+export const getMutationVersion = (editor: Editor) =>
+  getTransactionSpecContext(editor)?.mutationVersion ??
+  peekOwnerStore(editor)?.mutationVersion ??
+  0;
+
+export const getSnapshotVersion = (editor: Editor) => getVersion(editor);
+
+export const bumpMutationVersion = (editor: Editor) => {
+  const context = getTransactionSpecContext(editor);
+
+  if (context) {
+    context.mutationVersion += 1;
+    return;
+  }
+
+  getOwnerStore(editor).mutationVersion += 1;
+};
+
+export const getEditorRecordsJson = (editor: Editor, store: RecordStore) => {
+  const ownerStore = getOwnerStore(editor);
+  const cached = ownerStore.recordsJson;
+
+  if (cached?.store === store) return cached.json;
+
+  const json = recordStoreToJson(store, cached?.json);
+
+  ownerStore.recordsJson = { json, store };
+
+  return json;
+};
+
+export const EMPTY_CHILDREN: readonly Descendant[] = Object.freeze([]);
+
+export const childrenOf = (source: ChildrenSource) =>
+  source instanceof DocumentIndex
+    ? (source.value as readonly Descendant[])
+    : source;
+
+export const rootSourceOf = (
+  roots: Readonly<Record<string, readonly Descendant[]>>,
+  root: string
+): ChildrenSource =>
+  lazyRootOf(roots, root) ??
+  readNamedRootChildren(roots, root) ??
+  EMPTY_CHILDREN;
+
+export const setRoot = (
+  target: Record<string, unknown>,
+  root: string,
+  source: ChildrenSource
+) => {
+  if (source instanceof DocumentIndex) setLazyRoot(target, root, source);
+  else target[root] = source;
+};
+
+const ROOT_SWAPS = new WeakMap<
+  object,
+  Readonly<{
+    next: Readonly<Record<string, readonly Descendant[]>>;
+    root: string;
+    source: ChildrenSource;
+  }>
+>();
+
+export const withRoot = (
+  roots: Readonly<Record<string, readonly Descendant[]>>,
+  root: string,
+  source: ChildrenSource
+): Readonly<Record<string, readonly Descendant[]>> => {
+  const known = ROOT_SWAPS.get(roots);
+
+  if (known?.root === root && known.source === source) return known.next;
+
+  const next = copyRoots({}, roots) as Record<string, readonly Descendant[]>;
+
+  setRoot(next, root, source);
+  Object.freeze(next);
+  if (Object.isFrozen(roots)) ROOT_SWAPS.set(roots, { next, root, source });
+
+  return next;
+};
+
+const VALUE_ROOTS = new WeakMap<
+  object,
+  Readonly<Record<string, readonly Descendant[]>>
+>();
+
+export const rootsOfValue = (
+  value: JsonEditorValue
+): Readonly<Record<string, readonly Descendant[]>> => {
+  const known = VALUE_ROOTS.get(value);
+
+  if (known) return known;
+
+  const roots: Record<string, readonly Descendant[]> = {};
+
+  copyRoot(roots, MAIN_ROOT_KEY, value, 'children');
+
+  copyRoots(roots, value.roots ?? {});
+
+  if (isFrozenWithRoots(value)) VALUE_ROOTS.set(value, Object.freeze(roots));
+
+  return roots;
+};
+
+export const savesStateKey = (
+  fields: ReadonlyMap<string, Pick<EditorStateField, 'persist'>>,
+  key: string
+) => {
+  const field = fields.get(key);
+
+  return !field || Boolean(field.persist);
+};
+
+export const savesMetaKey = (
+  fields: ReadonlyMap<string, Pick<EditorStateField, 'collab' | 'persist'>>,
+  key: string
+) => {
+  const field = fields.get(key);
+
+  return !field || (field.collab !== 'shared' && Boolean(field.persist));
+};
+
+export const stateFieldValuesEqual = <TValue>(
+  field: EditorStateField<TValue>,
+  left: TValue,
+  right: TValue
+) => {
+  if (Object.is(left, right)) return true;
+  if (!field.persist) return field.compare(left, right);
+  if (left === undefined || right === undefined) return false;
+
+  return areEditorJsonValuesEqual(
+    field.serialize(left),
+    field.serialize(right)
+  );
+};
+
+const projectStagedSharedFields = (
+  base: RecordStore,
+  staged: ReadonlyMap<string, StagedSharedField>
+): RecordStore => {
+  if (staged.size === 0) return base;
+
+  const steps: V4RegisterStep[] = [];
+
+  for (const entry of staged.values()) {
+    if (
+      !entry.clearRegister &&
+      entry.compare(entry.baselineValue, entry.value)
+    ) {
+      continue;
+    }
+
+    steps.push({
+      after:
+        entry.clearRegister || entry.value === undefined
+          ? null
+          : canonicalRecordJson(entry.serialize(entry.value)),
+      id: entry.key,
+      op: 'set_register',
+      set: V4_REGISTER_SET,
+      writeId: `staged:${entry.key}`,
+    });
+  }
+
+  return steps.length > 0 ? applyV4RegisterSteps(base, steps) : base;
+};
+
+/**
+ * The records of the document `editor` reads: its transaction draft's, or its
+ * committed ones.
+ *
+ * @internal
+ */
+export const getEditorDocumentRecords = (editor: Editor): RecordStore => {
+  const context = getTransactionSpecContext(editor);
+
+  if (!context) return peekOwnerStore(editor)?.records ?? EMPTY_RECORD_STORE;
+
+  const base = getValueRecords(context.snapshot.builder.value);
+
+  return context.snapshot.stagedSharedFields.size > 0
+    ? projectStagedSharedFields(base, context.snapshot.stagedSharedFields)
+    : base;
+};
+
+export const getCurrentChildrenRoot = (editor: Editor): string => {
+  const context = getTransactionSpecContext(editor);
+
+  if (context) return context.currentChildrenRoot;
+  if (getReadProjection(editor)) {
+    return (
+      getActiveScopeFrame(editor).readProjectionRoot ??
+      peekOwnerStore(editor)?.currentChildrenRoot ??
+      MAIN_ROOT_KEY
+    );
+  }
+
+  return peekOwnerStore(editor)?.currentChildrenRoot ?? MAIN_ROOT_KEY;
+};
+
+export const getNodeSelectionRoot = (
+  editor: Editor,
+  selection: NodeSelection,
+  from: 'stored' | 'target'
+) =>
+  selection.root ??
+  (from === 'target' ? getCurrentChildrenRoot(editor) : MAIN_ROOT_KEY);
+
+export type NodeTargetOptions = { at?: NodeTarget };
+
+export const localizeLocation = (location: Location): Location =>
+  LocationApi.isPath(location) ? location : stripLocationRoots(location);
+
+export type NodeMatchOptions = {
+  match?: NodeMatch;
+  type?: NodeTypeSelector;
+};
+
+export type NormalizedNodeMatchOptions<TOptions extends object> = Omit<
+  TOptions,
+  'match' | 'type'
+> & {
+  match?: NodeMatchPredicate;
+};
+
+export type ResolvedNodeTargetOptions<TOptions extends NodeTargetOptions> =
+  Omit<NormalizedNodeMatchOptions<TOptions>, 'at'> & {
+    at?: Location;
+  };
+
+export const markTransactionChanged = (editor: Editor) => {
+  const context = getTransactionSpecContext(editor);
+
+  if (context) {
+    context.changed = true;
+  }
+};
+
+export const NO_RESERVED_ROOTS: ReadonlySet<string> = new Set();
+
+export const getActiveDocumentChangeBuilder = (editor: Editor) => {
+  const snapshot = getTransactionSnapshot(editor);
+
+  if (!snapshot) {
+    throw new Error('Document change builders require an active transaction.');
+  }
+
+  return snapshot.builder;
+};
+
+export type ApplyDocumentChangeOptions = Readonly<{
+  /** Bookmarks a spec carries, which it installs after its step. */
+  carried?: CarriedCarets;
+  /** Caller already ran `assertProposeOnlyStepRoot` for this step. */
+  checkedProposeOnlyRoot?: boolean;
+  notifyTransactionListeners?: boolean;
+  beforeListeners?: () => void;
+  selection?: Readonly<{ root: RootKey; value: Selection }>;
+  selectionAssociation?: 'backward' | 'forward' | 'inward' | 'outward';
+  selectionMapping?: 'representation';
+  /**
+   * The part of the step the update settles: all of it, or its content while
+   * its record writes stay ordinary edits.
+   */
+  settles?: 'all' | 'content';
+}>;
+
+export const assertSynchronousTransactionAuthorResult = (result: unknown) => {
+  if (
+    result !== null &&
+    (typeof result === 'object' || typeof result === 'function') &&
+    typeof (result as { then?: unknown }).then === 'function'
+  ) {
+    throw new Error('Transaction authors must be synchronous');
+  }
 };

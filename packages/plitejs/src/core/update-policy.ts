@@ -1,10 +1,17 @@
 import type {
+  EditorDocumentValue,
   EditorUpdatePolicy,
   EditorUpdateTag,
   EditorUpdateTagInput,
 } from '../interfaces/editor';
-import type { AdmittedRepair } from './public-state';
+import type { DocumentChange } from './change/document-change';
 import type { ViewPresentation } from './view-presentation';
+
+/** @internal */
+export type AdmittedRepair = Readonly<{
+  base: EditorDocumentValue;
+  repair: DocumentChange;
+}>;
 
 const HISTORY_TAGS = [
   'history-isolate',

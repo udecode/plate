@@ -131,6 +131,8 @@ const setRootImporters = [
   'packages/plitejs/src/core/public-state.ts',
   'packages/plitejs/src/core/selection-protocol.ts',
   'packages/plitejs/src/core/selection-state.ts',
+  'packages/plitejs/src/core/slice-fit.ts',
+  'packages/plitejs/src/core/transaction-spec.ts',
   'packages/plitejs/src/core/view-carets.ts',
   'packages/plitejs/src/editor/delete-slice.ts',
   'packages/plitejs/src/transforms-text/delete-text.ts',
