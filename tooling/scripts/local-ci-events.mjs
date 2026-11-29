@@ -881,3 +881,47 @@ export const settleCheckCommand = (
   console.info(JSON.stringify(result, null, 2));
   return 0;
 };
+
+const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <kind> [--id <id>]`;
+const WAKE_KINDS = new Set(['x-draft']);
+
+export const wakeCommand = (gitCommonDir, args) => {
+  const refuse = (why) => {
+    console.error(why ? `[local-ci] wake: ${why}` : WAKE_USAGE);
+    return 1;
+  };
+  let kind = '';
+  let id = '';
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at];
+    const value = args[at + 1];
+    if (arg === '--kind') {
+      if (!filled(value) || value.startsWith('--')) {
+        return refuse('--kind needs a value');
+      }
+      kind = value.trim();
+      at += 1;
+    } else if (arg === '--id') {
+      if (!filled(value) || value.startsWith('--')) {
+        return refuse('--id needs a value');
+      }
+      id = value.trim();
+      at += 1;
+    } else {
+      return refuse();
+    }
+  }
+  if (!WAKE_KINDS.has(kind)) {
+    return refuse(`kind must be one of: ${[...WAKE_KINDS].join(', ')}`);
+  }
+  const { home } = localCiFiles(gitCommonDir);
+  return withDirLock(join(home, 'events.lock'), () => {
+    appendLocalCiEvent(gitCommonDir, {
+      ...(id ? { id } : {}),
+      kind,
+      wake: true,
+    });
+    console.info(`[local-ci] wake ${kind}${id ? ` ${id}` : ''}`);
+    return 0;
+  });
+};
