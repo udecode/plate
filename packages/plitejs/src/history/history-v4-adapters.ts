@@ -12,7 +12,6 @@ import {
   getV4Steps,
   isExternalRootChangeOrigin,
   resolveV4HistoryDocumentChange,
-  valueRoot,
   valueRootIndex,
   withInternalDocumentRootChange,
 } from '../core/change/document-change';
@@ -31,17 +30,13 @@ import {
   type JsonEditorValue,
   type JsonElementNode,
   type JsonNode,
-  type JsonPoint,
   type JsonToken,
   tokensEqual,
 } from '../core/change/tokens';
-import {
-  applyV4Steps,
-  elementStreamLength,
-  isTextBearingElement,
-} from '../core/change/v4/apply';
+import { applyV4Steps, isTextBearingElement } from '../core/change/v4/apply';
 import { extractV4Between } from '../core/change/v4/extract';
 import { getValueIdLookup } from '../core/change/v4/lower';
+import { mapV4Point } from '../core/change/v4/map-point';
 import { rebaseV4Changes } from '../core/change/v4/rebase';
 import type { V4Place, V4PropDelta, V4Step } from '../core/change/v4/types';
 import { parseScopedElementId } from '../core/reserved-element-id';
@@ -54,32 +49,6 @@ type V4HistoryRebaseResult = Readonly<{
   a: DocumentChange;
   b: DocumentChange;
 }>;
-
-const indexElements = (
-  value: JsonEditorValue
-): Map<string, JsonElementNode> => {
-  const byId = new Map<string, JsonElementNode>();
-  const walk = (nodes: readonly JsonNode[]) => {
-    for (const node of nodes) {
-      if (!isElementNode(node)) continue;
-      if (typeof node.id === 'string' && node.id.length > 0) {
-        byId.set(node.id, node);
-      }
-      walk(node.children);
-    }
-  };
-
-  walk(value.children);
-  if (value.roots) {
-    for (const root of visitRootNames(value.roots)) {
-      const nodes = readNamedRootChildren(value.roots, root);
-
-      if (nodes) walk(nodes);
-    }
-  }
-
-  return byId;
-};
 
 const collectElementIds = (
   nodes: readonly JsonNode[],
@@ -719,310 +688,9 @@ export const rebaseCarriedFormatViaLetters = (
   }
 };
 
-const locateTextPointById = (
-  value: JsonEditorValue,
-  root: string,
-  point: JsonPoint
-): Readonly<{ id: string; offset: number }> | null => {
-  if (point.path.length < 2) return null;
-
-  const hostPath = point.path.slice(0, -1);
-  const leafIndex = point.path.at(-1);
-
-  if (leafIndex === undefined) return null;
-
-  let host: JsonNode;
-
-  try {
-    host = valueRootIndex(value, root).node(hostPath);
-  } catch {
-    return null;
-  }
-
-  if (
-    !isElementNode(host) ||
-    !isTextBearingElement(host) ||
-    typeof host.id !== 'string' ||
-    host.id.length === 0
-  ) {
-    return null;
-  }
-
-  let offset = 0;
-
-  for (let i = 0; i < leafIndex; i += 1) {
-    const child = host.children[i];
-
-    if (!child) return null;
-    offset += isTextNode(child) ? child.text.length : 1;
-  }
-
-  return { id: host.id, offset: offset + point.offset };
-};
-
-const resolveIdOffsetToPoint = (
-  after: JsonEditorValue,
-  root: string,
-  targetId: string,
-  targetOffset: number,
-  hintPath?: readonly number[]
-): JsonPoint | null => {
-  let found: Readonly<{
-    node: JsonElementNode;
-    path: readonly number[];
-  }> | null = null;
-
-  if (hintPath && hintPath.length > 0) {
-    try {
-      const node = valueRootIndex(after, root).node(hintPath);
-
-      if (isElementNode(node) && node.id === targetId) {
-        found = { node, path: hintPath };
-      }
-    } catch {
-      found = null;
-    }
-  }
-
-  if (!found) {
-    const lookup = getValueIdLookup(after);
-
-    if (lookup) {
-      const loc = lookup(targetId);
-
-      if (loc && loc.root === root) {
-        try {
-          const node = valueRootIndex(after, root).node(loc.path);
-
-          if (isElementNode(node) && node.id === targetId) {
-            found = { node, path: loc.path };
-          }
-        } catch {
-          found = null;
-        }
-      }
-    }
-  }
-
-  if (!found) {
-    const nodes = valueRoot(after, root);
-    const find = (
-      list: readonly JsonNode[],
-      prefix: readonly number[]
-    ): Readonly<{ node: JsonElementNode; path: readonly number[] }> | null => {
-      for (let i = 0; i < list.length; i += 1) {
-        const node = list[i];
-
-        if (!isElementNode(node)) continue;
-        const path = [...prefix, i];
-
-        if (node.id === targetId) return { node, path };
-        const nested = find(node.children, path);
-
-        if (nested) return nested;
-      }
-
-      return null;
-    };
-
-    found = find(nodes, []);
-  }
-
-  if (!found || !isTextBearingElement(found.node)) return null;
-
-  let cursor = 0;
-  let lastTextIndex = -1;
-  let lastTextLength = 0;
-
-  for (let i = 0; i < found.node.children.length; i += 1) {
-    const child = found.node.children[i];
-
-    if (isTextNode(child)) {
-      const end = cursor + child.text.length;
-
-      if (targetOffset >= cursor && targetOffset <= end) {
-        return {
-          offset: targetOffset - cursor,
-          path: [...found.path, i],
-        };
-      }
-      lastTextIndex = i;
-      lastTextLength = child.text.length;
-      cursor = end;
-    } else {
-      cursor += 1;
-    }
-  }
-
-  if (lastTextIndex !== -1) {
-    return {
-      offset: lastTextLength,
-      path: [...found.path, lastTextIndex],
-    };
-  }
-
-  return null;
-};
-
-const lookupTextBearingLength = (
-  value: JsonEditorValue,
-  targetId: string
-): number | undefined => {
-  const lookup = getValueIdLookup(value);
-
-  if (lookup) {
-    const loc = lookup(targetId);
-
-    if (!loc) return undefined;
-    try {
-      const node = valueRootIndex(value, loc.root).node(loc.path);
-
-      if (isElementNode(node) && isTextBearingElement(node)) {
-        return elementStreamLength(node);
-      }
-    } catch {
-      return undefined;
-    }
-
-    return undefined;
-  }
-
-  const node = indexElements(value).get(targetId);
-
-  return node && isTextBearingElement(node)
-    ? elementStreamLength(node)
-    : undefined;
-};
-
-const mapPointThroughV4Steps = (
-  before: JsonEditorValue,
-  after: JsonEditorValue,
-  steps: readonly V4Step[],
-  point: JsonPoint,
-  root: string
-): JsonPoint | null => {
-  const located = locateTextPointById(before, root, point);
-
-  if (!located) return null;
-
-  let { id } = located;
-  let { offset } = located;
-  const needsLengths = steps.some(
-    (step) => step.op === 'split_node' || step.op === 'join_nodes'
-  );
-  const lengths = new Map<string, number>();
-  const getLength = (targetId: string): number | undefined => {
-    if (!needsLengths) return undefined;
-    if (lengths.has(targetId)) return lengths.get(targetId);
-    const len = lookupTextBearingLength(before, targetId);
-
-    if (len !== undefined) lengths.set(targetId, len);
-
-    return len;
-  };
-
-  for (const step of steps) {
-    switch (step.op) {
-      case 'insert_text': {
-        if (step.target === id && step.offset < offset) {
-          offset += step.text.length;
-        }
-        if (needsLengths) {
-          const prev = getLength(step.target);
-
-          if (prev !== undefined) {
-            lengths.set(step.target, prev + step.text.length);
-          }
-        }
-        break;
-      }
-      case 'delete_text': {
-        if (step.target === id) {
-          if (offset > step.offset + step.length) {
-            offset -= step.length;
-          } else if (offset > step.offset) {
-            ({ offset } = step);
-          }
-        }
-        if (needsLengths) {
-          const prev = getLength(step.target);
-
-          if (prev !== undefined) {
-            lengths.set(step.target, Math.max(0, prev - step.length));
-          }
-        }
-        break;
-      }
-      case 'split_node': {
-        const prev = getLength(step.id);
-
-        if (prev !== undefined) {
-          lengths.set(step.id, step.at);
-          lengths.set(step.newId, Math.max(0, prev - step.at));
-        }
-        if (step.id === id && offset > step.at) {
-          id = step.newId;
-          offset -= step.at;
-        }
-        break;
-      }
-      case 'join_nodes': {
-        const leftLen = getLength(step.target);
-        const rightLen = getLength(step.source);
-
-        if (step.source === id) {
-          if (leftLen === undefined) return null;
-          id = step.target;
-          offset += leftLen;
-        }
-        if (leftLen !== undefined && rightLen !== undefined) {
-          lengths.set(step.target, leftLen + rightLen);
-        }
-        lengths.delete(step.source);
-        break;
-      }
-      case 'remove_node': {
-        if (step.id === id) return null;
-        lengths.delete(step.id);
-        break;
-      }
-      case 'insert_node': {
-        if ('offset' in step.to) {
-          if (step.to.id === id && step.to.offset < offset) {
-            offset += 1;
-          }
-          if (needsLengths) {
-            const prev = getLength(step.to.id);
-
-            if (prev !== undefined) lengths.set(step.to.id, prev + 1);
-          }
-        }
-        break;
-      }
-      case 'wrap_inline':
-      case 'unwrap_inline': {
-        if (
-          (step.op === 'wrap_inline' && step.target === id) ||
-          (step.op === 'unwrap_inline' &&
-            (step.parent === id || step.id === id))
-        ) {
-          return null;
-        }
-        break;
-      }
-      default: {
-        break;
-      }
-    }
-  }
-
-  return resolveIdOffsetToPoint(
-    after,
-    root,
-    id,
-    offset,
-    id === located.id ? point.path.slice(0, -1) : undefined
-  );
+const HISTORY_SELECTION_POINT_OPTIONS = {
+  insertAssociation: -1 as const,
+  splitAssociation: -1 as const,
 };
 
 export const mapTextSelectionViaV4 = (
@@ -1048,19 +716,21 @@ export const mapTextSelectionViaV4 = (
   const steps = getV4Steps(change);
 
   if (steps) {
-    const anchor = mapPointThroughV4Steps(
+    const anchor = mapV4Point(
       before,
       after,
       steps,
       selection.anchor,
-      root
+      root,
+      HISTORY_SELECTION_POINT_OPTIONS
     );
-    const focus = mapPointThroughV4Steps(
+    const focus = mapV4Point(
       before,
       after,
       steps,
       selection.focus,
-      root
+      root,
+      HISTORY_SELECTION_POINT_OPTIONS
     );
 
     if (anchor && focus) {

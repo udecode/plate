@@ -8,6 +8,10 @@ import {
   type JsonElementNode,
   type JsonNode,
 } from '../../core/change/tokens';
+import {
+  mapV4StreamPoints,
+  type MapV4PointOptions,
+} from '../../core/change/v4/map-point';
 import type { V4Step } from '../../core/change/v4/types';
 import type { Path } from '../../interfaces/path';
 import type { Point } from '../../interfaces/point';
@@ -323,88 +327,42 @@ export const decodeWireSelectionToRange = (
   return { anchor, focus };
 };
 
-const mapWirePointThroughStep = (
-  point: SyncWirePoint,
-  step: V4Step,
-  beforeTargetLength?: (id: string) => number
-): SyncWirePoint => {
-  switch (step.op) {
-    case 'insert_text': {
-      if (step.target !== point.id) return point;
+const PRESENCE_POINT_OPTIONS: MapV4PointOptions = {
+  insertAssociation: 1,
+  splitAssociation: -1,
+};
 
-      return step.offset <= point.offset
-        ? { ...point, offset: point.offset + step.text.length }
-        : point;
-    }
-    case 'delete_text': {
-      if (step.target !== point.id) return point;
+const mapWireSelectionThroughSteps = (
+  selection: SyncWireSelection,
+  steps: readonly V4Step[],
+  beforeDoc?: JsonEditorValue
+): SyncWireSelection | null => {
+  if (steps.length === 0) return selection;
 
-      const end = step.offset + step.length;
+  const { points } = mapV4StreamPoints(
+    steps,
+    [selection.anchor, selection.focus],
+    [PRESENCE_POINT_OPTIONS, PRESENCE_POINT_OPTIONS],
+    beforeDoc
+  );
+  const anchor = points[0];
+  const focus = points[1];
 
-      if (point.offset <= step.offset) return point;
-      if (point.offset >= end) {
-        return { ...point, offset: point.offset - step.length };
-      }
+  if (!anchor || !focus) return null;
 
-      return { ...point, offset: step.offset };
-    }
-    case 'insert_node': {
-      if ('id' in step.to && 'offset' in step.to && step.to.id === point.id) {
-        return step.to.offset <= point.offset
-          ? { ...point, offset: point.offset + 1 }
-          : point;
-      }
-
-      return point;
-    }
-    case 'split_node': {
-      if (step.id !== point.id) return point;
-
-      if (point.offset > step.at) {
-        return { ...point, id: step.newId, offset: point.offset - step.at };
-      }
-
-      return point;
-    }
-    case 'join_nodes': {
-      if (step.source !== point.id) return point;
-
-      const shift = beforeTargetLength ? beforeTargetLength(step.target) : 0;
-
-      return { ...point, id: step.target, offset: point.offset + shift };
-    }
-    default: {
-      return point;
-    }
-  }
+  return { anchor, focus };
 };
 
 export const mapWireSelectionThroughChange = (
   selection: SyncWireSelection,
   change: DocumentChange,
   beforeDoc?: JsonEditorValue
-): SyncWireSelection => {
+): SyncWireSelection | null => {
   const steps = getV4Steps(change);
 
   if (!steps || steps.length === 0) return selection;
 
-  const lengthOf = beforeDoc
-    ? (id: string) => {
-        const hit = findElementById(beforeDoc, id);
-
-        return hit ? textStreamLengthOf(hit.node) : 0;
-      }
-    : undefined;
-
-  let { anchor } = selection;
-  let { focus } = selection;
-
-  for (const step of steps) {
-    anchor = mapWirePointThroughStep(anchor, step, lengthOf);
-    focus = mapWirePointThroughStep(focus, step, lengthOf);
-  }
-
-  return { anchor, focus };
+  return mapWireSelectionThroughSteps(selection, steps, beforeDoc);
 };
 
 type RingEntry = Readonly<{
@@ -492,7 +450,8 @@ export const createPresenceTracker = () => {
   const projectPeer = (
     raw: SyncPresencePeerState,
     currentDoc: JsonEditorValue,
-    unsentChanges: readonly DocumentChange[]
+    unsentChanges: readonly DocumentChange[],
+    unsentBase?: JsonEditorValue
   ): SyncRemoteCursor => {
     if (raw.selection === null) {
       return { actor: raw.actor, peer: raw.peer, selection: null };
@@ -501,11 +460,15 @@ export const createPresenceTracker = () => {
     // If a peer sent presence at a future version we have not confirmed yet,
     // still try decoding directly against currentDoc, and re-project once those
     // entries arrive in recordConfirmedEntry.
-    let wire: SyncWireSelection = raw.selection;
+    let wire: SyncWireSelection | null = raw.selection;
 
     if (confirmedVersion !== null && raw.version < confirmedVersion) {
       for (const entry of ring) {
-        if (entry.version > raw.version && entry.version <= confirmedVersion) {
+        if (
+          wire &&
+          entry.version > raw.version &&
+          entry.version <= confirmedVersion
+        ) {
           wire = mapWireSelectionThroughChange(
             wire,
             entry.change,
@@ -515,8 +478,21 @@ export const createPresenceTracker = () => {
       }
     }
 
-    for (const unsent of unsentChanges) {
-      wire = mapWireSelectionThroughChange(wire, unsent);
+    if (wire && unsentChanges.length > 0) {
+      const unsentSteps: V4Step[] = [];
+
+      for (const unsent of unsentChanges) {
+        const steps = getV4Steps(unsent);
+
+        if (steps && steps.length > 0) unsentSteps.push(...steps);
+      }
+      if (unsentSteps.length > 0) {
+        wire = mapWireSelectionThroughSteps(wire, unsentSteps, unsentBase);
+      }
+    }
+
+    if (!wire) {
+      return { actor: raw.actor, peer: raw.peer, selection: null };
     }
 
     const prevCursor = projected.get(raw.peer);
@@ -547,7 +523,8 @@ export const createPresenceTracker = () => {
 
   const reproject = (
     currentDoc: JsonEditorValue,
-    unsentChanges: readonly DocumentChange[]
+    unsentChanges: readonly DocumentChange[],
+    unsentBase?: JsonEditorValue
   ) => {
     if (rawPeers.size === 0 && projected.size === 0) return;
 
@@ -565,7 +542,7 @@ export const createPresenceTracker = () => {
     for (const [peerId, raw] of rawPeers) {
       const had = projected.has(peerId);
       const prev = projected.get(peerId);
-      const next = projectPeer(raw, currentDoc, unsentChanges);
+      const next = projectPeer(raw, currentDoc, unsentChanges, unsentBase);
 
       if (!had) idsChanged = true;
       if (!sameCursor(prev, next)) {
@@ -591,7 +568,8 @@ export const createPresenceTracker = () => {
     handleFrame: (
       frame: SyncPresenceServerFrame,
       currentDoc: JsonEditorValue,
-      unsentChanges: readonly DocumentChange[]
+      unsentChanges: readonly DocumentChange[],
+      unsentBase?: JsonEditorValue
     ) => {
       switch (frame.type) {
         case 'presence': {
@@ -615,28 +593,30 @@ export const createPresenceTracker = () => {
           break;
         }
       }
-      reproject(currentDoc, unsentChanges);
+      reproject(currentDoc, unsentChanges, unsentBase);
     },
     recordConfirmedEntry: (
       version: number,
       change: DocumentChange,
       before: JsonEditorValue,
       currentDoc: JsonEditorValue,
-      unsentChanges: readonly DocumentChange[]
+      unsentChanges: readonly DocumentChange[],
+      unsentBase?: JsonEditorValue
     ) => {
       confirmedVersion = version;
       ring.push({ before, change, version });
       if (ring.length > MAX_ENTRY_RING) ring.shift();
-      reproject(currentDoc, unsentChanges);
+      reproject(currentDoc, unsentChanges, unsentBase);
     },
     recordSnapshot: (
       version: number,
       currentDoc: JsonEditorValue,
-      unsentChanges: readonly DocumentChange[]
+      unsentChanges: readonly DocumentChange[],
+      unsentBase?: JsonEditorValue
     ) => {
       confirmedVersion = version;
       ring.length = 0;
-      reproject(currentDoc, unsentChanges);
+      reproject(currentDoc, unsentChanges, unsentBase);
     },
     reproject,
     remoteCursor: (peer: string): SyncRemoteCursor | null =>

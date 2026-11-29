@@ -26,13 +26,12 @@ import {
 } from './change/lazy-root';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { type CarryMap, carryMapOf, type FactedEdge } from './change/record';
+import { isElementNode, type JsonNode, type JsonPoint } from './change/tokens';
 import {
-  isElementNode,
-  isTextNode,
-  type JsonNode,
-  type JsonPoint,
-} from './change/tokens';
-import { elementStreamLength, isTextBearingElement } from './change/v4/apply';
+  locateV4StreamPointInIndex,
+  mapV4StreamPoint,
+  resolveStreamOffsetInHost,
+} from './change/v4/map-point';
 import type { V4Step } from './change/v4/types';
 import { reportEditorLifecycleError } from './lifecycle-error';
 import { toPublicRoot } from './public-root';
@@ -548,151 +547,46 @@ type TargetNodeEntry = Readonly<{
 }>;
 
 const mapPointThroughV4ForRecovery = (
+  before: EditorDocumentValue,
   source: DocumentIndex,
   target: DocumentIndex,
   targetById: ReadonlyMap<string, TargetNodeEntry>,
   steps: readonly V4Step[],
+  root: string,
   sourcePoint: JsonPoint,
   association: -1 | 1
 ): number | null => {
-  if (sourcePoint.path.length < 2) return null;
+  const located = locateV4StreamPointInIndex(source, root, sourcePoint);
 
-  const hostPath = sourcePoint.path.slice(0, -1);
-  const leafIndex = sourcePoint.path.at(-1);
+  if (!located) return null;
 
-  if (leafIndex === undefined) return null;
+  const mapped = mapV4StreamPoint(
+    steps,
+    located,
+    {
+      insertAssociation: association,
+      splitAssociation: association,
+    },
+    before
+  );
 
-  let hostNode: JsonNode;
+  if (!mapped || (mapped.root ?? root) !== root) return null;
 
-  try {
-    hostNode = source.node(hostPath);
-  } catch {
-    return null;
-  }
-
-  if (
-    !isElementNode(hostNode) ||
-    !isTextBearingElement(hostNode) ||
-    typeof hostNode.id !== 'string' ||
-    hostNode.id.length === 0
-  ) {
-    return null;
-  }
-
-  let { offset } = sourcePoint;
-
-  for (let i = 0; i < leafIndex; i += 1) {
-    const child = hostNode.children[i];
-
-    if (!child) return null;
-    offset += isTextNode(child) ? child.text.length : 1;
-  }
-
-  let { id } = hostNode;
-  let idLen = elementStreamLength(hostNode);
-
-  for (const step of steps) {
-    switch (step.op) {
-      case 'insert_text': {
-        if (step.target === id) {
-          const shifts =
-            association === 1 ? step.offset <= offset : step.offset < offset;
-
-          if (shifts) offset += step.text.length;
-          idLen += step.text.length;
-        }
-        break;
-      }
-      case 'delete_text': {
-        if (step.target === id) {
-          if (offset > step.offset + step.length) {
-            offset -= step.length;
-          } else if (offset > step.offset) {
-            ({ offset } = step);
-          }
-          idLen = Math.max(0, idLen - step.length);
-        }
-        break;
-      }
-      case 'split_node': {
-        if (step.id === id) {
-          const movesRight =
-            association === 1 ? offset >= step.at : offset > step.at;
-
-          if (movesRight) {
-            id = step.newId;
-            offset -= step.at;
-            idLen = Math.max(0, idLen - step.at);
-          } else {
-            idLen = step.at;
-          }
-        }
-        break;
-      }
-      case 'join_nodes': {
-        if (step.source === id) {
-          const targetEntry = targetById.get(step.target);
-
-          if (!targetEntry) return null;
-          id = step.target;
-          const targetHost = target.node(targetEntry.path);
-
-          if (!isElementNode(targetHost)) return null;
-          offset += Math.max(0, elementStreamLength(targetHost) - idLen);
-          idLen = elementStreamLength(targetHost);
-        }
-        break;
-      }
-      case 'remove_node': {
-        if (step.id === id) return null;
-        break;
-      }
-      default: {
-        break;
-      }
-    }
-  }
-
-  const destEntry = targetById.get(id);
+  const destEntry = targetById.get(mapped.id);
 
   if (!destEntry) return null;
 
   const destHost = target.node(destEntry.path);
 
-  if (!isElementNode(destHost) || !isTextBearingElement(destHost)) return null;
+  if (!isElementNode(destHost)) return null;
 
-  let cursor = 0;
-  let lastTextIndex = -1;
-  let lastTextLength = 0;
+  const resolved = resolveStreamOffsetInHost(
+    destHost,
+    destEntry.path,
+    mapped.offset
+  );
 
-  for (let i = 0; i < destHost.children.length; i += 1) {
-    const child = destHost.children[i];
-
-    if (isTextNode(child)) {
-      const end = cursor + child.text.length;
-
-      if (offset >= cursor && offset <= end) {
-        return target.positionAt({
-          offset: offset - cursor,
-          path: [...destEntry.path, i],
-        });
-      }
-      lastTextIndex = i;
-      lastTextLength = child.text.length;
-      cursor = end;
-    } else {
-      cursor += 1;
-    }
-  }
-
-  if (lastTextIndex !== -1) {
-    return target.positionAt({
-      offset: lastTextLength,
-      path: [...destEntry.path, lastTextIndex],
-    });
-  }
-
-  return null;
+  return resolved ? target.positionAt(resolved) : null;
 };
 
 const mapRecoveryPosition = (
@@ -700,6 +594,7 @@ const mapRecoveryPosition = (
   position: number,
   association: -1 | 1,
   root: string,
+  before?: EditorDocumentValue,
   source?: DocumentIndex,
   target?: DocumentIndex,
   targetNodes?: ReadonlyMap<JsonNode, TargetNodeEntry>,
@@ -727,15 +622,17 @@ const mapRecoveryPosition = (
     return targetEntry.contentFrom + sourcePoint.offset;
   }
 
-  if (source && target && sourcePoint && targetById) {
+  if (before && source && target && sourcePoint && targetById) {
     const steps = getV4Steps(change);
 
     if (steps && steps.length > 0) {
       const mappedById = mapPointThroughV4ForRecovery(
+        before,
         source,
         target,
         targetById,
         steps,
+        root,
         sourcePoint,
         association
       );
@@ -851,6 +748,7 @@ export const mapAnchorHistoryRecovery = (
       position,
       association,
       root,
+      before,
       sourceDocument(root),
       targetDocument(root),
       targetNodeIndex(root),

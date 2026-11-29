@@ -56,6 +56,7 @@ import { mapToAuthoredView } from './authored-runtime';
 import {
   DocumentChange,
   getInternalDocumentRootChange,
+  getV4Steps,
   mapDocumentRangeReplacement,
 } from './change/document-change';
 import { DocumentIndex, nodeAtPath } from './change/document-index';
@@ -63,6 +64,12 @@ import { jsonEqual } from './change/json';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { coversContent } from './change/range-content';
 import type { JsonEditorValue, JsonNode } from './change/tokens';
+import {
+  locateV4StreamPointInIndex,
+  mapV4StreamPoints,
+  resolveV4StreamPoint,
+  type V4StreamPoint,
+} from './change/v4/map-point';
 import {
   assertNoDocumentViewRead,
   getDocumentViewDocument,
@@ -1429,6 +1436,67 @@ export function createAnchor<TValue extends AnchorValue>(
               associations as readonly [-1 | 1, -1 | 1]
             )
           : null;
+
+      const v4Steps = replacement ? null : getV4Steps(change);
+      let v4Mapped: ReadonlyArray<MappedPoint | null> | null = null;
+      let v4RangeDeleted = false;
+      let v4AllResolved = false;
+
+      if (v4Steps && v4Steps.length > 0) {
+        const located: V4StreamPoint[] = [];
+
+        for (const state of pointStates) {
+          const hit = locateV4StreamPointInIndex(
+            beforeDocument,
+            root,
+            state.point
+          );
+
+          if (!hit) break;
+          located.push(hit);
+        }
+
+        if (located.length === pointStates.length) {
+          const result = mapV4StreamPoints(
+            v4Steps,
+            located,
+            associations.map((assoc) => ({
+              deletion: options.deletion,
+              insertAssociation: assoc,
+              splitAssociation: assoc,
+            })),
+            sourceValue
+          );
+
+          v4RangeDeleted = result.rangeDeleted;
+          v4Mapped = result.points.map((mappedPoint, index) => {
+            if (!mappedPoint) return null;
+
+            const state = pointStates[index];
+            const resolved = resolveV4StreamPoint(
+              nextValue,
+              root,
+              mappedPoint,
+              mappedPoint.id === located[index].id
+                ? state.point.path.slice(0, -1)
+                : undefined
+            );
+
+            if (!resolved) return null;
+
+            const runtimePath = runtimePathOf(state.nodeKey, context);
+
+            return {
+              point: withPublicPointRoot(resolved, root, state.includeRoot),
+              runtimeStable:
+                runtimePath !== null &&
+                PathApi.equals(resolved.path, runtimePath),
+            };
+          });
+          v4AllResolved = v4Mapped.every((entry) => entry !== null);
+        }
+      }
+
       const mappedPoints = pointStates.map((state, index) => {
         if (replacement) {
           const point = nextDocument().pointAt(
@@ -1442,6 +1510,12 @@ export function createAnchor<TValue extends AnchorValue>(
             runtimeStable:
               runtimePath !== null && PathApi.equals(point.path, runtimePath),
           };
+        }
+        if (v4Mapped) {
+          const mapped = v4Mapped[index];
+
+          if (mapped !== null) return mapped;
+          if (options.deletion === 'drop') return null;
         }
         const read = () =>
           resolveMappedPoint(
@@ -1476,6 +1550,7 @@ export function createAnchor<TValue extends AnchorValue>(
       });
       const sourceRangeWasDeleted = (() => {
         if (!targetWasExpanded) return false;
+        if (v4RangeDeleted) return true;
 
         const afterDocument = nextDocument();
         const sourceNodesKeepIdentity = pointStates.every((state) => {
@@ -1497,7 +1572,10 @@ export function createAnchor<TValue extends AnchorValue>(
         const sourceMin = Math.min(sourceFrom, sourceTo);
         const sourceMax = Math.max(sourceFrom, sourceTo);
 
-        if (changeCoversSourceRange(change, root, sourceMin, sourceMax)) {
+        if (
+          !v4AllResolved &&
+          changeCoversSourceRange(change, root, sourceMin, sourceMax)
+        ) {
           return true;
         }
 

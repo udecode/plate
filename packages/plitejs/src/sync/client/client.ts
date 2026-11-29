@@ -394,14 +394,21 @@ const startClient = (
   const presence = createPresenceTracker();
   let lastSentPresence: string | null = null;
   let wasJoined = false;
-  const unsentChangesOf = (): DocumentChange[] =>
-    writer
-      .outbox()
-      .batches.flatMap((batch) =>
+  const unsentOf = (): Readonly<{
+    base: JsonEditorValue;
+    changes: DocumentChange[];
+  }> => {
+    const outbox = writer.outbox();
+
+    return {
+      base: outbox.confirmed.document,
+      changes: outbox.batches.flatMap((batch) =>
         batch.state === 'saved' || batch.state === 'sent'
           ? [DocumentChange.fromJSON(batch.change)]
           : []
-      );
+      ),
+    };
+  };
   const sendLocalPresence = (force = false) => {
     if (destroyed) return;
     const { joined, offline, stopped } = writer.state();
@@ -486,19 +493,36 @@ const startClient = (
     isSetValued,
     judge,
     onConfirmedEntry: (entry, beforeDoc) => {
+      const unsent = unsentOf();
+
       presence.recordConfirmedEntry(
         entry.version,
         DocumentChange.fromJSON(entry.change),
         beforeDoc,
         editor.read.value(),
-        unsentChangesOf()
+        unsent.changes,
+        unsent.base
       );
     },
     onPresence: (frame) => {
-      presence.handleFrame(frame, editor.read.value(), unsentChangesOf());
+      const unsent = unsentOf();
+
+      presence.handleFrame(
+        frame,
+        editor.read.value(),
+        unsent.changes,
+        unsent.base
+      );
     },
     onSnapshot: (_doc, version) => {
-      presence.recordSnapshot(version, editor.read.value(), unsentChangesOf());
+      const unsent = unsentOf();
+
+      presence.recordSnapshot(
+        version,
+        editor.read.value(),
+        unsent.changes,
+        unsent.base
+      );
     },
     rebuild,
     record,
@@ -742,7 +766,9 @@ const startClient = (
   const stopSelection = subscribe(editor, () => {
     if (destroyed) return;
     if (presence.remoteCursorIds().length > 0) {
-      presence.reproject(editor.read.value(), unsentChangesOf());
+      const unsent = unsentOf();
+
+      presence.reproject(editor.read.value(), unsent.changes, unsent.base);
     }
     sendLocalPresence();
   });
