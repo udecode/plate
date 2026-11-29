@@ -5144,6 +5144,8 @@
         "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-link",
         "source-hash:partition:standard-list",
+        "source-hash:partition:sync",
+        "source-hash:partition:sync-server",
         "source-hash:partition:table"
       ],
       "inputs": [

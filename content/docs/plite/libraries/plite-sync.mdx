@@ -111,7 +111,7 @@ While the client opens its outbox claim, local document writes are guarded so ed
 
 ## Authored changes
 
-Install `authored()` on both client editors and the server `editor` factory. `createSyncServer` detects the `authored()` capability automatically, enforces `SyncGrant` permissions (`access: 'edit' | 'suggest'`, `decide`, and optional `delegatedActors`), and synchronizes authored review marks and verdict records with document content.
+Install `authored()` on both client editors and the server `editor` factory. `createSyncServer` detects the `authored()` capability automatically, enforces `SyncGrant` permissions (`access: 'edit' | 'suggest'`, `decide`, and optional `delegatedActors`), and synchronizes authored review marks, `authored-meta` records, and verdict records with document content. Use `server.run(room, grant, (view) => ...)` or `server.update(room, grant, (tx, view) => ...)` to run serialized server-side reads and suggest-only proposals under `server:<actor>` with isolated per-actor element ID minting.
 
 ```ts
 import { createEditor } from "plitejs";

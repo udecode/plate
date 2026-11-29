@@ -294,6 +294,28 @@ export const isRangeVisible = (
   return true;
 };
 
+const hasChildRootRefs = (items: readonly Descendant[]): boolean => {
+  for (const item of items) {
+    if (!ElementApi.isElement(item)) continue;
+
+    const { childRoots } = item as {
+      childRoots?: Record<string, unknown>;
+    };
+
+    if (
+      childRoots &&
+      typeof childRoots === 'object' &&
+      Object.keys(childRoots).length > 0
+    ) {
+      return true;
+    }
+
+    if (hasChildRootRefs(item.children)) return true;
+  }
+
+  return false;
+};
+
 /**
  * Build a Markdown serialization document for `nodes` whose referenced named
  * `childRoots` are recursively pruned with `filter` under their own root keys
@@ -304,13 +326,21 @@ export const isRangeVisible = (
 export const buildFilteredSerializeDocument = (
   editor: Editor,
   nodes: readonly Element[],
-  filter: EditorVisibilityFilter
+  filter: EditorVisibilityFilter,
+  options?: Readonly<{ includeRecords?: boolean }>
 ) => {
+  const includeRecords = options?.includeRecords !== false;
+  const needsRoots = hasChildRootRefs(nodes);
+
+  if (!includeRecords && !needsRoots) {
+    return { children: [...nodes] };
+  }
+
   const value = editor.read.value();
   const root = editor.read.view.root();
   let roots: Record<string, Element[]> | undefined;
 
-  if (value.roots) {
+  if (needsRoots && value.roots) {
     const queue: string[] = [];
     const visited = new Set<string>();
     const collectChildRoots = (items: readonly Descendant[]) => {
@@ -365,7 +395,9 @@ export const buildFilteredSerializeDocument = (
 
   return {
     children: [...nodes],
-    ...(value.records && (root === undefined || root === 'main')
+    ...(includeRecords &&
+    value.records &&
+    (root === undefined || root === 'main')
       ? { records: value.records }
       : {}),
     ...(roots ? { roots } : {}),

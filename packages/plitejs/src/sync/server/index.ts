@@ -1,4 +1,4 @@
-import type { Value } from '../../interfaces/editor';
+import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
 import { loopbackTransport } from './loopback';
 import { memoryStorage } from './memory-storage';
 import {
@@ -8,7 +8,9 @@ import {
   type SyncConnectionSnapshot,
   type SyncGrant,
   type SyncRequest,
+  type SyncServerEditorView,
   type SyncServerOptions as InternalSyncServerOptions,
+  type SyncServerRunResult,
 } from './server';
 import type {
   Checkpoint,
@@ -34,10 +36,11 @@ import {
 
 /** Public options for `createSyncServer`. */
 export type SyncServerOptions<
-  V extends Value,
-  TPlugins extends readonly unknown[],
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+  TEditor extends AnyEditor = Editor<V, TPlugins>,
 > = Omit<
-  InternalSyncServerOptions<V, TPlugins>,
+  InternalSyncServerOptions<V, TPlugins, TEditor>,
   'authored' | 'checkpointEvery' | 'unload'
 >;
 
@@ -45,11 +48,8 @@ export type SyncServerOptions<
  * Creates the server authority for collaborative sync rooms. Auto-discovers
  * `authored()` capability from the room editor when installed.
  */
-export const createSyncServer = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
->(
-  options: SyncServerOptions<V, TPlugins>
+export const createSyncServer = <TEditor extends AnyEditor = Editor>(
+  options: SyncServerOptions<Value, readonly [], TEditor>
 ) => createInternalSyncServer(options);
 
 export {
@@ -74,6 +74,8 @@ export type {
   SyncConnectionSnapshot,
   SyncGrant,
   SyncRequest,
+  SyncServerEditorView,
+  SyncServerRunResult,
   SyncStorage,
   SyncStorageInit,
   SyncStorageLimits,

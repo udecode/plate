@@ -23,10 +23,15 @@ import { withoutRepairOrphans } from '../../core/document-admission';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
-import { parseScopedElementId } from '../../core/reserved-element-id';
+import {
+  createElementIdMint,
+  type ElementIdMint,
+  parseScopedElementId,
+} from '../../core/reserved-element-id';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import {
   bindSharedRoom,
+  registerSyncActorElementMint,
   registerSyncWriterScope,
 } from '../../core/shared-room';
 import { createAuthoredEditorView } from '../../editor-runtime-view';
@@ -247,6 +252,27 @@ export type SyncConnection = Readonly<{
   snapshot: () => SyncConnectionSnapshot;
 }>;
 
+/** Room view passed to `server.run` and `server.update` callbacks. */
+export type SyncServerEditorView<TEditor> = Omit<TEditor, 'root'> &
+  Pick<EditorView, 'root'>;
+
+type SyncServerUpdateTransaction<TEditor extends AnyEditor> =
+  TEditor extends Editor<infer V, infer TPlugins>
+    ? EditorUpdateTransaction<V, TPlugins>
+    : EditorUpdateTransaction;
+
+/** Outcome of one serialized room turn run via `server.run`. */
+export type SyncServerRunResult<T> =
+  | Readonly<{
+      ok: true;
+      receipt: SyncReceipt | null;
+      value: T;
+    }>
+  | Readonly<{
+      ok: false;
+      receipt: SyncReceipt;
+    }>;
+
 /**
  * Connects a socket. A `restored` snapshot reinstates a connection the host
  * kept across a restart without a new hello: nothing is sent or authorized.
@@ -258,8 +284,9 @@ export type SyncConnect = (
 ) => SyncConnection;
 
 export type SyncServerOptions<
-  V extends Value,
-  TPlugins extends readonly unknown[],
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+  TEditor extends AnyEditor = Editor<V, TPlugins>,
 > = Readonly<{
   /** Null refuses the connection. */
   authorize: (
@@ -267,7 +294,7 @@ export type SyncServerOptions<
   ) => Promise<SyncGrant | null> | SyncGrant | null;
   authored?: SyncAuthored;
   /** A fresh headless editor with the schema every tab of the room uses. */
-  editor: () => Editor<V, TPlugins>;
+  editor: () => TEditor;
   /**
    * Optional checkpoint interval in entries (default 256).
    */
@@ -296,6 +323,7 @@ type Peer = {
 };
 
 type LoadedRoom = {
+  actorMints: Map<string, ElementIdMint>;
   authored: SyncAuthored;
   checkpointed: number;
   editor: AnyEditor;
@@ -386,10 +414,7 @@ const servesSchema = (room: LoadedRoom, schema: string) =>
  * The authority for sync rooms. It admits each batch once, in log order, and
  * answers every retry from the receipt it stored with the entry.
  */
-export const createSyncServer = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
->({
+export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   authorize,
   authored,
   checkpointEvery = CHECKPOINT_EVERY,
@@ -397,7 +422,7 @@ export const createSyncServer = <
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
   storage,
   unload: unloadAfter = 'idle',
-}: SyncServerOptions<V, TPlugins>) => {
+}: SyncServerOptions<Value, readonly [], TEditor>) => {
   if (
     !Number.isSafeInteger(maxChangeBytes) ||
     maxChangeBytes <= 0 ||
@@ -436,6 +461,7 @@ export const createSyncServer = <
       scopes: () => seedScopesOf(document),
     });
     const room: LoadedRoom = {
+      actorMints: new Map(),
       authored: roomAuthored,
       checkpointed: stored.floor,
       editor,
@@ -483,6 +509,41 @@ export const createSyncServer = <
   const renewEditor = (room: LoadedRoom) => {
     room.editor = createRoomEditor();
     serveFromHead(room);
+  };
+
+  const rollbackRoomEditor = (room: LoadedRoom, changes: DocumentChange) => {
+    const inverse = attempt(() => changes.invert(room.value));
+
+    if (!inverse) {
+      renewEditor(room);
+
+      return;
+    }
+
+    try {
+      room.editor.update(REMOTE, () => {
+        applyDocumentChange(getEditorRuntimeOwner(room.editor), inverse);
+      });
+    } catch {
+      renewEditor(room);
+
+      return;
+    }
+
+    if (!sameDocument(valueOf(room.editor), room.value)) {
+      renewEditor(room);
+    }
+  };
+
+  const actorMintOf = (room: LoadedRoom, actor: string): ElementIdMint => {
+    let mint = room.actorMints.get(actor);
+
+    if (!mint) {
+      mint = createElementIdMint();
+      room.actorMints.set(actor, mint);
+    }
+
+    return mint;
   };
 
   const checkpointAt = async (name: string, version: number) => {
@@ -1523,36 +1584,57 @@ export const createSyncServer = <
   };
 
   /**
-   * Runs `fn` on the room editor at the head, then admits its change as a
-   * batch of its own, so a server edit passes the same checks a tab's does.
+   * Runs `fn` against the room editor at the latest head inside one serialized
+   * room turn. Read-only turns return `{ ok: true, receipt: null, value }`
+   * without touching storage; committing turns admit their change through the
+   * same grant, schema, and broadcast pipeline as a connected peer.
    */
-  const update = (
+  const run = <T>(
     name: string,
     grant: SyncGrant,
-    fn: (
-      tx: EditorUpdateTransaction<V, TPlugins>,
-      view: EditorView<V, TPlugins>
-    ) => void
-  ) =>
-    writeTurn(name, async (room): Promise<SyncReceipt | null> => {
+    fn: (view: SyncServerEditorView<TEditor>) => T
+  ): Promise<SyncServerRunResult<T>> =>
+    writeTurn(name, async (room): Promise<SyncServerRunResult<T>> => {
       const checkedGrant = readSyncGrant(grant);
 
       if (!checkedGrant) {
-        return refusal({ seq: 0, writer: SERVER_WRITER }, 'grant', room.head);
+        return {
+          ok: false,
+          receipt: refusal(
+            { seq: 0, writer: SERVER_WRITER },
+            'grant',
+            room.head
+          ),
+        };
       }
 
       const writer = `server:${checkedGrant.actor}`;
-      const seq = (await storage.lastSeq(room.name, writer)) + 1;
+      const nextSeq = async () =>
+        (await storage.lastSeq(room.name, writer)) + 1;
 
       if (!room.serving) {
-        return refusal({ seq, writer }, 'schema', room.head);
+        return {
+          ok: false,
+          receipt: refusal(
+            { seq: await nextSeq(), writer },
+            'schema',
+            room.head
+          ),
+        };
       }
 
-      const editor: Editor<V, TPlugins> = room.editor;
+      const editor = room.editor as TEditor;
       const hasAuthored = readAuthoredView(editor) !== undefined;
 
       if (checkedGrant.access === 'suggest' && !hasAuthored) {
-        return refusal({ seq, writer }, 'grant', room.head);
+        return {
+          ok: false,
+          receipt: refusal(
+            { seq: await nextSeq(), writer },
+            'grant',
+            room.head
+          ),
+        };
       }
 
       const view = createAuthoredEditorView(editor, {
@@ -1562,46 +1644,80 @@ export const createSyncServer = <
               authored: {
                 intent: checkedGrant.access === 'suggest' ? 'propose' : 'edit',
               },
+              ...(checkedGrant.access === 'suggest' && !checkedGrant.decide
+                ? { writePolicy: 'propose-only' as const }
+                : {}),
             }
           : {}),
-      });
+      }) as SyncServerEditorView<TEditor>;
       let changes: DocumentChange | undefined;
       const stop = editor.subscribeCommit((commit) => {
-        ({ changes } = commit);
+        if (commit.changes.empty) return;
+        changes = changes ? changes.compose(commit.changes) : commit.changes;
       });
       const stopScope = registerSyncWriterScope(editor, (actor) =>
         actor === checkedGrant.actor ? writer : null
       );
+      const stopMint = registerSyncActorElementMint(editor, (actor) =>
+        actor === checkedGrant.actor ? actorMintOf(room, actor) : null
+      );
+
+      let value: T;
 
       try {
-        view.update((tx) => {
-          fn(tx, view);
-        });
+        value = fn(view);
       } catch (error) {
         renewEditor(room);
         throw error;
       } finally {
+        stopMint();
         stopScope();
         stop();
       }
 
-      if (!changes) return null;
+      if (!changes || changes.empty) {
+        return { ok: true, receipt: null, value };
+      }
 
-      renewEditor(room);
+      rollbackRoomEditor(room, changes);
 
       const submit = {
         base: room.head,
         change: changes.toJSON(),
-        seq,
+        seq: await nextSeq(),
         writer,
       };
-      return settleIn(
+      const receipt = await settleIn(
         room,
         { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
         { ...submit, digest: await digestOf(submit), type: 'submit' },
         'server'
       );
+
+      if (receipt.status === 'refused') {
+        return { ok: false, receipt };
+      }
+
+      return { ok: true, receipt, value };
     });
+
+  /**
+   * Runs `fn` on the room editor at the head, then admits its change as a
+   * batch of its own, so a server edit passes the same checks a tab's does.
+   */
+  const update = (
+    name: string,
+    grant: SyncGrant,
+    fn: (
+      tx: SyncServerUpdateTransaction<TEditor>,
+      view: SyncServerEditorView<TEditor>
+    ) => void
+  ): Promise<SyncReceipt | null> =>
+    run(name, grant, (view) => {
+      (view as AnyEditor).update((tx) => {
+        fn(tx as SyncServerUpdateTransaction<TEditor>, view);
+      });
+    }).then((outcome) => outcome.receipt);
 
   /**
    * Atomically resets a room's stored epoch and history to the current
@@ -1614,7 +1730,7 @@ export const createSyncServer = <
     touch(name, slot);
     slot.pendingTurns += 1;
 
-    const run = slot.turn.then(async () => {
+    const task = slot.turn.then(async () => {
       try {
         const editor = createRoomEditor();
         const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
@@ -1634,6 +1750,7 @@ export const createSyncServer = <
           scopes: () => seedScopesOf(document),
         });
         const room: LoadedRoom = {
+          actorMints: new Map(),
           authored: roomAuthored,
           checkpointed: stored.floor,
           editor,
@@ -1667,10 +1784,10 @@ export const createSyncServer = <
       }
     });
 
-    slot.turn = run.catch(() => {});
+    slot.turn = task.catch(() => {});
 
-    return run;
+    return task;
   };
 
-  return { connect, resetEpoch, update };
+  return { connect, resetEpoch, run, update };
 };

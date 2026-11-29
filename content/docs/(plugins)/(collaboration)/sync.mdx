@@ -77,6 +77,8 @@ Browser WebSockets cannot set custom headers, so `webSocketTransport` sends `edi
 
 Use `memoryStorage()` for local development and tests. For production Node or Bun servers, implement `SyncStorage` against your durable database, or deploy on Cloudflare Durable Objects with `platejs/sync/cloudflare`.
 
+For server-side reads and mutations against a room head (including background agents via `createSyncServerAgent` in `platejs/ai`), use `syncServer.run(room, grant, (view) => ...)` or `syncServer.update(room, grant, (tx, view) => ...)`. Read-only `run` callbacks return `{ ok: true, receipt: null, value }` without writing storage, while committing turns pass the same grant, `propose-only`, schema, and broadcast pipeline as connected peers.
+
 ### Connect the React editor
 
 Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId`.

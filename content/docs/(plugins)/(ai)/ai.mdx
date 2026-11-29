@@ -324,6 +324,24 @@ unregister();
 agent.dispose();
 ```
 
+### Server-side sync agents
+
+To run a background agent directly against a collaborative room on `createSyncServer` (`platejs/sync/server`), pass the server instance to `createSyncServerAgent`. Every call runs inside one serialized room turn under a fixed `{ access: 'suggest', actor: authorId, decide: false }` grant, persists accepted proposals and `authored-meta` rationale through server admission, and broadcasts them to connected peers.
+
+```ts
+import { createSyncServerAgent } from 'platejs/ai';
+
+const serverAgent = createSyncServerAgent(syncServer, {
+  authorId: 'review-bot',
+  filter: ({ block }) => block.type !== 'secretNote',
+  room: 'article-1',
+});
+
+const readResult = await serverAgent.execute('editor_read', { limit: 10 });
+```
+
+Browser-side agents sharing a human collaborator's sync session use `SyncGrant.delegatedActors` on the server grant and `delegatedActors` on `SyncPlugin.create(...)`. Because comments live in application tables outside the sync room, `createSyncServerAgent` exposes the document tools without comment tools; wire server-side comment writes through your application comment API beside document sync.
+
 ### React hooks for agents and WebMCP
 
 Inside an `EditorRoot`, use `useEditorAgent` and `useWebMCP` from `platejs/ai/react`. Both keep callback props (`allow`, `allowRemoteMediaUrl`, `filter`, `onError`) fresh without recreating the agent and clean up automatically on unmount.
@@ -615,12 +633,13 @@ React hook from `platejs/ai/react` that registers an `EditorAgent` with one or m
 </APIParameters>
 </API>
 
-### `getEditorTools`, `createEditorAgent`, and `registerEditorTools`
+### `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, and `registerEditorTools`
 
 Headless exports from `platejs/ai`:
 
 - `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`prefix` defaults to `'editor'`, `comments` and `debug` default to `false`).
 - `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `filter`.
+- `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access: 'suggest', actor: authorId, decide: false }` grant (`comments` is always `false`).
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` registers the agent on `document.modelContext`, `navigator.modelContext`, or explicit `modelContext` targets (no-op on SSR) and returns an idempotent teardown function.
 
 ### `createAIDraftSession`

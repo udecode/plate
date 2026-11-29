@@ -703,12 +703,193 @@ const replaceNodeAtPath = (
   });
 };
 
+const hasAuthoredMarksInSubtree = (node: Descendant): boolean => {
+  if (
+    'authored' in node &&
+    Array.isArray((node as { authored?: unknown }).authored) &&
+    ((node as { authored?: readonly unknown[] }).authored?.length ?? 0) > 0
+  ) {
+    return true;
+  }
+
+  if (ElementApi.isElement(node)) {
+    for (const child of node.children) {
+      if (hasAuthoredMarksInSubtree(child)) return true;
+    }
+  }
+
+  return false;
+};
+
+type ProposedBlockContext = {
+  dirtyTopLevelIndices: ReadonlySet<number> | null;
+  rawValue?: ReturnType<Editor['read']['value']>;
+};
+
+const createProposedBlockContext = (
+  editor: Editor,
+  root?: RootKey
+): ProposedBlockContext => {
+  if (!editor.plugin(AuthoredPlugin).installed) {
+    return { dirtyTopLevelIndices: null };
+  }
+
+  const authored = editor.plugin(AuthoredPlugin);
+  const firstPage = authored.read.changes({ limit: 200 });
+
+  if (firstPage.items.length === 0) {
+    return { dirtyTopLevelIndices: null };
+  }
+
+  const targetRoot = root ?? 'main';
+  const dirty = new Set<number>();
+  const collectPage = (items: readonly AuthoredChange[]) => {
+    for (const change of items) {
+      for (const range of change.ranges) {
+        const rangeRoot = SelectionApi.root(range) ?? 'main';
+
+        if (rangeRoot !== targetRoot) continue;
+
+        const a = range.anchor.path[0];
+        const b = range.focus.path[0];
+
+        if (a === undefined || b === undefined) continue;
+
+        const from = Math.min(a, b);
+        const to = Math.max(a, b);
+
+        for (let index = from; index <= to; index += 1) {
+          dirty.add(index);
+        }
+      }
+    }
+  };
+
+  collectPage(firstPage.items);
+
+  let { cursor } = firstPage;
+
+  while (cursor) {
+    const page = authored.read.changes({ cursor, limit: 200 });
+
+    collectPage(page.items);
+    ({ cursor } = page);
+  }
+
+  return { dirtyTopLevelIndices: dirty };
+};
+
+const isBlockPotentiallyDirty = (
+  block: Element,
+  path: Path,
+  context: ProposedBlockContext
+): boolean => {
+  if (context.dirtyTopLevelIndices === null) return false;
+  if (path.length > 0 && context.dirtyTopLevelIndices.has(path[0])) {
+    return true;
+  }
+
+  return hasAuthoredMarksInSubtree(block);
+};
+
+const MAX_LOCAL_PROJECTION_CLUSTER = 64;
+
+const tryProjectLocalMainBlock = (
+  editor: Editor,
+  capability: NonNullable<
+    ReturnType<typeof getEditorAuthoredDocumentCapability>
+  >,
+  rawValue: ReturnType<Editor['read']['value']>,
+  pruned: Element,
+  topIndex: number,
+  filter: EditorVisibilityFilter,
+  context?: ProposedBlockContext
+): Readonly<{ block: Element | null; ok: true }> | Readonly<{ ok: false }> => {
+  const children = rawValue.children as readonly Element[];
+
+  if (topIndex < 0 || topIndex >= children.length) {
+    return { ok: false };
+  }
+
+  let lo = topIndex;
+  let hi = topIndex;
+  const dirty = context?.dirtyTopLevelIndices;
+
+  if (dirty) {
+    while (lo > 0 && dirty.has(lo - 1)) lo -= 1;
+    while (hi + 1 < children.length && dirty.has(hi + 1)) hi += 1;
+  }
+
+  const clusterSize = hi - lo + 1;
+
+  if (clusterSize > MAX_LOCAL_PROJECTION_CLUSTER) {
+    return { ok: false };
+  }
+  if (filter !== 'allow-all' && clusterSize > 1) {
+    return { ok: false };
+  }
+
+  const localChildren: Element[] = [];
+  let prepended = false;
+
+  if (hi + 1 >= children.length && lo > 0) {
+    const before = children[lo - 1];
+
+    if (before && ElementApi.isElement(before)) {
+      localChildren.push(before);
+      prepended = true;
+    }
+  }
+
+  for (let index = lo; index <= hi; index += 1) {
+    const entry = index === topIndex ? pruned : children[index];
+
+    if (!entry || !ElementApi.isElement(entry)) return { ok: false };
+    localChildren.push(entry);
+  }
+
+  if (!prepended && hi + 1 < children.length) {
+    const after = children[hi + 1];
+
+    if (after && ElementApi.isElement(after)) {
+      localChildren.push(after);
+    }
+  }
+
+  const localTargetIndex = topIndex - lo + (prepended ? 1 : 0);
+  const localDoc = {
+    children: localChildren,
+    ...(rawValue.records ? { records: rawValue.records } : {}),
+    ...(rawValue.roots ? { roots: rawValue.roots } : {}),
+  };
+  const projected = capability.projectBlocks(
+    localDoc,
+    'proposed',
+    getCompiledEditorSchema(editor),
+    'main',
+    [[localTargetIndex]]
+  );
+
+  if (!projected.ok) {
+    return { ok: false };
+  }
+
+  return {
+    block:
+      projected.blocks.length > 0 && ElementApi.isElement(projected.blocks[0])
+        ? projected.blocks[0]
+        : null,
+    ok: true,
+  };
+};
+
 const getProposedBlock = (
   editor: Editor,
   block: Element,
   path: Path,
   filter: EditorVisibilityFilter,
-  root?: RootKey
+  root?: RootKey,
+  context?: ProposedBlockContext
 ): Element | null => {
   const pruned = pruneHiddenDescendants(filter, block, path, root);
 
@@ -716,12 +897,46 @@ const getProposedBlock = (
 
   if (!editor.plugin(AuthoredPlugin).installed) return pruned;
 
+  if (context && !isBlockPotentiallyDirty(block, path, context)) {
+    return pruned;
+  }
+
+  if (!context) {
+    const authored = editor.plugin(AuthoredPlugin);
+
+    if (
+      authored.read.changes({ at: path, limit: 1 }).items.length === 0 &&
+      !hasAuthoredMarksInSubtree(block)
+    ) {
+      return pruned;
+    }
+  }
+
   const capability = getEditorAuthoredDocumentCapability(editor);
 
   if (!capability) return pruned;
 
-  const rawValue = editor.read.value();
+  const rawValue = context
+    ? (context.rawValue ??= editor.read.value())
+    : editor.read.value();
   const targetRoot = root ?? 'main';
+
+  if (targetRoot === 'main' && path.length === 1 && !rawValue.roots) {
+    const localResult = tryProjectLocalMainBlock(
+      editor,
+      capability,
+      rawValue,
+      pruned,
+      path[0],
+      filter,
+      context
+    );
+
+    if (localResult.ok) {
+      return localResult.block;
+    }
+  }
+
   const docForProjection =
     filter === 'allow-all' || pruned === block
       ? rawValue
@@ -784,10 +999,14 @@ const serializeBlocksMarkdown = (
   }
 
   const hasAuthored = editor.plugin(AuthoredPlugin).installed;
+  const needsAuthoredProjection =
+    hasAuthored && blocks.some((block) => hasAuthoredMarksInSubtree(block));
   const result = markdownPlugin.api.serialize({
-    document: buildFilteredSerializeDocument(editor, blocks, filter),
+    document: buildFilteredSerializeDocument(editor, blocks, filter, {
+      includeRecords: needsAuthoredProjection,
+    }),
     lossPolicy: 'allow',
-    ...(hasAuthored ? { projection: 'proposed' as const } : {}),
+    ...(needsAuthoredProjection ? { projection: 'proposed' as const } : {}),
   });
 
   if (!result.ok) {
@@ -1349,15 +1568,16 @@ const validateToolInput = (
   return null;
 };
 
-/**
- * Create a serialized headless document agent bound to `editor` with explicit
- * `authorId` attribution, recursive visibility `filter`, lazy `propose-only`
- * confinement, default-deny remote media guards, and revision-checked writes.
- */
-export const createEditorAgent = (
+const createEditorAgentRuntime = (
   editor: Editor,
   options: EditorAgentOptions
-): EditorAgent => {
+): Readonly<{
+  agent: EditorAgent;
+  executeSync: (
+    shortName: Exclude<ShortToolName, 'comment'>,
+    input: Readonly<Record<string, unknown>>
+  ) => EditorToolResult;
+}> => {
   if (
     typeof options.authorId !== 'string' ||
     options.authorId.trim().length === 0
@@ -1448,6 +1668,7 @@ export const createEditorAgent = (
       (input.maxChars as number | undefined) ?? DEFAULT_MAX_CHARS;
     const offset = (input.offset as number | undefined) ?? 0;
     const blockIds = input.blockIds as readonly string[] | undefined;
+    const proposedContext = createProposedBlockContext(editor, pinnedRoot);
 
     if (blockIds) {
       const blocks: EditorReadBlock[] = [];
@@ -1480,7 +1701,8 @@ export const createEditorAgent = (
           node,
           path,
           filter,
-          pinnedRoot
+          pinnedRoot,
+          proposedContext
         );
 
         if (!proposed) {
@@ -1540,7 +1762,81 @@ export const createEditorAgent = (
 
     const startIndex = parseCursorIndex(input.cursor) ?? 0;
     const children = editor.read.children();
-    const visibleEntries: Array<readonly [Element, Path, Element]> = [];
+    const blocks: EditorReadBlock[] = [];
+    let totalChars = 0;
+    let truncated = false;
+
+    if (
+      filter === 'allow-all' &&
+      proposedContext.dirtyTopLevelIndices === null
+    ) {
+      let nextIndex = Math.min(startIndex, children.length);
+
+      for (; nextIndex < children.length; nextIndex += 1) {
+        if (blocks.length >= limit) break;
+
+        const child = children[nextIndex];
+
+        if (!child || !ElementApi.isElement(child)) continue;
+
+        const path: Path = [nextIndex];
+        const blockId = resolveBlockId(editor, child);
+        const fullMarkdown = serializeBlockMarkdown(
+          editor,
+          child,
+          filter
+        ).markdown;
+        const sliceStart = blocks.length === 0 ? offset : 0;
+        const slicedSource =
+          sliceStart > 0 ? fullMarkdown.slice(sliceStart) : fullMarkdown;
+
+        if (blocks.length > 0 && totalChars + slicedSource.length > maxChars) {
+          truncated = true;
+          break;
+        }
+
+        let markdown = slicedSource;
+
+        if (totalChars + markdown.length > maxChars) {
+          markdown = markdown.slice(0, Math.max(0, maxChars - totalChars));
+          truncated = true;
+        }
+
+        totalChars += markdown.length;
+        blocks.push(
+          Object.freeze({
+            id: blockId,
+            locked: isAIPathNonWritable(editor, path),
+            markdown,
+            revision: getBlockRevision(editor, child, blockId),
+            type: child.type,
+          })
+        );
+
+        if (truncated) {
+          nextIndex += 1;
+          break;
+        }
+      }
+
+      const more = Math.max(0, children.length - nextIndex);
+
+      return Object.freeze({
+        blocks: Object.freeze(blocks),
+        code: 'ok',
+        kind: 'read',
+        more,
+        nextCursor: more > 0 ? String(nextIndex) : null,
+        ok: true,
+        postRevision: editor.read.revision(),
+        preRevision,
+        truncated,
+      });
+    }
+
+    let visibleCount = 0;
+    let nextVisibleCursor = startIndex;
+    let pageDone = false;
 
     for (let index = 0; index < children.length; index += 1) {
       const child = children[index];
@@ -1556,28 +1852,59 @@ export const createEditorAgent = (
         child,
         path,
         filter,
-        pinnedRoot
+        pinnedRoot,
+        proposedContext
       );
 
       if (!proposed) continue;
 
-      visibleEntries.push([child, path, proposed]);
-    }
+      const visibleIndex = visibleCount;
 
-    const blocks: EditorReadBlock[] = [];
-    let totalChars = 0;
-    let truncated = false;
-    let nextIndex = Math.min(startIndex, visibleEntries.length);
+      visibleCount += 1;
 
-    for (; nextIndex < visibleEntries.length; nextIndex += 1) {
-      if (blocks.length >= limit) break;
+      if (visibleIndex < startIndex || pageDone) {
+        if (pageDone && filter === 'allow-all') {
+          let remaining = children.length - (index + 1);
+          const dirty = proposedContext.dirtyTopLevelIndices;
 
-      const item = visibleEntries[nextIndex];
+          if (dirty) {
+            for (const dirtyIndex of dirty) {
+              if (dirtyIndex <= index || dirtyIndex >= children.length) {
+                continue;
+              }
 
-      if (!item) continue;
+              const dirtyChild = children[dirtyIndex];
 
-      const [node, path, proposed] = item;
-      const blockId = resolveBlockId(editor, node);
+              if (
+                !dirtyChild ||
+                !ElementApi.isElement(dirtyChild) ||
+                !getProposedBlock(
+                  editor,
+                  dirtyChild,
+                  [dirtyIndex],
+                  filter,
+                  pinnedRoot,
+                  proposedContext
+                )
+              ) {
+                remaining -= 1;
+              }
+            }
+          }
+
+          visibleCount += Math.max(0, remaining);
+          break;
+        }
+        continue;
+      }
+
+      if (blocks.length >= limit) {
+        pageDone = true;
+        nextVisibleCursor = visibleIndex;
+        continue;
+      }
+
+      const blockId = resolveBlockId(editor, child);
       const fullMarkdown = serializeBlockMarkdown(
         editor,
         proposed,
@@ -1589,7 +1916,9 @@ export const createEditorAgent = (
 
       if (blocks.length > 0 && totalChars + slicedSource.length > maxChars) {
         truncated = true;
-        break;
+        pageDone = true;
+        nextVisibleCursor = visibleIndex;
+        continue;
       }
 
       let markdown = slicedSource;
@@ -1605,25 +1934,26 @@ export const createEditorAgent = (
           id: blockId,
           locked: isAIPathNonWritable(editor, path),
           markdown,
-          revision: getBlockRevision(editor, node, blockId),
-          type: node.type,
+          revision: getBlockRevision(editor, child, blockId),
+          type: child.type,
         })
       );
 
-      if (truncated) {
-        nextIndex += 1;
-        break;
+      nextVisibleCursor = visibleIndex + 1;
+
+      if (truncated || blocks.length >= limit) {
+        pageDone = true;
       }
     }
 
-    const more = Math.max(0, visibleEntries.length - nextIndex);
+    const more = Math.max(0, visibleCount - nextVisibleCursor);
 
     return Object.freeze({
       blocks: Object.freeze(blocks),
       code: 'ok',
       kind: 'read',
       more,
-      nextCursor: more > 0 ? String(nextIndex) : null,
+      nextCursor: more > 0 ? String(nextVisibleCursor) : null,
       ok: true,
       postRevision: editor.read.revision(),
       preRevision,
@@ -1640,6 +1970,7 @@ export const createEditorAgent = (
     const lowerQuery = query.toLowerCase();
     const isReadOnly = editor.read.view.isReadOnly();
     const children = editor.read.children();
+    const proposedContext = createProposedBlockContext(editor, pinnedRoot);
     const matches: Array<
       Readonly<{
         blockId: string;
@@ -1664,7 +1995,8 @@ export const createEditorAgent = (
         child,
         path,
         filter,
-        pinnedRoot
+        pinnedRoot,
+        proposedContext
       );
 
       if (!proposed) continue;
@@ -1747,6 +2079,7 @@ export const createEditorAgent = (
     }
 
     if (
+      filter !== 'allow-all' &&
       hasHiddenDescendant(
         filter,
         node,
@@ -2741,6 +3074,7 @@ export const createEditorAgent = (
     }
 
     if (
+      filter !== 'allow-all' &&
       hasHiddenDescendant(
         filter,
         node,
@@ -3076,7 +3410,38 @@ export const createEditorAgent = (
     return run;
   };
 
-  return Object.freeze({
+  const executeSync = (
+    shortName: Exclude<ShortToolName, 'comment'>,
+    input: Readonly<Record<string, unknown>>
+  ): EditorToolResult => {
+    const dispatchRevision = editor.read.revision();
+
+    switch (shortName) {
+      case 'read': {
+        return runRead(input, dispatchRevision);
+      }
+      case 'find': {
+        return runFind(input, dispatchRevision);
+      }
+      case 'suggest_edit': {
+        return runSuggestEdit(input, dispatchRevision);
+      }
+      case 'list_suggestions': {
+        return runListSuggestions(input, dispatchRevision);
+      }
+      case 'withdraw_suggestion': {
+        return runWithdrawSuggestion(input, dispatchRevision);
+      }
+      case 'list_comments': {
+        return runListComments(input, dispatchRevision);
+      }
+      default: {
+        return runDebugInspect(dispatchRevision);
+      }
+    }
+  };
+
+  const agent: EditorAgent = Object.freeze({
     authorId,
     comments: commentsEnabled,
     debug: debugEnabled,
@@ -3084,6 +3449,329 @@ export const createEditorAgent = (
       disposed = true;
       cachedProposeView = null;
       cachedAuthorView = null;
+    },
+    ...(options.editorId !== undefined ? { editorId: options.editorId } : {}),
+    execute,
+    prefix,
+    tools,
+  });
+
+  return { agent, executeSync };
+};
+
+/**
+ * Create a serialized headless document agent bound to `editor` with explicit
+ * `authorId` attribution, recursive visibility `filter`, lazy `propose-only`
+ * confinement, default-deny remote media guards, and revision-checked writes.
+ */
+export const createEditorAgent = (
+  editor: Editor,
+  options: EditorAgentOptions
+): EditorAgent => createEditorAgentRuntime(editor, options).agent;
+
+/** Grant passed to `SyncServerAgentHost.run` for every server-side agent turn. */
+export type SyncServerAgentGrant = Readonly<{
+  access: 'edit' | 'suggest';
+  actor: string;
+  decide: boolean;
+  delegatedActors?: readonly string[];
+}>;
+
+/** Minimal server receipt shape inspected by `createSyncServerAgent`. */
+export type SyncServerAgentReceipt = Readonly<{
+  reason?: string;
+  status: string;
+}>;
+
+/** Turn outcome shape returned by `createSyncServer().run(...)`. */
+export type SyncServerAgentRunResult<T> =
+  | Readonly<{
+      ok: true;
+      receipt: SyncServerAgentReceipt | null;
+      value: T;
+    }>
+  | Readonly<{
+      ok: false;
+      receipt: SyncServerAgentReceipt;
+    }>;
+
+/**
+ * Structural sync server contract satisfied by `createSyncServer` from
+ * `platejs/sync/server`.
+ */
+export type SyncServerAgentHost = Readonly<{
+  run: <T>(
+    name: string,
+    grant: SyncServerAgentGrant,
+    fn: (view: Editor) => T
+  ) => Promise<SyncServerAgentRunResult<T>>;
+}>;
+
+/** Configuration for `createSyncServerAgent`. */
+export type SyncServerAgentOptions = Readonly<{
+  allow?: EditorAgentOptions['allow'];
+  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];
+  authorId: string;
+  debug?: boolean;
+  editorId?: string;
+  filter: EditorVisibilityFilter;
+  idempotencyStore?: EditorIdempotencyStore;
+  prefix?: string;
+  room: string;
+  root?: RootKey;
+}>;
+
+const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
+  if (reason === 'grant') return 'denied';
+  if (reason === 'lost') return 'stale';
+
+  return 'invalid';
+};
+
+/**
+ * Create a server-side document agent backed directly by an authoritative sync
+ * server room. Every tool call executes against the room head under a fixed
+ * suggest-only, non-deciding grant (`{ access: 'suggest', actor: authorId, decide: false }`),
+ * persists accepted proposals and `authored-meta` rationale through server
+ * admission, and broadcasts them to connected peers.
+ */
+export const createSyncServerAgent = (
+  server: SyncServerAgentHost,
+  options: SyncServerAgentOptions
+): EditorAgent => {
+  if (
+    typeof options.authorId !== 'string' ||
+    options.authorId.trim().length === 0
+  ) {
+    throw new TypeError('createSyncServerAgent requires a non-empty authorId.');
+  }
+  if (typeof options.room !== 'string' || options.room.trim().length === 0) {
+    throw new TypeError('createSyncServerAgent requires a non-empty room.');
+  }
+  if (options.filter !== 'allow-all' && typeof options.filter !== 'function') {
+    throw new TypeError(
+      'createSyncServerAgent requires filter to be "allow-all" or a function.'
+    );
+  }
+
+  const { authorId, filter, room, root } = options;
+  const debugEnabled = Boolean(options.debug);
+  const prefix = validatePrefix(options.prefix ?? DEFAULT_PREFIX);
+  const tools = getEditorTools({
+    comments: false,
+    debug: debugEnabled,
+    prefix,
+  });
+  const idempotencyStore =
+    options.idempotencyStore ?? createDefaultIdempotencyStore();
+  const fixedGrant: SyncServerAgentGrant = Object.freeze({
+    access: 'suggest',
+    actor: authorId,
+    decide: false,
+  });
+
+  const shortNameByTool = new Map<string, ShortToolName>();
+  const toolByName = new Map<string, EditorToolDefinition>();
+
+  for (const tool of tools) {
+    toolByName.set(tool.name, tool);
+    shortNameByTool.set(
+      tool.name,
+      tool.name.slice(prefix.length + 1) as ShortToolName
+    );
+  }
+
+  let disposed = false;
+  let turnTail: Promise<void> = Promise.resolve();
+
+  const makeStatelessError = (
+    code: EditorToolErrorCode,
+    reason: string,
+    preRevision = '',
+    postRevision = preRevision
+  ): EditorToolErrorResult =>
+    Object.freeze({
+      code,
+      ok: false,
+      postRevision,
+      preRevision,
+      reason,
+    });
+
+  const executeSerialized = async (
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+    executeOptions?: EditorAgentExecuteOptions
+  ): Promise<EditorToolResult> => {
+    const signal = executeOptions?.signal;
+
+    if (disposed || signal?.aborted) {
+      return makeStatelessError(
+        'aborted',
+        disposed
+          ? 'Sync server agent has been disposed.'
+          : 'Tool execution was aborted.'
+      );
+    }
+
+    const tool = toolByName.get(name);
+    const shortName = shortNameByTool.get(name);
+
+    if (!tool || !shortName) {
+      return makeStatelessError(
+        'invalid',
+        `No step ran: unknown tool "${name}".`
+      );
+    }
+
+    const validationError = validateToolInput(
+      shortName,
+      input,
+      options.editorId
+    );
+
+    if (validationError) {
+      return makeStatelessError('invalid', validationError);
+    }
+
+    if (options.allow) {
+      const call: EditorToolCall = Object.freeze({
+        ...(options.editorId !== undefined
+          ? { editorId: options.editorId }
+          : {}),
+        input,
+        name,
+        readOnly: tool.readOnly,
+        writes: tool.writes,
+      });
+
+      const allowed = await options.allow(call, signal ? { signal } : {});
+
+      if (disposed || signal?.aborted) {
+        return makeStatelessError('aborted', 'Tool execution was aborted.');
+      }
+
+      if (!allowed) {
+        return makeStatelessError(
+          'denied',
+          `Tool call "${name}" was denied by allow policy.`
+        );
+      }
+    }
+
+    const idempotencyKey =
+      tool.writes &&
+      typeof executeOptions?.idempotencyKey === 'string' &&
+      executeOptions.idempotencyKey.length > 0
+        ? executeOptions.idempotencyKey
+        : undefined;
+    const scopeKey = options.editorId ?? `sync:${room}`;
+    const rootScope = root ?? 'main';
+    const cacheKey = idempotencyKey
+      ? `${scopeKey}:${rootScope}:${authorId}:${name}:${idempotencyKey}`
+      : undefined;
+    const payloadHash = cacheKey
+      ? hashString(canonicalJson({ input, name, room, rootScope, scopeKey }))
+      : undefined;
+
+    if (cacheKey && payloadHash) {
+      const cached = await idempotencyStore.get(cacheKey);
+
+      if (disposed || signal?.aborted) {
+        return makeStatelessError('aborted', 'Tool execution was aborted.');
+      }
+
+      if (cached) {
+        if (cached.payloadHash !== payloadHash) {
+          return makeStatelessError(
+            'conflict',
+            `Idempotency key "${idempotencyKey}" was already used with a different payload.`
+          );
+        }
+
+        return cached.result;
+      }
+    }
+
+    const outcome = await server.run(room, fixedGrant, (roomView) => {
+      if (disposed || signal?.aborted) {
+        return makeStatelessError(
+          'aborted',
+          disposed
+            ? 'Sync server agent has been disposed.'
+            : 'Tool execution was aborted.'
+        );
+      }
+
+      const targetEditor =
+        root !== undefined ? createEditorView(roomView, { root }) : roomView;
+      const runtime = createEditorAgentRuntime(targetEditor, {
+        ...(options.allowRemoteMediaUrl
+          ? { allowRemoteMediaUrl: options.allowRemoteMediaUrl }
+          : {}),
+        authorId,
+        comments: false,
+        debug: debugEnabled,
+        ...(options.editorId !== undefined
+          ? { editorId: options.editorId }
+          : {}),
+        filter,
+        prefix,
+      });
+
+      try {
+        return runtime.executeSync(
+          shortName as Exclude<ShortToolName, 'comment'>,
+          input
+        );
+      } finally {
+        runtime.agent.dispose();
+      }
+    });
+
+    let result: EditorToolResult;
+
+    if (!outcome.ok) {
+      const { reason } = outcome.receipt;
+
+      result = makeStatelessError(
+        mapSyncRefusalCode(reason),
+        `Sync server refused "${name}" (${reason ?? outcome.receipt.status}).`
+      );
+    } else {
+      result = outcome.value;
+    }
+
+    if (cacheKey && payloadHash && result.code !== 'aborted') {
+      await idempotencyStore.set(cacheKey, { payloadHash, result });
+    }
+
+    return result;
+  };
+
+  const execute = (
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+    executeOptions?: EditorAgentExecuteOptions
+  ): Promise<EditorToolResult> => {
+    const run = turnTail.then(() =>
+      executeSerialized(name, input, executeOptions)
+    );
+
+    turnTail = run.then(
+      () => undefined,
+      () => undefined
+    );
+
+    return run;
+  };
+
+  return Object.freeze({
+    authorId,
+    comments: false,
+    debug: debugEnabled,
+    dispose: () => {
+      disposed = true;
     },
     ...(options.editorId !== undefined ? { editorId: options.editorId } : {}),
     execute,

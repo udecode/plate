@@ -77,6 +77,8 @@ const handleSocket = webSocketHandler(syncServer);
 
 本地开发和测试可使用 `memoryStorage()`。生产环境的 Node 或 Bun 服务应基于持久化数据库实现 `SyncStorage`，或使用 `platejs/sync/cloudflare` 部署到 Cloudflare Durable Objects。
 
+要在服务端直接读取或修改房间最新文档（包括通过 `platejs/ai` 的 `createSyncServerAgent` 运行后台 Agent），请调用 `syncServer.run(room, grant, (view) => ...)` 或 `syncServer.update(room, grant, (tx, view) => ...)`。只读 `run` 回合会返回 `{ ok: true, receipt: null, value }` 而不写入存储，提交变更的回合则经过与在线 peer 相同的授权、`propose-only`、schema 与广播管线。
+
 ### 连接 React 编辑器
 
 从复制的 `remote-cursor-overlay` 组件传入 `CollaborationPlugin.create(...)`（或在自定义光标 UI 时使用 `platejs/sync/react` 的 `SyncReactPlugin.create(...)`），并提供传输和房间名。为每位协作者向 `createEditor` 传入 `userId`，`SyncPlugin` 会自动以此作为会话参与者标识。
