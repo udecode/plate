@@ -29,7 +29,6 @@ import {
 import {
   decideUrl,
   encodeUrlInput,
-  isBareAutolinkLiteral,
   isStoredUrl,
 } from '../../../internal/utils/urlPolicy';
 
@@ -549,29 +548,15 @@ export const BaseLinkPlugin = definePlugin('link', {
 
           return nodes;
         },
-        encode: ({ encodePhrasing, node, preserve, resourceLink }) => {
+        encode: ({ encodePhrasing, node, preserve }) => {
           const children = encodePhrasing(node.children);
 
           preserve('url');
-          const url = typeof node.url === 'string' ? node.url : '';
-
-          if (
-            children.length === 1 &&
-            children[0]?.type === 'text' &&
-            children[0].value === url &&
-            !resourceLink &&
-            isBareAutolinkLiteral(url)
-          ) {
-            return {
-              type: 'html',
-              value: url,
-            };
-          }
 
           return {
             children,
             type: 'link',
-            url,
+            url: typeof node.url === 'string' ? node.url : '',
           };
         },
       },

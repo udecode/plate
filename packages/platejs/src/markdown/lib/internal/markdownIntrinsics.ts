@@ -18,7 +18,6 @@ import {
   PLUGINS,
 } from '../../../core';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
-import { isBareAutolinkLiteral } from '../../../internal/utils/urlPolicy';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type { MdRootContent } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
@@ -279,140 +278,7 @@ export const getMarkdownParagraphLanding = (
   return facts?.content?.allowsText && !facts.behavior.void ? block : null;
 };
 
-const ENDS_BARE_URL = /^[?!.,:)*_~]*(?:[\s<]|$)/;
-const ONLY_TRIMMED = /^[?!.,:)*_~]*$/;
-const TRIMMED_FROM_BARE_URL = /[?!.,:*_~"';\]]$/;
-const JOINS_URL = 'x';
-const ENDS_INSIDE_LINE = new Set(['delete', 'emphasis', 'link', 'strong']);
-
-const writtenStart = (node: Nodes): string => {
-  switch (node.type) {
-    case 'break': {
-      return '\\\n';
-    }
-    case 'delete':
-    case 'emphasis':
-    case 'strong': {
-      return `*${node.children.map(writtenStart).join('')}*`;
-    }
-    case 'html': {
-      return node.value;
-    }
-    case 'text': {
-      // The writer may put a backslash escape before each of these.
-      return node.value.replaceAll(/[*_~<]/g, '\\');
-    }
-    default: {
-      return node.type.startsWith('mdxJsx') ? '<' : JOINS_URL;
-    }
-  }
-};
-
 type MdParent = { children: Parent['children']; type: string };
-
-const writtenEnd = (node: Nodes): string => {
-  switch (node.type) {
-    case 'break': {
-      return '\n';
-    }
-    case 'delete': {
-      return '~';
-    }
-    case 'emphasis':
-    case 'strong': {
-      return '*';
-    }
-    case 'html':
-    case 'text': {
-      return node.value;
-    }
-    default: {
-      return JOINS_URL;
-    }
-  }
-};
-
-// micromark-extension-gfm-autolink-literal links a bare scheme URL unless an
-// ASCII letter comes right before it (previousProtocol in lib/syntax.js).
-const ENDS_IN_LETTER = /[a-z]$/i;
-
-const writtenBefore = (parent: MdParent, index: number) => {
-  for (let previous = index - 1; previous >= 0; previous -= 1) {
-    const written = writtenEnd(parent.children[previous]);
-
-    if (written) return written;
-  }
-
-  return parent.type === 'link' || parent.type.startsWith('mdxJsx')
-    ? JOINS_URL
-    : '';
-};
-
-const writtenAfter = (parent: MdParent, index: number) => {
-  let written = '';
-
-  for (let next = index + 1; next < parent.children.length; next += 1) {
-    written += writtenStart(parent.children[next]);
-    if (!ONLY_TRIMMED.test(written)) return written;
-  }
-
-  return ENDS_INSIDE_LINE.has(parent.type) ? written + JOINS_URL : written;
-};
-
-const count = (text: string, character: string) =>
-  text.split(character).length - 1;
-
-// GFM links a bare URL only when its domain holds a character other than `.`
-// and `_`, and its last two domain segments hold no `_`.
-const GFM_DOMAIN = /^https?:\/\/((?:[-._]|[^\s\p{P}\p{S}])*)/iu;
-
-const staysBare = (url: string, after: string) => {
-  const end = ENDS_BARE_URL.exec(after)?.[0];
-  const domain = GFM_DOMAIN.exec(url)?.[1] ?? '';
-
-  if (
-    end === undefined ||
-    TRIMMED_FROM_BARE_URL.test(url) ||
-    !/[^._]/.test(domain) ||
-    domain
-      .split('.')
-      .slice(-2)
-      .some((segment) => segment.includes('_'))
-  ) {
-    return false;
-  }
-
-  const opened = count(url, '(') - count(url, ')');
-
-  if (opened < 0 || (opened > 0 && end.includes(')'))) return false;
-
-  // mdast-util-gfm-autolink-literal escapes a `.` after `w` before `.` or a
-  // word character.
-  return !(/w$/i.test(url) && /^\.[-.\w]/.test(end));
-};
-
-export const writeBareUrlsSafely = (parent: MdParent) => {
-  parent.children.forEach((child, index) => {
-    if ('children' in child) {
-      writeBareUrlsSafely(child);
-      return;
-    }
-    if (
-      child.type !== 'html' ||
-      !isBareAutolinkLiteral(child.value) ||
-      (!ENDS_IN_LETTER.test(writtenBefore(parent, index)) &&
-        staysBare(child.value, writtenAfter(parent, index)))
-    ) {
-      return;
-    }
-
-    parent.children[index] = {
-      children: [{ type: 'text', value: child.value }],
-      type: 'link',
-      url: child.value,
-    };
-  });
-};
 
 const escapedTexts = new WeakSet<MdText>();
 
@@ -458,7 +324,7 @@ const startDataAfterEscape = function (
   pushText(this.stack, token, false);
 };
 
-const joinTexts = (parent: MdParent) => {
+export const joinMarkdownTexts = (parent: MdParent) => {
   const children: Parent['children'] = [];
 
   for (const child of parent.children) {
@@ -472,7 +338,7 @@ const joinTexts = (parent: MdParent) => {
           : undefined;
       continue;
     }
-    if ('children' in child) joinTexts(child);
+    if ('children' in child) joinMarkdownTexts(child);
     children.push(child);
   }
   parent.children = children;
@@ -500,7 +366,7 @@ export const remarkSeparateEscapes: UnifiedPlugin<[], Root> = function (
 
 export const remarkJoinEscapedTexts: UnifiedPlugin<[], Root> =
   () => (tree, file) => {
-    if (/[&\\]/.test(String(file.value))) joinTexts(tree);
+    if (/[&\\]/.test(String(file.value))) joinMarkdownTexts(tree);
   };
 
 export const TRAILING_BREAK_HTML = '\n<br />';

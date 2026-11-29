@@ -1,14 +1,6 @@
-import type {
-  Html,
-  Link,
-  List,
-  ListItem,
-  Paragraph,
-  PhrasingContent,
-} from 'mdast';
+import type { Html, List, ListItem, Paragraph, PhrasingContent } from 'mdast';
 
 import { type Descendant, ElementApi, TextApi } from '../../../core';
-import { isBareAutolinkLiteral } from '../../../internal/utils/urlPolicy';
 import type { MarkdownEncodeContext } from '../../../lib/plugin/MarkdownNodeMapping';
 import { convertNodesDeserialize } from '../deserializer/convertNodesDeserialize';
 import type { MdRootContent } from '../mdast';
@@ -25,7 +17,6 @@ import { getMarkdownDecoders, runMarkdownDecoders } from './markdownMappings';
 
 type LineWriter = Readonly<{
   report: MarkdownEncodeContext['report'];
-  resourceLink: boolean;
 }>;
 
 type LineSegment = Readonly<{
@@ -46,22 +37,6 @@ const MATH_MODE_COMMAND =
 const VERB_DELIMITERS = ['!', '+', '=', ':', ';', '/', '@', '#'];
 
 const html = (value: string): Html => ({ type: 'html', value });
-
-// Mirrors mdast-util-to-markdown's `formatLinkAsAutolink`. It writes a `<url>`
-// link without escapes, so a `|` there would end the cell.
-const writesAsAutolink = (link: Link, resourceLink: boolean) => {
-  const [label] = link.children;
-
-  return (
-    !resourceLink &&
-    !link.title &&
-    link.children.length === 1 &&
-    label?.type === 'text' &&
-    (label.value === link.url || `mailto:${label.value}` === link.url) &&
-    /^[a-z][a-z+.-]+:/i.test(link.url) &&
-    !/[\0- <>\u007F]/.test(link.url)
-  );
-};
 
 const reportReplaced = (line: LineWriter, message: string, nodeType: string) =>
   line.report({
@@ -181,9 +156,6 @@ const escapeTexPipes = (value: string): string | null => {
   return writable ? escaped : null;
 };
 
-const reportDestination = (line: LineWriter) =>
-  reportReplaced(line, '"|" in a link destination became "%7C".', 'link');
-
 const endsLine = (node: PhrasingContent | undefined) =>
   node?.type === 'break' ||
   (node?.type === 'html' && node.value === TRAILING_BREAK_HTML);
@@ -287,30 +259,16 @@ const lowerPhrasing = (
           );
         }
         if (!value.includes('|')) return [{ ...child, value }];
-        // The link mapping writes a bare autolink literal as raw HTML, where a
-        // character reference would change the URL.
-        if (isBareAutolinkLiteral(value)) {
-          reportDestination(line);
-
-          return [{ ...child, value: value.replaceAll('|', '%7C') }];
-        }
         reportReplaced(line, '"|" in raw HTML became "&#124;".', 'html');
 
         return [{ ...child, value: value.replaceAll('|', '&#124;') }];
       }
       case 'link': {
-        const label = lowerPhrasing(child.children, line, endsBeforeBreak);
-
-        if (
-          !child.url.includes('|') ||
-          !writesAsAutolink(child, line.resourceLink)
-        ) {
-          return [{ ...child, children: label }];
-        }
-        reportDestination(line);
-
         return [
-          { ...child, children: label, url: child.url.replaceAll('|', '%7C') },
+          {
+            ...child,
+            children: lowerPhrasing(child.children, line, endsBeforeBreak),
+          },
         ];
       }
       case 'delete':
@@ -462,8 +420,7 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
  */
 export const encodeMarkdownLine = (
   blocks: readonly MdRootContent[],
-  report: MarkdownEncodeContext['report'],
-  resourceLink: boolean
+  report: MarkdownEncodeContext['report']
 ): PhrasingContent[] => {
   const reported = new Set<string>();
   const line: LineWriter = {
@@ -474,7 +431,6 @@ export const encodeMarkdownLine = (
       }
       report(diagnostic);
     },
-    resourceLink,
   };
   const segments = blocks.flatMap((block) => lowerBlock(block, line));
 

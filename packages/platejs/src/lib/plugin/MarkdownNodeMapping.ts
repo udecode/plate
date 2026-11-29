@@ -190,8 +190,9 @@ export type MarkdownEncodeContext<
      * output never holds a raw line ending or a `|` that ends the cell. In
      * inline math, `|` becomes `\vert` and `\|` becomes `\Vert`, a `|` in a
      * text-mode group such as `\text{…}` becomes `\textbar{}`, and a `\verb`
-     * delimited by `|` takes another delimiter; a `|` becomes `%7C` in an
-     * autolink and `&#124;` in raw HTML. Inline math with a `|` or `\|` the
+     * delimited by `|` takes another delimiter; a `|` becomes `&#124;` in raw
+     * HTML, and links containing `|` write explicit resource-link syntax with
+     * escaped pipes. Inline math with a `|` or `\|` the
      * writer cannot place, such as one in another command's argument, an
      * array column spec or `\verb` text, becomes text, and so does inline code
      * holding `\|`. Each kind of rewrite reports one lossy warning. It reads
@@ -225,7 +226,6 @@ export type MarkdownEncodeContext<
     preserve: (...keys: ReadonlyArray<PluginFormatOwnedPropertyKey<D>>) => void;
     readPlainInline: (children: readonly Descendant[]) => string | null;
     refuse: (message: string) => MarkdownRefusal;
-    resourceLink: boolean;
   }>;
 
 export type MarkdownMarkWrapContext<

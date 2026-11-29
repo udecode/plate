@@ -18,6 +18,7 @@ import type {
   MarkdownSerializeResult,
   SerializeMdContext,
 } from '../types';
+import { collectSafeBareLinks, withBareLinks } from './markdownBareLinks';
 import { MarkdownDiagnostics } from './markdownDiagnostics';
 import {
   BYTE_ORDER_MARK,
@@ -28,16 +29,17 @@ import {
   readMarkdownFrontmatter,
   writeMarkdownFrontmatter,
 } from './markdownFrontmatter';
-import { writeBareUrlsSafely } from './markdownIntrinsics';
 import { allocateMarkdownFootnoteLabels } from './markdownReferences';
 import {
   createFallbackMarkdownStringifier,
   getMarkdownParser,
   getMarkdownStringifier,
   getMergedOptionsSerialize,
+  hasOnlyKnownLocalRemarkPlugins,
   type MarkdownRuntime,
   type MarkdownWriterExtension,
   readCommonMark,
+  supportsBareAutolinks,
 } from './markdownRuntime';
 import { cleanMarkdownDestinations, writeMathSafely } from './markdownSafety';
 
@@ -121,7 +123,6 @@ const writeMarkdownBody = (
 
   const transformed = stringifier.processor.runSync(tree);
 
-  writeBareUrlsSafely(transformed);
   writeMathSafely(transformed, readCommonMark);
 
   const reportUnwritable = (nodeType: string) =>
@@ -176,9 +177,20 @@ const writeMarkdownBody = (
   const written = transformed.children.filter(
     (node) => !unwritableKinds.has(node.type)
   );
+  const canWriteBareLinks =
+    context.remarkStringifyOptions?.resourceLink !== true &&
+    !stringifier.configuredWriters.has('link') &&
+    supportsBareAutolinks(runtime) &&
+    hasOnlyKnownLocalRemarkPlugins(runtime);
+  const bareLinks = canWriteBareLinks
+    ? collectSafeBareLinks(transformed, {
+        parse: (source) => getMarkdownParser(runtime).parse(source),
+        stringify: (node) => processor.stringify(node),
+      })
+    : new Set<never>();
 
   return {
-    data: processor.stringify(transformed),
+    data: withBareLinks(bareLinks, () => processor.stringify(transformed)),
     emptyRootHasBom: stringifier.emptyRootHasBom,
     lastKind: written.findLast((node) => !printsNoText(node))?.type,
   };

@@ -679,7 +679,6 @@ const createEncodeContext = (
       ),
       model: options.modelLocation(node),
     });
-  const resourceLink = options.remarkStringifyOptions?.resourceLink === true;
 
   return {
     ...createCommonContext(compiled, options),
@@ -717,11 +716,7 @@ const createEncodeContext = (
       return encoded;
     },
     encodeLine: (children) =>
-      encodeMarkdownLine(
-        convertNodesSerialize(children, options),
-        report,
-        resourceLink
-      ),
+      encodeMarkdownLine(convertNodesSerialize(children, options), report),
     encodePhrasing: (children) => {
       const encoded = convertNodesSerialize(children, options);
 
@@ -776,7 +771,6 @@ const createEncodeContext = (
     readPlainInline: readPlainMarkdownInlineContent,
     refuse,
     report,
-    resourceLink,
   };
 };
 

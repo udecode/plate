@@ -31,6 +31,11 @@ import {
   unwrapRemarkTransformer,
 } from '../utils/remarkPlugins';
 import {
+  detectsBareAutolinks,
+  isBareLinkWriterExtension,
+  remarkBareLinkWriter,
+} from './markdownBareLinks';
+import {
   createMarkdownModelLocator,
   createMarkdownSourceLocation,
   DEFAULT_MARKDOWN_PARSE_LIMITS,
@@ -463,6 +468,7 @@ const parserCache = new WeakMap<
     localOnly: boolean;
     parser: FrozenMarkdownParser;
     remarkPlugins: readonly unknown[];
+    supportsBareAutolinks: boolean;
   }
 >();
 
@@ -483,6 +489,9 @@ const getCachedParserEntry = (runtime: MarkdownRuntime) => {
       localOnly,
       parser,
       remarkPlugins,
+      supportsBareAutolinks: detectsBareAutolinks((source) =>
+        parser.parse(source)
+      ),
     };
     parserCache.set(runtime.formats, cached);
   }
@@ -522,6 +531,9 @@ export const getMarkdownParser = (
 export const hasOnlyKnownLocalRemarkPlugins = (
   runtime: MarkdownRuntime
 ): boolean => getCachedParserEntry(runtime).localOnly;
+
+export const supportsBareAutolinks = (runtime: MarkdownRuntime): boolean =>
+  getCachedParserEntry(runtime).supportsBareAutolinks;
 
 const COMMONMARK = unified().use(remarkParse).freeze();
 export const readCommonMark: MarkdownReader = (source) =>
@@ -647,6 +659,7 @@ const buildMarkdownStringifier = (
 ) => {
   const processor = unified()
     .use(remarkMarkdownTagWriter)
+    .use(remarkBareLinkWriter)
     .use(serializePlugins)
     .use(remarkEscapeDollars)
     .use(escapes ? [remarkEscapeEmojiShortcodes] : [])
@@ -742,9 +755,11 @@ export const getMarkdownStringifier = (
   const configuredWriters = new Set<string>();
 
   [
-    ...((processor.data('toMarkdownExtensions') as
-      | MarkdownWriterExtension[]
-      | undefined) ?? []),
+    ...(
+      (processor.data('toMarkdownExtensions') as
+        | MarkdownWriterExtension[]
+        | undefined) ?? []
+    ).filter((extension) => !isBareLinkWriterExtension(extension)),
     processor.data('settings'),
     remarkStringifyOptions,
   ].forEach((extension) =>
