@@ -560,7 +560,8 @@ const createPointState = (
   value: JsonEditorValue,
   point: Point,
   root: RootKey,
-  document = indexedRoot(value, root)
+  document = indexedRoot(value, root),
+  resolveNodeKey = true
 ): PointState => {
   const localPoint = { offset: point.offset, path: [...point.path] };
 
@@ -569,7 +570,7 @@ const createPointState = (
   return {
     includeRoot: point.root !== undefined,
     point: localPoint,
-    nodeKey: nodeKeyAt(editor, root, point.path),
+    nodeKey: resolveNodeKey ? nodeKeyAt(editor, root, point.path) : null,
   };
 };
 
@@ -599,7 +600,8 @@ export function createAnchor<TValue extends AnchorValue>(
 ): Anchor<TValue> {
   const viewEditor = editor as Editor;
   const runtimeEditor = getEditorRuntimeOwner(viewEditor);
-  const documentView = isDocumentView(viewEditor);
+  const documentViewDocument = getDocumentViewDocument(viewEditor);
+  const documentView = documentViewDocument !== undefined;
   const kind = LocationApi.isPath(value)
     ? 'path'
     : PointApi.isPoint(value)
@@ -631,8 +633,8 @@ export function createAnchor<TValue extends AnchorValue>(
 
   const association =
     options.association ?? (kind === 'range' ? 'inward' : 'forward');
-  let sourceValue = documentView
-    ? readValue(runtimeEditor)
+  let sourceValue = documentViewDocument
+    ? (documentViewDocument as unknown as JsonEditorValue)
     : ((getAnchorStateValue(runtimeEditor) as JsonEditorValue | undefined) ??
       readValue(runtimeEditor));
   let released = false;
@@ -640,23 +642,42 @@ export function createAnchor<TValue extends AnchorValue>(
     pathValue?.length === 0 && !hasRoot(sourceValue, root)
       ? null
       : capturedValue;
-  let pathNodeKey = pathValue
-    ? (() => {
-        try {
-          return nodeKeyAt(runtimeEditor, root, pathValue);
-        } catch {
-          return null;
-        }
-      })()
-    : null;
+  const sourceDocument = getAnchorRootIndex(
+    runtimeEditor,
+    sourceValue as EditorDocumentValue,
+    root
+  );
+  let pathNodeKey =
+    pathValue && !documentView
+      ? (() => {
+          try {
+            return nodeKeyAt(runtimeEditor, root, pathValue);
+          } catch {
+            return null;
+          }
+        })()
+      : null;
   const pathMode =
     pathValue?.length === 0
       ? 'root'
-      : pathValue && !pathNodeKey
+      : pathValue &&
+          (documentView
+            ? (() => {
+                try {
+                  sourceDocument.nodeRange(pathValue);
+                  return false;
+                } catch {
+                  return true;
+                }
+              })()
+            : !pathNodeKey)
         ? 'boundary'
         : 'node';
   let pathBoundaryParentNodeKey =
-    pathMode === 'boundary' && pathValue && pathValue.length > 1
+    pathMode === 'boundary' &&
+    pathValue &&
+    pathValue.length > 1 &&
+    !documentView
       ? (() => {
           try {
             return nodeKeyAt(runtimeEditor, root, pathValue.slice(0, -1));
@@ -665,11 +686,6 @@ export function createAnchor<TValue extends AnchorValue>(
           }
         })()
       : null;
-  const sourceDocument = getAnchorRootIndex(
-    runtimeEditor,
-    sourceValue as EditorDocumentValue,
-    root
-  );
   if (pathValue && pathMode !== 'root') {
     if (pathMode === 'node') {
       sourceDocument.nodeRange(pathValue);
@@ -687,7 +703,8 @@ export function createAnchor<TValue extends AnchorValue>(
           sourceValue,
           pointValue,
           root,
-          sourceDocument
+          sourceDocument,
+          !documentView
         ),
       ]
     : rangeValue
@@ -697,14 +714,16 @@ export function createAnchor<TValue extends AnchorValue>(
             sourceValue,
             rangeValue.anchor,
             root,
-            sourceDocument
+            sourceDocument,
+            !documentView
           ),
           createPointState(
             runtimeEditor,
             sourceValue,
             rangeValue.focus,
             root,
-            sourceDocument
+            sourceDocument,
+            !documentView
           ),
         ]
       : [];

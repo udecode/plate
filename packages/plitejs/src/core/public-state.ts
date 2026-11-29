@@ -1521,13 +1521,10 @@ export const getTransactionSpecContext = (editor: Editor) =>
 
 const getReadProjectionFrame = (editor: Editor) => {
   const owner = getEditorRuntimeOwner(editor);
-  const frame = getActiveScopeFrame(owner).readProjection;
-
-  if (frame?.lane === 'document') return frame;
 
   // A finalized draft cannot be edited; reads can use its prepared view projection.
   return !getTransactionSpecContext(owner) || PREPARING_COMMIT.has(owner)
-    ? frame
+    ? getActiveScopeFrame(owner).readProjection
     : undefined;
 };
 
