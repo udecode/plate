@@ -1275,12 +1275,14 @@ type PluginSlotTag<P> =
       : TName
     : P;
 
-type GuaranteedTupleElements<T extends readonly unknown[]> =
-  T extends readonly [infer Head, ...infer Tail]
-    ? IsUnion<PluginSlotTag<Head>> extends true
-      ? GuaranteedTupleElements<Tail>
-      : readonly [Head, ...GuaranteedTupleElements<Tail>]
-    : readonly [];
+type GuaranteedTupleElements<
+  T extends readonly unknown[],
+  Acc extends readonly unknown[] = readonly [],
+> = T extends readonly [infer Head, ...infer Tail]
+  ? IsUnion<PluginSlotTag<Head>> extends true
+    ? GuaranteedTupleElements<Tail, Acc>
+    : GuaranteedTupleElements<Tail, readonly [...Acc, Head]>
+  : Acc;
 
 type GuaranteedBranchPlugins<T extends readonly unknown[]> =
   number extends T['length'] ? T : GuaranteedTupleElements<T>;
