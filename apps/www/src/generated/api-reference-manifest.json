@@ -14200,22 +14200,11 @@
           "kind": "interface",
           "name": "Batch",
           "runtime": false,
-          "signature": "interface Batch<_V extends Value = Value> {\n  /** Canonical change to apply when this batch is consumed. */\n  readonly change: DocumentChange;\n  /** Effects to emit when this batch is consumed. */\n  readonly effects: readonly EditorEffect[];\n  /** Selection after the original batch was applied. */\n  readonly selectionAfter: Selection;\n  /** Additional named root owning `selectionAfter`; omit for the primary root. */\n  readonly selectionAfterRoot?: string;\n  /** Selection before the original batch was applied. */\n  readonly selectionBefore: Selection;\n  /** Additional named root owning `selectionBefore`; omit for the primary root. */\n  readonly selectionBeforeRoot?: string;\n  /**\n   * On an undo step whose commit settled shown values or a decision's text:\n   * the change from the step's base that takes back what the commit settled.\n   * A redo step never has it.\n   */\n  readonly unsettle?: DocumentChange;\n  /**\n   * Beside `unsettle` on a step whose commit settled a decision's text: the\n   * undo of everything else the commit did, from the document `unsettle`\n   * gives. `change` is `unsettle` then `rest`, and the step's redo is the\n   * inverse of `rest`.\n   */\n  readonly rest?: DocumentChange;\n  /**\n   * On an undo step whose commit merged a line into a nested line or out of\n   * one, such as a line of one quote into the quote before it, and on\n   * each step an undo or redo of it pushes: the runs of tokens the step\n   * deletes at `source` in its base and inserts at `at` in the document it\n   * gives, with the same letters and element tokens however the step changed\n   * their marks. An outside edit inside a run moves with the run.\n   */\n  readonly carried?: readonly CarriedRun[];\n}",
+          "signature": "interface Batch<_V extends Value = Value> {\n  /** Canonical change to apply when this batch is consumed. */\n  readonly change: DocumentChange;\n  /** Effects to emit when this batch is consumed. */\n  readonly effects: readonly EditorEffect[];\n  /** Selection after the original batch was applied. */\n  readonly selectionAfter: Selection;\n  /** Additional named root owning `selectionAfter`; omit for the primary root. */\n  readonly selectionAfterRoot?: string;\n  /** Selection before the original batch was applied. */\n  readonly selectionBefore: Selection;\n  /** Additional named root owning `selectionBefore`; omit for the primary root. */\n  readonly selectionBeforeRoot?: string;\n}",
           "source": null,
           "typeParameters": [
             "_V extends Value = Value"
           ]
-        },
-        "platejs/history:CarriedRun": {
-          "aliases": [],
-          "documentation": "Tokens a change deletes at `source` in its input and inserts at `at` in its\noutput. The two spans hold the same letters and element tokens in the same\norder; only the text-leaf tokens around those letters, which carry their\nmarks, may differ, so `length` and `landed` may too. A merge into a nested\nline, or out of one, carries the joined line's content across the closing\ntokens of the line it joins and the opening tokens of the elements it\nleaves, so an edit inside the run belongs to that content wherever it\nstands.",
-          "entrypoint": "platejs/history",
-          "kind": "type",
-          "name": "CarriedRun",
-          "runtime": false,
-          "signature": "type CarriedRun = Readonly<{\n  at: number;\n  /** How many tokens the run spans where it lands. */\n  landed: number;\n  /** How many tokens the run spans at its source. */\n  length: number;\n  root: string;\n  source: number;\n}>;",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/history:History": {
           "aliases": [],
@@ -14230,28 +14219,6 @@
             "V extends Value = Value"
           ]
         },
-        "platejs/history:HistoryBatchJSON": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/history",
-          "kind": "type",
-          "name": "HistoryBatchJSON",
-          "runtime": false,
-          "signature": "type HistoryBatchJSON = Readonly<{\n  change: ReturnType<DocumentChange['toJSON']>;\n  effects: ReadonlyArray<ReturnType<typeof encodeEditorEffect>>;\n  selectionAfter: ReturnType<typeof encodeEditorSelection>;\n  /** Additional named root; omitted for the primary root. */\n  selectionAfterRoot?: string;\n  selectionBefore: ReturnType<typeof encodeEditorSelection>;\n  /** Additional named root; omitted for the primary root. */\n  selectionBeforeRoot?: string;\n  /** Only on an undo step whose commit settled shown values or a decision's text. */\n  unsettle?: ReturnType<DocumentChange['toJSON']>;\n  /** Only beside `unsettle` on a step whose commit settled a decision's text. */\n  rest?: ReturnType<DocumentChange['toJSON']>;\n  /**\n   * The facts of what the step moved, split and joined, per root, or null when\n   * they are unknown. A step with no fact omits it.\n   */\n  record?: Readonly<Record<string, RootFactsJson>> | null;\n  /**\n   * Only on a step that merges a line into a nested line or takes it back.\n   * A run names `landed` only when it differs from `length`.\n   */\n  carried?: ReadonlyArray<Readonly<{\n    at: number;\n    landed?: number;\n    length: number;\n    root: string;\n    source: number;\n  }>>;\n  /**\n   * Only on a redo history maps apart from its plain rules: the redo it\n   * applies from the same document when a guard refuses this one.\n   */\n  fallback?: Omit<HistoryBatchJSON, 'fallback' | 'id'>;\n  /**\n   * The step's id, which undo, redo, a merge and a restore keep. Never on a\n   * `fallback`. A step saved without one gets a fresh id when it loads.\n   */\n  id?: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/history:HistoryControlTx": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/history",
-          "kind": "type",
-          "name": "HistoryControlTx",
-          "runtime": false,
-          "signature": "type HistoryControlTx = TxOnlyMethod<() => void>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/history:HistoryJSON": {
           "aliases": [],
           "documentation": "",
@@ -14259,7 +14226,7 @@
           "kind": "type",
           "name": "HistoryJSON",
           "runtime": false,
-          "signature": "type HistoryJSON = Readonly<{\n  redos: readonly HistoryBatchJSON[];\n  schema: EditorSchemaIdentity;\n  undos: readonly HistoryBatchJSON[];\n  /** 8 for every history this build saves (carrying v4 DocumentChangeJson). */\n  version: 8;\n}>;",
+          "signature": "type HistoryJSON = Readonly<{\n  redos: readonly unknown[];\n  schema: EditorSchemaIdentity;\n  undos: readonly unknown[];\n  /** 8 for every history this build saves (carrying v4 DocumentChangeJson). */\n  version: 8;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -14283,23 +14250,10 @@
           "kind": "type",
           "name": "HistoryTxApi",
           "runtime": false,
-          "signature": "type HistoryTxApi<V extends Value = Value> = {\n  /**\n   * Merge this transaction into the previous compatible undo batch. Two\n   * batches whose commits change no root, such as ones that write only\n   * records, are compatible.\n   */\n  merge: HistoryControlTx;\n  /** Make this transaction start a fresh undo batch. */\n  newBatch: HistoryControlTx;\n  /** Replace both history branches when the surrounding transaction commits. */\n  restore: TxDeclaredMethod<(history: History<V>) => void>;\n  /** Do not save this transaction to history. */\n  skip: HistoryControlTx;\n};",
+          "signature": "type HistoryTxApi<V extends Value = Value> = {\n  /**\n   * Merge this transaction into the previous compatible undo batch. Two\n   * batches whose commits change no root, such as ones that write only\n   * records, are compatible.\n   */\n  merge: TxOnlyMethod<() => void>;\n  /** Make this transaction start a fresh undo batch. */\n  newBatch: TxOnlyMethod<() => void>;\n  /** Replace both history branches when the surrounding transaction commits. */\n  restore: TxDeclaredMethod<(history: History<V>) => void>;\n  /** Do not save this transaction to history. */\n  skip: TxOnlyMethod<() => void>;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
-          ]
-        },
-        "platejs/history:SerializedEditorSelection": {
-          "aliases": [],
-          "documentation": "JSON envelope for one installed editor selection kind.",
-          "entrypoint": "platejs/history",
-          "kind": "type",
-          "name": "SerializedEditorSelection",
-          "runtime": false,
-          "signature": "type SerializedEditorSelection<TEncoded extends EditorJsonValue = EditorJsonValue> = SerializedEditorValue<TEncoded> & Readonly<{\n  kind: string;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TEncoded extends EditorJsonValue = EditorJsonValue"
           ]
         },
         "platejs/html:decodeHtmlDataTransfer": {

@@ -383,12 +383,29 @@ export const REMOVED_PLITE_DOM_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'verifyDiffState was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
 };
 
+/**
+ * Removed `plitejs/history` internal type re-exports that no longer exist on public `plitejs/history` or `platejs/history`.
+ */
+export const REMOVED_PLITE_HISTORY_DIAGNOSTICS: Readonly<
+  Record<string, string>
+> = {
+  CarriedRun:
+    'CarriedRun was removed from public plitejs/history and platejs/history; batch carry metadata is internal to History.',
+  HistoryBatchJSON:
+    'HistoryBatchJSON was removed from public plitejs/history and platejs/history; treat History.toJSON(editor) as opaque HistoryJSON.',
+  HistoryControlTx:
+    'HistoryControlTx was removed from public plitejs/history and platejs/history; use HistoryTxApi method types directly.',
+  SerializedEditorSelection:
+    'SerializedEditorSelection is no longer re-exported from plitejs/history or platejs/history; import it from platejs instead.',
+};
+
 export const PLITE_TO_PLATE_CLASSIFICATION = Object.freeze({
   astRewrittenSymbols: AST_REWRITTEN_SYMBOLS,
   legacyShellExports: LEGACY_PLITE_SHELL_EXPORTS,
   moduleMap: PLITE_TO_PLATE_MODULE_MAP,
   pliteOnlyDiagnostics: PLITE_ONLY_DIAGNOSTICS,
   removedDomDiagnostics: REMOVED_PLITE_DOM_DIAGNOSTICS,
+  removedHistoryDiagnostics: REMOVED_PLITE_HISTORY_DIAGNOSTICS,
   removedReactDiagnostics: REMOVED_PLITE_REACT_DIAGNOSTICS,
   safeDomClipboardMethods: SAFE_DOM_EDITOR_CLIPBOARD_METHODS,
   safeDomEditorMethods: SAFE_DOM_EDITOR_METHODS,

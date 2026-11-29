@@ -5,6 +5,7 @@ import {
   type EditorEffectType,
   type EditorSchemaIdentity,
   SelectionApi,
+  type SnapshotInput,
   type Value,
 } from '..';
 import { carriesRun, type CarriedRun } from '../core/change/carried-run';
@@ -29,6 +30,7 @@ import {
   factsFromJSON,
   factsToJSON,
   NO_FACTS,
+  type RootFactsJson,
   UNKNOWN_FACTS,
 } from '../core/change/record';
 import { RootChange, type RootChangeJson } from '../core/change/root-change';
@@ -38,6 +40,7 @@ import {
   getPluginRegistry as getInternalPluginRegistry,
 } from '../core/plugin-registry';
 import { MAIN_ROOT_KEY } from '../core/public-root';
+import { normalizeSnapshotDocumentValue } from '../core/public-state';
 import {
   getRecordEntries,
   getRecordText,
@@ -63,7 +66,7 @@ import type { AnyEditor } from '../interfaces/editor';
 import type { SchemaRecordSet } from '../interfaces/schema';
 import { isDocumentRootKey } from '../internal/root-location';
 import { isObject } from '../utils/is-object';
-import type { Batch, History, HistoryBatchJSON, HistoryJSON } from './history';
+import type { Batch, History, HistoryJSON } from './history';
 import { withoutFrozenRedos } from './history-first-write';
 import { checkedCarryProgram, historyReplaySchemaOf } from './history-replay';
 import {
@@ -77,14 +80,44 @@ import {
   withHistoryStepId,
 } from './history-state';
 import {
+  copyBatchMeta,
+  historyCarriedOf,
+  historyRestOf,
   historyStepOf,
+  historyUnsettleOf,
   knownHistoryStepId,
+  withHistoryCarried,
+  withHistoryRest,
   withHistoryStep,
+  withHistoryUnsettle,
 } from './history-step-id';
 import {
   collectLiveElementIds,
   remintForeignRestoredV4Change,
 } from './history-v4-adapters';
+
+export type HistoryBatchJSON = Readonly<{
+  change: ReturnType<DocumentChange['toJSON']>;
+  effects: ReadonlyArray<ReturnType<typeof encodeEditorEffect>>;
+  selectionAfter: ReturnType<typeof encodeEditorSelection>;
+  selectionAfterRoot?: string;
+  selectionBefore: ReturnType<typeof encodeEditorSelection>;
+  selectionBeforeRoot?: string;
+  unsettle?: ReturnType<DocumentChange['toJSON']>;
+  rest?: ReturnType<DocumentChange['toJSON']>;
+  record?: Readonly<Record<string, RootFactsJson>> | null;
+  carried?: ReadonlyArray<
+    Readonly<{
+      at: number;
+      landed?: number;
+      length: number;
+      root: string;
+      source: number;
+    }>
+  >;
+  fallback?: Omit<HistoryBatchJSON, 'fallback' | 'id'>;
+  id?: string;
+}>;
 
 export const isHistorySchemaIdentity = (
   value: unknown
@@ -156,7 +189,10 @@ const encodeBatch = (
   fallback?: Batch | null,
   base?: EditorDocumentValue
 ): HistoryBatchJSON => {
-  const restBase = base && batch.unsettle ? batch.unsettle.apply(base) : base;
+  const unsettle = historyUnsettleOf(batch);
+  const rest = historyRestOf(batch);
+  const carried = historyCarriedOf(batch);
+  const restBase = base && unsettle ? unsettle.apply(base) : base;
 
   return {
     change: ensureV4ChangeJson(editor, batch.change, base),
@@ -173,15 +209,13 @@ const encodeBatch = (
     ...(batch.selectionBeforeRoot
       ? { selectionBeforeRoot: batch.selectionBeforeRoot }
       : {}),
-    ...(batch.unsettle
-      ? { unsettle: ensureV4ChangeJson(editor, batch.unsettle, base) }
+    ...(unsettle
+      ? { unsettle: ensureV4ChangeJson(editor, unsettle, base) }
       : {}),
-    ...(batch.rest
-      ? { rest: ensureV4ChangeJson(editor, batch.rest, restBase) }
-      : {}),
-    ...(batch.carried
+    ...(rest ? { rest: ensureV4ChangeJson(editor, rest, restBase) } : {}),
+    ...(carried
       ? {
-          carried: batch.carried.map(({ landed, ...run }) =>
+          carried: carried.map(({ landed, ...run }) =>
             landed === run.length ? run : { ...run, landed }
           ),
         }
@@ -424,6 +458,8 @@ const remintRestoredBatch = <V extends Value>(
   mint: () => string,
   renamed: Map<string, string>
 ): Batch<V> => {
+  const prevUnsettle = historyUnsettleOf(batch);
+  const prevRest = historyRestOf(batch);
   const change = remintForeignRestoredV4Change(
     batch.change,
     liveIds,
@@ -431,18 +467,18 @@ const remintRestoredBatch = <V extends Value>(
     mint,
     renamed
   );
-  const unsettle = batch.unsettle
+  const unsettle = prevUnsettle
     ? remintForeignRestoredV4Change(
-        batch.unsettle,
+        prevUnsettle,
         liveIds,
         currentScope,
         mint,
         renamed
       )
     : undefined;
-  const rest = batch.rest
+  const rest = prevRest
     ? remintForeignRestoredV4Change(
-        batch.rest,
+        prevRest,
         liveIds,
         currentScope,
         mint,
@@ -452,18 +488,25 @@ const remintRestoredBatch = <V extends Value>(
 
   if (
     change === batch.change &&
-    unsettle === batch.unsettle &&
-    rest === batch.rest
+    unsettle === prevUnsettle &&
+    rest === prevRest
   ) {
     return batch;
   }
 
-  const next: Batch<V> = freezeHistoryBatch({
-    ...batch,
-    change,
-    ...(unsettle ? { unsettle } : {}),
-    ...(rest ? { rest } : {}),
-  });
+  const next: Batch<V> = withHistoryCarried(
+    withHistoryRest(
+      withHistoryUnsettle(
+        freezeHistoryBatch({
+          ...batch,
+          change,
+        }),
+        unsettle
+      ),
+      rest
+    ),
+    historyCarriedOf(batch)
+  );
 
   withHistoryFacts(next, historyFactsOf(batch));
   withHistoryStepId(next, historyBatchStepId(batch));
@@ -478,29 +521,36 @@ const bindHistoryBatch = <V extends Value>(
   batch: Batch<V>,
   base: EditorDocumentValue
 ): Batch<V> => {
+  const prevUnsettle = historyUnsettleOf(batch);
+  const prevRest = historyRestOf(batch);
   const change = bindV4DocumentChange(batch.change, base);
-  const unsettle = batch.unsettle
-    ? bindV4DocumentChange(batch.unsettle, base)
+  const unsettle = prevUnsettle
+    ? bindV4DocumentChange(prevUnsettle, base)
     : undefined;
   const restBase = unsettle ? unsettle.apply(base) : base;
-  const rest = batch.rest
-    ? bindV4DocumentChange(batch.rest, restBase)
-    : undefined;
+  const rest = prevRest ? bindV4DocumentChange(prevRest, restBase) : undefined;
 
   if (
     change === batch.change &&
-    unsettle === batch.unsettle &&
-    rest === batch.rest
+    unsettle === prevUnsettle &&
+    rest === prevRest
   ) {
     return batch;
   }
 
-  const rebound: Batch<V> = freezeHistoryBatch({
-    ...batch,
-    change,
-    ...(unsettle ? { unsettle } : {}),
-    ...(rest ? { rest } : {}),
-  });
+  const rebound: Batch<V> = withHistoryCarried(
+    withHistoryRest(
+      withHistoryUnsettle(
+        freezeHistoryBatch({
+          ...batch,
+          change,
+        }),
+        unsettle
+      ),
+      rest
+    ),
+    historyCarriedOf(batch)
+  );
   const facts = historyFactsOf(batch);
   const stepId = historyBatchStepId(batch);
   const fallback = historyFallbackOf(batch);
@@ -538,23 +588,25 @@ const checkBatch = <V extends Value>(
   );
 
   const bound = bindHistoryBatch(batch, value);
+  const boundUnsettle = historyUnsettleOf(bound);
+  const boundRest = historyRestOf(bound);
 
-  if (bound.unsettle) {
+  if (boundUnsettle) {
     if (
-      !bound.rest &&
-      !documentChangeWritesOnlyElementProperties(bound.unsettle, value)
+      !boundRest &&
+      !documentChangeWritesOnlyElementProperties(boundUnsettle, value)
     ) {
       throw new Error(
         'A history step can take back only element properties its settle stage wrote.'
       );
     }
-    editor.read.schema.assertDocument(bound.unsettle.apply(value));
+    editor.read.schema.assertDocument(boundUnsettle.apply(value));
   }
   const base = value;
 
   value = bound.change.apply(value);
   let finalBound = bound;
-  const carriedRuns = bound.carried ?? [];
+  const carriedRuns = historyCarriedOf(bound) ?? [];
 
   if (carriedRuns.length > 0 && bound !== batch) {
     const runsByRoot = new Map<string, CarriedRun[]>();
@@ -605,21 +657,19 @@ const checkBatch = <V extends Value>(
 
       copyV4StepsMetadata(bound.change, alignedDocChange);
 
-      const reboundAligned: Batch<V> = freezeHistoryBatch({
-        ...bound,
-        change: alignedDocChange,
-      });
-
-      withHistoryFacts(reboundAligned, historyFactsOf(bound));
-      withHistoryStepId(reboundAligned, historyBatchStepId(bound));
-      const fallback = historyFallbackOf(bound);
-
-      if (fallback !== undefined) withHistoryFallback(reboundAligned, fallback);
-      finalBound = reboundAligned;
+      finalBound = copyBatchMeta(
+        bound,
+        freezeHistoryBatch({
+          ...bound,
+          change: alignedDocChange,
+        })
+      );
     }
   }
 
-  for (const run of finalBound.carried ?? []) {
+  const finalCarried = historyCarriedOf(finalBound);
+
+  for (const run of finalCarried ?? []) {
     const change = getInternalDocumentRootChange(finalBound.change, run.root);
 
     if (
@@ -637,9 +687,9 @@ const checkBatch = <V extends Value>(
 
   if (
     recordPrograms &&
-    finalBound.carried?.length === 1 &&
-    !finalBound.rest &&
-    !finalBound.unsettle
+    finalCarried?.length === 1 &&
+    !historyRestOf(finalBound) &&
+    !historyUnsettleOf(finalBound)
   ) {
     withHistoryProgram(
       finalBound,
@@ -647,7 +697,7 @@ const checkBatch = <V extends Value>(
         historyReplaySchemaOf(editor),
         base,
         finalBound.change,
-        finalBound.carried[0]
+        finalCarried[0]
       )?.program
     );
   }
@@ -871,9 +921,10 @@ const validateHistory = <V extends Value>(
   };
 };
 
-type HistoryValidationOptions = Readonly<{
+type HistoryValidationOptions<V extends Value = Value> = Readonly<{
   restore?: boolean;
   validateAgainst?: EditorDocumentValue | false;
+  value?: SnapshotInput<V>;
 }>;
 
 const decodeBatch = <V extends Value>(
@@ -952,23 +1003,27 @@ const decodeBatch = <V extends Value>(
       DocumentChange.fromJSON(change as ReturnType<DocumentChange['toJSON']>),
       recordSets
     );
-  const batch: Batch<V> = {
-    change: decode(input.change),
-    effects,
-    selectionAfter,
-    ...(input.selectionAfterRoot
-      ? { selectionAfterRoot: input.selectionAfterRoot }
-      : {}),
-    selectionBefore,
-    ...(input.selectionBeforeRoot
-      ? { selectionBeforeRoot: input.selectionBeforeRoot }
-      : {}),
-    ...(input.unsettle === undefined
-      ? {}
-      : { unsettle: decode(input.unsettle) }),
-    ...(input.rest === undefined ? {} : { rest: decode(input.rest) }),
-    ...(carried ? { carried } : {}),
-  };
+  const batch: Batch<V> = withHistoryCarried(
+    withHistoryRest(
+      withHistoryUnsettle(
+        {
+          change: decode(input.change),
+          effects,
+          selectionAfter,
+          ...(input.selectionAfterRoot
+            ? { selectionAfterRoot: input.selectionAfterRoot }
+            : {}),
+          selectionBefore,
+          ...(input.selectionBeforeRoot
+            ? { selectionBeforeRoot: input.selectionBeforeRoot }
+            : {}),
+        },
+        input.unsettle === undefined ? undefined : decode(input.unsettle)
+      ),
+      input.rest === undefined ? undefined : decode(input.rest)
+    ),
+    carried
+  );
 
   const recorded = withHistoryStepId(
     withHistoryFacts(batch, decodeRecord(input)),
@@ -988,7 +1043,7 @@ const decodeBatch = <V extends Value>(
 export const decodeHistoryValue = <V extends Value>(
   editor: Editor<V>,
   json: unknown,
-  options: HistoryValidationOptions = {}
+  options: HistoryValidationOptions<V> = {}
 ): History<V> => {
   if (!isHistoryJSON(json)) {
     throw new Error(
@@ -1022,10 +1077,16 @@ export const decodeHistoryValue = <V extends Value>(
         ? []
         : [batch];
     });
+  const validateAgainst =
+    options.validateAgainst !== undefined
+      ? options.validateAgainst
+      : options.value !== undefined
+        ? normalizeSnapshotDocumentValue(editor, options.value)
+        : undefined;
   const { fallbacks, redos, undos } = validateHistory(
     editor,
     { redos: decodeStack('redo'), undos: decodeStack('undo') },
-    options.validateAgainst,
+    validateAgainst,
     true,
     undefined,
     options.restore ? getCompiledEditorSchema(editor).recordSets : null
@@ -1060,10 +1121,13 @@ const normalizeRestoredBatch = <V extends Value>(
 ): Batch<V> => {
   const fallback =
     direction === 'redo' && !nested ? historyFallbackOf(batch) : null;
+  const prevUnsettle = historyUnsettleOf(batch);
+  const prevRest = historyRestOf(batch);
+  const prevCarried = historyCarriedOf(batch);
 
   if (
-    (batch.unsettle !== undefined && direction === 'redo') ||
-    (batch.rest !== undefined && batch.unsettle === undefined) ||
+    (prevUnsettle !== undefined && direction === 'redo') ||
+    (prevRest !== undefined && prevUnsettle === undefined) ||
     batch.selectionAfterRoot === MAIN_ROOT_KEY ||
     batch.selectionBeforeRoot === MAIN_ROOT_KEY ||
     hasPrimarySelectionRoot(batch.selectionAfter) ||
@@ -1093,13 +1157,13 @@ const normalizeRestoredBatch = <V extends Value>(
 
   const change = withoutRetainedRecordSets(batch.change, recordSets);
   const unsettle =
-    batch.unsettle === undefined
+    prevUnsettle === undefined
       ? undefined
-      : withoutRetainedRecordSets(batch.unsettle, recordSets);
+      : withoutRetainedRecordSets(prevUnsettle, recordSets);
   const rest =
-    batch.rest === undefined
+    prevRest === undefined
       ? undefined
-      : withoutRetainedRecordSets(batch.rest, recordSets);
+      : withoutRetainedRecordSets(prevRest, recordSets);
   const normalizedFallback = fallback
     ? normalizeRestoredBatch(fallback, effectTypes, recordSets, direction, true)
     : null;
@@ -1107,8 +1171,8 @@ const normalizeRestoredBatch = <V extends Value>(
   const needsCopy =
     effectsChanged ||
     change !== batch.change ||
-    unsettle !== batch.unsettle ||
-    rest !== batch.rest ||
+    unsettle !== prevUnsettle ||
+    rest !== prevRest ||
     !Object.isFrozen(batch);
 
   const next: Batch<V> = needsCopy
@@ -1123,9 +1187,6 @@ const normalizeRestoredBatch = <V extends Value>(
         ...(batch.selectionBeforeRoot
           ? { selectionBeforeRoot: batch.selectionBeforeRoot }
           : {}),
-        ...(unsettle ? { unsettle } : {}),
-        ...(rest ? { rest } : {}),
-        ...(batch.carried ? { carried: batch.carried } : {}),
       })
     : batch;
 
@@ -1135,6 +1196,9 @@ const normalizeRestoredBatch = <V extends Value>(
   const facts = historyFactsOf(batch);
 
   if (facts) withHistoryFacts(next, facts);
+  if (unsettle) withHistoryUnsettle(next, unsettle);
+  if (rest) withHistoryRest(next, rest);
+  if (prevCarried) withHistoryCarried(next, prevCarried);
   if (normalizedFallback) withHistoryFallback(next, normalizedFallback);
 
   return next;

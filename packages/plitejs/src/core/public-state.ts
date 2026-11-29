@@ -19017,6 +19017,53 @@ export const initializeEditorSchemaSnapshot = (
   initializeEditorSchemaSelection(editor, resolvedSelection, selectedRoot);
 };
 
+/** Normalize a `SnapshotInput` into an admitted document value without mutating editor state. */
+export const normalizeSnapshotDocumentValue = <V extends Value>(
+  editor: Editor<V>,
+  input: SnapshotInput<V>
+): EditorDocumentValue<V> => {
+  const owner = getEditorRuntimeOwner(editor);
+  const snapshotInput = readDirectSnapshotInput(owner, input);
+  const inputDocument = {
+    children: snapshotInput.children as Value,
+    ...(snapshotInput.meta === undefined ? {} : { meta: snapshotInput.meta }),
+    ...(snapshotInput.roots === undefined
+      ? {}
+      : { roots: snapshotInput.roots as Record<RootKey, Value> }),
+  };
+  const ids = loadElementIds(
+    getCompiledEditorSchema(owner),
+    inputDocument,
+    editorDocumentAdmission(owner)
+  );
+  const fit = () => getEditorSchema(owner).fitDocument(inputDocument);
+  const fitted = ids ? ids.withStandInIds(fit) : fit();
+  const meta = deserializeSnapshotMeta(owner, fitted.meta);
+  const document = withValueRecords(
+    {
+      children: fitted.children,
+      ...(Object.keys(meta).length === 0 ? {} : { meta }),
+      ...(fitted.roots === undefined ? {} : { roots: fitted.roots }),
+    },
+    collectValueRecords(
+      snapshotInput,
+      getCompiledEditorSchema(owner)?.recordSets ?? new Map()
+    )
+  );
+  const admitted = admitEditorDocument(owner, document, ids);
+
+  return createEditorDocumentValue<V>({
+    editor: owner,
+    fields: getStateFieldMap(owner),
+    meta: admitted.document.meta,
+    records: getValueRecords(admitted.document),
+    roots: {
+      [MAIN_ROOT_KEY]: admitted.document.children,
+      ...admitted.document.roots,
+    },
+  });
+};
+
 const CORE_STATE_VIEWS = new WeakMap<object, EditorCoreStateView<any>>();
 
 /**

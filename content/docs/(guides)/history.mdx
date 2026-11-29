@@ -271,37 +271,8 @@ interface Batch {
   readonly selectionAfterRoot?: string;
   readonly selectionBefore: Selection;
   readonly selectionBeforeRoot?: string;
-  readonly unsettle?: DocumentChange;
-  readonly rest?: DocumentChange;
-  readonly carried?: readonly CarriedRun[];
-}
-
-interface CarriedRun {
-  readonly at: number;
-  readonly length: number;
-  readonly root: string;
-  readonly source: number;
 }
 ```
-
-`unsettle` appears only on an undo step whose commit stored a value that a
-pending suggestion had kept an element from storing, such as a unique ID. It
-takes that write back, so undoing the step and redoing it decides the value
-again.
-
-`unsettle` also appears, with `rest`, on an undo step whose commit accepted a
-suggested deletion of text. The step's `change` is `unsettle` then `rest`.
-`unsettle` puts back the text the accept removed, and `rest` undoes everything
-else the commit did. Redoing the step replays only the inverse of `rest`, so
-the accept settles again against the document the redo finds.
-
-`carried` appears on an undo step whose commit moved content earlier across
-element edges and nothing else, such as a line merged into the last line of
-a quote before it, or a line in one quote merged into a line of the quote
-before it, and on each step an undo or redo of it pushes. Each run
-names `length` tokens the step deletes at `source` in the document before it
-and inserts at `at` in the document after it, so a teammate's edit inside a
-run moves with the run.
 
 ## Static methods
 
@@ -312,35 +283,37 @@ type guard.
 
 #### `History.toJSON(editor): HistoryJSON`
 
-Encode the installed undo and redo stacks as validated JSON at version 7,
-leaving out a redo that a running first write holds. The
-envelope records the editor's schema identity, and each batch stores its `id`,
-canonical `DocumentChange`, registered effects, selection envelopes, and
-`unsettle`, `rest`, `carried` and `record` when it has them. `record` lists
-what the batch's change moved, split and joined in each root, or is `null`
-when that is unknown. A redo batch can also store a `fallback` batch with no
-`id`. History applies the fallback from the same document when a guard refuses
-the redo.
+Encode the installed undo and redo stacks as validated JSON at version 8,
+leaving out a redo that a running first write holds. Treat `HistoryJSON`
+(`{ version: 8, schema, undos, redos }`) as an opaque persisted envelope whose
+`undos` and `redos` entries are passed back to `History.fromJSON`. The envelope
+records the editor's schema identity alongside each batch's canonical v4
+`DocumentChange`, registered effects, selection envelopes, and internal step
+metadata.
 
-A batch keeps its `id` through undo, redo, a merge into it, `History.fromJSON`
-and `tx.history.restore`. Two editors that restore the same saved history get
-the same ids.
+A batch keeps its identity through undo, redo, a merge into it,
+`History.fromJSON` and `tx.history.restore`. Two editors that restore the same
+saved history get the same step identities.
 
 This advanced API serializes local document history. It does not serialize the
 native anchor recovery data or live-session effects needed to restore exact
 comment coverage and undo local comment creation. Load Comments revisions into
 a fresh editor with empty local history.
 
-Compatible typing and same-node property updates coalesce from canonical
-change classifications and changed ranges. Grouping fingerprints are
-runtime-only; loading persisted history starts a fresh automatic group.
+Compatible typing and same-node property updates coalesce from recorded edit
+intent and changed ranges. Grouping state is runtime-only; loading persisted
+history starts a fresh automatic group.
 
-#### `History.fromJSON(editor, json): History`
+#### `History.fromJSON(editor, json, options?): History`
 
 Decode and validate history without mutating the editor. Effect codecs are
 discovered from installed editor-plugin resources, including state fields
 and standalone effects. Install the returned immutable value through
 `tx.history.restore(...)`.
+
+Pass `{ value: savedDoc }` when restoring a saved document and its matching
+history in one atomic update so `History.fromJSON` validates the history
+against the replacement document instead of the editor's current value.
 
 Decoding fails before reading any batch when the persisted schema identity does
 not match the editor. A matching schema ID and version with a different
@@ -349,27 +322,28 @@ fingerprint means the schema semantics need a version bump.
 ```typescript
 import { History } from "platejs/history";
 
+const savedDoc = editor.read.persisted();
 const json = History.toJSON(editor);
 
 localStorage.setItem("editor.history", JSON.stringify(json));
 
 const decoded = History.fromJSON(
   editor,
-  JSON.parse(localStorage.getItem("editor.history")!)
+  JSON.parse(localStorage.getItem("editor.history")!),
+  { value: savedDoc }
 );
 
 editor.update((tx) => {
+  tx.value.replace(savedDoc);
   tx.history.restore(decoded);
 });
 ```
 
 Schema identity is always derived or named; `null` is invalid in memory and in
-history JSON. Decoding reads versions 4 to 7. A batch saved before version 7
-loads with an unknown `record`. A batch saved without an `id` gets a fresh one.
-Decoding refuses an `id` that is empty or not a string, an `id` on a
-`fallback`, and two batches that share one `id`. Schema identity, codec
-versions, effect keys, built-in selection payloads, and JSON values are
-validated during decoding. Failed decoding leaves editor state untouched.
+history JSON. Decoding reads version 8 only and rejects earlier versions.
+Schema identity, codec versions, effect keys, built-in selection payloads, and
+JSON values are validated during decoding. Failed decoding leaves editor state
+untouched.
 
 ## Editor API
 

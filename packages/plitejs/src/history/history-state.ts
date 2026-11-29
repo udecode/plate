@@ -71,13 +71,17 @@ import {
   cloneFrozen,
   copyBatchMeta,
   historyBatchStepId,
+  historyCarriedOf,
   historyFactsOf,
   historyFallbackOf,
   historyProgramOf,
+  historyRestOf,
   historyStepId,
   historyStepOf,
+  historyUnsettleOf,
   knownHistoryStepId,
   omitPrimarySelectionRoot,
+  withHistoryBatchParts,
   withHistoryFacts,
   withHistoryFallback,
   withHistoryProgram,
@@ -252,13 +256,6 @@ export const freezeHistoryBatch = <V extends Value>(
   const beforeRoot = additionalRoot(selectionBeforeRoot);
   const frozen = Object.freeze({
     ...value,
-    ...(batch.carried
-      ? {
-          carried: Object.freeze(
-            batch.carried.map((run) => Object.freeze({ ...run }))
-          ),
-        }
-      : {}),
     effects: Object.freeze(
       batch.effects.map((effect) => Object.freeze({ ...effect }))
     ),
@@ -279,14 +276,16 @@ const freezeBatch = freezeHistoryBatch;
  * What a step's replay keeps beside its change: its carried runs, and the
  * take-back and rest a two-part step replays apart.
  */
-const replayedOf = <V extends Value>(batch: Batch<V>) => ({
-  carried: batch.carried,
-  program: historyProgramOf(batch),
-  parts:
-    batch.rest && batch.unsettle
-      ? { rest: batch.rest, unsettle: batch.unsettle }
-      : undefined,
-});
+const replayedOf = <V extends Value>(batch: Batch<V>) => {
+  const rest = historyRestOf(batch);
+  const unsettle = historyUnsettleOf(batch);
+
+  return {
+    carried: historyCarriedOf(batch),
+    program: historyProgramOf(batch),
+    parts: rest && unsettle ? { rest, unsettle } : undefined,
+  };
+};
 
 const attachHistoryLazyV4 = (
   change: DocumentChange,
@@ -319,14 +318,15 @@ const branch = <V extends Value>(
     track: null,
   })
 ): HistoryBranch<V> => {
-  attachHistoryLazyV4(replay.change, base);
-  if (batch.unsettle) {
-    attachHistoryLazyV4(batch.unsettle, base);
-  }
-  if (batch.rest && !hasV4StepsSource(batch.rest)) {
-    const restChange = batch.rest;
-    const unsettleChange = batch.unsettle;
+  const unsettleChange = historyUnsettleOf(batch);
+  const restChange = historyRestOf(batch);
+  const carried = historyCarriedOf(batch);
 
+  attachHistoryLazyV4(replay.change, base);
+  if (unsettleChange) {
+    attachHistoryLazyV4(unsettleChange, base);
+  }
+  if (restChange && !hasV4StepsSource(restChange)) {
     attachLazyV4Compute(restChange, () => {
       const restBase = unsettleChange ? unsettleChange.apply(base) : base;
 
@@ -340,12 +340,15 @@ const branch = <V extends Value>(
     anchorCeiling,
     base,
     batch: withHistoryStep(
-      withHistoryFacts(
-        withHistoryProgram(
-          freezeBatch({ ...batch, change: replay.change }),
-          replay.program
+      withHistoryBatchParts(
+        withHistoryFacts(
+          withHistoryProgram(
+            freezeBatch({ ...batch, change: replay.change }),
+            replay.program
+          ),
+          replay.change === batch.change ? historyFactsOf(batch) : undefined
         ),
-        replay.change === batch.change ? historyFactsOf(batch) : undefined
+        { carried, rest: restChange, unsettle: unsettleChange }
       ),
       identity
     ),
@@ -594,44 +597,45 @@ const mapHead = <V extends Value>(
     recovery = mapAnchorHistoryRecovery(recovery, 'after', sides.after);
     recovery = mapAnchorHistoryRecovery(recovery, 'before', sides.before);
     if (carets) carets = mapHistoryCarets(editor, carets, batchValue, sides);
-    const {
-      carried: _carried,
-      rest: _rest,
-      unsettle: _unmapped,
-      ...mappedBatch
-    } = batchValue;
+    const previousUnsettle = historyUnsettleOf(batchValue);
     const parts = replay.parts && {
       rest: replay.parts.rest.change,
       unsettle: replay.parts.unsettle.change,
     };
     const unsettle =
       parts?.unsettle ??
-      (batchValue.unsettle &&
-        yieldTo(batchValue.unsettle, mapping.change, batchBase));
+      (previousUnsettle &&
+        yieldTo(previousUnsettle, mapping.change, batchBase));
+    const nextUnsettle = parts
+      ? parts.unsettle
+      : unsettle && !unsettle.empty
+        ? unsettle
+        : undefined;
 
-    batchValue = freezeBatch<V>({
-      ...mappedBatch,
-      ...(parts ?? (unsettle && !unsettle.empty ? { unsettle } : {})),
-      ...(replay.carried ? { carried: replay.carried } : {}),
-      change: replay.change,
-      effects: mapBatchEffects(batchValue.effects, mapping),
-      selectionAfter: mapHistorySelection(
-        editor,
-        batchValue.selectionAfter,
-        sides.after.change,
-        sides.after.before,
-        sides.after.after,
-        batchValue.selectionAfterRoot ?? MAIN_ROOT_KEY
-      ),
-      selectionBefore: mapHistorySelection(
-        editor,
-        batchValue.selectionBefore,
-        sides.before.change,
-        sides.before.before,
-        sides.before.after,
-        batchValue.selectionBeforeRoot ?? MAIN_ROOT_KEY
-      ),
-    });
+    batchValue = withHistoryBatchParts(
+      freezeBatch<V>({
+        ...batchValue,
+        change: replay.change,
+        effects: mapBatchEffects(batchValue.effects, mapping),
+        selectionAfter: mapHistorySelection(
+          editor,
+          batchValue.selectionAfter,
+          sides.after.change,
+          sides.after.before,
+          sides.after.after,
+          batchValue.selectionAfterRoot ?? MAIN_ROOT_KEY
+        ),
+        selectionBefore: mapHistorySelection(
+          editor,
+          batchValue.selectionBefore,
+          sides.before.change,
+          sides.before.before,
+          sides.before.after,
+          batchValue.selectionBeforeRoot ?? MAIN_ROOT_KEY
+        ),
+      }),
+      { carried: replay.carried, rest: parts?.rest, unsettle: nextUnsettle }
+    );
     const propagated = buildPropagatedMapping(
       mappedNextBase,
       mapped.rest,
@@ -987,11 +991,13 @@ const resolveCanonicalTop = <V extends Value>(
 
   const repaired = repair.apply(target);
   const change = head.replay.change.compose(repair);
-  const rest = head.batch.rest?.compose(repair);
-  const { carried: _carried, ...repairedBatch } = head.batch;
+  const headRest = historyRestOf(head.batch);
+  const headUnsettle = historyUnsettleOf(head.batch);
+  const headCarried = historyCarriedOf(head.batch);
+  const rest = headRest?.compose(repair);
   const carried =
-    head.batch.carried &&
-    landCarriedRuns(head.batch.carried, [
+    headCarried &&
+    landCarriedRuns(headCarried, [
       { after: repaired, before: target, change: repair },
     ]);
   const undo = head.replay.direction === 'undo';
@@ -1014,36 +1020,38 @@ const resolveCanonicalTop = <V extends Value>(
   countCoreWork('historyBranchRebuilds');
 
   return branch<V>(
-    freezeBatch<V>(
-      undo
-        ? {
-            ...repairedBatch,
-            change,
-            ...(rest ? { rest } : {}),
-            ...(carried ? { carried } : {}),
-            selectionBefore: restored(
-              head.batch.selectionBefore,
-              head.batch.selectionBeforeRoot
-            ),
-          }
-        : {
-            ...repairedBatch,
-            change,
-            ...(carried ? { carried } : {}),
-            selectionAfter: restored(
-              head.batch.selectionAfter,
-              head.batch.selectionAfterRoot
-            ),
-          }
+    withHistoryBatchParts(
+      freezeBatch<V>(
+        undo
+          ? {
+              ...head.batch,
+              change,
+              selectionBefore: restored(
+                head.batch.selectionBefore,
+                head.batch.selectionBeforeRoot
+              ),
+            }
+          : {
+              ...head.batch,
+              change,
+              selectionAfter: restored(
+                head.batch.selectionAfter,
+                head.batch.selectionAfterRoot
+              ),
+            }
+      ),
+      {
+        carried,
+        rest: undo ? (rest ?? headRest) : headRest,
+        unsettle: headUnsettle,
+      }
     ),
     head.base,
     recordHistoryReplay(schema, head.base, change, head.replay.direction, {
       carried,
       program: head.replay.program,
       parts:
-        rest && head.batch.unsettle
-          ? { rest, unsettle: head.batch.unsettle }
-          : undefined,
+        rest && headUnsettle ? { rest, unsettle: headUnsettle } : undefined,
     }),
     addMapping<V>(head.next, {
       after: repaired,
@@ -1412,12 +1420,6 @@ export const settlePendingHistoryReplay = <V extends Value>(
     }
   }
 
-  const {
-    carried: _carried,
-    rest: _rest,
-    unsettle: _unsettle,
-    ...claimedBatch
-  } = claimed.batch;
   const replayed = Object.freeze({
     ...claimed,
     base: replayBase,
@@ -1434,7 +1436,7 @@ export const settlePendingHistoryReplay = <V extends Value>(
       pending.direction === 'undo' ? 'redo' : 'undo'
     ),
     batch: Object.freeze({
-      ...claimedBatch,
+      ...claimed.batch,
       change: input.change,
       effects: replayEffects.toReversed().map(invertEffect),
     }),
@@ -2024,12 +2026,6 @@ export const replaceUndoStep = <V extends Value>(
   if (!found || !matches(found.entry.base)) return false;
 
   const { above, entry, tail } = found;
-  const {
-    carried: _carried,
-    rest: _rest,
-    unsettle: _unsettle,
-    ...plain
-  } = entry.batch;
   const replay = recordHistoryReplay(
     historyReplaySchemaOf(editor),
     entry.base,
@@ -2051,7 +2047,7 @@ export const replaceUndoStep = <V extends Value>(
         ...above,
         {
           ...entry,
-          batch: { ...plain, change },
+          batch: { ...entry.batch, change },
           kept: null,
           origin: rebuiltOrigin,
           replay,

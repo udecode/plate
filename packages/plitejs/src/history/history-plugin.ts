@@ -211,6 +211,14 @@ import {
   withHistoryProgram,
   writeHistory,
 } from './history-state';
+import {
+  historyCarriedOf,
+  historyRestOf,
+  historyUnsettleOf,
+  withHistoryCarried,
+  withHistoryRest,
+  withHistoryUnsettle,
+} from './history-step-id';
 import { getHistoryRuntime } from './history-store';
 
 const HEAD_ROOTS = new WeakMap<object, readonly RootKey[]>();
@@ -265,7 +273,7 @@ export type HistoryStateApi<V extends Value = Value> = (() => History<V>) & {
   pending: () => HistoryAction | null;
 };
 
-export type HistoryControlTx = TxOnlyMethod<() => void>;
+type HistoryControlTx = TxOnlyMethod<() => void>;
 
 export type HistoryTxApi<V extends Value = Value> = {
   /**
@@ -273,13 +281,13 @@ export type HistoryTxApi<V extends Value = Value> = {
    * batches whose commits change no root, such as ones that write only
    * records, are compatible.
    */
-  merge: HistoryControlTx;
+  merge: TxOnlyMethod<() => void>;
   /** Make this transaction start a fresh undo batch. */
-  newBatch: HistoryControlTx;
+  newBatch: TxOnlyMethod<() => void>;
   /** Replace both history branches when the surrounding transaction commits. */
   restore: TxDeclaredMethod<(history: History<V>) => void>;
   /** Do not save this transaction to history. */
-  skip: HistoryControlTx;
+  skip: TxOnlyMethod<() => void>;
 };
 
 export type HistoryOptions<TEnabled extends boolean | undefined = undefined> = {
@@ -1427,7 +1435,9 @@ const createHistoryPlugin = <
         throw new Error(`Missing history batch for ${action}.`);
       }
 
-      const { carried, rest, unsettle, ...moved } = batch;
+      const carried = historyCarriedOf(batch);
+      const rest = historyRestOf(batch);
+      const unsettle = historyUnsettleOf(batch);
       const taken = unsettle && kept(unsettle);
       const replayed = rest && kept(rest);
       const redoParts = action === 'redo' ? settledParts(commit, kept) : null;
@@ -1452,11 +1462,11 @@ const createHistoryPlugin = <
               ),
               selectionAfter: mapHistorySelection(
                 editor,
-                moved.selectionAfter,
+                batch.selectionAfter,
                 unsettled.change,
                 before,
                 unsettled.after,
-                moved.selectionAfterRoot ?? MAIN_ROOT_KEY,
+                batch.selectionAfterRoot ?? MAIN_ROOT_KEY,
                 true
               ),
             }
@@ -1478,27 +1488,39 @@ const createHistoryPlugin = <
               change
             )
           : undefined;
+      const oppositeCarried = inverted
+        ? [inverted.run]
+        : carried
+          ? carriedBack(carried, change, after)?.carried
+          : undefined;
+      const oppositeChange = redoParts?.change ?? change;
+      const oppositeBatch = withHistoryCarried(
+        withHistoryRest(
+          withHistoryUnsettle(
+            withHistoryFacts(
+              withHistoryProgram(
+                {
+                  ...batch,
+                  ...redone,
+                  change: oppositeChange,
+                  effects: effects.toReversed().map(invertEffect),
+                },
+                inverted?.program
+              ),
+              inverseFacts(change)
+            ),
+            redoParts?.unsettle
+          ),
+          redoParts?.rest
+        ),
+        oppositeCarried
+      );
 
       completeHistoryAction(
         editor,
         source,
         destination,
-        withHistoryFacts(
-          withHistoryProgram(
-            {
-              ...moved,
-              ...redone,
-              change,
-              effects: effects.toReversed().map(invertEffect),
-              ...redoParts,
-              ...(inverted
-                ? { carried: [inverted.run] }
-                : carried && carriedBack(carried, change, after)),
-            },
-            inverted?.program
-          ),
-          inverseFacts(change)
-        ),
+        oppositeBatch,
         after,
         unsettled,
         replayRequest,
@@ -1605,8 +1627,8 @@ const createHistoryPlugin = <
 
     const pendingReplayEdited = markPendingHistoryReplayEdited(editor);
     const parts = settledParts(commit, kept);
-    const partedBatch = parts
-      ? { ...prepared.batch, ...parts }
+    const partedBatch = parts?.change
+      ? { ...prepared.batch, change: parts.change }
       : prepared.batch;
     const carried = carriedBack(
       getEditorCommitCarriedRuns(commit),
@@ -1622,17 +1644,18 @@ const createHistoryPlugin = <
             carried.carried[0]
           )
         : undefined;
-    const programBatch = checked
-      ? withHistoryProgram(
-          { ...partedBatch, carried: [checked.run] },
-          checked.program
-        )
-      : carried
-        ? { ...partedBatch, ...carried }
-        : partedBatch;
-    const preparedBatch = withHistoryFacts(
-      programBatch,
-      inverseFacts(programBatch.change)
+    const preparedBatch = withHistoryCarried(
+      withHistoryRest(
+        withHistoryUnsettle(
+          withHistoryFacts(
+            withHistoryProgram(partedBatch, checked?.program),
+            inverseFacts(partedBatch.change)
+          ),
+          parts?.unsettle
+        ),
+        parts?.rest
+      ),
+      checked ? [checked.run] : carried?.carried
     );
     const takesBackCommit =
       preparedBatch.change === inverse &&
@@ -1691,8 +1714,8 @@ const createHistoryPlugin = <
       !pendingReplayEdited &&
       lastEntry != null &&
       !lastEntry.group?.closed &&
-      !lastEntry.batch.unsettle &&
-      !lastEntry.batch.carried &&
+      !historyUnsettleOf(lastEntry.batch) &&
+      !historyCarriedOf(lastEntry.batch) &&
       !lastEntryHasSessionEffect &&
       sessionEffects.length === 0 &&
       !explicitPush &&

@@ -16,6 +16,7 @@ import {
   PLITE_TO_PLATE_MODULE_MAP,
   PLITE_TO_PLATE_SYMBOL_RENAMES,
   REMOVED_PLITE_DOM_DIAGNOSTICS,
+  REMOVED_PLITE_HISTORY_DIAGNOSTICS,
   REMOVED_PLITE_REACT_DIAGNOSTICS,
   SAFE_DOM_EDITOR_CLIPBOARD_METHODS,
   SAFE_DOM_EDITOR_METHODS,
@@ -1861,6 +1862,23 @@ const runPass3 = (
             'manual',
             'removed-plite-export',
             REMOVED_PLITE_REACT_DIAGNOSTICS[importedName]
+          )
+        );
+        keptPliteSpecs.push({ importKind, importedName, localName });
+        continue;
+      }
+
+      if (
+        mod === 'plitejs/history' &&
+        Object.hasOwn(REMOVED_PLITE_HISTORY_DIAGNOSTICS, importedName)
+      ) {
+        ctx.diagnostics.push(
+          makeDiagnostic(
+            ctx.filePath,
+            spec,
+            'manual',
+            'removed-plite-export',
+            REMOVED_PLITE_HISTORY_DIAGNOSTICS[importedName]
           )
         );
         keptPliteSpecs.push({ importKind, importedName, localName });

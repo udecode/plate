@@ -681,8 +681,6 @@
     "platejs/footnote/react": ["FootnoteDefinitionPlugin", "FootnotePlugin"],
     "platejs/history": [
       "Batch",
-      "HistoryBatchJSON",
-      "HistoryControlTx",
       "HistoryJSON",
       "HistoryStateApi",
       "HistoryTxApi"

@@ -6,7 +6,7 @@ import {
 } from '..';
 import type { ChangeFacts } from '../core/change/record';
 import type { Batch } from './history';
-import { historyProgramOf, withHistoryProgram } from './history-step-id';
+import { copyBatchMeta } from './history-step-id';
 
 export type SupersededPendingMapping<V extends Value> = Readonly<{
   after: EditorDocumentValue<V>;
@@ -136,10 +136,7 @@ export const applyEmptyChangeMapping = <V extends Value, TBranch>(
     batchValue:
       effects.length === batchValue.effects.length
         ? batchValue
-        : withHistoryProgram(
-            freezeBatch({ ...batchValue, effects }),
-            historyProgramOf(batchValue)
-          ),
+        : copyBatchMeta(batchValue, freezeBatch({ ...batchValue, effects })),
     next: attach(next, {
       after: nextBase,
       change: DocumentChange.empty,
