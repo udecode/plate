@@ -2,7 +2,6 @@ import type { UIMessage } from 'ai';
 import dedent from 'dedent';
 import type { Editor } from 'platejs';
 import { serializeAISelectionMarkdown } from 'platejs/ai';
-import type { MarkdownEditor } from 'platejs/markdown';
 import { BaseTableCellPlugin, BaseTablePlugin } from 'platejs/table';
 
 import type { ChatMessage } from '@/registry/components/editor/use-chat';
@@ -214,7 +213,7 @@ export const isMultiBlocks = (editor: Editor) =>
 
 /** Serialize the active selection to Markdown without mutating the editor. */
 export const getMarkdownWithSelection = (
-  editor: MarkdownEditor,
+  editor: Editor,
   options: { includeSelectionMarkers?: boolean } = {}
 ) => serializeAISelectionMarkdown(editor, options);
 

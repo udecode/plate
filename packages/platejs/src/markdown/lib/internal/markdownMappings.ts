@@ -30,10 +30,6 @@ import type {
   MarkdownOmittedPropertyInput,
 } from '../../../lib/plugin/PluginFormatContext';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
-import {
-  buildSlateNode,
-  convertNodesDeserialize,
-} from '../deserializer/convertNodesDeserialize';
 import type { MdRootContent } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
 import {
@@ -617,22 +613,16 @@ const createDecodeContext = (
   compiled: CompiledMarkdownNodeMapping,
   node: UnistNode,
   marks: MdMarks,
-  options: DeserializeMdContext,
-  previousSibling: MdRootContent | null
+  options: DeserializeMdContext
 ): MarkdownDecodeContext => ({
   ...createCommonContext(compiled, options),
-  build: (child, nextMarks = marks) =>
-    buildSlateNode(child, nextMarks, options),
   caption: (children) => toMarkdownCaptionContent(options, [...children]),
   decode: (children, nextMarks = marks) =>
     convertChildrenDeserialize([...children], nextMarks, options),
   decodeLine: (children, nextMarks = marks) =>
     decodeMarkdownLine(children, nextMarks, options),
-  decodeNodes: (children, nextMarks = marks) =>
-    convertNodesDeserialize([...children], nextMarks, options),
   marks,
   node,
-  previousSibling,
   readTagAttributes: (tag) => {
     const target = tag ?? (isTagNode(node) ? node : undefined);
 
@@ -670,7 +660,6 @@ const createDecodeContext = (
       ...mappingDiagnostic(compiled, diagnostic, 'parse', options.lossPolicy),
       source: options.sourceLocation(node),
     }),
-  serializeUnknown: serializeUnknownMdxNode,
 });
 
 const createEncodeContext = (
@@ -716,24 +705,6 @@ const createEncodeContext = (
       options.modelLocation(node)?.root ?? 'main'
     ),
     encode: (children) => convertNodesSerialize(children, options),
-    encodeBlocks: (children) => {
-      const encoded = convertNodesSerialize(children, options);
-
-      if (
-        !encoded.every(
-          (child) =>
-            isMdFlowContent(child) &&
-            child.type !== 'definition' &&
-            child.type !== 'footnoteDefinition'
-        )
-      ) {
-        throw new Error(
-          `Markdown node mapping "${compiled.owner}" expected block content.`
-        );
-      }
-
-      return encoded;
-    },
     encodeFlow: (children) => {
       const encoded = convertNodesSerialize(children, options);
 
@@ -791,8 +762,6 @@ const createEncodeContext = (
 
       return attributes;
     },
-    isFlow: isMdFlowContent,
-    isPhrasing: isMdPhrasingContent,
     node,
     preserve: (...keys: readonly string[]) => {
       for (const key of keys) {
@@ -804,7 +773,6 @@ const createEncodeContext = (
         claimed.add(key);
       }
     },
-    preserveEmptyParagraphs: options.preserveEmptyParagraphs,
     readPlainInline: readPlainMarkdownInlineContent,
     refuse,
     report,
@@ -1273,10 +1241,8 @@ export const compileMarkdownMappings = (
     const { decode, encode } = mapping;
 
     if (decode) {
-      addDecoder(compiled, (node, marks, options, previousSibling) =>
-        decode(
-          createDecodeContext(compiled, node, marks, options, previousSibling)
-        )
+      addDecoder(compiled, (node, marks, options) =>
+        decode(createDecodeContext(compiled, node, marks, options))
       );
     } else if (derived) {
       addDecoder(compiled, decodeDerivedTag(compiled));
@@ -1306,16 +1272,8 @@ export const compileMarkdownMappings = (
       addDecoder(
         compiled,
         decode
-          ? (node, marks, options, previousSibling) =>
-              decode(
-                createDecodeContext(
-                  compiled,
-                  node,
-                  marks,
-                  options,
-                  previousSibling
-                )
-              )
+          ? (node, marks, options) =>
+              decode(createDecodeContext(compiled, node, marks, options))
           : style
             ? (node) =>
                 readMarkdownStyleValue(node as MarkdownTagElement, style)

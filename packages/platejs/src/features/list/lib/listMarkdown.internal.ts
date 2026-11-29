@@ -53,14 +53,14 @@ type MdastListNode<TChild extends MdastListChild = MdastListChild> = {
 };
 
 export const decodeListMarkdown = <TChild extends MdastListChild>({
-  build,
+  decode,
   isInline,
   node,
   registry,
   report,
   schema: schemaView,
 }: {
-  build: (child: TChild) => Descendant[];
+  decode: (children: readonly TChild[]) => Descendant[];
   isInline: (child: Element) => boolean;
   node: MdastListNode<TChild>;
   registry: {
@@ -193,7 +193,7 @@ export const decodeListMarkdown = <TChild extends MdastListChild>({
       const opensWithList = first?.type === 'list';
       const nested = opensWithList ? listItem.children : rest;
       const [head = { children: [{ text: '' }], type }, ...continuation] =
-        first && !opensWithList ? toBlocks(build(first)) : [];
+        first && !opensWithList ? toBlocks(decode([first])) : [];
 
       items.push(
         toItem(head, indent, {
@@ -224,7 +224,7 @@ export const decodeListMarkdown = <TChild extends MdastListChild>({
           return;
         }
 
-        toBlocks(build(child)).forEach((block) => {
+        toBlocks(decode([child])).forEach((block) => {
           items.push(withAllowedProperties(block, { indent: indent + 1 }));
         });
       });

@@ -139,22 +139,15 @@ export const BaseBlockquotePlugin = definePlugin(PLUGINS.blockquote, {
 
       markdown: {
         node: 'blockquote',
-        decode: ({
-          decodeNodes,
-          marks,
-          registry,
-          isBlock,
-          isInline,
-          node,
-        }) => ({
+        decode: ({ decode, marks, registry, isBlock, isInline, node }) => ({
           children: groupInlineChildrenIntoParagraphs(
-            decodeNodes(node.children, marks),
+            node.children.length === 0 ? [] : decode(node.children, marks),
             { isBlock, isInline, registry }
           ),
           type,
         }),
-        encode: ({ encodeBlocks, isBlock, isInline, node, registry }) => ({
-          children: encodeBlocks(
+        encode: ({ encodeFlow, isBlock, isInline, node, registry }) => ({
+          children: encodeFlow(
             groupInlineChildrenIntoParagraphs(node.children, {
               isBlock,
               isInline,

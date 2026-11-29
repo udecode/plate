@@ -18,11 +18,7 @@ import {
 } from '../../core';
 import { hasNonWritableAt, subscribeSharedEditorViewState } from '../../facade';
 import { markInnerWrapNodeChildren } from '../../internal/plugin/plateRuntime';
-import {
-  type MarkdownEditor,
-  type MarkdownSerializeResult,
-  MarkdownPlugin,
-} from '../../markdown';
+import { type MarkdownSerializeResult, MarkdownPlugin } from '../../markdown';
 import { type Editor, definePlugin } from '../../react/core';
 import { AIChatPlugin } from './AIChatPlugin';
 
@@ -50,7 +46,7 @@ export type CopilotCompleteOptions = Omit<CallCompletionOptions, 'prompt'>;
 
 export type CopilotPluginState = {
   abortController: AbortController | null;
-  autoTriggerQuery: (options: { editor: MarkdownEditor<Editor> }) => boolean;
+  autoTriggerQuery: (options: { editor: Editor }) => boolean;
   completeOptions: CopilotCompleteOptions | null;
   completion: string | null;
   debounceDelay: number;
@@ -59,13 +55,13 @@ export type CopilotPluginState = {
     firstWord: string;
     remainingText: string;
   };
-  getPrompt: (options: { editor: MarkdownEditor<Editor> }) => string;
+  getPrompt: (options: { editor: Editor }) => string;
   isLoading: boolean;
   renderGhostText: (() => React.ReactNode) | null;
   shouldAbort: boolean;
   suggestionNodeKey: NodeKey | null;
   suggestionText: string | null;
-  triggerQuery: (options: { editor: MarkdownEditor<Editor> }) => boolean;
+  triggerQuery: (options: { editor: Editor }) => boolean;
 };
 
 type CopilotSuggestionState = {
@@ -153,7 +149,7 @@ const initialState: CopilotPluginState = {
 
     return block
       ? requireMarkdownData(
-          editor.api.markdown.serialize({
+          editor.plugin(MarkdownPlugin).api.serialize({
             document: { children: [block[0]] },
           })
         )
@@ -478,7 +474,7 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
       }
       return undefined;
     };
-    async function triggerImmediately(commandEditor: MarkdownEditor<Editor>) {
+    async function triggerImmediately(commandEditor: Editor) {
       const { completeOptions, getPrompt, isLoading, triggerQuery } =
         context.store.get();
       const aiChat = context.editor.plugin(AIChatPlugin);

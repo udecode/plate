@@ -1,8 +1,6 @@
 export { getMarkdownFrontmatter } from './internal/markdownFrontmatter';
 export {
   type MarkdownApi,
-  type MarkdownDefinition,
-  type MarkdownEditor,
   MarkdownPlugin,
   type MarkdownPluginState,
   parseMarkdown,

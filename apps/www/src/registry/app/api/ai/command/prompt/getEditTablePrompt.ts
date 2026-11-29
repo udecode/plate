@@ -1,8 +1,8 @@
 import dedent from 'dedent';
-import { ElementApi } from 'platejs';
+import { type Editor, ElementApi } from 'platejs';
 import type { AIChatRequestRefs } from 'platejs/ai';
 import { BaseLockPlugin } from 'platejs/lock';
-import type { MarkdownEditor } from 'platejs/markdown';
+import { MarkdownPlugin } from 'platejs/markdown';
 import { BaseTablePlugin, type TableCellElement } from 'platejs/table';
 
 import type { ChatMessage } from '@/registry/components/editor/use-chat';
@@ -23,7 +23,7 @@ const hasLockedDescendant = (node: unknown): boolean => {
 };
 
 export function buildEditTableMultiCellPrompt(
-  editor: MarkdownEditor,
+  editor: Editor,
   messages: ChatMessage[],
   refs: AIChatRequestRefs['tableCells']
 ): string {
@@ -79,7 +79,7 @@ export function buildEditTableMultiCellPrompt(
                 throw new Error('Table cells must contain block elements.');
               }
 
-              const result = editor.api.markdown.serialize({
+              const result = editor.plugin(MarkdownPlugin).api.serialize({
                 document: { children: [child] },
                 lossPolicy: 'allow',
               });
@@ -106,7 +106,7 @@ export function buildEditTableMultiCellPrompt(
         throw new Error('Table cells must contain block elements.');
       }
 
-      const result = editor.api.markdown.serialize({
+      const result = editor.plugin(MarkdownPlugin).api.serialize({
         document: { children: cell.children },
         lossPolicy: 'allow',
       });

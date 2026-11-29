@@ -531,7 +531,7 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
         },
         markdown: {
           node: 'footnoteDefinition',
-          decode: ({ decodeNodes, marks, isInline, node, registry }) => {
+          decode: ({ decode, marks, isInline, node, registry }) => {
             // `label` keeps the source spelling; `identifier` is normalized.
             const ref = node.label ?? node.identifier;
 
@@ -546,7 +546,9 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
               inline = [];
             };
 
-            for (const child of decodeNodes(node.children, marks)) {
+            for (const child of node.children.length === 0
+              ? []
+              : decode(node.children, marks)) {
               if (TextApi.isText(child) || isInline(child)) {
                 inline.push(child);
               } else {

@@ -1,6 +1,7 @@
 'use client';
 
 import { CopilotPlugin } from 'platejs/ai/react';
+import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor, useElement, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -66,7 +67,7 @@ export const CopilotKit = [
 
         if (!contextEntry) return '';
 
-        const result = editor.api.markdown.serialize({
+        const result = editor.plugin(MarkdownPlugin).api.serialize({
           document: { children: [contextEntry[0]] },
         });
 

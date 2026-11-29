@@ -10,7 +10,7 @@ import {
   TextApi,
 } from '../../core';
 import { BaseTableCellPlugin, BaseTablePlugin } from '../../features/table';
-import type { MarkdownEditor } from '../../markdown';
+import { MarkdownPlugin } from '../../markdown';
 import type {
   AIChatRequestNodeRef,
   AIChatRequestRefs,
@@ -102,12 +102,12 @@ const summarizeLockedBlock = (node: Element): string => {
 };
 
 const serializeUnlockedRun = (
-  editor: MarkdownEditor,
+  editor: Editor,
   nodes: readonly Element[]
 ): string => {
   if (nodes.length === 0) return '';
 
-  const result = editor.api.markdown.serialize({
+  const result = editor.plugin(MarkdownPlugin).api.serialize({
     document: { children: [...nodes] },
     lossPolicy: 'allow',
   });
@@ -127,7 +127,7 @@ const serializeUnlockedRun = (
  * and collecting read-only `<locked-clauses>` context lines.
  */
 export const serializeAIEditContext = (
-  editor: MarkdownEditor,
+  editor: Editor,
   options: Readonly<{
     lockedBlocks?: readonly AIChatRequestNodeRef[];
   }> = {}
@@ -240,7 +240,7 @@ const spliceSelectionInNode = (
 };
 
 const unescapeSelectionMarkers = (
-  editor: MarkdownEditor,
+  editor: Editor,
   text: string,
   includeSelectionMarkers: boolean
 ): string => {
@@ -261,7 +261,7 @@ const unescapeSelectionMarkers = (
 
   if (!block || !editor.read.schema.isVoid(block[0])) return output;
 
-  const result = editor.api.markdown.serialize({
+  const result = editor.plugin(MarkdownPlugin).api.serialize({
     document: { children: [block[0]] },
     lossPolicy: 'allow',
   });
@@ -289,7 +289,7 @@ const unescapeSelectionMarkers = (
  * stay readable by single-block edit and generate prompts.
  */
 export const serializeAISelectionMarkdown = (
-  editor: MarkdownEditor,
+  editor: Editor,
   options: Readonly<{ includeSelectionMarkers?: boolean }> = {}
 ): string => {
   const { includeSelectionMarkers = false } = options;
@@ -335,7 +335,7 @@ export const serializeAISelectionMarkdown = (
     }
   }
 
-  const result = editor.api.markdown.serialize({
+  const result = editor.plugin(MarkdownPlugin).api.serialize({
     document: { children: blocks },
     lossPolicy: 'allow',
   });

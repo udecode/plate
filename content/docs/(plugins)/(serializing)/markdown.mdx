@@ -564,9 +564,8 @@ markdown: {
 - Returning `undefined` from `decode` declines the node; the next mapping for
   the same source runs, in descending `priority` order. Mention decodes
   `mention:` links this way before Link.
-- `marks` contains the inherited persisted text marks. Pass it to `decode` or
-  `decodeNodes` when nested content must keep those marks.
-- `previousSibling` is the Markdown node before this one among its siblings.
+- `marks` contains the inherited persisted text marks. Pass it to `decode` when
+  nested content must keep those marks.
 - On a mark mapping, `wrap` returns a childless inline wrapper (`strong`,
   `emphasis`, `delete`, or `mdxJsxTextElement`) or `refuse(message)` when a
   mark needs custom output beyond `node`, `tag`, `value`, or `style`; Markdown

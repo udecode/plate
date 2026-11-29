@@ -6,7 +6,6 @@ import {
   ElementApi,
   NodeApi,
   PLUGINS,
-  type DefinitionOf,
   type Descendant,
   type Editor,
   type EditorApplicationSchema,
@@ -435,10 +434,4 @@ export const serializeMarkdown = (
           )
       )
   );
-};
-
-export type MarkdownDefinition = DefinitionOf<typeof MarkdownPlugin>;
-
-export type MarkdownEditor<E = Editor, V extends Value = Value> = E & {
-  readonly api: { markdown: MarkdownApi<V> };
 };

@@ -1,7 +1,7 @@
 import dedent from 'dedent';
-import { ElementApi, NodeApi, RangeApi } from 'platejs';
+import { type Editor, ElementApi, NodeApi, RangeApi } from 'platejs';
 import type { AIChatRequestContext, AIChatRequestRefs } from 'platejs/ai';
-import type { MarkdownEditor } from 'platejs/markdown';
+import { MarkdownPlugin } from 'platejs/markdown';
 
 import type { ChatMessage } from '@/registry/components/editor/use-chat';
 
@@ -61,7 +61,7 @@ export function getCommentBlocks({
 }
 
 export function getCommentPrompt(
-  editor: MarkdownEditor,
+  editor: Editor,
   {
     messages,
     refs,
@@ -86,7 +86,7 @@ export function getCommentPrompt(
         );
       }
 
-      const result = editor.api.markdown.serialize({
+      const result = editor.plugin(MarkdownPlugin).api.serialize({
         document: { children: [block] },
         lossPolicy: 'allow',
       });

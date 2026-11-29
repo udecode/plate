@@ -188,9 +188,6 @@
     "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
       "export type StructuralRuleEditor = Omit<RuntimeEditor, 'plugin'> & {"
     ],
-    "packages/platejs/src/markdown/lib/MarkdownPlugin.ts": [
-      "export type MarkdownEditor<E = Editor, V extends Value = Value> = E & {"
-    ],
     "packages/plitejs/src/interfaces/editor.ts": [
       "export interface BaseEditor<",
       "export type PluginCandidateEditor<"
@@ -239,9 +236,6 @@
     ],
     "packages/platejs/src/lib/editor/pluginRuntimeTypes.ts": [
       "export type BasePluginInput = PluginReference;"
-    ],
-    "packages/platejs/src/lib/plugin/MarkdownNodeMapping.ts": [
-      "export type MarkdownPluginRegistry = PluginFormatRegistry;"
     ],
     "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
       "export type AnyBasePluginDefinition = BasePluginDefinition;"

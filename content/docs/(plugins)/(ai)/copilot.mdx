@@ -184,6 +184,9 @@ Rules:
 The user prompt (via `getPrompt`) determines what context is sent to the AI. You can customize it to include more context or format it differently:
 
 ```tsx
+import { CopilotPlugin } from 'platejs/ai/react';
+import { MarkdownPlugin } from 'platejs/markdown';
+
 CopilotPlugin.configure({
   initialState: {
     getPrompt: ({ editor }) => {
@@ -191,7 +194,7 @@ CopilotPlugin.configure({
 
       if (!contextEntry) return '';
 
-      const result = editor.api.markdown.serialize({
+      const result = editor.plugin(MarkdownPlugin).api.serialize({
         document: { children: [contextEntry[0]] },
         projection: 'proposed',
       });

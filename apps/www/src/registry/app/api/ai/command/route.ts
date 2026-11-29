@@ -11,14 +11,13 @@ import {
 } from 'ai';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
-import { createEditor, nanoid } from 'platejs';
+import { type Editor, createEditor, nanoid } from 'platejs';
 import {
   type AIChatRequestContext,
   type AIChatRequestRefs,
   hasEditableAISelection,
   resolveAIChatRequestContext,
 } from 'platejs/ai';
-import type { MarkdownEditor } from 'platejs/markdown';
 import { z } from 'zod';
 
 import { BaseFieldKit } from '@/registry/components/editor/field-static';
@@ -206,7 +205,7 @@ export async function POST(req: NextRequest) {
 }
 
 const getCommentTool = (
-  editor: MarkdownEditor,
+  editor: Editor,
   {
     messagesRaw,
     model,
@@ -286,7 +285,7 @@ const getCommentTool = (
   });
 
 const getTableTool = (
-  editor: MarkdownEditor,
+  editor: Editor,
   {
     messagesRaw,
     model,

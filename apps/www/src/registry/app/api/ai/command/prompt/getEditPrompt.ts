@@ -1,10 +1,10 @@
 import dedent from 'dedent';
+import type { Editor } from 'platejs';
 import {
   type AIChatRequestRefs,
   LOCKED_BLOCK_PLACEHOLDER_TAG,
   serializeAIEditContext,
 } from 'platejs/ai';
-import type { MarkdownEditor } from 'platejs/markdown';
 
 import type { ChatMessage } from '@/registry/components/editor/use-chat';
 
@@ -21,7 +21,7 @@ import { commonEditRules } from './common';
 import { buildEditTableMultiCellPrompt } from './getEditTablePrompt';
 
 function buildEditMultiBlockPrompt(
-  editor: MarkdownEditor,
+  editor: Editor,
   messages: ChatMessage[],
   lockedBlockRefs?: AIChatRequestRefs['lockedBlocks']
 ) {
@@ -103,10 +103,7 @@ function buildEditMultiBlockPrompt(
   });
 }
 
-function buildEditSelectionPrompt(
-  editor: MarkdownEditor,
-  messages: ChatMessage[]
-) {
+function buildEditSelectionPrompt(editor: Editor, messages: ChatMessage[]) {
   const selectingMarkdown = getMarkdownWithSelection(editor, {
     includeSelectionMarkers: true,
   });
@@ -239,7 +236,7 @@ function buildEditSelectionPrompt(
 }
 
 export function getEditPrompt(
-  editor: MarkdownEditor,
+  editor: Editor,
   {
     isSelecting,
     lockedBlockRefs,

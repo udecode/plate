@@ -7,7 +7,7 @@ import { type Processor, type Plugin as UnifiedPlugin, unified } from 'unified';
 import type {
   Editor,
   EditorCoreStateView,
-  MarkdownPluginRegistry,
+  PluginFormatRegistry,
   RootKey,
 } from '../../../core';
 import {
@@ -73,20 +73,20 @@ type MarkdownRuntimeOptions = Readonly<{
 export type MarkdownRuntime = Readonly<{
   formats: CompiledMarkdownMappings;
   options: MarkdownRuntimeOptions;
-  registry: MarkdownPluginRegistry;
+  registry: PluginFormatRegistry;
   state: MarkdownRuntimeEditorState;
 }>;
 
 type MarkdownOperationRuntimeContext = Readonly<{
   pluginState: MarkdownRuntimeState;
-  registry: MarkdownPluginRegistry;
+  registry: PluginFormatRegistry;
   state: MarkdownRuntimeEditorState;
 }>;
 
 const createMarkdownRuntimeFromParts = (
   formats: CompiledMarkdownMappings,
   options: MarkdownRuntimeState,
-  registry: MarkdownPluginRegistry,
+  registry: PluginFormatRegistry,
   state: MarkdownRuntimeEditorState
 ): MarkdownRuntime =>
   Object.freeze({

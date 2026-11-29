@@ -41,7 +41,6 @@ import type {
   MarkdownOmittedPropertyInput,
   PluginFormatContext,
   PluginFormatModelView,
-  PluginFormatRegistry,
 } from './PluginFormatContext';
 import type {
   PluginFormatHasElement,
@@ -53,7 +52,7 @@ import type {
 } from './pluginNodeTypes';
 
 /** Standard MDAST node kinds a mapping can select with `node`. */
-export type MarkdownNodeKinds = {
+type MarkdownNodeKinds = {
   blockquote: Blockquote;
   break: Break;
   code: Code;
@@ -105,8 +104,6 @@ export type MarkdownMarks = Readonly<
   Record<string, EditorJsonValue | undefined>
 >;
 
-export type MarkdownPluginRegistry = PluginFormatRegistry;
-
 /** A childless inline wrapper. Markdown supplies the encoded text children. */
 export type MarkdownMarkWrapper =
   | Readonly<{ type: 'delete' }>
@@ -130,17 +127,9 @@ export type MarkdownDecodeContext<
   D extends AnyBasePluginDefinition = AnyBasePluginDefinition,
 > = MarkdownContext<D> &
   Readonly<{
-    build: (
-      node: RootContent | UnistNode,
-      marks?: MarkdownMarks
-    ) => Descendant[];
     /** One paragraph's inline content, or `null` when it is not one paragraph. */
     caption: (children: readonly Descendant[]) => readonly Descendant[] | null;
     decode: (
-      nodes: readonly RootContent[],
-      marks?: MarkdownMarks
-    ) => Descendant[];
-    decodeNodes: (
       nodes: readonly RootContent[],
       marks?: MarkdownMarks
     ) => Descendant[];
@@ -158,8 +147,6 @@ export type MarkdownDecodeContext<
     ) => Descendant[];
     marks: MarkdownMarks;
     node: TNode;
-    /** The node before this one among its Markdown siblings. */
-    previousSibling: RootContent | null;
     /**
      * Attributes of `tag` (default: this node). `properties` holds the
      * non-metadata properties decoded from them: this plugin's under their
@@ -171,7 +158,6 @@ export type MarkdownDecodeContext<
     report: (
       diagnostic: MarkdownMappingDiagnosticInput | MarkdownOmittedPropertyInput
     ) => void;
-    serializeUnknown: (node: MdxJsxFlowElement) => string;
   }>;
 
 export type MarkdownEncodeContext<
@@ -189,7 +175,6 @@ export type MarkdownEncodeContext<
       slot: ElementContentRootSlot<Extract<TNode, Element>>
     ) => readonly Descendant[];
     encode: (nodes: readonly Descendant[]) => RootContent[];
-    encodeBlocks: (nodes: readonly Descendant[]) => BlockContent[];
     encodeFlow: (
       nodes: readonly Descendant[]
     ) => Array<BlockContent | DefinitionContent>;
@@ -213,8 +198,6 @@ export type MarkdownEncodeContext<
      * back as blocks only through `decodeLine`.
      */
     encodeLine: (nodes: readonly Descendant[]) => PhrasingContent[];
-    isFlow: (node: RootContent) => node is BlockContent | DefinitionContent;
-    isPhrasing: (node: RootContent) => node is PhrasingContent;
     /**
      * Encode property values as tag attributes for this node's type, under
      * the mapping's `attributes` names. A property counts as represented when
@@ -240,7 +223,6 @@ export type MarkdownEncodeContext<
      * when the encoder returns output.
      */
     preserve: (...keys: ReadonlyArray<PluginFormatOwnedPropertyKey<D>>) => void;
-    preserveEmptyParagraphs?: boolean;
     readPlainInline: (children: readonly Descendant[]) => string | null;
     refuse: (message: string) => MarkdownRefusal;
     resourceLink: boolean;

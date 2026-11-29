@@ -181,28 +181,31 @@ CopilotPlugin.extend(({ api }) => ({
 用户提示词（通过 `getPrompt`）决定发送给 AI 的上下文内容。您可以自定义它以包含更多上下文或以不同方式格式化：
 
 ```tsx
-CopilotPlugin.extend(({ api }) => ({
+import { CopilotPlugin } from 'platejs/ai/react';
+import { MarkdownPlugin } from 'platejs/markdown';
+
+CopilotPlugin.configure({
   initialState: {
     getPrompt: ({ editor }) => {
-        const contextEntry = editor.api.block({ highest: true });
+      const contextEntry = editor.read.nodes.block({ mode: 'highest' });
 
-        if (!contextEntry) return '';
+      if (!contextEntry) return '';
 
-        const result = editor.api.markdown.serialize({
-          document: { children: [contextEntry[0] as Element] },
-          projection: 'proposed',
-        });
+      const result = editor.plugin(MarkdownPlugin).api.serialize({
+        document: { children: [contextEntry[0]] },
+        projection: 'proposed',
+      });
 
-        if (!result.ok) return '';
+      if (!result.ok) return '';
 
-        return `继续文本直到下一个标点符号：
+      return `继续文本直到下一个标点符号：
 """
 ${result.data}
 """`;
-      },
+    },
     // ... 其他选项
   },
-})),
+});
 ```
 
 </Steps>

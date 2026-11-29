@@ -1,5 +1,5 @@
 import dedent from 'dedent';
-import type { MarkdownEditor } from 'platejs/markdown';
+import type { Editor } from 'platejs';
 
 import type { ChatMessage } from '@/registry/components/editor/use-chat';
 
@@ -56,10 +56,7 @@ function buildGenerateFreeformPrompt(messages: ChatMessage[]) {
   });
 }
 
-function buildGenerateContextPrompt(
-  editor: MarkdownEditor,
-  messages: ChatMessage[]
-) {
+function buildGenerateContextPrompt(editor: Editor, messages: ChatMessage[]) {
   const selectingMarkdown = getMarkdownWithSelection(editor, {
     includeSelectionMarkers: !isMultiBlocks(editor),
   });
@@ -144,7 +141,7 @@ function buildGenerateContextPrompt(
 }
 
 export function getGeneratePrompt(
-  editor: MarkdownEditor,
+  editor: Editor,
   { isSelecting, messages }: { isSelecting: boolean; messages: ChatMessage[] }
 ) {
   // Freeform generation: open-ended creation without context

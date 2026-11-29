@@ -6,7 +6,7 @@ import type { Node as UnistNode } from 'unist';
 import type {
   ContentSlice,
   MarkdownMarks,
-  MarkdownPluginRegistry,
+  PluginFormatRegistry,
   Descendant,
   EditorApplicationSchema,
   EditorCoreStateView,
@@ -425,7 +425,7 @@ export type MarkdownConversionContext = Readonly<{
   isInline: (node: Descendant) => boolean;
   /** Identity of one conversion; derived contexts keep it, so per-operation caches hold. */
   operation: object;
-  registry: MarkdownPluginRegistry;
+  registry: PluginFormatRegistry;
 }>;
 
 /** Prepared Markdown deserialization context supplied to conversion rules. */
