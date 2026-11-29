@@ -101,11 +101,7 @@ export {
 } from './core/public-state';
 export { defineStateField } from './core/state-field';
 export { screenReaderAnnouncementEffect } from './core/screen-reader-announcement';
-export {
-  decodeEditorEffect,
-  encodeEditorEffect,
-  valueCodecs,
-} from './core/value-codec';
+export { valueCodecs } from './core/value-codec';
 export {
   defineEffect,
   defineUpdateAnnotation,

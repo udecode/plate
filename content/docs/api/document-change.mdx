@@ -242,13 +242,13 @@ root-scoped editor views inherit their root automatically.
 
 ## Adapter boundary
 
-Adapters serialize `commit.changes.toJSON()`. Shared effects use keyed,
-versioned codecs on installed descriptors. `encodeEditorEffect` and
-`decodeEditorEffect` from `platejs` handle their encoded values; the adapter owns
-descriptor lookup and handling unknown keys or codec versions.
+Adapters serialize `commit.changes.toJSON()`. Collaborative shared state fields
+travel inside `commit.changes` as `set_register` steps targeting
+`records['shared-state']`, so one `DocumentChange` carries both document edits
+and shared field updates atomically.
 
-Import the document change and its shared effects in one update so roots and
-state change atomically. Subscribers, history, and rendering observe the same
+Import the document change in one update so roots, records, and shared state
+change atomically. Subscribers, history, and rendering observe the same
 final commit. Tags can identify an import and prevent echoing it back to peers;
 they do not replace the document change as the replay contract.
 

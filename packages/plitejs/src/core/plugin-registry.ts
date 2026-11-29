@@ -1028,7 +1028,9 @@ const DEFINED_STATE_FIELD_EFFECTS = new WeakSet<EditorEffectType>();
 
 export const markDefinedStateField = (field: EditorStateField<any>) => {
   DEFINED_STATE_FIELDS.add(field);
-  DEFINED_STATE_FIELD_EFFECTS.add(field.effect);
+  if (field.effect) {
+    DEFINED_STATE_FIELD_EFFECTS.add(field.effect);
+  }
 };
 
 export const isDefinedStateField = (

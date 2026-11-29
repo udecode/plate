@@ -389,19 +389,11 @@ editor.update((tx) => {
 });
 ```
 
-State-field writes emit the field's typed effect. The commit lists the changed
-field key in `commit.dirtyStateKeys` and carries the effect in `commit.effects`.
-History inverts effects whose field policy is `"add"`; collaboration adapters
-export effects whose field policy is `"shared"`.
-
-```javascript
-editor.update((tx) => {
-  tx.effects.emit(documentTitle.effect, {
-    previousValue: tx.getField(documentTitle),
-    value: remoteTitle,
-  });
-});
-```
+Local state-field writes emit the field's typed effect (`field.effect`) in
+`commit.effects`, and shared state-field writes (`collab: "shared"`) record a
+`set_register` step in `commit.changes`. In both cases, the commit lists the
+changed field key in `commit.dirtyStateKeys`, and history records fields whose
+policy is `"push"`.
 
 See [Document Meta](../../concepts/14-document-state) for persistence
 patterns and comments ownership.

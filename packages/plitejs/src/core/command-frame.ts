@@ -1710,9 +1710,6 @@ export const runInEditorCommandFrame = (
               ? {
                   ...entry,
                   baselineValue: outerEntry.baselineValue,
-                  ...(outerEntry.forceRegisterWrite || entry.forceRegisterWrite
-                    ? { forceRegisterWrite: true }
-                    : {}),
                 }
               : entry
           );

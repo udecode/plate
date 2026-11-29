@@ -154,8 +154,6 @@ const DocumentStatePanel = () => {
   };
 
   const receiveRemoteTitle = () => {
-    const previousValue = editor.read.getField(documentTitle);
-
     editor.update(
       {
         history: 'skip',
@@ -166,10 +164,7 @@ const DocumentStatePanel = () => {
         ],
       },
       (tx) => {
-        tx.effects.emit(documentTitle.effect, {
-          previousValue,
-          value: 'Remote Q2 Brief',
-        });
+        tx.setField(documentTitle, 'Remote Q2 Brief');
       }
     );
   };

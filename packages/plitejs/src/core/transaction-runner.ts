@@ -346,8 +346,7 @@ import {
   reconcileStagedSharedFields,
   setStateValueByKey,
   stageSharedFieldWrite,
-  stripStagedFieldEffects,
-  syncDirtySharedStateKeysAndEffects,
+  syncDirtySharedStateKeys,
 } from './state-field-runtime';
 import {
   getStateFieldIdentityMap,
@@ -4416,28 +4415,12 @@ export const applyTransactionSpecDocumentChangeStep = (
   }
 
   snapshot.activeChange = { change: snapshot.builder.change };
-  if (!options.reconcilingSharedFields) {
-    const registerSteps = getV4RegisterSteps(step.change);
-
-    if (registerSteps.length > 0) {
-      const touchedKeys = new Set(registerSteps.map((regStep) => regStep.id));
-      let installedFields: ReadonlyMap<string, EditorStateField> | undefined;
-
-      for (const key of touchedKeys) {
-        const staged = snapshot.stagedSharedFields.get(key);
-
-        if (staged) {
-          snapshot.stagedSharedFields.delete(key);
-          if (staged.effect) stripStagedFieldEffects(snapshot, staged.effect);
-        } else {
-          installedFields ??= getStateFieldMap(editor);
-          const field = installedFields.get(key);
-
-          if (field?.collab === 'shared') {
-            stripStagedFieldEffects(snapshot, field.effect);
-          }
-        }
-      }
+  if (
+    !options.reconcilingSharedFields &&
+    snapshot.stagedSharedFields.size > 0
+  ) {
+    for (const regStep of getV4RegisterSteps(step.change)) {
+      snapshot.stagedSharedFields.delete(regStep.id);
     }
   }
   notifyAnchorChanges(editor, step.change, step.indexedAfter, {
@@ -5224,18 +5207,11 @@ export const runEditorTransaction = <R>(
         reconcileStagedSharedFields(editor, snapshot, {
           notifyTransactionListeners: false,
         });
-        const syncSharedFields = () =>
-          syncDirtySharedStateKeysAndEffects(
-            editor,
-            snapshot,
-            snapshot.records,
-            getValueRecords(snapshot.builder.value)
-          );
-        if (pluginPublication) {
-          pluginPublication.withCandidateRegistry(syncSharedFields);
-        } else {
-          syncSharedFields();
-        }
+        syncDirtySharedStateKeys(
+          snapshot,
+          snapshot.records,
+          getValueRecords(snapshot.builder.value)
+        );
       } finally {
         if (keepBeforeCommit) store.draft.inDocumentReplacement = false;
       }
@@ -6335,8 +6311,6 @@ export const replaceTransformedSnapshot = (
       if (activeSnapshot) {
         for (const field of installedFields.values()) {
           if (field.collab !== 'shared') continue;
-
-          stripStagedFieldEffects(activeSnapshot, field.effect);
 
           const beforeEntry = readRecord(currentRawSharedVer, field.key);
           const inputEntry = readRecord(inputSharedVer, field.key);

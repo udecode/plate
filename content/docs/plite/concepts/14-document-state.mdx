@@ -238,11 +238,6 @@ Within one transaction, if `compare` treats the final value as equal to the
 baseline value, Plite emits no register step and keeps the baseline bytes. When
 a remote peer's write arrives, Plite adopts the room's canonical register bytes.
 
-For legacy `plitejs/yjs` adapters, state-field writes also emit the field's
-typed transition effect (`documentTitle.effect`). With `plitejs/yjs`, two peers
-setting the same shared field concurrently can still diverge on their local
-copies until they converge on a later write.
-
 ## Comments
 
 Comment bodies, permissions, resolved state, and audit events belong to the app

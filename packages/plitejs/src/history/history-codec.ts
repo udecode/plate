@@ -5,6 +5,7 @@ import {
   type EditorEffectType,
   type EditorSchemaIdentity,
   SelectionApi,
+  type SerializedEditorEffect,
   type SnapshotInput,
   type Value,
 } from '..';
@@ -97,7 +98,7 @@ import {
 
 export type HistoryBatchJSON = Readonly<{
   change: ReturnType<DocumentChange['toJSON']>;
-  effects: ReadonlyArray<ReturnType<typeof encodeEditorEffect>>;
+  effects: readonly SerializedEditorEffect[];
   selectionAfter: ReturnType<typeof encodeEditorSelection>;
   selectionAfterRoot?: string;
   selectionBefore: ReturnType<typeof encodeEditorSelection>;

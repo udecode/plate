@@ -222,11 +222,6 @@ Within one transaction, if `compare` treats the final value as equal to the
 baseline value, Plate emits no register step and keeps the baseline bytes. When
 a remote peer's write arrives, Plate adopts the room's canonical register bytes.
 
-For legacy `platejs/yjs` adapters, state-field writes also emit the field's
-typed transition effect (`documentTitle.effect`). With `platejs/yjs`, two peers
-setting the same shared field concurrently can still diverge on their local
-copies until they converge on a later write.
-
 ## Comments
 
 Comment bodies, permissions, resolved state, and audit events belong to the app

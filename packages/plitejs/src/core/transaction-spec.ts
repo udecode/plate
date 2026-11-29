@@ -2,8 +2,6 @@ import type {
   AnyEditor as Editor,
   EditorCommitHandler,
   EditorDocumentValue,
-  EditorEffect,
-  EditorEffectType,
   EditorSnapshot,
   EditorStateField,
   EditorTransactionSpecBuilder,
@@ -11,7 +9,6 @@ import type {
   NodeKey,
   Selection,
   SnapshotIndex,
-  StateFieldTransition,
   TransactionSpec,
   Value,
 } from '../interfaces/editor';
@@ -105,7 +102,6 @@ import {
   reconcileStagedSharedFields,
   setStateValueByKey,
   stageSharedFieldWrite,
-  stripStagedFieldEffects,
 } from './state-field-runtime';
 import {
   getStateFieldIdentityMap,
@@ -113,7 +109,7 @@ import {
   resolveStateFieldInitial,
 } from './state-fields';
 import { getTransactionSpecHost } from './state-hosts';
-import { createEditorEffect, mapEffect } from './transaction-values';
+import { mapEffect } from './transaction-values';
 import {
   projectedRootDirectory,
   transactionRootDirectory,
@@ -349,6 +345,10 @@ const TRANSACTION_SPEC_LANDINGS = new WeakMap<
 const APPLIED_SPEC_LANDINGS = new WeakMap<TransactionSpec, DraftTrack>();
 
 const TRANSACTION_SPEC_CARETS = new WeakMap<TransactionSpec, CarriedCarets>();
+const TRANSACTION_SPEC_STAGED_SHARED_KEYS = new WeakMap<
+  TransactionSpec,
+  ReadonlySet<string>
+>();
 
 /** @internal */
 export const getAppliedSpecLanding = (spec: TransactionSpec) =>
@@ -896,6 +896,10 @@ const finalizeTransactionSpecContext = (
   context: TransactionSpecContext
 ): TransactionSpec => {
   const { snapshot } = context;
+  const stagedSharedKeys =
+    snapshot.stagedSharedFields.size > 0 && !snapshot.tags.has('collaboration')
+      ? new Set(snapshot.stagedSharedFields.keys())
+      : undefined;
 
   reconcileStagedSharedFields(editor, snapshot, {
     notifyTransactionListeners: false,
@@ -999,6 +1003,9 @@ const finalizeTransactionSpecContext = (
       spec,
       Object.freeze([...snapshot.afterCommitHandlers])
     );
+  }
+  if (stagedSharedKeys) {
+    TRANSACTION_SPEC_STAGED_SHARED_KEYS.set(spec, stagedSharedKeys);
   }
   PREPARED_TRANSACTION_SPECS.set(
     spec,
@@ -1151,18 +1158,18 @@ const applyTransactionSpecContents = <V extends Value>(
   const installedFields =
     specRegisterKeys.size > 0 ? getStateFieldMap(editor) : undefined;
   const preSpecSnapshot = getTransactionSnapshot(editor);
-  const strippedSharedEffectBaselines = new Map<EditorEffectType, unknown>();
+  const specStagedSharedKeys = TRANSACTION_SPEC_STAGED_SHARED_KEYS.get(spec);
   const absorbedSpecRegisterSteps = new Map<string, V4RegisterStep>();
 
-  if (preSpecSnapshot && installedFields) {
-    const firstEffectByType = new Map<EditorEffectType, EditorEffect>();
+  if (
+    preSpecSnapshot &&
+    installedFields &&
+    specStagedSharedKeys &&
+    !preSpecSnapshot.tags.has('collaboration') &&
+    !spec.tags.includes('collaboration')
+  ) {
     const casRegisterKeys = new Set<string>();
 
-    for (const effect of preSpecSnapshot.effects) {
-      if (!firstEffectByType.has(effect.type)) {
-        firstEffectByType.set(effect.type, effect);
-      }
-    }
     for (const step of specRegisterSteps) {
       if (step.expectedWriteId !== undefined) {
         casRegisterKeys.add(step.id);
@@ -1170,17 +1177,11 @@ const applyTransactionSpecContents = <V extends Value>(
     }
 
     for (const step of specRegisterSteps) {
+      if (!specStagedSharedKeys.has(step.id)) continue;
+
       const field = installedFields.get(step.id);
 
       if (field?.collab !== 'shared') continue;
-      const existingEffect = firstEffectByType.get(field.effect);
-
-      if (existingEffect) {
-        strippedSharedEffectBaselines.set(
-          field.effect,
-          (existingEffect.value as StateFieldTransition<unknown>).previousValue
-        );
-      }
       if (!casRegisterKeys.has(step.id)) {
         absorbedSpecRegisterSteps.set(step.id, step);
       }
@@ -1230,7 +1231,6 @@ const applyTransactionSpecContents = <V extends Value>(
         const field = installedFields.get(key);
 
         if (field?.collab !== 'shared') continue;
-        stripStagedFieldEffects(preSpecSnapshot, field.effect);
 
         if (step.after === null) {
           const hasRaw = readRecord(rawSharedVer, key) !== undefined;
@@ -1315,44 +1315,7 @@ const applyTransactionSpecContents = <V extends Value>(
   }
 
   for (const effect of spec.effects) {
-    let appliedBySpecRegister = false;
-
-    if (snapshot && installedFields) {
-      for (const key of specRegisterKeys) {
-        const field = installedFields.get(key);
-
-        if (
-          field?.collab === 'shared' &&
-          Object.is(effect.type, field.effect)
-        ) {
-          if (strippedSharedEffectBaselines.has(field.effect)) {
-            const baseline = strippedSharedEffectBaselines.get(field.effect);
-            const nextValue = (effect.value as StateFieldTransition<unknown>)
-              .value;
-
-            if (!field.compare(baseline, nextValue)) {
-              snapshot.effects.push(
-                createEditorEffect(field.effect, {
-                  previousValue: cloneFrozen(baseline),
-                  value: cloneFrozen(nextValue),
-                })
-              );
-            }
-          } else {
-            snapshot.effects.push(
-              createEditorEffect(effect.type, effect.value)
-            );
-          }
-          markTransactionChanged(editor);
-          appliedBySpecRegister = true;
-          break;
-        }
-      }
-    }
-
-    if (!appliedBySpecRegister) {
-      emitAnyEditorEffect(editor, effect.type, effect.value);
-    }
+    emitAnyEditorEffect(editor, effect.type, effect.value);
   }
 
   const afterCommitHandlers = TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.get(spec);

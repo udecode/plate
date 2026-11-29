@@ -714,17 +714,12 @@ export type StateFieldTransition<TValue> = Readonly<{
 export type EditorStateField<
   TValue = unknown,
   TEncoded extends EditorJsonValue = EditorJsonValue,
+  TCollab extends StateFieldCollabPolicy = StateFieldCollabPolicy,
 > = PluginReference &
   PluginDefinitionInput &
   Readonly<{
-    collab?: StateFieldCollabPolicy;
     compare: (left: TValue, right: TValue) => boolean;
     deserialize: (value: unknown) => TValue;
-    effect: EditorEffectType<
-      StateFieldTransition<TValue>,
-      EditorJsonValue,
-      StateFieldHistoryPolicy
-    >;
     history?: StateFieldHistoryPolicy;
     initial?: StateFieldInitial<TValue>;
     key: string;
@@ -732,11 +727,28 @@ export type EditorStateField<
     persist?:
       | EditorValuePersistence<Exclude<TValue, undefined>, TEncoded>
       | EditorValuePersistence<TValue, TEncoded>;
-    reduce?: (value: TValue, effect: EditorEffect) => TValue;
     serialize: (
       value: Exclude<TValue, undefined>
     ) => SerializedEditorValue<TEncoded>;
-  }>;
+  }> &
+  (TCollab extends 'shared'
+    ? Readonly<{
+        collab: 'shared';
+        effect?: never;
+        persist:
+          | EditorValuePersistence<Exclude<TValue, undefined>, TEncoded>
+          | EditorValuePersistence<TValue, TEncoded>;
+        reduce?: never;
+      }>
+    : Readonly<{
+        collab?: 'local';
+        effect: EditorEffectType<
+          StateFieldTransition<TValue>,
+          EditorJsonValue,
+          StateFieldHistoryPolicy
+        >;
+        reduce?: (value: TValue, effect: EditorEffect) => TValue;
+      }>);
 
 type EditorEffectHistoryReplay<TValue> = (
   editor: Editor,

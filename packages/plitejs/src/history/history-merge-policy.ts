@@ -1,4 +1,5 @@
 import {
+  type DocumentChange,
   type EditorCommit,
   RangeApi,
   type RootKey,
@@ -9,6 +10,7 @@ import {
   documentChangePropertyOnlyWrites,
   getInternalDocumentChangeRanges,
   getInternalDocumentChangeRootKeys,
+  isInternalRecordsOnlyChange,
   mapInternalDocumentChangePosition,
 } from '../core/change/document-change';
 import {
@@ -235,6 +237,38 @@ export const groupRoots = (group: HistoryBatchGroup): readonly RootKey[] =>
     : group.kind === 'text'
       ? [group.root]
       : group.roots;
+
+export const retainMappedCompositionGroup = (
+  group: HistoryBatchGroup | null
+): HistoryBatchGroup | null => {
+  if (group?.native?.composition === undefined) return null;
+
+  const shared = {
+    ...(group.closed ? { closed: group.closed } : {}),
+    native: group.native,
+    ...(group.scope ? { scope: group.scope } : {}),
+  };
+
+  return group.kind === 'effects'
+    ? Object.freeze({ ...shared, kind: 'effects' })
+    : Object.freeze({ ...shared, kind: 'document', roots: groupRoots(group) });
+};
+
+export const isMappingUnjoinable = (
+  group: HistoryBatchGroup | null,
+  mapping: Readonly<{
+    change: DocumentChange;
+    crossing?: unknown;
+    supersededEffectKeys?: unknown;
+  }>
+): boolean =>
+  Boolean(
+    group &&
+    !retainMappedCompositionGroup(group) &&
+    !mapping.crossing &&
+    !mapping.supersededEffectKeys &&
+    !isInternalRecordsOnlyChange(mapping.change)
+  );
 
 const sameGroupRoots = (left: HistoryBatchGroup, right: HistoryBatchGroup) =>
   sameStrings(groupRoots(left), groupRoots(right));

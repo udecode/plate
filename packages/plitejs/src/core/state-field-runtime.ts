@@ -1,7 +1,6 @@
 import type {
   AnyEditor as Editor,
   EditorDocumentValue,
-  EditorEffect,
   EditorEffectType,
   EditorStateField,
   StateFieldTransition,
@@ -166,24 +165,6 @@ const stripDocumentStateKey = (editor: Editor, key: string): boolean => {
   return true;
 };
 
-export const stripStagedFieldEffects = (
-  snapshot: TransactionSnapshot,
-  effectType: EditorEffectType
-): EditorEffect | undefined => {
-  let firstStripped: EditorEffect | undefined;
-
-  for (let i = snapshot.effects.length - 1; i >= 0; i -= 1) {
-    const effect = snapshot.effects[i];
-
-    if (effect?.type === effectType) {
-      firstStripped = effect;
-      snapshot.effects.splice(i, 1);
-    }
-  }
-
-  return firstStripped;
-};
-
 const readVisibleSharedFieldValue = <TValue>(
   editor: Editor,
   field: EditorStateField<TValue>
@@ -215,7 +196,6 @@ export const stageSharedFieldWrite = <TValue>(
   storedValue: TValue,
   options?: Readonly<{
     clearRegister?: boolean;
-    forceRegisterWrite?: boolean;
     replaceFromAbsent?: boolean;
     sourceWriteId?: string;
   }>
@@ -229,10 +209,6 @@ export const stageSharedFieldWrite = <TValue>(
     baselineValue,
     ...(options?.clearRegister ? { clearRegister: true } : {}),
     compare: (left, right) => field.compare(left as TValue, right as TValue),
-    effect: field.effect,
-    ...(options?.forceRegisterWrite || existing?.forceRegisterWrite
-      ? { forceRegisterWrite: true }
-      : {}),
     key: field.key,
     ...(options?.replaceFromAbsent ? { replaceFromAbsent: true } : {}),
     serialize: (value) => field.serialize(value as Exclude<TValue, undefined>),
@@ -261,10 +237,8 @@ export const reconcileStagedSharedFields = (
       if (
         entry.rawEncoded === undefined &&
         !entry.clearRegister &&
-        !entry.forceRegisterWrite &&
         entry.compare(entry.baselineValue, entry.value)
       ) {
-        if (entry.effect) stripStagedFieldEffects(snapshot, entry.effect);
         snapshot.dirtyStateKeys.delete(entry.key);
         continue;
       }
@@ -308,8 +282,7 @@ export const reconcileStagedSharedFields = (
   }
 };
 
-export const syncDirtySharedStateKeysAndEffects = (
-  editor: Editor,
+export const syncDirtySharedStateKeys = (
   snapshot: TransactionSnapshot,
   beforeRecords: RecordStore,
   afterRecords: RecordStore
@@ -319,7 +292,6 @@ export const syncDirtySharedStateKeysAndEffects = (
 
   if (beforeVer === afterVer) return;
 
-  const fields = getStateFieldMap(editor);
   const keys = new Set([...recordSetIds(beforeVer), ...recordSetIds(afterVer)]);
 
   for (const key of keys) {
@@ -333,29 +305,6 @@ export const syncDirtySharedStateKeysAndEffects = (
     }
 
     snapshot.dirtyStateKeys.add(key);
-
-    const field = fields.get(key);
-
-    if (
-      field?.collab === 'shared' &&
-      !snapshot.tags.has('collaboration') &&
-      !snapshot.effects.some((effect) => effect.type === field.effect)
-    ) {
-      const previousValue = readSharedFieldFromRecords(
-        field,
-        beforeRecords
-      ).value;
-      const nextValue = readSharedFieldFromRecords(field, afterRecords).value;
-
-      if (!field.compare(previousValue, nextValue)) {
-        snapshot.effects.push(
-          createEditorEffect(field.effect, {
-            previousValue: isolateReadValue(previousValue),
-            value: isolateReadValue(nextValue),
-          })
-        );
-      }
-    }
   }
 };
 
@@ -530,19 +479,25 @@ export const setStateFieldValue = <TValue>(
 
   const storedValue = cloneFrozen(nextValue);
 
-  if (options?.emitEffect !== false) {
+  if (field.collab === 'shared') {
+    const snapshot = getTransactionSnapshot(editor);
+
+    if (!snapshot) {
+      throw new Error('State fields can only be updated during editor.update');
+    }
+
+    stageSharedFieldWrite(editor, snapshot, field, storedValue);
+    return;
+  }
+
+  if (options?.emitEffect !== false && field.effect) {
     const snapshot = getTransactionSnapshot(editor);
     const previousEffect = snapshot?.effects.at(-1);
 
-    emitEditorEffectInternal(
-      editor,
-      field.effect,
-      {
-        previousValue,
-        value: storedValue,
-      },
-      { fromSetField: true }
-    );
+    emitEditorEffectInternal(editor, field.effect, {
+      previousValue,
+      value: storedValue,
+    });
 
     if (snapshot && previousEffect?.type === field.effect) {
       const baseline = (previousEffect.value as StateFieldTransition<TValue>)
@@ -564,35 +519,23 @@ export const setStateFieldValue = <TValue>(
             ])
       );
 
-      if (field.collab !== 'shared') {
-        const currentState = getDocumentState(editor);
-        const currentHasValue = currentState
-          ? Object.hasOwn(currentState, field.key)
-          : false;
-        const baselineHasValue = snapshot.documentState
-          ? Object.hasOwn(snapshot.documentState, field.key)
-          : false;
+      const currentState = getDocumentState(editor);
+      const currentHasValue = currentState
+        ? Object.hasOwn(currentState, field.key)
+        : false;
+      const baselineHasValue = snapshot.documentState
+        ? Object.hasOwn(snapshot.documentState, field.key)
+        : false;
 
-        const current = currentState?.[field.key] as TValue;
-        const before = snapshot.documentState?.[field.key] as TValue;
+      const current = currentState?.[field.key] as TValue;
+      const before = snapshot.documentState?.[field.key] as TValue;
 
-        if (
-          currentHasValue === baselineHasValue &&
-          (!currentHasValue || stateFieldValuesEqual(field, current, before))
-        ) {
-          snapshot.dirtyStateKeys.delete(field.key);
-        }
+      if (
+        currentHasValue === baselineHasValue &&
+        (!currentHasValue || stateFieldValuesEqual(field, current, before))
+      ) {
+        snapshot.dirtyStateKeys.delete(field.key);
       }
-    }
-
-    return;
-  }
-
-  if (field.collab === 'shared') {
-    const snapshot = getTransactionSnapshot(editor);
-
-    if (snapshot) {
-      stageSharedFieldWrite(editor, snapshot, field, storedValue);
     }
 
     return;
@@ -648,8 +591,7 @@ export const setStateValueByKey = (
 const emitEditorEffectInternal = <TValue>(
   editor: Editor,
   type: EditorEffectType<TValue>,
-  value: TValue,
-  options?: Readonly<{ fromSetField?: boolean }>
+  value: TValue
 ) => {
   const snapshot = getTransactionSnapshot(editor);
   const installed = getPluginRegistry(editor).effectTypes.get(type.key);
@@ -674,10 +616,7 @@ const emitEditorEffectInternal = <TValue>(
   snapshot.effects.push(effect);
 
   for (const field of getStateFieldMap(editor).values()) {
-    if (!field.reduce) continue;
-    if (field.collab === 'shared' && !Object.is(effect.type, field.effect)) {
-      continue;
-    }
+    if (field.collab === 'shared' || !field.reduce) continue;
 
     const previous = getStateFieldValue(editor, field);
     const reducerEffect = containsMutableBuiltin(effect.value)
@@ -687,17 +626,6 @@ const emitEditorEffectInternal = <TValue>(
         })
       : effect;
     const next = field.reduce(previous, reducerEffect);
-
-    if (field.collab === 'shared') {
-      stageSharedFieldWrite(
-        editor,
-        snapshot,
-        field,
-        cloneFrozen(next),
-        options?.fromSetField ? undefined : { forceRegisterWrite: true }
-      );
-      continue;
-    }
 
     if (Object.is(next, previous)) continue;
 
@@ -720,5 +648,7 @@ export const getStateFieldEffectTypes = (
   editor: Editor
 ): readonly EditorEffectType[] =>
   Object.freeze(
-    [...getStateFieldMap(editor).values()].map((field) => field.effect)
+    [...getStateFieldMap(editor).values()].flatMap((field) =>
+      field.effect ? [field.effect] : []
+    )
   );

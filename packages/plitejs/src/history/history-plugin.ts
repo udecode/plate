@@ -43,6 +43,7 @@ import {
 } from '../core/change/carried-run';
 import {
   collapseDocumentElementPropertyWrites,
+  collapseHistoryRegisterSteps,
   createInternalDocumentChange,
   filterDocumentChangeRegisterKeys,
   getInternalDocumentChangeRecords,
@@ -1121,7 +1122,10 @@ const collectSupersededEffectKeys = (
     for (const fieldKey of commit.dirtyStateKeys) {
       const registration = stateFields.get(fieldKey);
 
-      if (registration && registration.field.effect.history !== 'skip') {
+      if (
+        registration?.field.effect &&
+        registration.field.effect.history !== 'skip'
+      ) {
         add(registration.field.effect.key);
       }
     }
@@ -1187,19 +1191,8 @@ const commitChangesHistoryTopStep = (
     withoutRetainedRecordSets(commit.changes, recordSets),
     (key) => stateFields.get(key)?.field.history !== 'skip'
   );
-  const registerFieldEffects = new Set<EditorEffectType>();
-
-  for (const step of getV4RegisterSteps(changes)) {
-    const entry = stateFields.get(step.id);
-
-    if (entry?.field.collab === 'shared') {
-      registerFieldEffects.add(entry.field.effect);
-    }
-  }
-
   const keptEffects = effects.filter(
-    (effect) =>
-      effect.type.history !== 'skip' && !registerFieldEffects.has(effect.type)
+    (effect) => effect.type.history !== 'skip'
   );
   const hasRecovery = hasAnchorHistoryRecovery(commit);
 
@@ -1297,19 +1290,8 @@ const createHistoryPlugin = <
     const facts = getEditorCommitFacts(commit);
     const inverseFacts = (change: DocumentChange) =>
       change === inverse ? flipFacts(facts) : undefined;
-    const registerFieldEffects = new Set<EditorEffectType>();
-
-    for (const step of getV4RegisterSteps(changes)) {
-      const entry = stateFields.get(step.id);
-
-      if (entry?.field.collab === 'shared') {
-        registerFieldEffects.add(entry.field.effect);
-      }
-    }
-
     const effects = commit.effects.filter(
-      (effect) =>
-        effect.type.history !== 'skip' && !registerFieldEffects.has(effect.type)
+      (effect) => effect.type.history !== 'skip'
     );
     const action = commit.annotations[historyAction.key] as
       | HistoryAction
@@ -1785,9 +1767,11 @@ const createHistoryPlugin = <
         historyFactsOf(batch) ?? UNKNOWN_FACTS;
       const mergedBatch = {
         ...previousBatch,
-        change: preparedBatch.change.compose(
-          lastEntry.batch.change,
-          toChangeValue(after)
+        change: collapseHistoryRegisterSteps(
+          preparedBatch.change.compose(
+            lastEntry.batch.change,
+            toChangeValue(after)
+          )
         ),
         effects: [...preparedBatch.effects, ...lastEntry.batch.effects],
         selectionAfter: preparedBatch.selectionAfter,

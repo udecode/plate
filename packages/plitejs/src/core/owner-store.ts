@@ -227,8 +227,6 @@ export type StagedSharedField = Readonly<{
   baselineValue: unknown;
   clearRegister?: boolean;
   compare: (left: unknown, right: unknown) => boolean;
-  effect?: EditorEffectType;
-  forceRegisterWrite?: boolean;
   key: string;
   rawEncoded?: string | null;
   replaceFromAbsent?: boolean;
@@ -933,7 +931,6 @@ const projectStagedSharedFields = (
     if (
       entry.rawEncoded === undefined &&
       !entry.clearRegister &&
-      !entry.forceRegisterWrite &&
       entry.compare(entry.baselineValue, entry.value)
     ) {
       continue;

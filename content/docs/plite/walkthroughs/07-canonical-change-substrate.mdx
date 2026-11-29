@@ -11,7 +11,7 @@ their distributed representation.
 ## Commit a local edit
 
 ```tsx
-import { createEditor, decodeEditorEffect, encodeEditorEffect } from "plitejs";
+import { createEditor } from "plitejs";
 
 const editor = createEditor({
   initialValue: [{ type: "paragraph", children: [{ text: "" }] }],
@@ -29,7 +29,7 @@ const commit = editor.read.lastCommit();
 ```
 
 A successful update publishes at most one commit. `commit.changes` maps the before document to
-the after document across every changed root. `commit.inverseChanges` maps it
+the after document across every changed root and shared state field. `commit.inverseChanges` maps it
 back.
 
 ## Export a canonical change
@@ -40,19 +40,16 @@ const commit = editor.read.lastCommit();
 if (commit && !commit.changes.empty) {
   sendToPeers({
     change: commit.changes.toJSON(),
-    effects: commit.effects
-      .filter((effect) => effect.type.collab === "shared")
-      .map(encodeEditorEffect),
     tags: commit.tags,
   });
 }
 ```
 
-Serialize document changes with `toJSON()`. Shared effects use versioned,
-keyed codecs declared by their descriptors. The adapter resolves the key to an
-installed descriptor before calling `decodeEditorEffect`. Runtime ids,
-selections, and DOM state are local unless the adapter defines an explicit
-awareness codec.
+Serialize document changes with `toJSON()`. Shared state fields
+(`collab: "shared"`) are encoded inside `commit.changes` as `set_register` steps
+targeting `records["shared-state"]`. Local effects remain local to the editor
+and its session history. Runtime ids, selections, and DOM state are local unless
+the adapter defines an explicit awareness codec.
 
 ## Import a canonical change
 
@@ -71,24 +68,16 @@ const remoteImportPolicy = {
 
 editor.update(remoteImportPolicy, (tx) => {
   tx.changes.apply(DocumentChange.fromJSON(message.change));
-
-  for (const effect of decodeInstalledSharedEffects(editor, message.effects)) {
-    tx.effects.emit(effect.type, effect.value);
-  }
 });
 ```
-
-`decodeInstalledSharedEffects` represents the host adapter's registry lookup:
-unknown keys and codec-version mismatches stay pending until the matching
-descriptor is installed.
 
 Tagging a remote update with `"collaboration"` and `history: "skip"` lets custom
 host adapters import canonical changes without pushing them onto local undo or
 echoing them back out.
 
-Applying a change and its effects in one update keeps multi-root document and
-state transitions atomic. History, React, plugin listeners, and selectors
-observe the same final commit.
+Applying one `DocumentChange` in a single update keeps multi-root content,
+records, and shared state fields atomic. History, React, plugin listeners, and
+selectors observe the same final commit.
 
 ## Subscribe to commits
 
@@ -101,9 +90,6 @@ const unsubscribe = editor.subscribeCommit((commit) => {
 
   sendToPeers({
     change: commit.changes.toJSON(),
-    effects: commit.effects
-      .filter((effect) => effect.type.collab === "shared")
-      .map(encodeEditorEffect),
     tags: commit.tags,
   });
 });

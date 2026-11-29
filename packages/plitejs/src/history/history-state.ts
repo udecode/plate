@@ -38,7 +38,11 @@ import type { AnyEditor } from '../interfaces/editor';
 import type { Batch, History } from './history';
 import { type HistoryCarets, mapHistoryCarets } from './history-carets';
 import { resolveForgottenTop } from './history-forgotten';
-import { groupRoots, type HistoryBatchGroup } from './history-merge-policy';
+import {
+  type HistoryBatchGroup,
+  isMappingUnjoinable,
+  retainMappedCompositionGroup,
+} from './history-merge-policy';
 import {
   branchHasActiveTrack,
   createOrigin,
@@ -475,22 +479,6 @@ export const addMapping = <V extends Value>(
     kept: withKeptBranch(value.kept, (other) => addMapping(other, entry)),
     mappings: appendPendingMapping(value.mappings, entry, value.carries),
   });
-};
-
-const retainMappedCompositionGroup = (
-  group: HistoryBatchGroup | null
-): HistoryBatchGroup | null => {
-  if (group?.native?.composition === undefined) return null;
-
-  const shared = {
-    ...(group.closed ? { closed: group.closed } : {}),
-    native: group.native,
-    ...(group.scope ? { scope: group.scope } : {}),
-  };
-
-  return group.kind === 'effects'
-    ? Object.freeze({ ...shared, kind: 'effects' })
-    : Object.freeze({ ...shared, kind: 'document', roots: groupRoots(group) });
 };
 
 const yieldTo = <V extends Value>(
@@ -1676,10 +1664,8 @@ const topJoinsNothingOnceMapped = <V extends Value>(editor: Editor<V>) => {
     !!head &&
     !!mapping &&
     !mapping.previous &&
-    !mapping.entry.crossing &&
-    !mapping.entry.supersededEffectKeys &&
     !head.kept &&
-    !retainMappedCompositionGroup(head.group) &&
+    isMappingUnjoinable(head.group, mapping.entry) &&
     keepsUndoThrough(
       historyReplaySchemaOf(editor),
       head.replay,

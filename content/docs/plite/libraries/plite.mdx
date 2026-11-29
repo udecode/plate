@@ -137,11 +137,10 @@ Command, read-policy, and debug APIs include `EditorCommand`,
 `EditorCommandResult`, `TransactionSpec`,
 `setDebugValueScrubber`, and `DebugValueScrubber`.
 
-Define persisted field and shared-effect values with direct
+Define persisted field and local history effect codecs with direct
 `EditorValuePersistence` declarations or the strict primitive `valueCodecs`.
-Adapter authors serialize keyed shared effects
-with `encodeEditorEffect` and decode them against an installed descriptor with
-`decodeEditorEffect`.
+Shared state fields travel inside `DocumentChange` as `set_register` steps,
+while `History.toJSON` and `History.fromJSON` handle persisted local effects.
 
 ## Plugin authoring
 

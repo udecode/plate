@@ -795,6 +795,118 @@ export const filterDocumentChangeRegisterKeys = (
   return next;
 };
 
+/**
+ * Collapse repeated `set_register` steps for the same `(set, id)` produced when
+ * merging consecutive inverse history batches, keeping the first step's CAS
+ * `expectedWriteId` and the last step's target `after` and `writeId`.
+ *
+ * @internal
+ */
+export const collapseHistoryRegisterSteps = (
+  change: DocumentChange
+): DocumentChange => {
+  const existingReg = getV4RegisterSteps(change);
+
+  if (existingReg.length < 2) return change;
+
+  const byKey = new Map<string, { firstIndex: number; step: V4RegisterStep }>();
+  let collapsedCount = 0;
+
+  for (let i = 0; i < existingReg.length; i += 1) {
+    const step = existingReg[i];
+    const key = `${step.set}\0${step.id}`;
+    const existing = byKey.get(key);
+
+    if (!existing) {
+      byKey.set(key, { firstIndex: i, step });
+      continue;
+    }
+
+    collapsedCount += 1;
+    byKey.set(key, {
+      firstIndex: existing.firstIndex,
+      step: {
+        after: step.after,
+        ...(existing.step.expectedWriteId !== undefined
+          ? { expectedWriteId: existing.step.expectedWriteId }
+          : {}),
+        id: step.id,
+        op: 'set_register',
+        set: step.set,
+        writeId: step.writeId,
+      },
+    });
+  }
+
+  if (collapsedCount === 0) return change;
+
+  const collapsedReg: V4RegisterStep[] = [];
+  const emittedKeys = new Set<string>();
+
+  for (const step of existingReg) {
+    const key = `${step.set}\0${step.id}`;
+
+    if (emittedKeys.has(key)) continue;
+    emittedKeys.add(key);
+    const collapsed = byKey.get(key)?.step;
+
+    if (collapsed) collapsedReg.push(collapsed);
+  }
+
+  const state = requireDocumentChangeState(change);
+  const existingSteps = state.steps;
+  let collapsedSteps: V4Step[] | null = null;
+
+  if (existingSteps) {
+    const emittedStepKeys = new Set<string>();
+    collapsedSteps = [];
+
+    for (const step of existingSteps) {
+      if (step.op !== 'set_register') {
+        collapsedSteps.push(step);
+        continue;
+      }
+
+      const key = `${step.set}\0${step.id}`;
+
+      if (emittedStepKeys.has(key)) continue;
+      emittedStepKeys.add(key);
+      const collapsed = byKey.get(key)?.step;
+
+      if (collapsed) collapsedSteps.push(collapsed);
+    }
+  }
+
+  if (state.projection === null) {
+    return createV4DocumentChange(collapsedSteps ?? [], {
+      records: state.records,
+    });
+  }
+
+  const next = createInternalDocumentChange(
+    new Map(getInternalDocumentChangeEntries(change)),
+    {
+      classifications: new Map(
+        getInternalDocumentChangeClassificationEntries(change)
+      ),
+      createRoots: change.createRoots,
+      deleteRoots: change.deleteRoots,
+      records: state.records,
+    }
+  );
+  const nextState = requireDocumentChangeState(next);
+
+  if (collapsedSteps) {
+    nextState.steps = Object.freeze(collapsedSteps);
+    nextState.authoritative = state.authoritative;
+  } else {
+    copyV4StepsMetadata(change, next);
+  }
+  nextState.registerSteps = Object.freeze(collapsedReg);
+
+  return next;
+};
+
 /** @internal */
 export const copyV4StepsMetadata = (
   from: DocumentChange,

@@ -633,8 +633,9 @@ editor.update((tx) => {
 });
 ```
 
-State-field writes emit the field's typed effect and list the field key in
-`commit.dirtyStateKeys`.
+Local state-field writes emit the field's typed effect; shared state-field
+writes (`collab: 'shared'`) record a canonical `set_register` change in
+`records['shared-state']`. Both list the field key in `commit.dirtyStateKeys`.
 
 ## Effect methods
 

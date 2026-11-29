@@ -62,59 +62,61 @@ export function defineStateField<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
 >(
-  descriptor:
-    | Readonly<{
-        collab?: 'local';
-        compare?: (left: TValue, right: TValue) => boolean;
-        history?: StateFieldHistoryPolicy;
-        initial: StateFieldInitial<TValue>;
-        key: string;
-        persist?: EditorValuePersistence<TValue, TEncoded>;
-        reduce?: (value: TValue, effect: EditorEffect) => TValue;
-      }>
-    | Readonly<{
-        collab: 'shared';
-        compare?: (left: TValue, right: TValue) => boolean;
-        history?: StateFieldHistoryPolicy;
-        initial: StateFieldInitial<TValue>;
-        key: string;
-        persist: EditorValuePersistence<TValue, TEncoded>;
-        reduce?: never;
-      }>
-): EditorStateField<TValue, TEncoded>;
+  descriptor: Readonly<{
+    collab?: 'local';
+    compare?: (left: TValue, right: TValue) => boolean;
+    history?: StateFieldHistoryPolicy;
+    initial: StateFieldInitial<TValue>;
+    key: string;
+    persist?: EditorValuePersistence<TValue, TEncoded>;
+    reduce?: (value: TValue, effect: EditorEffect) => TValue;
+  }>
+): EditorStateField<TValue, TEncoded, 'local'>;
 export function defineStateField<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
 >(
-  descriptor:
-    | Readonly<{
-        collab?: 'local';
-        compare?: (
-          left: TValue | undefined,
-          right: TValue | undefined
-        ) => boolean;
-        history?: StateFieldHistoryPolicy;
-        initial?: undefined;
-        key: string;
-        persist?: EditorValuePersistence<TValue, TEncoded>;
-        reduce?: (
-          value: TValue | undefined,
-          effect: EditorEffect
-        ) => TValue | undefined;
-      }>
-    | Readonly<{
-        collab: 'shared';
-        compare?: (
-          left: TValue | undefined,
-          right: TValue | undefined
-        ) => boolean;
-        history?: StateFieldHistoryPolicy;
-        initial?: undefined;
-        key: string;
-        persist: EditorValuePersistence<TValue, TEncoded>;
-        reduce?: never;
-      }>
-): EditorStateField<TValue | undefined, TEncoded>;
+  descriptor: Readonly<{
+    collab: 'shared';
+    compare?: (left: TValue, right: TValue) => boolean;
+    history?: StateFieldHistoryPolicy;
+    initial: StateFieldInitial<TValue>;
+    key: string;
+    persist: EditorValuePersistence<TValue, TEncoded>;
+    reduce?: never;
+  }>
+): EditorStateField<TValue, TEncoded, 'shared'>;
+export function defineStateField<
+  TValue,
+  TEncoded extends EditorJsonValue = EditorJsonValue,
+>(
+  descriptor: Readonly<{
+    collab?: 'local';
+    compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;
+    history?: StateFieldHistoryPolicy;
+    initial?: undefined;
+    key: string;
+    persist?: EditorValuePersistence<TValue, TEncoded>;
+    reduce?: (
+      value: TValue | undefined,
+      effect: EditorEffect
+    ) => TValue | undefined;
+  }>
+): EditorStateField<TValue | undefined, TEncoded, 'local'>;
+export function defineStateField<
+  TValue,
+  TEncoded extends EditorJsonValue = EditorJsonValue,
+>(
+  descriptor: Readonly<{
+    collab: 'shared';
+    compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;
+    history?: StateFieldHistoryPolicy;
+    initial?: undefined;
+    key: string;
+    persist: EditorValuePersistence<TValue, TEncoded>;
+    reduce?: never;
+  }>
+): EditorStateField<TValue | undefined, TEncoded, 'shared'>;
 export function defineStateField<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
@@ -162,61 +164,63 @@ export function defineStateField<
       `Shared state field "${runtimeDescriptor.key}" cannot define reduce. Set it with tx.setField so every peer receives the value.`
     );
   }
-  const transitionCodec = normalizedPersist
-    ? normalizeEditorValuePersistence<
-        StateFieldTransition<TValue>,
-        SerializedStateFieldTransition<TEncoded>
-      >({
-        decode: (value) =>
-          decodeTransitionObject<TValue>(
-            descriptor.key,
-            value,
-            normalizedPersist.decode
-          ),
-        encode: ({ previousValue, value }) => ({
-          ...(previousValue !== undefined
+
+  const isShared = runtimeDescriptor.collab === 'shared';
+  const transitionCodec =
+    !isShared && normalizedPersist
+      ? normalizeEditorValuePersistence<
+          StateFieldTransition<TValue>,
+          SerializedStateFieldTransition<TEncoded>
+        >({
+          decode: (value) =>
+            decodeTransitionObject<TValue>(
+              descriptor.key,
+              value,
+              normalizedPersist.decode
+            ),
+          encode: ({ previousValue, value }) => ({
+            ...(previousValue !== undefined
+              ? {
+                  previousValue: normalizedPersist.encode(previousValue),
+                }
+              : {}),
+            ...(value !== undefined
+              ? { value: normalizedPersist.encode(value) }
+              : {}),
+          }),
+          ...(normalizedPersist.legacyDecoders
             ? {
-                previousValue: normalizedPersist.encode(previousValue),
+                legacyDecoders: Object.fromEntries(
+                  Object.entries(normalizedPersist.legacyDecoders).map(
+                    ([version, decode]) => [
+                      version,
+                      (value: unknown) =>
+                        decodeTransitionObject<TValue>(
+                          descriptor.key,
+                          value,
+                          decode
+                        ),
+                    ]
+                  )
+                ),
               }
             : {}),
-          ...(value !== undefined
-            ? { value: normalizedPersist.encode(value) }
-            : {}),
+          version: normalizedPersist.version,
+        })
+      : undefined;
+  const effect = isShared
+    ? undefined
+    : defineEffect<StateFieldTransition<TValue>>({
+        collab: 'local',
+        history: normalizedDescriptor.history,
+        invert: ({ previousValue, value }) => ({
+          previousValue: value,
+          value: previousValue,
         }),
-        ...(normalizedPersist.legacyDecoders
-          ? {
-              legacyDecoders: Object.fromEntries(
-                Object.entries(normalizedPersist.legacyDecoders).map(
-                  ([version, decode]) => [
-                    version,
-                    (value: unknown) =>
-                      decodeTransitionObject<TValue>(
-                        descriptor.key,
-                        value,
-                        decode
-                      ),
-                  ]
-                )
-              ),
-            }
-          : {}),
-        version: normalizedPersist.version,
-      })
-    : undefined;
-  const effectOptions = {
-    history: normalizedDescriptor.history,
-    key: `state:${normalizedDescriptor.key}`,
-  };
+        key: `state:${normalizedDescriptor.key}`,
+        ...(transitionCodec ? { persist: transitionCodec } : {}),
+      });
   let field!: EditorStateField<TValue, TEncoded>;
-  const effect = defineEffect<StateFieldTransition<TValue>>({
-    ...effectOptions,
-    ...(transitionCodec ? { persist: transitionCodec } : {}),
-    collab: 'local',
-    invert: ({ previousValue, value }) => ({
-      previousValue: value,
-      value: previousValue,
-    }),
-  });
   const definition = {
     ...normalizedDescriptor,
     deserialize(value) {
@@ -232,15 +236,21 @@ export function defineStateField<
         `state field "${normalizedDescriptor.key}"`
       );
     },
-    effectTypes: Object.freeze([effect]),
-    effect,
+    effectTypes: Object.freeze(effect ? [effect] : []),
+    ...(effect ? { effect } : {}),
     stateFields: [] as ReadonlyArray<EditorStateField<TValue>>,
     name: `state-field:${normalizedDescriptor.key}`,
-    reduce(value, nextEffect) {
-      if (nextEffect.type === effect) return nextEffect.value.value;
+    ...(effect
+      ? {
+          reduce(value: TValue, nextEffect: EditorEffect) {
+            if (nextEffect.type === effect) {
+              return (nextEffect.value as StateFieldTransition<TValue>).value;
+            }
 
-      return normalizedDescriptor.reduce?.(value, nextEffect) ?? value;
-    },
+            return normalizedDescriptor.reduce?.(value, nextEffect) ?? value;
+          },
+        }
+      : {}),
     serialize(value) {
       if (!normalizedPersist) {
         throw new Error(
