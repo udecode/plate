@@ -48,7 +48,11 @@ import type { DocumentPropertyContext, RootChange } from './change/root-change';
 import type { JsonNode } from './change/tokens';
 import { normalizeSetValues } from './change/transform';
 import { V4_REGISTER_SET } from './change/v4/types';
-import { cloneFrozen, isImmutable, isOwnedJsonValue } from './clone';
+import {
+  cloneFrozen,
+  isOwnedJsonValue,
+  isStructurallyImmutable,
+} from './clone';
 import { completeContent } from './content-completion';
 import { ContentSlice as ContentSliceValue } from './content-slice';
 import { getPropertyDefault } from './default-storage';
@@ -1137,7 +1141,8 @@ const isDeepFrozenNode = (node: Descendant): boolean => {
   if (
     !Object.isFrozen(node) ||
     (!NodeApi.isText(node) &&
-      (!isImmutable(node.children) || !node.children.every(isDeepFrozenNode)))
+      (!isStructurallyImmutable(node.children) ||
+        !node.children.every(isDeepFrozenNode)))
   ) {
     return false;
   }
@@ -5718,7 +5723,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
             return true;
           })
-        : isImmutable(document.value) &&
+        : isStructurallyImmutable(document.value) &&
           (document.value as readonly Descendant[]).every((node) =>
             isDeepFrozenNode(node)
           );
@@ -5790,7 +5795,7 @@ export const createEditorSchema = <V extends Value = Value>(
           }
           for (const [root, document] of Object.entries(documentRoots(value))) {
             for (const node of document.value) {
-              // Owned JSON values are deeply frozen.
+              // Owned JSON values are structurally immutable.
               if (isOwnedJsonValue(node)) validated.set(node, root);
             }
           }
@@ -6241,7 +6246,7 @@ export const createEditorSchema = <V extends Value = Value>(
         );
 
         if (NodeApi.isText(node)) return;
-        if (!isImmutable(node.children)) {
+        if (!isStructurallyImmutable(node.children)) {
           throw new EditorSchemaValidationError(
             `Changed editor children at ${root}:[${path}] must be immutable.`
           );

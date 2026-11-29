@@ -8,7 +8,7 @@ import type {
 import { ElementApi } from '../interfaces';
 import { getDefined } from '../internal/get-defined';
 import { PreparedTokenSlice } from './change/tokens';
-import { isImmutable } from './clone';
+import { isStructurallyImmutable } from './clone';
 import {
   getEditorJsonArrayItems,
   getEditorJsonRecordEntries,
@@ -279,7 +279,7 @@ export const createDetachedContentSlice = <V extends Value>(
   const seen = new WeakSet<object>();
   const assertDeeplyFrozen = (value: unknown): void => {
     if (typeof value !== 'object' || value === null || seen.has(value)) return;
-    if (!isImmutable(value)) {
+    if (!isStructurallyImmutable(value)) {
       throw new Error('Prepared content slice nodes must be deeply frozen.');
     }
 
@@ -293,11 +293,11 @@ export const createDetachedContentSlice = <V extends Value>(
 
   if (options.canonicalFor) {
     if (
-      !isImmutable(content) ||
+      !isStructurallyImmutable(content) ||
       (options.roots &&
         (!Object.isFrozen(options.roots) ||
           Object.values(options.roots).some(
-            (children) => !isImmutable(children)
+            (children) => !isStructurallyImmutable(children)
           )))
     ) {
       throw new Error(

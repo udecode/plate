@@ -9,12 +9,7 @@ import {
   withAuthoredViewRead,
 } from './core/authored-runtime';
 import { copyFields } from './core/change/lazy-root';
-import {
-  freezeOwnedJsonValue,
-  isImmutable,
-  isOwnedJsonValue,
-  ownJsonValue,
-} from './core/clone';
+import { isOwnedJsonValue } from './core/clone';
 import { createCommandDispatch } from './core/command-registry';
 import { getEditorCommitSnapshot } from './core/commit';
 import {
@@ -23,6 +18,7 @@ import {
   editorDocumentAdmission,
 } from './core/document-admission';
 import {
+  adoptDocumentJson,
   EDITOR_DOCUMENT_FIELDS,
   EDITOR_ROOT_SNAPSHOT_FIELDS,
   type EditorDocumentShapeIssue,
@@ -101,19 +97,10 @@ import {
   withEditorUpdateRoot,
   withEditorUpdateRootChildren,
 } from './core/public-state';
-import {
-  getValueRecords,
-  type RecordStore,
-  transferValueRecords,
-} from './core/record-store';
+import { getValueRecords, type RecordStore } from './core/record-store';
 import { withElementIdMint } from './core/reserved-element-id';
 import { preserveSemanticUpdateGroup } from './core/semantic-update-method';
 import { readSyncActorElementMint } from './core/shared-room';
-import {
-  getEditorJsonArrayItems,
-  getEditorJsonRecordEntries,
-  isEditorJsonValue,
-} from './core/value-codec';
 import {
   createProposeOnlyPresentation,
   createViewPresentation,
@@ -218,75 +205,6 @@ const MOUNTED_PRESENTATIONS = new WeakMap<
 // Keyed by compiled schema: a schema change validates each document once more.
 const VALIDATED_DOCUMENTS = new WeakMap<object, WeakSet<EditorDocumentValue>>();
 
-const STABLE_FROZEN_COPIES = new WeakMap<object, object>();
-
-const unchangedCopy = (
-  value: object,
-  members: ReadonlyArray<readonly [PropertyKey, unknown]>
-) => {
-  const previous = STABLE_FROZEN_COPIES.get(value);
-
-  return previous &&
-    Object.keys(previous).length === members.length &&
-    members.every(
-      ([key, item]) =>
-        Object.hasOwn(previous, key) && Reflect.get(previous, key) === item
-    )
-    ? previous
-    : undefined;
-};
-
-const adoptViewJson = (
-  value: unknown,
-  refuseAsAssertDocument: () => never,
-  seen: WeakSet<object>
-): unknown => {
-  if (value === null || typeof value !== 'object') {
-    return isEditorJsonValue(value) ? value : refuseAsAssertDocument();
-  }
-  if (isOwnedJsonValue(value)) return value;
-  if (seen.has(value)) refuseAsAssertDocument();
-  seen.add(value);
-
-  try {
-    const entries: ReadonlyArray<readonly [PropertyKey, unknown]> =
-      (Array.isArray(value)
-        ? getEditorJsonArrayItems(value)?.map(
-            (item, index) => [index, item] as const
-          )
-        : getEditorJsonRecordEntries(value)) ?? refuseAsAssertDocument();
-    const adopted = entries.map(
-      ([key, item]) =>
-        [key, adoptViewJson(item, refuseAsAssertDocument, seen)] as const
-    );
-
-    if (
-      isImmutable(value) &&
-      adopted.every(([, item], index) => item === entries[index][1])
-    ) {
-      ownJsonValue(value);
-
-      return value;
-    }
-
-    const previous = unchangedCopy(value, adopted);
-
-    if (previous) return previous;
-
-    const copy = freezeOwnedJsonValue(
-      Array.isArray(value)
-        ? adopted.map(([, item]) => item)
-        : Object.fromEntries(adopted)
-    );
-
-    STABLE_FROZEN_COPIES.set(value, copy);
-
-    return copy;
-  } finally {
-    seen.delete(value);
-  }
-};
-
 const readViewDocument = (
   editor: Editor,
   input: EditorDocumentValue
@@ -302,14 +220,10 @@ const readViewDocument = (
     refuseAsAssertDocument
   );
 
-  return transferValueRecords(
+  return adoptDocumentJson(
     record,
-    adoptViewJson(
-      record,
-      refuseAsAssertDocument,
-      new WeakSet()
-    ) as EditorDocumentValue
-  );
+    refuseAsAssertDocument
+  ) as EditorDocumentValue;
 };
 
 const assertViewDocument = (editor: Editor, document: EditorDocumentValue) => {

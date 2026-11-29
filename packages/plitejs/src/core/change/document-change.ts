@@ -1,6 +1,6 @@
 import type { NamedRootKey, NodeKey } from '../../interfaces/editor';
 import { getDefined } from '../../internal/get-defined';
-import { isImmutable } from '../clone';
+import { isStructurallyImmutable } from '../clone';
 import {
   applyRecordOps,
   composeRecordOps,
@@ -442,7 +442,7 @@ const freezeAppliedRoot = (
   }
   const input = source && !lazyRootOf(source, key) ? source[key] : undefined;
 
-  if (Array.isArray(input) && isImmutable(input)) {
+  if (Array.isArray(input) && isStructurallyImmutable(input)) {
     index.nodes.forEach((node) => deepFreeze(node));
 
     return;

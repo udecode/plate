@@ -1,5 +1,5 @@
 import { getDefined } from '../../internal/get-defined';
-import { isImmutable, rememberImmutableArray } from '../clone';
+import { isStructurallyImmutable, rememberOwnedArray } from '../clone';
 import {
   createTreeIndex,
   createTreeIndexNode,
@@ -280,12 +280,12 @@ export const nodeAtPath = (
 };
 
 // JavaScriptCore takes O(length) to freeze or check Object.isFrozen on large
-// arrays; above a small threshold, track immutability in IMMUTABLE_ARRAYS.
+// arrays; above a small threshold, track ownership in OWNED_ARRAYS.
 const LARGE_CHILDREN_FREEZE_THRESHOLD = 64;
 
 const freezeChildrenArray = (children: readonly JsonNode[]) => {
   if (children.length > LARGE_CHILDREN_FREEZE_THRESHOLD) {
-    rememberImmutableArray(children);
+    rememberOwnedArray(children);
 
     return children;
   }
@@ -584,7 +584,7 @@ export class DocumentIndex {
 
     if (cached) return cached;
 
-    const nodes = isImmutable(value) ? value : cloneFrozen(value);
+    const nodes = isStructurallyImmutable(value) ? value : cloneFrozen(value);
 
     return DocumentIndex.remember(
       new DocumentIndex(createTreeIndex(nodes), encodeNodes(nodes).slice, nodes)
@@ -633,7 +633,7 @@ export class DocumentIndex {
     const value = getDefined(document.valueCache);
 
     DocumentIndex.immutableCache.set(value, document);
-    rememberImmutableArray(value);
+    rememberOwnedArray(value);
 
     return document;
   }

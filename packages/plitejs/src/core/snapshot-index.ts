@@ -42,7 +42,7 @@ import {
   isDeferredPreparedDocumentSlice,
   type JsonNode,
 } from './change/tokens';
-import { isImmutable } from './clone';
+import { isStructurallyImmutable } from './clone';
 import {
   admitRoot,
   childrenOfNode,
@@ -795,7 +795,8 @@ export const assertBuiltUniqueMaps = (
 
   if (!topology) return;
   const list = nodeListOf(children);
-  const cacheable = children instanceof DocumentIndex || isImmutable(list);
+  const cacheable =
+    children instanceof DocumentIndex || isStructurallyImmutable(list);
 
   withoutCountingWork(() => {
     for (const held of [topology, ...reindexesOf(topology, children)]) {
@@ -978,7 +979,8 @@ export const assertRootDirectory = (
     namedLists !== null &&
     named.every(
       ([, children], at) =>
-        children instanceof DocumentIndex || isImmutable(namedLists[at][1])
+        children instanceof DocumentIndex ||
+        isStructurallyImmutable(namedLists[at][1])
     );
 
   if (cacheable && namedLists) {

@@ -20,14 +20,11 @@ import { cloneFrozen } from './clone';
 import { ContentSlice as ContentSliceValue } from './content-slice';
 import {
   getEditorDocumentShapeIssueMessage,
+  ownEditorDocument,
+  placesEachDocumentNodeOnce,
   readEditorDocument,
 } from './document-shape';
-import {
-  getValueRecords,
-  hasValueRecords,
-  showValueRecords,
-  withValueRecords,
-} from './record-store';
+import { preserveValueRecords } from './record-store';
 import {
   constructCanonicalDocumentChange,
   isLoadedDocumentCanonical,
@@ -261,63 +258,14 @@ export const compileDocumentFitter = <V extends Value>(
     });
   };
 
-  const placesEachNodeOnce = (document: EditorDocumentValue) => {
-    const placed = new Set<object>();
-    const places = (children: readonly Descendant[]): boolean =>
-      children.every((node) => {
-        if (placed.has(node)) return false;
-        placed.add(node);
-
-        return !ElementApi.isElement(node) || places(node.children);
-      });
-
-    return (
-      places(document.children) &&
-      Object.values(document.roots ?? {}).every(places)
-    );
-  };
-
-  const ownDocument = (raw: EditorDocumentValue) => {
-    const { records, roots, ...value } = raw;
-    const named = Object.entries(roots ?? {});
-    const owned = snapshotEditorJsonValue(
-      {
-        ...value,
-        children: [...value.children],
-        ...(named.length > 0
-          ? {
-              roots: Object.fromEntries(
-                named.map(([root, children]) => [root, [...children]])
-              ),
-            }
-          : {}),
-      },
-      'Editor schema document'
-    );
-
-    if (records !== undefined) {
-      snapshotEditorJsonValue(records, 'Editor schema document');
-
-      return Object.freeze(
-        showValueRecords({ ...owned }, getValueRecords(raw))
-      ) as unknown as EditorDocumentValue<V>;
-    }
-
-    const store = getValueRecords(raw);
-
-    return (Object.keys(store).length > 0
-      ? withValueRecords(owned, store)
-      : owned) as unknown as EditorDocumentValue<V>;
-  };
-
   const reuseCanonicalDocument = (
     raw: EditorDocumentValue,
     positions?: FitPositions
   ) => {
-    if (!placesEachNodeOnce(raw)) return null;
+    if (!placesEachDocumentNodeOnce(raw.children, raw.roots)) return null;
 
     try {
-      const document = ownDocument(raw);
+      const document = ownEditorDocument<V>(raw);
 
       if (
         (positions?.selection &&
@@ -431,14 +379,11 @@ export const compileDocumentFitter = <V extends Value>(
         )
       : undefined;
 
-    return withValueRecords(
-      {
-        ...document,
-        children,
-        ...(roots === undefined ? {} : { roots }),
-      },
-      getValueRecords(document)
-    );
+    return preserveValueRecords(document, {
+      ...document,
+      children,
+      ...(roots === undefined ? {} : { roots }),
+    });
   };
 
   const fitDocumentInput = <TValue extends Value>(
@@ -460,7 +405,10 @@ export const compileDocumentFitter = <V extends Value>(
       (record) => assertEditorJsonValue(record, 'Editor schema document')
     ) as EditorDocumentValue<TValue>;
 
-    if (!repairCollector && placesEachNodeOnce(input)) {
+    if (
+      !repairCollector &&
+      placesEachDocumentNodeOnce(input.children, input.roots)
+    ) {
       const candidate =
         (elementIdMode === 'raw'
           ? fillMissingReservedElementIds(input)
@@ -714,11 +662,10 @@ export const compileDocumentFitter = <V extends Value>(
       builder.finalize();
 
       return {
-        fittedDocument: (!hasValueRecords(input)
-          ? builder.value
-          : Object.freeze(
-              showValueRecords({ ...builder.value }, getValueRecords(input))
-            )) as EditorDocumentValue<V>,
+        fittedDocument: preserveValueRecords(
+          input,
+          builder.value
+        ) as EditorDocumentValue<V>,
         mappedRanges,
         mappedSelection,
       };

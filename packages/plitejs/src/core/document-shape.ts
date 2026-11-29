@@ -4,15 +4,30 @@ import type {
   EditorSchemaDocumentValue,
   PersistedDocument,
   SnapshotInput,
+  Value,
 } from '../interfaces/editor';
+import type { Descendant } from '../interfaces/node';
 import type {
   DerivedEditorSchemaIdentity,
   EditorSchemaIdentity,
   NamedEditorSchemaIdentity,
 } from '../interfaces/schema';
+import { MAIN_ROOT_KEY } from '../internal/root-location';
 import { isDocumentRootKey } from './change/document-change';
-import { isBuiltRecordsJson, transferValueRecords } from './record-store';
-import { getEditorJsonRecordEntries } from './value-codec';
+import {
+  freezeOwnedJsonValue,
+  isOwnedJsonValue,
+  isStructurallyImmutable,
+  ownJsonValue,
+} from './clone';
+import { isBuiltRecordsJson, preserveValueRecords } from './record-store';
+import {
+  cloneEditorJsonValue,
+  getEditorJsonArrayItems,
+  getEditorJsonRecordEntries,
+  isEditorJsonValue,
+  snapshotEditorJsonValue,
+} from './value-codec';
 
 /** A record reader's refusal; `json` marks an object that is not plain JSON. */
 export type EditorRecordIssue =
@@ -204,8 +219,197 @@ export const readDocumentRecord = <const TFields extends EditorRecordFields>(
   return (
     defined.length === entries.length
       ? value
-      : transferValueRecords(value, Object.fromEntries(defined))
+      : preserveValueRecords(value, Object.fromEntries(defined))
   ) as EditorRecordOf<TFields>;
+};
+
+const childNodesOf = (node: Descendant): readonly Descendant[] | null =>
+  'children' in node && Array.isArray(node.children)
+    ? (node.children as readonly Descendant[])
+    : null;
+
+/**
+ * Whether every node object across `children` and named `roots` appears at
+ * most once.
+ */
+export const placesEachDocumentNodeOnce = (
+  children: readonly Descendant[],
+  named?: Readonly<Record<string, readonly Descendant[]>>
+): boolean => {
+  const placed = new Set<object>();
+  const places = (nodes: readonly Descendant[]): boolean =>
+    nodes.every((node) => {
+      if (placed.has(node)) return false;
+      placed.add(node);
+
+      const nested = childNodesOf(node);
+
+      return nested === null || places(nested);
+    });
+
+  return places(children) && Object.values(named ?? {}).every(places);
+};
+
+// A node's key belongs to its object, and an owned value comes in by
+// reference, so one node object can stand at two places in a document. Each
+// place after the first gets a detached owned copy of its own.
+export const deduplicateDocumentNodes = (
+  children: Descendant[],
+  named: Record<string, Descendant[]> = {},
+  label = 'Editor document'
+): Readonly<{
+  children: Descendant[];
+  roots: Record<string, Descendant[]>;
+}> => {
+  const placed = new Set<Descendant>();
+  const place = (node: Descendant): Descendant => {
+    if (placed.has(node)) {
+      return snapshotEditorJsonValue(cloneEditorJsonValue(node), label);
+    }
+    placed.add(node);
+
+    const nested = childNodesOf(node);
+
+    if (nested === null) return node;
+
+    const nodes = placeList(nested as Descendant[]);
+
+    return nodes === nested
+      ? node
+      : freezeOwnedJsonValue({ ...node, children: nodes });
+  };
+  const placeList = (nodes: Descendant[]) => {
+    let copied: Descendant[] | undefined;
+    let index = 0;
+
+    for (const item of nodes) {
+      const node = place(item);
+
+      if (copied) copied.push(node);
+      else if (node !== item) copied = [...nodes.slice(0, index), node];
+      index += 1;
+    }
+
+    return copied ? freezeOwnedJsonValue(copied) : nodes;
+  };
+  const main = placeList(children);
+
+  return {
+    children: main,
+    roots: Object.freeze({
+      [MAIN_ROOT_KEY]: main,
+      ...Object.fromEntries(
+        Object.entries(named).map(([key, nodes]) => [key, placeList(nodes)])
+      ),
+    }),
+  };
+};
+
+/**
+ * Snapshot a document value into owned frozen JSON while validating `records`
+ * and preserving any attached `VALUE_RECORDS` store and visibility.
+ */
+export const ownEditorDocument = <V extends Value = Value>(
+  raw: EditorDocumentValue,
+  label = 'Editor schema document'
+): EditorDocumentValue<V> => {
+  const { records, roots, ...value } = raw;
+  const named = Object.entries(roots ?? {});
+  const owned = snapshotEditorJsonValue(
+    {
+      ...value,
+      children: [...value.children],
+      ...(named.length > 0
+        ? {
+            roots: Object.fromEntries(
+              named.map(([root, children]) => [root, [...children]])
+            ),
+          }
+        : {}),
+    },
+    label
+  );
+
+  if (records !== undefined) {
+    snapshotEditorJsonValue(records, label);
+  }
+
+  return preserveValueRecords(raw, owned) as unknown as EditorDocumentValue<V>;
+};
+
+const STABLE_ADOPTED_COPIES = new WeakMap<object, object>();
+
+const unchangedStableCopy = (
+  value: object,
+  members: ReadonlyArray<readonly [PropertyKey, unknown]>
+) => {
+  const previous = STABLE_ADOPTED_COPIES.get(value);
+
+  return previous &&
+    Object.keys(previous).length === members.length &&
+    members.every(
+      ([key, item]) =>
+        Object.hasOwn(previous, key) && Reflect.get(previous, key) === item
+    )
+    ? previous
+    : undefined;
+};
+
+/**
+ * Adopt an admitted document record into owned, structurally immutable JSON,
+ * reusing structurally immutable inputs and stable frozen copies for unchanged
+ * caller objects while preserving attached `VALUE_RECORDS`.
+ */
+export const adoptDocumentJson = <T extends object>(
+  record: T,
+  rejectJson: () => never
+): T => {
+  const seen = new WeakSet<object>();
+  const adopt = (value: unknown): unknown => {
+    if (value === null || typeof value !== 'object') {
+      return isEditorJsonValue(value) ? value : rejectJson();
+    }
+    if (isOwnedJsonValue(value)) return value;
+    if (seen.has(value)) rejectJson();
+    seen.add(value);
+
+    try {
+      const entries: ReadonlyArray<readonly [PropertyKey, unknown]> =
+        (Array.isArray(value)
+          ? getEditorJsonArrayItems(value)?.map(
+              (item, index) => [index, item] as const
+            )
+          : getEditorJsonRecordEntries(value)) ?? rejectJson();
+      const adopted = entries.map(([key, item]) => [key, adopt(item)] as const);
+
+      if (
+        isStructurallyImmutable(value) &&
+        adopted.every(([, item], index) => item === entries[index][1])
+      ) {
+        ownJsonValue(value);
+
+        return value;
+      }
+
+      const previous = unchangedStableCopy(value, adopted);
+
+      if (previous) return previous;
+
+      const copy = freezeOwnedJsonValue(
+        Array.isArray(value)
+          ? adopted.map(([, item]) => item)
+          : Object.fromEntries(adopted)
+      );
+
+      STABLE_ADOPTED_COPIES.set(value, copy);
+
+      return copy;
+    } finally {
+      seen.delete(value);
+    }
+  };
+
+  return preserveValueRecords(record, adopt(record) as T);
 };
 
 export function assertEditorDocumentContainers(

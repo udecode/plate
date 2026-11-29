@@ -6,7 +6,7 @@ import {
   type PreparedNodeKeyRange,
   reservePreparedNodeKeyRange,
 } from '../../utils/node-keys';
-import { isImmutable } from '../clone';
+import { isStructurallyImmutable } from '../clone';
 import {
   createTreeIndex,
   ResolvedTokenCursor,
@@ -883,7 +883,7 @@ export const encodeNodes = (nodes: readonly JsonNode[]) => {
     const from = position;
     const kind: NodeKind = isTextNode(node) ? 'text' : 'element';
     const openIndex = tokens.length;
-    let immutable = isImmutable(node);
+    let immutable = Object.isFrozen(node);
 
     tokens.push(openToken(kind, nodeProps(node)));
     position += 1;
@@ -894,7 +894,7 @@ export const encodeNodes = (nodes: readonly JsonNode[]) => {
         position += node.text.length;
       }
     } else if (isElementNode(node)) {
-      immutable &&= isImmutable(node.children);
+      immutable &&= isStructurallyImmutable(node.children);
       for (const child of node.children) immutable = encode(child) && immutable;
     } else {
       throw new Error('A JSON node must contain either text or children.');

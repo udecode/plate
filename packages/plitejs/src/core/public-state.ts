@@ -281,7 +281,7 @@ import {
   cloneFrozen,
   cloneValue,
   freezeOwnedJsonValue,
-  isImmutable,
+  isStructurallyImmutable,
 } from './clone';
 import type { ImplicitTargetCrossingPolicy } from './command-definition';
 import { unplacedIn } from './command-document';
@@ -15430,7 +15430,7 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
 
   const live = getChildrenSource(editor);
   const children =
-    live instanceof DocumentIndex || isImmutable(live)
+    live instanceof DocumentIndex || isStructurallyImmutable(live)
       ? live
       : cloneFrozen(live);
   const selection = getRootScopedSelection(
@@ -15614,7 +15614,9 @@ const getTransactionBeforeRootSnapshot = (
     retainTransactionSnapshotIndex(editor, transactionSnapshot, root);
 
   return Object.freeze({
-    children: isImmutable(children) ? children : cloneFrozen(children),
+    children: isStructurallyImmutable(children)
+      ? children
+      : cloneFrozen(children),
     index,
     selection: getRootScopedSelection(
       transactionSnapshot.selection,
@@ -15637,7 +15639,7 @@ const getCurrentRootSnapshot = (
   const live = rootSourceOf(getEditorDocumentRoots(editor), root);
   const selectionRoot = getCurrentSelectionRoot(editor);
   const children =
-    live instanceof DocumentIndex || isImmutable(live)
+    live instanceof DocumentIndex || isStructurallyImmutable(live)
       ? live
       : profileCoreDuration(
           'snapshot-clone-children',

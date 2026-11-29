@@ -850,22 +850,48 @@ export const hasValueRecords = (
 export const showsValueRecords = (
   value: Readonly<{ records?: EditorDocumentRecords }>
 ) =>
-  Object.hasOwn(value, 'records') ||
+  value.records !== undefined ||
   !hasValueRecords(value) ||
   SHOWN_VALUE_RECORDS.has(value);
 
 export const getAttachedValueRecords = (value: object) =>
   VALUE_RECORDS.get(value);
 
-export const transferValueRecords = <T extends object>(
+/**
+ * Preserve `from`'s records (attached `VALUE_RECORDS` store, shown-records
+ * visibility, and `.records` field when omitted from `to`) onto `to`.
+ */
+export const preserveValueRecords = <T extends object>(
   from: unknown,
   to: T
 ): T => {
   if (from === null || typeof from !== 'object' || from === to) return to;
 
-  const store = VALUE_RECORDS.get(from);
+  const source = from as Readonly<{ records?: EditorDocumentRecords }>;
+  const attached = VALUE_RECORDS.get(source);
+  const hasRecordsProp = source.records !== undefined;
 
-  return store ? withValueRecords(to, store) : to;
+  if (!attached && !hasRecordsProp) return to;
+  if (!attached && Object.hasOwn(to, 'records')) return to;
+
+  const store = attached ?? recordStoreFromJson(source.records);
+  const shown = showsValueRecords(source);
+
+  if (shown && Object.keys(store).length > 0 && !Object.hasOwn(to, 'records')) {
+    const withRecords = showValueRecords(
+      copyFields({}, to as Readonly<Record<string, unknown>>),
+      store
+    );
+
+    if (isOwnedJsonValue(to)) return freezeOwnedJsonValue(withRecords) as T;
+
+    return (
+      Object.isFrozen(to) ? Object.freeze(withRecords) : withRecords
+    ) as T;
+  }
+  if (shown) SHOWN_VALUE_RECORDS.add(to);
+
+  return withValueRecords(to, store);
 };
 
 /** Attach `store` to a value object that no other store was attached to. */

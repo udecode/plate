@@ -1,4 +1,8 @@
-import { freezeFresh, isImmutable, isOwnedJsonValue } from '../clone';
+import {
+  freezeFresh,
+  isOwnedJsonValue,
+  isStructurallyImmutable,
+} from '../clone';
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -58,7 +62,7 @@ export const deepFreeze = <T>(value: T): T => {
   for (const item of Array.isArray(value) ? value : Object.values(value)) {
     deepFreeze(item);
   }
-  if (!isImmutable(value)) Object.freeze(value);
+  if (!isStructurallyImmutable(value)) Object.freeze(value);
   DEEP_IMMUTABLE_VALUES.add(value);
 
   return value;

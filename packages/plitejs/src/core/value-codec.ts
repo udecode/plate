@@ -11,7 +11,7 @@ import type { EditorJsonValue } from '../interfaces/json';
 import { lazyRootOf } from './change/lazy-root';
 import {
   freezeOwnedJsonValue,
-  isImmutable,
+  isOwnedArray,
   isOwnedJsonValue,
   ownJsonValue,
 } from './clone';
@@ -149,7 +149,7 @@ export const getEditorJsonRecordEntries = (
 
 const ownWhenMembersOwned = (value: object, items: readonly unknown[]) => {
   if (
-    isImmutable(value) &&
+    (isOwnedArray(value) || Object.isFrozen(value)) &&
     items.every(
       (item) =>
         item === null || typeof item !== 'object' || isOwnedJsonValue(item)
