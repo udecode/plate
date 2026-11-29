@@ -2,4 +2,4 @@
 'plitejs': patch
 ---
 
-- Forward caller `onKeyDownCapture` handlers on editable roots
+- Forward caller `onInputCapture` and `onKeyDownCapture` handlers on editable roots

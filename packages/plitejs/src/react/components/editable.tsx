@@ -388,6 +388,7 @@ export const EditableDOMRoot = (
     disableDefaultStyles = false,
     onDragLeave: propsOnDragLeave,
     onFocusCapture: propsOnFocusCapture,
+    onInputCapture: propsOnInputCapture,
     onKeyDownCapture: propsOnKeyDownCapture,
     onMouseDownCapture: propsOnMouseDownCapture,
     onMouseMoveCapture: propsOnMouseMoveCapture,
@@ -532,6 +533,10 @@ export const EditableDOMRoot = (
         }
       }
       propsOnFocusCapture?.(event);
+    },
+    onInputCapture: (event: React.InputEvent<HTMLDivElement>) => {
+      editableEventBindings.onInputCapture?.(event);
+      propsOnInputCapture?.(event);
     },
     onKeyDownCapture: (event: React.KeyboardEvent<HTMLDivElement>) => {
       runtime.clearOwnedPressGesture();
