@@ -1056,8 +1056,12 @@ const startClient = (
 
   try {
     onReady?.();
-    if (initialOnline?.() === false) {
+    const online = initialOnline?.();
+
+    if (online === false) {
       writer.setOffline(true);
+    } else if (online === true && record.head.offline) {
+      writer.setOffline(false);
     } else {
       writer.connect();
     }
