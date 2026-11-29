@@ -2096,6 +2096,114 @@ const transformStepArrays = (
   return { aPrime: curA, bPrime, hadSatisfied, ok: true };
 };
 
+const isDocFreeStep = (step: V4Step): boolean =>
+  step.op === 'set_props' || isTextStep(step);
+
+const transformDocFreePair = (
+  a: V4Step,
+  b: V4Step,
+  options?: V4RebaseOptions
+): Readonly<{
+  aPrime: readonly V4Step[];
+  bPrime: readonly V4Step[];
+}> | null => {
+  if (a.op === 'set_props' || b.op === 'set_props') {
+    if (a.op === 'set_props' && b.op === 'set_props' && a.id === b.id) {
+      const rem = stripOverriddenPropDelta(
+        propDeltaFromStep(a),
+        propDeltaFromStep(b)
+      );
+
+      return {
+        aPrime: isEmptyPropDelta(rem)
+          ? []
+          : [{ ...rem, id: a.id, op: 'set_props' }],
+        bPrime: [b],
+      };
+    }
+
+    return { aPrime: [a], bPrime: [b] };
+  }
+
+  if (isTextStep(a) && isTextStep(b)) {
+    if (a.target !== b.target) return { aPrime: [a], bPrime: [b] };
+
+    const pair = transformSameTargetTextPair(a, b, options);
+
+    return pair.ok ? { aPrime: pair.aPrime, bPrime: pair.bPrime } : null;
+  }
+
+  return { aPrime: [a], bPrime: [b] };
+};
+
+const rebaseDocFreeArrays = (
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  options?: V4RebaseOptions
+): Readonly<{
+  aPrime: readonly V4Step[];
+  bPrime: readonly V4Step[];
+}> | null => {
+  if (aSteps.length === 0) return { aPrime: [], bPrime: bSteps };
+  if (bSteps.length === 0) return { aPrime: aSteps, bPrime: [] };
+  if (aSteps.length === 1 && bSteps.length === 1) {
+    return transformDocFreePair(
+      getDefined(aSteps[0]),
+      getDefined(bSteps[0]),
+      options
+    );
+  }
+
+  let curA: readonly V4Step[] = aSteps;
+  const bPrime: V4Step[] = [];
+
+  for (const bStep of bSteps) {
+    let curB: readonly V4Step[] = [bStep];
+    const nextA: V4Step[] = [];
+
+    for (const aStep of curA) {
+      if (curB.length === 0) {
+        nextA.push(aStep);
+        continue;
+      }
+      const res =
+        curB.length === 1
+          ? transformDocFreePair(aStep, getDefined(curB[0]), options)
+          : rebaseDocFreeArrays([aStep], curB, options);
+
+      if (!res) return null;
+      nextA.push(...res.aPrime);
+      curB = res.bPrime;
+    }
+
+    curA = nextA;
+    bPrime.push(...curB);
+  }
+
+  return { aPrime: curA, bPrime };
+};
+
+/**
+ * Pure O(|a| * |b|) diamond rebase for in-place text/prop steps that never
+ * inspect document structure, avoiding full-root indexing on large roots.
+ *
+ * @internal
+ */
+export const rebaseDocFreeV4Steps = (
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  options?: V4RebaseOptions
+): Readonly<{
+  aPrime: readonly V4Step[];
+  bPrime: readonly V4Step[];
+}> | null => {
+  if (!aSteps.every(isDocFreeStep) || !bSteps.every(isDocFreeStep)) {
+    return null;
+  }
+
+  return rebaseDocFreeArrays(aSteps, bSteps, options);
+};
+
 /**
  * Full 2D multi-step OT diamond tracking exact cell documents and
  * per-original-step outcomes (`applied` | `satisfied`).

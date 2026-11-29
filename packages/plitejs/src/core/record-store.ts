@@ -66,6 +66,19 @@ export const NO_RECORD_OPS: RecordOps = new Map();
 
 const STORE_OF_JSON = new WeakMap<object, RecordStore>();
 
+export type RecordSetTransition = Readonly<{
+  before: RecordSetVersion;
+  writes: ReadonlyMap<string, string | null>;
+}>;
+
+const RECORD_TREE_TRANSITIONS = new WeakMap<RecordTree, RecordSetTransition>();
+
+/** @internal */
+export const getRecordSetTransition = (
+  version: RecordSetVersion
+): RecordSetTransition | undefined =>
+  version ? RECORD_TREE_TRANSITIONS.get(version) : undefined;
+
 const treeOf = (store: RecordStore, set: string) =>
   Object.hasOwn(store, set) ? store[set] : null;
 
@@ -329,6 +342,12 @@ export const applyRecordOps = (
           }
         }
       }
+    } else if (writes.size === 1) {
+      for (const [id, json] of writes) {
+        if (json !== null) {
+          tree = persistentMapSet(null, id, { json: undefined, text: json });
+        }
+      }
     } else {
       tree = persistentMapFromSorted(
         [...writes]
@@ -339,6 +358,7 @@ export const applyRecordOps = (
     }
 
     if (tree !== before) {
+      if (tree) RECORD_TREE_TRANSITIONS.set(tree, { before, writes });
       next ??= { ...store };
       if (tree) next[set] = tree;
       else delete next[set];

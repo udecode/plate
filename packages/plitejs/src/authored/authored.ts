@@ -216,6 +216,7 @@ import {
 import {
   authoredRecords,
   type ContextRecord,
+  EVENTS,
   eventIdOf,
   eventRecordOf,
   incarnationOf,
@@ -3502,18 +3503,10 @@ export const createAuthoredPlugin = (
               known.eventOf(eventId) === null && wroteOwnMark
                 ? [
                     (() => {
-                      const vv: Record<string, number> = {};
-
-                      for (const existing of known.allEvents().values()) {
-                        for (const [seenScope, seenClock] of Object.entries(
-                          existing.vv
-                        )) {
-                          if (seenClock > (vv[seenScope] ?? 0)) {
-                            vv[seenScope] = seenClock;
-                          }
-                        }
-                      }
-
+                      const frontier = known.eventFrontier();
+                      const vv: Record<string, number> = {
+                        ...frontier.maxClocks,
+                      };
                       const scope =
                         readSyncWriterScope(editor, writer) ??
                         compiled.elementIdMint.scope;
@@ -3524,7 +3517,7 @@ export const createAuthoredPlugin = (
                       return eventRecordOf({
                         author: writer,
                         clock,
-                        lamport: known.maxLamport() + 1,
+                        lamport: frontier.maxLamport + 1,
                         member: eventMember,
                         scope,
                         vv,
@@ -3663,7 +3656,9 @@ export const createAuthoredPlugin = (
               !owned &&
               !spares &&
               !shown &&
-              [...records.values()].every((set) => set.size === 0) &&
+              [...records.entries()].every(
+                ([setName, set]) => setName === EVENTS || set.size === 0
+              ) &&
               selection?.kind === 'text' &&
               PointApi.equals(selection.anchor, selection.focus) &&
               (selection.anchor.root ?? input.selectionRoot) ===

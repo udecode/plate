@@ -15,6 +15,7 @@ import {
   getRecordCount,
   getRecordEntries,
   getRecordIds,
+  getRecordSetTransition,
   getRecordSetVersion,
   getRecordText,
   getRecordsWithPrefix,
@@ -22,6 +23,8 @@ import {
   hasRecord,
   hasRecordWithPrefix,
   type RecordOps,
+  type RecordSetTransition,
+  type RecordSetVersion,
   type RecordStore,
 } from '../../core/record-store';
 import type { EditorDocumentRecords } from '../../interfaces/editor';
@@ -65,10 +68,16 @@ import {
   verdictProbeOf,
 } from './records';
 
+export type EventFrontier = Readonly<{
+  maxClocks: Readonly<Record<string, number>>;
+  maxLamport: number;
+}>;
+
 export type ReviewFacts = Readonly<{
   allEvents: () => ReadonlyMap<string, EventRecord>;
   completedJoin: (link: string) => boolean;
   contexts: ContextLookup['contexts'];
+  eventFrontier: () => EventFrontier;
   eventOf: (incarnation: string) => EventRecord | null;
   happenedBefore: (
     earlier: Pick<MarkBase, 'at' | 'change' | 'inc'>,
@@ -309,10 +318,50 @@ const RECORD_FACTS = new WeakMap<object, RecordFacts>();
 
 const EMPTY_EVENTS: ReadonlyMap<string, EventRecord> = new Map();
 
+const EMPTY_EVENT_FRONTIER: EventFrontier = Object.freeze({
+  maxClocks: Object.freeze({}),
+  maxLamport: 0,
+});
+
+const EVENT_FRONTIERS = new WeakMap<object, EventFrontier>();
+
+const advanceFrontierWithWrites = (
+  base: EventFrontier,
+  writes: ReadonlyMap<string, string | null>
+): EventFrontier | null => {
+  let { maxLamport } = base;
+  let clocks: Record<string, number> | null = null;
+
+  for (const [id, json] of writes) {
+    if (json === null) return null;
+
+    const event = parseEvent(id, json);
+
+    if (!event) continue;
+    if (event.lamport > maxLamport) maxLamport = event.lamport;
+    for (const [seenScope, seenClock] of Object.entries(event.vv)) {
+      const current = (clocks ?? base.maxClocks)[seenScope] ?? 0;
+
+      if (seenClock > current) {
+        clocks ??= { ...base.maxClocks };
+        clocks[seenScope] = seenClock;
+      }
+    }
+  }
+
+  if (clocks === null && maxLamport === base.maxLamport) return base;
+
+  return Object.freeze({
+    maxClocks: clocks ? Object.freeze(clocks) : base.maxClocks,
+    maxLamport,
+  });
+};
+
 const NO_RECORD_FACTS: RecordFacts = Object.freeze({
   allEvents: () => EMPTY_EVENTS,
   completedJoin: () => false,
   contexts: Object.freeze({ get: () => undefined, has: () => false }),
+  eventFrontier: () => EMPTY_EVENT_FRONTIER,
   eventOf: () => null,
   happenedBefore: (earlier, later) => earlier.at <= later.at,
   hasEvents: false,
@@ -360,11 +409,10 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
     };
     let reserves: Map<string, ReserveRecord[]> | null = null;
     let eventsMap: Map<string, EventRecord> | null = null;
-    let maxClocks: Map<string, number> | null = null;
-    let highestLamport: number | null = null;
     const eventCache = new Map<string, EventRecord | null>();
     const completed = new Map<string, boolean>();
-    const hasEvents = getRecordCount(store, EVENTS) > 0;
+    const eventsVersion = getRecordSetVersion(store, EVENTS);
+    const hasEvents = eventsVersion !== null;
 
     const eventOf = (incarnation: string): EventRecord | null => {
       if (!hasEvents) return null;
@@ -397,42 +445,77 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
       return eventsMap;
     };
 
-    const ensureClocks = () => {
-      if (maxClocks && highestLamport !== null) return;
-      maxClocks = new Map();
-      highestLamport = 0;
+    const eventFrontier = (): EventFrontier => {
+      if (!eventsVersion) return EMPTY_EVENT_FRONTIER;
+
+      const cached = EVENT_FRONTIERS.get(eventsVersion);
+
+      if (cached) return cached;
+
+      const chain: Array<
+        Readonly<{
+          transition: RecordSetTransition;
+          version: NonNullable<RecordSetVersion>;
+        }>
+      > = [];
+      let cursor: RecordSetVersion = eventsVersion;
+      let baseFrontier: EventFrontier | null = null;
+      const limit = getRecordCount(store, EVENTS);
+
+      while (cursor && chain.length <= limit) {
+        const hit = EVENT_FRONTIERS.get(cursor);
+
+        if (hit) {
+          baseFrontier = hit;
+          break;
+        }
+
+        const transition = getRecordSetTransition(cursor);
+
+        if (!transition) break;
+        chain.push({ transition, version: cursor });
+        cursor = transition.before;
+      }
+      if (cursor === null) baseFrontier = EMPTY_EVENT_FRONTIER;
+
+      if (baseFrontier) {
+        let current: EventFrontier | null = baseFrontier;
+
+        for (let index = chain.length - 1; index >= 0; index -= 1) {
+          const { transition, version } = chain[index];
+
+          current = advanceFrontierWithWrites(current, transition.writes);
+          if (!current) break;
+          EVENT_FRONTIERS.set(version, current);
+        }
+        if (current) return current;
+      }
+
+      let highestLamport = 0;
+      const clocks: Record<string, number> = {};
+
       for (const event of allEvents().values()) {
         if (event.lamport > highestLamport) highestLamport = event.lamport;
         for (const [seenScope, seenClock] of Object.entries(event.vv)) {
-          const prev = maxClocks.get(seenScope) ?? 0;
-
-          if (seenClock > prev) maxClocks.set(seenScope, seenClock);
-        }
-      }
-      if (getRecordCount(store, VERDICTS) > 0) {
-        for (const [id, json] of getRecordEntries(store, VERDICTS)) {
-          const record = parseVerdict(id, json);
-
-          if (record?.order !== undefined && record.order > highestLamport) {
-            highestLamport = record.order;
+          if (seenClock > (clocks[seenScope] ?? 0)) {
+            clocks[seenScope] = seenClock;
           }
         }
       }
+
+      const computed: EventFrontier = Object.freeze({
+        maxClocks: Object.freeze(clocks),
+        maxLamport: highestLamport,
+      });
+
+      EVENT_FRONTIERS.set(eventsVersion, computed);
+
+      return computed;
     };
 
-    const maxClockOf = (scope: string) => {
-      if (!hasEvents) return 0;
-      ensureClocks();
+    const maxClockOf = (scope: string) => eventFrontier().maxClocks[scope] ?? 0;
 
-      return maxClocks?.get(scope) ?? 0;
-    };
-
-    const maxLamport = () => {
-      if (!hasEvents && getRecordCount(store, VERDICTS) === 0) return 0;
-      ensureClocks();
-
-      return highestLamport ?? 0;
-    };
+    const maxLamport = () => eventFrontier().maxLamport;
 
     const maxLamportForVv = (
       vv: Readonly<Record<string, number>>,
@@ -530,6 +613,7 @@ const recordFactsOf = (store: RecordStore): RecordFacts => {
         get: (ctx: string) => readContext(store, ctx),
         has: (ctx: string) => hasRecord(store, CONTEXTS, ctx),
       }),
+      eventFrontier,
       eventOf,
       happenedBefore,
       hasEvents,

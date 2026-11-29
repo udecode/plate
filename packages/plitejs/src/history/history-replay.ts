@@ -28,7 +28,6 @@ import {
   sameResultsOfOneInput,
 } from '../core/change/carry-program';
 import {
-  attachLazyV4Compute,
   DocumentChange,
   createInternalDocumentChange,
   getInternalDocumentChangeClassificationEntries,
@@ -36,7 +35,6 @@ import {
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRanges,
   getInternalDocumentRootChange,
-  hasV4StepsSource,
   isInternalTextOnlyDocumentChange,
   transformInternalDocumentChange,
   valueRootIndex,
@@ -50,7 +48,6 @@ import {
   type JsonEditorValue,
   type JsonToken,
 } from '../core/change/tokens';
-import { extractV4Between } from '../core/change/v4/extract';
 import { countCoreWork } from '../core/work';
 import type { AnyEditor, EditorDocumentValue } from '../interfaces/editor';
 import type { Selection } from '../interfaces/selection';
@@ -1109,21 +1106,6 @@ const mapOneReplay = <T extends JsonEditorValue>(
   const change = composeRepair(mappedB, repair);
   const after = repair.empty ? mappedAfter : repair.apply(mappedAfter);
   const rest = composeRepair(mappedA, repair);
-
-  if (!hasV4StepsSource(change)) {
-    attachLazyV4Compute(change, () =>
-      extractV4Between(mapping.after, after, {
-        isSetValued: schema.isSetValued,
-      })
-    );
-  }
-  if (!hasV4StepsSource(rest)) {
-    attachLazyV4Compute(rest, () =>
-      extractV4Between(recorded.after, after, {
-        isSetValued: schema.isSetValued,
-      })
-    );
-  }
   const landingSteps = [
     ...(mappedFormat
       ? [

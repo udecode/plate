@@ -67,7 +67,7 @@ import { applyV4RegisterSteps } from './v4/apply';
 import { extractRegisterSteps, extractV4Between } from './v4/extract';
 import type { GridSchemaSpec } from './v4/grid';
 import { invertV4RegisterSteps, invertV4Steps } from './v4/invert';
-import { getValueIdLookup, lowerV4Steps } from './v4/lower';
+import { getValueIdLookup, lowerV4Steps, type ValueIdLookup } from './v4/lower';
 import { rebaseV4Changes } from './v4/rebase';
 import {
   hasV4ReplayCandidateSteps,
@@ -892,12 +892,13 @@ export const createRegisterDocumentChange = (
 /** @internal */
 export const bindV4DocumentChange = (
   change: DocumentChange,
-  base: JsonEditorValue
+  base: JsonEditorValue,
+  options?: Readonly<{ lookup?: ValueIdLookup }>
 ): DocumentChange => {
   if (!UNBOUND_V4_CHANGES.has(change)) return change;
 
   const steps = DOCUMENT_CHANGE_V4_STEPS.get(change) ?? [];
-  const lowered = lowerV4Steps(steps, base, change);
+  const lowered = lowerV4Steps(steps, base, change, options);
   const bound = createInternalDocumentChange(lowered.roots, {
     classifications: lowered.classifications,
     createRoots: lowered.createRoots,
@@ -2547,13 +2548,8 @@ export const invertDocumentChangeWithMint = (
     const lazy = DOCUMENT_CHANGE_LAZY_V4.get(change);
 
     if (lazy) {
-      attachLazyV4Compute(inverted, () => {
-        const fwd = getV4Steps(change);
-        const docOnlySteps = fwd
-          ? fwd.filter((step) => step.op !== 'set_register')
-          : [];
-
-        return invertV4Steps(lazy.before, docOnlySteps);
+      attachLazyV4Steps(inverted, lazy.after, lazy.before, {
+        isSetValued: lazy.isSetValued,
       });
     } else if (
       invertedRegisters &&

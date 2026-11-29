@@ -1137,13 +1137,34 @@ const isInPlaceSparseStep = (step: V4Step): boolean =>
 export const lowerV4Steps = (
   steps: readonly V4Step[],
   base: JsonEditorValue,
-  cacheKey?: object
+  cacheKey?: object,
+  options?: Readonly<{ lookup?: ValueIdLookup }>
 ): LoweredV4Result => {
   if (cacheKey) {
     const cached = LOWERED_CACHE.get(cacheKey)?.get(base);
 
     if (cached) return cached;
   }
+
+  const resolveLookup = (): ValueIdLookup => {
+    const registered = getValueIdLookup(base);
+    const explicit = options?.lookup;
+
+    if (explicit) {
+      let fallback: ValueIdLookup | null = null;
+
+      return (id) => {
+        const hit = explicit(id);
+
+        if (hit) return hit;
+        fallback ??= registered ?? coldLookupFor(base);
+
+        return fallback(id);
+      };
+    }
+
+    return registered ?? coldLookupFor(base);
+  };
 
   const { createRoots, deleteRoots } = v4RootLifecycle(steps);
   const nonRegisterSteps = steps.filter((step) => step.op !== 'set_register');
@@ -1165,7 +1186,7 @@ export const lowerV4Steps = (
   };
 
   if (nonRegisterSteps.length === 1) {
-    const lookup = getValueIdLookup(base) ?? coldLookupFor(base);
+    const lookup = resolveLookup();
     const single = lowerSingleStepSparselyOnIndex(
       (root) => indexForRoot(base, root),
       lookup,
@@ -1205,7 +1226,7 @@ export const lowerV4Steps = (
     nonRegisterSteps.length > 1 &&
     nonRegisterSteps.every(isInPlaceSparseStep)
   ) {
-    const baseLookup = getValueIdLookup(base) ?? coldLookupFor(base);
+    const baseLookup = resolveLookup();
     const shiftedInlineIds = new Map<string, ValueElementLocation>();
     const lookup: ValueIdLookup = (id) =>
       shiftedInlineIds.get(id) ?? baseLookup(id);
@@ -1341,7 +1362,7 @@ export const lowerV4Steps = (
   }
 
   if (nonRegisterSteps.length > 1) {
-    const baseLookup = getValueIdLookup(base) ?? coldLookupFor(base);
+    const baseLookup = resolveLookup();
     const workingIndexes = new Map<string, DocumentIndex>();
     const rootMaps = new Map<string, Map<string, readonly number[]>>();
     const structurallyModifiedRoots = new Set<string>();

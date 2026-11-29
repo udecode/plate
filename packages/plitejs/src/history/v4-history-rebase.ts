@@ -42,8 +42,15 @@ import {
   toV4TextStream,
 } from '../core/change/v4/apply';
 import { extractV4Between } from '../core/change/v4/extract';
-import { getValueIdLookup } from '../core/change/v4/lower';
-import { rebaseV4Changes } from '../core/change/v4/rebase';
+import {
+  getValueIdLookup,
+  type ValueElementLocation,
+  type ValueIdLookup,
+} from '../core/change/v4/lower';
+import {
+  rebaseDocFreeV4Steps,
+  rebaseV4Changes,
+} from '../core/change/v4/rebase';
 import type {
   V4Place,
   V4PropDelta,
@@ -1516,103 +1523,120 @@ export const tryV4HistoryRebase = (
       nextEditDoc = relocated.editDoc;
       nextStepDoc = relocated.stepDoc;
     } else {
-      let docRebase: ReturnType<typeof rebaseV4Changes>;
-
-      try {
-        docRebase = rebaseV4Changes(base, filteredEditDoc, effectiveStepDoc, {
+      const docFreeRebase = rebaseDocFreeV4Steps(
+        filteredEditDoc,
+        effectiveStepDoc,
+        {
           formatConflictWinner: 'a',
           insertTieBreak: exact ? 'a' : 'b',
-        });
-      } catch {
-        return null;
-      }
-
-      if (!docRebase.ok) {
-        const recovered =
-          tryHistoryEscalationRebase(
-            docRebase.reason,
-            base,
-            editDocSteps,
-            editAfter,
-            effectiveStepDoc,
-            stepAfter,
-            isSetValued,
-            canRemoveEmptyParent
-          ) ??
-          (docRebase.reason === 'target-deleted'
-            ? tryRelocatedRestoreOnDeletedTarget(
-                base,
-                editDocSteps,
-                editAfter,
-                effectiveStepDoc,
-                stepAfter,
-                isSetValued
-              )
-            : null);
-
-        if (!recovered) return null;
-        nextEditDoc = recovered.editDoc;
-        nextStepDoc = recovered.stepDoc;
-      } else {
-        nextEditDoc = docRebase.aPrime;
-        nextStepDoc = docRebase.bPrime;
-
-        // If the concurrent edit removed a text block that the step also removes
-        // and copies back into another block (paste-at-start undo), drop the
-        // resurrected text insertion so deleted text does not return.
-        const editRemovedTextNodes = new Set<string>();
-
-        for (const s of editDocSteps) {
-          if (s.op === 'remove_node') editRemovedTextNodes.add(s.id);
         }
-        if (editRemovedTextNodes.size > 0) {
-          const baseById = indexElements(base);
-          const deletedTexts = new Set<string>();
+      );
 
-          for (const s of effectiveStepDoc) {
-            if (s.op === 'remove_node' && editRemovedTextNodes.has(s.id)) {
-              const node = baseById.get(s.id);
+      if (docFreeRebase) {
+        nextEditDoc = docFreeRebase.aPrime;
+        nextStepDoc = docFreeRebase.bPrime;
+      } else {
+        let docRebase: ReturnType<typeof rebaseV4Changes>;
 
-              if (node && isTextBearingElement(node)) {
-                const { units } = toV4TextStream(node.children);
+        try {
+          docRebase = rebaseV4Changes(base, filteredEditDoc, effectiveStepDoc, {
+            formatConflictWinner: 'a',
+            insertTieBreak: exact ? 'a' : 'b',
+          });
+        } catch {
+          return null;
+        }
 
-                if (units.length > 0 && units.every((u) => u.kind === 'char')) {
-                  deletedTexts.add(
-                    units.map((u) => (u.kind === 'char' ? u.ch : '')).join('')
-                  );
+        if (!docRebase.ok) {
+          const recovered =
+            tryHistoryEscalationRebase(
+              docRebase.reason,
+              base,
+              editDocSteps,
+              editAfter,
+              effectiveStepDoc,
+              stepAfter,
+              isSetValued,
+              canRemoveEmptyParent
+            ) ??
+            (docRebase.reason === 'target-deleted'
+              ? tryRelocatedRestoreOnDeletedTarget(
+                  base,
+                  editDocSteps,
+                  editAfter,
+                  effectiveStepDoc,
+                  stepAfter,
+                  isSetValued
+                )
+              : null);
+
+          if (!recovered) return null;
+          nextEditDoc = recovered.editDoc;
+          nextStepDoc = recovered.stepDoc;
+        } else {
+          nextEditDoc = docRebase.aPrime;
+          nextStepDoc = docRebase.bPrime;
+
+          // If the concurrent edit removed a text block that the step also removes
+          // and copies back into another block (paste-at-start undo), drop the
+          // resurrected text insertion so deleted text does not return.
+          const editRemovedTextNodes = new Set<string>();
+
+          for (const s of editDocSteps) {
+            if (s.op === 'remove_node') editRemovedTextNodes.add(s.id);
+          }
+          if (editRemovedTextNodes.size > 0) {
+            const baseById = indexElements(base);
+            const deletedTexts = new Set<string>();
+
+            for (const s of effectiveStepDoc) {
+              if (s.op === 'remove_node' && editRemovedTextNodes.has(s.id)) {
+                const node = baseById.get(s.id);
+
+                if (node && isTextBearingElement(node)) {
+                  const { units } = toV4TextStream(node.children);
+
+                  if (
+                    units.length > 0 &&
+                    units.every((u) => u.kind === 'char')
+                  ) {
+                    deletedTexts.add(
+                      units.map((u) => (u.kind === 'char' ? u.ch : '')).join('')
+                    );
+                  }
                 }
               }
             }
-          }
-          if (deletedTexts.size > 0) {
-            const matchesDeletedText = (text: string): boolean => {
-              for (const deleted of deletedTexts) {
-                if (deleted === text || deleted.includes(text)) return true;
-              }
-
-              return false;
-            };
-            const stripped = nextStepDoc.filter(
-              (s) => !(s.op === 'insert_text' && matchesDeletedText(s.text))
-            );
-
-            if (stripped.length !== nextStepDoc.length) {
-              try {
-                const viaEdit = applyV4Steps(editAfter, stripped);
-                const nextA = extractV4Between(stepAfter, viaEdit, {
-                  isSetValued,
-                });
-                const viaStep = applyV4Steps(stepAfter, nextA);
-
-                if (
-                  jsonEqual(viaEdit.children, viaStep.children) &&
-                  jsonEqual(viaEdit.roots ?? {}, viaStep.roots ?? {})
-                ) {
-                  nextStepDoc = stripped;
-                  nextEditDoc = nextA;
+            if (deletedTexts.size > 0) {
+              const matchesDeletedText = (text: string): boolean => {
+                for (const deleted of deletedTexts) {
+                  if (deleted === text || deleted.includes(text)) return true;
                 }
-              } catch {
-                // Keep original rebased steps when stripping does not converge.
+
+                return false;
+              };
+              const stripped = nextStepDoc.filter(
+                (s) => !(s.op === 'insert_text' && matchesDeletedText(s.text))
+              );
+
+              if (stripped.length !== nextStepDoc.length) {
+                try {
+                  const viaEdit = applyV4Steps(editAfter, stripped);
+                  const nextA = extractV4Between(stepAfter, viaEdit, {
+                    isSetValued,
+                  });
+                  const viaStep = applyV4Steps(stepAfter, nextA);
+
+                  if (
+                    jsonEqual(viaEdit.children, viaStep.children) &&
+                    jsonEqual(viaEdit.roots ?? {}, viaStep.roots ?? {})
+                  ) {
+                    nextStepDoc = stripped;
+                    nextEditDoc = nextA;
+                  }
+                } catch {
+                  // Keep original rebased steps when stripping does not converge.
+                }
               }
             }
           }
@@ -1661,18 +1685,112 @@ export const tryV4HistoryRebase = (
     }
   }
 
+  const sparseLookupForRebase = (
+    targetValue: JsonEditorValue,
+    appliedChange: DocumentChange,
+    otherChange: DocumentChange
+  ): ValueIdLookup => {
+    let localMap: Map<string, ValueElementLocation> | null = null;
+
+    return (id) => {
+      if (localMap === null) {
+        const built = new Map<string, ValueElementLocation>();
+        const collectIds = (
+          root: string,
+          node: JsonNode,
+          path: readonly number[]
+        ) => {
+          if (!isElementNode(node)) return;
+          if (typeof node.id === 'string' && node.id.length > 0) {
+            built.set(node.id, { path, root });
+          }
+          for (let i = 0; i < node.children.length; i += 1) {
+            const child = node.children[i];
+
+            if (child) collectIds(root, child, [...path, i]);
+          }
+        };
+        const collectTouched = (
+          root: string,
+          docIndex: DocumentIndex,
+          visitedTop: Set<number>,
+          from: number,
+          to: number
+        ) => {
+          const clampedFrom = Math.max(0, Math.min(from, docIndex.length));
+          const clampedTo = Math.max(
+            clampedFrom,
+            Math.min(to, docIndex.length)
+          );
+
+          for (const entry of docIndex.nodeRangesTouching(
+            clampedFrom,
+            clampedTo
+          )) {
+            if (entry.path.length !== 1) continue;
+            const topIdx = entry.path[0];
+
+            if (topIdx === undefined || visitedTop.has(topIdx)) continue;
+            visitedTop.add(topIdx);
+            collectIds(root, docIndex.node([topIdx]), [topIdx]);
+          }
+        };
+        const roots = new Set([
+          ...getInternalDocumentChangeRootKeys(appliedChange),
+          ...getInternalDocumentChangeRootKeys(otherChange),
+        ]);
+
+        for (const root of roots) {
+          const docIndex = valueRootIndex(targetValue, root);
+          const visitedTop = new Set<number>();
+          const appliedRoot = getInternalDocumentRootChange(
+            appliedChange,
+            root
+          );
+          const otherRoot = getInternalDocumentRootChange(otherChange, root);
+
+          appliedRoot?.iterChangedRanges((_fB, _tB, fromAfter, toAfter) => {
+            collectTouched(root, docIndex, visitedTop, fromAfter, toAfter);
+          });
+          otherRoot?.iterChangedRanges((fromBefore, toBefore) => {
+            const mappedFrom = appliedRoot
+              ? appliedRoot.mapPos(fromBefore, -1)
+              : fromBefore;
+            const mappedTo = appliedRoot
+              ? appliedRoot.mapPos(toBefore, 1)
+              : toBefore;
+
+            if (mappedFrom === null || mappedTo === null) return;
+            collectTouched(
+              root,
+              docIndex,
+              visitedTop,
+              Math.min(mappedFrom, mappedTo),
+              Math.max(mappedFrom, mappedTo)
+            );
+          });
+        }
+        localMap = built;
+      }
+
+      return localMap.get(id) ?? null;
+    };
+  };
+
   try {
     const b = rebindChangeNodeKeys(
       bindV4DocumentChange(
         createV4DocumentChange(nextStepSteps, { records: records.second }),
-        editAfter
+        editAfter,
+        { lookup: sparseLookupForRebase(editAfter, edit, step) }
       ),
       step
     );
     const a = rebindChangeNodeKeys(
       bindV4DocumentChange(
         createV4DocumentChange(nextEditSteps, { records: records.first }),
-        stepAfter
+        stepAfter,
+        { lookup: sparseLookupForRebase(stepAfter, step, edit) }
       ),
       edit
     );

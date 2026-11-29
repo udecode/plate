@@ -107,7 +107,12 @@ import {
   registerEditorTransactionGuard,
   setTypedMarks,
 } from '../core/public-state';
-import { getRecordText, getValueRecords } from '../core/record-store';
+import {
+  deriveValue,
+  getRecordText,
+  getValueRecords,
+  withValueRecords,
+} from '../core/record-store';
 import {
   EditorNoncanonicalChangeError,
   EditorSchemaValidationError,
@@ -1549,7 +1554,12 @@ const createHistoryPlugin = <
     );
     const takesBackCommit =
       preparedBatch.change === inverse &&
-      getInternalDocumentChangeRecords(commit.inverseChanges).size === 0;
+      getInternalDocumentChangeRecords(inverse).size === 0 &&
+      getV4RegisterSteps(inverse).length === 0;
+    const withRetainedRecords = (target: typeof after) =>
+      getValueRecords(target) === getValueRecords(after)
+        ? target
+        : withValueRecords(deriveValue(target, {}), getValueRecords(after));
     const lastEntry = peekJoinableUndoEntry(editor);
 
     for (const cause of takeDroppedHistoryCauses(editor)) {
@@ -1729,7 +1739,7 @@ const createHistoryPlugin = <
         group: mergedGroup,
         recovery: mergedRecovery,
         ...(takesBackCommit && lastEntry.restores
-          ? { restores: lastEntry.restores }
+          ? { restores: withRetainedRecords(lastEntry.restores) }
           : {}),
       });
     } else {
@@ -1752,7 +1762,7 @@ const createHistoryPlugin = <
             ? Object.freeze({ ...prepared.group, closed: true })
             : prepared.group,
         recovery: anchorCapture?.recovery ?? null,
-        ...(takesBackCommit ? { restores: before } : {}),
+        ...(takesBackCommit ? { restores: withRetainedRecords(before) } : {}),
       });
 
       if (freezes) joinRedoFreeze(editor, identity);
