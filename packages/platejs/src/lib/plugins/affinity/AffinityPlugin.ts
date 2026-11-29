@@ -12,7 +12,9 @@ import {
   isGeckoDOMHost,
   NodeApi,
   PathApi,
+  SelectionApi,
   TextApi,
+  withEditorUpdateRootScope,
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import {
@@ -87,6 +89,11 @@ const setAffinitySelection = (
 
 export const AffinityPlugin = definePlugin('affinity', {}).extend(
   ({ editor }) => {
+    const withRootScope = <TResult>(
+      root: string | undefined,
+      fn: () => TResult
+    ): TResult => (root ? withEditorUpdateRootScope(editor, root, fn) : fn());
+
     const hasElement = (edgeNodes: AffinityEdgeNodes) => {
       const [before, after] = edgeNodes;
 
@@ -96,74 +103,84 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
       );
     };
 
-    const getEdgeNodes = (state: EdgeNodeState): AffinityEdgeNodes | null => {
+    const getEdgeNodes = (
+      state: EdgeNodeState,
+      fallbackRoot?: string
+    ): AffinityEdgeNodes | null => {
       if (!state.selection.isCollapsed()) return null;
 
       const selection = state.selection();
       if (!selection) return null;
 
-      const cursor = selection.anchor;
-      const textRange = state.ranges.get(cursor.path);
+      const root = SelectionApi.root(selection) ?? fallbackRoot;
 
-      if (!textRange) return null;
+      return withRootScope(root, () => {
+        const cursor =
+          root && selection.anchor.root === undefined
+            ? { ...selection.anchor, root }
+            : selection.anchor;
+        const textRange = state.ranges.get(cursor.path);
 
-      const edge = state.points.isStart(cursor, textRange)
-        ? 'start'
-        : state.points.isEnd(cursor, textRange)
-          ? 'end'
+        if (!textRange) return null;
+
+        const edge = state.points.isStart(cursor, textRange)
+          ? 'start'
+          : state.points.isEnd(cursor, textRange)
+            ? 'end'
+            : null;
+
+        if (!edge) return null;
+
+        const parent =
+          (state.nodes.parent(cursor.path)?.[0] as Element | undefined) ?? null;
+        const parentAffinity =
+          parent && ElementApi.isElement(parent)
+            ? getCompiledPlatePluginByType(editor, parent.type)?.rules.selection
+                ?.affinity
+            : undefined;
+        const isAffinityInlineElement =
+          parentAffinity === 'hard' || parentAffinity === 'directional';
+        const currentNode = state.nodes.get(cursor.path)?.[0];
+
+        if (
+          !isAffinityInlineElement &&
+          (!currentNode || !NodeApi.isDescendant(currentNode))
+        ) {
+          return null;
+        }
+
+        const nodeEntry: NodeEntry<Element | Text> = isAffinityInlineElement
+          ? [
+              parent ?? failInvariant('Expected value to be defined'),
+              PathApi.parent(cursor.path),
+            ]
+          : [currentNode as Element | Text, cursor.path];
+
+        if (
+          edge === 'start' &&
+          cursor.path.at(-1) === 0 &&
+          !isAffinityInlineElement
+        ) {
+          return [null, nodeEntry];
+        }
+
+        const siblingPath =
+          edge === 'end'
+            ? PathApi.next(nodeEntry[1])
+            : PathApi.previous(nodeEntry[1]);
+        const siblingCandidate = state.nodes.get(siblingPath)?.[0];
+        const siblingNode =
+          siblingCandidate && TextApi.isText(siblingCandidate)
+            ? siblingCandidate
+            : undefined;
+        const siblingEntry: NodeEntry<Text> | null = siblingNode
+          ? [siblingNode, siblingPath]
           : null;
 
-      if (!edge) return null;
-
-      const parent =
-        (state.nodes.parent(cursor.path)?.[0] as Element | undefined) ?? null;
-      const parentAffinity =
-        parent && ElementApi.isElement(parent)
-          ? getCompiledPlatePluginByType(editor, parent.type)?.rules.selection
-              ?.affinity
-          : undefined;
-      const isAffinityInlineElement =
-        parentAffinity === 'hard' || parentAffinity === 'directional';
-      const currentNode = state.nodes.get(cursor.path)?.[0];
-
-      if (
-        !isAffinityInlineElement &&
-        (!currentNode || !NodeApi.isDescendant(currentNode))
-      ) {
-        return null;
-      }
-
-      const nodeEntry: NodeEntry<Element | Text> = isAffinityInlineElement
-        ? [
-            parent ?? failInvariant('Expected value to be defined'),
-            PathApi.parent(cursor.path),
-          ]
-        : [currentNode as Element | Text, cursor.path];
-
-      if (
-        edge === 'start' &&
-        cursor.path.at(-1) === 0 &&
-        !isAffinityInlineElement
-      ) {
-        return [null, nodeEntry];
-      }
-
-      const siblingPath =
-        edge === 'end'
-          ? PathApi.next(nodeEntry[1])
-          : PathApi.previous(nodeEntry[1]);
-      const siblingCandidate = state.nodes.get(siblingPath)?.[0];
-      const siblingNode =
-        siblingCandidate && TextApi.isText(siblingCandidate)
-          ? siblingCandidate
-          : undefined;
-      const siblingEntry: NodeEntry<Text> | null = siblingNode
-        ? [siblingNode, siblingPath]
-        : null;
-
-      return edge === 'end'
-        ? [nodeEntry, siblingEntry]
-        : [siblingEntry, nodeEntry];
+        return edge === 'end'
+          ? [nodeEntry, siblingEntry]
+          : [siblingEntry, nodeEntry];
+      });
     };
     const isNodeAffinity = (
       node: Element | Text,
@@ -263,7 +280,8 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
             return next();
           }
 
-          const [start] = getEdgeNodes(state) ?? [null];
+          const selectionRoot = SelectionApi.root(state.selection());
+          const [start] = getEdgeNodes(state, selectionRoot) ?? [null];
           const startText =
             start &&
             (NodeApi.isText(start[0])
@@ -274,7 +292,8 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
           if (result === false) return false;
 
           return state.transaction.extend(result, (tx) => {
-            const edgeNodes = getEdgeNodes(tx);
+            const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
+            const edgeNodes = getEdgeNodes(tx, root);
 
             if (
               edgeNodes &&
@@ -284,7 +303,9 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
               const affinity =
                 startText && startText.length > 1 ? 'backward' : 'forward';
 
-              setAffinitySelection(tx, edgeNodes, affinity);
+              withRootScope(root, () => {
+                setAffinitySelection(tx, edgeNodes, affinity);
+              });
             }
           });
         }),
@@ -295,48 +316,54 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
             return next();
           }
 
-          const textPath = selection.focus.path;
-          const textCandidate = state.nodes.get(textPath)?.[0];
-          const textNode =
-            textCandidate && TextApi.isText(textCandidate)
-              ? textCandidate
+          const root = SelectionApi.root(selection);
+          const prefix = withRootScope(root, () => {
+            const textPath = selection.focus.path;
+            const textCandidate = state.nodes.get(textPath)?.[0];
+            const textNode =
+              textCandidate && TextApi.isText(textCandidate)
+                ? textCandidate
+                : undefined;
+
+            if (!textNode) return null;
+
+            const marks = Object.keys(NodeApi.extractProps(textNode));
+            const outwardMarks = marks.filter(
+              (key) =>
+                getCompiledPlatePluginByKey(editor, key)?.rules.selection
+                  ?.affinity === 'outward'
+            );
+
+            if (
+              !outwardMarks.length ||
+              !state.points.isEnd(selection.focus, textPath)
+            ) {
+              return null;
+            }
+
+            const nextPoint = state.points.after(textPath);
+            const nextCandidate = nextPoint
+              ? state.nodes.get(nextPoint.path)?.[0]
               : undefined;
+            const nextTextNode =
+              nextCandidate && TextApi.isText(nextCandidate)
+                ? nextCandidate
+                : null;
+            const marksToRemove = outwardMarks.filter(
+              (markKey) => textNode[markKey] && !nextTextNode?.[markKey]
+            );
 
-          if (!textNode) return next();
-
-          const marks = Object.keys(NodeApi.extractProps(textNode));
-          const outwardMarks = marks.filter(
-            (key) =>
-              getCompiledPlatePluginByKey(editor, key)?.rules.selection
-                ?.affinity === 'outward'
-          );
-
-          if (
-            !outwardMarks.length ||
-            !state.points.isEnd(selection.focus, textPath)
-          ) {
-            return next();
-          }
-
-          const nextPoint = state.points.after(textPath);
-          const nextCandidate = nextPoint
-            ? state.nodes.get(nextPoint.path)?.[0]
-            : undefined;
-          const nextTextNode =
-            nextCandidate && TextApi.isText(nextCandidate)
-              ? nextCandidate
-              : null;
-          const marksToRemove = outwardMarks.filter(
-            (markKey) => textNode[markKey] && !nextTextNode?.[markKey]
-          );
-          const prefix = state.transaction((tx) => {
-            outwardMarks.forEach((markKey) => {
-              tx.marks.add(markKey, textNode[markKey]);
-            });
-            marksToRemove.forEach((markKey) => {
-              tx.marks.remove(markKey);
+            return state.transaction((tx) => {
+              outwardMarks.forEach((markKey) => {
+                tx.marks.add(markKey, textNode[markKey]);
+              });
+              marksToRemove.forEach((markKey) => {
+                tx.marks.remove(markKey);
+              });
             });
           });
+
+          if (!prefix) return next();
 
           return next.after(prefix);
         }),
@@ -352,7 +379,8 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
             distance === 1 &&
             state.selection.isCollapsed()
           ) {
-            const preEdgeNodes = getEdgeNodes(state);
+            const selectionRoot = SelectionApi.root(state.selection());
+            const preEdgeNodes = getEdgeNodes(state, selectionRoot);
 
             if (preEdgeNodes && isNodesAffinity(preEdgeNodes, 'hard')) {
               if (
@@ -361,11 +389,13 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
                   (reverse ? 'forward' : 'backward')
               ) {
                 return state.transaction((tx) => {
-                  setAffinitySelection(
-                    tx,
-                    preEdgeNodes,
-                    reverse ? 'backward' : 'forward'
-                  );
+                  withRootScope(selectionRoot, () => {
+                    setAffinitySelection(
+                      tx,
+                      preEdgeNodes,
+                      reverse ? 'backward' : 'forward'
+                    );
+                  });
                 });
               }
 
@@ -380,18 +410,21 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
             if (result === false) return false;
 
             return state.transaction.extend(result, (tx) => {
-              const postEdgeNodes = getEdgeNodes(tx);
+              const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
+              const postEdgeNodes = getEdgeNodes(tx, root);
 
               if (
                 postEdgeNodes &&
                 isNodesAffinity(postEdgeNodes, 'directional') &&
                 !hasElement(postEdgeNodes)
               ) {
-                setAffinitySelection(
-                  tx,
-                  postEdgeNodes,
-                  reverse ? 'forward' : 'backward'
-                );
+                withRootScope(root, () => {
+                  setAffinitySelection(
+                    tx,
+                    postEdgeNodes,
+                    reverse ? 'forward' : 'backward'
+                  );
+                });
               }
             });
           }

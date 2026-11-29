@@ -1011,7 +1011,6 @@
       "JsonEditorValue",
       "JsonNode",
       "KbdPlugin",
-      "KeyboardHandler",
       "LeafEdge",
       "LeafPosition",
       "LeafStaticProps",

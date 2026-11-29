@@ -179,13 +179,11 @@ const snapshotPluginDescriptorValue = (
 /** Capture the immutable descriptor graph used by every Plate projection. */
 export type PlatePluginSourceGroups = Readonly<{
   baseCore?: readonly BasePluginInput[];
-  reactCore?: readonly BasePluginInput[];
   user?: readonly BasePluginInput[];
 }>;
 
 export type NormalizedPlatePluginSourceGroups = Readonly<{
   baseCore: readonly AnyBasePlugin[];
-  reactCore: readonly AnyBasePlugin[];
   user: readonly AnyBasePlugin[];
 }>;
 
@@ -219,14 +217,12 @@ export const normalizePlatePluginSources = (
   if (isPlatePluginSourceList(sources)) {
     return {
       baseCore: [],
-      reactCore: [],
       user: normalizePlatePluginSourceList(sources),
     };
   }
 
   return {
     baseCore: normalizePlatePluginSourceList(sources.baseCore),
-    reactCore: normalizePlatePluginSourceList(sources.reactCore),
     user: normalizePlatePluginSourceList(sources.user),
   };
 };
@@ -245,11 +241,7 @@ export const collectPlatePluginSourceCandidates = (
   const sources = normalizePlatePluginSources(sourceInput);
   const candidates: AnyBasePlugin[] = [];
   const visited = new WeakSet<object>();
-  const queue: unknown[] = [
-    ...sources.baseCore,
-    ...sources.reactCore,
-    ...sources.user,
-  ];
+  const queue: unknown[] = [...sources.baseCore, ...sources.user];
 
   for (const candidate of queue) {
     if (!candidate || typeof candidate !== 'object' || visited.has(candidate)) {
@@ -282,7 +274,6 @@ export const snapshotPlatePluginSources = (
 
   return Object.freeze({
     baseCore: Object.freeze(normalized.baseCore.map(snapshot)),
-    reactCore: Object.freeze(normalized.reactCore.map(snapshot)),
     user: Object.freeze(normalized.user.map(snapshot)),
   });
 };

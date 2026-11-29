@@ -18,6 +18,7 @@ import type {
 } from '../interfaces/editor';
 import { isDocumentView } from './document-view-read';
 import { assertEditorNotDestroyed } from './editor-lifetime';
+import { getEditorRuntimeOwner } from './editor-runtime';
 import {
   freezeMap as freezeImmutableMap,
   freezeSet as freezeImmutableSet,
@@ -1149,12 +1150,88 @@ export const registerTransactionChangeListenerInRegistry = <
   };
 };
 
+type ChangeSubscriberRegistration<TListener> = Readonly<{
+  listener: TListener;
+}>;
+
+const EDITOR_NODE_CHANGE_SUBSCRIBERS = new WeakMap<
+  Editor,
+  Set<ChangeSubscriberRegistration<EditorNodeChangeHandler>>
+>();
+const EDITOR_TEXT_CHANGE_SUBSCRIBERS = new WeakMap<
+  Editor,
+  Set<ChangeSubscriberRegistration<EditorTextChangeHandler>>
+>();
+
+const subscribeOwnerChangeListener = <TListener>(
+  map: WeakMap<Editor, Set<ChangeSubscriberRegistration<TListener>>>,
+  editor: Editor,
+  listener: TListener
+): (() => void) => {
+  if (isDocumentView(editor)) return () => {};
+
+  const owner = getEditorRuntimeOwner(editor);
+  const listeners =
+    map.get(owner) ?? new Set<ChangeSubscriberRegistration<TListener>>();
+  const registration: ChangeSubscriberRegistration<TListener> = { listener };
+  let active = true;
+
+  listeners.add(registration);
+  map.set(owner, listeners);
+
+  return () => {
+    if (!active) return;
+    active = false;
+    listeners.delete(registration);
+    if (listeners.size === 0 && map.get(owner) === listeners) {
+      map.delete(owner);
+    }
+  };
+};
+
+export const subscribeEditorNodeChange = <TEditor extends Editor>(
+  editor: TEditor,
+  listener: EditorNodeChangeHandler<TEditor>
+): (() => void) =>
+  subscribeOwnerChangeListener(
+    EDITOR_NODE_CHANGE_SUBSCRIBERS,
+    editor,
+    listener as EditorNodeChangeHandler
+  );
+
+export const subscribeEditorTextChange = <TEditor extends Editor>(
+  editor: TEditor,
+  listener: EditorTextChangeHandler<TEditor>
+): (() => void) =>
+  subscribeOwnerChangeListener(
+    EDITOR_TEXT_CHANGE_SUBSCRIBERS,
+    editor,
+    listener as EditorTextChangeHandler
+  );
+
+export const getEditorNodeChangeSubscribers = (
+  editor: Editor
+):
+  | ReadonlySet<ChangeSubscriberRegistration<EditorNodeChangeHandler>>
+  | undefined =>
+  EDITOR_NODE_CHANGE_SUBSCRIBERS.get(getEditorRuntimeOwner(editor));
+
+export const getEditorTextChangeSubscribers = (
+  editor: Editor
+):
+  | ReadonlySet<ChangeSubscriberRegistration<EditorTextChangeHandler>>
+  | undefined =>
+  EDITOR_TEXT_CHANGE_SUBSCRIBERS.get(getEditorRuntimeOwner(editor));
+
 export const hasChangeListeners = (editor: Editor) => {
   const registry = getPluginRegistry(editor);
+  const owner = getEditorRuntimeOwner(editor);
 
   return (
     registry.nodeChangeListeners.size > 0 ||
-    registry.textChangeListeners.size > 0
+    registry.textChangeListeners.size > 0 ||
+    (EDITOR_NODE_CHANGE_SUBSCRIBERS.get(owner)?.size ?? 0) > 0 ||
+    (EDITOR_TEXT_CHANGE_SUBSCRIBERS.get(owner)?.size ?? 0) > 0
   );
 };
 

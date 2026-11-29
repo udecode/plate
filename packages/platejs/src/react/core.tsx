@@ -95,7 +95,6 @@ export type { Editor, EditorReference } from './editor/Editor';
 export { useCreateEditor } from './editor/useCreateEditor';
 export { createEditor, type CreateEditorOptions } from './editor/withPlate';
 export type { DOMHandler, DOMHandlers } from './plugin/DOMHandlers';
-export type { KeyboardHandler } from './plugin/KeyboardHandler';
 export type {
   ConfiguredPlugin,
   ContainerSiblingProps,

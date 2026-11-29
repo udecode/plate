@@ -10,7 +10,7 @@ import type { PluginContext } from './PlatePlugin';
 
 export type DOMHandler<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
-  EV = {},
+  EV = React.SyntheticEvent,
 > = (
   ctx: PluginContext<C> & {
     event: EV;
@@ -29,7 +29,7 @@ export type DOMHandlers<
   ]?: DOMHandler<
     C,
     K extends 'onDOMBeforeInput'
-      ? Event
+      ? InputEvent
       : K extends keyof React.DOMAttributes<Element>
         ? Parameters<NonNullable<React.DOMAttributes<Element>[K]>>[0]
         : never

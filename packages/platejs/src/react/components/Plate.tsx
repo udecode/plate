@@ -17,11 +17,12 @@ import {
   projectEditorViewCommit,
   runEditorObserver,
   SelectionApi,
+  subscribeEditorNodeChange,
+  subscribeEditorTextChange,
   subscribePublishedCommits,
 } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
-import { subscribePlateChangeCallbacks } from '../../internal/plugin/plateChangeHandlers';
 import type { Editor, EditorReference } from '../editor/Editor';
 import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey';
 import {
@@ -42,11 +43,19 @@ export type CommitContext<E = Editor> = Omit<EditorCommitContext, 'editor'> & {
   editor: E;
 };
 
-type NodeChangeContext<E> = Omit<EditorNodeChangeContext, 'editor'> & {
+/** Context passed to `EditorRoot`'s `onNodeChange` callback. */
+export type NodeChangeContext<E = Editor> = Omit<
+  EditorNodeChangeContext,
+  'editor'
+> & {
   editor: E;
 };
 
-type TextChangeContext<E> = Omit<EditorTextChangeContext, 'editor'> & {
+/** Context passed to `EditorRoot`'s `onTextChange` callback. */
+export type TextChangeContext<E = Editor> = Omit<
+  EditorTextChangeContext,
+  'editor'
+> & {
   editor: E;
 };
 
@@ -135,25 +144,52 @@ function PlateEditorObservers({
     };
   }, [onCommit, onNodeChange, onSelectionChange, onTextChange, onValueChange]);
 
-  const hasNodeChange = Boolean(onNodeChange);
-  const hasTextChange = Boolean(onTextChange);
+  const hasNodeChange = !isDocumentView(editor) && Boolean(onNodeChange);
+  const hasTextChange = !isDocumentView(editor) && Boolean(onTextChange);
 
-  useIsomorphicLayoutEffect(
-    () =>
-      subscribePlateChangeCallbacks(editor, {
-        onNodeChange: hasNodeChange
-          ? (context) => {
-              observersRef.current.onNodeChange?.(context);
-            }
-          : undefined,
-        onTextChange: hasTextChange
-          ? (context) => {
-              observersRef.current.onTextChange?.(context);
-            }
-          : undefined,
-      }),
-    [editor, hasNodeChange, hasTextChange]
-  );
+  useIsomorphicLayoutEffect(() => {
+    const cleanups: Array<() => void> = [];
+
+    if (hasNodeChange) {
+      cleanups.push(
+        subscribeEditorNodeChange(editor, (context) => {
+          runEditorObserver(
+            editor,
+            'node-change-listener',
+            () => {
+              observersRef.current.onNodeChange?.({
+                ...context,
+                editor,
+              });
+            },
+            'EditorRoot'
+          );
+        })
+      );
+    }
+
+    if (hasTextChange) {
+      cleanups.push(
+        subscribeEditorTextChange(editor, (context) => {
+          runEditorObserver(
+            editor,
+            'text-change-listener',
+            () => {
+              observersRef.current.onTextChange?.({
+                ...context,
+                editor,
+              });
+            },
+            'EditorRoot'
+          );
+        })
+      );
+    }
+
+    return () => {
+      cleanups.forEach((cleanup) => cleanup());
+    };
+  }, [editor, hasNodeChange, hasTextChange]);
 
   useIsomorphicLayoutEffect(() => {
     if (!observerBaseline) {

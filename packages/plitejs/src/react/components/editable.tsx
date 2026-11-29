@@ -388,6 +388,7 @@ export const EditableDOMRoot = (
     disableDefaultStyles = false,
     onDragLeave: propsOnDragLeave,
     onFocusCapture: propsOnFocusCapture,
+    onKeyDownCapture: propsOnKeyDownCapture,
     onMouseDownCapture: propsOnMouseDownCapture,
     onMouseMoveCapture: propsOnMouseMoveCapture,
     onMouseUpCapture: propsOnMouseUpCapture,
@@ -543,6 +544,7 @@ export const EditableDOMRoot = (
         runtime.beginCaretKey();
       }
       editableEventBindings.onKeyDownCapture?.(event);
+      propsOnKeyDownCapture?.(event);
     },
     onMouseDownCapture: (event: React.MouseEvent<HTMLDivElement>) => {
       runtime.beginMousePress();

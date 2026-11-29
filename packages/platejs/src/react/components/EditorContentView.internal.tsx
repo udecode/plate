@@ -37,7 +37,11 @@ import { EditorReadOnlyProvider } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { useEditor } from '../stores';
 import { dispatchPlateShortcut } from '../utils/dispatchPlateShortcut.internal';
-import { DOM_HANDLERS } from '../utils/dom-attributes.internal';
+import {
+  DOM_HANDLER_PROP_SET,
+  DOM_HANDLERS,
+  type DOMHandlerProp,
+} from '../utils/dom-attributes.internal';
 import { runClaimedEditableKeyDown } from '../utils/editableKeyDown.internal';
 import { pipeHandler } from '../utils/pipeHandler.internal';
 import { pipeRenderElement } from '../utils/pipeRenderElement.internal';
@@ -225,6 +229,7 @@ function EditorContentBranch<TExtra extends object>({
   };
   const modelRevision = usePlateModelRevision(editor);
   const { pluginCache, shortcutTable } = getPlateRuntime(editor);
+  const domHandlerCache = pluginCache.on.dom;
   const pointerSelectionEndListeners = pluginCache.on.pointerSelectionEnd;
   const contentAttributes =
     pluginCache.contentAttributes[plateReadOnly ? 'readOnly' : 'editable'];
@@ -261,14 +266,31 @@ function EditorContentBranch<TExtra extends object>({
       scrollSelectionIntoView,
     };
 
-    DOM_HANDLERS.forEach((handlerKey) => {
+    const activeHandlerKeys = new Set<DOMHandlerProp>(
+      Object.keys(domHandlerCache) as DOMHandlerProp[]
+    );
+
+    for (const [propKey, propValue] of Object.entries(editableInput)) {
+      if (
+        typeof propValue === 'function' &&
+        DOM_HANDLER_PROP_SET.has(propKey)
+      ) {
+        activeHandlerKeys.add(propKey as DOMHandlerProp);
+      }
+    }
+
+    const assignPipedHandler = <K extends DOMHandlerProp>(handlerKey: K) => {
       const handler = pipeHandler(editor, {
         editableProps: editableInput,
         handlerKey,
-      }) as any;
+      });
 
-      if (handler) nextProps[handlerKey] = handler;
-    });
+      if (handler) {
+        (nextProps as Record<DOMHandlerProp, unknown>)[handlerKey] = handler;
+      }
+    };
+
+    activeHandlerKeys.forEach(assignPipedHandler);
 
     if (shortcutTable.length > 0) {
       const pipedHandler = nextProps.onKeyDown;
@@ -335,6 +357,7 @@ function EditorContentBranch<TExtra extends object>({
 
     return nextProps;
   }, [
+    domHandlerCache,
     editableInput,
     editor,
     pointerSelectionEndListeners,

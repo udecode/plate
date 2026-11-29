@@ -6,6 +6,7 @@ import { getInternalEditorRuntimeOwner } from '../../facade';
 import type { AnyBasePlugin, EditorShortcut } from '../../lib';
 import type { ResolvedInputRulesMeta } from '../../lib/plugins/input-rules/inputRules.internal';
 import type { CompiledPlateShortcut } from './compilePlateShortcuts';
+import type { DOMHandlerProp } from './domHandlers';
 
 export const STRUCTURAL_RULE_KEYS = [
   'break.default',
@@ -27,9 +28,8 @@ export type PlatePluginCache = Readonly<{
   }>;
   decorate: readonly string[];
   on: Readonly<{
-    nodeChange: readonly string[];
+    dom: Readonly<Partial<Record<DOMHandlerProp, readonly string[]>>>;
     pointerSelectionEnd: readonly string[];
-    textChange: readonly string[];
   }>;
   inject: Readonly<{
     nodeProps: Readonly<{
@@ -60,16 +60,7 @@ export type PlatePluginCache = Readonly<{
   useViewElementAttributes: readonly string[];
 }>;
 
-type PublishedEditorShortcut = Readonly<
-  Omit<EditorShortcut, 'keys' | 'scopes' | 'target'> & {
-    keys?:
-      | ReadonlyArray<ReadonlyArray<{} & string>>
-      | readonly string[]
-      | string
-      | null;
-    scopes?: readonly string[] | string;
-  }
->;
+type PublishedEditorShortcut = Readonly<Omit<EditorShortcut, 'target'>>;
 
 export type PlateRuntime = Readonly<{
   genericElementToggles: readonly string[];

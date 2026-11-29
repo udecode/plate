@@ -25,7 +25,7 @@ import {
   resolvePluginWithConfigurations,
 } from './resolvePlugin';
 
-type PluginRootRole = 'baseCore' | 'reactCore' | 'user';
+type PluginRootRole = 'baseCore' | 'user';
 
 type PluginRootOrigin = Readonly<{
   descriptor: AnyBasePlugin;
@@ -52,8 +52,7 @@ type PluginGraphNode = {
 
 const rootRolePrecedence: Readonly<Record<PluginRootRole, number>> = {
   baseCore: 1,
-  reactCore: 2,
-  user: 3,
+  user: 2,
 };
 
 const REQUIRED_CORE_PLUGIN_NAMES = new Set<string>([
@@ -437,7 +436,6 @@ const resolveAndSortPluginsCandidate = (
   };
 
   indexRoots(sources.baseCore, 'baseCore');
-  indexRoots(sources.reactCore, 'reactCore');
   indexRoots(sources.user, 'user');
 
   const nodes = new Map<string, PluginGraphNode>();

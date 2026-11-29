@@ -68,7 +68,6 @@ import {
   withCompiledPlatePluginCandidate,
   withPlateModelPublicationSchema,
 } from '../../internal/plugin/compilePlateModel';
-import { createPlateChangeHandlersPlugin } from '../../internal/plugin/plateChangeHandlers';
 import { clearPlateRuntimeCandidate } from '../../internal/plugin/plateRuntime';
 import { clearPluginStores } from '../../internal/plugin/pluginStore';
 import {
@@ -514,10 +513,7 @@ const createPlateConfiguration = (
       schema?.id
     );
     return Object.freeze({
-      entries: Object.freeze([
-        ...modelPlugins,
-        { plugin: createPlateChangeHandlersPlugin(editor) },
-      ]),
+      entries: Object.freeze([...modelPlugins]),
       model,
     });
   });
@@ -777,7 +773,6 @@ const prepareInitialPlatePlugins = (
   const identity = getEditorSchemaIdentity(schema);
   const sourcePlugins = snapshotPlatePluginSources({
     baseCore: getCorePlugins(),
-    reactCore: [],
     user: plugins,
   });
   const applicationPolicy = schema;

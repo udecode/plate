@@ -57,6 +57,7 @@ export type PlateRuntimePluginsResult = Readonly<{
 }>;
 
 const lifecycleKeys = ['commit', 'transactionChange'] as const;
+const flatChangeLifecycleKeys = ['nodeChange', 'textChange'] as const;
 
 export const isApiRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -158,6 +159,22 @@ const createPluginLifecycleHandlers = (
           Object.create(createPluginContext(editor, plugin)),
           context
         ),
+      ]);
+  });
+
+  flatChangeLifecycleKeys.forEach((name) => {
+    const handler = plugin.on?.[name];
+
+    if (typeof handler !== 'function') return;
+
+    handlers[name] = (context) =>
+      Reflect.apply(handler, undefined, [
+        {
+          ...createPluginContext(editor, plugin),
+          ...context,
+          editor,
+          plugin,
+        },
       ]);
   });
 

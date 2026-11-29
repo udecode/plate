@@ -19,7 +19,11 @@ import {
 import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
 import { getEditorCommitSnapshot } from './commit';
-import { getPluginRegistry } from './plugin-registry';
+import {
+  getEditorNodeChangeSubscribers,
+  getEditorTextChangeSubscribers,
+  getPluginRegistry,
+} from './plugin-registry';
 import { toPublicRoot } from './public-root';
 
 const nodeAt = (document: DocumentIndex, path: readonly number[]) =>
@@ -472,8 +476,12 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
   afterValue: EditorDocumentValue<ValueOf<TEditor>>
 ) => {
   const registry = getPluginRegistry(editor);
+  const nodeSubscribers = getEditorNodeChangeSubscribers(editor);
 
-  if (registry.nodeChangeListeners.size > 0) {
+  if (
+    registry.nodeChangeListeners.size > 0 ||
+    (nodeSubscribers?.size ?? 0) > 0
+  ) {
     forEachEditorNodeChange(
       editor,
       commit,
@@ -481,11 +489,21 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
       afterValue,
       (context) => {
         for (const listener of registry.nodeChangeListeners) listener(context);
+        if (nodeSubscribers) {
+          for (const entry of [...nodeSubscribers]) {
+            if (nodeSubscribers.has(entry)) entry.listener(context);
+          }
+        }
       }
     );
   }
 
-  if (registry.textChangeListeners.size > 0) {
+  const textSubscribers = getEditorTextChangeSubscribers(editor);
+
+  if (
+    registry.textChangeListeners.size > 0 ||
+    (textSubscribers?.size ?? 0) > 0
+  ) {
     forEachEditorTextChange(
       editor,
       commit,
@@ -493,6 +511,11 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
       afterValue,
       (context) => {
         for (const listener of registry.textChangeListeners) listener(context);
+        if (textSubscribers) {
+          for (const entry of [...textSubscribers]) {
+            if (textSubscribers.has(entry)) entry.listener(context);
+          }
+        }
       }
     );
   }

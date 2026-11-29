@@ -1,11 +1,19 @@
 import type React from 'react';
 
 import type { Value } from '../../facade';
-import { getPlateRuntime } from '../../internal/plugin/compilePlateModel';
+import {
+  getCompiledPlatePlugin,
+  getPlateRuntime,
+} from '../../internal/plugin/compilePlateModel';
+import {
+  type DOMHandlerName,
+  type DOMHandlerProp,
+  getDOMHandlerName,
+} from '../../internal/plugin/domHandlers';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import type {
-  InternalReactEditorWithInstalledPlugins,
   Editor,
+  InternalReactEditorWithInstalledPlugins,
 } from '../editor/Editor';
 import {
   type RuntimeEditableHandlerContext as EditableHandlerContext,
@@ -14,18 +22,24 @@ import {
 import type { AnyResolvedPlugin } from '../plugin';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { DOMHandlers } from '../plugin/DOMHandlers';
-import type { DOMHandlerProp } from './dom-attributes.internal';
 
-type DOMHandlerName = keyof DOMHandlers;
+type DOMHandlerEvent<K extends DOMHandlerProp> = K extends 'onDOMBeforeInput'
+  ? InputEvent
+  : K extends keyof React.DOMAttributes<Element>
+    ? Parameters<NonNullable<React.DOMAttributes<Element>[K]>>[0]
+    : React.SyntheticEvent;
+
+type EditableDOMEventCallback<K extends DOMHandlerProp> = (
+  event: DOMHandlerEvent<K>,
+  context: EditableHandlerContext
+) => boolean | void;
+
+type GenericPluginDOMHandler = (
+  context: Record<string, unknown>
+) => boolean | void;
 
 type PluginWithDOMHandlers = AnyResolvedPlugin & {
-  on?: DOMHandlers;
-};
-
-const getDOMHandlerName = (handlerKey: DOMHandlerProp): DOMHandlerName => {
-  if (handlerKey === 'onDOMBeforeInput') return 'domBeforeInput';
-
-  return `${handlerKey[2].toLowerCase()}${handlerKey.slice(3)}` as DOMHandlerName;
+  on?: Partial<Record<DOMHandlerName, GenericPluginDOMHandler>> & DOMHandlers;
 };
 
 const convertDomEventToSyntheticEvent = (
@@ -135,40 +149,53 @@ type PipeHandlerOptions<K extends DOMHandlerProp> = {
   editableProps?: Partial<Record<K, unknown>> | null;
 };
 
-type PipedDOMHandler =
-  | ((event: any, context: EditableHandlerContext) => boolean | void)
+type PipedDOMHandler<K extends DOMHandlerProp> =
+  | ((
+      event: K extends 'onDOMBeforeInput'
+        ? InputEvent
+        : DOMHandlerEvent<K> | Event,
+      context: EditableHandlerContext
+    ) => boolean | void)
   | undefined;
 
 export function pipeHandler<V extends Value, D, K extends DOMHandlerProp>(
   editor: InternalReactEditorWithInstalledPlugins<V, D>,
   options: PipeHandlerOptions<K>
-): PipedDOMHandler;
+): PipedDOMHandler<K>;
 export function pipeHandler<K extends DOMHandlerProp>(
   editor: object,
   { editableProps, handlerKey }: PipeHandlerOptions<K>
-): PipedDOMHandler {
+): PipedDOMHandler<K> {
   const plateEditor = editor as Editor;
-  const propsHandler = editableProps?.[handlerKey] as (
-    event: any,
-    context: EditableHandlerContext
-  ) => boolean | void;
-
+  const rawPropsHandler = editableProps?.[handlerKey];
+  const propsHandler =
+    typeof rawPropsHandler === 'function'
+      ? (rawPropsHandler as EditableDOMEventCallback<K>)
+      : undefined;
   const pluginHandlerName = getDOMHandlerName(handlerKey);
-  const relevantPlugins = (
-    getPlateRuntime(plateEditor).pluginList as unknown as AnyResolvedPlugin[]
-  ).filter(
-    (plugin) => (plugin as PluginWithDOMHandlers).on?.[pluginHandlerName]
-  );
+  const pluginNames =
+    getPlateRuntime(plateEditor).pluginCache.on.dom[handlerKey] ?? [];
+  const relevantPlugins: PluginWithDOMHandlers[] = [];
+
+  for (const name of pluginNames) {
+    const plugin = getCompiledPlatePlugin(plateEditor, name) as
+      | PluginWithDOMHandlers
+      | undefined;
+
+    if (plugin?.on?.[pluginHandlerName]) {
+      relevantPlugins.push(plugin);
+    }
+  }
 
   if (relevantPlugins.length === 0 && !propsHandler) return undefined;
 
-  return (event: any, context: EditableHandlerContext) => {
+  return (event, context) => {
     const view = getHandlerView(context);
-    const isDomEvent = event instanceof Event;
-    const handledEvent =
-      isDomEvent && handlerKey !== 'onDOMBeforeInput'
+    const handledEvent = (
+      event instanceof Event && handlerKey !== 'onDOMBeforeInput'
         ? convertDomEventToSyntheticEvent(event)
-        : event;
+        : event
+    ) as DOMHandlerEvent<K>;
 
     let explicitlyUnhandled = false;
     const eventIsHandled = relevantPlugins.some((plugin) => {
@@ -176,11 +203,9 @@ export function pipeHandler<K extends DOMHandlerProp>(
         return false;
       }
 
-      const pluginHandler = (plugin as PluginWithDOMHandlers).on?.[
-        pluginHandlerName
-      ] as ((ctx: any) => boolean | void) | undefined;
+      const pluginHandler = plugin.on?.[pluginHandlerName];
 
-      if (!pluginHandler) return false;
+      if (typeof pluginHandler !== 'function') return false;
 
       const cancelledBefore = isHandledEventCancelled(handledEvent);
       const shouldTreatEventAsHandled = pluginHandler({

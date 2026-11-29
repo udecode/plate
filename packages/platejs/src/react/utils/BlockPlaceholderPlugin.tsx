@@ -68,11 +68,18 @@ const getBlockPlaceholderTarget = (
     return null;
   }
 
+  const placeholderNames = Object.keys(state.placeholders);
+
+  if (placeholderNames.length === 0) return null;
+
   const entry = viewEditor.read.nodes.block();
 
   if (!entry) return null;
 
   const [node, path] = entry;
+
+  if (!viewEditor.read.nodes.isEmpty(node)) return null;
+
   const children = viewEditor.read.children();
   const firstNode = children[0];
 
@@ -82,7 +89,10 @@ const getBlockPlaceholderTarget = (
     children.length === 1 &&
     viewEditor.read.nodes.isEmpty(firstNode) &&
     (view.hasEditorPlaceholder || isElementStateEmpty(editor, firstNode));
-  const placeholderPlugin = Object.keys(state.placeholders).find((name) => {
+
+  if (isEditorPlaceholderState) return null;
+
+  const placeholderPlugin = placeholderNames.find((name) => {
     const descriptor = getCompiledPlatePlugin(editor, name);
     const pluginSchema = descriptor
       ? editor.plugin(descriptor).schema
@@ -94,10 +104,8 @@ const getBlockPlaceholderTarget = (
   });
 
   if (
-    isEditorPlaceholderState ||
     !placeholderPlugin ||
-    !state.query({ editor, node, path, type: node.type }) ||
-    !viewEditor.read.nodes.isEmpty(node)
+    !state.query({ editor, node, path, type: node.type })
   ) {
     return null;
   }
@@ -139,17 +147,21 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
         { dependsOn: ['document', 'selection', 'state'] }
       );
 
-      return target
-        ? [
-            {
-              attributes: {
-                className: target.className,
-                placeholder: target.placeholder,
-              },
-              key: target.nodeKey,
-            },
-          ]
-        : [];
+      return React.useMemo(
+        () =>
+          target
+            ? [
+                {
+                  attributes: {
+                    className: target.className,
+                    placeholder: target.placeholder,
+                  },
+                  key: target.nodeKey,
+                },
+              ]
+            : [],
+        [target]
+      );
     },
   },
 });

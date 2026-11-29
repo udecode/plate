@@ -586,6 +586,10 @@ installs the DOM integration.
 
 Enables undo and redo functionality for the editor.
 
+### `AffinityPlugin`
+
+Controls cursor movement, deletion, and mark continuation at mark and inline-element boundaries based on each plugin's `rules.selection.affinity` (`'default'`, `'directional'`, `'outward'`, or `'hard'`). Optional core plugin; disable with `AffinityPlugin.configure({ enabled: false })`.
+
 ### `InlineVoidPlugin`
 
 Manages inline and void elements in the editor.

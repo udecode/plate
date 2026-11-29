@@ -492,6 +492,10 @@ editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
 
 为编辑器启用撤销和重做功能。
 
+### `AffinityPlugin`
+
+根据插件的 `rules.selection.affinity`（`'default'`、`'directional'`、`'outward'` 或 `'hard'`）控制光标在 mark 与行内元素边界处的移动、删除与 mark 延续行为。该插件为可选核心插件，可通过 `AffinityPlugin.configure({ enabled: false })` 禁用。
+
 ### `InlineVoidPlugin`
 
 管理编辑器中的内联和空元素。

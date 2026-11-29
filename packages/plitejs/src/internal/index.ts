@@ -34,6 +34,11 @@ export {
   resetEditorCommitPublicationQueue,
   subscribePublishedCommits,
 } from '../core/commit-publication';
+export {
+  hasChangeListeners,
+  subscribeEditorNodeChange,
+  subscribeEditorTextChange,
+} from '../core/plugin-registry';
 export { isEditorDraftView } from '../core/document-recorder';
 export { readingCovered } from '../core/property-validity';
 export { observeAnchorStateWork } from '../core/anchor-state';

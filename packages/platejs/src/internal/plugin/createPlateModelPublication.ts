@@ -27,6 +27,7 @@ import {
   createPluginShortcuts,
 } from './compilePluginInputMaps';
 import type { ShortcutApiOwner } from './createPlateRuntimePlugins';
+import { DOM_HANDLER_PROP_BY_NAME, type DOMHandlerProp } from './domHandlers';
 import { isEditOnly } from './isEditOnlyDisabled';
 import {
   isInnerWrapNodeChildren,
@@ -52,9 +53,8 @@ export const createMutablePlatePluginCache = (): MutablePlatePluginCache => ({
   contentAttributes: { editable: {}, readOnly: {} },
   decorate: [],
   on: {
-    nodeChange: [],
+    dom: Object.create(null) as Partial<Record<DOMHandlerProp, string[]>>,
     pointerSelectionEnd: [],
-    textChange: [],
   },
   inject: { nodeProps: { element: [], text: [] } },
   node: {
@@ -496,18 +496,36 @@ export const createPlateModelPublication = (
     if (plugin.render.useViewElementAttributes) {
       pluginCache.useViewElementAttributes.push(plugin.name);
     }
-    if (plugin.on?.nodeChange) {
-      pluginCache.on.nodeChange.push(plugin.name);
-    }
-    if (plugin.on?.pointerSelectionEnd) {
-      pluginCache.on.pointerSelectionEnd.push(plugin.name);
-    }
-    if (plugin.on?.textChange) {
-      pluginCache.on.textChange.push(plugin.name);
+    if (plugin.on) {
+      if (plugin.on.pointerSelectionEnd) {
+        pluginCache.on.pointerSelectionEnd.push(plugin.name);
+      }
+
+      for (const [handlerName, handler] of Object.entries(plugin.on)) {
+        if (typeof handler !== 'function') continue;
+
+        const handlerProp = DOM_HANDLER_PROP_BY_NAME.get(handlerName);
+        if (!handlerProp) continue;
+
+        const owners = pluginCache.on.dom[handlerProp] ?? [];
+        owners.push(plugin.name);
+        pluginCache.on.dom[handlerProp] = owners;
+      }
     }
   });
 
   const freezeList = <T>(value: T[]) => Object.freeze(value);
+  const frozenDomHandlers: Partial<Record<DOMHandlerProp, readonly string[]>> =
+    Object.create(null);
+
+  for (const [handlerProp, owners] of Object.entries(
+    pluginCache.on.dom
+  ) as Array<[DOMHandlerProp, string[] | undefined]>) {
+    if (owners && owners.length > 0) {
+      frozenDomHandlers[handlerProp] = freezeList(owners);
+    }
+  }
+
   const publishedPluginCache: PlatePluginCache = Object.freeze({
     contentAttributes: Object.freeze({
       editable: snapshotApiValue(contentAttributes),
@@ -515,9 +533,8 @@ export const createPlateModelPublication = (
     }),
     decorate: freezeList(pluginCache.decorate),
     on: Object.freeze({
-      nodeChange: freezeList(pluginCache.on.nodeChange),
+      dom: Object.freeze(frozenDomHandlers),
       pointerSelectionEnd: freezeList(pluginCache.on.pointerSelectionEnd),
-      textChange: freezeList(pluginCache.on.textChange),
     }),
     inject: Object.freeze({
       nodeProps: Object.freeze({

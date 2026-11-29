@@ -3,7 +3,6 @@
  */
 
 export * from './DOMHandlers';
-export * from './KeyboardHandler';
 export * from './PlatePlugin';
 export * from './definePlugin';
 export * from './toReactPlugin';
