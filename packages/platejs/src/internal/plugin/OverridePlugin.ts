@@ -231,29 +231,12 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
               return keys;
             })();
-            const readKeyAt = (
-              view: Pick<typeof state, 'key' | 'root'>,
-              path: Path
-            ) => {
-              if (root && root !== state.view.root()) {
-                let list: readonly Descendant[] = view.root(root);
-                let target: Descendant | undefined;
-
-                for (let i = 0; i < path.length; i += 1) {
-                  target = list[path[i]];
-
-                  if (!target) return null;
-                  if (i < path.length - 1) {
-                    if (!ElementApi.isElement(target)) return null;
-                    list = target.children;
-                  }
-                }
-
-                return target ? view.key(target) : null;
-              }
-
-              return view.key(path);
-            };
+            const readKeyAt = (view: Pick<typeof state, 'key'>, path: Path) =>
+              view.key(
+                root && root !== state.view.root()
+                  ? { offset: 0, path, root }
+                  : path
+              );
             const startKeyBefore = state.key(startBlock[0]);
             const nextPath = PathApi.next(startBlockPath);
             const nextKeyBefore = readKeyAt(state, nextPath);
@@ -361,26 +344,9 @@ export const OverridePlugin = definePlugin('override', {}).extend(
           const getElementAtPath = (
             path: Path
           ): readonly [Element, Path] | undefined => {
-            if (selectionRoot) {
-              let list: readonly Descendant[] = state.root(selectionRoot);
-              let target: Descendant | undefined;
-
-              for (let i = 0; i < path.length; i += 1) {
-                target = list[path[i]];
-
-                if (!target) return undefined;
-                if (i < path.length - 1) {
-                  if (!ElementApi.isElement(target)) return undefined;
-                  list = target.children;
-                }
-              }
-
-              return target && ElementApi.isElement(target)
-                ? [target, path]
-                : undefined;
-            }
-
-            const entry = state.nodes.get(path);
+            const entry = state.nodes.get(
+              selectionRoot ? { offset: 0, path, root: selectionRoot } : path
+            );
 
             return entry && ElementApi.isElement(entry[0])
               ? [entry[0], entry[1]]
