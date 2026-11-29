@@ -110,7 +110,7 @@ const isScrollAffectingEditable = (
   while (current) {
     if (current === target || target.contains(current)) return true;
 
-    const root = current.getRootNode();
+    const root: Node = current.getRootNode();
 
     if (root === target) return true;
 
