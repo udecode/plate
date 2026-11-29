@@ -10,10 +10,12 @@ import type {
 } from '../../facade';
 import type {
   AnyBasePluginDefinition,
+  ElementWith,
   PluginReference,
   RenderElementProps,
   RenderLeafProps,
   RenderTextProps,
+  SchemaPropertySource,
   SelectionRules,
 } from '../../lib';
 import type { InternalPluginDefinitionOf } from '../../lib/plugin/pluginDefinitionLookup.internal';
@@ -76,11 +78,21 @@ type ElementRenderProps<
       Pick<RenderElementProps<N>['slots'], 'contentRoot'>;
   };
 
-/** Props for the element component owned by a plugin descriptor. */
-export type EditorElementProps<TPlugin extends NodePropsDescriptor> =
-  TPlugin extends NodePropsDescriptor
-    ? ElementRenderProps<ElementPropsNode<TPlugin>, ElementPropsConfig<TPlugin>>
-    : never;
+/**
+ * Props for the element component owned by a plugin descriptor, optionally
+ * narrowed with element properties contributed by `TContributors`.
+ */
+export type EditorElementProps<
+  TPlugin extends NodePropsDescriptor,
+  TContributors extends SchemaPropertySource = never,
+> = TPlugin extends NodePropsDescriptor
+  ? ElementRenderProps<
+      [TContributors] extends [never]
+        ? ElementPropsNode<TPlugin>
+        : ElementPropsNode<TPlugin> & ElementWith<TContributors>,
+      ElementPropsConfig<TPlugin>
+    >
+  : never;
 
 export type EditorNodeProps<C extends AnyBasePluginDefinition = never> =
   NodeContext<NoInfer<C>> & {

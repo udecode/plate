@@ -13,8 +13,10 @@ import type {
   AnyBasePluginDefinition,
   BasePluginContext,
   BasePluginDefinition,
+  ElementWith,
   PluginReference,
   RenderElementProps,
+  SchemaPropertySource,
   StaticRenderLeafProps as RenderLeafProps,
   RenderTextProps,
 } from '../../lib';
@@ -77,11 +79,21 @@ type ElementRenderProps<
       Pick<RenderElementProps<N>['slots'], 'contentRoot'>;
   };
 
-/** Props for the static element component owned by a plugin descriptor. */
-export type EditorElementProps<TPlugin extends NodePropsDescriptor> =
-  TPlugin extends NodePropsDescriptor
-    ? ElementRenderProps<ElementPropsNode<TPlugin>, ElementPropsConfig<TPlugin>>
-    : never;
+/**
+ * Props for the static element component owned by a plugin descriptor,
+ * optionally narrowed with element properties contributed by `TContributors`.
+ */
+export type EditorElementProps<
+  TPlugin extends NodePropsDescriptor,
+  TContributors extends SchemaPropertySource = never,
+> = TPlugin extends NodePropsDescriptor
+  ? ElementRenderProps<
+      [TContributors] extends [never]
+        ? ElementPropsNode<TPlugin>
+        : ElementPropsNode<TPlugin> & ElementWith<TContributors>,
+      ElementPropsConfig<TPlugin>
+    >
+  : never;
 
 type EditorNodeProps<C extends AnyBasePluginDefinition = BasePluginDefinition> =
   Omit<BasePluginContext<C>, 'slots'> & {

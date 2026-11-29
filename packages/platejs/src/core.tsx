@@ -113,6 +113,8 @@ export type * from './lib/plugin/PlainTextNodeMapping';
 export type {
   ElementWith,
   PluginFormatNode,
+  SchemaPropertyDescriptorMap,
+  SchemaPropertySource,
   TextWith,
 } from './lib/plugin/pluginNodeTypes';
 export type {

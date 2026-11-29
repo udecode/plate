@@ -1,5 +1,6 @@
 import type {
   EditorSchemaPluginProvider,
+  EditorSchemaSource,
   SchemaElementInNode,
 } from '../core/schema-source.internal';
 import { isObject } from '../utils/is-object';
@@ -46,20 +47,27 @@ type ElementOfVariant<N> = Element extends N
             ReturnType<TSchemaFactory>,
             SchemaElementTypes<ReturnType<TSchemaFactory>>
           >
-        : N extends { getChildren: () => infer V }
-          ? V extends ReadonlyArray<infer Child>
-            ? Extract<Child, Element> | ElementOf<Child>
-            : never
-          : [SchemaElementInNode<N>] extends [never]
-            ? N extends Element
-              ?
-                  | N
-                  | Extract<N['children'][number], Element>
-                  | ElementOf<N['children'][number]>
+        : N extends EditorSchemaSource
+          ? SchemaElementShapeFor<N, SchemaElementTypes<N>>
+          : N extends { getChildren: () => infer V }
+            ? V extends ReadonlyArray<infer Child>
+              ? Extract<Child, Element> | ElementOf<Child>
               : never
-            : SchemaElementInNode<N>;
+            : [SchemaElementInNode<N>] extends [never]
+              ? N extends Element
+                ?
+                    | N
+                    | Extract<N['children'][number], Element>
+                    | ElementOf<N['children'][number]>
+                : never
+              : SchemaElementInNode<N>;
 
-export type ElementOf<N> = N extends unknown ? ElementOfVariant<N> : never;
+/** Element union inferred from an editor, schema, plugin, or node, optionally narrowed to `TType`. */
+export type ElementOf<N, TType extends string = never> = N extends unknown
+  ? [TType] extends [never]
+    ? ElementOfVariant<N>
+    : Extract<ElementOfVariant<N>, { readonly type: TType }>
+  : never;
 
 export type ElementOrTextOf<E> = ElementOf<E> | import('./text').TextOf<E>;
 

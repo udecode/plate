@@ -4152,15 +4152,16 @@
         },
         "platejs:ElementOf": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Element union inferred from an editor, schema, plugin, or node, optionally narrowed to `TType`.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "ElementOf",
           "runtime": false,
-          "signature": "type ElementOf<N> = N extends unknown ? ElementOfVariant<N> : never;",
+          "signature": "type ElementOf<N, TType extends string = never> = N extends unknown ? [TType] extends [never] ? ElementOfVariant<N> : Extract<ElementOfVariant<N>, {\n  readonly type: TType;\n}> : never;",
           "source": null,
           "typeParameters": [
-            "N"
+            "N",
+            "TType extends string = never"
           ]
         },
         "platejs:ElementOrTextIn": {
@@ -8568,6 +8569,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs:SchemaPropertyDescriptorMap": {
+          "aliases": [],
+          "documentation": "Map of local property names to schema property value descriptors.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaPropertyDescriptorMap",
+          "runtime": false,
+          "signature": "type SchemaPropertyDescriptorMap = Readonly<Record<string, PropertyValueDescriptor>>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs:SchemaPropertyExclusiveGroup": {
           "aliases": [],
           "documentation": "",
@@ -8665,6 +8677,17 @@
           "name": "SchemaPropertyRole",
           "runtime": false,
           "signature": "type SchemaPropertyRole = 'content' | 'metadata';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs:SchemaPropertySource": {
+          "aliases": [],
+          "documentation": "Plugin, definition, or property descriptor map accepted by `ElementWith`, `TextWith`, and `EditorElementProps`.",
+          "entrypoint": "platejs",
+          "kind": "type",
+          "name": "SchemaPropertySource",
+          "runtime": false,
+          "signature": "type SchemaPropertySource = AnyBasePlugin | AnyBasePluginDefinition | SchemaPropertyDescriptorMap;",
           "source": null,
           "typeParameters": []
         },
@@ -19034,15 +19057,16 @@
         },
         "platejs/react:EditorElementProps": {
           "aliases": [],
-          "documentation": "Props for the element component owned by a plugin descriptor.",
+          "documentation": "Props for the element component owned by a plugin descriptor, optionally\nnarrowed with element properties contributed by `TContributors`.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "EditorElementProps",
           "runtime": false,
-          "signature": "type EditorElementProps<TPlugin extends NodePropsDescriptor> = TPlugin extends NodePropsDescriptor ? ElementRenderProps<ElementPropsNode<TPlugin>, ElementPropsConfig<TPlugin>> : never;",
+          "signature": "type EditorElementProps<TPlugin extends NodePropsDescriptor, TContributors extends SchemaPropertySource = never> = TPlugin extends NodePropsDescriptor ? ElementRenderProps<[TContributors] extends [never] ? ElementPropsNode<TPlugin> : ElementPropsNode<TPlugin> & ElementWith<TContributors>, ElementPropsConfig<TPlugin>> : never;",
           "source": null,
           "typeParameters": [
-            "TPlugin extends NodePropsDescriptor"
+            "TPlugin extends NodePropsDescriptor",
+            "TContributors extends SchemaPropertySource = never"
           ]
         },
         "platejs/react:EditorError": {
@@ -21096,15 +21120,16 @@
         },
         "platejs/react:ElementOf": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Element union inferred from an editor, schema, plugin, or node, optionally narrowed to `TType`.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "ElementOf",
           "runtime": false,
-          "signature": "type ElementOf<N> = N extends unknown ? ElementOfVariant<N> : never;",
+          "signature": "type ElementOf<N, TType extends string = never> = N extends unknown ? [TType] extends [never] ? ElementOfVariant<N> : Extract<ElementOfVariant<N>, {\n  readonly type: TType;\n}> : never;",
           "source": null,
           "typeParameters": [
-            "N"
+            "N",
+            "TType extends string = never"
           ]
         },
         "platejs/react:ElementOrTextIn": {
@@ -26200,6 +26225,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/react:SchemaPropertyDescriptorMap": {
+          "aliases": [],
+          "documentation": "Map of local property names to schema property value descriptors.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaPropertyDescriptorMap",
+          "runtime": false,
+          "signature": "type SchemaPropertyDescriptorMap = Readonly<Record<string, PropertyValueDescriptor>>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/react:SchemaPropertyExclusiveGroup": {
           "aliases": [],
           "documentation": "",
@@ -26297,6 +26333,17 @@
           "name": "SchemaPropertyRole",
           "runtime": false,
           "signature": "type SchemaPropertyRole = 'content' | 'metadata';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/react:SchemaPropertySource": {
+          "aliases": [],
+          "documentation": "Plugin, definition, or property descriptor map accepted by `ElementWith`, `TextWith`, and `EditorElementProps`.",
+          "entrypoint": "platejs/react",
+          "kind": "type",
+          "name": "SchemaPropertySource",
+          "runtime": false,
+          "signature": "type SchemaPropertySource = AnyBasePlugin | AnyBasePluginDefinition | SchemaPropertyDescriptorMap;",
           "source": null,
           "typeParameters": []
         },
@@ -28741,15 +28788,16 @@
         },
         "platejs/static:EditorElementProps": {
           "aliases": [],
-          "documentation": "Props for the static element component owned by a plugin descriptor.",
+          "documentation": "Props for the static element component owned by a plugin descriptor,\noptionally narrowed with element properties contributed by `TContributors`.",
           "entrypoint": "platejs/static",
           "kind": "type",
           "name": "EditorElementProps",
           "runtime": false,
-          "signature": "type EditorElementProps<TPlugin extends NodePropsDescriptor> = TPlugin extends NodePropsDescriptor ? ElementRenderProps<ElementPropsNode<TPlugin>, ElementPropsConfig<TPlugin>> : never;",
+          "signature": "type EditorElementProps<TPlugin extends NodePropsDescriptor, TContributors extends SchemaPropertySource = never> = TPlugin extends NodePropsDescriptor ? ElementRenderProps<[TContributors] extends [never] ? ElementPropsNode<TPlugin> : ElementPropsNode<TPlugin> & ElementWith<TContributors>, ElementPropsConfig<TPlugin>> : never;",
           "source": null,
           "typeParameters": [
-            "TPlugin extends NodePropsDescriptor"
+            "TPlugin extends NodePropsDescriptor",
+            "TContributors extends SchemaPropertySource = never"
           ]
         },
         "platejs/static:EditorLeaf": {

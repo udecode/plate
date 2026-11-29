@@ -30,7 +30,8 @@ type PluginDefinitionOf<P> =
       : Extract<D, AnyBasePluginDefinition>
     : never;
 
-type SchemaPropertyDescriptorMap = Readonly<
+/** Map of local property names to schema property value descriptors. */
+export type SchemaPropertyDescriptorMap = Readonly<
   Record<string, PropertyValueDescriptor>
 >;
 
@@ -142,7 +143,8 @@ type SchemaPropertyShape<
   UnionToIntersection<SchemaPropertyEntryShape<TEntries, TRequired>>
 >;
 
-type SchemaPropertySource =
+/** Plugin, definition, or property descriptor map accepted by `ElementWith`, `TextWith`, and `EditorElementProps`. */
+export type SchemaPropertySource =
   | AnyBasePlugin
   | AnyBasePluginDefinition
   | SchemaPropertyDescriptorMap;

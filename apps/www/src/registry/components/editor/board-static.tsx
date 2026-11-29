@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { type Element, ElementApi, NodeApi } from 'platejs';
+import { ElementApi, type ElementWith, NodeApi } from 'platejs';
 import {
   BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
@@ -37,16 +37,13 @@ type Box = Readonly<{ height: number; width: number; x: number; y: number }>;
 
 const SHADOW_REACH = 8;
 
-const idOf = (element: Element) =>
-  typeof element.shapeId === 'string' ? element.shapeId : '';
-
 const boxOf = (entry: BoardMemberEntry | null): Box | null =>
   entry && entry.kind !== 'arrow' ? { ...entry.place, ...entry.size } : null;
 
 const placed = <
   TProps extends Readonly<{
     attributes: EditorElementProps<typeof BaseBoardPlugin>['attributes'];
-    element: Element;
+    element: ElementWith<typeof BaseBoardPlugin>;
   }>,
 >(
   props: TProps,
@@ -56,7 +53,7 @@ const placed = <
   attributes: {
     ...props.attributes,
     'data-board-box': `${box.x} ${box.y} ${box.width} ${box.height}`,
-    'data-board-picture': idOf(props.element),
+    'data-board-picture': props.element.shapeId ?? '',
   },
   style: {
     height: box.height,
@@ -83,10 +80,12 @@ export function BoardElementStatic(
 }
 
 export function BoardNoteElementStatic(
-  props: EditorElementProps<typeof BaseBoardNotePlugin>
+  props: EditorElementProps<typeof BaseBoardNotePlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(editor.plugin(BaseBoardPlugin).read.shape(idOf(element)));
+  const box = boxOf(
+    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
+  );
 
   if (!box) return <EditorElement {...props} />;
 
@@ -141,10 +140,12 @@ export function BoardNoteElementStatic(
 }
 
 export function BoardTextElementStatic(
-  props: EditorElementProps<typeof BaseBoardTextPlugin>
+  props: EditorElementProps<typeof BaseBoardTextPlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(editor.plugin(BaseBoardPlugin).read.shape(idOf(element)));
+  const box = boxOf(
+    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
+  );
 
   if (!box) return <EditorElement {...props} />;
 
@@ -186,10 +187,12 @@ export function BoardTextElementStatic(
 }
 
 export function BoardGeoElementStatic(
-  props: EditorElementProps<typeof BaseBoardGeoPlugin>
+  props: EditorElementProps<typeof BaseBoardGeoPlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(editor.plugin(BaseBoardPlugin).read.shape(idOf(element)));
+  const box = boxOf(
+    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
+  );
 
   if (!box) return <EditorElement {...props} />;
 
@@ -240,10 +243,12 @@ export function BoardGeoElementStatic(
 }
 
 export function BoardFrameElementStatic(
-  props: EditorElementProps<typeof BaseBoardFramePlugin>
+  props: EditorElementProps<typeof BaseBoardFramePlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(editor.plugin(BaseBoardPlugin).read.shape(idOf(element)));
+  const box = boxOf(
+    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
+  );
 
   if (!box) return <EditorElement {...props} />;
 
@@ -278,10 +283,12 @@ export function BoardFrameElementStatic(
 }
 
 export function BoardArrowElementStatic(
-  props: EditorElementProps<typeof BaseBoardArrowPlugin>
+  props: EditorElementProps<typeof BaseBoardArrowPlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const ends = editor.plugin(BaseBoardPlugin).read.arrowEnds(idOf(element));
+  const ends = editor
+    .plugin(BaseBoardPlugin)
+    .read.arrowEnds(element.shapeId ?? '');
 
   if (!ends) return <EditorElement {...props} />;
 
@@ -342,11 +349,14 @@ export function BoardArrowElementStatic(
 }
 
 export function BoardStrokeElementStatic(
-  props: EditorElementProps<typeof BaseBoardStrokePlugin>
+  props: EditorElementProps<
+    typeof BaseBoardStrokePlugin,
+    typeof BaseBoardPlugin
+  >
 ) {
   const { editor, element } = props;
   const board = editor.plugin(BaseBoardPlugin);
-  const id = idOf(element);
+  const id = element.shapeId ?? '';
   const box = boxOf(board.read.shape(id));
   const drawn = board.read.strokePath(id);
 
@@ -375,10 +385,12 @@ export function BoardStrokeElementStatic(
 }
 
 export function BoardImageElementStatic(
-  props: EditorElementProps<typeof BaseBoardImagePlugin>
+  props: EditorElementProps<typeof BaseBoardImagePlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const box = boxOf(editor.plugin(BaseBoardPlugin).read.shape(idOf(element)));
+  const box = boxOf(
+    editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
+  );
   const image = editor.plugin(BaseImagePlugin);
   const [child] = element.children;
   const uploaded =
