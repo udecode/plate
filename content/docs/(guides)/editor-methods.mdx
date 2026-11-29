@@ -3,8 +3,9 @@ title: Editor Methods
 description: Read, mutate, and configure a Plate editor instance.
 ---
 
-The Plate editor exposes two main method surfaces: `editor.api` for reads and
-services, and `editor.update` for commands that change editor state. In React,
+The Plate editor exposes four method groups: `editor.read` for state queries,
+`editor.api` for DOM and plugin services, `editor.can` for dry-run preflight
+checks, and `editor.update` for commands that change editor state. In React,
 pick the editor hook by how often the component should re-render.
 
 ## Access the editor
@@ -110,10 +111,12 @@ require an editor should use `useEditor()` and fail fast.
 ## Editor API and commands
 
 Use `editor.read` for snapshot-bound queries, `editor.api` for DOM, host, and
-plugin services, and `editor.update` for operations that change the document,
-selection, history, or plugin state.
+plugin services, `editor.can` for side-effect-free admission checks, and
+`editor.update` for operations that change the document, selection, history, or
+plugin state.
 
 ```ts title="editor-methods.ts" showLineNumbers
+import { editorCommands } from 'platejs';
 import { BoldPlugin } from 'platejs/react';
 
 const selection = editor.read.selection();
@@ -122,7 +125,12 @@ const selectedText = selection ? editor.read.text.string(selection) : '';
 const currentBlock = editor.read.nodes.block();
 const bold = editor.plugin(BoldPlugin);
 
-if (selectedText && !bold.read.isActive()) {
+const canBreak = editor.can.command(editorCommands.insertBreak);
+const canBold = editor.can((tx) => {
+  tx.marks.toggle('bold');
+});
+
+if (selectedText && canBold && !bold.read.isActive()) {
   bold.update.toggle();
 }
 
@@ -134,11 +142,34 @@ editor.update((tx) => {
 });
 ```
 
-| Surface | Examples | Use for |
+| Group | Examples | Use for |
 | --- | --- | --- |
 | `editor.read` | `text.string`, `nodes.block`, `marks`, `selection.isExpanded` | Reading the current immutable editor state. |
-| `editor.api` | `dom.focus` and plugin-owned service groups | DOM/runtime services and non-mutating feature APIs. |
+| `editor.api` | `dom.focus` and plugin-owned service groups | DOM and runtime services and non-mutating feature APIs. |
+| `editor.can` | `editor.can(fn)`, `editor.can.command(cmd, input)` | Testing whether a transaction or command is admitted without mutating state. |
 | `editor.update` | `tx.nodes.insert`, `tx.nodes.set`, `tx.marks.toggle`, `tx.selection.set` | Mutating document or editor state. |
+
+### Preflight edits with `editor.can`
+
+`editor.can(fn)` and `editor.can.command(command, input)` run an isolated dry
+run through corrections, schema admission, locks, fields, Suggesting, and sync
+opening without committing, mutating live state, or notifying listeners. Both
+work inside `editor.read(...)` and `useEditorSelector(...)`, and neither joins
+an active update.
+
+- Returning `false` from `editor.can(fn)` returns `false`.
+- Returning `true` returns `true` when admission passes, even if the dry run
+  makes no change.
+- Returning `void` returns `true` only when admission passes and the dry run
+  produces a net change. For example, `tx.marks.toggle('bold')` returns `false`
+  inside a code block where the schema disallows `bold`.
+- `editor.can.command(command, input)` returns `true` when a handler or default
+  applies and admission passes, and `false` on a no-op or refusal.
+
+`editor.can` catches only editor refusals (read-only state, schema admission,
+locks, fields, Suggesting, and sync opening). Programming errors such as
+`TypeError` still throw. Pass pure transaction callbacks only, because changes
+to external JavaScript state cannot be rolled back.
 
 ## Plugin methods
 

@@ -65,12 +65,15 @@ export const SignaturePlugin = definePlugin('signature', {
 只有同名 API 方法存在时，Plate 自动使用 API 路径：
 
 ```tsx title="plugins/inspect-plugin.tsx" showLineNumbers
+import { DebugPlugin } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const InspectPlugin = definePlugin('inspect', {
   api: ({ editor }) => ({
     logText: () => {
-      editor.api.debug.info('Editor text', editor.read.text.string([]));
+      editor
+        .plugin(DebugPlugin)
+        .api.info('Editor text', undefined, editor.read.text.string([]));
     },
   }),
 })
@@ -83,13 +86,12 @@ export const InspectPlugin = definePlugin('inspect', {
   });
 ```
 
-按下 `Mod+Alt+L` 会调用 `editor.api.inspect.logText()`。
+按下 `Mod+Alt+L` 会调用 `editor.plugin(InspectPlugin).api.logText()`。
 
 <Callout type="info" title="消除同名方法歧义">
   Update method 和 API method 同名时，设置 `target: 'update'` 或
-  `target: 'api'`。每个插件只有一个 API group；`editor.api.inspect` 和
-  `editor.plugin(InspectPlugin).api` 是同一个 immutable object 的两个 typed
-  access path。
+  `target: 'api'`。新增第二个同名方法时，Plate 不会静默切换路由。通过
+  `editor.plugin(Plugin).api` 调用插件 API。
 </Callout>
 
 ## 自定义处理函数
@@ -97,6 +99,7 @@ export const InspectPlugin = definePlugin('inspect', {
 需要键盘事件、自定义分支或不适合作为插件方法的行为时，使用 `handler`。不要同时设置 `target`。
 
 ```tsx title="plugins/draft-plugin.tsx" showLineNumbers
+import { DebugPlugin } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const DraftPlugin = definePlugin('draft', {
@@ -108,7 +111,7 @@ export const DraftPlugin = definePlugin('draft', {
 
         if (text.trim().length === 0) return false;
 
-        editor.api.debug.info('Draft text', text);
+        editor.plugin(DebugPlugin).api.info('Draft text', undefined, text);
 
         return true;
       },
@@ -122,7 +125,7 @@ export const DraftPlugin = definePlugin('draft', {
 | `false` | 未处理。Plate 不修改事件，并尝试下一个匹配的快捷键。 |
 | 其他值 | 已处理。Plate 调用 `event.preventDefault()` 和 `event.stopPropagation()`，按键不会再到达其他按键处理函数。 |
 
-Plate 在 keydown 时运行快捷键。需要在 keyup 时执行的操作，请使用插件的 `on.keyUp` 处理函数。
+Plate 在 keydown 时运行快捷键。在插件的 `on.keyDown` 处理函数中，调用 `event.preventDefault()` 即使返回 `undefined` 也会阻止编辑器内置的键盘行为；只有在需要交给后续处理函数时才返回 `false`。需要在 keyup 时执行的操作，请使用插件的 `on.keyUp` 处理函数。
 
 ## 让浏览器处理按键
 
@@ -181,12 +184,52 @@ export const AppItalicPlugin = ItalicPlugin.configure({
 
 ## 在界面中显示快捷键
 
-从 `editor.plugin(plugin).shortcuts` 读取插件的按键，不要再写一遍，这样重新绑定的快捷键会更新标签，删除的快捷键不再显示。`platejs/dom` 中的 `ariaKeyShortcuts` 把按键转换为 `aria-keyshortcuts` 属性的值，例如 `Control+Shift+X`，并且只命名编辑器匹配器在美式键盘布局下能匹配的组合键。
+从 `editor.plugin(plugin).shortcuts` 读取插件的按键，不要再写一遍，这样重新绑定的快捷键会更新标签，删除的快捷键不再显示。
+
+在复制的 Plate UI 组件中，将解析出的按键传给 `@/hooks/use-shortcut-props` 中的 `useShortcutProps`。它会自动计算 `aria-keyshortcuts`，格式化 Apple 修饰符符号（`⇧⌘X`）或 `Ctrl+...` 标签，并在挂载后把快捷键附加到提示文本中：
+
+```tsx title="components/clear-formatting-button.tsx" showLineNumbers
+'use client';
+
+import {
+  FormattingPlugin,
+  useEditor,
+  useEditorReadOnly,
+} from 'platejs/react';
+
+import { useShortcutProps } from '@/hooks/use-shortcut-props';
+import { ToolbarButton } from '@/components/editor/toolbar';
+
+export function ClearFormattingButton() {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const formatting = editor.plugin(FormattingPlugin);
+  const disabled = readOnly || !formatting.installed;
+  const tooltipProps = { tooltip: 'Clear formatting' };
+  const shortcutProps = useShortcutProps(
+    tooltipProps,
+    disabled ? undefined : formatting.shortcuts.clear?.keys
+  );
+
+  return (
+    <ToolbarButton
+      {...tooltipProps}
+      {...shortcutProps}
+      disabled={disabled}
+      onClick={() => formatting.update.clear()}
+    >
+      Clear
+    </ToolbarButton>
+  );
+}
+```
+
+对于无样式按钮或自定义事件处理函数，请从 `platejs/dom` 导入 `ariaKeyShortcuts`、`usesAppleDOMHotkeys` 和 `isHotkey`。`ariaKeyShortcuts` 把按键转换为 `aria-keyshortcuts` 属性的值，例如 `Control+Shift+X`，并且只命名编辑器匹配器在美式键盘布局下能匹配的组合键。`isHotkey(spec, event)` 使用与插件快捷键相同的跨 realm、AltGr 安全匹配器检查键盘事件：
 
 ```tsx title="components/bold-button.tsx" showLineNumbers
 'use client';
 
-import { ariaKeyShortcuts, usesAppleDOMHotkeys } from 'platejs/dom';
+import { ariaKeyShortcuts, isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
 import { BoldPlugin, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -210,6 +253,12 @@ export function BoldButton() {
       disabled={!bold.installed}
       title={shortcuts ? `Bold (${shortcuts})` : 'Bold'}
       onClick={() => bold.update.toggle()}
+      onKeyDown={(event) => {
+        if (keys && isHotkey(keys, event)) {
+          event.preventDefault();
+          bold.update.toggle();
+        }
+      }}
     >
       B
     </button>
@@ -217,7 +266,7 @@ export function BoldButton() {
 }
 ```
 
-只在 `installed` 为 true 时读取快捷键，因为读取编辑器未安装的插件的快捷键会抛出错误。服务端不知道用户的平台，所以标签要等到浏览器中的首次渲染之后才出现。当 `ariaKeyShortcuts` 无法命名任何组合键时返回 `undefined`，例如 `mod+shift+0`，它对应的字符取决于键盘布局。[`MarkToolbarButton`](/docs/components/mark-toolbar-button) 为每个标记按钮完成这些工作，并在 Apple 设备上把按键显示为 `⇧⌘X`。
+只在 `installed` 为 true 时读取快捷键，因为读取编辑器未安装的插件的快捷键会抛出错误。服务端不知道用户的平台，所以标签要等到浏览器中的首次渲染之后才出现。当 `ariaKeyShortcuts` 无法命名任何组合键时返回 `undefined`，例如 `mod+shift+0`，它对应的字符取决于键盘布局。[`MarkToolbarButton`](/docs/components/mark-toolbar-button) 使用 `useShortcutProps` 为每个标记按钮完成这些工作，并在 Apple 设备上把按键显示为 `⇧⌘X`。
 
 ## 多个快捷键
 
@@ -247,6 +296,7 @@ export const ReviewPlugin = definePlugin('review', {
 快捷键优先级默认为 `0`。多个处理函数使用相同按键时，可以为需要优先执行的快捷键设置更高的 `priority`。
 
 ```tsx title="plugins/priority-plugin.tsx" showLineNumbers
+import { DebugPlugin } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const PriorityPlugin = definePlugin('commandMenu', {
@@ -255,7 +305,7 @@ export const PriorityPlugin = definePlugin('commandMenu', {
       keys: 'mod+k',
       priority: 200,
       handler: ({ editor }) => {
-        editor.api.debug.info('Open command menu');
+        editor.plugin(DebugPlugin).api.info('Open command menu');
 
         return true;
       },

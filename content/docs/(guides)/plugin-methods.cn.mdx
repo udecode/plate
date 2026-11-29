@@ -159,14 +159,40 @@ spec，编辑器拒绝该 update 时返回 `undefined`。像 `editor.update.text
 `next.after(prefix)` 会基于 prefix 产生的 state 运行下游行为。插件顺序决定
 handler 顺序；descriptor 会保留 input inference。
 
+### 拒绝处理与预检
+
+当准入检查通过 `EditorRefusalError` 拒绝更新（例如只读模式、schema 准入、锁定块、字段角色、Suggesting 或 sync 开启阶段）时，Plate 会回滚草稿并且不发布提交。`editor.update(...)` 和 `editor.update.command(...)` 返回 `undefined`，并通知拒绝监听器而不是抛出异常。`TypeError` 等意外程序错误不是拒绝，它们会回滚草稿并重新抛出。
+
+当调用方需要区分 `committed`、`unchanged` 和 `refused`，且不想触发 UI 拒绝监听器时，使用 `editor.update.result(policy?, fn)`：
+
+```ts title="refusal-handling.ts" showLineNumbers
+import { isLockRefusal } from 'platejs/lock';
+
+const outcome = editor.update.result((tx) => {
+  tx.text.insert('Updated');
+});
+
+if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
+  // 为锁定块显示内联提示。
+}
+```
+
+在启用控件或打开弹窗前，使用 `editor.can(fn)` 或 `editor.can.command(descriptor, input)` 预检可用性。两者都在隔离的试运行草稿上执行修正、schema 准入和纯准入检查，不提交、不修改实时状态，也不通知监听器。两者均可在 `editor.read(...)` 和 `useEditorSelector(...)` 内调用，只捕获编辑器拒绝（`EditorRefusalError`、schema 准入和只读拒绝），并重新抛出程序错误。请仅传入纯事务回调。
+
+```ts title="preflight.ts" showLineNumbers
+import { editorCommands } from 'platejs';
+
+const canBreak = editor.can.command(editorCommands.insertBreak);
+const canBold = editor.can((tx) => {
+  tx.marks.toggle('bold');
+});
+```
+
 ### 在建议模式下放置位置
 
 审阅树把待定的 [建议](/docs/suggestion) 保存在正在编辑的文档里。它在
 proposed 文档，也就是接受所有待定建议后的文档上运行命令和插件 update 方法，再
-把结果记录回建议。在这里，带 input 的命令和带参数调用的 update 方法，必须声明
-其中的存储位置在 proposed 文档里落在哪里，或声明它们不含位置。什么都不声明的
-命令或方法会抛错。编辑器会自行放置选区，所以只读取选区的命令不需要为它声明。
-Plate 内置的命令和插件都已声明。
+把结果记录回建议。带参数的 `defineCommand<Input>` 必须在编译时声明 `locate`（或 `locate: false`）或 `selection: true`，带参数的 update 方法必须用 `txLocate`、`txSelection` 或 `txOnly` 包装。无参命令和无参 update 方法不需要位置声明，因为编辑器会自行放置选区。Plate 内置的命令和插件都已声明。
 
 <Callout type="info">
   `SuggestionKit` 不会在审阅树上运行命令。在那里，命令使用视图的坐标，
@@ -203,8 +229,8 @@ export const clearHighlight = defineCommand<{ at?: Location }>(
 
 point 落在在此处输入时文字会落下的位置；range 会把两端的存储内容排除在外。
 path 落在其节点的 path 上；node 或 node key 保持原样。input 不含位置时声明
-`locate: false`；只移动选区的命令声明 `selection: true`。`selection` 命令在
-存储文档上运行，修改内容时会抛错。
+`locate: false`；只移动选区的命令声明 `selection: true`。`selection: true` 命令在
+存储文档上运行并在应用 spec 前检查内容变更，修改内容时会抛错且即使调用方在事务内捕获该错误也不会提交内容写入。
 
 update 方法用 `txLocate`、`locateAt` 和 `txSelection` 做同样的声明：
 
@@ -305,7 +331,7 @@ import { ParagraphElement } from '@/components/editor/paragraph';
 export const AppParagraphPlugin = ParagraphPlugin.configure({
   component: ParagraphElement,
   shortcuts: {
-    toggle: { keys: 'mod+alt+0' },
+    toggle: { keys: 'mod+alt+digit0' },
   },
 });
 ```

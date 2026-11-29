@@ -141,8 +141,10 @@ export const DraftPlugin = definePlugin('draft', {
 | `false` | Not handled. Plate leaves the event alone and tries the next matching shortcut. |
 | Anything else | Handled. Plate calls `event.preventDefault()` and `event.stopPropagation()`, so the key reaches no other key handler. |
 
-Plate runs shortcuts on keydown. For a keyup action, use the plugin's
-`on.keyUp` handler.
+Plate runs shortcuts on keydown. In a plugin `on.keyDown` handler, calling
+`event.preventDefault()` stops built-in editor keyboard actions even when the
+handler returns `undefined`; return `false` only when later handlers should
+still run. For a keyup action, use the plugin's `on.keyUp` handler.
 
 ## Let the browser handle a key
 
@@ -216,14 +218,60 @@ The `null` value removes `italic.toggle` from the compiled shortcut set.
 
 Read a plugin's keys from `editor.plugin(plugin).shortcuts` instead of writing
 them again, so a rebound shortcut changes its label and a removed one shows
-none. `ariaKeyShortcuts` from `platejs/dom` turns the keys into the value of the
-`aria-keyshortcuts` attribute, such as `Control+Shift+X`, naming only combos
-the editor's matcher matches on a US layout.
+none.
+
+In copied Plate UI components, pass the resolved keys to `useShortcutProps` from
+`@/hooks/use-shortcut-props`. It computes `aria-keyshortcuts`,
+formats Apple modifier glyphs (`⇧⌘X`) or `Ctrl+...` labels, and appends the
+shortcut to the tooltip after mount:
+
+```tsx title="components/clear-formatting-button.tsx" showLineNumbers
+'use client';
+
+import {
+  FormattingPlugin,
+  useEditor,
+  useEditorReadOnly,
+} from 'platejs/react';
+
+import { useShortcutProps } from '@/hooks/use-shortcut-props';
+import { ToolbarButton } from '@/components/editor/toolbar';
+
+export function ClearFormattingButton() {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const formatting = editor.plugin(FormattingPlugin);
+  const disabled = readOnly || !formatting.installed;
+  const tooltipProps = { tooltip: 'Clear formatting' };
+  const shortcutProps = useShortcutProps(
+    tooltipProps,
+    disabled ? undefined : formatting.shortcuts.clear?.keys
+  );
+
+  return (
+    <ToolbarButton
+      {...tooltipProps}
+      {...shortcutProps}
+      disabled={disabled}
+      onClick={() => formatting.update.clear()}
+    >
+      Clear
+    </ToolbarButton>
+  );
+}
+```
+
+For headless buttons or custom event handlers, import `ariaKeyShortcuts`,
+`usesAppleDOMHotkeys`, and `isHotkey` from `platejs/dom`. `ariaKeyShortcuts`
+turns the keys into the value of `aria-keyshortcuts`, such as
+`Control+Shift+X`, naming only combos the matcher matches on a US layout.
+`isHotkey(spec, event)` checks a keyboard event with the same realm-aware,
+AltGr-safe matcher that plugin shortcuts use:
 
 ```tsx title="components/bold-button.tsx" showLineNumbers
 'use client';
 
-import { ariaKeyShortcuts, usesAppleDOMHotkeys } from 'platejs/dom';
+import { ariaKeyShortcuts, isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
 import { BoldPlugin, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -247,6 +295,12 @@ export function BoldButton() {
       disabled={!bold.installed}
       title={shortcuts ? `Bold (${shortcuts})` : 'Bold'}
       onClick={() => bold.update.toggle()}
+      onKeyDown={(event) => {
+        if (keys && isHotkey(keys, event)) {
+          event.preventDefault();
+          bold.update.toggle();
+        }
+      }}
     >
       B
     </button>
@@ -259,7 +313,7 @@ of a plugin the editor does not have throws. The server has no platform, so the
 label waits for the first render in the browser. `ariaKeyShortcuts` returns
 `undefined` when it can name no combo, such as `mod+shift+0`, whose character
 depends on the keyboard layout. [`MarkToolbarButton`](/docs/components/mark-toolbar-button)
-does this for every mark button and shows the keys as `⇧⌘X` on Apple devices.
+uses `useShortcutProps` for every mark button and shows the keys as `⇧⌘X` on Apple devices.
 
 ## Multiple shortcuts
 
@@ -294,6 +348,7 @@ Shortcut priority defaults to `0`. Set it on a shortcut when two handlers use
 the same key combination and one should win.
 
 ```tsx title="plugins/priority-plugin.tsx" showLineNumbers
+import { DebugPlugin } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
 export const PriorityPlugin = definePlugin('commandMenu', {
@@ -302,7 +357,7 @@ export const PriorityPlugin = definePlugin('commandMenu', {
       keys: 'mod+k',
       priority: 200,
       handler: ({ editor }) => {
-        editor.api.debug.info('Open command menu');
+        editor.plugin(DebugPlugin).api.info('Open command menu');
 
         return true;
       },

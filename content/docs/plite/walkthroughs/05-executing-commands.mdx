@@ -202,8 +202,16 @@ const Toolbar = ({ editor }: { editor: Editor }) => {
 
 ## Plugin commands
 
-Plain functions are enough for app code. Plugins can expose typed `state`
-and `tx` namespaces when a behavior needs to be shared across editors.
+Plain functions are enough for app code. Plugins can expose typed `read` and
+`update` namespaces when a behavior needs to be shared across editors, and UI
+controls can preflight availability with `editor.can(fn)` or
+`editor.can.command(command, input)`:
+
+```ts
+const canBold = editor.can((tx) => {
+  tx.marks.toggle("bold");
+});
+```
 
 Raw Plite does not ship product commands like lists, headings, or links. Those
 belong in plugins or higher-level frameworks.

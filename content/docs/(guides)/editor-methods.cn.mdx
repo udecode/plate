@@ -3,7 +3,7 @@ title: 编辑器方法
 description: 探索可用于与Plate编辑器交互及自定义的各种方法。
 ---
 
-本指南涵盖了Plate编辑器实例上可用的各种方法。
+Plate 编辑器提供四个主要方法组：`editor.read` 用于读取状态，`editor.api` 用于 DOM 与插件服务，`editor.can` 用于无副作用的预检，以及 `editor.update` 用于修改编辑器状态。
 
 ## 访问编辑器
 
@@ -96,9 +96,10 @@ const Toolbar = () => {
 ## 编辑器 API 和命令
 
 `editor.read` 用于 snapshot-bound query，`editor.api` 用于 DOM、host 和
-plugin service。`editor.update` 用于会改变文档、选择、历史或插件状态的命令。
+plugin service，`editor.can` 用于无副作用的准入预检，`editor.update` 用于会改变文档、选择、历史或插件状态的命令。
 
 ```ts title="editor-methods.ts" showLineNumbers
+import { editorCommands } from 'platejs';
 import { BoldPlugin } from 'platejs/react';
 
 const selection = editor.read.selection();
@@ -107,7 +108,12 @@ const selectedText = selection ? editor.read.text.string(selection) : '';
 const currentBlock = editor.read.nodes.block();
 const bold = editor.plugin(BoldPlugin);
 
-if (selectedText && !bold.read.isActive()) {
+const canBreak = editor.can.command(editorCommands.insertBreak);
+const canBold = editor.can((tx) => {
+  tx.marks.toggle('bold');
+});
+
+if (selectedText && canBold && !bold.read.isActive()) {
   bold.update.toggle();
 }
 
@@ -119,11 +125,23 @@ editor.update((tx) => {
 });
 ```
 
-| 表面 | 示例 | 用途 |
+| 方法组 | 示例 | 用途 |
 | --- | --- | --- |
 | `editor.read` | `text.string`, `nodes.block`, `marks`, `selection.isExpanded` | 读取当前不可变编辑器状态。 |
 | `editor.api` | `dom.focus` 和插件 service groups | DOM/runtime services 和非变更型插件 API。 |
+| `editor.can` | `editor.can(fn)`, `editor.can.command(cmd, input)` | 在不修改状态的前提下预检事务或命令是否会被允许。 |
 | `editor.update` | `tx.nodes.insert`, `tx.nodes.set`, `tx.marks.toggle`, `tx.selection.set` | 修改文档或编辑器状态。 |
+
+### 使用 `editor.can` 预检编辑
+
+`editor.can(fn)` 和 `editor.can.command(command, input)` 会在隔离的试运行草稿上依次执行修正、schema 准入检查、锁、字段、Suggesting 与 sync 开启检查，不提交变更、不修改实时状态，也不触发监听器。两者都可以在 `editor.read(...)` 和 `useEditorSelector(...)` 内调用，且不会加入正在进行的更新。
+
+- `editor.can(fn)` 回调返回 `false` 时，结果为 `false`。
+- 返回 `true` 时，只要准入检查通过即返回 `true`，即使试运行没有产生变更。
+- 返回 `void` 时，只有在准入检查通过且试运行产生净变更时才返回 `true`。例如在 schema 禁止 `bold` 的代码块中调用 `tx.marks.toggle('bold')` 会返回 `false`。
+- `editor.can.command(command, input)` 在命令被处理且通过准入检查时返回 `true`，在无变更或被拒绝时返回 `false`。
+
+`editor.can` 只捕获编辑器拒绝（只读状态、schema 准入、锁、字段、Suggesting 和 sync 开启）。`TypeError` 等程序错误仍会正常抛出。请仅向 `editor.can` 传入纯事务回调，外部 JavaScript 状态的改动无法自动回滚。
 
 ## 插件方法
 

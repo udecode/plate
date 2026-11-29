@@ -171,17 +171,59 @@ rejects the command and stops fallback. `next.after(prefix)` evaluates downstrea
 behavior against the state produced by that prefix. Plugin order determines
 handler order; the descriptor preserves input inference.
 
+### Refusals and preflight
+
+When an admission check rejects an update with `EditorRefusalError` (such as
+read-only mode, schema admission, locked blocks, field roles, Suggesting, or
+sync opening), Plate rolls back the draft and publishes no commit.
+`editor.update(...)` and `editor.update.command(...)` return `undefined` and
+notify refusal listeners instead of throwing. Unexpected faults such as
+`TypeError` are not refusals; they roll back the draft and rethrow.
+
+Use `editor.update.result(policy?, fn)` when a caller needs to distinguish
+`committed`, `unchanged`, and `refused` outcomes without firing UI refusal
+listeners:
+
+```ts title="refusal-handling.ts" showLineNumbers
+import { isLockRefusal } from 'platejs/lock';
+
+const outcome = editor.update.result((tx) => {
+  tx.text.insert('Updated');
+});
+
+if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
+  // Present an inline message for the locked block.
+}
+```
+
+Use `editor.can(fn)` or `editor.can.command(descriptor, input)` to preflight
+availability before enabling a control or opening a dialog. Both run an isolated
+dry run through corrections, schema admission, and pure admission checks without
+committing, mutating live state, or notifying listeners. Both work inside
+`editor.read(...)` and `useEditorSelector(...)`, catch only editor refusals
+(`EditorRefusalError`, schema admission, and read-only refusals), and rethrow
+programming errors. Pass pure transaction callbacks only.
+
+```ts title="preflight.ts" showLineNumbers
+import { editorCommands } from 'platejs';
+
+const canBreak = editor.can.command(editorCommands.insertBreak);
+const canBold = editor.can((tx) => {
+  tx.marks.toggle('bold');
+});
+```
+
 ### Place locations under suggestions
 
 The review tree keeps pending [suggestions](/docs/suggestion) inside the
 edited document. It runs commands and plugin update methods on the proposed
 document, the one with every pending suggestion accepted, and records the
-result back as suggestions. There, a command that takes input and an update
-method called with arguments must declare where the stored locations in them
-land in the proposed document, or that they hold none. One that declares
-nothing throws. The editor places the selection itself, so a command that only
-reads the selection declares nothing about it. Plate's built-in commands and
-plugins declare theirs.
+result back as suggestions. A parameterized `defineCommand<Input>` must declare
+`locate` (or `locate: false`) or `selection: true` at compile time, and an
+update method that takes arguments must wrap in `txLocate`, `txSelection`, or
+`txOnly`. A void command or parameterless update method needs no location
+declaration because the editor places the selection itself. Plate's built-in
+commands and plugins declare theirs.
 
 <Callout type="info">
   `SuggestionKit` does not run commands on the review tree. There,
@@ -222,8 +264,9 @@ A point lands where typing there would land, and a range leaves the stored
 content at its edges out. A path lands on its node's path, and a node or node
 key stays as given. Declare `locate: false` when the input holds no location,
 or `selection: true` for a command that only moves the selection. A
-`selection` command runs on the stored document and throws if it changes
-content.
+`selection: true` command runs on the stored document and checks before applying
+its spec, so any content write throws and never commits even if a caller catches
+the error inside a transaction.
 
 Update methods declare the same choices with `txLocate`, `locateAt`, and
 `txSelection`:
@@ -341,7 +384,7 @@ import { ParagraphElement } from '@/components/editor/paragraph';
 export const AppParagraphPlugin = ParagraphPlugin.configure({
   component: ParagraphElement,
   shortcuts: {
-    toggle: { keys: 'mod+alt+0' },
+    toggle: { keys: 'mod+alt+digit0' },
   },
 });
 ```

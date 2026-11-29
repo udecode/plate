@@ -13,8 +13,8 @@ For example, here are some of the built-in commands:
 
 ```javascript
 editor.update.text.insert("A new string of text to be inserted.");
-editor.update.text.delete({ reverse: true, unit: "word" });
-editor.update.nodes.split({ always: true });
+editor.update.text.deleteBackward({ unit: "word" });
+editor.update.break.insert();
 ```
 
 Define custom commands for your product domain, such as `formatQuote`,
@@ -50,6 +50,7 @@ type InsertTextInput = {
 };
 
 const insertText = defineCommand<InsertTextInput>("text.insert", {
+  locate: false,
   build: ({ input, state }) =>
     state.transaction((tx) => {
       tx.text.insert(input.text);
@@ -58,6 +59,15 @@ const insertText = defineCommand<InsertTextInput>("text.insert", {
 
 editor.update.command(insertText, { text: "Hello" });
 ```
+
+A void command (`defineCommand("id")` or `defineCommand("id", { build })`) may
+omit `locate`. A parameterized command (`defineCommand<Input>("id", spec)`) must
+declare either `locate` (a mapper `(input, place) => ...` for stored locations,
+or `locate: false` when the input holds no location) or `selection: true` for a
+selection-only command. TypeScript rejects a parameterized `defineCommand` that
+omits both. A `selection: true` command runs on the stored document and throws
+before applying if its spec changes content. Derive a built-in command's input
+type with `EditorCommandInput<typeof editorCommands.insertText>`.
 
 `state.transaction(...)` builds a frozen `TransactionSpec` without publishing
 a commit. `editor.update.command(...)` runs plugin policy, then applies the
@@ -123,3 +133,77 @@ editor.update((tx) => {
 Transaction methods are designed to be composed together. Keep related writes in
 the same `editor.update(...)` so selection, canonical changes, history, and React
 rendering share one commit.
+
+## Semantic lowering
+
+One-shot calls on `editor.update.<group>.<method>()` dispatch the matching
+built-in command for the 17 methods below so installed plugin handlers run.
+
+| One-shot update | Dispatched command |
+| --- | --- |
+| `editor.update.blocks.toggle(props, options?)` | `editorCommands.toggleBlock` |
+| `editor.update.break.insert()` | `editorCommands.insertBreak` |
+| `editor.update.break.insertSoft()` | `editorCommands.insertSoftBreak` |
+| `editor.update.marks.add(key, value)` | `editorCommands.addMark` |
+| `editor.update.marks.remove(key)` | `editorCommands.removeMark` |
+| `editor.update.marks.toggle(key, value?)` | `editorCommands.toggleMark` |
+| `editor.update.nodes.insert(nodes, options?)` | `editorCommands.insertNodes` |
+| `editor.update.nodes.remove(options?)` | `editorCommands.removeNodes` |
+| `editor.update.nodes.set(props, options?)` | `editorCommands.setNodes` |
+| `editor.update.selection.collapse(options?)` | `editorCommands.collapse` |
+| `editor.update.selection.move(options?)` | `editorCommands.move` |
+| `editor.update.selection.set(target)` (non-null target) | `editorCommands.select` |
+| `editor.update.slice.delete(options?)` | `editorCommands.deleteSlice` |
+| `editor.update.slice.replace(slice, options?)` | `editorCommands.replaceSlice` |
+| `editor.update.text.deleteBackward(options?)` | `editorCommands.delete` (`direction: "backward"`) |
+| `editor.update.text.deleteForward(options?)` | `editorCommands.delete` (`direction: "forward"`) |
+| `editor.update.text.insert(text, options?)` | `editorCommands.insertText` |
+
+All other one-shot `editor.update.<group>.<method>()` calls, including
+`editor.update.text.delete(...)`, `editor.update.nodes.split(...)`, and
+`editor.update.selection.set(null)`, run the direct transaction operation
+without dispatching a command. Inside `editor.update((tx) => ...)`, every
+`tx.<group>.<method>()` call runs directly without redispatching commands. Call
+`tx.command(descriptor, input)` when a transaction must invoke plugin command
+handlers. Dispatch `editorCommands.setSelection` and
+`editorCommands.transposeCharacter` directly with `editor.update.command(...)`
+or `tx.command(...)`.
+
+## Checking availability with `editor.can`
+
+Use `editor.can(fn)` or `editor.can.command(command, input)` to test whether an
+edit or command is admitted before running it or enabling a control:
+
+```ts
+import { editorCommands } from "plitejs";
+
+const canBreak = editor.can.command(editorCommands.insertBreak);
+const canBold = editor.can((tx) => {
+  tx.marks.toggle("bold");
+});
+```
+
+`editor.can` runs an isolated dry-run draft through corrections, schema
+admission, and pure admission checks (read-only state, authored review-tree
+legality, sync opening, and plugin admission checks). It never commits, mutates
+live editor state, or notifies listeners. Both `editor.can` and
+`editor.can.command` work inside `editor.read(...)` and `useEditorSelector(...)`
+and never join an active update.
+
+Return values from `editor.can(fn)` follow three rules:
+
+- Returning `false` yields `false`.
+- Returning `true` yields `true` when admission passes, even when the dry run
+  makes no change (useful for idempotent controls).
+- Returning `void` yields `true` only when admission passes and the dry run
+  produces a net change. For example, `tx.marks.toggle("bold")` returns `false`
+  when the schema disallows `bold` at the current selection.
+
+`editor.can.command(command, input)` returns `true` when a handler or default
+applies and admission passes (producing a net change, or a valid spec for a
+`selection: true` command), and `false` otherwise.
+
+`editor.can` catches only editor refusals (read-only state, schema admission,
+transfer refusals, and plugin admission refusals). Programming errors such as
+`TypeError` still throw. Pass only pure transaction callbacks to `editor.can`,
+because changes to external JavaScript closures cannot be rolled back.
