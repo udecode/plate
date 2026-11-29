@@ -1,4 +1,3 @@
-import type { DebouncedFunc } from 'lodash';
 import type { RefObject } from 'react';
 
 import {
@@ -18,18 +17,14 @@ import { getEditorCommitValue } from '../../../core/commit';
 import { hasNonWritableAt } from '../../../core/non-writable';
 import { subscribeEditorRefusals } from '../../../core/refusal';
 import { setShownSelectionAsView } from '../../../core/view-carets';
-import {
-  getSelection,
-  isDOMElement,
-  isDOMSelection,
-  isDOMText,
-} from '../../../dom';
+import { getSelection, isDOMElement, isDOMText } from '../../../dom';
 import {
   applyStringDiff,
   type DOMPhaseScheduler,
   EDITOR_TO_PENDING_INSERTION_MARKS,
   EDITOR_TO_PLACEHOLDER_ELEMENT,
   EDITOR_TO_USER_MARKS,
+  isDOMSelection,
   isDOMSyncMutation,
   isTrackedMutation,
   IS_NODE_MAP_DIRTY,
@@ -86,6 +81,7 @@ import {
 } from '../../editable/runtime-editor-api';
 import { writeRuntimeMarks } from '../../editable/runtime-mutation-state';
 import { readRuntimeSelectionRange } from '../../editable/runtime-selection-state';
+import type { RuntimeSelectionChangeHandler } from '../../editable/selection-timers';
 import { isTypingInputType } from '../../editable/typed-text';
 import {
   ReactEditor,
@@ -159,8 +155,8 @@ export type CreateAndroidInputManagerOptions = {
   runPaste?: <T>(paste: () => T) => T;
   scheduleTask: DOMPhaseScheduler['schedule'];
 
-  scheduleOnDOMSelectionChange: DebouncedFunc<() => void>;
-  onDOMSelectionChange: DebouncedFunc<() => void>;
+  scheduleOnDOMSelectionChange: RuntimeSelectionChangeHandler;
+  onDOMSelectionChange: RuntimeSelectionChangeHandler;
 };
 
 export type AndroidInputManager = {

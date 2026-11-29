@@ -1,5 +1,3 @@
-import debounce from 'lodash/debounce.js';
-import throttle from 'lodash/throttle.js';
 import type { RefObject } from 'react';
 
 import { RangeApi } from '../..';
@@ -41,14 +39,16 @@ import {
   setEditableModelSelectionPreference,
   syncEditorSelectionFromDOM,
 } from './selection-controller';
+import {
+  createDebouncedAction,
+  createThrottledAction,
+  type RuntimeSelectionChangeHandler,
+} from './selection-timers';
 import type { UnreadPress } from './unread-press';
 
-export const SELECTION_IMPORT_THROTTLE = 100;
+export type { RuntimeSelectionChangeHandler } from './selection-timers';
 
-export type RuntimeSelectionChangeHandler = (() => void) & {
-  cancel: () => void;
-  flush: () => void;
-};
+export const SELECTION_IMPORT_THROTTLE = 100;
 
 export const cancelRuntimeSelectionChangeFlush = ({
   inputController,
@@ -188,7 +188,7 @@ export const createRuntimeSelectionChangeHandler = ({
   readOnly: boolean;
   rootRef: RefObject<HTMLElement | null>;
 }): RuntimeSelectionChangeHandler => {
-  const onDOMSelectionChange: RuntimeSelectionChangeHandler = throttle(() => {
+  const onDOMSelectionChange = createThrottledAction(() => {
     // A focus transition can notify the prior view; only the current owner may
     // interpret a partial native range using its own input state.
     if (
@@ -346,7 +346,8 @@ export const createRuntimeSelectionChangeHandler = ({
 
 export const createRuntimeSelectionChangeScheduler = (
   onDOMSelectionChange: RuntimeSelectionChangeHandler
-): RuntimeSelectionChangeHandler => debounce(onDOMSelectionChange, 0);
+): RuntimeSelectionChangeHandler =>
+  createDebouncedAction(onDOMSelectionChange, 0);
 
 export const shouldFlushSelectionChangeAfterKeyDownPolicy = ({
   decision,

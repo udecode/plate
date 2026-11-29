@@ -338,7 +338,7 @@ const editor = useCreateEditor({
 | `cleanDOMClipboardContents` | `editor.api.dom.clipboard` 和插件的 `dataTransferFormats` | |
 | `Hotkeys` | 来自 `platejs/dom` 的 `isHotkey` | Plate 移除了 `Hotkeys`；直接使用 `isHotkey` 匹配快捷键。 |
 | `readDOMSelectionRange`、`writeDOMSelection`、`DOMSelectionPoints` | 无 | `EditorContent` 负责读写 DOM 选区。 |
-| `getSelection`、`getActiveElement`、`getDefaultView`、`isDOMNode`、`isDOMElement`、`isDOMText`、`isDOMSelection`、`hasShadowRoot`、`closestShadowAware`、`containsShadowAware`、`isAfter`、`isBefore`、`normalizeDOMPoint`、`CAN_USE_DOM` | 无 | 使用 DOM API。 |
+| `getSelection`、`getDefaultView`、`isDOMNode`、`isDOMElement`、`isDOMText`、`containsShadowAware` | 无 | 使用 DOM API。 |
 | `DOMCoverageBoundary`、`DOMCoverageBoundaryAnchor`、`DOMCoverageBoundaryState`、`DOMCoverageCopyPolicy`、`DOMCoverageMaterializeRangeRole`、`DOMCoverageMaterializeReason`、`DOMCoveragePathRange`、`DOMCoverageReason`、`DOMCoverageRuntimeRange`、`DOMCoverageSelectionPolicy` | 无 | `EditorContent` 负责 DOM 覆盖。 |
 
 ### 历史记录

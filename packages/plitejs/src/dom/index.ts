@@ -66,22 +66,15 @@ export type {
   DOMText,
 } from './utils/dom';
 export {
-  closestShadowAware,
   containsShadowAware,
-  getActiveElement,
   getDefaultView,
   getSelection,
-  hasShadowRoot,
-  isAfter,
-  isBefore,
   isDOMElement,
   isDOMNode,
-  isDOMSelection,
   isDOMText,
-  normalizeDOMPoint,
 } from './utils/dom';
 
-export { CAN_USE_DOM, usesAppleDOMHotkeys } from './utils/environment';
+export { usesAppleDOMHotkeys } from './utils/environment';
 export type {
   HotkeyMatchOptions,
   HotkeyPlatform,

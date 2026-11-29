@@ -60,24 +60,16 @@ character that key types. On Apple it also leaves out a letter or Space with
 Option, because Option changes the character too. To name a letter, digit or
 punctuation key, write its code, such as `mod+alt+digit1` or `mod+alt+keyi`.
 
-DOM utilities include shadow-aware traversal, active element/window/selection
-lookups, DOM type guards, DOM point normalization, and DOM order checks:
+DOM utilities include shadow-aware containment, window and selection lookups, and DOM type guards:
 
 ```ts
 import {
-  closestShadowAware,
   containsShadowAware,
-  getActiveElement,
   getDefaultView,
   getSelection,
-  hasShadowRoot,
-  isAfter,
-  isBefore,
   isDOMElement,
   isDOMNode,
-  isDOMSelection,
   isDOMText,
-  normalizeDOMPoint,
 } from "plitejs/dom";
 ```
 
@@ -99,8 +91,7 @@ writeDOMSelection(tree, { anchor: [text, 0], focus: [text, 4] });
 writeDOMSelection(tree, null);
 ```
 
-`CAN_USE_DOM` guards SSR-only initialization. Mounted DOM adapters resolve
-browser behavior from their own root.
+Mounted DOM adapters resolve browser behavior from their own root.
 
 ## DataTransfer formats
 

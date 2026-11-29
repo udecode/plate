@@ -1,8 +1,8 @@
 import type { DefinitionOf } from '../../core';
 import { PLUGINS } from '../../core';
 import { definePlugin } from '../../react/core';
-import type { TabbablePluginState } from '../lib/TabbablePluginTypes';
 import { TabbableEffects } from './TabbableEffects.internal';
+import type { TabbablePluginState } from './TabbablePluginTypes';
 
 export const TabbablePlugin = definePlugin(PLUGINS.tabbable, {
   initialState: (): TabbablePluginState => ({

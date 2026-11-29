@@ -147,7 +147,6 @@
       "platejs/sync/server": [
         "../../packages/platejs/src/sync/server/index.ts"
       ],
-      "platejs/tabbable": ["../../packages/platejs/src/tabbable/index.ts"],
       "platejs/tabbable/react": [
         "../../packages/platejs/src/tabbable/react/index.ts"
       ],

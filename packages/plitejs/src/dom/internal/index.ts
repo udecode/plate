@@ -14,7 +14,15 @@ export {
   type DOMFragmentDataHtml,
   type DOMFragmentDataPayload,
 } from '../plugin/dom-clipboard-runtime';
-export { isPlainTextOnlyPaste } from '../utils/dom';
+export {
+  closestShadowAware,
+  getActiveElement,
+  isAfter,
+  isBefore,
+  isDOMSelection,
+  isPlainTextOnlyPaste,
+  normalizeDOMPoint,
+} from '../utils/dom';
 export type {
   DOMCoverageBoundary,
   DOMCoverageBoundaryAnchor,
@@ -126,6 +134,7 @@ export {
   toScrollRect,
 } from '../plugin/dom-scroll-into-view';
 export {
+  CAN_USE_DOM,
   getDOMHostLanguage,
   hasDOMHostQuirk,
   isAndroidDOMHost,

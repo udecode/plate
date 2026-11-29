@@ -2,9 +2,6 @@ export type {
   AnyEditor,
   PluginDependencyReferenceFor,
   PluginDependencyContractReference,
-  PluginFactoryTypeLambda,
-  PluginFactoryTypeProvider,
-  PluginFactoryTypeProviderOf,
   PluginInstalledCapabilitiesOf,
   PluginTypeProviderOf,
   PluginWitnessFor,
@@ -27,13 +24,7 @@ export {
   getEditorCommitValue,
   isRootSelectionChanged,
 } from '../core/commit';
-export {
-  createEditorCommitPublicationQueue,
-  type PublishedCommitListener,
-  publishEditorCommitInVersionOrder,
-  resetEditorCommitPublicationQueue,
-  subscribePublishedCommits,
-} from '../core/commit-publication';
+export { subscribePublishedCommits } from '../core/commit-publication';
 export {
   hasChangeListeners,
   subscribeEditorNodeChange,
@@ -205,7 +196,6 @@ export { notifyObservers, runEditorObserver } from '../core/lifecycle-error';
 export {
   canPlaceBlocksAtPath,
   landNodePropertiesAt,
-  placeElementAt,
   createDetachedEditorSchema,
   getCompiledEditorSchemaFromApi,
   withMintingFitDocument,
@@ -240,7 +230,6 @@ export { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 export {
   serializeStructuralPlainText,
   type StructuralPlainTextDiagnostic,
-  type StructuralPlainTextEncodeContext,
   type StructuralPlainTextResult,
 } from '../core/plain-text';
 export {
@@ -283,10 +272,7 @@ export {
   subscribeSharedEditorViewState,
   withEditorUpdateRootScope,
 } from '../core/public-state';
-export type {
-  EditorAdmissionCheck,
-  ElementPropertyWrite,
-} from '../core/public-state';
+export type { ElementPropertyWrite } from '../core/public-state';
 export { projectRangeInSnapshot } from '../range-projection';
 export {
   EditorRefusalError,
@@ -368,7 +354,6 @@ export {
 export { createEditorSelectorStore } from '../core/selector-store';
 export { isGeckoDOMHost } from './dom-host-engine';
 export {
-  type DOMTextSyncRendererCapabilityContext,
   setDOMTextSyncRendererCapability,
   setRetainedTextFlowRendererCapability,
 } from './dom-text-sync';

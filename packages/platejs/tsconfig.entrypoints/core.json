@@ -95,7 +95,6 @@
     "../src/react/features/combobox/**/*",
     "../src/react/features/format-painter/**/*",
     "../src/react/features/resizable/**/*",
-    "../src/tabbable/**/*",
     "../src/tabbable/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

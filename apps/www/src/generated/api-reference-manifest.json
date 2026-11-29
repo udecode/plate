@@ -29436,39 +29436,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/tabbable:TabbableEntry": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/tabbable",
-          "kind": "type",
-          "name": "TabbableEntry",
-          "runtime": false,
-          "signature": "type TabbableEntry = {\n  domNode: FocusableElement;\n  path: Path;\n  slateNode: Node;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/tabbable:TabbableEventContext": {
-          "aliases": [],
-          "documentation": "The Tab keydown and the editor of the view Tabbable runs in.",
-          "entrypoint": "platejs/tabbable",
-          "kind": "type",
-          "name": "TabbableEventContext",
-          "runtime": false,
-          "signature": "type TabbableEventContext = Readonly<{\n  editor: Editor;\n  event: KeyboardEvent;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/tabbable:TabbablePluginState": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/tabbable",
-          "kind": "type",
-          "name": "TabbablePluginState",
-          "runtime": false,
-          "signature": "type TabbablePluginState = {\n  /**\n   * When true, the plugin will add its event listener to the document instead\n   * of the editor, allowing it to capture events from outside the editor.\n   *\n   * @default false\n   */\n  globalEventListener: boolean;\n  /**\n   * Add additional tabbables to the list of tabbables. Useful for adding\n   * tabbables that are not contained within the editor. Ignores `isTabbable`.\n   *\n   * @default () => []\n   */\n  insertTabbableEntries: (context: TabbableEventContext) => TabbableEntry[];\n  /**\n   * Determine whether an element should be included in the tabbable list.\n   *\n   * @default ({ editor, entry }) => editor.read.schema.isVoid(entry.slateNode)\n   */\n  isTabbable: (context: TabbableEventContext & {\n    entry: TabbableEntry;\n  }) => boolean;\n  /**\n   * Decide whether Tabbable handles a Tab. A Tab pressed on a stop Tabbable\n   * admits, which is an inserted entry or an in-editor tabbable that\n   * `isTabbable` accepts, skips `query` and always follows the tab order.\n   *\n   * @default () => true\n   */\n  query: (context: TabbableEventContext) => boolean;\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/tabbable/react:TabbableDefinition": {
           "aliases": [],
           "documentation": "",
@@ -29480,6 +29447,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/tabbable/react:TabbableEntry": {
+          "aliases": [],
+          "documentation": "A tabbable DOM node paired with its corresponding editor node and path.",
+          "entrypoint": "platejs/tabbable/react",
+          "kind": "type",
+          "name": "TabbableEntry",
+          "runtime": false,
+          "signature": "type TabbableEntry = {\n  domNode: FocusableElement;\n  path: Path;\n  slateNode: Node;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/tabbable/react:TabbableEventContext": {
+          "aliases": [],
+          "documentation": "The Tab keydown and the editor of the view Tabbable runs in.",
+          "entrypoint": "platejs/tabbable/react",
+          "kind": "type",
+          "name": "TabbableEventContext",
+          "runtime": false,
+          "signature": "type TabbableEventContext = Readonly<{\n  editor: Editor;\n  event: KeyboardEvent;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/tabbable/react:TabbablePlugin": {
           "aliases": [],
           "documentation": "",
@@ -29488,6 +29477,17 @@
           "name": "TabbablePlugin",
           "runtime": true,
           "signature": "TabbablePlugin: Plugin<Readonly<{\n  readonly name: \"tabbable\";\n  readonly initialState: {\n    readonly globalEventListener: boolean;\n    readonly insertTabbableEntries: (context: TabbableEventContext) => TabbableEntry[];\n    readonly isTabbable: (context: TabbableEventContext & {\n      entry: TabbableEntry;\n    }) => boolean;\n    readonly query: (context: TabbableEventContext) => boolean;\n  };\n}>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/tabbable/react:TabbablePluginState": {
+          "aliases": [],
+          "documentation": "Runtime state and callbacks that configure tabbable navigation order.",
+          "entrypoint": "platejs/tabbable/react",
+          "kind": "type",
+          "name": "TabbablePluginState",
+          "runtime": false,
+          "signature": "type TabbablePluginState = {\n  /**\n   * When true, the plugin will add its event listener to the document instead\n   * of the editor, allowing it to capture events from outside the editor.\n   *\n   * @default false\n   */\n  globalEventListener: boolean;\n  /**\n   * Add additional tabbables to the list of tabbables. Useful for adding\n   * tabbables that are not contained within the editor. Ignores `isTabbable`.\n   *\n   * @default () => []\n   */\n  insertTabbableEntries: (context: TabbableEventContext) => TabbableEntry[];\n  /**\n   * Determine whether an element should be included in the tabbable list.\n   *\n   * @default ({ editor, entry }) => editor.read.schema.isVoid(entry.slateNode)\n   */\n  isTabbable: (context: TabbableEventContext & {\n    entry: TabbableEntry;\n  }) => boolean;\n  /**\n   * Decide whether Tabbable handles a Tab. A Tab pressed on a stop Tabbable\n   * admits, which is an inserted entry or an in-editor tabbable that\n   * `isTabbable` accepts, skips `query` and always follows the tab order.\n   *\n   * @default () => true\n   */\n  query: (context: TabbableEventContext) => boolean;\n};",
           "source": null,
           "typeParameters": []
         },

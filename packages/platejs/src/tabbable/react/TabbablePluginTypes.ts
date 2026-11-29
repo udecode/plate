@@ -2,6 +2,7 @@ import type { FocusableElement } from 'tabbable';
 
 import type { Editor, Node, Path } from '../../core';
 
+/** A tabbable DOM node paired with its corresponding editor node and path. */
 export type TabbableEntry = {
   domNode: FocusableElement;
   path: Path;
@@ -14,6 +15,7 @@ export type TabbableEventContext = Readonly<{
   event: KeyboardEvent;
 }>;
 
+/** Runtime state and callbacks that configure tabbable navigation order. */
 export type TabbablePluginState = {
   /**
    * When true, the plugin will add its event listener to the document instead

@@ -64,7 +64,6 @@ export const plateAdditionalEntries = [
   'src/sync/server/index.ts',
   'src/sync/cloudflare/index.ts',
   'src/sync/react/index.tsx',
-  'src/tabbable/index.ts',
   'src/tabbable/react/index.ts',
   'src/testing/index.ts',
 ] as const;

@@ -155,8 +155,6 @@ export const AST_REWRITTEN_SYMBOLS: Readonly<
 export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
   'plitejs/authored#AuthoredPlugin':
     'AuthoredPlugin in platejs/authored is a runtime plugin value; use typeof AuthoredPlugin for its type.',
-  'plitejs/dom#CAN_USE_DOM':
-    'Check typeof window !== "undefined" directly instead of importing CAN_USE_DOM from plitejs/dom.',
   'plitejs/dom#DOMCoverageBoundary':
     'DOMCoverage types are Plite-only; use EditableDOMCoverageBoundaryProps from platejs/react.',
   'plitejs/dom#DOMCoverageBoundaryAnchor':
@@ -207,32 +205,18 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'Use isHotkey from platejs/dom or plugin shortcuts instead of Hotkeys.',
   'plitejs/dom#cleanDOMClipboardContents':
     'cleanDOMClipboardContents is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#closestShadowAware':
-    'closestShadowAware is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#containsShadowAware':
     'containsShadowAware is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#getActiveElement':
-    'getActiveElement is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#getDefaultView':
     'getDefaultView is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#getSelection':
     'getSelection is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#hasShadowRoot':
-    'hasShadowRoot is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#isAfter':
-    'isAfter is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#isBefore':
-    'isBefore is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#isDOMElement':
     'isDOMElement is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#isDOMNode':
     'isDOMNode is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#isDOMSelection':
-    'isDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#isDOMText':
     'isDOMText is a Plite DOM helper not re-exported by platejs/dom.',
-  'plitejs/dom#normalizeDOMPoint':
-    'normalizeDOMPoint is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/pagination/react#PaginationSurface':
     'Install PaginationPlugin from platejs/pagination/react (or customize via PaginationContent in slots.wrapContent) on standard <EditorContent /> instead of wrapping with Plite PaginationSurface.',
   'plitejs/pagination/react#PaginationSurfaceProps':
@@ -357,6 +341,8 @@ export const REMOVED_PLITE_REACT_DIAGNOSTICS: Readonly<Record<string, string>> =
  * Removed `plitejs/dom` internal helper exports that no longer exist on public `plitejs/dom` or `platejs/dom`.
  */
 export const REMOVED_PLITE_DOM_DIAGNOSTICS: Readonly<Record<string, string>> = {
+  CAN_USE_DOM:
+    'CAN_USE_DOM was removed from public plitejs/dom; check typeof window !== "undefined" directly.',
   StringDiff:
     'StringDiff was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
   TRIPLE_CLICK:
@@ -365,12 +351,24 @@ export const REMOVED_PLITE_DOM_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'TextDiff was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
   applyStringDiff:
     'applyStringDiff was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  closestShadowAware:
+    'closestShadowAware was removed from public plitejs/dom; use standard DOM traversal APIs.',
   createCompiledHotkeyMatcher:
     'createCompiledHotkeyMatcher was removed from public plitejs/dom; use isHotkey from platejs/dom or plugin shortcuts.',
+  getActiveElement:
+    'getActiveElement was removed from public plitejs/dom; read document.activeElement or shadowRoot.activeElement directly.',
   getElements:
     'getElements was removed from public plitejs/dom; query DOM elements directly.',
   getNodeDataAttributeKeys:
     'getNodeDataAttributeKeys was removed from public plitejs/dom; read Plite DOM attributes directly if needed.',
+  hasShadowRoot:
+    'hasShadowRoot was removed from public plitejs/dom; inspect getRootNode() instanceof ShadowRoot directly.',
+  isAfter:
+    'isAfter was removed from public plitejs/dom; use compareDocumentPosition directly.',
+  isBefore:
+    'isBefore was removed from public plitejs/dom; use compareDocumentPosition directly.',
+  isDOMSelection:
+    'isDOMSelection was removed from public plitejs/dom; check Selection instances directly.',
   isEditor:
     'Do not replace plitejs/dom isEditor with core isEditor from platejs: plitejs/dom isEditor was a removed DOM node marker check, not an editor instance check.',
   isElement:
@@ -391,6 +389,8 @@ export const REMOVED_PLITE_DOM_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'keyToDataAttribute was removed from public plitejs/dom; format data-* attributes directly.',
   mergeStringDiffs:
     'mergeStringDiffs was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
+  normalizeDOMPoint:
+    'normalizeDOMPoint was removed from public plitejs/dom; normalize DOM text offsets directly.',
   normalizePoint:
     'normalizePoint was removed from public plitejs/dom; Android text-diff helpers are internal to EditorContent.',
   normalizeRange:

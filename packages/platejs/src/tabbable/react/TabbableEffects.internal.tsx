@@ -9,8 +9,8 @@ import {
   type Point,
 } from '../../core';
 import { useEditorReadOnly, useEditor, usePluginStore } from '../../react/core';
-import type { TabbableEntry } from '../lib/TabbablePluginTypes';
 import { TabbablePlugin } from './TabbablePlugin';
+import type { TabbableEntry } from './TabbablePluginTypes';
 
 function caretPointOutsideVoids(
   state: EditorStateView,

@@ -1,5 +1,4 @@
 import type { Root } from 'mdast';
-import { visit } from 'unist-util-visit';
 
 import { type Element, TextApi } from '../../../core';
 import { getDocumentListOrdinal } from '../../../features/list/lib/listIndex.internal';
@@ -7,6 +6,7 @@ import { failInvariant } from '../../../internal/failInvariant';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
 import { encodeMarkdownParagraph } from '../internal/markdownIntrinsics';
 import { setMarkdownStructureKeys } from '../internal/markdownMappings';
+import { walkMdast } from '../internal/walkMdast';
 import type { MdList, MdListItem, MdRootContent } from '../mdast';
 import type { SerializeMdContext } from '../types';
 import { encodeMdastNode } from './convertNodesSerialize';
@@ -116,7 +116,7 @@ export const finishMarkdownLists = (
 
   if (!audit) return;
 
-  visit(tree, 'list', (list) => {
+  walkMdast<MdList>(tree, 'list', (list) => {
     const node = audit.firstItems.get(list);
 
     if (

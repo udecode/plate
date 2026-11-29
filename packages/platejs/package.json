@@ -343,11 +343,6 @@
       "import": "./dist/sync/react/index.js",
       "default": "./dist/sync/react/index.js"
     },
-    "./tabbable": {
-      "types": "./dist/tabbable/index.d.ts",
-      "import": "./dist/tabbable/index.js",
-      "default": "./dist/tabbable/index.js"
-    },
     "./tabbable/react": {
       "types": "./dist/tabbable/react/index.d.ts",
       "import": "./dist/tabbable/react/index.js",
@@ -461,7 +456,6 @@
     "lint:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-cloudflare",
     "lint:partition:sync-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-react",
     "lint:partition:sync-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-server",
-    "lint:partition:tabbable": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs tabbable",
     "lint:partition:tabbable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs tabbable-react",
     "lint:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs table",
     "lint:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs table-react",
@@ -557,8 +551,7 @@
     "perfect-freehand": "1.2.0",
     "plitejs": "workspace:*",
     "rbush": "4.0.1",
-    "saxes": "6.0.0",
-    "unist-util-visit": "5.0.0"
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@codemirror/language": "6.12.4",
@@ -591,6 +584,7 @@
     "remark-stringify": "^11.0.0",
     "tabbable": "^6.2.0",
     "unified": "^11.0.5",
+    "unist-util-visit": "5.0.0",
     "use-sync-external-store": "1.6.0"
   },
   "peerDependencies": {

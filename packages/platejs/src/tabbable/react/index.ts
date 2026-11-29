@@ -3,3 +3,4 @@
  */
 
 export * from './TabbablePlugin';
+export * from './TabbablePluginTypes';

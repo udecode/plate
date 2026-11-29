@@ -9,7 +9,8 @@ import type {
   Root,
 } from 'mdast';
 import type { Plugin as UnifiedPlugin } from 'unified';
-import { visit } from 'unist-util-visit';
+
+import { walkMdast } from './walkMdast';
 
 const rootsWithDefinitions = new WeakSet<Root>();
 
@@ -27,9 +28,9 @@ export const remarkResolveMarkdownReferences: UnifiedPlugin<[], Root> =
     const definitions = new Map<string, Definition>();
     let hasFootnoteDefinition = false;
 
-    visit(
+    walkMdast(
       tree,
-      (node) =>
+      (node): node is Definition | FootnoteDefinition =>
         node.type === 'definition' || node.type === 'footnoteDefinition',
       (node) => {
         if (node.type === 'definition') {
@@ -46,11 +47,9 @@ export const remarkResolveMarkdownReferences: UnifiedPlugin<[], Root> =
     }
     if (definitions.size === 0) return;
 
-    // The node test keeps `visit` from looking up every node's sibling index,
-    // which is quadratic in a long container.
-    visit(
+    walkMdast(
       tree,
-      (node) =>
+      (node): node is Definition | ImageReference | LinkReference =>
         node.type === 'definition' ||
         node.type === 'linkReference' ||
         node.type === 'imageReference',
@@ -61,7 +60,7 @@ export const remarkResolveMarkdownReferences: UnifiedPlugin<[], Root> =
 
           return index;
         }
-        const reference = node as ImageReference | LinkReference;
+        const reference = node;
         const definition = definitions.get(reference.identifier);
 
         if (!definition) return undefined;
@@ -103,14 +102,12 @@ export const allocateMarkdownFootnoteLabels = (
 ) => {
   const nodes: Array<FootnoteDefinition | FootnoteReference> = [];
 
-  // The node test keeps `visit` from looking up every node's sibling index,
-  // which is quadratic in a long container.
-  visit(
+  walkMdast(
     tree,
-    (node) =>
+    (node): node is FootnoteDefinition | FootnoteReference =>
       node.type === 'footnoteDefinition' || node.type === 'footnoteReference',
     (node) => {
-      nodes.push(node as FootnoteDefinition | FootnoteReference);
+      nodes.push(node);
     }
   );
   if (nodes.length === 0) return;

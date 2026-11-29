@@ -82,7 +82,6 @@
       "platejs/sync/cloudflare": ["../platejs/src/sync/cloudflare/index.ts"],
       "platejs/sync/react": ["../platejs/src/sync/react/index.tsx"],
       "platejs/sync/server": ["../platejs/src/sync/server/index.ts"],
-      "platejs/tabbable": ["../platejs/src/tabbable/index.ts"],
       "platejs/tabbable/react": ["../platejs/src/tabbable/react/index.ts"],
       "platejs/table": ["../platejs/src/features/table/index.ts"],
       "platejs/table/react": ["../platejs/src/react/features/table/index.ts"],

@@ -468,13 +468,8 @@ export const entrypointDags = {
       testing: headless(directory('testing', [], ['plitejs/testing'])),
       ...rootFeatureEntrypoints,
       ...publicFeatureEntrypoints,
-      tabbable: headless(
-        directory('tabbable', ['core'], [], {
-          peerDependencies: ['tabbable'],
-        })
-      ),
       'tabbable/react': client(
-        directory('tabbable/react', ['core', 'react-core', 'tabbable'], [], {
+        directory('tabbable/react', ['core', 'react-core'], [], {
           peerDependencies: ['react', 'tabbable'],
         })
       ),
@@ -524,7 +519,6 @@ export const entrypointDags = {
         'sync/cloudflare',
         'sync/react',
         'sync/server',
-        'tabbable',
         'tabbable/react',
         'testing',
       ]),

@@ -117,21 +117,90 @@ const where = (symbol) => {
   return `${path.relative(repoRoot, sourceFile.fileName)}:${line + 1}`;
 };
 
+const unwrapSymbol = (checker, initial) => {
+  const aliasChain = [];
+  let symbol = initial;
+
+  while (symbol && symbol.flags & ts.SymbolFlags.Alias) {
+    aliasChain.push(symbol);
+    symbol =
+      checker.getImmediateAliasedSymbol(symbol) ??
+      checker.getAliasedSymbol(symbol);
+  }
+
+  return { aliasChain, symbol };
+};
+
+const unwrapExpression = (node) => {
+  let current = node;
+
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current))
+  ) {
+    current = current.expression;
+  }
+
+  return current;
+};
+
+const collectIndirectReferences = (checker, symbol) => {
+  const references = [];
+
+  for (const declaration of symbol.declarations ?? []) {
+    if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+      const expr = unwrapExpression(declaration.initializer);
+
+      if (ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr)) {
+        const target = checker.getSymbolAtLocation(expr);
+
+        if (target) {
+          references.push({ kind: 'value alias', target });
+        }
+      }
+    } else if (ts.isTypeAliasDeclaration(declaration)) {
+      let typeNode = declaration.type;
+
+      while (ts.isParenthesizedTypeNode(typeNode)) {
+        typeNode = typeNode.type;
+      }
+
+      if (ts.isTypeReferenceNode(typeNode)) {
+        const target = checker.getSymbolAtLocation(typeNode.typeName);
+
+        if (target) {
+          references.push({ kind: 'type alias', target });
+        }
+      }
+    } else if (
+      ts.isInterfaceDeclaration(declaration) &&
+      declaration.members.length === 0
+    ) {
+      for (const clause of declaration.heritageClauses ?? []) {
+        for (const heritage of clause.types) {
+          const target = checker.getSymbolAtLocation(heritage.expression);
+
+          if (target) {
+            references.push({ kind: 'empty forwarding interface', target });
+          }
+        }
+      }
+    }
+  }
+
+  return references;
+};
+
 const resolveExports = (checker, moduleSymbol, prefix = '', seen = new Set()) =>
   checker.getExportsOfModule(moduleSymbol).flatMap((exported) => {
-    const aliasChain = [];
-    let symbol = exported;
-
-    while (symbol.flags & ts.SymbolFlags.Alias) {
-      aliasChain.push(symbol);
-      symbol =
-        checker.getImmediateAliasedSymbol(symbol) ??
-        checker.getAliasedSymbol(symbol);
-    }
+    const { aliasChain, symbol } = unwrapSymbol(checker, exported);
 
     const name = `${prefix}${exported.name}`;
 
-    if (!symbol.declarations?.length) {
+    if (!symbol?.declarations?.length) {
       problems.push(`${name}: export resolves to no declaration`);
       return [];
     }
@@ -211,6 +280,28 @@ for (const { source, specifier } of entrypoints) {
       problems.push(
         `${specifier} exports ${name}, tagged @internal at ${where(symbol)}`
       );
+    } else {
+      for (const { kind, target } of collectIndirectReferences(
+        checker,
+        symbol
+      )) {
+        const resolved = unwrapSymbol(checker, target);
+        const targetSymbol = resolved.symbol;
+
+        if (!targetSymbol?.declarations?.length) continue;
+
+        const targetKey = bindingKey(targetSymbol);
+
+        if (bridgeKeys.has(targetKey)) {
+          problems.push(
+            `${specifier} exports ${name} via ${kind}, referencing ${BRIDGE}'s ${bridgeKeys.get(targetKey)} (${where(symbol)})`
+          );
+        } else if (isTagged(targetSymbol, resolved.aliasChain)) {
+          problems.push(
+            `${specifier} exports ${name} via ${kind}, referencing @internal ${targetSymbol.name} (${where(symbol)})`
+          );
+        }
+      }
     }
   }
 }

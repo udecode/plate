@@ -189,21 +189,6 @@ export const normalizeDOMPoint = (domPoint: DOMPoint): DOMPoint => {
 };
 
 /**
- * Determines whether the active element is nested within a shadowRoot
- */
-
-export const hasShadowRoot = (node: Node | null) => {
-  let parent = node?.parentNode;
-  while (parent) {
-    if (Object.prototype.toString.call(parent) === '[object ShadowRoot]') {
-      return true;
-    }
-    parent = parent.parentNode;
-  }
-  return false;
-};
-
-/**
  * Get the nearest editable child and index at `index` in a `parent`, preferring
  * `direction`.
  */
