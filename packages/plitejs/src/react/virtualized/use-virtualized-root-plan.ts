@@ -1,6 +1,7 @@
 import {
   defaultRangeExtractor,
   useVirtualizer,
+  useWindowVirtualizer,
   type Range as VirtualRange,
 } from '@tanstack/react-virtual';
 import React from 'react';
@@ -8,7 +9,7 @@ import { flushSync } from 'react-dom';
 
 import type { NodeKey, Path } from '../..';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import { parseCSSPixels } from '../scroll-root';
+import { canUseWindowAsScrollRoot, parseCSSPixels } from '../scroll-root';
 import {
   createEditableViewportPlan,
   createInitialViewportIndexes,
@@ -60,9 +61,20 @@ const isVerticalScrollbarPointer = (
 
 const readScrollMargin = (
   scrollElement: HTMLElement | null,
-  rootElement: HTMLElement | null
+  rootElement: HTMLElement | null,
+  useWindowScroll: boolean
 ) => {
-  if (!scrollElement || !rootElement || scrollElement === rootElement) {
+  if (!rootElement) return 0;
+
+  if (useWindowScroll) {
+    const view = rootElement.ownerDocument.defaultView;
+    const margin =
+      rootElement.getBoundingClientRect().top + (view?.scrollY ?? 0);
+
+    return Number.isFinite(margin) && margin > 0 ? margin : 0;
+  }
+
+  if (!scrollElement || scrollElement === rootElement) {
     return 0;
   }
 
@@ -74,6 +86,48 @@ const readScrollMargin = (
     scrollElement.scrollTop;
 
   return Number.isFinite(margin) && margin > 0 ? margin : 0;
+};
+
+const MAX_SCROLL_MARGIN_OBSERVED_ANCESTORS = 8;
+
+const observeScrollMarginElements = (
+  observer: ResizeObserver,
+  rootElement: HTMLElement,
+  scrollElement: HTMLElement | null,
+  useWindowScroll: boolean
+) => {
+  const stopElement = useWindowScroll
+    ? rootElement.ownerDocument.body
+    : scrollElement;
+
+  observer.observe(rootElement);
+  if (scrollElement && scrollElement !== rootElement) {
+    observer.observe(scrollElement);
+  }
+
+  let current: HTMLElement | null = rootElement;
+  let observed = 0;
+
+  while (
+    current &&
+    current !== stopElement &&
+    observed < MAX_SCROLL_MARGIN_OBSERVED_ANCESTORS
+  ) {
+    const previous = current.previousElementSibling;
+
+    if (previous) {
+      observer.observe(previous);
+      observed += 1;
+    }
+
+    const parent: HTMLElement | null = current.parentElement;
+
+    if (parent && parent !== stopElement) {
+      observer.observe(parent);
+      observed += 1;
+    }
+    current = parent;
+  }
 };
 
 const createRetainedRangeExtractor =
@@ -97,6 +151,7 @@ const createRetainedRangeExtractor =
   };
 
 export const useVirtualizedRootPlan = ({
+  composingTopLevelIndex = null,
   options,
   promotedTopLevelIndexes,
   retainedPaths,
@@ -105,6 +160,7 @@ export const useVirtualizedRootPlan = ({
   selectionPaths,
   topLevelNodeKeys,
 }: {
+  composingTopLevelIndex?: number | null;
   options: VirtualizedEditableOptions;
   promotedTopLevelIndexes: readonly number[];
   retainedPaths?: readonly Path[];
@@ -115,6 +171,10 @@ export const useVirtualizedRootPlan = ({
 }): EditableViewportPlan => {
   const { estimatedBlockSize, overscan } = options;
   const count = topLevelNodeKeys.length;
+  const useElementScroll = scrollElement != null;
+  const useWindowScroll =
+    !useElementScroll && canUseWindowAsScrollRoot(rootElement);
+  const hasActiveScroll = useElementScroll || useWindowScroll;
   const selectedEndpointIndexes = React.useMemo(
     () =>
       selectionPaths
@@ -134,21 +194,34 @@ export const useVirtualizedRootPlan = ({
       ...selectedEndpointIndexes,
       ...retainedPathIndexes,
       ...promotedTopLevelIndexes,
+      ...(composingTopLevelIndex === null ? [] : [composingTopLevelIndex]),
     ],
-    [promotedTopLevelIndexes, retainedPathIndexes, selectedEndpointIndexes]
+    [
+      composingTopLevelIndex,
+      promotedTopLevelIndexes,
+      retainedPathIndexes,
+      selectedEndpointIndexes,
+    ]
   );
   const [nativeScrollbarDrag, setNativeScrollbarDrag] = React.useState(false);
   const [scrollMargin, setScrollMargin] = React.useState(0);
 
   useIsomorphicLayoutEffect(() => {
     const updateMargin = () => {
-      const next = readScrollMargin(scrollElement, rootElement);
+      const next = readScrollMargin(
+        scrollElement,
+        rootElement,
+        useWindowScroll
+      );
       setScrollMargin((prev) => (prev === next ? prev : next));
     };
 
     updateMargin();
 
-    if (!scrollElement || !rootElement || scrollElement === rootElement) {
+    if (
+      !rootElement ||
+      (!useWindowScroll && (!scrollElement || scrollElement === rootElement))
+    ) {
       return undefined;
     }
 
@@ -160,13 +233,13 @@ export const useVirtualizedRootPlan = ({
       ? new ResizeObserverConstructor(updateMargin)
       : null;
 
-    observer?.observe(scrollElement);
-    observer?.observe(rootElement);
-    if (
-      rootElement.parentElement &&
-      rootElement.parentElement !== scrollElement
-    ) {
-      observer?.observe(rootElement.parentElement);
+    if (observer) {
+      observeScrollMarginElements(
+        observer,
+        rootElement,
+        scrollElement,
+        useWindowScroll
+      );
     }
     view?.addEventListener('resize', updateMargin);
 
@@ -174,7 +247,7 @@ export const useVirtualizedRootPlan = ({
       observer?.disconnect();
       view?.removeEventListener('resize', updateMargin);
     };
-  }, [rootElement, scrollElement]);
+  }, [rootElement, scrollElement, useWindowScroll]);
 
   React.useEffect(() => {
     if (!scrollElement) return undefined;
@@ -207,23 +280,73 @@ export const useVirtualizedRootPlan = ({
     () => estimatedBlockSize,
     [estimatedBlockSize]
   );
+  const measureRowElement = React.useCallback(
+    (
+      element: HTMLElement,
+      entry: ResizeObserverEntry | undefined,
+      instance: {
+        indexFromElement: (node: HTMLElement) => number;
+        itemSizeCache: Map<unknown, number>;
+        options: { getItemKey: (index: number) => unknown };
+      }
+    ) => {
+      const observed = entry?.borderBoxSize?.[0]?.blockSize;
+      const measured =
+        typeof observed === 'number' && observed > 0
+          ? Math.round(observed)
+          : element.offsetHeight;
+
+      if (measured > 0) return measured;
+
+      const index = instance.indexFromElement(element);
+      const key = instance.options.getItemKey(index);
+
+      return instance.itemSizeCache.get(key) ?? estimatedBlockSize;
+    },
+    [estimatedBlockSize]
+  );
+  const getItemKey = (index: number) => topLevelNodeKeys[index] ?? index;
+  const view = rootElement?.ownerDocument.defaultView;
   // oxlint-disable-next-line react/incompatible-library -- TanStack Virtual owns imperative measurement state; React Compiler must not memoize this hook.
-  const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
+  const elementVirtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count,
-    enabled: scrollElement != null,
+    enabled: useElementScroll,
     estimateSize,
-    getItemKey: (index) => topLevelNodeKeys[index] ?? index,
+    getItemKey,
     getScrollElement: () => scrollElement,
     initialRect: {
       height: getElementViewportHeight(scrollElement, estimatedBlockSize * 8),
       width: scrollElement?.clientWidth || rootElement?.clientWidth || 1024,
     },
+    measureElement: measureRowElement,
     overscan: effectiveOverscan,
     rangeExtractor,
     scrollMargin,
   });
-  const virtualItems = scrollElement
-    ? virtualizer.getVirtualItems().map((item) => ({
+  const windowVirtualizer = useWindowVirtualizer<HTMLElement>({
+    count,
+    enabled: useWindowScroll,
+    estimateSize,
+    getItemKey,
+    getScrollElement: () => view ?? null,
+    initialOffset: () => view?.scrollY ?? 0,
+    initialRect: {
+      height:
+        view?.innerHeight ||
+        rootElement?.ownerDocument.documentElement.clientHeight ||
+        estimatedBlockSize * 8,
+      width: view?.innerWidth || rootElement?.clientWidth || 1024,
+    },
+    measureElement: measureRowElement,
+    overscan: effectiveOverscan,
+    rangeExtractor,
+    scrollMargin,
+  });
+  const activeVirtualizer = useWindowScroll
+    ? windowVirtualizer
+    : elementVirtualizer;
+  const virtualItems = hasActiveScroll
+    ? activeVirtualizer.getVirtualItems().map((item) => ({
         index: item.index,
         size: item.size,
         start: Math.max(0, item.start - scrollMargin),
@@ -235,16 +358,16 @@ export const useVirtualizedRootPlan = ({
       }));
   const measureElement = React.useCallback(
     (element: HTMLElement | null) => {
-      virtualizer.measureElement(element);
+      activeVirtualizer.measureElement(element);
       if (!element) return;
 
       const index = Number(element.dataset.index);
 
       if (Number.isInteger(index) && element.offsetHeight > 0) {
-        virtualizer.resizeItem(index, element.offsetHeight);
+        activeVirtualizer.resizeItem(index, element.offsetHeight);
       }
     },
-    [virtualizer]
+    [activeVirtualizer]
   );
   const itemsByIndex = new Map(
     virtualItems.map((item) => [item.index, item] as const)
@@ -273,9 +396,9 @@ export const useVirtualizedRootPlan = ({
     const index = path[0];
 
     if (typeof index !== 'number' || index < 0 || index >= count) return false;
-    if (!scrollElement) return false;
+    if (!hasActiveScroll) return false;
 
-    virtualizer.scrollToIndex(index, { align });
+    activeVirtualizer.scrollToIndex(index, { align });
     return true;
   };
 
@@ -288,8 +411,8 @@ export const useVirtualizedRootPlan = ({
     startAtIndex: (index) =>
       itemsByIndex.get(index)?.start ?? index * estimatedBlockSize,
     topLevelNodeKeys,
-    totalSize: scrollElement
-      ? virtualizer.getTotalSize()
+    totalSize: hasActiveScroll
+      ? activeVirtualizer.getTotalSize()
       : count * estimatedBlockSize,
   });
 };

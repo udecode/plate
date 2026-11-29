@@ -781,9 +781,13 @@ function EditableContentRootWindow({
   nodeSelectionFocus?: NodeSelectionFocus;
   viewport: EditableContentRootViewport;
 }) {
+  const [composingNodeKey, setComposingNodeKey] =
+    React.useState<NodeKey | null>(null);
   const topLevelNodeKeys = useRootNodeKeys();
   const selectionPaths = useSelectionPaths(true);
   const descendantCaretOwnerPaths = useDescendantCaretOwnerPaths(true);
+  const composingIndex =
+    composingNodeKey === null ? -1 : topLevelNodeKeys.indexOf(composingNodeKey);
   const viewportPlan = React.useMemo(
     () => ({
       ...createEditableViewportPlan({
@@ -794,6 +798,7 @@ function EditableContentRootWindow({
           ),
           ...(selectionPaths?.flatMap((path) => path.slice(0, 1)) ?? []),
           ...descendantCaretOwnerPaths.flatMap((path) => path.slice(0, 1)),
+          ...(composingIndex >= 0 ? [composingIndex] : []),
         ],
         scrollToPath: reveal,
         sizeAtIndex: () => 0,
@@ -805,6 +810,7 @@ function EditableContentRootWindow({
       shownTopLevelNodeKeys: mountedKeys,
     }),
     [
+      composingIndex,
       descendantCaretOwnerPaths,
       mountedKeys,
       reveal,
@@ -813,7 +819,13 @@ function EditableContentRootWindow({
     ]
   );
 
-  return <EditableInner {...props} viewportPlan={viewportPlan} />;
+  return (
+    <EditableInner
+      {...props}
+      onComposingTopLevelKeyChange={setComposingNodeKey}
+      viewportPlan={viewportPlan}
+    />
+  );
 }
 
 export type RenderElementProps<TElement extends ElementNode = ElementNode> =
@@ -1443,12 +1455,13 @@ const EditableCoverageMaterializer = ({
   return null;
 };
 
-const EditableInner = <TElement extends ElementNode>({
+export const EditableInner = <TElement extends ElementNode = ElementNode>({
   autoFocus,
   className,
   disableDefaultStyles = false,
   id,
   ignoreBlankEditableRootClicks = false,
+  onComposingTopLevelKeyChange,
   onHistoryReplay,
   onDropResult,
   onPasteResult,
@@ -1469,6 +1482,7 @@ const EditableInner = <TElement extends ElementNode>({
   ...callerProps
 }: EditorContentProps<TElement> & {
   nodeSelectionFocus?: NodeSelectionFocus;
+  onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
   viewportPlan?: EditableViewportPlan | null;
 }) => {
   const editor = useEditorContext();
@@ -1503,12 +1517,80 @@ const EditableInner = <TElement extends ElementNode>({
   const {
     onBeforeInput,
     onBlurCapture,
+    onCompositionStartCapture,
     onDOMBeforeInput,
     onFocusCapture,
     onKeyDown,
     onPaste,
     ...attributes
   } = bindViewHandlers(callerProps);
+  const composingTopLevelKeyRef = React.useRef<NodeKey | null>(null);
+  const wasComposingRef = React.useRef(false);
+  const resolveComposingTopLevelKey = React.useCallback(
+    (target: EventTarget | null): NodeKey | null => {
+      if (target && isDOMNode(target)) {
+        const domNode = editor.api.dom.resolveNode(target);
+
+        if (domNode) {
+          return editor.read((state) => {
+            const topIndex = state.nodes.path(domNode)?.[0];
+
+            return typeof topIndex === 'number' ? state.key([topIndex]) : null;
+          });
+        }
+      }
+
+      return editor.read((state) => {
+        const selection = state.selection();
+        const topIndex = selection?.anchor.path[0] ?? selection?.focus.path[0];
+
+        return typeof topIndex === 'number' ? state.key([topIndex]) : null;
+      });
+    },
+    [editor]
+  );
+  const handleCompositionStartCapture = React.useCallback<
+    React.CompositionEventHandler<HTMLDivElement>
+  >(
+    (event) => {
+      if (!effectiveReadOnly && onComposingTopLevelKeyChange) {
+        const nextKey = resolveComposingTopLevelKey(event.target);
+
+        composingTopLevelKeyRef.current = nextKey;
+        onComposingTopLevelKeyChange(nextKey);
+      }
+      onCompositionStartCapture?.(event);
+    },
+    [
+      effectiveReadOnly,
+      onComposingTopLevelKeyChange,
+      onCompositionStartCapture,
+      resolveComposingTopLevelKey,
+    ]
+  );
+  const handleComposingChange = React.useCallback(
+    (composing: boolean) => {
+      if (!onComposingTopLevelKeyChange) return;
+
+      if (composing) {
+        wasComposingRef.current = true;
+        if (composingTopLevelKeyRef.current === null) {
+          const nextKey = resolveComposingTopLevelKey(null);
+
+          composingTopLevelKeyRef.current = nextKey;
+          onComposingTopLevelKeyChange(nextKey);
+        }
+        return;
+      }
+
+      if (wasComposingRef.current || composingTopLevelKeyRef.current !== null) {
+        wasComposingRef.current = false;
+        composingTopLevelKeyRef.current = null;
+        onComposingTopLevelKeyChange(null);
+      }
+    },
+    [onComposingTopLevelKeyChange, resolveComposingTopLevelKey]
+  );
   const [placeholderHeight, setPlaceholderHeight] = React.useState<
     number | null
   >(null);
@@ -1535,7 +1617,7 @@ const EditableInner = <TElement extends ElementNode>({
       let requested = false;
 
       if (typeof targetIndex === 'number' && viewportPlan?.requestMount) {
-        viewportPlan.requestMount(targetIndex, path);
+        viewportPlan.requestMount(targetIndex);
         requested = true;
       }
 
@@ -1571,7 +1653,7 @@ const EditableInner = <TElement extends ElementNode>({
 
       if (typeof targetIndex !== 'number') return false;
 
-      viewportPlan.requestMount?.(targetIndex, path);
+      viewportPlan.requestMount?.(targetIndex);
       if (path) viewportPlan.scrollToPath(path, 'center');
 
       return true;
@@ -1621,7 +1703,7 @@ const EditableInner = <TElement extends ElementNode>({
     }
     if (lastViewportScrollPathKeyRef.current === targetPathKey) return;
 
-    viewportPlan.requestMount?.(targetPath[0] ?? 0, targetPath);
+    viewportPlan.requestMount?.(targetPath[0] ?? 0);
     if (viewportPlan.scrollToPath(targetPath, 'center')) {
       lastViewportScrollPathKeyRef.current = targetPathKey;
     }
@@ -1793,6 +1875,10 @@ const EditableInner = <TElement extends ElementNode>({
             nodeSelectionFocus={nodeSelectionFocus}
             onBeforeInput={onBeforeInput}
             onBlurCapture={handleBlurCapture}
+            onComposingChange={
+              onComposingTopLevelKeyChange ? handleComposingChange : undefined
+            }
+            onCompositionStartCapture={handleCompositionStartCapture}
             onDOMBeforeInput={onDOMBeforeInput}
             onFocusCapture={handleFocusCapture}
             onHistoryReplay={onHistoryReplay}
@@ -1827,14 +1913,6 @@ const EditableInner = <TElement extends ElementNode>({
   );
 };
 
-export const EditableViewportSurface = <
-  TElement extends ElementNode = ElementNode,
->({
-  viewportPlan,
-  ...props
-}: EditorContentProps<TElement> & {
-  viewportPlan: EditableViewportPlan | null;
-}) => <EditableInner {...props} viewportPlan={viewportPlan} />;
 const InactiveSelectionCaret = ({
   editableRef,
   store,

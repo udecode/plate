@@ -2,9 +2,9 @@
 
 import React from 'react';
 
-import type { Element, RootKey } from '..';
+import type { Element, NodeKey, RootKey } from '..';
 import {
-  EditableViewportSurface,
+  EditableInner,
   type EditorContentProps,
 } from './components/editable-text-blocks';
 import { SurfaceRoot } from './components/plite';
@@ -16,6 +16,7 @@ import {
 import { useEditorContext } from './hooks/use-editor-context';
 import { useEditorHostScrollElement } from './hooks/use-editor-dom-scope';
 import { useInheritedReadOnly } from './hooks/use-editor-read-only';
+import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
 import { findScrollableAncestor } from './scroll-root';
 import { useVirtualizedRootPlan } from './virtualized/use-virtualized-root-plan';
 
@@ -44,6 +45,57 @@ const assertOptions = ({
   }
 };
 
+const getServerPrintingSnapshot = () => false;
+
+const useIsPrinting = (rootElement: HTMLElement | null) => {
+  const beforePrintActiveRef = React.useRef(false);
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      const view = rootElement?.ownerDocument.defaultView;
+
+      if (!view) return () => {};
+
+      const mediaQuery =
+        typeof view.matchMedia === 'function' ? view.matchMedia('print') : null;
+      const enterPrint = () => {
+        beforePrintActiveRef.current = true;
+        onStoreChange();
+      };
+      const exitPrint = () => {
+        beforePrintActiveRef.current = false;
+        onStoreChange();
+      };
+
+      view.addEventListener('beforeprint', enterPrint);
+      view.addEventListener('afterprint', exitPrint);
+      mediaQuery?.addEventListener?.('change', onStoreChange);
+
+      return () => {
+        beforePrintActiveRef.current = false;
+        view.removeEventListener('beforeprint', enterPrint);
+        view.removeEventListener('afterprint', exitPrint);
+        mediaQuery?.removeEventListener?.('change', onStoreChange);
+      };
+    },
+    [rootElement]
+  );
+  const getSnapshot = React.useCallback(() => {
+    if (beforePrintActiveRef.current) return true;
+
+    const view = rootElement?.ownerDocument.defaultView;
+
+    return typeof view?.matchMedia === 'function'
+      ? view.matchMedia('print').matches
+      : false;
+  }, [rootElement]);
+
+  return React.useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getServerPrintingSnapshot
+  );
+};
+
 const VirtualizedEditorContentInner = <TElement extends Element>({
   estimatedBlockSize = 32,
   overscan = 2,
@@ -54,6 +106,11 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
   const [rootElement, setRootElement] = React.useState<HTMLDivElement | null>(
     null
   );
+  const [detectedScrollElement, setDetectedScrollElement] =
+    React.useState<HTMLElement | null>(null);
+  const [composingNodeKey, setComposingNodeKey] =
+    React.useState<NodeKey | null>(null);
+  const printing = useIsPrinting(rootElement);
   const [promotedTopLevelIndexes, setPromotedTopLevelIndexes] = React.useState<
     readonly number[]
   >([]);
@@ -62,15 +119,50 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
   const selectionPaths = useSelectionPaths(true);
   const descendantCaretOwnerPaths = useDescendantCaretOwnerPaths(true);
   const hostScrollElement = useEditorHostScrollElement(useEditorContext());
-  const scrollElement = React.useMemo(
-    () => hostScrollElement ?? findScrollableAncestor(rootElement),
-    [hostScrollElement, rootElement]
-  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (hostScrollElement || !rootElement) {
+      setDetectedScrollElement((prev) => (prev === null ? prev : null));
+      return undefined;
+    }
+
+    const refresh = () => {
+      const next = findScrollableAncestor(rootElement);
+      setDetectedScrollElement((prev) => (prev === next ? prev : next));
+    };
+
+    refresh();
+
+    const view = rootElement.ownerDocument.defaultView;
+    const ResizeObserverConstructor =
+      view?.ResizeObserver ??
+      (typeof ResizeObserver === 'undefined' ? null : ResizeObserver);
+    const observer = ResizeObserverConstructor
+      ? new ResizeObserverConstructor(refresh)
+      : null;
+
+    observer?.observe(rootElement);
+    if (rootElement.parentElement) {
+      observer?.observe(rootElement.parentElement);
+    }
+    view?.addEventListener('resize', refresh);
+
+    return () => {
+      observer?.disconnect();
+      view?.removeEventListener('resize', refresh);
+    };
+  }, [hostScrollElement, rootElement, topLevelNodeKeys.length]);
+
+  const scrollElement = hostScrollElement ?? detectedScrollElement;
+  const composingTopLevelIndex =
+    composingNodeKey === null ? -1 : topLevelNodeKeys.indexOf(composingNodeKey);
   const options = React.useMemo(
     () => ({ estimatedBlockSize, overscan }),
     [estimatedBlockSize, overscan]
   );
   const plan = useVirtualizedRootPlan({
+    composingTopLevelIndex:
+      composingTopLevelIndex >= 0 ? composingTopLevelIndex : null,
     options,
     promotedTopLevelIndexes,
     retainedPaths: descendantCaretOwnerPaths,
@@ -118,7 +210,12 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
   );
 
   return (
-    <EditableViewportSurface {...props} ref={ref} viewportPlan={viewportPlan} />
+    <EditableInner
+      {...props}
+      onComposingTopLevelKeyChange={setComposingNodeKey}
+      ref={ref}
+      viewportPlan={printing ? null : viewportPlan}
+    />
   );
 };
 

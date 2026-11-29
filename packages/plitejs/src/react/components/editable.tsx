@@ -348,6 +348,7 @@ export const EditableDOMRoot = (
     viewportRuntime?: EditableViewportRuntime | null;
     ignoreBlankEditableRootClicks?: boolean;
     nodeSelectionFocus?: NodeSelectionFocus;
+    onComposingChange?: (composing: boolean) => void;
     onDOMBeforeInput?: EditableDOMBeforeInputHandler;
     onHistoryReplay?: (event: EditableHistoryReplayEvent) => void;
     onKeyDown?: EditableKeyDownHandler;
@@ -373,6 +374,7 @@ export const EditableDOMRoot = (
     viewportRuntime = null,
     ignoreBlankEditableRootClicks = false,
     nodeSelectionFocus,
+    onComposingChange,
     onKeyDown: propsOnKeyDown,
     onDOMBeforeInput: propsOnDOMBeforeInput,
     onHistoryReplay,
@@ -430,6 +432,9 @@ export const EditableDOMRoot = (
     () => registerEnclosingEditableRuntime(runtime, enclosingRuntime),
     [enclosingRuntime, runtime]
   );
+  useIsomorphicLayoutEffect(() => {
+    onComposingChange?.(isComposing);
+  }, [isComposing, onComposingChange]);
   const activateCopyChain = useCallback(() => {
     markCopyChainUsed(editor, runtime.rootElement);
   }, [editor, runtime]);

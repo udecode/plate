@@ -28,7 +28,7 @@ export type EditableViewportPlan = {
   totalSize: number;
   items: readonly EditableViewportItem[];
   measureElement?: (element: HTMLElement | null) => void;
-  requestMount?: (index: number, path?: Path) => void;
+  requestMount?: (index: number) => void;
   revealMounted?: (path: Path, align: 'auto') => boolean | void;
   shownTopLevelNodeKeys?: ReadonlySet<NodeKey>;
 };

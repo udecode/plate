@@ -16,6 +16,7 @@ import type {
   Element as EditorElementNode,
 } from '..';
 import { useEditor } from '../react';
+import { findScrollableAncestor } from '../react/scroll-root';
 import type {
   PageLayoutPage,
   PageLayoutSnapshot,
@@ -600,25 +601,12 @@ const collectDirectBlocks = (editable: HTMLElement) => {
   return { blockByKey, elements, keys };
 };
 
-const findScrollContainer = (el: HTMLElement): HTMLElement | null => {
-  let parent = el.parentElement;
-
-  while (parent) {
-    if (!parent.hasAttribute('data-editor-pagination-shell')) {
-      const { overflowY } = getComputedStyle(parent);
-
-      if (
-        (overflowY === 'auto' || overflowY === 'scroll') &&
-        parent.scrollHeight > parent.clientHeight + 1
-      ) {
-        return parent;
-      }
-    }
-    parent = parent.parentElement;
-  }
-
-  return null;
-};
+const findPaginationScrollContainer = (el: HTMLElement): HTMLElement | null =>
+  findScrollableAncestor(el, {
+    requireOverflow: true,
+    skip: (candidate) => candidate.hasAttribute('data-editor-pagination-shell'),
+    startAtParent: true,
+  });
 
 type ScrollAnchor = Readonly<{
   el: HTMLElement;
@@ -1056,7 +1044,7 @@ export function PaginationSurface({
 
     if (!editable) return undefined;
 
-    const scroller = findScrollContainer(editable);
+    const scroller = findPaginationScrollContainer(editable);
     const wasEnabled = prevEnabledRef.current;
     const isToggling = wasEnabled !== enabled;
     const anchor = isToggling
@@ -1740,7 +1728,7 @@ export function PaginationSurface({
       // Paged -> Pageless toggle restores the user's exact viewport position.
       pendingToggleAnchorRef.current = readActiveBlockAnchor(
         editable,
-        findScrollContainer(editable)
+        findPaginationScrollContainer(editable)
       );
       disposed = true;
       if (passScheduled) cancelAnimationFrame(passScheduled);
