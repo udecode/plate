@@ -215,7 +215,7 @@ const createBoundAnchor = <TValue extends AnchorValue>(
       return value;
     },
     resolve(view?: Editor) {
-      if (!isDocumentView(editor)) {
+      if (!isDocumentView(editor) && (!view || !isDocumentView(view))) {
         assertNoDocumentViewRead(getEditorRuntimeOwner(editor));
       }
       if (released) return null;
@@ -1761,7 +1761,9 @@ export function createAnchor<TValue extends AnchorValue>(
       return resolved;
     },
     resolve(view?: Editor) {
-      if (!documentView) assertNoDocumentViewRead(runtimeEditor);
+      if (!documentView && (!view || !isDocumentView(view))) {
+        assertNoDocumentViewRead(runtimeEditor);
+      }
       if (released) return null;
       assertAnchorView(viewEditor, root, view);
       if (documentView) {
@@ -1770,7 +1772,9 @@ export function createAnchor<TValue extends AnchorValue>(
 
       const innerValue3 =
         (getAnchorStateValue(runtimeEditor) as JsonEditorValue | undefined) ??
-        readValue(runtimeEditor);
+        withEditorDocumentProjection(runtimeEditor, undefined, () =>
+          readValue(runtimeEditor)
+        );
 
       if (innerValue3 !== sourceValue) {
         if (!subscription.isShadowed()) {
