@@ -36,6 +36,7 @@ import {
 } from '../../core/survival';
 import { type Path, PathApi } from '../../interfaces/path';
 import { getDefined } from '../../internal/get-defined';
+import { readNamedRootChildren } from '../../internal/root-location';
 import { createDependencies, type Dependencies } from '../facts/dependencies';
 import { isEditingChange } from '../facts/editing';
 import {
@@ -4507,7 +4508,9 @@ const resolveValueIn = (
   const all = [main, ...roots.map(([, resolution]) => resolution)];
   const changedRoots = new Map<string, undefined>(
     roots.flatMap(([root, resolution]) =>
-      resolution.children === value.roots?.[root] ? [] : [[root, undefined]]
+      resolution.children === readNamedRootChildren(value.roots, root)
+        ? []
+        : [[root, undefined]]
     )
   );
 

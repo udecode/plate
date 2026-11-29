@@ -328,7 +328,9 @@ export const NO_ROOT_OWNERS: readonly OwnerPlace[] = Object.freeze([]);
 
 const rootNameAt = (childRoots: unknown, slot: string): NamedRootKey | null => {
   if (typeof childRoots !== 'object' || childRoots === null) return null;
-  const root = (childRoots as Readonly<Record<string, unknown>>)[slot];
+  const root = Object.hasOwn(childRoots, slot)
+    ? (childRoots as Readonly<Record<string, unknown>>)[slot]
+    : undefined;
 
   return typeof root === 'string' && root.length > 0 ? root : null;
 };

@@ -1,6 +1,7 @@
 import type { NamedRootKey, RootKey } from '../interfaces';
 import { failInvariant } from '../internal/fail-invariant';
 import { lawCheckEnabled } from '../internal/law-check';
+import { readNamedRootChildren } from '../internal/root-location';
 import {
   type DocumentChange,
   getInternalDocumentChangeEntries,
@@ -621,7 +622,7 @@ export const rootsDeletedByName = (
       ...after.roots,
       ...Object.fromEntries(
         [...deleted].flatMap((root) => {
-          const children = before.roots?.[root];
+          const children = readNamedRootChildren(before.roots, root);
 
           return children ? [[root, children] as const] : [];
         })

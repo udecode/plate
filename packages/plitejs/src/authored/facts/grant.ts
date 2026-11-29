@@ -24,6 +24,7 @@ import {
 } from '../../core/record-store';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { gridHoldersOf } from '../../core/survival';
+import { readDocumentRootChildren } from '../../internal/root-location';
 import {
   type DecisionRequest,
   type DecisionSite,
@@ -1288,9 +1289,8 @@ const completionFillsOf = (
 
     const siteChildren =
       parentNode?.children ??
-      (write.carrier.root === 'main'
-        ? step.after.children
-        : (step.after.roots?.[write.carrier.root] ?? []));
+      readDocumentRootChildren(step.after, write.carrier.root) ??
+      [];
     const resting = restingIncarnationsAt(siteChildren, parentNode, judge);
 
     if (!foreignInserts.every((claim) => resting.has(incarnationOf(claim)))) {
@@ -1416,9 +1416,7 @@ const shiftedCutEndsOf = (step: AuthoredStep, judge: Judge): ShiftedCutEnds => {
     const parentPath = blockPath.slice(0, -1);
     const siblings =
       parentPath.length === 0
-        ? write.carrier.root === 'main'
-          ? step.after.children
-          : (step.after.roots?.[write.carrier.root] ?? [])
+        ? (readDocumentRootChildren(step.after, write.carrier.root) ?? [])
         : (afterIndex.node(parentPath).children ?? []);
     const nextBlock = siblings[(blockPath.at(-1) ?? -1) + 1];
 
@@ -1490,9 +1488,7 @@ const separatesForeignCutOf = (
   const parentPath = entry.path.slice(0, -1);
   const siblings =
     parentPath.length === 0
-      ? write.carrier.root === 'main'
-        ? step.after.children
-        : (step.after.roots?.[write.carrier.root] ?? [])
+      ? (readDocumentRootChildren(step.after, write.carrier.root) ?? [])
       : (afterIndex.node(parentPath).children ?? []);
   const index = entry.path.at(-1) ?? -1;
   const prevBlock = siblings[index - 1];

@@ -6,6 +6,7 @@ import type {
 } from '../interfaces/editor';
 import { ElementApi } from '../interfaces/element';
 import type { Descendant, Node, NodeEntry } from '../interfaces/node';
+import { readNamedRootChildren } from '../internal/root-location';
 import { getNodeKeyForNode } from '../utils/node-keys';
 import { authoredDocumentCapabilityPoint } from './authored-document-capability';
 import { ContentSlice } from './content-slice';
@@ -77,7 +78,7 @@ const closeExportSliceRoots = <V extends Value>(
 
       for (const { root } of schema.getElementOwnedRoots(node)) {
         if (visited.has(root)) continue;
-        const rootChildren = slice.roots?.[root];
+        const rootChildren = readNamedRootChildren(slice.roots, root);
 
         if (!rootChildren) {
           throw new Error(`Missing content slice source root "${root}".`);

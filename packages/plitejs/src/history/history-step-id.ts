@@ -2,6 +2,7 @@ import { SelectionApi, type Value } from '..';
 import type { CarryProgram } from '../core/change/carry-program';
 import type { ChangeFacts } from '../core/change/record';
 import { MAIN_ROOT_KEY } from '../core/public-root';
+import { isDocumentRootKey } from '../internal/root-location';
 import type { Batch } from './history';
 import type { FirstWrite } from './history-first-write';
 
@@ -46,7 +47,7 @@ export const omitPrimarySelectionRoot = <T extends Batch['selectionAfter']>(
       };
 
 export const additionalRoot = (root: string | undefined) =>
-  root && root !== MAIN_ROOT_KEY ? root : undefined;
+  root && isDocumentRootKey(root) && root !== MAIN_ROOT_KEY ? root : undefined;
 
 type StepIdentityMeta = {
   firstWrite?: FirstWrite;

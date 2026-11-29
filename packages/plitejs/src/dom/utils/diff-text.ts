@@ -25,6 +25,7 @@ import {
   isBlock as editorIsBlock,
   next as editorNext,
 } from '../../interfaces/editor';
+import { readDocumentRootChildren } from '../../internal/root-location';
 import { EDITOR_TO_PENDING_DIFFS } from './weak-maps';
 
 export type StringDiff = {
@@ -269,7 +270,7 @@ export type PendingDocumentChange = Readonly<{
 }>;
 
 const rootChildren = (value: EditorDocumentValue, root: string) =>
-  root === MAIN_ROOT_KEY ? value.children : (value.roots?.[root] ?? []);
+  readDocumentRootChildren(value, root) ?? [];
 
 const nodeAt = (
   children: readonly Descendant[],

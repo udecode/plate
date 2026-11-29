@@ -11,6 +11,7 @@ import {
   nodeProps,
   type JsonNode,
 } from '../../core/change/tokens';
+import { readNamedRootChildren } from '../../internal/root-location';
 import type { ComparisonDocument } from './comparison-internal';
 import { comparisonHash, stableStringify } from './comparison-internal';
 import type { ComparisonSpan } from './comparison-types';
@@ -70,7 +71,8 @@ const rootChildren = <V extends Value>(
 ): readonly JsonNode[] =>
   (root === null
     ? document.children
-    : (document.roots?.[root] ?? [])) as readonly JsonNode[];
+    : (readNamedRootChildren(document.roots, root) ??
+      [])) as readonly JsonNode[];
 
 const span = (root: string | null, from: number, to: number) =>
   Object.freeze({ from, root, to });
@@ -206,7 +208,9 @@ export const createComparisonIndex = <V extends Value>(
         for (const [slot, contentRoot] of Object.entries(
           element.contentRoots
         )) {
-          const childRoot = childRoots[slot];
+          const childRoot = Object.hasOwn(childRoots, slot)
+            ? childRoots[slot]
+            : undefined;
 
           if (contentRoot.structure && typeof childRoot === 'string') {
             rootStructures.set(childRoot, contentRoot.structure);

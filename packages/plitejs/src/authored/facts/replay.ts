@@ -59,6 +59,7 @@ import {
   visitElements,
 } from '../../core/unique-values';
 import type { EditorDocumentValue } from '../../interfaces/editor';
+import { readNamedRootChildren } from '../../internal/root-location';
 import {
   decisionReadOf,
   isStructureMark,
@@ -686,8 +687,8 @@ const matchesDecidedWithRepairedIds = (
     for (const [root, spans] of decided.built) {
       if (root === 'main') continue;
 
-      const decidedRoot = decided.value.roots[root];
-      const afterRoot = after.roots?.[root];
+      const decidedRoot = readNamedRootChildren(decided.value.roots, root);
+      const afterRoot = readNamedRootChildren(after.roots, root);
 
       if (!decidedRoot || !afterRoot) return false;
 

@@ -8,6 +8,7 @@ import type {
 import type { Path } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
+import { readNamedRootChildren } from '../internal/root-location';
 import type { ReadonlyAnchor } from './anchor';
 import {
   type DocumentChange,
@@ -1269,7 +1270,8 @@ const applyAnchorChange = (
   for (const root of change.createRoots) {
     roots ??= {};
     const index =
-      indexedAfter?.get(root) ?? DocumentIndex.fromValue(roots[root] ?? []);
+      indexedAfter?.get(root) ??
+      DocumentIndex.fromValue(readNamedRootChildren(roots, root) ?? []);
 
     roots[root] = index.value as EditorDocumentValue['children'];
     afterIndexes.set(root, index);

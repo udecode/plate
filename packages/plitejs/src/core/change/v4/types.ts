@@ -565,10 +565,8 @@ export const assertV4Step = (step: unknown): V4Step => {
     }
     case 'delete_root': {
       assertNoExtraKeys(step, new Set(['op', 'root']), step.op);
-      if (typeof step.root !== 'string' || step.root.length === 0) {
-        throw new Error(`Invalid v4 root "${String(step.root)}".`);
-      }
-      if (step.root === 'main') {
+      const root = assertSafeV4Key(step.root, 'root');
+      if (root === 'main') {
         throw new Error('Cannot delete primary root "main".');
       }
       return step as V4Step;

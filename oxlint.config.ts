@@ -715,6 +715,16 @@ const config = defineConfig({
       },
     },
     {
+      files: [
+        'packages/platejs/src/**/*.{cts,mts,ts,tsx}',
+        'packages/plitejs/src/**/*.{cts,mts,ts,tsx}',
+      ],
+      excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
+      rules: {
+        'plate/no-raw-root-lookup': 'error',
+      },
+    },
+    {
       files: ['packages/platejs/src/**/*.{cts,mts,ts,tsx}'],
       excludeFiles: [
         '**/*.internal.*',

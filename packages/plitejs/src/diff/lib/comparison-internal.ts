@@ -14,6 +14,7 @@ import { fingerprintEditorJson } from '../../core/json-fingerprint';
 import { recordOpsToJson } from '../../core/record-store';
 import { storedElementIdOf } from '../../core/stored-element-id';
 import { snapshotEditorJsonValue } from '../../core/value-codec';
+import { readNamedRootChildren } from '../../internal/root-location';
 import type { ComparisonDocumentIndex } from './comparison-index';
 import type {
   ComparedChange,
@@ -139,7 +140,7 @@ const scanDocumentIds = (
 
   if (!roots) return;
   for (const root of Object.keys(roots).sort()) {
-    scanIds(roots[root], onElement);
+    scanIds(readNamedRootChildren(roots, root) ?? [], onElement);
   }
 };
 
@@ -196,7 +197,9 @@ export const stripComparisonElementIds = <V extends Value>(
                 .sort()
                 .map((root) => [
                   root,
-                  stripElementIdsFromNodes(roots[root]) as V,
+                  stripElementIdsFromNodes(
+                    readNamedRootChildren(roots, root) ?? []
+                  ) as V,
                 ])
             )
           ),
@@ -211,7 +214,9 @@ const nodeAtPath = (
   path: readonly number[]
 ): JsonNode | undefined => {
   let list: readonly JsonNode[] | undefined =
-    root === null ? document.children : document.roots?.[root];
+    root === null
+      ? document.children
+      : readNamedRootChildren(document.roots, root);
   let current: JsonNode | undefined;
 
   for (const index of path) {
@@ -298,7 +303,11 @@ export const fillComparisonElementIds = <V extends Value>(
           Object.fromEntries(
             afterRootKeys.map((root) => [
               root,
-              fillNodes(afterRoots[root], root, []) as V,
+              fillNodes(
+                readNamedRootChildren(afterRoots, root) ?? [],
+                root,
+                []
+              ) as V,
             ])
           )
         )

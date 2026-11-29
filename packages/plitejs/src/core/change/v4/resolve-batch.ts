@@ -1,4 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
+import { readNamedRootChildren } from '../../../internal/root-location';
 import { rootIndexOf } from '../document-index';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import { lazyRootOf, visitRootNames } from '../lazy-root';
@@ -111,7 +112,7 @@ const rootNodesIn = (
   if (!roots || !Object.hasOwn(roots, root)) return [];
   const lazy = lazyRootOf(roots, root);
 
-  return lazy ? lazy.value : roots[root];
+  return lazy ? lazy.value : (readNamedRootChildren(roots, root) ?? []);
 };
 
 const indexRootElements = (
@@ -4625,7 +4626,7 @@ const indexHistoryElements = (
   walk(value.children);
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      walk(value.roots[root]);
+      walk(readNamedRootChildren(value.roots, root) ?? []);
     }
   }
 
@@ -4946,7 +4947,9 @@ const valueRoot = (
   value: JsonEditorValue,
   root: string
 ): readonly JsonNode[] =>
-  root === 'main' ? value.children : (value.roots?.[root] ?? []);
+  root === 'main'
+    ? value.children
+    : (readNamedRootChildren(value.roots, root) ?? []);
 
 const valueRootIndex = (value: JsonEditorValue, root: string) =>
   root === 'main'
@@ -4990,7 +4993,7 @@ const locateElementById = (
 
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      const nodes = value.roots[root];
+      const nodes = readNamedRootChildren(value.roots, root);
 
       if (!nodes) continue;
       const rootPath = scan(nodes, []);

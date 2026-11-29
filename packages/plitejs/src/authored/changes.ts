@@ -8,6 +8,7 @@ import type { ContentSlice } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
+import { readNamedRootChildren } from '../internal/root-location';
 import { factsOf, marksOf } from './facts/facts';
 import { incarnationOf, incarnationTokenOf, readMeta } from './facts/records';
 import { isCut } from './tree/cuts';
@@ -314,8 +315,11 @@ export const ownedRootsReaderOf = (
     const visit = (current: Node) => {
       if (isText(current)) return;
       for (const root of ownedRootsOf(schema, current)) {
-        if (collected.has(root) || !Object.hasOwn(roots, root)) continue;
-        const children = roots[root] as readonly Node[];
+        const children = readNamedRootChildren(roots, root) as
+          | readonly Node[]
+          | undefined;
+
+        if (collected.has(root) || !children) continue;
         collected.set(root, children);
         for (const child of children) visit(child);
       }

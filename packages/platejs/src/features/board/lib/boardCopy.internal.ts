@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid';
 
 import { ContentSlice, type Descendant, type Element } from '../../../core';
+import { readNamedRootChildren } from '../../../facade';
 import {
   arrowEndsOf,
   type BoardArrowEnd,
@@ -437,7 +438,8 @@ export const withCutSlotsLoose = (
       ? ContentSlice.withContent(slice, content, { open: 'preserve' })
       : slice,
     isShape,
-    (shapes, root) => looseSlots(source.roots?.[root], shapes)
+    (shapes, root) =>
+      looseSlots(readNamedRootChildren(source.roots, root), shapes)
   );
 };
 

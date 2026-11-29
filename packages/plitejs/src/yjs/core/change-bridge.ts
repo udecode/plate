@@ -1,6 +1,7 @@
 import { documentChangeBetween } from '../../core/change/document-change';
 import { countCoreWork } from '../../core/work';
 import type { Descendant, DocumentChange, JsonEditorValue } from '../../index';
+import { readDocumentRootChildren } from '../../internal/root-location';
 import {
   createYjsNode,
   createYjsPropertyContext,
@@ -27,9 +28,7 @@ const valueForRoot = (
     : { children: [], roots: { [root]: children } };
 
 const childrenForRoot = (value: JsonEditorValue, root: string) =>
-  (root === 'main'
-    ? value.children
-    : (value.roots?.[root] ?? [])) as readonly Descendant[];
+  (readDocumentRootChildren(value, root) ?? []) as readonly Descendant[];
 
 const schemaRoot = (root: string): string | null =>
   root === 'main' ? null : root;

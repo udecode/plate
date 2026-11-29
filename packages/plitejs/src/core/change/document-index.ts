@@ -509,7 +509,9 @@ export const rootNodesOf = <T, K extends string>(
   key: K
 ) =>
   (lazyRootOf(source, key)?.nodes ??
-    DocumentIndex.nodesOf(source[key] ?? NO_NODES)) as NodeList<T>;
+    DocumentIndex.nodesOf(
+      (Object.hasOwn(source, key) ? source[key] : undefined) ?? NO_NODES
+    )) as NodeList<T>;
 
 export class DocumentIndex {
   private static readonly immutableCache = new WeakMap<object, DocumentIndex>();

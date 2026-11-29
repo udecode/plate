@@ -12,7 +12,10 @@ import type { V4Step } from '../../core/change/v4/types';
 import type { Path } from '../../interfaces/path';
 import type { Point } from '../../interfaces/point';
 import type { Range } from '../../interfaces/range';
-import { MAIN_ROOT_KEY } from '../../internal/root-location';
+import {
+  MAIN_ROOT_KEY,
+  readDocumentRootChildren,
+} from '../../internal/root-location';
 import type {
   SyncPresencePeerState,
   SyncPresenceServerFrame,
@@ -32,8 +35,7 @@ export type SyncRemoteCursor = Readonly<{
 const rootChildrenOf = (
   value: JsonEditorValue,
   root: string
-): readonly JsonNode[] | null =>
-  root === MAIN_ROOT_KEY ? value.children : (value.roots?.[root] ?? null);
+): readonly JsonNode[] | null => readDocumentRootChildren(value, root) ?? null;
 
 const isTextBearingElement = (node: JsonElementNode): boolean =>
   node.children.length > 0 &&

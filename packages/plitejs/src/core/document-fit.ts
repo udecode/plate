@@ -11,8 +11,11 @@ import type {
   Value,
 } from '../interfaces';
 import { ElementApi, NodeApi, SelectionApi } from '../interfaces';
+import {
+  isDocumentRootKey,
+  readNamedRootChildren,
+} from '../internal/root-location';
 import { ChangeDraft } from './change/builder';
-import { isDocumentRootKey } from './change/document-change';
 import type { DocumentIndex } from './change/document-index';
 import type { DocumentPropertyContext, RootChange } from './change/root-change';
 import type { JsonEditorValue, JsonNode } from './change/tokens';
@@ -482,7 +485,7 @@ export const compileDocumentFitter = <V extends Value>(
 
       for (const root of getVocabulary().rootNames) {
         if (getRootContent(root, input)?.min) {
-          roots.set(root, inputRoots[root] ?? []);
+          roots.set(root, readNamedRootChildren(input.roots, root) ?? []);
         }
       }
 

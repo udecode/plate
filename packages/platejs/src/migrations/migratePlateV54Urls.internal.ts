@@ -5,6 +5,7 @@ import {
   type Path,
   type Point,
   RangeApi,
+  readDocumentRootChildren,
   SelectionApi,
   TextApi,
   type Value,
@@ -210,9 +211,7 @@ export const migratePlateV54Urls = ({
   if (migratedDocument === document) return { document };
 
   const rootChildrenOf = (root: string) =>
-    root === MAIN_ROOT_KEY
-      ? migratedDocument.children
-      : (migratedDocument.roots?.[root] ?? []);
+    readDocumentRootChildren(migratedDocument, root) ?? [];
 
   const mapPoint = (point: Point, edge: PointEdge): Point | null => {
     const key = pathKey(point.root ?? MAIN_ROOT_KEY, point.path);

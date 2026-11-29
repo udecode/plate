@@ -61,6 +61,7 @@ import { createEditorEffect } from '../core/transaction-values';
 import { decodeEditorEffect, encodeEditorEffect } from '../core/value-codec';
 import type { AnyEditor } from '../interfaces/editor';
 import type { SchemaRecordSet } from '../interfaces/schema';
+import { isDocumentRootKey } from '../internal/root-location';
 import { isObject } from '../utils/is-object';
 import type { Batch, History, HistoryBatchJSON, HistoryJSON } from './history';
 import { withoutFrozenRedos } from './history-first-write';
@@ -221,7 +222,7 @@ const decodeCarriedRuns = (value: unknown): readonly CarriedRun[] | null =>
           run.landed !== run.length)) &&
       isPosition(run.source) &&
       typeof run.root === 'string' &&
-      run.root.length > 0
+      isDocumentRootKey(run.root)
   )
     ? value.map(({ at, landed, length, root, source }) => ({
         at,
@@ -895,11 +896,11 @@ const decodeBatch = <V extends Value>(
     !Object.hasOwn(input, 'selectionBefore') ||
     (input.selectionAfterRoot !== undefined &&
       (typeof input.selectionAfterRoot !== 'string' ||
-        input.selectionAfterRoot.length === 0 ||
+        !isDocumentRootKey(input.selectionAfterRoot) ||
         input.selectionAfterRoot === MAIN_ROOT_KEY)) ||
     (input.selectionBeforeRoot !== undefined &&
       (typeof input.selectionBeforeRoot !== 'string' ||
-        input.selectionBeforeRoot.length === 0 ||
+        !isDocumentRootKey(input.selectionBeforeRoot) ||
         input.selectionBeforeRoot === MAIN_ROOT_KEY))
   ) {
     throw new Error('Invalid history batch JSON.');

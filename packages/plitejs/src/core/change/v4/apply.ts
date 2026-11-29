@@ -1,3 +1,4 @@
+import { readNamedRootChildren } from '../../../internal/root-location';
 import {
   applyRecordOps,
   canonicalRecordJson,
@@ -612,7 +613,9 @@ export const createMutableV4State = (
 
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      roots[root] = cloneJson(value.roots[root]) as JsonNode[];
+      const nodes = readNamedRootChildren(value.roots, root);
+
+      if (nodes) roots[root] = cloneJson(nodes) as JsonNode[];
     }
   }
 
@@ -620,8 +623,8 @@ export const createMutableV4State = (
   const idMap = new Map<string, LocatedElement>();
 
   indexSubtree(idMap, 'main', null, children);
-  for (const root of Object.keys(roots)) {
-    indexSubtree(idMap, root, null, roots[root]);
+  for (const [root, nodes] of Object.entries(roots)) {
+    indexSubtree(idMap, root, null, nodes);
   }
 
   return {
@@ -661,11 +664,13 @@ export const finalizeMutableV4State = (
 
 const getRootChildren = (state: MutableV4State, root: string): JsonNode[] => {
   if (root === 'main') return state.children;
-  if (!Object.hasOwn(state.roots, root)) {
+  const nodes = readNamedRootChildren(state.roots, root);
+
+  if (!nodes) {
     throw new Error(`Missing v4 root "${root}".`);
   }
 
-  return state.roots[root];
+  return nodes;
 };
 
 const insertAtPlace = (
@@ -1252,10 +1257,11 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'delete_root': {
-      if (!Object.hasOwn(state.roots, step.root)) {
+      const removed = readNamedRootChildren(state.roots, step.root);
+
+      if (!removed) {
         throw new Error(`Missing v4 root "${step.root}".`);
       }
-      const removed = state.roots[step.root];
 
       delete state.roots[step.root];
       unindexSubtree(state.idMap, removed);

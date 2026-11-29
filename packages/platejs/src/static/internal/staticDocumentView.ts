@@ -2,6 +2,7 @@ import {
   projectEditorView,
   type EditorDocumentValue,
   readAuthoredView,
+  readNamedRootChildren,
 } from '../../facade';
 import type { Editor } from '../../lib';
 import { inheritStaticPresentation } from './staticPresentation';
@@ -95,11 +96,11 @@ const withReusedStaticBlocks = (
   const mainPrefix = prefixLen(previous.input.children, document.children);
 
   collectIds(document.children.slice(mainPrefix), usedIds);
-  const prevRoots = previous.input.roots ?? {};
   const nextRoots = document.roots ?? {};
 
   for (const [root, nodes] of Object.entries(nextRoots)) {
-    const pLen = prevRoots[root] ? prefixLen(prevRoots[root], nodes) : 0;
+    const prevIn = readNamedRootChildren(previous.input.roots, root);
+    const pLen = prevIn ? prefixLen(prevIn, nodes) : 0;
 
     collectIds(nodes.slice(pLen), usedIds);
   }
@@ -114,8 +115,11 @@ const withReusedStaticBlocks = (
   const roots = document.roots
     ? Object.fromEntries(
         Object.entries(document.roots).map(([root, nodes]) => {
-          const prevIn = prevRoots[root];
-          const prevProj = previous.projected.roots?.[root];
+          const prevIn = readNamedRootChildren(previous.input.roots, root);
+          const prevProj = readNamedRootChildren(
+            previous.projected.roots,
+            root
+          );
           const next =
             prevIn && prevProj
               ? reuseUnchangedPrefix(prevIn, prevProj, nodes, usedIds)

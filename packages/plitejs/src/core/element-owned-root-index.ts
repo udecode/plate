@@ -3,6 +3,7 @@ import { ElementApi } from '../interfaces';
 import type { SchemaContentRootOwnership } from '../interfaces/schema';
 import { failInvariant } from '../internal/fail-invariant';
 import { getDefined } from '../internal/get-defined';
+import { isDocumentRootKey } from '../internal/root-location';
 import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
 import type { JsonNode } from './change/tokens';
@@ -91,6 +92,7 @@ export type ElementOwnedRootBinding = Readonly<{
 }>;
 
 export type ElementOwnedRootIssue = Readonly<{
+  childRoot?: string;
   kind: 'invalid-root' | 'missing-content-roots' | 'missing-slot';
   ownerRoot: RootKey;
   ownerType: string;
@@ -118,26 +120,38 @@ const matchesElementOwnedRootDeclaration = (
   if (issue?.kind === 'missing-slot') {
     return typeof childRoots === 'object' && childRoots !== null && !ownsSlot;
   }
+  if (
+    typeof childRoots !== 'object' ||
+    childRoots === null ||
+    input.slot === undefined ||
+    !Object.hasOwn(childRoots, input.slot)
+  ) {
+    return false;
+  }
+  const childRoot = (childRoots as Record<string, unknown>)[input.slot];
+
   if (issue?.kind === 'invalid-root') {
-    if (!ownsSlot) return false;
-    const childRoot = (childRoots as Record<string, unknown>)[input.slot];
+    if (issue.childRoot !== undefined) {
+      return childRoot === issue.childRoot;
+    }
 
     return (
       typeof childRoot !== 'string' ||
-      childRoot.length === 0 ||
+      !isDocumentRootKey(childRoot) ||
       childRoot === 'main'
     );
   }
 
-  return (
-    ownsSlot &&
-    (childRoots as Record<string, unknown>)[input.slot] ===
-      (input as ElementOwnedRootBinding).childRoot
-  );
+  return childRoot === (input as ElementOwnedRootBinding).childRoot;
 };
 
-const issueKey = ({ kind, ownerType, slot }: ElementOwnedRootIssue) =>
-  JSON.stringify([kind, ownerType, slot ?? null]);
+const issueKey = ({
+  childRoot,
+  kind,
+  ownerType,
+  slot,
+}: ElementOwnedRootIssue) =>
+  JSON.stringify([kind, ownerType, slot ?? null, childRoot ?? null]);
 
 type Counted<T> = Readonly<{ count: number; value: T }>;
 
@@ -265,7 +279,7 @@ export const ownedRootsOf = (
 
     if (
       typeof childRoot === 'string' &&
-      childRoot.length > 0 &&
+      isDocumentRootKey(childRoot) &&
       childRoot !== 'main'
     ) {
       owned.push(childRoot);
@@ -342,9 +356,14 @@ const readOwnerDeclaration = (
   return profileCoreDuration('schema-root-ownership-index-owner-visit', () => {
     const issue = (
       kind: ElementOwnedRootIssue['kind'],
-      slot?: string
+      slot?: string,
+      childRoot?: string
     ): ElementOwnedRootIssue =>
-      Object.freeze({ kind, ownerRoot, ownerType, slot });
+      Object.freeze(
+        childRoot === undefined
+          ? { kind, ownerRoot, ownerType, slot }
+          : { childRoot, kind, ownerRoot, ownerType, slot }
+      );
     const { childRoots } = owner as { childRoots?: unknown };
 
     if (typeof childRoots !== 'object' || childRoots === null) {
@@ -366,10 +385,20 @@ const readOwnerDeclaration = (
 
       if (
         typeof childRoot !== 'string' ||
-        childRoot.length === 0 ||
+        !isDocumentRootKey(childRoot) ||
         childRoot === 'main'
       ) {
-        issues.push(issue('invalid-root', slot));
+        issues.push(
+          issue(
+            'invalid-root',
+            slot,
+            typeof childRoot === 'string' &&
+              childRoot.length > 0 &&
+              !isDocumentRootKey(childRoot)
+              ? childRoot
+              : undefined
+          )
+        );
         continue;
       }
       bindings.push(

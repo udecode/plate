@@ -4,6 +4,7 @@ import {
   type ContentSlice,
   ElementApi,
   getCompiledEditorSchemaFromApi,
+  readNamedRootChildren,
   reportEditorLifecycleError,
   TextApi,
   type Descendant,
@@ -709,7 +710,7 @@ export const encodeCompiledHtml = (
           )
       : undefined;
   const encodeRoot = (root: RootKey) =>
-    (document.roots?.[root] ?? [])
+    (readNamedRootChildren(document.roots, root) ?? [])
       .map((node, index) => encodeNode(node, null, [index], [index], root))
       .join('');
   const encodeNode = (

@@ -17,6 +17,7 @@ import {
   getEditorCommitSnapshot,
   getInternalEditorRuntimeOwner,
   isDocumentView,
+  readDocumentRootChildren,
   readShownPreview,
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
@@ -702,7 +703,7 @@ const countDetached = (
 };
 
 const getDocumentRoot = (document: EditorDocumentValue, root: RootKey) =>
-  root === 'main' ? document.children : (document.roots?.[root] ?? []);
+  readDocumentRootChildren(document, root) ?? [];
 
 export const getDocumentListOrdinal = (
   document: EditorDocumentValue,

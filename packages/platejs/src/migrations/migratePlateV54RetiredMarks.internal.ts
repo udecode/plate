@@ -3,6 +3,7 @@ import {
   type EditorStateSchemaApi,
   getCompiledEditorSchemaFromApi,
   getCompiledPropertyCandidates,
+  readNamedRootChildren,
   type Selection,
   SelectionApi,
   TextApi,
@@ -132,7 +133,8 @@ export const migratePlateV54RetiredMarks = ({
     children === document.children &&
     (!roots ||
       Object.entries(roots).every(
-        ([root, rootChildren]) => rootChildren === document.roots?.[root]
+        ([root, rootChildren]) =>
+          rootChildren === readNamedRootChildren(document.roots, root)
       ))
   ) {
     return document;

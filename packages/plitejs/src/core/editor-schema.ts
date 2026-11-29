@@ -30,6 +30,12 @@ import type {
 import { failInvariant } from '../internal/fail-invariant';
 import { getDefined } from '../internal/get-defined';
 import {
+  assertDocumentRootKey,
+  isDocumentRootKey,
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../internal/root-location';
+import {
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
@@ -1081,7 +1087,7 @@ export const acceptsPropertyValue = (
 };
 
 const getDocumentRoot = (value: EditorDocumentValue, root: string) =>
-  root === 'main' ? value.children : (value.roots?.[root] ?? []);
+  readDocumentRootChildren(value, root) ?? [];
 
 const getDocumentRootNodes = (value: EditorDocumentValue, root: string) =>
   valueRootNodes(value, root) as NodeList<Descendant>;
@@ -1663,9 +1669,8 @@ export const createEditorSchema = <V extends Value = Value>(
     };
 
     const syncRoot = (root: RootKey, value: EditorDocumentValue) => {
-      const nodes = (
-        root === 'main' ? value.children : (value.roots?.[root] ?? [])
-      ) as readonly Descendant[];
+      const nodes = (readDocumentRootChildren(value, root) ??
+        []) as readonly Descendant[];
 
       if (rootNodesMap.get(root) === nodes) return;
       updateRootIndex(
@@ -1958,9 +1963,13 @@ export const createEditorSchema = <V extends Value = Value>(
     return Object.freeze(
       Object.fromEntries(
         [...slots.keys()].flatMap((slot) => {
-          const root = (childRoots as Readonly<Record<string, unknown>>)[slot];
+          const root = Object.hasOwn(childRoots, slot)
+            ? (childRoots as Readonly<Record<string, unknown>>)[slot]
+            : undefined;
 
-          return typeof root === 'string' && root.length > 0
+          return typeof root === 'string' &&
+            isDocumentRootKey(root) &&
+            root !== 'main'
             ? [[slot, root] as const]
             : [];
         })
@@ -1984,9 +1993,13 @@ export const createEditorSchema = <V extends Value = Value>(
 
       return Object.freeze(
         [...contentRoots].flatMap(([slot, declaration]) => {
-          const root = (childRoots as Readonly<Record<string, unknown>>)[slot];
+          const root = Object.hasOwn(childRoots, slot)
+            ? (childRoots as Readonly<Record<string, unknown>>)[slot]
+            : undefined;
 
-          return typeof root === 'string' && root.length > 0 && root !== 'main'
+          return typeof root === 'string' &&
+            isDocumentRootKey(root) &&
+            root !== 'main'
             ? [
                 Object.freeze({
                   content: declaration.content,
@@ -2091,11 +2104,8 @@ export const createEditorSchema = <V extends Value = Value>(
     const owner = rootOwnerBinding(schema, root, value);
 
     if (!owner) return null;
-    const children = (
-      owner.ownerRoot === 'main'
-        ? value.children
-        : (value.roots?.[owner.ownerRoot] ?? [])
-    ) as readonly Descendant[];
+    const children = (readDocumentRootChildren(value, owner.ownerRoot) ??
+      []) as readonly Descendant[];
     const path = findElementOwnedRootOwnerPath(children, owner);
 
     return path ? Object.freeze({ path, root: owner.ownerRoot }) : null;
@@ -5359,18 +5369,20 @@ export const createEditorSchema = <V extends Value = Value>(
             }
 
             for (const slot of element.contentRoots.keys()) {
-              const childRoot = references[slot];
+              const childRoot = Object.hasOwn(references, slot)
+                ? references[slot]
+                : undefined;
 
               if (
                 typeof childRoot !== 'string' ||
-                childRoot.length === 0 ||
+                !isDocumentRootKey(childRoot) ||
                 childRoot === 'main'
               ) {
                 throw new EditorSchemaValidationError(
                   `Detached content slice element "${type}" at ${current.root}:[${path}] has an invalid content-root reference for "${slot}".`
                 );
               }
-              const children = detachedRoots[childRoot];
+              const children = readNamedRootChildren(detachedRoots, childRoot);
 
               if (!children) {
                 throw new EditorSchemaValidationError(
@@ -5450,9 +5462,7 @@ export const createEditorSchema = <V extends Value = Value>(
     input: ElementOwnedRootBinding | ElementOwnedRootIssue
   ) => {
     const path = findElementOwnedRootOwnerPath(
-      input.ownerRoot === 'main'
-        ? value.children
-        : (value.roots?.[input.ownerRoot] ?? []),
+      readDocumentRootChildren(value, input.ownerRoot) ?? [],
       input
     );
 
@@ -5484,6 +5494,13 @@ export const createEditorSchema = <V extends Value = Value>(
       throw createEditorSchemaValidationError(
         'invalid-root',
         `Editor element "${issue.ownerType}" is missing content root "${issue.slot}".`,
+        location
+      );
+    }
+    if (issue.childRoot !== undefined) {
+      throw createEditorSchemaValidationError(
+        'invalid-root',
+        `Invalid document root key ${issue.childRoot}.`,
         location
       );
     }
@@ -5761,11 +5778,12 @@ export const createEditorSchema = <V extends Value = Value>(
     const roots = documentRoots(value);
 
     for (const root of visitRootNames(roots)) {
-      const document = roots[root];
+      const document = Object.hasOwn(roots, root) ? roots[root] : undefined;
 
       if (
-        isRootValidatedBy(document, authority) ||
-        holdsFrozenNodes(root, document)
+        document &&
+        (isRootValidatedBy(document, authority) ||
+          holdsFrozenNodes(root, document))
       ) {
         markRootValidatedBy(document, authority);
       }
@@ -5836,8 +5854,10 @@ export const createEditorSchema = <V extends Value = Value>(
     const roots = documentRoots(value);
 
     if (
-      visitRootNames(roots).every((root) =>
-        isRootValidatedBy(roots[root], authority)
+      visitRootNames(roots).every(
+        (root) =>
+          Object.hasOwn(roots, root) &&
+          isRootValidatedBy(roots[root], authority)
       )
     ) {
       return;
@@ -5891,11 +5911,14 @@ export const createEditorSchema = <V extends Value = Value>(
         root: string,
         index: ElementOwnedRootIndex | null
       ) => {
-        const previous = beforeRoots[root]
+        const previousBeforeRoot = Object.hasOwn(beforeRoots, root)
+          ? beforeRoots[root]
+          : undefined;
+        const previous = previousBeforeRoot
           ? ensureElementOwnedRootIndex(
               schema,
               root,
-              indexedBefore.get(root) ?? beforeRoots[root]
+              indexedBefore.get(root) ?? previousBeforeRoot
             )
           : null;
 
@@ -5909,10 +5932,14 @@ export const createEditorSchema = <V extends Value = Value>(
       };
 
       for (const root of visitRootNames(afterRoots)) {
-        const afterDocument = indexedAfter.get(root) ?? afterRoots[root];
+        const afterDocument =
+          indexedAfter.get(root) ??
+          (Object.hasOwn(afterRoots, root) ? afterRoots[root] : undefined);
+
+        if (!afterDocument) continue;
         const beforeDocument =
           indexedBefore.get(root) ??
-          beforeRoots[root] ??
+          (Object.hasOwn(beforeRoots, root) ? beforeRoots[root] : undefined) ??
           emptyIndexedDocument();
         const index = touchedRoots.has(root)
           ? rebaseElementOwnedRootIndex(
@@ -6057,7 +6084,9 @@ export const createEditorSchema = <V extends Value = Value>(
 
     for (const root of touchedRoots) {
       if (change.deleteRoots.has(root)) continue;
-      const document = afterRoots[root];
+      const document = Object.hasOwn(afterRoots, root)
+        ? afterRoots[root]
+        : undefined;
 
       if (!document) {
         throw new EditorSchemaValidationError(
@@ -6076,7 +6105,9 @@ export const createEditorSchema = <V extends Value = Value>(
 
       const children = rootNodes(afterDocument);
       const beforeDocument =
-        indexedBefore.get(root) ?? beforeRoots[root] ?? emptyIndexedDocument();
+        indexedBefore.get(root) ??
+        (Object.hasOwn(beforeRoots, root) ? beforeRoots[root] : undefined) ??
+        emptyIndexedDocument();
       const rootChange = getInternalDocumentRootChange(change, root);
       const ownPaths = new Map<string, readonly number[]>();
       const recursivePaths = new Map<string, readonly number[]>();
@@ -6402,7 +6433,9 @@ export const createEditorSchema = <V extends Value = Value>(
       const authority = getValidationAuthority();
       const beforeRoots = documentRoots(input.before);
       const unvalidatedRoot = visitRootNames(beforeRoots).find(
-        (root) => !isRootValidatedBy(beforeRoots[root], authority)
+        (root) =>
+          !Object.hasOwn(beforeRoots, root) ||
+          !isRootValidatedBy(beforeRoots[root], authority)
       );
 
       if (unvalidatedRoot) {
@@ -6421,7 +6454,8 @@ export const createEditorSchema = <V extends Value = Value>(
       for (const document of checked) markRootValidatedBy(document, authority);
       for (const root of visitRootNames(afterRoots)) {
         if (
-          !isRootValidatedBy(afterRoots[root], authority) &&
+          (!Object.hasOwn(afterRoots, root) ||
+            !isRootValidatedBy(afterRoots[root], authority)) &&
           !touchedRoots.has(root)
         ) {
           throw new EditorSchemaValidationError(
@@ -6462,14 +6496,14 @@ export const createEditorSchema = <V extends Value = Value>(
     copyNodeAt,
     assertContentRoot: (value, root) => {
       const declarative = getDeclarativeSchema();
-      const children = value.roots?.[root];
+      const children = readNamedRootChildren(value.roots, root);
 
       if (!declarative || !children) return;
       const projection = validateContentRootOwnership(
         value,
         declarative,
         root,
-        (name) => (name === 'main' ? value.children : value.roots?.[name]),
+        (name) => readDocumentRootChildren(value, name),
         'draft'
       );
       const content =
@@ -6499,12 +6533,15 @@ export const createEditorSchema = <V extends Value = Value>(
     assertDocument,
     assertFragment,
     create,
-    copy: (node, options) =>
-      withSchemaDocumentScope(
+    copy: (node, options) => {
+      if (options.root !== undefined) assertDocumentRootKey(options.root);
+
+      return withSchemaDocumentScope(
         options.root,
         (effectiveRoot) =>
           copyNodeAt(node, options.at, effectiveRoot) as typeof node
-      ),
+      );
+    },
     createAt,
     createDefaultChild,
     emptyTextDrops,

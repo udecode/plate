@@ -35,6 +35,7 @@ import {
   isInactivePageFocus,
 } from '../dom/plugin/dom-root-runtime';
 import { getViewPresentation } from '../editor-runtime-view';
+import { readNamedRootChildren } from '../internal/root-location';
 import type { ContentRootInstanceHop } from './context';
 import { findMountedEditableDOMRuntime } from './editable/editable-dom-runtime';
 import { markCopyChainUsed } from './editable/interaction-owner';
@@ -191,9 +192,7 @@ const resolvePostCommitHops = (
 
     if (!activeKeyRemap && hop.ownerRoot !== currentRoot) return null;
 
-    const children = Object.hasOwn(roots, currentRoot)
-      ? roots[currentRoot]
-      : undefined;
+    const children = readNamedRootChildren(roots, currentRoot);
 
     if (!children) return null;
 

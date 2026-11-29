@@ -9,6 +9,7 @@ import { ElementApi, type Element } from '../interfaces/element';
 import { NodeApi, type Descendant, type NodeEntry } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { SelectionApi } from '../interfaces/selection';
+import { readNamedRootChildren } from '../internal/root-location';
 import { editorReads } from './editor-reads';
 import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
 import { definePluginPoint } from './plugin-point';
@@ -94,7 +95,7 @@ const reachableRoots = (
       )) {
         if (roots.has(root)) continue;
         roots.add(root);
-        visit(value.roots?.[root] ?? []);
+        visit(readNamedRootChildren(value.roots, root) ?? []);
       }
       visit(node.children);
     }

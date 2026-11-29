@@ -12,6 +12,7 @@ import { cloneFrozen, jsonEqual } from '../../core/change/json';
 import { RootChange, type RootChangeJson } from '../../core/change/root-change';
 import type { JsonNode } from '../../core/change/tokens';
 import { lawCheckEnabled } from '../../internal/law-check';
+import { readNamedRootChildren } from '../../internal/root-location';
 import {
   alignLevel,
   classify,
@@ -674,7 +675,8 @@ const walkLevel = (
 const rootChildren = (document: ComparisonDocument, root: string | null) =>
   (root === null
     ? document.children
-    : (document.roots?.[root] ?? [])) as readonly JsonNode[];
+    : (readNamedRootChildren(document.roots, root) ??
+      [])) as readonly JsonNode[];
 
 type PlanInput = Readonly<{
   after: ComparisonDocument;

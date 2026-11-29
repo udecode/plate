@@ -5,6 +5,63 @@ import type { Range } from '../interfaces/range';
 /** @internal */
 export const MAIN_ROOT_KEY = 'main';
 
+// Listed rather than read from Object.prototype, so a polyfill or a host
+// flag such as --disable-proto cannot change which root names pass.
+const unsafeDocumentRootKeys: ReadonlySet<string> = new Set([
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+  '__proto__',
+  'constructor',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'prototype',
+  'toLocaleString',
+  'toString',
+  'valueOf',
+]);
+
+export const isDocumentRootKey = (root: string): boolean =>
+  root.length > 0 && !unsafeDocumentRootKeys.has(root);
+
+export function assertDocumentRootKey(root: unknown): asserts root is string {
+  if (typeof root !== 'string' || !isDocumentRootKey(root)) {
+    throw new Error(`Invalid document root key ${String(root)}.`);
+  }
+}
+
+export function assertNamedDocumentRootKey(
+  root: unknown
+): asserts root is string {
+  assertDocumentRootKey(root);
+
+  if (root === MAIN_ROOT_KEY) {
+    throw new Error('Omit root to target the primary document.');
+  }
+}
+
+export const readNamedRootChildren = <TChildren extends readonly unknown[]>(
+  roots: Readonly<Record<string, TChildren | undefined>> | undefined,
+  root: string
+): TChildren | undefined =>
+  roots && Object.hasOwn(roots, root) ? roots[root] : undefined;
+
+export const readDocumentRootChildren = <
+  TChildren extends readonly unknown[],
+  TRootChildren extends readonly unknown[] = TChildren,
+>(
+  document: Readonly<{
+    children: TChildren;
+    roots?: Readonly<Record<string, TRootChildren | undefined>>;
+  }>,
+  root: string
+): TChildren | TRootChildren | undefined =>
+  root === MAIN_ROOT_KEY
+    ? document.children
+    : readNamedRootChildren(document.roots, root);
+
 export type RootVisibility = 'explicit' | 'implicit';
 
 export type PointRootMeta = {

@@ -58,6 +58,7 @@ import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import type { GridRoles } from '../../core/survival';
 import { countCoreWork } from '../../core/work';
 import { getDefined } from '../../internal/get-defined';
+import { readNamedRootChildren } from '../../internal/root-location';
 import type { Dependencies } from '../facts/dependencies';
 import { isEditingChange } from '../facts/editing';
 import { factsOf, isJoinAside } from '../facts/facts';
@@ -1985,7 +1986,7 @@ const recordSteps = (
       }
       const index =
         folds.get(root)?.index ??
-        (input.before.roots?.[root]
+        (readNamedRootChildren(input.before.roots, root)
           ? valueRootIndex(input.before, root)
           : null);
       const holds = (nodes: readonly JsonNode[]): boolean =>

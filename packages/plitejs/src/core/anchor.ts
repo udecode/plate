@@ -13,6 +13,11 @@ import { PointApi, type Point } from '../interfaces/point';
 import { RangeApi, type Range } from '../interfaces/range';
 import type { Text } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
+import {
+  assertDocumentRootKey,
+  isDocumentRootKey,
+  readDocumentRootChildren,
+} from '../internal/root-location';
 import { getNodeKeyForNode } from '../utils/node-keys';
 import {
   type AnchorChangeContext,
@@ -257,7 +262,7 @@ const decodeSavedRange = (input: unknown): SavedRange => {
     ) ||
     (data.deletion !== 'drop' && data.deletion !== 'nearest') ||
     typeof data.root !== 'string' ||
-    !data.root ||
+    !isDocumentRootKey(data.root) ||
     data.root.includes('\u0000') ||
     (data.range !== null && !RangeApi.isRange(data.range))
   ) {
@@ -369,7 +374,7 @@ const pathOfNodeKey = (editor: Editor, root: string, nodeKey: NodeKey) =>
   );
 
 const rootNodes = (value: JsonEditorValue, root: string) =>
-  root === 'main' ? value.children : (value.roots?.[root] ?? []);
+  readDocumentRootChildren(value, root) ?? [];
 
 const hasRoot = (value: JsonEditorValue, root: string) =>
   root === 'main' || Object.hasOwn(value.roots ?? {}, root);
@@ -574,6 +579,7 @@ export function createAnchor<TValue extends AnchorValue>(
   const firstPoint = pointValue ?? rangeValue?.anchor ?? null;
   const root =
     firstPoint?.root ?? options.root ?? getEditorUpdateRoot(viewEditor);
+  assertDocumentRootKey(root);
 
   if (rangeValue && pointRoot(rangeValue.focus, root) !== root) {
     throw new Error('A range anchor cannot cross document roots.');

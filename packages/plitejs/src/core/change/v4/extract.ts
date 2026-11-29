@@ -1,5 +1,9 @@
 import { getDefined } from '../../../internal/get-defined';
 import {
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../../../internal/root-location';
+import {
   getRecordSetVersion,
   getValueRecords,
   hasValueRecords,
@@ -172,7 +176,9 @@ const collectAllIdsInValue = (value: JsonEditorValue): Set<string> => {
 
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      collectAllIds(value.roots[root], out);
+      const nodes = readNamedRootChildren(value.roots, root);
+
+      if (nodes) collectAllIds(nodes, out);
     }
   }
 
@@ -923,12 +929,11 @@ const extractV4BetweenSparse = (
     let { afterIndex, beforeIndex } = entry;
 
     if (!beforeIndex && afterIndex) {
-      const beforeArr =
-        root === 'main' ? before.children : before.roots?.[root];
+      const beforeArr = readDocumentRootChildren(before, root);
 
       if (beforeArr) beforeIndex = DocumentIndex.fromValue(beforeArr);
     } else if (beforeIndex && !afterIndex) {
-      const afterArr = root === 'main' ? after.children : after.roots?.[root];
+      const afterArr = readDocumentRootChildren(after, root);
 
       if (afterArr) afterIndex = DocumentIndex.fromValue(afterArr);
     }
@@ -936,9 +941,8 @@ const extractV4BetweenSparse = (
     if (!beforeIndex || !afterIndex) {
       // Plain array root alongside indexed roots: skip cheaply if identical by
       // reference, otherwise fall back to full extraction.
-      const beforeArr =
-        root === 'main' ? before.children : before.roots?.[root];
-      const afterArr = root === 'main' ? after.children : after.roots?.[root];
+      const beforeArr = readDocumentRootChildren(before, root);
+      const afterArr = readDocumentRootChildren(after, root);
 
       if (beforeArr === afterArr) continue;
       if (beforeArr && afterArr) {
@@ -1022,7 +1026,7 @@ const extractV4BetweenSparse = (
       const entry = getDefined(rootEntries.get(root));
       const nodes = entry.afterIndex
         ? entry.afterIndex.value
-        : (after.roots?.[root] ?? []);
+        : (readNamedRootChildren(after.roots, root) ?? []);
 
       miniAfterRoots[root] = nodes;
     }
@@ -1031,7 +1035,7 @@ const extractV4BetweenSparse = (
       const entry = getDefined(rootEntries.get(root));
       const nodes = entry.beforeIndex
         ? entry.beforeIndex.value
-        : (before.roots?.[root] ?? []);
+        : (readNamedRootChildren(before.roots, root) ?? []);
 
       miniBeforeRoots[root] = nodes;
     }
@@ -1185,7 +1189,9 @@ const extractV4BetweenCore = (
   indexAfterNodes(after.children);
   if (after.roots) {
     for (const root of visitRootNames(after.roots)) {
-      indexAfterNodes(after.roots[root]);
+      const nodes = readNamedRootChildren(after.roots, root);
+
+      if (nodes) indexAfterNodes(nodes);
     }
   }
 
@@ -1282,7 +1288,9 @@ const extractV4BetweenCore = (
 
   detectJoins(state.children);
   for (const root of Object.keys(state.roots)) {
-    detectJoins(state.roots[root]);
+    const nodes = readNamedRootChildren(state.roots, root);
+
+    if (nodes) detectJoins(nodes);
   }
 
   const pruneDead = (nodes: readonly JsonNode[]) => {
@@ -1302,7 +1310,9 @@ const extractV4BetweenCore = (
 
   pruneDead(state.children);
   for (const root of Object.keys(state.roots)) {
-    pruneDead(state.roots[root]);
+    const nodes = readNamedRootChildren(state.roots, root);
+
+    if (nodes) pruneDead(nodes);
   }
 
   const detectSplits = (targetNodes: readonly JsonNode[]) => {
@@ -1368,7 +1378,7 @@ const extractV4BetweenCore = (
 
   detectSplits(after.children);
   for (const root of [...afterRoots].sort()) {
-    const rootNodes = after.roots?.[root];
+    const rootNodes = readNamedRootChildren(after.roots, root);
 
     if (rootNodes) detectSplits(rootNodes);
   }
@@ -1551,9 +1561,7 @@ const extractV4BetweenCore = (
     // Remove any trailing dead elements left in this container.
     const containerList =
       parentId === null
-        ? rootName === 'main'
-          ? state.children
-          : state.roots[rootName]
+        ? (readDocumentRootChildren(state, rootName) ?? [])
         : getDefined(state.idMap.get(parentId)).node.children;
     const targetIds = new Set(
       targetNodes
@@ -1584,7 +1592,7 @@ const extractV4BetweenCore = (
   );
 
   for (const root of [...afterRoots].sort()) {
-    const rootNodes = after.roots?.[root];
+    const rootNodes = readNamedRootChildren(after.roots, root);
 
     if (rootNodes) {
       reconcileElementList(

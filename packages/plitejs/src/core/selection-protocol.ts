@@ -20,6 +20,10 @@ import {
   type SelectionValue,
 } from '../interfaces/selection';
 import {
+  isDocumentRootKey,
+  readDocumentRootChildren,
+} from '../internal/root-location';
+import {
   getInternalDocumentRootChange,
   mapInternalDocumentChangePosition,
   type DocumentChange,
@@ -280,7 +284,9 @@ const NODE_SELECTION_PERSISTENCE = {
         value.paths.length === 0 ||
         !value.paths.every(PathApi.isPath) ||
         (value.root !== undefined &&
-          (typeof value.root !== 'string' || value.root === 'main'))
+          (typeof value.root !== 'string' ||
+            value.root === 'main' ||
+            !isDocumentRootKey(value.root)))
       ) {
         throw new Error('Invalid legacy node editor selection.');
       }
@@ -731,9 +737,7 @@ export const getSelectionRange = (
 
   const root = SelectionApi.root(selection) ?? 'main';
   const rootChildren =
-    root === 'main'
-      ? resolvedDocumentValue.children
-      : (resolvedDocumentValue.roots?.[root] ?? null);
+    readDocumentRootChildren(resolvedDocumentValue, root) ?? null;
   const cached = FROZEN_NODE_SELECTION_RANGES.get(selection);
 
   if (cached && cached.rootChildren === rootChildren) {

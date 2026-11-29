@@ -326,7 +326,7 @@ const getStaticSelectionPayload = (
 
   for (const slice of slices) {
     for (const [root, children] of Object.entries(slice.roots ?? {})) {
-      roots[root] ??= children;
+      if (!Object.hasOwn(roots, root)) roots[root] = children;
     }
   }
   const assembled = ContentSlice.fromJSON({

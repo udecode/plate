@@ -46,6 +46,10 @@ import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { Element } from '../../interfaces/element';
 import type { Path } from '../../interfaces/path';
 import { getDefined } from '../../internal/get-defined';
+import {
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../../internal/root-location';
 import { createDependencies } from '../facts/dependencies';
 import {
   type ContextLookup,
@@ -269,9 +273,7 @@ const nodeAt = (children: readonly Node[], path: Path) => {
 };
 
 const rootChildren = (value: JsonEditorValue, root: string) =>
-  (root === 'main' ? value.children : (value.roots?.[root] ?? null)) as
-    | readonly Node[]
-    | null;
+  (readDocumentRootChildren(value, root) ?? null) as readonly Node[] | null;
 
 // A site as `blocks` keeps it: a root's level is the blocks that hold a
 // review member, since no other block holds a claim.
@@ -994,7 +996,7 @@ export const withReadableStorage = <V extends EditorDocumentValue>(
     dropped.length === 0 &&
     same(main, value.children) &&
     named.every(([key, children]) =>
-      same(children, getDefined(value.roots?.[key]))
+      same(children, getDefined(readNamedRootChildren(value.roots, key)))
     )
   ) {
     return document;

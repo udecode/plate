@@ -1,5 +1,9 @@
 import { getDefined } from '../../../internal/get-defined';
 import {
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../../../internal/root-location';
+import {
   classifyRootChange,
   type DocumentChangeRootClassification,
 } from '../classification';
@@ -141,7 +145,9 @@ const coldLookupFor = (value: JsonEditorValue): ValueIdLookup => {
     walk('main', value.children, []);
     if (value.roots) {
       for (const root of visitRootNames(value.roots)) {
-        walk(root, value.roots[root], []);
+        const nodes = readNamedRootChildren(value.roots, root);
+
+        if (nodes) walk(root, nodes, []);
       }
     }
     COLD_ID_MAPS.set(value, built);
@@ -1797,8 +1803,7 @@ export const lowerV4Steps = (
     for (const root of touchedRoots) {
       if (deleteRoots.has(root)) continue;
       const beforeIndex = indexForRoot(base, root);
-      const afterNodes =
-        root === 'main' ? after.children : (after.roots?.[root] ?? []);
+      const afterNodes = readDocumentRootChildren(after, root) ?? [];
       const afterIndex = DocumentIndex.fromValue(afterNodes);
       const rootChange = RootChange.betweenChangedBlocks(
         beforeIndex,

@@ -5,6 +5,10 @@ import { NodeApi, type Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
+import {
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../internal/root-location';
 import type { DraftStep } from './change/builder';
 import type { DocumentIndex } from './change/document-index';
 import { canonicalJsonKey } from './change/transform';
@@ -27,7 +31,7 @@ import {
 import type { TransferDiagnostic } from './transfer-types';
 
 export const rootChildren = (value: JsonValue, root: RootKey) =>
-  root === 'main' ? value.children : (value.roots?.[root] ?? []);
+  readDocumentRootChildren(value, root) ?? [];
 
 const childrenAt = (
   children: readonly Descendant[],
@@ -169,9 +173,11 @@ const sameOwnedRoots = (
   if (aRootNames.join(',') !== bRootNames.join(',')) return false;
 
   for (const slot of aRootNames) {
-    const rawAName = aChildRoots?.[slot] as string;
+    const rawAName =
+      aChildRoots && Object.hasOwn(aChildRoots, slot) ? aChildRoots[slot] : '';
     const aName = mapExpectedName ? mapExpectedName(rawAName) : rawAName;
-    const bName = bChildRoots?.[slot] as string;
+    const bName =
+      bChildRoots && Object.hasOwn(bChildRoots, slot) ? bChildRoots[slot] : '';
 
     if (mapExpectedName && aName !== bName) return false;
 
@@ -181,9 +187,9 @@ const sameOwnedRoots = (
     if (pairing === 'seen' || (aName === bName && held.has(aName))) continue;
     if (
       !sameContents(
-        aRoots?.[aName] ?? [],
+        readNamedRootChildren(aRoots, aName) ?? [],
         aRoots,
-        bRoots?.[bName] ?? [],
+        readNamedRootChildren(bRoots, bName) ?? [],
         bRoots,
         dropped,
         held,
@@ -733,9 +739,9 @@ const childRootNames = (element: Element) => {
   };
 
   return childRoots
-    ? Object.keys(childRoots)
-        .sort()
-        .map((slot) => childRoots[slot])
+    ? Object.entries(childRoots)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([, name]) => name)
     : [];
 };
 
@@ -771,7 +777,10 @@ export const copyNormalizer = (
     const inputs = new WeakMap<object, object>();
     const walkRoot = (name: string) => {
       walked.add(name);
-      placeHolders(roots?.[name] ?? [], `${PLACE_MARK}${walked.size}`);
+      placeHolders(
+        readNamedRootChildren(roots, name) ?? [],
+        `${PLACE_MARK}${walked.size}`
+      );
     };
     const placeHolders = (
       list: readonly Descendant[],
@@ -902,7 +911,11 @@ export const copyNormalizer = (
         ...Object.fromEntries(
           [...walked].map((name) => [
             name,
-            copyRecordingInputs(roots[name] ?? [], [], name),
+            copyRecordingInputs(
+              readNamedRootChildren(roots, name) ?? [],
+              [],
+              name
+            ),
           ])
         ),
       },
@@ -922,7 +935,7 @@ const rootsNamedBy = (
       for (const name of childRootNames(node)) {
         if (named.has(name)) continue;
         named.add(name);
-        visit(roots?.[name] ?? []);
+        visit(readNamedRootChildren(roots, name) ?? []);
       }
       visit(node.children);
     }
@@ -1048,9 +1061,9 @@ export const landingHolds = (
       (name) =>
         !named.has(name) ||
         sameContents(
-          expected.roots?.[name] ?? [],
+          readNamedRootChildren(expected.roots, name) ?? [],
           expected.roots,
-          roots?.[name] ?? [],
+          readNamedRootChildren(roots, name) ?? [],
           roots,
           noDroppedKeys,
           NO_KEYS,
@@ -1061,8 +1074,11 @@ export const landingHolds = (
 
   const pairs = rootPairs();
   const keepsSource = (name: string) => {
-    const source = asCopied(sourceRoots?.[name] ?? [], sourceRoots);
-    const target = asCopied(roots?.[name] ?? [], roots);
+    const source = asCopied(
+      readNamedRootChildren(sourceRoots, name) ?? [],
+      sourceRoots
+    );
+    const target = asCopied(readNamedRootChildren(roots, name) ?? [], roots);
 
     return sameContents(
       source.nodes,

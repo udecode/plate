@@ -8,6 +8,7 @@ import { ElementApi } from '../interfaces/element';
 import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import { TextApi } from '../interfaces/text';
+import { readNamedRootChildren } from '../internal/root-location';
 
 export type StructuralPlainTextDiagnostic = Readonly<{
   code:
@@ -73,7 +74,9 @@ export const serializeStructuralPlainText = <V extends Value>(
       if (!ElementApi.isElement(node)) return;
       const contentRoots = state.schema.getElementContentRoots(node);
       const readRoot = (slot: string) => {
-        const rootKey = contentRoots[slot];
+        const rootKey = Object.hasOwn(contentRoots, slot)
+          ? contentRoots[slot]
+          : undefined;
 
         if (!rootKey) return '';
         reachedRoots.add(rootKey);
@@ -97,7 +100,7 @@ export const serializeStructuralPlainText = <V extends Value>(
         }
 
         return serializeNodes(
-          roots[rootKey] ?? [],
+          readNamedRootChildren(roots, rootKey) ?? [],
           rootKey,
           [],
           new Set([...activeRoots, rootKey])

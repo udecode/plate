@@ -18,6 +18,7 @@ import type {
   EditorDocumentValue,
   RootKey,
 } from '../../interfaces/editor';
+import { readNamedRootChildren } from '../../internal/root-location';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { MAIN_ROOT_KEY } from '../root-key';
 import {
@@ -73,7 +74,9 @@ const sameRoots = (a: EditorDocumentValue, b: EditorDocumentValue) => {
 
   return (
     left.length === Object.keys(b.roots ?? {}).length &&
-    left.every(([root, children]) => b.roots?.[root] === children)
+    left.every(
+      ([root, children]) => readNamedRootChildren(b.roots, root) === children
+    )
   );
 };
 

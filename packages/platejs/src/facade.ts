@@ -315,6 +315,8 @@ export {
   findEndMatterLandingIndex,
   splitTopLevelEndMatter,
   getReaderRange,
+  readDocumentRootChildren,
+  readNamedRootChildren,
   mapDetachedSelectionThroughChange,
   isAuthorId,
   isAuthoredFormatOnlyPropertyWrite,

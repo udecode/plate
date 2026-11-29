@@ -329,7 +329,12 @@ export {
 } from '../core/document-view-read';
 export { formatDebugValue } from '../utils/format-debug-value';
 export { isObject } from '../utils/is-object';
-export { getReaderRange, MAIN_ROOT_KEY } from './root-location';
+export {
+  getReaderRange,
+  MAIN_ROOT_KEY,
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from './root-location';
 export { readDocumentRange } from './document-range';
 export { vetoesWrite } from '../core/node-write-veto';
 export {

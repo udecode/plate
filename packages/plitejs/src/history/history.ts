@@ -13,6 +13,7 @@ import type { RootFactsJson } from '../core/change/record';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import type { encodeEditorSelection } from '../core/selection-protocol';
 import type { encodeEditorEffect } from '../core/value-codec';
+import { isDocumentRootKey } from '../internal/root-location';
 import { isObject } from '../utils/is-object';
 import {
   decodeHistoryValue,
@@ -138,7 +139,9 @@ const isSelection = (value: unknown): value is Selection =>
 
 const isAdditionalRoot = (value: unknown) =>
   value === undefined ||
-  (typeof value === 'string' && value.length > 0 && value !== MAIN_ROOT_KEY);
+  (typeof value === 'string' &&
+    isDocumentRootKey(value) &&
+    value !== MAIN_ROOT_KEY);
 
 const isEffect = (value: unknown): value is EditorEffect =>
   isObject(value) &&

@@ -12,6 +12,7 @@ import {
   readDOMFragmentData,
   writeDOMDataTransferFragment,
 } from '../../dom/internal';
+import { readNamedRootChildren } from '../../internal/root-location';
 import { readRootChildren } from '../root-key';
 import { resolvePliteViewBoundarySegmentEndpoint } from '../view-boundary-graph';
 import {
@@ -86,7 +87,7 @@ export const remapProjectedSourceSlice = (
     if (source === undefined) continue;
     if (visited.has(source)) continue;
     visited.add(source);
-    const children = slice.roots?.[source];
+    const children = readNamedRootChildren(slice.roots, source);
     const target = rootNames.get(source);
 
     if (!children || !target) return null;

@@ -28,6 +28,7 @@ import {
   getUpdateStartValue,
   getValueRecords,
   readAuthoredViewKey,
+  readDocumentRootChildren,
   withStoredAuthoredRead,
 } from '../../../facade';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
@@ -237,19 +238,13 @@ const getStoredRootChildren = (
   const start = getUpdateStartValue(editor);
 
   if (start) {
-    return root === MAIN_ROOT_KEY
-      ? start.children
-      : (start.roots?.[root] ?? []);
+    return readDocumentRootChildren(start, root) ?? [];
   }
 
   return withStoredAuthoredRead(editor, () =>
-    editor.read((stored) => {
-      const value = stored.value();
-
-      return root === MAIN_ROOT_KEY
-        ? value.children
-        : (value.roots?.[root] ?? []);
-    })
+    editor.read(
+      (stored) => readDocumentRootChildren(stored.value(), root) ?? []
+    )
   );
 };
 
@@ -492,9 +487,7 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
             root = MAIN_ROOT_KEY,
           }) => {
             const anchor = getFootnoteIndex(
-              root === MAIN_ROOT_KEY
-                ? document.children
-                : (document.roots?.[root] ?? []),
+              readDocumentRootChildren(document, root) ?? [],
               registry.type(PLUGINS.footnote),
               type,
               root
@@ -732,9 +725,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
             root = MAIN_ROOT_KEY,
           }) => {
             const anchor = getFootnoteIndex(
-              root === MAIN_ROOT_KEY
-                ? document.children
-                : (document.roots?.[root] ?? []),
+              readDocumentRootChildren(document, root) ?? [],
               type,
               registry.type(BaseFootnoteDefinitionPlugin),
               root

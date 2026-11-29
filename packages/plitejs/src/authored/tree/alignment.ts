@@ -27,6 +27,7 @@ import {
 import { deriveValue } from '../../core/record-store';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { gridPartsOf, type Survival, survivalUnder } from '../../core/survival';
+import { readDocumentRootChildren } from '../../internal/root-location';
 import { marksOf, type ReviewFacts } from '../facts/facts';
 import { countLedgerWork } from '../ledger/work';
 import {
@@ -796,7 +797,7 @@ const rootByRoot = (
   if (!stored.roots && !settled.roots) return align(stored, settled);
 
   const childrenOf = (value: JsonEditorValue, root: string) =>
-    root === 'main' ? value.children : value.roots?.[root];
+    readDocumentRootChildren(value, root);
   const named = (value: JsonEditorValue) => Object.keys(value.roots ?? {});
   const changes = new Map<string, RootChange>();
 

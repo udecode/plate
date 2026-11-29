@@ -1,5 +1,6 @@
 import type { EditorDocumentValue, NodeKey } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
+import { readDocumentRootChildren } from '../internal/root-location';
 import {
   createInternalDocumentChange,
   type DocumentChange,
@@ -30,9 +31,7 @@ export const documentRootsOf = (document: EditorDocumentValue) => [
 ];
 
 export const rootChildrenOf = (document: EditorDocumentValue, root: string) =>
-  (root === MAIN
-    ? document.children
-    : (document.roots?.[root] ?? [])) as readonly JsonNode[];
+  (readDocumentRootChildren(document, root) ?? []) as readonly JsonNode[];
 
 export const visitElements = (
   nodes: readonly JsonNode[],

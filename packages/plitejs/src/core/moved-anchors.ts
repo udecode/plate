@@ -7,6 +7,7 @@ import type { Descendant } from '../interfaces/node';
 import { type Range, RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
+import { assertDocumentRootKey } from '../internal/root-location';
 import {
   type AnchorPlace,
   type AnchorStateListener,
@@ -269,6 +270,7 @@ export const collectMovedAnchors = (
   source: NodeSelection | Range,
   options: Readonly<{ cut?: true }> = {}
 ): MovedAnchors | null => {
+  assertDocumentRootKey(root);
   const { builder } = getDefined(getTransactionSnapshot(editor));
 
   if (SUSPENDED_PLACEMENT.has(getEditorRuntimeOwner(editor))) return null;

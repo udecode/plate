@@ -13,7 +13,7 @@ import {
   type Path,
   type Range,
 } from '../../../core';
-import { projectAuthoredRange } from '../../../facade';
+import { projectAuthoredRange, readNamedRootChildren } from '../../../facade';
 import { BaseBlockquotePlugin } from '../../../features/basic-nodes';
 import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
 import { projectPlateFormatDocument } from '../../../lib/editor/withPlite';
@@ -429,7 +429,7 @@ const exportedStoriesOf = (
 
   if (renderedRoots && document.roots) {
     for (const rootKey of renderedRoots) {
-      const rootNodes = document.roots[rootKey];
+      const rootNodes = readNamedRootChildren(document.roots, rootKey);
 
       if (rootNodes) stories.push(rootNodes);
     }

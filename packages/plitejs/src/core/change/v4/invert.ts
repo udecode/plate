@@ -1,4 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
+import { readNamedRootChildren } from '../../../internal/root-location';
 import {
   getRecordSetVersion,
   getValueRecords,
@@ -396,7 +397,7 @@ const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
     }
 
     case 'delete_root': {
-      const nodes = state.roots[step.root];
+      const nodes = readNamedRootChildren(state.roots, step.root);
 
       if (!nodes) {
         throw new Error(`Missing v4 delete_root "${step.root}".`);
@@ -560,7 +561,7 @@ const invertV4StepsSparsely = (
 
   const ensureRootList = (root: string) => {
     if (root === 'main') return state.children;
-    let list = state.roots[root];
+    let list = readNamedRootChildren(state.roots, root);
 
     if (!list) {
       list = [];

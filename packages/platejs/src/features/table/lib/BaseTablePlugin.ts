@@ -37,6 +37,7 @@ import { domCommands } from '../../../dom/plite-dom.internal';
 import {
   fitSlicePlacements,
   getCompiledEditorSchema,
+  readNamedRootChildren,
   splitTopLevelEndMatter,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
@@ -392,7 +393,7 @@ const projectTableSelectionSlice = (
         editor.read.schema.getElementContentRoots(node)
       )) {
         if (visited.has(root)) continue;
-        const rootChildren = projected.roots?.[root];
+        const rootChildren = readNamedRootChildren(projected.roots, root);
 
         if (!rootChildren) {
           throw new Error(`Missing content slice source root "${root}".`);
@@ -2585,7 +2586,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             const rootChildren =
               targetRoot === undefined
                 ? null
-                : context.editor.read.value().roots?.[targetRoot];
+                : readNamedRootChildren(
+                    context.editor.read.value().roots,
+                    targetRoot
+                  );
 
             for (const path of target.paths) {
               const node = rootChildren

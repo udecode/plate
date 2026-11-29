@@ -128,7 +128,9 @@ export const copyRoot = <K extends string>(
 
   if (index) {
     setLazyRoot(target, key, index);
-  } else {
+  } else if (Object.hasOwn(source, sourceKey)) {
     target[key] = source[sourceKey];
+  } else {
+    target[key] = undefined;
   }
 };

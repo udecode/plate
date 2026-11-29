@@ -39,6 +39,7 @@ import {
   nonWritableRoot,
   publishEditorRefusal,
   readCommitRootIndex,
+  readDocumentRootChildren,
   readShownDocument,
   registerEditorTransactionGuard,
   resolveLocationRoot,
@@ -191,8 +192,7 @@ const hasLockedDescendant = (
 const rootChildrenOf = (
   value: EditorDocumentValue,
   root: RootKey
-): readonly Descendant[] =>
-  root === MAIN_ROOT_KEY ? value.children : (value.roots?.[root] ?? []);
+): readonly Descendant[] => readDocumentRootChildren(value, root) ?? [];
 
 const getElementInRoot = (
   value: EditorDocumentValue,

@@ -19,6 +19,10 @@ import { type Path, PathApi } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';
 import { failInvariant } from '../internal/fail-invariant';
+import {
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../internal/root-location';
 import { readCommitAnchors } from './anchor-state';
 import type { CompletedTextDeletion } from './change/builder';
 import type { CarriedRun } from './change/carried-run';
@@ -396,7 +400,7 @@ const topLevelIndexAt = (
 };
 
 const valueRoot = (value: JsonEditorValue, root: RootKey) =>
-  root === 'main' ? value.children : (value.roots?.[root] ?? []);
+  readDocumentRootChildren(value, root) ?? [];
 
 const buildOwnedSnapshotIndex = (
   children: NodeList,
@@ -791,7 +795,8 @@ const createCommitChanged = ({
     (!replace ||
       (root === 'main'
         ? before.children === after.children
-        : before.roots?.[root] === after.roots?.[root]));
+        : readNamedRootChildren(before.roots, root) ===
+          readNamedRootChildren(after.roots, root)));
 
   const getRootDetails = (root: RootKey): RootChangeDetails => {
     const cached = rootDetails.get(root);

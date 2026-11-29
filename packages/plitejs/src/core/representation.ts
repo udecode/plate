@@ -12,6 +12,7 @@ import type {
   EditorDocumentValue,
 } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
+import { readDocumentRootChildren } from '../internal/root-location';
 import { inheritNodeKey } from '../utils/node-keys';
 import type { SinceValidated } from './change/builder';
 import {
@@ -533,9 +534,7 @@ export const canonicalizeElement = (
   canonicalizeNode(editor, element, root, {}, ancestorsNearestFirst) as Element;
 
 const getRootChildren = (value: JsonEditorValue, root: string) =>
-  (root === 'main'
-    ? value.children
-    : (value.roots?.[root] ?? [])) as readonly Descendant[];
+  (readDocumentRootChildren(value, root) ?? []) as readonly Descendant[];
 
 const getDescendant = (
   children: NodeList<Descendant>,

@@ -1,5 +1,6 @@
 import type { Value } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
+import { readNamedRootChildren } from '../internal/root-location';
 import { ContentSlice } from './content-slice';
 import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
 
@@ -37,7 +38,7 @@ export const importContentSlice = <V extends Value>(
     sameNodes(content, slice.content) &&
     (!roots ||
       Object.entries(roots).every(([root, children]) =>
-        sameNodes(children, slice.roots?.[root] ?? [])
+        sameNodes(children, readNamedRootChildren(slice.roots, root) ?? [])
       ))
   ) {
     return slice;

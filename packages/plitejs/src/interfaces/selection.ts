@@ -1,3 +1,7 @@
+import {
+  assertNamedDocumentRootKey,
+  isDocumentRootKey,
+} from '../internal/root-location';
 import type { NamedRootKey } from './editor';
 import type { Path } from './path';
 import { PathApi } from './path';
@@ -131,7 +135,8 @@ const isStrictPoint = (value: unknown): value is Point =>
   Number.isSafeInteger(value.offset) &&
   (value.offset as number) >= 0 &&
   isStrictPath(value.path) &&
-  (value.root === undefined || typeof value.root === 'string');
+  (value.root === undefined ||
+    (typeof value.root === 'string' && isDocumentRootKey(value.root)));
 
 const isMarks = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isRecord(value);
@@ -190,7 +195,9 @@ export const SelectionApi = Object.freeze({
           Array.isArray(value.paths) &&
           value.paths.length === 1)) &&
       (value.root === undefined ||
-        (typeof value.root === 'string' && value.root !== 'main')) &&
+        (typeof value.root === 'string' &&
+          value.root !== 'main' &&
+          isDocumentRootKey(value.root))) &&
       isCanonicalPaths(value.paths) &&
       isStrictPath(value.anchorPath) &&
       isStrictPath(value.focusPath) &&
@@ -228,8 +235,8 @@ export const SelectionApi = Object.freeze({
     if (mode !== 'block' && mode !== 'object') {
       throw new Error("Node selection mode must be 'block' or 'object'.");
     }
-    if (options.root === 'main') {
-      throw new Error('Omit root to target the primary document.');
+    if (options.root !== undefined) {
+      assertNamedDocumentRootKey(options.root);
     }
 
     const canonicalPaths = canonicalizePaths(paths);
@@ -269,9 +276,8 @@ export const SelectionApi = Object.freeze({
     const anchorRoot = selection.anchor.root;
     const focusRoot = selection.focus.root;
 
-    if (anchorRoot === 'main' || focusRoot === 'main') {
-      throw new Error('Omit root to target the primary document.');
-    }
+    if (anchorRoot !== undefined) assertNamedDocumentRootKey(anchorRoot);
+    if (focusRoot !== undefined) assertNamedDocumentRootKey(focusRoot);
     if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
       throw new Error('Cannot target multiple editor roots in one range.');
     }

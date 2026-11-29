@@ -1,5 +1,11 @@
 import type { NamedRootKey, NodeKey } from '../../interfaces/editor';
 import { getDefined } from '../../internal/get-defined';
+import {
+  assertDocumentRootKey,
+  assertNamedDocumentRootKey,
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../../internal/root-location';
 import { isStructurallyImmutable } from '../clone';
 import {
   applyRecordOps,
@@ -110,38 +116,17 @@ export type DocumentCorrection = (
   changedRanges: readonly DocumentChangedRange[]
 ) => JsonEditorValue;
 
-// Listed rather than read from Object.prototype, so a polyfill or a host
-// flag such as --disable-proto cannot change which root names pass.
-const unsafeDocumentRootKeys: ReadonlySet<string> = new Set([
-  '__defineGetter__',
-  '__defineSetter__',
-  '__lookupGetter__',
-  '__lookupSetter__',
-  '__proto__',
-  'constructor',
-  'hasOwnProperty',
-  'isPrototypeOf',
-  'propertyIsEnumerable',
-  'prototype',
-  'toLocaleString',
-  'toString',
-  'valueOf',
-]);
+export {
+  assertDocumentRootKey,
+  assertNamedDocumentRootKey,
+  isDocumentRootKey,
+} from '../../internal/root-location';
 
 const unsafeOwnKeyNames: ReadonlySet<string> = new Set([
   '__proto__',
   'constructor',
   'prototype',
 ]);
-
-export const isDocumentRootKey = (root: string) =>
-  root.length > 0 && !unsafeDocumentRootKeys.has(root);
-
-export function assertDocumentRootKey(root: unknown): asserts root is string {
-  if (typeof root !== 'string' || !isDocumentRootKey(root)) {
-    throw new Error(`Invalid document root key ${String(root)}.`);
-  }
-}
 
 function assertOwnKeyName(key: unknown): asserts key is string {
   if (
@@ -150,16 +135,6 @@ function assertOwnKeyName(key: unknown): asserts key is string {
     unsafeOwnKeyNames.has(key)
   ) {
     throw new Error(`Invalid document root key ${String(key)}.`);
-  }
-}
-
-export function assertNamedDocumentRootKey(
-  root: unknown
-): asserts root is string {
-  assertDocumentRootKey(root);
-
-  if (root === 'main') {
-    throw new Error('Omit root to target the primary document.');
   }
 }
 
@@ -416,8 +391,7 @@ export const valueRoot = <T>(
     roots?: Readonly<Record<string, readonly T[]>>;
   }>,
   root: string
-): readonly T[] =>
-  root === 'main' ? value.children : (value.roots?.[root] ?? []);
+): readonly T[] => readDocumentRootChildren(value, root) ?? [];
 
 /** @internal */
 export const valueRootIndex = (value: JsonEditorValue, root: string) =>
@@ -443,11 +417,14 @@ const freezeAppliedRoot = (
   const index = lazyRootOf(holder, key);
 
   if (!index) {
-    deepFreeze(holder[key]);
+    if (Object.hasOwn(holder, key)) deepFreeze(holder[key]);
 
     return;
   }
-  const input = source && !lazyRootOf(source, key) ? source[key] : undefined;
+  const input =
+    source && !lazyRootOf(source, key) && Object.hasOwn(source, key)
+      ? source[key]
+      : undefined;
 
   if (Array.isArray(input) && isStructurallyImmutable(input)) {
     index.nodes.forEach((node) => deepFreeze(node));
@@ -2730,7 +2707,7 @@ const touchedTopBlocksHaveIds = (
   if (change.empty) return true;
 
   for (const [root] of getInternalDocumentChangeEntries(change)) {
-    if (root !== 'main' && !base.roots?.[root]) continue;
+    if (root !== 'main' && !readNamedRootChildren(base.roots, root)) continue;
     const ranges = getInternalDocumentChangeRanges(change, root);
 
     if (ranges.length === 0) continue;
@@ -2862,7 +2839,7 @@ const idToRootMap = (value: JsonEditorValue): ReadonlyMap<string, string> => {
   walk('main', value.children);
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      walk(root, value.roots[root]);
+      walk(root, readNamedRootChildren(value.roots, root) ?? []);
     }
   }
 
@@ -3400,7 +3377,7 @@ const mayRebaseV4ForReplay = (
 
     if (roots.size === 0) return null;
     for (const root of roots) {
-      const nodes = root === 'main' ? value.children : value.roots?.[root];
+      const nodes = readDocumentRootChildren(value, root);
 
       if (nodes?.some(nodeHasMissingId)) return null;
     }

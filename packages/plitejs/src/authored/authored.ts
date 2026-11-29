@@ -177,6 +177,10 @@ import { SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
 import { randomUuid } from '../internal/random-uuid';
 import {
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../internal/root-location';
+import {
   indexAuthoredChanges,
   type Occurrence,
   readAuthoredDetails,
@@ -826,8 +830,8 @@ const acceptsTo = (
     jsonEqual(names.toSorted(), Object.keys(wroteRoots).toSorted()) &&
     names.every((name) =>
       listAcceptsTo(
-        getDefined(roots[name]),
-        getDefined(wroteRoots[name]),
+        getDefined(readNamedRootChildren(roots, name)),
+        getDefined(readNamedRootChildren(wroteRoots, name)),
         holdsParts,
         reservedId
       )
@@ -2604,9 +2608,7 @@ export const createAuthoredPlugin = (
             mode
           ) as EditorDocumentValue;
 
-          if (root === 'main') return preview.children;
-
-          return preview.roots?.[root] ?? null;
+          return readDocumentRootChildren(preview, root) ?? null;
         },
         readStored: storedRead,
         readView: (view, read) => {
@@ -3170,7 +3172,7 @@ export const createAuthoredPlugin = (
                 [...step.change.createRoots].filter(
                   (root) =>
                     !contentChange.createRoots.has(root) &&
-                    !before.roots?.[root]
+                    !readNamedRootChildren(before.roots, root)
                 )
               )
             );

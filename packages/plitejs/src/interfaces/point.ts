@@ -1,4 +1,4 @@
-import { getPointRoot } from '../internal/root-location';
+import { getPointRoot, isDocumentRootKey } from '../internal/root-location';
 import { isObject } from '../utils/is-object';
 import { type Path, PathApi } from './path';
 
@@ -83,7 +83,8 @@ export const PointApi: Readonly<PointInterface> = Object.freeze({
     return (
       isObject(value) &&
       typeof value.offset === 'number' &&
-      (value.root === undefined || typeof value.root === 'string') &&
+      (value.root === undefined ||
+        (typeof value.root === 'string' && isDocumentRootKey(value.root))) &&
       PathApi.isPath(value.path)
     );
   },

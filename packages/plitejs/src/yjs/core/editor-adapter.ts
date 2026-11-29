@@ -39,6 +39,7 @@ import type {
   Selection,
 } from '../../index';
 import { NodeApi, RangeApi, SelectionApi } from '../../index';
+import { readDocumentRootChildren } from '../../internal/root-location';
 import type { YjsEditor } from './editor-types';
 import type { PendingYjsEffect } from './shared-effect-log';
 
@@ -216,7 +217,7 @@ export const createYjsEditorAdapter = (
   const readChildren = (root: string): readonly Descendant[] => {
     const value = readValue();
 
-    return root === 'main' ? value.children : (value.roots?.[root] ?? []);
+    return readDocumentRootChildren(value, root) ?? [];
   };
   const applyRemote: YjsEditorAdapter['applyRemote'] = (
     {

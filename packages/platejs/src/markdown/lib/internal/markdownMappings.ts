@@ -9,6 +9,7 @@ import {
   type MarkdownMarkWrapper,
   type MarkdownRefusal,
 } from '../../../core';
+import { readNamedRootChildren } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import {
   getPlateNodeMappingContributions,
@@ -694,7 +695,7 @@ const createEncodeContext = (
       }
       options.readRoots.add(root);
 
-      return options.document.roots?.[root] ?? [];
+      return readNamedRootChildren(options.document.roots, root) ?? [];
     },
     ...createPluginFormatModelView(
       options.document,

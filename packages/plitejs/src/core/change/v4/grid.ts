@@ -1,4 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
+import { readNamedRootChildren } from '../../../internal/root-location';
 import { REPAIR_SCOPE, parseScopedElementId } from '../../reserved-element-id';
 import type {
   CompiledEditorSchema,
@@ -196,7 +197,7 @@ const collectAllIds = (value: JsonEditorValue): Set<string> => {
   walk(value.children);
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      const nodes = value.roots[root];
+      const nodes = readNamedRootChildren(value.roots, root);
 
       if (nodes) walk(nodes);
     }
@@ -294,7 +295,7 @@ const findGridsAndAncestors = (
   walk(value.children, null);
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      const nodes = value.roots[root];
+      const nodes = readNamedRootChildren(value.roots, root);
 
       if (nodes) walk(nodes, null);
     }

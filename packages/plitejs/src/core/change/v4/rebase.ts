@@ -1,4 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
+import { readNamedRootChildren } from '../../../internal/root-location';
 import {
   getRecordSetVersion,
   getValueRecords,
@@ -140,7 +141,7 @@ const indexDoc = (value: JsonEditorValue): DocSnapshotIndex => {
 
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      const nodes = value.roots[root];
+      const nodes = readNamedRootChildren(value.roots, root);
 
       if (!nodes) continue;
       roots.set(root, nodes);
@@ -2432,7 +2433,9 @@ const tryScopeBaseForV4Rebase = (
   let gapSeq = 0;
 
   for (const root of allRoots) {
-    if (root !== 'main' && !base.roots?.[root]) return null;
+    if (root !== 'main' && !readNamedRootChildren(base.roots, root)) {
+      return null;
+    }
     const index =
       root === 'main'
         ? rootIndexOf(base, 'children')
@@ -2631,8 +2634,8 @@ const spliceScopedAfterIntoBase = (
 
   for (const [root, plan] of plans) {
     if (root === 'main') continue;
-    const baseRoot = base.roots?.[root] ?? [];
-    const scopedRoot = scopedAfter.roots?.[root] ?? [];
+    const baseRoot = readNamedRootChildren(base.roots, root) ?? [];
+    const scopedRoot = readNamedRootChildren(scopedAfter.roots, root) ?? [];
     const spliced = spliceRoot(baseRoot, scopedRoot, plan);
 
     if (!spliced) return null;

@@ -9,6 +9,7 @@ import { getSetSite } from '../../core/public-state';
 import { settleRange } from '../../core/set-root';
 import type { Anchor, Descendant, Point, Range } from '../../index';
 import { NodeApi, RangeApi } from '../../index';
+import { readNamedRootChildren } from '../../internal/root-location';
 import {
   createYjsAwarenessSelection,
   yjsAwarenessSelectionsEqual,
@@ -173,7 +174,7 @@ export const createYjsAwarenessAdapter = <
   childrenFor = (root) =>
     root === 'main'
       ? editor.read.children()
-      : (editor.read.value().roots?.[root] ?? []),
+      : (readNamedRootChildren(editor.read.value().roots, root) ?? []),
   withRootIndex = (_root, read) => read(),
   validateCursorData,
 }: YjsAwarenessAdapterOptions<TCursorData>): YjsAwarenessAdapter<TCursorData> => {

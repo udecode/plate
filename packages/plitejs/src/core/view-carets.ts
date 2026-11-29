@@ -19,6 +19,7 @@ import {
   type SelectionValue,
 } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
+import { readDocumentRootChildren } from '../internal/root-location';
 import { toStoredTarget, withAuthoredUpdateView } from './authored-runtime';
 import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
@@ -27,7 +28,7 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from './editor-runtime';
-import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
+import { toInternalRoot, toPublicRoot } from './public-root';
 import {
   getActiveEditorTransaction,
   getCurrentSelection,
@@ -1169,7 +1170,7 @@ const committedLens = (owner: Editor, root: string): KeyLens => ({
 export const rootChildrenOf =
   (value: () => EditorDocumentValue, root: string) =>
   (): readonly Descendant[] =>
-    root === MAIN_ROOT_KEY ? value().children : (value().roots?.[root] ?? []);
+    readDocumentRootChildren(value(), root) ?? [];
 
 const rooted = (selection: Selection, root: string): Selection => {
   const named = toPublicRoot(root);

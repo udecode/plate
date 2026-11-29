@@ -20,13 +20,18 @@ const getExplicitChildRoot = (
   const defaultChildRoot =
     typeof element.childRoot === 'string' ? element.childRoot : undefined;
 
-  return (
-    childRoots?.[slot] ??
-    (slot === DEFAULT_CHILD_ROOT_SLOT
-      ? (childRoots?.[DEFAULT_CHILD_ROOT_SLOT] ?? defaultChildRoot)
-      : null) ??
-    null
-  );
+  const direct =
+    childRoots && Object.hasOwn(childRoots, slot)
+      ? childRoots[slot]
+      : undefined;
+  const fallback =
+    slot === DEFAULT_CHILD_ROOT_SLOT
+      ? ((childRoots && Object.hasOwn(childRoots, DEFAULT_CHILD_ROOT_SLOT)
+          ? childRoots[DEFAULT_CHILD_ROOT_SLOT]
+          : undefined) ?? defaultChildRoot)
+      : null;
+
+  return direct ?? fallback ?? null;
 };
 
 /**

@@ -7,7 +7,10 @@ import type {
 import { type Descendant, NodeApi } from '../interfaces/node';
 import type { SchemaContentRootOwnership } from '../interfaces/schema';
 import { getDefined } from '../internal/get-defined';
-import { isDocumentRootKey } from './change/document-change';
+import {
+  isDocumentRootKey,
+  readNamedRootChildren,
+} from '../internal/root-location';
 import { ContentSlice } from './content-slice';
 import { rewriteContentRootReferences } from './content-slice-roots';
 import { getEditorSchema } from './editor-runtime';
@@ -141,10 +144,7 @@ const keptRoots = <V extends Value>(
     const owners = declared.get(root) ?? [];
 
     if (!isDocumentRootKey(root) || !agree(owners)) continue;
-    const held =
-      draft.roots && Object.hasOwn(draft.roots, root)
-        ? draft.roots[root]
-        : undefined;
+    const held = readNamedRootChildren(draft.roots, root);
     const residents = held ? resident(root) : [];
 
     if (residents.length > 0) {
@@ -155,7 +155,7 @@ const keptRoots = <V extends Value>(
     if (!held) {
       if (!reserved?.has(root)) kept.set(root, 'created');
     } else if (
-      [held, start()?.roots?.[root]].every(
+      [held, readNamedRootChildren(start()?.roots, root)].every(
         (children) =>
           !children ||
           schema.holdsRootContent(root, children, getDefined(owners[0]).content)
@@ -186,9 +186,11 @@ const reachedRoots = <V extends Value>(
       if (!NodeApi.isElement(node)) continue;
 
       for (const { root } of schema.getElementOwnedRoots(node)) {
-        if (reached.has(root) || !Object.hasOwn(roots, root)) continue;
+        const children = readNamedRootChildren(roots, root);
+
+        if (reached.has(root) || !children) continue;
         reached.add(root);
-        if (!unentered.has(root)) visit(getDefined(roots[root]));
+        if (!unentered.has(root)) visit(children);
       }
       visit(node.children);
     }
@@ -250,7 +252,12 @@ export const renewContentSlice = <V extends Value>(
       [...renewed].flatMap(([source, { kind, landsAs }]) =>
         kind === 'aliased'
           ? []
-          : [[landsAs, rewrite(getDefined(sourceRoots[source]))]]
+          : [
+              [
+                landsAs,
+                rewrite(getDefined(readNamedRootChildren(sourceRoots, source))),
+              ],
+            ]
       )
     )
   );

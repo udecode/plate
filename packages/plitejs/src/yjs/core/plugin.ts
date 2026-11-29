@@ -15,6 +15,7 @@ import type {
   PluginDefinitionInput,
   PluginFactoryTypeLambda,
 } from '../../interfaces/editor';
+import { readDocumentRootChildren } from '../../internal/root-location';
 import { YjsBinding } from './binding';
 import { YjsController } from './controller';
 import {
@@ -199,9 +200,7 @@ const createBindingRuntime = <TCursorData extends YjsRemoteCursorData>(
               });
               const value = transaction.changes.apply(before);
 
-              return root === 'main'
-                ? value.children
-                : (value.roots?.[root] ?? []);
+              return readDocumentRootChildren(value, root) ?? [];
             }),
           emptyValueFor,
         });

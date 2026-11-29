@@ -126,7 +126,12 @@ import type {
 } from '../interfaces/transforms/node';
 import { getDefined } from '../internal/get-defined';
 import { lawCheckEnabled } from '../internal/law-check';
-import { getLocationRoot, stripLocationRoots } from '../internal/root-location';
+import {
+  getLocationRoot,
+  readDocumentRootChildren,
+  readNamedRootChildren,
+  stripLocationRoots,
+} from '../internal/root-location';
 import {
   insertNodes,
   liftNodes,
@@ -2314,11 +2319,7 @@ export const commitRecordedDraft = (
     notifyAnchorChanges(
       editor,
       anchorChange((root) =>
-        DocumentIndex.fromValue(
-          root === MAIN_ROOT_KEY
-            ? written.children
-            : (written.roots?.[root] ?? [])
-        )
+        DocumentIndex.fromValue(readDocumentRootChildren(written, root) ?? [])
       ),
       recorded.indexedAfter,
       { runtimePaths: false }
@@ -3377,7 +3378,10 @@ const childrenOf = (source: ChildrenSource) =>
 const rootSourceOf = (
   roots: Readonly<Record<string, readonly Descendant[]>>,
   root: string
-): ChildrenSource => lazyRootOf(roots, root) ?? roots[root] ?? EMPTY_CHILDREN;
+): ChildrenSource =>
+  lazyRootOf(roots, root) ??
+  readNamedRootChildren(roots, root) ??
+  EMPTY_CHILDREN;
 
 const setRoot = (
   target: Record<string, unknown>,
@@ -3923,7 +3927,7 @@ const getLookupIndex = (
 
   if (known) return known;
 
-  const children = transactionSnapshot.roots[root];
+  const children = readNamedRootChildren(transactionSnapshot.roots, root);
 
   return children
     ? snapshotIndexOf(owner, children, getReadProjectionLane(owner))
@@ -5345,7 +5349,7 @@ const getChildrenSource = (editor: Editor): ChildrenSource => {
     return root === MAIN_ROOT_KEY
       ? (lazyRootOf(projection, 'children') ?? projection.children)
       : (lazyRootOf(projection.roots, root) ??
-          projection.roots?.[root] ??
+          readNamedRootChildren(projection.roots, root) ??
           EMPTY_CHILDREN);
   }
   const context = getTransactionSpecContext(editor);
@@ -5357,7 +5361,7 @@ const getChildrenSource = (editor: Editor): ChildrenSource => {
       ? (lazyRootOf(value, 'children') ??
           (value.children as readonly Descendant[]))
       : (lazyRootOf(value.roots, context.currentChildrenRoot) ??
-          (value.roots?.[context.currentChildrenRoot] as
+          (readNamedRootChildren(value.roots, context.currentChildrenRoot) as
             | readonly Descendant[]
             | undefined) ??
           EMPTY_CHILDREN);
@@ -5457,7 +5461,9 @@ const getEditorRootChildren = (
     getTransactionSpecContext(editor)?.snapshot.builder.value;
 
   if (value) {
-    return root === MAIN_ROOT_KEY ? value.children : value.roots?.[root];
+    return root === MAIN_ROOT_KEY
+      ? value.children
+      : readNamedRootChildren(value.roots, root);
   }
   const owner = getEditorRuntimeOwner(editor);
   const storedRoots = ROOTS.get(owner);
@@ -5645,7 +5651,7 @@ const readDocumentValueElementRevision = (
 ): string | null => {
   const schema = getCompiledEditorSchema(owner);
   const readRoot = (root: string): readonly JsonNode[] | undefined =>
-    root === MAIN_ROOT_KEY ? value.children : value.roots?.[root];
+    readDocumentRootChildren(value, root);
   let node: JsonNode | undefined;
 
   if (scopeRoot !== MAIN_ROOT_KEY) {
@@ -5656,7 +5662,10 @@ const readDocumentValueElementRevision = (
     node = findElementNodeById(value.children, id);
     if (!node && value.roots) {
       for (const root of Object.keys(value.roots).toSorted()) {
-        node = findElementNodeById(value.roots[root], id);
+        node = findElementNodeById(
+          readNamedRootChildren(value.roots, root) ?? [],
+          id
+        );
         if (node) break;
       }
     }
@@ -5664,7 +5673,9 @@ const readDocumentValueElementRevision = (
 
   return node
     ? fingerprintNodeSubtree(schema, node, (root) =>
-        root === MAIN_ROOT_KEY ? undefined : value.roots?.[root]
+        root === MAIN_ROOT_KEY
+          ? undefined
+          : readNamedRootChildren(value.roots, root)
       )
     : null;
 };
@@ -6085,7 +6096,11 @@ const resolveLiveCopyKey = (owner: Editor, copy: object) => {
       nodeKey = getNodeKeyForNode(copy, owner, lane);
       path = nodeKey ? index.pathOf(nodeKey) : null;
     }
-    if (path && nodeAtPath(roots[root], path) === copy) return nodeKey;
+    const rootChildren = readNamedRootChildren(roots, root);
+
+    if (path && rootChildren && nodeAtPath(rootChildren, path) === copy) {
+      return nodeKey;
+    }
   }
 
   return null;
@@ -6676,7 +6691,7 @@ const materializeContentSliceRoots = (
 
     pending.delete(root);
     if (created.has(root)) continue;
-    const content = slice.roots[root];
+    const content = readNamedRootChildren(slice.roots, root);
 
     if (!content) continue;
     applyDocumentChangeStep(
@@ -7339,7 +7354,7 @@ const namesUncopiedRoot = (
   return (
     !!slots &&
     Object.keys(slots).some((slot) => {
-      const childRoot = roots[slot];
+      const childRoot = Object.hasOwn(roots, slot) ? roots[slot] : undefined;
 
       return (
         typeof childRoot !== 'string' ||
@@ -7970,10 +7985,7 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
       exclusiveRoots,
       ownership,
       ownRoots,
-      readRoot: (name) =>
-        source.roots && Object.hasOwn(source.roots, name)
-          ? source.roots[name]
-          : undefined,
+      readRoot: (name) => readNamedRootChildren(source.roots, name),
       sharedCopyRoots,
       sharedRoots,
       usedRoots,
@@ -8286,11 +8298,13 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
       if (!NodeApi.isElement(node)) continue;
 
       for (const { root: ownedRoot } of schema.getElementOwnedRoots(node)) {
-        if (appended && !prepared.roots?.[ownedRoot]) continue;
-        if (surviving.has(ownedRoot)) continue;
-        const rootChildren = current.roots?.[ownedRoot];
+        const preparedRoot = readNamedRootChildren(prepared.roots, ownedRoot);
 
-        if (!prepared.roots?.[ownedRoot] || !rootChildren) return false;
+        if (appended && !preparedRoot) continue;
+        if (surviving.has(ownedRoot)) continue;
+        const rootChildren = readNamedRootChildren(current.roots, ownedRoot);
+
+        if (!preparedRoot || !rootChildren) return false;
         surviving.add(ownedRoot);
         if (!walk(rootChildren)) return false;
       }
@@ -8307,10 +8321,7 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
   }
   if (
     !walk(
-      (root === MAIN_ROOT_KEY
-        ? current.children
-        : (current.roots?.[root] ?? [])
-      ).filter(
+      (readDocumentRootChildren(current, root) ?? []).filter(
         (node) =>
           NodeApi.isElement(node) &&
           schema.getElementSlicePolicy(node).endMatter
@@ -8321,7 +8332,12 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
     return false;
   }
   for (const rootName of Object.keys(prepared.roots ?? {})) {
-    if (surviving.has(rootName) || !current.roots?.[rootName]) continue;
+    if (
+      surviving.has(rootName) ||
+      !readNamedRootChildren(current.roots, rootName)
+    ) {
+      continue;
+    }
     applyDocumentChangeStep(
       editor,
       getActiveDocumentChangeBuilder(editor).deleteRoot(rootName)
@@ -10453,7 +10469,7 @@ export const getUpdateView = <
           editor
         ).getElementOwnedRoots(node)) {
           if (visited.has(ownedRoot)) continue;
-          const children = document.roots?.[ownedRoot];
+          const children = readNamedRootChildren(document.roots, ownedRoot);
 
           if (!children) continue;
           visited.add(ownedRoot);
@@ -11346,9 +11362,9 @@ export const getUpdateView = <
           }
           requireMutableRoot(root);
           const roots = getEditorDocumentRoots(editor);
-          const children = roots[root];
+          const children = readNamedRootChildren(roots, root);
 
-          if (!Object.hasOwn(roots, root) || children === undefined) {
+          if (children === undefined) {
             throw new Error(`Cannot delete missing editor root "${root}".`);
           }
 
@@ -11728,9 +11744,9 @@ export const getUpdateView = <
           }
           requireMutableRoot(root);
           const roots = getEditorDocumentRoots(editor);
-          const previousChildren = roots[root];
+          const previousChildren = readNamedRootChildren(roots, root);
 
-          if (!Object.hasOwn(roots, root) || previousChildren === undefined) {
+          if (previousChildren === undefined) {
             throw new Error(`Cannot replace missing editor root "${root}".`);
           }
 
@@ -15671,7 +15687,7 @@ export function retainTransactionSnapshotIndex(
 
   const index = snapshotIndexOf(
     getEditorRuntimeOwner(editor),
-    transactionSnapshot.roots[root] ?? []
+    readNamedRootChildren(transactionSnapshot.roots, root) ?? []
   );
 
   transactionSnapshot.rootIndexes.set(root, index);
@@ -15685,7 +15701,7 @@ const getTransactionBeforeRootSnapshot = (
   transactionSnapshot: TransactionSnapshot,
   root: string
 ): EditorSnapshot => {
-  const children = transactionSnapshot.roots[root] ?? [];
+  const children = readNamedRootChildren(transactionSnapshot.roots, root) ?? [];
   const index =
     transactionSnapshot.baseRuntimeIndexes.get(root)?.() ??
     retainTransactionSnapshotIndex(editor, transactionSnapshot, root);
@@ -15876,8 +15892,7 @@ const getProtectedInlineSpacerNodes = (
     getTransactionSnapshot(editor)?.protectedInlineSpacerPaths.get(root);
 
   if (!paths?.length) return undefined;
-  const children =
-    root === MAIN_ROOT_KEY ? value.children : (value.roots?.[root] ?? []);
+  const children = readDocumentRootChildren(value, root) ?? [];
   const rootNode = { children } as PliteNode;
   const nodes = new Set<Descendant>();
 
@@ -16307,9 +16322,7 @@ const getDocumentRootChildren = (
   value: JsonEditorValue,
   root: RootKey
 ): readonly Descendant[] =>
-  (root === MAIN_ROOT_KEY
-    ? value.children
-    : (value.roots?.[root] ?? [])) as readonly Descendant[];
+  (readDocumentRootChildren(value, root) ?? []) as readonly Descendant[];
 
 const getDocumentRootNodes = (
   value: JsonEditorValue,
@@ -18431,9 +18444,8 @@ const createRootFitTransactionSpec = (
     return createTransactionSpec(editor, () => {
       const builder = getActiveDocumentChangeBuilder(editor);
       const currentRoot =
-        root === MAIN_ROOT_KEY
-          ? (builder.value as EditorDocumentValue).children
-          : ((builder.value as EditorDocumentValue).roots?.[root] ?? []);
+        readDocumentRootChildren(builder.value as EditorDocumentValue, root) ??
+        [];
       const step = builder.replaceChildren(
         root,
         [],
@@ -18557,12 +18569,7 @@ const keepSnapshotIds = (
     [current.children, input.children],
     ...inputRoots.map(
       ([root, nodes]) =>
-        [
-          current.roots && Object.hasOwn(current.roots, root)
-            ? current.roots[root]
-            : [],
-          nodes,
-        ] as const
+        [readNamedRootChildren(current.roots, root) ?? [], nodes] as const
     ),
   ]);
 
@@ -18608,6 +18615,7 @@ export const replaceTransformedSnapshot = (
       (explicitSelection !== null
         ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
         : MAIN_ROOT_KEY);
+    assertDocumentRootKey(selectedRoot);
     const fitted = getEditorSchema(editor).fitDocumentRaw({
       children: children as Value,
       ...(snapshotInput.meta === undefined ? {} : { meta: snapshotInput.meta }),
@@ -18630,7 +18638,9 @@ export const replaceTransformedSnapshot = (
             }
         : null;
     const selectedInputChildren =
-      selectedRoot === MAIN_ROOT_KEY ? children : roots?.[selectedRoot];
+      selectedRoot === MAIN_ROOT_KEY
+        ? children
+        : readNamedRootChildren(roots, selectedRoot);
     const protectedInlineSpacerPaths =
       representationSelection && RangeApi.isRange(representationSelection)
         ? getProtectedInlineSpacerEntries(editor, selectedInputChildren ?? [], [
@@ -18681,7 +18691,8 @@ export const replaceTransformedSnapshot = (
       }
 
       const builder = getActiveDocumentChangeBuilder(editor);
-      const nextChildren = fittedRoots[root] as readonly JsonNode[];
+      const nextChildren = (readNamedRootChildren(fittedRoots, root) ??
+        []) as readonly JsonNode[];
 
       if (
         root !== MAIN_ROOT_KEY &&
@@ -19195,7 +19206,7 @@ const adoptEditorSchemaDocument = (
     ...document.roots,
   });
 
-  CHILDREN.set(editor, roots[MAIN_ROOT_KEY]);
+  CHILDREN.set(editor, getDefined(readNamedRootChildren(roots, MAIN_ROOT_KEY)));
   ROOTS.set(editor, roots);
   RECORDS.set(editor, records);
   CURRENT_CHILDREN_ROOT.set(editor, MAIN_ROOT_KEY);

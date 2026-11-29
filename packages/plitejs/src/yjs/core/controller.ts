@@ -81,6 +81,11 @@ import type {
 } from '../../index';
 import { DocumentChange, NodeApi, RangeApi, SelectionApi } from '../../index';
 import { getDefined } from '../../internal/get-defined';
+import {
+  assertNamedDocumentRootKey,
+  readDocumentRootChildren,
+  readNamedRootChildren,
+} from '../../internal/root-location';
 import { yjsAddressesOf } from './addresses';
 import { setYjsAttribute } from './attributes';
 import {
@@ -455,6 +460,7 @@ export class YjsController<
       this.createRootBinding(MAIN_ROOT_KEY, this.root)
     );
     for (const [root, yRoot] of this.roots) {
+      assertNamedDocumentRootKey(root);
       if (!(yRoot instanceof Y.XmlElement)) {
         throw new Error(`Yjs named root "${root}" must be a Y.XmlElement.`);
       }
@@ -1064,7 +1070,8 @@ export class YjsController<
           this.roots.delete(root);
           removedBindings.push(root);
           this.traceEntries.push({
-            changedChildren: (before.roots?.[root] ?? []).length,
+            changedChildren: (readNamedRootChildren(before.roots, root) ?? [])
+              .length,
             mode: 'canonical-change',
             root,
           });
@@ -1592,6 +1599,9 @@ export class YjsController<
     }
 
     assertYjsSchemaIdentity(this.localSchemaIdentity(), envelope.identity);
+    for (const root of this.roots.keys()) {
+      assertNamedDocumentRootKey(root);
+    }
 
     return true;
   }
@@ -1724,6 +1734,7 @@ export class YjsController<
     ]);
 
     for (const [root, yRoot] of this.roots) {
+      assertNamedDocumentRootKey(root);
       if (!(yRoot instanceof Y.XmlElement)) {
         throw new Error(`Yjs named root "${root}" must be a Y.XmlElement.`);
       }
@@ -1814,11 +1825,7 @@ export class YjsController<
     return new Map(
       [...loaded.keys()].map((root) => [
         root,
-        asDescendants(
-          root === MAIN_ROOT_KEY
-            ? filled.value.children
-            : (filled.value.roots?.[root] ?? [])
-        ),
+        asDescendants(readDocumentRootChildren(filled.value, root) ?? []),
       ])
     );
   }
@@ -2196,6 +2203,7 @@ export class YjsController<
         removeRedundantEmptyYjsTextNodes(writeOf(this.root));
       }
       for (const root of namedRoots) {
+        assertNamedDocumentRootKey(root);
         const yRoot = this.roots.get(root);
 
         if (yRoot === undefined) continue;
@@ -2229,14 +2237,8 @@ export class YjsController<
       }
 
       const joined = recover(
-        asDescendants(
-          root === MAIN_ROOT_KEY
-            ? before.children
-            : (before.roots?.[root] ?? [])
-        ),
-        asDescendants(
-          root === MAIN_ROOT_KEY ? next.children : (next.roots?.[root] ?? [])
-        )
+        asDescendants(readDocumentRootChildren(before, root) ?? []),
+        asDescendants(readDocumentRootChildren(next, root) ?? [])
       );
 
       if (joined) change = withInternalDocumentRootChange(change, root, joined);
@@ -2248,10 +2250,8 @@ export class YjsController<
     ]);
 
     for (const root of roots) {
-      const beforeChildren =
-        root === MAIN_ROOT_KEY ? before.children : (before.roots?.[root] ?? []);
-      const afterChildren =
-        root === MAIN_ROOT_KEY ? next.children : (next.roots?.[root] ?? []);
+      const beforeChildren = readDocumentRootChildren(before, root) ?? [];
+      const afterChildren = readDocumentRootChildren(next, root) ?? [];
       const changedChildren = countChangedTopLevelChildren(
         asDescendants(beforeChildren),
         asDescendants(afterChildren)
@@ -2327,6 +2327,7 @@ export class YjsController<
     };
 
     for (const root of changed.named) {
+      assertNamedDocumentRootKey(root);
       const yRoot = this.roots.get(root);
 
       if (yRoot === undefined) {
@@ -2442,9 +2443,7 @@ export class YjsController<
       )
     );
 
-    return root === MAIN_ROOT_KEY
-      ? asDescendants(value.children)
-      : asDescendants(value.roots?.[root] ?? []);
+    return asDescendants(readDocumentRootChildren(value, root) ?? []);
   }
 
   private resetBindingsFromYjs(
@@ -2468,6 +2467,7 @@ export class YjsController<
     const namedRoots = changed?.named ?? new Set(this.roots.keys());
 
     for (const root of namedRoots) {
+      assertNamedDocumentRootKey(root);
       const yRoot = this.roots.get(root);
 
       if (yRoot === undefined) {
@@ -2501,6 +2501,7 @@ export class YjsController<
     remote: YjsRemoteInput,
     root = MAIN_ROOT_KEY
   ): void {
+    if (root !== MAIN_ROOT_KEY) assertNamedDocumentRootKey(root);
     const binding = this.bindings.get(root);
 
     if (!binding) {

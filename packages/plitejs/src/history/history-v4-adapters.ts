@@ -48,6 +48,7 @@ import { parseScopedElementId } from '../core/reserved-element-id';
 import { mapSelectionThroughChange } from '../core/selection-protocol';
 import type { AnyEditor, EditorDocumentValue } from '../interfaces/editor';
 import { SelectionApi, type Selection } from '../interfaces/selection';
+import { readNamedRootChildren } from '../internal/root-location';
 
 type V4HistoryRebaseResult = Readonly<{
   a: DocumentChange;
@@ -71,7 +72,7 @@ const indexElements = (
   walk(value.children);
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      const nodes = value.roots[root];
+      const nodes = readNamedRootChildren(value.roots, root);
 
       if (nodes) walk(nodes);
     }
@@ -102,7 +103,11 @@ export const collectLiveElementIds = (
   if (!collectElementIds(value.children, ids)) return null;
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      if (!collectElementIds(value.roots[root], ids)) return null;
+      if (
+        !collectElementIds(readNamedRootChildren(value.roots, root) ?? [], ids)
+      ) {
+        return null;
+      }
     }
   }
 
@@ -360,7 +365,7 @@ const locateElementById = (
   if (mainPath) return { path: mainPath, root: 'main' };
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
-      const path = scan(value.roots[root], []);
+      const path = scan(readNamedRootChildren(value.roots, root) ?? [], []);
 
       if (path) return { path, root };
     }

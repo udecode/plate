@@ -10,6 +10,7 @@ import {
   type Point,
   type Range,
   RangeApi,
+  readDocumentRootChildren,
   type Selection,
   SelectionApi,
 } from '../facade';
@@ -87,8 +88,7 @@ const createStageMapper = (
   };
   const followText = (point: Point): Point | null => {
     const root = point.root ?? MAIN_ROOT_KEY;
-    const children =
-      root === MAIN_ROOT_KEY ? before.children : before.roots?.[root];
+    const children = readDocumentRootChildren(before, root);
     const text = children && textAt(children, point.path);
     const target = text && keptTexts().get(text);
 

@@ -47,6 +47,7 @@ import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { Path } from '../../interfaces/path';
 import { getDefined } from '../../internal/get-defined';
+import { readDocumentRootChildren } from '../../internal/root-location';
 import { getReviewLedger } from '../ledger/ledger';
 import { rootOf } from '../ledger/roots';
 import {
@@ -529,7 +530,7 @@ const settleDecidedApart = <V extends JsonEditorValue>(
   const decidedValue = first.value;
 
   const blocksIn = (of: JsonEditorValue, root: string) =>
-    (root === 'main' ? of.children : of.roots?.[root])?.length;
+    readDocumentRootChildren(of, root)?.length;
 
   for (const root of decided.keys()) {
     if (blocksIn(value, root) !== blocksIn(decidedValue, root)) return null;

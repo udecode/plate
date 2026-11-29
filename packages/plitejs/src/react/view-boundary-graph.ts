@@ -7,6 +7,7 @@ import {
   type RootKey,
 } from '..';
 import { childAtPathIndex, type NodeList } from '../core/change/document-index';
+import { readNamedRootChildren } from '../internal/root-location';
 import { getPointRoot, MAIN_ROOT_KEY } from './root-key';
 import {
   clonePliteViewBoundaryOwner,
@@ -211,7 +212,7 @@ export const resolvePliteViewBoundarySegmentEndpoint = (
     );
   }
 
-  const children = roots[endpoint.node.root];
+  const children = readNamedRootChildren(roots, endpoint.node.root);
   const node = children
     ? getPliteDescendantAtPath(children, endpoint.node.path)
     : null;

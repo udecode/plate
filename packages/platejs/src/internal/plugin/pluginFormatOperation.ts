@@ -1,5 +1,6 @@
 import {
   ElementApi,
+  readDocumentRootChildren,
   TextApi,
   type Descendant,
   type Editor as RuntimeEditor,
@@ -93,8 +94,7 @@ export const createPluginFormatModelView = <V extends Value>(
   path: Path,
   root: RootKey
 ): PluginFormatModelView<V> => {
-  const rootNodes =
-    root === 'main' ? document.children : (document.roots?.[root] ?? []);
+  const rootNodes = readDocumentRootChildren(document, root) ?? [];
   const parentNode =
     path.length > 1 ? nodeAt(rootNodes, path.slice(0, -1)) : undefined;
   const index = path.at(-1) ?? 0;
