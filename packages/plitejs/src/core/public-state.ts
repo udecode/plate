@@ -819,9 +819,6 @@ const CHILDREN = new WeakMap<Editor, ChildrenSource>();
 export const documentReplacement = defineUpdateAnnotation<boolean>({
   key: 'document.replace',
 });
-export const pluginRemovalMigration = defineUpdateAnnotation<boolean>({
-  key: 'plugin.removal-migration',
-});
 const ROOTS = new WeakMap<
   Editor,
   Readonly<Record<string, readonly Descendant[]>>
@@ -1456,7 +1453,6 @@ export const readEditorCommitChangesHistoryTopStep = (
   return (
     commit.tags.includes('historic') ||
     commit.annotations[documentReplacement.key] === true ||
-    commit.annotations[pluginRemovalMigration.key] === true ||
     (!commit.tags.includes('history-skip') &&
       !shouldSkipHistoryForOnlyProperties(editor, before, commit, effects) &&
       (!withoutRetainedRecordSets(
@@ -5512,6 +5508,11 @@ export const stagePluginCandidate = (
   ) {
     throw new Error(
       `Editor plugin compartment "${key}" conflicts with another compartment identity.`
+    );
+  }
+  if (existing?.migrate && options.migrate) {
+    throw new Error(
+      'One editor update cannot stage multiple schema migration callbacks.'
     );
   }
 
@@ -18125,11 +18126,13 @@ export const runEditorTransaction = <R>(
       }
 
       if (pluginPublication && !pluginPublication.documentChange.empty) {
-        if (pluginPublication.pluginRemovalMigration) {
-          snapshot.annotations.set(pluginRemovalMigration.key, {
-            type: pluginRemovalMigration,
-            value: true,
-          });
+        if (
+          areEditorSchemaIdentitiesEqual(
+            pluginPublication.schemas.before.identity,
+            pluginPublication.schemas.after.identity
+          )
+        ) {
+          applyEditorUpdateTags(snapshot.tags, ['history-skip']);
         }
         withPluginPublicationRollback(pluginPublication, () => {
           pluginPublication?.commit();

@@ -783,10 +783,14 @@ export type PluginReconfigureOptions = Readonly<{
   /**
    * Return the complete structural document to publish with the candidate.
    *
-   * Runs when the change alters the schema or leaves a plugin name
-   * uninstalled. Omit it only when the current document already validates
-   * under the candidate schema. Live reconfiguration never fills schema
-   * defaults implicitly.
+   * When schema identity stays equal, rebound validators check the current
+   * document first, no-op publications and retained-dependency uninstalls skip
+   * `migrate`, equal-schema `migrate` is refused in Suggesting mode, and
+   * equal-schema migration commits are tagged `history-skip` so prior undo
+   * entries map through the migration instead of pushing it onto undo. Omit
+   * `migrate` only when the current document already validates under the
+   * candidate schema. Live reconfiguration never fills schema defaults
+   * implicitly.
    */
   migrate?: (context: PluginMigrationContext) => EditorSchemaDocumentValue;
 }>;

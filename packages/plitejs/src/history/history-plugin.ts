@@ -104,7 +104,6 @@ import {
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
   type EditorHistoryStep,
-  pluginRemovalMigration,
   recordEditorHistoryReplayReceipt,
   registerEditorHistoryRuntime,
   registerEditorTransactionGuard,
@@ -1149,7 +1148,6 @@ const shouldSaveCommit = (
   !commit.tags.includes('history-skip') &&
   !commit.tags.includes('historic') &&
   !commit.annotations[documentReplacement.key] &&
-  !commit.annotations[pluginRemovalMigration.key] &&
   !shouldSkipHistoryForOnlyProperties(
     editor,
     before,
@@ -1170,7 +1168,6 @@ const commitChangesHistoryTopStep = (
     COMMIT_STEPS.has(commit) ||
     commit.tags.includes('historic') ||
     commit.annotations[documentReplacement.key] === true ||
-    commit.annotations[pluginRemovalMigration.key] === true ||
     commit.annotations[historyRestore.key] !== undefined ||
     commit.annotations[historyReplayDrop.key] !== undefined ||
     commit.annotations[historyReplaySettlement.key] !== undefined
@@ -1407,10 +1404,7 @@ const createHistoryPlugin = <
       return undefined;
     }
 
-    if (
-      commit.annotations[documentReplacement.key] ||
-      commit.annotations[pluginRemovalMigration.key]
-    ) {
+    if (commit.annotations[documentReplacement.key]) {
       dropPendingHistoryReplayEntry(editor);
       replaceHistoryState(
         editor,

@@ -31,6 +31,11 @@ import type {
   EditorSchemaIdentity,
 } from '../interfaces/schema';
 import { getDefined } from '../internal/get-defined';
+import {
+  getAuthoredUpdateView,
+  readAuthoredView,
+  withAuthoredUpdateView,
+} from './authored-runtime';
 import { ChangeDraft } from './change/builder';
 import { DocumentChange } from './change/document-change';
 import { createCommandRegistration } from './command-definition';
@@ -2311,6 +2316,7 @@ const fitCandidatePublicationDocument = (
 const buildConfiguredRegistry = <TEditor extends Editor>(
   editor: TEditor,
   previousRegistry: PluginRegistry<TEditor>,
+  previousRecords: ReadonlyMap<string, PluginRecord>,
   previousSchemaRevision: number,
   nextRecords: ReadonlyMap<string, PluginRecord>,
   orderedRecords: readonly PluginRecord[],
@@ -2413,7 +2419,6 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
             )
           : constructLoadedDocumentChange(editor, loaded, schema),
         merged: mergedCandidate,
-        pluginRemovalMigration: false,
         schema,
       });
     }
@@ -2422,11 +2427,41 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     const removesPlugin = [...previousRegistry.plugins.keys()].some(
       (name) => !registry.plugins.has(name)
     );
-    let pluginRemovalMigration = false;
+    const effectivePluginChange =
+      removesPlugin ||
+      orderedRecords.some((record) => {
+        if (getPluginCompartmentOwner(record.descriptor) !== undefined) {
+          return false;
+        }
+        const previous = previousRecords.get(record.descriptor.name);
 
-    if (!declarativeSchemaChanged && !(options.migrate && removesPlugin)) {
+        return (
+          !previous ||
+          previous.descriptor !== record.descriptor ||
+          previous.definition !== record.definition ||
+          previous.editor !== record.editor
+        );
+      });
+
+    if (!declarativeSchemaChanged) {
       schema.assertDocument(currentDocument);
-    } else {
+    }
+
+    const runsMigration =
+      declarativeSchemaChanged ||
+      (Boolean(options.migrate) && effectivePluginChange);
+
+    if (runsMigration) {
+      if (
+        !declarativeSchemaChanged &&
+        options.migrate &&
+        readAuthoredView(getAuthoredUpdateView(editor))?.intent === 'propose'
+      ) {
+        throw new Error(
+          'Equal-schema plugin migration cannot run in Suggesting mode.'
+        );
+      }
+
       const inputDocument = options.migrate
         ? (() => {
             const document = Object.freeze({
@@ -2516,15 +2551,12 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
             ).change
           : fitted.change;
       }
-      pluginRemovalMigration =
-        removesPlugin && Boolean(options.migrate) && !documentChange.empty;
     }
 
     return Object.freeze({
       configured: candidate,
       documentChange,
       merged: mergedCandidate,
-      pluginRemovalMigration,
       schema,
     });
   }
@@ -2533,7 +2565,6 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     configured: candidate,
     documentChange,
     merged: mergedCandidate,
-    pluginRemovalMigration: false,
     schema,
   });
 };
@@ -2595,7 +2626,6 @@ export type PreparedPluginPublication = Readonly<{
   documentChange: DocumentChange;
   finalize: () => void;
   handUninstalls: (stagedInOrder: readonly StagedPluginInstall[]) => void;
-  pluginRemovalMigration: boolean;
   rollback: () => void;
   schemaCompilation: () => PreparedEditorSchemaCompilation;
   schemaContract: () => EditorSchemaContract;
@@ -2666,7 +2696,6 @@ const createNoopPublication = (
       if (phase === 'published') phase = 'finalized';
     },
     handUninstalls() {},
-    pluginRemovalMigration: false,
     rollback() {
       if (phase === 'prepared' || phase === 'published') phase = 'cancelled';
     },
@@ -2801,7 +2830,6 @@ const prepareRecordPublication = <TEditor extends Editor>(
   let candidate!: PluginRegistry<TEditor>;
   let mergedCandidate!: PluginRegistry<TEditor>;
   let candidateDocumentChange = DocumentChange.empty;
-  let pluginRemovalMigration = false;
   let validateCandidateDocument: (value: EditorDocumentValue) => void = () => {
     throw new Error('Editor plugin candidate schema is not prepared.');
   };
@@ -2817,6 +2845,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
       ? buildConfiguredRegistry(
           editor,
           previousRegistry,
+          previousRecords,
           previousCurrentRegistry.schemaRevision,
           nextRecords,
           orderedRecords,
@@ -2854,6 +2883,7 @@ const prepareRecordPublication = <TEditor extends Editor>(
       const built = buildConfiguredRegistry(
         editor,
         previousRegistry,
+        previousRecords,
         previousCurrentRegistry.schemaRevision,
         nextRecords,
         orderedRecords,
@@ -2865,7 +2895,6 @@ const prepareRecordPublication = <TEditor extends Editor>(
       candidate = built.configured;
       mergedCandidate = built.merged;
       candidateDocumentChange = built.documentChange;
-      ({ pluginRemovalMigration } = built);
       const nextSchema: InternalEditorSchemaApi<ValueOf<TEditor>> =
         built.schema;
 
@@ -3186,7 +3215,6 @@ const prepareRecordPublication = <TEditor extends Editor>(
         runPluginAfterPublish(record.editor, record);
       }
     },
-    pluginRemovalMigration,
     rollback() {
       rollbackPublication();
     },
@@ -3575,17 +3603,19 @@ export const extendEditor = (
   let cleanup: ReturnType<Editor['install']> = () => {};
   const key = `editor.install:${(nextDynamicPluginPublication += 1)}`;
 
-  runTrustedUpdate(editor, () => {
-    stagePluginCandidate(
-      editor,
-      key,
-      input,
-      (nextCleanup) => {
-        cleanup = nextCleanup;
-      },
-      editor,
-      options
-    );
+  withAuthoredUpdateView(getEditorRuntimeOwner(editor), editor, () => {
+    runTrustedUpdate(editor, () => {
+      stagePluginCandidate(
+        editor,
+        key,
+        input,
+        (nextCleanup) => {
+          cleanup = nextCleanup;
+        },
+        editor,
+        options
+      );
+    });
   });
 
   return (uninstallOptions) => {
@@ -3596,6 +3626,8 @@ export const extendEditor = (
       return;
     }
     assertNoOpenDraft(editor, UNINSTALL_REFUSAL);
-    cleanup(uninstallOptions);
+    withAuthoredUpdateView(getEditorRuntimeOwner(editor), editor, () => {
+      cleanup(uninstallOptions);
+    });
   };
 };

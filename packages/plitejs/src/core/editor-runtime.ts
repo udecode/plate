@@ -148,7 +148,6 @@ export type InternalPluginRuntime<V extends Value = Value> = {
     afterPublish: () => void;
     beforePublish: () => void;
     handUninstalls: (stagedInOrder: readonly StagedPluginInstall[]) => void;
-    pluginRemovalMigration: boolean;
     rollback: () => void;
     schemaContract: () => EditorSchemaContract;
     schemas: SchemaSides;
