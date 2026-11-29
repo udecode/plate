@@ -1,0 +1,3324 @@
+import {
+  type Descendant,
+  type Editor,
+  type EditorDocumentRecords,
+  type EditorDocumentValue,
+  type Element,
+  ElementApi,
+  type Path,
+  type Point,
+  RangeApi,
+  type Text,
+} from '../../../core';
+import {
+  MAIN_ROOT_KEY,
+  getReaderRange,
+  projectEditorView,
+  readNamedRootChildren,
+  withDocumentViewRead,
+} from '../../../facade';
+import { BaseListPlugin, type ListElement } from '../../../features/list';
+import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
+import {
+  getCompiledPlateModel,
+  getPlateRuntime,
+} from '../../../internal/plugin/compilePlateModel';
+import { getPlateDecorationSources } from '../../../internal/plugin/getPlateDecorationSources';
+import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
+import {
+  createPluginFormatModelView,
+  createPluginFormatOperationContext,
+} from '../../../internal/plugin/pluginFormatOperation';
+import type {
+  DocxBlock,
+  DocxBlockProps,
+  DocxBorder,
+  DocxEncodeContext,
+  DocxEncodedFragment,
+  DocxFormatDiagnosticInput,
+  DocxInline,
+  DocxMarkEncodeContext,
+  DocxPropertyEncodeContext,
+  DocxRunMarks,
+  DocxTableCell,
+  DocxTableRow,
+} from '../../../lib/plugin/DocxNodeMapping';
+import type { PluginReference } from '../../../lib/plugin/PluginDefinition';
+import { throwIfDocxAborted } from '../../internal/abort';
+import {
+  docxLossyContent,
+  docxPropertyDropped,
+  docxResourceOmitted,
+  docxUnsupportedContent,
+} from '../../internal/diagnostics';
+import type { DocxComment, DocxDiagnostic } from '../../internal/types';
+import { renderLatexToOmml } from './mathOmml';
+import {
+  resolveDocxImage,
+  resolveDocxLinkUrl,
+  type ResolvedDocxImage,
+} from './outputSafety';
+import {
+  type DocxRevision,
+  type PreparedDocxReviewBinding,
+  type ReviewProjection,
+  type ReviewRun,
+  reviewTargetKey,
+} from './reviewProjection';
+import type { DocxExportStyles, DocxRunStyle } from './styles';
+
+export type DocxListItem = Readonly<{
+  level: number;
+  levels?: ListElement['listLevels'];
+  list: Readonly<{ id: string; root: string; story: string }>;
+  marker:
+    | Readonly<{ kind: 'bulleted'; style: string }>
+    | Readonly<{
+        kind: 'numbered';
+        number: number;
+        restart: boolean;
+        style: string;
+      }>
+    | Readonly<{ kind: 'task'; checked: boolean }>;
+}>;
+
+export type CompiledInline =
+  | Readonly<{
+      kind: 'text';
+      lookMarks?: DocxRunStyle;
+      marks?: DocxRunMarks;
+      placeholder?: 'equation' | 'toc' | true;
+      reviewRun?: ReviewRun;
+      text: string;
+    }>
+  | Readonly<{
+      children: readonly CompiledInline[];
+      kind: 'link';
+      target: string;
+      targetKind: 'bookmark' | 'external';
+    }>
+  | Readonly<{
+      kind: 'inlineEquation';
+      latex: string;
+      omml: string;
+      reviewRun?: ReviewRun;
+    }>
+  | Readonly<{
+      kind: 'lineBreak';
+      reviewRun?: ReviewRun;
+    }>
+  | Readonly<{
+      alt?: string;
+      heightPx?: number;
+      image: ResolvedDocxImage;
+      kind: 'inlineImage';
+      reviewRun?: ReviewRun;
+      widthPx?: number;
+    }>
+  | Readonly<{
+      id: number;
+      kind: 'commentRangeStart';
+    }>
+  | Readonly<{
+      id: number;
+      kind: 'commentRangeEnd';
+    }>
+  | Readonly<{
+      kind: 'bookmarkStart';
+      name: string;
+    }>
+  | Readonly<{
+      kind: 'bookmarkEnd';
+      name: string;
+    }>;
+
+export type CompiledTableCell = Readonly<{
+  backgroundColor?: string;
+  borders?: Readonly<{
+    bottom?: DocxBorder;
+    left?: DocxBorder;
+    right?: DocxBorder;
+    top?: DocxBorder;
+  }>;
+  children: readonly CompiledBlock[];
+  colSpan?: number;
+  header?: boolean;
+  isCalloutIcon?: boolean;
+  rowSpan?: number;
+  verticalAlign?: 'bottom' | 'center' | 'top';
+  widthPct?: number;
+  widthPx?: number;
+}>;
+
+export type CompiledTableRow = Readonly<{
+  cells: readonly CompiledTableCell[];
+  header?: boolean;
+  minHeightPx?: number;
+}>;
+
+export type CompiledBlockCommon = Readonly<{
+  isCheckedTaskContinuation?: boolean;
+  listItem?: DocxListItem;
+  reviewBlockEnd?: readonly string[];
+  reviewBlockStart?: readonly string[];
+}>;
+
+export type CompiledParagraph = CompiledBlockCommon &
+  Readonly<{
+    align?: DocxBlockProps['align'];
+    bookmark?: string;
+    children: readonly CompiledInline[];
+    codeLanguage?: string;
+    indentPx?: number;
+    isCodeBlock?: boolean;
+    kind: 'paragraph';
+    lineHeight?: number;
+    preserveWhitespace?: boolean;
+    structureRevision?: DocxRevision;
+    style?:
+      | 'Heading1'
+      | 'Heading2'
+      | 'Heading3'
+      | 'Heading4'
+      | 'Heading5'
+      | 'Heading6'
+      | 'Normal'
+      | 'Quote';
+  }>;
+
+export type CompiledTable = CompiledBlockCommon &
+  Readonly<{
+    borders?: 'default' | 'none';
+    columnWidthsPx?: readonly number[];
+    isCallout?: boolean;
+    kind: 'table';
+    marginLeftPx?: number;
+    rows: readonly CompiledTableRow[];
+  }>;
+
+export type CompiledBlockImage = CompiledBlockCommon &
+  Readonly<{
+    alt?: string;
+    caption?: readonly CompiledInline[];
+    heightPx?: number;
+    image: ResolvedDocxImage;
+    kind: 'blockImage';
+    widthPx?: number;
+  }>;
+
+export type CompiledBlockEquation = CompiledBlockCommon &
+  Readonly<{
+    kind: 'blockEquation';
+    latex: string;
+    omml: string;
+  }>;
+
+export type CompiledHorizontalRule = CompiledBlockCommon &
+  Readonly<{
+    kind: 'horizontalRule';
+  }>;
+
+export type CompiledPageBreak = CompiledBlockCommon &
+  Readonly<{
+    kind: 'pageBreak';
+  }>;
+
+export type CompiledBlockquote = CompiledBlockCommon &
+  Readonly<{
+    children: readonly CompiledBlock[];
+    kind: 'blockquote';
+  }>;
+
+export type CompiledBlock =
+  | CompiledBlockEquation
+  | CompiledBlockImage
+  | CompiledBlockquote
+  | CompiledHorizontalRule
+  | CompiledPageBreak
+  | CompiledParagraph
+  | CompiledTable;
+
+export type CompiledComment = Readonly<{
+  blocks: readonly CompiledBlock[];
+  comment: DocxComment;
+  id: number;
+  paragraphId: string;
+}>;
+
+export type CompiledDocxDocument = Readonly<{
+  blocks: readonly CompiledBlock[];
+  comments: readonly CompiledComment[];
+  diagnostics: readonly DocxDiagnostic[];
+  renderedRoots: ReadonlySet<string>;
+  reviewBindings: readonly PreparedDocxReviewBinding[];
+  reviewRecords: EditorDocumentRecords | undefined;
+}>;
+
+type TextProvenance = Readonly<{
+  length: number;
+  occurrence: number;
+  order: number;
+  path: Path;
+  pathKey: string;
+  root: string;
+}>;
+
+type PendingInline =
+  | {
+      kind: 'text';
+      lookMarks?: DocxRunStyle;
+      marks?: DocxRunMarks;
+      placeholder?: 'equation' | 'toc' | true;
+      provenance?: TextProvenance;
+      reviewRun?: ReviewRun;
+      sliceEnd?: number;
+      sliceStart?: number;
+      text: string;
+    }
+  | {
+      children: PendingInline[];
+      kind: 'link';
+      url: string;
+    }
+  | {
+      kind: 'inlineEquation';
+      latex: string;
+      reviewRun?: ReviewRun;
+    }
+  | {
+      kind: 'lineBreak';
+      reviewRun?: ReviewRun;
+    }
+  | {
+      alt?: string;
+      heightPx?: number;
+      kind: 'inlineImage';
+      reviewRun?: ReviewRun;
+      url: string;
+      widthPx?: number;
+    }
+  | {
+      id: number;
+      kind: 'commentRangeStart';
+    }
+  | {
+      id: number;
+      kind: 'commentRangeEnd';
+    }
+  | {
+      kind: 'bookmarkStart';
+      name: string;
+    }
+  | {
+      kind: 'bookmarkEnd';
+      name: string;
+    }
+  | {
+      kind: 'voidAnchor';
+      provenance: TextProvenance;
+    };
+
+type PendingTableCell = {
+  backgroundColor?: string;
+  borders?: CompiledTableCell['borders'];
+  children: PendingBlock[];
+  colSpan?: number;
+  header?: boolean;
+  isCalloutIcon?: boolean;
+  rowSpan?: number;
+  verticalAlign?: 'bottom' | 'center' | 'top';
+  widthPct?: number;
+  widthPx?: number;
+};
+
+type PendingTableRow = {
+  cells: PendingTableCell[];
+  header?: boolean;
+  minHeightPx?: number;
+};
+
+type PendingBlockBase = {
+  isCheckedTaskContinuation?: boolean;
+  listItem?: DocxListItem;
+  mainBlockIndex?: number;
+  reviewBlockEnd?: string[];
+  reviewBlockStart?: string[];
+  roots: Set<string>;
+};
+
+type PendingBlock =
+  | (PendingBlockBase & {
+      align?: DocxBlockProps['align'];
+      bookmark?: string;
+      children: PendingInline[];
+      codeLanguage?: string;
+      indentPx?: number;
+      isCodeBlock?: boolean;
+      kind: 'paragraph';
+      lineHeight?: number;
+      preserveWhitespace?: boolean;
+      structureRevision?: DocxRevision;
+      style?: CompiledParagraph['style'];
+    })
+  | (PendingBlockBase & {
+      borders?: 'default' | 'none';
+      columnWidthsPx?: readonly number[];
+      isCallout?: boolean;
+      kind: 'table';
+      marginLeftPx?: number;
+      rows: PendingTableRow[];
+    })
+  | (PendingBlockBase & {
+      alt?: string;
+      caption?: PendingInline[];
+      heightPx?: number;
+      kind: 'blockImage';
+      url: string;
+      widthPx?: number;
+    })
+  | (PendingBlockBase & {
+      kind: 'blockEquation';
+      latex: string;
+    })
+  | (PendingBlockBase & {
+      kind: 'horizontalRule';
+    })
+  | (PendingBlockBase & {
+      kind: 'pageBreak';
+    })
+  | (PendingBlockBase & {
+      children: PendingBlock[];
+      kind: 'blockquote';
+    });
+
+type FragmentPayload =
+  | Readonly<{
+      blocks: PendingBlock[];
+      kind: 'blocks';
+      rootsUsed: ReadonlySet<string>;
+    }>
+  | Readonly<{
+      inlines: PendingInline[];
+      kind: 'inlines';
+      rootsUsed: ReadonlySet<string>;
+    }>;
+
+const FRAGMENT_PAYLOADS = new WeakMap<object, FragmentPayload>();
+
+const createFragment = (payload: FragmentPayload): DocxEncodedFragment => {
+  const handle = Object.freeze({}) as DocxEncodedFragment;
+
+  FRAGMENT_PAYLOADS.set(handle, payload);
+
+  return handle;
+};
+
+const readFragment = (value: unknown): FragmentPayload | undefined =>
+  typeof value === 'object' && value !== null
+    ? FRAGMENT_PAYLOADS.get(value)
+    : undefined;
+
+type ElementEncoderEntry = Readonly<{
+  encode: (context: DocxEncodeContext) => unknown;
+  owner: string;
+  plugin: string;
+  schema: unknown;
+}>;
+
+type ElementTextFormatEntry = Readonly<{
+  dropped: string;
+  plugin: string;
+  text: (context: Readonly<{ node: Element }>) => string;
+  type: string;
+}>;
+
+type MarkEncoderEntry = Readonly<{
+  encode: (context: DocxMarkEncodeContext) => DocxRunMarks | null;
+  key: string;
+  owner: string;
+  plugin: string;
+  schema: unknown;
+}>;
+
+type MarkDroppedEntry = Readonly<{
+  dropped: string;
+  key: string;
+  plugin: string;
+}>;
+
+type PropertyEncoderEntry = Readonly<{
+  encode: (context: DocxPropertyEncodeContext) => DocxBlockProps | null;
+  owner: string;
+  plugin: string;
+  property: string;
+  schema: unknown;
+}>;
+
+type PropertyDroppedEntry = Readonly<{
+  dropped: string;
+  plugin: string;
+  property: string;
+}>;
+
+type CollectedDocxFormats = Readonly<{
+  elementEncoders: ReadonlyMap<string, ElementEncoderEntry>;
+  elementTextFormats: ReadonlyMap<string, ElementTextFormatEntry>;
+  markDropped: ReadonlyMap<string, MarkDroppedEntry>;
+  markEncoders: ReadonlyMap<string, MarkEncoderEntry>;
+  propertyDropped: readonly PropertyDroppedEntry[];
+  propertyEncoders: ReadonlyMap<string, readonly PropertyEncoderEntry[]>;
+  schemaMarks: ReadonlyMap<string, string>;
+}>;
+
+const ELEMENT_DROPPED_FIELDS = new Set(['dropped', 'text']);
+const ELEMENT_ENCODE_FIELDS = new Set(['encode']);
+const MARK_DROPPED_FIELDS = new Set(['dropped']);
+const MARK_ENCODE_FIELDS = new Set(['encode']);
+const PROPERTY_DROPPED_FIELDS = new Set(['dropped', 'property']);
+const PROPERTY_ENCODE_FIELDS = new Set(['encode', 'property']);
+
+const assertAllowedFields = (
+  owner: string,
+  kind: string,
+  declaration: Readonly<Record<string, unknown>>,
+  allowed: ReadonlySet<string>
+) => {
+  for (const field of Object.keys(declaration)) {
+    if (!allowed.has(field)) {
+      throw new Error(
+        `DOCX node mapping "${owner}" has unknown ${kind} field "${field}".`
+      );
+    }
+  }
+};
+
+const DOCX_FORMATS_CACHE = new WeakMap<object, CollectedDocxFormats>();
+
+export const collectDocxFormats = (editor: Editor): CollectedDocxFormats => {
+  const runtimeOwner = getPlateRuntimeOwner(editor);
+  const model = getCompiledPlateModel(runtimeOwner);
+  const cached = DOCX_FORMATS_CACHE.get(model.revision);
+
+  if (cached) return cached;
+
+  const elementEncoders = new Map<string, ElementEncoderEntry>();
+  const elementTextFormats = new Map<string, ElementTextFormatEntry>();
+  const markEncoders = new Map<string, MarkEncoderEntry>();
+  const markDropped = new Map<string, MarkDroppedEntry>();
+  const propertyEncoders = new Map<string, PropertyEncoderEntry[]>();
+  const propertyDropped: PropertyDroppedEntry[] = [];
+  const seenElementTargets = new Map<string, string>();
+  const seenMarkTargets = new Map<string, string>();
+  const seenPropertyTargets = new Map<string, string>();
+
+  for (const {
+    declaration,
+    ownedPropertyKeys,
+    owner,
+    schema,
+    targetKey,
+    targetKind,
+    targetPlugin,
+    targetType,
+  } of getPlateNodeMappingContributions(runtimeOwner, 'docx')) {
+    const hasEncode = declaration.encode !== undefined;
+    const hasDropped = declaration.dropped !== undefined;
+
+    if (hasEncode && hasDropped) {
+      throw new Error(
+        `DOCX node mapping "${owner}" cannot define both encode and dropped.`
+      );
+    }
+    if (!hasEncode && !hasDropped) {
+      throw new Error(
+        `DOCX node mapping "${owner}" must define either encode or dropped.`
+      );
+    }
+    if (hasEncode && typeof declaration.encode !== 'function') {
+      throw new Error(
+        `DOCX node mapping "${owner}" encode must be a function.`
+      );
+    }
+    if (hasDropped && typeof declaration.dropped !== 'string') {
+      throw new Error(
+        `DOCX node mapping "${owner}" must define a dropped warning message.`
+      );
+    }
+
+    if (targetType !== null) {
+      const prior = seenElementTargets.get(targetType);
+
+      if (prior) {
+        throw new Error(
+          `DOCX node mappings "${prior}" and "${owner}" both target element "${targetPlugin}".`
+        );
+      }
+      seenElementTargets.set(targetType, owner);
+
+      if (hasEncode) {
+        assertAllowedFields(
+          owner,
+          'element',
+          declaration,
+          ELEMENT_ENCODE_FIELDS
+        );
+        elementEncoders.set(targetType, {
+          encode: declaration.encode as ElementEncoderEntry['encode'],
+          owner,
+          plugin: targetPlugin,
+          schema,
+        });
+      } else {
+        assertAllowedFields(
+          owner,
+          'element',
+          declaration,
+          ELEMENT_DROPPED_FIELDS
+        );
+        if (typeof declaration.text !== 'function') {
+          throw new Error(
+            `DOCX node mapping "${owner}" must define dropped and text for an element.`
+          );
+        }
+        elementTextFormats.set(targetType, {
+          dropped: declaration.dropped as string,
+          plugin: targetPlugin,
+          text: declaration.text as ElementTextFormatEntry['text'],
+          type: targetType,
+        });
+      }
+      continue;
+    }
+
+    const hasTextProperty =
+      targetKind === 'mark' ||
+      Object.values(
+        (schema as { properties?: Record<string, { placement?: string }> })
+          .properties ?? {}
+      ).some((handle) => handle?.placement === 'text');
+    const isElementPropertyMapping =
+      ownedPropertyKeys.length > 0 &&
+      (!hasTextProperty || declaration.property !== undefined);
+
+    if (!isElementPropertyMapping && hasTextProperty && targetKey) {
+      const prior = seenMarkTargets.get(targetPlugin);
+
+      if (prior) {
+        throw new Error(
+          `DOCX node mappings "${prior}" and "${owner}" both target mark "${targetPlugin}".`
+        );
+      }
+      seenMarkTargets.set(targetPlugin, owner);
+
+      if (hasEncode) {
+        assertAllowedFields(owner, 'mark', declaration, MARK_ENCODE_FIELDS);
+        markEncoders.set(targetKey, {
+          encode: declaration.encode as MarkEncoderEntry['encode'],
+          key: targetKey,
+          owner,
+          plugin: targetPlugin,
+          schema,
+        });
+      } else {
+        assertAllowedFields(owner, 'mark', declaration, MARK_DROPPED_FIELDS);
+        markDropped.set(targetKey, {
+          dropped: declaration.dropped as string,
+          key: targetKey,
+          plugin: targetPlugin,
+        });
+      }
+      continue;
+    }
+
+    if (!isElementPropertyMapping) {
+      throw new Error(
+        `DOCX node mapping "${owner}" must target an element type, text mark, or element property.`
+      );
+    }
+    if (
+      declaration.property !== undefined &&
+      typeof declaration.property !== 'string'
+    ) {
+      throw new Error(
+        `DOCX node mapping "${owner}" property must be a string.`
+      );
+    }
+
+    const property =
+      typeof declaration.property === 'string'
+        ? declaration.property
+        : targetKey;
+
+    if (!property || !ownedPropertyKeys.includes(property)) {
+      throw new Error(
+        `DOCX node mapping "${owner}" must name an element property owned by "${targetPlugin}".`
+      );
+    }
+
+    const propertyKey = `${targetPlugin}:${property}`;
+    const prior = seenPropertyTargets.get(propertyKey);
+
+    if (prior) {
+      throw new Error(
+        `DOCX node mappings "${prior}" and "${owner}" both target property "${property}" of "${targetPlugin}".`
+      );
+    }
+    seenPropertyTargets.set(propertyKey, owner);
+
+    if (hasEncode) {
+      assertAllowedFields(
+        owner,
+        'property',
+        declaration,
+        PROPERTY_ENCODE_FIELDS
+      );
+      const list = propertyEncoders.get(property) ?? [];
+
+      list.push({
+        encode: declaration.encode as PropertyEncoderEntry['encode'],
+        owner,
+        plugin: targetPlugin,
+        property,
+        schema,
+      });
+      propertyEncoders.set(property, list);
+    } else {
+      assertAllowedFields(
+        owner,
+        'property',
+        declaration,
+        PROPERTY_DROPPED_FIELDS
+      );
+      propertyDropped.push({
+        dropped: declaration.dropped as string,
+        plugin: targetPlugin,
+        property,
+      });
+    }
+  }
+
+  const schemaMarks = new Map<string, string>();
+  const runtime = getPlateRuntime(runtimeOwner);
+
+  for (const binding of model.bindings) {
+    if (binding.kind !== 'mark' || !binding.propertyKey) continue;
+    if (runtime.plugins[binding.name]?.enabled === false) continue;
+    schemaMarks.set(binding.propertyKey, binding.name);
+  }
+
+  const compiled = Object.freeze({
+    elementEncoders,
+    elementTextFormats,
+    markDropped,
+    markEncoders,
+    propertyDropped,
+    propertyEncoders,
+    schemaMarks,
+  });
+
+  DOCX_FORMATS_CACHE.set(model.revision, compiled);
+
+  return compiled;
+};
+
+const resolveSyntaxStyle = (
+  className: string,
+  syntax: Readonly<Record<string, DocxRunStyle>> | undefined
+): DocxRunStyle | undefined => {
+  if (!syntax) return undefined;
+  const rawTokens = className
+    .split(/\s+/u)
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0);
+
+  if (rawTokens.length === 0) return undefined;
+  const stripped = rawTokens.map((token) =>
+    token.startsWith('hljs-') ? token.slice(5) : token
+  );
+
+  // Highest specificity: full dot-joined compound tokens first, then single tokens.
+  const candidates: string[] = [];
+
+  if (stripped.length > 1) {
+    candidates.push(stripped.join('.'));
+    candidates.push(rawTokens.join('.'));
+    for (let i = 0; i < stripped.length - 1; i += 1) {
+      candidates.push(`${stripped[i]}.${stripped[i + 1]}`);
+    }
+  }
+  for (let i = stripped.length - 1; i >= 0; i -= 1) {
+    candidates.push(stripped[i]);
+    if (rawTokens[i] !== stripped[i]) candidates.push(rawTokens[i]);
+  }
+
+  for (const key of candidates) {
+    const style = syntax[key];
+
+    if (style) return style;
+  }
+
+  return undefined;
+};
+
+const listItemOf = (
+  view: Editor,
+  element: Element,
+  path: Path,
+  list: DocxListItem['list']
+): DocxListItem | undefined => {
+  if (!view.plugin(BaseListPlugin).installed) return undefined;
+  const listElement = element as ListElement;
+  const base = {
+    level: Math.max(0, (listElement.indent ?? 1) - 1),
+    levels: listElement.listLevels,
+    list,
+  };
+
+  switch (listElement.listType) {
+    case 'bulleted': {
+      return {
+        ...base,
+        marker: { kind: 'bulleted', style: listElement.listStyle ?? 'disc' },
+      };
+    }
+    case 'numbered': {
+      return {
+        ...base,
+        marker: {
+          kind: 'numbered',
+          number: view.plugin(BaseListPlugin).read.ordinal(path) ?? 1,
+          restart: listElement.listRestart !== undefined,
+          style: listElement.listStyle ?? 'decimal',
+        },
+      };
+    }
+    case 'task': {
+      return {
+        ...base,
+        marker: { checked: listElement.checked === true, kind: 'task' },
+      };
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+type NodeLocation = Readonly<{
+  path: Path;
+  root: string;
+}>;
+
+type ChildrenLocation = Readonly<{
+  parentPath: Path;
+  root: string;
+}>;
+
+type TextSpanRecord = Readonly<{
+  containerRoots: ReadonlySet<string>;
+  length: number;
+  occurrence: number;
+  order: number;
+  path: Path;
+  pathKey: string;
+  root: string;
+}>;
+
+type MainBlockRenderRecord = {
+  count: number;
+  firstBlock?: PendingBlock;
+  hasForeignRoot: boolean;
+  hasSiblingMainBlock: boolean;
+  lastBlock?: PendingBlock;
+  seenTextPaths: Set<string>;
+  duplicateTextPath: boolean;
+};
+
+const mergeMarks = (
+  base: DocxRunMarks | undefined,
+  extra: DocxRunMarks | undefined
+): DocxRunMarks | undefined => {
+  if (!base) return extra;
+  if (!extra) return base;
+
+  return { ...base, ...extra };
+};
+
+const mergeBlockProps = (
+  target: DocxBlockProps,
+  extra: DocxBlockProps | null
+): DocxBlockProps => {
+  if (!extra) return target;
+
+  return {
+    ...target,
+    ...(extra.align !== undefined ? { align: extra.align } : {}),
+    ...(extra.indentPx !== undefined ? { indentPx: extra.indentPx } : {}),
+    ...(extra.lineHeight !== undefined ? { lineHeight: extra.lineHeight } : {}),
+  };
+};
+
+const mergeInlineMarks = (
+  inlines: PendingInline[],
+  marks: DocxRunMarks
+): PendingInline[] =>
+  inlines.map((inline) => {
+    if (inline.kind === 'text') {
+      return { ...inline, marks: mergeMarks(marks, inline.marks) };
+    }
+    if (inline.kind === 'link') {
+      return { ...inline, children: mergeInlineMarks(inline.children, marks) };
+    }
+
+    return inline;
+  });
+
+const attachReviewRunToInlines = (
+  inlines: PendingInline[],
+  reviewRun: ReviewRun
+): PendingInline[] =>
+  inlines.map((inline) => {
+    if (
+      inline.kind === 'text' ||
+      inline.kind === 'inlineEquation' ||
+      inline.kind === 'lineBreak' ||
+      inline.kind === 'inlineImage'
+    ) {
+      return inline.reviewRun ? inline : { ...inline, reviewRun };
+    }
+    if (inline.kind === 'link') {
+      return {
+        ...inline,
+        children: attachReviewRunToInlines(inline.children, reviewRun),
+      };
+    }
+
+    return inline;
+  });
+
+const indexStoryTree = (
+  nodes: readonly Descendant[],
+  root: string,
+  parentPath: Path,
+  nodeLocations: WeakMap<object, NodeLocation>,
+  childrenLocations: WeakMap<readonly Descendant[], ChildrenLocation>
+) => {
+  childrenLocations.set(nodes, { parentPath, root });
+  nodes.forEach((node, index) => {
+    const path = [...parentPath, index];
+
+    nodeLocations.set(node, { path, root });
+    if (ElementApi.isElement(node)) {
+      indexStoryTree(
+        node.children,
+        root,
+        path,
+        nodeLocations,
+        childrenLocations
+      );
+    }
+  });
+};
+
+type StoryCompileResult = Readonly<{
+  blocks: PendingBlock[];
+  diagnostics: DocxDiagnostic[];
+  mainBlockRecords: ReadonlyMap<number, MainBlockRenderRecord>;
+  renderedRoots: ReadonlySet<string>;
+  textSpans: readonly TextSpanRecord[];
+}>;
+
+const compileStorySync = (
+  editor: Editor,
+  storyDocument: EditorDocumentValue,
+  storyName: string,
+  formats: CollectedDocxFormats,
+  styles: DocxExportStyles | undefined,
+  review: ReviewProjection | undefined,
+  diagnostics: DocxDiagnostic[]
+): StoryCompileResult => {
+  const baseView = projectEditorView(editor, { document: storyDocument });
+  const rootViews = new Map<string, Editor>([[MAIN_ROOT_KEY, baseView]]);
+  const getRootView = (root: string): Editor => {
+    let view = rootViews.get(root);
+
+    if (!view) {
+      view = projectEditorView(baseView, { root });
+      rootViews.set(root, view);
+    }
+
+    return view;
+  };
+
+  const nodeLocations = new WeakMap<object, NodeLocation>();
+  const childrenLocations = new WeakMap<
+    readonly Descendant[],
+    ChildrenLocation
+  >();
+
+  indexStoryTree(
+    storyDocument.children,
+    MAIN_ROOT_KEY,
+    [],
+    nodeLocations,
+    childrenLocations
+  );
+  if (storyDocument.roots) {
+    for (const [rootKey, rootNodes] of Object.entries(storyDocument.roots)) {
+      indexStoryTree(rootNodes, rootKey, [], nodeLocations, childrenLocations);
+    }
+  }
+
+  const decorationSources = getPlateDecorationSources(baseView);
+  const occurrenceCounter = new Map<string, number>();
+  let orderCounter = 0;
+  const textSpans: TextSpanRecord[] = [];
+  const renderedRoots = new Set<string>();
+  const reportedMissingMarks = new Set<string>();
+  const droppedTextCounts = new Map<
+    string,
+    { count: number; dropped: string; plugin: string }
+  >();
+  const droppedMarkCounts = new Map<
+    string,
+    { count: number; dropped: string; plugin: string }
+  >();
+  const droppedPropertyCounts = new Map<
+    string,
+    { count: number; dropped: string; plugin: string }
+  >();
+  const mainBlockRecords = new Map<number, MainBlockRenderRecord>();
+
+  const bumpDropped = (
+    map: Map<string, { count: number; dropped: string; plugin: string }>,
+    key: string,
+    plugin: string,
+    dropped: string
+  ) => {
+    const existing = map.get(key);
+
+    if (existing) {
+      existing.count += 1;
+    } else {
+      map.set(key, { count: 1, dropped, plugin });
+    }
+  };
+
+  const nextOccurrence = (root: string) => {
+    const current = (occurrenceCounter.get(root) ?? 0) + 1;
+
+    occurrenceCounter.set(root, current);
+
+    return current;
+  };
+
+  const runtime = getPlateRuntime(baseView);
+  const getOperationContext = createPluginFormatOperationContext(
+    baseView,
+    getCompiledPlateModel(baseView),
+    runtime.pluginList
+  );
+  const operationKey = {};
+  const formatContextCache = new Map<
+    Editor,
+    Map<string, ReturnType<typeof getOperationContext>>
+  >();
+  const readFormatContext = (view: Editor, ownerName: string) => {
+    let byOwner = formatContextCache.get(view);
+
+    if (!byOwner) {
+      byOwner = new Map();
+      formatContextCache.set(view, byOwner);
+    }
+    const cached = byOwner.get(ownerName);
+
+    if (cached) return cached;
+    const ownerPlugin = runtime.plugins[ownerName];
+
+    if (!ownerPlugin) {
+      throw new Error(`DOCX format owner "${ownerName}" is not installed.`);
+    }
+    const resolved = withDocumentViewRead(view, () =>
+      view.read((state) =>
+        getOperationContext(ownerPlugin, state, operationKey)
+      )
+    );
+
+    byOwner.set(ownerName, resolved);
+
+    return resolved;
+  };
+
+  const readBlockDecorations = (
+    view: Editor,
+    root: string,
+    node: Element,
+    path: Path
+  ) => {
+    if (decorationSources.length === 0 || !styles?.codeBlock?.syntax) {
+      return [];
+    }
+    const result: Array<{
+      className: string;
+      end: number;
+      pathKey: string;
+      start: number;
+    }> = [];
+
+    for (const source of decorationSources) {
+      const output = source.read({ editor: view, entry: [node, path] });
+
+      for (const decoration of output) {
+        const className =
+          typeof decoration.attributes?.className === 'string'
+            ? decoration.attributes.className
+            : undefined;
+
+        if (!className) continue;
+        const range = getReaderRange(decoration.range, root);
+
+        if (!range) continue;
+        const [start, end] = RangeApi.edges(range);
+
+        if (
+          start.path.join(',') === end.path.join(',') &&
+          end.offset > start.offset
+        ) {
+          result.push({
+            className,
+            end: end.offset,
+            pathKey: start.path.join(','),
+            start: start.offset,
+          });
+        }
+      }
+    }
+
+    return result;
+  };
+
+  type DecorationSlice = Readonly<{
+    className: string;
+    end: number;
+    pathKey: string;
+    start: number;
+  }>;
+
+  const compileTextLeaf = (
+    textNode: Text,
+    root: string,
+    path: Path,
+    occurrence: number,
+    view: Editor,
+    decorations: readonly DecorationSlice[],
+    rootsUsed: Set<string>
+  ): PendingInline[] => {
+    rootsUsed.add(root);
+    const pathKey = path.join(',');
+    orderCounter += 1;
+    const order = orderCounter;
+    const provenance: TextProvenance = {
+      length: textNode.text.length,
+      occurrence,
+      order,
+      path,
+      pathKey,
+      root,
+    };
+
+    const marks: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(textNode)) {
+      if (key === 'text' || key === 'authored') continue;
+      if (value === undefined || value === false) continue;
+
+      const markEncoder = formats.markEncoders.get(key);
+
+      if (markEncoder) {
+        const formatContext = readFormatContext(view, markEncoder.owner);
+        const encoded = markEncoder.encode({
+          ...formatContext,
+          node: textNode,
+          report: (input: DocxFormatDiagnosticInput) =>
+            pushFormatDiagnostic(input, root, path),
+          value,
+        } as unknown as DocxMarkEncodeContext);
+
+        if (encoded) Object.assign(marks, encoded);
+        continue;
+      }
+
+      const droppedMark = formats.markDropped.get(key);
+
+      if (droppedMark) {
+        bumpDropped(
+          droppedMarkCounts,
+          key,
+          droppedMark.plugin,
+          droppedMark.dropped
+        );
+        continue;
+      }
+
+      const ownerPlugin = formats.schemaMarks.get(key);
+
+      if (
+        ownerPlugin &&
+        !reportedMissingMarks.has(`${storyName}:${ownerPlugin}`)
+      ) {
+        reportedMissingMarks.add(`${storyName}:${ownerPlugin}`);
+        diagnostics.push(
+          docxUnsupportedContent({
+            action: 'dropped',
+            feature: ownerPlugin,
+            impact: 'lossy',
+            message: `Plugin "${ownerPlugin}" has no DOCX mark mapping, so its formatting was dropped.`,
+            path,
+            root,
+          })
+        );
+      }
+    }
+
+    const resolvedMarks: DocxRunMarks | undefined =
+      Object.keys(marks).length > 0 ? marks : undefined;
+    const reviewRun = review?.runsByTarget.get(
+      reviewTargetKey(root, 'text', path)
+    );
+    const leafDecorations = decorations.filter((d) => d.pathKey === pathKey);
+
+    if (leafDecorations.length === 0 || textNode.text.length === 0) {
+      return [
+        {
+          kind: 'text',
+          ...(resolvedMarks ? { marks: resolvedMarks } : {}),
+          provenance,
+          ...(reviewRun ? { reviewRun } : {}),
+          sliceEnd: textNode.text.length,
+          sliceStart: 0,
+          text: textNode.text,
+        },
+      ];
+    }
+
+    const boundaries = new Set<number>([0, textNode.text.length]);
+
+    for (const decoration of leafDecorations) {
+      boundaries.add(
+        Math.max(0, Math.min(textNode.text.length, decoration.start))
+      );
+      boundaries.add(
+        Math.max(0, Math.min(textNode.text.length, decoration.end))
+      );
+    }
+    const sorted = [...boundaries].sort((a, b) => a - b);
+    const runs: PendingInline[] = [];
+
+    for (let i = 0; i < sorted.length - 1; i += 1) {
+      const start = sorted[i];
+      const end = sorted[i + 1];
+
+      if (start === end) continue;
+      let lookMarks: DocxRunStyle | undefined;
+
+      for (const decoration of leafDecorations) {
+        if (decoration.start < end && decoration.end > start) {
+          const matched = resolveSyntaxStyle(
+            decoration.className,
+            styles?.codeBlock?.syntax
+          );
+
+          if (matched) {
+            lookMarks = lookMarks ? { ...lookMarks, ...matched } : matched;
+          }
+        }
+      }
+
+      runs.push({
+        kind: 'text',
+        ...(lookMarks ? { lookMarks } : {}),
+        ...(resolvedMarks ? { marks: resolvedMarks } : {}),
+        provenance,
+        ...(reviewRun ? { reviewRun } : {}),
+        sliceEnd: end,
+        sliceStart: start,
+        text: textNode.text.slice(start, end),
+      });
+    }
+
+    return runs;
+  };
+
+  const pushFormatDiagnostic = (
+    input: DocxFormatDiagnosticInput,
+    root: string,
+    path: Path
+  ) => {
+    switch (input.code) {
+      case 'lossy-content': {
+        diagnostics.push(
+          docxLossyContent({
+            feature: input.feature,
+            message: input.message,
+            path,
+            root,
+          })
+        );
+        break;
+      }
+      case 'property-dropped': {
+        diagnostics.push(
+          docxPropertyDropped({
+            count: 1,
+            feature: input.feature ?? 'property',
+            message: input.message,
+          })
+        );
+        break;
+      }
+      case 'resource-omitted': {
+        diagnostics.push(
+          docxResourceOmitted({
+            feature: input.feature,
+            impact: input.impact ?? 'lossy',
+            message: input.message,
+            path,
+            root,
+          })
+        );
+        break;
+      }
+      case 'unsupported-content': {
+        diagnostics.push(
+          docxUnsupportedContent({
+            action: input.action ?? 'dropped',
+            feature: input.feature,
+            impact: input.impact ?? 'lossy',
+            message: input.message,
+            path,
+            root,
+          })
+        );
+        break;
+      }
+    }
+  };
+
+  const collectElementProperties = (
+    element: Element,
+    root: string,
+    path: Path,
+    view: Editor
+  ): DocxBlockProps => {
+    let props: DocxBlockProps = {};
+
+    for (const [property, encoders] of formats.propertyEncoders) {
+      const value = element[property];
+
+      if (value === undefined || value === false) continue;
+      for (const entry of encoders) {
+        const formatContext = readFormatContext(view, entry.owner);
+        const encoded = entry.encode({
+          ...formatContext,
+          key: property,
+          node: element,
+          report: (input: DocxFormatDiagnosticInput) =>
+            pushFormatDiagnostic(input, root, path),
+          value,
+        });
+
+        props = mergeBlockProps(props, encoded);
+      }
+    }
+
+    for (const dropped of formats.propertyDropped) {
+      const value = element[dropped.property];
+
+      if (value !== undefined && value !== false) {
+        bumpDropped(
+          droppedPropertyCounts,
+          `${dropped.plugin}:${dropped.property}`,
+          dropped.plugin,
+          dropped.dropped
+        );
+      }
+    }
+
+    return props;
+  };
+
+  const lowerInlines = (
+    items: readonly DocxInline[],
+    rootsUsed: Set<string>,
+    inheritedMarks?: DocxRunMarks
+  ): PendingInline[] => {
+    const out: PendingInline[] = [];
+
+    for (const item of items) {
+      const fragment = readFragment(item);
+
+      if (fragment) {
+        for (const r of fragment.rootsUsed) rootsUsed.add(r);
+        if (fragment.kind === 'inlines') {
+          out.push(
+            ...(inheritedMarks
+              ? mergeInlineMarks(fragment.inlines, inheritedMarks)
+              : fragment.inlines)
+          );
+        } else {
+          // Block fragment placed in inline slot: flatten paragraph inlines.
+          for (const block of fragment.blocks) {
+            if (block.kind === 'paragraph') {
+              out.push(
+                ...(inheritedMarks
+                  ? mergeInlineMarks(block.children, inheritedMarks)
+                  : block.children)
+              );
+            }
+          }
+        }
+        continue;
+      }
+
+      const inline = item as Exclude<DocxInline, DocxEncodedFragment>;
+
+      switch (inline.kind) {
+        case 'text': {
+          const merged = mergeMarks(inheritedMarks, inline.marks);
+
+          out.push({
+            kind: 'text',
+            ...(merged ? { marks: merged } : {}),
+            ...(inline.placeholder !== undefined
+              ? { placeholder: inline.placeholder }
+              : {}),
+            text: inline.text,
+          });
+          break;
+        }
+        case 'link': {
+          out.push({
+            children: lowerInlines(inline.children, rootsUsed, inheritedMarks),
+            kind: 'link',
+            url: inline.url,
+          });
+          break;
+        }
+        case 'inlineEquation': {
+          out.push({ kind: 'inlineEquation', latex: inline.latex });
+          break;
+        }
+        case 'lineBreak': {
+          out.push({ kind: 'lineBreak' });
+          break;
+        }
+        case 'inlineImage': {
+          out.push({
+            ...(inline.alt !== undefined ? { alt: inline.alt } : {}),
+            ...(inline.heightPx !== undefined
+              ? { heightPx: inline.heightPx }
+              : {}),
+            kind: 'inlineImage',
+            url: inline.url,
+            ...(inline.widthPx !== undefined
+              ? { widthPx: inline.widthPx }
+              : {}),
+          });
+          break;
+        }
+        case 'inlineGroup': {
+          out.push(
+            ...lowerInlines(
+              inline.children,
+              rootsUsed,
+              mergeMarks(inheritedMarks, inline.marks)
+            )
+          );
+          break;
+        }
+      }
+    }
+
+    return out;
+  };
+
+  const lowerBlocks = (
+    items: readonly DocxBlock[],
+    rootsUsed: Set<string>,
+    defaultRoot: string
+  ): PendingBlock[] => {
+    const out: PendingBlock[] = [];
+
+    for (const item of items) {
+      const fragment = readFragment(item);
+
+      if (fragment) {
+        for (const r of fragment.rootsUsed) rootsUsed.add(r);
+        if (fragment.kind === 'blocks') {
+          out.push(...fragment.blocks);
+        } else if (fragment.inlines.length > 0) {
+          out.push({
+            children: fragment.inlines,
+            kind: 'paragraph',
+            roots: new Set(fragment.rootsUsed),
+          });
+        }
+        continue;
+      }
+
+      const block = item as Exclude<DocxBlock, DocxEncodedFragment>;
+      const blockRoots = new Set<string>([defaultRoot]);
+
+      switch (block.kind) {
+        case 'paragraph': {
+          const children = lowerInlines(block.children, blockRoots);
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({
+            ...(block.align !== undefined ? { align: block.align } : {}),
+            ...(block.bookmark !== undefined
+              ? { bookmark: block.bookmark }
+              : {}),
+            children,
+            ...(block.codeLanguage !== undefined
+              ? { codeLanguage: block.codeLanguage }
+              : {}),
+            ...(block.indentPx !== undefined
+              ? { indentPx: block.indentPx }
+              : {}),
+            ...(block.isCodeBlock ? { isCodeBlock: true } : {}),
+            kind: 'paragraph',
+            ...(block.lineHeight !== undefined
+              ? { lineHeight: block.lineHeight }
+              : {}),
+            ...(block.preserveWhitespace ? { preserveWhitespace: true } : {}),
+            roots: blockRoots,
+            ...(block.style !== undefined ? { style: block.style } : {}),
+          });
+          break;
+        }
+        case 'callout': {
+          const bodyBlocks = lowerBlocks(
+            block.children,
+            blockRoots,
+            defaultRoot
+          );
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({
+            borders: 'none',
+            columnWidthsPx: [30, 594],
+            isCallout: true,
+            kind: 'table',
+            roots: blockRoots,
+            rows: [
+              {
+                cells: [
+                  {
+                    ...(block.backgroundColor
+                      ? { backgroundColor: block.backgroundColor }
+                      : {}),
+                    children: [
+                      {
+                        children: [{ kind: 'text', text: block.icon }],
+                        kind: 'paragraph',
+                        roots: new Set([defaultRoot]),
+                      },
+                    ],
+                    isCalloutIcon: true,
+                    widthPx: 30,
+                  },
+                  {
+                    ...(block.backgroundColor
+                      ? { backgroundColor: block.backgroundColor }
+                      : {}),
+                    children:
+                      bodyBlocks.length > 0
+                        ? bodyBlocks
+                        : [
+                            {
+                              children: [],
+                              kind: 'paragraph',
+                              roots: new Set([defaultRoot]),
+                            },
+                          ],
+                  },
+                ],
+              },
+            ],
+          });
+          break;
+        }
+        case 'table': {
+          const rows: PendingTableRow[] = block.rows.map(
+            (row: DocxTableRow) => ({
+              cells: row.cells.map((cell: DocxTableCell) => {
+                const cellRoots = new Set<string>([defaultRoot]);
+                const cellChildren = lowerBlocks(
+                  cell.children,
+                  cellRoots,
+                  defaultRoot
+                );
+
+                for (const r of cellRoots) blockRoots.add(r);
+
+                return {
+                  ...(cell.backgroundColor !== undefined
+                    ? { backgroundColor: cell.backgroundColor }
+                    : {}),
+                  ...(cell.borders !== undefined
+                    ? { borders: cell.borders }
+                    : {}),
+                  children: cellChildren,
+                  ...(cell.colSpan !== undefined
+                    ? { colSpan: cell.colSpan }
+                    : {}),
+                  ...(cell.header ? { header: true } : {}),
+                  ...(cell.rowSpan !== undefined
+                    ? { rowSpan: cell.rowSpan }
+                    : {}),
+                  ...(cell.verticalAlign !== undefined
+                    ? { verticalAlign: cell.verticalAlign }
+                    : {}),
+                  ...(cell.widthPct !== undefined
+                    ? { widthPct: cell.widthPct }
+                    : {}),
+                  ...(cell.widthPx !== undefined
+                    ? { widthPx: cell.widthPx }
+                    : {}),
+                };
+              }),
+              ...(row.header ? { header: true } : {}),
+              ...(row.minHeightPx !== undefined
+                ? { minHeightPx: row.minHeightPx }
+                : {}),
+            })
+          );
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({
+            ...(block.borders !== undefined ? { borders: block.borders } : {}),
+            ...(block.columnWidthsPx !== undefined
+              ? { columnWidthsPx: block.columnWidthsPx }
+              : {}),
+            kind: 'table',
+            ...(block.marginLeftPx !== undefined
+              ? { marginLeftPx: block.marginLeftPx }
+              : {}),
+            roots: blockRoots,
+            rows,
+          });
+          break;
+        }
+        case 'blockImage': {
+          const caption = block.caption
+            ? lowerInlines(block.caption, blockRoots)
+            : undefined;
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({
+            ...(block.alt !== undefined ? { alt: block.alt } : {}),
+            ...(caption ? { caption } : {}),
+            ...(block.heightPx !== undefined
+              ? { heightPx: block.heightPx }
+              : {}),
+            kind: 'blockImage',
+            roots: blockRoots,
+            url: block.url,
+            ...(block.widthPx !== undefined ? { widthPx: block.widthPx } : {}),
+          });
+          break;
+        }
+        case 'blockEquation': {
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({
+            kind: 'blockEquation',
+            latex: block.latex,
+            roots: blockRoots,
+          });
+          break;
+        }
+        case 'horizontalRule': {
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({ kind: 'horizontalRule', roots: blockRoots });
+          break;
+        }
+        case 'pageBreak': {
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({ kind: 'pageBreak', roots: blockRoots });
+          break;
+        }
+        case 'blockquote': {
+          const children = lowerBlocks(block.children, blockRoots, defaultRoot);
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({
+            children,
+            kind: 'blockquote',
+            roots: blockRoots,
+          });
+          break;
+        }
+        case 'group': {
+          const children = lowerBlocks(block.children, blockRoots, defaultRoot);
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push(...children);
+          break;
+        }
+      }
+    }
+
+    return out;
+  };
+
+  const applyElementBlockProps = (
+    blocks: PendingBlock[],
+    props: DocxBlockProps,
+    listItem: DocxListItem | undefined,
+    structureRevision: DocxRevision | undefined
+  ) => {
+    for (const block of blocks) {
+      if (block.kind === 'paragraph') {
+        if (props.align !== undefined && block.align === undefined) {
+          block.align = props.align;
+        }
+        if (props.indentPx !== undefined && block.indentPx === undefined) {
+          block.indentPx = props.indentPx;
+        }
+        if (props.lineHeight !== undefined && block.lineHeight === undefined) {
+          block.lineHeight = props.lineHeight;
+        }
+        if (structureRevision && !block.structureRevision) {
+          block.structureRevision = structureRevision;
+        }
+      } else if (block.kind === 'blockquote') {
+        applyElementBlockProps(
+          block.children,
+          props,
+          undefined,
+          structureRevision
+        );
+      }
+    }
+    if (listItem && blocks.length > 0) {
+      blocks[0].listItem = listItem;
+      const isCheckedTask =
+        listItem.marker.kind === 'task' && listItem.marker.checked;
+
+      if (blocks.length > 1) {
+        for (let i = 1; i < blocks.length; i += 1) {
+          const b = blocks[i];
+
+          if (isCheckedTask) {
+            b.isCheckedTaskContinuation = true;
+          }
+          if (b.kind === 'paragraph' && b.indentPx === undefined) {
+            b.indentPx = (listItem.level + 1) * 24;
+          }
+        }
+      }
+    }
+  };
+
+  const voidCoveredReviewRuns = new Set<ReviewRun>();
+  const coverVoidBlockReviewRuns = (
+    element: Element,
+    root: string,
+    path: Path
+  ) => {
+    if (!review) return;
+    const visit = (nodes: readonly Descendant[], parentPath: Path) => {
+      nodes.forEach((child, index) => {
+        const childPath = [...parentPath, index];
+
+        if (ElementApi.isElement(child)) {
+          visit(child.children, childPath);
+        } else {
+          const run = review.runsByTarget.get(
+            reviewTargetKey(root, 'text', childPath)
+          );
+
+          if (run) voidCoveredReviewRuns.add(run);
+        }
+      });
+    };
+
+    visit(element.children, path);
+  };
+
+  const compileVoidTextAnchors = (
+    element: Element,
+    root: string,
+    path: Path,
+    occurrence: number,
+    rootsUsed: Set<string>
+  ): PendingInline[] => {
+    const anchors: PendingInline[] = [];
+    const visit = (nodes: readonly Descendant[], parentPath: Path) => {
+      nodes.forEach((child, index) => {
+        const childPath = [...parentPath, index];
+
+        if (ElementApi.isElement(child)) {
+          visit(child.children, childPath);
+        } else {
+          rootsUsed.add(root);
+          orderCounter += 1;
+          const order = orderCounter;
+
+          anchors.push({
+            kind: 'voidAnchor',
+            provenance: {
+              length: child.text.length,
+              occurrence,
+              order,
+              path: childPath,
+              pathKey: childPath.join(','),
+              root,
+            },
+          });
+        }
+      });
+    };
+
+    visit(element.children, path);
+
+    return anchors;
+  };
+
+  const createEncodeContext = (
+    element: Element,
+    root: string,
+    path: Path,
+    occurrence: number,
+    rootStack: readonly string[],
+    view: Editor,
+    encoder: ElementEncoderEntry,
+    decorations: readonly DecorationSlice[]
+  ): DocxEncodeContext => {
+    const readSchema = view.read.schema;
+    const resolveChildrenLocation = (
+      children: readonly Descendant[] | undefined
+    ): Readonly<{
+      nodes: readonly Descendant[];
+      occ: number;
+      parentPath: Path;
+      root: string;
+      stack: readonly string[];
+      view: Editor;
+    }> => {
+      const targetNodes = children ?? element.children;
+      const loc = childrenLocations.get(targetNodes);
+
+      if (loc) {
+        const targetRoot = loc.root;
+        const isNewRoot = targetRoot !== root;
+
+        return {
+          nodes: targetNodes,
+          occ: isNewRoot ? nextOccurrence(targetRoot) : occurrence,
+          parentPath: loc.parentPath,
+          root: targetRoot,
+          stack: isNewRoot ? [...rootStack, targetRoot] : rootStack,
+          view: isNewRoot ? getRootView(targetRoot) : view,
+        };
+      }
+
+      if (targetNodes.length > 0) {
+        const firstLoc = nodeLocations.get(targetNodes[0]);
+
+        if (firstLoc) {
+          const targetRoot = firstLoc.root;
+          const isNewRoot = targetRoot !== root;
+
+          return {
+            nodes: targetNodes,
+            occ: isNewRoot ? nextOccurrence(targetRoot) : occurrence,
+            parentPath: firstLoc.path.slice(0, -1),
+            root: targetRoot,
+            stack: isNewRoot ? [...rootStack, targetRoot] : rootStack,
+            view: isNewRoot ? getRootView(targetRoot) : view,
+          };
+        }
+      }
+
+      return {
+        nodes: targetNodes,
+        occ: occurrence,
+        parentPath: path,
+        root,
+        stack: rootStack,
+        view,
+      };
+    };
+
+    const formatContext = readFormatContext(view, encoder.owner);
+    const modelView = createPluginFormatModelView(
+      storyDocument,
+      element,
+      path,
+      root
+    );
+
+    return {
+      ...formatContext,
+      ...modelView,
+      contentRoot: (slot: string) => {
+        const targetRoot = readSchema.getElementContentRoots(element)[slot];
+
+        if (!targetRoot) {
+          throw new Error(
+            `Element "${element.type}" does not own content root slot "${slot}".`
+          );
+        }
+        if (rootStack.includes(targetRoot)) {
+          throw new Error(
+            `Content root "${targetRoot}" cannot recursively render itself.`
+          );
+        }
+        const rootNodes = readNamedRootChildren(
+          storyDocument.roots,
+          targetRoot
+        );
+
+        if (!rootNodes) return [];
+        if (!childrenLocations.has(rootNodes)) {
+          indexStoryTree(
+            rootNodes,
+            targetRoot,
+            [],
+            nodeLocations,
+            childrenLocations
+          );
+        }
+
+        return rootNodes;
+      },
+      encodeBlocks: (children?: readonly Descendant[]) => {
+        const resolved = resolveChildrenLocation(children);
+        const rootsUsed = new Set<string>();
+        const blocks = compileBlockList(
+          resolved.nodes,
+          resolved.root,
+          resolved.parentPath,
+          resolved.occ,
+          resolved.stack,
+          resolved.view,
+          rootsUsed
+        );
+
+        return blocks.length > 0
+          ? [createFragment({ blocks, kind: 'blocks', rootsUsed })]
+          : [];
+      },
+      encodeInlines: (children?: readonly Descendant[]) => {
+        const resolved = resolveChildrenLocation(children);
+        const rootsUsed = new Set<string>();
+        const inlines = compileInlineList(
+          resolved.nodes,
+          resolved.root,
+          resolved.parentPath,
+          resolved.occ,
+          resolved.stack,
+          resolved.view,
+          decorations,
+          rootsUsed
+        );
+
+        return inlines.length > 0
+          ? [createFragment({ inlines, kind: 'inlines', rootsUsed })]
+          : [];
+      },
+      key: () => {
+        try {
+          return withDocumentViewRead(view, () =>
+            view.read((state) => state.key(element))
+          );
+        } catch {
+          return undefined;
+        }
+      },
+      node: element,
+      readPlugin: ((plugin?: PluginReference) => {
+        const target = plugin ?? runtime.plugins[encoder.plugin];
+
+        return withDocumentViewRead(view, () => {
+          if (!target) return undefined;
+          const handle = view.plugin(target);
+
+          return handle.installed ? handle.read : undefined;
+        });
+      }) as DocxEncodeContext['readPlugin'],
+      report: (input: DocxFormatDiagnosticInput) =>
+        pushFormatDiagnostic(input, root, path),
+    };
+  };
+
+  const compileInlineElement = (
+    element: Element,
+    root: string,
+    path: Path,
+    occurrence: number,
+    rootStack: readonly string[],
+    view: Editor,
+    decorations: readonly DecorationSlice[],
+    rootsUsed: Set<string>
+  ): PendingInline[] => {
+    rootsUsed.add(root);
+    const readSchema = view.read.schema;
+    const isVoid = readSchema.isVoid(element);
+    const reviewRun = isVoid
+      ? review?.runsByTarget.get(reviewTargetKey(root, 'element', path))
+      : undefined;
+    const voidAnchors = isVoid
+      ? compileVoidTextAnchors(element, root, path, occurrence, rootsUsed)
+      : [];
+
+    const textFormat = formats.elementTextFormats.get(element.type);
+
+    if (textFormat) {
+      bumpDropped(
+        droppedTextCounts,
+        element.type,
+        textFormat.plugin,
+        textFormat.dropped
+      );
+      const renderedText = textFormat.text({ node: element });
+      const base: PendingInline[] = [
+        ...voidAnchors,
+        ...(renderedText
+          ? [{ kind: 'text' as const, text: renderedText }]
+          : []),
+      ];
+
+      return reviewRun ? attachReviewRunToInlines(base, reviewRun) : base;
+    }
+
+    const encoder = formats.elementEncoders.get(element.type);
+
+    if (encoder) {
+      if (isVoid) {
+        coverVoidBlockReviewRuns(element, root, path);
+      }
+      const ctx = createEncodeContext(
+        element,
+        root,
+        path,
+        occurrence,
+        rootStack,
+        view,
+        encoder,
+        decorations
+      );
+      const rawResult = withDocumentViewRead(view, () => encoder.encode(ctx));
+
+      if (rawResult === null || rawResult === undefined) {
+        return voidAnchors;
+      }
+      const list = Array.isArray(rawResult) ? rawResult : [rawResult];
+      const lowered = lowerInlines(list as DocxInline[], rootsUsed);
+      const combined = [...voidAnchors, ...lowered];
+
+      return reviewRun
+        ? attachReviewRunToInlines(combined, reviewRun)
+        : combined;
+    }
+
+    // Unmapped inline element
+    diagnostics.push(
+      docxUnsupportedContent({
+        action: isVoid ? 'dropped' : 'unwrapped',
+        feature: element.type,
+        impact: 'lossy',
+        message: `Element "${element.type}" has no DOCX mapping, so it was ${isVoid ? 'dropped' : 'unwrapped'}.`,
+        path,
+        root,
+      })
+    );
+    if (isVoid) return voidAnchors;
+
+    return compileInlineList(
+      element.children,
+      root,
+      path,
+      occurrence,
+      rootStack,
+      view,
+      decorations,
+      rootsUsed
+    );
+  };
+
+  const compileInlineList = (
+    nodes: readonly Descendant[],
+    root: string,
+    parentPath: Path,
+    occurrence: number,
+    rootStack: readonly string[],
+    view: Editor,
+    decorations: readonly DecorationSlice[],
+    rootsUsed: Set<string>
+  ): PendingInline[] => {
+    const out: PendingInline[] = [];
+
+    nodes.forEach((child, index) => {
+      const loc = nodeLocations.get(child);
+      const childPath =
+        loc && loc.root === root ? loc.path : [...parentPath, index];
+
+      if (ElementApi.isElement(child)) {
+        out.push(
+          ...compileInlineElement(
+            child,
+            root,
+            childPath,
+            occurrence,
+            rootStack,
+            view,
+            decorations,
+            rootsUsed
+          )
+        );
+      } else {
+        out.push(
+          ...compileTextLeaf(
+            child,
+            root,
+            childPath,
+            occurrence,
+            view,
+            decorations,
+            rootsUsed
+          )
+        );
+      }
+    });
+
+    return out;
+  };
+
+  const compileBlockElement = (
+    element: Element,
+    root: string,
+    path: Path,
+    occurrence: number,
+    rootStack: readonly string[],
+    view: Editor,
+    rootsUsed: Set<string>
+  ): PendingBlock[] => {
+    rootsUsed.add(root);
+    const readSchema = view.read.schema;
+    const isVoid = readSchema.isVoid(element);
+    const blockProps = collectElementProperties(element, root, path, view);
+    const listItem = listItemOf(view, element, path, {
+      id: typeof element.listId === 'string' ? element.listId : '',
+      root,
+      story: storyName,
+    });
+    const structureRevision = review?.structuresByTarget.get(
+      reviewTargetKey(root, 'element', path)
+    );
+    const blockDecorations = readBlockDecorations(view, root, element, path);
+
+    const textFormat = formats.elementTextFormats.get(element.type);
+
+    if (textFormat) {
+      bumpDropped(
+        droppedTextCounts,
+        element.type,
+        textFormat.plugin,
+        textFormat.dropped
+      );
+      const voidAnchors = isVoid
+        ? compileVoidTextAnchors(element, root, path, occurrence, rootsUsed)
+        : [];
+      const renderedText = textFormat.text({ node: element });
+      const blocks: PendingBlock[] = [
+        {
+          children: [
+            ...voidAnchors,
+            ...(renderedText
+              ? [{ kind: 'text' as const, text: renderedText }]
+              : []),
+          ],
+          kind: 'paragraph',
+          roots: new Set([root]),
+        },
+      ];
+
+      applyElementBlockProps(blocks, blockProps, listItem, structureRevision);
+
+      return blocks;
+    }
+
+    const encoder = formats.elementEncoders.get(element.type);
+
+    if (encoder) {
+      if (isVoid) {
+        coverVoidBlockReviewRuns(element, root, path);
+      }
+      const ctx = createEncodeContext(
+        element,
+        root,
+        path,
+        occurrence,
+        rootStack,
+        view,
+        encoder,
+        blockDecorations
+      );
+      const rawResult = withDocumentViewRead(view, () => encoder.encode(ctx));
+
+      if (rawResult === null || rawResult === undefined) {
+        return [];
+      }
+      const list = Array.isArray(rawResult) ? rawResult : [rawResult];
+      const blocks = lowerBlocks(list as DocxBlock[], rootsUsed, root);
+
+      if (isVoid && blocks.length > 0) {
+        const voidAnchors = compileVoidTextAnchors(
+          element,
+          root,
+          path,
+          occurrence,
+          rootsUsed
+        );
+
+        if (voidAnchors.length > 0 && blocks[0].kind === 'paragraph') {
+          blocks[0].children.unshift(...voidAnchors);
+        }
+      }
+      applyElementBlockProps(blocks, blockProps, listItem, structureRevision);
+
+      return blocks;
+    }
+
+    // Unmapped block element
+    diagnostics.push(
+      docxUnsupportedContent({
+        action: isVoid ? 'dropped' : 'unwrapped',
+        feature: element.type,
+        impact: 'lossy',
+        message: `Element "${element.type}" has no DOCX mapping, so it was ${isVoid ? 'dropped' : 'unwrapped'}.`,
+        path,
+        root,
+      })
+    );
+    if (isVoid) return [];
+
+    // Check if children are block elements or inline content.
+    const hasBlockChild = element.children.some(
+      (child) => ElementApi.isElement(child) && !readSchema.isInline(child)
+    );
+
+    if (hasBlockChild) {
+      const blocks = compileBlockList(
+        element.children,
+        root,
+        path,
+        occurrence,
+        rootStack,
+        view,
+        rootsUsed
+      );
+
+      applyElementBlockProps(blocks, blockProps, listItem, structureRevision);
+
+      return blocks;
+    }
+
+    const inlines = compileInlineList(
+      element.children,
+      root,
+      path,
+      occurrence,
+      rootStack,
+      view,
+      blockDecorations,
+      rootsUsed
+    );
+    const blocks: PendingBlock[] = [
+      { children: inlines, kind: 'paragraph', roots: new Set([root]) },
+    ];
+
+    applyElementBlockProps(blocks, blockProps, listItem, structureRevision);
+
+    return blocks;
+  };
+
+  const compileBlockList = (
+    nodes: readonly Descendant[],
+    root: string,
+    parentPath: Path,
+    occurrence: number,
+    rootStack: readonly string[],
+    view: Editor,
+    rootsUsed: Set<string>
+  ): PendingBlock[] => {
+    const out: PendingBlock[] = [];
+
+    nodes.forEach((child, index) => {
+      const loc = nodeLocations.get(child);
+      const childPath =
+        loc && loc.root === root ? loc.path : [...parentPath, index];
+
+      if (ElementApi.isElement(child)) {
+        const compiled = compileBlockElement(
+          child,
+          root,
+          childPath,
+          occurrence,
+          rootStack,
+          view,
+          rootsUsed
+        );
+
+        if (root === MAIN_ROOT_KEY && parentPath.length === 0) {
+          for (const block of compiled) {
+            if (block.mainBlockIndex === undefined) {
+              block.mainBlockIndex = childPath[0];
+            }
+          }
+        }
+        out.push(...compiled);
+      } else {
+        const inlines = compileTextLeaf(
+          child,
+          root,
+          childPath,
+          occurrence,
+          view,
+          [],
+          rootsUsed
+        );
+
+        if (inlines.length > 0) {
+          out.push({
+            children: inlines,
+            kind: 'paragraph',
+            roots: new Set([root]),
+          });
+        }
+      }
+    });
+
+    return out;
+  };
+
+  const topRoots = new Set<string>();
+  const mainOccurrence = nextOccurrence(MAIN_ROOT_KEY);
+  const blocks = compileBlockList(
+    storyDocument.children,
+    MAIN_ROOT_KEY,
+    [],
+    mainOccurrence,
+    [MAIN_ROOT_KEY],
+    baseView,
+    topRoots
+  );
+
+  const emittedReviewRuns = new Set<ReviewRun>();
+
+  // Post-pass over actually emitted blocks to collect renderedRoots, textSpans, and mainBlockRecords.
+  const collectEmitted = (
+    blockList: PendingBlock[],
+    enclosingMainBlock: number | undefined,
+    containerRoots: ReadonlySet<string>
+  ) => {
+    for (const block of blockList) {
+      const activeMain = block.mainBlockIndex ?? enclosingMainBlock;
+      const mergedRoots = new Set<string>([...containerRoots, ...block.roots]);
+
+      for (const r of block.roots) {
+        if (r !== MAIN_ROOT_KEY) renderedRoots.add(r);
+      }
+
+      if (activeMain !== undefined) {
+        let record = mainBlockRecords.get(activeMain);
+
+        if (!record) {
+          record = {
+            count: 0,
+            duplicateTextPath: false,
+            hasForeignRoot: false,
+            hasSiblingMainBlock: false,
+            seenTextPaths: new Set(),
+          };
+          mainBlockRecords.set(activeMain, record);
+        }
+        if (enclosingMainBlock === undefined) {
+          record.count += 1;
+          record.firstBlock ??= block;
+          record.lastBlock = block;
+        }
+        for (const r of block.roots) {
+          if (r !== MAIN_ROOT_KEY) record.hasForeignRoot = true;
+        }
+        if (
+          block.mainBlockIndex !== undefined &&
+          enclosingMainBlock !== undefined &&
+          block.mainBlockIndex !== enclosingMainBlock
+        ) {
+          record.hasSiblingMainBlock = true;
+        }
+      }
+
+      const recordInlines = (inlines: readonly PendingInline[]) => {
+        for (const inline of inlines) {
+          if (
+            (inline.kind === 'text' ||
+              inline.kind === 'inlineEquation' ||
+              inline.kind === 'lineBreak' ||
+              inline.kind === 'inlineImage') &&
+            inline.reviewRun
+          ) {
+            emittedReviewRuns.add(inline.reviewRun);
+          }
+          if (inline.kind === 'text' && inline.provenance) {
+            const p = inline.provenance;
+
+            if (p.root !== MAIN_ROOT_KEY) renderedRoots.add(p.root);
+            // Record each distinct (root, pathKey, occurrence) span once.
+            if (
+              textSpans.at(-1)?.root !== p.root ||
+              textSpans.at(-1)?.pathKey !== p.pathKey ||
+              textSpans.at(-1)?.occurrence !== p.occurrence
+            ) {
+              textSpans.push({
+                containerRoots: mergedRoots,
+                length: p.length,
+                occurrence: p.occurrence,
+                order: p.order,
+                path: p.path,
+                pathKey: p.pathKey,
+                root: p.root,
+              });
+              if (activeMain !== undefined && p.root === MAIN_ROOT_KEY) {
+                const record = mainBlockRecords.get(activeMain);
+
+                if (record) {
+                  if (record.seenTextPaths.has(p.pathKey)) {
+                    record.duplicateTextPath = true;
+                  } else {
+                    record.seenTextPaths.add(p.pathKey);
+                  }
+                  const blockOfPath = p.path[0];
+
+                  if (blockOfPath !== undefined && blockOfPath !== activeMain) {
+                    record.hasSiblingMainBlock = true;
+                  }
+                }
+              } else if (activeMain !== undefined && p.root !== MAIN_ROOT_KEY) {
+                const record = mainBlockRecords.get(activeMain);
+
+                if (record) record.hasForeignRoot = true;
+              }
+            }
+          } else if (inline.kind === 'voidAnchor') {
+            const p = inline.provenance;
+
+            if (p.root !== MAIN_ROOT_KEY) renderedRoots.add(p.root);
+            textSpans.push({
+              containerRoots: mergedRoots,
+              length: p.length,
+              occurrence: p.occurrence,
+              order: p.order,
+              path: p.path,
+              pathKey: p.pathKey,
+              root: p.root,
+            });
+          } else if (inline.kind === 'link') {
+            recordInlines(inline.children);
+          }
+        }
+      };
+
+      if (block.kind === 'paragraph') {
+        recordInlines(block.children);
+      } else if (block.kind === 'blockImage' && block.caption) {
+        recordInlines(block.caption);
+      } else if (block.kind === 'blockquote') {
+        collectEmitted(block.children, activeMain, mergedRoots);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            collectEmitted(cell.children, activeMain, mergedRoots);
+          }
+        }
+      }
+    }
+  };
+
+  collectEmitted(blocks, undefined, new Set());
+
+  if (review) {
+    for (const entry of review.runs) {
+      if (entry.root !== MAIN_ROOT_KEY && !renderedRoots.has(entry.root)) {
+        continue;
+      }
+      if (
+        !emittedReviewRuns.has(entry.run) &&
+        !voidCoveredReviewRuns.has(entry.run)
+      ) {
+        diagnostics.push(
+          docxUnsupportedContent({
+            action: 'dropped',
+            feature: 'review-text-wrapper',
+            impact: 'lossy',
+            message:
+              'A review run could not be attached because its custom DOCX encoder omitted text provenance.',
+            path: entry.path,
+            root: entry.root,
+          })
+        );
+      }
+    }
+  }
+
+  for (const entry of droppedTextCounts.values()) {
+    diagnostics.push(
+      docxPropertyDropped({
+        count: entry.count,
+        feature: entry.plugin,
+        message: entry.dropped,
+      })
+    );
+  }
+  for (const entry of droppedMarkCounts.values()) {
+    diagnostics.push(
+      docxPropertyDropped({
+        count: entry.count,
+        feature: entry.plugin,
+        message: entry.dropped,
+      })
+    );
+  }
+  for (const entry of droppedPropertyCounts.values()) {
+    diagnostics.push(
+      docxPropertyDropped({
+        count: entry.count,
+        feature: entry.plugin,
+        message: entry.dropped,
+      })
+    );
+  }
+
+  return {
+    blocks,
+    diagnostics,
+    mainBlockRecords,
+    renderedRoots,
+    textSpans,
+  };
+};
+
+type OffsetMarkerGroup = {
+  collapsed: PendingInline[];
+  ends: PendingInline[];
+  starts: PendingInline[];
+};
+
+const spanKey = (root: string, pathKey: string, occurrence: number) =>
+  `${root}\0${pathKey}\0${occurrence}`;
+
+const anchorCommentsOnAst = (
+  blocks: PendingBlock[],
+  textSpans: readonly TextSpanRecord[],
+  comments: readonly DocxComment[],
+  diagnostics: DocxDiagnostic[]
+): ReadonlyArray<{
+  comment: DocxComment;
+  id: number;
+  paragraphId: string;
+}> => {
+  if (comments.length === 0) return [];
+
+  const spansByRootAndPath = new Map<string, TextSpanRecord[]>();
+
+  for (const span of textSpans) {
+    const key = `${span.root}\0${span.pathKey}`;
+    const list = spansByRootAndPath.get(key) ?? [];
+
+    list.push(span);
+    spansByRootAndPath.set(key, list);
+  }
+
+  const hasUnownedSpanBetween = (
+    startSpan: TextSpanRecord,
+    endSpan: TextSpanRecord,
+    root: string
+  ): boolean => {
+    if (root === MAIN_ROOT_KEY) return false;
+
+    for (const span of textSpans) {
+      if (
+        span.order > startSpan.order &&
+        span.order < endSpan.order &&
+        span.root !== root
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  const resolveEndpoints = (
+    start: Point,
+    end: Point
+  ): readonly [TextSpanRecord, TextSpanRecord] | null => {
+    const startRoot = start.root ?? MAIN_ROOT_KEY;
+    const endRoot = end.root ?? MAIN_ROOT_KEY;
+    const startPath = start.path.join(',');
+    const endPath = end.path.join(',');
+    const startSpans =
+      spansByRootAndPath.get(`${startRoot}\0${startPath}`) ?? [];
+
+    if (startSpans.length === 0) return null;
+    if (startRoot === endRoot && startPath === endPath) {
+      return [startSpans[0], startSpans[0]];
+    }
+    const endSpans = spansByRootAndPath.get(`${endRoot}\0${endPath}`) ?? [];
+
+    for (const startSpan of startSpans) {
+      const endSpan = endSpans.find(
+        (candidate) =>
+          candidate.occurrence === startSpan.occurrence &&
+          candidate.order > startSpan.order &&
+          !hasUnownedSpanBetween(startSpan, candidate, startRoot)
+      );
+
+      if (endSpan) return [startSpan, endSpan];
+    }
+
+    return null;
+  };
+
+  const markersBySpan = new Map<string, Map<number, OffsetMarkerGroup>>();
+  const groupAt = (span: TextSpanRecord, offset: number): OffsetMarkerGroup => {
+    const key = spanKey(span.root, span.pathKey, span.occurrence);
+    let byOffset = markersBySpan.get(key);
+
+    if (!byOffset) {
+      byOffset = new Map();
+      markersBySpan.set(key, byOffset);
+    }
+    let group = byOffset.get(offset);
+
+    if (!group) {
+      group = { collapsed: [], ends: [], starts: [] };
+      byOffset.set(offset, group);
+    }
+
+    return group;
+  };
+
+  const prepared: Array<{
+    comment: DocxComment;
+    id: number;
+    paragraphId: string;
+  }> = [];
+
+  for (const comment of comments) {
+    if (!comment.target) {
+      diagnostics.push(
+        docxLossyContent({
+          feature: 'comment-range',
+          message: `Comment ${comment.id} has no exportable range.`,
+          sourceId: comment.id,
+        })
+      );
+      continue;
+    }
+    const start = RangeApi.start(comment.target.range);
+    const end = RangeApi.end(comment.target.range);
+    const endpoints = resolveEndpoints(start, end);
+
+    if (!endpoints) {
+      diagnostics.push(
+        docxLossyContent({
+          feature: 'comment-range',
+          message: `Comment ${comment.id} addresses content outside the selected DOCX projection.`,
+          sourceId: comment.id,
+        })
+      );
+      continue;
+    }
+    const [startSpan, endSpan] = endpoints;
+    const validStart =
+      Number.isSafeInteger(start.offset) &&
+      start.offset >= 0 &&
+      start.offset <= startSpan.length;
+    const validEnd =
+      Number.isSafeInteger(end.offset) &&
+      end.offset >= 0 &&
+      end.offset <= endSpan.length;
+
+    if (
+      !validStart ||
+      !validEnd ||
+      (startSpan === endSpan && start.offset > end.offset)
+    ) {
+      diagnostics.push(
+        docxLossyContent({
+          feature: 'comment-range',
+          message: `Comment ${comment.id} has an invalid text offset.`,
+          sourceId: comment.id,
+        })
+      );
+      continue;
+    }
+
+    const id = prepared.length;
+    const paragraphId = (id + 1).toString(16).padStart(8, '0');
+    const startMarker: PendingInline = { id, kind: 'commentRangeStart' };
+    const endMarker: PendingInline = { id, kind: 'commentRangeEnd' };
+
+    if (startSpan === endSpan && start.offset === end.offset) {
+      groupAt(startSpan, start.offset).collapsed.push(startMarker, endMarker);
+    } else {
+      groupAt(endSpan, end.offset).ends.push(endMarker);
+      groupAt(startSpan, start.offset).starts.push(startMarker);
+    }
+    prepared.push({ comment, id, paragraphId });
+  }
+
+  if (markersBySpan.size === 0) return prepared;
+
+  const spliceInlines = (inlines: PendingInline[]): PendingInline[] => {
+    const out: PendingInline[] = [];
+
+    for (const inline of inlines) {
+      if (inline.kind === 'link') {
+        out.push({ ...inline, children: spliceInlines(inline.children) });
+        continue;
+      }
+      if (inline.kind === 'voidAnchor') {
+        const key = spanKey(
+          inline.provenance.root,
+          inline.provenance.pathKey,
+          inline.provenance.occurrence
+        );
+        const byOffset = markersBySpan.get(key);
+
+        if (byOffset) {
+          const group = byOffset.get(0);
+
+          if (group) {
+            out.push(...group.ends, ...group.collapsed, ...group.starts);
+            byOffset.delete(0);
+          }
+        }
+        continue;
+      }
+      if (inline.kind === 'text' && inline.provenance) {
+        const key = spanKey(
+          inline.provenance.root,
+          inline.provenance.pathKey,
+          inline.provenance.occurrence
+        );
+        const byOffset = markersBySpan.get(key);
+
+        if (!byOffset || byOffset.size === 0) {
+          out.push(inline);
+          continue;
+        }
+        const sliceStart = inline.sliceStart ?? 0;
+        const sliceEnd = inline.sliceEnd ?? inline.text.length;
+        const relevantOffsets = [...byOffset.keys()]
+          .filter((offset) => offset >= sliceStart && offset <= sliceEnd)
+          .sort((a, b) => a - b);
+
+        if (relevantOffsets.length === 0) {
+          out.push(inline);
+          continue;
+        }
+
+        let cursor = sliceStart;
+
+        for (const offset of relevantOffsets) {
+          if (offset > cursor) {
+            out.push({
+              ...inline,
+              sliceEnd: offset,
+              sliceStart: cursor,
+              text: inline.text.slice(cursor - sliceStart, offset - sliceStart),
+            });
+            cursor = offset;
+          }
+          const group = byOffset.get(offset);
+
+          if (group) {
+            out.push(...group.ends, ...group.collapsed, ...group.starts);
+            byOffset.delete(offset);
+          }
+        }
+        if (
+          cursor < sliceEnd ||
+          (sliceStart === sliceEnd && inline.text === '')
+        ) {
+          const remaining = inline.text.slice(cursor - sliceStart);
+
+          if (
+            remaining.length > 0 ||
+            (sliceStart === sliceEnd && inline.text === '')
+          ) {
+            out.push({
+              ...inline,
+              sliceEnd,
+              sliceStart: cursor,
+              text: remaining,
+            });
+          }
+        }
+        continue;
+      }
+      out.push(inline);
+    }
+
+    return out;
+  };
+
+  const spliceBlocks = (list: PendingBlock[]) => {
+    for (const block of list) {
+      if (block.kind === 'paragraph') {
+        block.children = spliceInlines(block.children);
+      } else if (block.kind === 'blockImage' && block.caption) {
+        block.caption = spliceInlines(block.caption);
+      } else if (block.kind === 'blockquote') {
+        spliceBlocks(block.children);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            spliceBlocks(cell.children);
+          }
+        }
+      }
+    }
+  };
+
+  spliceBlocks(blocks);
+
+  return prepared;
+};
+
+const attachReviewBindings = (
+  review: ReviewProjection | undefined,
+  mainBlockRecords: ReadonlyMap<number, MainBlockRenderRecord>,
+  diagnostics: DocxDiagnostic[]
+): PreparedDocxReviewBinding[] => {
+  if (!review) return [];
+  const bindings: PreparedDocxReviewBinding[] = [];
+
+  for (const blockIndex of review.bound) {
+    const record = mainBlockRecords.get(blockIndex);
+
+    if (!record || !record.firstBlock || !record.lastBlock) {
+      diagnostics.push(
+        docxLossyContent({
+          feature: 'authored-review',
+          message: `The review marks of block ${blockIndex} have no rendered host to bind them to.`,
+          path: [blockIndex],
+        })
+      );
+      continue;
+    }
+    if (
+      record.count > 1 ||
+      record.duplicateTextPath ||
+      record.hasForeignRoot ||
+      record.hasSiblingMainBlock
+    ) {
+      continue;
+    }
+    const name = `_ReviewBlock${bindings.length + 1}`;
+
+    record.firstBlock.reviewBlockStart = [
+      ...(record.firstBlock.reviewBlockStart ?? []),
+      name,
+    ];
+    record.lastBlock.reviewBlockEnd = [
+      ...(record.lastBlock.reviewBlockEnd ?? []),
+      name,
+    ];
+    bindings.push({
+      name,
+      nodes: [review.stored.children[blockIndex]],
+    });
+  }
+
+  return bindings;
+};
+
+const splitNewlinesInText = (
+  inline: Extract<PendingInline, { kind: 'text' }>
+): CompiledInline[] => {
+  const { lookMarks, marks, placeholder, reviewRun, text } = inline;
+
+  if (!text.includes('\n')) {
+    return [
+      {
+        kind: 'text',
+        ...(lookMarks ? { lookMarks } : {}),
+        ...(marks ? { marks } : {}),
+        ...(placeholder !== undefined ? { placeholder } : {}),
+        ...(reviewRun ? { reviewRun } : {}),
+        text,
+      },
+    ];
+  }
+  const parts = text.split('\n');
+  const out: CompiledInline[] = [];
+
+  parts.forEach((part, index) => {
+    if (part.length > 0 || parts.length === 1) {
+      out.push({
+        kind: 'text',
+        ...(lookMarks ? { lookMarks } : {}),
+        ...(marks ? { marks } : {}),
+        ...(placeholder !== undefined ? { placeholder } : {}),
+        ...(reviewRun ? { reviewRun } : {}),
+        text: part,
+      });
+    }
+    if (index < parts.length - 1) {
+      out.push({
+        kind: 'lineBreak',
+        ...(reviewRun ? { reviewRun } : {}),
+      });
+    }
+  });
+
+  return out;
+};
+
+const hasPlainText = (inlines: readonly CompiledInline[]): boolean =>
+  inlines.some((inline) => {
+    if (inline.kind === 'text') return inline.text.trim().length > 0;
+    if (inline.kind === 'link') return hasPlainText(inline.children);
+
+    return false;
+  });
+
+const resolveInlinesAsync = async (
+  inlines: readonly PendingInline[],
+  options: Readonly<{ allowRemoteImages: boolean; signal?: AbortSignal }>,
+  diagnostics: DocxDiagnostic[]
+): Promise<CompiledInline[]> => {
+  const out: CompiledInline[] = [];
+
+  for (const inline of inlines) {
+    throwIfDocxAborted(options.signal);
+    switch (inline.kind) {
+      case 'voidAnchor': {
+        break;
+      }
+      case 'text': {
+        out.push(...splitNewlinesInText(inline));
+        break;
+      }
+      case 'lineBreak': {
+        out.push({
+          kind: 'lineBreak',
+          ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+        });
+        break;
+      }
+      case 'commentRangeStart':
+      case 'commentRangeEnd':
+      case 'bookmarkStart':
+      case 'bookmarkEnd': {
+        out.push(inline);
+        break;
+      }
+      case 'link': {
+        const resolvedChildren = await resolveInlinesAsync(
+          inline.children,
+          options,
+          diagnostics
+        );
+        const link = resolveDocxLinkUrl(inline.url);
+
+        if (link.kind === 'unwrapped') {
+          if (link.diagnostic) diagnostics.push(link.diagnostic);
+          out.push(...resolvedChildren);
+        } else {
+          out.push({
+            children: resolvedChildren,
+            kind: 'link',
+            target: link.target,
+            targetKind: link.kind,
+          });
+        }
+        break;
+      }
+      case 'inlineEquation': {
+        const { omml } = await renderLatexToOmml(inline.latex, 'inline');
+
+        throwIfDocxAborted(options.signal);
+        out.push({
+          kind: 'inlineEquation',
+          latex: inline.latex,
+          omml,
+          ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+        });
+        break;
+      }
+      case 'inlineImage': {
+        const resolution = await resolveDocxImage(inline.url, options);
+
+        if (resolution.ok) {
+          out.push({
+            ...(inline.alt !== undefined ? { alt: inline.alt } : {}),
+            ...(inline.heightPx !== undefined
+              ? { heightPx: inline.heightPx }
+              : {}),
+            image: resolution.image,
+            kind: 'inlineImage',
+            ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+            ...(inline.widthPx !== undefined
+              ? { widthPx: inline.widthPx }
+              : {}),
+          });
+        } else {
+          const alt = inline.alt?.trim() ?? '';
+
+          diagnostics.push(
+            docxResourceOmitted({
+              feature: 'image',
+              impact:
+                resolution.unsafeScript && alt.length > 0
+                  ? 'lossless'
+                  : 'lossy',
+              message: `An image was omitted because ${resolution.reason}.`,
+            })
+          );
+          if (alt.length > 0) {
+            out.push({
+              kind: 'text',
+              ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
+              text: alt,
+            });
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  return out;
+};
+
+const resolveBlocksAsync = async (
+  blocks: readonly PendingBlock[],
+  options: Readonly<{ allowRemoteImages: boolean; signal?: AbortSignal }>,
+  diagnostics: DocxDiagnostic[]
+): Promise<CompiledBlock[]> => {
+  const out: CompiledBlock[] = [];
+
+  for (const block of blocks) {
+    throwIfDocxAborted(options.signal);
+    const common: CompiledBlockCommon = {
+      ...(block.isCheckedTaskContinuation
+        ? { isCheckedTaskContinuation: true }
+        : {}),
+      ...(block.listItem ? { listItem: block.listItem } : {}),
+      ...(block.reviewBlockStart
+        ? { reviewBlockStart: block.reviewBlockStart }
+        : {}),
+      ...(block.reviewBlockEnd ? { reviewBlockEnd: block.reviewBlockEnd } : {}),
+    };
+
+    switch (block.kind) {
+      case 'paragraph': {
+        const children = await resolveInlinesAsync(
+          block.children,
+          options,
+          diagnostics
+        );
+
+        out.push({
+          ...common,
+          ...(block.align !== undefined ? { align: block.align } : {}),
+          ...(block.bookmark !== undefined ? { bookmark: block.bookmark } : {}),
+          children,
+          ...(block.codeLanguage !== undefined
+            ? { codeLanguage: block.codeLanguage }
+            : {}),
+          ...(block.indentPx !== undefined ? { indentPx: block.indentPx } : {}),
+          ...(block.isCodeBlock ? { isCodeBlock: true } : {}),
+          kind: 'paragraph',
+          ...(block.lineHeight !== undefined
+            ? { lineHeight: block.lineHeight }
+            : {}),
+          ...(block.preserveWhitespace ? { preserveWhitespace: true } : {}),
+          ...(block.structureRevision
+            ? { structureRevision: block.structureRevision }
+            : {}),
+          ...(block.style !== undefined ? { style: block.style } : {}),
+        });
+        break;
+      }
+      case 'horizontalRule': {
+        out.push({ ...common, kind: 'horizontalRule' });
+        break;
+      }
+      case 'pageBreak': {
+        out.push({ ...common, kind: 'pageBreak' });
+        break;
+      }
+      case 'blockquote': {
+        const children = await resolveBlocksAsync(
+          block.children,
+          options,
+          diagnostics
+        );
+
+        out.push({ ...common, children, kind: 'blockquote' });
+        break;
+      }
+      case 'blockEquation': {
+        const { omml } = await renderLatexToOmml(block.latex, 'block');
+
+        throwIfDocxAborted(options.signal);
+        out.push({
+          ...common,
+          kind: 'blockEquation',
+          latex: block.latex,
+          omml,
+        });
+        break;
+      }
+      case 'blockImage': {
+        const caption = block.caption
+          ? await resolveInlinesAsync(block.caption, options, diagnostics)
+          : undefined;
+        const resolution = await resolveDocxImage(block.url, options);
+
+        if (resolution.ok) {
+          out.push({
+            ...common,
+            ...(block.alt !== undefined ? { alt: block.alt } : {}),
+            ...(caption && caption.length > 0 ? { caption } : {}),
+            ...(block.heightPx !== undefined
+              ? { heightPx: block.heightPx }
+              : {}),
+            image: resolution.image,
+            kind: 'blockImage',
+            ...(block.widthPx !== undefined ? { widthPx: block.widthPx } : {}),
+          });
+        } else {
+          const alt = block.alt?.trim() ?? '';
+          const hasCaption = caption !== undefined && hasPlainText(caption);
+          const hasSurvivingText = hasCaption || alt.length > 0;
+
+          diagnostics.push(
+            docxResourceOmitted({
+              feature: 'image',
+              impact:
+                resolution.unsafeScript && hasSurvivingText
+                  ? 'lossless'
+                  : 'lossy',
+              message: `An image was omitted because ${resolution.reason}.`,
+            })
+          );
+          const fallbackBlocks: CompiledBlock[] = [];
+
+          if (alt.length > 0) {
+            fallbackBlocks.push({
+              children: [{ kind: 'text', text: alt }],
+              kind: 'paragraph',
+            });
+          }
+          if (caption && caption.length > 0) {
+            fallbackBlocks.push({
+              children: caption,
+              kind: 'paragraph',
+            });
+          }
+          const first = fallbackBlocks[0];
+          const last = fallbackBlocks.at(-1);
+
+          if (first && last) {
+            fallbackBlocks[0] = {
+              ...first,
+              ...(common.listItem ? { listItem: common.listItem } : {}),
+              ...(common.reviewBlockStart
+                ? { reviewBlockStart: common.reviewBlockStart }
+                : {}),
+            };
+            fallbackBlocks[fallbackBlocks.length - 1] = {
+              ...last,
+              ...(common.reviewBlockEnd
+                ? { reviewBlockEnd: common.reviewBlockEnd }
+                : {}),
+            };
+            out.push(...fallbackBlocks);
+          } else if (
+            common.listItem ||
+            common.reviewBlockStart ||
+            common.reviewBlockEnd
+          ) {
+            out.push({ ...common, children: [], kind: 'paragraph' });
+          }
+        }
+        break;
+      }
+      case 'table': {
+        const rows: CompiledTableRow[] = [];
+
+        for (const row of block.rows) {
+          const cells: CompiledTableCell[] = [];
+
+          for (const cell of row.cells) {
+            const children = await resolveBlocksAsync(
+              cell.children,
+              options,
+              diagnostics
+            );
+
+            cells.push({
+              ...(cell.backgroundColor !== undefined
+                ? { backgroundColor: cell.backgroundColor }
+                : {}),
+              ...(cell.borders !== undefined ? { borders: cell.borders } : {}),
+              children,
+              ...(cell.colSpan !== undefined ? { colSpan: cell.colSpan } : {}),
+              ...(cell.header ? { header: true } : {}),
+              ...(cell.isCalloutIcon ? { isCalloutIcon: true } : {}),
+              ...(cell.rowSpan !== undefined ? { rowSpan: cell.rowSpan } : {}),
+              ...(cell.verticalAlign !== undefined
+                ? { verticalAlign: cell.verticalAlign }
+                : {}),
+              ...(cell.widthPct !== undefined
+                ? { widthPct: cell.widthPct }
+                : {}),
+              ...(cell.widthPx !== undefined ? { widthPx: cell.widthPx } : {}),
+            });
+          }
+          rows.push({
+            cells,
+            ...(row.header ? { header: true } : {}),
+            ...(row.minHeightPx !== undefined
+              ? { minHeightPx: row.minHeightPx }
+              : {}),
+          });
+        }
+
+        out.push({
+          ...common,
+          ...(block.borders !== undefined ? { borders: block.borders } : {}),
+          ...(block.columnWidthsPx !== undefined
+            ? { columnWidthsPx: block.columnWidthsPx }
+            : {}),
+          ...(block.isCallout ? { isCallout: true } : {}),
+          kind: 'table',
+          ...(block.marginLeftPx !== undefined
+            ? { marginLeftPx: block.marginLeftPx }
+            : {}),
+          rows,
+        });
+        break;
+      }
+    }
+  }
+
+  return out;
+};
+
+/**
+ * Compile one captured editor document and its comment bodies synchronously
+ * through plugin `formats.docx` encoders, then resolve async resources
+ * (images and KaTeX OMML equations) into a `CompiledDocxDocument`.
+ */
+export const compileDocxDocument = async (
+  editor: Editor,
+  {
+    allowRemoteImages = false,
+    comments,
+    document,
+    review,
+    signal,
+    styles,
+  }: Readonly<{
+    allowRemoteImages?: boolean;
+    comments: readonly DocxComment[];
+    document: EditorDocumentValue;
+    review: ReviewProjection | undefined;
+    signal?: AbortSignal;
+    styles?: DocxExportStyles;
+  }>
+): Promise<CompiledDocxDocument> => {
+  const formats = collectDocxFormats(editor);
+  const diagnostics: DocxDiagnostic[] = [...(review?.diagnostics ?? [])];
+  const mainStory = compileStorySync(
+    editor,
+    document,
+    'body',
+    formats,
+    styles,
+    review,
+    diagnostics
+  );
+  const anchoredComments = anchorCommentsOnAst(
+    mainStory.blocks,
+    mainStory.textSpans,
+    comments,
+    diagnostics
+  );
+  const reviewBindings = attachReviewBindings(
+    review,
+    mainStory.mainBlockRecords,
+    diagnostics
+  );
+
+  const pendingCommentStories = anchoredComments.map((entry) => ({
+    ...entry,
+    story: compileStorySync(
+      editor,
+      { children: entry.comment.body },
+      `comment:${entry.comment.id}`,
+      formats,
+      styles,
+      undefined,
+      diagnostics
+    ),
+  }));
+
+  throwIfDocxAborted(signal);
+
+  const resolveOptions = { allowRemoteImages, signal };
+  const resolvedBlocks = await resolveBlocksAsync(
+    mainStory.blocks,
+    resolveOptions,
+    diagnostics
+  );
+  const resolvedComments: CompiledComment[] = [];
+
+  for (const entry of pendingCommentStories) {
+    const blocks = await resolveBlocksAsync(
+      entry.story.blocks,
+      resolveOptions,
+      diagnostics
+    );
+
+    resolvedComments.push({
+      blocks:
+        blocks.length > 0 ? blocks : [{ children: [], kind: 'paragraph' }],
+      comment: entry.comment,
+      id: entry.id,
+      paragraphId: entry.paragraphId,
+    });
+  }
+
+  throwIfDocxAborted(signal);
+
+  return Object.freeze({
+    blocks: resolvedBlocks,
+    comments: resolvedComments,
+    diagnostics,
+    renderedRoots: mainStory.renderedRoots,
+    reviewBindings,
+    reviewRecords: review?.stored.records,
+  });
+};

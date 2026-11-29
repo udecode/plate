@@ -439,7 +439,6 @@ function FieldOutputs() {
       .then(({ exportDocx }) =>
         exportDocx(editor, {
           lossPolicy: 'allow',
-          presentation,
           projection: 'proposed',
         })
       )

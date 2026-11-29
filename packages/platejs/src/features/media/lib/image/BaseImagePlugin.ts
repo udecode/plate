@@ -170,9 +170,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
     defineFormats({
       docx: {
         encode: ({ encodeInlines, node }) => {
-          if (typeof node.url !== 'string' || node.url.length === 0) {
-            return null;
-          }
+          const url = typeof node.url === 'string' ? node.url : '';
           const widthPx =
             typeof node.width === 'number' &&
             Number.isFinite(node.width) &&
@@ -194,7 +192,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
             ...(caption ? { caption } : {}),
             ...(heightPx === undefined ? {} : { heightPx }),
             kind: 'blockImage',
-            url: node.url,
+            url,
             ...(widthPx === undefined ? {} : { widthPx }),
           };
         },

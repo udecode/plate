@@ -311,31 +311,14 @@ export const entrypointDags = {
           [
             'authored',
             'standard/basic-nodes',
-            'callout',
-            'column',
-            'standard/code-block',
             'core',
             'docx-internal',
-            'footnote',
-            'math',
             'standard/list',
-            'static',
             'table',
-            'toc',
           ],
           [],
           {
-            peerDependencies: [
-              'color-name',
-              'html-to-vdom',
-              'jszip',
-              'juice',
-              'katex',
-              'mime-types',
-              'react',
-              'virtual-dom',
-              'xmlbuilder2',
-            ],
+            peerDependencies: ['jszip', 'katex'],
           }
         )
       ),

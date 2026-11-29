@@ -5,7 +5,6 @@ import {
   DocxPackageError,
   readBoundedDocxPackage,
 } from '../../internal/docxPackage';
-import { parseDocxXml } from '../../internal/domParser';
 import {
   contentTypeFor,
   decodeXml,
@@ -17,25 +16,35 @@ import {
 } from '../../internal/packageParts';
 import type { DocxSourceLease } from '../../internal/source';
 import {
+  docxMainPartOnEdit,
   docxRootPartOnEdit,
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
 import type { DocxDiagnostic } from '../../internal/types';
 import {
+  parseXmlTree,
   serializeXmlTree,
   xmlAppendChild,
   xmlAttr,
+  xmlChildElements,
+  xmlCloneElement,
   xmlCreateElement,
+  xmlElements,
+  xmlGetAttribute,
+  xmlInsertBefore,
+  xmlRemoveNode,
+  xmlSetAttribute,
+  type XmlDocument,
+  type XmlElement,
 } from '../../internal/xmlTree';
-import { footerFileName } from './internal/constants';
+import { DOCX_MIME, FOOTER_FILE_NAME } from './ooxmlBuilder';
 
-const DOCX_MIME =
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const PACKAGE_RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/package/2006/relationships';
 const OFFICE_RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const HYPERLINK_RELATIONSHIP = `${OFFICE_RELATIONSHIPS_NAMESPACE}/hyperlink`;
+const CUSTOM_PROPERTIES_RELATIONSHIP = `${OFFICE_RELATIONSHIPS_NAMESPACE}/custom-properties`;
 const WORD_NAMESPACE =
   'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
@@ -56,9 +65,6 @@ type Candidate =
     }>;
 
 const encodeXml = (source: string) => new TextEncoder().encode(source);
-
-const elements = (document: Document | Element) =>
-  Array.from(document.getElementsByTagName('*'));
 
 const activePart = (part: string) =>
   /(?:^|\/)(?:_xmlsignatures|activex|controls|embeddings)(?:\/|$)/i.test(
@@ -174,21 +180,19 @@ const collectCandidate = (
   });
 };
 
-const relationshipRoot = (document: Document) => {
-  const root = document.documentElement;
-
-  if (root?.localName !== 'Relationships') {
+const relationshipRoot = (document: XmlDocument): XmlElement => {
+  if (document.root.local !== 'Relationships') {
     throw new Error('DOCX relationship part has an invalid root.');
   }
 
-  return root;
+  return document.root;
 };
 
-const nextRelationshipId = (document: Document, prefix: string) => {
+const nextRelationshipId = (document: XmlDocument, prefix: string): string => {
   const used = new Set(
-    elements(document)
-      .filter((element) => element.localName === 'Relationship')
-      .map((element) => element.getAttribute('Id'))
+    xmlElements(document)
+      .filter((element) => element.local === 'Relationship')
+      .map((element) => xmlGetAttribute(element, 'Id'))
       .filter((id): id is string => Boolean(id))
   );
   let index = 1;
@@ -199,19 +203,22 @@ const nextRelationshipId = (document: Document, prefix: string) => {
 };
 
 const appendRelationship = (
-  document: Document,
+  document: XmlDocument,
   relationship: DocxRelationship,
   id: string
 ) => {
-  const element = document.createElementNS(
-    PACKAGE_RELATIONSHIPS_NAMESPACE,
-    'Relationship'
+  const root = relationshipRoot(document);
+  const element = xmlCreateElement(
+    'Relationship',
+    root.uri || PACKAGE_RELATIONSHIPS_NAMESPACE,
+    [
+      xmlAttr('Id', id),
+      xmlAttr('Type', relationship.type),
+      xmlAttr('Target', relationship.target),
+    ]
   );
 
-  element.setAttribute('Id', id);
-  element.setAttribute('Type', relationship.type);
-  element.setAttribute('Target', relationship.target);
-  relationshipRoot(document).append(element);
+  xmlAppendChild(root, element);
 };
 
 const omissionDiagnostic = (
@@ -243,57 +250,52 @@ const sourceUnavailableDiagnostic = (reason: 'invalid'): DocxDiagnostic => ({
   severity: 'warning',
 });
 
-const sourceOwnedPart = (part: string) =>
-  part === '[Content_Types].xml' ||
-  part === '_rels/.rels' ||
-  part === 'word/_rels/document.xml.rels' ||
-  part === 'word/styles.xml' ||
-  part === 'word/numbering.xml' ||
-  part === 'word/settings.xml' ||
-  part === 'word/fontTable.xml' ||
-  part === 'word/webSettings.xml' ||
-  part.startsWith('word/theme/') ||
-  part.startsWith('word/comments') ||
-  part.startsWith('customXml/');
-
-const wordElements = (document: Document | Element, name: string) =>
-  elements(document).filter(
+const wordElements = (target: XmlDocument | XmlElement, local: string) =>
+  xmlElements(target).filter(
     (element) =>
-      element.localName === name &&
-      (!element.namespaceURI || element.namespaceURI === WORD_NAMESPACE)
+      element.local === local &&
+      (element.uri === WORD_NAMESPACE || element.uri === '')
   );
 
+const wordAttr = (element: XmlElement, local: string) =>
+  xmlGetAttribute(element, local, WORD_NAMESPACE) ??
+  xmlGetAttribute(element, local);
+
+const relAttr = (element: XmlElement, local: string) =>
+  xmlGetAttribute(element, local, OFFICE_RELATIONSHIPS_NAMESPACE) ??
+  xmlGetAttribute(element, local);
+
 const copyTitlePageFlag = (
-  sourceSection: Element,
-  generatedSection: Element
+  sourceSection: XmlElement,
+  generatedSection: XmlElement
 ) => {
-  const sourceFlag = Array.from(sourceSection.children).find(
-    (element) => element.localName === 'titlePg'
+  const sourceFlag = xmlChildElements(sourceSection).find(
+    (element) => element.local === 'titlePg'
   );
 
   if (
     !sourceFlag ||
-    Array.from(generatedSection.children).some(
-      (element) => element.localName === 'titlePg'
+    xmlChildElements(generatedSection).some(
+      (element) => element.local === 'titlePg'
     )
   ) {
     return;
   }
-  const clone = generatedSection.ownerDocument.importNode(sourceFlag, true);
-  const following = Array.from(generatedSection.children).find((element) =>
+  const clone = xmlCloneElement(sourceFlag);
+  const following = xmlChildElements(generatedSection).find((element) =>
     [
       'bidi',
       'docGrid',
       'printerSettings',
       'rtlGutter',
       'textDirection',
-    ].includes(element.localName)
+    ].includes(element.local)
   );
 
   if (following) {
-    following.before(clone);
+    xmlInsertBefore(generatedSection, clone, following);
   } else {
-    generatedSection.append(clone);
+    xmlAppendChild(generatedSection, clone);
   }
 };
 
@@ -306,25 +308,95 @@ const copyEvenOddFlag = (
   const generated = generatedEntries.get('word/settings.xml');
 
   if (!(source && generated)) return false;
-  const sourceDocument = parseDocxXml(decodeXml(source));
+  const sourceDocument = parseXmlTree(decodeXml(source));
 
   if (wordElements(sourceDocument, 'evenAndOddHeaders').length === 0) {
     return false;
   }
-  const generatedDocument = parseDocxXml(decodeXml(generated));
+  const generatedDocument = parseXmlTree(decodeXml(generated));
 
   if (wordElements(generatedDocument, 'evenAndOddHeaders').length > 0) {
     return true;
   }
-  generatedDocument.documentElement.append(
-    generatedDocument.createElementNS(WORD_NAMESPACE, 'w:evenAndOddHeaders')
-  );
+  const flag = xmlCreateElement('w:evenAndOddHeaders', WORD_NAMESPACE);
+
+  xmlAppendChild(generatedDocument.root, flag);
   replacements.set(
     'word/settings.xml',
-    encodeXml(new XMLSerializer().serializeToString(generatedDocument))
+    encodeXml(serializeXmlTree(generatedDocument))
   );
 
   return true;
+};
+
+/**
+ * Strip `linkTarget` custom properties from `docProps/custom.xml` because the
+ * bookmarks they reference may no longer exist in regenerated `word/document.xml`,
+ * and renumber remaining property `pid` attributes starting from `2` per ECMA-376.
+ * Returns `null` when every custom property was linked so the part is omitted cleanly.
+ */
+const sanitizeCustomPropertiesXml = (bytes: Uint8Array): Uint8Array | null => {
+  const doc = parseXmlTree(decodeXml(bytes));
+  const props = xmlChildElements(doc.root).filter(
+    (element) => element.local === 'property'
+  );
+  let removedAny = false;
+  const kept: XmlElement[] = [];
+
+  for (const prop of props) {
+    if (xmlGetAttribute(prop, 'linkTarget') !== undefined) {
+      xmlRemoveNode(prop);
+      removedAny = true;
+    } else {
+      kept.push(prop);
+    }
+  }
+  if (!removedAny) return bytes;
+  if (kept.length === 0) return null;
+
+  kept.forEach((prop, index) => {
+    xmlSetAttribute(prop, xmlAttr('pid', String(index + 2)));
+  });
+
+  return encodeXml(serializeXmlTree(doc, true));
+};
+
+const collectRegeneratedMainParts = (
+  sourceEntries: ReadonlyMap<string, Uint8Array>
+): Set<string> => {
+  const regenerated = new Set<string>([
+    '[Content_Types].xml',
+    '_rels/.rels',
+    'word/_rels/document.xml.rels',
+  ]);
+
+  const queue: string[] = [];
+
+  for (const rel of readRelationships(sourceEntries, 'word/document.xml')) {
+    if (!rel.targetPart) continue;
+    if (docxMainPartOnEdit(rel.type) === 'regenerate') {
+      queue.push(rel.targetPart);
+    }
+  }
+
+  while (queue.length > 0) {
+    const part = queue.shift();
+
+    if (!part || regenerated.has(part)) continue;
+    regenerated.add(part);
+    const relsPart = relationshipPartFor(part);
+
+    if (sourceEntries.has(relsPart)) {
+      regenerated.add(relsPart);
+      for (const childRel of readRelationships(sourceEntries, part)) {
+        if (!childRel.external && childRel.targetPart) {
+          queue.push(childRel.targetPart);
+        }
+      }
+    }
+  }
+
+  return regenerated;
 };
 
 const yieldFooterNameToSource = (
@@ -332,7 +404,7 @@ const yieldFooterNameToSource = (
   generatedEntries: Map<string, Uint8Array>,
   generatedZip: JSZip
 ) => {
-  const from = `${footerFileName}.xml`;
+  const from = `${FOOTER_FILE_NAME}.xml`;
   // Package part names match without regard to case.
   const sourceNames = new Set(
     [...sourceEntries.keys()].map((name) => name.toLowerCase())
@@ -352,10 +424,10 @@ const yieldFooterNameToSource = (
   }
   let index = 1;
 
-  while (taken.has(`word/${footerFileName}${index}.xml`.toLowerCase())) {
+  while (taken.has(`word/${FOOTER_FILE_NAME}${index}.xml`.toLowerCase())) {
     index += 1;
   }
-  const to = `${footerFileName}${index}.xml`;
+  const to = `${FOOTER_FILE_NAME}${index}.xml`;
   const rename = (part: string, find: string, replace: string) => {
     const source = decodeXml(generatedEntries.get(part) ?? new Uint8Array());
 
@@ -449,9 +521,12 @@ export const preserveDocxSource = async (
     diagnosed.add(key);
     diagnostics.push(omissionDiagnostic(part, reason));
   };
-  const acceptCandidate = (candidate: Extract<Candidate, { ok: true }>) => {
+  const acceptCandidate = (
+    candidate: Extract<Candidate, { ok: true }>,
+    overrides?: ReadonlyMap<string, Uint8Array>
+  ) => {
     for (const part of candidate.parts) {
-      const value = sourcePackage.entries.get(part);
+      const value = overrides?.get(part) ?? sourcePackage.entries.get(part);
 
       if (!value) throw new Error(`Accepted DOCX part ${part} is missing.`);
       generatedZip.file(part, value);
@@ -462,7 +537,7 @@ export const preserveDocxSource = async (
     }
   };
 
-  const generatedRootRelationships = parseDocxXml(
+  const generatedRootRelationships = parseXmlTree(
     decodeXml(generatedRootRelationshipsSource)
   );
   const regeneratedRootParts = new Set<string>();
@@ -492,7 +567,24 @@ export const preserveDocxSource = async (
           diagnose(candidate.part, candidate.reason);
           break;
         }
-        acceptCandidate(candidate);
+        let partOverrides: Map<string, Uint8Array> | undefined;
+
+        if (relationship.type === CUSTOM_PROPERTIES_RELATIONSHIP) {
+          const rawBytes = sourcePackage.entries.get(part);
+
+          if (rawBytes) {
+            const sanitized = sanitizeCustomPropertiesXml(rawBytes);
+
+            if (sanitized === null) {
+              droppedRootParts.add(part);
+              break;
+            }
+            if (sanitized !== rawBytes) {
+              partOverrides = new Map([[part, sanitized]]);
+            }
+          }
+        }
+        acceptCandidate(candidate, partOverrides);
         appendRelationship(
           generatedRootRelationships,
           relationship,
@@ -520,7 +612,7 @@ export const preserveDocxSource = async (
     'word/_rels/document.xml.rels'
   );
   const generatedDocumentRelationships = generatedDocumentRelationshipsSource
-    ? parseDocxXml(decodeXml(generatedDocumentRelationshipsSource))
+    ? parseXmlTree(decodeXml(generatedDocumentRelationshipsSource))
     : null;
 
   if (
@@ -529,8 +621,8 @@ export const preserveDocxSource = async (
     sourceDocumentRelationshipsSource &&
     generatedDocumentRelationships
   ) {
-    const sourceDocument = parseDocxXml(decodeXml(sourceDocumentSource));
-    const generatedDocument = parseDocxXml(decodeXml(generatedDocumentSource));
+    const sourceDocument = parseXmlTree(decodeXml(sourceDocumentSource));
+    const generatedDocument = parseXmlTree(decodeXml(generatedDocumentSource));
     const sourceSections = wordElements(sourceDocument, 'sectPr');
     const generatedSections = wordElements(generatedDocument, 'sectPr');
     const headerFooterRelationships = readRelationships(
@@ -552,35 +644,28 @@ export const preserveDocxSource = async (
           relationship,
         ])
       );
-      const acceptedReferences: Element[] = [];
-      const isReference = (element: Element) =>
-        element.localName === 'headerReference' ||
-        element.localName === 'footerReference';
-      const slotOf = (reference: Element) =>
-        `${reference.localName} ${
-          reference.getAttributeNS(WORD_NAMESPACE, 'type') ??
-          reference.getAttribute('w:type') ??
-          'default'
-        }`;
+      const acceptedReferences: XmlElement[] = [];
+      const isReference = (element: XmlElement) =>
+        (element.uri === WORD_NAMESPACE || element.uri === '') &&
+        (element.local === 'headerReference' ||
+          element.local === 'footerReference');
+      const slotOf = (reference: XmlElement) =>
+        `${reference.local} ${wordAttr(reference, 'type') ?? 'default'}`;
       // A section holds one header and one footer of each type, so a
       // generated footer, such as the page-number one, keeps its slot.
       const generatedSlots = new Set(
-        Array.from(generatedSections[0].children)
-          .filter(isReference)
-          .map(slotOf)
+        xmlChildElements(generatedSections[0]).filter(isReference).map(slotOf)
       );
       const displacedParts = new Set<string>();
-      const generatedFooter = Array.from(generatedSections[0].children).find(
+      const generatedFooter = xmlChildElements(generatedSections[0]).find(
         (element) =>
           isReference(element) && slotOf(element) === 'footerReference default'
       );
 
-      for (const reference of Array.from(sourceSections[0].children).filter(
+      for (const reference of xmlChildElements(sourceSections[0]).filter(
         isReference
       )) {
-        const sourceId =
-          reference.getAttributeNS(OFFICE_RELATIONSHIPS_NAMESPACE, 'id') ??
-          reference.getAttribute('r:id');
+        const sourceId = relAttr(reference, 'id');
         const relationship = sourceId
           ? relationshipById.get(sourceId)
           : undefined;
@@ -616,18 +701,14 @@ export const preserveDocxSource = async (
         );
 
         appendRelationship(generatedDocumentRelationships, relationship, id);
-        const clone = generatedDocument.createElementNS(
-          WORD_NAMESPACE,
-          `w:${reference.localName}`
-        );
-        const referenceType =
-          reference.getAttributeNS(WORD_NAMESPACE, 'type') ??
-          reference.getAttribute('w:type');
+        const referenceType = wordAttr(reference, 'type');
+        const clone = xmlCreateElement(`w:${reference.local}`, WORD_NAMESPACE, [
+          ...(referenceType
+            ? [xmlAttr('w:type', referenceType, WORD_NAMESPACE)]
+            : []),
+          xmlAttr('r:id', id, OFFICE_RELATIONSHIPS_NAMESPACE),
+        ]);
 
-        if (referenceType) {
-          clone.setAttributeNS(WORD_NAMESPACE, 'w:type', referenceType);
-        }
-        clone.setAttributeNS(OFFICE_RELATIONSHIPS_NAMESPACE, 'r:id', id);
         acceptedReferences.push(clone);
       }
 
@@ -635,9 +716,10 @@ export const preserveDocxSource = async (
         if (!copiedParts.has(part)) diagnose(part, 'conflict');
       }
       for (const reference of acceptedReferences.reverse()) {
-        generatedSections[0].insertBefore(
+        xmlInsertBefore(
+          generatedSections[0],
           reference,
-          generatedSections[0].firstChild
+          generatedSections[0].children[0] ?? null
         );
       }
       if (acceptedReferences.length > 0) {
@@ -651,10 +733,10 @@ export const preserveDocxSource = async (
         if (generatedFooter) {
           const section = generatedSections[0];
           const slots = new Set(
-            Array.from(section.children).filter(isReference).map(slotOf)
+            xmlChildElements(section).filter(isReference).map(slotOf)
           );
-          const titlePage = Array.from(section.children).some(
-            (element) => element.localName === 'titlePg'
+          const titlePage = xmlChildElements(section).some(
+            (element) => element.local === 'titlePg'
           );
 
           // With titlePg or evenAndOddHeaders on, Word shows the first-page or
@@ -665,30 +747,24 @@ export const preserveDocxSource = async (
             ...(evenAndOdd ? ['even'] : []),
           ]) {
             if (slots.has(`footerReference ${type}`)) continue;
-            const reference = generatedDocument.createElementNS(
-              WORD_NAMESPACE,
-              'w:footerReference'
-            );
-
-            reference.setAttributeNS(WORD_NAMESPACE, 'w:type', type);
-            const id =
-              generatedFooter.getAttributeNS(
-                OFFICE_RELATIONSHIPS_NAMESPACE,
-                'id'
-              ) ?? generatedFooter.getAttribute('r:id');
+            const id = relAttr(generatedFooter, 'id');
 
             if (!id) throw new Error('Generated DOCX footer has no r:id.');
-            reference.setAttributeNS(
-              OFFICE_RELATIONSHIPS_NAMESPACE,
-              'r:id',
-              id
+            const reference = xmlCreateElement(
+              'w:footerReference',
+              WORD_NAMESPACE,
+              [
+                xmlAttr('w:type', type, WORD_NAMESPACE),
+                xmlAttr('r:id', id, OFFICE_RELATIONSHIPS_NAMESPACE),
+              ]
             );
-            generatedFooter.before(reference);
+
+            xmlInsertBefore(section, reference, generatedFooter);
           }
         }
         replacements.set(
           'word/document.xml',
-          encodeXml(new XMLSerializer().serializeToString(generatedDocument))
+          encodeXml(serializeXmlTree(generatedDocument))
         );
       }
     }
@@ -707,14 +783,12 @@ export const preserveDocxSource = async (
 
   replacements.set(
     '_rels/.rels',
-    encodeXml(new XMLSerializer().serializeToString(generatedRootRelationships))
+    encodeXml(serializeXmlTree(generatedRootRelationships))
   );
   if (generatedDocumentRelationships) {
     replacements.set(
       'word/_rels/document.xml.rels',
-      encodeXml(
-        new XMLSerializer().serializeToString(generatedDocumentRelationships)
-      )
+      encodeXml(serializeXmlTree(generatedDocumentRelationships))
     );
   }
   replacements.set(
@@ -723,11 +797,15 @@ export const preserveDocxSource = async (
   );
   for (const [part, value] of replacements) generatedZip.file(part, value);
 
+  const regeneratedMainParts = collectRegeneratedMainParts(
+    sourcePackage.entries
+  );
+
   for (const part of sourcePackage.entries.keys()) {
     if (
       copiedParts.has(part) ||
       regeneratedRootParts.has(part) ||
-      sourceOwnedPart(part)
+      regeneratedMainParts.has(part)
     ) {
       continue;
     }

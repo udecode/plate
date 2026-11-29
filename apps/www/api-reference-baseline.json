@@ -606,13 +606,7 @@
       "DetailsSummaryElement"
     ],
     "platejs/details/react": ["DetailsPlugin", "DetailsSummaryPlugin"],
-    "platejs/docx/export": [
-      "DocxComment",
-      "DocxDiagnostic",
-      "DocxExportResult",
-      "Margins",
-      "PageSize"
-    ],
+    "platejs/docx/export": ["DocxComment", "DocxDiagnostic"],
     "platejs/docx/import": [
       "DocxComment",
       "DocxDiagnostic",

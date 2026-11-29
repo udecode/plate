@@ -24,40 +24,19 @@
       "path": "./authored.json"
     },
     {
-      "path": "./callout.json"
-    },
-    {
-      "path": "./column.json"
-    },
-    {
       "path": "./core.json"
     },
     {
       "path": "./docx-internal.json"
     },
     {
-      "path": "./footnote.json"
-    },
-    {
-      "path": "./math.json"
-    },
-    {
       "path": "./standard-basic-nodes.json"
-    },
-    {
-      "path": "./standard-code-block.json"
     },
     {
       "path": "./standard-list.json"
     },
     {
-      "path": "./static.json"
-    },
-    {
       "path": "./table.json"
-    },
-    {
-      "path": "./toc.json"
     }
   ]
 }

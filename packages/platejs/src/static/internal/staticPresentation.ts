@@ -1,6 +1,3 @@
-import type React from 'react';
-
-import type { Element, Path } from '../../facade';
 import { getPlateRuntime } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import type {
@@ -12,37 +9,16 @@ import type {
 } from '../../lib';
 import { withPlateFormatCompilation } from '../../lib/editor/withPlite';
 
-export type StaticComponentOverrides = Readonly<
-  Record<string, React.ComponentType<any> | undefined>
->;
-
 type StaticSlot = 'afterNodeChildren' | 'wrapNode' | 'wrapNodeChildren';
-
-export type StaticOverrides = Readonly<{
-  components?: StaticComponentOverrides;
-  slots?: Readonly<
-    Record<string, Readonly<Partial<Record<StaticSlot, null>>> | undefined>
-  >;
-  wrapElement?: (
-    props: Readonly<{
-      attributes: Readonly<Record<string, unknown>>;
-      children: React.ReactNode;
-      editor: Editor;
-      element: Element;
-      path: Path;
-    }>
-  ) => React.ReactNode;
-}>;
 
 type Peers = Readonly<Record<string, AnyBasePlugin>>;
 
 type DrawnFeature = 'render' | 'slots';
 
-type StaticPresentation = StaticOverrides &
-  Readonly<{
-    missing: Map<string, Set<DrawnFeature>>;
-    peers?: Peers;
-  }>;
+type StaticPresentation = Readonly<{
+  missing: Map<string, Set<DrawnFeature>>;
+  peers?: Peers;
+}>;
 
 const PRESENTATIONS = new WeakMap<object, StaticPresentation>();
 const COMPILED = new WeakMap<
@@ -77,28 +53,22 @@ const compilePeers = (plugins: readonly BasePluginInput[]) => {
 export const bindStaticPresentation = (
   editor: Editor,
   {
-    overrides,
     plugins,
   }: Readonly<{
-    overrides?: StaticOverrides;
     plugins?: readonly BasePluginInput[];
   }>
 ): ReadonlyMap<string, ReadonlySet<DrawnFeature>> => {
   const missing = new Map<string, Set<DrawnFeature>>();
 
-  if (overrides || plugins) {
+  if (plugins) {
     PRESENTATIONS.set(editor, {
-      ...overrides,
       missing,
-      peers: plugins && compilePeers(plugins),
+      peers: compilePeers(plugins),
     });
   }
 
   return missing;
 };
-
-export const getStaticWrapElement = (editor: Editor) =>
-  PRESENTATIONS.get(editor)?.wrapElement;
 
 export const hasStaticPresentation = (editor: Editor) =>
   !!PRESENTATIONS.get(editor)?.peers;
@@ -142,9 +112,7 @@ const resolveDrawing = <T>(
 export const getStaticElementComponent = (
   editor: Editor,
   plugin: DrawnPlugin
-) =>
-  PRESENTATIONS.get(editor)?.components?.[plugin.name] ??
-  resolveDrawing(editor, plugin, 'render', ({ component }) => component);
+) => resolveDrawing(editor, plugin, 'render', ({ component }) => component);
 
 export const getStaticMarkComponent = (
   editor: Editor,
@@ -171,10 +139,6 @@ export const getStaticSlot = (
   plugin: DrawnPlugin,
   slot: StaticSlot
 ) => {
-  if (PRESENTATIONS.get(editor)?.slots?.[plugin.name]?.[slot] === null) {
-    return undefined;
-  }
-
   const readFunction = ({ slots }: DrawnPlugin) => {
     const drawing = slots[slot];
 

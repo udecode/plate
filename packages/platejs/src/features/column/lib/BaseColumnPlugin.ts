@@ -432,6 +432,12 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
               : basisWidthPx / columns.length
           );
 
+          const columnWidthsPct = weights.map((weight) =>
+            totalWeight > 0
+              ? (weight / totalWeight) * 100
+              : 100 / columns.length
+          );
+
           return {
             borders: 'none',
             columnWidthsPx,
@@ -440,7 +446,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
               {
                 cells: columns.map((column, index) => ({
                   children: encodeBlocks(column.children),
-                  widthPx: columnWidthsPx[index],
+                  widthPct: columnWidthsPct[index],
                 })),
               },
             ],

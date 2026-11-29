@@ -4,13 +4,13 @@ import {
   isScriptUrl,
 } from '../../../internal/utils/urlPolicy';
 import { throwIfDocxAborted } from '../../internal/abort';
+import { docxUnsupportedContent } from '../../internal/diagnostics';
 import {
   DEFAULT_DOCX_IMPORT_LIMITS,
   DocxPackageError,
   readBoundedDocxPackage,
   resolveDocxImportLimits,
 } from '../../internal/docxPackage';
-import { parseDocxHtml } from '../../internal/domParser';
 import {
   describeDocxSourceViolation,
   detectRasterType,
@@ -18,14 +18,13 @@ import {
   isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
 import type { DocxDiagnostic, DocxErrorDiagnostic } from '../../internal/types';
-import { imageToBase64 } from './internal/xml-builder';
 
 // Raster types Word displays; the writer declares a content type for each.
-const WORD_RASTER_TYPES: ReadonlySet<string> = new Set([
-  'image/bmp',
-  'image/gif',
-  'image/jpeg',
-  'image/png',
+const WORD_RASTER_EXTENSIONS: ReadonlyMap<string, string> = new Map([
+  ['image/bmp', 'bmp'],
+  ['image/gif', 'gif'],
+  ['image/jpeg', 'jpeg'],
+  ['image/png', 'png'],
 ]);
 
 // Written output is ours, so import limits do not bound it.
@@ -38,28 +37,127 @@ const OUTPUT_LIMITS = resolveDocxImportLimits(
   )
 );
 
-const signatureBytes = (base64: string) => {
+const decodeBase64Bytes = (base64: string): Uint8Array | null => {
   try {
-    return Uint8Array.from(atob(base64.slice(0, 24)), (character) =>
-      character.charCodeAt(0)
-    );
+    const normalized = base64.includes('%')
+      ? decodeURIComponent(base64)
+      : base64;
+    const binary = atob(normalized);
+    const bytes = new Uint8Array(binary.length);
+
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    return bytes;
   } catch {
-    return new Uint8Array();
+    return null;
   }
 };
 
-// Embedded bytes of a Word raster type, or why the image cannot be written.
-const resolveImage = async (
+export const getImageDimensions = (
+  bytes: Uint8Array
+): Readonly<{ height: number; width: number }> => {
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    const width =
+      ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>>
+      0;
+    const height =
+      ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>>
+      0;
+
+    if (width > 0 && height > 0) return { height, width };
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    let offset = 2;
+
+    while (offset + 8 < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      const marker = bytes[offset + 1];
+
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        const height = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        const width = (bytes[offset + 7] << 8) | bytes[offset + 8];
+
+        if (width > 0 && height > 0) return { height, width };
+        break;
+      }
+      const segmentLength = (bytes[offset + 2] << 8) | bytes[offset + 3];
+
+      if (segmentLength < 2) break;
+      offset += 2 + segmentLength;
+    }
+
+    return { height: 100, width: 100 };
+  }
+  if (
+    bytes.length >= 10 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    const width = bytes[6] | (bytes[7] << 8);
+    const height = bytes[8] | (bytes[9] << 8);
+
+    if (width > 0 && height > 0) return { height, width };
+  }
+  if (bytes.length >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    const width =
+      bytes[18] | (bytes[19] << 8) | (bytes[20] << 16) | (bytes[21] << 24);
+    const height = Math.abs(
+      bytes[22] | (bytes[23] << 8) | (bytes[24] << 16) | (bytes[25] << 24)
+    );
+
+    if (width > 0 && height > 0) return { height, width };
+  }
+
+  return { height: 100, width: 100 };
+};
+
+export type ResolvedDocxImage = Readonly<{
+  bytes: Uint8Array;
+  extension: string;
+  height: number;
+  mimeType: string;
+  width: number;
+}>;
+
+export type DocxImageResolution =
+  | Readonly<{ image: ResolvedDocxImage; ok: true }>
+  | Readonly<{ ok: false; reason: string; unsafeScript: boolean }>;
+
+/**
+ * Resolve an image URL or data URL into embedded Word raster bytes, enforcing
+ * URL safety and `allowRemoteImages`.
+ */
+export const resolveDocxImage = async (
   source: string,
-  allowRemoteImages: boolean
-): Promise<
-  | Readonly<{ reason: string; unsafeScript: boolean }>
-  | Readonly<{ src: string }>
-> => {
+  {
+    allowRemoteImages = false,
+    signal,
+  }: Readonly<{ allowRemoteImages?: boolean; signal?: AbortSignal }>
+): Promise<DocxImageResolution> => {
+  throwIfDocxAborted(signal);
   const decision = decideUrl('image', source);
 
   if (!decision.ok) {
     return {
+      ok: false,
       reason:
         decision.reason === 'empty'
           ? 'it has no source'
@@ -67,167 +165,114 @@ const resolveImage = async (
       unsafeScript: isScriptUrl(source),
     };
   }
-  let base64: string;
+
+  let bytes: Uint8Array | null = null;
 
   if (/^data:/iu.test(decision.url)) {
-    base64 = decision.url.slice(decision.url.indexOf(',') + 1);
+    const comma = decision.url.indexOf(',');
+
+    if (comma !== -1 && /;base64$/iu.test(decision.url.slice(0, comma))) {
+      bytes = decodeBase64Bytes(decision.url.slice(comma + 1));
+    }
   } else if (/^https?:/iu.test(decision.url)) {
     if (!allowRemoteImages) {
       return {
+        ok: false,
         reason: 'remote images are fetched only with allowRemoteImages',
         unsafeScript: false,
       };
     }
     try {
-      base64 = await imageToBase64(decision.url);
+      const response = await fetch(decision.url, { signal });
+
+      throwIfDocxAborted(signal);
+      if (!response.ok) {
+        return {
+          ok: false,
+          reason: 'its remote source could not be fetched',
+          unsafeScript: false,
+        };
+      }
+      bytes = new Uint8Array(await response.arrayBuffer());
+      throwIfDocxAborted(signal);
     } catch {
+      if (signal?.aborted) throwIfDocxAborted(signal);
+
       return {
+        ok: false,
         reason: 'its remote source could not be fetched',
         unsafeScript: false,
       };
     }
   } else {
     return {
+      ok: false,
       reason: 'a relative or blob source has no file to embed',
       unsafeScript: false,
     };
   }
-  const type = detectRasterType(signatureBytes(base64));
 
-  if (!type || !WORD_RASTER_TYPES.has(type)) {
+  if (!bytes || bytes.length === 0) {
     return {
+      ok: false,
       reason: 'Word cannot display its format',
       unsafeScript: false,
     };
   }
 
-  return { src: `data:${type};base64,${base64}` };
-};
+  const mimeType = detectRasterType(bytes);
+  const extension = mimeType ? WORD_RASTER_EXTENSIONS.get(mimeType) : undefined;
 
-// The span keeps the label, formatting and any heading bookmark id.
-const replaceWithSpan = (anchor: Element) => {
-  const span = anchor.ownerDocument.createElement('span');
-
-  for (const attribute of Array.from(anchor.attributes)) {
-    if (attribute.name !== 'href') {
-      span.setAttribute(attribute.name, attribute.value);
-    }
+  if (!mimeType || !extension) {
+    return {
+      ok: false,
+      reason: 'Word cannot display its format',
+      unsafeScript: false,
+    };
   }
-  span.append(...Array.from(anchor.childNodes));
-  anchor.replaceWith(span);
+
+  const { height, width } = getImageDimensions(bytes);
+
+  return {
+    image: { bytes, extension, height, mimeType, width },
+    ok: true,
+  };
 };
+
+export type DocxLinkResolution =
+  | Readonly<{ kind: 'bookmark'; target: string }>
+  | Readonly<{ kind: 'external'; target: string }>
+  | Readonly<{ diagnostic: DocxDiagnostic | null; kind: 'unwrapped' }>;
 
 /**
- * Keep only link destinations and images DOCX can write safely before the
- * writer reads the static markup. A removed destination keeps its label; an
- * omitted image leaves its alt text.
+ * Validate a hyperlink destination for Word export. Bookmark anchors (`#id`)
+ * and absolute safe URLs are preserved; relative or unsafe URLs unwrap to plain
+ * text with an `unsupported-content` warning (`feature: 'link'`).
  */
-export const prepareDocxOutput = async (
-  html: string,
-  {
-    allowRemoteImages = false,
-    signal,
-  }: Readonly<{ allowRemoteImages?: boolean; signal?: AbortSignal }>
-): Promise<
-  Readonly<{ diagnostics: readonly DocxDiagnostic[]; html: string }>
-> => {
-  const document = parseDocxHtml(html);
-  const diagnostics: DocxDiagnostic[] = [];
-  let changed = false;
+export const resolveDocxLinkUrl = (url: string): DocxLinkResolution => {
+  const href = url.replace(/^ +| +$/gu, '');
 
-  for (const anchor of Array.from(document.querySelectorAll('a'))) {
-    const href = (anchor.getAttribute('href') ?? '').replace(/^ +| +$/gu, '');
-
-    // A bookmark link becomes a Word anchor, not a relationship.
-    if (href.length > 1 && href.startsWith('#')) continue;
-    if (isDocxHyperlinkTarget(href)) {
-      if (anchor.getAttribute('href') !== href) {
-        anchor.setAttribute('href', href);
-        changed = true;
-      }
-      continue;
-    }
-    if (href !== '' && href !== '#') {
-      diagnostics.push({
-        action: 'unwrapped',
-        code: 'unsupported-content',
-        feature: 'link',
-        impact: isScriptCapableUrl(href) ? 'lossless' : 'lossy',
-        message: decideUrl('navigation', href).ok
-          ? 'A relative link has no document base in DOCX, so its text was kept without the destination.'
-          : 'An unsafe link destination was removed and its text was kept.',
-        severity: 'warning',
-      });
-    }
-    replaceWithSpan(anchor);
-    changed = true;
+  if (href.length > 1 && href.startsWith('#')) {
+    return { kind: 'bookmark', target: href.slice(1) };
+  }
+  if (isDocxHyperlinkTarget(href)) {
+    return { kind: 'external', target: href };
   }
 
-  for (const image of Array.from(document.querySelectorAll('img'))) {
-    const source = image.getAttribute('src') ?? '';
-    const resolution = await resolveImage(source, allowRemoteImages);
-
-    throwIfDocxAborted(signal);
-    if ('src' in resolution) {
-      if (resolution.src !== source) {
-        image.setAttribute('src', resolution.src);
-        changed = true;
-      }
-      continue;
-    }
-    const alt = image.getAttribute('alt')?.trim() ?? '';
-    const figure = image.closest('figure');
-    const isTopLevelFigure =
-      figure !== null && figure.parentElement?.closest('figure') === null;
-    const figureHasRenderedCaption =
-      isTopLevelFigure &&
-      Array.from(figure.children).some(
-        (child) =>
-          (child.tagName === 'FIGCAPTION' &&
-            (child.textContent?.trim().length ?? 0) > 0) ||
-          (child.tagName === 'DIV' &&
-            Array.from(child.children).some(
-              (grandchild) =>
-                grandchild.tagName === 'FIGCAPTION' &&
-                (grandchild.textContent?.trim().length ?? 0) > 0
-            ))
-      );
-    const canRenderAltInFigure =
-      isTopLevelFigure &&
-      alt.length > 0 &&
-      (image.parentElement === figure ||
-        (image.parentElement?.tagName === 'DIV' &&
-          image.parentElement.parentElement === figure));
-    const hasSurvivingText = figure
-      ? figureHasRenderedCaption || canRenderAltInFigure
-      : alt.length > 0;
-
-    diagnostics.push({
-      code: 'resource-omitted',
-      feature: 'image',
-      impact:
-        resolution.unsafeScript && hasSurvivingText ? 'lossless' : 'lossy',
-      message: `An image was omitted because ${resolution.reason}.`,
-      severity: 'warning',
-    });
-
-    if (canRenderAltInFigure) {
-      const caption = document.createElement('figcaption');
-
-      caption.textContent = alt;
-      image.replaceWith(caption);
-    } else if (alt && !figure) {
-      image.replaceWith(alt);
-    } else {
-      image.remove();
-    }
-    changed = true;
-  }
-
-  return Object.freeze({
-    diagnostics: Object.freeze(diagnostics),
-    html: changed ? document.body.innerHTML : html,
-  });
+  return {
+    diagnostic:
+      href !== '' && href !== '#'
+        ? docxUnsupportedContent({
+            action: 'unwrapped',
+            feature: 'link',
+            impact: isScriptCapableUrl(href) ? 'lossless' : 'lossy',
+            message: decideUrl('navigation', href).ok
+              ? 'A relative link has no document base in DOCX, so its text was kept without the destination.'
+              : 'An unsafe link destination was removed and its text was kept.',
+          })
+        : null,
+    kind: 'unwrapped',
+  };
 };
 
 /**

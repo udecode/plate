@@ -106,6 +106,7 @@
     ],
     "export-toolbar-button": [
       "2026-11-29-comments-v2-anchors-and-sync",
+      "2026-11-29-direct-ooxml-docx-export",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-28-bulk-decide-all-and-narrow-authored-view",
       "2026-11-18-registry-icon-library",
@@ -168,6 +169,31 @@
       "2026-07-26-plugin-store-state",
       "2026-01-09-support-using-ai-features-tables-improve-prompts",
       "2025-11-20-biome-ultracite"
+    ],
+    "docx-export": [
+      "2026-11-29-direct-ooxml-docx-export",
+      "2026-11-20-code-syntax-style",
+      "2026-10-21-docx-export-spacing",
+      "2026-10-09-export-static-presentation",
+      "2026-09-24-export-menu-projection",
+      "2026-09-07-docx-bookmarks",
+      "2026-09-02-comments-ownership",
+      "2026-09-01-plugin-render-contract",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "callout-static": [
+      "2026-11-29-direct-ooxml-docx-export",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-17-cn-package",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "heading-static": [
+      "2026-11-29-direct-ooxml-docx-export",
+      "2026-10-13-details-heading-titles",
+      "2026-09-07-docx-bookmarks",
+      "2026-08-31-inline-component-props",
+      "2026-08-17-finalize-v54-ast-profile",
+      "2026-08-17-flat-editor-registry"
     ],
     "autoformat": [
       "2026-11-29-fix-autoformat-arrows-and-basic-marks",
@@ -1452,16 +1478,6 @@
     "demo": ["2026-11-22-ui-sweep-fixes"],
     "prompt-editor-demo": ["2026-11-21-prompt-editor"],
     "code-syntax-style": ["2026-11-20-code-syntax-style"],
-    "docx-export": [
-      "2026-11-20-code-syntax-style",
-      "2026-10-21-docx-export-spacing",
-      "2026-10-09-export-static-presentation",
-      "2026-09-24-export-menu-projection",
-      "2026-09-07-docx-bookmarks",
-      "2026-09-02-comments-ownership",
-      "2026-09-01-plugin-render-contract",
-      "2026-08-17-flat-editor-registry"
-    ],
     "markdown-to-editor-demo": [
       "2026-11-20-markdown-cjk-emphasis",
       "2026-09-28-markdown-registered-tags"
@@ -1489,11 +1505,6 @@
       "2026-11-19-rtl-editor-ui",
       "2026-10-08-emoji-frimousse",
       "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "callout-static": [
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-17-cn-package",
       "2026-08-17-flat-editor-registry"
     ],
     "column-static": [
@@ -1914,13 +1925,6 @@
     "heading": [
       "2026-10-13-details-heading-titles",
       "2026-09-09-navigation-view-feedback",
-      "2026-08-17-finalize-v54-ast-profile",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "heading-static": [
-      "2026-10-13-details-heading-titles",
-      "2026-09-07-docx-bookmarks",
-      "2026-08-31-inline-component-props",
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
     ],

@@ -1,0 +1,2983 @@
+import JSZip from 'jszip';
+import { nanoid } from 'nanoid';
+
+import type {
+  DocxBorder,
+  DocxRunMarks,
+} from '../../../lib/plugin/DocxNodeMapping';
+import { throwIfDocxAborted } from '../../internal/abort';
+import {
+  REVIEW_PART_NAMESPACE,
+  reviewBindingBookmarks,
+  reviewBindingFingerprints,
+  reviewPackageKeys,
+  type ReviewPart,
+} from '../../internal/reviewPart';
+import { parseXmlTree } from '../../internal/xmlTree';
+import {
+  el,
+  raw,
+  xmlDocument,
+  type XmlChild,
+  type XmlRaw,
+} from '../../internal/xmlWriter';
+import { parseCssColorToHex } from './colors';
+import type {
+  CompiledBlock,
+  CompiledComment,
+  CompiledDocxDocument,
+  CompiledInline,
+  CompiledParagraph,
+  CompiledTable,
+  CompiledTableRow,
+  DocxListItem,
+} from './compileAst';
+import type { ResolvedDocxImage } from './outputSafety';
+import type { DocxRevision, ReviewRun } from './reviewProjection';
+import type {
+  DocxExportStyles,
+  DocxParagraphStyle,
+  DocxRunStyle,
+} from './styles';
+import {
+  DEFAULT_BODY_FONT,
+  DEFAULT_BODY_FONT_SIZE_HALF_PT,
+  DEFAULT_LANG,
+  parseFontFamily,
+  pointToHalfPt,
+  pointToTwip,
+  runStyleToStyleRun,
+  WordStyles,
+} from './wordStyles';
+
+export const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export const FOOTER_FILE_NAME = 'footerGenerated';
+
+const NS = {
+  a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
+  cdr: 'http://schemas.openxmlformats.org/drawingml/2006/chartDrawing',
+  contentTypes: 'http://schemas.openxmlformats.org/package/2006/content-types',
+  coreProperties:
+    'http://schemas.openxmlformats.org/package/2006/metadata/core-properties',
+  corePropertiesRelation:
+    'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties',
+  customXml: 'http://schemas.openxmlformats.org/officeDocument/2006/customXml',
+  dc: 'http://purl.org/dc/elements/1.1/',
+  dcmitype: 'http://purl.org/dc/dcmitype/',
+  dcterms: 'http://purl.org/dc/terms/',
+  fontTable:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable',
+  footers:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer',
+  hyperlinks:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+  images:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+  m: 'http://schemas.openxmlformats.org/officeDocument/2006/math',
+  numbering:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering',
+  o: 'urn:schemas-microsoft-com:office:office',
+  officeDocumentRelation:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument',
+  pic: 'http://schemas.openxmlformats.org/drawingml/2006/picture',
+  r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+  relationship: 'http://schemas.openxmlformats.org/package/2006/relationships',
+  settingsRelation:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings',
+  sl: 'http://schemas.openxmlformats.org/schemaLibrary/2006/main',
+  styles:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles',
+  themes:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme',
+  v: 'urn:schemas-microsoft-com:vml',
+  ve: 'http://schemas.openxmlformats.org/markup-compatibility/2006',
+  vt: 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes',
+  w: 'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+  w10: 'urn:schemas-microsoft-com:office:word',
+  w14: 'http://schemas.microsoft.com/office/word/2010/wordml',
+  w15: 'http://schemas.microsoft.com/office/word/2012/wordml',
+  w16cid: 'http://schemas.microsoft.com/office/word/2016/wordml/cid',
+  webSettingsRelation:
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/webSettings',
+  wne: 'http://schemas.microsoft.com/office/word/2006/wordml',
+  wp: 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
+  xsi: 'http://www.w3.org/2001/XMLSchema-instance',
+} as const;
+
+const REVIEW_ITEM_ID = '{3F8A7C52-1D6B-4E29-9C0B-5A4E7D2B9F61}';
+
+const LANDSCAPE_WIDTH = 15_840;
+const LANDSCAPE_HEIGHT = 12_240;
+const TABLE_CELL_MARGIN = 160;
+const MIN_NARROWED_WIDTH = 360;
+
+/** Page margin dimensions in twips (twentieths of a point) or CSS unit strings. */
+export type Margins = {
+  bottom?: number | string;
+  footer?: number | string;
+  gutter?: number | string;
+  header?: number | string;
+  left?: number | string;
+  right?: number | string;
+  top?: number | string;
+};
+
+/** Page width and height in twips (twentieths of a point) or CSS unit strings. */
+export type PageSize = {
+  height?: number | string;
+  width?: number | string;
+};
+
+type ResolvedMargins = Readonly<{
+  bottom: number;
+  footer: number;
+  gutter: number;
+  header: number;
+  left: number;
+  right: number;
+  top: number;
+}>;
+
+const DEFAULT_MARGINS: ResolvedMargins = {
+  bottom: 1440,
+  footer: 720,
+  gutter: 0,
+  header: 720,
+  left: 1440,
+  right: 1440,
+  top: 1440,
+};
+
+const pixelToEmu = (px: number) => Math.round(px * 9525);
+const twipToEmu = (twip: number) => Math.round(twip * 635);
+const pixelToTwip = (px: number) => Math.round(px * 15);
+const pointToEighthPt = (pt: number) => Math.round(pt * 8);
+
+const narrowedWidth = (width: number, less: number) =>
+  Math.max(MIN_NARROWED_WIDTH, width - less);
+
+const parseTwipUnit = (
+  value: number | string | undefined,
+  fallback: number
+): number => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value === 0 ? fallback : Math.round(value);
+  }
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+
+  if (trimmed === '' || trimmed === '0') return fallback;
+  const px = /^([\d.]+)px$/i.exec(trimmed);
+
+  if (px) return pixelToTwip(Number.parseFloat(px[1]));
+  const pt = /^([\d.]+)pt$/i.exec(trimmed);
+
+  if (pt) return pointToTwip(Number.parseFloat(pt[1]));
+  const inch = /^([\d.]+)in$/i.exec(trimmed);
+
+  if (inch) return pointToTwip(Math.round(Number.parseFloat(inch[1]) * 72));
+  const cm = /^([\d.]+)cm$/i.exec(trimmed);
+
+  if (cm) {
+    return pointToTwip(Math.round(Number.parseFloat(cm[1]) * 0.3937008 * 72));
+  }
+  const numeric = Number.parseInt(trimmed, 10);
+
+  return Number.isFinite(numeric) && numeric !== 0 ? numeric : fallback;
+};
+
+type LevelRules = Readonly<{
+  label?: string;
+  restartAfter?: number;
+  start?: number;
+}>;
+
+/** Convert Plate 1-based `listLevels` record into a 0-based Word level rule map. */
+export const toWordLevelRules = (
+  listLevels: unknown
+): Map<number, LevelRules> => {
+  const rules = new Map<number, LevelRules>();
+
+  if (typeof listLevels !== 'object' || listLevels === null) return rules;
+  for (const [level, rule] of Object.entries(listLevels)) {
+    if (/^[1-9]\d*$/.test(level) && typeof rule === 'object' && rule) {
+      rules.set(Number(level) - 1, rule as LevelRules);
+    }
+  }
+
+  return rules;
+};
+
+const listTextIndent = (level: number) => level * 360 + 360;
+
+const getBulletChar = (level: number): string => {
+  const bullets = ['\uF0B7', 'o', '\uF0A7'];
+
+  return bullets[level % bullets.length];
+};
+
+const toWordNumFmt = (style: string | undefined): string => {
+  switch (style) {
+    case 'upper-roman': {
+      return 'upperRoman';
+    }
+    case 'lower-roman': {
+      return 'lowerRoman';
+    }
+    case 'upper-alpha':
+    case 'upper-alpha-bracket-end': {
+      return 'upperLetter';
+    }
+    case 'lower-alpha':
+    case 'lower-alpha-bracket-end': {
+      return 'lowerLetter';
+    }
+    case 'decimal-leading-zero': {
+      return 'decimalZero';
+    }
+    default: {
+      return 'decimal';
+    }
+  }
+};
+
+const toWordLvlText = (style: string | undefined, level: number): string => {
+  switch (style) {
+    case 'upper-alpha-bracket-end':
+    case 'lower-alpha-bracket-end':
+    case 'decimal-bracket-end': {
+      return `%${level + 1})`;
+    }
+    case 'decimal-bracket': {
+      return `(%${level + 1})`;
+    }
+    default: {
+      return `%${level + 1}.`;
+    }
+  }
+};
+
+type PlateListDefinition = Readonly<{
+  firstKindByLevel: Map<number, 'ol' | 'ul'>;
+  rules: ReadonlyMap<number, LevelRules>;
+  styles: Map<number, string | undefined>;
+}>;
+
+type OpenCounter = {
+  next: number;
+  readonly numberingId: number;
+};
+
+type PlateListNumbering = {
+  counters: Array<OpenCounter | undefined>;
+  readonly definition: PlateListDefinition;
+  readonly definitionId: number;
+};
+
+type NumberingObject = Readonly<{
+  marker?: Readonly<{ font: string; text: string }>;
+  numberingId: number;
+  plateList?: PlateListDefinition;
+  type: 'ol' | 'ul';
+}>;
+
+type NumberingOverride = Readonly<{
+  abstractId: number;
+  level: number;
+  numberingId: number;
+  start: number;
+}>;
+
+class DocxNumberingRegistry {
+  private lastId = 0;
+  private readonly objects: NumberingObject[] = [];
+  private readonly overrides: NumberingOverride[] = [];
+  private readonly plateLists = new Map<string, PlateListNumbering>();
+  private readonly plateListsOfOtherKind = new Map<
+    string,
+    PlateListNumbering
+  >();
+  private readonly taskIds = new Map<boolean, number>();
+
+  private createSimple(
+    type: 'ol' | 'ul',
+    marker?: NumberingObject['marker']
+  ): number {
+    this.lastId += 1;
+    this.objects.push({ marker, numberingId: this.lastId, type });
+
+    return this.lastId;
+  }
+
+  private createPlateList(
+    type: 'ol' | 'ul',
+    levels: unknown
+  ): PlateListNumbering {
+    this.lastId += 1;
+    const definition: PlateListDefinition = {
+      firstKindByLevel: new Map(),
+      rules: toWordLevelRules(levels),
+      styles: new Map(),
+    };
+
+    this.objects.push({
+      numberingId: this.lastId,
+      plateList: definition,
+      type,
+    });
+
+    return { counters: [], definition, definitionId: this.lastId };
+  }
+
+  private taskNumberingId(checked: boolean): number {
+    const existing = this.taskIds.get(checked);
+
+    if (existing !== undefined) return existing;
+    const id = this.createSimple('ul', {
+      font: 'Segoe UI Symbol',
+      text: checked ? '☑' : '☐',
+    });
+
+    this.taskIds.set(checked, id);
+
+    return id;
+  }
+
+  allocate(
+    item: DocxListItem
+  ): Readonly<{ level: number; numberingId: number }> {
+    const { level, levels, list, marker } = item;
+
+    if (marker.kind === 'task') {
+      return { level, numberingId: this.taskNumberingId(marker.checked) };
+    }
+    const type: 'ol' | 'ul' = marker.kind === 'numbered' ? 'ol' : 'ul';
+    const listId = [list.story, list.root, list.id].join('\0');
+    let listState = this.plateLists.get(listId);
+
+    if (!listState) {
+      listState = this.createPlateList(type, levels);
+      this.plateLists.set(listId, listState);
+    }
+    if ((listState.definition.firstKindByLevel.get(level) ?? type) !== type) {
+      const otherKey = `${type}:${listId}`;
+      const other =
+        this.plateListsOfOtherKind.get(otherKey) ??
+        this.createPlateList(type, levels);
+
+      this.plateListsOfOtherKind.set(otherKey, other);
+      listState = other;
+    }
+
+    const { firstKindByLevel, rules, styles } = listState.definition;
+
+    if (!firstKindByLevel.has(level)) firstKindByLevel.set(level, type);
+    if (!styles.has(level)) styles.set(level, marker.style);
+    for (
+      let deeper = level + 1;
+      deeper < listState.counters.length;
+      deeper += 1
+    ) {
+      if (level + 1 <= (rules.get(deeper)?.restartAfter ?? deeper)) {
+        listState.counters[deeper] = undefined;
+      }
+    }
+
+    const start = marker.kind === 'numbered' ? marker.number : 1;
+    const restart = marker.kind === 'numbered' && marker.restart;
+    const next =
+      listState.counters[level]?.next ?? rules.get(level)?.start ?? 1;
+    let numberingId = listState.definitionId;
+
+    if (type === 'ol' && (start !== next || restart)) {
+      this.lastId += 1;
+      numberingId = this.lastId;
+      this.overrides.push({
+        abstractId: listState.definitionId,
+        level,
+        numberingId,
+        start,
+      });
+    }
+
+    const counter: OpenCounter = { next: start + 1, numberingId };
+
+    listState.counters[level] = counter;
+
+    return { level, numberingId };
+  }
+
+  toXml(): string {
+    const abstractNodes: XmlRaw[] = [];
+    const numNodes: XmlRaw[] = [];
+
+    for (const { marker, numberingId, plateList, type } of this.objects) {
+      const levels: XmlRaw[] = [];
+
+      for (let level = 0; level < 8; level += 1) {
+        const levelType = plateList?.firstKindByLevel.get(level) ?? type;
+        const rules = plateList?.rules.get(level);
+        const style = plateList?.styles.get(level);
+        const indent = listTextIndent(level);
+
+        levels.push(
+          el('w:lvl', { 'w:ilvl': level }, [
+            el('w:start', { 'w:val': plateList ? (rules?.start ?? 1) : 1 }),
+            el('w:numFmt', {
+              'w:val': levelType === 'ol' ? toWordNumFmt(style) : 'bullet',
+            }),
+            rules?.restartAfter !== undefined
+              ? el('w:lvlRestart', { 'w:val': rules.restartAfter })
+              : null,
+            el('w:lvlText', {
+              'w:val':
+                levelType === 'ol'
+                  ? (rules?.label ?? toWordLvlText(style, level))
+                  : (marker?.text ?? getBulletChar(level)),
+            }),
+            el('w:lvlJc', { 'w:val': 'left' }),
+            el('w:pPr', undefined, [
+              el('w:tabs', undefined, [
+                el('w:tab', { 'w:pos': indent, 'w:val': 'num' }),
+              ]),
+              el('w:ind', { 'w:hanging': '360', 'w:left': indent }),
+            ]),
+            levelType === 'ul'
+              ? el('w:rPr', undefined, [
+                  el('w:rFonts', {
+                    'w:ascii': marker?.font ?? 'Symbol',
+                    'w:hAnsi': marker?.font ?? 'Symbol',
+                    'w:hint': 'default',
+                  }),
+                ])
+              : null,
+          ])
+        );
+      }
+
+      abstractNodes.push(
+        el('w:abstractNum', { 'w:abstractNumId': numberingId }, levels)
+      );
+      numNodes.push(
+        el('w:num', { 'w:numId': numberingId }, [
+          el('w:abstractNumId', { 'w:val': numberingId }),
+        ])
+      );
+    }
+
+    for (const { abstractId, level, numberingId, start } of this.overrides) {
+      numNodes.push(
+        el('w:num', { 'w:numId': numberingId }, [
+          el('w:abstractNumId', { 'w:val': abstractId }),
+          el('w:lvlOverride', { 'w:ilvl': level }, [
+            el('w:startOverride', { 'w:val': start }),
+          ]),
+        ])
+      );
+    }
+
+    return xmlDocument(
+      el(
+        'w:numbering',
+        {
+          'xmlns:o': NS.o,
+          'xmlns:r': NS.r,
+          'xmlns:v': NS.v,
+          'xmlns:ve': NS.ve,
+          'xmlns:w': NS.w,
+          'xmlns:w10': NS.w10,
+          'xmlns:wne': NS.wne,
+          'xmlns:wp': NS.wp,
+        },
+        [...abstractNodes, ...numNodes]
+      )
+    );
+  }
+}
+
+const LTR_ALIGNMENTS: ReadonlyMap<string, string> = new Map([
+  ['center', 'center'],
+  ['end', 'right'],
+  ['justify', 'both'],
+  ['left', 'left'],
+  ['right', 'right'],
+  ['start', 'left'],
+]);
+
+const RUN_PROPERTY_OF_REVIEW_MARK: ReadonlyMap<
+  string,
+  Readonly<{ name: string; val?: string }>
+> = new Map([
+  ['bold', { name: 'b' }],
+  ['italic', { name: 'i' }],
+  ['strikethrough', { name: 'strike' }],
+  ['subscript', { name: 'vertAlign', val: 'subscript' }],
+  ['superscript', { name: 'vertAlign', val: 'superscript' }],
+  ['underline', { name: 'u', val: 'single' }],
+]);
+
+type RunPropSlot = Readonly<{
+  key: string;
+  xml: XmlRaw;
+}>;
+
+const RUN_PROP_RANK: Readonly<Record<string, number>> = {
+  b: 3,
+  color: 6,
+  highlight: 8,
+  i: 4,
+  rFonts: 2,
+  rStyle: 1,
+  shd: 10,
+  strike: 5,
+  sz: 7,
+  u: 9,
+  vertAlign: 11,
+};
+
+const sortRunProps = (slots: RunPropSlot[]): XmlRaw[] =>
+  slots
+    .toSorted(
+      (a, b) => (RUN_PROP_RANK[a.key] ?? 99) - (RUN_PROP_RANK[b.key] ?? 99)
+    )
+    .map((slot) => slot.xml);
+
+const revisionAttrs = ({ at, author, id }: DocxRevision) => ({
+  'w:author': author,
+  ...(at > 0 ? { 'w:date': new Date(at).toISOString() } : {}),
+  'w:id': id,
+});
+
+type RelationshipEntry = Readonly<{
+  id: string;
+  target: string;
+  targetMode?: 'External' | 'Internal';
+  type: string;
+}>;
+
+type FontEntry = Readonly<{
+  fontName: string;
+  genericFontName: string;
+}>;
+
+type StoryRelTarget = 'comments' | 'document';
+
+type ScopeContext = Readonly<{
+  align?: DocxParagraphStyle['align'];
+  continuationIndentTwips?: number;
+  inQuote: boolean;
+  lineHeight?: number;
+  maximumWidth: number;
+  outsideListWidth?: number;
+  paragraphStyle?: CompiledParagraph['style'];
+  relTarget: StoryRelTarget;
+  runLook?: DocxRunStyle;
+}>;
+
+type TableRowSpanState = {
+  colSpan: number;
+  rowSpan: number;
+};
+
+export type BuildOoxmlOptions = Readonly<{
+  fontFamily?: string;
+  margins?: Margins;
+  orientation?: 'landscape' | 'portrait';
+  pageNumber?: boolean;
+  pageSize?: PageSize;
+  signal?: AbortSignal;
+  styles?: DocxExportStyles;
+  title?: string;
+}>;
+
+const buildFontTableXml = (customFonts: readonly FontEntry[]): string => {
+  const builtinNames = new Set([
+    'Arial',
+    'Calibri',
+    'Calibri Light',
+    'Courier New',
+    'Symbol',
+    'Times New Roman',
+  ]);
+  const builtin = [
+    el('w:font', { 'w:name': 'Arial' }, [
+      el('w:panose1', { 'w:val': '020B0604020202020204' }),
+      el('w:charset', { 'w:val': '00' }),
+      el('w:family', { 'w:val': 'auto' }),
+      el('w:pitch', { 'w:val': 'variable' }),
+    ]),
+    el('w:font', { 'w:name': 'Calibri' }, [
+      el('w:panose1', { 'w:val': '020F0502020204030204' }),
+      el('w:charset', { 'w:val': '00' }),
+      el('w:family', { 'w:val': 'swiss' }),
+      el('w:pitch', { 'w:val': 'variable' }),
+    ]),
+    el('w:font', { 'w:name': 'Calibri Light' }, [
+      el('w:panose1', { 'w:val': '020F0302020204030204' }),
+      el('w:charset', { 'w:val': '00' }),
+      el('w:family', { 'w:val': 'swiss' }),
+      el('w:pitch', { 'w:val': 'variable' }),
+    ]),
+    el('w:font', { 'w:name': 'Courier New' }, [
+      el('w:panose1', { 'w:val': '02070309020205020404' }),
+      el('w:charset', { 'w:val': '00' }),
+      el('w:family', { 'w:val': 'auto' }),
+      el('w:pitch', { 'w:val': 'variable' }),
+    ]),
+    el('w:font', { 'w:name': 'Symbol' }, [
+      el('w:panose1', { 'w:val': '05050102010706020507' }),
+      el('w:charset', { 'w:val': '02' }),
+      el('w:family', { 'w:val': 'decorative' }),
+      el('w:pitch', { 'w:val': 'variable' }),
+    ]),
+    el('w:font', { 'w:name': 'Times New Roman' }, [
+      el('w:panose1', { 'w:val': '02020603050405020304' }),
+      el('w:charset', { 'w:val': '00' }),
+      el('w:family', { 'w:val': 'roman' }),
+      el('w:pitch', { 'w:val': 'variable' }),
+    ]),
+  ];
+
+  const extra: XmlRaw[] = [];
+
+  for (const { fontName, genericFontName } of customFonts) {
+    if (builtinNames.has(fontName)) continue;
+    builtinNames.add(fontName);
+    const children: XmlChild[] = [];
+
+    if (genericFontName === 'serif') {
+      children.push(
+        el('w:altName', { 'w:val': 'Times New Roman' }),
+        el('w:family', { 'w:val': 'roman' }),
+        el('w:pitch', { 'w:val': 'variable' })
+      );
+    } else if (genericFontName === 'sans-serif') {
+      children.push(
+        el('w:altName', { 'w:val': 'Arial' }),
+        el('w:family', { 'w:val': 'swiss' }),
+        el('w:pitch', { 'w:val': 'variable' })
+      );
+    } else if (genericFontName === 'monospace') {
+      children.push(
+        el('w:altName', { 'w:val': 'Courier New' }),
+        el('w:family', { 'w:val': 'modern' }),
+        el('w:pitch', { 'w:val': 'fixed' })
+      );
+    }
+    extra.push(el('w:font', { 'w:name': fontName }, children));
+  }
+
+  return xmlDocument(
+    el('w:fonts', { 'xmlns:r': NS.r, 'xmlns:w': NS.w }, [...builtin, ...extra])
+  );
+};
+
+const buildThemeXml = (font: string): string =>
+  xmlDocument(
+    el('a:theme', { name: 'Office Theme', 'xmlns:a': NS.a }, [
+      el('a:themeElements', undefined, [
+        el('a:clrScheme', { name: 'Office' }, [
+          el('a:dk1', undefined, [
+            el('a:sysClr', { lastClr: '000000', val: 'windowText' }),
+          ]),
+          el('a:lt1', undefined, [
+            el('a:sysClr', { lastClr: 'FFFFFF', val: 'window' }),
+          ]),
+          el('a:dk2', undefined, [el('a:srgbClr', { val: '44546A' })]),
+          el('a:lt2', undefined, [el('a:srgbClr', { val: 'E7E6E6' })]),
+          el('a:accent1', undefined, [el('a:srgbClr', { val: '4472C4' })]),
+          el('a:accent2', undefined, [el('a:srgbClr', { val: 'ED7D31' })]),
+          el('a:accent3', undefined, [el('a:srgbClr', { val: 'A5A5A5' })]),
+          el('a:accent4', undefined, [el('a:srgbClr', { val: 'FFC000' })]),
+          el('a:accent5', undefined, [el('a:srgbClr', { val: '5B9BD5' })]),
+          el('a:accent6', undefined, [el('a:srgbClr', { val: '70AD47' })]),
+          el('a:hlink', undefined, [el('a:srgbClr', { val: '0563C1' })]),
+          el('a:folHlink', undefined, [el('a:srgbClr', { val: '954F72' })]),
+        ]),
+        el('a:fontScheme', { name: 'Office' }, [
+          el('a:majorFont', undefined, [
+            el('a:latin', { typeface: font }),
+            el('a:ea', { typeface: font }),
+            el('a:cs', { typeface: '' }),
+          ]),
+          el('a:minorFont', undefined, [
+            el('a:latin', { typeface: font }),
+            el('a:ea', { typeface: font }),
+            el('a:cs', { typeface: '' }),
+          ]),
+        ]),
+        el('a:fmtScheme', { name: 'Office' }, [
+          el('a:fillStyleLst', undefined, [
+            el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
+          ]),
+          el('a:lnStyleLst', undefined, [
+            el('a:ln', { algn: 'ctr', cap: 'flat', cmpd: 'sng', w: '6350' }, [
+              el('a:solidFill', undefined, [
+                el('a:schemeClr', { val: 'phClr' }),
+              ]),
+            ]),
+          ]),
+          el('a:effectStyleLst', undefined, [
+            el('a:effectStyle', undefined, [el('a:effectLst')]),
+          ]),
+          el('a:bgFillStyleLst', undefined, [
+            el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
+          ]),
+        ]),
+      ]),
+    ])
+  );
+
+const buildSettingsXml = (): string =>
+  xmlDocument(
+    el(
+      'w:settings',
+      {
+        'xmlns:o': NS.o,
+        'xmlns:r': NS.r,
+        'xmlns:sl': NS.sl,
+        'xmlns:v': NS.v,
+        'xmlns:w': NS.w,
+        'xmlns:w10': NS.w10,
+      },
+      [
+        el('w:zoom', { 'w:percent': '100' }),
+        el('w:defaultTabStop', { 'w:val': '720' }),
+        el('w:compat', undefined, [el('w:doNotExpandShiftReturn')]),
+        el('w:decimalSymbol', { 'w:val': '.' }),
+        el('w:listSeparator', { 'w:val': ',' }),
+      ]
+    )
+  );
+
+const buildWebSettingsXml = (): string =>
+  xmlDocument(el('w:webSettings', { 'xmlns:r': NS.r, 'xmlns:w': NS.w }));
+
+const buildCoreXml = (title: string, now: Date): string => {
+  const iso = now.toISOString();
+
+  return xmlDocument(
+    el(
+      'cp:coreProperties',
+      {
+        'xmlns:cp': NS.coreProperties,
+        'xmlns:dc': NS.dc,
+        'xmlns:dcmitype': NS.dcmitype,
+        'xmlns:dcterms': NS.dcterms,
+        'xmlns:xsi': NS.xsi,
+      },
+      [
+        el('dc:title', undefined, title),
+        el('dc:subject', undefined, ''),
+        el('dc:creator', undefined, ''),
+        el('cp:keywords', undefined, ''),
+        el('dc:description', undefined, ''),
+        el('cp:lastModifiedBy', undefined, ''),
+        el('cp:revision', undefined, '1'),
+        el('dcterms:created', { 'xsi:type': 'dcterms:W3CDTF' }, iso),
+        el('dcterms:modified', { 'xsi:type': 'dcterms:W3CDTF' }, iso),
+      ]
+    )
+  );
+};
+
+const buildRelationshipsXml = (rels: readonly RelationshipEntry[]): string =>
+  xmlDocument(
+    el(
+      'Relationships',
+      { xmlns: NS.relationship },
+      rels.map((rel) =>
+        el('Relationship', {
+          Id: rel.id,
+          Target: rel.target,
+          ...(rel.targetMode ? { TargetMode: rel.targetMode } : {}),
+          Type: rel.type,
+        })
+      )
+    )
+  );
+
+const buildFooterPageNumberXml = (): string =>
+  xmlDocument(
+    el(
+      'w:ftr',
+      {
+        'xmlns:o': NS.o,
+        'xmlns:r': NS.r,
+        'xmlns:v': NS.v,
+        'xmlns:ve': NS.ve,
+        'xmlns:w': NS.w,
+        'xmlns:w10': NS.w10,
+        'xmlns:wp': NS.wp,
+      },
+      [
+        el('w:p', undefined, [
+          el('w:fldSimple', { 'w:instr': 'PAGE' }, [el('w:r')]),
+        ]),
+      ]
+    )
+  );
+
+/**
+ * Emit a complete OOXML `.docx` Blob directly from a `CompiledDocxDocument`
+ * using `xmlWriter.ts` and a single `DEFLATE`-compressed `JSZip` write.
+ */
+export const buildOoxmlDocx = async (
+  compiled: CompiledDocxDocument,
+  options: BuildOoxmlOptions
+): Promise<Blob> => {
+  const { signal, styles } = options;
+
+  throwIfDocxAborted(signal);
+
+  const orientation = options.orientation ?? 'portrait';
+  const isPortrait = orientation === 'portrait';
+  const rawWidth = parseTwipUnit(options.pageSize?.width, LANDSCAPE_HEIGHT);
+  const rawHeight = parseTwipUnit(options.pageSize?.height, LANDSCAPE_WIDTH);
+  const pageWidth = isPortrait ? rawWidth : rawHeight;
+  const pageHeight = isPortrait ? rawHeight : rawWidth;
+  const margins: ResolvedMargins = {
+    bottom: parseTwipUnit(options.margins?.bottom, DEFAULT_MARGINS.bottom),
+    footer: parseTwipUnit(options.margins?.footer, DEFAULT_MARGINS.footer),
+    gutter: parseTwipUnit(options.margins?.gutter, DEFAULT_MARGINS.gutter),
+    header: parseTwipUnit(options.margins?.header, DEFAULT_MARGINS.header),
+    left: parseTwipUnit(options.margins?.left, DEFAULT_MARGINS.left),
+    right: parseTwipUnit(options.margins?.right, DEFAULT_MARGINS.right),
+    top: parseTwipUnit(options.margins?.top, DEFAULT_MARGINS.top),
+  };
+  const availableDocumentSpace = Math.max(
+    MIN_NARROWED_WIDTH,
+    pageWidth - margins.left - margins.right
+  );
+
+  // Body font precedence: styles.body.run.fontFamily > options.fontFamily > 'Times New Roman'
+  const rawBodyFont =
+    styles?.body?.run?.fontFamily ?? options.fontFamily ?? DEFAULT_BODY_FONT;
+  const customFonts: FontEntry[] = [];
+  const registerFont = (family: string): string => {
+    const parsed = parseFontFamily(family);
+
+    customFonts.push(parsed);
+
+    return parsed.fontName;
+  };
+  const bodyFont = registerFont(rawBodyFont);
+  const bodyFontSizeHalfPt =
+    typeof styles?.body?.run?.fontSizePt === 'number' &&
+    Number.isFinite(styles.body.run.fontSizePt) &&
+    styles.body.run.fontSizePt > 0
+      ? pointToHalfPt(styles.body.run.fontSizePt)
+      : DEFAULT_BODY_FONT_SIZE_HALF_PT;
+
+  const wordStyles = new WordStyles(styles, registerFont);
+  const numbering = new DocxNumberingRegistry();
+
+  // Pre-register heading/summary bookmarks so forward TOC links resolve.
+  const bookmarks = new Map<string, Readonly<{ id: number; name: string }>>();
+  const registerBookmarks = (blocks: readonly CompiledBlock[]) => {
+    for (const block of blocks) {
+      if (block.kind === 'paragraph' && block.bookmark) {
+        if (!bookmarks.has(block.bookmark)) {
+          const id = bookmarks.size;
+
+          bookmarks.set(block.bookmark, { id, name: `bookmark_${id}` });
+        }
+      } else if (block.kind === 'blockquote') {
+        registerBookmarks(block.children);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            registerBookmarks(cell.children);
+          }
+        }
+      }
+    }
+  };
+
+  registerBookmarks(compiled.blocks);
+
+  let nextReviewBookmarkId = bookmarks.size;
+  const reviewBookmarkIds = new Map<string, number>();
+  const getReviewBookmarkId = (name: string): number => {
+    let id = reviewBookmarkIds.get(name);
+
+    if (id === undefined) {
+      id = nextReviewBookmarkId;
+      nextReviewBookmarkId += 1;
+      reviewBookmarkIds.set(name, id);
+    }
+
+    return id;
+  };
+
+  // Document and comment relationships
+  const documentRels: RelationshipEntry[] = [
+    { id: 'rId1', target: 'numbering.xml', type: NS.numbering },
+    { id: 'rId2', target: 'styles.xml', type: NS.styles },
+    { id: 'rId3', target: 'settings.xml', type: NS.settingsRelation },
+    { id: 'rId4', target: 'webSettings.xml', type: NS.webSettingsRelation },
+    { id: 'rId5', target: 'fontTable.xml', type: NS.fontTable },
+    { id: 'rId6', target: 'theme/theme1.xml', type: NS.themes },
+  ];
+  let nextDocRelId = 7;
+  const commentRels: RelationshipEntry[] = [];
+  let nextCommentRelId = 1;
+
+  const addRel = (
+    relTarget: StoryRelTarget,
+    type: string,
+    target: string,
+    targetMode?: 'External' | 'Internal'
+  ): string => {
+    if (relTarget === 'comments') {
+      const id = `rId${nextCommentRelId}`;
+
+      nextCommentRelId += 1;
+      commentRels.push({ id, target, targetMode, type });
+
+      return id;
+    }
+    const id = `rId${nextDocRelId}`;
+
+    nextDocRelId += 1;
+    documentRels.push({ id, target, targetMode, type });
+
+    return id;
+  };
+
+  let footerRelId: string | undefined;
+
+  if (options.pageNumber) {
+    footerRelId = addRel(
+      'document',
+      NS.footers,
+      `${FOOTER_FILE_NAME}.xml`,
+      'Internal'
+    );
+  }
+
+  // Embedded media files
+  const mediaFiles = new Map<string, Uint8Array>();
+  let nextMediaId = 0;
+  const embedImage = (
+    image: ResolvedDocxImage,
+    relTarget: StoryRelTarget
+  ): Readonly<{ fileName: string; id: number; relId: string }> => {
+    nextMediaId += 1;
+    const fileName = `image-${nanoid()}.${image.extension}`;
+
+    mediaFiles.set(`word/media/${fileName}`, image.bytes);
+    const relId = addRel(relTarget, NS.images, `media/${fileName}`, 'Internal');
+
+    return { fileName, id: nextMediaId, relId };
+  };
+
+  const buildDrawingXml = (
+    image: ResolvedDocxImage,
+    relTarget: StoryRelTarget,
+    maximumWidthTwips: number,
+    widthPx: number | undefined,
+    heightPx: number | undefined,
+    alt: string | undefined
+  ): XmlRaw => {
+    const { fileName, id, relId } = embedImage(image, relTarget);
+    const maxWidthEmu = twipToEmu(maximumWidthTwips);
+    const aspectRatio = image.height > 0 ? image.width / image.height : 1;
+    let origWidthEmu = pixelToEmu(image.width);
+    let origHeightEmu = pixelToEmu(image.height);
+
+    if (origWidthEmu > maxWidthEmu) {
+      origWidthEmu = maxWidthEmu;
+      origHeightEmu = Math.max(1, Math.round(origWidthEmu / aspectRatio));
+    }
+
+    let cx: number;
+    let cy: number;
+
+    if (widthPx !== undefined && heightPx !== undefined) {
+      cx = pixelToEmu(widthPx);
+      cy = pixelToEmu(heightPx);
+    } else if (widthPx !== undefined) {
+      cx = pixelToEmu(widthPx);
+      cy = Math.max(1, Math.round(cx / aspectRatio));
+    } else if (heightPx !== undefined) {
+      cy = pixelToEmu(heightPx);
+      cx = Math.max(1, Math.round(cy * aspectRatio));
+    } else {
+      cx = origWidthEmu;
+      cy = origHeightEmu;
+    }
+
+    if (cx > maxWidthEmu) {
+      cy = Math.max(1, Math.round((cy * maxWidthEmu) / cx));
+      cx = maxWidthEmu;
+    }
+
+    return el('w:drawing', undefined, [
+      el('wp:inline', { distB: '0', distL: '0', distR: '0', distT: '0' }, [
+        el('wp:extent', { cx, cy }),
+        el('wp:effectExtent', { b: '0', l: '0', r: '0', t: '0' }),
+        el('wp:docPr', { id, name: fileName }),
+        el('a:graphic', undefined, [
+          el('a:graphicData', { uri: NS.pic }, [
+            el('pic:pic', undefined, [
+              el('pic:nvPicPr', undefined, [
+                el('pic:cNvPr', {
+                  descr: alt ?? '',
+                  id,
+                  name: fileName,
+                }),
+                el('pic:cNvPicPr'),
+              ]),
+              el('pic:blipFill', undefined, [
+                el('a:blip', { cstate: 'print', 'r:embed': relId }),
+                el('a:srcRect', { b: '0', l: '0', r: '0', t: '0' }),
+                el('a:stretch', undefined, [el('a:fillRect')]),
+              ]),
+              el('pic:spPr', undefined, [
+                el('a:xfrm', undefined, [
+                  el('a:off', { x: '0', y: '0' }),
+                  el('a:ext', { cx, cy }),
+                ]),
+                el('a:prstGeom', { prst: 'rect' }),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]);
+  };
+
+  // Build w:rPr + wrap w:ins / w:del for a run
+  const buildRunXml = (
+    content: XmlRaw,
+    marks: DocxRunMarks | undefined,
+    lookStyle: DocxRunStyle | undefined,
+    hyperlink: boolean,
+    paragraphStyle: string | undefined,
+    reviewRun: ReviewRun | undefined,
+    isCodeBlock: boolean
+  ): XmlRaw => {
+    const look = runStyleToStyleRun(lookStyle, registerFont);
+    const semantic = marks?.code
+      ? marks.kbd
+        ? 'codeKeyboard'
+        : 'code'
+      : marks?.kbd
+        ? 'keyboard'
+        : undefined;
+    const styleId = wordStyles.runStyle({
+      hyperlink,
+      look,
+      paragraphStyle,
+      semantic,
+    });
+
+    const slots: RunPropSlot[] = [];
+
+    if (styleId) {
+      slots.push({ key: 'rStyle', xml: el('w:rStyle', { 'w:val': styleId }) });
+    }
+
+    const authorFont = marks?.fontFamily
+      ? registerFont(marks.fontFamily)
+      : isCodeBlock && !look.font && !styleId
+        ? 'Courier New'
+        : undefined;
+
+    if (authorFont) {
+      slots.push({
+        key: 'rFonts',
+        xml: el('w:rFonts', { 'w:ascii': authorFont, 'w:hAnsi': authorFont }),
+      });
+    }
+    if (marks?.bold) {
+      slots.push({ key: 'b', xml: el('w:b') });
+    }
+    if (marks?.italic) {
+      slots.push({ key: 'i', xml: el('w:i') });
+    }
+    if (marks?.strikethrough) {
+      slots.push({ key: 'strike', xml: el('w:strike', { 'w:val': 'true' }) });
+    }
+    const authorColor = parseCssColorToHex(marks?.color);
+
+    if (authorColor) {
+      slots.push({
+        key: 'color',
+        xml: el('w:color', { 'w:val': authorColor }),
+      });
+    }
+    const authorSizeHalfPt =
+      typeof marks?.fontSizePt === 'number' &&
+      Number.isFinite(marks.fontSizePt) &&
+      marks.fontSizePt > 0
+        ? pointToHalfPt(marks.fontSizePt)
+        : marks?.script && styles?.script?.fontSizePt
+          ? pointToHalfPt(styles.script.fontSizePt)
+          : undefined;
+
+    if (authorSizeHalfPt !== undefined) {
+      slots.push({
+        key: 'sz',
+        xml: el('w:sz', { 'w:val': authorSizeHalfPt }),
+      });
+    }
+    if (marks?.highlight) {
+      const customBg = parseCssColorToHex(styles?.highlight?.backgroundColor);
+
+      if (customBg) {
+        slots.push({
+          key: 'shd',
+          xml: el('w:shd', { 'w:fill': customBg, 'w:val': 'clear' }),
+        });
+      } else {
+        slots.push({
+          key: 'highlight',
+          xml: el('w:highlight', { 'w:val': 'yellow' }),
+        });
+      }
+    }
+    if (marks?.underline) {
+      slots.push({ key: 'u', xml: el('w:u', { 'w:val': 'single' }) });
+    }
+    const authorBg = parseCssColorToHex(marks?.backgroundColor);
+
+    if (authorBg) {
+      slots.push({
+        key: 'shd',
+        xml: el('w:shd', { 'w:fill': authorBg, 'w:val': 'clear' }),
+      });
+    }
+    if (marks?.script === 'sub' || marks?.script === 'sup') {
+      slots.push({
+        key: 'vertAlign',
+        xml: el('w:vertAlign', {
+          'w:val': marks.script === 'sub' ? 'subscript' : 'superscript',
+        }),
+      });
+    }
+
+    const rPrChildren: XmlChild[] = [...sortRunProps(slots)];
+
+    if (reviewRun?.format) {
+      const { format } = reviewRun;
+      const prevSlots: RunPropSlot[] = slots.filter((slot) => {
+        for (const [markKey, mapping] of RUN_PROPERTY_OF_REVIEW_MARK) {
+          if (
+            Object.hasOwn(format.previous, markKey) &&
+            slot.key === mapping.name
+          ) {
+            return false;
+          }
+        }
+
+        return true;
+      });
+
+      for (const [markKey, prevValue] of Object.entries(format.previous)) {
+        if (prevValue !== true) continue;
+        const mapping = RUN_PROPERTY_OF_REVIEW_MARK.get(markKey);
+
+        if (!mapping) continue;
+        prevSlots.push({
+          key: mapping.name,
+          xml: mapping.val
+            ? el(`w:${mapping.name}`, { 'w:val': mapping.val })
+            : el(`w:${mapping.name}`),
+        });
+      }
+      rPrChildren.push(
+        el('w:rPrChange', revisionAttrs(reviewRun.format), [
+          el('w:rPr', undefined, sortRunProps(prevSlots)),
+        ])
+      );
+    }
+
+    const runXml = el('w:r', undefined, [
+      el('w:rPr', undefined, rPrChildren),
+      content,
+    ]);
+
+    return wrapReviewRun(runXml, reviewRun);
+  };
+
+  const wrapReviewRun = (
+    runXml: XmlRaw,
+    reviewRun: ReviewRun | undefined
+  ): XmlRaw => {
+    if (!reviewRun) return runXml;
+    let outer = runXml;
+
+    if (reviewRun.deletion) {
+      outer = el('w:del', revisionAttrs(reviewRun.deletion), [outer]);
+    }
+    for (const insertion of reviewRun.insertionsOuterFirst.toReversed()) {
+      outer = el('w:ins', revisionAttrs(insertion), [outer]);
+    }
+
+    return outer;
+  };
+
+  const resolvePlaceholderLook = (
+    placeholder: 'equation' | 'toc' | true | undefined
+  ): DocxRunStyle | undefined => {
+    if (!placeholder || !styles?.placeholder) return undefined;
+    const base: DocxRunStyle = {
+      backgroundColor: styles.placeholder.backgroundColor,
+      bold: styles.placeholder.bold,
+      color: styles.placeholder.color,
+      fontFamily: styles.placeholder.fontFamily,
+      fontSizePt: styles.placeholder.fontSizePt,
+      italic: styles.placeholder.italic,
+      underline: styles.placeholder.underline,
+    };
+
+    if (placeholder === 'equation' && styles.placeholder.equation) {
+      return { ...base, ...styles.placeholder.equation };
+    }
+    if (placeholder === 'toc' && styles.placeholder.toc) {
+      return { ...base, ...styles.placeholder.toc };
+    }
+
+    return base;
+  };
+
+  const mergeRunStyles = (
+    a: DocxRunStyle | undefined,
+    b: DocxRunStyle | undefined
+  ): DocxRunStyle | undefined => {
+    if (!a) return b;
+    if (!b) return a;
+
+    return { ...a, ...b };
+  };
+
+  const buildInlinesXml = (
+    inlines: readonly CompiledInline[],
+    scope: ScopeContext,
+    paragraphStyle: string | undefined,
+    isCodeBlock: boolean,
+    preserveWhitespace: boolean,
+    hyperlink: boolean
+  ): XmlRaw[] => {
+    const out: XmlRaw[] = [];
+
+    for (const inline of inlines) {
+      switch (inline.kind) {
+        case 'text': {
+          const textTag = inline.reviewRun?.deletion ? 'w:delText' : 'w:t';
+          const textValue = preserveWhitespace
+            ? inline.text.replaceAll(' ', '\u00A0')
+            : inline.text;
+          const look = mergeRunStyles(
+            mergeRunStyles(
+              scope.runLook,
+              resolvePlaceholderLook(inline.placeholder)
+            ),
+            inline.lookMarks
+          );
+
+          out.push(
+            buildRunXml(
+              el(textTag, { 'xml:space': 'preserve' }, textValue),
+              inline.marks,
+              look,
+              hyperlink,
+              paragraphStyle,
+              inline.reviewRun,
+              isCodeBlock
+            )
+          );
+          break;
+        }
+        case 'lineBreak': {
+          out.push(
+            buildRunXml(
+              el('w:br'),
+              undefined,
+              scope.runLook,
+              hyperlink,
+              paragraphStyle,
+              inline.reviewRun,
+              isCodeBlock
+            )
+          );
+          break;
+        }
+        case 'inlineEquation': {
+          const omml = raw(inline.omml);
+
+          out.push(wrapReviewRun(omml, inline.reviewRun));
+          break;
+        }
+        case 'inlineImage': {
+          const drawing = buildDrawingXml(
+            inline.image,
+            scope.relTarget,
+            scope.maximumWidth,
+            inline.widthPx,
+            inline.heightPx,
+            inline.alt
+          );
+
+          out.push(
+            buildRunXml(
+              drawing,
+              undefined,
+              undefined,
+              hyperlink,
+              paragraphStyle,
+              inline.reviewRun,
+              false
+            )
+          );
+          break;
+        }
+        case 'link': {
+          const children = buildInlinesXml(
+            inline.children,
+            scope,
+            paragraphStyle,
+            isCodeBlock,
+            preserveWhitespace,
+            true
+          );
+
+          if (inline.targetKind === 'bookmark') {
+            const anchor = bookmarks.get(inline.target)?.name ?? inline.target;
+
+            out.push(el('w:hyperlink', { 'w:anchor': anchor }, children));
+          } else {
+            const relId = addRel(
+              scope.relTarget,
+              NS.hyperlinks,
+              inline.target,
+              'External'
+            );
+
+            out.push(el('w:hyperlink', { 'r:id': relId }, children));
+          }
+          break;
+        }
+        case 'commentRangeStart': {
+          out.push(el('w:commentRangeStart', { 'w:id': inline.id }));
+          break;
+        }
+        case 'commentRangeEnd': {
+          out.push(
+            el('w:commentRangeEnd', { 'w:id': inline.id }),
+            el('w:r', undefined, [
+              el('w:rPr', undefined, [
+                el('w:rStyle', { 'w:val': 'CommentReference' }),
+              ]),
+              el('w:commentReference', { 'w:id': inline.id }),
+            ])
+          );
+          break;
+        }
+        case 'bookmarkStart': {
+          out.push(
+            el('w:bookmarkStart', {
+              'w:id': getReviewBookmarkId(inline.name),
+              'w:name': inline.name,
+            })
+          );
+          break;
+        }
+        case 'bookmarkEnd': {
+          out.push(
+            el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(inline.name) })
+          );
+          break;
+        }
+      }
+    }
+
+    return out;
+  };
+
+  const paragraphStylePresetOf = (
+    block: CompiledParagraph,
+    isTaskChecked: boolean
+  ): DocxParagraphStyle | undefined => {
+    if (block.isCodeBlock) return styles?.codeBlock;
+    if (block.style === 'Quote') return styles?.blockquote;
+    if (block.style?.startsWith('Heading')) {
+      const level = Number(block.style.slice(7)) as 1 | 2 | 3 | 4 | 5 | 6;
+
+      return styles?.headings?.[level];
+    }
+    if (isTaskChecked && styles?.taskChecked) {
+      return { ...styles.body, ...styles.taskChecked };
+    }
+
+    return styles?.body;
+  };
+
+  const buildParagraphXml = (
+    block: CompiledParagraph,
+    scope: ScopeContext,
+    listPlacement?: Readonly<{ level: number; numberingId: number }>,
+    extraReviewStarts?: readonly string[],
+    extraReviewEnds?: readonly string[],
+    commentParaId?: string
+  ): XmlRaw => {
+    const isTaskChecked =
+      block.isCheckedTaskContinuation === true ||
+      (block.listItem?.marker.kind === 'task' && block.listItem.marker.checked);
+    const preset = paragraphStylePresetOf(block, isTaskChecked);
+    const effectiveStyle = block.style ?? scope.paragraphStyle;
+    const effectiveAlign = block.align ?? scope.align ?? preset?.align;
+    const effectiveLineHeight =
+      block.lineHeight ??
+      scope.lineHeight ??
+      (preset === styles?.body ? undefined : preset?.lineHeight);
+    const wordAlign = effectiveAlign
+      ? LTR_ALIGNMENTS.get(effectiveAlign)
+      : undefined;
+
+    const pPrChildren: XmlChild[] = [];
+
+    if (effectiveStyle && effectiveStyle !== 'Normal') {
+      pPrChildren.push(el('w:pStyle', { 'w:val': effectiveStyle }));
+    }
+    if (listPlacement) {
+      pPrChildren.push(
+        el('w:numPr', undefined, [
+          el('w:ilvl', { 'w:val': listPlacement.level }),
+          el('w:numId', { 'w:val': listPlacement.numberingId }),
+        ])
+      );
+    }
+
+    const codeBg = block.isCodeBlock
+      ? parseCssColorToHex(styles?.codeBlock?.backgroundColor)
+      : undefined;
+
+    if (codeBg) {
+      pPrChildren.push(
+        el('w:pBdr', undefined, [
+          el('w:top', {
+            'w:color': 'FFFFFF',
+            'w:space': '3',
+            'w:sz': '0',
+            'w:val': 'single',
+          }),
+          el('w:left', {
+            'w:color': 'FFFFFF',
+            'w:space': '3',
+            'w:sz': '0',
+            'w:val': 'single',
+          }),
+          el('w:bottom', {
+            'w:color': 'FFFFFF',
+            'w:space': '3',
+            'w:sz': '0',
+            'w:val': 'single',
+          }),
+          el('w:right', {
+            'w:color': 'FFFFFF',
+            'w:space': '3',
+            'w:sz': '0',
+            'w:val': 'single',
+          }),
+        ]),
+        el('w:shd', { 'w:fill': codeBg, 'w:val': 'clear' })
+      );
+    }
+
+    const beforeSpacing =
+      preset?.marginTopPt !== undefined &&
+      preset.marginTopPt >= 0 &&
+      effectiveStyle !== 'Quote' &&
+      !effectiveStyle?.startsWith('Heading')
+        ? pointToTwip(preset.marginTopPt)
+        : undefined;
+    const afterSpacing =
+      preset?.marginBottomPt !== undefined &&
+      preset.marginBottomPt >= 0 &&
+      effectiveStyle !== 'Quote' &&
+      !effectiveStyle?.startsWith('Heading')
+        ? pointToTwip(preset.marginBottomPt)
+        : undefined;
+    const lineSpacing =
+      typeof effectiveLineHeight === 'number' &&
+      Number.isFinite(effectiveLineHeight) &&
+      effectiveLineHeight > 0
+        ? Math.round(effectiveLineHeight * 240)
+        : undefined;
+
+    if (
+      lineSpacing !== undefined ||
+      beforeSpacing !== undefined ||
+      afterSpacing !== undefined
+    ) {
+      pPrChildren.push(
+        el('w:spacing', {
+          ...(beforeSpacing !== undefined ? { 'w:before': beforeSpacing } : {}),
+          ...(afterSpacing !== undefined ? { 'w:after': afterSpacing } : {}),
+          ...(lineSpacing !== undefined ? { 'w:line': lineSpacing } : {}),
+          'w:lineRule': 'auto',
+        })
+      );
+    }
+
+    const leftIndent =
+      !listPlacement &&
+      typeof block.indentPx === 'number' &&
+      Number.isFinite(block.indentPx) &&
+      block.indentPx > 0
+        ? pixelToTwip(block.indentPx)
+        : undefined;
+    const rightIndent =
+      typeof preset?.marginRightPt === 'number' &&
+      Number.isFinite(preset.marginRightPt) &&
+      preset.marginRightPt > 0
+        ? pointToTwip(preset.marginRightPt)
+        : undefined;
+    const rawTextIndent = preset?.textIndentPt ?? styles?.body?.textIndentPt;
+    const firstLineIndent =
+      !listPlacement &&
+      typeof rawTextIndent === 'number' &&
+      Number.isFinite(rawTextIndent) &&
+      rawTextIndent !== 0
+        ? pointToTwip(rawTextIndent)
+        : undefined;
+
+    if (
+      leftIndent !== undefined ||
+      rightIndent !== undefined ||
+      firstLineIndent !== undefined
+    ) {
+      pPrChildren.push(
+        el('w:ind', {
+          ...(firstLineIndent !== undefined && firstLineIndent > 0
+            ? { 'w:firstLine': firstLineIndent }
+            : {}),
+          ...(firstLineIndent !== undefined && firstLineIndent < 0
+            ? { 'w:hanging': Math.abs(firstLineIndent) }
+            : {}),
+          ...(leftIndent !== undefined ? { 'w:left': leftIndent } : {}),
+          ...(rightIndent !== undefined ? { 'w:right': rightIndent } : {}),
+        })
+      );
+    }
+
+    if (wordAlign) {
+      pPrChildren.push(el('w:jc', { 'w:val': wordAlign }));
+    }
+
+    if (block.structureRevision) {
+      pPrChildren.push(
+        el('w:pPrChange', revisionAttrs(block.structureRevision), [el('w:pPr')])
+      );
+    }
+
+    const presetRunLook: DocxRunStyle | undefined =
+      effectiveStyle === 'Quote' || effectiveStyle?.startsWith('Heading')
+        ? undefined
+        : preset === styles?.body && preset?.run
+          ? (() => {
+              const {
+                fontFamily: _bodyFont,
+                fontSizePt: _bodySize,
+                ...rest
+              } = preset.run;
+
+              return Object.keys(rest).length > 0 ? rest : undefined;
+            })()
+          : preset?.run;
+    const effectiveRunLook = mergeRunStyles(scope.runLook, presetRunLook);
+    const runScope: ScopeContext = {
+      ...scope,
+      runLook: effectiveRunLook,
+    };
+
+    const headingBookmark = block.bookmark
+      ? bookmarks.get(block.bookmark)
+      : undefined;
+    const reviewStarts = [
+      ...(extraReviewStarts ?? []),
+      ...(block.reviewBlockStart ?? []),
+    ];
+    const reviewEnds = [
+      ...(block.reviewBlockEnd ?? []),
+      ...(extraReviewEnds ?? []),
+    ];
+
+    const children: XmlChild[] = [
+      pPrChildren.length > 0 ? el('w:pPr', undefined, pPrChildren) : null,
+      ...reviewStarts.map((name) =>
+        el('w:bookmarkStart', {
+          'w:id': getReviewBookmarkId(name),
+          'w:name': name,
+        })
+      ),
+      headingBookmark
+        ? el('w:bookmarkStart', {
+            'w:id': headingBookmark.id,
+            'w:name': headingBookmark.name,
+          })
+        : null,
+      ...buildInlinesXml(
+        block.children,
+        runScope,
+        effectiveStyle,
+        block.isCodeBlock === true,
+        block.preserveWhitespace === true,
+        false
+      ),
+      headingBookmark
+        ? el('w:bookmarkEnd', { 'w:id': headingBookmark.id })
+        : null,
+      ...reviewEnds.map((name) =>
+        el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+      ),
+    ];
+
+    return el(
+      'w:p',
+      commentParaId ? { 'w14:paraId': commentParaId } : undefined,
+      children
+    );
+  };
+
+  const buildBorderEdgeXml = (
+    side: string,
+    border: DocxBorder | undefined,
+    fallbackColor: string,
+    fallbackSizeEighths: number
+  ): XmlRaw | null => {
+    if (border?.style === 'none' || border?.sizePt === 0) return null;
+    const size =
+      border?.sizePt !== undefined
+        ? pointToEighthPt(border.sizePt)
+        : fallbackSizeEighths;
+
+    if (size <= 0) return null;
+    const color = parseCssColorToHex(border?.color) ?? fallbackColor;
+    const style = border?.style ?? 'single';
+
+    return el(`w:${side}`, {
+      'w:color': color,
+      'w:space': '0',
+      'w:sz': size,
+      'w:val': style,
+    });
+  };
+
+  const buildTableXml = (
+    table: CompiledTable,
+    scope: ScopeContext,
+    reviewStarts?: readonly string[],
+    reviewEnds?: readonly string[]
+  ): XmlRaw => {
+    const borderless = table.borders === 'none';
+    const defaultBorderColor =
+      parseCssColorToHex(styles?.table?.borderColor) ?? '000000';
+    const cellMargin =
+      typeof styles?.table?.cellPaddingPt === 'number' &&
+      Number.isFinite(styles.table.cellPaddingPt) &&
+      styles.table.cellPaddingPt >= 0
+        ? pointToTwip(styles.table.cellPaddingPt)
+        : TABLE_CELL_MARGIN;
+
+    // Determine column count and grid widths
+    let numCols = table.columnWidthsPx?.length ?? 0;
+
+    for (const row of table.rows) {
+      let rowCols = 0;
+
+      for (const cell of row.cells) {
+        rowCols += Math.max(1, cell.colSpan ?? 1);
+      }
+      if (rowCols > numCols) numCols = rowCols;
+    }
+    numCols = Math.max(1, numCols);
+
+    let colWidthsTwips: number[];
+
+    if (
+      table.columnWidthsPx &&
+      table.columnWidthsPx.length === numCols &&
+      table.columnWidthsPx.every((w) => Number.isFinite(w) && w > 0)
+    ) {
+      const rawTwips = table.columnWidthsPx.map(pixelToTwip);
+      const totalRaw = rawTwips.reduce((sum, w) => sum + w, 0);
+
+      colWidthsTwips =
+        totalRaw > scope.maximumWidth || table.isCallout
+          ? rawTwips.map((w) =>
+              Math.max(
+                MIN_NARROWED_WIDTH,
+                Math.round((w / totalRaw) * scope.maximumWidth)
+              )
+            )
+          : rawTwips;
+    } else {
+      const equal = Math.max(
+        MIN_NARROWED_WIDTH,
+        Math.round(scope.maximumWidth / numCols)
+      );
+
+      colWidthsTwips = Array.from({ length: numCols }, () => equal);
+    }
+
+    const totalTableWidth = colWidthsTwips.reduce((sum, w) => sum + w, 0);
+    const tblPrChildren: XmlChild[] = [
+      el('w:tblW', { 'w:w': totalTableWidth, 'w:type': 'dxa' }),
+      el('w:jc', { 'w:val': 'center' }),
+      table.marginLeftPx !== undefined && table.marginLeftPx > 0
+        ? el('w:tblInd', {
+            'w:w': pixelToTwip(table.marginLeftPx),
+            'w:type': 'dxa',
+          })
+        : null,
+      borderless
+        ? null
+        : el('w:tblBorders', undefined, [
+            el('w:top', {
+              'w:color': defaultBorderColor,
+              'w:space': '0',
+              'w:sz': '2',
+              'w:val': 'single',
+            }),
+            el('w:left', {
+              'w:color': defaultBorderColor,
+              'w:space': '0',
+              'w:sz': '2',
+              'w:val': 'single',
+            }),
+            el('w:bottom', {
+              'w:color': defaultBorderColor,
+              'w:space': '0',
+              'w:sz': '2',
+              'w:val': 'single',
+            }),
+            el('w:right', {
+              'w:color': defaultBorderColor,
+              'w:space': '0',
+              'w:sz': '2',
+              'w:val': 'single',
+            }),
+            el('w:insideH', {
+              'w:color': defaultBorderColor,
+              'w:space': '0',
+              'w:sz': '2',
+              'w:val': 'single',
+            }),
+            el('w:insideV', {
+              'w:color': defaultBorderColor,
+              'w:space': '0',
+              'w:sz': '2',
+              'w:val': 'single',
+            }),
+          ]),
+      el('w:tblCellSpacing', { 'w:type': 'dxa', 'w:w': '0' }),
+      el('w:tblCellMar', undefined, [
+        el('w:top', { 'w:type': 'dxa', 'w:w': Math.round(cellMargin / 2) }),
+        el('w:left', { 'w:type': 'dxa', 'w:w': cellMargin }),
+        el('w:bottom', { 'w:type': 'dxa', 'w:w': Math.round(cellMargin / 2) }),
+        el('w:right', { 'w:type': 'dxa', 'w:w': cellMargin }),
+      ]),
+    ];
+
+    const tblGrid = el(
+      'w:tblGrid',
+      undefined,
+      colWidthsTwips.map((w) => el('w:gridCol', { 'w:w': w }))
+    );
+
+    const rowSpanMap = new Map<number, TableRowSpanState>();
+    const emitEmptyCell = (
+      colSpan: number,
+      vMergeContinue: boolean,
+      widthTwips: number | undefined
+    ): XmlRaw =>
+      el('w:tc', undefined, [
+        el('w:tcPr', undefined, [
+          widthTwips !== undefined
+            ? el('w:tcW', { 'w:w': widthTwips, 'w:type': 'dxa' })
+            : null,
+          colSpan > 1 ? el('w:gridSpan', { 'w:val': colSpan }) : null,
+          vMergeContinue ? el('w:vMerge', { 'w:val': 'continue' }) : null,
+        ]),
+        el('w:p'),
+      ]);
+
+    const drainRowSpans = (
+      colIdx: { index: number },
+      targetCells: XmlRaw[]
+    ) => {
+      let span = rowSpanMap.get(colIdx.index);
+
+      while (span && span.rowSpan > 0) {
+        const spanCols = span.colSpan > 1 ? span.colSpan : 1;
+        const width = colWidthsTwips
+          .slice(colIdx.index, colIdx.index + spanCols)
+          .reduce((sum, w) => sum + w, 0);
+
+        targetCells.push(emitEmptyCell(span.colSpan, true, width || undefined));
+        if (span.rowSpan - 1 === 0) {
+          rowSpanMap.delete(colIdx.index);
+        } else {
+          rowSpanMap.set(colIdx.index, {
+            colSpan: span.colSpan,
+            rowSpan: span.rowSpan - 1,
+          });
+        }
+        colIdx.index += spanCols;
+        span = rowSpanMap.get(colIdx.index);
+      }
+    };
+
+    const rowXmls: XmlRaw[] = table.rows.map(
+      (row: CompiledTableRow, rowIndex) => {
+        const colIdx = { index: 0 };
+        const cellXmls: XmlRaw[] = [];
+        const isFirstRow = rowIndex === 0;
+        const isLastRow = rowIndex === table.rows.length - 1;
+
+        row.cells.forEach((cell, cellIndex) => {
+          drainRowSpans(colIdx, cellXmls);
+          const startCol = colIdx.index;
+          const colSpan = Math.max(1, cell.colSpan ?? 1);
+          const rowSpan = Math.max(1, cell.rowSpan ?? 1);
+
+          if (rowSpan > 1) {
+            rowSpanMap.set(startCol, {
+              colSpan: colSpan > 1 ? colSpan : 0,
+              rowSpan: rowSpan - 1,
+            });
+          } else {
+            const prev = rowSpanMap.get(startCol);
+
+            if (prev) {
+              rowSpanMap.set(startCol, {
+                colSpan: colSpan > 1 ? colSpan : prev.colSpan,
+                rowSpan: 0,
+              });
+            }
+          }
+
+          const cellWidthTwips =
+            cell.widthPx !== undefined
+              ? pixelToTwip(cell.widthPx)
+              : colWidthsTwips
+                  .slice(startCol, startCol + colSpan)
+                  .reduce((sum, w) => sum + w, 0) ||
+                Math.round(scope.maximumWidth / numCols);
+
+          const bgHex =
+            parseCssColorToHex(cell.backgroundColor) ??
+            (table.isCallout
+              ? parseCssColorToHex(styles?.callout?.backgroundColor)
+              : cell.header
+                ? parseCssColorToHex(styles?.table?.header?.backgroundColor)
+                : undefined);
+
+          const borderEdges: XmlChild[] = [];
+
+          if (cell.borders) {
+            for (const side of ['top', 'left', 'bottom', 'right'] as const) {
+              const edge = buildBorderEdgeXml(
+                side,
+                cell.borders[side],
+                defaultBorderColor,
+                0
+              );
+
+              if (edge) borderEdges.push(edge);
+            }
+          }
+
+          const tcWNode =
+            cell.widthPct !== undefined &&
+            Number.isFinite(cell.widthPct) &&
+            cell.widthPct > 0
+              ? el('w:tcW', {
+                  'w:w': Math.round(cell.widthPct * 50),
+                  'w:type': 'pct',
+                })
+              : el('w:tcW', { 'w:w': cellWidthTwips, 'w:type': 'dxa' });
+
+          const tcPrChildren: XmlChild[] = [
+            tcWNode,
+            colSpan > 1 ? el('w:gridSpan', { 'w:val': colSpan }) : null,
+            rowSpan > 1 ? el('w:vMerge', { 'w:val': 'restart' }) : null,
+            borderEdges.length > 0
+              ? el('w:tcBorders', undefined, borderEdges)
+              : null,
+            bgHex ? el('w:shd', { 'w:fill': bgHex, 'w:val': 'clear' }) : null,
+            cell.verticalAlign
+              ? el('w:vAlign', { 'w:val': cell.verticalAlign })
+              : null,
+          ];
+
+          const cellRunLook: DocxRunStyle | undefined = cell.isCalloutIcon
+            ? {
+                ...(styles?.callout?.iconFontFamily
+                  ? { fontFamily: styles.callout.iconFontFamily }
+                  : {}),
+                ...(styles?.callout?.iconFontSizePt !== undefined
+                  ? { fontSizePt: styles.callout.iconFontSizePt }
+                  : {}),
+              }
+            : cell.header
+              ? mergeRunStyles(styles?.table?.cell?.run, {
+                  bold: true,
+                  ...styles?.table?.header,
+                })
+              : styles?.table?.cell?.run;
+
+          const cellScope: ScopeContext = {
+            align: styles?.table?.cell?.align,
+            inQuote: false,
+            lineHeight: styles?.table?.cell?.lineHeight,
+            maximumWidth: narrowedWidth(cellWidthTwips, 2 * cellMargin),
+            relTarget: scope.relTarget,
+            runLook: cellRunLook,
+          };
+
+          const attachStarts =
+            isFirstRow && cellIndex === 0 && reviewStarts?.length
+              ? reviewStarts
+              : undefined;
+          const attachEnds =
+            isLastRow &&
+            cellIndex === row.cells.length - 1 &&
+            reviewEnds?.length
+              ? reviewEnds
+              : undefined;
+
+          let cellBlocks = cell.children;
+
+          if ((attachStarts || attachEnds) && cellBlocks.length > 0) {
+            cellBlocks = cellBlocks.map((child, idx) => {
+              const addStart = idx === 0 ? attachStarts : undefined;
+              const addEnd =
+                idx === cellBlocks.length - 1 ? attachEnds : undefined;
+
+              if (!addStart && !addEnd) return child;
+
+              return {
+                ...child,
+                ...(addStart
+                  ? {
+                      reviewBlockStart: [
+                        ...addStart,
+                        ...(child.reviewBlockStart ?? []),
+                      ],
+                    }
+                  : {}),
+                ...(addEnd
+                  ? {
+                      reviewBlockEnd: [
+                        ...(child.reviewBlockEnd ?? []),
+                        ...addEnd,
+                      ],
+                    }
+                  : {}),
+              };
+            });
+          }
+
+          const renderedChildren = buildBlocksXml(cellBlocks, cellScope);
+          const lastRenderedChild = renderedChildren.at(-1);
+          const endsWithParagraph =
+            lastRenderedChild !== undefined &&
+            lastRenderedChild.xml.startsWith('<w:p');
+
+          if (!endsWithParagraph) {
+            renderedChildren.push(
+              el('w:p', undefined, [
+                ...(cellBlocks.length === 0 && attachStarts
+                  ? attachStarts.map((name) =>
+                      el('w:bookmarkStart', {
+                        'w:id': getReviewBookmarkId(name),
+                        'w:name': name,
+                      })
+                    )
+                  : []),
+                ...(cellBlocks.length === 0 && attachEnds
+                  ? attachEnds.map((name) =>
+                      el('w:bookmarkEnd', {
+                        'w:id': getReviewBookmarkId(name),
+                      })
+                    )
+                  : []),
+              ])
+            );
+          }
+
+          cellXmls.push(
+            el('w:tc', undefined, [
+              el('w:tcPr', undefined, tcPrChildren),
+              ...renderedChildren,
+            ])
+          );
+
+          colIdx.index += colSpan;
+        });
+
+        // Emit trailing continuation cells for pending rowSpans past this row's cells.
+        let lastPendingCol = -1;
+
+        for (const [col, state] of rowSpanMap) {
+          if (state.rowSpan > 0 && col > lastPendingCol) lastPendingCol = col;
+        }
+        while (colIdx.index <= lastPendingCol) {
+          const before = cellXmls.length;
+
+          drainRowSpans(colIdx, cellXmls);
+          if (cellXmls.length === before) {
+            cellXmls.push(
+              emitEmptyCell(1, false, colWidthsTwips[colIdx.index])
+            );
+            colIdx.index += 1;
+          }
+        }
+
+        const trPrChildren: XmlChild[] = [
+          row.minHeightPx !== undefined
+            ? el('w:trHeight', {
+                'w:hRule': 'atLeast',
+                'w:val': pixelToTwip(row.minHeightPx),
+              })
+            : null,
+          row.header ? el('w:tblHeader') : null,
+        ];
+
+        return el('w:tr', undefined, [
+          trPrChildren.some(Boolean)
+            ? el('w:trPr', undefined, trPrChildren)
+            : null,
+          ...cellXmls,
+        ]);
+      }
+    );
+
+    return el('w:tbl', undefined, [
+      el('w:tblPr', undefined, tblPrChildren),
+      tblGrid,
+      ...rowXmls,
+    ]);
+  };
+
+  const buildBlocksXml = (
+    blocks: readonly CompiledBlock[],
+    scope: ScopeContext,
+    firstCommentParaId?: string
+  ): XmlRaw[] => {
+    const out: XmlRaw[] = [];
+    let usedCommentParaId = false;
+    const takeCommentParaId = () => {
+      if (usedCommentParaId || !firstCommentParaId) return undefined;
+      usedCommentParaId = true;
+
+      return firstCommentParaId;
+    };
+
+    for (const block of blocks) {
+      const listPlacement = block.listItem
+        ? numbering.allocate(block.listItem)
+        : undefined;
+      const listOutsideWidth = scope.outsideListWidth ?? scope.maximumWidth;
+      const effectiveScope: ScopeContext = listPlacement
+        ? {
+            ...scope,
+            maximumWidth: narrowedWidth(
+              listOutsideWidth,
+              listTextIndent(listPlacement.level)
+            ),
+            outsideListWidth: listOutsideWidth,
+          }
+        : scope;
+
+      switch (block.kind) {
+        case 'paragraph': {
+          out.push(
+            buildParagraphXml(
+              block,
+              effectiveScope,
+              listPlacement,
+              undefined,
+              undefined,
+              takeCommentParaId()
+            )
+          );
+          break;
+        }
+        case 'horizontalRule': {
+          const hrColor = parseCssColorToHex(styles?.hr?.borderColor) ?? 'auto';
+          const hrBefore =
+            styles?.hr?.marginTopPt !== undefined && styles.hr.marginTopPt >= 0
+              ? pointToTwip(styles.hr.marginTopPt)
+              : undefined;
+          const hrAfter =
+            styles?.hr?.marginBottomPt !== undefined &&
+            styles.hr.marginBottomPt >= 0
+              ? pointToTwip(styles.hr.marginBottomPt)
+              : undefined;
+
+          out.push(
+            el(
+              'w:p',
+              takeCommentParaId()
+                ? { 'w14:paraId': firstCommentParaId }
+                : undefined,
+              [
+                el('w:pPr', undefined, [
+                  listPlacement
+                    ? el('w:numPr', undefined, [
+                        el('w:ilvl', { 'w:val': listPlacement.level }),
+                        el('w:numId', { 'w:val': listPlacement.numberingId }),
+                      ])
+                    : null,
+                  el('w:pBdr', undefined, [
+                    el('w:bottom', {
+                      'w:color': hrColor,
+                      'w:space': '1',
+                      'w:sz': '6',
+                      'w:val': 'single',
+                    }),
+                  ]),
+                  hrBefore !== undefined || hrAfter !== undefined
+                    ? el('w:spacing', {
+                        ...(hrAfter !== undefined
+                          ? { 'w:after': hrAfter }
+                          : {}),
+                        ...(hrBefore !== undefined
+                          ? { 'w:before': hrBefore }
+                          : {}),
+                      })
+                    : null,
+                ]),
+                ...(block.reviewBlockStart ?? []).map((name) =>
+                  el('w:bookmarkStart', {
+                    'w:id': getReviewBookmarkId(name),
+                    'w:name': name,
+                  })
+                ),
+                ...(block.reviewBlockEnd ?? []).map((name) =>
+                  el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+                ),
+              ]
+            )
+          );
+          break;
+        }
+        case 'pageBreak': {
+          out.push(
+            el(
+              'w:p',
+              takeCommentParaId()
+                ? { 'w14:paraId': firstCommentParaId }
+                : undefined,
+              [
+                listPlacement
+                  ? el('w:pPr', undefined, [
+                      el('w:numPr', undefined, [
+                        el('w:ilvl', { 'w:val': listPlacement.level }),
+                        el('w:numId', { 'w:val': listPlacement.numberingId }),
+                      ]),
+                    ])
+                  : null,
+                ...(block.reviewBlockStart ?? []).map((name) =>
+                  el('w:bookmarkStart', {
+                    'w:id': getReviewBookmarkId(name),
+                    'w:name': name,
+                  })
+                ),
+                el('w:r', undefined, [el('w:br', { 'w:type': 'page' })]),
+                ...(block.reviewBlockEnd ?? []).map((name) =>
+                  el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+                ),
+              ]
+            )
+          );
+          break;
+        }
+        case 'blockEquation': {
+          out.push(
+            el(
+              'w:p',
+              takeCommentParaId()
+                ? { 'w14:paraId': firstCommentParaId }
+                : undefined,
+              [
+                listPlacement
+                  ? el('w:pPr', undefined, [
+                      el('w:numPr', undefined, [
+                        el('w:ilvl', { 'w:val': listPlacement.level }),
+                        el('w:numId', { 'w:val': listPlacement.numberingId }),
+                      ]),
+                    ])
+                  : null,
+                ...(block.reviewBlockStart ?? []).map((name) =>
+                  el('w:bookmarkStart', {
+                    'w:id': getReviewBookmarkId(name),
+                    'w:name': name,
+                  })
+                ),
+                raw(block.omml),
+                ...(block.reviewBlockEnd ?? []).map((name) =>
+                  el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+                ),
+              ]
+            )
+          );
+          break;
+        }
+        case 'blockImage': {
+          const drawing = buildDrawingXml(
+            block.image,
+            effectiveScope.relTarget,
+            effectiveScope.maximumWidth,
+            block.widthPx,
+            block.heightPx,
+            block.alt
+          );
+          const hasCaption = Boolean(block.caption && block.caption.length > 0);
+
+          out.push(
+            el(
+              'w:p',
+              takeCommentParaId()
+                ? { 'w14:paraId': firstCommentParaId }
+                : undefined,
+              [
+                listPlacement
+                  ? el('w:pPr', undefined, [
+                      el('w:numPr', undefined, [
+                        el('w:ilvl', { 'w:val': listPlacement.level }),
+                        el('w:numId', { 'w:val': listPlacement.numberingId }),
+                      ]),
+                    ])
+                  : null,
+                ...(block.reviewBlockStart ?? []).map((name) =>
+                  el('w:bookmarkStart', {
+                    'w:id': getReviewBookmarkId(name),
+                    'w:name': name,
+                  })
+                ),
+                el('w:r', undefined, [drawing]),
+                ...(!hasCaption ? (block.reviewBlockEnd ?? []) : []).map(
+                  (name) =>
+                    el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+                ),
+              ]
+            )
+          );
+          if (hasCaption && block.caption) {
+            out.push(
+              buildParagraphXml(
+                {
+                  children: block.caption,
+                  ...(listPlacement
+                    ? { indentPx: (listPlacement.level + 1) * 24 }
+                    : {}),
+                  kind: 'paragraph',
+                  ...(block.reviewBlockEnd
+                    ? { reviewBlockEnd: block.reviewBlockEnd }
+                    : {}),
+                },
+                effectiveScope
+              )
+            );
+          }
+          break;
+        }
+        case 'blockquote': {
+          const quoteScope: ScopeContext = {
+            ...effectiveScope,
+            inQuote: true,
+            paragraphStyle: 'Quote',
+          };
+          const flattenQuoteBlocks = (
+            items: readonly CompiledBlock[]
+          ): CompiledBlock[] =>
+            items.flatMap((item) =>
+              item.kind === 'blockquote'
+                ? flattenQuoteBlocks(item.children)
+                : [item]
+            );
+          const quoteBlocks = flattenQuoteBlocks(block.children);
+
+          if (quoteBlocks.length === 0) {
+            out.push(
+              buildParagraphXml(
+                {
+                  children: [],
+                  kind: 'paragraph',
+                  reviewBlockEnd: block.reviewBlockEnd,
+                  reviewBlockStart: block.reviewBlockStart,
+                  style: 'Quote',
+                },
+                quoteScope,
+                listPlacement,
+                undefined,
+                undefined,
+                takeCommentParaId()
+              )
+            );
+            break;
+          }
+          // Attach list placement and review bookmarks to first/last children.
+          const firstChild = quoteBlocks[0];
+          const isFirstPlainPara =
+            firstChild.kind === 'paragraph' &&
+            !firstChild.listItem &&
+            !firstChild.style;
+          const firstTakesListMarker =
+            isFirstPlainPara ||
+            (firstChild.kind === 'horizontalRule' && !firstChild.listItem);
+
+          if (listPlacement && !firstTakesListMarker) {
+            // Flush list marker on an empty numbered paragraph before non-paragraph.
+            out.push(
+              el('w:p', undefined, [
+                el('w:pPr', undefined, [
+                  el('w:numPr', undefined, [
+                    el('w:ilvl', { 'w:val': listPlacement.level }),
+                    el('w:numId', { 'w:val': listPlacement.numberingId }),
+                  ]),
+                ]),
+                ...(block.reviewBlockStart ?? []).map((name) =>
+                  el('w:bookmarkStart', {
+                    'w:id': getReviewBookmarkId(name),
+                    'w:name': name,
+                  })
+                ),
+              ])
+            );
+          }
+          quoteBlocks.forEach((child, index) => {
+            const isFirst = index === 0;
+            const isLast = index === quoteBlocks.length - 1;
+            const isQuotePara =
+              child.kind === 'paragraph' &&
+              !child.listItem &&
+              (!child.style ||
+                child.style === 'Normal' ||
+                child.style === 'Quote');
+
+            if (isQuotePara) {
+              out.push(
+                buildParagraphXml(
+                  {
+                    ...child,
+                    style: 'Quote',
+                    ...(listPlacement &&
+                    !isFirst &&
+                    child.indentPx === undefined
+                      ? { indentPx: (listPlacement.level + 1) * 24 }
+                      : {}),
+                  },
+                  quoteScope,
+                  isFirst && isFirstPlainPara ? listPlacement : undefined,
+                  isFirst && (!listPlacement || isFirstPlainPara)
+                    ? block.reviewBlockStart
+                    : undefined,
+                  isLast ? block.reviewBlockEnd : undefined,
+                  isFirst ? takeCommentParaId() : undefined
+                )
+              );
+            } else if (
+              isFirst &&
+              listPlacement &&
+              child.kind === 'horizontalRule' &&
+              !child.listItem
+            ) {
+              const hrColor =
+                parseCssColorToHex(styles?.hr?.borderColor) ?? 'auto';
+              const hrBefore =
+                styles?.hr?.marginTopPt !== undefined &&
+                styles.hr.marginTopPt >= 0
+                  ? pointToTwip(styles.hr.marginTopPt)
+                  : undefined;
+              const hrAfter =
+                styles?.hr?.marginBottomPt !== undefined &&
+                styles.hr.marginBottomPt >= 0
+                  ? pointToTwip(styles.hr.marginBottomPt)
+                  : undefined;
+
+              out.push(
+                el(
+                  'w:p',
+                  takeCommentParaId()
+                    ? { 'w14:paraId': firstCommentParaId }
+                    : undefined,
+                  [
+                    el('w:pPr', undefined, [
+                      el('w:numPr', undefined, [
+                        el('w:ilvl', { 'w:val': listPlacement.level }),
+                        el('w:numId', { 'w:val': listPlacement.numberingId }),
+                      ]),
+                      el('w:pBdr', undefined, [
+                        el('w:bottom', {
+                          'w:color': hrColor,
+                          'w:space': '1',
+                          'w:sz': '6',
+                          'w:val': 'single',
+                        }),
+                      ]),
+                      hrBefore !== undefined || hrAfter !== undefined
+                        ? el('w:spacing', {
+                            ...(hrBefore !== undefined
+                              ? { 'w:before': hrBefore }
+                              : {}),
+                            ...(hrAfter !== undefined
+                              ? { 'w:after': hrAfter }
+                              : {}),
+                          })
+                        : null,
+                    ]),
+                    ...(block.reviewBlockStart ?? []).map((name) =>
+                      el('w:bookmarkStart', {
+                        'w:id': getReviewBookmarkId(name),
+                        'w:name': name,
+                      })
+                    ),
+                    ...(isLast ? (block.reviewBlockEnd ?? []) : []).map(
+                      (name) =>
+                        el('w:bookmarkEnd', {
+                          'w:id': getReviewBookmarkId(name),
+                        })
+                    ),
+                  ]
+                )
+              );
+            } else {
+              // Non-paragraph or listed child leaves Quote style (matches quoteDiagnostics).
+              const childWithBookmarks: CompiledBlock = {
+                ...child,
+                ...(isFirst &&
+                block.reviewBlockStart &&
+                (!listPlacement || firstTakesListMarker)
+                  ? {
+                      reviewBlockStart: [
+                        ...block.reviewBlockStart,
+                        ...(child.reviewBlockStart ?? []),
+                      ],
+                    }
+                  : {}),
+                ...(isLast && block.reviewBlockEnd
+                  ? {
+                      reviewBlockEnd: [
+                        ...(child.reviewBlockEnd ?? []),
+                        ...block.reviewBlockEnd,
+                      ],
+                    }
+                  : {}),
+              };
+
+              out.push(
+                ...buildBlocksXml(
+                  [childWithBookmarks],
+                  {
+                    ...effectiveScope,
+                    continuationIndentTwips: listPlacement
+                      ? listTextIndent(listPlacement.level)
+                      : effectiveScope.continuationIndentTwips,
+                    inQuote: false,
+                    paragraphStyle: undefined,
+                  },
+                  isFirst ? takeCommentParaId() : undefined
+                )
+              );
+            }
+          });
+          break;
+        }
+        case 'table': {
+          const hasTableCells = block.rows.some((r) => r.cells.length > 0);
+          const inlineStarts =
+            !listPlacement && hasTableCells
+              ? block.reviewBlockStart
+              : undefined;
+          const inlineEnds = hasTableCells ? block.reviewBlockEnd : undefined;
+
+          if (listPlacement) {
+            out.push(
+              el('w:p', undefined, [
+                el('w:pPr', undefined, [
+                  el('w:numPr', undefined, [
+                    el('w:ilvl', { 'w:val': listPlacement.level }),
+                    el('w:numId', { 'w:val': listPlacement.numberingId }),
+                  ]),
+                ]),
+                ...(block.reviewBlockStart ?? []).map((name) =>
+                  el('w:bookmarkStart', {
+                    'w:id': getReviewBookmarkId(name),
+                    'w:name': name,
+                  })
+                ),
+              ])
+            );
+          } else if (!hasTableCells && block.reviewBlockStart?.length) {
+            for (const name of block.reviewBlockStart) {
+              out.push(
+                el('w:bookmarkStart', {
+                  'w:id': getReviewBookmarkId(name),
+                  'w:name': name,
+                })
+              );
+            }
+          }
+          out.push(
+            buildTableXml(block, effectiveScope, inlineStarts, inlineEnds)
+          );
+          if (!hasTableCells && block.reviewBlockEnd?.length) {
+            for (const name of block.reviewBlockEnd) {
+              out.push(
+                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+              );
+            }
+          }
+          // Separating empty paragraph after every table prevents Word from merging adjacent tables.
+          const sepIndent = listPlacement
+            ? listTextIndent(listPlacement.level)
+            : effectiveScope.continuationIndentTwips;
+
+          out.push(
+            el(
+              'w:p',
+              takeCommentParaId()
+                ? { 'w14:paraId': firstCommentParaId }
+                : undefined,
+              sepIndent !== undefined
+                ? [
+                    el('w:pPr', undefined, [
+                      el('w:ind', { 'w:left': sepIndent }),
+                    ]),
+                  ]
+                : undefined
+            )
+          );
+          break;
+        }
+      }
+    }
+
+    return out;
+  };
+
+  const bodyBlocksXml = buildBlocksXml(compiled.blocks, {
+    inQuote: false,
+    maximumWidth: availableDocumentSpace,
+    relTarget: 'document',
+  });
+  const bodyContent = bodyBlocksXml.length > 0 ? bodyBlocksXml : [el('w:p')];
+
+  const sectPr = el('w:sectPr', undefined, [
+    footerRelId
+      ? el('w:footerReference', { 'r:id': footerRelId, 'w:type': 'default' })
+      : null,
+    el('w:pgSz', {
+      'w:h': pageHeight,
+      'w:orient': orientation,
+      'w:w': pageWidth,
+    }),
+    el('w:pgMar', {
+      'w:bottom': margins.bottom,
+      'w:footer': margins.footer,
+      'w:gutter': margins.gutter,
+      'w:header': margins.header,
+      'w:left': margins.left,
+      'w:right': margins.right,
+      'w:top': margins.top,
+    }),
+  ]);
+
+  const documentXml = xmlDocument(
+    el(
+      'w:document',
+      {
+        'xmlns:a': NS.a,
+        'xmlns:cdr': NS.cdr,
+        'xmlns:m': NS.m,
+        'xmlns:o': NS.o,
+        'xmlns:pic': NS.pic,
+        'xmlns:r': NS.r,
+        'xmlns:v': NS.v,
+        'xmlns:ve': NS.ve,
+        'xmlns:vt': NS.vt,
+        'xmlns:w': NS.w,
+        'xmlns:w10': NS.w10,
+        'xmlns:wne': NS.wne,
+        'xmlns:wp': NS.wp,
+      },
+      [el('w:body', undefined, [...bodyContent, sectPr])]
+    )
+  );
+
+  const extraOverrides: Array<
+    Readonly<{ contentType: string; partName: string }>
+  > = [];
+  let commentsXml: string | undefined;
+  let commentsExtendedXml: string | undefined;
+  let commentsIdsXml: string | undefined;
+
+  if (compiled.comments.length > 0) {
+    const commentNodes = compiled.comments.map((item: CompiledComment) => {
+      const blocks = buildBlocksXml(
+        item.blocks,
+        {
+          inQuote: false,
+          maximumWidth: availableDocumentSpace,
+          relTarget: 'comments',
+        },
+        item.paragraphId
+      );
+
+      return el(
+        'w:comment',
+        {
+          ...(item.comment.author
+            ? {
+                'w:author': item.comment.author.name,
+                ...(item.comment.author.initials
+                  ? { 'w:initials': item.comment.author.initials }
+                  : {}),
+              }
+            : {}),
+          ...(item.comment.createdAt
+            ? { 'w:date': item.comment.createdAt }
+            : {}),
+          'w:id': item.id,
+        },
+        blocks.length > 0
+          ? blocks
+          : [el('w:p', { 'w14:paraId': item.paragraphId })]
+      );
+    });
+
+    commentsXml = xmlDocument(
+      el(
+        'w:comments',
+        {
+          'xmlns:a': NS.a,
+          'xmlns:m': NS.m,
+          'xmlns:pic': NS.pic,
+          'xmlns:r': NS.r,
+          'xmlns:w': NS.w,
+          'xmlns:w14': NS.w14,
+          'xmlns:wp': NS.wp,
+        },
+        commentNodes
+      )
+    );
+    documentRels.push({
+      id: 'rIdComments',
+      target: 'comments.xml',
+      type: `${NS.r}/comments`,
+    });
+    extraOverrides.push({
+      contentType:
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml',
+      partName: '/word/comments.xml',
+    });
+
+    const withExtensions = compiled.comments.some(
+      ({ comment }) => comment.parentId !== null || comment.resolved !== null
+    );
+
+    if (withExtensions) {
+      const paraByCommentId = new Map(
+        compiled.comments.map((item) => [item.comment.id, item.paragraphId])
+      );
+
+      commentsExtendedXml = xmlDocument(
+        el(
+          'w15:commentsEx',
+          { 'xmlns:w15': NS.w15 },
+          compiled.comments.map(({ comment, paragraphId }) => {
+            const parent = comment.parentId
+              ? paraByCommentId.get(comment.parentId)
+              : undefined;
+
+            return el('w15:commentEx', {
+              ...(comment.resolved !== null
+                ? { 'w15:done': comment.resolved ? '1' : '0' }
+                : {}),
+              'w15:paraId': paragraphId,
+              ...(parent ? { 'w15:paraIdParent': parent } : {}),
+            });
+          })
+        )
+      );
+      documentRels.push({
+        id: 'rIdCommentsExtended',
+        target: 'commentsExtended.xml',
+        type: 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
+      });
+      extraOverrides.push({
+        contentType: 'application/vnd.ms-word.commentsExtended+xml',
+        partName: '/word/commentsExtended.xml',
+      });
+    }
+
+    const withDurableIds = compiled.comments.some(
+      ({ comment }) => comment.durableId !== null
+    );
+
+    if (withDurableIds) {
+      commentsIdsXml = xmlDocument(
+        el(
+          'w16cid:commentsIds',
+          { 'xmlns:w16cid': NS.w16cid },
+          compiled.comments.flatMap(({ comment, paragraphId }) =>
+            comment.durableId
+              ? [
+                  el('w16cid:commentId', {
+                    'w16cid:durableId': comment.durableId,
+                    'w16cid:paraId': paragraphId,
+                  }),
+                ]
+              : []
+          )
+        )
+      );
+      documentRels.push({
+        id: 'rIdCommentsIds',
+        target: 'commentsIds.xml',
+        type: 'http://schemas.microsoft.com/office/2016/relationships/commentsIds',
+      });
+      extraOverrides.push({
+        contentType: 'application/vnd.ms-word.commentsIds+xml',
+        partName: '/word/commentsIds.xml',
+      });
+    }
+  }
+
+  const stylesXml = wordStyles.buildStylesXml({
+    bodyFont,
+    bodyFontSizeHalfPt,
+    bodyLineHeight: styles?.body?.lineHeight,
+    lang: DEFAULT_LANG,
+  });
+  const numberingXml = numbering.toXml();
+  const settingsXml = buildSettingsXml();
+  const webSettingsXml = buildWebSettingsXml();
+  const fontTableXml = buildFontTableXml(customFonts);
+  const themeXml = buildThemeXml(bodyFont);
+  const now = new Date();
+  const coreXml = buildCoreXml(options.title ?? '', now);
+  const footerXml = options.pageNumber ? buildFooterPageNumberXml() : undefined;
+
+  if (footerXml) {
+    extraOverrides.push({
+      contentType:
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml',
+      partName: `/word/${FOOTER_FILE_NAME}.xml`,
+    });
+  }
+
+  let reviewItemXml: string | undefined;
+  let reviewItemPropsXml: string | undefined;
+  let reviewItemRelsXml: string | undefined;
+
+  if (
+    compiled.reviewBindings.length > 0 ||
+    compiled.reviewRecords !== undefined
+  ) {
+    documentRels.push({
+      id: 'rIdReview',
+      target: '../customXml/item1.xml',
+      type: `${NS.r}/customXml`,
+    });
+    extraOverrides.push({
+      contentType:
+        'application/vnd.openxmlformats-officedocument.customXmlProperties+xml',
+      partName: '/customXml/itemProps1.xml',
+    });
+
+    const documentRelsXmlForFp = buildRelationshipsXml(documentRels);
+    const xmlDoc = parseXmlTree(documentXml);
+    const xmlStyles = parseXmlTree(stylesXml);
+    const xmlNumbering = parseXmlTree(numberingXml);
+    const xmlRels = parseXmlTree(documentRelsXmlForFp);
+    const fingerprints = reviewBindingFingerprints(
+      reviewBindingBookmarks(
+        xmlDoc,
+        new Set(compiled.reviewBindings.map(({ name }) => name))
+      ),
+      reviewPackageKeys(
+        xmlDoc,
+        {
+          numbering: xmlNumbering,
+          relationships: xmlRels,
+          styles: xmlStyles,
+        },
+        (path) => mediaFiles.get(path)
+      )
+    );
+    const reviewPart: ReviewPart = {
+      bindings: compiled.reviewBindings.map(({ name, nodes }) => ({
+        fingerprint: fingerprints.get(name) ?? '',
+        name,
+        nodes,
+      })),
+      ...(compiled.reviewRecords === undefined
+        ? {}
+        : { records: compiled.reviewRecords }),
+      version: 1,
+    };
+
+    reviewItemXml = xmlDocument(
+      el('review', { xmlns: REVIEW_PART_NAMESPACE }, JSON.stringify(reviewPart))
+    );
+    reviewItemPropsXml = xmlDocument(
+      el(
+        'ds:datastoreItem',
+        { 'ds:itemID': REVIEW_ITEM_ID, 'xmlns:ds': NS.customXml },
+        [
+          el('ds:schemaRefs', undefined, [
+            el('ds:schemaRef', { 'ds:uri': REVIEW_PART_NAMESPACE }),
+          ]),
+        ]
+      )
+    );
+    reviewItemRelsXml = buildRelationshipsXml([
+      {
+        id: 'rId1',
+        target: 'itemProps1.xml',
+        type: `${NS.r}/customXmlProps`,
+      },
+    ]);
+  }
+
+  const documentRelsXml = buildRelationshipsXml(documentRels);
+  const rootRelsXml = buildRelationshipsXml([
+    {
+      id: 'rId1',
+      target: 'word/document.xml',
+      type: NS.officeDocumentRelation,
+    },
+    {
+      id: 'rId2',
+      target: 'docProps/core.xml',
+      type: NS.corePropertiesRelation,
+    },
+  ]);
+
+  const contentTypesXml = xmlDocument(
+    el('Types', { xmlns: NS.contentTypes }, [
+      el('Default', {
+        ContentType: 'application/vnd.openxmlformats-package.relationships+xml',
+        Extension: 'rels',
+      }),
+      el('Default', { ContentType: 'image/bmp', Extension: 'bmp' }),
+      el('Default', { ContentType: 'image/gif', Extension: 'gif' }),
+      el('Default', { ContentType: 'image/jpeg', Extension: 'jpeg' }),
+      el('Default', { ContentType: 'image/png', Extension: 'png' }),
+      el('Default', { ContentType: 'application/xml', Extension: 'xml' }),
+      el('Override', {
+        ContentType: 'application/vnd.openxmlformats-package.relationships+xml',
+        PartName: '/_rels/.rels',
+      }),
+      el('Override', {
+        ContentType: 'application/vnd.openxmlformats-package.relationships+xml',
+        PartName: '/word/_rels/document.xml.rels',
+      }),
+      el('Override', {
+        ContentType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
+        PartName: '/word/document.xml',
+      }),
+      el('Override', {
+        ContentType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml',
+        PartName: '/word/styles.xml',
+      }),
+      el('Override', {
+        ContentType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml',
+        PartName: '/word/numbering.xml',
+      }),
+      el('Override', {
+        ContentType: 'application/vnd.openxmlformats-officedocument.theme+xml',
+        PartName: '/word/theme/theme1.xml',
+      }),
+      el('Override', {
+        ContentType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml',
+        PartName: '/word/fontTable.xml',
+      }),
+      el('Override', {
+        ContentType:
+          'application/vnd.openxmlformats-package.core-properties+xml',
+        PartName: '/docProps/core.xml',
+      }),
+      el('Override', {
+        ContentType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml',
+        PartName: '/word/settings.xml',
+      }),
+      el('Override', {
+        ContentType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml',
+        PartName: '/word/webSettings.xml',
+      }),
+      ...extraOverrides.map(({ contentType, partName }) =>
+        el('Override', { PartName: partName, ContentType: contentType })
+      ),
+    ])
+  );
+
+  const zip = new JSZip();
+
+  zip.file('[Content_Types].xml', contentTypesXml);
+  zip.file('_rels/.rels', rootRelsXml);
+  zip.file('docProps/core.xml', coreXml);
+  zip.file('word/document.xml', documentXml);
+  zip.file('word/_rels/document.xml.rels', documentRelsXml);
+  zip.file('word/styles.xml', stylesXml);
+  zip.file('word/numbering.xml', numberingXml);
+  zip.file('word/settings.xml', settingsXml);
+  zip.file('word/webSettings.xml', webSettingsXml);
+  zip.file('word/fontTable.xml', fontTableXml);
+  zip.file('word/theme/theme1.xml', themeXml);
+
+  if (footerXml) {
+    zip.file(`word/${FOOTER_FILE_NAME}.xml`, footerXml);
+  }
+  if (commentsXml) {
+    zip.file('word/comments.xml', commentsXml);
+    if (commentRels.length > 0) {
+      zip.file(
+        'word/_rels/comments.xml.rels',
+        buildRelationshipsXml(commentRels)
+      );
+    }
+  }
+  if (commentsExtendedXml) {
+    zip.file('word/commentsExtended.xml', commentsExtendedXml);
+  }
+  if (commentsIdsXml) {
+    zip.file('word/commentsIds.xml', commentsIdsXml);
+  }
+  if (reviewItemXml && reviewItemPropsXml && reviewItemRelsXml) {
+    zip.file('customXml/item1.xml', reviewItemXml);
+    zip.file('customXml/itemProps1.xml', reviewItemPropsXml);
+    zip.file('customXml/_rels/item1.xml.rels', reviewItemRelsXml);
+  }
+  for (const [path, bytes] of mediaFiles) {
+    zip.file(path, bytes);
+  }
+
+  throwIfDocxAborted(signal);
+  const blob = await zip.generateAsync({
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+    mimeType: DOCX_MIME,
+    type: 'blob',
+  });
+
+  throwIfDocxAborted(signal);
+
+  return blob;
+};

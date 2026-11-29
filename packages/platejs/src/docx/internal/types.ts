@@ -117,16 +117,6 @@ export type DocxDiagnostic =
       severity: 'warning';
     }>
   | DocxPolicyDiagnostic<{
-      code: 'missing-static-presentation';
-      impact: 'lossy';
-      message: string;
-      /**
-       * Name of the plugin whose element, mark or slot drawing the
-       * presentation lacked.
-       */
-      plugin: string;
-    }>
-  | DocxPolicyDiagnostic<{
       code: 'lossy-content';
       feature?: string;
       impact: 'lossy';

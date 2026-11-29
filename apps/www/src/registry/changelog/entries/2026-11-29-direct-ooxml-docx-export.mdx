@@ -1,0 +1,15 @@
+---
+id: 2026-11-29-direct-ooxml-docx-export
+date: 2026-11-29
+status: draft
+kind: behavior
+summary: 'Use typed styles in Word export and remove dead DOCX static components'
+change: { 'type': 'source', 'date': '2026-11-29', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-29-docx-export-typed-styles-word-remove-0d4b5a36","kind":"behavior","migrationNotes":["Replace string `DOCX_EXPORT_STYLES` and `stylesheet` / `component` / `presentation` options in `exportDocx` calls with the typed `DOCX_EXPORT_STYLES` object passed as `styles`."]} -->
+
+- **`docx-export`**, **`export-toolbar-button`**: Export Word documents with the typed `DOCX_EXPORT_STYLES` preset via `styles` instead of passing a CSS string, static editor component, and static presentation kit.
+- **`callout-static`**, **`heading-static`**: Remove unused `CalloutElementDocx` and `HeadingElementDocx` components.

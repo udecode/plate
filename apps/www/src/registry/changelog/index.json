@@ -45,6 +45,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-29-direct-ooxml-docx-export",
+      "href": "/registry/changelog/2026-11-29-direct-ooxml-docx-export.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Use typed styles in Word export and remove dead DOCX static components",
+      "change": {
+        "type": "source",
+        "date": "2026-11-29",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "docx-export",
+        "export-toolbar-button",
+        "callout-static",
+        "heading-static"
+      ],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-fix-autoformat-arrows-and-basic-marks",
       "href": "/registry/changelog/2026-11-29-fix-autoformat-arrows-and-basic-marks.json",
       "status": "draft",

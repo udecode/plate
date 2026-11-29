@@ -15,25 +15,12 @@ import * as React from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useLocale } from '@/hooks/useLocale';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
 import { DateKit } from '@/registry/components/editor/date';
-import { BaseDateKit } from '@/registry/components/editor/date-static';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { FieldKit } from '@/registry/components/editor/field';
-import { BaseFieldKit } from '@/registry/components/editor/field-static';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { MentionKit } from '@/registry/components/editor/mention';
-import { BaseMentionKit } from '@/registry/components/editor/mention-static';
-
-const presentation = [
-  ...BaseBasicBlocksKit,
-  ...BaseBasicMarksKit,
-  ...BaseDateKit,
-  ...BaseFieldKit,
-  ...BaseMentionKit,
-];
 
 const field = (
   fieldId: string,
@@ -198,7 +185,6 @@ function FieldOutputs() {
       .then(({ exportDocx }) =>
         exportDocx(editor, {
           lossPolicy: 'allow',
-          presentation,
           projection: 'proposed',
         })
       )

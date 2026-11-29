@@ -1,10 +1,12 @@
-import type React from 'react';
+import React from 'react';
 
 import type { AuthoredProjectionDiagnostic } from '../authored';
-import type { EditorDocumentValue } from '../facade';
+import { type EditorDocumentValue, projectEditorView } from '../facade';
 import type { BasePluginInput, Editor } from '../lib';
-import type { EditorStaticProps } from './components/PlateStatic';
-import { renderStaticHtmlWithOverrides } from './internal/renderStaticHtmlWithOverrides';
+import { projectPlateFormatDocument } from '../lib/editor/withPlite';
+import { EditorStatic, type EditorStaticProps } from './components/PlateStatic';
+import { loadStaticRenderer } from './internal/loadStaticRenderer';
+import { bindStaticPresentation } from './internal/staticPresentation';
 
 export type StaticHtmlDiagnostic =
   | AuthoredProjectionDiagnostic
@@ -79,6 +81,51 @@ export const renderStaticHtml = async <
   T extends EditorStaticProps = EditorStaticProps,
 >(
   editor: Editor,
-  options: RenderStaticHtmlOptions<T> = {}
-): Promise<StaticHtmlResult> =>
-  renderStaticHtmlWithOverrides(editor, options as RenderStaticHtmlOptions);
+  {
+    component: Component = EditorStatic as React.ComponentType<T>,
+    document = editor.read.value(),
+    presentation,
+    projection,
+    props = {},
+  }: RenderStaticHtmlOptions<T> = {}
+): Promise<StaticHtmlResult> => {
+  const appearance = { ...props } as Record<string, unknown>;
+
+  for (const key of ['document', 'editor'] as const) {
+    if (appearance[key] !== undefined) {
+      throw new TypeError(
+        `Static HTML props cannot include "${key}". Pass the editor to render as the first argument and another document as the document option.`
+      );
+    }
+  }
+  const projected = projectPlateFormatDocument(editor, document, projection);
+  const renderEditor = projectEditorView(editor, {
+    document: projected.document,
+  }) as unknown as Editor;
+
+  const missing = bindStaticPresentation(renderEditor, {
+    plugins: presentation,
+  });
+  const { renderToStaticMarkup } = await loadStaticRenderer();
+  const html = renderToStaticMarkup(
+    React.createElement(Component as React.ComponentType<EditorStaticProps>, {
+      ...appearance,
+      editor: renderEditor,
+    })
+  );
+
+  return Object.freeze({
+    data: html,
+    diagnostics: Object.freeze([
+      ...projected.diagnostics,
+      ...Array.from(missing.keys(), (plugin) =>
+        Object.freeze({
+          code: 'missing-static-presentation' as const,
+          message: `Plugin "${plugin}" has no drawing in the presentation, so its content was drawn without it.`,
+          plugin,
+          severity: 'warning' as const,
+        })
+      ),
+    ]),
+  });
+};

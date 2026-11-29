@@ -28,16 +28,3 @@ export function HeadingElementStatic(
     </EditorElement>
   );
 }
-
-export function HeadingElementDocx(
-  props: EditorElementProps<typeof BaseHeadingPlugin>
-) {
-  const key = props.editor.key(props.path);
-
-  return (
-    <HeadingElementStatic {...props}>
-      {key && <span id={key} />}
-      {props.children}
-    </HeadingElementStatic>
-  );
-}

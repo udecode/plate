@@ -852,6 +852,7 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/docx-export.tsx',

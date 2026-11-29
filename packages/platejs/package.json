@@ -590,18 +590,14 @@
     "@types/node": "24.12.0",
     "@types/react": "19.2.7",
     "@types/use-sync-external-store": "1.5.0",
-    "color-name": "^2.0.0",
     "commonmark-spec": "0.31.2",
     "diff-match-patch-ts": "^0.6.0",
     "fast-check": "^3.23.2",
-    "html-to-vdom": "^0.7.0",
     "jszip": "^3.10.1",
-    "juice": "^11.0.1",
     "katex": "0.16.22",
     "linkedom": "0.18.13",
     "lowlight": "^3.3.0",
     "mammoth": "^1.13.0",
-    "mime-types": "^2.1.35",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "remark-cjk-friendly": "2.3.4",
@@ -615,8 +611,6 @@
     "tabbable": "^6.2.0",
     "unified": "^11.0.5",
     "use-sync-external-store": "1.6.0",
-    "virtual-dom": "^2.1.1",
-    "xmlbuilder2": "^3.1.1",
     "yjs": "13.6.30"
   },
   "peerDependencies": {
@@ -625,23 +619,17 @@
     "@codemirror/view": "^6.41.0",
     "@excalidraw/excalidraw": "0.18.0",
     "@tanstack/react-virtual": "^3.13.25",
-    "color-name": "^2.0.0",
     "diff-match-patch-ts": "^0.6.0",
-    "html-to-vdom": "^0.7.0",
     "jszip": "^3.10.1",
-    "juice": "^11.0.1",
     "katex": "0.16.22",
     "linkedom": "^0.18.13",
     "mammoth": "^1.13.0",
-    "mime-types": "^2.1.35",
     "react": ">=19.2.0",
     "react-dom": ">=19.2.0",
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",
     "tabbable": "^6.2.0",
-    "unified": "^11.0.5",
-    "virtual-dom": "^2.1.1",
-    "xmlbuilder2": "^3.1.1"
+    "unified": "^11.0.5"
   },
   "peerDependenciesMeta": {
     "@codemirror/language": {
@@ -659,19 +647,10 @@
     "@tanstack/react-virtual": {
       "optional": true
     },
-    "color-name": {
-      "optional": true
-    },
     "diff-match-patch-ts": {
       "optional": true
     },
-    "html-to-vdom": {
-      "optional": true
-    },
     "jszip": {
-      "optional": true
-    },
-    "juice": {
       "optional": true
     },
     "katex": {
@@ -681,9 +660,6 @@
       "optional": true
     },
     "mammoth": {
-      "optional": true
-    },
-    "mime-types": {
       "optional": true
     },
     "react": {
@@ -702,12 +678,6 @@
       "optional": true
     },
     "unified": {
-      "optional": true
-    },
-    "virtual-dom": {
-      "optional": true
-    },
-    "xmlbuilder2": {
       "optional": true
     }
   }

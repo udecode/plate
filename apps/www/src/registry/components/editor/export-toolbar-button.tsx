@@ -242,12 +242,10 @@ export function ExportToolbarButton() {
       const { exportDocx } = await import('platejs/docx/export');
       const result = await exportDocx(model, {
         comments: docxComments,
-        component: EditorStatic,
         lossPolicy: 'allow',
-        presentation: BaseEditorKit,
         projection: wordProjection,
         source: docxSource?.source,
-        stylesheet: DOCX_EXPORT_STYLES,
+        styles: DOCX_EXPORT_STYLES,
       });
 
       if (!result.ok) {

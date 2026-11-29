@@ -1,101 +1,143 @@
-export const DOCX_EXPORT_STYLES = `
-body {
-  font-family: 'Calibri', 'Arial', sans-serif;
-  font-size: 11pt;
-  line-height: 1.5;
-  color: #000;
-  margin: 0;
-  padding: 20px;
-}
-h1 { font-size: 24pt; font-weight: bold; margin: 24pt 0 12pt 0; }
-h2 { font-size: 18pt; font-weight: bold; margin: 18pt 0 10pt 0; }
-h3 { font-size: 14pt; font-weight: bold; margin: 14pt 0 8pt 0; }
-h4 { font-size: 12pt; font-weight: bold; margin: 12pt 0 6pt 0; }
-h5 { font-size: 11pt; font-weight: bold; margin: 11pt 0 6pt 0; }
-h6 { font-size: 10pt; font-weight: bold; margin: 10pt 0 6pt 0; }
-p { margin: 0 0 8pt 0; }
-ul, ol { margin: 0 0 8pt 0; padding-left: 20pt; }
-li { margin: 0 0 4pt 0; }
-strong, b { font-weight: bold; }
-em, i { font-style: italic; }
-u { text-decoration: underline; }
-s, strike, del { text-decoration: line-through; }
-code {
-  font-family: 'Courier New', Consolas, monospace;
-  background-color: #f5f5f5;
-  padding: 2px 4px;
-  border-radius: 3px;
-}
-pre {
-  font-family: 'Courier New', Consolas, monospace;
-  background-color: #f5f5f5;
-  padding: 10px;
-  margin: 0 0 8pt 0;
-  white-space: pre-wrap;
-  border-radius: 4px;
-}
-.hljs-keyword, .hljs-doctag, .hljs-template-tag, .hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: #d13344; }
-.hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number, .hljs-operator,
-.hljs-selector-attr, .hljs-selector-class, .hljs-selector-id, .hljs-variable { color: #005cc5; }
-.hljs-built_in, .hljs-symbol { color: #bc4f01; }
-.hljs-bullet { color: #735c0f; }
-.hljs-comment, .hljs-code, .hljs-formula { color: #68717b; }
-.hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo { color: #1b8136; }
-.hljs-regexp, .hljs-string, .hljs-meta .hljs-string { color: #032f62; }
-.hljs-section { color: #005cc5; }
-.hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_ { color: #6f42c1; }
-.hljs-addition { color: #1b8136; background-color: #f0fff4; }
-.hljs-deletion { color: #b31d28; background-color: #ffeef0; }
-.hljs-emphasis { font-style: italic; }
-.hljs-section, .hljs-strong { font-weight: bold; }
-blockquote {
-  border-left: 3px solid #ccc;
-  margin: 0 0 8pt 0;
-  padding-left: 10pt;
-  color: #666;
-  font-style: italic;
-}
-table {
-  border-collapse: collapse;
-  width: 100%;
-  margin: 0 0 8pt 0;
-}
-th, td {
-  border: 1px solid #ccc;
-  padding: 6pt;
-  text-align: left;
-}
-th {
-  background-color: #f5f5f5;
-  font-weight: bold;
-}
-a {
-  color: #0066cc;
-  text-decoration: underline;
-}
-img {
-  max-width: 100%;
-  height: auto;
-}
-hr {
-  border: none;
-  border-top: 1px solid #ccc;
-  margin: 12pt 0;
-}
-sup { vertical-align: super; font-size: 8pt; }
-sub { vertical-align: sub; font-size: 8pt; }
-mark { background-color: #ffff00; }
-.editor-callout > table > tbody > tr > td { background-color: #f4f4f5; }
-.editor-callout > table > tbody > tr > td:first-child {
-  font-family: "Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols;
-  font-size: 18px;
-}
-.editor-codeBlock > [data-docx-preserve-whitespace] {
-  background-color: #f5f5f5;
-  font-family: 'Courier New', Consolas, monospace;
-  font-size: 10pt;
-}
-.editor-equation [data-empty],
-.editor-inlineEquation [data-empty] { color: #888; }
-.editor-toc [data-empty] { color: #666; font-size: 10pt; }
-`.trim();
+import type { DocxExportStyles } from 'platejs/docx/export';
+
+const MONOSPACE_FONT = "'Courier New', Consolas, monospace";
+const EMOJI_FONT =
+  '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols';
+
+export const DOCX_EXPORT_STYLES: DocxExportStyles = {
+  blockquote: {
+    borderColor: '#cccccc',
+    marginBottomPt: 8,
+    run: {
+      color: '#666666',
+    },
+  },
+  body: {
+    lineHeight: 1.5,
+    marginBottomPt: 8,
+    run: {
+      fontFamily: "'Calibri', 'Arial', sans-serif",
+      fontSizePt: 11,
+    },
+  },
+  callout: {
+    backgroundColor: '#f4f4f5',
+    iconFontFamily: EMOJI_FONT,
+    iconFontSizePt: 13.5,
+  },
+  code: {
+    backgroundColor: '#f5f5f5',
+    fontFamily: MONOSPACE_FONT,
+  },
+  codeBlock: {
+    backgroundColor: '#f5f5f5',
+    marginBottomPt: 8,
+    run: {
+      fontFamily: MONOSPACE_FONT,
+      fontSizePt: 10,
+    },
+    syntax: {
+      addition: { backgroundColor: '#f0fff4', color: '#1b8136' },
+      attr: { color: '#005cc5' },
+      attribute: { color: '#005cc5' },
+      built_in: { color: '#bc4f01' },
+      bullet: { color: '#735c0f' },
+      code: { color: '#68717b' },
+      comment: { color: '#68717b' },
+      deletion: { backgroundColor: '#ffeef0', color: '#b31d28' },
+      doctag: { color: '#d13344' },
+      emphasis: { italic: true },
+      formula: { color: '#68717b' },
+      keyword: { color: '#d13344' },
+      literal: { color: '#005cc5' },
+      meta: { color: '#005cc5' },
+      'meta.string': { color: '#032f62' },
+      name: { color: '#1b8136' },
+      number: { color: '#005cc5' },
+      operator: { color: '#005cc5' },
+      quote: { color: '#1b8136' },
+      regexp: { color: '#032f62' },
+      section: { bold: true, color: '#005cc5' },
+      'selector-attr': { color: '#005cc5' },
+      'selector-class': { color: '#005cc5' },
+      'selector-id': { color: '#005cc5' },
+      'selector-pseudo': { color: '#1b8136' },
+      'selector-tag': { color: '#1b8136' },
+      string: { color: '#032f62' },
+      strong: { bold: true },
+      symbol: { color: '#bc4f01' },
+      'template-tag': { color: '#d13344' },
+      'template-variable': { color: '#d13344' },
+      title: { color: '#6f42c1' },
+      'title.class_': { color: '#6f42c1' },
+      'title.class_.inherited__': { color: '#6f42c1' },
+      'title.function_': { color: '#6f42c1' },
+      type: { color: '#d13344' },
+      variable: { color: '#005cc5' },
+      'variable.language_': { color: '#d13344' },
+    },
+  },
+  headings: {
+    1: {
+      marginBottomPt: 12,
+      marginTopPt: 24,
+      run: { bold: true, fontSizePt: 24 },
+    },
+    2: {
+      marginBottomPt: 10,
+      marginTopPt: 18,
+      run: { bold: true, fontSizePt: 18 },
+    },
+    3: {
+      marginBottomPt: 8,
+      marginTopPt: 14,
+      run: { bold: true, fontSizePt: 14 },
+    },
+    4: {
+      marginBottomPt: 6,
+      marginTopPt: 12,
+      run: { bold: true, fontSizePt: 12 },
+    },
+    5: {
+      marginBottomPt: 6,
+      marginTopPt: 11,
+      run: { bold: true, fontSizePt: 11 },
+    },
+    6: {
+      marginBottomPt: 6,
+      marginTopPt: 10,
+      run: { bold: true, fontSizePt: 10 },
+    },
+  },
+  highlight: {
+    backgroundColor: '#ffff00',
+  },
+  hr: {
+    borderColor: '#cccccc',
+    marginBottomPt: 12,
+    marginTopPt: 12,
+  },
+  link: {
+    color: '#0066cc',
+    underline: true,
+  },
+  placeholder: {
+    color: '#888888',
+    equation: { color: '#888888' },
+    toc: { color: '#666666', fontSizePt: 10 },
+  },
+  script: {
+    fontSizePt: 8,
+  },
+  table: {
+    borderColor: '#cccccc',
+    cell: {
+      align: 'left',
+    },
+    cellPaddingPt: 6,
+    header: {
+      backgroundColor: '#f5f5f5',
+      bold: true,
+    },
+  },
+};

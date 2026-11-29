@@ -24,7 +24,7 @@ import {
   getPluginNodeClass,
 } from '../../../lib';
 import { EditorStatic } from '../../../static';
-import { loadStaticRenderer } from '../../../static/internal/renderStaticHtmlWithOverrides';
+import { loadStaticRenderer } from '../../../static/internal/loadStaticRenderer';
 import { getStaticRootView } from '../../../static/internal/staticDocumentView';
 import { bindStaticPresentation } from '../../../static/internal/staticPresentation';
 import { type BoardBox, spanOf } from './boardIndex.internal';

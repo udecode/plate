@@ -237,6 +237,9 @@ export const BaseBoardPlugin = definePlugin('board', {
   },
   formats: ({ defineFormats }) => [
     defineFormats({
+      docx: {
+        encode: () => null,
+      },
       html: {
         decode: ({ element, preserve }) => {
           const height = Number(

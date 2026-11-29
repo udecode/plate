@@ -22,9 +22,6 @@ export const isDocxExportContentLoss = (
   diagnostic: DocxDiagnostic
 ): boolean => {
   switch (diagnostic.code) {
-    case 'missing-static-presentation': {
-      return true;
-    }
     case 'resource-omitted':
     case 'schema-repair': {
       return diagnostic.impact === 'lossy';

@@ -343,18 +343,12 @@
       "dependencies": [
         "platejs",
         "sonner",
-        "color-name@^2.0.0",
         "diff-match-patch-ts@^0.6.0",
-        "html-to-vdom@^0.7.0",
         "jszip@^3.10.1",
-        "juice@^11.0.1",
         "katex@0.16.22",
-        "mime-types@^2.1.35",
         "remark-parse@^11.0.0",
         "remark-stringify@^11.0.0",
-        "unified@^11.0.5",
-        "virtual-dom@^2.1.1",
-        "xmlbuilder2@^3.1.1"
+        "unified@^11.0.5"
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor.json",
@@ -3806,6 +3800,12 @@
     },
     {
       "name": "docx-export",
+      "dependencies": [
+        "platejs",
+        "diff-match-patch-ts@^0.6.0",
+        "jszip@^3.10.1",
+        "katex@0.16.22"
+      ],
       "files": [
         {
           "path": "src/registry/components/editor/docx-export.tsx",

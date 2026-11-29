@@ -148,6 +148,8 @@ export type DocxTableCell = Readonly<{
   rowSpan?: number;
   /** Vertical alignment inside the cell. */
   verticalAlign?: 'bottom' | 'center' | 'top';
+  /** Explicit cell width as a percentage of table width (`0`-`100`). */
+  widthPct?: number;
   /** Explicit cell width in CSS pixels (`px`). */
   widthPx?: number;
 }>;

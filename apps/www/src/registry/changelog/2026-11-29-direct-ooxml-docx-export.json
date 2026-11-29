@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-29-direct-ooxml-docx-export",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-29-direct-ooxml-docx-export.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Use typed styles in Word export and remove dead DOCX static components",
+  "targets": [
+    {
+      "name": "docx-export",
+      "files": ["apps/www/src/registry/components/editor/docx-export.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "callout-static",
+      "files": ["apps/www/src/registry/components/editor/callout-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "heading-static",
+      "files": ["apps/www/src/registry/components/editor/heading-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-29-docx-export-typed-styles-word-remove-0d4b5a36",
+      "kind": "behavior",
+      "summary": "Export Word documents with the typed `DOCX_EXPORT_STYLES` preset via `styles` instead of passing a CSS string, static editor component, and static presentation kit.",
+      "details": [],
+      "migrationNotes": [
+        "Replace string `DOCX_EXPORT_STYLES` and `stylesheet` / `component` / `presentation` options in `exportDocx` calls with the typed `DOCX_EXPORT_STYLES` object passed as `styles`."
+      ],
+      "targets": ["docx-export", "export-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-direct-ooxml-docx-export",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-29-direct-ooxml-docx-export-2",
+      "kind": "remove",
+      "summary": "Remove unused `CalloutElementDocx` and `HeadingElementDocx` components.",
+      "details": [],
+      "migrationNotes": [
+        "Remove unused `CalloutElementDocx` and `HeadingElementDocx` components."
+      ],
+      "targets": ["callout-static", "heading-static"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-29",
+          "entry": "2026-11-29-direct-ooxml-docx-export",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
