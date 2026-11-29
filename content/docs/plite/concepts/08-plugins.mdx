@@ -26,7 +26,7 @@ this smaller runtime primitive.
 
 `definePlugin(...)` preserves the literal plugin name and lets
 `createEditor(...)` infer every installed capability. A complete schema is also
-an plugin, created with `defineEditorSchema(...)`.
+a plugin, created with `defineEditorSchema(...)`.
 
 ```ts
 import {
@@ -280,34 +280,53 @@ Lifecycle callbacks are synchronous and cannot publish editor writes. Cleanup
 receives `remove`, `replace`, or `rollback` as its reason; lifecycle failures
 report through the editor error sink.
 
-Use a named plugin slot when installed behavior must change after editor
-creation. The replacement is staged in the surrounding transaction and becomes
-visible with the same commit as document and state changes.
+Use a named plugin compartment when installed behavior must change after editor
+creation. Each compartment carries nominal handle identity, and its replacement
+is staged in the surrounding transaction so it publishes in the same commit as
+document and state changes.
 
 ```ts
-import { createEditor, definePlugin, definePluginSlot } from "plitejs";
+import { createEditor, definePlugin, definePluginCompartment } from "plitejs";
 
 const AlternativeNavigationPlugin = definePlugin("alternativeNavigation", {});
 
-const navigation = definePluginSlot("navigation");
+const navigation = definePluginCompartment("navigation");
 const editor = createEditor({
   plugins: [navigation.of(TableNavigationPlugin)] as const,
 });
+
+const tableNav = editor.plugin(TableNavigationPlugin);
+if (tableNav.installed) {
+  tableNav.update.insertRow();
+}
 
 editor.update((tx) => {
   tx.plugins.reconfigure(navigation, AlternativeNavigationPlugin);
 });
 ```
 
-When a replacement schema rejects the current document, or a removal leaves
-content to convert, pass a `migrate` callback. Compilation, migration, and
-validation finish before one document-plus-plugin commit; failure publishes
-nothing. See
+Replaceable compartment contents do not enter the editor's guaranteed static
+`api`, `read`, or `update` groups because a later swap can remove them. Access
+them through `editor.plugin(Plugin)` after checking `installed`, or check
+`tx.plugins.has(Plugin)` inside an update. Compartmented schema declarations
+still feed `initialValue` inference.
+
+Pass a `migrate` callback when a replacement schema rejects the current
+document or an effective equal-schema add, swap, or removal needs to convert
+document content in the same commit. When schema identity stays equal, rebound
+validators check the current document first, no-op publications and
+retained-dependency uninstalls skip `migrate`, equal-schema `migrate` throws in
+Suggesting mode, and equal-schema migration commits are tagged `history-skip`
+so prior undo entries map through the migration without pushing the migration
+onto undo. Compilation, migration, and validation finish before one
+document-plus-plugin commit; failure publishes nothing. See
 [Atomic Reconfiguration](19-schema#atomic-reconfiguration).
 
 `editor.install(...)` is the host-level dynamic form. It and the function it
-returns throw while an editor update or read is open, so a plugin change that
-must commit with other model writes goes through a named slot.
+returns throw while an editor update or read is open, and read-only or
+document-snapshot views refuse both `install` and its returned remover. Use a
+named compartment with `tx.plugins.reconfigure` for plugin changes that must
+commit with other model writes.
 
 ## Schema contributions
 
@@ -471,7 +490,7 @@ the behavior needs that runtime phase.
 | `stateFields`    | typed persisted or runtime state descriptors                  |
 | `effectTypes`    | typed commit-effect descriptors and codecs                    |
 | `api`            | host services exposed through the plugin namespace         |
-| `contributions`  | typed ordered values consumed through an plugin point      |
+| `contributions`  | typed ordered values consumed through a plugin point      |
 | `on.*`           | `commit`, `transactionChange`, `nodeChange`, and `textChange` |
 | `activate`       | synchronous resource ownership and cleanup registration       |
 | `validate`       | detached candidate validation                                 |

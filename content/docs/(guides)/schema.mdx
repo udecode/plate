@@ -109,7 +109,7 @@ Pass plugin descriptors to schema-aware construction and lookup APIs. An install
 
 Ordinary domain code reads the node's field directly. Generic code can inspect a compiled property discovered at runtime. Reading a default never writes that default into the document.
 
-Set `role: 'metadata'` on a property placement when the value is bookkeeping that must not make a node meaningfully nonempty or appear in content-only serialization. Property lifecycle policy decides whether a value survives a type change; defaults and target checks still apply.
+Set `role: 'metadata'` on a property placement when the value is bookkeeping that must not make a node meaningfully nonempty or appear in content-only serialization. Set `contentMarks: false` on a text-admitting element (default `true`) to reject `role: 'content'` formatting marks inside that element while keeping `role: 'metadata'` text properties valid; void and non-text-admitting elements reject `contentMarks` at compile time. Property lifecycle policy decides whether a value survives a type change; defaults and target checks still apply.
 
 ## Validate a document
 

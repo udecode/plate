@@ -503,10 +503,10 @@ instead. Call the returned function to unsubscribe.
 ## Installing and reconfiguring plugins
 
 Install Plate plugins when the editor is created. This preserves their
-inferred `read`, `update`, and `api` groups. `editor.install`, plugin slots and
-`tx.plugins.reconfigure` take only runtime plugins, never a Plate plugin. To
-switch a Plate plugin's behavior after creation, set its store with
-`editor.plugin(MyPlugin).store.set({ ... })`.
+inferred `read`, `update`, and `api` groups. `editor.install`, plugin
+compartments, and `tx.plugins.reconfigure` take only runtime plugins, never a
+Plate plugin. To switch a Plate plugin's behavior after creation, set its store
+with `editor.plugin(MyPlugin).store.set({ ... })`.
 
 ```javascript
 const editor = createEditor({ plugins: [myPlugin] as const });
@@ -527,24 +527,30 @@ removePlugin();
 ```
 
 Call `editor.install` and the function it returns outside `editor.update` and
-`editor.read`. Both throw while an update or a read is open. To swap a runtime
-plugin inside an update, use a named slot with `tx.plugins.reconfigure`, as
-shown below.
+`editor.read`. Both throw while an update or a read is open, and read-only or
+document-snapshot views refuse both calls. To swap a runtime plugin inside an
+update, use a named compartment with `tx.plugins.reconfigure`, as shown below.
 
-When the plugin introduces a schema that rejects the current document, pass
-`options.migrate`. It receives the immutable current document and candidate
-schema, and returns the complete document to publish with the configuration.
-Validation finishes before publication; failure publishes nothing. The
-returned function takes the same `migrate` option, which runs on removal even
-when the schema stays the same, so a plugin and the content it made leave in one
-commit.
+Pass `options.migrate` when a plugin introduces a schema that rejects the
+current document or an effective equal-schema add, swap, or removal needs to
+convert content in the same commit. It receives the immutable current document
+and candidate schema, and returns the complete document to publish with the
+configuration. When schema identity stays equal, rebound validators check the
+current document first, no-op publications and retained-dependency uninstalls
+skip `migrate`, Suggesting mode refuses equal-schema `migrate`, and non-empty
+equal-schema migration commits carry `history-skip` so prior undo entries map
+through the migration. Validation finishes before publication; failure
+publishes nothing.
 
 ```javascript
 removePlugin({ migrate: ({ document }) => withoutMyNodes(document) });
 ```
 
 Use creation-time installation when TypeScript should infer the plugin's
-groups. Dynamic installation does not rewrite the editor's static type.
+groups. Dynamic installation and replaceable compartments do not add
+replaceable capabilities to the editor's guaranteed static `api`, `read`, or
+`update` groups; read them through `editor.plugin(runtimePlugin)` after
+checking `installed`.
 
 Use a named compartment to reconfigure a runtime plugin. Reconfiguration is
 part of one atomic editor transaction rather than an immediate registry

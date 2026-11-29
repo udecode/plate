@@ -583,28 +583,34 @@ Call `editor.install` and the function it returns outside `editor.update` and
 inside an update, swap a named slot with `tx.plugins.reconfigure`, as shown
 below.
 
-When the plugin introduces a schema that rejects the current document, pass
-`options.migrate`. It receives the immutable current document and candidate
-schema, and returns the complete document to publish with the configuration.
-Validation finishes before publication; failure publishes nothing. The
-returned function takes the same `migrate` option, which runs on removal even
-when the schema stays the same, so a plugin and the content it made leave in one
-commit.
+Pass `options.migrate` when the plugin introduces a schema that rejects the
+current document or an effective equal-schema add, swap, or removal needs to
+convert content in the same commit. It receives the immutable current document
+and candidate schema, and returns the complete document to publish with the
+configuration. When schema identity stays equal, rebound validators check the
+current document first, no-op publications and retained-dependency uninstalls
+skip `migrate`, Suggesting mode refuses equal-schema `migrate`, and non-empty
+equal-schema migration commits carry `history-skip` so prior undo entries map
+through the migration. Validation finishes before publication; failure
+publishes nothing. Read-only and document-snapshot views refuse `install` and
+its returned remover.
 
 ```javascript
 removePlugin({ migrate: ({ document }) => withoutMyNodes(document) });
 ```
 
 Use creation-time installation when TypeScript should infer the plugin's
-groups. Dynamic installation does not rewrite the editor's static type.
+groups. Dynamic installation and replaceable compartments do not widen the
+editor's guaranteed static `api`, `read`, or `update` groups; read replaceable
+capabilities through `editor.plugin(plugin)` after checking `installed`.
 
-Use a named slot for runtime configuration. Reconfiguration is part of one
-atomic editor transaction rather than an immediate registry mutation.
+Use a named compartment for runtime configuration. Reconfiguration is part of
+one atomic editor transaction rather than an immediate registry mutation.
 
 ```javascript
-import { createEditor, definePluginSlot } from "plitejs";
+import { createEditor, definePluginCompartment } from "plitejs";
 
-const feature = definePluginSlot("feature");
+const feature = definePluginCompartment("feature");
 const editor = createEditor({
   plugins: [feature.of(readMode)] as const,
 });
@@ -614,8 +620,9 @@ editor.update((tx) => {
 });
 ```
 
-To remove a slot's plugin and convert its content in the same commit, empty
-the slot and pass `migrate`: `tx.plugins.reconfigure(feature, [], { migrate })`.
+To remove a compartment's plugin and convert its content in the same commit,
+empty the compartment and pass `migrate`:
+`tx.plugins.reconfigure(feature, [], { migrate })`.
 
 Plugins add typed `state` and `tx` namespaces. Direct-safe transaction
 methods are also available through the matching `editor.update` group.

@@ -434,7 +434,7 @@ document operation, and does not mutate the value.
 
 ## Atomic reconfiguration
 
-Put a replaceable schema in a named plugin slot. Reconfiguration compiles
+Put a replaceable schema in a named plugin compartment. Reconfiguration compiles
 and validates the candidate before publication. If the current document does
 not satisfy the candidate, provide `migrate` to return one complete document
 for the candidate schema.
@@ -443,7 +443,7 @@ for the candidate schema.
 import {
   createEditor,
   defineEditorSchema,
-  definePluginSlot,
+  definePluginCompartment,
   schema,
 } from "plitejs";
 
@@ -462,15 +462,15 @@ const articleSchema = (version: number, type: string) =>
     version,
   });
 
-const articleSlot = definePluginSlot("article-schema");
+const articleCompartment = definePluginCompartment("article-schema");
 const ArticleV1 = articleSchema(1, "paragraph");
 const ArticleV2 = articleSchema(2, "body");
 const editor = createEditor({
-  plugins: [articleSlot.of(ArticleV1)] as const,
+  plugins: [articleCompartment.of(ArticleV1)] as const,
   initialValue: [{ type: "paragraph", children: [{ text: "Draft" }] }],
 });
 
-editor.update.plugins.reconfigure(articleSlot, ArticleV2, {
+editor.update.plugins.reconfigure(articleCompartment, ArticleV2, {
   migrate({ document }) {
     return {
       ...document,
@@ -487,9 +487,12 @@ editor.update.plugins.reconfigure(articleSlot, ArticleV2, {
 The callback sees the immutable current document and the candidate schema as
 `next`. The returned document, schema, fields, APIs, and configuration
 revision publish in one commit. Compilation, migration, or validation failure
-publishes nothing. Equivalent schema configuration is a no-op. A change that
-leaves a plugin name uninstalled also runs a given `migrate`, so removing a
-plugin can convert the content it made in the same commit.
+publishes nothing. Equivalent configuration is a no-op, and retained-dependency
+uninstalls skip `migrate`. On effective equal-schema adds, swaps, and removals,
+rebound validators check the current document first, Suggesting mode refuses
+equal-schema `migrate`, and non-empty equal-schema migration commits carry
+`history-skip` so prior undo entries map through the migration instead of
+entering undo.
 
 The [Schema Reconfiguration example](/examples/plite/schema-reconfiguration)
 isolates this publication and migration lifecycle. The
