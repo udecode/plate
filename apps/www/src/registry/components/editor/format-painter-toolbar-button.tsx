@@ -2,7 +2,12 @@
 
 import { PaintbrushIcon } from 'lucide-react';
 import { FormatPainterPlugin } from 'platejs/format-painter/react';
-import { useEditor, useEditorReadOnly, useViewStore } from 'platejs/react';
+import {
+  useEditor,
+  useEditorReadOnly,
+  useOptionalEditor,
+  useViewStore,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -11,11 +16,16 @@ import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 export function FormatPainterToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
 ) {
-  const editor = useEditor();
+  const editor = useOptionalEditor();
 
-  if (!editor.plugin(FormatPainterPlugin).installed) {
+  if (!editor?.plugin(FormatPainterPlugin).installed) {
     return (
-      <ToolbarButton tooltip="Paint format" {...props} disabled>
+      <ToolbarButton
+        aria-label="Paint format"
+        tooltip="Paint format"
+        {...props}
+        disabled
+      >
         <PaintbrushIcon />
       </ToolbarButton>
     );
@@ -31,7 +41,15 @@ function MountedFormatPainterToolbarButton(
   const readOnly = useEditorReadOnly();
   const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
   const painter = editor.plugin(FormatPainterPlugin);
-  const buttonProps = { tooltip: 'Paint format', ...props };
+  // The accessible name stays "Paint format"; the tooltip teaches the modes.
+  const buttonProps = {
+    'aria-label': 'Paint format',
+    tooltip:
+      armed === 'off'
+        ? 'Paint format (double-click to keep painting)'
+        : 'Painting format (Esc to stop)',
+    ...props,
+  };
   // The button arms the painter; `paste` applies what `copy` picked up.
   const shortcutProps = useShortcutProps(
     buttonProps,

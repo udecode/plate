@@ -155,6 +155,7 @@ export type SinkKit = {
     className?: string;
   }>;
   CommentToolbarButton: React.ComponentType;
+  defaultBackgroundColors: readonly SinkColorOption[];
   defaultColors: readonly SinkColorOption[];
   docPlugins: readonly PluginReference[];
   Editor: React.ComponentType<{

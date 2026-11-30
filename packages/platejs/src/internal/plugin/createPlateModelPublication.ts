@@ -403,6 +403,7 @@ export const createPlateModelPublication = (
           name === 'data-editor' ||
           name === 'data-editor-node' ||
           name === 'data-editor-root' ||
+          name === 'data-editor-format-painter' ||
           name === 'data-editor-viewport-selection' ||
           name === 'data-readonly' ||
           name === 'aria-disabled' ||

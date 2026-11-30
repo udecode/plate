@@ -13,8 +13,9 @@ import {
   BaseFormattingPlugin,
   type CapturedFormat,
 } from '../../../features/basic-styles/lib';
-import { definePlugin } from '../../plugin';
-import { useViewStore } from '../../stores';
+import { useIsomorphicLayoutEffect } from '../../internal/react-helpers';
+import { definePlugin, type EditableSiblingProps } from '../../plugin';
+import { useEditorReadOnly, useViewStore } from '../../stores';
 
 /**
  * One view's format painter. An armed brush always holds the look it copied
@@ -194,8 +195,37 @@ export const FormatPainterPlugin = definePlugin(PLUGINS.formatPainter, {
       disarm: { keys: 'escape' },
       paste: { keys: 'mod+alt+keyv' },
     },
-    slots: { wrapRoot: ReleaseSourceWithView },
+    slots: {
+      afterEditable: FormatPainterHostAttribute,
+      wrapRoot: ReleaseSourceWithView,
+    },
   });
+
+const FORMAT_PAINTER_ATTRIBUTE = 'data-editor-format-painter';
+
+function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
+  const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
+  const readOnly = useEditorReadOnly();
+
+  useIsomorphicLayoutEffect(() => {
+    const host = editableRef.current;
+
+    if (!host) return undefined;
+    if (readOnly || armed === 'off') {
+      host.removeAttribute(FORMAT_PAINTER_ATTRIBUTE);
+
+      return undefined;
+    }
+
+    host.setAttribute(FORMAT_PAINTER_ATTRIBUTE, armed);
+
+    return () => {
+      host.removeAttribute(FORMAT_PAINTER_ATTRIBUTE);
+    };
+  }, [armed, editableRef, readOnly]);
+
+  return null;
+}
 
 function ReleaseSourceWithView({ children }: { children: React.ReactNode }) {
   const source = useViewStore(FormatPainterPlugin, (state) => state.source);

@@ -50,6 +50,7 @@ export function SinkFixedToolbarButtons({ kit }: { kit: SinkKit }) {
     AlignToolbarButton,
     BulletedListToolbarButton,
     CommentToolbarButton,
+    defaultBackgroundColors,
     defaultColors,
     FontColorToolbarButton,
     FontSizeToolbarButton,
@@ -109,7 +110,7 @@ export function SinkFixedToolbarButtons({ kit }: { kit: SinkKit }) {
           <Icon name="baseline" />
         </FontColorToolbarButton>
         <FontColorToolbarButton
-          colors={defaultColors}
+          colors={defaultBackgroundColors}
           plugin={FontBackgroundColorPlugin}
           tooltip="Background color"
         >

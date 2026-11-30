@@ -5259,17 +5259,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:LineHeightDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "LineHeightDefinition",
-          "runtime": false,
-          "signature": "type LineHeightDefinition = DefinitionOf<typeof BaseLineHeightPlugin>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs:LinkElement": {
           "aliases": [],
           "documentation": "",
@@ -9131,17 +9120,6 @@
           "name": "Text",
           "runtime": false,
           "signature": "interface Text {\n  readonly text: string;\n  readonly [key: string]: unknown;\n}",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:TextAlignDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "TextAlignDefinition",
-          "runtime": false,
-          "signature": "type TextAlignDefinition = DefinitionOf<typeof BaseTextAlignPlugin>;",
           "source": null,
           "typeParameters": []
         },
@@ -22363,17 +22341,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:LineHeightDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "LineHeightDefinition",
-          "runtime": false,
-          "signature": "type LineHeightDefinition = DefinitionOf<typeof BaseLineHeightPlugin>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:LineHeightPlugin": {
           "aliases": [],
           "documentation": "",
@@ -26754,17 +26721,6 @@
           "name": "Text",
           "runtime": false,
           "signature": "interface Text {\n  readonly text: string;\n  readonly [key: string]: unknown;\n}",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:TextAlignDefinition": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "TextAlignDefinition",
-          "runtime": false,
-          "signature": "type TextAlignDefinition = DefinitionOf<typeof BaseTextAlignPlugin>;",
           "source": null,
           "typeParameters": []
         },

@@ -217,10 +217,9 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'lodash'],
+    dependencies: ['platejs'],
     description:
       'A color picker toolbar button with text and background color controls.',
-    devDependencies: ['@types/lodash'],
     files: [
       {
         path: 'components/editor/font-color-toolbar-button.tsx',

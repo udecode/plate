@@ -50,6 +50,7 @@ import { DetailsToolbarButton } from './details-toolbar-button';
 import { EmojiToolbarButton } from './emoji-toolbar-button';
 import { FindToolbarButton } from './find';
 import {
+  DEFAULT_BACKGROUND_COLORS,
   DEFAULT_COLORS,
   FontColorToolbarButton,
 } from './font-color-toolbar-button';
@@ -147,7 +148,7 @@ export function FixedToolbarButtons({
             </FontColorToolbarButton>
 
             <FontColorToolbarButton
-              colors={DEFAULT_COLORS}
+              colors={DEFAULT_BACKGROUND_COLORS}
               plugin={FontBackgroundColorPlugin}
               tooltip="Background color"
             >

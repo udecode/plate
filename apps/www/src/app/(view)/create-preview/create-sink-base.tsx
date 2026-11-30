@@ -15,6 +15,7 @@ import { DiscussionKit } from '@/__registry__/create-preview/base/editor-ai/comp
 import { Editor } from '@/__registry__/create-preview/base/editor-ai/components/editor/editor';
 import { FixedToolbar } from '@/__registry__/create-preview/base/editor-ai/components/editor/fixed-toolbar';
 import {
+  DEFAULT_BACKGROUND_COLORS,
   DEFAULT_COLORS,
   FontColorToolbarButton,
 } from '@/__registry__/create-preview/base/editor-ai/components/editor/font-color-toolbar-button';
@@ -100,6 +101,7 @@ const BASE_SINK_KIT: CreateSinkKit = {
   CommandList,
   CommandShortcut,
   CommentToolbarButton,
+  defaultBackgroundColors: DEFAULT_BACKGROUND_COLORS,
   defaultColors: DEFAULT_COLORS,
   docPlugins: [
     ...EditorKit.filter(

@@ -97,7 +97,7 @@ import {
 
 import {
   ColorDropdownMenuItems,
-  DEFAULT_COLORS,
+  DEFAULT_BACKGROUND_COLORS,
 } from './font-color-toolbar-button';
 
 type TableResizeContextValue = {
@@ -867,7 +867,7 @@ function TableControls({
                   <ToolbarMenuGroup label="Colors">
                     <ColorDropdownMenuItems
                       className="px-2"
-                      colors={DEFAULT_COLORS}
+                      colors={DEFAULT_BACKGROUND_COLORS}
                       updateColor={(color) => {
                         if (!columnMenu) return;
                         const colIndex = controls.resolveAxisIndex(
@@ -1443,7 +1443,7 @@ function ColorDropdownMenu({
         <ToolbarMenuGroup label="Colors">
           <ColorDropdownMenuItems
             className="px-2"
-            colors={DEFAULT_COLORS}
+            colors={DEFAULT_BACKGROUND_COLORS}
             updateColor={onUpdateColor}
           />
         </ToolbarMenuGroup>
@@ -1740,7 +1740,7 @@ function RowDragHandle() {
               <ToolbarMenuGroup label="Colors">
                 <ColorDropdownMenuItems
                   className="px-2"
-                  colors={DEFAULT_COLORS}
+                  colors={DEFAULT_BACKGROUND_COLORS}
                   updateColor={(color) => {
                     editor
                       .plugin(TablePlugin)

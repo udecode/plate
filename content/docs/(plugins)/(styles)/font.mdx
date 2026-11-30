@@ -21,8 +21,8 @@ docs:
 
 - `FontBackgroundColorPlugin`: Control background color with `background-color` style
 - `FontColorPlugin`: Control font color with `color` style
-- `FontFamilyPlugin`: Change font family using inline elements with `font-family` style
-- `FontSizePlugin`: Control font size with CSS class or `font-size` style
+- `FontFamilyPlugin`: Control font family with `font-family` style
+- `FontSizePlugin`: Control font size with `font-size` style
 
 </PackageInfo>
 
@@ -142,6 +142,8 @@ Plugin for font family formatting. Applies `font-family` style to selected text.
 Plugin for font size formatting. Applies `font-size` style to selected text.
 
 ## Transforms
+
+Each font plugin exposes `update.set(value)`, `update.toggle(value)`, `update.clear()`, `read.value()`, and `read.isActive(value?)` on its plugin portal (for example, `editor.plugin(FontColorPlugin).update.clear()` or `editor.update.color.clear()`).
 
 ### `editor.update.backgroundColor.set`
 

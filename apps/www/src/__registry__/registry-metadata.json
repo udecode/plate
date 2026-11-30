@@ -1,5 +1,5 @@
 {
-  "generation": "2f0d4e0dee28e13faeeef532f153fa133dd7251c8eb27012a470f04343b93907",
+  "generation": "24c8f773d8e975019149953bb75b248c4dbec54364a720d6edbd9bd8004624dd",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -447,15 +447,11 @@
         {
           "dependencies": [
             "platejs",
-            "lodash",
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
           "description": "A color picker toolbar button with text and background color controls.",
-          "devDependencies": [
-            "@types/lodash"
-          ],
           "files": [
             {
               "path": "components/editor/font-color-toolbar-button.tsx",
@@ -8888,15 +8884,11 @@
         {
           "dependencies": [
             "platejs",
-            "lodash",
             "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
           "description": "A color picker toolbar button with text and background color controls.",
-          "devDependencies": [
-            "@types/lodash"
-          ],
           "files": [
             {
               "path": "components/editor/font-color-toolbar-button.tsx",

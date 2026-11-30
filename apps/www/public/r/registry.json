@@ -442,12 +442,8 @@
       "description": "A color picker toolbar button with text and background color controls.",
       "dependencies": [
         "platejs",
-        "lodash",
         "cn",
         "diff-match-patch-ts@^0.6.0"
-      ],
-      "devDependencies": [
-        "@types/lodash"
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",

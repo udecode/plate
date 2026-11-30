@@ -8,7 +8,7 @@
   "files": [
     {
       "path": "src/registry/components/editor/format-painter.tsx",
-      "content": "'use client';\n\nimport { FormatPainterPlugin } from 'platejs/format-painter/react';\n\nexport const FormatPainterKit = [FormatPainterPlugin] as const;\n",
+      "content": "'use client';\n\nimport { FormatPainterPlugin } from 'platejs/format-painter/react';\n\nexport const FormatPainterKit = [\n  FormatPainterPlugin.configure({\n    render: {\n      contentAttributes: {\n        className: 'data-[editor-format-painter]:cursor-crosshair',\n      },\n    },\n  }),\n] as const;\n",
       "type": "registry:component",
       "target": "@components/editor/format-painter.tsx"
     }

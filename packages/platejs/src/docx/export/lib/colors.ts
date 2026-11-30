@@ -150,6 +150,10 @@ export const CSS_NAMED_COLORS: Readonly<Record<string, string>> = {
   yellowgreen: '9ACD32',
 };
 
+const clampByte = (value: number): number => Math.max(0, Math.min(255, value));
+
+const clampAlpha = (value: number): number => Math.max(0, Math.min(1, value));
+
 const toHexByte = (value: number): string =>
   Math.max(0, Math.min(255, Math.round(value)))
     .toString(16)
@@ -158,6 +162,43 @@ const toHexByte = (value: number): string =>
 
 const rgbToHex = (r: number, g: number, b: number): string =>
   `${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`;
+
+const compositeOverWhite = (
+  r: number,
+  g: number,
+  b: number,
+  alpha: number
+): [number, number, number] => {
+  const a = clampAlpha(alpha);
+  const cr = clampByte(r);
+  const cg = clampByte(g);
+  const cb = clampByte(b);
+
+  if (a >= 1) return [cr, cg, cb];
+
+  return [
+    cr * a + 255 * (1 - a),
+    cg * a + 255 * (1 - a),
+    cb * a + 255 * (1 - a),
+  ];
+};
+
+const parseHueDegrees = (raw: number, unit: string | undefined): number => {
+  switch (unit?.toLowerCase()) {
+    case 'grad': {
+      return raw * 0.9;
+    }
+    case 'rad': {
+      return (raw * 180) / Math.PI;
+    }
+    case 'turn': {
+      return raw * 360;
+    }
+    default: {
+      return raw;
+    }
+  }
+};
 
 const parseRgbChannel = (token: string): number | undefined => {
   const trimmed = token.trim();
@@ -221,11 +262,12 @@ const hslToRgb = (
 const RGB_PATTERN =
   /^rgba?\(\s*([^\s,/]+)\s*(?:,\s*|\s+)([^\s,/]+)\s*(?:,\s*|\s+)([^\s,/]+)(?:\s*[,/]\s*([^\s)]+))?\s*\)$/i;
 const HSL_PATTERN =
-  /^hsla?\(\s*([-+]?\d*\.?\d+)(?:deg|grad|rad|turn)?\s*(?:,\s*|\s+)([-+]?\d*\.?\d+)%\s*(?:,\s*|\s+)([-+]?\d*\.?\d+)%(?:\s*[,/]\s*([^\s)]+))?\s*\)$/i;
+  /^hsla?\(\s*([-+]?\d*\.?\d+)(deg|grad|rad|turn)?\s*(?:,\s*|\s+)([-+]?\d*\.?\d+)%\s*(?:,\s*|\s+)([-+]?\d*\.?\d+)%(?:\s*[,/]\s*([^\s)]+))?\s*\)$/i;
 
 /**
  * Parse a CSS color string into an uppercase 6-digit OOXML hex color (without `#`).
- * Returns `undefined` for transparent, CSS keywords, or unrecognized color values.
+ * Semi-transparent colors composite over white (`#FFFFFF`).
+ * Returns `undefined` for fully transparent, CSS keywords, or unrecognized color values.
  */
 export const parseCssColorToHex = (
   input: string | undefined
@@ -260,16 +302,24 @@ export const parseCssColorToHex = (
     }
     if (/^[0-9a-f]{4}$/.test(hex)) {
       if (hex[3] === '0') return undefined;
+      const r = Number.parseInt(`${hex[0]}${hex[0]}`, 16);
+      const g = Number.parseInt(`${hex[1]}${hex[1]}`, 16);
+      const b = Number.parseInt(`${hex[2]}${hex[2]}`, 16);
+      const a = Number.parseInt(`${hex[3]}${hex[3]}`, 16) / 255;
 
-      return `${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`.toUpperCase();
+      return rgbToHex(...compositeOverWhite(r, g, b, a));
     }
     if (/^[0-9a-f]{6}$/.test(hex)) {
       return hex.toUpperCase();
     }
     if (/^[0-9a-f]{8}$/.test(hex)) {
       if (hex.slice(6) === '00') return undefined;
+      const r = Number.parseInt(hex.slice(0, 2), 16);
+      const g = Number.parseInt(hex.slice(2, 4), 16);
+      const b = Number.parseInt(hex.slice(4, 6), 16);
+      const a = Number.parseInt(hex.slice(6, 8), 16) / 255;
 
-      return hex.slice(0, 6).toUpperCase();
+      return rgbToHex(...compositeOverWhite(r, g, b, a));
     }
 
     return undefined;
@@ -278,29 +328,38 @@ export const parseCssColorToHex = (
   const rgbMatch = RGB_PATTERN.exec(trimmed);
 
   if (rgbMatch) {
-    if (parseAlpha(rgbMatch[4]) <= 0) return undefined;
+    const alpha = parseAlpha(rgbMatch[4]);
+
+    if (alpha <= 0) return undefined;
     const r = parseRgbChannel(rgbMatch[1]);
     const g = parseRgbChannel(rgbMatch[2]);
     const b = parseRgbChannel(rgbMatch[3]);
 
     if (r === undefined || g === undefined || b === undefined) return undefined;
 
-    return rgbToHex(r, g, b);
+    return rgbToHex(...compositeOverWhite(r, g, b, alpha));
   }
 
   const hslMatch = HSL_PATTERN.exec(trimmed);
 
   if (hslMatch) {
-    if (parseAlpha(hslMatch[4]) <= 0) return undefined;
-    const h = Number.parseFloat(hslMatch[1]);
-    const s = Number.parseFloat(hslMatch[2]) / 100;
-    const l = Number.parseFloat(hslMatch[3]) / 100;
+    const alpha = parseAlpha(hslMatch[5]);
 
-    if (!(Number.isFinite(h) && Number.isFinite(s) && Number.isFinite(l))) {
+    if (alpha <= 0) return undefined;
+    const rawHue = Number.parseFloat(hslMatch[1]);
+    const s = Number.parseFloat(hslMatch[3]) / 100;
+    const l = Number.parseFloat(hslMatch[4]) / 100;
+
+    if (
+      !(Number.isFinite(rawHue) && Number.isFinite(s) && Number.isFinite(l))
+    ) {
       return undefined;
     }
 
-    return rgbToHex(...hslToRgb(h, s, l));
+    const h = parseHueDegrees(rawHue, hslMatch[2]);
+    const [r, g, b] = hslToRgb(h, s, l);
+
+    return rgbToHex(...compositeOverWhite(r, g, b, alpha));
   }
 
   return undefined;

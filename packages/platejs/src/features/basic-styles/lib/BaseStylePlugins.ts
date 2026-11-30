@@ -8,7 +8,6 @@ import {
   schema,
   SelectionApi,
   target,
-  type DefinitionOf,
   type Editor,
   type Element,
   type Node,
@@ -445,6 +444,3 @@ export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
   },
   update: blockStyleUpdate<Alignment>('textAlign'),
 });
-
-export type LineHeightDefinition = DefinitionOf<typeof BaseLineHeightPlugin>;
-export type TextAlignDefinition = DefinitionOf<typeof BaseTextAlignPlugin>;

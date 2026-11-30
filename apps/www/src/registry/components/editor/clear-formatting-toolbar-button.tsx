@@ -1,13 +1,34 @@
 'use client';
 
 import { RemoveFormattingIcon } from 'lucide-react';
-import { FormattingPlugin, useEditor, useEditorReadOnly } from 'platejs/react';
+import {
+  FormattingPlugin,
+  useEditor,
+  useEditorReadOnly,
+  useOptionalEditor,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 export function ClearFormattingToolbarButton(
+  props: React.ComponentProps<typeof ToolbarButton>
+) {
+  const editor = useOptionalEditor();
+
+  if (!editor) {
+    return (
+      <ToolbarButton tooltip="Clear formatting" {...props} disabled>
+        <RemoveFormattingIcon />
+      </ToolbarButton>
+    );
+  }
+
+  return <MountedClearFormattingToolbarButton {...props} />;
+}
+
+function MountedClearFormattingToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
 ) {
   const editor = useEditor();

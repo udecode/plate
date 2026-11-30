@@ -92,6 +92,7 @@ import { Editor } from '@/registry/components/editor/editor';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
 import {
+  DEFAULT_BACKGROUND_COLORS,
   DEFAULT_COLORS,
   FontColorToolbarButton,
 } from '@/registry/components/editor/font-color-toolbar-button';
@@ -200,6 +201,7 @@ const HOME_SINK_KIT: SinkKit = {
   CommandList,
   CommandShortcut,
   CommentToolbarButton,
+  defaultBackgroundColors: DEFAULT_BACKGROUND_COLORS,
   defaultColors: DEFAULT_COLORS,
   docPlugins: [
     ...EditorKit.filter(

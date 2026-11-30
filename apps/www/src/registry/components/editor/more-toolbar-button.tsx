@@ -1,12 +1,20 @@
 'use client';
 
 import {
+  CheckIcon,
   KeyboardIcon,
   MoreHorizontalIcon,
   SubscriptIcon,
   SuperscriptIcon,
 } from 'lucide-react';
-import { KbdPlugin, ScriptPlugin, useEditor } from 'platejs/react';
+import {
+  KbdPlugin,
+  ScriptPlugin,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+  useOptionalEditor,
+} from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -21,21 +29,58 @@ import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 export function MoreToolbarButton() {
+  const editor = useOptionalEditor();
+
+  if (!editor) {
+    return (
+      <ToolbarButton tooltip="More formatting" disabled>
+        <MoreHorizontalIcon />
+      </ToolbarButton>
+    );
+  }
+
+  return <MountedMoreToolbarButton />;
+}
+
+function MountedMoreToolbarButton() {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
   const formatShortcut = useFormatShortcut();
+  const kbdEnabled = editor.plugin(KbdPlugin).installed && !readOnly;
   const script = editor.plugin(ScriptPlugin);
+  const scriptEnabled = script.installed && !readOnly;
   const superscript = formatShortcut(
-    script.installed ? script.shortcuts.superscript?.keys : undefined
+    scriptEnabled ? script.shortcuts.superscript?.keys : undefined
   );
   const subscript = formatShortcut(
-    script.installed ? script.shortcuts.subscript?.keys : undefined
+    scriptEnabled ? script.shortcuts.subscript?.keys : undefined
   );
+  const kbdActive = useEditorSelector((innerEditor) => {
+    const kbd = innerEditor.plugin(KbdPlugin);
+
+    return kbd.installed && kbd.read.isActive();
+  });
+  const scriptActive = useEditorSelector((innerEditor) => {
+    const innerScript = innerEditor.plugin(ScriptPlugin);
+
+    if (!innerScript.installed) return null;
+
+    return innerScript.read.isActive('sup')
+      ? 'sup'
+      : innerScript.read.isActive('sub')
+        ? 'sub'
+        : null;
+  });
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger>
-        <ToolbarButton pressed={open} tooltip="More formatting">
+        <ToolbarButton
+          disabled={!kbdEnabled && !scriptEnabled}
+          pressed={open}
+          tooltip="More formatting"
+        >
           <MoreHorizontalIcon />
         </ToolbarButton>
       </DropdownMenuTrigger>
@@ -50,6 +95,7 @@ export function MoreToolbarButton() {
       >
         <DropdownMenuGroup>
           <DropdownMenuItem
+            disabled={!kbdEnabled}
             onSelect={() => {
               editor.update((tx) => {
                 tx.plugin(KbdPlugin).toggle();
@@ -59,10 +105,12 @@ export function MoreToolbarButton() {
           >
             <KeyboardIcon />
             Keyboard input
+            {kbdActive && <CheckIcon className="ms-auto" />}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             aria-keyshortcuts={superscript?.ariaKeyShortcuts}
+            disabled={!scriptEnabled}
             onSelect={() => {
               editor.plugin(ScriptPlugin).update.toggle('sup');
             }}
@@ -74,9 +122,13 @@ export function MoreToolbarButton() {
                 {superscript.label}
               </DropdownMenuShortcut>
             )}
+            {scriptActive === 'sup' && (
+              <CheckIcon className={superscript ? undefined : 'ms-auto'} />
+            )}
           </DropdownMenuItem>
           <DropdownMenuItem
             aria-keyshortcuts={subscript?.ariaKeyShortcuts}
+            disabled={!scriptEnabled}
             onSelect={() => {
               editor.plugin(ScriptPlugin).update.toggle('sub');
             }}
@@ -87,6 +139,9 @@ export function MoreToolbarButton() {
               <DropdownMenuShortcut aria-hidden="true">
                 {subscript.label}
               </DropdownMenuShortcut>
+            )}
+            {scriptActive === 'sub' && (
+              <CheckIcon className={subscript ? undefined : 'ms-auto'} />
             )}
           </DropdownMenuItem>
         </DropdownMenuGroup>

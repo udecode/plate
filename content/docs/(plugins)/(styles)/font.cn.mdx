@@ -21,8 +21,8 @@ docs:
 
 - `FontBackgroundColorPlugin`: 使用 `background-color` 样式控制背景色
 - `FontColorPlugin`: 使用 `color` 样式控制字体颜色
-- `FontFamilyPlugin`: 使用内联元素和 `font-family` 样式更改字体
-- `FontSizePlugin`: 使用 CSS 类或 `font-size` 样式控制字体大小
+- `FontFamilyPlugin`: 使用 `font-family` 样式控制字体
+- `FontSizePlugin`: 使用 `font-size` 样式控制字体大小
 
 </PackageInfo>
 
@@ -123,6 +123,8 @@ const editor = createEditor({
 用于字体大小格式化的插件。将 `font-size` 样式应用于选中的文本。
 
 ## 转换
+
+每个字体插件都在插件入口上提供 `update.set(value)`、`update.toggle(value)`、`update.clear()`、`read.value()` 和 `read.isActive(value?)`（例如 `editor.plugin(FontColorPlugin).update.clear()` 或 `editor.update.color.clear()`）。
 
 ### `editor.update.backgroundColor.set`
 

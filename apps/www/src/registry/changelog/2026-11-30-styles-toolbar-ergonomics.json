@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-styles-toolbar-ergonomics",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-styles-toolbar-ergonomics.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Upgrade font color, font size, format painter, clear formatting, and more-formatting toolbar UIs",
+  "targets": [
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-size-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-size-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-painter",
+      "files": ["apps/www/src/registry/components/editor/format-painter.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-painter-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/format-painter-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "clear-formatting-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "more-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/more-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-font-color-toolbar-upgrade-size-format-painter-fd223381",
+      "kind": "behavior",
+      "summary": "Upgrade font color, font size, format painter, clear formatting, and more-formatting toolbar UIs",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "font-color-toolbar-button",
+        "font-size-toolbar-button",
+        "format-painter",
+        "format-painter-toolbar-button",
+        "clear-formatting-toolbar-button",
+        "more-toolbar-button",
+        "fixed-toolbar",
+        "table"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-styles-toolbar-ergonomics",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

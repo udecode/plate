@@ -1,15 +1,15 @@
 'use client';
 
 import { cn } from 'cn';
-import debounce from 'lodash/debounce.js';
 import { CheckIcon, EraserIcon, PlusIcon } from 'lucide-react';
 import {
   FontBackgroundColorPlugin,
   FontColorPlugin,
   type Editor,
   useEditor,
+  useEditorReadOnly,
   useEditorSelector,
-  useComposedRef,
+  useOptionalEditor,
 } from 'platejs/react';
 import React from 'react';
 
@@ -31,21 +31,78 @@ import {
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
 
-const COLOR_GRID_COLUMNS = 10;
-const MAX_RECENT_COLORS = 19;
+const COLOR_GRID_COLUMNS = 5;
+const MAX_RECENT_COLORS = 10;
 const HEX_COLOR_RE = /^#[\da-f]{6}$/i;
+const RGB_PREFIX_RE = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/;
 
-function normalizeColor(color: string): string {
-  return color.toLowerCase();
+let colorContext: CanvasRenderingContext2D | null | undefined;
+const canonicalColors = new Map<string, string | null>();
+
+/**
+ * The browser's serialization of a CSS color: `#rrggbb` when opaque and
+ * `rgba(r, g, b, a)` otherwise, so `white`, `#FFF` and `rgb(255 255 255)` all
+ * compare equal while a translucent tint never equals an opaque hex. Returns
+ * `null` for a string that is not a color.
+ */
+function canonicalColor(color: string): string | null {
+  const value = color.trim().toLowerCase();
+  const cached = canonicalColors.get(value);
+
+  if (cached !== undefined) return cached;
+  if (typeof document === 'undefined' || typeof CSS === 'undefined') {
+    return value || null;
+  }
+
+  let canonical: string | null = null;
+
+  if (CSS.supports('color', value)) {
+    colorContext ??= document.createElement('canvas').getContext('2d');
+
+    if (colorContext) {
+      colorContext.fillStyle = '#000000';
+      colorContext.fillStyle = value;
+      canonical = String(colorContext.fillStyle);
+    } else {
+      canonical = value;
+    }
+  }
+
+  if (canonicalColors.size > 256) canonicalColors.clear();
+  canonicalColors.set(value, canonical);
+
+  return canonical;
 }
 
-function isValidHexColor(color: string): boolean {
-  return HEX_COLOR_RE.test(color);
+function sameColor(left: string, right: string) {
+  const canonical = canonicalColor(left);
+
+  return canonical !== null && canonical === canonicalColor(right);
 }
 
-function computeIsBrightColor(hex: string): boolean {
-  if (!isValidHexColor(hex)) return false;
+function hasAlpha(color: string) {
+  return canonicalColor(color)?.startsWith('rgba(') ?? false;
+}
 
+/** `<input type="color">` accepts only `#rrggbb`, so alpha and names drop. */
+function toInputHex(color?: string) {
+  const canonical = color ? canonicalColor(color) : null;
+
+  if (!canonical) return '#000000';
+  if (HEX_COLOR_RE.test(canonical)) return canonical;
+
+  const rgb = RGB_PREFIX_RE.exec(canonical);
+
+  return rgb
+    ? `#${rgb
+        .slice(1, 4)
+        .map((channel) => Number(channel).toString(16).padStart(2, '0'))
+        .join('')}`
+    : '#000000';
+}
+
+function computeIsBrightColor(color: string): boolean {
+  const hex = toInputHex(color);
   const r = Number.parseInt(hex.slice(1, 3), 16);
   const g = Number.parseInt(hex.slice(3, 5), 16);
   const b = Number.parseInt(hex.slice(5, 7), 16);
@@ -54,31 +111,21 @@ function computeIsBrightColor(hex: string): boolean {
 }
 
 function normalizeRecentColors(colors: readonly string[]): string[] {
-  return colors.reduce<string[]>((result, color) => {
-    const normalized = normalizeColor(color);
+  const result: string[] = [];
 
+  for (const color of colors) {
+    const value = color.trim();
+
+    if (result.length >= MAX_RECENT_COLORS) break;
     if (
-      isValidHexColor(normalized) &&
-      !result.includes(normalized) &&
-      result.length < MAX_RECENT_COLORS
+      canonicalColor(value) !== null &&
+      !result.some((recentColor) => sameColor(recentColor, value))
     ) {
-      result.push(normalized);
+      result.push(value);
     }
+  }
 
-    return result;
-  }, []);
-}
-
-function getNextRecentColors(
-  color: string,
-  recentColors: readonly string[]
-): string[] {
-  return normalizeRecentColors([
-    normalizeColor(color),
-    ...recentColors.filter(
-      (recentColor) => normalizeColor(recentColor) !== normalizeColor(color)
-    ),
-  ]);
+  return result;
 }
 
 type ColorPlugin = typeof FontBackgroundColorPlugin | typeof FontColorPlugin;
@@ -132,34 +179,49 @@ export type ColorOption = {
   value: string;
 };
 
-export function FontColorToolbarButton({
-  children,
-  colors,
-  onRecentColorsChange,
-  plugin,
-  recentColors,
-  tooltip,
-}: {
+export function FontColorToolbarButton(props: {
   children: React.ReactNode;
-  colors: readonly ColorOption[];
+  colors?: readonly ColorOption[];
   onRecentColorsChange?: (colors: string[]) => void;
   plugin: ColorPlugin;
   recentColors?: readonly string[];
   tooltip?: string;
 }) {
+  const editor = useOptionalEditor();
+
+  if (!editor) {
+    return (
+      <ToolbarButton disabled tooltip={props.tooltip}>
+        {props.children}
+      </ToolbarButton>
+    );
+  }
+
+  return <MountedFontColorToolbarButton {...props} />;
+}
+
+function MountedFontColorToolbarButton({
+  children,
+  colors: colorsProp,
+  onRecentColorsChange,
+  plugin,
+  recentColors,
+  tooltip,
+}: React.ComponentProps<typeof FontColorToolbarButton>) {
   const editor = useEditor();
-
-  const selectionDefined = useEditorSelector(
-    (innerEditor) => innerEditor.read.selection() !== null,
-    { dependsOn: 'selection' }
+  const readOnly = useEditorReadOnly();
+  const { installed } = editor.plugin(plugin);
+  const disabled = readOnly || !installed;
+  const colors =
+    colorsProp ??
+    (plugin.name === FontBackgroundColorPlugin.name
+      ? DEFAULT_BACKGROUND_COLORS
+      : DEFAULT_COLORS);
+  const color = useEditorSelector((innerEditor) =>
+    innerEditor.plugin(plugin).installed
+      ? getColor(innerEditor, plugin)
+      : undefined
   );
-
-  const color = useEditorSelector((innerEditor2) =>
-    getColor(innerEditor2, plugin)
-  );
-
-  const [selectedColor, setSelectedColor] = React.useState<string>();
-  const [updatedColor, setUpdatedColor] = React.useState<string>();
   const [open, setOpen] = React.useState(false);
   const [localRecentColors, setLocalRecentColors] = React.useState<string[]>(
     []
@@ -172,90 +234,58 @@ export function FontColorToolbarButton({
 
   const recentColorOptions = React.useMemo(
     () =>
-      normalizedRecentColors.map((recentColor) => {
-        const paletteColor = colors.find(
-          ({ value }) => normalizeColor(value) === recentColor
-        );
-
-        return (
-          paletteColor ?? {
+      normalizedRecentColors.map(
+        (recentColor) =>
+          colors.find(({ value }) => sameColor(value, recentColor)) ?? {
             isBrightColor: computeIsBrightColor(recentColor),
             name: recentColor,
             value: recentColor,
           }
-        );
-      }),
+      ),
     [colors, normalizedRecentColors]
   );
 
-  const recordRecentColor = React.useCallback(
-    (value: string) => {
-      const nextRecentColors = getNextRecentColors(
-        value,
-        normalizedRecentColors
-      );
+  const applyColor = (value: string) => {
+    const next = value.trim();
 
-      if (recentColors === undefined) {
-        setLocalRecentColors(nextRecentColors);
-      }
-      onRecentColorsChange?.(nextRecentColors);
-    },
-    [normalizedRecentColors, onRecentColorsChange, recentColors]
-  );
+    if (
+      editor.read.view.isReadOnly() ||
+      !editor.plugin(plugin).installed ||
+      !editor.read.selection() ||
+      canonicalColor(next) === null
+    ) {
+      return;
+    }
 
-  const onToggle = React.useCallback(
-    (value = !open) => {
-      if (value && selectionDefined) {
-        setSelectedColor(color);
-      }
+    setColor(editor, plugin, next);
 
-      setOpen(value);
+    const nextRecentColors = normalizeRecentColors([
+      next,
+      ...normalizedRecentColors,
+    ]);
 
-      if (!value) {
-        setUpdatedColor(undefined);
-      }
-    },
-    [color, open, selectionDefined]
-  );
-
-  const updateColor = React.useCallback(
-    (value: string) => {
-      const selection = editor.read.selection();
-      const normalized = normalizeColor(value);
-
-      if (!selection || !isValidHexColor(normalized)) return;
-
-      setSelectedColor(normalized);
-      setUpdatedColor(normalized);
-
-      setColor(editor, plugin, normalized);
-      recordRecentColor(normalized);
-    },
-    [editor, plugin, recordRecentColor]
-  );
-
-  const updateColorAndClose = React.useCallback(
-    (value: string) => {
-      updateColor(value);
-      onToggle(false);
-    },
-    [onToggle, updateColor]
-  );
-
-  const clearCurrentColor = React.useCallback(() => {
-    const selection = editor.read.selection();
-
-    if (!selection) return;
-
-    clearColor(editor, plugin);
-    onToggle(false);
-  }, [editor, onToggle, plugin]);
+    if (recentColors === undefined) setLocalRecentColors(nextRecentColors);
+    onRecentColorsChange?.(nextRecentColors);
+  };
 
   return (
-    <DropdownMenu modal onOpenChange={onToggle} open={open}>
+    <DropdownMenu modal onOpenChange={setOpen} open={open}>
       <DropdownMenuTrigger>
-        <ToolbarButton pressed={open} tooltip={tooltip}>
-          {children}
+        <ToolbarButton disabled={disabled} pressed={open} tooltip={tooltip}>
+          <span className="relative inline-flex">
+            {children}
+            {color && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'absolute inset-x-0 -bottom-1 h-[3px] rounded-full',
+                  hasAlpha(color) && 'ring-1 ring-foreground/20 ring-inset'
+                )}
+                data-slot="color-indicator"
+                style={{ backgroundColor: color }}
+              />
+            )}
+          </span>
         </ToolbarButton>
       </DropdownMenuTrigger>
 
@@ -267,13 +297,20 @@ export function FontColorToolbarButton({
         }}
       >
         <ColorPicker
-          clearColor={clearCurrentColor}
-          color={selectedColor || color}
+          clearColor={() => {
+            if (!editor.read.selection()) return;
+
+            clearColor(editor, plugin);
+            setOpen(false);
+          }}
+          color={color}
           colors={colors}
           recentColors={recentColorOptions}
-          updateColor={updateColorAndClose}
-          updateCustomColor={updateColor}
-          updatedColor={updatedColor}
+          updateColor={(value) => {
+            applyColor(value);
+            setOpen(false);
+          }}
+          updateCustomColor={applyColor}
         />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -288,7 +325,6 @@ function ColorPicker({
   recentColors,
   updateColor,
   updateCustomColor,
-  updatedColor,
   ...props
 }: React.ComponentProps<'div'> & {
   colors: readonly ColorOption[];
@@ -297,19 +333,15 @@ function ColorPicker({
   updateColor: (color: string) => void;
   updateCustomColor: (color: string) => void;
   color?: string;
-  updatedColor?: string;
 }) {
   return (
     <div className={cn('flex flex-col', className)} {...props}>
-      <ToolbarMenuGroup label="Recent Colors">
-        <ColorCustom
-          className="px-2"
-          color={color}
-          recentColors={recentColors}
-          updateColor={updateColor}
-          updateCustomColor={updateCustomColor}
-          updatedColor={updatedColor}
-        />
+      <ToolbarMenuGroup>
+        <DropdownMenuItem className="p-2" onSelect={innerClearColor}>
+          <EraserIcon />
+          <span>Default</span>
+          {!color && <CheckIcon className="ms-auto" />}
+        </DropdownMenuItem>
       </ToolbarMenuGroup>
       <ToolbarMenuGroup label="Colors">
         <ColorDropdownMenuItems
@@ -320,141 +352,73 @@ function ColorPicker({
           updateColor={updateColor}
         />
       </ToolbarMenuGroup>
-      {color && (
-        <ToolbarMenuGroup>
-          <DropdownMenuItem className="p-2" onSelect={innerClearColor}>
-            <EraserIcon />
-            <span>Clear</span>
-          </DropdownMenuItem>
+      {recentColors.length > 0 && (
+        <ToolbarMenuGroup label="Recent colors">
+          <ColorDropdownMenuItems
+            className="px-2"
+            color={color}
+            colors={recentColors}
+            label="Recent colors"
+            updateColor={updateColor}
+          />
         </ToolbarMenuGroup>
       )}
+      <ToolbarMenuGroup>
+        <ColorCustom color={color} updateCustomColor={updateCustomColor} />
+      </ToolbarMenuGroup>
     </div>
   );
 }
 
 function ColorCustom({
-  className,
   color,
-  recentColors,
-  updateColor,
   updateCustomColor,
-  updatedColor,
-  ...props
 }: {
-  recentColors: readonly ColorOption[];
-  updateColor: (color: string) => void;
   updateCustomColor: (color: string) => void;
   color?: string;
-  updatedColor?: string;
-} & React.ComponentPropsWithoutRef<'div'>) {
-  const [value, setValue] = React.useState<string>(color || '#000000');
+}) {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const timeoutRef = React.useRef<number | undefined>(undefined);
+  const hex = toInputHex(color);
+  const [value, setValue] = React.useState(hex);
+  const [syncedHex, setSyncedHex] = React.useState(hex);
 
-  const computedColors = React.useMemo(() => {
-    if (
-      !updatedColor ||
-      !isValidHexColor(updatedColor) ||
-      recentColors.some(
-        ({ value: innerValue }) =>
-          normalizeColor(innerValue) === normalizeColor(updatedColor)
-      )
-    ) {
-      return recentColors;
-    }
+  if (hex !== syncedHex) {
+    setSyncedHex(hex);
+    setValue(hex);
+  }
 
-    return [
-      {
-        isBrightColor: computeIsBrightColor(updatedColor),
-        name: updatedColor,
-        value: updatedColor,
-      },
-      ...recentColors,
-    ].slice(0, MAX_RECENT_COLORS);
-  }, [recentColors, updatedColor]);
-
-  const updateCustomColorDebounced = React.useMemo(
-    () =>
-      debounce((innerValue2: string) => {
-        updateCustomColor(innerValue2);
-      }, 100),
-    [updateCustomColor]
-  );
-
-  React.useEffect(
-    () => () => {
-      updateCustomColorDebounced.cancel();
-    },
-    [updateCustomColorDebounced]
-  );
+  React.useEffect(() => () => window.clearTimeout(timeoutRef.current), []);
 
   return (
-    <div className={cn('flex flex-col gap-4', className)} {...props}>
-      <ColorDropdownMenuItems
-        color={color}
-        colors={computedColors}
-        label="Recent Colors"
-        updateColor={updateColor}
+    <div className="relative" role="presentation">
+      <DropdownMenuItem
+        className="p-2"
+        onSelect={(event) => {
+          // Keep the menu, and so the input, mounted while the native picker is open.
+          event.preventDefault();
+          inputRef.current?.click();
+        }}
       >
-        <ColorInput
-          className="col-start-10"
-          onChange={(e) => {
-            setValue(e.target.value);
-            updateCustomColorDebounced(e.target.value);
-          }}
-          value={value}
-        >
-          <DropdownMenuItem
-            aria-label="Custom color"
-            className={cn(
-              buttonVariants({
-                size: 'icon',
-                variant: 'outline',
-              }),
-              'flex size-8 items-center justify-center rounded-full'
-            )}
-            onSelect={(event) => {
-              event.preventDefault();
-            }}
-            role="gridcell"
-          >
-            <PlusIcon />
-          </DropdownMenuItem>
-        </ColorInput>
-      </ColorDropdownMenuItems>
-    </div>
-  );
-}
-
-function ColorInput({
-  children,
-  className,
-  value = '#000000',
-  ...props
-}: React.ComponentProps<'input'> & { className?: string }) {
-  const inputRef = React.useRef<HTMLInputElement | null>(null);
-
-  return (
-    <div
-      className={cn('flex flex-col items-center', className)}
-      role="presentation"
-    >
-      {React.Children.map(children, (child) => {
-        if (!child) return child;
-
-        return React.cloneElement(
-          child as React.ReactElement<{
-            onClick: () => void;
-          }>,
-          {
-            onClick: () => inputRef.current?.click(),
-          }
-        );
-      })}
+        <PlusIcon />
+        <span>Custom color</span>
+      </DropdownMenuItem>
       <input
-        {...props}
-        className="size-0 overflow-hidden border-0 p-0"
-        ref={useComposedRef(props.ref, inputRef)}
+        aria-hidden="true"
+        className="pointer-events-none absolute start-2 bottom-0 size-0 overflow-hidden border-0 p-0 opacity-0"
+        ref={inputRef}
+        tabIndex={-1}
         type="color"
         value={value}
+        onChange={(event) => {
+          const next = event.target.value;
+
+          setValue(next);
+          window.clearTimeout(timeoutRef.current);
+          timeoutRef.current = window.setTimeout(() => {
+            updateCustomColor(next);
+          }, 100);
+        }}
       />
     </div>
   );
@@ -488,8 +452,12 @@ function ColorDropdownMenuItem({
               size: 'icon',
               variant: 'outline',
             }),
-            'my-1 flex size-6 items-center justify-center rounded-full border border-muted border-solid p-0 transition-all hover:scale-125',
-            !isBrightColor && 'border-transparent text-white',
+            'my-0.5 flex size-7 items-center justify-center rounded-full border border-foreground/10 border-solid p-0 shadow-none transition-transform hover:scale-110 data-[highlighted]:scale-110',
+            hasAlpha(value)
+              ? 'text-foreground'
+              : isBrightColor
+                ? 'text-neutral-900'
+                : 'border-transparent text-white',
             className
           )}
           ref={ref}
@@ -502,7 +470,7 @@ function ColorDropdownMenuItem({
           {...props}
         >
           {isSelected ? (
-            <CheckIcon className="!size-3" strokeWidth={3} />
+            <CheckIcon className="!size-3.5" strokeWidth={3} />
           ) : null}
         </DropdownMenuItem>
       </TooltipTrigger>
@@ -527,18 +495,7 @@ export function ColorDropdownMenuItems({
 } & React.ComponentProps<'div'>) {
   const [activeIndex, setActiveIndex] = React.useState(0);
   const itemRefs = React.useRef<Array<HTMLDivElement | null>>([]);
-
-  const focusItem = React.useCallback(
-    (index: number) => {
-      if (colors.length === 0) return;
-
-      const nextIndex = Math.max(0, Math.min(index, colors.length - 1));
-
-      setActiveIndex(nextIndex);
-      itemRefs.current[nextIndex]?.focus();
-    },
-    [colors.length]
-  );
+  const tabStop = Math.max(0, Math.min(activeIndex, colors.length - 1));
 
   const colorRows = React.useMemo(
     () =>
@@ -558,10 +515,7 @@ export function ColorDropdownMenuItems({
       aria-colcount={COLOR_GRID_COLUMNS}
       aria-label={label}
       aria-rowcount={colorRows.length + (children ? 1 : 0)}
-      className={cn(
-        'grid grid-cols-[repeat(10,1fr)] place-items-center gap-x-1',
-        className
-      )}
+      className={cn('grid grid-cols-5 place-items-center gap-x-1.5', className)}
       role="grid"
       {...props}
     >
@@ -574,12 +528,10 @@ export function ColorDropdownMenuItems({
               return (
                 <ColorDropdownMenuItem
                   name={name}
-                  key={name ?? value}
+                  key={value}
                   value={value}
                   isBrightColor={isBrightColor}
-                  isSelected={
-                    !!color && normalizeColor(color) === normalizeColor(value)
-                  }
+                  isSelected={!!color && sameColor(color, value)}
                   onFocus={() => {
                     setActiveIndex(index);
                   }}
@@ -622,12 +574,13 @@ export function ColorDropdownMenuItems({
 
                     event.preventDefault();
                     event.stopPropagation();
-                    focusItem(nextIndex);
+                    setActiveIndex(nextIndex);
+                    itemRefs.current[nextIndex]?.focus();
                   }}
                   ref={(element) => {
                     itemRefs.current[index] = element;
                   }}
-                  tabIndex={index === activeIndex ? 0 : -1}
+                  tabIndex={index === tabStop ? 0 : -1}
                   updateColor={updateColor}
                 />
               );
@@ -644,411 +597,33 @@ export function ColorDropdownMenuItems({
   );
 }
 
+/** Text colors that keep about 4:1 contrast on both light and dark pages. */
 export const DEFAULT_COLORS: readonly ColorOption[] = [
-  {
-    isBrightColor: false,
-    name: 'black',
-    value: '#000000',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark grey 4',
-    value: '#434343',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark grey 3',
-    value: '#666666',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark grey 2',
-    value: '#999999',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark grey 1',
-    value: '#B7B7B7',
-  },
-  {
-    isBrightColor: false,
-    name: 'grey',
-    value: '#CCCCCC',
-  },
-  {
-    isBrightColor: false,
-    name: 'light grey 1',
-    value: '#D9D9D9',
-  },
-  {
-    isBrightColor: true,
-    name: 'light grey 2',
-    value: '#EFEFEF',
-  },
-  {
-    isBrightColor: true,
-    name: 'light grey 3',
-    value: '#F3F3F3',
-  },
-  {
-    isBrightColor: true,
-    name: 'white',
-    value: '#FFFFFF',
-  },
-  {
-    isBrightColor: false,
-    name: 'red berry',
-    value: '#980100',
-  },
-  {
-    isBrightColor: false,
-    name: 'red',
-    value: '#FE0000',
-  },
-  {
-    isBrightColor: false,
-    name: 'orange',
-    value: '#FE9900',
-  },
-  {
-    isBrightColor: true,
-    name: 'yellow',
-    value: '#FEFF00',
-  },
-  {
-    isBrightColor: false,
-    name: 'green',
-    value: '#00FF00',
-  },
-  {
-    isBrightColor: false,
-    name: 'cyan',
-    value: '#00FFFF',
-  },
-  {
-    isBrightColor: false,
-    name: 'cornflower blue',
-    value: '#4B85E8',
-  },
-  {
-    isBrightColor: false,
-    name: 'blue',
-    value: '#1300FF',
-  },
-  {
-    isBrightColor: false,
-    name: 'purple',
-    value: '#9900FF',
-  },
-  {
-    isBrightColor: false,
-    name: 'magenta',
-    value: '#FF00FF',
-  },
+  { isBrightColor: false, name: 'gray', value: '#787774' },
+  { isBrightColor: false, name: 'red', value: '#d93f45' },
+  { isBrightColor: false, name: 'orange', value: '#c65f0c' },
+  { isBrightColor: false, name: 'yellow', value: '#a87a1c' },
+  { isBrightColor: false, name: 'green', value: '#188a5a' },
+  { isBrightColor: false, name: 'teal', value: '#13897f' },
+  { isBrightColor: false, name: 'blue', value: '#2f7fe0' },
+  { isBrightColor: false, name: 'indigo', value: '#6b6ff0' },
+  { isBrightColor: false, name: 'purple', value: '#9b59d6' },
+  { isBrightColor: false, name: 'pink', value: '#d6458f' },
+];
 
-  {
-    isBrightColor: false,
-    name: 'light red berry 3',
-    value: '#E6B8AF',
-  },
-  {
-    isBrightColor: false,
-    name: 'light red 3',
-    value: '#F4CCCC',
-  },
-  {
-    isBrightColor: true,
-    name: 'light orange 3',
-    value: '#FCE4CD',
-  },
-  {
-    isBrightColor: true,
-    name: 'light yellow 3',
-    value: '#FFF2CC',
-  },
-  {
-    isBrightColor: true,
-    name: 'light green 3',
-    value: '#D9EAD3',
-  },
-  {
-    isBrightColor: false,
-    name: 'light cyan 3',
-    value: '#D0DFE3',
-  },
-  {
-    isBrightColor: false,
-    name: 'light cornflower blue 3',
-    value: '#C9DAF8',
-  },
-  {
-    isBrightColor: true,
-    name: 'light blue 3',
-    value: '#CFE1F3',
-  },
-  {
-    isBrightColor: true,
-    name: 'light purple 3',
-    value: '#D9D2E9',
-  },
-  {
-    isBrightColor: true,
-    name: 'light magenta 3',
-    value: '#EAD1DB',
-  },
-
-  {
-    isBrightColor: false,
-    name: 'light red berry 2',
-    value: '#DC7E6B',
-  },
-  {
-    isBrightColor: false,
-    name: 'light red 2',
-    value: '#EA9999',
-  },
-  {
-    isBrightColor: false,
-    name: 'light orange 2',
-    value: '#F9CB9C',
-  },
-  {
-    isBrightColor: true,
-    name: 'light yellow 2',
-    value: '#FFE598',
-  },
-  {
-    isBrightColor: false,
-    name: 'light green 2',
-    value: '#B7D6A8',
-  },
-  {
-    isBrightColor: false,
-    name: 'light cyan 2',
-    value: '#A1C4C9',
-  },
-  {
-    isBrightColor: false,
-    name: 'light cornflower blue 2',
-    value: '#A4C2F4',
-  },
-  {
-    isBrightColor: false,
-    name: 'light blue 2',
-    value: '#9FC5E8',
-  },
-  {
-    isBrightColor: false,
-    name: 'light purple 2',
-    value: '#B5A7D5',
-  },
-  {
-    isBrightColor: false,
-    name: 'light magenta 2',
-    value: '#D5A6BD',
-  },
-
-  {
-    isBrightColor: false,
-    name: 'light red berry 1',
-    value: '#CC4125',
-  },
-  {
-    isBrightColor: false,
-    name: 'light red 1',
-    value: '#E06666',
-  },
-  {
-    isBrightColor: false,
-    name: 'light orange 1',
-    value: '#F6B26B',
-  },
-  {
-    isBrightColor: false,
-    name: 'light yellow 1',
-    value: '#FFD966',
-  },
-  {
-    isBrightColor: false,
-    name: 'light green 1',
-    value: '#93C47D',
-  },
-  {
-    isBrightColor: false,
-    name: 'light cyan 1',
-    value: '#76A5AE',
-  },
-  {
-    isBrightColor: false,
-    name: 'light cornflower blue 1',
-    value: '#6C9EEB',
-  },
-  {
-    isBrightColor: false,
-    name: 'light blue 1',
-    value: '#6FA8DC',
-  },
-  {
-    isBrightColor: false,
-    name: 'light purple 1',
-    value: '#8D7CC3',
-  },
-  {
-    isBrightColor: false,
-    name: 'light magenta 1',
-    value: '#C27BA0',
-  },
-
-  {
-    isBrightColor: false,
-    name: 'dark red berry 1',
-    value: '#A61B00',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark red 1',
-    value: '#CC0000',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark orange 1',
-    value: '#E59138',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark yellow 1',
-    value: '#F1C231',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark green 1',
-    value: '#6AA74F',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark cyan 1',
-    value: '#45818E',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark cornflower blue 1',
-    value: '#3B78D8',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark blue 1',
-    value: '#3E84C6',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark purple 1',
-    value: '#664EA6',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark magenta 1',
-    value: '#A64D78',
-  },
-
-  {
-    isBrightColor: false,
-    name: 'dark red berry 2',
-    value: '#84200D',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark red 2',
-    value: '#990001',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark orange 2',
-    value: '#B45F05',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark yellow 2',
-    value: '#BF9002',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark green 2',
-    value: '#38761D',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark cyan 2',
-    value: '#124F5C',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark cornflower blue 2',
-    value: '#1155CB',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark blue 2',
-    value: '#0C5394',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark purple 2',
-    value: '#351C75',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark magenta 2',
-    value: '#741B47',
-  },
-
-  {
-    isBrightColor: false,
-    name: 'dark red berry 3',
-    value: '#5B0F00',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark red 3',
-    value: '#660000',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark orange 3',
-    value: '#783F04',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark yellow 3',
-    value: '#7E6000',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark green 3',
-    value: '#274E12',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark cyan 3',
-    value: '#0D343D',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark cornflower blue 3',
-    value: '#1B4487',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark blue 3',
-    value: '#083763',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark purple 3',
-    value: '#1F124D',
-  },
-  {
-    isBrightColor: false,
-    name: 'dark magenta 3',
-    value: '#4C1130',
-  },
+/**
+ * Translucent background tints that read on both light and dark pages. DOCX
+ * export composites them over white.
+ */
+export const DEFAULT_BACKGROUND_COLORS: readonly ColorOption[] = [
+  { isBrightColor: true, name: 'gray', value: 'rgba(140, 140, 140, 0.3)' },
+  { isBrightColor: true, name: 'red', value: 'rgba(239, 68, 68, 0.3)' },
+  { isBrightColor: true, name: 'orange', value: 'rgba(249, 115, 22, 0.3)' },
+  { isBrightColor: true, name: 'yellow', value: 'rgba(250, 204, 21, 0.3)' },
+  { isBrightColor: true, name: 'green', value: 'rgba(34, 197, 94, 0.3)' },
+  { isBrightColor: true, name: 'teal', value: 'rgba(20, 184, 166, 0.3)' },
+  { isBrightColor: true, name: 'blue', value: 'rgba(59, 130, 246, 0.3)' },
+  { isBrightColor: true, name: 'indigo', value: 'rgba(99, 102, 241, 0.3)' },
+  { isBrightColor: true, name: 'purple', value: 'rgba(168, 85, 247, 0.3)' },
+  { isBrightColor: true, name: 'pink', value: 'rgba(236, 72, 153, 0.3)' },
 ];
