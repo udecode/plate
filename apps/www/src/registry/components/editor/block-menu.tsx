@@ -591,11 +591,45 @@ function BlockHandleMenuItems() {
 // One element for every render, so providing it re-renders no block handle.
 const blockHandleMenuItems = <BlockHandleMenuItems />;
 
+function resolveEventElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+
+  return null;
+}
+
 export function BlockContextMenu({ children }: WrapContentProps) {
   const editor = useEditor();
   const valueRef = React.useRef<Value>(null);
+  const nativeContextMenuRef = React.useRef<boolean | null>(null);
   const [isTouch, setIsTouch] = React.useState(false);
   const readOnly = useEditorReadOnly();
+
+  const shouldKeepNativeContextMenu = (target: Element) => {
+    if (target.closest('[data-board]')) return true;
+
+    if (
+      isTouch ||
+      readOnly ||
+      target.closest('[data-editor-prevent-deselect]') ||
+      (target as HTMLElement).dataset?.editorOpenContextMenu === 'true'
+    ) {
+      return false;
+    }
+
+    const selectable = target.closest<HTMLElement>(
+      '[data-editor-node="element"]'
+    );
+    const node = selectable ? editor.api.dom.resolveNode(selectable) : null;
+
+    return (
+      ElementApi.isElement(node) &&
+      !editor.read.schema.isVoid(node) &&
+      editor.read.selection.nodeMode() === null &&
+      editor.read.selection.intersects(node) &&
+      (editor.read.selection.isExpanded() || editor.api.dom.isFocused())
+    );
+  };
 
   React.useEffect(() => {
     const update = () => {
@@ -655,12 +689,33 @@ export function BlockContextMenu({ children }: WrapContentProps) {
           <div
             className="w-full"
             onContextMenu={(event) => {
-              if (
-                event.target instanceof Element &&
-                event.target.closest('[data-board]')
-              ) {
+              const target = resolveEventElement(event.target);
+              const keepNative =
+                nativeContextMenuRef.current ??
+                (target ? shouldKeepNativeContextMenu(target) : false);
+
+              nativeContextMenuRef.current = null;
+
+              if (keepNative) {
                 event.stopPropagation();
               }
+            }}
+            onMouseDownCapture={(event) => {
+              if (
+                event.button !== 2 &&
+                !(event.button === 0 && event.ctrlKey)
+              ) {
+                nativeContextMenuRef.current = null;
+                return;
+              }
+
+              const target = resolveEventElement(event.target);
+
+              // Snapshot before Plite's capture mousedown moves the caret into
+              // an unselected right-clicked block.
+              nativeContextMenuRef.current = target
+                ? shouldKeepNativeContextMenu(target)
+                : false;
             }}
           >
             <BlockHandleMenuContext value={blockHandleMenuItems}>

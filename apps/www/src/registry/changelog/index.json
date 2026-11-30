@@ -512,6 +512,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-menu-focus-and-selection",
+      "href": "/registry/changelog/2026-11-30-menu-focus-and-selection.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Restore editor focus on Suggestion mode and BlockContextMenu close, and preserve native context menu on selected text",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["mode-toolbar-button", "block-menu", "editor-context-menu"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-prompt-editor-codec-and-ergonomics",
       "href": "/registry/changelog/2026-11-30-prompt-editor-codec-and-ergonomics.json",
       "status": "draft",

@@ -146,6 +146,7 @@ function ModeToolbarButtonContent({
           {suggestionsInstalled && (
             <DropdownMenuRadioItem
               className="*:[svg]:text-muted-foreground"
+              finalFocus={() => editor.api.dom.focus()}
               value="suggestion"
             >
               {MODE_ITEMS.suggestion.icon}

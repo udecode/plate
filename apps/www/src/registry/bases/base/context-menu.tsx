@@ -1,6 +1,7 @@
 'use client';
 
 import type { ContextMenu as BaseContextMenuPrimitive } from '@base-ui/react/context-menu';
+import { cn } from 'cn';
 import * as React from 'react';
 
 import {
@@ -9,6 +10,7 @@ import {
   ContextMenuContent as ShadcnContextMenuContent,
   ContextMenuItem as ShadcnContextMenuItem,
   ContextMenuRadioItem as ShadcnContextMenuRadioItem,
+  ContextMenuSubContent as ShadcnContextMenuSubContent,
   ContextMenuTrigger as ShadcnContextMenuTrigger,
 } from '@/components/ui/context-menu';
 
@@ -53,7 +55,6 @@ export {
   ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuSub,
-  ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from '@/components/ui/context-menu';
 
@@ -155,6 +156,7 @@ export function ContextMenu({
 }
 
 export function ContextMenuContent({
+  className,
   onFinalFocus,
   ...props
 }: Omit<React.ComponentPropsWithoutRef<'div'>, 'onAbort'> & {
@@ -167,6 +169,7 @@ export function ContextMenuContent({
   return (
     <BaseContextMenuContent
       {...props}
+      className={cn('data-closed:animate-none!', className)}
       finalFocus={
         onFinalFocus
           ? () => {
@@ -177,6 +180,18 @@ export function ContextMenuContent({
             }
           : undefined
       }
+    />
+  );
+}
+
+export function ContextMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof ShadcnContextMenuSubContent>) {
+  return (
+    <ShadcnContextMenuSubContent
+      {...props}
+      className={cn('data-closed:animate-none!', className)}
     />
   );
 }

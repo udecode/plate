@@ -1,10 +1,12 @@
 'use client';
 
+import { cn } from 'cn';
 import * as React from 'react';
 
 import {
   ContextMenu as ShadcnContextMenu,
   ContextMenuContent as ShadcnContextMenuContent,
+  ContextMenuSubContent as ShadcnContextMenuSubContent,
   ContextMenuTrigger as ShadcnContextMenuTrigger,
 } from '@/components/ui/context-menu';
 
@@ -19,7 +21,6 @@ export {
   ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuSub,
-  ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from '@/components/ui/context-menu';
 
@@ -76,6 +77,7 @@ export function ContextMenu({
 }
 
 export function ContextMenuContent({
+  className,
   onFinalFocus,
   onPointerDownCapture,
   onPointerUpCapture,
@@ -92,6 +94,7 @@ export function ContextMenuContent({
   return (
     <ShadcnContextMenuContent
       {...props}
+      className={cn('data-[state=closed]:animate-none!', className)}
       onCloseAutoFocus={onFinalFocus}
       onPointerDownCapture={(event) => {
         openingPress?.end();
@@ -101,6 +104,18 @@ export function ContextMenuContent({
         if (openingPress?.releasedInPlace(event)) event.preventDefault();
         onPointerUpCapture?.(event);
       }}
+    />
+  );
+}
+
+export function ContextMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof ShadcnContextMenuSubContent>) {
+  return (
+    <ShadcnContextMenuSubContent
+      {...props}
+      className={cn('data-[state=closed]:animate-none!', className)}
     />
   );
 }

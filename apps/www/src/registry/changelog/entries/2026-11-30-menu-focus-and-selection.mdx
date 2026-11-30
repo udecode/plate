@@ -1,0 +1,15 @@
+---
+id: 2026-11-30-menu-focus-and-selection
+date: 2026-11-30
+status: draft
+kind: fix
+summary: 'Restore editor focus on Suggestion mode and BlockContextMenu close, and preserve native context menu on selected text'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-mode-toolbar-restore-editor-focus-suggestion-c1a0a4a8","kind":"fix","migrationNotes":[]} -->
+
+- **`mode-toolbar-button`**: Restore editor focus when switching to Suggestion mode so immediate typing lands in the document.
+- **`block-menu`**, **`editor-context-menu`**: Disable exit animation on `ContextMenuContent` and `ContextMenuSubContent` so immediate typing after block menu actions is not dropped, and leave right-clicks inside active text selections or focused blocks to the browser context menu.

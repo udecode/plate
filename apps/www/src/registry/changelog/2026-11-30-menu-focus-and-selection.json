@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-menu-focus-and-selection",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-menu-focus-and-selection.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Restore editor focus on Suggestion mode and BlockContextMenu close, and preserve native context menu on selected text",
+  "targets": [
+    {
+      "name": "mode-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/mode-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-context-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/context-menu.tsx",
+        "apps/www/src/registry/bases/radix/context-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-mode-toolbar-restore-editor-focus-suggestion-c1a0a4a8",
+      "kind": "fix",
+      "summary": "Restore editor focus when switching to Suggestion mode so immediate typing lands in the document.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mode-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-menu-focus-and-selection",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-menu-focus-and-selection-2",
+      "kind": "behavior",
+      "summary": "Disable exit animation on `ContextMenuContent` and `ContextMenuSubContent` so immediate typing after block menu actions is not dropped, and leave right-clicks inside active text selections or focused blocks to the browser context menu.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["block-menu", "editor-context-menu"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-menu-focus-and-selection",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
