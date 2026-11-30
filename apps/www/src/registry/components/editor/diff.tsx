@@ -1,8 +1,13 @@
 'use client';
 
 import { cn } from 'cn';
-import { type InitialValue, NodeApi, type PluginReference } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type EditorDocumentValue,
+  type InitialValue,
+  NodeApi,
+  type PluginReference,
+} from 'platejs';
+import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import {
   type ComparedChange,
   type Comparison,
@@ -936,6 +941,33 @@ const unwrapDocumentValue = (value: InitialValue) => {
   return value;
 };
 
+const toDocumentValue = (value: InitialValue): EditorDocumentValue => {
+  const unwrapped = unwrapDocumentValue(value);
+
+  return Array.isArray(unwrapped) ? { children: unwrapped } : unwrapped;
+};
+
+const projectAcceptedDocument = (
+  editor: Editor,
+  value: InitialValue
+): EditorDocumentValue => {
+  const document = toDocumentValue(value);
+  const projected = projectAuthoredDocument(document, {
+    editor,
+    projection: 'accepted',
+  });
+
+  if (projected.ok) {
+    return projected.pending > 0 ? projected.document : document;
+  }
+
+  const fallback = projectAuthoredDocument(document, {
+    projection: 'accepted',
+  });
+
+  return fallback.pending > 0 ? fallback.document : document;
+};
+
 const destroyedEditors = new WeakSet<Editor>();
 const retiredEditors = new WeakSet<Editor>();
 const disconnectedEditors = new WeakSet<Editor>();
@@ -994,7 +1026,8 @@ type DocumentDiffProps = (
  * read-only suggestion marks, falling back to the structured `<Diff>` when the
  * comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped
  * and validated structurally against the preview schema so snapshots saved
- * without `AuthoredPlugin` compare cleanly.
+ * without `AuthoredPlugin` compare cleanly, and pending authored suggestions on
+ * `before` and `after` are projected to their accepted state before diffing.
  */
 export function DocumentDiff({
   after,
@@ -1093,10 +1126,36 @@ export function DocumentDiff({
           userId,
         });
 
+        let authored = previewEditor.plugin(AuthoredPlugin);
+
+        if (!providedComparison && authored.installed) {
+          if (authored.read.changes({ limit: 1 }).items.length > 0) {
+            authored.update.decide({ action: 'reject', all: true });
+          }
+
+          if (authored.read.changes({ limit: 1 }).items.length > 0) {
+            const cleanBefore = projectAcceptedDocument(
+              previewEditor,
+              previewEditor.read.value()
+            );
+
+            destroyEditor(previewEditor);
+            previewEditor = createEditor({
+              initialValue: cleanBefore,
+              plugins: resolvedPlugins,
+              ...(schema ? { schema } : {}),
+              userId,
+            });
+            authored = previewEditor.plugin(AuthoredPlugin);
+          }
+        }
+
         const comparison =
           providedComparison ??
           (await compare({
-            after: unwrapDocumentValue(after),
+            after: authored.installed
+              ? projectAcceptedDocument(previewEditor, after)
+              : unwrapDocumentValue(after),
             before: previewEditor.read.value(),
             ...(identity ? { identity } : {}),
             schema: previewEditor.read.schema,
@@ -1108,7 +1167,6 @@ export function DocumentDiff({
           return;
         }
 
-        const authored = previewEditor.plugin(AuthoredPlugin);
         // `<EditorContent>` shows only the primary root, so a change in a
         // named root would be invisible inline.
         const imported =

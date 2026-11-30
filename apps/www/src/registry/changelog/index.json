@@ -249,6 +249,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-diff-project-pending-authored",
+      "href": "/registry/changelog/2026-11-30-diff-project-pending-authored.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Project pending authored suggestions to accepted content before inline diffing in DocumentDiff",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["diff"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-dnd-duplicate-can-and-rtl-dot",
       "href": "/registry/changelog/2026-11-30-dnd-duplicate-can-and-rtl-dot.json",
       "status": "draft",
