@@ -44,7 +44,7 @@ const createPrevious = (getBefore: () => EditorStaticApi['before']) =>
         return undefined;
       }
 
-      return editorNode(editor, previousPath) as any;
+      return editorNode(editor, previousPath);
     }
 
     let start: Span[0] | undefined;

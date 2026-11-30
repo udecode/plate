@@ -1,4 +1,5 @@
 import { getEditorSchema } from '../core/editor-runtime';
+import { toPublicRoot } from '../core/public-root';
 import {
   applyBuiltDocumentChange,
   getEditorUpdateRoot,
@@ -7,7 +8,12 @@ import {
 } from '../core/public-state';
 import { canReplaceChildrenWithText } from '../core/writable-text';
 import { isStructuralEdge, readTextEdge } from '../editor/point';
-import { NodeApi, type Point, SelectionApi } from '../interfaces';
+import {
+  type Descendant,
+  NodeApi,
+  type Point,
+  SelectionApi,
+} from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   getChildren as editorGetChildren,
@@ -125,8 +131,52 @@ export const deleteWholeTopLevelBlockRange = (
     () => children.slice(startIndex, endIndex + 1)
   );
   const wholeDocument = removedChildren.length === children.length;
+  const root = getEditorUpdateRoot(editor);
+  const schema = getEditorSchema(editor);
+  const rootContent = schema.getRootContent(root);
+  const remainingCount = children.length - removedChildren.length;
+  let requiredRemainder: Descendant | null = null;
+  let requiredRemainderCaret: Point | null = null;
+
+  if (
+    !wholeDocument &&
+    endIndex === children.length - 1 &&
+    rootContent != null &&
+    remainingCount < (rootContent.min ?? 0)
+  ) {
+    try {
+      const candidate = schema.tryCreateDefaultChild({
+        at: [startIndex],
+        root: toPublicRoot(root),
+      });
+      const removing = Array.from(
+        { length: removedChildren.length },
+        (_, offset) => startIndex + offset
+      );
+
+      if (
+        candidate &&
+        schema.canPlaceAtPath([startIndex], [candidate], { removing, root })
+      ) {
+        const [firstNode, relativePath] = NodeApi.first(candidate, []);
+
+        if (NodeApi.isText(firstNode)) {
+          requiredRemainder = candidate;
+          requiredRemainderCaret = {
+            offset: 0,
+            path: [startIndex, ...relativePath],
+          };
+        }
+      }
+    } catch {
+      requiredRemainder = null;
+      requiredRemainderCaret = null;
+    }
+  }
+
   const caret =
-    landing.path[0] > endIndex
+    requiredRemainderCaret ??
+    (landing.path[0] > endIndex
       ? {
           ...landing,
           path: [
@@ -134,10 +184,14 @@ export const deleteWholeTopLevelBlockRange = (
             ...landing.path.slice(1),
           ],
         }
-      : landing;
+      : landing);
 
   profileCoreDuration('delete-whole-range-apply', () => {
-    const root = getEditorUpdateRoot(editor);
+    const replacements = wholeDocument
+      ? [{ ...startBlock, children: [{ text: '' }] }]
+      : requiredRemainder
+        ? [requiredRemainder]
+        : [];
 
     applyBuiltDocumentChange(
       editor,
@@ -147,7 +201,7 @@ export const deleteWholeTopLevelBlockRange = (
           [],
           startIndex,
           removedChildren.length,
-          wholeDocument ? [{ ...startBlock, children: [{ text: '' }] }] : []
+          replacements
         ),
       select
         ? {

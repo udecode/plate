@@ -162,9 +162,17 @@ const tryInsertBreakAtBlockStart = (
   applyBuiltDocumentChange(editor, (builder, activeRoot) =>
     builder.insertNode(activeRoot, blockPath, aboveBlock)
   );
+  const nextAnchor =
+    selection.anchor.root !== undefined
+      ? {
+          offset: selection.anchor.offset,
+          path: nextAnchorPath,
+          root: selection.anchor.root,
+        }
+      : { offset: selection.anchor.offset, path: nextAnchorPath };
   select(editor, {
-    anchor: { offset: selection.anchor.offset, path: nextAnchorPath },
-    focus: { offset: selection.anchor.offset, path: nextAnchorPath },
+    anchor: nextAnchor,
+    focus: nextAnchor,
   });
 
   return true;
@@ -177,8 +185,6 @@ export const applyInsertBreak: EditorStaticApi['insertBreak'] = (editor) => {
     startEmptyRoot(editor);
     return;
   }
-
-  const softBreakRange = getNextSoftBreakRange(editor);
 
   // Node selections may be disjoint, so they have no truthful break target.
   if (selection && !RangeApi.isRange(selection)) return;
@@ -199,6 +205,8 @@ export const applyInsertBreak: EditorStaticApi['insertBreak'] = (editor) => {
       tx.setSelection(SelectionApi.text(landed));
     });
   }
+
+  const softBreakRange = getNextSoftBreakRange(editor);
 
   if (softBreakRange) {
     deleteText(editor, { at: softBreakRange, hanging: true });

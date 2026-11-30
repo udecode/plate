@@ -1,7 +1,9 @@
 import { dispatchCommand } from '../core/command-registry';
+import { landTextWriteOutsideStruck } from '../core/content-landing';
 import { editorCommands } from '../core/editor-commands';
 import {
   getActiveEditorTransaction,
+  getChildList,
   getCurrentMarks,
   getEditorStateView,
   getEditorUpdateRoot,
@@ -19,6 +21,7 @@ import {
   getSelection as editorGetSelection,
 } from '../interfaces/editor';
 import { RangeApi } from '../interfaces/range';
+import { SelectionApi } from '../interfaces/selection';
 import { withoutTypedMarks } from '../transforms-text/insert-text';
 import { breakAtSelectedBlockVoid } from './block-void-break';
 import { refusesReadOnlyWrite } from './element-read-only';
@@ -29,34 +32,36 @@ export const applyInsertSoftBreak: EditorStaticApi['insertSoftBreak'] = (
 ) => {
   const selection = editorGetSelection(editor);
 
-  if (
-    selection &&
-    RangeApi.isRange(selection) &&
-    refusesReadOnlyWrite(editor, selection)
-  ) {
+  if (selection && !RangeApi.isRange(selection)) {
     return;
   }
 
-  if (breakAtSelectedBlockVoid(editor)) {
+  const landed =
+    selection &&
+    landTextWriteOutsideStruck(editor, selection, getChildList(editor));
+
+  if (landed && refusesReadOnlyWrite(editor, landed)) {
     return;
   }
 
-  if (
-    selection &&
-    RangeApi.isRange(selection) &&
-    RangeApi.isExpanded(selection)
-  ) {
+  if (landed && landed !== selection) {
+    runEditorTransaction(editor, (tx) => {
+      tx.setSelection(SelectionApi.text(landed));
+    });
+  }
+
+  if (landed && breakAtSelectedBlockVoid(editor)) {
+    return;
+  }
+
+  if (landed && RangeApi.isExpanded(landed)) {
     runEditorTransaction(editor, () => {
       const activeTx = getActiveEditorTransaction(editor);
       const state = activeTx ? getEditorStateView(editor) : null;
       const targetRoot =
-        selection.anchor.root ??
-        selection.focus.root ??
-        getEditorUpdateRoot(editor);
+        landed.anchor.root ?? landed.focus.root ?? getEditorUpdateRoot(editor);
       const over =
-        activeTx && state
-          ? readRangeLanding(state, selection, targetRoot)
-          : null;
+        activeTx && state ? readRangeLanding(state, landed, targetRoot) : null;
 
       if (
         activeTx &&
@@ -65,13 +70,13 @@ export const applyInsertSoftBreak: EditorStaticApi['insertSoftBreak'] = (
         canApplyRawWholeBlockLanding(
           editor,
           state,
-          selection,
+          landed,
           over.landing.blocks,
           over.root
         )
       ) {
         writeWholeBlockLanding(activeTx, over.landing, {
-          at: selection,
+          at: landed,
           direction: 'backward',
         });
       }

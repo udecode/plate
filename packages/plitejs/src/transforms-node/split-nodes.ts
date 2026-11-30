@@ -98,6 +98,7 @@ const deleteRange = (editor: Editor, range: Range): Point | null => {
   }
 
   const [start, end] = RangeApi.edges(range);
+  const endInGridCell = readGridCell(editor, end.path) !== null;
   const [endBlock] = getNodes(editor, {
     at: end,
     match: (node) => NodeApi.isElement(node) && editorIsBlock(editor, node),
@@ -116,6 +117,13 @@ const deleteRange = (editor: Editor, range: Range): Point | null => {
 
   if (!removal) return null;
   if (removal.kind === 'grid') return removal.landing;
+  if (
+    endInGridCell &&
+    removal.landing &&
+    readGridCell(editor, removal.landing.path) === null
+  ) {
+    return removal.landing;
+  }
 
   const selection = getCurrentSelection(editor);
   const selectionInUpdateRoot =

@@ -35,6 +35,7 @@ import {
   after as editorAfter,
   before as editorBefore,
   getChildren as editorGetChildren,
+  void as editorVoid,
 } from '../interfaces/editor';
 import { stripLocationRoots } from '../internal/root-location';
 import { removeNodes } from '../transforms-node';
@@ -317,6 +318,17 @@ const readLanding = (
 
   if (nextTo) return { at: nextTo, kind: 'point' };
 
+  const startTop = start.path[0];
+  const endTop = end.path[0];
+
+  if (startTop != null && endTop != null) {
+    for (let index = startTop; index <= endTop; index += 1) {
+      const kept = writable(readTextEdge(editor, [index], 'start'));
+
+      if (kept) return { at: kept, kind: 'point' };
+    }
+  }
+
   const removedTopLevel = steps.filter(
     (step) => step.kind === 'node' && step.at.length === 1
   ).length;
@@ -508,6 +520,25 @@ export const planGridSteps = (
           if (isCell && covered) {
             cover();
             continue;
+          }
+
+          if (isCell && holdsStart && !holdsEnd && PointApi.equals(from, to)) {
+            const startVoid = editorVoid(editor, {
+              at: from,
+              mode: 'highest',
+            });
+
+            if (
+              startVoid &&
+              PathApi.isDescendant(startVoid[1], cellPath) &&
+              !editorSchema.isReadOnly(startVoid[0])
+            ) {
+              (cleared.length === 0 ? leading : trailing).push({
+                at: startVoid[1],
+                kind: 'node',
+              });
+              continue;
+            }
           }
 
           (holdsStart && cleared.length === 0 ? leading : trailing).push(

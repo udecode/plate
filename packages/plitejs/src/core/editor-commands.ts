@@ -1,4 +1,7 @@
-import { refusesReadOnlyNodeSelection } from '../editor/element-read-only';
+import {
+  refusesReadOnlyNodeSelection,
+  refusesReadOnlyWrite,
+} from '../editor/element-read-only';
 import type {
   ContentSlice,
   EditorCommand,
@@ -9,7 +12,6 @@ import type {
   EditorTransactionSpecBuilder,
   NodeTarget,
   TextTarget,
-  Value,
 } from '../interfaces/editor';
 import type { Location } from '../interfaces/location';
 import {
@@ -20,6 +22,7 @@ import {
   type NodeTypeSelector,
 } from '../interfaces/node';
 import { PathApi } from '../interfaces/path';
+import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import {
   type EditorSelection,
@@ -79,32 +82,34 @@ import { notePasteLoss, planPaste, writePaste } from './slice-landing';
 import { readLastCommitAnnotation } from './transaction-values';
 import { preservesSelectionForExplicitTarget } from './update-root-selection';
 import {
-  equalsInRoot,
-  getBlockVoidBoundaryDeleteSpec,
-  getLeadingInlineVoidBoundaryDeleteSpec,
-} from './void-boundary-delete';
-import {
   blockReplacing,
   canApplyCommandWholeBlockLanding,
   getConsistentBlockTextMarks,
   getFullBlockTextReplacement,
-  getFullySelectedSiblingBlocks,
   LINE_BREAK_PATTERN,
   readLandingRange,
   readRangeLanding,
   readWholeBlockLanding,
   tripleClickedBlock,
   typesInPlace,
+  writeFullBlockTextReplacement,
   writeWholeBlockLanding,
 } from './whole-block-landing';
 
-export {
-  getFullySelectedSiblingBlocks,
-  readWholeBlockLanding,
-  tripleClickedBlock,
+export { readWholeBlockLanding, tripleClickedBlock };
+
+const equalsInRoot = (point: Point | undefined, target: Point) => {
+  if (!point) return false;
+
+  return PointApi.equals(
+    point.root === undefined && target.root !== undefined
+      ? { ...point, root: target.root }
+      : point,
+    target
+  );
 };
 
-type CommandStateView = EditorStateView<Value, any>;
+type CommandStateView = EditorStateView;
 
 type CommandTargetOptions<
   TOptions extends { at?: Location | NodeSelection },
@@ -336,28 +341,16 @@ export const editorCommands: EditorCommands = Object.freeze({
   }),
   delete: defineCommand<DeleteCommand>('content.delete', {
     locate: false,
-    build: ({ input, state }) => {
-      const boundarySpec =
-        !getCurrentNodeSelection(state) &&
-        input.direction === 'backward' &&
-        input.unit === 'character'
-          ? (getLeadingInlineVoidBoundaryDeleteSpec(state) ??
-            getBlockVoidBoundaryDeleteSpec(state))
-          : null;
+    build: ({ input, state }) =>
+      state.transaction((tx) => {
+        const options = { unit: input.unit };
 
-      return (
-        boundarySpec ??
-        state.transaction((tx) => {
-          const options = { unit: input.unit };
-
-          if (input.direction === 'backward') {
-            tx.text.deleteBackward(options);
-          } else {
-            tx.text.deleteForward(options);
-          }
-        })
-      );
-    },
+        if (input.direction === 'backward') {
+          tx.text.deleteBackward(options);
+        } else {
+          tx.text.deleteForward(options);
+        }
+      }),
   }),
   deleteSlice: defineCommand<DeleteSliceCommand>('slice.delete', {
     locate: (input, place) => {
@@ -654,16 +647,9 @@ export const editorCommands: EditorCommands = Object.freeze({
 
           selectMovedTarget(tx, state, input.options?.at, target);
           const replace = () => {
-            tx.nodes.replaceChildren([replacement.replacement], {
-              at: replacement.parentPath,
-              count: replacement.count,
-              index: replacement.index,
-              ...(replacement.root ? { root: replacement.root } : {}),
-              ...(preservesSelection
-                ? getCurrentSelection(activeEditor) === null
-                  ? { newSelection: null }
-                  : {}
-                : { newSelection: replacement.selection }),
+            writeFullBlockTextReplacement(tx, replacement, {
+              preserveNullSelection: getCurrentSelection(activeEditor) === null,
+              preservesSelection,
             });
           };
 
@@ -745,9 +731,15 @@ export const editorCommands: EditorCommands = Object.freeze({
   }),
   transposeCharacter: defineCommand('text.transpose', {
     build: ({ state }) => {
+      if (getCurrentNodeSelection(state)) return false;
+
       const selection = state.selection();
 
       if (!selection || !RangeApi.isCollapsed(selection)) return false;
+
+      const activeEditor = getActiveCommandEditor();
+
+      if (refusesReadOnlyWrite(activeEditor, selection)) return false;
 
       const cursor = selection.anchor;
       const before = state.points.before(cursor, { unit: 'character' });
@@ -767,7 +759,8 @@ export const editorCommands: EditorCommands = Object.freeze({
 
       if (
         !PathApi.equals(start.path, middle.path) ||
-        !PathApi.equals(middle.path, end.path)
+        !PathApi.equals(middle.path, end.path) ||
+        refusesReadOnlyWrite(activeEditor, { anchor: start, focus: end })
       ) {
         return false;
       }

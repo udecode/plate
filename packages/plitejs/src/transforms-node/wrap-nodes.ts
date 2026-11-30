@@ -48,28 +48,10 @@ import { MAIN_ROOT_KEY, stripLocationRoots } from '../internal/root-location';
 import { select } from '../transforms-selection/select';
 import { matchPath } from '../utils/match-path';
 import { normalizeNodeMatch } from '../utils/node-match';
-import { mergeNodes } from './merge-nodes';
+import { mergeAdjacentTextRunsInParent } from './merge-nodes';
 import { splitNodesKeepingType } from './split-nodes';
 
-const mergeAdjacentTextRunsIn = (editor: Editor, parentPath: Path) => {
-  const [parent] = getNode(editor, parentPath);
-
-  if (!ElementApi.isElement(parent)) return;
-
-  for (let index = parent.children.length - 1; index > 0; index--) {
-    const [node] = getNode(editor, [...parentPath, index]);
-    const [previous] = getNode(editor, [...parentPath, index - 1]);
-
-    if (
-      NodeApi.isText(node) &&
-      NodeApi.isText(previous) &&
-      JSON.stringify(NodeApi.extractProps(node)) ===
-        JSON.stringify(NodeApi.extractProps(previous))
-    ) {
-      mergeNodes(editor, { at: [...parentPath, index] });
-    }
-  }
-};
+const mergeAdjacentTextRunsIn = mergeAdjacentTextRunsInParent;
 
 export const wrapNodes = ((
   editor: Editor,

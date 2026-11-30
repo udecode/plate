@@ -4,6 +4,7 @@ import {
   getChildren,
   getCurrentSelection,
   runEditorTransaction,
+  withEditorUpdateRootScope,
 } from '../core/public-state';
 import { withoutPlacement } from '../core/view-carets';
 import { node as getNode } from '../editor/node';
@@ -37,12 +38,20 @@ export const removeNodes = ((
     nodeSelection: NodeSelection,
     clearSelection: boolean
   ) => {
-    const { paths } = nodeSelection;
+    const { paths, root } = nodeSelection;
 
     runEditorTransaction(editor, (tx) => {
       if (clearSelection) tx.setSelection(null);
-      for (const path of paths.toReversed()) {
-        removeNodes(editor, { ...options, at: path });
+      const run = () => {
+        for (const path of paths.toReversed()) {
+          removeNodes(editor, { ...options, at: path });
+        }
+      };
+
+      if (root) {
+        withEditorUpdateRootScope(editor, root, run);
+      } else {
+        run();
       }
     });
   };

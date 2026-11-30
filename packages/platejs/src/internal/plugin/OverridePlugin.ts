@@ -169,6 +169,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             }
 
             let exitRefused = false;
+            let liftRefused = false;
             let resetRefused = false;
             const transaction = state.transaction((tx) => {
               if (action === 'none') return;
@@ -181,7 +182,16 @@ export const OverridePlugin = definePlugin('override', {}).extend(
                 return;
               }
               if (action === 'lift') {
+                const beforeChildren =
+                  selectionRoot && selectionRoot !== MAIN_ROOT_KEY
+                    ? tx.root(selectionRoot)
+                    : tx.children();
                 tx.nodes.lift({ at: blockTarget });
+                const afterChildren =
+                  selectionRoot && selectionRoot !== MAIN_ROOT_KEY
+                    ? tx.root(selectionRoot)
+                    : tx.children();
+                liftRefused = afterChildren === beforeChildren;
                 return;
               }
               if (action === 'deleteExit') {
@@ -191,7 +201,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               exitRefused = !tx.break.exit();
             });
 
-            if (resetRefused) return null;
+            if (resetRefused || liftRefused) return null;
 
             return exitRefused ? false : transaction;
           };
@@ -368,6 +378,76 @@ export const OverridePlugin = definePlugin('override', {}).extend(
           }
 
           const selectionRoot = SelectionApi.root(selection);
+          const getElementAtPath = (
+            path: Path
+          ): readonly [Element, Path] | undefined => {
+            const entry = state.nodes.get(
+              selectionRoot ? { offset: 0, path, root: selectionRoot } : path
+            );
+
+            return entry && ElementApi.isElement(entry[0])
+              ? [entry[0], entry[1]]
+              : undefined;
+          };
+          const hasReadOnlyOwnerRoot = (root: string | undefined) => {
+            if (!root || root === MAIN_ROOT_KEY) return false;
+
+            const entries = new Map(
+              state.roots().map((entry) => [entry.root, entry])
+            );
+            const visited = new Set<string>();
+            const stack = [root];
+
+            while (stack.length > 0) {
+              const currentRoot = stack.pop();
+
+              if (!currentRoot || visited.has(currentRoot)) continue;
+              visited.add(currentRoot);
+
+              const entry = entries.get(currentRoot);
+
+              if (!entry) continue;
+
+              for (const owner of entry.owners) {
+                for (let depth = owner.path.length; depth >= 1; depth--) {
+                  const ancestor = state.nodes.get(
+                    owner.root && owner.root !== MAIN_ROOT_KEY
+                      ? {
+                          offset: 0,
+                          path: owner.path.slice(0, depth),
+                          root: owner.root,
+                        }
+                      : owner.path.slice(0, depth)
+                  )?.[0];
+
+                  if (
+                    ancestor &&
+                    ElementApi.isElement(ancestor) &&
+                    state.schema.isReadOnly(ancestor)
+                  ) {
+                    return true;
+                  }
+                }
+
+                if (owner.root && owner.root !== MAIN_ROOT_KEY) {
+                  stack.push(owner.root);
+                }
+              }
+            }
+
+            return false;
+          };
+          const hasReadOnlyAncestor = (path: Path) => {
+            if (hasReadOnlyOwnerRoot(selectionRoot)) return true;
+
+            for (let depth = path.length; depth >= 1; depth--) {
+              const entry = getElementAtPath(path.slice(0, depth));
+
+              if (entry && state.schema.isReadOnly(entry[0])) return true;
+            }
+
+            return false;
+          };
           const selectAdjacentBlockVoid = (
             adjacent: readonly [unknown, Path] | undefined,
             current: readonly [Element, Path]
@@ -377,7 +457,8 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               !ElementApi.isElement(adjacent[0]) ||
               !state.schema.isBlock(adjacent[0]) ||
               !state.schema.isVoid(adjacent[0]) ||
-              !state.nodes.isSelectable(adjacent[0])
+              !state.nodes.isSelectable(adjacent[0]) ||
+              hasReadOnlyAncestor(current[1])
             ) {
               return null;
             }
@@ -398,17 +479,6 @@ export const OverridePlugin = definePlugin('override', {}).extend(
                 tx.nodes.remove({ at: currentTarget });
               }
             });
-          };
-          const getElementAtPath = (
-            path: Path
-          ): readonly [Element, Path] | undefined => {
-            const entry = state.nodes.get(
-              selectionRoot ? { offset: 0, path, root: selectionRoot } : path
-            );
-
-            return entry && ElementApi.isElement(entry[0])
-              ? [entry[0], entry[1]]
-              : undefined;
           };
           const getStructuralSibling = (
             path: Path,
@@ -475,7 +545,18 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             const transaction = state.transaction((tx) => {
               if (action === 'reset') {
                 applied = tx.blocks.reset({ at: target });
-              } else tx.nodes.lift({ at: target });
+              } else {
+                const beforeChildren =
+                  selectionRoot && selectionRoot !== MAIN_ROOT_KEY
+                    ? tx.root(selectionRoot)
+                    : tx.children();
+                tx.nodes.lift({ at: target });
+                const afterChildren =
+                  selectionRoot && selectionRoot !== MAIN_ROOT_KEY
+                    ? tx.root(selectionRoot)
+                    : tx.children();
+                applied = afterChildren !== beforeChildren;
+              }
             });
 
             return applied ? transaction : null;

@@ -28,7 +28,6 @@ import {
 import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   getChildren as editorGetChildren,
-  hasPath as editorHasPath,
   isBlock as editorIsBlock,
   isEnd as editorIsEnd,
   isStart as editorIsStart,
@@ -44,7 +43,7 @@ import { MAIN_ROOT_KEY, stripLocationRoots } from '../internal/root-location';
 import { matchPath } from '../utils/match-path';
 import { normalizeNodeMatch } from '../utils/node-match';
 import { liftNodes } from './lift-nodes';
-import { mergeNodes } from './merge-nodes';
+import { mergeAdjacentTextRunsInParent } from './merge-nodes';
 import { splitNodesKeepingType } from './split-nodes';
 
 const getChildren = (editor: Editor, node: Ancestor): readonly Descendant[] =>
@@ -64,27 +63,7 @@ const comparePoints = (left: Point, right: Point) => {
   return left.offset < right.offset ? -1 : 1;
 };
 
-const mergeAdjacentTextRuns = (editor: Editor, parentPath: Path) => {
-  if (parentPath.length === 0 || !editorHasPath(editor, parentPath)) return;
-
-  const [parent] = getNode(editor, parentPath);
-
-  if (!NodeApi.isElement(parent)) return;
-
-  for (let index = parent.children.length - 1; index > 0; index--) {
-    const [node] = getNode(editor, [...parentPath, index]);
-    const [previous] = getNode(editor, [...parentPath, index - 1]);
-
-    if (
-      NodeApi.isText(node) &&
-      NodeApi.isText(previous) &&
-      JSON.stringify(NodeApi.extractProps(node)) ===
-        JSON.stringify(NodeApi.extractProps(previous))
-    ) {
-      mergeNodes(editor, { at: [...parentPath, index] });
-    }
-  }
-};
+const mergeAdjacentTextRuns = mergeAdjacentTextRunsInParent;
 
 export const unwrapNodes = ((
   editor: Editor,

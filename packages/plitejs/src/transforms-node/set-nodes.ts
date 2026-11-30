@@ -5,6 +5,7 @@ import {
   applyBuiltDocumentChange,
   getActiveUpdateRoot,
   runEditorTransaction,
+  withEditorUpdateRootScope,
 } from '../core/public-state';
 import { withoutPlacement } from '../core/view-carets';
 import { node as editorNode } from '../editor/node';
@@ -129,17 +130,24 @@ export const setNodes = ((
       return;
     }
     if (SelectionApi.isNode(at)) {
-      for (const target of at.paths) {
-        setNodes(editor, props, { ...options, at: target });
+      const { paths, root: nodeRoot } = at;
+      const run = () => {
+        for (const target of paths) {
+          setNodes(editor, props, { ...options, at: target });
+        }
+      };
+
+      if (nodeRoot) {
+        withEditorUpdateRootScope(editor, nodeRoot, run);
+      } else {
+        run();
       }
       return;
     }
     const root =
-      (SelectionApi.isNode(at)
-        ? at.root
-        : LocationApi.isRange(at)
-          ? (at.anchor.root ?? at.focus.root)
-          : undefined) ??
+      (LocationApi.isRange(at)
+        ? (at.anchor.root ?? at.focus.root)
+        : undefined) ??
       getActiveUpdateRoot(editor) ??
       'main';
 
@@ -212,26 +220,6 @@ export const setNodes = ((
 
     if (!hanging && RangeApi.isRange(at)) {
       at = editorUnhangRange(editor, at, { voids });
-    }
-
-    if (Object.hasOwn(props, 'id')) {
-      const nextId = (props as Record<string, unknown>).id;
-
-      for (const [node, path] of getNodes(editor, {
-        at,
-        match,
-        mode,
-        voids,
-      })) {
-        if (
-          path.length > 0 &&
-          NodeApi.isElement(node) &&
-          Object.hasOwn(node, 'id') &&
-          nextId !== node.id
-        ) {
-          throw new Error('Element property "id" cannot be changed.');
-        }
-      }
     }
 
     if (split && RangeApi.isRange(at)) {

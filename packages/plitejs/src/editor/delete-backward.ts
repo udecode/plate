@@ -1,20 +1,37 @@
 import { createScopedAnchor } from '../core/anchor';
 import { dispatchCommand } from '../core/command-registry';
 import { type DeleteCommand, editorCommands } from '../core/editor-commands';
+import { getEditorSchema } from '../core/editor-runtime';
+import { refuseVetoedWrite } from '../core/node-write-veto';
+import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
 import {
+  getEditorStateView,
+  getEditorUpdateRoot,
   readPoint,
   runEditorTransaction,
   withEditorUpdateRootScope,
 } from '../core/public-state';
-import type { AnyEditor as Editor } from '../interfaces/editor';
-import { PathApi } from '../interfaces/path';
-import { RangeApi } from '../interfaces/range';
+import {
+  above as editorAbove,
+  type AnyEditor as Editor,
+  hasPath as editorHasPath,
+} from '../interfaces/editor';
+import type { Element } from '../interfaces/element';
+import { NodeApi } from '../interfaces/node';
+import { type Path, PathApi } from '../interfaces/path';
+import type { Point } from '../interfaces/point';
+import { type Range, RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
+import { moveNodes } from '../transforms-node/move-nodes';
 import { removeNodes } from '../transforms-node/remove-nodes';
 import { deleteText } from '../transforms-text/delete-text';
 import type { TextUnit } from '../types/types';
 import type { WithEditorFirstArg } from '../utils/types';
-import { refusesReadOnlyNodeSelection } from './element-read-only';
+import {
+  refusesReadOnlyNodeSelection,
+  refusesReadOnlyWrite,
+} from './element-read-only';
+import { node as editorNode } from './node';
 
 export const deleteNodeSelection = (
   editor: Editor,
@@ -101,6 +118,213 @@ export const deleteNodeSelection = (
   });
 };
 
+const withRootPoint = (point: Point, root: string): Point =>
+  root !== 'main' ? { ...point, root } : point;
+
+const pointEqualsInRoot = (point: Point | undefined, target: Point) =>
+  !!point &&
+  point.offset === target.offset &&
+  PathApi.equals(point.path, target.path);
+
+const tryApplyBlockVoidBoundaryDelete = (
+  editor: Editor,
+  tx: {
+    setSelection: (
+      selection: ReturnType<typeof SelectionApi.text> | null
+    ) => void;
+  },
+  selection: Range
+): boolean => {
+  if (refusesReadOnlyWrite(editor, selection)) return false;
+
+  const root = selection.anchor.root ?? getEditorUpdateRoot(editor);
+
+  return withEditorUpdateRootScope(editor, root, () => {
+    const schema = getEditorSchema(editor);
+    const localAnchor: Point = {
+      offset: selection.anchor.offset,
+      path: selection.anchor.path,
+    };
+    const block = editorAbove(editor, {
+      at: localAnchor,
+      match: (candidate): candidate is Element =>
+        NodeApi.isElement(candidate) && schema.isBlock(candidate),
+      mode: 'highest',
+      voids: true,
+    });
+
+    if (
+      !block ||
+      !PathApi.hasPrevious(block[1]) ||
+      !pointEqualsInRoot(
+        readPoint(editor, block[1], { edge: 'start' }),
+        localAnchor
+      ) ||
+      NodeApi.string(block[0]) !== '' ||
+      schema.isReadOnly(block[0]) ||
+      hasReadOnlyAncestorOrOwner(editor, block[1], root)
+    ) {
+      return false;
+    }
+
+    const previousPath = PathApi.previous(block[1]);
+
+    if (!editorHasPath(editor, previousPath)) return false;
+
+    const [previous] = editorNode(editor, previousPath);
+    const point = readPoint(editor, previousPath, { edge: 'start' });
+
+    if (
+      !point ||
+      !NodeApi.isElement(previous) ||
+      !schema.isBlock(previous) ||
+      !schema.isVoid(previous) ||
+      !getEditorStateView(editor).nodes.isSelectable(previous)
+    ) {
+      return false;
+    }
+
+    removeNodes(editor, { at: block[1] });
+    const target = withRootPoint(point, root);
+
+    tx.setSelection(SelectionApi.text({ anchor: target, focus: target }));
+
+    return true;
+  });
+};
+
+const tryApplyLeadingInlineVoidBoundaryDelete = (
+  editor: Editor,
+  tx: {
+    setSelection: (
+      selection: ReturnType<typeof SelectionApi.text> | null
+    ) => void;
+  },
+  selection: Range
+): boolean => {
+  if (
+    selection.anchor.offset !== 0 ||
+    refusesReadOnlyWrite(editor, selection)
+  ) {
+    return false;
+  }
+
+  const root = selection.anchor.root ?? getEditorUpdateRoot(editor);
+
+  return withEditorUpdateRootScope(editor, root, () => {
+    const schema = getEditorSchema(editor);
+    const localPoint: Point = {
+      offset: selection.anchor.offset,
+      path: selection.anchor.path,
+    };
+    const isInlineVoidAt = (at: Path | Point) => {
+      const node = PathApi.isPath(at)
+        ? editorHasPath(editor, at)
+          ? editorNode(editor, at)[0]
+          : undefined
+        : editorAbove(editor, {
+            at,
+            match: (candidate): candidate is Element =>
+              NodeApi.isElement(candidate) &&
+              schema.isInline(candidate) &&
+              schema.isVoid(candidate),
+            mode: 'lowest',
+            voids: true,
+          })?.[0];
+
+      return (
+        !!node &&
+        NodeApi.isElement(node) &&
+        schema.isInline(node) &&
+        schema.isVoid(node)
+      );
+    };
+    const block = editorAbove(editor, {
+      at: localPoint,
+      match: (candidate): candidate is Element =>
+        NodeApi.isElement(candidate) && schema.isBlock(candidate),
+      mode: 'lowest',
+      voids: true,
+    });
+
+    if (
+      !block ||
+      block[1].length !== 1 ||
+      !PathApi.hasPrevious(block[1]) ||
+      !pointEqualsInRoot(
+        readPoint(editor, block[1], { edge: 'start' }),
+        localPoint
+      ) ||
+      schema.isReadOnly(block[0]) ||
+      schema.isIsolating(block[0]) ||
+      hasReadOnlyAncestorOrOwner(editor, block[1], root)
+    ) {
+      return false;
+    }
+
+    const previousPath = PathApi.previous(block[1]);
+
+    if (!editorHasPath(editor, previousPath)) return false;
+
+    const [previous] = editorNode(editor, previousPath);
+    const nextSiblingPath = PathApi.next(localPoint.path);
+
+    if (
+      !NodeApi.isElement(previous) ||
+      !schema.isBlock(previous) ||
+      schema.isVoid(previous) ||
+      schema.isReadOnly(previous) ||
+      schema.isIsolating(previous) ||
+      hasReadOnlyAncestorOrOwner(editor, previousPath, root) ||
+      (!isInlineVoidAt(localPoint) && !isInlineVoidAt(nextSiblingPath))
+    ) {
+      return false;
+    }
+
+    const firstChild = block[0].children[0];
+    const sourceChildIndex =
+      localPoint.path.length === block[1].length + 1 &&
+      localPoint.path.at(-1) === 0 &&
+      NodeApi.isText(firstChild) &&
+      firstChild.text === ''
+        ? 1
+        : 0;
+    const childrenToMove = block[0].children.slice(sourceChildIndex);
+
+    if (childrenToMove.some((child) => !schema.canContain(previous, child))) {
+      return false;
+    }
+
+    const previousEnd = readPoint(editor, previousPath, { edge: 'end' });
+
+    if (!previousEnd) return false;
+
+    refuseVetoedWrite(editor, {
+      kind: 'unwrap',
+      node: block[0],
+      path: block[1],
+      root,
+    });
+
+    const insertIndex = previous.children.length;
+    const sourcePath = [...block[1], sourceChildIndex];
+
+    for (let index = 0; index < childrenToMove.length; index++) {
+      moveNodes(editor, {
+        at: sourcePath,
+        to: [...previousPath, insertIndex + index],
+        voids: true,
+      });
+    }
+    removeNodes(editor, { at: block[1], voids: true });
+    const target = withRootPoint(previousEnd, root);
+
+    tx.setSelection(SelectionApi.text({ anchor: target, focus: target }));
+
+    return true;
+  });
+};
+
 export const applyDelete = (editor: Editor, command: DeleteCommand) => {
   runEditorTransaction(editor, (tx) => {
     const selection = tx.resolveTarget();
@@ -115,6 +339,15 @@ export const applyDelete = (editor: Editor, command: DeleteCommand) => {
       RangeApi.isRange(selection) &&
       RangeApi.isCollapsed(selection)
     ) {
+      if (
+        command.direction === 'backward' &&
+        command.unit === 'character' &&
+        (tryApplyLeadingInlineVoidBoundaryDelete(editor, tx, selection) ||
+          tryApplyBlockVoidBoundaryDelete(editor, tx, selection))
+      ) {
+        return;
+      }
+
       deleteText(editor, {
         unit: command.unit,
         reverse: command.direction === 'backward',

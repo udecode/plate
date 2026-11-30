@@ -2,7 +2,7 @@ import type {
   ContentSlice,
   DescendantIn,
   AnyEditor as Editor,
-  EditorStateView,
+  EditorCoreStateView,
   ElementOrTextIn,
   Location,
   NodeSelection,
@@ -24,7 +24,7 @@ import { getEditorMaxLength } from './public-state';
 
 type InsertLimitSource<V extends Value = Value> =
   | Editor<V>
-  | EditorStateView<V, any>;
+  | EditorCoreStateView<V>;
 type InsertLimitTarget = Location | NodeSelection;
 
 const getText = <V extends Value>(
@@ -193,13 +193,6 @@ export const sliceFitsLength = (
   slice: ContentSlice,
   remainingLength: number | undefined
 ) => limitFragmentToLength(slice.content, remainingLength) === slice.content;
-
-export const limitSliceInsert = <V extends Value>(
-  editor: InsertLimitSource<V>,
-  slice: ContentSlice<V>,
-  options: { at?: InsertLimitTarget } | undefined
-): ContentSlice<V> =>
-  limitSliceToLength(slice, getInsertRemainingLength(editor, options));
 
 export const limitNodeInsert = <
   V extends Value,

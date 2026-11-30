@@ -38,6 +38,7 @@ import type {
 import { getDefined } from '../internal/get-defined';
 import { select as selectSelection } from '../transforms-selection/select';
 import { removeText } from '../transforms-text/delete-text';
+import { readGridCell } from '../transforms-text/delete-text-grid';
 import { getDefaultInsertLocation } from '../utils';
 import {
   getNodeKeyForNode,
@@ -244,6 +245,7 @@ const insertNodesRuntime = (
         at = at.anchor;
       } else {
         const [, end] = RangeApi.edges(at);
+        const endInGridCell = readGridCell(editor, end.path) !== null;
         const pointAnchor = createScopedAnchor(editor, end, {
           association: 'forward',
           deletion: 'nearest',
@@ -254,7 +256,13 @@ const insertNodesRuntime = (
         if (!removal) return;
 
         const landing =
-          removal.kind === 'grid' ? removal.landing : getDefined(preservedEnd);
+          removal.kind === 'grid'
+            ? removal.landing
+            : endInGridCell &&
+                removal.landing &&
+                readGridCell(editor, removal.landing.path) === null
+              ? removal.landing
+              : getDefined(preservedEnd);
 
         if (!landing) return;
         at = landing;

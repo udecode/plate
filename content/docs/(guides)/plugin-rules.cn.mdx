@@ -460,19 +460,19 @@ const plugins = [
 
 在起始处按下 `Backspace` 前：
 ```tsx
-<p>
-  <text />
-</p>
 <callout>
-  |Callout content
+  <text />
 </callout>
+<p>
+  |Paragraph content
+</p>
 ```
 
-按下后（保留空段落）：
+按下后（保留空提示框）：
 ```tsx
-<p>
-  |Code content
-</p>
+<callout>
+  |Paragraph content
+</callout>
 ```
 
 **表格单元格在合并时保留结构：**

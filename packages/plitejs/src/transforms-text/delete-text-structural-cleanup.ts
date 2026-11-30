@@ -1,5 +1,6 @@
 import type { Anchor } from '../core/anchor';
 import type { NodeList } from '../core/change/document-index';
+import { jsonEqual } from '../core/change/json';
 import { getEditorSchema } from '../core/editor-runtime';
 import { applyBuiltDocumentChange, getChildList } from '../core/public-state';
 import { node as getNode } from '../editor/node';
@@ -29,40 +30,8 @@ const getCurrentNode = (editor: Editor, path: Path) => getNode(editor, path)[0];
 const isTextNode = (node: unknown): node is Text =>
   node != null && typeof node === 'object' && 'text' in node;
 
-const valuesEqual = (left: unknown, right: unknown): boolean => {
-  if (left === right) {
-    return true;
-  }
-
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return (
-      left.length === right.length &&
-      left.every((entry, index) => valuesEqual(entry, right[index]))
-    );
-  }
-
-  if (left && typeof left === 'object' && right && typeof right === 'object') {
-    const leftEntries = Object.entries(left);
-    const rightEntries = Object.entries(right);
-
-    return (
-      leftEntries.length === rightEntries.length &&
-      leftEntries.every(
-        ([key, entry]) =>
-          Object.hasOwn(right, key) &&
-          valuesEqual(entry, (right as Record<string, unknown>)[key])
-      )
-    );
-  }
-
-  return false;
-};
-
 const textPropsEqual = (left: Text, right: Text) =>
-  valuesEqual(
-    Object.fromEntries(Object.entries(left).filter(([key]) => key !== 'text')),
-    Object.fromEntries(Object.entries(right).filter(([key]) => key !== 'text'))
-  );
+  jsonEqual(NodeApi.extractProps(left), NodeApi.extractProps(right));
 
 const canMergeAdjacentTextNodes = (left: Node, right: Node) =>
   isTextNode(left) && isTextNode(right) && textPropsEqual(left, right);

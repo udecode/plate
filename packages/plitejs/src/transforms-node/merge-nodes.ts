@@ -1,4 +1,5 @@
 import { createScopedAnchor } from '../core/anchor';
+import { jsonEqual } from '../core/change/json';
 import { getEditorSchema } from '../core/editor-runtime';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import { MAIN_ROOT_KEY } from '../core/public-root';
@@ -21,6 +22,7 @@ import type {
 import {
   above as editorAbove,
   getChildren as editorGetChildren,
+  hasPath as editorHasPath,
   isBlock as editorIsBlock,
   levels as editorLevels,
   parent as editorParent,
@@ -390,3 +392,27 @@ export const mergeNodes = ((
     emptyAnchor?.release();
   });
 }) as NodeMutationMethods['mergeNodes'];
+
+export const mergeAdjacentTextRunsInParent = (
+  editor: Editor,
+  parentPath: Path
+) => {
+  if (parentPath.length === 0 || !editorHasPath(editor, parentPath)) return;
+
+  const [parent] = getNode(editor, parentPath);
+
+  if (!NodeApi.isElement(parent)) return;
+
+  for (let index = parent.children.length - 1; index > 0; index--) {
+    const [node] = getNode(editor, [...parentPath, index]);
+    const [previous] = getNode(editor, [...parentPath, index - 1]);
+
+    if (
+      NodeApi.isText(node) &&
+      NodeApi.isText(previous) &&
+      jsonEqual(NodeApi.extractProps(node), NodeApi.extractProps(previous))
+    ) {
+      mergeNodes(editor, { at: [...parentPath, index] });
+    }
+  }
+};

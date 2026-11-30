@@ -469,19 +469,19 @@ const plugins = [
 
 Before pressing `Backspace` at start:
 ```tsx
-<p>
-  <text />
-</p>
 <callout>
-  |Callout content
+  <text />
 </callout>
+<p>
+  |Paragraph content
+</p>
 ```
 
-After (empty paragraph preserved):
+After (empty callout preserved):
 ```tsx
-<p>
-  |Code content
-</p>
+<callout>
+  |Paragraph content
+</callout>
 ```
 
 **Table cells preserve structure during merge:**
