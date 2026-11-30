@@ -68,6 +68,10 @@ export type V4Step =
 
 export type V4RegisterStep = Extract<V4Step, { op: 'set_register' }>;
 
+/**
+ * Serialized v4 JSON representation of a `DocumentChange`, used for sync wire
+ * frames, kept-conflict exports, and persisted history.
+ */
 export type DocumentChangeJson = Readonly<{
   records?: RecordOpsJson;
   steps?: readonly V4Step[];

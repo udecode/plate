@@ -520,7 +520,7 @@
       "BoardStrokePlugin",
       "BoardViewActions"
     ],
-    "platejs/callout": ["BaseCalloutPlugin", "CalloutElement"],
+    "platejs/callout": ["CalloutElement"],
     "platejs/callout/react": ["CalloutPlugin"],
     "platejs/comments": [
       "CommentAttachment",

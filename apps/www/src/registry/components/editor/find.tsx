@@ -5,6 +5,7 @@ import {
   createEditorView,
   NodeApi,
   type Point,
+  type Range,
   RangeApi,
   SelectionApi,
 } from 'platejs';
@@ -93,7 +94,7 @@ type FindBarState = {
 
 const revealMatchInDetails = (
   view: Editor | null | undefined,
-  range: Parameters<Editor['api']['dom']['scrollIntoView']>[0]
+  range: Range
 ) => {
   if (!view) return false;
 
