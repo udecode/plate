@@ -111,7 +111,7 @@ export const testModuleEffects = {
     ],
   },
   'packages/plitejs/test/sync/postgres-storage.spec.ts':
-    'connects via Bun.SQL only when TEST_POSTGRES_URL is set and reads no repository file',
+    'connects via Bun.SQL only when PLITE_TEST_POSTGRES_URL is set and reads no repository file',
   'packages/plitejs/test/sync/websocket.spec.ts':
     'serves its WebSocket room on a free local port and reads no repository file',
   'packages/plitejs/vitest.config.mjs': {

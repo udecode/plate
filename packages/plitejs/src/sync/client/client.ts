@@ -366,6 +366,7 @@ const startClient = (
   {
     adopted,
     cacheGeneration,
+    initialProjected,
     opened,
     release,
     schema,
@@ -374,6 +375,7 @@ const startClient = (
   }: Readonly<{
     adopted: readonly ClaimedOutbox[];
     cacheGeneration: SyncCacheGeneration | null;
+    initialProjected: boolean;
     opened: OutboxRecord | null;
     release: SyncRelease;
     schema: string;
@@ -402,7 +404,9 @@ const startClient = (
       nextSeq: 1,
       offline: false,
       opened: clock.now(),
-      ...(seed?.projected ? { projected: true as const } : {}),
+      ...(seed?.projected || initialProjected
+        ? { projected: true as const }
+        : {}),
       room,
       schema,
       stopped: false,
@@ -726,7 +730,7 @@ const startClient = (
     fits,
     fresh: !opened,
     gridSpec,
-    initialAccess: seed?.access,
+    initialAccess: seed?.access ?? (initialProjected ? 'read' : undefined),
     isComposing: () => isOwnerComposing(editor),
     isSetValued,
     judge,
@@ -1630,7 +1634,10 @@ export const openSyncClient = async (
 
     let seed: ClientSeed | null = null;
 
+    const initialProjected = options.initial?.projected === true;
+
     if (!opened) {
+      const priorDoc = documentOf(editor.read.value());
       const [cached, validInitial] = await Promise.all([
         activeCache ? activeCache.read(room, actor).catch(() => null) : null,
         (async (): Promise<ClientSeed | null> => {
@@ -1653,22 +1660,29 @@ export const openSyncClient = async (
           }
 
           try {
-            const actualDigest = await documentDigestOf(snapshot.document);
+            const candidateDoc = documentOf(snapshot.document);
+            const schemaReader: Readonly<{
+              assertDocument: (value: unknown) => void;
+            }> = editor.read.schema;
+
+            schemaReader.assertDocument(candidateDoc);
+
+            const actualDigest = await documentDigestOf(candidateDoc);
 
             if (actualDigest !== snapshot.digest) return null;
+
+            return {
+              ...(snapshot.projected ? { access: 'read' as const } : {}),
+              digest: snapshot.digest,
+              document: candidateDoc,
+              epoch: snapshot.epoch,
+              ...(snapshot.projected ? { projected: true as const } : {}),
+              source: 'ssr',
+              version: snapshot.version,
+            };
           } catch {
             return null;
           }
-
-          return {
-            ...(snapshot.projected ? { access: 'read' as const } : {}),
-            digest: snapshot.digest,
-            document: documentOf(snapshot.document),
-            epoch: snapshot.epoch,
-            ...(snapshot.projected ? { projected: true as const } : {}),
-            source: 'ssr',
-            version: snapshot.version,
-          };
         })(),
       ]);
 
@@ -1690,7 +1704,6 @@ export const openSyncClient = async (
       // Precedence: opened outbox > fresher same-epoch cache > SSR > stale cache.
       // Never fall back to an unprojected cache when the SSR snapshot is projected.
       const orderedSeeds: ClientSeed[] = [];
-      const initialProjected = options.initial?.projected === true;
 
       if (initialProjected) {
         if (validInitial) orderedSeeds.push(validInitial);
@@ -1711,7 +1724,16 @@ export const openSyncClient = async (
 
       for (const candidate of orderedSeeds) {
         try {
-          showDocument(candidate.document);
+          const shown = showDocument(candidate.document);
+
+          if (candidate.source === 'ssr' && shown === 'rewritten') {
+            try {
+              showDocument(priorDoc);
+            } catch {
+              // Ignore restore error if prior placeholder cannot re-apply.
+            }
+            continue;
+          }
           seed = candidate;
           break;
         } catch {
@@ -1734,6 +1756,7 @@ export const openSyncClient = async (
     return startClient(options, {
       adopted,
       cacheGeneration,
+      initialProjected,
       opened: opened?.record ?? null,
       release,
       schema,

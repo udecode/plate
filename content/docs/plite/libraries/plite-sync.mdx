@@ -1,9 +1,9 @@
 ---
 title: "Sync"
-description: "Connect a Plite editor to a server-authoritative collaborative sync room with durable outbox persistence and remote cursors."
+description: "Connect a Plite editor to a server-authoritative collaborative sync room with durable outbox persistence, PostgreSQL or Cloudflare storage, server hooks, and SSR hydration."
 ---
 
-`plitejs/sync` connects a Plite editor to a server-authoritative collaborative sync room. The app owns WebSocket hosting, authentication tokens, room routing, and storage choice. `plitejs/sync` owns durable client outbox persistence, rebasing, kept-conflict recovery, IME-safe remote landing, and remote cursor projection. `plitejs/history` owns local undo and redo on the same canonical change path.
+`plitejs/sync` connects a Plite editor to a server-authoritative collaborative sync room. The app owns WebSocket hosting, authentication tokens, sticky room routing, and storage choice. `plitejs/sync` owns durable client outbox persistence, SSR hydration, rebasing, kept-conflict recovery, IME-safe remote landing, and remote cursor projection. `plitejs/history` owns local undo and redo on the same canonical change path.
 
 ## Install
 
@@ -13,18 +13,19 @@ Install `plitejs` alongside React when using `plitejs/sync/react`:
 npm install plitejs react react-dom
 ```
 
-`plitejs` ships four sync subpaths:
+`plitejs` ships five sync subpaths:
 
 | Subpath | Purpose |
 | --- | --- |
 | `plitejs/sync` | Headless `sync()` plugin, `webSocketTransport()`, `clearSyncCache()`, and client types. |
 | `plitejs/sync/react` | `remoteCursorDecoration` and React hooks for status, kept conflicts, and remote cursors. |
 | `plitejs/sync/server` | `createSyncServer()`, `memoryStorage()`, `loopbackTransport()`, `webSocketHandler()`, and protocol helpers. |
+| `plitejs/sync/postgres` | Driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper. |
 | `plitejs/sync/cloudflare` | `syncRoom()`, `SyncRoomHost`, and `sqliteStorage()` for Cloudflare Durable Objects. |
 
 ## Create the sync server
 
-A room runs one authoritative server created with `createSyncServer`. Provide `authorize` returning a `SyncGrant` (or `null` to refuse), an `editor` factory with the room's exact schema and plugins, and a `SyncStorage` implementation.
+A room runs one authoritative server created with `createSyncServer`. Provide `authorize` returning a `SyncGrant` (or `null` to refuse), an `editor` factory with the room's exact plugins and named schema, and a `SyncStorage` implementation.
 
 ```ts
 import { createEditor } from "plitejs";
@@ -45,13 +46,17 @@ const server = createSyncServer({
       access: session.canEdit ? "edit" : "suggest",
       actor: session.userId,
       decide: session.canDecide,
+      expiresAt: session.expiresAt,
+      meta: { role: session.role },
     };
   },
+  checkpointEvery: 64,
   editor: () =>
     createEditor({
       plugins: roomPlugins,
     }),
   storage: memoryStorage(),
+  unload: "idle",
 });
 
 const attachSocket = webSocketHandler(server);
@@ -59,13 +64,15 @@ const attachSocket = webSocketHandler(server);
 
 On an HTTP Upgrade request, validate `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol(request)`. Echo `SYNC_WEBSOCKET_PROTOCOL` (`'editor-sync.1'`) in the upgrade response and call `attachSocket(socket, { room })`; auth tokens arrive inside protocol v2 `hello` and `reauth` frames.
 
-Use `server.updateGrant(room, match, grant)` and `server.disconnect(room, match)` to update or revoke live connections, and pass `onError` on `createSyncServer` to handle turn failures without unhandled rejections.
+Use `server.updateGrant(room, match, grant)` and `server.disconnect(room, match)` to update or revoke live connections, and pass `onError` on `createSyncServer` to handle turn and observer failures without unhandled rejections.
 
-Use `memoryStorage()` for tests and local demos, implement `SyncStorage` against your durable database for Node or Bun servers, or use `plitejs/sync/cloudflare` for Cloudflare Durable Objects.
+**Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (such as Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable monotonic `(epoch, head, revision)` CAS fencing across `settle`, `updateSchema`, and `reset` protects rolling deploys, failover handoffs, and accidental split-brain writes against data corruption; it does not fan out live updates or revocations across independent active-active processes.
+
+Use `memoryStorage()` for tests and local demos, `plitejs/sync/postgres` for PostgreSQL servers, `plitejs/sync/cloudflare` for Cloudflare Durable Objects, or implement `SyncStorage` against another transactional store.
 
 ## Connect a client editor
 
-Install `sync(options)` on the client editor with the room name, transport, and actor identity. If `authored()` is installed and `actor` is omitted, `sync()` resolves the actor from the authored view.
+Install `sync(options)` on the client editor with the room name, transport, actor identity, and optional SSR `initial` snapshot. If `authored()` is installed and `actor` is omitted, `sync()` resolves the actor from the authored view.
 
 ```ts
 import { createEditor } from "plitejs";
@@ -78,6 +85,7 @@ const editor = createEditor({
     history(),
     sync({
       actor: session.user.id,
+      initial: initialSnapshot,
       room: "article-1",
       transport: webSocketTransport({
         url: "wss://sync.example.com/rooms/article-1",
@@ -117,15 +125,29 @@ for (const item of editor.api.sync.kept()) {
 await clearSyncCache(undefined, session.user.id);
 ```
 
-## Outbox persistence, snapshot cache, and kept conflicts
+## Outbox persistence, cache, SSR hydration, and kept conflicts
 
 By default, `persistence` resolves to `'indexeddb'` in browsers and `'memory'` in headless runtimes. Pass `persistence: 'memory'` when running ephemeral tests or in-memory demos.
 
-`sync()` enforces core write admission while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and under `access === 'read'`. Transient `'connecting'` and `'offline'` states stay writable. Unsent local batches persist row-by-row in `editor-sync-outbox-v2`, plain offline typing coalesces on reconnect, and named actors cache the latest confirmed snapshot in `editor-sync-cache-v1` for cold offline reopening (omitted `'anonymous'` actors skip persistent snapshot caching). When an offline batch cannot merge automatically, it moves to `editor.api.sync.kept()` with a `KeptReason`, `preview`, full `text`, and lazy `exportChange()`. Resolve each item with `editor.api.sync.decide(id, 'apply' | 'discard')`.
+`sync()` enforces core write admission while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and under `access === 'read'`. Transient `'connecting'` and `'offline'` states stay writable. Unsent local batches persist row-by-row in `editor-sync-outbox-v2`, plain offline typing coalesces on reconnect, and named actors cache the latest confirmed snapshot in `editor-sync-cache-v1` for cold offline reopening (omitted `'anonymous'` actors skip persistent snapshot caching).
+
+Pass `initial?: SyncDocumentSnapshot` from `server.getDocument(room)` (or `server.getDocument(room, { grant })` when `projectRead` is active) to hydrate first paint before the socket connects. `sync()` verifies `initial.schema` and SHA-256 `initial.digest`, applies precedence (`opened` outbox > fresher same-epoch cache > SSR > stale cache), and sends `digest` in `hello` so the server avoids redundant snapshots at matching versions and streams only delta entries when behind. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only and stay isolated from canonical caches.
+
+When an offline or policy-refused batch cannot merge automatically, it moves to `editor.api.sync.kept()` with a `KeptReason` (including optional `code` for `'policy'` refusals), `preview`, full `text`, and lazy `exportChange()`. Resolve each item with `editor.api.sync.decide(id, 'apply' | 'discard')`.
+
+## Server hooks and read projection
+
+`createSyncServer` provides five neutral server hooks:
+
+- **`SyncGrant.meta`:** Plain JSON metadata validated recursively inside the 1,024-byte grant budget and forwarded to `onAdmit` and `projectRead` (`onAdmit` can copy fields into `entryMeta` for `onSettled`).
+- **`onAdmit(ctx)`:** Async write admission before settlement returning `{ allow: true, entryMeta? }` (`<= 4096` bytes persisted on `StoredEntry`) or `{ allow: false, reason: 'policy' | 'grant', code? }` (`1` to `64` printable ASCII characters). May run more than once for a batch if a storage CAS retry fires.
+- **`projectRead(document, grant)` and `projectionKey?(grant)`:** Per-commit memoized read projection on cloned `JsonEditorValue` for `access: 'read'` peers. Projected peers receive schema-validated snapshots only, never write to canonical caches or outboxes, suppress presence selections bidirectionally, and fail closed (`1011`) per viewer on error. Writable peers with withheld content must use separate rooms fanned out via `onSettled` and `server.update`.
+- **`server.getDocument(room, options?)`:** Turn-free snapshot reader returning `SyncDocumentSnapshot | null`, safe inside `onAdmit` and `onSettled`. Fails closed under `projectRead` unless `{ grant }` or `{ raw: true }` is passed.
+- **`onSettled` / `onRefused` and `retentionMs` / `onBeforeCompact`:** Per-room FIFO detached observer chain (errors route to `onError`) plus configurable history retention (default 30 days; `null` disables compaction) and exact-range pre-compaction archival or veto via `onBeforeCompact({ epoch, floor, room, throughVersion })` (at-least-once if a storage CAS retry fires).
 
 ## Authored changes
 
-Install `authored()` on both client editors and the server `editor` factory. `createSyncServer` detects the `authored()` capability automatically, enforces `SyncGrant` permissions (`access: 'read' | 'suggest' | 'edit'`, `decide`, optional `expiresAt`, and optional `delegatedActors`), and synchronizes authored review marks, `authored-meta` records, and verdict records with document content. Use `server.run(room, grant, (view) => ...)` or `server.update(room, grant, (tx, view) => ...)` to run serialized server-side reads and suggest-only proposals under `server:<actor>` with isolated per-actor element ID minting.
+Install `authored()` on both client editors and the server `editor` factory. `createSyncServer` detects the `authored()` capability automatically, enforces `SyncGrant` permissions (`access: 'read' | 'suggest' | 'edit'`, `decide`, optional `expiresAt`, `meta`, and `delegatedActors`), and synchronizes authored review marks, `authored-meta` records, and verdict records with document content. Use `server.run(room, grant, (view) => ...)` or `server.update(room, grant, (tx, view) => ...)` to run serialized server-side reads and suggest-only proposals under `server:<actor>` with isolated per-actor element ID minting.
 
 ```ts
 import { createEditor } from "plitejs";
@@ -154,9 +176,9 @@ const editor = createEditor({
 
 See [Authored Changes](/docs/plite/libraries/plite-authored) for views and decisions.
 
-## Schema identity and multi-root documents
+## Schema identity, evolution, and multi-root documents
 
-Every room stores its compiled schema identity (`id` and `version`, or derived fingerprint). A client whose compiled schema does not match the room stalls on join rather than corrupting the document. Local schema reconfiguration while connected to a sync room throws. Bump the schema `version` and migrate persisted room state before connecting peers on the new schema.
+Give every production room a named `id` and `version` in its `defineEditorSchema(...)` plugin. A client whose compiled schema does not match the room stops on join rather than corrupting the document, and local schema reconfiguration while connected throws. When the server deploys a higher `version` for the same `id`, rooms whose document already validates unchanged upgrade in place (recording `upgradeVersion`, refusing pre-upgrade bases as `'expired'`, and moving old-schema outboxes to `kept`). For breaking schema changes, pass `migrate` on `createSyncServer` to transform documents into a new CAS-fenced epoch.
 
 Multi-root documents (`EditorDocumentValue` with `children` and named `roots`) synchronize in one canonical `DocumentChange` per commit, including root-qualified remote cursor selections.
 
@@ -183,9 +205,35 @@ import {
 
 To observe remote cursors without React, call `editor.api.sync.remoteCursors()`, `editor.api.sync.remoteCursor(peer)`, and `editor.api.sync.subscribeRemoteCursors(listener)`.
 
+## PostgreSQL storage
+
+`plitejs/sync/postgres` exports `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` and `postgresSyncSchemaSql(schema?)` with zero runtime driver dependencies. Pass a `transaction` adapter wrapping `pg`, `postgres`, `Bun.SQL`, or any other PostgreSQL client exposing `{ query(sql, params?) => Promise<{ rows }> }`.
+
+```ts
+import { createSyncServer } from "plitejs/sync/server";
+import { postgresStorage, postgresSyncSchemaSql } from "plitejs/sync/postgres";
+
+const ddl = postgresSyncSchemaSql("public");
+
+const storage = postgresStorage({
+  autoMigrate: true,
+  schema: "public",
+  transaction: (fn) =>
+    sql.begin(async (tx) =>
+      fn({
+        query: async (text, params = []) => ({
+          rows: await tx.unsafe(text, [...params]),
+        }),
+      })
+    ),
+});
+
+const server = createSyncServer({ authorize, editor, storage });
+```
+
 ## Cloudflare Durable Objects
 
-`plitejs/sync/cloudflare` exports `syncRoom(options)`, returning a Durable Object class backed by `sqliteStorage` and `SyncRoomHost` hibernatable WebSockets. `SyncRoomHost` keeps socket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines via `alarm()`, answers `ping`/`pong` through `setWebSocketAutoResponse`, and exposes `this.server` for typed `updateGrant`, `disconnect`, `run`, and `update` calls.
+`plitejs/sync/cloudflare` exports `syncRoom(options)`, returning a Durable Object class backed by `sqliteStorage` and `SyncRoomHost` hibernatable WebSockets. `SyncRoomHost` keeps socket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines via `alarm()`, answers `ping`/`pong` through `setWebSocketAutoResponse`, and exposes `this.server` for typed `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` calls.
 
 ```ts
 import { createEditor } from "plitejs";

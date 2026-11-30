@@ -26,11 +26,29 @@ const ENCODER = new TextEncoder();
 const POLICY_CODE_PATTERN = /^[\u0021-\u007E]{1,64}$/;
 const DANGEROUS_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+const hasLoneSurrogate = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+
+    if (code >= 0xd8_00 && code <= 0xdb_ff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+
+      if (next < 0xdc_00 || next > 0xdf_ff) return true;
+      i += 1;
+    } else if (code >= 0xdc_00 && code <= 0xdf_ff) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const isValidActor = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length > 0 &&
   value.length <= MAX_ACTOR_LENGTH &&
-  !value.includes('\0');
+  !value.includes('\0') &&
+  !hasLoneSurrogate(value);
 
 export const isValidPolicyCode = (value: unknown): value is string =>
   typeof value === 'string' && POLICY_CODE_PATTERN.test(value);

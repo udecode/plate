@@ -12,12 +12,13 @@ toc: true
 
 ## 功能特性
 
-- **服务端权威房间：** `platejs/sync/server` 根据房间 schema 校验每次提交的更改，强制执行每个连接的 `'read' | 'suggest' | 'edit'` 授权许可（支持可选 `expiresAt` 以及实时 `updateGrant`/`disconnect`），并按日志顺序排定条目。
-- **持久离线队列与快照缓存：** `platejs/sync` 在浏览器中按行持久化未发送批次（`editor-sync-outbox-v2`），按 `(room, actor)` 缓存最新已确认快照（`editor-sync-cache-v1`）以支持冷启动离线打开，在重连时合并普通离线输入，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
+- **服务端权威房间：** `platejs/sync/server` 根据房间 schema 校验每次提交的更改，强制执行每个连接的 `'read' | 'suggest' | 'edit'` 授权许可（支持 `meta`、`expiresAt` 以及实时 `updateGrant`/`disconnect`），并以单调 `(epoch, head, revision)` CAS 围栏按日志顺序排定条目。
+- **PostgreSQL 与 Cloudflare Durable Objects 存储：** `platejs/sync/postgres` 提供零驱动依赖的 `postgresStorage({ transaction })` 与 `postgresSyncSchemaSql()` DDL 辅助函数；`platejs/sync/cloudflare` 提供基于 SQLite 与可休眠 WebSocket 的 `syncRoom`。
+- **服务端钩子与只读投影：** 支持 `onAdmit` 策略准入（`'policy'` 拒绝与自定义 `code`）、双模式 `projectRead` 脱敏及 fail-closed `server.getDocument`、按房间保序的回合外 `onSettled`/`onRefused` 观察者，以及 `retentionMs`/`onBeforeCompact` 历史归档。
+- **谱系 Schema 演进：** 命名 schema（`schema: { id, version }`）支持递增兼容版本的就地升级而无需重写，破坏性变更可通过 `migrate`（例如 `platejs/migrations`）迁移至新 epoch。
+- **持久离线队列、缓存与 SSR 水合：** `platejs/sync` 在浏览器中按行持久化未发送批次（`editor-sync-outbox-v2`），按 `(room, actor)` 缓存已确认快照（`editor-sync-cache-v1`），支持通过 `initial?: SyncDocumentSnapshot` 实现零冗余快照的 SSR 首屏水合，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
 - **远程光标：** `platejs/sync/react` 在并发编辑期间持续投影协作者选区，配合复制的 `remote-cursor-overlay` 组件渲染选区高亮、光标和标签。
-- **多根与署名更改：** 一次提交即可原子同步主 `children`、命名 `roots` 以及署名审阅标记和裁定。
-- **规范历史记录：** 本地与远程更新走同一条规范更改路径。历史记录只将本地编辑记入本地撤销栈。
-- **Cloudflare Durable Objects：** `platejs/sync/cloudflare` 提供 `syncRoom`，用于基于 SQLite 和可休眠 WebSocket 的房间。
+- **多根、署名更改与规范历史记录：** 一次提交即可原子同步主 `children`、命名 `roots` 以及署名审阅标记和裁定；历史记录只将本地编辑记入本地撤销栈。
 
 </PackageInfo>
 
@@ -39,7 +40,7 @@ npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review
 
 ### 添加同步服务端
 
-每个房间由 `platejs/sync/server` 的 `createSyncServer` 运行权威实例。提供返回 `SyncGrant`（或返回 `null` 拒绝连接）的 `authorize` 回调、与房间插件和 schema 一致的无头 `editor` 工厂，以及 `SyncStorage` 存储适配器。
+每个房间由 `platejs/sync/server` 的 `createSyncServer` 运行权威实例。提供返回 `SyncGrant`（或返回 `null` 拒绝连接）的 `authorize` 回调、与房间插件和命名 schema 一致的无头 `editor` 工厂，以及 `SyncStorage` 存储适配器。
 
 ```ts
 import { createEditor } from "platejs";
@@ -62,6 +63,7 @@ const syncServer = createSyncServer({
         actor: session.userId,
         decide: false,
         expiresAt: session.expiresAt,
+        meta: { role: session.role },
       };
     }
 
@@ -70,14 +72,17 @@ const syncServer = createSyncServer({
       actor: session.userId,
       decide: session.canDecide,
       expiresAt: session.expiresAt,
+      meta: { role: session.role },
     };
   },
+  checkpointEvery: 64,
   editor: () =>
     createEditor({
       plugins: BaseEditorKit,
       schema: { id: "workspace-doc", version: 1 },
     }),
   storage: memoryStorage(),
+  unload: "idle",
 });
 
 const handleSocket = webSocketHandler(syncServer);
@@ -85,11 +90,13 @@ const handleSocket = webSocketHandler(syncServer);
 
 `webSocketTransport` 在升级时协商 `Sec-WebSocket-Protocol: editor-sync.1`，并通过协议 v2 的 `hello` 和 `reauth` 帧传递认证令牌，而不是放在 URL 或升级请求头中。升级时使用 `parseSyncUpgradeProtocol(request)` 校验请求头，并在响应中回显 `SYNC_WEBSOCKET_PROTOCOL`，再把连接交给 `handleSocket(socket, { room })`。
 
-调用 `syncServer.updateGrant(room, match, nextGrant)` 可实时调整在线连接的权限（例如降级为 `access: 'read'`），调用 `syncServer.disconnect(room, match)` 可立即撤销并断开匹配的会话。向 `createSyncServer` 传入 `onError` 可捕获服务端回合错误而不会导致宿主进程崩溃。
+调用 `syncServer.updateGrant(room, match, nextGrant)` 可实时调整在线连接的权限（例如降级为 `access: 'read'`），调用 `syncServer.disconnect(room, match)` 可立即撤销并断开匹配的会话。向 `createSyncServer` 传入 `onError` 可捕获服务端回合与观察者错误而不会导致宿主进程崩溃。
 
-本地开发和测试可使用 `memoryStorage()`。生产环境的 Node 或 Bun 服务应基于持久化数据库实现 `SyncStorage`，或使用 `platejs/sync/cloudflare` 部署到 Cloudflare Durable Objects。
+**部署拓扑：** `createSyncServer` 采用每房间单写入者模型，需要按房间粘性路由（Cloudflare Durable Objects 或连接 PostgreSQL 的一致性哈希 Node/Bun 实例）。持久化的 `(epoch, head, revision)` CAS 围栏可在滚动部署、故障切换或意外脑裂时防止数据损坏，但不负责跨独立双活进程的实时广播或吊销扇出。
 
-要在服务端直接读取或修改房间最新文档（包括通过 `platejs/ai` 的 `createSyncServerAgent` 运行后台 Agent），请调用 `syncServer.run(room, grant, (view) => ...)` 或 `syncServer.update(room, grant, (tx, view) => ...)`。只读 `run` 回合会返回 `{ ok: true, receipt: null, value }` 而不写入存储，提交变更的回合则经过与在线 peer 相同的授权、`propose-only`、schema 与广播管线。
+本地开发和测试可使用 `memoryStorage()`。生产环境可使用 `platejs/sync/postgres` 连接 PostgreSQL、使用 `platejs/sync/cloudflare` 部署到 Cloudflare Durable Objects，或基于其他事务数据库实现 `SyncStorage`。
+
+要在服务端直接读取或修改房间最新文档（包括通过 `platejs/ai` 的 `createSyncServerAgent` 运行后台 Agent），请调用 `syncServer.run(room, grant, (view) => ...)` 或 `syncServer.update(room, grant, (tx, view) => ...)`。只读 `run` 回合会返回 `{ ok: true, receipt: null, value }` 而不写入存储，提交变更的回合则经过与在线 peer 相同的授权、`onAdmit`、`propose-only`、schema 与广播管线。
 
 ### 连接 React 编辑器
 
@@ -110,6 +117,7 @@ const editor = createEditor({
   plugins: [
     ...EditorKit,
     CollaborationPlugin.create({
+      initial: initialSnapshot,
       room: roomId,
       transport,
     }),
@@ -119,7 +127,7 @@ const editor = createEditor({
 });
 ```
 
-同一房间内的所有 peer 必须使用相同的编译后 schema 身份（`id` 和 `version`）。Schema 不匹配的 peer 会在加入时停止并报告 `stoppedReason: 'schema'`，不会破坏房间。当 schema 语义变化时，提升 `version` 并运行显式文档迁移。
+为每个生产房间配置命名 `schema: { id, version }` 身份。Schema 不匹配的 peer 会在加入时停止并报告 `stoppedReason: 'schema'`，不会破坏房间。
 
 默认情况下，`persistence` 在浏览器中使用 `'indexeddb'`，在无头运行时中使用 `'memory'`。用户登出时请调用 `platejs/sync` 的 `clearSyncCache(room?, actor?)` 清除缓存快照并阻止旧标签页重新写入。临时演示或测试可传入 `persistence: 'memory'`。
 
@@ -183,9 +191,42 @@ await clearSyncCache(undefined, currentUser.id);
 
 </Steps>
 
+## PostgreSQL 存储
+
+`platejs/sync/postgres` 导出零驱动依赖的 `postgresStorage({ transaction, limits?, schema?, autoMigrate? })` 与 `postgresSyncSchemaSql(schema?)`。将任意 PostgreSQL 客户端（`pg`、`postgres`、`Bun.SQL` 或 `@neondatabase/serverless`）包装为提供 `{ query(sql, params?) => Promise<{ rows }> }` 的 `transaction` 回调即可使用。
+
+```ts
+import { createSyncServer } from "platejs/sync/server";
+import { postgresStorage, postgresSyncSchemaSql } from "platejs/sync/postgres";
+
+// 可选：获取 DDL 以便在自己的迁移流水线中执行
+const ddl = postgresSyncSchemaSql("public");
+
+const storage = postgresStorage({
+  autoMigrate: true,
+  schema: "public",
+  transaction: (fn) =>
+    sql.begin(async (tx) =>
+      fn({
+        query: async (text, params = []) => ({
+          rows: await tx.unsafe(text, [...params]),
+        }),
+      })
+    ),
+});
+
+const syncServer = createSyncServer({
+  authorize,
+  editor,
+  storage,
+});
+```
+
+`postgresStorage` 使用规范 `TEXT` 列存储 JSON，读操作使用 `SELECT ... FOR SHARE` 行锁、写操作使用 `SELECT ... FOR UPDATE` 行锁以保证原子快照与单调 `(epoch, head, revision)` CAS 围栏（因此需连接可读写的 PostgreSQL 主库而非只读副本），并在 `pg_advisory_xact_lock` 下串行执行可选的 `autoMigrate` 建表语句。
+
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `updateGrant`、`disconnect`、`run` 和 `update` 接口。
+`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `updateGrant`、`disconnect`、`getDocument`、`run` 和 `update` 接口。
 
 ```ts
 import { createEditor } from "platejs";
@@ -210,6 +251,30 @@ export const DocumentRoom = syncRoom({
 });
 ```
 
+## 服务端钩子与只读投影
+
+`createSyncServer` 提供中性的服务端扩展钩子，用于策略准入、只读脱敏、审计观察与历史归档：
+
+- **`SyncGrant.meta`：** 在授权对象上附加普通 JSON 元数据（递归校验并计入 1,024 字节总授权预算），用于准入策略、只读投影和审计追踪。
+- **`onAdmit(ctx)`：** 在批次落盘前执行异步写入准入（发生存储 CAS 重试时可能触发不止一次）。返回 `{ allow: true, entryMeta? }`（最多 4,096 字节，持久化在 `StoredEntry` 上）或 `{ allow: false, reason: 'policy' | 'grant', code? }`（1 至 64 个可见 ASCII 字符）。策略拒绝码会透传至客户端 `KeptReason.code` 与 `platejs/ai` 中 `createSyncServerAgent` 的 `policyCode`。
+- **`projectRead(document, grant)` 与 `projectionKey?(grant)`：** 为 `access: 'read'` 连接转换克隆后的 `JsonEditorValue`。投影连接始终接收经过 schema 校验的投影快照（绝不接收原始日志条目），与规范离线缓存及队列隔离，双向屏蔽光标选区，且当投影抛出异常或违反 schema 时按单个查看者 fail-closed（`1011`）隔离。需要隐藏部分内容的可写协作者（`edit` 或 `suggest`）应使用独立房间并通过 `onSettled` 与 `server.update` 同步。
+- **`server.getDocument(room, options?)`：** 回合外只读接口，返回 `SyncDocumentSnapshot | null`（`{ digest, document, epoch, projected?, schema, version }`），可在 `onAdmit` 或 `onSettled` 中安全调用。配置 `projectRead` 后默认 fail-closed，必须传入 `{ grant }`（获取投影快照）或 `{ raw: true }`（显式受信任服务端读取）。
+- **`onSettled` 与 `onRefused`：** 在房间写回合之外按每房间严格 FIFO 顺序运行，回调内可调用 `server.getDocument`、`server.update` 或 `server.disconnect` 而不会死锁；异常统一路由至 `onError`。
+- **`retentionMs` 与 `onBeforeCompact`：** 控制历史压缩保留窗口（默认 30 天；传入 `null` 禁用压缩）。`onBeforeCompact({ epoch, floor, room, throughVersion })` 在裁剪前调用（发生存储 CAS 重试时可能触发不止一次），返回 `false` 或抛出异常会保留历史同时仍写入检查点。
+
+## Schema 演进
+
+使用命名 `schema: { id, version }` 创建的房间在服务端部署相同 `id` 的更高版本时按谱系演进：
+
+- **增量兼容升级（零重写）：** 当现有文档在新 schema 下无需修改即可通过校验时，服务端就地更新房间元数据（记录 `upgradeVersion`）并保留当前 epoch。旧版本客户端提交会被以 `'expired'` 拒绝，旧 schema 离线队列自动转入 `kept` 审核卡片。
+- **破坏性迁移（`migrate`）：** 在 `createSyncServer` 上提供 `migrate` 钩子（例如结合 `platejs/migrations` 的 `defineDocumentMigrations` 与 `migrateDocument`）转换持久化文档。重写后的文档通过 CAS 原子写入新 epoch。
+
+## SSR 水合
+
+在服务端调用 `syncServer.getDocument(room)`（配置 `projectRead` 时使用 `syncServer.getDocument(room, { grant })`）获取 `SyncDocumentSnapshot`，并将其作为 `initial` 传入 `CollaborationPlugin.create({ initial, ... })` 或 `SyncPlugin.create({ initial, ... })`。
+
+客户端在首屏渲染前校验 `initial.schema` 与 SHA-256 `initial.digest`，遵循 `opened` 队列 > 更新的同 epoch 缓存 > `initial` > 旧缓存的优先级，并在 `hello` 帧携带 `digest`，使服务端在版本一致时跳过冗余快照、落后时仅下发增量条目。过期的 SSR epoch 或超前版本会将离线草稿无损保留到 `kept()` 并自动重连，且不误删无关缓存。投影 SSR 快照（`projected: true`）以只读启动，绝不回退到未投影缓存，也不会写入规范缓存。
+
 ## 自定义光标 UI
 
 `CollaborationPlugin` 为 `SyncReactPlugin` 包装了选区高亮样式和 `afterEditable` 的 `RemoteCursorOverlay`。修改复制的 `remote-cursor-overlay.tsx` 即可定制颜色、透明度和标签。
@@ -232,6 +297,7 @@ export const DocumentRoom = syncRoom({
 | ----------------- | --------------------------- | ----------------------------------------------------------------------------------- |
 | `room`            | `string`                    | 与同步服务端共享的房间标识符。                                                      |
 | `transport`       | `SyncTransport`             | 连接编辑器与服务端的传输（`webSocketTransport` 或 `loopbackTransport`）。           |
+| `initial`         | `SyncDocumentSnapshot`      | 来自 `server.getDocument()` 的可选 SSR 快照，用于首屏水合与增量追平。               |
 | `persistence`     | `'indexeddb' \| 'memory'`   | 发送队列持久化模式。浏览器默认 `'indexeddb'`，其余环境默认 `'memory'`。             |
 | `delegatedActors` | `readonly string[]`         | 可选的受托参与者 ID 列表，需符合服务端授权许可。                                    |
 
@@ -266,19 +332,21 @@ export const DocumentRoom = syncRoom({
 
 | 关注点                           | 所有者                                             |
 | -------------------------------- | -------------------------------------------------- |
-| WebSocket 托管、认证令牌与路由   | 应用                                               |
-| 权威校验、排序与授权许可         | `platejs/sync/server` 或 `platejs/sync/cloudflare` |
-| 客户端发送队列、变基与光标投影   | `platejs/sync`                                     |
+| WebSocket 托管、认证令牌与粘性路由 | 应用                                               |
+| 权威校验、CAS、授权与扩展钩子     | `platejs/sync/server`                              |
+| 持久化存储适配器                 | `platejs/sync/postgres` 或 `platejs/sync/cloudflare` |
+| 客户端队列、SSR 水合与光标投影   | `platejs/sync`                                     |
 | 远程选区装饰与 React hooks       | `platejs/sync/react`                               |
 | 光标、标签与冲突审核 UI          | 复制的 `remote-cursor-overlay` 与 `sync-review`    |
 | 选区、编辑与本地撤销/重做        | `platejs` 与 `platejs/history`                     |
 
 ## 排错
 
-- 确认所有 peer 与服务端 `editor` 工厂使用完全一致的 `schema: { id, version }` 和插件。
+- 确认所有 peer 与服务端 `editor` 工厂使用命名 `schema: { id, version }` 及一致插件。
+- 确认粘性路由在正常运行时将同一房间的所有连接导向同一服务端实例。
 - 确认 WebSocket 升级处理器使用 `parseSyncUpgradeProtocol` 校验 `Sec-WebSocket-Protocol` 并回显 `editor-sync.1`。
 - 为每位协作者向 `createEditor` 传入唯一的 `userId`，确保远程光标和署名更改归属准确。
-- 渲染 `SyncReview`（或读取 `useSyncKept`），避免无法自动变基的离线冲突被静默忽略。
+- 渲染 `SyncReview`（或读取 `useSyncKept`），避免离线冲突或策略拒绝的编辑被静默忽略。
 
 ## 相关资源
 

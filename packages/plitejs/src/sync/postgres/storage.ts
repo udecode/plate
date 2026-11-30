@@ -103,7 +103,6 @@ const schemaStatements = (schema: string): readonly string[] => {
   entry_meta TEXT,
   PRIMARY KEY (room, version)
 )`,
-    `CREATE INDEX IF NOT EXISTS sync_entries_room_writer_seq ON ${t('sync_entries')} (room, writer, seq DESC)`,
     `CREATE TABLE IF NOT EXISTS ${t('sync_checkpoints')} (
   room TEXT NOT NULL,
   version INTEGER NOT NULL,
@@ -327,12 +326,12 @@ export const postgresStorage = ({
   const readRoom = async (
     tx: PostgresClient,
     name: string,
-    forUpdate = false
+    lock: 'share' | 'update' = 'share'
   ): Promise<StoredRoom | null> => {
     const { rows } = await tx.query(
       `SELECT epoch, floor, revision, rules, schema, schema_identity, upgrade_version
        FROM ${t('sync_rooms')}
-       WHERE room = $1${forUpdate ? ' FOR UPDATE' : ''}`,
+       WHERE room = $1${lock === 'update' ? ' FOR UPDATE' : ' FOR SHARE'}`,
       [name]
     );
 
@@ -461,6 +460,27 @@ export const postgresStorage = ({
     }
   };
 
+  const insertInitialChildren = async (
+    tx: PostgresClient,
+    name: string,
+    create: SyncStorageInit
+  ) => {
+    await tx.query(
+      `INSERT INTO ${t('sync_checkpoints')} (room, version, at, document)
+       VALUES ($1, $2, $3, $4)`,
+      [
+        name,
+        create.checkpoint.version,
+        create.checkpoint.at,
+        JSON.stringify(create.checkpoint.document),
+      ]
+    );
+    await bindOwners(tx, name, create.owners());
+    if (create.scopes) {
+      await bindScopes(tx, name, create.scopes());
+    }
+  };
+
   const insertInitialRoom = async (
     tx: PostgresClient,
     name: string,
@@ -487,22 +507,59 @@ export const postgresStorage = ({
 
     if (inserted.rows.length === 0) return null;
 
-    await tx.query(
-      `INSERT INTO ${t('sync_checkpoints')} (room, version, at, document)
-       VALUES ($1, $2, $3, $4)`,
-      [
-        name,
-        create.checkpoint.version,
-        create.checkpoint.at,
-        JSON.stringify(create.checkpoint.document),
-      ]
-    );
-    await bindOwners(tx, name, create.owners());
-    if (create.scopes) {
-      await bindScopes(tx, name, create.scopes());
-    }
+    await insertInitialChildren(tx, name, create);
 
     return roomFromRow(inserted.rows[0], create.checkpoint.version);
+  };
+
+  const resetExistingRoom = async (
+    tx: PostgresClient,
+    name: string,
+    create: SyncStorageInit
+  ): Promise<StoredRoom> => {
+    for (const table of [
+      'sync_entries',
+      'sync_checkpoints',
+      'sync_marks',
+      'sync_receipts',
+      'sync_owners',
+      'sync_scopes',
+      'sync_deleted_ids',
+    ]) {
+      await tx.query(`DELETE FROM ${t(table)} WHERE room = $1`, [name]);
+    }
+
+    const epoch = randomUuid();
+    const identityJson = JSON.stringify(create.schemaIdentity);
+    const updated = await tx.query(
+      `UPDATE ${t('sync_rooms')}
+       SET epoch = $2,
+           schema = $3,
+           floor = $4,
+           schema_identity = $5,
+           rules = $6,
+           upgrade_version = $7,
+           revision = 0
+       WHERE room = $1
+       RETURNING epoch, floor, revision, rules, schema, schema_identity, upgrade_version`,
+      [
+        name,
+        epoch,
+        create.schema,
+        create.checkpoint.version,
+        identityJson,
+        create.rules,
+        create.checkpoint.version,
+      ]
+    );
+
+    if (updated.rows.length === 0) {
+      throw new Error(`Room ${name} reset failed unexpectedly.`);
+    }
+
+    await insertInitialChildren(tx, name, create);
+
+    return roomFromRow(updated.rows[0], create.checkpoint.version);
   };
 
   return {
@@ -709,7 +766,11 @@ export const postgresStorage = ({
 
     readSnapshot: (name, version) =>
       inTx(async (tx): Promise<StoredSnapshot | null> => {
-        const room = await readRoom(tx, name);
+        if (version !== undefined && !Number.isSafeInteger(version)) {
+          return null;
+        }
+
+        const room = await readRoom(tx, name, 'share');
 
         if (!room) return null;
 
@@ -737,23 +798,22 @@ export const postgresStorage = ({
           version: toInt(cpRow.version, 'version'),
         };
         const entriesRes = await tx.query(
-          `SELECT version, at, writer, seq, change, principal, entry_meta
+          `SELECT version, at, writer, seq, bytes, change, principal, entry_meta
            FROM ${t('sync_entries')}
            WHERE room = $1 AND version > $2 AND version <= $3
            ORDER BY version ASC`,
           [name, checkpoint.version, targetVersion]
         );
-        const loggedRes = await tx.query(
-          `SELECT COALESCE(SUM(bytes), 0) AS total
-           FROM ${t('sync_entries')}
-           WHERE room = $1 AND version > $2`,
-          [name, checkpoint.version]
-        );
+        let logged = 0;
+
+        for (const row of entriesRes.rows) {
+          logged += toInt(row.bytes, 'bytes');
+        }
 
         return {
           checkpoint,
           entries: entriesRes.rows.map(entryOf),
-          logged: toInt(loggedRes.rows[0]?.total ?? 0, 'total'),
+          logged,
           room,
         };
       }),
@@ -772,32 +832,32 @@ export const postgresStorage = ({
 
     reset: (name, create, expected) =>
       inTx(async (tx): Promise<SyncRoomUpdateResult> => {
-        const current = await readRoom(tx, name, true);
+        const current = await readRoom(tx, name, 'update');
 
         if (expected && !matchesExpected(current, expected)) {
           return { actual: current, ok: false };
         }
-
-        for (const table of [
-          'sync_entries',
-          'sync_checkpoints',
-          'sync_marks',
-          'sync_receipts',
-          'sync_owners',
-          'sync_scopes',
-          'sync_deleted_ids',
-          'sync_rooms',
-        ]) {
-          await tx.query(`DELETE FROM ${t(table)} WHERE room = $1`, [name]);
+        if (current) {
+          return { ok: true, room: await resetExistingRoom(tx, name, create) };
         }
 
         const fresh = await insertInitialRoom(tx, name, create);
 
-        if (!fresh) {
+        if (fresh) {
+          return { ok: true, room: fresh };
+        }
+
+        // Concurrent cold room creation beat our insert; lock and re-check CAS or reset in place.
+        const winner = await readRoom(tx, name, 'update');
+
+        if (expected && !matchesExpected(winner, expected)) {
+          return { actual: winner, ok: false };
+        }
+        if (!winner) {
           throw new Error(`Room ${name} reset failed unexpectedly.`);
         }
 
-        return { ok: true, room: fresh };
+        return { ok: true, room: await resetExistingRoom(tx, name, create) };
       }),
 
     scopes: (name, scopeNames) =>
@@ -826,7 +886,7 @@ export const postgresStorage = ({
 
     settle: (name, settlement) =>
       inTx(async (tx): Promise<SyncSettleResult> => {
-        const current = await readRoom(tx, name, true);
+        const current = await readRoom(tx, name, 'update');
 
         if (!matchesExpected(current, settlement.expected)) {
           return { actual: current, ok: false };
@@ -997,7 +1057,7 @@ export const postgresStorage = ({
 
     updateSchema: (name, update: SyncSchemaUpdate) =>
       inTx(async (tx): Promise<SyncRoomUpdateResult> => {
-        const current = await readRoom(tx, name, true);
+        const current = await readRoom(tx, name, 'update');
 
         if (
           !matchesExpected(current, update.expected) ||
@@ -1011,7 +1071,7 @@ export const postgresStorage = ({
            SET schema = $2,
                schema_identity = $3,
                rules = $4,
-               upgrade_version = $5,
+               upgrade_version = GREATEST(upgrade_version, $5),
                revision = revision + 1
            WHERE room = $1
            RETURNING epoch, floor, revision, rules, schema, schema_identity, upgrade_version`,

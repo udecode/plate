@@ -579,6 +579,7 @@ export const createWriter = ({
   let projected = opened.head.projected === true;
   let seedSource: 'cache' | 'ssr' | null = initialSeedSource ?? null;
   let seedDigest: string | undefined = initialSeedDigest;
+  let helloSentVersionNull = false;
   let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
   let joined = false;
   let target: number | null = null;
@@ -1713,10 +1714,54 @@ export const createWriter = ({
             stop({ kind: 'ahead' });
             break;
           }
+          const wasProjected = projected || record.head.projected === true;
+          const nextProjected = event.projected === true;
+
+          if (wasProjected && !nextProjected) {
+            seedSource = null;
+            seedDigest = undefined;
+            projected = false;
+            if (!helloSentVersionNull && record.confirmed.version !== null) {
+              access = undefined;
+              joined = false;
+              target = null;
+              save({
+                confirmed: {
+                  document: record.confirmed.document,
+                  version: null,
+                },
+                head: withProjectedHead(
+                  { ...record.head, epoch: event.epoch, schema: event.schema },
+                  false
+                ),
+              });
+              link?.rejoin();
+              break;
+            }
+            // Server already received version: null and will deliver a canonical snapshot next.
+            ({ access, maxChangeBytes } = event);
+            handedOnConnection = false;
+            joined = true;
+            target = event.version;
+            if (event.access === 'read') {
+              link?.hold(null);
+            }
+            save({
+              confirmed: {
+                document: record.confirmed.document,
+                version: null,
+              },
+              head: withProjectedHead(
+                { ...record.head, epoch: event.epoch, schema: event.schema },
+                false
+              ),
+            });
+            break;
+          }
           seedSource = null;
           seedDigest = undefined;
           ({ access, maxChangeBytes } = event);
-          projected = event.projected === true;
+          projected = nextProjected;
           if (projected) onEvictCache?.();
           handedOnConnection = false;
           joined = true;
@@ -1802,17 +1847,24 @@ export const createWriter = ({
     heldEvents.length = 0;
     stalled = false;
     link = transport.connect({
-      hello: () => ({
-        ...(seedDigest !== undefined && record.confirmed.version !== null
-          ? { digest: seedDigest }
-          : {}),
-        epoch: record.head.epoch,
-        protocol: SYNC_PROTOCOL,
-        room: record.head.room,
-        schema,
-        type: 'hello',
-        version: record.confirmed.version,
-      }),
+      hello: () => {
+        const omitProjectedVersion = projected && seedDigest === undefined;
+        const version = omitProjectedVersion ? null : record.confirmed.version;
+
+        helloSentVersionNull = version === null;
+
+        return {
+          ...(seedDigest !== undefined && version !== null
+            ? { digest: seedDigest }
+            : {}),
+          epoch: record.head.epoch,
+          protocol: SYNC_PROTOCOL,
+          room: record.head.room,
+          schema,
+          type: 'hello',
+          version,
+        };
+      },
       receive,
       sending: (frame) => {
         handedFrame = frame;
@@ -1968,6 +2020,8 @@ export const createWriter = ({
       link = null;
       stopped = null;
       access = undefined;
+      seedSource = null;
+      seedDigest = undefined;
 
       const nextBatches = convertBatchesToKept(
         { kind: 'expired' },

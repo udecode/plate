@@ -1179,7 +1179,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const emitSettled = (event: SyncSettledEvent) => {
     if (!onSettled) return;
-    const frozen = Object.freeze(event);
+    const frozen = Object.freeze({
+      ...event,
+      ...(event.change === undefined
+        ? {}
+        : { change: structuredClone(event.change) }),
+      ...(event.entryMeta === undefined
+        ? {}
+        : { entryMeta: structuredClone(event.entryMeta) }),
+    });
 
     enqueueObserver(event.room, () => onSettled(frozen));
   };
@@ -2262,6 +2270,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const activeRoom = slot.room;
 
     if (!live(peer, Date.now()) || peer.grant === null) return;
+    if (!activeRoom.serving) {
+      peer.deliver({ reason: 'schema', type: 'refused' });
+      peer.teardown(
+        SYNC_CLOSE.error,
+        'The room schema is not served by this host.'
+      );
+
+      return;
+    }
 
     if (!willBeProjected) {
       // read (projected) -> edit/suggest: deliver full canonical snapshot BEFORE grant.
@@ -2327,6 +2344,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const bringUp = async (room: LoadedRoom, slot: Slot) => {
     const now = Date.now();
+
+    if (!room.serving) {
+      for (const peer of [...slot.peers]) {
+        if (!live(peer, now)) continue;
+        peer.deliver({ reason: 'schema', type: 'refused' });
+        peer.teardown(
+          SYNC_CLOSE.error,
+          'The room schema is not served by this host.'
+        );
+      }
+
+      return;
+    }
+
     let prevMissed: SyncServerMessage | null | undefined;
 
     for (const peer of [...slot.peers]) {
@@ -2472,17 +2503,43 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     let missed = await catchUpOf(room, version);
 
-    if (
-      missed === null &&
-      version === room.head &&
-      helloDigest !== undefined &&
-      (await documentDigestOf(room.value)) !== helloDigest
-    ) {
-      missed = {
-        document: documentOf(room.value),
-        type: 'snapshot',
-        version: room.head,
-      };
+    if (helloDigest !== undefined && version !== null) {
+      if (missed === null && version === room.head) {
+        if ((await documentDigestOf(room.value)) !== helloDigest) {
+          missed = {
+            document: documentOf(room.value),
+            type: 'snapshot',
+            version: room.head,
+          };
+        }
+      } else if (missed?.type === 'entries') {
+        let baseMatches = false;
+
+        try {
+          const baseSnap = await storage.readSnapshot(room.name, version);
+
+          if (baseSnap && baseSnap.room.epoch === room.epoch) {
+            const { baseValue } = replayEntries(
+              room.name,
+              baseSnap.checkpoint,
+              baseSnap.entries,
+              version
+            );
+
+            baseMatches =
+              (await documentDigestOf(documentOf(baseValue))) === helloDigest;
+          }
+        } catch {
+          baseMatches = false;
+        }
+        if (!baseMatches) {
+          missed = {
+            document: documentOf(room.value),
+            type: 'snapshot',
+            version: room.head,
+          };
+        }
+      }
     }
 
     if (!live(peer, Date.now()) || peer.grant === null) return null;
@@ -3608,6 +3665,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         throw projected.error;
       }
       finalDoc = projected.document;
+    } else {
+      finalDoc = structuredClone(finalDoc);
     }
 
     const digest = await documentDigestOf(finalDoc);
