@@ -16,6 +16,8 @@ import {
   type AuthoredView,
 } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
+import { resolveCommentChangeTarget } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -204,6 +206,33 @@ const selectionPlaces = (editor: Editor): ReadonlyArray<Location | NodeKey> => {
 const sameAuthorIds = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, index) => id === b[index]);
 
+// A decision closes each conversation whose suggestion it settled. Resolving
+// keeps the messages, and a failed resolve must not undo the decision.
+const watchSuggestionThreads = (editor: Editor) => {
+  const comments = editor.plugin(CommentsPlugin);
+  const pending = comments.installed
+    ? comments.api
+        .getThreads()
+        .flatMap(({ id, resolution, target }) =>
+          resolution === null &&
+          target.type === 'change' &&
+          resolveCommentChangeTarget(editor, target).status === 'pending'
+            ? [{ id, target }]
+            : []
+        )
+    : [];
+
+  return () => {
+    for (const { id, target } of pending) {
+      if (resolveCommentChangeTarget(editor, target).status !== 'pending') {
+        void Promise.resolve()
+          .then(() => comments.api.resolve(id))
+          .catch(() => undefined);
+      }
+    }
+  };
+};
+
 function DecideItems({ readOnly }: { readOnly: boolean }) {
   const editor = useEditor();
   const pending = useEditorSelector(
@@ -254,10 +283,12 @@ function DecideItems({ readOnly }: { readOnly: boolean }) {
         : scope.kind === 'author'
           ? ` by ${scope.name}`
           : ' in the selection';
+    const resolveSettledThreads = watchSuggestionThreads(editor);
     const reportOutcome = (
       status: 'applied' | 'blocked' | 'invalid' | 'stale' | 'unchanged',
       skipped: number
     ) => {
+      if (status === 'applied') resolveSettledThreads();
       if (status === 'invalid') {
         toast.error(
           `${verb} ${where ? `the suggestions${where}` : 'every suggestion'} would leave the document invalid, so nothing changed.`

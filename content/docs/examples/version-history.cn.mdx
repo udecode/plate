@@ -19,13 +19,13 @@ description: 保存文档版本、比较差异，并按整版或所选分组直�
 
 - `editor.read.value()` 把完整文档捕获为一个版本。
 - 来自 `platejs/diff` 的 `compare(..., { identity: "authoritative" })`、`prepareDiff(...)` 和 `applyDiff(...)` 可在不写入建议标记的前提下，以一次可撤销更新直接恢复整版或选中的改动分组。
-- `DocumentDiff` 比较两个版本（或渲染预先计算的 `comparison`），在隔离的只读预览 editor 中通过 `AuthoredPlugin.api.proposeComparison(...)` 渲染内联富文本差异、在内联改动之间跳转，并通过 `onSelectionChange` 暴露结构化分组选择。
+- `DocumentDiff` 比较两个版本（或渲染预先计算的 `comparison`），在隔离的只读预览 editor 中通过 `AuthoredPlugin.api.proposeComparison(...)` 渲染内联富文本差异、在内联改动之间跳转，并通过 `onSelectionChange` 暴露结构化分组选择。它的 **Unified** / **Split** 切换可在单个带标记的文档与左右并排的面板之间切换：左侧为原始文档，右侧为修改后的文档，各自显示自己的 mark、块类型和链接 URL。用 `defaultView` 设置初始视图，或用 `view` 与 `onViewChange` 受控切换。`beforeLabel` 和 `afterLabel` 设置两个面板的名称（默认为 `Original` 和 `Modified`）。
 - `Diff` 用于检查结构化比较 group、effect、筛选和选中依赖。
 - `BasicMarksKit` 为可编辑文档与预览提供富文本 mark。
 
 ## 比较保存的版本
 
-演示会先将初始快照保存为 Revision 1。编辑文档或点击 **Save revision** 新增快照后，可在 **Revision to compare** 中任选已保存版本。左侧显示所选版本，右侧通过 [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/cn/docs/authored-changes#导入比较得到的版本) 在 `<DocumentDiff>` 中渲染与当前文档的内联富文本差异。点击 **Previous** 和 **Next** 可在内联改动之间跳转，展开 **Inspect structured diff** 可在 `Diff` 中浏览并勾选比较分组。
+演示会先将初始快照保存为 Revision 1。编辑文档或点击 **Save revision** 新增快照后，可在 **Revision to compare** 中任选已保存版本。左侧显示所选版本，右侧通过 [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/cn/docs/authored-changes#导入比较得到的版本) 在 `<DocumentDiff>` 中渲染与当前文档的内联富文本差异。点击 **Split** 可并排显示所选版本与当前文档，匹配的块会对齐，只在一侧存在的块在另一侧显示为斜线间隔。点击 **Previous** 和 **Next** 可在改动之间跳转，Split 视图中当前改动会在两侧面板同时高亮；展开 **Inspect structured diff** 可在 `Diff` 中浏览并勾选比较分组。
 
 ## 恢复版本
 

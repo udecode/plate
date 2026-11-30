@@ -3,10 +3,13 @@
 import { cn } from 'cn';
 import {
   createEditorView,
+  type Decoration,
+  definePlugin,
   type EditorDocumentValue,
   type InitialValue,
   NodeApi,
   type PluginReference,
+  type Value,
 } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import {
@@ -105,90 +108,31 @@ export const inlineDiffClassName = [
   urlChangeClassName,
 ].join(' ');
 
-// Both split panes render the same document, so each hides what its side
-// lacks. A whole block that exists on one side only stays in the other pane as
-// a hatched spacer, which keeps top-level blocks paired row by row.
-const splitBeforeClassName = [
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:hidden',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:hidden',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-editor-delete/22',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-foreground',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-dotted',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-editor-delete',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline-offset-4',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:bg-editor-delete/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:text-foreground!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:bg-editor-delete/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:px-0.5',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:text-foreground!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-dotted',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-editor-delete',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-editor-delete/50',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-editor-delete/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:pointer-events-none',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:select-none',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])>*]:invisible',
-].join(' ');
-
-const splitAfterClassName = [
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:hidden',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:hidden',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-editor-insert/22',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-foreground',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-dotted',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-editor-insert',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline-offset-4',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:bg-editor-insert/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:text-foreground!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:bg-editor-insert/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:px-0.5',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:text-primary!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:bg-editor-insert/12!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-dotted',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-editor-insert',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-editor-insert/50',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-editor-insert/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-dashed',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-editor-insert/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:pointer-events-none',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:select-none',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])>*]:invisible',
-  urlChangeClassName,
+// Split panes are accepted and proposed previews, so neither holds review
+// marks. `SplitDiffHighlight` paints each pane's side of every change instead:
+// red on the original, green on the modified document.
+const splitDiffClassName = [
+  '[&_[data-diff-kind]]:rounded-xs',
+  '[&_[data-diff-kind]]:text-foreground',
+  '[&_[data-diff-side=before][data-diff-kind=delete]]:bg-editor-delete/22',
+  '[&_[data-diff-side=before][data-diff-kind=structure]]:bg-editor-delete/12',
+  '[&_[data-diff-side=after][data-diff-kind=insert]]:bg-editor-insert/22',
+  '[&_[data-diff-side=after][data-diff-kind=structure]]:bg-editor-insert/12',
+  '[&_[data-diff-kind=format]]:underline',
+  '[&_[data-diff-kind=format]]:decoration-dotted',
+  '[&_[data-diff-kind=format]]:underline-offset-4',
+  '[&_[data-diff-side=before][data-diff-kind=format]]:decoration-editor-delete',
+  '[&_[data-diff-side=after][data-diff-kind=format]]:decoration-editor-insert',
+  // Outlines instead of rings or borders: no layout shift, and they leave the
+  // active hunk's ring (box-shadow) intact on empty and void blocks.
+  '[&_[data-diff-block-kind]]:rounded-xs',
+  '[&_[data-diff-block-kind]]:outline-1',
+  '[&_[data-diff-block-kind=format]]:outline-dotted',
+  '[&_[data-diff-block-kind=structure]]:outline-dashed',
+  '[&_[data-diff-side=before][data-diff-block-kind]]:outline-editor-delete/50',
+  '[&_[data-diff-side=before][data-diff-block-kind=delete]]:bg-editor-delete/10',
+  '[&_[data-diff-side=after][data-diff-block-kind]]:outline-editor-insert/50',
+  '[&_[data-diff-side=after][data-diff-block-kind=insert]]:bg-editor-insert/10',
 ].join(' ');
 
 const activeHunkClassName =
@@ -1014,91 +958,488 @@ const collectInlineHunks = (
   return hunks;
 };
 
-type DiffPane = 'after' | 'before';
+const useIsomorphicLayoutEffect =
+  typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
-// What each split pane leaves out: the original has no insertions and the
-// modified document has no deletions.
-const absentFromPane: Record<DiffPane, string> = {
-  after:
-    '[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])',
-  before:
-    '[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])',
-};
+type DiffPane = 'after' | 'before';
+type DiffKind = 'delete' | 'format' | 'insert' | 'structure';
 
 const diffPanes = ['before', 'after'] as const;
 
-const topLevelBlocksOf = (container: HTMLElement, pane: DiffPane) =>
+const diffKindOf = (
+  kind: ComparisonEffect['kind'],
+  pane: DiffPane
+): DiffKind => {
+  if (kind === 'delete' || kind === 'insert' || kind === 'text') {
+    return pane === 'before' ? 'delete' : 'insert';
+  }
+  if (kind === 'node-type' || kind === 'property' || kind === 'wrapper') {
+    return 'format';
+  }
+
+  return 'structure';
+};
+
+const diffKindRank: Record<DiffKind, number> = {
+  delete: 0,
+  format: 1,
+  insert: 0,
+  structure: 2,
+};
+
+type PaintedNode = Readonly<{
+  children?: unknown;
+  id?: unknown;
+  text?: unknown;
+}>;
+
+type SplitPaint = Readonly<{
+  blocks: ReadonlyMap<string, Readonly<{ hunkId: string; kind: DiffKind }>>;
+  texts: ReadonlyMap<string, readonly Decoration[]>;
+  topLevel: ReadonlyArray<Readonly<{ id: string | null; span: number[] }>>;
+}>;
+
+const childrenOf = (node: PaintedNode): readonly PaintedNode[] =>
+  Array.isArray(node.children) ? node.children : [];
+
+const tokenSizes = new WeakMap<object, number>();
+
+// Each node opens and closes with one token, and text adds one per UTF-16
+// unit, matching the coordinate that comparison spans use.
+const tokenSizeOf = (node: PaintedNode): number => {
+  const cached = tokenSizes.get(node);
+
+  if (cached !== undefined) return cached;
+
+  const size =
+    typeof node.text === 'string'
+      ? node.text.length + 2
+      : childrenOf(node).reduce(
+          (total, child) => total + tokenSizeOf(child),
+          2
+        );
+
+  tokenSizes.set(node, size);
+
+  return size;
+};
+
+// Maps one side of every change onto a preview document: whole elements a
+// span covers get block attributes, and text inside a partly covered element
+// gets range decorations. Keys are node paths joined with commas.
+const paintSplitSide = (
+  children: readonly PaintedNode[],
+  comparison: Comparison,
+  pane: DiffPane
+): SplitPaint => {
+  const spans = comparison.changes.flatMap((change) =>
+    change.effects.flatMap((effect) =>
+      effect[pane].flatMap(({ from, root, to }) =>
+        root === null
+          ? [
+              {
+                effectId: effect.id,
+                from,
+                hunkId: change.id,
+                kind: diffKindOf(effect.kind, pane),
+                to,
+              },
+            ]
+          : []
+      )
+    )
+  );
+  const blocks = new Map<string, { hunkId: string; kind: DiffKind }>();
+  const texts = new Map<string, Decoration[]>();
+  let position = 0;
+
+  const visit = (
+    node: PaintedNode,
+    path: number[],
+    covered: ReadonlySet<(typeof spans)[number]>
+  ) => {
+    const key = path.join(',');
+    const from = position;
+
+    position += 1;
+
+    if (typeof node.text === 'string') {
+      const contentFrom = position;
+
+      position += node.text.length;
+
+      for (const span of spans) {
+        const start = Math.max(span.from, contentFrom) - contentFrom;
+        const end = Math.min(span.to, position) - contentFrom;
+
+        if (covered.has(span) || start >= end) continue;
+
+        const decorations = texts.get(key) ?? [];
+
+        decorations.push({
+          attributes: {
+            'data-diff-hunk-id': span.hunkId,
+            'data-diff-kind': span.kind,
+            'data-diff-side': pane,
+          },
+          key: `${span.effectId}:${key}:${start}`,
+          range: {
+            anchor: { offset: start, path },
+            focus: { offset: end, path },
+          },
+        });
+        texts.set(key, decorations);
+      }
+    } else {
+      const to = from + tokenSizeOf(node);
+      const coveredHere = new Set(covered);
+
+      for (const span of spans) {
+        if (covered.has(span) || span.from > from || span.to < to) continue;
+
+        const painted = blocks.get(key);
+
+        coveredHere.add(span);
+        if (!painted || diffKindRank[span.kind] < diffKindRank[painted.kind]) {
+          blocks.set(key, { hunkId: span.hunkId, kind: span.kind });
+        }
+      }
+
+      childrenOf(node).forEach((child, index) => {
+        visit(child, [...path, index], coveredHere);
+      });
+    }
+
+    position += 1;
+  };
+
+  const topLevel = children.map((node, index) => {
+    const from = position;
+
+    visit(node, [index], new Set());
+
+    return {
+      id: typeof node.id === 'string' ? node.id : null,
+      span: [from, position],
+    };
+  });
+
+  return { blocks, texts, topLevel };
+};
+
+const splitPaints = new WeakMap<
+  object,
+  Readonly<{ comparison: Comparison; paint: SplitPaint; pane: DiffPane }>
+>();
+
+const splitPaintOf = (
+  children: readonly PaintedNode[],
+  comparison: Comparison,
+  pane: DiffPane
+) => {
+  const cached = splitPaints.get(children);
+
+  if (cached?.comparison === comparison && cached.pane === pane) {
+    return cached.paint;
+  }
+
+  const paint = paintSplitSide(children, comparison, pane);
+
+  splitPaints.set(children, { comparison, paint, pane });
+
+  return paint;
+};
+
+// One instance per preview editor, told its comparison once it exists. The
+// accepted preview is the original document and the proposed preview the
+// modified one; the unified view is neither, so it stays unpainted.
+const createSplitDiffHighlight = () => {
+  let comparison: Comparison | null = null;
+
+  const paintOf = (
+    preview: 'accepted' | 'proposed' | undefined,
+    children: readonly PaintedNode[]
+  ) => {
+    const pane =
+      preview === 'accepted'
+        ? 'before'
+        : preview === 'proposed'
+          ? 'after'
+          : null;
+
+    return comparison && pane
+      ? { paint: splitPaintOf(children, comparison, pane), pane }
+      : null;
+  };
+
+  return {
+    plugin: definePlugin('splitDiffHighlight', {
+      decorate: {
+        static: false,
+        read: ({ editor, entry: [node, path] }) => {
+          const authored = editor.plugin(AuthoredPlugin);
+
+          return 'text' in node && authored.installed
+            ? (paintOf(
+                authored.read.view().preview,
+                editor.read.children()
+              )?.paint.texts.get(path.join(',')) ?? [])
+            : [];
+        },
+      },
+      inject: {
+        isElement: true,
+        nodeProps: {
+          transformProps: ({ editor, element, path, props }) => {
+            const authored = editor.plugin(AuthoredPlugin);
+            const painted =
+              element && authored.installed
+                ? paintOf(authored.read.view().preview, editor.read.children())
+                : null;
+            const block = painted?.paint.blocks.get(path?.join(',') ?? '');
+
+            return block && painted
+              ? {
+                  ...props,
+                  'data-diff-block-kind': block.kind,
+                  'data-diff-hunk-id': block.hunkId,
+                  'data-diff-side': painted.pane,
+                }
+              : props;
+          },
+        },
+      },
+    }),
+    setComparison: (next: Comparison) => {
+      comparison = next;
+    },
+  };
+};
+
+type SplitSpacer = Readonly<{
+  /** Top-level blocks of the other pane that this spacer stands in for. */
+  blocks: readonly [number, number];
+  key: string;
+  pane: DiffPane;
+  /** Anchor row above the gap, or `null` at the start of the document. */
+  previous: number | null;
+}>;
+
+// Pairs top-level blocks in document order: blocks that keep their id, then
+// blocks one change rewrites on both sides (such as a wrapped paragraph). A
+// gap with blocks on one side only gets a spacer on the other side.
+const pairSplitBlocks = (
+  before: SplitPaint['topLevel'],
+  after: SplitPaint['topLevel'],
+  comparison: Comparison
+) => {
+  const afterById = new Map(
+    after.flatMap(({ id }, index) => (id === null ? [] : [[id, index]]))
+  );
+  const candidates = new Map<number, number>();
+
+  before.forEach(({ id }, index) => {
+    const match = id === null ? undefined : afterById.get(id);
+
+    if (match !== undefined) candidates.set(index, match);
+  });
+
+  const pairedAfter = new Set(candidates.values());
+  const touched = (
+    blocks: SplitPaint['topLevel'],
+    spans: ComparedChange['before'],
+    taken: (index: number) => boolean
+  ) =>
+    blocks.flatMap(({ span: [from, to] }, index) =>
+      !taken(index) &&
+      spans.some(
+        (span) => span.root === null && span.from < to && from < span.to
+      )
+        ? [index]
+        : []
+    );
+
+  for (const change of comparison.changes) {
+    const left = touched(before, change.before, (index) =>
+      candidates.has(index)
+    );
+    const right = touched(after, change.after, (index) =>
+      pairedAfter.has(index)
+    );
+
+    left.forEach((index, order) => {
+      const match = right[order];
+
+      if (match === undefined) return;
+      candidates.set(index, match);
+      pairedAfter.add(match);
+    });
+  }
+
+  const anchors: Array<readonly [number, number]> = [];
+
+  for (const [beforeIndex, afterIndex] of [...candidates].sort(
+    ([left], [right]) => left - right
+  )) {
+    if (afterIndex > (anchors.at(-1)?.[1] ?? -1)) {
+      anchors.push([beforeIndex, afterIndex]);
+    }
+  }
+
+  const spacers: SplitSpacer[] = [];
+
+  for (let row = 0; row <= anchors.length; row += 1) {
+    const previous = row > 0 ? row - 1 : null;
+    const next = row < anchors.length ? row : null;
+    const gap = diffPanes.map((_, side) => [
+      previous === null ? 0 : anchors[previous][side] + 1,
+      (next === null ? [before, after][side].length : anchors[next][side]) - 1,
+    ]);
+
+    diffPanes.forEach((pane, side) => {
+      const [first, last] = gap[1 - side];
+      const [ownFirst, ownLast] = gap[side];
+
+      if (first <= last && ownFirst > ownLast) {
+        spacers.push({
+          blocks: [first, last],
+          key: `${pane}:${first}`,
+          pane,
+          previous,
+        });
+      }
+    });
+  }
+
+  return { anchors, spacers };
+};
+
+type SpacerRect = Readonly<{ height: number; top: number }>;
+
+const topLevelBlocksOf = (content: HTMLElement) =>
   Array.from(
-    container.querySelectorAll<HTMLElement>(
-      `[data-diff-pane="${pane}"] [data-editor-root] > [data-editor-node=element]`
+    content.querySelectorAll<HTMLElement>(
+      '[data-editor-root] > [data-editor-node=element]'
     )
   );
 
-// Both panes render the same document, so their hunks pair one to one. Each
-// hunk holds one element list per pane, keeping only what that pane shows.
-const collectSplitHunks = (
-  container: HTMLElement,
-  changeIds: ReadonlySet<string>
+// Pushes each anchor row down to the lower of its two blocks, then measures
+// where each spacer's gap ends up. Resets, reads, then writes, so layout runs
+// once. A margin is raised past the collapsed gap above it, so it adds exactly.
+const alignSplitBlocks = (
+  contents: readonly HTMLElement[],
+  layout: ReturnType<typeof pairSplitBlocks>
 ) => {
-  const [before, after] = diffPanes.map((pane) => {
-    const paneElement = container.querySelector<HTMLElement>(
-      `[data-diff-pane="${pane}"]`
-    );
+  const blocks = contents.map(topLevelBlocksOf);
 
-    return paneElement
-      ? collectInlineHunks(paneElement, changeIds).map((group) =>
-          group.filter((element) => !element.closest(absentFromPane[pane]))
-        )
-      : [];
-  });
+  for (const block of blocks.flat()) block.style.marginTop = '';
 
-  return before
-    .map((group, index) => [group, after[index] ?? []])
-    .filter((hunk) => hunk.some((group) => group.length > 0));
-};
+  const measured = blocks.map((paneBlocks, side) => {
+    const origin = contents[side].getBoundingClientRect().top;
 
-// Marks one-sided top-level blocks as spacers and gives each block pair the
-// taller block's height. Writes, then reads, then writes, so layout runs once.
-const alignSplitBlocks = (container: HTMLElement) => {
-  const [before, after] = diffPanes.map((pane) => {
-    const blocks = topLevelBlocksOf(container, pane);
+    return paneBlocks.map((block, index) => {
+      const rect = block.getBoundingClientRect();
+      const previous = paneBlocks[index - 1];
 
-    for (const block of blocks) {
-      block.style.minHeight = '';
-      if (block.matches(absentFromPane[pane])) {
-        block.setAttribute('data-diff-spacer', 'true');
-      } else {
-        block.removeAttribute('data-diff-spacer');
-      }
-    }
-
-    return blocks;
-  });
-  const rows = before.flatMap((block, index) =>
-    after[index] ? [[block, after[index]]] : []
-  );
-  const heights = rows.map((row) =>
-    row.map((block) => block.getBoundingClientRect().height)
-  );
-
-  rows.forEach((row, index) => {
-    const tallest = Math.max(...heights[index]);
-
-    row.forEach((block, side) => {
-      if (heights[index][side] < tallest) {
-        block.style.minHeight = `${tallest}px`;
-      }
+      return {
+        collapsedTop: Math.max(
+          previous
+            ? Number.parseFloat(getComputedStyle(previous).marginBottom) || 0
+            : 0,
+          Number.parseFloat(getComputedStyle(block).marginTop) || 0
+        ),
+        height: rect.height,
+        top: rect.top - origin,
+      };
     });
   });
+  const shifts = measured.map((paneBlocks) => paneBlocks.map(() => 0));
+  const raised = measured.map(() => new Map<number, number>());
+
+  for (const anchor of layout.anchors) {
+    const tops = anchor.map(
+      (index, side) =>
+        (measured[side][index]?.top ?? 0) + (shifts[side][index] ?? 0)
+    );
+    const lowest = Math.max(...tops);
+
+    tops.forEach((top, side) => {
+      const extra = lowest - top;
+      const index = anchor[side];
+
+      if (extra <= 0 || !measured[side][index]) return;
+      raised[side].set(index, extra);
+      for (let rest = index; rest < shifts[side].length; rest += 1) {
+        shifts[side][rest] += extra;
+      }
+    });
+  }
+
+  raised.forEach((extras, side) => {
+    for (const [index, extra] of extras) {
+      blocks[side][index].style.marginTop =
+        `${measured[side][index].collapsedTop + extra}px`;
+    }
+  });
+
+  const edge = (side: number, index: number, bottom: boolean) => {
+    const block = measured[side][index];
+
+    return block
+      ? block.top + shifts[side][index] + (bottom ? block.height : 0)
+      : 0;
+  };
+
+  return Object.fromEntries(
+    layout.spacers.map(({ blocks: [first, last], key, pane, previous }) => {
+      const own = diffPanes.indexOf(pane);
+      const other = 1 - own;
+      const top = Math.max(
+        previous === null ? 0 : edge(own, layout.anchors[previous][own], true),
+        edge(other, first, false)
+      );
+
+      return [key, { height: Math.max(0, edge(other, last, true) - top), top }];
+    })
+  ) as Record<string, SpacerRect>;
 };
 
-const resetSplitBlocks = (container: HTMLElement) => {
-  for (const pane of diffPanes) {
-    for (const block of topLevelBlocksOf(container, pane)) {
-      block.style.minHeight = '';
-      block.removeAttribute('data-diff-spacer');
-    }
+const resetSplitBlocks = (contents: readonly HTMLElement[]) => {
+  for (const block of contents.flatMap(topLevelBlocksOf)) {
+    block.style.marginTop = '';
   }
+};
+
+// Hunks follow `comparison.changes`, each holding the outermost painted
+// elements of that change in each pane, so a hunk highlights on both sides.
+const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
+  const painted = diffPanes.map((pane) =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>(
+        `[data-diff-pane="${pane}"] [data-diff-hunk-id]`
+      )
+    )
+  );
+
+  return comparison.changes
+    .map(({ id }) =>
+      painted.map((elements) =>
+        elements.filter((element) => {
+          if (element.getAttribute('data-diff-hunk-id') !== id) return false;
+
+          for (
+            let ancestor = element.parentElement;
+            ancestor && ancestor !== container;
+            ancestor = ancestor.parentElement
+          ) {
+            if (ancestor.getAttribute('data-diff-hunk-id') === id) return false;
+          }
+
+          return true;
+        })
+      )
+    )
+    .filter((hunk) => hunk.some((group) => group.length > 0));
 };
 
 const touchesNamedRoot = ({ change, changes }: Comparison) =>
@@ -1216,7 +1557,8 @@ type DocumentDiffProps = (
  * without `AuthoredPlugin` compare cleanly, and pending authored suggestions on
  * `before` and `after` are projected to their accepted state before diffing.
  * The split view shows the original and modified documents side by side as
- * two read-only views of the same preview editor.
+ * the preview editor's accepted and proposed previews, each painting its side
+ * of every change, with paired top-level blocks aligned.
  */
 export function DocumentDiff({
   after,
@@ -1298,6 +1640,8 @@ export function DocumentDiff({
     }
 
     const controller = new AbortController();
+    const highlight = createSplitDiffHighlight();
+    const previewPlugins = [...resolvedPlugins, highlight.plugin];
     let previewEditor: Editor | null = null;
     let handedOff = false;
 
@@ -1324,7 +1668,7 @@ export function DocumentDiff({
           initialValue: providedComparison
             ? providedComparison.before.document
             : unwrapDocumentValue(before),
-          plugins: resolvedPlugins,
+          plugins: previewPlugins,
           ...(schema ? { schema } : {}),
           userId,
         });
@@ -1345,7 +1689,7 @@ export function DocumentDiff({
             destroyEditor(previewEditor);
             previewEditor = createEditor({
               initialValue: cleanBefore,
-              plugins: resolvedPlugins,
+              plugins: previewPlugins,
               ...(schema ? { schema } : {}),
               userId,
             });
@@ -1369,6 +1713,8 @@ export function DocumentDiff({
           destroyEditor(previewEditor);
           return;
         }
+
+        highlight.setComparison(comparison);
 
         // `<EditorContent>` shows only the primary root, so a change in a
         // named root would be invisible inline.
@@ -1492,17 +1838,51 @@ export function DocumentDiff({
     []
   );
 
+  const comparison = result?.comparison ?? null;
   const isSplit = diffView === 'split';
-  const splitViews = React.useMemo(
+  // The accepted preview is the original document and the proposed preview
+  // the modified one, each with its own marks, types, URLs and structure.
+  const splitViews = React.useMemo(() => {
+    if (!committedEditor || !isSplit) return null;
+
+    // `plugins` is an erased list, but every preview editor installs
+    // `AuthoredPlugin` (`resolvedPlugins` adds it), and only an applied or
+    // unchanged import reaches here.
+    const reviewed = committedEditor as Editor<
+      Value,
+      readonly [typeof AuthoredPlugin]
+    >;
+
+    return {
+      after: createEditorView(reviewed, {
+        authored: { preview: 'proposed' },
+        readOnly: true,
+      }),
+      before: createEditorView(reviewed, {
+        authored: { preview: 'accepted' },
+        readOnly: true,
+      }),
+    };
+  }, [committedEditor, isSplit]);
+  const splitLayout = React.useMemo(
     () =>
-      committedEditor && isSplit
-        ? {
-            after: createEditorView(committedEditor, { readOnly: true }),
-            before: createEditorView(committedEditor, { readOnly: true }),
-          }
+      splitViews && comparison
+        ? pairSplitBlocks(
+            splitPaintOf(
+              splitViews.before.read.children(),
+              comparison,
+              'before'
+            ).topLevel,
+            splitPaintOf(splitViews.after.read.children(), comparison, 'after')
+              .topLevel,
+            comparison
+          )
         : null,
-    [committedEditor, isSplit]
+    [comparison, splitViews]
   );
+  const [spacerRects, setSpacerRects] = React.useState<
+    Readonly<Record<string, SpacerRect>>
+  >({});
 
   // Each hunk holds one element list per pane, so a split hunk highlights and
   // scrolls on both sides at once.
@@ -1525,9 +1905,9 @@ export function DocumentDiff({
 
       splitContainerRef.current = split;
       hunksRef.current =
-        container && importedIds
+        container && importedIds && comparison
           ? split
-            ? collectSplitHunks(split, importedIds)
+            ? collectSplitHunks(split, comparison)
             : collectInlineHunks(container, importedIds).map((group) => [group])
           : [];
 
@@ -1550,40 +1930,65 @@ export function DocumentDiff({
         setHunks(null);
       }
     },
-    [importedIds]
+    [comparison, importedIds]
   );
 
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const container = splitContainerRef.current;
+    const contents = diffPanes.flatMap(
+      (pane) =>
+        container?.querySelector<HTMLElement>(
+          `[data-diff-pane="${pane}"] [data-slot="document-diff-pane-content"]`
+        ) ?? []
+    );
 
-    if (!splitViews || !container) return undefined;
+    if (!splitLayout || contents.length !== diffPanes.length) return undefined;
 
-    const align = () => alignSplitBlocks(container);
+    const align = () => {
+      const next = alignSplitBlocks(contents, splitLayout);
+
+      setSpacerRects((current) =>
+        Object.keys(next).length === Object.keys(current).length &&
+        Object.entries(next).every(
+          ([key, rect]) =>
+            current[key]?.top === rect.top &&
+            current[key]?.height === rect.height
+        )
+          ? current
+          : next
+      );
+    };
 
     align();
 
     if (typeof ResizeObserver === 'undefined') {
-      return () => resetSplitBlocks(container);
+      return () => resetSplitBlocks(contents);
     }
 
     // Realigning in the next frame keeps the height change it causes out of
     // the current observation, which would otherwise report a resize loop.
+    // Blocks are observed too, since one can grow while its root keeps size.
     let frame = 0;
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(align);
     });
 
-    for (const root of container.querySelectorAll('[data-editor-root]')) {
-      observer.observe(root);
+    for (const content of contents) {
+      for (const element of [
+        ...content.querySelectorAll('[data-editor-root]'),
+        ...topLevelBlocksOf(content),
+      ]) {
+        observer.observe(element);
+      }
     }
 
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      resetSplitBlocks(container);
+      resetSplitBlocks(contents);
     };
-  }, [splitViews]);
+  }, [splitLayout]);
 
   React.useEffect(() => {
     hunksRef.current.forEach((hunk, index) => {
@@ -1607,7 +2012,6 @@ export function DocumentDiff({
     }
   };
 
-  const comparison = result?.comparison ?? null;
   const changeCount = comparison?.changes.length ?? 0;
   const visibleChangeCount =
     committedEditor && hunks ? hunks.count : changeCount;
@@ -1700,7 +2104,7 @@ export function DocumentDiff({
               <section
                 key={pane}
                 aria-label={label}
-                className="min-w-0 space-y-1.5"
+                className="flex min-w-0 flex-col gap-1.5"
                 data-diff-pane={pane}
               >
                 <div
@@ -1708,17 +2112,36 @@ export function DocumentDiff({
                 >
                   {label}
                 </div>
-                <EditorRoot editor={splitViews[pane]} readOnly>
-                  <EditorContent
-                    aria-label={`${label} document`}
-                    className={cn(
-                      'min-h-28 rounded-md border p-3 text-sm outline-none',
-                      pane === 'before'
-                        ? splitBeforeClassName
-                        : splitAfterClassName
-                    )}
-                  />
-                </EditorRoot>
+                <div
+                  className="relative flex-1"
+                  data-slot="document-diff-pane-content"
+                >
+                  <EditorRoot editor={splitViews[pane]} readOnly>
+                    <EditorContent
+                      aria-label={`${label} document`}
+                      className={cn(
+                        'h-full min-h-28 overflow-x-auto rounded-md border p-3 text-sm outline-none',
+                        splitDiffClassName
+                      )}
+                    />
+                  </EditorRoot>
+                  {splitLayout?.spacers.flatMap((spacer) =>
+                    spacer.pane === pane ? (
+                      <div
+                        key={spacer.key}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-3 rounded-xs bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)] select-none"
+                        data-diff-spacer="true"
+                        style={{
+                          height: spacerRects[spacer.key]?.height ?? 0,
+                          top: spacerRects[spacer.key]?.top ?? 0,
+                        }}
+                      />
+                    ) : (
+                      []
+                    )
+                  )}
+                </div>
               </section>
             );
           })}

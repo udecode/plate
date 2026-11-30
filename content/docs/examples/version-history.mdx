@@ -19,13 +19,13 @@ For application revision previews and restores with comments, see [Comments and 
 
 - `editor.read.value()` captures the complete document as one revision.
 - `compare(..., { identity: "authoritative" })`, `prepareDiff(...)`, and `applyDiff(...)` from `platejs/diff` restore a full revision or selected change groups directly without suggestion marks in one undoable update.
-- `DocumentDiff` compares two revisions (or renders a pre-computed `comparison`), displays inline rich-text marks in an isolated read-only preview editor via `AuthoredPlugin.api.proposeComparison(...)`, navigates between inline changes, and exposes structured group selection through `onSelectionChange`.
+- `DocumentDiff` compares two revisions (or renders a pre-computed `comparison`), displays inline rich-text marks in an isolated read-only preview editor via `AuthoredPlugin.api.proposeComparison(...)`, navigates between inline changes, and exposes structured group selection through `onSelectionChange`. Its **Unified** / **Split** toggle switches between one marked-up document and side-by-side panes: the original document on the left and the modified document on the right, each with its own marks, block types and link URLs. Set the first view with `defaultView`, or control it with `view` and `onViewChange`. `beforeLabel` and `afterLabel` name the panes (`Original` and `Modified` by default).
 - `Diff` inspects structured comparison groups, effects, filters, and selection dependencies.
 - `BasicMarksKit` provides rich-text marks for the editable document and previews.
 
 ## Compare saved revisions
 
-The demo captures an initial snapshot as Revision 1. Edit the document or select **Save revision** to add another snapshot, then pick any saved revision from **Revision to compare**. The left pane shows the selected revision and the right pane renders `<DocumentDiff>` against the current document through [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision). Use **Previous** and **Next** to step through inline changes, or expand **Inspect structured diff** to browse and select comparison groups in `Diff`.
+The demo captures an initial snapshot as Revision 1. Edit the document or select **Save revision** to add another snapshot, then pick any saved revision from **Revision to compare**. The left pane shows the selected revision and the right pane renders `<DocumentDiff>` against the current document through [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision). Select **Split** to show the revision and the current document side by side, with matching blocks aligned and a hatched gap opposite each block that only one side has. Use **Previous** and **Next** to step through changes, which highlight on both panes in Split view, or expand **Inspect structured diff** to browse and select comparison groups in `Diff`.
 
 ## Restore a revision
 

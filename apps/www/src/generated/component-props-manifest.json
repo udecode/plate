@@ -555,12 +555,19 @@
             "name": "data-diff-pane"
           },
           {
+            "name": "data-diff-spacer",
+            "values": [
+              "true"
+            ]
+          },
+          {
             "name": "data-inline-diff"
           },
           {
             "name": "data-slot",
             "values": [
               "document-diff",
+              "document-diff-pane-content",
               "document-diff-split",
               "document-diff-view-toggle"
             ]
@@ -572,7 +579,7 @@
             "name": "data-state"
           }
         ],
-        "description": "Compares two documents (or renders a pre-computed `Comparison`) inline as read-only suggestion marks, falling back to the structured `<Diff>` when the comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped and validated structurally against the preview schema so snapshots saved without `AuthoredPlugin` compare cleanly, and pending authored suggestions on `before` and `after` are projected to their accepted state before diffing. The split view shows the original and modified documents side by side as two read-only views of the same preview editor.",
+        "description": "Compares two documents (or renders a pre-computed `Comparison`) inline as read-only suggestion marks, falling back to the structured `<Diff>` when the comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped and validated structurally against the preview schema so snapshots saved without `AuthoredPlugin` compare cleanly, and pending authored suggestions on `before` and `after` are projected to their accepted state before diffing. The split view shows the original and modified documents side by side as the preview editor's accepted and proposed previews, each painting its side of every change, with paired top-level blocks aligned.",
         "extends": [
           "Readonly<{ /** Split view label of the modified document. */ afterLabel?: string; /** Split view label of the original document. */ beforeLabel?: string; className?: string; defaultView?: 'split' | 'unified'; onSelectionChange?: ( changeIds: readonly string[], comparison: Comparison ) => void; onViewChange?: (view: 'split' | 'unified') => void; /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */ plugins?: readonly PluginReference[]; schema?: CreateEditorOptions['schema']; showInspector?: boolean; userId?: string; /** Controlled view mode; pair it with `onViewChange`. */ view?: 'split' | 'unified'; }>"
         ]

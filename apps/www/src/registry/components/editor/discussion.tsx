@@ -818,6 +818,34 @@ const sameSuggestionText = (
   sameLines(left.descriptions, right.descriptions) &&
   sameLines(left.reasons, right.reasons);
 
+// A decision closes each conversation whose suggestion it settled, including
+// related suggestions decided alongside. Resolving keeps the messages, and a
+// failed resolve must not undo the decision.
+const watchSuggestionThreads = (editor: RuntimeEditor) => {
+  const comments = editor.plugin(CommentsPlugin);
+  const pending = comments.installed
+    ? comments.api
+        .getThreads()
+        .flatMap(({ id, resolution, target }) =>
+          resolution === null &&
+          target.type === 'change' &&
+          resolveCommentChangeTarget(editor, target).status === 'pending'
+            ? [{ id, target }]
+            : []
+        )
+    : [];
+
+  return () => {
+    for (const { id, target } of pending) {
+      if (resolveCommentChangeTarget(editor, target).status !== 'pending') {
+        void Promise.resolve()
+          .then(() => comments.api.resolve(id))
+          .catch(() => undefined);
+      }
+    }
+  };
+};
+
 function SuggestionDiscussionCard({
   createdAt,
   group,
@@ -880,6 +908,7 @@ function SuggestionDiscussionCard({
       const change = authored.read.change(id);
       return change ? [change] : [];
     });
+    const resolveSettledThreads = watchSuggestionThreads(editor);
 
     const result = authored.update.decide([
       { action, groups: [group] },
@@ -894,17 +923,7 @@ function SuggestionDiscussionCard({
     }
 
     if (result.status === 'applied' || result.status === 'unchanged') {
-      // A decided suggestion closes its conversation. Resolving keeps the
-      // messages, and a failed resolve must not undo the decision.
-      if (commentsPlugin.installed) {
-        for (const id of threadIds) {
-          if (commentsPlugin.api.getThread(id)?.resolution === null) {
-            void Promise.resolve()
-              .then(() => commentsPlugin.api.resolve(id))
-              .catch(() => undefined);
-          }
-        }
-      }
+      resolveSettledThreads();
       onDecisionApplied();
       return;
     }
@@ -996,7 +1015,7 @@ function SuggestionDiscussionCard({
             data-slot="suggestion-reason"
           >
             {reasons.map((reason) => (
-              <p className="leading-snug" key={reason}>
+              <p className="leading-snug wrap-break-word" key={reason}>
                 {reason}
               </p>
             ))}
