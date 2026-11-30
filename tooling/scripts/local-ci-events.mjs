@@ -641,6 +641,7 @@ const STEP_AREAS = {
   'autoformat-rules': ['apps/www', 'packages/platejs'],
   'cli-test': ['packages/cli'],
   'delete-paste-ranges': ['packages/plitejs'],
+  'diff-invariants': ['packages/plitejs'],
   'docx-import-report': ['packages/platejs'],
   'docx-round-trip': ['packages/platejs'],
   'markdown-round-trip': ['packages/platejs'],

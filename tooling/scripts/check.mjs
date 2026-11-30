@@ -654,6 +654,20 @@ export const steps = [
     key: [],
   },
   {
+    name: 'diff-invariants',
+    cores: 2,
+    run: 'pnpm check:diff-invariants',
+    light: 'pnpm check:diff-invariants --light',
+    affected: runsScript(
+      'packages/plitejs/scripts/diff-invariants.ts',
+      'packages/plitejs/src/diff/',
+      'packages/plitejs/src/authored/comparison.ts',
+      'packages/plitejs/src/core/change/v4/extract.ts',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'sync-simulation',
     cores: 4,
     private: true,

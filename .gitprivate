@@ -66,6 +66,7 @@ vitest.config.*
 /packages/plitejs/scripts/undo-redo-history*
 /packages/plitejs/scripts/change-cross*
 /packages/plitejs/scripts/delete-paste-ranges*
+/packages/plitejs/scripts/diff-invariants*
 /packages/platejs/scripts/markdown-round-trip*
 /packages/plitejs/scripts/check-harness.ts
 /packages/plitejs/scripts/letter-commands.ts
