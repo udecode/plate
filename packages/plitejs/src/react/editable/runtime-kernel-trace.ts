@@ -21,16 +21,16 @@ import {
   mapSelectionSourceToKernelState,
   recordEditableKernelTrace,
 } from './editing-kernel';
-import type { classifyKeyboardIntent } from './input-controller';
 import {
   type EditableInputController,
   getSelectionChangeOrigin,
   getSelectionSource,
+  type InputIntent,
 } from './input-state';
 import { isInteractiveEditableTarget } from './interaction-owner';
 import { readRuntimeSelection } from './runtime-selection-state';
 
-type RuntimeKernelIntent = ReturnType<typeof classifyKeyboardIntent>;
+type RuntimeKernelIntent = InputIntent | null;
 type RuntimeNativeInput = DOMInputRepair;
 
 export const useRuntimeKernelTraceEngine = ({

@@ -20,7 +20,10 @@ import {
   isAndroidDOMHost,
   isWebKitDOMHost,
 } from '../../dom/internal';
-import { writeEditableDOMSelection } from '../../dom/plugin/dom-root-runtime';
+import {
+  readEditableDOMSelectionEndpoints,
+  writeEditableDOMSelection,
+} from '../../dom/plugin/dom-root-runtime';
 import { isDOMInputOrTextArea } from '../../dom/utils/dom';
 import { supersedeEditableFocusRequests } from '../hooks/focus-plite-editable';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
@@ -157,13 +160,17 @@ const getNativeCompositionAnchor = (
   const domSelection = getSelection(
     root.getRootNode() as Document | ShadowRoot
   );
-  const anchor = domSelection?.focusNode ?? null;
+  const {
+    focusNode: anchor,
+    focusOffset: anchorOffset,
+    isCollapsed,
+  } = readEditableDOMSelectionEndpoints(root, domSelection);
   const anchorElement = isDOMElement(anchor) ? anchor : anchor?.parentElement;
   const textHost = anchorElement?.closest('[data-editor-node="text"]');
   const voidHost = anchorElement?.closest('[data-editor-void="true"]');
 
   if (
-    !domSelection?.isCollapsed ||
+    !isCollapsed ||
     !ReactEditor.hasEditableTarget(editor, anchor) ||
     !root.contains(anchor) ||
     !textHost ||
@@ -173,11 +180,9 @@ const getNativeCompositionAnchor = (
     return null;
   }
 
-  const point = ReactEditor.resolvePoint(
-    editor,
-    [anchor, domSelection.focusOffset],
-    { exactMatch: false }
-  );
+  const point = ReactEditor.resolvePoint(editor, [anchor, anchorOffset], {
+    exactMatch: false,
+  });
 
   if (
     !point ||
@@ -209,11 +214,13 @@ const keepCaretAfterFirstPreedit = (
   const preedit = event.data;
   const tree = root.getRootNode() as Document | ShadowRoot;
   const domSelection = getSelection(tree);
-  const insertion = domSelection?.focusNode;
+  const {
+    focusNode: insertion,
+    focusOffset: start,
+    isCollapsed,
+  } = readEditableDOMSelectionEndpoints(root, domSelection);
 
-  if (!preedit || !domSelection?.isCollapsed || !isDOMText(insertion)) return;
-
-  const start = domSelection.focusOffset;
+  if (!preedit || !isCollapsed || !isDOMText(insertion)) return;
   const end = start + preedit.length;
 
   root.addEventListener(

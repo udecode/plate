@@ -207,21 +207,24 @@ const readScrollMargins = (
   const top =
     scrollMarginTopOverride !== undefined
       ? Math.max(0, scrollMarginTopOverride)
-      : parsePositivePx(inlineStyle?.scrollMarginTop || style?.scrollMarginTop);
+      : parsePositivePx(style?.scrollMarginTop || inlineStyle?.scrollMarginTop);
 
   return {
     bottom: parsePositivePx(
-      inlineStyle?.scrollMarginBottom || style?.scrollMarginBottom
+      style?.scrollMarginBottom || inlineStyle?.scrollMarginBottom
     ),
     left: parsePositivePx(
-      inlineStyle?.scrollMarginLeft || style?.scrollMarginLeft
+      style?.scrollMarginLeft || inlineStyle?.scrollMarginLeft
     ),
     right: parsePositivePx(
-      inlineStyle?.scrollMarginRight || style?.scrollMarginRight
+      style?.scrollMarginRight || inlineStyle?.scrollMarginRight
     ),
     top,
   };
 };
+
+export const readScrollMarginTop = (element: Element) =>
+  readScrollMargins(element).top;
 
 const canScroll = (
   el: Element,

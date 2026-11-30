@@ -50,6 +50,7 @@ import {
 import {
   getEventTargetInRoot,
   isElementFocused,
+  readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
   resolveInnermostElementAtPoint,
 } from '../../dom/plugin/dom-root-runtime';
@@ -1233,8 +1234,12 @@ const clearEditableDOMSelectionForEvent = (
   const selection = getSelection(
     editable.getRootNode() as Document | ShadowRoot
   );
+  const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
+    editable,
+    selection
+  );
   const targetDocument = documentOf(editableEditor);
-  const selectionRuntime = [selection?.anchorNode, selection?.focusNode]
+  const selectionRuntime = [anchorNode, focusNode]
     .map((node) => (node ? findDOMRootRuntime(node) : null))
     .find(
       (runtime) =>

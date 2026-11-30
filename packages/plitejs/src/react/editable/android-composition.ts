@@ -17,7 +17,10 @@ import {
 } from '../../core/commit';
 import { mapSelectionThroughChange } from '../../core/selection-protocol';
 import { getSelection, isDOMElement } from '../../dom';
-import { observeRootBoundaryEvent } from '../../dom/internal';
+import {
+  observeRootBoundaryEvent,
+  readEditableDOMSelectionEndpoints,
+} from '../../dom/internal';
 import type { OpenedInput } from '../../dom/utils/weak-maps';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { getParkedRange } from './dom-coverage-selection';
@@ -428,11 +431,16 @@ const listenForLeave = (
   const document = root.ownerDocument;
   const onSelectionChange = () => {
     const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
+    const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
+      root,
+      selection
+    );
 
     if (
-      selection?.anchorNode &&
-      lines.some(({ element }) => element.contains(selection.anchorNode)) &&
-      lines.some(({ element }) => element.contains(selection.focusNode))
+      anchorNode &&
+      focusNode &&
+      lines.some(({ element }) => element.contains(anchorNode)) &&
+      lines.some(({ element }) => element.contains(focusNode))
     ) {
       return;
     }

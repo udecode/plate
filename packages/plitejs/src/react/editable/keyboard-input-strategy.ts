@@ -17,6 +17,7 @@ import {
   hasDOMHostQuirk,
   isBlinkDOMHost,
   isWebKitDOMHost,
+  readEditableDOMSelectionEndpoints,
   selectDOMInputDefaultActionPhase,
   supportsDOMBeforeInput,
   usesAppleDOMHotkeys,
@@ -320,11 +321,12 @@ const isCollapsedSelectionBackedByEditableTextDOM = ({
 
   if (!root) return false;
   const domSelection = getSelection(root);
-  const anchorNode = domSelection?.anchorNode ?? null;
-  const focusNode = domSelection?.focusNode ?? null;
+  const { anchorNode, anchorOffset, focusNode, isCollapsed } =
+    readEditableDOMSelectionEndpoints(root, domSelection);
 
   if (
-    !domSelection?.isCollapsed ||
+    !domSelection ||
+    !isCollapsed ||
     !ReactEditor.hasSelectableTarget(editor, anchorNode) ||
     !ReactEditor.hasSelectableTarget(editor, focusNode)
   ) {
@@ -338,7 +340,7 @@ const isCollapsedSelectionBackedByEditableTextDOM = ({
       : null;
   const textHost = anchorElement?.closest('[data-editor-node="text"]');
   const textHostPath = textHost?.getAttribute('data-editor-path');
-  const domOffset = isDOMText(anchorNode) ? domSelection.anchorOffset : null;
+  const domOffset = isDOMText(anchorNode) ? anchorOffset : null;
   const pendingNativeTextInputRepairPathKey =
     inputController.state?.pendingNativeTextInputRepairPathKey ?? null;
 

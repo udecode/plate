@@ -36,6 +36,7 @@ import {
   isWebKitDOMHost,
   IS_NODE_MAP_DIRTY,
   NODE_TO_ELEMENT,
+  readEditableDOMSelectionEndpoints,
   TRIPLE_CLICK,
 } from '../../dom/internal';
 import {
@@ -793,7 +794,11 @@ export const syncSelectionForBeforeInput = ({
       { inputType: type, mode: 'before-input' }
     );
   const domSelection = getSelection(root);
-  const domSelectionAnchorNode = domSelection?.anchorNode ?? null;
+  const domSelectionEndpoints = readEditableDOMSelectionEndpoints(
+    root,
+    domSelection
+  );
+  const domSelectionAnchorNode = domSelectionEndpoints.anchorNode;
   const domSelectionAnchorElement = isDOMText(domSelectionAnchorNode)
     ? domSelectionAnchorNode.parentElement
     : isDOMElement(domSelectionAnchorNode)
@@ -836,8 +841,10 @@ export const syncSelectionForBeforeInput = ({
   const pendingNativeTextInputRepairTextHostPath =
     domSelectionTextHost?.getAttribute('data-editor-path') ?? null;
   const pendingNativeTextInputRepairDOMOffset =
-    domSelection?.isCollapsed && isDOMText(domSelection.anchorNode)
-      ? domSelection.anchorOffset
+    domSelection &&
+    domSelectionEndpoints.isCollapsed &&
+    isDOMText(domSelectionAnchorNode)
+      ? domSelectionEndpoints.anchorOffset
       : null;
 
   if (

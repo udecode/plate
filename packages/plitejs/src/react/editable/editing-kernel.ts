@@ -18,12 +18,17 @@ import { isAuthoredPreview } from '../../core/authored-runtime';
 import { Hotkeys } from '../../dom';
 import {
   DOMRootRuntime,
+  findDOMRootRuntime,
   getLineBoundaryKeyboardMove,
 } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { readPliteViewSelection } from '../view-selection';
 import { isSelectAllHotkey } from '../viewport-commands';
 import { readHiddenEndTarget } from './dom-coverage-selection';
+import {
+  shouldModelOwnPlainVerticalDOMCoveragePlugin,
+  shouldModelOwnPlainVerticalLargeDocumentPlugin,
+} from './dom-coverage-vertical-selection';
 import { getInputEventData, isDataTransferInput } from './dom-input-event';
 import type { EditableCommand } from './editable-command-types';
 import {
@@ -35,8 +40,12 @@ import {
   classifyBeforeInputIntent,
   classifyClipboardIntent,
   classifyCompositionIntent,
-  classifyKeyboardIntent,
   getDocumentBoundaryKeyboardMove,
+  isClipboardKeyboardIntent,
+  isModifierOnlyKeyboardIntent,
+  isNamedInputMethodKey,
+  isNativeTextControlTarget,
+  isPlainTextKeyboardIntent,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
 import {
@@ -54,7 +63,11 @@ import {
   resolveEditableEventTarget,
 } from './interaction-owner';
 import type { EditableRepairRequest } from './mutation-controller';
-import { type AnyEditor, toInternalRoot } from './runtime-editor-api';
+import {
+  type AnyEditor,
+  getSelectionDOMRange,
+  toInternalRoot,
+} from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
 
 export type EditableBrowserEventFamily =
@@ -841,15 +854,19 @@ export const getEditableCommandFromBeforeInput = ({
 export const getEditableCommandFromKeyDown = ({
   event,
   selection,
+  skipHistoryCheck = false,
 }: {
   event: ReactKeyboardEvent<HTMLDivElement>;
   selection: Range | Selection;
+  skipHistoryCheck?: boolean;
 }): EditableCommand | null => {
   const { nativeEvent } = event;
-  const historyDirection = getHistoryDirectionFromNativeEvent(nativeEvent);
+  if (!skipHistoryCheck) {
+    const historyDirection = getHistoryDirectionFromNativeEvent(nativeEvent);
 
-  if (historyDirection) {
-    return { direction: historyDirection, kind: 'history' };
+    if (historyDirection) {
+      return { direction: historyDirection, kind: 'history' };
+    }
   }
   if (isSelectAllHotkey(nativeEvent)) {
     return { kind: 'select-all' };
@@ -1019,6 +1036,215 @@ export const getEditableMovementOwnershipTrace = ({
   return null;
 };
 
+export type EditableKeyDownClassification = Readonly<{
+  command: EditableCommand | null;
+  intent: InputIntent | null;
+  internalTarget: boolean;
+  root: Element | null;
+  target: EventTarget | null;
+}>;
+
+const intentFromEditableCommand = (command: EditableCommand): InputIntent => {
+  switch (command.kind) {
+    case 'history': {
+      return 'history';
+    }
+    case 'insert-break': {
+      return 'insert-break';
+    }
+    case 'delete':
+    case 'delete-both':
+    case 'delete-slice': {
+      return 'delete';
+    }
+    case 'move-selection':
+    case 'select':
+    case 'select-all': {
+      return 'model-selection-move';
+    }
+    case 'insert-data':
+    case 'insert-text':
+    case 'transpose-character': {
+      return 'text-insert';
+    }
+    default: {
+      const unreachable: never = command;
+
+      return unreachable;
+    }
+  }
+};
+
+export const resolveEditableKeyDownClassification = ({
+  editor,
+  event,
+  isComposing = false,
+  selection,
+  viewportRuntime,
+}: {
+  editor: ReactRuntimeEditor;
+  event: ReactKeyboardEvent<HTMLDivElement>;
+  isComposing?: boolean;
+  selection: Range | Selection;
+  viewportRuntime: unknown;
+}): EditableKeyDownClassification => {
+  const { nativeEvent } = event;
+  const { root, target } = resolveEditableEventTarget(event);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
+
+  if (
+    isComposing ||
+    nativeEvent.isComposing ||
+    isNamedInputMethodKey(nativeEvent)
+  ) {
+    return {
+      command: null,
+      intent: 'composition',
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  const historyDirection = getHistoryDirectionFromNativeEvent(nativeEvent);
+
+  if (
+    historyDirection &&
+    !(internalTarget && isNativeTextControlTarget(target))
+  ) {
+    return {
+      command: { direction: historyDirection, kind: 'history' },
+      intent: 'history',
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  if (internalTarget) {
+    return {
+      command: null,
+      intent: 'internal-control',
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  if (isClipboardKeyboardIntent(nativeEvent)) {
+    return {
+      command: null,
+      intent: 'clipboard',
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  if (
+    isPlainVerticalDocumentBoundary({ editor, event: nativeEvent, selection })
+  ) {
+    return {
+      command: {
+        axis: 'line',
+        extend: nativeEvent.shiftKey || undefined,
+        kind: 'move-selection',
+        reverse: nativeEvent.key === 'ArrowUp' || undefined,
+      },
+      intent: 'model-selection-move',
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  const command = getEditableCommandFromKeyDown({
+    event,
+    selection,
+    skipHistoryCheck: true,
+  });
+
+  if (command) {
+    return {
+      command,
+      intent: intentFromEditableCommand(command),
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  const verticalSelection = RangeApi.isRange(selection)
+    ? selection
+    : getSelectionDOMRange(editor, selection);
+
+  if (
+    shouldModelOwnPlainVerticalLargeDocumentPlugin({
+      editor,
+      event: nativeEvent,
+      selection: verticalSelection,
+      viewportRuntime,
+    }) ||
+    shouldModelOwnPlainVerticalDOMCoveragePlugin({
+      coverage: event.currentTarget
+        ? findDOMRootRuntime(event.currentTarget)?.domCoverage
+        : undefined,
+      editor,
+      event: nativeEvent,
+      selection: verticalSelection,
+    })
+  ) {
+    return {
+      command: null,
+      intent: 'model-selection-move',
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  if (
+    nativeEvent.key.length === 1 &&
+    (nativeEvent.altKey || nativeEvent.ctrlKey || nativeEvent.metaKey)
+  ) {
+    return {
+      command: null,
+      intent: null,
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  if (isPlainTextKeyboardIntent(nativeEvent)) {
+    return {
+      command: null,
+      intent: 'text-insert',
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  if (isModifierOnlyKeyboardIntent(nativeEvent)) {
+    return {
+      command: null,
+      intent: null,
+      internalTarget,
+      root,
+      target,
+    };
+  }
+
+  return {
+    command: null,
+    intent: 'native-selection-move',
+    internalTarget,
+    root,
+    target,
+  };
+};
+
 export const prepareEditableKeyDownKernel = ({
   editor,
   event,
@@ -1031,34 +1257,14 @@ export const prepareEditableKeyDownKernel = ({
   viewportRuntime: unknown;
 }): EditableKeyDownKernelDecision => {
   const selectionBefore = readRuntimeSelection(editor);
-  const { root, target } = resolveEditableEventTarget(event);
-  const intent = classifyKeyboardIntent({
-    editor,
-    event,
-    isComposing: inputController.state.isComposing,
-    selection: selectionBefore,
-    viewportRuntime,
-  });
-  const internalTarget = isInteractiveEditableTarget(editor, target, root);
-  const plainVerticalDocumentBoundary = isPlainVerticalDocumentBoundary({
-    editor,
-    event: event.nativeEvent,
-    selection: selectionBefore,
-  });
-  const command =
-    (internalTarget && intent !== 'history') || intent === 'composition'
-      ? null
-      : plainVerticalDocumentBoundary
-        ? {
-            axis: 'line' as const,
-            extend: event.shiftKey || undefined,
-            kind: 'move-selection' as const,
-            reverse: event.key === 'ArrowUp' || undefined,
-          }
-        : getEditableCommandFromKeyDown({
-            event,
-            selection: selectionBefore,
-          });
+  const { command, intent, internalTarget, target } =
+    resolveEditableKeyDownClassification({
+      editor,
+      event,
+      isComposing: inputController.state.isComposing,
+      selection: selectionBefore,
+      viewportRuntime,
+    });
   const targetOwner: EditableEventTargetOwner = internalTarget
     ? 'internal-control'
     : ReactEditor.hasEditableTarget(editor, target)

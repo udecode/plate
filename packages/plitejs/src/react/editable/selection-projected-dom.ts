@@ -8,7 +8,10 @@ import {
   TextApi,
 } from '../..';
 import { containsShadowAware, isDOMElement, isDOMText } from '../../dom';
-import { ELEMENT_TO_NODE } from '../../dom/internal';
+import {
+  ELEMENT_TO_NODE,
+  readEditableDOMSelectionEndpoints,
+} from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -290,12 +293,13 @@ export const resolveProjectedDOMSelection = ({
   editor: ReactRuntimeEditor<any>;
   editorElement: HTMLElement;
 }) => {
-  if (domSelection.isCollapsed) return null;
+  const { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed } =
+    readEditableDOMSelectionEndpoints(editorElement, domSelection);
 
-  const anchorEditorElement = getDOMEditorElementForNode(
-    domSelection.anchorNode
-  );
-  const focusEditorElement = getDOMEditorElementForNode(domSelection.focusNode);
+  if (isCollapsed) return null;
+
+  const anchorEditorElement = getDOMEditorElementForNode(anchorNode);
+  const focusEditorElement = getDOMEditorElementForNode(focusNode);
 
   if (
     !anchorEditorElement ||
@@ -308,13 +312,13 @@ export const resolveProjectedDOMSelection = ({
 
   const owners = findCrossingContentRootOwners(editor);
   const anchor = resolveProjectedDOMSelectionEndpoint({
-    node: domSelection.anchorNode,
-    offset: domSelection.anchorOffset,
+    node: anchorNode,
+    offset: anchorOffset,
     owners,
   });
   const resolvedFocus = resolveProjectedDOMSelectionEndpoint({
-    node: domSelection.focusNode,
-    offset: domSelection.focusOffset,
+    node: focusNode,
+    offset: focusOffset,
     owners,
   });
 

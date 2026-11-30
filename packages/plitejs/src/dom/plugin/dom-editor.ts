@@ -147,6 +147,7 @@ import {
   listenEditorDOMScope,
   movedFocusElsewhere,
   notifyEditorDOMScopeListeners,
+  readEditableDOMSelectionNodes,
   readEditableDOMSelectionPoints,
   resolveDOMReach,
   resolveDOMTargetView,
@@ -159,6 +160,7 @@ import {
 import {
   isDefaultScrollRevealOptions,
   isUsableScrollRect,
+  readScrollMarginTop,
   resolveScrollMargin,
   type ScrollIntoViewOptions,
   type ScrollMargin,
@@ -1396,18 +1398,20 @@ const readTextToCaret = (editor: DOMEditor<any>, from: Point) => {
   if (!root || !start) return null;
 
   const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
-  const focus = selection?.focusNode;
+  const points = readEditableDOMSelectionPoints(root, selection);
+  const focus = points?.focus[0];
+  const focusOffset = points?.focus[1];
   const focusEditor = (
     isDOMElement(focus) ? focus : focus?.parentElement
   )?.closest('[data-editor="true"]');
 
-  if (!focus || focusEditor !== root) return null;
+  if (!focus || focusOffset === undefined || focusEditor !== root) return null;
 
   const range = root.ownerDocument.createRange();
 
   range.setStart(start[0], start[1]);
-  if (range.comparePoint(focus, selection.focusOffset) < 0) return null;
-  range.setEnd(focus, selection.focusOffset);
+  if (range.comparePoint(focus, focusOffset) < 0) return null;
+  range.setEnd(focus, focusOffset);
 
   const contents = range.cloneContents();
 
@@ -2164,19 +2168,6 @@ const DOMEditorImpl: DOMEditorInterface = {
 
   scrollIntoView: (editor, target, options = { scrollMode: 'if-needed' }) => {
     const usesDefaultReveal = isDefaultScrollRevealOptions(options);
-    const readScrollMarginTop = (element: HTMLElement) => {
-      const window = element.ownerDocument?.defaultView;
-
-      if (!window) return 0;
-
-      const style = window.getComputedStyle(element);
-
-      return (
-        Number.parseFloat(
-          element.style.scrollMarginTop || style.scrollMarginTop
-        ) || 0
-      );
-    };
     const canReadEditor = typeof editor.read === 'function';
     const isLocationTarget =
       PathApi.isPath(target) ||
@@ -2701,38 +2692,31 @@ const DOMEditorImpl: DOMEditorInterface = {
             range.setEnd(nearestNode, nearestOffset);
 
             const contents = range.cloneContents();
-            const removals = [
-              ...Array.prototype.slice.call(
-                contents.querySelectorAll('[data-editor-zero-width]')
-              ),
-              ...Array.prototype.slice.call(
-                contents.querySelectorAll('[contenteditable=false]')
-              ),
-            ];
+            const removals: Element[] = Array.from(
+              contents.querySelectorAll(
+                '[data-editor-zero-width], [contenteditable=false]'
+              )
+            );
 
             removals.forEach((el) => {
               // COMPAT: While composing at the start of a text node, some keyboards put
               // the text content inside the zero width space.
+              const textContent = el.textContent ?? '';
               if (
                 isAndroidDOMHost(el) &&
                 !exactMatch &&
                 el.hasAttribute('data-editor-zero-width') &&
-                el.textContent.length > 0 &&
-                el.textContext !== '\uFEFF'
+                textContent.length > 0 &&
+                textContent !== '\uFEFF'
               ) {
-                if (el.textContent.startsWith('\uFEFF')) {
-                  el.textContent = el.textContent.slice(1);
-                }
+                el.textContent = textContent.replaceAll('\uFEFF', '');
 
                 return;
               }
 
-              const node = el ?? failInvariant('Expected value to be defined');
+              if (!el.parentNode) return;
 
-              if (!node.parentNode) {
-                failInvariant('Expected value to be defined');
-              }
-              node.remove();
+              el.remove();
             });
 
             // COMPAT: Edge has a bug where Range.prototype.toString() will
@@ -2961,7 +2945,10 @@ const DOMEditorImpl: DOMEditorInterface = {
       exactMatch: boolean;
     }
   ): Range | null => {
-    const endpoints = extractDOMRangeEndpoints(domRange);
+    const endpoints = extractDOMRangeEndpoints(
+      domRange,
+      DOMEditor.editable(editor) ?? DOMEditor.root(editor)
+    );
 
     if (!endpoints) return null;
 
@@ -2970,7 +2957,8 @@ const DOMEditorImpl: DOMEditorInterface = {
 };
 
 const extractDOMRangeEndpoints = (
-  domRange: DOMRange | DOMStaticRange | DOMSelection
+  domRange: DOMRange | DOMStaticRange | DOMSelection,
+  root?: Element | null
 ): {
   anchorNode: globalThis.Node;
   anchorOffset: number;
@@ -2978,6 +2966,33 @@ const extractDOMRangeEndpoints = (
   focusOffset: number;
   isCollapsed: boolean;
 } | null => {
+  const shadowPoints =
+    isDOMSelection(domRange) && root && root.getRootNode().nodeType === 11
+      ? readEditableDOMSelectionPoints(root, domRange)
+      : null;
+
+  if (shadowPoints) {
+    const [anchorNode, anchorOffset] = shadowPoints.anchor;
+    const [focusNode, focusOffset] = shadowPoints.focus;
+    let resolvedFocusOffset = focusOffset;
+
+    if (
+      isGeckoDOMHost(focusNode) &&
+      focusNode.textContent?.endsWith('\n\n') &&
+      resolvedFocusOffset === focusNode.textContent.length
+    ) {
+      resolvedFocusOffset -= 1;
+    }
+
+    return {
+      anchorNode,
+      anchorOffset,
+      focusNode,
+      focusOffset: resolvedFocusOffset,
+      isCollapsed: anchorNode === focusNode && anchorOffset === focusOffset,
+    };
+  }
+
   const el = isDOMSelection(domRange)
     ? domRange.anchorNode
     : domRange.startContainer;
@@ -3338,8 +3353,13 @@ export const isSelectableDOMSelection = (
   editor: DOMEditor<any>,
   selection: DOMSelection | null
 ): selection is DOMSelection => {
-  const anchorNode = selection?.anchorNode ?? null;
-  const focusNode = selection?.focusNode ?? null;
+  const root = DOMEditor.editable(editor) ?? DOMEditor.root(editor);
+  const { anchorNode, focusNode } = root
+    ? readEditableDOMSelectionNodes(root, selection)
+    : {
+        anchorNode: selection?.anchorNode ?? null,
+        focusNode: selection?.focusNode ?? null,
+      };
 
   if (
     DOMEditor.hasSelectableTarget(editor, anchorNode) &&
@@ -3354,7 +3374,6 @@ export const isSelectableDOMSelection = (
     return false;
   }
 
-  const root = DOMEditor.editable(editor);
   const markup = outermostNonEditableMarkup(editor, root, anchorNode);
 
   return (
@@ -3502,7 +3521,10 @@ export const DOMEditor: DOMEditorInterface = {
     );
   },
   resolveRange: (editor, domRange, options) => {
-    const endpoints = extractDOMRangeEndpoints(domRange);
+    const endpoints = extractDOMRangeEndpoints(
+      domRange,
+      DOMEditor.editable(editor) ?? DOMEditor.root(editor)
+    );
 
     if (!endpoints) return null;
     if (hasMountedDOMRoot(editor)) {

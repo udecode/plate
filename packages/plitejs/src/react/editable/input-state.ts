@@ -227,6 +227,7 @@ export type EditableInputControllerState = {
   } | null;
   selectionAuthority: SelectionAuthority;
   selectionChangeSeq: number;
+  syncSelectionRepairId: number;
   textInputOwnership?: 'model' | 'native' | null;
 };
 
@@ -397,6 +398,7 @@ export const createEditableInputControllerState = (
       recentTextInputRepairEcho: null,
       selectionAuthority: INITIAL_SELECTION_AUTHORITY,
       selectionChangeSeq: 0,
+      syncSelectionRepairId: 0,
       textInputOwnership: null,
     },
     domInputRuntime

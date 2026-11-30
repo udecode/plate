@@ -11,6 +11,7 @@ import {
   getPliteStringLength,
   getPliteTextHostBounds,
   getPliteTextHostStrings,
+  readEditableDOMSelectionEndpoints,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowOffset,
 } from '../../dom/internal';
@@ -141,16 +142,20 @@ const resolvePliteTextPointFromDOMPoint = (
 
 export const resolvePliteCollapsedRangeFromDOMSelection = (
   editor: Editor,
-  domSelection: globalThis.Selection
+  domSelection: globalThis.Selection,
+  scope?: Document | Element | ShadowRoot | null
 ): Range | null => {
-  if (!domSelection.isCollapsed) {
+  const { anchorNode, anchorOffset, isCollapsed } =
+    readEditableDOMSelectionEndpoints(scope, domSelection);
+
+  if (!isCollapsed) {
     return null;
   }
 
   const anchor = resolvePliteTextPointFromDOMPoint(
     editor,
-    domSelection.anchorNode,
-    domSelection.anchorOffset
+    anchorNode,
+    anchorOffset
   );
 
   return anchor ? { anchor, focus: anchor } : null;
@@ -184,16 +189,20 @@ export const resolvePliteRangeFromDOMSelection = (
   domSelection: globalThis.Selection,
   editorElement: HTMLElement
 ): Range | null => {
-  if (domSelection.isCollapsed) {
-    return resolvePliteCollapsedRangeFromDOMSelection(editor, domSelection);
+  const { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed } =
+    readEditableDOMSelectionEndpoints(editorElement, domSelection);
+
+  if (isCollapsed) {
+    return resolvePliteCollapsedRangeFromDOMSelection(
+      editor,
+      domSelection,
+      editorElement
+    );
   }
 
-  if (
-    domSelection.anchorNode === editorElement &&
-    domSelection.focusNode === editorElement
-  ) {
-    const start = Math.min(domSelection.anchorOffset, domSelection.focusOffset);
-    const end = Math.max(domSelection.anchorOffset, domSelection.focusOffset);
+  if (anchorNode === editorElement && focusNode === editorElement) {
+    const start = Math.min(anchorOffset, focusOffset);
+    const end = Math.max(anchorOffset, focusOffset);
 
     if (start === 0 && end >= editorElement.childNodes.length) {
       return withViewRangeRoot(editor, editorRange(editor, []));

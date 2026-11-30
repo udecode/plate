@@ -1220,8 +1220,6 @@ export const applyModelOwnedTextInput = ({
     : applyInput();
 };
 
-const SYNC_SELECTION_REPAIR_ID = new WeakMap<object, number>();
-
 export const applyEditableRepairRequest = ({
   domPhaseScheduler,
   domRepairQueue,
@@ -1323,11 +1321,10 @@ export const applyEditableRepairRequest = ({
       }
 
       if (request.kind === 'sync-selection') {
-        const repairId =
-          (SYNC_SELECTION_REPAIR_ID.get(inputController.state) ?? 0) + 1;
-        SYNC_SELECTION_REPAIR_ID.set(inputController.state, repairId);
+        const repairId = (inputController.state.syncSelectionRepairId ?? 0) + 1;
+        inputController.state.syncSelectionRepairId = repairId;
         const isCurrentRepair = () =>
-          SYNC_SELECTION_REPAIR_ID.get(inputController.state) === repairId;
+          inputController.state.syncSelectionRepairId === repairId;
         let selectionUpdateVersion: number | undefined;
         const markProgrammaticSelectionUpdate = () => {
           selectionUpdateVersion = beginEditableSelectionUpdate(

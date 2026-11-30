@@ -470,9 +470,9 @@ export const canWriteDOMSelection = (editable: Element, editor?: object) => {
   );
 };
 
-const shadowRootsAbove = (element: Element) => {
+const shadowRootsAbove = (node: Node) => {
   const roots: ShadowRoot[] = [];
-  let current: Element | null = element;
+  let current: Node | null = node;
 
   while (current) {
     const rootNode = current.getRootNode();
@@ -491,9 +491,9 @@ const shadowRootsAbove = (element: Element) => {
 };
 
 const readComposedSelectionRange = (
-  editable: Element,
+  node: Node,
   selection: Selection,
-  shadowRoots = shadowRootsAbove(editable)
+  shadowRoots = shadowRootsAbove(node)
 ): AbstractRange | null => {
   const composedSelection = selection as Selection & {
     getComposedRanges?: (
@@ -518,36 +518,79 @@ const readComposedSelectionRange = (
   }
 };
 
-export const readEditableDOMSelectionNodes = (
-  editable: Element,
+export type EditableDOMSelectionEndpoints = Readonly<{
+  anchorNode: Node | null;
+  anchorOffset: number;
+  focusNode: Node | null;
+  focusOffset: number;
+  isCollapsed: boolean;
+}>;
+
+export const readEditableDOMSelectionEndpoints = (
+  scope: Document | Element | ShadowRoot | null | undefined,
   selection: Selection | null
-): Readonly<{ anchorNode: Node | null; focusNode: Node | null }> => {
+): EditableDOMSelectionEndpoints => {
   if (!selection) {
-    return { anchorNode: null, focusNode: null };
+    return {
+      anchorNode: null,
+      anchorOffset: 0,
+      focusNode: null,
+      focusOffset: 0,
+      isCollapsed: true,
+    };
   }
 
-  const tree = editable.getRootNode() as Document | ShadowRoot;
+  if (scope) {
+    const tree = scope.getRootNode() as Document | ShadowRoot;
 
-  if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
-    const composed = readComposedSelectionRange(editable, selection);
+    if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
+      const composed = readComposedSelectionRange(scope, selection);
 
-    if (composed) {
-      return selection.direction === 'backward'
-        ? {
-            anchorNode: composed.endContainer,
-            focusNode: composed.startContainer,
-          }
-        : {
-            anchorNode: composed.startContainer,
-            focusNode: composed.endContainer,
-          };
+      if (composed) {
+        const backward = selection.direction === 'backward';
+        const anchorNode = backward
+          ? composed.endContainer
+          : composed.startContainer;
+        const anchorOffset = backward
+          ? composed.endOffset
+          : composed.startOffset;
+        const focusNode = backward
+          ? composed.startContainer
+          : composed.endContainer;
+        const focusOffset = backward
+          ? composed.startOffset
+          : composed.endOffset;
+
+        return {
+          anchorNode,
+          anchorOffset,
+          focusNode,
+          focusOffset,
+          isCollapsed: anchorNode === focusNode && anchorOffset === focusOffset,
+        };
+      }
     }
   }
 
   return {
     anchorNode: selection.anchorNode,
+    anchorOffset: selection.anchorOffset,
     focusNode: selection.focusNode,
+    focusOffset: selection.focusOffset,
+    isCollapsed: selection.isCollapsed,
   };
+};
+
+export const readEditableDOMSelectionNodes = (
+  editable: Element,
+  selection: Selection | null
+): Readonly<{ anchorNode: Node | null; focusNode: Node | null }> => {
+  const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
+    editable,
+    selection
+  );
+
+  return { anchorNode, focusNode };
 };
 
 export const readEditableDOMSelectionPoints = (

@@ -692,6 +692,7 @@ export const steps = [
     light: 'pnpm check:native-invariants --light',
     affected: runsScript(
       'packages/plitejs/scripts/native-invariants.ts',
+      'packages/plitejs/src/dom/plugin/dom-editor.ts',
       'packages/plitejs/src/dom/plugin/dom-input-runtime.ts',
       'packages/plitejs/src/dom/plugin/dom-root-runtime.ts',
       'packages/plitejs/src/dom/plugin/dom-text-display.ts',
@@ -699,6 +700,7 @@ export const steps = [
       'packages/plitejs/src/internal/dom-host-engine.ts',
       'packages/plitejs/src/internal/hotkey-matcher.ts',
       'packages/plitejs/src/react/editable/composition-lease.ts',
+      'packages/plitejs/src/react/editable/editing-kernel.ts',
       'packages/plitejs/src/react/editable/input-state.ts',
       'packages/plitejs/src/react/editable/interaction-owner.ts',
       'packages/plitejs/src/react/editable/selection-change-listener.ts',

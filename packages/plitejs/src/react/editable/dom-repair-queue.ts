@@ -27,6 +27,7 @@ import {
 } from '../../dom/plugin/dom-geometry';
 import {
   isElementFocused,
+  readEditableDOMSelectionEndpoints,
   writeEditableDOMSelection,
 } from '../../dom/plugin/dom-root-runtime';
 import { readDOMSelectionRange } from '../../dom/utils/selection-writes';
@@ -282,8 +283,8 @@ export const createDOMRepairQueue = ({
 
     const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
     const domSelection = root ? getSelection(root) : null;
-    const node = domSelection?.anchorNode;
-    const end = domSelection?.anchorOffset ?? 0;
+    const { anchorNode: node, anchorOffset: end } =
+      readEditableDOMSelectionEndpoints(root, domSelection);
     const start = end - insert.text.length;
 
     if (
@@ -399,8 +400,9 @@ export const createDOMRepairQueue = ({
       'captured-read-dom-selection',
       () => (root ? getSelection(root) : null)
     );
-    const anchorNode = domSelection?.anchorNode ?? null;
-    const anchorOffset = domSelection?.anchorOffset ?? null;
+    const { anchorNode, anchorOffset } = domSelection
+      ? readEditableDOMSelectionEndpoints(root, domSelection)
+      : { anchorNode: null, anchorOffset: null };
 
     if (
       anchorNode == null ||
@@ -536,8 +538,9 @@ export const createDOMRepairQueue = ({
       const inputText = nativeInput.data;
       const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
       const domSelection = root ? getSelection(root) : null;
-      const anchorNode = domSelection?.anchorNode ?? null;
-      const anchorOffset = domSelection?.anchorOffset ?? null;
+      const { anchorNode, anchorOffset } = domSelection
+        ? readEditableDOMSelectionEndpoints(root, domSelection)
+        : { anchorNode: null, anchorOffset: null };
       let textHost = isDOMText(anchorNode)
         ? anchorNode.parentElement?.closest('[data-editor-node="text"]')
         : isDOMElement(anchorNode)
@@ -1109,12 +1112,21 @@ export const createDOMRepairQueue = ({
 
             domRange.setStart(domNode, domOffset);
             domRange.setEnd(domNode, domOffset);
-            const selectionMatches =
-              domSelection.rangeCount > 0 &&
-              domSelection.anchorNode === domNode &&
-              domSelection.anchorOffset === domOffset &&
-              domSelection.focusNode === domNode &&
-              domSelection.focusOffset === domOffset;
+            const matchesDOMCaret = () => {
+              if (domSelection.rangeCount === 0) return false;
+              const endpoints = readEditableDOMSelectionEndpoints(
+                editable,
+                domSelection
+              );
+
+              return (
+                endpoints.anchorNode === domNode &&
+                endpoints.anchorOffset === domOffset &&
+                endpoints.focusNode === domNode &&
+                endpoints.focusOffset === domOffset
+              );
+            };
+            const selectionMatches = matchesDOMCaret();
 
             if (isModelOwnedTextInsertRepair) {
               setEditableModelSelectionPreference({
@@ -1143,10 +1155,7 @@ export const createDOMRepairQueue = ({
               (pendingTextInsertRepairMatches ||
                 (isModelOwnedTextInsertRepair &&
                   !hasPendingTextInsertRepair)) &&
-              domSelection.anchorNode === domNode &&
-              domSelection.anchorOffset === domOffset &&
-              domSelection.focusNode === domNode &&
-              domSelection.focusOffset === domOffset
+              matchesDOMCaret()
             ) {
               inputController.state.pendingNativeTextInputRepairOffset = null;
               inputController.state.pendingNativeTextInputRepairPathKey = null;

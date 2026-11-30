@@ -10,7 +10,6 @@ export {
   writeDOMDataTransferFragment,
   writeDOMFragmentData,
   writeDOMRangeData,
-  type DOMFragmentDataHtml,
   type DOMFragmentDataPayload,
 } from '../plugin/dom-clipboard-runtime';
 export {
@@ -25,20 +24,16 @@ export {
 export type {
   DOMCoverageBoundary,
   DOMCoverageBoundaryAnchor,
-  DOMCoverageBoundaryEdge,
   DOMCoverageBoundaryState,
   DOMCoverageCopyPolicy,
-  DOMCoverageMaterializeHandler,
   DOMCoverageMaterializeOptions,
   DOMCoverageMaterializeRangeRole,
   DOMCoverageMaterializeReason,
-  DOMCoverageMaterializeResult,
   DOMCoveragePathRange,
   DOMCoverageReason,
   DOMCoverageRuntimeRange,
   DOMCoverageSelectionPolicy,
   DOMCoverageSession,
-  DOMCoveragePointResult,
 } from '../plugin/dom-coverage';
 export { DOMCoverage } from '../plugin/dom-coverage';
 export type { DOMEditorInterface } from '../plugin/dom-editor';
@@ -106,6 +101,7 @@ export {
   isEventInsideRoot,
   isSelectionOwnedByEditable,
   observeRootBoundaryEvent,
+  readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
   resolveDOMReach,
   resolveDOMTargetView,

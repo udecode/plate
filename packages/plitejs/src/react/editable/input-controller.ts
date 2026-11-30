@@ -2,7 +2,6 @@ import type {
   ClipboardEvent as ReactClipboardEvent,
   CompositionEvent as ReactCompositionEvent,
   DragEvent as ReactDragEvent,
-  KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 
 import {
@@ -12,18 +11,9 @@ import {
   RangeApi,
   type Selection,
 } from '../..';
-import { Hotkeys, isDOMElement, isDOMText } from '../../dom';
-import {
-  DOMRootRuntime,
-  findDOMRootRuntime,
-  getLineBoundaryKeyboardMove,
-} from '../../dom/internal';
+import { isDOMElement, isDOMText } from '../../dom';
+import { DOMRootRuntime } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
-import { isSelectAllHotkey } from '../viewport-commands';
-import {
-  shouldModelOwnPlainVerticalDOMCoveragePlugin,
-  shouldModelOwnPlainVerticalLargeDocumentPlugin,
-} from './dom-coverage-vertical-selection';
 import {
   type EditableInputController,
   type InputIntent,
@@ -152,7 +142,7 @@ export const isNativeDraggableTarget = (
   return Boolean(draggable && ReactEditor.hasDOMNode(editor, draggable));
 };
 
-const isPlainTextKeyboardIntent = (event: KeyboardEvent) =>
+export const isPlainTextKeyboardIntent = (event: KeyboardEvent) =>
   event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey;
 
 const MODIFIER_ONLY_KEYS = new Set([
@@ -187,7 +177,7 @@ export const isNamedInputMethodKey = (event: KeyboardEvent) =>
   event.key !== 'Unidentified' &&
   event.key !== 'Process';
 
-const isClipboardKeyboardIntent = (event: KeyboardEvent) =>
+export const isClipboardKeyboardIntent = (event: KeyboardEvent) =>
   !event.altKey &&
   (event.ctrlKey || event.metaKey) &&
   (event.key.toLowerCase() === 'c' ||
@@ -219,125 +209,6 @@ export const isPlainVerticalDocumentBoundary = ({
   );
 
   return Boolean(boundary && PointApi.equals(selection.focus, boundary));
-};
-
-export const classifyKeyboardIntent = ({
-  editor,
-  event,
-  isComposing = false,
-  selection,
-  viewportRuntime,
-}: {
-  editor: ReactRuntimeEditor;
-  event: ReactKeyboardEvent<HTMLDivElement>;
-  isComposing?: boolean;
-  selection?: Range | Selection;
-  viewportRuntime: unknown;
-}): InputIntent | null => {
-  const { nativeEvent } = event;
-
-  if (
-    isComposing ||
-    nativeEvent.isComposing ||
-    isNamedInputMethodKey(nativeEvent)
-  ) {
-    return 'composition';
-  }
-
-  const { root, target } = resolveEditableEventTarget(event);
-  const internalTarget = isInteractiveEditableTarget(editor, target, root);
-
-  if (
-    (Hotkeys.isUndo(nativeEvent) || Hotkeys.isRedo(nativeEvent)) &&
-    !(internalTarget && isNativeTextControlTarget(target))
-  ) {
-    return 'history';
-  }
-
-  if (internalTarget) {
-    return 'internal-control';
-  }
-
-  if (isClipboardKeyboardIntent(nativeEvent)) {
-    return 'clipboard';
-  }
-
-  if (isSelectAllHotkey(nativeEvent)) {
-    return 'model-selection-move';
-  }
-
-  if (
-    isPlainVerticalDocumentBoundary({ editor, event: nativeEvent, selection })
-  ) {
-    return 'model-selection-move';
-  }
-
-  if (
-    Hotkeys.isSoftBreak(nativeEvent) ||
-    Hotkeys.isSplitBlock(nativeEvent) ||
-    Hotkeys.isOpenLine(nativeEvent)
-  ) {
-    return 'insert-break';
-  }
-
-  if (
-    Hotkeys.isMoveLineBackward(nativeEvent) ||
-    Hotkeys.isMoveLineForward(nativeEvent) ||
-    Hotkeys.isExtendLineBackward(nativeEvent) ||
-    Hotkeys.isExtendLineForward(nativeEvent) ||
-    getLineBoundaryKeyboardMove(nativeEvent) ||
-    getDocumentBoundaryKeyboardMove(nativeEvent) ||
-    shouldModelOwnPlainVerticalLargeDocumentPlugin({
-      viewportRuntime,
-      editor,
-      event: nativeEvent,
-    }) ||
-    shouldModelOwnPlainVerticalDOMCoveragePlugin({
-      coverage: event.currentTarget
-        ? findDOMRootRuntime(event.currentTarget)?.domCoverage
-        : undefined,
-      editor,
-      event: nativeEvent,
-    }) ||
-    Hotkeys.isExtendBackward(nativeEvent) ||
-    Hotkeys.isExtendForward(nativeEvent) ||
-    Hotkeys.isMoveBackward(nativeEvent) ||
-    Hotkeys.isMoveForward(nativeEvent) ||
-    Hotkeys.isExtendWordBackward(nativeEvent) ||
-    Hotkeys.isExtendWordForward(nativeEvent) ||
-    Hotkeys.isMoveWordBackward(nativeEvent) ||
-    Hotkeys.isMoveWordForward(nativeEvent)
-  ) {
-    return 'model-selection-move';
-  }
-
-  if (
-    Hotkeys.isDeleteBackward(nativeEvent) ||
-    Hotkeys.isDeleteForward(nativeEvent) ||
-    Hotkeys.isDeleteLineBackward(nativeEvent) ||
-    Hotkeys.isDeleteLineForward(nativeEvent) ||
-    Hotkeys.isDeleteWordBackward(nativeEvent) ||
-    Hotkeys.isDeleteWordForward(nativeEvent)
-  ) {
-    return 'delete';
-  }
-
-  if (
-    nativeEvent.key.length === 1 &&
-    (nativeEvent.altKey || nativeEvent.ctrlKey || nativeEvent.metaKey)
-  ) {
-    return null;
-  }
-
-  if (isPlainTextKeyboardIntent(nativeEvent)) {
-    return 'text-insert';
-  }
-
-  if (isModifierOnlyKeyboardIntent(nativeEvent)) {
-    return null;
-  }
-
-  return 'native-selection-move';
 };
 
 export const classifyBeforeInputIntent = ({

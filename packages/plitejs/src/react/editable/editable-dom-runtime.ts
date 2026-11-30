@@ -54,6 +54,7 @@ import {
   isCanonicalDOMTextHostDisplay,
   observeDataTransferInsertion,
   observeRootBoundaryEvent,
+  readEditableDOMSelectionEndpoints,
   resolveDOMReach,
   resolveDOMTargetView,
   resolveDOMTextFlowEntry,
@@ -840,7 +841,9 @@ export class EditableDOMRuntime {
           () => this.unreadPress.reset(),
           () => endSelectionImport(this.inputController),
           () => {
+            this.inputController.state.activeSelectionExport = null;
             this.inputController.state.clearedNodeSelectionState = null;
+            this.inputController.state.syncSelectionRepairId += 1;
           },
           () => this.pressFence.cancel(),
         ]);
@@ -1417,12 +1420,14 @@ export class EditableDOMRuntime {
 
     if (!this.nonMousePressHeld || !root) return false;
     const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
+    const { anchorNode, focusNode, isCollapsed } =
+      readEditableDOMSelectionEndpoints(root, selection);
 
     return (
       !!selection &&
-      !selection.isCollapsed &&
-      containsShadowAware(root, selection.anchorNode) &&
-      containsShadowAware(root, selection.focusNode)
+      !isCollapsed &&
+      containsShadowAware(root, anchorNode) &&
+      containsShadowAware(root, focusNode)
     );
   }
 
@@ -1432,12 +1437,14 @@ export class EditableDOMRuntime {
     if (!this.nonMousePressHeld || !root) return false;
 
     const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
+    const { anchorNode, focusNode, isCollapsed } =
+      readEditableDOMSelectionEndpoints(root, selection);
 
     if (
       !selection ||
-      selection.isCollapsed ||
-      !containsShadowAware(root, selection.anchorNode) ||
-      !containsShadowAware(root, selection.focusNode)
+      isCollapsed ||
+      !containsShadowAware(root, anchorNode) ||
+      !containsShadowAware(root, focusNode)
     ) {
       return false;
     }
@@ -2449,7 +2456,9 @@ export class EditableDOMRuntime {
         this.cancelPressTask?.();
         this.unreadPress.reset();
         endSelectionImport(this.inputController);
+        this.inputController.state.activeSelectionExport = null;
         this.inputController.state.clearedNodeSelectionState = null;
+        this.inputController.state.syncSelectionRepairId += 1;
         this.pendingDeferredCompositionWrites.clear();
         this.compositionLease.release({ flushDeferred: false });
       },

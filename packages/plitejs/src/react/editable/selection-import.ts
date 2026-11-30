@@ -432,7 +432,10 @@ export const syncEditorSelectionFromDOM = ({
     return;
   }
 
-  const { anchorNode, focusNode } = domSelection;
+  const { anchorNode, focusNode } = readEditableDOMSelectionNodes(
+    editorElement,
+    domSelection
+  );
 
   if (
     !!findNestedEditable(editorElement, anchorNode) ||

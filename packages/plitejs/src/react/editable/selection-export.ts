@@ -20,6 +20,7 @@ import {
   canWriteEditableDOMSelection,
   getEventTargetInRoot,
   isElementFocused,
+  readEditableDOMSelectionPoints,
   shouldClearEditableDOMSelection,
 } from '../../dom/plugin/dom-root-runtime';
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
@@ -588,12 +589,24 @@ export const syncEditableDOMSelectionToEditor = ({
           return true;
         }
 
-        const { focusNode } = domSelection;
+        const shadowPoints =
+          editorElement.getRootNode().nodeType === 11
+            ? readEditableDOMSelectionPoints(editorElement, domSelection)
+            : null;
+        const focusNode: globalThis.Node | null = shadowPoints
+          ? shadowPoints.focus[0]
+          : domSelection.focusNode;
         let anchorNode: globalThis.Node | null = null;
+        const isDomSelectionCollapsed = shadowPoints
+          ? shadowPoints.anchor[0] === shadowPoints.focus[0] &&
+            shadowPoints.anchor[1] === shadowPoints.focus[1]
+          : domSelection.isCollapsed;
 
         // COMPAT: In firefox the normal selection way does not work
         // (https://github.com/ianstormtaylor/slate/pull/5486#issue-1820720223)
-        if (runtime.isGeckoHost && domSelection.rangeCount > 1) {
+        if (shadowPoints) {
+          anchorNode = shadowPoints.anchor[0];
+        } else if (runtime.isGeckoHost && domSelection.rangeCount > 1) {
           const firstRange = readDOMSelectionRange(domSelection);
           const lastRange = readDOMSelectionRange(
             domSelection,
@@ -626,7 +639,7 @@ export const syncEditableDOMSelectionToEditor = ({
           const isPendingRetainedNativeInsert =
             pliteRange &&
             projectedSelection &&
-            domSelection.isCollapsed &&
+            isDomSelectionCollapsed &&
             RangeApi.isCollapsed(pliteRange) &&
             RangeApi.isCollapsed(projectedSelection) &&
             retainedTextHost?.getAttribute('data-editor-text-flow-host') ===
@@ -649,7 +662,7 @@ export const syncEditableDOMSelectionToEditor = ({
           }
 
           const isCollapsedElementSelection =
-            domSelection.isCollapsed && !isDOMText(anchorNode);
+            isDomSelectionCollapsed && !isDOMText(anchorNode);
 
           if (
             pliteRange &&

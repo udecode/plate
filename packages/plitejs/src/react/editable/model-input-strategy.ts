@@ -3,6 +3,7 @@ import type { InputEvent as ReactInputEvent, RefObject } from 'react';
 import { type Range, RangeApi, type Selection } from '../..';
 import { hasNonWritableAt } from '../../core/non-writable';
 import { getSelection, isDOMElement, isDOMText } from '../../dom';
+import { readEditableDOMSelectionEndpoints } from '../../dom/internal';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
@@ -202,8 +203,9 @@ export const applyEditableInput = ({
   ) {
     const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
     const domSelection = root ? getSelection(root) : null;
-    const anchorNode = domSelection?.anchorNode ?? null;
-    const anchorOffset = domSelection?.anchorOffset ?? null;
+    const { anchorNode, anchorOffset } = domSelection
+      ? readEditableDOMSelectionEndpoints(root, domSelection)
+      : { anchorNode: null, anchorOffset: null };
     const textHost = isDOMText(anchorNode)
       ? anchorNode.parentElement?.closest('[data-editor-node="text"]')
       : isDOMElement(anchorNode)

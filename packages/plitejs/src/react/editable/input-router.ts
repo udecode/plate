@@ -26,6 +26,7 @@ import {
 } from '../../dom/internal';
 import {
   getEventTargetInRoot,
+  readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import { containsShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
@@ -660,8 +661,9 @@ export const getDOMInputRepairTarget = (
       ? (rootNode as Document | ShadowRoot)
       : rootElement.ownerDocument;
   const domSelection = getSelection(root);
-  const anchorNode = domSelection?.anchorNode ?? null;
-  const anchorOffset = domSelection?.anchorOffset ?? null;
+  const { anchorNode, anchorOffset } = domSelection
+    ? readEditableDOMSelectionEndpoints(rootElement, domSelection)
+    : { anchorNode: null, anchorOffset: null };
   const flowEntry =
     anchorNode && anchorOffset != null
       ? resolveDOMTextFlowEntry(anchorNode, anchorOffset)
@@ -1056,7 +1058,10 @@ export const useEditableDOMInputHandler = ({
       return;
     }
 
-    const { anchorNode } = domSelection;
+    const { anchorNode } = readEditableDOMSelectionEndpoints(
+      root,
+      domSelection
+    );
     const anchorElement = isDOMText(anchorNode)
       ? anchorNode.parentElement
       : isDOMElement(anchorNode)
