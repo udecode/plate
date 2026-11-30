@@ -1,11 +1,10 @@
+import { SYNC_WEBSOCKET_PROTOCOL } from '../wire/protocol';
 import {
   type Clock,
   socketTransport,
   type SyncTransport,
   systemClock,
 } from '../wire/transport';
-
-const PROTOCOL = 'editor-sync.1';
 
 /** Options for `webSocketTransport`. */
 export type WebSocketTransportOptions = Readonly<{
@@ -14,61 +13,44 @@ export type WebSocketTransportOptions = Readonly<{
 }>;
 
 /**
- * Connects a sync client over a browser or standard WebSocket. Browser
- * WebSockets cannot set headers, so the auth token rides as the second
- * `Sec-WebSocket-Protocol` subprotocol to stay out of the URL.
+ * Connects a sync client over a browser or standard WebSocket using the
+ * `editor-sync.1` subprotocol. Auth tokens are carried inside protocol v2
+ * `hello` and `reauth` frames rather than in the URL or upgrade headers.
  */
 export const webSocketTransport = ({
   clock = systemClock,
   token,
   url,
 }: WebSocketTransportOptions & Readonly<{ clock?: Clock }>): SyncTransport =>
-  socketTransport((events) => {
-    let socket: WebSocket | null = null;
-    let closed = false;
+  socketTransport(
+    (events) => {
+      let closed = false;
+      const ws = new WebSocket(url, [SYNC_WEBSOCKET_PROTOCOL]);
 
-    const openWith = (resolvedToken: string) => {
-      if (closed) return;
-      try {
-        const ws = new WebSocket(url, [PROTOCOL, resolvedToken]);
-
-        socket = ws;
-        ws.addEventListener('open', () => {
-          if (!closed) events.open();
-        });
-        ws.addEventListener('close', () => {
-          if (!closed) events.closed();
-        });
-        ws.addEventListener('message', (event) => {
-          if (!closed && typeof event.data === 'string') {
-            events.text(event.data);
-          }
-        });
-      } catch {
-        if (!closed) events.closed();
-      }
-    };
-
-    const next = typeof token === 'function' ? token() : token;
-
-    if (typeof next === 'string') {
-      openWith(next);
-    } else {
-      void next.then(openWith, () => {
-        if (!closed) events.closed();
+      ws.addEventListener('open', () => {
+        if (!closed) events.open();
       });
-    }
-
-    return {
-      close: () => {
-        closed = true;
-        socket?.close();
-        socket = null;
-      },
-      send: (data) => {
-        if (!closed && socket?.readyState === WebSocket.OPEN) {
-          socket.send(data);
+      ws.addEventListener('close', (event) => {
+        if (!closed) events.closed(event.code);
+      });
+      ws.addEventListener('message', (event) => {
+        if (!closed && typeof event.data === 'string') {
+          events.text(event.data);
         }
-      },
-    };
-  }, clock);
+      });
+
+      return {
+        close: () => {
+          closed = true;
+          ws.close();
+        },
+        send: (data) => {
+          if (!closed && ws.readyState === WebSocket.OPEN) {
+            ws.send(data);
+          }
+        },
+      };
+    },
+    clock,
+    { token }
+  );

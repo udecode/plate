@@ -6,8 +6,8 @@ import type { SyncTransport } from './wire/transport';
 
 /**
  * Connects a sync client over a browser or standard WebSocket using the
- * `editor-sync.1` subprotocol with the auth token carried as the second
- * subprotocol.
+ * `editor-sync.1` subprotocol, delivering auth tokens inside protocol v2
+ * `hello` and `reauth` frames.
  */
 export const webSocketTransport = (
   options: WebSocketTransportOptions

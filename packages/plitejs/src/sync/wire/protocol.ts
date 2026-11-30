@@ -1,3 +1,4 @@
+import type { SyncAccess } from '../../core/authored-runtime';
 import {
   type DocumentChange,
   type DocumentChangeJson,
@@ -20,7 +21,10 @@ import { getValueRecords, recordStoreToJson } from '../../core/record-store';
 import { getCompiledPropertyMergeStrategy } from '../../core/schema-compiler';
 import type { AnyEditor } from '../../interfaces/editor';
 
-export const SYNC_PROTOCOL = 1;
+export const SYNC_PROTOCOL = 2;
+
+/** Maximum length in UTF-16 units accepted for an auth token in `hello` or `reauth`. */
+export const SYNC_MAX_TOKEN_LENGTH = 4096;
 
 /** WebSocket subprotocol identifier negotiated on sync room upgrades. */
 export const SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.1';
@@ -122,9 +126,16 @@ export type SyncHello = Readonly<{
   protocol: number;
   room: string;
   schema: string;
+  /** Optional auth token carried inside protocol v2 `hello` frames. */
+  token?: string;
   type: 'hello';
   /** The last room version the tab holds, or null when it holds none. */
   version: number | null;
+}>;
+
+export type SyncReauth = Readonly<{
+  token: string;
+  type: 'reauth';
 }>;
 
 export type SyncSubmit = Readonly<{
@@ -137,7 +148,7 @@ export type SyncSubmit = Readonly<{
   writer: string;
 }>;
 
-export type SyncClientMessage = SyncHello | SyncSubmit;
+export type SyncClientMessage = SyncHello | SyncReauth | SyncSubmit;
 
 export type SyncJoinRefusal =
   | 'protocol'
@@ -180,10 +191,19 @@ export type SyncReceipt = Readonly<{
     | Readonly<{ epoch: string; reason: 'epoch'; status: 'refused' }>
   );
 
+export type SyncGrantMessage = Readonly<{
+  access: SyncAccess;
+  expiresAt?: number;
+  type: 'grant';
+}>;
+
 export type SyncServerMessage =
   | Readonly<{ entries: readonly SyncEntry[]; from: number; type: 'entries' }>
   | Readonly<{
+      access: SyncAccess;
       epoch: string;
+      expiresAt?: number;
+      maxChangeBytes: number;
       schema: string;
       type: 'welcome';
       version: number;
@@ -191,6 +211,7 @@ export type SyncServerMessage =
   | Readonly<{ reason: SyncJoinRefusal; type: 'refused' }>
   | Readonly<{ epoch: string; reason: 'epoch'; type: 'refused' }>
   | Readonly<{ document: JsonEditorValue; type: 'snapshot'; version: number }>
+  | SyncGrantMessage
   | SyncReceipt;
 
 const sha256 = async (text: string) => {

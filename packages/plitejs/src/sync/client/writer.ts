@@ -1010,6 +1010,9 @@ export const createWriter = ({
           install(event.entries);
           break;
         }
+        case 'grant': {
+          break;
+        }
         case 'presence': {
           onPresence?.(event.frame);
 

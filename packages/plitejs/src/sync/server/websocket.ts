@@ -1,17 +1,15 @@
 import { SYNC_PRESENCE_PREFIX } from '../wire/presence';
 import { SYNC_CLOSE, SYNC_WEBSOCKET_PROTOCOL } from '../wire/protocol';
-import type { SyncConnect, SyncConnection, SyncRequest } from './server';
+import type { SyncConnect, SyncConnection, SyncConnectRequest } from './server';
 
 export { SYNC_WEBSOCKET_PROTOCOL };
 
-const MAX_TOKEN_LENGTH = 4096;
 const MAX_PRESENCE_BUFFERED_BYTES = 64 * 1024;
 const MAX_DOCUMENT_BUFFERED_BYTES = 8 * 1024 * 1024;
 
-/** Validated protocol and auth token parsed from a sync WebSocket Upgrade request. */
+/** Validated protocol negotiated from `Sec-WebSocket-Protocol: editor-sync.1`. */
 export type SyncUpgradeProtocol = Readonly<{
   protocol: typeof SYNC_WEBSOCKET_PROTOCOL;
-  token: string;
 }>;
 
 type HeaderSource =
@@ -42,9 +40,10 @@ const readProtocolHeader = (
 };
 
 /**
- * Validates the `Sec-WebSocket-Protocol: editor-sync.1, <token>` header from an
- * HTTP Upgrade request (Fetch `Request`, Node `IncomingMessage`, or raw header
- * string) and extracts the auth token.
+ * Validates the `Sec-WebSocket-Protocol` header from an HTTP Upgrade request
+ * (Fetch `Request`, Node `IncomingMessage`, or raw header string) and selects
+ * `editor-sync.1` when offered. Any legacy second subprotocol token is ignored
+ * so v1 clients upgrade and receive a `refused: protocol` frame.
  */
 export const parseSyncUpgradeProtocol = (
   source: string | HeaderSource | Readonly<{ headers: HeaderSource }>
@@ -58,19 +57,9 @@ export const parseSyncUpgradeProtocol = (
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
 
-  if (parts.length !== 2) return null;
+  if (!parts.includes(SYNC_WEBSOCKET_PROTOCOL)) return null;
 
-  const [protocol, token] = parts;
-
-  if (
-    protocol !== SYNC_WEBSOCKET_PROTOCOL ||
-    !token ||
-    token.length > MAX_TOKEN_LENGTH
-  ) {
-    return null;
-  }
-
-  return { protocol, token };
+  return { protocol: SYNC_WEBSOCKET_PROTOCOL };
 };
 
 /** Minimal WebSocket interface accepted by `webSocketHandler` across Node, Bun, and standard sockets. */
@@ -121,7 +110,7 @@ export const webSocketHandler = (
 ) => {
   const attach = (
     socket: SyncWebSocketLike,
-    request: SyncRequest
+    request: SyncConnectRequest
   ): SyncConnection => {
     const queuedBytes = () =>
       typeof socket.getBufferedAmount === 'function'

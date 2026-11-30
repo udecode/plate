@@ -5,7 +5,7 @@ import {
   type SyncTransport,
   systemClock,
 } from '../wire/transport';
-import type { SyncConnect, SyncRequest } from './server';
+import type { SyncConnect, SyncConnectRequest } from './server';
 
 /**
  * Connects an in-process tab to a room. Each message crosses as JSON text, as
@@ -15,7 +15,7 @@ import type { SyncConnect, SyncRequest } from './server';
  */
 export const connectLoopback = (
   server: Readonly<{ connect: SyncConnect }>,
-  request: SyncRequest,
+  request: SyncConnectRequest,
   receive: (message: SyncServerMessage) => void,
   onClose?: (code?: number, reason?: string) => void
 ) => {
@@ -47,37 +47,44 @@ export const connectLoopback = (
  */
 export const loopbackTransport = (
   server: Readonly<{ connect: SyncConnect }>,
-  request: SyncRequest,
+  request: Readonly<{
+    room: string;
+    token: string | (() => Promise<string> | string);
+  }>,
   clock: Clock = systemClock
 ): SyncTransport =>
-  socketTransport((events) => {
-    let closed = false;
-    const connection = server.connect(
-      {
+  socketTransport(
+    (events) => {
+      let closed = false;
+      const connection = server.connect(
+        {
+          close: (code) => {
+            if (closed) return;
+            closed = true;
+            events.closed(code);
+          },
+          send: (data) => {
+            if (!closed) events.text(data);
+          },
+        },
+        { room: request.room }
+      );
+
+      queueMicrotask(() => {
+        if (!closed) events.open();
+      });
+
+      return {
         close: () => {
           if (closed) return;
           closed = true;
-          events.closed();
+          connection.close();
         },
         send: (data) => {
-          if (!closed) events.text(data);
+          if (!closed) connection.receive(data).catch(() => {});
         },
-      },
-      request
-    );
-
-    queueMicrotask(() => {
-      if (!closed) events.open();
-    });
-
-    return {
-      close: () => {
-        if (closed) return;
-        closed = true;
-        connection.close();
-      },
-      send: (data) => {
-        if (!closed) connection.receive(data).catch(() => {});
-      },
-    };
-  }, clock);
+      };
+    },
+    clock,
+    { token: request.token }
+  );

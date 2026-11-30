@@ -53,6 +53,7 @@ import {
   type SyncClientMessage,
   type SyncEntry,
   type SyncHello,
+  type SyncReauth,
   type SyncReceipt,
   type SyncServerMessage,
   type SyncSubmit,
@@ -60,6 +61,7 @@ import {
   SYNC_CLOSE,
   SYNC_MAX_BEFORE_WELCOME_BYTES,
   SYNC_MAX_MESSAGE_BYTES,
+  SYNC_MAX_TOKEN_LENGTH,
   SYNC_PING,
   SYNC_PONG,
   SYNC_PROTOCOL,
@@ -234,8 +236,11 @@ const resolveRoomAuthored = (
 
 export type { SyncAccess, SyncGrant } from './grant';
 
-/** Room identifier and auth token presented by a connecting client. */
+/** Room identifier and strict auth token passed to `authorize(request)`. */
 export type SyncRequest = Readonly<{ room: string; token: string }>;
+
+/** Host-supplied connection request. `token` is optional because protocol v2 sends it in `hello`. */
+export type SyncConnectRequest = Readonly<{ room: string; token?: string }>;
 
 /** Selector targeting connected peers in `disconnect` and `updateGrant`. */
 export type SyncPeerMatch =
@@ -297,7 +302,7 @@ export type SyncConnect = (
     onSnapshot?: (snapshot: SyncConnectionSnapshot) => void;
     send: (data: string) => void;
   }>,
-  request: SyncRequest,
+  request: SyncConnectRequest,
   restored?: SyncConnectionSnapshot
 ) => SyncConnection;
 
@@ -319,6 +324,11 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
       view: SyncServerEditorView<TEditor>
     ) => void
   ) => Promise<SyncReceipt | null>;
+  updateGrant: (
+    name: string,
+    match: SyncPeerMatch,
+    grant: SyncGrant
+  ) => Promise<void>;
 }>;
 
 export type SyncServerOptions<
@@ -354,10 +364,12 @@ export type SyncServerOptions<
 
 type Peer = {
   deliver: (message: SyncServerMessage) => void;
+  emitSnapshot: () => void;
   grant: SyncGrant | null;
   id: string;
   open: boolean;
   presence: SyncPresencePeerState | null;
+  rejoining: boolean;
   sendRaw: (data: string) => void;
   sentThrough: number | null;
   teardown: (code?: number, reason?: string) => void;
@@ -1371,7 +1383,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let prevMissed: SyncServerMessage | null | undefined;
 
     for (const peer of [...slot.peers]) {
-      if (!live(peer, now)) continue;
+      if (peer.rejoining || !live(peer, now)) continue;
 
       const sentThrough = peer.sentThrough ?? Math.max(room.head - 1, 0);
 
@@ -1396,7 +1408,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         missed = await catchUpOf(room, sentThrough);
       }
 
-      if (!slot.peers.has(peer) || !live(peer, Date.now())) continue;
+      if (!slot.peers.has(peer) || peer.rejoining || !live(peer, Date.now())) {
+        continue;
+      }
 
       peer.sentThrough = room.head;
       if (missed) peer.deliver(missed);
@@ -1424,13 +1438,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     const missed = await catchUpOf(room, version);
 
-    if (!live(peer, Date.now())) return null;
+    if (!live(peer, Date.now()) || peer.grant === null) return null;
 
+    peer.rejoining = false;
     slot.peers.add(peer);
     peer.welcomedEpoch = room.epoch;
     peer.sentThrough = room.head;
     peer.deliver({
+      access: peer.grant.access,
       epoch: room.epoch,
+      ...(peer.grant.expiresAt === undefined
+        ? {}
+        : { expiresAt: peer.grant.expiresAt }),
+      maxChangeBytes,
       schema: room.schema,
       type: 'welcome',
       version: room.head,
@@ -1562,10 +1582,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           close();
         }
       },
+      emitSnapshot,
       grant: restoredGrant,
       id: peerId,
       open: restored?.kind !== 'closed',
       presence: keptJoined && restoredGrant ? keptJoined.presence : null,
+      rejoining: false,
       sendRaw: (data) => {
         if (!peer.open) return;
         try {
@@ -1587,42 +1609,185 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
     if (!restored) emitSnapshot();
 
-    const hello = async (message: SyncHello) => {
-      if (!peer.open) return;
+    const dropJoined = () => {
       const wasJoined = joined !== null;
 
       joined = null;
       leaveBroadcast();
       if (wasJoined) emitSnapshot();
+    };
+
+    const authorizeLive = async (token: string) => {
+      const granted = await authorize({ room: request.room, token });
+
+      return peer.open ? readSyncGrant(granted, Date.now()) : undefined;
+    };
+
+    const hello = async (message: SyncHello) => {
+      if (!peer.open) return;
 
       if (message.protocol !== SYNC_PROTOCOL) {
+        dropJoined();
         peer.deliver({ reason: 'protocol', type: 'refused' });
 
         return;
       }
       if (message.room !== request.room) {
+        dropJoined();
         peer.deliver({ reason: 'room', type: 'refused' });
 
         return;
       }
-      peer.grant = readSyncGrant(await authorize(request), Date.now());
-      if (!peer.open) return;
 
-      if (peer.grant === null) {
+      // C4: Already-joined hello keeps peer in slot.peers until inside inRoom and reuses the live grant.
+      if (joined !== null && peer.grant !== null) {
+        if (!live(peer, Date.now())) return;
+        peer.rejoining = true;
+
+        try {
+          await inRoom(request.room, async (room, slot) => {
+            if (!live(peer, Date.now())) return;
+            if (!servesSchema(room, message.schema)) {
+              dropJoined();
+              peer.deliver({ reason: 'schema', type: 'refused' });
+            } else if (message.epoch !== null && message.epoch !== room.epoch) {
+              dropJoined();
+              peer.deliver({
+                epoch: room.epoch,
+                reason: 'epoch',
+                type: 'refused',
+              });
+            } else {
+              joined = await welcome(room, slot, peer, message.version);
+              if (joined) emitSnapshot();
+            }
+          });
+        } finally {
+          peer.rejoining = false;
+        }
+
+        return;
+      }
+
+      const token = message.token ?? request.token;
+
+      if (!token || token.length > SYNC_MAX_TOKEN_LENGTH) {
         peer.deliver({ reason: 'unauthorized', type: 'refused' });
 
         return;
       }
 
-      await inRoom(request.room, async (room, slot) => {
-        if (!live(peer, Date.now())) return;
-        if (!servesSchema(room, message.schema)) {
-          peer.deliver({ reason: 'schema', type: 'refused' });
-        } else if (message.epoch !== null && message.epoch !== room.epoch) {
-          peer.deliver({ epoch: room.epoch, reason: 'epoch', type: 'refused' });
-        } else {
-          joined = await welcome(room, slot, peer, message.version);
-          if (joined) emitSnapshot();
+      // G2 / Fable W1: Room-scoped grant revision fence around authorize() with at most one re-authorize.
+      for (let authTry = 0; authTry < 2; authTry += 1) {
+        const revBefore = slotOf(request.room).grantRevision;
+        const authorized = await authorizeLive(token);
+
+        if (authorized === undefined) return;
+        if (authorized === null) {
+          peer.deliver({ reason: 'unauthorized', type: 'refused' });
+
+          return;
+        }
+
+        let retry = false;
+
+        await inRoom(request.room, async (room, slot) => {
+          if (!peer.open) return;
+          if (slot.grantRevision !== revBefore) {
+            if (authTry === 0) {
+              retry = true;
+            } else {
+              peer.deliver({ reason: 'unauthorized', type: 'refused' });
+            }
+
+            return;
+          }
+          if (isGrantExpired(authorized, Date.now())) {
+            peer.teardown(SYNC_CLOSE.unauthorized, 'The sync grant expired.');
+
+            return;
+          }
+          peer.grant = authorized;
+          if (!servesSchema(room, message.schema)) {
+            peer.deliver({ reason: 'schema', type: 'refused' });
+          } else if (message.epoch !== null && message.epoch !== room.epoch) {
+            peer.deliver({
+              epoch: room.epoch,
+              reason: 'epoch',
+              type: 'refused',
+            });
+          } else {
+            joined = await welcome(room, slot, peer, message.version);
+            if (joined) emitSnapshot();
+          }
+        });
+
+        if (!retry) return;
+      }
+    };
+
+    const reauth = async (message: SyncReauth) => {
+      if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+
+      const currentActor = peer.grant.actor;
+      const revBefore = slotOf(request.room).grantRevision;
+      const nextGrant = await authorizeLive(message.token);
+
+      if (nextGrant === undefined) return;
+
+      const slot = slotOf(request.room);
+
+      touch(request.room, slot);
+      slot.pendingTurns += 1;
+
+      const task = slot.turn.then(() => {
+        if (!peer.open || !joined || peer.grant === null) return;
+        if (slot.grantRevision !== revBefore) {
+          if (live(peer, Date.now())) {
+            peer.deliver({
+              access: peer.grant.access,
+              ...(peer.grant.expiresAt === undefined
+                ? {}
+                : { expiresAt: peer.grant.expiresAt }),
+              type: 'grant',
+            });
+          }
+
+          return;
+        }
+        if (nextGrant === null || nextGrant.actor !== currentActor) {
+          peer.deliver({ reason: 'unauthorized', type: 'refused' });
+          teardown(SYNC_CLOSE.unauthorized, 'Reauthorization failed.');
+
+          return;
+        }
+        if (isGrantExpired(nextGrant, Date.now())) {
+          teardown(SYNC_CLOSE.unauthorized, 'The sync grant expired.');
+
+          return;
+        }
+        peer.grant = nextGrant;
+        emitSnapshot();
+        peer.deliver({
+          access: nextGrant.access,
+          ...(nextGrant.expiresAt === undefined
+            ? {}
+            : { expiresAt: nextGrant.expiresAt }),
+          type: 'grant',
+        });
+      });
+
+      slot.turn = task.catch(() => {});
+
+      await task.finally(() => {
+        slot.pendingTurns -= 1;
+        if (
+          slot.pendingTurns === 0 &&
+          !slot.room &&
+          slot.connections.size === 0 &&
+          slot.peers.size === 0
+        ) {
+          unload(request.room, slot);
         }
       });
     };
@@ -1699,6 +1864,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (!live(peer, Date.now())) return;
       if (message.type === 'hello') {
         await hello(message);
+      } else if (message.type === 'reauth') {
+        await reauth(message);
       } else if (message.type === 'submit') {
         await submit(message);
       } else {
@@ -2060,5 +2227,74 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
   };
 
-  return { connect, disconnect, resetEpoch, run, update };
+  /**
+   * Updates the live grant of every connected peer in `name` matching `match`
+   * inside the room's serialized turn queue and sends an updated `grant` frame.
+   */
+  const updateGrant = async (
+    name: string,
+    match: SyncPeerMatch,
+    grant: SyncGrant
+  ): Promise<void> => {
+    const checked = readSyncGrant(grant, Date.now());
+
+    if (!checked) {
+      throw new TypeError('Invalid or expired sync grant.');
+    }
+
+    const slot = slotOf(name);
+
+    touch(name, slot);
+    slot.pendingTurns += 1;
+
+    const task = slot.turn.then(() => {
+      const now = Date.now();
+
+      if (isGrantExpired(checked, now)) {
+        throw new TypeError('Invalid or expired sync grant.');
+      }
+
+      const matched: Peer[] = [];
+
+      for (const peer of [...slot.connections]) {
+        if (!matchesPeer(peer, match)) continue;
+        if (!live(peer, now) || peer.grant === null) continue;
+        if (peer.grant.actor !== checked.actor) {
+          throw new TypeError(
+            'Cannot change the actor of a connected sync peer.'
+          );
+        }
+        matched.push(peer);
+      }
+
+      slot.grantRevision += 1;
+      for (const peer of matched) {
+        peer.grant = checked;
+        peer.emitSnapshot();
+        peer.deliver({
+          access: checked.access,
+          ...(checked.expiresAt === undefined
+            ? {}
+            : { expiresAt: checked.expiresAt }),
+          type: 'grant',
+        });
+      }
+    });
+
+    slot.turn = task.catch(() => {});
+
+    return task.finally(() => {
+      slot.pendingTurns -= 1;
+      if (
+        slot.pendingTurns === 0 &&
+        !slot.room &&
+        slot.connections.size === 0 &&
+        slot.peers.size === 0
+      ) {
+        unload(name, slot);
+      }
+    });
+  };
+
+  return { connect, disconnect, resetEpoch, run, update, updateGrant };
 };

@@ -16,6 +16,7 @@ export {
   type SyncConnect,
   type SyncConnection,
   type SyncConnectionSnapshot,
+  type SyncConnectRequest,
   type SyncGrant,
   type SyncPeerMatch,
   type SyncRequest,

@@ -7,21 +7,21 @@ import {
   type SyncServerOptions,
 } from '../server/server';
 import type { SyncStorage } from '../server/storage';
+import {
+  parseSyncUpgradeProtocol,
+  SYNC_WEBSOCKET_PROTOCOL,
+} from '../server/websocket';
 import type { RoomSocket, RoomState } from './platform';
 import { sqliteStorage } from './storage';
 
 declare const WebSocketPair: new () => { 0: unknown; 1: RoomSocket };
 
-const PROTOCOL = 'editor-sync.1';
-const MAX_TOKEN = 4096;
-
 type Attachment = Readonly<{
   connection: SyncConnectionSnapshot;
-  token: string;
   version: 1;
 }>;
 
-type Held = Readonly<{ connection: SyncConnection; token: string }>;
+type Held = Readonly<{ connection: SyncConnection }>;
 
 const answer = (status: number) => new Response(null, { status });
 
@@ -45,7 +45,7 @@ export class SyncRoomHost {
       const attachment = socket.deserializeAttachment() as Attachment | null;
 
       if (attachment?.version === 1 && room) {
-        this.#hold(socket, room, attachment.token, attachment.connection);
+        this.#hold(socket, room, attachment.connection);
       } else {
         socket.close(1011, 'The room lost this connection.');
       }
@@ -60,28 +60,17 @@ export class SyncRoomHost {
 
     if (!room) return answer(400);
 
-    const [protocol, token, ...rest] = (
-      request.headers.get('Sec-WebSocket-Protocol') ?? ''
-    )
-      .split(',')
-      .map((part) => part.trim());
+    const parsed = parseSyncUpgradeProtocol(request);
 
-    if (
-      protocol !== PROTOCOL ||
-      !token ||
-      token.length > MAX_TOKEN ||
-      rest.length > 0
-    ) {
-      return answer(401);
-    }
+    if (!parsed) return answer(401);
 
     const { 0: client, 1: socket } = new WebSocketPair();
 
     this.#state.acceptWebSocket(socket);
-    this.#hold(socket, room, token);
+    this.#hold(socket, room);
 
     const init: ResponseInit & { webSocket: unknown } = {
-      headers: { 'Sec-WebSocket-Protocol': PROTOCOL },
+      headers: { 'Sec-WebSocket-Protocol': SYNC_WEBSOCKET_PROTOCOL },
       status: 101,
       webSocket: client,
     };
@@ -109,12 +98,7 @@ export class SyncRoomHost {
     this.#drop(socket);
   }
 
-  #hold(
-    socket: RoomSocket,
-    room: string,
-    token: string,
-    restored?: SyncConnectionSnapshot
-  ) {
+  #hold(socket: RoomSocket, room: string, restored?: SyncConnectionSnapshot) {
     const connection = this.#server.connect(
       {
         close: (code, reason) => {
@@ -126,15 +110,15 @@ export class SyncRoomHost {
           this.#held.delete(socket);
         },
         onSnapshot: (snapshot) => {
-          this.#saveConnection(socket, token, snapshot);
+          this.#saveConnection(socket, snapshot);
         },
         send: (data) => socket.send(data),
       },
-      { room, token },
+      { room },
       restored
     );
 
-    this.#held.set(socket, { connection, token });
+    this.#held.set(socket, { connection });
   }
 
   #drop(socket: RoomSocket) {
@@ -142,16 +126,11 @@ export class SyncRoomHost {
     this.#held.delete(socket);
   }
 
-  #saveConnection(
-    socket: RoomSocket,
-    token: string,
-    snapshot: SyncConnectionSnapshot
-  ) {
+  #saveConnection(socket: RoomSocket, snapshot: SyncConnectionSnapshot) {
     if (snapshot.kind === 'closed') return;
 
     const attachment: Attachment = {
       connection: snapshot,
-      token,
       version: 1,
     };
 
@@ -163,7 +142,6 @@ export class SyncRoomHost {
         try {
           socket.serializeAttachment({
             connection: { ...snapshot, presence: null },
-            token,
             version: 1,
           });
 

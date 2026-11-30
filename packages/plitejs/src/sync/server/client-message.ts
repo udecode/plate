@@ -1,5 +1,8 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
-import type { SyncClientMessage } from '../wire/protocol';
+import {
+  SYNC_MAX_TOKEN_LENGTH,
+  type SyncClientMessage,
+} from '../wire/protocol';
 
 export type MalformedSubmit = Readonly<{
   seq: number;
@@ -37,14 +40,37 @@ export const readClientMessage = (
   const { type } = message;
 
   if (type === 'hello') {
-    const { epoch, protocol, room, schema, version } = message;
+    const { epoch, protocol, room, schema, token, version } = message;
+    const validToken =
+      token === undefined ||
+      (typeof token === 'string' &&
+        token.length > 0 &&
+        token.length <= SYNC_MAX_TOKEN_LENGTH);
 
     return typeof protocol === 'number' &&
       typeof room === 'string' &&
       (epoch === null || typeof epoch === 'string') &&
       typeof schema === 'string' &&
+      validToken &&
       (version === null || isCount(version))
-      ? { epoch, protocol, room, schema, type, version }
+      ? {
+          epoch,
+          protocol,
+          room,
+          schema,
+          ...(token === undefined ? {} : { token }),
+          type,
+          version,
+        }
+      : null;
+  }
+  if (type === 'reauth') {
+    const { token } = message;
+
+    return typeof token === 'string' &&
+      token.length > 0 &&
+      token.length <= SYNC_MAX_TOKEN_LENGTH
+      ? { token, type }
       : null;
   }
   if (type === 'submit') {
