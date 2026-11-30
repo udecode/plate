@@ -2,6 +2,7 @@
 
 import { MessageSquareTextIcon, SettingsIcon } from 'lucide-react';
 import type { InitialValue, Value } from 'platejs';
+import { useEditorAgent } from 'platejs/ai/react';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
@@ -12,6 +13,7 @@ import {
   AgentChat,
   type AgentChatInkRequest,
 } from '@/registry/components/editor/agent-chat';
+import { aiVisibilityFilter } from '@/registry/components/editor/ai-config';
 import {
   AllCommentsButton,
   CommentToolbarButton,
@@ -93,25 +95,6 @@ const initialValue = [
   },
 ] as Value;
 
-const stripLegacyInkGone = (document: InitialValue): InitialValue => {
-  if (
-    !document ||
-    typeof document !== 'object' ||
-    Array.isArray(document) ||
-    !('records' in document)
-  ) {
-    return document;
-  }
-
-  const { records } = document as { records?: Record<string, unknown> };
-
-  if (!records || !('ink-gone' in records)) return document;
-
-  const { 'ink-gone': _dropped, ...rest } = records;
-
-  return { ...document, records: rest } as InitialValue;
-};
-
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -140,16 +123,14 @@ const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
       return {
         comments: parseSavedComments(parsed.comments),
         document: isSavedDocument(parsed.document)
-          ? stripLegacyInkGone(parsed.document)
+          ? parsed.document
           : initialValue,
       };
     }
 
     return {
       comments: EMPTY_COMMENTS,
-      document: isSavedDocument(parsed)
-        ? stripLegacyInkGone(parsed)
-        : initialValue,
+      document: isSavedDocument(parsed) ? parsed : initialValue,
     };
   } catch {
     return { comments: EMPTY_COMMENTS, document: initialValue };
@@ -269,28 +250,68 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
               </EditorContainer>
             </EditorFrame>
             {chatOpen ? (
-              <AgentChat
-                className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
+              <InkDemoAgentChat
                 onClose={handleCloseChat}
                 onInkRequestHandled={handleInkRequestHandled}
                 pendingInkRequest={pendingInkRequests[0] ?? null}
               />
             ) : (
-              <Button
-                aria-label="Open agent chat"
-                className="absolute end-4 top-3 z-30 bg-background shadow-sm"
-                data-slot="agent-chat-toggle"
-                onClick={() => setChatOpen(true)}
-                size="sm"
-                variant="outline"
-              >
-                <MessageSquareTextIcon />
-                Agent
-              </Button>
+              <>
+                <InkDemoAgentHost />
+                <Button
+                  aria-label="Open agent chat"
+                  className="absolute end-4 top-3 z-30 bg-background shadow-sm"
+                  data-slot="agent-chat-toggle"
+                  onClick={() => setChatOpen(true)}
+                  size="sm"
+                  variant="outline"
+                >
+                  <MessageSquareTextIcon />
+                  Agent
+                </Button>
+              </>
             )}
           </div>
         </EditorRoot>
       </UserDirectoryProvider>
     </div>
+  );
+}
+
+const useInkDemoAgent = () =>
+  useEditorAgent({
+    access: 'suggest',
+    authorId: aiUser.id,
+    comments: true,
+    debug: process.env.NODE_ENV === 'development',
+    filter: aiVisibilityFilter,
+    ink: true,
+  });
+
+function InkDemoAgentHost() {
+  useInkDemoAgent();
+
+  return null;
+}
+
+function InkDemoAgentChat({
+  onClose,
+  onInkRequestHandled,
+  pendingInkRequest,
+}: {
+  onClose: () => void;
+  onInkRequestHandled: (id: number) => void;
+  pendingInkRequest: AgentChatInkRequest | null;
+}) {
+  const agent = useInkDemoAgent();
+
+  return (
+    <AgentChat
+      agent={agent}
+      className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
+      onClose={onClose}
+      onInkRequestHandled={onInkRequestHandled}
+      pendingInkRequest={pendingInkRequest}
+    />
   );
 }

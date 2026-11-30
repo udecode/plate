@@ -1,0 +1,18 @@
+---
+id: 2026-11-30-ink-agent-chat
+date: 2026-11-30
+status: draft
+kind: behavior
+summary: 'Update AgentChat for ink roundId forwarding, prior-round PNG pruning, erased-stroke deltas, and verbatim-first ink prompt, and remove legacy ink-gone migration from ink-demo'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-agent-chat-ink-rounds","kind":"behavior","migrationNotes":[]} -->
+
+- **`agent-chat`**: Forwards `roundId` and `includePrior: true` from `InkDock` Send requests into `editor_read_ink`, strips raw base64 PNG strings from `*_read_ink` tool outputs, prunes prior-round ink PNGs and `<ink-context>` payloads from earlier user turns before sending follow-up requests, reports erased-stroke deltas across rounds, and updates the system prompt for verbatim-first handwritten transcription and `kind: "question"` clarifications.
+
+<!-- entry: {"id":"2026-11-30-ink-demo-cleanup","kind":"behavior","migrationNotes":[]} -->
+
+- **`ink-demo`**: Removes the legacy `stripLegacyInkGone` persistence helper.

@@ -355,7 +355,14 @@ const paintMarks = (
   ctx: CanvasRenderingContext2D,
   captured: CapturedPassage
 ) => {
-  for (const { dx, dy, mark, outlines } of captured.marks) {
+  const ordered = [
+    ...captured.marks.filter((item) => captured.priorMarkIds.has(item.mark.id)),
+    ...captured.marks.filter(
+      (item) => !captured.priorMarkIds.has(item.mark.id)
+    ),
+  ];
+
+  for (const { dx, dy, mark, outlines } of ordered) {
     const shiftX = dx - captured.cropLeft;
     const shiftY = dy - captured.cropTop;
     const isPrior = captured.priorMarkIds.has(mark.id);

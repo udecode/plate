@@ -3,7 +3,7 @@ import type { EditorInkPassageImage } from './editorAgent';
 
 export type InkImageRenderer = (
   passages: readonly InkPassage[],
-  options: Readonly<{ maxSide: number }>
+  options: Readonly<{ maxSide: number; priorMarkIds?: readonly string[] }>
 ) => Promise<ReadonlyArray<EditorInkPassageImage | null>>;
 
 const inkImageRenderers = new WeakMap<object, InkImageRenderer>();

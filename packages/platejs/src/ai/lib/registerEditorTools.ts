@@ -131,6 +131,76 @@ const resolveTargetContexts = (
   return unique;
 };
 
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
+
+const stripReadInkPngs = (result: unknown): unknown => {
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+    return result;
+  }
+
+  const record = result as Record<string, unknown>;
+
+  if (
+    record.ok !== true ||
+    record.kind !== 'ink' ||
+    !Array.isArray(record.passages)
+  ) {
+    return result;
+  }
+
+  let changed = false;
+  const passages = record.passages.map((rawPassage) => {
+    if (
+      typeof rawPassage !== 'object' ||
+      rawPassage === null ||
+      Array.isArray(rawPassage)
+    ) {
+      return rawPassage;
+    }
+
+    const passage = rawPassage as Record<string, unknown>;
+    const rawImage = passage.image;
+
+    if (
+      typeof rawImage !== 'object' ||
+      rawImage === null ||
+      Array.isArray(rawImage)
+    ) {
+      return rawPassage;
+    }
+
+    const imageRecord = rawImage as Record<string, unknown>;
+    const hasPng =
+      (typeof imageRecord.inkOnText === 'string' &&
+        imageRecord.inkOnText.startsWith(PNG_DATA_URL_PREFIX)) ||
+      (typeof imageRecord.inkAlone === 'string' &&
+        imageRecord.inkAlone.startsWith(PNG_DATA_URL_PREFIX));
+
+    if (!hasPng) return rawPassage;
+
+    changed = true;
+    const { inkAlone: _alone, inkOnText: _onText, ...restImage } = imageRecord;
+
+    if (Object.keys(restImage).length === 0) {
+      const { image: _droppedImage, ...restPassage } = passage;
+
+      return Object.freeze(restPassage);
+    }
+
+    return Object.freeze({
+      ...passage,
+      image: Object.freeze(restImage),
+    });
+  });
+
+  if (!changed) return result;
+
+  return Object.freeze({
+    ...record,
+    passages: Object.freeze(passages),
+  });
+};
+
 const makeReceiptError = (
   code: EditorToolErrorResult['code'],
   reason: string
@@ -476,9 +546,19 @@ export const registerEditorTools = (
           }
 
           const confined = readConfinedSuggestAgent(targetEntry.agent);
+          const isReadInk = tool.name === `${dispatcher.prefix}_read_ink`;
+          const effectiveInput = isReadInk
+            ? { ...input, includeImages: false }
+            : input;
 
           if (confined) {
-            return await confined.executeSuggest(tool.name, input, { signal });
+            const output = await confined.executeSuggest(
+              tool.name,
+              effectiveInput,
+              { signal }
+            );
+
+            return isReadInk ? stripReadInkPngs(output) : output;
           }
 
           if (
@@ -491,7 +571,13 @@ export const registerEditorTools = (
             );
           }
 
-          return await targetEntry.agent.execute(tool.name, input, { signal });
+          const output = await targetEntry.agent.execute(
+            tool.name,
+            effectiveInput,
+            { signal }
+          );
+
+          return isReadInk ? stripReadInkPngs(output) : output;
         } catch (error) {
           const message =
             error instanceof Error

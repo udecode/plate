@@ -1156,7 +1156,8 @@ const mayBeCompoundWithdrawalChange = (change: DocumentChange): boolean => {
 const splitCompoundWithdrawalProposal = (
   step: AuthoredStep,
   actor: string,
-  schema: CompiledEditorSchema
+  schema: CompiledEditorSchema,
+  access: SyncGrant['access'] = 'suggest'
 ): CompoundSplit | null => {
   const boundStep: AuthoredStep = isUnboundV4DocumentChange(step.change)
     ? { ...step, change: bindV4DocumentChange(step.change, step.before) }
@@ -1217,7 +1218,7 @@ const splitCompoundWithdrawalProposal = (
   if (residualP.empty) return null;
 
   const proposalGrant: SyncGrant = {
-    access: 'suggest',
+    access,
     actor,
     decide: false,
   };
@@ -1253,7 +1254,8 @@ const replayCompoundAtHead = (
   split: CompoundSplit,
   head: SyncHead,
   actor: string,
-  schema: CompiledEditorSchema
+  schema: CompiledEditorSchema,
+  access: SyncGrant['access'] = 'suggest'
 ): Readonly<{
   change: DocumentChange;
   claims: readonly ChangeClaim[];
@@ -1338,7 +1340,8 @@ const replayCompoundAtHead = (
     const pCover = ordinaryCover(
       { after: afterPPrime, before: afterWH, change: pAtWH },
       { access: 'suggest', actor, decide: false },
-      schema
+      schema,
+      access === 'edit'
     );
 
     if (pCover.kind !== 'covered') return null;
@@ -1480,7 +1483,12 @@ const decisionCover = (
   if (!replay) {
     // Verdict-bearing compound withdrawal + proposal (when a withdrawn mark
     // stays stored with a verdict AND after adds new own pending marks).
-    const compound = splitCompoundWithdrawalProposal(step, grant.actor, schema);
+    const compound = splitCompoundWithdrawalProposal(
+      step,
+      grant.actor,
+      schema,
+      grant.access
+    );
 
     if (compound) {
       if (head !== undefined) {
@@ -1488,7 +1496,8 @@ const decisionCover = (
           compound,
           head,
           grant.actor,
-          schema
+          schema,
+          grant.access
         );
 
         if (!replayed) return { kind: 'stale' };
@@ -1506,7 +1515,8 @@ const decisionCover = (
       const pCover = ordinaryCover(
         { after: step.after, before: compound.mid, change: compound.residualP },
         { access: 'suggest', actor: grant.actor, decide: false },
-        schema
+        schema,
+        grant.access === 'edit'
       );
 
       if (pCover.kind !== 'covered') {
@@ -2314,11 +2324,18 @@ const createJudge = (
 const ordinaryCover = (
   step: AuthoredStep,
   grant: SyncGrant,
-  schema: CompiledEditorSchema
+  schema: CompiledEditorSchema,
+  allowEditExternalRecords = false
 ): Cover => {
   const writes = authoredWritesOf(step);
   const claims = changeClaimsOf(writes.claims);
-  const judge = createJudge(step, grant, schema, writes);
+  const judge = createJudge(
+    step,
+    grant,
+    schema,
+    writes,
+    allowEditExternalRecords
+  );
   const uncovered = firstUncovered(writes, judge);
 
   if (!uncovered) {
@@ -2370,13 +2387,19 @@ const ordinaryCover = (
     return { claims, change: decided.change, kind: 'covered' };
   }
 
-  const compound = splitCompoundWithdrawalProposal(step, grant.actor, schema);
+  const compound = splitCompoundWithdrawalProposal(
+    step,
+    grant.actor,
+    schema,
+    grant.access
+  );
 
   if (compound) {
     const pCover = ordinaryCover(
       { after: step.after, before: compound.mid, change: compound.residualP },
       { access: 'suggest', actor: grant.actor, decide: false },
-      schema
+      schema,
+      grant.access === 'edit'
     );
 
     if (pCover.kind === 'covered') {
@@ -2471,7 +2494,8 @@ export function grantCovers(
         const compound = splitCompoundWithdrawalProposal(
           boundStep,
           grant.actor,
-          schema
+          schema,
+          grant.access
         );
 
         if (compound) {
@@ -2479,7 +2503,8 @@ export function grantCovers(
             compound,
             head,
             grant.actor,
-            schema
+            schema,
+            grant.access
           );
 
           if (!replayed) return { kind: 'stale' };

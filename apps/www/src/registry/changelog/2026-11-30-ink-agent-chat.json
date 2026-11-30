@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-ink-agent-chat",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-ink-agent-chat.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Update AgentChat for ink roundId forwarding, prior-round PNG pruning, erased-stroke deltas, and verbatim-first ink prompt, and remove legacy ink-gone migration from ink-demo",
+  "targets": [
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-demo",
+      "files": ["apps/www/src/registry/examples/ink-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-agent-chat-ink-rounds",
+      "kind": "behavior",
+      "summary": "Forwards `roundId` and `includePrior: true` from `InkDock` Send requests into `editor_read_ink`, strips raw base64 PNG strings from `*_read_ink` tool outputs, prunes prior-round ink PNGs and `<ink-context>` payloads from earlier user turns before sending follow-up requests, reports erased-stroke deltas across rounds, and updates the system prompt for verbatim-first handwritten transcription and `kind: \"question\"` clarifications.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-chat"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-ink-agent-chat",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-ink-demo-cleanup",
+      "kind": "behavior",
+      "summary": "Removes the legacy `stripLegacyInkGone` persistence helper.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-ink-agent-chat",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

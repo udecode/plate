@@ -900,7 +900,8 @@ const decodeDigitizedMeta = (
 const decodeRoundRecord = (
   id: string,
   record: Readonly<Record<string, unknown>> | undefined,
-  digitized: RecordSetVersion | undefined
+  digitized: RecordSetVersion | undefined,
+  marks: RecordSetVersion | undefined
 ): InkRoundRecord | undefined => {
   if (!record) return undefined;
 
@@ -923,8 +924,11 @@ const decodeRoundRecord = (
   const status: InkRoundStatus =
     storedStatus === 'pending' &&
     markIds.length > 0 &&
-    digitized !== undefined &&
-    markIds.every((markId) => readRecord(digitized, markId) !== undefined)
+    markIds.every(
+      (markId) =>
+        (marks !== undefined && readRecord(marks, markId) === undefined) ||
+        (digitized !== undefined && readRecord(digitized, markId) !== undefined)
+    )
       ? 'answered'
       : storedStatus;
 
@@ -955,7 +959,9 @@ const canRemoveMarkAuthor = (
   (typeof author === 'string' && author === readEditorAuthor(editor));
 
 const markBounds = (
-  mark: InkMark
+  mark: InkMark,
+  offsetX = 0,
+  offsetY = 0
 ): readonly [number, number, number, number] => {
   const radius = mark.brush.size / 2 + CLUSTER_PAD;
   let minX = Number.POSITIVE_INFINITY;
@@ -963,7 +969,10 @@ const markBounds = (
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
 
-  for (const [x, y] of mark.samples) {
+  for (const [rawX, rawY] of mark.samples) {
+    const x = rawX - offsetX;
+    const y = rawY - offsetY;
+
     if (x - radius < minX) minX = x - radius;
     if (y - radius < minY) minY = y - radius;
     if (x + radius > maxX) maxX = x + radius;
@@ -975,7 +984,9 @@ const markBounds = (
 
 const clusterPassageMarks = (
   passageMarks: readonly InkPassageMark[],
-  markById: ReadonlyMap<string, InkMark>
+  markById: ReadonlyMap<string, InkMark>,
+  blockId: string,
+  copyOf: (id: string) => InkCopy | undefined
 ): readonly InkPassageCluster[] => {
   const count = passageMarks.length;
 
@@ -1002,7 +1013,11 @@ const clusterPassageMarks = (
   const boxes = passageMarks.map((pm) => {
     const mark = markById.get(pm.id);
 
-    return mark ? markBounds(mark) : null;
+    if (!mark) return null;
+
+    const entry = mark.blocks.find((b) => copyOf(b.copy)?.block === blockId);
+
+    return markBounds(mark, entry?.left ?? 0, entry?.top ?? 0);
   });
 
   for (let i = 0; i < count; i++) {
@@ -1587,7 +1602,12 @@ export const BaseInkPlugin = definePlugin('ink', {
               out.push({
                 passage: {
                   block: blockId,
-                  clusters: clusterPassageMarks(passageMarks, markById),
+                  clusters: clusterPassageMarks(
+                    passageMarks,
+                    markById,
+                    blockId,
+                    copy
+                  ),
                   copy: saved.id,
                   marks: passageMarks,
                   start,
@@ -1697,7 +1717,12 @@ export const BaseInkPlugin = definePlugin('ink', {
             out.push({
               passage: {
                 block: blockId,
-                clusters: clusterPassageMarks(passageMarks, markById),
+                clusters: clusterPassageMarks(
+                  passageMarks,
+                  markById,
+                  blockId,
+                  copy
+                ),
                 copy: group.copyId,
                 marks: passageMarks,
                 start: group.lo,
@@ -1765,24 +1790,27 @@ export const BaseInkPlugin = definePlugin('ink', {
           )
         );
       },
-      /** One saved ink review round by id, with `'answered'` derived once all its marks are digitized. */
+      /** One saved ink review round by id, with `'answered'` derived once all its surviving marks are digitized. */
       round: (id: string) =>
         decodeRoundRecord(
           id,
           readRecord(version(ROUNDS), id),
-          version(DIGITIZED)
+          version(DIGITIZED),
+          version(MARKS)
         ),
       /** All saved ink review rounds ordered chronologically by `(submittedAt, id)`, frozen. */
       rounds: () => {
         const rounds = version(ROUNDS);
         const digitized = version(DIGITIZED);
+        const marks = version(MARKS);
         const list: InkRoundRecord[] = [];
 
         for (const id of recordSetIds(rounds)) {
           const decoded = decodeRoundRecord(
             id,
             readRecord(rounds, id),
-            digitized
+            digitized,
+            marks
           );
 
           if (decoded) list.push(decoded);

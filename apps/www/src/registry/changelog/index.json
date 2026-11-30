@@ -563,6 +563,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-ink-agent-chat",
+      "href": "/registry/changelog/2026-11-30-ink-agent-chat.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Update AgentChat for ink roundId forwarding, prior-round PNG pruning, erased-stroke deltas, and verbatim-first ink prompt, and remove legacy ink-gone migration from ink-demo",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["agent-chat", "ink-demo"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-ink-agent-unification",
       "href": "/registry/changelog/2026-11-30-ink-agent-unification.json",
       "status": "draft",

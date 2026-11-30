@@ -367,7 +367,11 @@ const strokePathFor = (
   const shifted = samples.map(
     ([x, y, pressure]) => [x + dx, y + dy, pressure] as const
   );
-  const d = strokePolygon(shifted, { size, thinning: INK_THINNING }, true);
+  const d = strokePolygon(
+    shifted,
+    { size: size / (1 + INK_THINNING), thinning: INK_THINNING },
+    true
+  );
 
   if (!d) return null;
 
@@ -404,8 +408,7 @@ const renderTextLineSvg = (
 
   // Split line into contiguous segments with uniform void / suggestion kind.
   type SegKind = 'delete' | 'insert' | 'plain' | 'void';
-  const kindAt = (offset: number, ch: string): SegKind => {
-    if (ch === INK_VOID) return 'void';
+  const suggestionKindAt = (offset: number): 'delete' | 'insert' | null => {
     let hasInsert = false;
 
     for (const s of suggestions) {
@@ -415,7 +418,12 @@ const renderTextLineSvg = (
       }
     }
 
-    return hasInsert ? 'insert' : 'plain';
+    return hasInsert ? 'insert' : null;
+  };
+  const kindAt = (offset: number, ch: string): SegKind => {
+    if (ch === INK_VOID) return 'void';
+
+    return suggestionKindAt(offset) ?? 'plain';
   };
 
   let cursor = 0;
@@ -440,10 +448,31 @@ const renderTextLineSvg = (
     if (segKind === 'void') {
       const label = voidLabels.get(absOffset) ?? 'item';
       const pillW = round2(Math.max(w, label.length * fontSize * 0.58 + 10));
+      const voidSuggestion = suggestionKindAt(absOffset);
+      const pillBg =
+        voidSuggestion === 'delete'
+          ? DELETE_BG_COLOR
+          : voidSuggestion === 'insert'
+            ? INSERT_BG_COLOR
+            : VOID_PILL_COLOR;
+      const pillText =
+        voidSuggestion === 'delete'
+          ? DELETE_TEXT_COLOR
+          : voidSuggestion === 'insert'
+            ? INSERT_TEXT_COLOR
+            : VOID_TEXT_COLOR;
+      const decoration =
+        voidSuggestion === 'delete'
+          ? `<line x1="${x}" y1="${round2(line.top + line.height * 0.54)}" x2="${round2(x + pillW)}" y2="${round2(line.top + line.height * 0.54)}" stroke="${DELETE_TEXT_COLOR}" stroke-width="1.25" />`
+          : voidSuggestion === 'insert'
+            ? `<line x1="${x}" y1="${round2(line.top + line.height * 0.9)}" x2="${round2(x + pillW)}" y2="${round2(line.top + line.height * 0.9)}" stroke="${INSERT_TEXT_COLOR}" stroke-width="1.25" />`
+            : '';
 
       parts.push(
-        `<rect x="${x}" y="${round2(line.top + 2)}" width="${pillW}" height="${round2(line.height - 4)}" rx="4" fill="${VOID_PILL_COLOR}" />` +
-          `<text x="${round2(x + 5)}" y="${baseline}" font-family="system-ui, sans-serif" font-size="${round2(fontSize * 0.85)}" fill="${VOID_TEXT_COLOR}">${escapeXml(label)}</text>`
+        `<rect x="${x}" y="${round2(line.top + 2)}" width="${pillW}" height="${round2(line.height - 4)}" rx="4" fill="${pillBg}" />` +
+          `<text x="${round2(x + 5)}" y="${baseline}" font-family="system-ui, sans-serif" font-size="${round2(fontSize * 0.85)}" fill="${pillText}">${escapeXml(label)}</text>${
+            decoration
+          }`
       );
     } else {
       const segmentText = lineText.slice(cursor, end);
@@ -577,9 +606,29 @@ export function renderInkPassageSvgFor(
     let strokes: ReadonlyArray<readonly InkSample[]> = [mark.samples];
 
     if (!allExactSingleCopy) {
-      const liveForMark = resolvedCopies.map((c) =>
-        c.block === passage.block ? syntheticLive : undefined
-      );
+      const liveForMark = resolvedCopies.map((c) => {
+        if (c.block === passage.block) return syntheticLive;
+
+        const siblingHolder = readShownElementById(editor, c.block);
+
+        if (!siblingHolder) return undefined;
+
+        const siblingNow = inkText(editor.read.schema, siblingHolder.node);
+        const siblingMetrics = averageMetricsOf(c);
+        const siblingLines =
+          c.lines.length > 0 && inkHolds(c, siblingNow)
+            ? c.lines
+            : synthesizeLines(siblingNow.text, siblingMetrics);
+
+        if (siblingLines.length === 0) return undefined;
+
+        return createSyntheticLiveBlock(
+          siblingNow.text,
+          siblingNow.voids,
+          siblingLines,
+          siblingMetrics.width
+        );
+      });
       const placed = placeMark({
         copies: resolvedCopies,
         live: liveForMark,
@@ -661,9 +710,9 @@ export function renderInkPassageSvgFor(
 
   const voids: Record<number, string> = {};
 
-  for (const [index, word] of passage.words.entries()) {
+  for (const word of passage.words) {
     if (word.end - word.start === 1 && now.text[word.start] === INK_VOID) {
-      voids[index] = voidLabels.get(word.start) ?? 'item';
+      voids[word.start] = voidLabels.get(word.start) ?? 'item';
     }
   }
 

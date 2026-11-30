@@ -439,7 +439,7 @@ function InkLayer({
         style={{
           cursor: activeTool ? 'var(--ink-cursor, crosshair)' : undefined,
           inset: 0,
-          pointerEvents: activeTool ? 'auto' : 'none',
+          pointerEvents: 'inherit',
           position: 'absolute',
           touchAction,
           zIndex: 50,

@@ -677,6 +677,8 @@ export const attachInkCapture = ({
       cancel();
     }
 
+    if (!inkDraws(event, contact !== null, fingerDraws())) return;
+
     if (contact === null && event.button === 0 && !isStylusEraser(event)) {
       const passthrough = passthroughControlAt(event, layer);
 
@@ -687,8 +689,6 @@ export const attachInkCapture = ({
         return;
       }
     }
-
-    if (!inkDraws(event, contact !== null, fingerDraws())) return;
 
     const origin = originOf();
 
