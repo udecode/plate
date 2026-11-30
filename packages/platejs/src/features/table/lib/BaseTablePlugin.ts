@@ -25,6 +25,7 @@ import {
   type Path,
   PathApi,
   PLUGINS,
+  type Point,
   property,
   RangeApi,
   schema,
@@ -3893,15 +3894,27 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 reason: 'content-rejected',
               });
         }),
-        around(editorCommands.insertText, ({ state, next }) => {
+        around(editorCommands.insertText, ({ input, state, next }) => {
+          const explicitAt = input.options?.at;
           const view = readTableSelection(state, {
+            at: explicitAt,
             cellTypes: [context.editor.plugin(BaseTableCellPlugin).schema.type],
             tableType: context.schema.type,
           });
 
-          if (!view?.selectsCells) return next();
+          if (!isEditableTableCellOrRowSelection(state, view)) return next();
+
           const focusPath = view.tablePath.concat(view.focus.path);
-          const focus = state.points.start(focusPath);
+          const focusIndex = view.anchors.indexOf(view.focus);
+          const focusKey =
+            focusIndex !== -1 ? view.cellKeys[focusIndex] : undefined;
+          const currentSelection = state.selection();
+          const preservesSelection =
+            explicitAt !== undefined &&
+            (currentSelection === null ||
+              (SelectionApi.root(currentSelection) ?? state.view.root()) !==
+                (view.root ?? state.view.root()));
+          let focus: Point | undefined;
           const transaction = state.transaction((tx) => {
             clearTableCellEntries(
               context.editor,
@@ -3910,11 +3923,32 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               false,
               view.root
             );
+            const rawFocus = tx.points.start(focusKey ?? focusPath);
 
-            if (focus) tx.selection.set({ anchor: focus, focus });
+            focus =
+              rawFocus && view.root !== undefined && rawFocus.root === undefined
+                ? { ...rawFocus, root: view.root }
+                : rawFocus;
+
+            if (focus && !preservesSelection) {
+              tx.selection.set({ anchor: focus, focus });
+            }
           });
 
-          return next.after(transaction);
+          if (!focus) return transaction;
+
+          const { at: _at, ...restOptions } = input.options ?? {};
+          const nextOptions = preservesSelection
+            ? { ...restOptions, at: focus }
+            : Object.keys(restOptions).length > 0
+              ? restOptions
+              : undefined;
+          const { options: _options, ...restInput } = input;
+
+          return next.after(
+            transaction,
+            nextOptions ? { ...restInput, options: nextOptions } : restInput
+          );
         }),
       ],
     };
