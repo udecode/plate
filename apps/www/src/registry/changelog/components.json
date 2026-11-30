@@ -69,6 +69,37 @@
       "2026-08-20-demand-driven-dnd",
       "2026-08-17-flat-editor-registry"
     ],
+    "emoji-data": [
+      "2026-11-30-emoji-ergonomics",
+      "2026-10-12-neutral-stored-names",
+      "2026-10-08-emoji-frimousse"
+    ],
+    "emoji": [
+      "2026-11-30-emoji-ergonomics",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-13-rank-menu-matches",
+      "2026-10-19-slash-local-plugin",
+      "2026-10-08-emoji-frimousse",
+      "2026-10-01-ordinary-text-combobox",
+      "2026-09-08-inline-combobox-input",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "emoji-picker": [
+      "2026-11-30-emoji-ergonomics",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-30-emoji-pick-focus",
+      "2026-10-12-neutral-stored-names",
+      "2026-10-08-emoji-frimousse",
+      "2026-09-05-editor-feature-lifetimes",
+      "2026-08-31-inline-component-props",
+      "2026-08-25-base-first-registry",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-18-inline-registry-hooks",
+      "2026-08-17-colocate-editor-component-families"
+    ],
     "docx-source": [
       "2026-11-30-fix-export-toolbar-button",
       "2026-11-07-docx-fewer-install-dependencies"
@@ -1421,16 +1452,6 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-03-28-render-url-videos-media-node"
     ],
-    "emoji": [
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-13-rank-menu-matches",
-      "2026-10-19-slash-local-plugin",
-      "2026-10-08-emoji-frimousse",
-      "2026-10-01-ordinary-text-combobox",
-      "2026-09-08-inline-combobox-input",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
-    ],
     "mention": [
       "2026-11-28-inline-combobox-trigger-props",
       "2026-11-17-cn-package",
@@ -1728,20 +1749,6 @@
       "2026-10-13-details-heading-titles",
       "2026-10-10-details-selection",
       "2026-08-29-semantic-details"
-    ],
-    "emoji-picker": [
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-30-emoji-pick-focus",
-      "2026-10-12-neutral-stored-names",
-      "2026-10-08-emoji-frimousse",
-      "2026-09-05-editor-feature-lifetimes",
-      "2026-08-31-inline-component-props",
-      "2026-08-25-base-first-registry",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-18-inline-registry-hooks",
-      "2026-08-17-colocate-editor-component-families"
     ],
     "rtl-demo": ["2026-11-19-rtl-editor-ui"],
     "caption-static": [
@@ -2069,10 +2076,6 @@
       "2026-09-13-suggestion-examples"
     ],
     "lint-demo": ["2026-10-13-lint"],
-    "emoji-data": [
-      "2026-10-12-neutral-stored-names",
-      "2026-10-08-emoji-frimousse"
-    ],
     "editable-voids-demo": [
       "2026-10-11-fix-demo-values",
       "2026-08-12-canonical-node-props"

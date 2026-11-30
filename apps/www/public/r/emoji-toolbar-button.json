@@ -29,8 +29,7 @@
       }
     ],
     "examples": [
-      "emoji-demo",
-      "emoji-pro"
+      "emoji-demo"
     ]
   },
   "type": "registry:component"

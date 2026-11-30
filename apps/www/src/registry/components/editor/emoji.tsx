@@ -1,13 +1,22 @@
 'use client';
 
-import { BaseCodeBlockPlugin } from 'platejs';
+import {
+  BaseCodeBlockPlugin,
+  BaseCodePlugin,
+  defineInputRule,
+  matchDelimitedInline,
+} from 'platejs';
 import {
   type EditableSiblingProps,
   type Editor,
   definePlugin,
 } from 'platejs/react';
 
-import { useEmojiSearch } from '@/registry/lib/emoji-data';
+import {
+  findExactShortcodeEmoji,
+  recordFrequentEmoji,
+  useEmojiSearch,
+} from '@/registry/lib/emoji-data';
 
 import {
   InlineCombobox,
@@ -19,15 +28,46 @@ import {
 } from './inline-combobox';
 
 const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
+const EMOJI_SHORTCODE_PATTERN = /^[\p{L}\p{N}_+-]+$/u;
 
-const isNotInCodeBlock = (editor: Editor) => {
+const isNotInCode = (editor: Editor) => {
   const codeBlock = editor.plugin(BaseCodeBlockPlugin);
+  const code = editor.plugin(BaseCodePlugin);
 
   return (
-    !codeBlock.installed ||
-    !editor.read.nodes.some({ type: codeBlock.schema.type })
+    (!codeBlock.installed ||
+      !editor.read.nodes.some({ type: BaseCodeBlockPlugin })) &&
+    (!code.installed || !code.read.isActive())
   );
 };
+
+const emojiShortcodeRule = defineInputRule({
+  target: 'insertText',
+  trigger: ':',
+  resolve: (context) => {
+    const match = matchDelimitedInline(context, {
+      boundaryRe: /\s/,
+      close: ':',
+      open: ':',
+      requireClosingDelimiter: false,
+    });
+
+    if (!match || !EMOJI_SHORTCODE_PATTERN.test(match.content)) {
+      return undefined;
+    }
+
+    const emoji = findExactShortcodeEmoji(match.content);
+
+    return emoji ? { deleteRange: match.deleteRange, emoji } : undefined;
+  },
+  apply: ({ tx }, match) => {
+    tx.text.delete({ at: match.deleteRange });
+    tx.text.insert(match.emoji.emoji);
+    recordFrequentEmoji(match.emoji);
+
+    return undefined;
+  },
+});
 
 export function EmojiCombobox({ editableRef }: EditableSiblingProps) {
   const { status } = useEmojiSearch(null);
@@ -39,7 +79,7 @@ export function EmojiCombobox({ editableRef }: EditableSiblingProps) {
       loading={status === 'loading'}
       queryPattern={EMOJI_QUERY_PATTERN}
       trigger=":"
-      triggerQuery={isNotInCodeBlock}
+      triggerQuery={isNotInCode}
     >
       <EmojiComboboxContent />
     </InlineCombobox>
@@ -64,11 +104,25 @@ function EmojiComboboxContent() {
         {results.map((emoji) => (
           <InlineComboboxItem
             key={emoji.emoji}
+            className="gap-2"
+            onClick={() => {
+              recordFrequentEmoji({
+                emoji: emoji.emoji,
+                label: emoji.label,
+                shortcode: emoji.shortcodes[0],
+              });
+            }}
             onSelect={(tx) => {
               tx.text.insert(emoji.emoji);
             }}
           >
-            {emoji.emoji} {emoji.label}
+            <span className="shrink-0">{emoji.emoji}</span>
+            <span className="truncate">{emoji.label}</span>
+            {emoji.shortcodes[0] ? (
+              <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground">
+                :{emoji.shortcodes[0]}:
+              </span>
+            ) : null}
           </InlineComboboxItem>
         ))}
       </InlineComboboxGroup>
@@ -78,6 +132,7 @@ function EmojiComboboxContent() {
 
 export const EmojiPlugin = definePlugin('emoji', {
   editOnly: true,
+  inputRules: [emojiShortcodeRule],
 });
 
 export const EmojiKit = [

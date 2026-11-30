@@ -294,7 +294,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/emoji' }],
-      examples: ['emoji-demo', 'emoji-pro'],
+      examples: ['emoji-demo'],
     },
     name: 'emoji-picker',
     title: 'Emoji Picker',
@@ -314,7 +314,7 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/emoji' },
         { route: 'https://pro.platejs.org/docs/components/emoji-picker' },
       ],
-      examples: ['emoji-demo', 'emoji-pro'],
+      examples: ['emoji-demo'],
     },
     name: 'emoji-toolbar-button',
     title: 'Emoji Toolbar Button',

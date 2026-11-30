@@ -1,5 +1,5 @@
 {
-  "generation": "a636dccfd16ed216310c08e3bb7d2c3a152725a4adb7b33f42de41b7b973141a",
+  "generation": "2ea1b62a4f4ef2569976a206822eac016d7dabecbeecb0afb7424a0c51b2af92",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -583,8 +583,7 @@
               }
             ],
             "examples": [
-              "emoji-demo",
-              "emoji-pro"
+              "emoji-demo"
             ]
           },
           "name": "emoji-picker",
@@ -619,8 +618,7 @@
               }
             ],
             "examples": [
-              "emoji-demo",
-              "emoji-pro"
+              "emoji-demo"
             ]
           },
           "name": "emoji-toolbar-button",
@@ -8994,8 +8992,7 @@
               }
             ],
             "examples": [
-              "emoji-demo",
-              "emoji-pro"
+              "emoji-demo"
             ]
           },
           "name": "emoji-picker",
@@ -9030,8 +9027,7 @@
               }
             ],
             "examples": [
-              "emoji-demo",
-              "emoji-pro"
+              "emoji-demo"
             ]
           },
           "name": "emoji-toolbar-button",

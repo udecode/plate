@@ -11,10 +11,11 @@ docs:
 ---
 
 Emoji adds two insertion paths. Typing `:` opens a popup that searches the
-shortcode typed after it, and a toolbar picker browses and searches every emoji.
-Both are copied registry components over [Emojibase](https://emojibase.dev) data,
-and the picker grid is built on [frimousse](https://frimousse.liveblocks.io).
-Both insert emoji as plain text.
+shortcode typed after it and converts closed shortcodes such as `:fire:`, and a
+toolbar picker browses and searches every emoji. Both are copied registry
+components over [Emojibase](https://emojibase.dev) data, and the picker grid is
+built on [frimousse](https://frimousse.liveblocks.io). Both insert emoji as
+plain text.
 
 <ComponentPreview name="emoji-demo" />
 
@@ -22,12 +23,12 @@ Both insert emoji as plain text.
 
 ## Features
 
-- A popup over the shortcode typed after `:`, through [Combobox](/docs/combobox).
-- GitHub shortcodes such as `:+1:`, `:tada:` and `:heart_eyes:`, ranked before label and tag matches.
-- Shortcode queries, where a space closes the popup and a closing `:` stays in the query.
-- No popup inside code blocks.
+- A popup over the shortcode typed after `:`, through [Combobox](/docs/combobox), showing each match's `:shortcode:`.
+- Instant closing-colon conversion for exact shortcodes such as `:smile:`, `:fire:`, and `:+1:`, undoable in one step.
+- Multi-word picker search and separator-tolerant shortcode search (`thumbs_up`, `thumbs-up`) ranking GitHub shortcodes before label and tag matches.
+- No popup or shortcode conversion inside code blocks or inline code.
 - Insertion as Unicode text.
-- A toolbar picker with category browsing, search, keyboard navigation and a frequent row.
+- A toolbar picker with category tabs, search, persisted skin tone selection, keyboard browsing that keeps search focus, and a shared frequent row.
 - Emojibase data loaded on first use and cached in the browser, with emoji the device cannot draw left out.
 - Markdown shortcode deserialization to Unicode text.
 
@@ -55,15 +56,17 @@ export const editor = createEditor({
 
 ### Load emoji data
 
-`emoji-data` loads Emojibase through frimousse, joins GitHub shortcodes to it
-and ranks searches. The popup and every picker share one load.
+`emoji-data` loads Emojibase through frimousse, joins GitHub shortcodes to it,
+ranks searches, and stores browser-local frequent picks and skin tone
+preferences. The popup and every picker share one load.
 
 <ComponentSource name="emoji-data" />
 
 ### Add toolbar picking
 
-`emoji-picker` owns the picker popover, search and frequent picks.
-`emoji-toolbar-button` inserts the picked emoji at the selection.
+`emoji-picker` owns the picker popover, category tabs, search, skin tone
+selector, and frequent picks. `emoji-toolbar-button` inserts the picked emoji at
+the selection.
 
 <ComponentSource name="emoji-picker" />
 <ComponentSource name="emoji-toolbar-button" />
@@ -74,16 +77,16 @@ and ranks searches. The popup and every picker share one load.
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
-| `emoji` | Registry | Defines `EmojiPlugin` and `EmojiCombobox` (with its `:` trigger policy and code-block veto). |
-| `emoji-data` | Registry | Loads Emojibase once, joins GitHub shortcodes and ranks searches. |
-| `emoji-picker` | Registry UI | Owns the popover, search results, frimousse grid and frequent picks. |
+| `emoji` | Registry | Defines `EmojiPlugin` (with closing-colon `:shortcode:` input rule) and `EmojiCombobox` (with its `:` trigger policy and code veto). |
+| `emoji-data` | Registry | Loads Emojibase once, joins GitHub shortcodes, ranks searches, and stores browser-local frequent picks and skin tone. |
+| `emoji-picker` | Registry UI | Owns the popover, category tabs, search results, frimousse grid, skin tone selector, and frequent picks. |
 | `emoji-toolbar-button` | Registry UI | Opens `EmojiPicker` from the toolbar and inserts the pick. |
 | `inline-combobox` | Registry UI | Renders the listbox and popover primitives at the trigger. |
 | `platejs/combobox/react` | Package | Exports `useCombobox`, which opens the popup on a typed `:`. |
 | `platejs/markdown` | Package | Deserializes emoji shortcodes such as `:fire:` to Unicode text. |
 
-`EmojiPlugin` is edit-only. Completion replaces the typed `:` and shortcode with
-the emoji in one undo step.
+`EmojiPlugin` is edit-only. Both popup completion and closing-colon conversion
+replace the typed `:` and shortcode with the emoji in one undo step.
 
 ## Manual setup
 
@@ -105,7 +108,9 @@ npx shadcn@latest add @plate/emoji @plate/emoji-picker @plate/emoji-toolbar-butt
 
 ### Add plugins
 
-Mount `EmojiCombobox` in `EmojiPlugin`'s `afterEditable` slot. `EmojiCombobox` passes the `:` trigger policy to `InlineCombobox`.
+Mount `EmojiCombobox` in `EmojiPlugin`'s `afterEditable` slot. `EmojiCombobox`
+passes the `:` trigger policy to `InlineCombobox`, and `EmojiPlugin` registers
+the closing-colon shortcode input rule.
 
 ```tsx
 import { createEditor } from 'platejs/react';
@@ -134,20 +139,23 @@ export function EditorToolbar() {
 
 ## Inline flow
 
-The inline path is a [combobox](/docs/combobox) flow.
+The inline path pairs a [combobox](/docs/combobox) flow with a closing-colon
+input rule.
 
 | Step | Source |
 |------|--------|
 | Type `:` | `EmojiCombobox` `trigger` prop. |
 | Previous character must match `/^\s?$/` | Start of block or whitespace by default. |
-| Not inside a code block | `triggerQuery` refuses the trigger when the selection is in a code block. |
+| Not inside code | `triggerQuery` refuses code blocks and inline code; Plate's input-rule veto blocks closing-colon conversion in both. |
 | Type the shortcode | `queryPattern` admits letters, digits, `_`, `+`, `-` and `:`; a space closes the popup. |
-| Search emoji data | The `:` popup calls `useEmojiSearch(query)`, which ignores a closing `:`. |
-| Select a result | `InlineComboboxItem` replaces `:` and the shortcode and calls `tx.text.insert(emoji)`. |
+| Close with `:` | `EmojiPlugin`'s input rule replaces an exact loaded shortcode such as `:smile:` immediately, undoable in one step. |
+| Search emoji data | The `:` popup calls `useEmojiSearch(query)`, applies the persisted skin tone, and displays each match's `:shortcode:`. |
+| Select a result | `InlineComboboxItem` replaces `:` and the shortcode with `tx.text.insert(emoji)` and records the pick as frequent. |
 
 Search ranks an exact shortcode first, then the shortest shortcode that starts
-with the query, then a label word that starts with it, then any match in the
-label, tags or shortcodes. It returns at most 60 results.
+with the query, then a label word prefix, then a contiguous substring, then
+multi-word or separator-normalized matches across labels, tags, and shortcodes.
+It returns at most 60 results.
 
 `EmojiCombobox` sets `hideWhenNoValue`, so the popup stays closed until the
 user types after `:`. While the data loads, the popup shows a loading row and
@@ -157,9 +165,9 @@ the popup says so and retries on the next keystroke.
 ## Toolbar picker
 
 `EmojiPicker` takes its trigger as its child and hands the picked emoji to
-`onEmojiSelect`. It closes after a pick and returns focus to the editor.
-`EmojiToolbarButton` inserts the pick; another component, such as a callout,
-can use the emoji any other way.
+`onEmojiSelect`. It works both inside an editor (returning focus to the editor
+selection after a pick) and outside an editor. `EmojiToolbarButton` inserts the
+pick; another component, such as a callout, can use the emoji any other way.
 
 ```tsx
 import { Button } from '@/components/ui/button';
@@ -170,13 +178,16 @@ import { EmojiPicker } from '@/components/editor/emoji-picker';
 </EmojiPicker>;
 ```
 
-While the search box is empty, the picker shows a Frequently used row and the
-frimousse category grid; press ArrowDown or Tab to move into the grid. Typing a
-search shows the same ranked results as the popup, with arrow keys and Enter.
-Enter that confirms an IME composition does not pick an emoji.
+While the search box is empty, the picker shows a category jump bar, a
+Frequently used row, and the frimousse category grid. Arrow keys browse the
+grid while keeping focus in the search input so typing filters immediately.
+Typing a search shows the same ranked results as the popup, with arrow keys and
+Enter. Enter that confirms an IME composition does not pick an emoji.
 
-Frequent picks are counted per browser in `window.localStorage` under
-`emoji-frequent:v1`.
+The footer previews the active emoji's label and `:shortcode:` alongside a skin
+tone selector. Frequent picks (`emoji-frequent:v1`, recorded from both the
+picker and the `:` popup) and the selected skin tone (`emoji-skin-tone:v1`)
+persist per browser in `window.localStorage`.
 
 ## Emoji data
 
@@ -207,10 +218,14 @@ Launch 🔥 soon
 
 | API | Source | Use |
 |-----|--------|-----|
-| `EmojiPlugin` | `emoji` registry | Edit-only slot host plugin for `EmojiCombobox`. |
+| `EmojiPlugin` | `emoji` registry | Edit-only slot host plugin for `EmojiCombobox` and the closing-colon `:shortcode:` input rule. |
 | `EmojiKit` | `emoji` registry | `EmojiPlugin` with `EmojiCombobox` in its `afterEditable` slot. |
-| `useEmojiSearch(query)` | `emoji-data` registry | Starts the shared load for a non-null query and returns `{ results, status }`, where `status` is `'loading'`, `'ready'` or `'failed'`. |
-| `searchEmojis(entries, query)` | `emoji-data` registry | Ranks entries for a query and returns at most 60. |
+| `useEmojiSearch(query)` | `emoji-data` registry | Starts the shared load for a non-null query and returns `{ results, status }` with the persisted skin tone applied. |
+| `searchEmojis(entries, query)` | `emoji-data` registry | Ranks entries for single-word and multi-word queries and returns at most 60. |
+| `findExactShortcodeEmoji(code)` | `emoji-data` registry | Synchronously resolves an exact GitHub shortcode from the loaded catalog with the persisted skin tone applied. |
+| `useEmojiSkinTone()` | `emoji-data` registry | Reads and persists the browser-local skin tone (`emoji-skin-tone:v1`). |
+| `useFrequentEmojis(limit?)` | `emoji-data` registry | Reads the browser-local frequent emoji list (`emoji-frequent:v1`). |
+| `recordFrequentEmoji(pick)` | `emoji-data` registry | Increments a picked emoji's browser-local frequency count. |
 | `resolveEmojiData` | `emoji-data` registry | frimousse data source for pickers, shared with the popup. |
 | `EmojiPicker` | `emoji-picker` registry UI | Popover picker; props are the trigger child and `onEmojiSelect(emoji)`. |
 | `EmojiToolbarButton` | `emoji-toolbar-button` registry UI | Toolbar trigger that inserts the picked emoji at the selection. |

@@ -577,8 +577,7 @@
           }
         ],
         "examples": [
-          "emoji-demo",
-          "emoji-pro"
+          "emoji-demo"
         ]
       },
       "type": "registry:component"
@@ -612,8 +611,7 @@
           }
         ],
         "examples": [
-          "emoji-demo",
-          "emoji-pro"
+          "emoji-demo"
         ]
       },
       "type": "registry:component"

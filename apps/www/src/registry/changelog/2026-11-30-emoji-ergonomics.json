@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-emoji-ergonomics",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-emoji-ergonomics.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add emoji category tabs, persisted skin tones, multi-word search, inline-code exclusion, and closing-colon conversion",
+  "targets": [
+    {
+      "name": "emoji-data",
+      "files": ["apps/www/src/registry/lib/emoji-data.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji",
+      "files": ["apps/www/src/registry/components/editor/emoji.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji-picker",
+      "files": ["apps/www/src/registry/components/editor/emoji-picker.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-emoji-data-category-tabs-persisted-skin-f630d184",
+      "kind": "behavior",
+      "summary": "Add multi-word emoji search, shared frequent picks, persisted skin tone preferences, inline-code exclusion, `:shortcode:` labels, closing-colon `:shortcode:` conversion, category jump tabs, keep-search-focus browsing, and optional editor context for `EmojiPicker`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["emoji-data", "emoji", "emoji-picker"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-emoji-ergonomics",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

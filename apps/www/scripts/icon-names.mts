@@ -38,6 +38,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiAlignRight',
     tabler: 'IconAlignRight',
   },
+  Apple: {
+    hugeicons: 'Apple01Icon',
+    lucide: 'AppleIcon',
+    phosphor: 'ForkKnifeIcon',
+    remixicon: 'RiRestaurantLine',
+    tabler: 'IconApple',
+  },
   ArrowDown: {
     hugeicons: 'ArrowDownIcon',
     lucide: 'ArrowDownIcon',
@@ -339,6 +346,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiFilmLine',
     tabler: 'IconMovie',
   },
+  Flag: {
+    hugeicons: 'Flag02Icon',
+    lucide: 'FlagIcon',
+    phosphor: 'FlagIcon',
+    remixicon: 'RiFlagLine',
+    tabler: 'IconFlag',
+  },
   Frame: {
     hugeicons: 'CropIcon',
     lucide: 'FrameIcon',
@@ -380,6 +394,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'HandIcon',
     remixicon: 'RiHand',
     tabler: 'IconHandStop',
+  },
+  Hash: {
+    hugeicons: 'HashtagIcon',
+    lucide: 'HashIcon',
+    phosphor: 'HashIcon',
+    remixicon: 'RiHashtag',
+    tabler: 'IconHash',
   },
   Heading1: {
     hugeicons: 'Heading01Icon',
@@ -464,6 +485,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'LassoIcon',
     remixicon: 'RiShapeLine',
     tabler: 'IconLasso',
+  },
+  Leaf: {
+    hugeicons: 'Leaf01Icon',
+    lucide: 'LeafIcon',
+    phosphor: 'LeafIcon',
+    remixicon: 'RiLeafLine',
+    tabler: 'IconLeaf',
   },
   Lightbulb: {
     hugeicons: 'BulbIcon',
@@ -682,6 +710,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiParagraph',
     tabler: 'IconPilcrow',
   },
+  Plane: {
+    hugeicons: 'Airplane01Icon',
+    lucide: 'PlaneIcon',
+    phosphor: 'AirplaneIcon',
+    remixicon: 'RiPlaneLine',
+    tabler: 'IconPlane',
+  },
   Play: {
     hugeicons: 'PlayIcon',
     lucide: 'Play',
@@ -877,6 +912,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'WarningIcon',
     remixicon: 'RiErrorWarningLine',
     tabler: 'IconAlertTriangle',
+  },
+  Trophy: {
+    hugeicons: 'ChampionIcon',
+    lucide: 'TrophyIcon',
+    phosphor: 'TrophyIcon',
+    remixicon: 'RiTrophyLine',
+    tabler: 'IconTrophy',
   },
   Type: {
     hugeicons: 'TextIcon',

@@ -10,7 +10,7 @@ docs:
     title: Emoji 工具栏按钮
 ---
 
-Emoji 提供两种插入方式。输入 `:` 会打开一个弹出框，搜索其后输入的短代码；工具栏选择器可以浏览并搜索所有表情。两者都是复制到项目中的 registry 组件，数据来自 [Emojibase](https://emojibase.dev)，选择器网格基于 [frimousse](https://frimousse.liveblocks.io)。表情以纯文本插入。
+Emoji 提供两种插入方式。输入 `:` 会打开弹出框搜索其后的短代码，并在输入闭合冒号（例如 `:fire:`）时直接转换；工具栏选择器可以浏览并搜索所有表情。两者都是复制到项目中的 registry 组件，数据来自 [Emojibase](https://emojibase.dev)，选择器网格基于 [frimousse](https://frimousse.liveblocks.io)。表情以纯文本插入。
 
 <ComponentPreview name="emoji-demo" />
 
@@ -18,12 +18,12 @@ Emoji 提供两种插入方式。输入 `:` 会打开一个弹出框，搜索其
 
 ## 功能特性
 
-- 通过 [Combobox](/docs/combobox) 在 `:` 后的短代码上打开弹出框。
-- 支持 `:+1:`、`:tada:`、`:heart_eyes:` 等 GitHub 短代码，排在名称和标签匹配之前。
-- 短代码查询中，空格会关闭弹出框，结尾的 `:` 保留在查询里。
-- 代码块内不会打开弹出框。
+- 通过 [Combobox](/docs/combobox) 在 `:` 后的短代码上打开弹出框，并显示匹配项的 `:shortcode:`。
+- 输入闭合冒号时即时转换精确短代码（例如 `:smile:`、`:fire:`、`:+1:`），支持单步撤销。
+- 选择器支持多词搜索，弹出框和选择器均支持分隔符归一化短代码搜索（如 `thumbs_up`、`thumbs-up`），GitHub 短代码排在名称和标签匹配之前。
+- 代码块和行内代码中不会打开弹出框，也不会触发短代码转换。
 - 以 Unicode 文本插入。
-- 工具栏选择器支持分类浏览、搜索、键盘导航和常用表情行。
+- 工具栏选择器支持分类跳转栏、搜索、持久化肤色选择、保持搜索框焦点的方向键浏览和共享常用表情行。
 - Emojibase 数据在首次使用时加载并缓存在浏览器中，设备无法显示的表情会被排除。
 - Markdown 短代码反序列化为 Unicode 文本。
 
@@ -51,13 +51,13 @@ export const editor = createEditor({
 
 ### 加载表情数据
 
-`emoji-data` 通过 frimousse 加载 Emojibase，合并 GitHub 短代码并对搜索结果排序。弹出框和所有选择器共用同一次加载。
+`emoji-data` 通过 frimousse 加载 Emojibase，合并 GitHub 短代码、对搜索排序，并保存浏览器本地的常用表情和肤色偏好。弹出框和所有选择器共用同一次加载。
 
 <ComponentSource name="emoji-data" />
 
 ### 添加工具栏选择
 
-`emoji-picker` 负责选择器弹出层、搜索和常用表情。`emoji-toolbar-button` 把选中的表情插入到选区处。
+`emoji-picker` 负责选择器弹出层、分类跳转栏、搜索、肤色选择器和常用表情。`emoji-toolbar-button` 把选中的表情插入到选区处。
 
 <ComponentSource name="emoji-picker" />
 <ComponentSource name="emoji-toolbar-button" />
@@ -68,15 +68,15 @@ export const editor = createEditor({
 
 | 层 | 所有者 | 作用 |
 |----|--------|------|
-| `emoji` | Registry | 定义 `EmojiPlugin` 和 `EmojiCombobox`（包含 `:` 触发规则和代码块限制）。 |
-| `emoji-data` | Registry | 加载一次 Emojibase，合并 GitHub 短代码并对搜索排序。 |
-| `emoji-picker` | Registry UI | 负责弹出层、搜索结果、frimousse 网格和常用表情。 |
+| `emoji` | Registry | 定义 `EmojiPlugin`（包含闭合冒号 `:shortcode:` 输入规则）和 `EmojiCombobox`（包含 `:` 触发规则和代码区域限制）。 |
+| `emoji-data` | Registry | 加载一次 Emojibase，合并 GitHub 短代码、对搜索排序，并保存浏览器本地常用表情与肤色偏好。 |
+| `emoji-picker` | Registry UI | 负责弹出层、分类跳转栏、搜索结果、frimousse 网格、肤色选择器和常用表情。 |
 | `emoji-toolbar-button` | Registry UI | 在工具栏中打开 `EmojiPicker` 并插入所选表情。 |
 | `inline-combobox` | Registry UI | 在触发位置渲染列表框和弹出层基础组件。 |
 | `platejs/combobox/react` | Package | 导出 `useCombobox`，在输入 `:` 时打开弹出框。 |
 | `platejs/markdown` | Package | 把 `:fire:` 等表情短代码反序列化为 Unicode 文本。 |
 
-`EmojiPlugin` 只在编辑模式下生效。补全会在一个撤销步骤中，用表情替换输入的 `:` 和短代码。
+`EmojiPlugin` 只在编辑模式下生效。弹出框补全与闭合冒号转换都会在一个撤销步骤中用表情替换输入的 `:` 和短代码。
 
 ## 手动配置
 
@@ -98,7 +98,7 @@ npx shadcn@latest add @plate/emoji @plate/emoji-picker @plate/emoji-toolbar-butt
 
 ### 添加插件
 
-把 `EmojiCombobox` 挂载到 `EmojiPlugin` 的 `afterEditable` 插槽。`EmojiCombobox` 将 `:` 触发规则传给 `InlineCombobox`。
+把 `EmojiCombobox` 挂载到 `EmojiPlugin` 的 `afterEditable` 插槽。`EmojiCombobox` 将 `:` 触发规则传给 `InlineCombobox`，`EmojiPlugin` 注册闭合冒号短代码输入规则。
 
 ```tsx
 import { createEditor } from 'platejs/react';
@@ -126,24 +126,25 @@ export function EditorToolbar() {
 
 ## 内联流程
 
-内联路径是一个 [combobox](/docs/combobox) 流程。
+内联路径结合了 [combobox](/docs/combobox) 流程与闭合冒号输入规则。
 
 | 步骤 | 来源 |
 |------|------|
 | 输入 `:` | `EmojiCombobox` 的 `trigger` 属性。 |
 | 前一个字符必须匹配 `/^\s?$/` | 默认为块的开头或空白字符。 |
-| 不在代码块内 | 选区位于代码块时，`triggerQuery` 拒绝触发。 |
+| 不在代码区域内 | 选区位于代码块或行内代码时，`triggerQuery` 拒绝触发，Plate 的输入规则限制同时阻止闭合冒号转换。 |
 | 输入短代码 | `queryPattern` 允许字母、数字、`_`、`+`、`-` 和 `:`；空格会关闭弹出框。 |
-| 搜索表情数据 | `:` 弹出框调用 `useEmojiSearch(query)`，它会忽略结尾的 `:`。 |
-| 选择结果 | `InlineComboboxItem` 替换 `:` 和短代码，并调用 `tx.text.insert(emoji)`。 |
+| 以 `:` 结束 | `EmojiPlugin` 的输入规则会立即替换已加载的精确短代码（例如 `:smile:`），支持单步撤销。 |
+| 搜索表情数据 | `:` 弹出框调用 `useEmojiSearch(query)`，应用持久化肤色并展示每项的 `:shortcode:`。 |
+| 选择结果 | `InlineComboboxItem` 用 `tx.text.insert(emoji)` 替换 `:` 和短代码，并记录为常用表情。 |
 
-搜索排序依次为：完全匹配的短代码，以查询开头且最短的短代码，以查询开头的名称单词，最后是名称、标签或短代码中的任意匹配。最多返回 60 个结果。
+搜索排序依次为：完全匹配的短代码，以查询开头且最短的短代码，以查询开头的名称单词，连续子串匹配，最后是跨名称、标签和短代码的多词或分隔符归一化匹配。最多返回 60 个结果。
 
 `EmojiCombobox` 设置 `hideWhenNoValue`，所以在 `:` 后输入内容之前弹出框保持关闭。数据加载期间，弹出框显示加载行并拦截 Enter，因此 Enter 会保留已输入的短代码。数据无法加载时，弹出框会给出提示，并在下一次按键时重试。
 
 ## 工具栏选择器
 
-`EmojiPicker` 以子元素作为触发器，并把选中的表情传给 `onEmojiSelect`。选择后它会关闭，并把焦点还给编辑器。`EmojiToolbarButton` 负责插入；其他组件（例如 callout）可以按自己的方式使用表情。
+`EmojiPicker` 以子元素作为触发器，并把选中的表情传给 `onEmojiSelect`。它既可在编辑器内使用（选择后将焦点归还给编辑器选区），也可在编辑器外独立使用。`EmojiToolbarButton` 负责插入；其他组件（例如 callout）可以按自己的方式使用表情。
 
 ```tsx
 import { Button } from '@/components/ui/button';
@@ -154,9 +155,9 @@ import { EmojiPicker } from '@/components/editor/emoji-picker';
 </EmojiPicker>;
 ```
 
-搜索框为空时，选择器显示常用表情行和 frimousse 分类网格；按 ArrowDown 或 Tab 进入网格。输入搜索内容后，会显示与弹出框相同的排序结果，可用方向键和 Enter 选择。用于确认输入法候选词的 Enter 不会选中表情。
+搜索框为空时，选择器显示分类跳转栏、常用表情行和 frimousse 分类网格。方向键可在网格中浏览同时保持搜索框焦点，随时输入即可过滤。输入搜索内容后，会显示与弹出框相同的排序结果，可用方向键和 Enter 选择。用于确认输入法候选词的 Enter 不会选中表情。
 
-常用表情按浏览器计数，保存在 `window.localStorage` 的 `emoji-frequent:v1` 中。
+页脚会预览当前表情的名称和 `:shortcode:`，并在右侧提供肤色选择器。常用表情（`emoji-frequent:v1`，同时记录选择器与 `:` 弹出框的选择）和肤色选择（`emoji-skin-tone:v1`）按浏览器持久化保存在 `window.localStorage` 中。
 
 ## 表情数据
 
@@ -182,10 +183,14 @@ Launch 🔥 soon
 
 | API | 来源 | 用途 |
 |-----|------|------|
-| `EmojiPlugin` | `emoji` registry | 仅在编辑模式下挂载 `EmojiCombobox` 的插槽宿主插件。 |
+| `EmojiPlugin` | `emoji` registry | 仅在编辑模式下挂载 `EmojiCombobox` 并提供闭合冒号 `:shortcode:` 输入规则的插件。 |
 | `EmojiKit` | `emoji` registry | 在 `afterEditable` 插槽中挂载 `EmojiCombobox` 的 `EmojiPlugin`。 |
-| `useEmojiSearch(query)` | `emoji-data` registry | 查询不为 null 时开始共享加载，返回 `{ results, status }`，其中 `status` 为 `'loading'`、`'ready'` 或 `'failed'`。 |
-| `searchEmojis(entries, query)` | `emoji-data` registry | 按查询对条目排序，最多返回 60 个。 |
+| `useEmojiSearch(query)` | `emoji-data` registry | 查询不为 null 时开始共享加载，返回应用了持久化肤色的 `{ results, status }`。 |
+| `searchEmojis(entries, query)` | `emoji-data` registry | 按单词或多词查询对条目排序，最多返回 60 个。 |
+| `findExactShortcodeEmoji(code)` | `emoji-data` registry | 从已加载目录中同步解析精确 GitHub 短代码并应用持久化肤色。 |
+| `useEmojiSkinTone()` | `emoji-data` registry | 读取并持久化浏览器本地肤色设置（`emoji-skin-tone:v1`）。 |
+| `useFrequentEmojis(limit?)` | `emoji-data` registry | 读取浏览器本地常用表情列表（`emoji-frequent:v1`）。 |
+| `recordFrequentEmoji(pick)` | `emoji-data` registry | 累加选中表情的浏览器本地使用频次。 |
 | `resolveEmojiData` | `emoji-data` registry | 选择器使用的 frimousse 数据源，与弹出框共享。 |
 | `EmojiPicker` | `emoji-picker` registry UI | 弹出式选择器；属性为子元素触发器和 `onEmojiSelect(emoji)`。 |
 | `EmojiToolbarButton` | `emoji-toolbar-button` registry UI | 把所选表情插入到选区处的工具栏触发器。 |

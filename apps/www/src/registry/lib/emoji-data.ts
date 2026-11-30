@@ -5,6 +5,7 @@ import {
   type EmojiData,
   type EmojiDataResolver,
   type EmojiDetails,
+  type SkinTone,
 } from 'frimousse';
 import * as React from 'react';
 
@@ -15,22 +16,51 @@ import * as React from 'react';
  */
 const EMOJIBASE_URL = 'https://cdn.jsdelivr.net/npm/emojibase-data@17.0.0';
 const SHORTCODES_KEY = `emoji-shortcodes:v1:${EMOJIBASE_URL}`;
+const FREQUENT_KEY = 'emoji-frequent:v1';
+const MAX_FREQUENT = 64;
+const SKIN_TONE_KEY = 'emoji-skin-tone:v1';
 const TRAILING_COLON = /:$/;
+const SEPARATOR_PATTERN = /[\s_-]+/;
 // Shortcode files key emoji by hexcode, frimousse keeps only the glyph, and
 // the two disagree on variation selectors, so both sides drop them.
 const VARIATION_SELECTORS = /[\uFE0E\uFE0F]/gu;
+const SKIN_TONES = new Set<SkinTone>([
+  'dark',
+  'light',
+  'medium',
+  'medium-dark',
+  'medium-light',
+  'none',
+]);
 
 /** An Emojibase emoji with the GitHub shortcodes people type after `:`. */
 export type EmojiEntry = EmojiDetails & { shortcodes: readonly string[] };
 
-type EmojiCatalog = EmojiData & { emojis: EmojiEntry[] };
+/** A picked emoji stored in browser preferences or returned by exact shortcode lookup. */
+export type EmojiPick = { emoji: string; label: string; shortcode?: string };
+
+type FrequentEmoji = EmojiPick & { count: number };
+
+type EmojiCatalog = EmojiData & {
+  byShortcode: Map<string, EmojiEntry>;
+  emojis: EmojiEntry[];
+  entryByGlyph: Map<string, EmojiEntry>;
+  shortcodeByGlyph: Map<string, string>;
+};
 
 type EmojiStatus = 'failed' | 'loading' | 'ready';
 
+const EMPTY_FREQUENT: readonly FrequentEmoji[] = [];
+
+const normalizeGlyph = (glyph: string) =>
+  glyph.replace(VARIATION_SELECTORS, '');
+
 const glyphFromHexcode = (hexcode: string) =>
-  String.fromCodePoint(
-    ...hexcode.split('-').map((code) => Number.parseInt(code, 16))
-  ).replace(VARIATION_SELECTORS, '');
+  normalizeGlyph(
+    String.fromCodePoint(
+      ...hexcode.split('-').map((code) => Number.parseInt(code, 16))
+    )
+  );
 
 function parseShortcodes(text: string) {
   const value: unknown = JSON.parse(text);
@@ -111,14 +141,41 @@ function loadEmojis() {
     pending = Promise.all([
       defaultEmojiDataResolver('en', { emojibaseUrl: EMOJIBASE_URL }),
       loadShortcodes(),
-    ]).then(([data, shortcodes]) => ({
-      ...data,
-      emojis: data.emojis.map((emoji) => ({
-        ...emoji,
-        shortcodes:
-          shortcodes.get(emoji.emoji.replace(VARIATION_SELECTORS, '')) ?? [],
-      })),
-    }));
+    ]).then(([data, shortcodes]) => {
+      const byShortcode = new Map<string, EmojiEntry>();
+      const entryByGlyph = new Map<string, EmojiEntry>();
+      const shortcodeByGlyph = new Map<string, string>();
+      const emojis = data.emojis.map((emoji) => {
+        const codes = shortcodes.get(normalizeGlyph(emoji.emoji)) ?? [];
+        const entry: EmojiEntry = { ...emoji, shortcodes: codes };
+        const primary = codes[0];
+        const baseKey = normalizeGlyph(emoji.emoji);
+
+        entryByGlyph.set(baseKey, entry);
+        if (emoji.skins) {
+          for (const skinGlyph of Object.values(emoji.skins)) {
+            entryByGlyph.set(normalizeGlyph(skinGlyph), entry);
+          }
+        }
+        if (primary) {
+          shortcodeByGlyph.set(baseKey, primary);
+          if (emoji.skins) {
+            for (const skinGlyph of Object.values(emoji.skins)) {
+              shortcodeByGlyph.set(normalizeGlyph(skinGlyph), primary);
+            }
+          }
+        }
+        for (const code of codes) {
+          const lower = code.toLowerCase();
+
+          if (!byShortcode.has(lower)) byShortcode.set(lower, entry);
+        }
+
+        return entry;
+      });
+
+      return { ...data, byShortcode, emojis, entryByGlyph, shortcodeByGlyph };
+    });
     pending.then(
       (loaded) => {
         catalog = loaded;
@@ -143,9 +200,209 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+let skinToneCache: SkinTone | undefined;
+const skinToneListeners = new Set<() => void>();
+
+function readSkinTone(): SkinTone {
+  if (skinToneCache !== undefined) return skinToneCache;
+
+  try {
+    const stored = localStorage.getItem(SKIN_TONE_KEY);
+
+    skinToneCache =
+      stored && SKIN_TONES.has(stored as SkinTone)
+        ? (stored as SkinTone)
+        : 'none';
+  } catch {
+    skinToneCache = 'none';
+  }
+
+  return skinToneCache;
+}
+
+const subscribeSkinTone = (listener: () => void) => {
+  skinToneListeners.add(listener);
+
+  return () => skinToneListeners.delete(listener);
+};
+
+function setSkinTone(next: SkinTone) {
+  if (!SKIN_TONES.has(next) || readSkinTone() === next) return;
+
+  skinToneCache = next;
+  try {
+    localStorage.setItem(SKIN_TONE_KEY, next);
+  } catch {
+    // Blocked storage only drops persistence across reloads.
+  }
+  skinToneListeners.forEach((listener) => listener());
+}
+
+/** Persisted browser-local skin tone shared across the picker and `:` popup. */
+export function useEmojiSkinTone(): readonly [
+  SkinTone,
+  (skinTone: SkinTone) => void,
+] {
+  const skinTone = React.useSyncExternalStore(
+    subscribeSkinTone,
+    readSkinTone,
+    () => 'none' as const
+  );
+
+  return [skinTone, setSkinTone] as const;
+}
+
+/** Applies a skin tone to an emoji entry when it supports tone variations. */
+export function applyEmojiSkinTone(
+  entry: Pick<EmojiDetails, 'emoji' | 'skins'>,
+  skinTone: SkinTone
+) {
+  return skinTone === 'none'
+    ? entry.emoji
+    : (entry.skins?.[skinTone] ?? entry.emoji);
+}
+
+/** Returns the primary GitHub shortcode for a loaded base or skin-toned glyph. */
+export function getEmojiShortcode(emoji: string) {
+  return catalog?.shortcodeByGlyph.get(normalizeGlyph(emoji));
+}
+
+/**
+ * Synchronously resolves an exact GitHub shortcode from the loaded catalog,
+ * applying the user's persisted skin tone. Returns null before the catalog loads.
+ */
+export function findExactShortcodeEmoji(code: string): EmojiPick | null {
+  if (!catalog) {
+    void loadEmojis();
+    return null;
+  }
+
+  const normalized = code.toLowerCase();
+  const entry = catalog.byShortcode.get(normalized);
+
+  if (!entry) return null;
+
+  return {
+    emoji: applyEmojiSkinTone(entry, readSkinTone()),
+    label: entry.label,
+    shortcode: entry.shortcodes[0] ?? normalized,
+  };
+}
+
+const isFrequentEmoji = (item: unknown): item is FrequentEmoji =>
+  typeof item === 'object' &&
+  item !== null &&
+  'emoji' in item &&
+  typeof item.emoji === 'string' &&
+  'label' in item &&
+  typeof item.label === 'string' &&
+  'count' in item &&
+  typeof item.count === 'number';
+
+let frequentCache: readonly FrequentEmoji[] | undefined;
+const frequentListeners = new Set<() => void>();
+
+function readFrequentEmojis(): readonly FrequentEmoji[] {
+  if (frequentCache !== undefined) return frequentCache;
+
+  try {
+    const stored: unknown = JSON.parse(
+      localStorage.getItem(FREQUENT_KEY) ?? '[]'
+    );
+
+    frequentCache = Array.isArray(stored)
+      ? stored.filter(isFrequentEmoji)
+      : EMPTY_FREQUENT;
+  } catch {
+    frequentCache = EMPTY_FREQUENT;
+  }
+
+  return frequentCache;
+}
+
+const subscribeFrequent = (listener: () => void) => {
+  frequentListeners.add(listener);
+
+  return () => frequentListeners.delete(listener);
+};
+
+/** Records a picked emoji in browser-local frequent picks for both popup and picker. */
+export function recordFrequentEmoji({ emoji, label, shortcode }: EmojiPick) {
+  const frequent = readFrequentEmojis().map((item) => ({ ...item }));
+  const baseEntry = catalog?.entryByGlyph.get(normalizeGlyph(emoji));
+  const canonicalEmoji = baseEntry?.emoji ?? emoji;
+  const resolvedShortcode =
+    shortcode ?? baseEntry?.shortcodes[0] ?? getEmojiShortcode(canonicalEmoji);
+  const existing = frequent.find((item) => {
+    const itemBase = catalog?.entryByGlyph.get(normalizeGlyph(item.emoji));
+
+    return (itemBase?.emoji ?? item.emoji) === canonicalEmoji;
+  });
+
+  if (existing) {
+    existing.count += 1;
+    existing.emoji = canonicalEmoji;
+    if (resolvedShortcode && !existing.shortcode) {
+      existing.shortcode = resolvedShortcode;
+    }
+  } else {
+    frequent.push({
+      count: 1,
+      emoji: canonicalEmoji,
+      label: baseEntry?.label ?? label,
+      ...(resolvedShortcode ? { shortcode: resolvedShortcode } : {}),
+    });
+  }
+
+  frequent.sort((a, b) => b.count - a.count);
+  const trimmed = frequent.slice(0, MAX_FREQUENT);
+
+  frequentCache = trimmed;
+
+  try {
+    localStorage.setItem(FREQUENT_KEY, JSON.stringify(trimmed));
+  } catch {
+    // A frequent row is a convenience; blocked storage only loses it.
+  }
+
+  frequentListeners.forEach((listener) => listener());
+}
+
+/** Returns the browser-local most frequently picked emoji, highest counts first. */
+export function useFrequentEmojis(limit = 9): readonly EmojiPick[] {
+  const frequent = React.useSyncExternalStore(
+    subscribeFrequent,
+    readFrequentEmojis,
+    () => EMPTY_FREQUENT
+  );
+  const current = React.useSyncExternalStore(
+    subscribe,
+    () => status,
+    () => 'loading' as const
+  );
+  const [skinTone] = useEmojiSkinTone();
+
+  return React.useMemo(() => {
+    const slice = frequent.slice(0, limit);
+
+    if (current !== 'ready' || !catalog || skinTone === 'none') return slice;
+
+    return slice.map((item) => {
+      const entry = catalog?.entryByGlyph.get(normalizeGlyph(item.emoji));
+
+      if (!entry) return item;
+
+      const toned = applyEmojiSkinTone(entry, skinTone);
+
+      return toned === item.emoji ? item : { ...item, emoji: toned };
+    });
+  }, [current, frequent, limit, skinTone]);
+}
+
 /**
  * Loads the shared emoji list for a non-null query and returns its status and
- * the ranked matches. After a failure, each new query retries the load.
+ * ranked matches with the user's persisted skin tone applied. After a failure,
+ * each new query retries the load.
  */
 export function useEmojiSearch(query: string | null) {
   const current = React.useSyncExternalStore(
@@ -153,13 +410,20 @@ export function useEmojiSearch(query: string | null) {
     () => status,
     () => 'loading' as const
   );
-  const results = React.useMemo(
-    () =>
-      current === 'ready' && catalog && query
-        ? searchEmojis(catalog.emojis, query)
-        : [],
-    [current, query]
-  );
+  const [skinTone] = useEmojiSkinTone();
+  const results = React.useMemo(() => {
+    if (current !== 'ready' || !catalog || !query) return [];
+
+    const matched = searchEmojis(catalog.emojis, query);
+
+    if (skinTone === 'none') return matched;
+
+    return matched.map((entry) => {
+      const toned = applyEmojiSkinTone(entry, skinTone);
+
+      return toned === entry.emoji ? entry : { ...entry, emoji: toned };
+    });
+  }, [current, query, skinTone]);
 
   React.useEffect(() => {
     if (query !== null) void loadEmojis();
@@ -170,6 +434,7 @@ export function useEmojiSearch(query: string | null) {
 
 type IndexedEntry = {
   entry: EmojiEntry;
+  label: string;
   shortcodes: readonly string[];
   text: string;
   words: readonly string[];
@@ -187,9 +452,10 @@ function getIndex(entries: readonly EmojiEntry[]) {
 
       return {
         entry,
+        label,
         shortcodes,
         text: [label, ...entry.tags, ...shortcodes].join('\n').toLowerCase(),
-        words: label.split(' '),
+        words: label.split(SEPARATOR_PATTERN),
       };
     });
     indexes.set(entries, index);
@@ -200,38 +466,56 @@ function getIndex(entries: readonly EmojiEntry[]) {
 
 // Among shortcode prefixes the shortest wins, so the top result stays put
 // while the query grows toward it: `smil` ranks `smile` before `smiley`.
-const rank = ({ shortcodes, text, words }: IndexedEntry, query: string) => {
-  if (!text.includes(query)) return null;
+const rank = (
+  { label, shortcodes, text, words }: IndexedEntry,
+  query: string,
+  tokens: readonly string[],
+  spaced: string
+) => {
   if (shortcodes.includes(query)) return { length: 0, rank: 0 };
 
-  let shortest = Infinity;
+  if (text.includes(query)) {
+    let shortest = Infinity;
 
-  for (const code of shortcodes) {
-    if (code.startsWith(query)) shortest = Math.min(shortest, code.length);
+    for (const code of shortcodes) {
+      if (code.startsWith(query)) shortest = Math.min(shortest, code.length);
+    }
+
+    if (shortest !== Infinity) return { length: shortest, rank: 1 };
+    if (words.some((word) => word.startsWith(query))) {
+      return { length: 0, rank: 2 };
+    }
+
+    return { length: 0, rank: 3 };
   }
 
-  if (shortest !== Infinity) return { length: shortest, rank: 1 };
-  if (words.some((word) => word.startsWith(query))) {
-    return { length: 0, rank: 2 };
+  if (tokens.length > 1) {
+    if (label === spaced) return { length: 0, rank: 2 };
+    if (label.startsWith(spaced)) return { length: label.length, rank: 3 };
+    if (tokens.every((token) => text.includes(token))) {
+      return { length: label.length, rank: 4 };
+    }
   }
 
-  return { length: 0, rank: 3 };
+  return null;
 };
 
 /**
- * Ranks entries for a query typed after `:` or in a picker: an exact
- * shortcode, then the shortest shortcode with the query as prefix, then a
- * label word prefix, then any substring of the label, tags or shortcodes. One
- * trailing `:` is ignored, and at most 60 results come back.
+ * Ranks entries for a query typed after `:` or in a picker: exact shortcode,
+ * shortest shortcode prefix, label word prefix, contiguous substring, then
+ * multi-word/separator-normalized matches across label, tags and shortcodes.
+ * One trailing `:` is ignored, and at most 60 results come back.
  */
 export function searchEmojis(
   entries: readonly EmojiEntry[],
   query: string
 ): EmojiEntry[] {
-  const search = query.toLowerCase().replace(TRAILING_COLON, '');
+  const search = query.trim().toLowerCase().replace(TRAILING_COLON, '');
 
   if (!search) return [];
 
+  const tokens = search.split(SEPARATOR_PATTERN).filter(Boolean);
+  const spaced = tokens.join(' ');
   const index = getIndex(entries);
   const matches: Array<{
     entry: EmojiEntry;
@@ -241,7 +525,7 @@ export function searchEmojis(
   }> = [];
 
   for (let order = 0; order < index.length; order++) {
-    const ranked = rank(index[order], search);
+    const ranked = rank(index[order], search, tokens, spaced);
 
     if (ranked) matches.push({ entry: index[order].entry, order, ...ranked });
   }
