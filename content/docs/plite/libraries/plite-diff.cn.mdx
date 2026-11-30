@@ -1,9 +1,9 @@
 ---
 title: "Diff"
-description: "在不修改 editor 状态的情况下比较两个不可变 Plite 文档。"
+description: "比较不可变 Plite 文档，并将已校验的差异直接应用到 editor。"
 ---
 
-`plitejs/diff` 在不修改 editor 状态的情况下比较两个不可变、符合 schema 的 Plite 文档。
+`plitejs/diff` 在不修改 editor 状态的情况下比较两个不可变、符合 schema 的 Plite 文档，并支持把已校验的差异直接应用到单机实时 editor。
 
 ## 安装
 
@@ -34,6 +34,38 @@ const comparison = await compare({
 - `diagnostics`：警告或提示，例如 `ambiguous`、`coarse-replacement`、`unsupported-structure` 或 `work-limit`。
 - `before` 和 `after`：保存已校验文档、schema 标识和非内容信封指纹的 `ComparisonSnapshot`。
 
-传入 `signal` 可通过 `AbortSignal` 取消耗时较长的比较。比较包含待审阅 authored 标记的干净视图时，先使用 [Authored Changes](/cn/docs/plite/libraries/plite-authored) 中的 `projectAuthoredDocument` 对文档做投影。
+当两端快照来自同一文档且带有元素 ID 时，传入 `identity: "authoritative"` 可按元素 ID 精确配对，保留节点归属而不是仅按文本重新对齐。传入 `signal` 可通过 `AbortSignal` 取消耗时较长的比较。比较包含待审阅 authored 标记的干净视图时，先使用 [Authored Changes](/cn/docs/plite/libraries/plite-authored) 中的 `projectAuthoredDocument` 对文档做投影。
+
+## 直接应用差异
+
+要在不写入建议标记的前提下将全部或选中的比较组直接应用到单机实时 editor，请用 `prepareDiff` 编译不可伪造的 `PreparedDiff`，再用 `applyDiff` 提交：
+
+```ts
+import { applyDiff, compare, prepareDiff } from "plitejs/diff";
+
+const comparison = await compare({
+  before: editor.read.value(),
+  after: savedRevision,
+  identity: "authoritative",
+  schema: editor.read.schema,
+});
+
+const prepared = prepareDiff({
+  comparison,
+  groupIds: selectedGroupIds,
+  schema: editor.read.schema,
+});
+
+if (prepared.kind === "ready") {
+  const outcome = await applyDiff({
+    editor,
+    diff: prepared.diff,
+  });
+}
+```
+
+- `prepareDiff` 会校验比较完整性、schema 标识、完整元素 ID 以及 `requiredChangeIds` 依赖闭包，返回 `{ kind: "ready", diff }` 或 `{ kind: "blocked", reason }`。
+- `applyDiff` 会校验写权限策略、单机房间状态与基线（`schema`、`document`、`envelope`），使用实时 editor 的 ID 生成器为新引入元素重新分配 ID，保留实时 `meta` 和 `records`，并在安装 history 时合并为一次可撤销更新；返回 `{ kind: "applied" | "unchanged" }`、`{ kind: "stale", reason }` 或 `{ kind: "blocked", reason }`。
+- `applyDiff` 会拒绝已绑定实时同步房间的 editor（`{ kind: "blocked", reason: "room-unavailable" }`），以及只读或建议模式视图（`{ kind: "blocked", reason: "write-policy" }`）。
 
 要把 `Comparison` 发布为实时 editor 中的原生待审阅建议，请调用 [Authored Changes](/cn/docs/plite/libraries/plite-authored#导入比较结果) 中的 `editor.api.authored.proposeComparison({ comparison })`。

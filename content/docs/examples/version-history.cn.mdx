@@ -1,9 +1,9 @@
 ---
 title: 版本历史
-description: 保存文档版本、比较它们，并恢复其中一个。
+description: 保存文档版本、比较差异，并按整版或所选分组直接恢复。
 ---
 
-此示例把 editor 文档的快照保存为版本。编辑文档即可实时与任意已保存版本并排对比，或以一次可撤销的更新恢复已保存的版本。
+此示例把 editor 文档的快照保存为版本。编辑文档即可实时与任意已保存版本并排对比，或以一次可撤销的更新直接恢复整版或选中的差异分组。
 
 带评论的应用版本预览与恢复请参阅[评论的历史版本](/cn/docs/comment#历史版本)。
 
@@ -18,24 +18,40 @@ description: 保存文档版本、比较它们，并恢复其中一个。
 ## 用法
 
 - `editor.read.value()` 把完整文档捕获为一个版本。
-- `tx.value.replace(revision)` 以一次可撤销的更新恢复已保存的版本。
-- `DocumentDiff` 使用 `platejs/diff` 的 `compare(...)` 比较两个版本，在隔离的只读预览 editor 中通过 `AuthoredPlugin.api.proposeComparison(...)` 渲染内联富文本差异、在内联改动之间跳转，并在无法内联展示时回退到 `Diff`。
+- 来自 `platejs/diff` 的 `compare(..., { identity: "authoritative" })`、`prepareDiff(...)` 和 `applyDiff(...)` 可在不写入建议标记的前提下，以一次可撤销更新直接恢复整版或选中的改动分组。
+- `DocumentDiff` 比较两个版本（或渲染预先计算的 `comparison`），在隔离的只读预览 editor 中通过 `AuthoredPlugin.api.proposeComparison(...)` 渲染内联富文本差异、在内联改动之间跳转，并通过 `onSelectionChange` 暴露结构化分组选择。
 - `Diff` 用于检查结构化比较 group、effect、筛选和选中依赖。
 - `BasicMarksKit` 为可编辑文档与预览提供富文本 mark。
 
 ## 比较保存的版本
 
-演示会先将初始快照保存为 Revision 1。编辑文档或点击 **Save revision** 新增快照后，可在 **Revision to compare** 中任选已保存版本。左侧显示所选版本，右侧通过 [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/cn/docs/authored-changes#导入比较得到的版本) 在 `<DocumentDiff>` 中渲染与当前文档的内联富文本差异。点击 **Previous** 和 **Next** 可在内联改动之间跳转，展开 **Inspect structured diff** 可在 `Diff` 中查看每个比较 group 和 effect。
+演示会先将初始快照保存为 Revision 1。编辑文档或点击 **Save revision** 新增快照后，可在 **Revision to compare** 中任选已保存版本。左侧显示所选版本，右侧通过 [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/cn/docs/authored-changes#导入比较得到的版本) 在 `<DocumentDiff>` 中渲染与当前文档的内联富文本差异。点击 **Previous** 和 **Next** 可在内联改动之间跳转，展开 **Inspect structured diff** 可在 `Diff` 中浏览并勾选比较分组。
 
 ## 恢复版本
 
-**Restore** 以一次更新把文档替换为该已保存版本：
+**Restore** 会从当前文档到已保存版本生成基于元素 ID 的比较，并直接以一次可撤销更新应用到实时 editor，无需在实时 editor 上安装 `AuthoredPlugin`：
 
 ```tsx
-editor.update((tx) => tx.value.replace(revision));
+import { applyDiff, compare, prepareDiff } from "platejs/diff";
+
+const comparison = await compare({
+  after: revision,
+  before: editor.read.value(),
+  identity: "authoritative",
+  schema: editor.read.schema,
+});
+
+const prepared = prepareDiff({
+  comparison,
+  schema: editor.read.schema,
+});
+
+if (prepared.kind === "ready") {
+  await applyDiff({ diff: prepared.diff, editor });
+}
 ```
 
-已保存的版本保存在应用状态中，因此恢复其中一个不会影响其他版本。
+在 **Inspect structured diff** 中勾选一个或多个改动分组后点击 **Restore selected**，可仅回退选中的修改并保留未勾选的实时编辑。如果文档在恢复完成前发生了新改动，`applyDiff` 会返回 `{ kind: "stale" }` 而不会覆盖最新内容。已保存的版本留在应用状态中，因此恢复其中一个不会影响其他版本。
 
 ## 持久化版本
 
@@ -52,4 +68,4 @@ const reloaded = createEditor({
 
 新 editor 从空的本地 undo 和 redo stack 开始。如果文档包含评论，将 `comments.anchors()` 与同一版本保存，线程行保存在应用的表中，再通过 `initialComments: { anchors, threads }` 一起加载；文档 undo 不会回退讨论。
 
-要提议和审阅修改而不是替换文档，请参阅 [Authored Changes](/cn/docs/authored-changes)。
+要以待审阅建议而不是直接写入的方式提议修改，请参阅 [Authored Changes](/cn/docs/authored-changes)。

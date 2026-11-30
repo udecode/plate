@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-diff-direct-restore",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-diff-direct-restore.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Support selective direct revision restore in DocumentDiff and Version History",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "version-history-demo",
+      "files": ["apps/www/src/registry/examples/version-history-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-diff-support-selective-direct-revision-25dc1a88",
+      "kind": "behavior",
+      "summary": "Support selective direct revision restore in DocumentDiff and Version History",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff", "version-history-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-diff-direct-restore",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

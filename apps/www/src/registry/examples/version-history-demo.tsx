@@ -3,6 +3,15 @@
 import type { EditorDocumentValue, Value } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
+  type ApplyDiffResult,
+  applyDiff,
+  type ComparedChange,
+  compare,
+  type Comparison,
+  type ComparisonSpan,
+  prepareDiff,
+} from 'platejs/diff';
+import {
   EditorContent,
   EditorRoot,
   useCreateEditor,
@@ -40,6 +49,60 @@ const initialValue: Value = [
   },
 ];
 
+const spanListKey = (spans: readonly ComparisonSpan[]) =>
+  spans.map(({ from, root, to }) => `${root ?? ''}:${from}:${to}`).join('|');
+
+const changeSignature = (change: ComparedChange) =>
+  `${spanListKey(change.before)}=>${spanListKey(change.after)}`;
+
+const reverseCloseRequired = (
+  changes: readonly ComparedChange[],
+  seeds: readonly string[]
+) => {
+  const dependents = new Map<string, string[]>();
+
+  for (const change of changes) {
+    for (const required of change.requiredChangeIds) {
+      const list = dependents.get(required);
+
+      if (list) list.push(change.id);
+      else dependents.set(required, [change.id]);
+    }
+  }
+
+  const excluded = new Set(seeds);
+  const queue = [...excluded];
+
+  for (const id of queue) {
+    for (const dependent of dependents.get(id) ?? []) {
+      if (!excluded.has(dependent)) {
+        excluded.add(dependent);
+        queue.push(dependent);
+      }
+    }
+  }
+
+  return excluded;
+};
+
+const describeApplyOutcome = (outcome: ApplyDiffResult): string | null => {
+  if (outcome.kind === 'applied') return null;
+  if (outcome.kind === 'unchanged') {
+    return 'Document already matches the selected revision.';
+  }
+  if (outcome.kind === 'stale') {
+    return 'Document changed before restore finished. Review the updated diff and try again.';
+  }
+  if (outcome.reason === 'write-policy') {
+    return 'Restore is blocked while the editor is read-only or in suggesting mode.';
+  }
+  if (outcome.reason === 'room-unavailable') {
+    return 'Direct restore is unavailable while attached to a live sync room.';
+  }
+
+  return 'Could not apply this restore safely.';
+};
+
 function RevisionPreview({ value }: { value: EditorDocumentValue }) {
   const editor = useCreateEditor({
     initialValue: value,
@@ -57,19 +120,130 @@ function RevisionPreview({ value }: { value: EditorDocumentValue }) {
 }
 
 function RevisionControls({
+  activeComparison,
+  onClearSelection,
   onSave,
   onSelectRevision,
+  onStatus,
+  reviewedValue,
   revisions,
+  selectedChangeIds,
   selectedIndex,
   selectedRevision,
+  status,
 }: {
+  activeComparison: Comparison | null;
+  onClearSelection: () => void;
   onSave: (revision: EditorDocumentValue) => void;
   onSelectRevision: (id: number) => void;
+  onStatus: (message: string | null) => void;
+  reviewedValue: EditorDocumentValue;
   revisions: readonly SavedRevision[];
+  selectedChangeIds: readonly string[];
   selectedIndex: number;
   selectedRevision: SavedRevision;
+  status: string | null;
 }) {
   const editor = useEditor();
+  const [restoring, setRestoring] = React.useState(false);
+
+  const restoreTarget = async (
+    baseline: EditorDocumentValue,
+    target: EditorDocumentValue
+  ) => {
+    const comparison = await compare({
+      after: target,
+      before: baseline,
+      identity: 'authoritative',
+      schema: editor.read.schema,
+    });
+    const prepared = prepareDiff({
+      comparison,
+      schema: editor.read.schema,
+    });
+
+    if (prepared.kind !== 'ready') {
+      onStatus('Could not prepare this restore for the current document.');
+      return null;
+    }
+
+    return applyDiff({ diff: prepared.diff, editor });
+  };
+
+  const handleRestoreAll = async () => {
+    setRestoring(true);
+    onStatus(null);
+
+    try {
+      const baseline = structuredClone(editor.read.value());
+      const outcome = await restoreTarget(baseline, selectedRevision.value);
+
+      if (outcome) {
+        onStatus(describeApplyOutcome(outcome));
+        if (outcome.kind === 'applied') onClearSelection();
+      }
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleRestoreSelected = async () => {
+    if (!activeComparison || selectedChangeIds.length === 0) return;
+
+    setRestoring(true);
+    onStatus(null);
+
+    try {
+      const selectedSet = new Set(selectedChangeIds);
+      const selectedSignatures = new Set(
+        activeComparison.changes
+          .filter(({ id }) => selectedSet.has(id))
+          .map(changeSignature)
+      );
+      const liveComparison = await compare({
+        after: reviewedValue,
+        before: selectedRevision.value,
+        identity: 'authoritative',
+        schema: editor.read.schema,
+      });
+      const matchedIds = liveComparison.changes
+        .filter((change) => selectedSignatures.has(changeSignature(change)))
+        .map(({ id }) => id);
+
+      if (matchedIds.length !== selectedSignatures.size) {
+        onStatus(
+          'Selected changes are out of date. Review the diff and select again.'
+        );
+        return;
+      }
+
+      const excluded = reverseCloseRequired(liveComparison.changes, matchedIds);
+      const keepIds = liveComparison.changes
+        .filter(({ id }) => !excluded.has(id))
+        .map(({ id }) => id);
+      const kept = prepareDiff({
+        comparison: liveComparison,
+        groupIds: keepIds,
+        schema: editor.read.schema,
+      });
+
+      if (kept.kind !== 'ready') {
+        onStatus(
+          'Cannot restore only those changes because they depend on adjacent edits.'
+        );
+        return;
+      }
+
+      const outcome = await restoreTarget(reviewedValue, kept.diff.after);
+
+      if (outcome) {
+        onStatus(describeApplyOutcome(outcome));
+        if (outcome.kind === 'applied') onClearSelection();
+      }
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   return (
     <>
@@ -112,20 +286,39 @@ function RevisionControls({
           </NativeSelect>
           <Button
             aria-label={`Restore revision ${selectedIndex + 1}`}
-            onClick={() =>
-              editor.update((tx) => tx.value.replace(selectedRevision.value))
-            }
+            disabled={restoring}
+            onClick={() => void handleRestoreAll()}
             size="sm"
             variant="outline"
           >
             Restore
           </Button>
+          {selectedChangeIds.length > 0 && (
+            <Button
+              aria-label={`Restore ${selectedChangeIds.length} selected ${selectedChangeIds.length === 1 ? 'change' : 'changes'}`}
+              disabled={restoring}
+              onClick={() => void handleRestoreSelected()}
+              size="sm"
+            >
+              Restore selected ({selectedChangeIds.length})
+            </Button>
+          )}
         </div>
         <span className="text-xs text-muted-foreground">
           {revisions.length} {revisions.length === 1 ? 'revision' : 'revisions'}{' '}
           saved
         </span>
       </div>
+
+      {status && (
+        <p
+          aria-live="polite"
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+          role="status"
+        >
+          {status}
+        </p>
+      )}
     </>
   );
 }
@@ -142,6 +335,11 @@ export default function VersionHistoryDemo() {
   const [currentValue, setCurrentValue] = React.useState<EditorDocumentValue>(
     () => structuredClone(editor.read.value())
   );
+  const [selectedChanges, setSelectedChanges] = React.useState<Readonly<{
+    comparison: Comparison;
+    ids: readonly string[];
+  }> | null>(null);
+  const [status, setStatus] = React.useState<string | null>(null);
 
   const selectedIndex = Math.max(
     0,
@@ -153,19 +351,33 @@ export default function VersionHistoryDemo() {
     <div className="flex flex-col gap-4 p-3">
       <EditorRoot
         editor={editor}
-        onValueChange={({ value }) => setCurrentValue(structuredClone(value))}
+        onValueChange={({ value }) => {
+          setCurrentValue(structuredClone(value));
+          setSelectedChanges(null);
+          setStatus(null);
+        }}
       >
         <RevisionControls
+          activeComparison={selectedChanges?.comparison ?? null}
+          onClearSelection={() => setSelectedChanges(null)}
           onSave={(revision) =>
             setRevisions((current) => [
               ...current,
               { id: current.length, value: revision },
             ])
           }
-          onSelectRevision={setSelectedRevisionId}
+          onSelectRevision={(id) => {
+            setSelectedRevisionId(id);
+            setSelectedChanges(null);
+            setStatus(null);
+          }}
+          onStatus={setStatus}
+          reviewedValue={currentValue}
           revisions={revisions}
+          selectedChangeIds={selectedChanges?.ids ?? []}
           selectedIndex={selectedIndex}
           selectedRevision={selectedRevision}
+          status={status}
         />
       </EditorRoot>
 
@@ -184,6 +396,10 @@ export default function VersionHistoryDemo() {
           <DocumentDiff
             after={currentValue}
             before={selectedRevision.value}
+            identity="authoritative"
+            onSelectionChange={(ids, comparison) =>
+              setSelectedChanges(ids.length > 0 ? { comparison, ids } : null)
+            }
             plugins={previewPlugins}
             showInspector
           />

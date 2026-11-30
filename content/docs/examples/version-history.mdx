@@ -1,9 +1,9 @@
 ---
 title: Version History
-description: Save document revisions, compare them, and restore one.
+description: Save document revisions, compare them, and restore all or selected changes.
 ---
 
-This example saves snapshots of the editor's document as revisions. Edit the document to compare it live against any saved revision side by side, or restore a saved revision in one undoable step.
+This example saves snapshots of the editor's document as revisions. Edit the document to compare it live against any saved revision side by side, or restore an entire revision or selected diff groups directly in one undoable step.
 
 For application revision previews and restores with comments, see [Comments and versions](/docs/comment#document-history-and-versions).
 
@@ -18,24 +18,40 @@ For application revision previews and restores with comments, see [Comments and 
 ## Usage
 
 - `editor.read.value()` captures the complete document as one revision.
-- `tx.value.replace(revision)` restores a saved revision as one undoable update.
-- `DocumentDiff` compares two revisions with `compare(...)` from `platejs/diff`, renders the inline rich-text diff in an isolated read-only preview editor via `AuthoredPlugin.api.proposeComparison(...)`, navigates between inline changes, and falls back to `Diff` when a diff cannot be shown inline.
+- `compare(..., { identity: "authoritative" })`, `prepareDiff(...)`, and `applyDiff(...)` from `platejs/diff` restore a full revision or selected change groups directly without suggestion marks in one undoable update.
+- `DocumentDiff` compares two revisions (or renders a pre-computed `comparison`), displays inline rich-text marks in an isolated read-only preview editor via `AuthoredPlugin.api.proposeComparison(...)`, navigates between inline changes, and exposes structured group selection through `onSelectionChange`.
 - `Diff` inspects structured comparison groups, effects, filters, and selection dependencies.
 - `BasicMarksKit` provides rich-text marks for the editable document and previews.
 
 ## Compare saved revisions
 
-The demo captures an initial snapshot as Revision 1. Edit the document or select **Save revision** to add another snapshot, then pick any saved revision from **Revision to compare**. The left pane shows the selected revision and the right pane renders `<DocumentDiff>` against the current document through [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision). Use **Previous** and **Next** to step through inline changes, or expand **Inspect structured diff** to browse each comparison group and effect in `Diff`.
+The demo captures an initial snapshot as Revision 1. Edit the document or select **Save revision** to add another snapshot, then pick any saved revision from **Revision to compare**. The left pane shows the selected revision and the right pane renders `<DocumentDiff>` against the current document through [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision). Use **Previous** and **Next** to step through inline changes, or expand **Inspect structured diff** to browse and select comparison groups in `Diff`.
 
 ## Restore a revision
 
-**Restore** replaces the document with that saved revision in one update:
+**Restore** compiles an authoritative-ID comparison from the live document to the saved revision and applies it directly in one undoable update without installing `AuthoredPlugin` on the live editor:
 
 ```tsx
-editor.update((tx) => tx.value.replace(revision));
+import { applyDiff, compare, prepareDiff } from "platejs/diff";
+
+const comparison = await compare({
+  after: revision,
+  before: editor.read.value(),
+  identity: "authoritative",
+  schema: editor.read.schema,
+});
+
+const prepared = prepareDiff({
+  comparison,
+  schema: editor.read.schema,
+});
+
+if (prepared.kind === "ready") {
+  await applyDiff({ diff: prepared.diff, editor });
+}
 ```
 
-The saved revisions stay in application state, so restoring one keeps the others.
+Check one or more groups in **Inspect structured diff** and click **Restore selected** to revert only those edits while keeping unchecked live edits intact. If the document changes before restore completes, `applyDiff` returns `{ kind: "stale" }` without overwriting newer edits. Saved revisions stay in application state, so restoring one keeps the others.
 
 ## Persist revisions
 
@@ -52,4 +68,4 @@ const reloaded = createEditor({
 
 The fresh editor starts with empty local undo and redo stacks. If the document has comments, save `comments.anchors()` with the same revision, keep thread rows in your tables, and load both through `initialComments: { anchors, threads }`; document undo does not rewind the discussion.
 
-See [Authored Changes](/docs/authored-changes) to propose and review changes instead of replacing the document.
+See [Authored Changes](/docs/authored-changes) to propose and review changes as suggestions instead of applying them directly.

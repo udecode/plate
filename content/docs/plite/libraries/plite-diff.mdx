@@ -1,10 +1,9 @@
 ---
 title: "Diff"
-description: "Compare two immutable Plite documents without mutating editor state."
+description: "Compare immutable Plite documents and apply checked diffs directly to an editor."
 ---
 
-`plitejs/diff` compares two immutable, schema-valid Plite documents without
-mutating editor state.
+`plitejs/diff` compares immutable, schema-valid Plite documents without mutating editor state and applies checked diffs directly to a live solo editor.
 
 ## Install
 
@@ -35,11 +34,38 @@ Each returned `Comparison` contains:
 - `diagnostics`: warnings or notices such as `ambiguous`, `coarse-replacement`, `unsupported-structure`, or `work-limit`.
 - `before` and `after`: `ComparisonSnapshot` values holding the validated document, schema identity, and non-content envelope fingerprint.
 
-Pass `signal` to cancel long comparisons with an `AbortSignal`. When comparing
-clean views of documents that hold pending authored review marks, project each
-side first with `projectAuthoredDocument` from
-[Authored Changes](/docs/plite/libraries/plite-authored).
+Pass `identity: "authoritative"` when both snapshots come from the same document and carry element IDs, so matching preserves each element's owner ID instead of reconciling by text alone. Pass `signal` to cancel long comparisons with an `AbortSignal`. When comparing clean views of documents that hold pending authored review marks, project each side first with `projectAuthoredDocument` from [Authored Changes](/docs/plite/libraries/plite-authored).
 
-To turn a `Comparison` into a native pending suggestion on a live editor,
-call `editor.api.authored.proposeComparison({ comparison })` from
-[Authored Changes](/docs/plite/libraries/plite-authored#import-a-comparison).
+## Apply a comparison directly
+
+To apply all or selected comparison groups directly to a live solo editor without suggestion marks, compile an opaque `PreparedDiff` with `prepareDiff` and commit it with `applyDiff`:
+
+```ts
+import { applyDiff, compare, prepareDiff } from "plitejs/diff";
+
+const comparison = await compare({
+  before: editor.read.value(),
+  after: savedRevision,
+  identity: "authoritative",
+  schema: editor.read.schema,
+});
+
+const prepared = prepareDiff({
+  comparison,
+  groupIds: selectedGroupIds,
+  schema: editor.read.schema,
+});
+
+if (prepared.kind === "ready") {
+  const outcome = await applyDiff({
+    editor,
+    diff: prepared.diff,
+  });
+}
+```
+
+- `prepareDiff` validates comparison integrity, schema identity, full element IDs, and `requiredChangeIds` closure, returning `{ kind: "ready", diff }` or `{ kind: "blocked", reason }`.
+- `applyDiff` checks write policy, solo room state, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor's ID mint, preserves live `meta` and `records`, and commits in one undoable update when history is installed. It returns `{ kind: "applied" | "unchanged" }`, `{ kind: "stale", reason }`, or `{ kind: "blocked", reason }`.
+- `applyDiff` refuses editors attached to a live sync room (`{ kind: "blocked", reason: "room-unavailable" }`), read-only views, and proposing/suggesting views (`{ kind: "blocked", reason: "write-policy" }`).
+
+To turn a `Comparison` into a native pending suggestion on a live editor instead, call `editor.api.authored.proposeComparison({ comparison })` from [Authored Changes](/docs/plite/libraries/plite-authored#import-a-comparison).

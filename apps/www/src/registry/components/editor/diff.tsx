@@ -962,31 +962,52 @@ const destroyEditor = (editor: Editor | null | undefined) => {
 
 const emptyPlugins: readonly PluginReference[] = [];
 
+type DocumentDiffProps = (
+  | Readonly<{
+      after?: undefined;
+      before?: undefined;
+      comparison: Comparison;
+      identity?: undefined;
+    }>
+  | Readonly<{
+      after: InitialValue;
+      before: InitialValue;
+      comparison?: undefined;
+      identity?: 'authoritative' | 'reconcile';
+    }>
+) &
+  Readonly<{
+    className?: string;
+    onSelectionChange?: (
+      changeIds: readonly string[],
+      comparison: Comparison
+    ) => void;
+    /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */
+    plugins?: readonly PluginReference[];
+    schema?: CreateEditorOptions['schema'];
+    showInspector?: boolean;
+    userId?: string;
+  }>;
+
 /**
- * Compares two documents and shows the result inline as read-only suggestion
- * marks, falling back to the structured `<Diff>` when the comparison cannot be
- * shown inline. `PersistedDocument` inputs are unwrapped and validated
- * structurally against the preview schema so snapshots saved without
- * `AuthoredPlugin` compare cleanly.
+ * Compares two documents (or renders a pre-computed `Comparison`) inline as
+ * read-only suggestion marks, falling back to the structured `<Diff>` when the
+ * comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped
+ * and validated structurally against the preview schema so snapshots saved
+ * without `AuthoredPlugin` compare cleanly.
  */
 export function DocumentDiff({
   after,
   before,
   className,
+  comparison: providedComparison,
+  identity,
+  onSelectionChange,
   plugins = emptyPlugins,
   schema,
   showInspector = false,
   userId = 'diff',
-}: {
-  after: InitialValue;
-  before: InitialValue;
-  className?: string;
-  /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */
-  plugins?: readonly PluginReference[];
-  schema?: CreateEditorOptions['schema'];
-  showInspector?: boolean;
-  userId?: string;
-}) {
+}: DocumentDiffProps) {
   const [stablePlugins, setStablePlugins] = React.useState(plugins);
 
   if (
@@ -1015,8 +1036,10 @@ export function DocumentDiff({
   const handedOffRef = React.useRef<Editor | null>(null);
   const committedEditorRef = React.useRef<Editor | null>(null);
   const completedInputsRef = React.useRef<Readonly<{
-    after: InitialValue;
-    before: InitialValue;
+    after: InitialValue | undefined;
+    before: InitialValue | undefined;
+    comparison: Comparison | undefined;
+    identity: 'authoritative' | 'reconcile' | undefined;
     resolvedPlugins: readonly PluginReference[];
     schema: CreateEditorOptions['schema'];
     userId: string;
@@ -1029,6 +1052,8 @@ export function DocumentDiff({
       prev &&
       prev.after === after &&
       prev.before === before &&
+      prev.comparison === providedComparison &&
+      prev.identity === identity &&
       prev.resolvedPlugins === resolvedPlugins &&
       prev.schema === schema &&
       prev.userId === userId
@@ -1052,19 +1077,31 @@ export function DocumentDiff({
 
     const run = async () => {
       try {
+        if (
+          !providedComparison &&
+          (before === undefined || after === undefined)
+        ) {
+          return;
+        }
+
         previewEditor = createEditor({
-          initialValue: unwrapDocumentValue(before),
+          initialValue: providedComparison
+            ? providedComparison.before.document
+            : unwrapDocumentValue(before),
           plugins: resolvedPlugins,
           ...(schema ? { schema } : {}),
           userId,
         });
 
-        const comparison = await compare({
-          after: unwrapDocumentValue(after),
-          before: previewEditor.read.value(),
-          schema: previewEditor.read.schema,
-          signal: controller.signal,
-        });
+        const comparison =
+          providedComparison ??
+          (await compare({
+            after: unwrapDocumentValue(after),
+            before: previewEditor.read.value(),
+            ...(identity ? { identity } : {}),
+            schema: previewEditor.read.schema,
+            signal: controller.signal,
+          }));
 
         if (controller.signal.aborted) {
           destroyEditor(previewEditor);
@@ -1093,6 +1130,8 @@ export function DocumentDiff({
         completedInputsRef.current = {
           after,
           before,
+          comparison: providedComparison,
+          identity,
           resolvedPlugins,
           schema,
           userId,
@@ -1127,7 +1166,15 @@ export function DocumentDiff({
         destroyEditor(previewEditor);
       }
     };
-  }, [after, before, resolvedPlugins, schema, userId]);
+  }, [
+    after,
+    before,
+    identity,
+    providedComparison,
+    resolvedPlugins,
+    schema,
+    userId,
+  ]);
 
   const committedEditor = result?.editor ?? null;
 
@@ -1234,6 +1281,11 @@ export function DocumentDiff({
   const changeCount = comparison?.changes.length ?? 0;
   const visibleChangeCount =
     committedEditor && hunks ? hunks.count : changeCount;
+  const handleSelectionChange =
+    onSelectionChange && comparison
+      ? (changeIds: readonly string[]) =>
+          onSelectionChange(changeIds, comparison)
+      : undefined;
 
   return (
     <div
@@ -1300,7 +1352,10 @@ export function DocumentDiff({
           </EditorRoot>
         </div>
       ) : comparison ? (
-        <Diff comparison={comparison} />
+        <Diff
+          comparison={comparison}
+          onSelectionChange={handleSelectionChange}
+        />
       ) : (
         <p className="min-h-28 rounded-md border p-3 text-sm text-muted-foreground">
           Comparing documents…
@@ -1314,7 +1369,10 @@ export function DocumentDiff({
             {changeCount === 1 ? 'group' : 'groups'})
           </summary>
           <div className="border-t p-3">
-            <Diff comparison={comparison} />
+            <Diff
+              comparison={comparison}
+              onSelectionChange={handleSelectionChange}
+            />
           </div>
         </details>
       )}

@@ -195,6 +195,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-diff-direct-restore",
+      "href": "/registry/changelog/2026-11-30-diff-direct-restore.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Support selective direct revision restore in DocumentDiff and Version History",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["diff", "version-history-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-diff-document-diff-and-cleanup",
       "href": "/registry/changelog/2026-11-30-diff-document-diff-and-cleanup.json",
       "status": "draft",
