@@ -24,6 +24,7 @@ import {
   type Editor,
   EditorContent,
   EditorRoot,
+  useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -1514,6 +1515,183 @@ const destroyEditor = (editor: Editor | null | undefined) => {
 
 const emptyPlugins: readonly PluginReference[] = [];
 
+function SplitDiffView({
+  afterLabel,
+  beforeLabel,
+  comparison,
+  editor,
+  onContainerRef,
+}: {
+  afterLabel: string;
+  beforeLabel: string;
+  comparison: Comparison;
+  editor: Editor;
+  onContainerRef: React.RefCallback<HTMLDivElement>;
+}) {
+  // The accepted preview is the original document and the proposed preview
+  // the modified one, each with its own marks, types, URLs and structure.
+  const splitViews = React.useMemo(() => {
+    // `plugins` is an erased list, but every preview editor installs
+    // `AuthoredPlugin` (`resolvedPlugins` adds it), and only an applied or
+    // unchanged import reaches here.
+    const reviewed = editor as Editor<Value, readonly [typeof AuthoredPlugin]>;
+
+    return {
+      after: createEditorView(reviewed, {
+        authored: { preview: 'proposed' },
+        readOnly: true,
+      }),
+      before: createEditorView(reviewed, {
+        authored: { preview: 'accepted' },
+        readOnly: true,
+      }),
+    };
+  }, [editor]);
+  const beforeChildren = useEditorSelector(
+    splitViews.before,
+    (view) => view.read.children(),
+    { dependsOn: ['document', 'authored'] }
+  );
+  const afterChildren = useEditorSelector(
+    splitViews.after,
+    (view) => view.read.children(),
+    { dependsOn: ['document', 'authored'] }
+  );
+  const splitLayout = React.useMemo(
+    () =>
+      pairSplitBlocks(
+        splitPaintOf(beforeChildren, comparison, 'before').topLevel,
+        splitPaintOf(afterChildren, comparison, 'after').topLevel,
+        comparison
+      ),
+    [afterChildren, beforeChildren, comparison]
+  );
+  const [spacerRects, setSpacerRects] = React.useState<
+    Readonly<Record<string, SpacerRect>>
+  >({});
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const setContainer = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      containerRef.current = node;
+      onContainerRef(node);
+    },
+    [onContainerRef]
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    const container = containerRef.current;
+    const contents = diffPanes.flatMap(
+      (pane) =>
+        container?.querySelector<HTMLElement>(
+          `[data-diff-pane="${pane}"] [data-slot="document-diff-pane-content"]`
+        ) ?? []
+    );
+
+    if (contents.length !== diffPanes.length) return undefined;
+
+    const align = () => {
+      const next = alignSplitBlocks(contents, splitLayout);
+
+      setSpacerRects((current) =>
+        Object.keys(next).length === Object.keys(current).length &&
+        Object.entries(next).every(
+          ([key, rect]) =>
+            current[key]?.top === rect.top &&
+            current[key]?.height === rect.height
+        )
+          ? current
+          : next
+      );
+    };
+
+    align();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => resetSplitBlocks(contents);
+    }
+
+    // Realigning in the next frame keeps the height change it causes out of
+    // the current observation, which would otherwise report a resize loop.
+    // Blocks are observed too, since one can grow while its root keeps size.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(align);
+    });
+
+    for (const content of contents) {
+      for (const element of [
+        ...content.querySelectorAll('[data-editor-root]'),
+        ...topLevelBlocksOf(content),
+      ]) {
+        observer.observe(element);
+      }
+    }
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      resetSplitBlocks(contents);
+    };
+  }, [splitLayout]);
+
+  return (
+    <div
+      ref={setContainer}
+      className={cn('grid grid-cols-2 gap-3', activeHunkClassName)}
+      data-slot="document-diff-split"
+      data-split-diff={comparison.id}
+    >
+      {diffPanes.map((pane) => {
+        const label = pane === 'before' ? beforeLabel : afterLabel;
+
+        return (
+          <section
+            key={pane}
+            aria-label={label}
+            className="flex min-w-0 flex-col gap-1.5"
+            data-diff-pane={pane}
+          >
+            <div className={cn('text-xs font-medium', textSides[pane].title)}>
+              {label}
+            </div>
+            <div
+              className="relative flex-1"
+              data-slot="document-diff-pane-content"
+            >
+              <EditorRoot editor={splitViews[pane]} readOnly>
+                <EditorContent
+                  aria-label={`${label} document`}
+                  className={cn(
+                    'h-full min-h-28 overflow-x-auto rounded-md border p-3 text-sm outline-none',
+                    splitDiffClassName
+                  )}
+                />
+              </EditorRoot>
+              {splitLayout.spacers.flatMap((spacer) =>
+                spacer.pane === pane ? (
+                  <div
+                    key={spacer.key}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-3 rounded-xs bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)] select-none"
+                    data-diff-spacer="true"
+                    style={{
+                      height: spacerRects[spacer.key]?.height ?? 0,
+                      top: spacerRects[spacer.key]?.top ?? 0,
+                    }}
+                  />
+                ) : (
+                  []
+                )
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 type DocumentDiffProps = (
   | Readonly<{
       after?: undefined;
@@ -1840,54 +2018,10 @@ export function DocumentDiff({
 
   const comparison = result?.comparison ?? null;
   const isSplit = diffView === 'split';
-  // The accepted preview is the original document and the proposed preview
-  // the modified one, each with its own marks, types, URLs and structure.
-  const splitViews = React.useMemo(() => {
-    if (!committedEditor || !isSplit) return null;
-
-    // `plugins` is an erased list, but every preview editor installs
-    // `AuthoredPlugin` (`resolvedPlugins` adds it), and only an applied or
-    // unchanged import reaches here.
-    const reviewed = committedEditor as Editor<
-      Value,
-      readonly [typeof AuthoredPlugin]
-    >;
-
-    return {
-      after: createEditorView(reviewed, {
-        authored: { preview: 'proposed' },
-        readOnly: true,
-      }),
-      before: createEditorView(reviewed, {
-        authored: { preview: 'accepted' },
-        readOnly: true,
-      }),
-    };
-  }, [committedEditor, isSplit]);
-  const splitLayout = React.useMemo(
-    () =>
-      splitViews && comparison
-        ? pairSplitBlocks(
-            splitPaintOf(
-              splitViews.before.read.children(),
-              comparison,
-              'before'
-            ).topLevel,
-            splitPaintOf(splitViews.after.read.children(), comparison, 'after')
-              .topLevel,
-            comparison
-          )
-        : null,
-    [comparison, splitViews]
-  );
-  const [spacerRects, setSpacerRects] = React.useState<
-    Readonly<Record<string, SpacerRect>>
-  >({});
 
   // Each hunk holds one element list per pane, so a split hunk highlights and
   // scrolls on both sides at once.
   const hunksRef = React.useRef<HTMLElement[][][]>([]);
-  const splitContainerRef = React.useRef<HTMLDivElement | null>(null);
   const [hunks, setHunks] = React.useState<Readonly<{
     active: number;
     count: number;
@@ -1903,7 +2037,6 @@ export function DocumentDiff({
         ? container
         : null;
 
-      splitContainerRef.current = split;
       hunksRef.current =
         container && importedIds && comparison
           ? split
@@ -1932,63 +2065,6 @@ export function DocumentDiff({
     },
     [comparison, importedIds]
   );
-
-  useIsomorphicLayoutEffect(() => {
-    const container = splitContainerRef.current;
-    const contents = diffPanes.flatMap(
-      (pane) =>
-        container?.querySelector<HTMLElement>(
-          `[data-diff-pane="${pane}"] [data-slot="document-diff-pane-content"]`
-        ) ?? []
-    );
-
-    if (!splitLayout || contents.length !== diffPanes.length) return undefined;
-
-    const align = () => {
-      const next = alignSplitBlocks(contents, splitLayout);
-
-      setSpacerRects((current) =>
-        Object.keys(next).length === Object.keys(current).length &&
-        Object.entries(next).every(
-          ([key, rect]) =>
-            current[key]?.top === rect.top &&
-            current[key]?.height === rect.height
-        )
-          ? current
-          : next
-      );
-    };
-
-    align();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return () => resetSplitBlocks(contents);
-    }
-
-    // Realigning in the next frame keeps the height change it causes out of
-    // the current observation, which would otherwise report a resize loop.
-    // Blocks are observed too, since one can grow while its root keeps size.
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(align);
-    });
-
-    for (const content of contents) {
-      for (const element of [
-        ...content.querySelectorAll('[data-editor-root]'),
-        ...topLevelBlocksOf(content),
-      ]) {
-        observer.observe(element);
-      }
-    }
-
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      resetSplitBlocks(contents);
-    };
-  }, [splitLayout]);
 
   React.useEffect(() => {
     hunksRef.current.forEach((hunk, index) => {
@@ -2089,63 +2165,14 @@ export function DocumentDiff({
         <p className="min-h-28 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-foreground">
           {result.error}
         </p>
-      ) : comparison && splitViews ? (
-        <div
-          key="split"
-          ref={hunkContainerRef}
-          className={cn('grid grid-cols-2 gap-3', activeHunkClassName)}
-          data-slot="document-diff-split"
-          data-split-diff={comparison.id}
-        >
-          {diffPanes.map((pane) => {
-            const label = pane === 'before' ? beforeLabel : afterLabel;
-
-            return (
-              <section
-                key={pane}
-                aria-label={label}
-                className="flex min-w-0 flex-col gap-1.5"
-                data-diff-pane={pane}
-              >
-                <div
-                  className={cn('text-xs font-medium', textSides[pane].title)}
-                >
-                  {label}
-                </div>
-                <div
-                  className="relative flex-1"
-                  data-slot="document-diff-pane-content"
-                >
-                  <EditorRoot editor={splitViews[pane]} readOnly>
-                    <EditorContent
-                      aria-label={`${label} document`}
-                      className={cn(
-                        'h-full min-h-28 overflow-x-auto rounded-md border p-3 text-sm outline-none',
-                        splitDiffClassName
-                      )}
-                    />
-                  </EditorRoot>
-                  {splitLayout?.spacers.flatMap((spacer) =>
-                    spacer.pane === pane ? (
-                      <div
-                        key={spacer.key}
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-3 rounded-xs bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)] select-none"
-                        data-diff-spacer="true"
-                        style={{
-                          height: spacerRects[spacer.key]?.height ?? 0,
-                          top: spacerRects[spacer.key]?.top ?? 0,
-                        }}
-                      />
-                    ) : (
-                      []
-                    )
-                  )}
-                </div>
-              </section>
-            );
-          })}
-        </div>
+      ) : comparison && committedEditor && isSplit ? (
+        <SplitDiffView
+          afterLabel={afterLabel}
+          beforeLabel={beforeLabel}
+          comparison={comparison}
+          editor={committedEditor}
+          onContainerRef={hunkContainerRef}
+        />
       ) : comparison && committedEditor ? (
         <div
           key="unified"

@@ -552,28 +552,14 @@
         "source": "apps/www/src/registry/components/editor/diff.tsx",
         "dataAttributes": [
           {
-            "name": "data-diff-pane"
-          },
-          {
-            "name": "data-diff-spacer",
-            "values": [
-              "true"
-            ]
-          },
-          {
             "name": "data-inline-diff"
           },
           {
             "name": "data-slot",
             "values": [
               "document-diff",
-              "document-diff-pane-content",
-              "document-diff-split",
               "document-diff-view-toggle"
             ]
-          },
-          {
-            "name": "data-split-diff"
           },
           {
             "name": "data-state"
