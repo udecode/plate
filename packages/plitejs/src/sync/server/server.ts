@@ -2343,21 +2343,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const bringUp = async (room: LoadedRoom, slot: Slot) => {
+    if (!room.serving) return;
+
     const now = Date.now();
-
-    if (!room.serving) {
-      for (const peer of [...slot.peers]) {
-        if (!live(peer, now)) continue;
-        peer.deliver({ reason: 'schema', type: 'refused' });
-        peer.teardown(
-          SYNC_CLOSE.error,
-          'The room schema is not served by this host.'
-        );
-      }
-
-      return;
-    }
-
     let prevMissed: SyncServerMessage | null | undefined;
 
     for (const peer of [...slot.peers]) {
