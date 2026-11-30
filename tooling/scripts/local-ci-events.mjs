@@ -706,6 +706,18 @@ export const activeRedEvents = (state, events, isAncestor) => {
   return active;
 };
 
+const stepVerifiedByPass = (red, shas, state, isAncestor) => {
+  if (shas.length === 0) return false;
+  const passedTips = [
+    state?.passed?.[red.step],
+    red.green,
+    state?.green,
+  ].filter(Boolean);
+  return passedTips.some((passedTip) =>
+    shas.every((sha) => isAncestor(sha, passedTip))
+  );
+};
+
 export const evaluateSettleCheck = ({
   commitFiles,
   commits = [],
@@ -771,7 +783,10 @@ export const evaluateSettleCheck = ({
       ),
     ];
     if (files.length > 0) {
-      const foundational = reds.find(
+      const unverifiedReds = reds.filter(
+        (red) => !stepVerifiedByPass(red, shas, state, isAncestor)
+      );
+      const foundational = unverifiedReds.find(
         (red) =>
           FOUNDATIONAL_BLOCKERS[red.step] &&
           files.some(FOUNDATIONAL_BLOCKERS[red.step])
@@ -784,7 +799,7 @@ export const evaluateSettleCheck = ({
         continue;
       }
       const touchedAreas = new Set(files.map(fileArea));
-      const areaRed = reds.find((red) =>
+      const areaRed = unverifiedReds.find((red) =>
         [...redAreasOf(red)].some((area) => touchedAreas.has(area))
       );
       if (areaRed) {
