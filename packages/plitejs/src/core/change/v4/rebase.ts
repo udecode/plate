@@ -5,6 +5,7 @@ import {
   getRecordSetVersion,
   getValueRecords,
   readRecord,
+  type RecordStore,
   showValueRecords,
   withValueRecords,
 } from '../../record-store';
@@ -21,8 +22,14 @@ import {
 } from '../tokens';
 import {
   applyV4Steps,
+  applyV4StepToState,
+  cloneMutableV4State,
+  createMutableV4State,
   elementStreamLength,
+  finalizeMutableV4State,
   isTextBearingElement,
+  type LocatedElement,
+  type MutableV4State,
   toV4TextStream,
 } from './apply';
 import { canonicalizeRebasedGrids } from './grid';
@@ -48,7 +55,6 @@ import {
 } from './types';
 
 type ElementInfo = Readonly<{
-  ancestors: ReadonlySet<string>;
   index: number;
   inlineOffset: number | null;
   node: JsonElementNode;
@@ -58,9 +64,10 @@ type ElementInfo = Readonly<{
 }>;
 
 type DocSnapshotIndex = Readonly<{
-  elements: ReadonlyMap<string, ElementInfo>;
-  roots: ReadonlyMap<string, readonly JsonNode[]>;
-  value: JsonEditorValue;
+  elements: Readonly<{ get: (id: string) => ElementInfo | undefined }>;
+  isInSubtree: (candidateId: string, ancestorId: string) => boolean;
+  records: RecordStore;
+  roots: Readonly<{ get: (root: string) => readonly JsonNode[] | undefined }>;
 }>;
 
 type ContainerKey = string;
@@ -92,67 +99,62 @@ const placesEqual = (left: V4Place, right: V4Place): boolean => {
   return false;
 };
 
-const indexDoc = (value: JsonEditorValue): DocSnapshotIndex => {
-  const elements = new Map<string, ElementInfo>();
-  const roots = new Map<string, readonly JsonNode[]>();
+const inlineOffsetOf = (loc: LocatedElement): number | null => {
+  if (loc.parent === null || !isTextBearingElement(loc.parent)) return null;
 
-  const walk = (
-    root: string,
-    parentId: string | null,
-    parentTextBearing: boolean,
-    nodes: readonly JsonNode[],
-    ancestors: readonly string[]
-  ) => {
-    let textOffset = 0;
+  let textOffset = 0;
+  const siblings = loc.parent.children;
 
-    for (let index = 0; index < nodes.length; index += 1) {
-      const node = getDefined(nodes[index]);
+  for (let i = 0; i < loc.index; i += 1) {
+    const sibling = getDefined(siblings[i]);
 
-      if (!isElementNode(node)) {
-        textOffset += node.text.length;
-        continue;
-      }
-
-      countCoreWork('v4RebaseIndexedNodes');
-      const inlineOffset = parentTextBearing ? textOffset : null;
-
-      if (parentTextBearing) textOffset += 1;
-
-      const id =
-        typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
-      const nextAncestors = id ? [...ancestors, id] : ancestors;
-
-      if (id) {
-        elements.set(id, {
-          ancestors: new Set(ancestors),
-          index,
-          inlineOffset,
-          node,
-          parentId,
-          parentTextBearing,
-          root,
-        });
-      }
-
-      walk(root, id, isTextBearingElement(node), node.children, nextAncestors);
-    }
-  };
-
-  roots.set('main', value.children);
-  walk('main', null, false, value.children, []);
-
-  if (value.roots) {
-    for (const root of visitRootNames(value.roots)) {
-      const nodes = readNamedRootChildren(value.roots, root);
-
-      if (!nodes) continue;
-      roots.set(root, nodes);
-      walk(root, null, false, nodes, []);
-    }
+    textOffset += isElementNode(sibling) ? 1 : sibling.text.length;
   }
 
-  return { elements, roots, value };
+  return textOffset;
 };
+
+const docViewFromMutableState = (state: MutableV4State): DocSnapshotIndex => ({
+  elements: {
+    get(id) {
+      const loc = state.idMap.get(id);
+
+      if (!loc) return undefined;
+
+      const parentTextBearing =
+        loc.parent !== null && isTextBearingElement(loc.parent);
+
+      return {
+        index: loc.index,
+        inlineOffset: parentTextBearing ? inlineOffsetOf(loc) : null,
+        node: loc.node,
+        parentId: loc.parentId,
+        parentTextBearing,
+        root: loc.root,
+      };
+    },
+  },
+  isInSubtree(candidateId, ancestorId) {
+    if (candidateId === ancestorId) return true;
+
+    let cursor = state.idMap.get(candidateId)?.parentId ?? null;
+
+    while (cursor !== null) {
+      if (cursor === ancestorId) return true;
+      cursor = state.idMap.get(cursor)?.parentId ?? null;
+    }
+
+    return false;
+  },
+  records: state.records,
+  roots: {
+    get(root) {
+      return root === 'main'
+        ? state.children
+        : readNamedRootChildren(state.roots, root);
+    },
+  },
+});
 
 const containerChildIds = (
   doc: DocSnapshotIndex,
@@ -176,11 +178,7 @@ const isInSubtree = (
   doc: DocSnapshotIndex,
   candidateId: string,
   ancestorId: string
-): boolean => {
-  if (candidateId === ancestorId) return true;
-
-  return doc.elements.get(candidateId)?.ancestors.has(ancestorId) ?? false;
-};
+): boolean => doc.isInSubtree(candidateId, ancestorId);
 
 const referencedElementIds = (step: V4Step): string[] => {
   switch (step.op) {
@@ -920,9 +918,10 @@ const transformJoinWithOther = (
   }
 
   const textBearing = isTextBearingElement(targetInfo.node);
-  const leftLen = textBearing
-    ? elementStreamLength(targetInfo.node)
-    : targetInfo.node.children.length;
+  const getLeftLen = () =>
+    textBearing
+      ? elementStreamLength(targetInfo.node)
+      : targetInfo.node.children.length;
   const joinContainer = containerKeyOfElementInfo(sourceInfo);
   const sourceIndex = sourceInfo.index;
 
@@ -1020,6 +1019,8 @@ const transformJoinWithOther = (
     other.op === 'wrap_inline'
   ) {
     if (other.target === join.source) {
+      const leftLen = getLeftLen();
+
       if (other.op === 'format_text' && other.length === 0) {
         const sourceLen = elementStreamLength(sourceInfo.node);
 
@@ -1049,6 +1050,8 @@ const transformJoinWithOther = (
 
   if (other.op === 'insert_node') {
     if ('id' in other.to && other.to.id === join.source) {
+      const leftLen = getLeftLen();
+
       if ('offset' in other.to) {
         return wrapResult(
           [join],
@@ -1096,6 +1099,8 @@ const transformJoinWithOther = (
       return { ok: false, reason: 'not-adjacent' };
     }
     if ('id' in other.to && other.to.id === join.source) {
+      const leftLen = getLeftLen();
+
       if ('offset' in other.to) {
         return wrapResult(
           [join],
@@ -1269,10 +1274,7 @@ export const transformV4StepPair = (
       return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
     }
 
-    const current = readRecord(
-      getRecordSetVersion(getValueRecords(doc.value), a.set),
-      a.id
-    );
+    const current = readRecord(getRecordSetVersion(doc.records, a.set), a.id);
     const currentWriteId =
       isRecord(current) && typeof current.writeId === 'string'
         ? current.writeId
@@ -2079,8 +2081,8 @@ export type V4RebaseResult =
       reason: V4EscalationReason;
     }>;
 
-const transformStepArrays = (
-  base: JsonEditorValue,
+const transformStateStepArrays = (
+  state: MutableV4State,
   aSteps: readonly V4Step[],
   bSteps: readonly V4Step[],
   options?: V4RebaseOptions
@@ -2092,108 +2094,70 @@ const transformStepArrays = (
       ok: true;
     }>
   | Readonly<{ ok: false; reason: V4EscalationReason }> => {
+  if (bSteps.length === 0) {
+    return { aPrime: aSteps, bPrime: [], hadSatisfied: false, ok: true };
+  }
+  if (aSteps.length === 0) {
+    return { aPrime: [], bPrime: bSteps, hadSatisfied: false, ok: true };
+  }
+
   let curA: readonly V4Step[] = aSteps;
   const bPrime: V4Step[] = [];
   let hadSatisfied = false;
-  let rowBase = base;
 
-  for (const bStep of bSteps) {
+  for (let bi = 0; bi < bSteps.length; bi += 1) {
+    const bStep = getDefined(bSteps[bi]);
+    const isLastB = bi === bSteps.length - 1;
+    const colState = isLastB ? state : cloneMutableV4State(state);
+    const colDoc = docViewFromMutableState(colState);
     let curB: readonly V4Step[] = [bStep];
     const nextA: V4Step[] = [];
-    let colDoc = rowBase;
 
-    for (const aStep of curA) {
-      let aPieces: readonly V4Step[] = [aStep];
-      const nextB: V4Step[] = [];
-      let bDoc = colDoc;
+    for (let ai = 0; ai < curA.length; ai += 1) {
+      const aStep = getDefined(curA[ai]);
 
-      for (const bPiece of curB) {
-        let curBPieces: readonly V4Step[] = [bPiece];
-        const nextAPieces: V4Step[] = [];
-        let aDoc = bDoc;
-
-        for (const aPiece of aPieces) {
-          const nextBPieces: V4Step[] = [];
-          let cellDoc = aDoc;
-          let curAPiece: readonly V4Step[] = [aPiece];
-
-          for (const bp of curBPieces) {
-            const subNextA: V4Step[] = [];
-            let subDoc = cellDoc;
-            let curBp: readonly V4Step[] = [bp];
-
-            for (const ap of curAPiece) {
-              const subNextB: V4Step[] = [];
-              let leafDoc = subDoc;
-              let leafA: readonly V4Step[] = [ap];
-
-              for (const bAtom of curBp) {
-                const pairRes = transformV4StepPair(
-                  indexDoc(leafDoc),
-                  getDefined(leafA[0]),
-                  bAtom,
-                  options
-                );
-
-                if (!pairRes.ok) return pairRes;
-                if (pairRes.bOutcome === 'satisfied') hadSatisfied = true;
-
-                // If leafA had length 1 (normal case), recurse cleanly when aPrime splits
-                if (leafA.length === 1) {
-                  leafDoc = applyV4Steps(leafDoc, [bAtom]);
-                  leafA = pairRes.aPrime;
-                  subNextB.push(...pairRes.bPrime);
-                } else {
-                  const nested = transformStepArrays(
-                    leafDoc,
-                    leafA,
-                    [bAtom],
-                    options
-                  );
-
-                  if (!nested.ok) return nested;
-                  if (nested.hadSatisfied) hadSatisfied = true;
-                  leafDoc = applyV4Steps(leafDoc, [bAtom]);
-                  leafA = nested.aPrime;
-                  subNextB.push(...nested.bPrime);
-                }
-
-                if (leafA.length === 0) {
-                  // Remaining b atoms in curBp pass untouched past empty leafA
-                  const idx = curBp.indexOf(bAtom);
-
-                  for (let rest = idx + 1; rest < curBp.length; rest += 1) {
-                    subNextB.push(getDefined(curBp[rest]));
-                  }
-                  break;
-                }
-              }
-              subDoc = applyV4Steps(subDoc, [ap]);
-              subNextA.push(...leafA);
-              curBp = subNextB;
-            }
-
-            cellDoc = applyV4Steps(cellDoc, [bp]);
-            nextBPieces.push(...curBp);
-            curAPiece = subNextA;
-          }
-
-          aDoc = applyV4Steps(aDoc, [aPiece]);
-          nextAPieces.push(...curAPiece);
-          curBPieces = nextBPieces;
-        }
-
-        bDoc = applyV4Steps(bDoc, [bPiece]);
-        nextB.push(...curBPieces);
-        aPieces = nextAPieces;
+      if (curB.length === 0) {
+        nextA.push(aStep);
+        continue;
       }
 
-      colDoc = applyV4Steps(colDoc, [aStep]);
-      nextA.push(...aPieces);
-      curB = nextB;
+      const isLastA = ai === curA.length - 1;
+
+      if (curB.length === 1) {
+        const pairRes = transformV4StepPair(
+          colDoc,
+          aStep,
+          getDefined(curB[0]),
+          options
+        );
+
+        if (!pairRes.ok) return pairRes;
+        if (pairRes.bOutcome === 'satisfied') hadSatisfied = true;
+        nextA.push(...pairRes.aPrime);
+        curB = pairRes.bPrime;
+      } else {
+        const subState = isLastA ? colState : cloneMutableV4State(colState);
+        const nested = transformStateStepArrays(
+          subState,
+          [aStep],
+          curB,
+          options
+        );
+
+        if (!nested.ok) return nested;
+        if (nested.hadSatisfied) hadSatisfied = true;
+        nextA.push(...nested.aPrime);
+        curB = nested.bPrime;
+      }
+
+      if (!isLastA && curB.length > 0) {
+        applyV4StepToState(colState, aStep);
+      }
     }
 
-    rowBase = applyV4Steps(rowBase, [bStep]);
+    if (!isLastB) {
+      applyV4StepToState(state, bStep);
+    }
     curA = nextA;
     bPrime.push(...curB);
   }
@@ -2921,10 +2885,17 @@ export const rebaseV4Changes = (
   let curA: readonly V4Step[] = workA;
   const bPrime: V4Step[] = [];
   const bOutcomes: V4StepOutcome[] = [];
-  let rowBase = workBase;
+  const rowState = createMutableV4State(workBase);
+  const needsAfterB = Boolean(options?.gridSpec);
 
-  for (const bStep of workB) {
-    const res = transformStepArrays(rowBase, curA, [bStep], options);
+  countCoreWork('v4RebaseIndexedNodes', rowState.idMap.size);
+
+  for (let bi = 0; bi < workB.length; bi += 1) {
+    const bStep = getDefined(workB[bi]);
+    const isLastB = bi === workB.length - 1;
+    const colState =
+      !isLastB || needsAfterB ? cloneMutableV4State(rowState) : rowState;
+    const res = transformStateStepArrays(colState, curA, [bStep], options);
 
     if (!res.ok) return res;
     bPrime.push(...res.bPrime);
@@ -2936,7 +2907,9 @@ export const rebaseV4Changes = (
           : 'applied'
     );
     curA = res.aPrime;
-    rowBase = applyV4Steps(rowBase, [bStep]);
+    if (!isLastB || needsAfterB) {
+      applyV4StepToState(rowState, bStep);
+    }
   }
 
   let finalA: readonly V4Step[] = curA;
@@ -2950,7 +2923,7 @@ export const rebaseV4Changes = (
       aPrime: curA,
       aSteps: workA,
       afterA,
-      afterB: rowBase,
+      afterB: finalizeMutableV4State(rowState, workBase),
       base: workBase,
       bPrime,
       bSteps: workB,

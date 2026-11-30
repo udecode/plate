@@ -18,9 +18,12 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { getMutationVersion } from '../../core/owner-store';
 import {
   getPlacementGeneration,
   liftShownTarget,
+  placedSince,
 } from '../../core/view-carets';
 import { getSelection } from '../../dom';
 import {
@@ -2788,9 +2791,23 @@ export const useRootInteractionController = ({
             if (expandedSelectionImport === 'none') {
               selectionBridge?.importDOMSelection();
             }
+            const importInteractionEpoch = interactionEpochRef.current;
+            const importReceipt = getPlacementGeneration(editor);
+            const importMutationVersion = getMutationVersion(
+              getEditorRuntimeOwner(editor)
+            );
+
             scheduleHeldFrame(
               'root-interaction-selection-import',
               () => {
+                if (
+                  interactionEpochRef.current !== importInteractionEpoch ||
+                  placedSince(editor, importReceipt) ||
+                  getMutationVersion(getEditorRuntimeOwner(editor)) !==
+                    importMutationVersion
+                ) {
+                  return;
+                }
                 if (!readPliteViewSelection(editor)) {
                   selectionBridge?.importDOMSelection();
                 }

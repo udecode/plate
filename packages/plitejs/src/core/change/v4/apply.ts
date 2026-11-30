@@ -447,7 +447,7 @@ export const textOffsetAtChildPath = (
   return offset + innerOffset;
 };
 
-type LocatedElement = {
+export type LocatedElement = {
   index: number;
   node: JsonElementNode;
   parent: JsonElementNode | null;
@@ -603,6 +603,73 @@ const collectSubtreeIds = (
   }
 
   return out;
+};
+
+const cloneMutableNodes = (
+  nodes: readonly JsonNode[],
+  idMap: Map<string, LocatedElement>,
+  root: string,
+  parent: JsonElementNode | null,
+  parentId: string | null
+): JsonNode[] => {
+  const out = new Array<JsonNode>(nodes.length);
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const child = nodes[i];
+
+    if (!isElementNode(child)) {
+      out[i] = child;
+      continue;
+    }
+
+    const id = elementIdOf(child);
+    const nextParentId = id ?? parentId;
+    const copy: JsonElementNode = { ...child, children: [] };
+
+    (copy as { children: JsonNode[] }).children = cloneMutableNodes(
+      child.children,
+      idMap,
+      root,
+      copy,
+      nextParentId
+    );
+    if (id !== null) {
+      idMap.set(id, {
+        index: i,
+        node: copy,
+        parent,
+        parentId,
+        root,
+      });
+    }
+    out[i] = copy;
+  }
+
+  return out;
+};
+
+export const cloneMutableV4State = (state: MutableV4State): MutableV4State => {
+  const idMap = new Map<string, LocatedElement>();
+  const children = cloneMutableNodes(state.children, idMap, 'main', null, null);
+  const roots: Record<string, JsonNode[]> = {};
+
+  for (const root of Object.keys(state.roots)) {
+    const nodes = readNamedRootChildren(state.roots, root);
+
+    if (nodes) {
+      roots[root] = cloneMutableNodes(nodes, idMap, root, null, null);
+    }
+  }
+
+  return {
+    children,
+    idMap,
+    ...(Object.hasOwn(state, 'meta') ? { meta: state.meta } : {}),
+    records: state.records,
+    roots,
+    showRecords: state.showRecords,
+    sourceRecords: state.sourceRecords,
+  };
 };
 
 export const createMutableV4State = (
@@ -1051,12 +1118,19 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         isTextBearingElement(targetLoc.node) &&
         isTextBearingElement(sourceLoc.node)
       ) {
-        const prevTargetChildren = targetLoc.node.children;
-        const leftChildren = prevTargetChildren.map(cloneJson);
-        const rightChildren = sourceLoc.node.children.map(cloneJson);
+        const leftChildren = targetLoc.node.children as JsonNode[];
+        const rightChildren = sourceLoc.node.children;
         const leftLast = leftChildren.at(-1);
         const rightFirst = rightChildren[0];
-        let joinedChildren: JsonNode[];
+        let rightStartIndex = leftChildren.length;
+        const appendRight = (from: number) => {
+          rightStartIndex = leftChildren.length;
+          for (let i = from; i < rightChildren.length; i += 1) {
+            leftChildren.push(rightChildren[i]);
+          }
+        };
+
+        removeLocated(state, sourceLoc);
 
         if (
           leftLast &&
@@ -1072,40 +1146,50 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
             leftChildren.length === 1 &&
             (rightChildren.length > 1 || rText.length > 0)
           ) {
-            joinedChildren = rightChildren;
+            (targetLoc.node as { children: JsonNode[] }).children = [
+              ...rightChildren,
+            ];
+            rightStartIndex = 0;
           } else if (rText.length === 0 && rightChildren.length === 1) {
-            joinedChildren = leftChildren;
+            rightStartIndex = leftChildren.length;
           } else if (rText.length === 0 && rightChildren.length > 1) {
-            joinedChildren = [...leftChildren, ...rightChildren.slice(1)];
+            appendRight(1);
           } else if (
             lText.length === 0 &&
             leftChildren.length > 1 &&
             rText.length > 0
           ) {
-            joinedChildren = [...leftChildren.slice(0, -1), ...rightChildren];
+            leftChildren.pop();
+            appendRight(0);
           } else if (jsonEqual(lMarks, rMarks)) {
-            joinedChildren = [
-              ...leftChildren.slice(0, -1),
-              { ...lMarks, text: lText + rText },
-              ...rightChildren.slice(1),
-            ];
+            leftChildren[leftChildren.length - 1] = {
+              ...lMarks,
+              text: lText + rText,
+            };
+            appendRight(1);
           } else {
-            joinedChildren = [...leftChildren, ...rightChildren];
+            appendRight(0);
           }
         } else {
-          joinedChildren = [...leftChildren, ...rightChildren];
+          appendRight(0);
         }
 
-        removeLocated(state, sourceLoc);
-        (targetLoc.node as { children: JsonNode[] }).children = joinedChildren;
-        reindexChildren(
-          state.idMap,
-          targetLoc.root,
-          targetLoc.node,
-          step.target,
-          prevTargetChildren,
-          targetLoc.node.children
-        );
+        const joinedChildren = targetLoc.node.children;
+
+        for (let i = rightStartIndex; i < joinedChildren.length; i += 1) {
+          const child = joinedChildren[i];
+
+          if (child && isElementNode(child)) {
+            indexNode(
+              state.idMap,
+              targetLoc.root,
+              targetLoc.node,
+              step.target,
+              child,
+              i
+            );
+          }
+        }
       } else {
         const oldTargetLen = targetLoc.node.children.length;
         const movedChildren = sourceLoc.node.children;
