@@ -146,7 +146,9 @@ const docViewFromMutableState = (state: MutableV4State): DocSnapshotIndex => ({
 
     return false;
   },
-  records: state.records,
+  get records() {
+    return state.records;
+  },
   roots: {
     get(root) {
       return root === 'main'
@@ -857,11 +859,6 @@ const transformSplitWithOther = (
       return wrapResult([split], [other]);
     }
 
-    // Same element split by both a and b!
-    if (split.newId === other.newId) {
-      return { ok: false, reason: 'move-conflict' };
-    }
-
     const sA = splitIsA ? split : other;
     const sB = splitIsA ? other : split;
     const beforeProps = nodeProps(splitInfo.node);
@@ -1254,6 +1251,74 @@ const transformInlineRemoveWithText = (
   return null;
 };
 
+const isElementCreatingStep = (
+  step: V4Step
+): step is Extract<
+  V4Step,
+  { op: 'insert_node' | 'split_node' | 'wrap_inline' }
+> =>
+  step.op === 'insert_node' ||
+  step.op === 'split_node' ||
+  step.op === 'wrap_inline';
+
+const subtreeContainsElementId = (
+  node: JsonElementNode,
+  id: string
+): boolean => {
+  if (typeof node.id === 'string' && node.id === id) return true;
+  for (const child of node.children) {
+    if (isElementNode(child) && subtreeContainsElementId(child, id)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const subtreeOverlapsElementIds = (
+  node: JsonElementNode,
+  ids: ReadonlySet<string>
+): boolean => {
+  if (typeof node.id === 'string' && ids.has(node.id)) return true;
+  for (const child of node.children) {
+    if (isElementNode(child) && subtreeOverlapsElementIds(child, ids)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const stepsCreateCollidingElementId = (a: V4Step, b: V4Step): boolean => {
+  if (!isElementCreatingStep(a) || !isElementCreatingStep(b)) return false;
+
+  if (a.op === 'split_node') {
+    if (a.newId.length === 0) return false;
+    if (b.op === 'split_node') return a.newId === b.newId;
+
+    return subtreeContainsElementId(b.node, a.newId);
+  }
+  if (b.op === 'split_node') {
+    if (b.newId.length === 0) return false;
+
+    return subtreeContainsElementId(a.node, b.newId);
+  }
+
+  const aRootId =
+    typeof a.node.id === 'string' && a.node.id.length > 0 ? a.node.id : null;
+  const bRootId =
+    typeof b.node.id === 'string' && b.node.id.length > 0 ? b.node.id : null;
+
+  if (aRootId !== null && aRootId === bRootId) return true;
+
+  const aIds = new Set<string>();
+
+  collectSubtreeIdsInto(a.node, aIds);
+  if (aIds.size === 0) return false;
+
+  return subtreeOverlapsElementIds(b.node, aIds);
+};
+
 /**
  * Complete `14 x 14` single-step pair transformer (`a` admitted before `b` on
  * exact cell document `doc`). Every pair either returns an exact TP-1
@@ -1265,6 +1330,10 @@ export const transformV4StepPair = (
   b: V4Step,
   options?: V4RebaseOptions
 ): V4PairTransform => {
+  if (stepsCreateCollidingElementId(a, b)) {
+    return { ok: false, reason: 'move-conflict' };
+  }
+
   // 1. Register ops (set_register)
   if (a.op === 'set_register' || b.op === 'set_register') {
     if (a.op !== 'set_register' || b.op !== 'set_register') {
@@ -2009,10 +2078,6 @@ export const transformV4StepPair = (
 
   // 12. insert_node vs remaining (insert_node, text ops)
   if (a.op === 'insert_node' && b.op === 'insert_node') {
-    if (a.node.id !== undefined && a.node.id === b.node.id) {
-      return { ok: false, reason: 'move-conflict' };
-    }
-
     if (containerKeyOfPlace(a.to) !== containerKeyOfPlace(b.to)) {
       return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
     }
