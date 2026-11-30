@@ -78,6 +78,151 @@ const getRectVerticalCenterDistance = (rect: DOMRect, y: number) =>
 const getRectHorizontalDistance = (rect: DOMRect, x: number) =>
   x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
 
+const getRectOverlap = (
+  left: { bottom: number; top: number },
+  right: { bottom: number; top: number }
+) => Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
+
+const isCandidateOnVisualLine = (
+  rect: RectLike,
+  line: { bottom: number; top: number }
+) => {
+  const lineHeight = line.bottom - line.top;
+
+  if (rect.height === 0 && lineHeight === 0) {
+    return rect.top === line.top;
+  }
+
+  return getRectOverlap(rect, line) > Math.min(rect.height, lineHeight) / 2;
+};
+
+type PliteStringVisualLine = {
+  bottom: number;
+  candidates: PliteStringRectCandidate[];
+  left: number;
+  right: number;
+  top: number;
+};
+
+const hasStackedHorizontalOverlap = (
+  rect: RectLike,
+  line: PliteStringVisualLine
+) =>
+  line.candidates.some(
+    (existing) =>
+      getRectOverlap(rect, existing.rect) <= 0 &&
+      Math.min(rect.right, existing.rect.right) -
+        Math.max(rect.left, existing.rect.left) >
+        0
+  );
+
+const selectNearestPliteStringCandidate = (
+  candidates: PliteStringRectCandidate[],
+  { x, y }: { x: number; y: number }
+): {
+  candidate: PliteStringRectCandidate;
+  lineHeight: number;
+  lineVerticalDistance: number;
+} | null => {
+  const lines: PliteStringVisualLine[] = [];
+
+  for (const candidate of [...candidates].sort(
+    (left, right) =>
+      left.rect.top - right.rect.top || left.rect.left - right.rect.left
+  )) {
+    const line = lines.find(
+      (group) =>
+        isCandidateOnVisualLine(candidate.rect, group) &&
+        !hasStackedHorizontalOverlap(candidate.rect, group)
+    );
+
+    if (!line) {
+      lines.push({
+        bottom: candidate.rect.bottom,
+        candidates: [candidate],
+        left: candidate.rect.left,
+        right: candidate.rect.right,
+        top: candidate.rect.top,
+      });
+      continue;
+    }
+
+    line.bottom = Math.max(line.bottom, candidate.rect.bottom);
+    line.candidates.push(candidate);
+    line.left = Math.min(line.left, candidate.rect.left);
+    line.right = Math.max(line.right, candidate.rect.right);
+    line.top = Math.min(line.top, candidate.rect.top);
+  }
+
+  let bestLine: {
+    horizontalCenterDistance: number;
+    horizontalDistance: number;
+    line: PliteStringVisualLine;
+    verticalCenterDistance: number;
+    verticalDistance: number;
+  } | null = null;
+
+  for (const line of lines) {
+    const next = {
+      horizontalCenterDistance: Math.abs((line.left + line.right) / 2 - x),
+      horizontalDistance:
+        x < line.left ? line.left - x : x > line.right ? x - line.right : 0,
+      line,
+      verticalCenterDistance: Math.abs((line.top + line.bottom) / 2 - y),
+      verticalDistance:
+        y < line.top ? line.top - y : y > line.bottom ? y - line.bottom : 0,
+    };
+
+    if (
+      !bestLine ||
+      next.verticalDistance < bestLine.verticalDistance ||
+      (next.verticalDistance === bestLine.verticalDistance &&
+        next.horizontalDistance < bestLine.horizontalDistance) ||
+      (next.verticalDistance === bestLine.verticalDistance &&
+        next.horizontalDistance === bestLine.horizontalDistance &&
+        next.verticalCenterDistance < bestLine.verticalCenterDistance) ||
+      (next.verticalDistance === bestLine.verticalDistance &&
+        next.horizontalDistance === bestLine.horizontalDistance &&
+        next.verticalCenterDistance === bestLine.verticalCenterDistance &&
+        next.horizontalCenterDistance < bestLine.horizontalCenterDistance)
+    ) {
+      bestLine = next;
+    }
+  }
+
+  if (!bestLine) return null;
+
+  const candidate = [...bestLine.line.candidates].sort((left, right) => {
+    const leftHorizontalDistance = getRectHorizontalDistance(left.rect, x);
+    const rightHorizontalDistance = getRectHorizontalDistance(right.rect, x);
+
+    if (leftHorizontalDistance !== rightHorizontalDistance) {
+      return leftHorizontalDistance - rightHorizontalDistance;
+    }
+
+    if (left.verticalDistance !== right.verticalDistance) {
+      return left.verticalDistance - right.verticalDistance;
+    }
+
+    if (left.verticalCenterDistance !== right.verticalCenterDistance) {
+      return left.verticalCenterDistance - right.verticalCenterDistance;
+    }
+
+    return (
+      Math.abs(left.rect.left + left.rect.width / 2 - x) -
+      Math.abs(right.rect.left + right.rect.width / 2 - x)
+    );
+  })[0];
+
+  return candidate
+    ? {
+        candidate,
+        lineHeight: bestLine.line.bottom - bestLine.line.top,
+        lineVerticalDistance: bestLine.verticalDistance,
+      }
+    : null;
+};
+
 export const getVerticalNavigationCaretX = ({
   boundaryX,
   containerX,
@@ -569,10 +714,12 @@ const getPliteStringLineEdgeTextOffset = ({
 
 const getPliteStringLineHitAtX = ({
   event,
+  lineHeight,
   rect,
   string,
 }: {
   event: Pick<MouseEvent, 'clientX' | 'clientY'>;
+  lineHeight?: number;
   rect: DOMRect;
   string: HTMLElement;
 }): Readonly<{ offset: number; overLetterBefore: boolean }> | null => {
@@ -596,6 +743,7 @@ const getPliteStringLineHitAtX = ({
   let best: {
     horizontalDistance: number;
     offset: number;
+    onTargetLine: boolean;
     overLetterBefore: boolean;
     verticalCenterDistance: number;
     verticalDistance: number;
@@ -640,6 +788,7 @@ const getPliteStringLineHitAtX = ({
       const candidate = {
         horizontalDistance,
         offset,
+        onTargetLine: isCandidateOnVisualLine(characterRect, rect),
         overLetterBefore: offset !== start,
         verticalCenterDistance: getRectVerticalCenterDistance(
           characterRect,
@@ -648,22 +797,34 @@ const getPliteStringLineHitAtX = ({
         verticalDistance: getRectVerticalDistance(characterRect, event.clientY),
       };
 
-      if (
+      const isBetter =
         !best ||
-        candidate.verticalDistance < best.verticalDistance ||
-        (candidate.verticalDistance === best.verticalDistance &&
-          candidate.horizontalDistance < best.horizontalDistance) ||
-        (candidate.verticalDistance === best.verticalDistance &&
-          candidate.horizontalDistance === best.horizontalDistance &&
-          candidate.verticalCenterDistance < best.verticalCenterDistance)
-      ) {
+        (candidate.onTargetLine !== best.onTargetLine
+          ? candidate.onTargetLine
+          : candidate.onTargetLine
+            ? candidate.horizontalDistance < best.horizontalDistance ||
+              (candidate.horizontalDistance === best.horizontalDistance &&
+                candidate.verticalDistance < best.verticalDistance) ||
+              (candidate.horizontalDistance === best.horizontalDistance &&
+                candidate.verticalDistance === best.verticalDistance &&
+                candidate.verticalCenterDistance < best.verticalCenterDistance)
+            : candidate.verticalDistance < best.verticalDistance ||
+              (candidate.verticalDistance === best.verticalDistance &&
+                candidate.horizontalDistance < best.horizontalDistance) ||
+              (candidate.verticalDistance === best.verticalDistance &&
+                candidate.horizontalDistance === best.horizontalDistance &&
+                candidate.verticalCenterDistance <
+                  best.verticalCenterDistance));
+
+      if (isBetter) {
         best = candidate;
       }
     }
   }
 
   return best?.verticalDistance != null &&
-    best.verticalDistance <= Math.max(rect.height, 16)
+    best.verticalDistance <=
+      Math.max(lineHeight ?? rect.height, rect.height, 16)
     ? { offset: best.offset, overLetterBefore: best.overLetterBefore }
     : null;
 };
@@ -677,43 +838,22 @@ export const getPliteStringCoordinatePlacement = ({
   event: Pick<MouseEvent, 'clientX' | 'clientY'>;
   strings: HTMLElement[];
 }): PliteStringCoordinatePlacement => {
-  const nearestString = getPliteStringRectCandidates({
-    event,
-    strings,
-  }).sort((left, right) => {
-    if (left.verticalDistance !== right.verticalDistance) {
-      return left.verticalDistance - right.verticalDistance;
-    }
-
-    const leftHorizontalDistance = getRectHorizontalDistance(
-      left.rect,
-      event.clientX
-    );
-    const rightHorizontalDistance = getRectHorizontalDistance(
-      right.rect,
-      event.clientX
-    );
-
-    if (leftHorizontalDistance !== rightHorizontalDistance) {
-      return leftHorizontalDistance - rightHorizontalDistance;
-    }
-
-    if (left.verticalCenterDistance !== right.verticalCenterDistance) {
-      return left.verticalCenterDistance - right.verticalCenterDistance;
-    }
-
-    return (
-      Math.abs(left.rect.left + left.rect.width / 2 - event.clientX) -
-      Math.abs(right.rect.left + right.rect.width / 2 - event.clientX)
-    );
-  })[0];
+  const selection = selectNearestPliteStringCandidate(
+    getPliteStringRectCandidates({
+      event,
+      strings,
+    }),
+    { x: event.clientX, y: event.clientY }
+  );
 
   if (
-    !nearestString ||
-    nearestString.verticalDistance > PLITE_STRING_PRESS_REACH_PX
+    !selection ||
+    selection.lineVerticalDistance > PLITE_STRING_PRESS_REACH_PX
   ) {
     return null;
   }
+
+  const nearestString = selection.candidate;
 
   if (event.clientX <= nearestString.rect.left + STRING_EDGE_HIT_SLOP) {
     return {
@@ -736,6 +876,7 @@ export const getPliteStringCoordinatePlacement = ({
   if (includeInsideString) {
     const offset = getPliteStringLineHitAtX({
       event,
+      lineHeight: selection.lineHeight,
       rect: nearestString.rect,
       string: nearestString.string,
     })?.offset;
@@ -1026,25 +1167,10 @@ const getRootEdgeCoordinatePlacement = ({
     event: { clientY: y },
     strings,
   });
-  const nearest = candidates.sort((left, right) => {
-    if (left.verticalDistance !== right.verticalDistance) {
-      return left.verticalDistance - right.verticalDistance;
-    }
-
-    const horizontal =
-      getRectHorizontalDistance(left.rect, x) -
-      getRectHorizontalDistance(right.rect, x);
-
-    if (horizontal !== 0) return horizontal;
-    if (left.verticalCenterDistance !== right.verticalCenterDistance) {
-      return left.verticalCenterDistance - right.verticalCenterDistance;
-    }
-
-    return (
-      Math.abs(left.rect.left + left.rect.width / 2 - x) -
-      Math.abs(right.rect.left + right.rect.width / 2 - x)
-    );
-  })[0];
+  const nearest = selectNearestPliteStringCandidate(candidates, {
+    x,
+    y,
+  })?.candidate;
 
   if (!nearest) return null;
 
@@ -1215,9 +1341,6 @@ export const getPliteStringEdgeOffset = ({
   });
 
 export const getPliteStringPlacementDOMPoint = getStringPlacementDOMPoint;
-
-const getRectOverlap = (left: RectLike, right: RectLike) =>
-  Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
 
 const groupVisualLineRects = (rects: RectLike[]): RectLike[] => {
   const lines: MutableRect[] = [];
