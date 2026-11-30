@@ -19,8 +19,7 @@ export const TabbablePlugin = definePlugin(PLUGINS.tabbable, {
   initialState: (): TabbablePluginState => ({
     globalEventListener: false,
     insertTabbableEntries: () => [],
-    isTabbable: ({ editor, entry }) =>
-      editor.read.schema.isVoid(entry.slateNode),
+    isTabbable: ({ editor, entry }) => editor.read.schema.isVoid(entry.node),
     query: () => true,
   }),
   slots: { afterEditable: TabbableEffects },

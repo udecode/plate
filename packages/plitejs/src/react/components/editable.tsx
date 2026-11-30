@@ -21,7 +21,6 @@ import {
 } from '../../dom/internal';
 import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
 import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
-import { isDOMInputOrTextArea } from '../../dom/utils/dom';
 import {
   cancelDragRest,
   clearDragScrollRepaint,
@@ -62,7 +61,6 @@ import {
 import { activateViewCaret } from '../editable/view-caret-restore';
 import {
   EditableDOMRuntimeContext,
-  useEditableDOMHostFact,
   useEditableDOMRuntime,
 } from '../hooks/use-claim-editable-dom-commit';
 import { ComposingContext } from '../hooks/use-editor-composing';
@@ -807,38 +805,6 @@ export const EditableDOMRoot = (
   );
 };
 
-/**
- * The default placeholder element
- */
-
-export const DefaultPlaceholder = ({
-  attributes,
-  children,
-}: {
-  children: any;
-  attributes: {
-    'data-editor-placeholder': boolean;
-    dir?: 'rtl';
-    contentEditable: boolean;
-    ref: React.RefCallback<any>;
-    style: React.CSSProperties;
-  };
-}) => {
-  const isAndroid = useEditableDOMHostFact(
-    (runtime) => runtime.isAndroidHost,
-    false
-  );
-
-  return (
-    // COMPAT: Artificially add a line-break to the end on the placeholder element
-    // to prevent Android IMEs to pick up its content in autocorrect and to auto-capitalize the first letter
-    <span {...attributes}>
-      {children}
-      {isAndroid && <br />}
-    </span>
-  );
-};
-
 export const defaultScrollSelectionIntoView = (
   editor: ReactRuntimeEditor,
   domRange: DOMRange
@@ -847,58 +813,4 @@ export const defaultScrollSelectionIntoView = (
   const isBackward = Boolean(selection && RangeApi.isBackward(selection));
 
   scrollDOMRangeFocusIntoViewIfNeeded(domRange, isBackward);
-};
-
-/**
- * Check if an event is overrided by a handler.
- */
-
-export const isEventHandled = <
-  EventType extends React.SyntheticEvent<unknown, unknown>,
->(
-  event: EventType,
-  handler?: (event: EventType) => void | boolean
-) => {
-  if (!handler) {
-    return false;
-  }
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
-  }
-
-  return event.isDefaultPrevented() || event.isPropagationStopped();
-};
-
-/**
- * Check if the event's target is an input element
- */
-export const isDOMEventTargetInput = (
-  event: React.SyntheticEvent<unknown, unknown>
-) => isDOMInputOrTextArea(event.target);
-
-/**
- * Check if a DOM event is overrided by a handler.
- */
-
-export const isDOMEventHandled = <E extends Event>(
-  event: E,
-  handler?: (event: E) => void | boolean
-) => {
-  if (!handler) {
-    return false;
-  }
-
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
-  }
-
-  return event.defaultPrevented;
 };

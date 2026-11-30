@@ -375,82 +375,12 @@ export const useRuntimeKeyboardEvents = ({
           resolveVerticalGoalX(editor, verticalFocus) ??
           undefined)
         : undefined;
-      const selectableOwnerVerticalTarget = isPhysicalVerticalMove
-        ? getSelectableOwnerVerticalNavigationTarget({
-            editor,
-            event,
-            selection: snapshotSelection,
-          })
-        : null;
 
       if (!isPhysicalVerticalMove && !MODIFIER_ONLY_KEYS.has(event.key)) {
         verticalNavigation.clearVerticalGoal();
       }
-      const modelOwnsVerticalShift = profilePliteReactDuration(
-        'keydown.model-owns-vertical-shift',
-        () =>
-          event.shiftKey &&
-          isVerticalArrowKey &&
-          shouldModelOwnPlainVerticalLargeDocumentPlugin({
-            viewportRuntime,
-            editor,
-            event,
-          })
-      );
-      const nativeMountedVerticalShift = profilePliteReactDuration(
-        'keydown.native-mounted-vertical-shift',
-        () =>
-          event.shiftKey &&
-          isVerticalArrowKey &&
-          isMountedPlainVerticalLargeDocumentMovement({
-            viewportRuntime,
-            editor,
-            event,
-            selection: snapshotRange,
-          })
-      );
-      const modelOwnsContentRootVerticalShift = profilePliteReactDuration(
-        'keydown.model-owns-content-root-vertical-shift',
-        () =>
-          shouldModelOwnContentRootVerticalSelection({
-            editor,
-            event,
-            getActiveContentRootOwner:
-              pliteRuntimeContext?.getActiveContentRootOwner,
-            selection: snapshotRange,
-          })
-      );
-      // Shift is included: the browser cannot extend a native selection out of
-      // its editing host, so a caret whose line move leaves its root needs the
-      // model to start a projected selection.
-      const modelOwnsContentRootVerticalMove = profilePliteReactDuration(
-        'keydown.model-owns-content-root-vertical-move',
-        () =>
-          isPhysicalVerticalMove &&
-          Boolean(
-            getContentRootVerticalMoveTarget({
-              askExternalViews: false,
-              direction: event.key === 'ArrowUp' ? 'backward' : 'forward',
-              editor,
-              getActiveContentRootOwner:
-                pliteRuntimeContext?.getActiveContentRootOwner,
-              getContentRootOwnerViewEditor:
-                pliteRuntimeContext?.getContentRootOwnerViewEditor,
-              getMountedViewEditor:
-                pliteRuntimeContext?.getMountedContentViewEditor,
-              preferredX: preferredVerticalX,
-              selection: snapshotRange,
-            })
-          )
-      );
-      const modelOwnsPlainVerticalDocumentBoundary =
-        isPlainVerticalDocumentBoundary({
-          editor,
-          event,
-          selection: snapshotRange,
-        });
 
-      if (
+      const canCheckNativeVerticalFastPath =
         !readOnly &&
         !onKeyDown &&
         !readPliteViewSelection(editor) &&
@@ -458,14 +388,75 @@ export const useRuntimeKeyboardEvents = ({
         !event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
-        !selectableOwnerVerticalTarget &&
-        !modelOwnsVerticalShift &&
-        !modelOwnsContentRootVerticalShift &&
-        !modelOwnsContentRootVerticalMove &&
-        !modelOwnsPlainVerticalDocumentBoundary &&
-        isVerticalArrowKey &&
+        isVerticalArrowKey;
+
+      if (
+        canCheckNativeVerticalFastPath &&
+        !getSelectableOwnerVerticalNavigationTarget({
+          editor,
+          event,
+          selection: snapshotSelection,
+        }) &&
+        !profilePliteReactDuration(
+          'keydown.model-owns-vertical-shift',
+          () =>
+            event.shiftKey &&
+            shouldModelOwnPlainVerticalLargeDocumentPlugin({
+              viewportRuntime,
+              editor,
+              event,
+            })
+        ) &&
+        !profilePliteReactDuration(
+          'keydown.model-owns-content-root-vertical-shift',
+          () =>
+            shouldModelOwnContentRootVerticalSelection({
+              editor,
+              event,
+              getActiveContentRootOwner:
+                pliteRuntimeContext?.getActiveContentRootOwner,
+              selection: snapshotRange,
+            })
+        ) &&
+        // Shift is included: the browser cannot extend a native selection out of
+        // its editing host, so a caret whose line move leaves its root needs the
+        // model to start a projected selection.
+        !profilePliteReactDuration(
+          'keydown.model-owns-content-root-vertical-move',
+          () =>
+            Boolean(
+              getContentRootVerticalMoveTarget({
+                askExternalViews: false,
+                direction: event.key === 'ArrowUp' ? 'backward' : 'forward',
+                editor,
+                getActiveContentRootOwner:
+                  pliteRuntimeContext?.getActiveContentRootOwner,
+                getContentRootOwnerViewEditor:
+                  pliteRuntimeContext?.getContentRootOwnerViewEditor,
+                getMountedViewEditor:
+                  pliteRuntimeContext?.getMountedContentViewEditor,
+                preferredX: preferredVerticalX,
+                selection: snapshotRange,
+              })
+            )
+        ) &&
+        !isPlainVerticalDocumentBoundary({
+          editor,
+          event,
+          selection: snapshotRange,
+        }) &&
         !isInteractiveEditableTarget(editor, target, event.currentTarget) &&
-        (nativeMountedVerticalShift ||
+        (profilePliteReactDuration(
+          'keydown.native-mounted-vertical-shift',
+          () =>
+            event.shiftKey &&
+            isMountedPlainVerticalLargeDocumentMovement({
+              viewportRuntime,
+              editor,
+              event,
+              selection: snapshotRange,
+            })
+        ) ||
           isNativeVerticalKeyFastPathFullyMounted({
             viewportRuntime,
             editor,

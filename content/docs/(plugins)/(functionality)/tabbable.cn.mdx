@@ -67,7 +67,6 @@ const editor = createEditor({
 
 ```tsx
 import { TabbablePlugin } from 'platejs/tabbable/react';
-import { BaseCodeBlockPlugin } from 'platejs';
 import { createEditor } from 'platejs/react';
 
 const editor = createEditor({
@@ -75,17 +74,9 @@ const editor = createEditor({
     // ...其他插件,
     TabbablePlugin.configure({
       initialState: {
-        query: ({ editor }) => {
-          const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-
-          return (
-            !codeBlock.installed ||
-            !editor.read.nodes.some({ type: codeBlock.schema.type })
-          );
-        },
+        query: ({ editor }) => !editor.read.selection.isExpanded(),
         globalEventListener: true,
-        isTabbable: ({ editor, entry }) =>
-          editor.read.schema.isVoid(entry.slateNode),
+        isTabbable: ({ editor, entry }) => editor.read.schema.isVoid(entry.node),
       },
     }),
   ],
@@ -106,21 +97,14 @@ const editor = createEditor({
 
 Tabbable 作为兜底在编辑器快捷键、打开的组合框、嵌套编辑器和 void 控件之后运行。列表、代码块、表格、引用块、Copilot 建议和打开的组合框会在 Tabbable 之前处理 `Tab` 和 `Shift+Tab`。当某个功能不消费该按键时（例如在表格第一个单元格按 `Shift+Tab`），Tabbable 会接管焦点移动。
 
-Indent 会在每个段落上消费 `Tab` 和 `Shift+Tab`，因此 `TabbableKit` 会关闭 Indent 的 `tab` 和 `untab` 快捷键。即使关闭了 Indent 的快捷键，列表也会自行处理列表项上的 `Tab` 和 `Shift+Tab`。
+Indent 会在每个段落上消费 `Tab` 和 `Shift+Tab`，因此 `TabbableKit` 会关闭 Indent 的 `tab` 和 `untab` 快捷键。安装 `TabbableKit` 后，列表和代码块仍会在列表项和代码块内自行处理 `Tab` 和 `Shift+Tab`。
 
-如果要在没有快捷键阻止默认行为的自定义场景下禁用 Tabbable，请使用 `query` 选项：
+如果要在没有快捷键阻止默认行为的自定义场景（例如选中文本时）禁用 Tabbable，请使用 `query` 选项：
 
 ```tsx
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }) => {
-      const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-
-      return (
-        !codeBlock.installed ||
-        !editor.read.nodes.some({ type: codeBlock.schema.type })
-      );
-    },
+    query: ({ editor }) => !editor.read.selection.isExpanded(),
   },
 });
 ```
@@ -143,19 +127,19 @@ query: ({ editor }) =>
 ```tsx
 // 启用CUSTOM_ELEMENT内的可聚焦DOM元素
 isTabbable: ({ editor, entry }) =>
-  entry.slateNode.type === CUSTOM_ELEMENT ||
-  editor.read.schema.isVoid(entry.slateNode),
+  entry.node.type === CUSTOM_ELEMENT ||
+  editor.read.schema.isVoid(entry.node),
 ```
 
 ### 编辑器外部的DOM元素
 
 某些情况下，可能需要允许用户从编辑器切换到外部渲染的DOM元素(如交互式弹出框)。
 
-为此，覆盖`insertTabbableEntries`返回`TabbableEntry`对象数组，每个对象对应一个要包含在可聚焦列表中的外部DOM元素。`TabbableEntry`的`slateNode`和`path`应引用当DOM元素可聚焦时用户光标所在的Plate节点。
+为此，覆盖`insertTabbableEntries`返回`{ domNode, path }`对象数组，每个对象对应一个要包含在可聚焦列表中的外部DOM元素。`path`应引用当DOM元素可聚焦时用户光标所在的Plate节点路径。
 
 将`globalEventListener`选项设为`true`以确保Tabbable插件能将用户焦点返回到编辑器。
 
-例如，如果DOM元素在选中链接时出现，`slateNode`和`path`应为该链接的节点。
+例如，如果DOM元素在选中链接时出现，`path`应为该链接节点的路径。
 
 ```tsx
 // 将.my-popover内的按钮添加到可聚焦列表
@@ -165,15 +149,14 @@ insertTabbableEntries: ({ editor }) => {
 
   if (!selectedEntry) return [];
 
-  const [selectedNode, selectedNodePath] = selectedEntry;
+  const [, selectedNodePath] = selectedEntry;
 
-  return [
-    ...document.querySelectorAll('.my-popover > button'),
-  ].map((domNode) => ({
-    domNode,
-    slateNode: selectedNode,
-    path: selectedNodePath,
-  }));
+  return [...document.querySelectorAll<HTMLElement>('.my-popover > button')].map(
+    (domNode) => ({
+      domNode,
+      path: selectedNodePath,
+    })
+  );
 },
 ```
 
@@ -193,13 +176,13 @@ insertTabbableEntries: ({ editor }) => {
     在编辑器的 `ownerDocument` 上监听由 `insertTabbableEntries` 返回的外部元素上未被处理的 Tab 按键。
     - **默认值:** `false`
   </APIItem>
-  <APIItem name="insertTabbableEntries" type="(context: TabbableEventContext) => TabbableEntry[]" optional>
-    添加编辑器外的额外可聚焦entry。
+  <APIItem name="insertTabbableEntries" type="(context: TabbableEventContext) => Array<{ domNode: FocusableElement; path: Path }>" optional>
+    添加编辑器外的额外可聚焦停靠点。
     - **默认值:** `() => []`
   </APIItem>
   <APIItem name="isTabbable" type="(context: TabbableEventContext & { entry: TabbableEntry }) => boolean" optional>
     判断元素是否应可聚焦。
-    - **默认值:** `({ editor, entry }) => editor.read.schema.isVoid(entry.slateNode)`
+    - **默认值:** `({ editor, entry }) => editor.read.schema.isVoid(entry.node)`
   </APIItem>
 </APIOptions>
 </API>
@@ -230,7 +213,7 @@ insertTabbableEntries: ({ editor }) => {
   <APIItem name="domNode" type="FocusableElement">
     表示可聚焦 entry 的 HTML 或 SVG 元素。
   </APIItem>
-  <APIItem name="slateNode" type="Node">
+  <APIItem name="node" type="Node">
     对应的Plate节点。
   </APIItem>
   <APIItem name="path" type="Path">

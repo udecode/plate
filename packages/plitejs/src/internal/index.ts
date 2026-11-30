@@ -319,4 +319,9 @@ export {
   registerEditableKeyDownFallback,
   runEditableKeyDownFallback,
 } from './editable-key-down-fallback';
+export {
+  closestShadowAware,
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
+  getActiveElement,
+} from './shadow-dom';
 export { withPliteReactPreservedSelection } from './update-policy';

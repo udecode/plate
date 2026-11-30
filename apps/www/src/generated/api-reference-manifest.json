@@ -29567,7 +29567,7 @@
           "kind": "type",
           "name": "TabbableEntry",
           "runtime": false,
-          "signature": "type TabbableEntry = {\n  domNode: FocusableElement;\n  path: Path;\n  slateNode: Node;\n};",
+          "signature": "type TabbableEntry = {\n  domNode: FocusableElement;\n  node: Node;\n  path: Path;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -29589,7 +29589,7 @@
           "kind": "const",
           "name": "TabbablePlugin",
           "runtime": true,
-          "signature": "TabbablePlugin: Plugin<Readonly<{\n  readonly name: \"tabbable\";\n  readonly initialState: {\n    readonly globalEventListener: boolean;\n    readonly insertTabbableEntries: (context: TabbableEventContext) => TabbableEntry[];\n    readonly isTabbable: (context: TabbableEventContext & {\n      entry: TabbableEntry;\n    }) => boolean;\n    readonly query: (context: TabbableEventContext) => boolean;\n  };\n}>>",
+          "signature": "TabbablePlugin: Plugin<Readonly<{\n  readonly name: \"tabbable\";\n  readonly initialState: {\n    readonly globalEventListener: boolean;\n    readonly insertTabbableEntries: (context: TabbableEventContext) => Array<{\n      domNode: import(\"tabbable\").FocusableElement;\n      path: Path;\n    }>;\n    readonly isTabbable: (context: TabbableEventContext & {\n      entry: TabbableEntry;\n    }) => boolean;\n    readonly query: (context: TabbableEventContext) => boolean;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -29600,7 +29600,7 @@
           "kind": "type",
           "name": "TabbablePluginState",
           "runtime": false,
-          "signature": "type TabbablePluginState = {\n  /**\n   * When true, listens on the editor's `ownerDocument` for unhandled Tab keys\n   * fired on entries returned by `insertTabbableEntries` outside the editor.\n   *\n   * @default false\n   */\n  globalEventListener: boolean;\n  /**\n   * Add additional tabbables to the list of tabbables. Useful for adding\n   * tabbables that are not contained within the editor. Ignores `isTabbable`.\n   *\n   * @default () => []\n   */\n  insertTabbableEntries: (context: TabbableEventContext) => TabbableEntry[];\n  /**\n   * Determine whether an element should be included in the tabbable list.\n   *\n   * @default ({ editor, entry }) => editor.read.schema.isVoid(entry.slateNode)\n   */\n  isTabbable: (context: TabbableEventContext & {\n    entry: TabbableEntry;\n  }) => boolean;\n  /**\n   * Decide whether Tabbable handles an unhandled Tab key pressed in editor\n   * text. A Tab pressed on an admitted stop skips `query` and follows the tab\n   * order.\n   *\n   * @default () => true\n   */\n  query: (context: TabbableEventContext) => boolean;\n};",
+          "signature": "type TabbablePluginState = {\n  /**\n   * When true, listens on the editor's `ownerDocument` for unhandled Tab keys\n   * fired on entries returned by `insertTabbableEntries` outside the editor.\n   *\n   * @default false\n   */\n  globalEventListener: boolean;\n  /**\n   * Add additional tabbables to the list of tabbables. Useful for adding\n   * tabbables that are not contained within the editor. Ignores `isTabbable`.\n   *\n   * @default () => []\n   */\n  insertTabbableEntries: (context: TabbableEventContext) => Array<{\n    domNode: FocusableElement;\n    path: Path;\n  }>;\n  /**\n   * Determine whether an element should be included in the tabbable list.\n   *\n   * @default ({ editor, entry }) => editor.read.schema.isVoid(entry.node)\n   */\n  isTabbable: (context: TabbableEventContext & {\n    entry: TabbableEntry;\n  }) => boolean;\n  /**\n   * Decide whether Tabbable handles an unhandled Tab key pressed in editor\n   * text. A Tab pressed on an admitted stop skips `query` and follows the tab\n   * order.\n   *\n   * @default () => true\n   */\n  query: (context: TabbableEventContext) => boolean;\n};",
           "source": null,
           "typeParameters": []
         },

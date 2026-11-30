@@ -10,6 +10,7 @@ import {
   PathApi,
   RangeApi,
   type EditorStateView,
+  type Path,
   type Point,
 } from '../../core';
 import {
@@ -17,14 +18,24 @@ import {
   isDOMElement,
   isDOMNode,
 } from '../../dom/plite-dom.internal';
+import {
+  closestShadowAware,
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
+  getActiveElement,
+} from '../../facade';
 import { useEditor, useEditorReadOnly, usePluginStore } from '../../react/core';
 import { registerEditableKeyDownFallback } from '../../react/utils/editableKeyDown.internal';
 import { TabbablePlugin } from './TabbablePlugin';
 import type { TabbableEntry } from './TabbablePluginTypes';
 
+type TabbableStop = {
+  domNode: FocusableElement;
+  path: Path;
+};
+
 function caretPointOutsideVoids(
   state: EditorStateView,
-  path: TabbableEntry['path'],
+  path: Path,
   direction: 'backward' | 'forward'
 ) {
   const forward = direction === 'forward';
@@ -48,12 +59,12 @@ export function findTabDestination(
     direction,
     tabbableEntries,
   }: {
-    activeTabbableEntry: TabbableEntry | null;
+    activeTabbableEntry: TabbableStop | null;
     direction: 'backward' | 'forward';
-    tabbableEntries: TabbableEntry[];
+    tabbableEntries: TabbableStop[];
   }
 ):
-  | { domNode: TabbableEntry['domNode']; type: 'dom-node' }
+  | { domNode: FocusableElement; type: 'dom-node' }
   | { point: Point; type: 'point' }
   | null {
   if (activeTabbableEntry) {
@@ -110,51 +121,7 @@ export function findTabDestination(
 
 type TabbableDOMNode = ReturnType<typeof tabbable>[number];
 
-const FOREIGN_CONTENTEDITABLE_SELECTOR =
-  '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
-
-const closestShadowAware = (
-  element: Element | null | undefined,
-  selector: string
-): Element | null => {
-  let current: Element | null = element ?? null;
-
-  while (current) {
-    const match = current.closest(selector);
-
-    if (match) return match;
-
-    const root = current.getRootNode();
-    current =
-      root.nodeType === 11 && 'host' in root ? (root as ShadowRoot).host : null;
-  }
-
-  return null;
-};
-
-const getActiveElement = (root: Node): Element | null => {
-  const rootNode = root.getRootNode?.() ?? null;
-  let activeElement: Element | null =
-    rootNode &&
-    rootNode.nodeType === 11 &&
-    'activeElement' in rootNode &&
-    (rootNode as ShadowRoot).activeElement
-      ? (rootNode as ShadowRoot).activeElement
-      : null;
-
-  if (!activeElement) {
-    const ownerDocument =
-      root.nodeType === 9 ? (root as Document) : root.ownerDocument;
-    activeElement = ownerDocument?.activeElement ?? null;
-  }
-
-  while (activeElement?.shadowRoot?.activeElement) {
-    ({ activeElement } = activeElement.shadowRoot);
-  }
-
-  return activeElement;
-};
-
+const DOCUMENT_POSITION_DISCONNECTED = 1;
 const DOCUMENT_POSITION_PRECEDING = 2;
 const DOCUMENT_POSITION_FOLLOWING = 4;
 
@@ -196,6 +163,7 @@ const compareShadowAwareDOMOrder = (a: Element, b: Element): number => {
 
   const pos = nodeA.compareDocumentPosition(nodeB);
 
+  if (pos & DOCUMENT_POSITION_DISCONNECTED) return 0;
   if (pos & DOCUMENT_POSITION_FOLLOWING) return -1;
   if (pos & DOCUMENT_POSITION_PRECEDING) return 1;
 
@@ -312,15 +280,15 @@ export function TabbableEffects() {
           return null;
         }
 
-        const slateNode = editor.api.dom.resolveNode(domNode);
+        const node = editor.api.dom.resolveNode(domNode);
 
-        if (!slateNode || !NodeApi.isDescendant(slateNode)) return null;
+        if (!node || !NodeApi.isDescendant(node)) return null;
 
-        const path = editor.read.nodes.path(slateNode);
+        const path = editor.read.nodes.path(node);
 
         if (!path) return null;
 
-        const entry: TabbableEntry = { domNode, path, slateNode };
+        const entry: TabbableEntry = { domNode, node, path };
 
         return isTabbable?.({ ...context, entry }) ? entry : null;
       };

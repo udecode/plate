@@ -1,7 +1,7 @@
 import { NodeApi, type Path, type Point, SelectionApi } from '../..';
 import { isObjectSelectionTarget } from '../../core/selection-protocol';
 import { resolveLiveCaret } from '../../core/view-carets';
-import { isDOMElement, isDOMNode, isDOMText } from '../../dom';
+import { isDOMElement, isDOMNode } from '../../dom';
 import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
 import {
   clearEditableDOMSelection,
@@ -45,15 +45,17 @@ export const resolveEditableClickTarget = (
     return null;
   }
 
-  const targetElement = isDOMText(target)
-    ? target.parentElement
-    : isDOMElement(target)
-      ? target
-      : null;
-  const pliteHost = targetElement?.closest('[data-editor-node]');
-  const path = isDOMElement(pliteHost)
-    ? getPliteNodePathFromDOMElement(pliteHost)
+  const targetElement = eventTargetToElement(target);
+  const pliteHost = closestShadowAware(targetElement, '[data-editor-node]');
+  const hostRuntime = isDOMElement(pliteHost)
+    ? findMountedEditableDOMRuntime(pliteHost)
     : null;
+  const hostOwned =
+    isDOMElement(pliteHost) &&
+    (hostRuntime
+      ? hostRuntime.editor === editor
+      : closestShadowAware(pliteHost, '[data-editor]') === null);
+  const path = hostOwned ? getPliteNodePathFromDOMElement(pliteHost) : null;
 
   if (path != null) {
     const liveNode = readRuntimeNode(editor, path);
@@ -201,12 +203,11 @@ export const resolveEditableSelectableOwnerClickTarget = (
     return null;
   }
 
-  const targetElement = isDOMText(target)
-    ? target.parentElement
-    : isDOMElement(target)
-      ? target
-      : null;
-  const contentEditableOwner = targetElement?.closest('[contenteditable]');
+  const targetElement = eventTargetToElement(target);
+  const contentEditableOwner = closestShadowAware(
+    targetElement,
+    '[contenteditable]'
+  );
 
   if (contentEditableOwner?.getAttribute('contenteditable') !== 'false') {
     return null;

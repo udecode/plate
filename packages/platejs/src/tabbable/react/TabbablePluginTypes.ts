@@ -5,8 +5,8 @@ import type { Editor, Node, Path } from '../../core';
 /** A focusable DOM stop and its owning editor node and path. */
 export type TabbableEntry = {
   domNode: FocusableElement;
+  node: Node;
   path: Path;
-  slateNode: Node;
 };
 
 /** The Tab keydown and the editor of the view Tabbable runs in. */
@@ -30,11 +30,13 @@ export type TabbablePluginState = {
    *
    * @default () => []
    */
-  insertTabbableEntries: (context: TabbableEventContext) => TabbableEntry[];
+  insertTabbableEntries: (
+    context: TabbableEventContext
+  ) => Array<{ domNode: FocusableElement; path: Path }>;
   /**
    * Determine whether an element should be included in the tabbable list.
    *
-   * @default ({ editor, entry }) => editor.read.schema.isVoid(entry.slateNode)
+   * @default ({ editor, entry }) => editor.read.schema.isVoid(entry.node)
    */
   isTabbable: (
     context: TabbableEventContext & { entry: TabbableEntry }

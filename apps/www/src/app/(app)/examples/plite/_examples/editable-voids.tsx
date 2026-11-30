@@ -10,7 +10,7 @@ import {
   useCreateEditor,
   useRootEditor,
 } from 'plitejs/react';
-import { type PointerEvent, useState } from 'react';
+import { type PointerEvent, useId, useState } from 'react';
 
 import { Button, Icon, Toolbar } from './components';
 import type {
@@ -196,28 +196,41 @@ const EditableVoid = ({
   const [mountedWithCaret] = useState(
     () => bodyEditor.read.selection() !== null
   );
+  const id = useId();
+  const nameId = `${id}-name`;
+  const handedName = `${id}-handedness`;
+  const leftId = `${id}-left`;
+  const rightId = `${id}-right`;
 
   return (
     <div className="editor-editable-voids-card">
       <div contentEditable={false}>
-        <h4>Name:</h4>
-        <input className="editor-editable-voids-input" type="text" />
+        <h4>
+          <label htmlFor={nameId}>Name:</label>
+        </h4>
+        <input
+          className="editor-editable-voids-input"
+          id={nameId}
+          type="text"
+        />
         <h4>Left or right handed:</h4>
         <input
           className={unsetWidthStyle}
-          name="handedness"
+          id={leftId}
+          name={handedName}
           type="radio"
           value="left"
         />{' '}
-        Left
+        <label htmlFor={leftId}>Left</label>
         <br />
         <input
           className={unsetWidthStyle}
-          name="handedness"
+          id={rightId}
+          name={handedName}
           type="radio"
           value="right"
         />{' '}
-        Right
+        <label htmlFor={rightId}>Right</label>
         <h4>Tell us about yourself:</h4>
       </div>
       {slots.contentRoot('body', {
@@ -234,6 +247,7 @@ const InsertEditableVoidButton = () => {
   const editor = useRootEditor();
   return (
     <Button
+      aria-label="Insert editable void"
       onClick={() => {
         const bodyRoot = nextEditableVoidRoot();
 

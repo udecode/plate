@@ -29,6 +29,12 @@ export function EditableVoidElement({
   ...props
 }: EditorElementProps<typeof EditableVoidPlugin>) {
   const [inputValue, setInputValue] = React.useState('');
+  const id = React.useId();
+  const nameId = `${id}-name`;
+  const handedLabelId = `${id}-handed`;
+  const leftId = `${id}-left`;
+  const rightId = `${id}-right`;
+  const aboutLabelId = `${id}-about`;
 
   const editor = useCreateEditor({
     plugins: EditorKit,
@@ -41,36 +47,37 @@ export function EditableVoidElement({
       attributes={{ ...props.attributes, contentEditable: false }}
     >
       <div className="mt-2 grid gap-6 rounded-md border p-6 shadow-sm">
-        <Input
-          id="name"
-          className="my-2"
-          value={inputValue}
-          onChange={(e) => {
-            setInputValue(e.target.value);
-          }}
-          placeholder="Name"
-          type="text"
-        />
+        <div className="grid gap-2">
+          <Label htmlFor={nameId}>Name:</Label>
+          <Input
+            id={nameId}
+            className="my-2"
+            value={inputValue}
+            onChange={(e) => {
+              setInputValue(e.target.value);
+            }}
+            placeholder="Name"
+            type="text"
+          />
+        </div>
 
         <div className="grid w-full max-w-sm items-center gap-2">
-          <Label htmlFor="handed">Left or right handed:</Label>
+          <Label id={handedLabelId}>Left or right handed:</Label>
 
-          <RadioGroup id="handed" defaultValue="r1">
+          <RadioGroup aria-labelledby={handedLabelId} defaultValue="r1">
             <div className="flex items-center space-x-2">
-              <RadioGroupItem id="r1" value="r1" />
-              <Label htmlFor="r1">Left</Label>
+              <RadioGroupItem id={leftId} value="r1" />
+              <Label htmlFor={leftId}>Left</Label>
             </div>
             <div className="flex items-center space-x-2">
-              <RadioGroupItem id="r2" value="r2" />
-              <Label htmlFor="r2">Right</Label>
+              <RadioGroupItem id={rightId} value="r2" />
+              <Label htmlFor={rightId}>Right</Label>
             </div>
           </RadioGroup>
         </div>
 
         <div className="grid gap-2">
-          <Label htmlFor="editable-void-basic-blocks">
-            Tell us about yourself:
-          </Label>
+          <Label id={aboutLabelId}>Tell us about yourself:</Label>
 
           <EditorRoot
             editor={editor}
@@ -78,7 +85,7 @@ export function EditableVoidElement({
           >
             <EditorFrame className="h-auto">
               <EditorContainer>
-                <Editor />
+                <Editor aria-labelledby={aboutLabelId} />
               </EditorContainer>
             </EditorFrame>
           </EditorRoot>

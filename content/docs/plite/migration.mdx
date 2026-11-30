@@ -78,9 +78,11 @@ into archaeology.
 | `ReactEditor.*` DOM bridge calls                  | `editor.api.dom.*`, `editor.api.react.*`, or renderer hooks such as `usePath()`                          |
 | `useSlate`, `useSlateStatic`                      | `useEditor()` and `useEditorSelector(...)`                                                               |
 | `useSelected`, `useFocused`, `useReadOnly`        | `useElementSelected(...)`, `useEditorFocused()`, and `useEditorReadOnly()`                               |
+| `isElementReadOnly` / `elementReadOnly`           | Schema element `readOnly` rule on `defineEditorSchema` (read-only views use `<EditorRoot readOnly>` or `<EditorContent readOnly>`) |
 | `onChange(value)` as the primary persistence hook | `onValueChange({ value })`, or `editor.read.value()` for the full document                               |
 | editor-only `children` persistence                | primary `children`, optional extra `roots`, persistent `meta`, and keyed `records`                                |
 | `decorate` ranges                                 | A keyed `DecorationSource` passed to `<EditorRoot decorations>`                                          |
+| Custom screen-reader live regions                 | Emit `screenReaderAnnouncementEffect` inside `editor.update((tx) => tx.effects.emit(screenReaderAnnouncementEffect, text))` |
 
 ## Step 1: install the packages
 

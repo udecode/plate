@@ -460,11 +460,14 @@ export const pageOf = (document: Document): Document => {
   return frame ? pageOf(frame.ownerDocument) : document;
 };
 
+export {
+  closestShadowAware,
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
+  getActiveElement,
+} from '../../internal/shadow-dom';
+
 export const NATIVE_INTERACTIVE_CONTROL_SELECTOR =
   'input, textarea, select, button, [role="button"]';
-
-export const FOREIGN_CONTENTEDITABLE_SELECTOR =
-  '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
 
 export const CHROME_LINK_SELECTOR =
   'a[href]:not([data-editor-inline="true"]), [role="link"]:not([data-editor-inline="true"])';
@@ -493,39 +496,6 @@ export const CHROME_ARIA_WIDGET_SELECTOR = [
   '[role="textbox"]:not([data-editor="true"])',
   '[role="treeitem"]',
 ].join(', ');
-
-/**
- * Retrieves the deepest active element in the DOM, considering nested shadow DOMs.
- */
-export const getActiveElement = (root?: Document | Node | null) => {
-  const rootNode = root?.getRootNode?.() ?? null;
-  let activeElement: Element | null =
-    rootNode &&
-    rootNode.nodeType === 11 &&
-    'activeElement' in rootNode &&
-    (rootNode as ShadowRoot).activeElement
-      ? (rootNode as ShadowRoot).activeElement
-      : null;
-
-  if (!activeElement) {
-    const ownerDocument =
-      root == null
-        ? typeof document === 'undefined'
-          ? null
-          : document
-        : root.nodeType === 9
-          ? (root as Document)
-          : (root.ownerDocument ??
-            (typeof document === 'undefined' ? null : document));
-    activeElement = ownerDocument?.activeElement ?? null;
-  }
-
-  while (activeElement?.shadowRoot?.activeElement) {
-    ({ activeElement } = activeElement.shadowRoot);
-  }
-
-  return activeElement;
-};
 
 /**
  * @returns `true` if `otherNode` is before `node` in the document; otherwise, `false`.
@@ -572,41 +542,6 @@ const getPositionFollowing = (node: DOMNode) =>
   getDefaultView(node)
     ? DOCUMENT_POSITION_FOLLOWING
     : node.DOCUMENT_POSITION_FOLLOWING;
-
-/**
- * Shadow DOM-aware version of Element.closest()
- * Traverses up the DOM tree, crossing shadow DOM boundaries
- */
-export const closestShadowAware = (
-  element: DOMElement | null | undefined,
-  selector: string
-): DOMElement | null => {
-  if (!element) {
-    return null;
-  }
-
-  let current: DOMElement | null = element;
-
-  while (current) {
-    if (current.matches?.(selector)) {
-      return current;
-    }
-
-    if (current.parentElement) {
-      current = current.parentElement;
-    } else if (
-      current.parentNode &&
-      current.parentNode.nodeType === 11 &&
-      'host' in current.parentNode
-    ) {
-      current = (current.parentNode as ShadowRoot).host;
-    } else {
-      return null;
-    }
-  }
-
-  return null;
-};
 
 /**
  * Shadow DOM-aware version of Node.contains()
