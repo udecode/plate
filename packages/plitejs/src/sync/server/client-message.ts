@@ -24,6 +24,30 @@ const isCount = (value: unknown): value is number =>
 const isVersion4Change = (value: unknown): value is DocumentChangeJson =>
   isRecord(value) && value.version === 4;
 
+const hasLoneSurrogate = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+
+    if (code >= 0xd8_00 && code <= 0xdb_ff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+
+      if (next < 0xdc_00 || next > 0xdf_ff) return true;
+      i += 1;
+    } else if (code >= 0xdc_00 && code <= 0xdf_ff) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const isSafeIdentifier = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= MAX_WRITER_LENGTH &&
+  !value.includes('\0') &&
+  !hasLoneSurrogate(value);
+
 export const readClientMessage = (
   data: string
 ): MalformedSubmit | SyncClientMessage | null => {
@@ -49,6 +73,8 @@ export const readClientMessage = (
 
     return typeof protocol === 'number' &&
       typeof room === 'string' &&
+      !room.includes('\0') &&
+      !hasLoneSurrogate(room) &&
       (epoch === null || typeof epoch === 'string') &&
       typeof schema === 'string' &&
       validToken &&
@@ -78,18 +104,17 @@ export const readClientMessage = (
 
     if (typeof writer !== 'string' || !isInteger(seq)) return null;
 
-    const validActor =
-      actor === undefined ||
-      (typeof actor === 'string' &&
-        actor.length > 0 &&
-        actor.length <= MAX_WRITER_LENGTH &&
-        !actor.includes('\0'));
+    const validActor = actor === undefined || isSafeIdentifier(actor);
+    const validWriter =
+      writer.length <= MAX_WRITER_LENGTH &&
+      !writer.includes('\0') &&
+      !hasLoneSurrogate(writer);
 
     return isCount(base) &&
       isVersion4Change(change) &&
       typeof digest === 'string' &&
       isCount(seq) &&
-      writer.length <= MAX_WRITER_LENGTH &&
+      validWriter &&
       validActor
       ? {
           ...(actor === undefined ? {} : { actor }),

@@ -1,3 +1,4 @@
+import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { randomUuid } from '../../internal/random-uuid';
 import {
   type ChangeOwner,
@@ -11,7 +12,10 @@ import {
   type StoredEntry,
   type StoredReceipt,
   type StoredRoom,
+  type SyncRoomUpdateResult,
+  type SyncSettleResult,
   type SyncStorage,
+  type SyncStorageExpected,
   type SyncStorageInit,
   type SyncStorageLimits,
   type WriterMark,
@@ -29,8 +33,12 @@ type MemoryRoom = {
   marks: Map<string, WriterMark>;
   owners: Map<string, string | null>;
   receipts: Map<string, StoredReceipt>;
+  revision: number;
+  rules: number;
   schema: string;
+  schemaIdentity: EditorSchemaIdentity | null;
   scopes: Map<string, ScopeRecord>;
+  upgradeVersion: number;
 };
 
 const bindOwners = (room: MemoryRoom, owners: readonly ChangeOwner[]) => {
@@ -99,9 +107,9 @@ const applyDeletedIds = (
   }
 };
 
-const compact = (room: MemoryRoom, before: number) => {
+const compactThrough = (room: MemoryRoom, through: number) => {
   const floor =
-    room.checkpoints.findLast((checkpoint) => checkpoint.at < before)
+    room.checkpoints.findLast((checkpoint) => checkpoint.version <= through)
       ?.version ?? room.floor;
 
   if (floor <= room.floor) return;
@@ -117,12 +125,25 @@ const compact = (room: MemoryRoom, before: number) => {
       room.deletedIds.delete(id);
     }
   }
+  for (const [key, receipt] of room.receipts) {
+    if (
+      receipt.key.epoch === room.epoch &&
+      receipt.version <= room.floor &&
+      receipt.published !== undefined
+    ) {
+      const { published: _published, ...withoutPublished } = receipt;
+
+      room.receipts.set(key, withoutPublished);
+    }
+  }
 };
 
 const createRoom = ({
   checkpoint,
   owners,
+  rules,
   schema,
+  schemaIdentity,
   scopes,
 }: SyncStorageInit): MemoryRoom => {
   const room: MemoryRoom = {
@@ -135,8 +156,12 @@ const createRoom = ({
     marks: new Map(),
     owners: new Map(),
     receipts: new Map(),
+    revision: 0,
+    rules,
     schema,
+    schemaIdentity,
     scopes: new Map(),
+    upgradeVersion: checkpoint.version,
   };
 
   bindOwners(room, owners());
@@ -150,6 +175,14 @@ const keyOf = ({ epoch, seq, writer }: ReceiptKey) =>
 
 const headOf = (room: MemoryRoom) =>
   room.entries.at(-1)?.entry.version ?? room.floor;
+
+const matchesExpected = (
+  room: MemoryRoom,
+  expected: SyncStorageExpected
+): boolean =>
+  room.epoch === expected.epoch &&
+  headOf(room) === expected.head &&
+  room.revision === expected.revision;
 
 const asStorageCall = <T>(read: () => T) =>
   new Promise<T>((resolve) => {
@@ -172,10 +205,18 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
     epoch: room.epoch,
     floor: room.floor,
     head: headOf(room),
+    revision: room.revision,
+    rules: room.rules,
     schema: room.schema,
+    schemaIdentity: room.schemaIdentity,
+    upgradeVersion: room.upgradeVersion,
   });
-  const after = (name: string, version: number) =>
-    roomOf(name).entries.filter(({ entry }) => entry.version > version);
+  const after = (name: string, version: number, throughVersion?: number) =>
+    roomOf(name).entries.filter(
+      ({ entry }) =>
+        entry.version > version &&
+        (throughVersion === undefined || entry.version <= throughVersion)
+    );
 
   return {
     checkpoint: (name, version) =>
@@ -194,7 +235,10 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
 
         return checkpoints
           .slice(Math.max(newest, 0))
-          .map((checkpoint) => checkpoint.version);
+          .map(({ at, version: checkpointVersion }) => ({
+            at,
+            version: checkpointVersion,
+          }));
       }),
     deletedIds: (name, ids) =>
       asStorageCall(() => {
@@ -206,8 +250,10 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           return item ? [item.record] : [];
         });
       }),
-    entries: (name, version) =>
-      asStorageCall(() => after(name, version).map(({ entry }) => entry)),
+    entries: (name, version, throughVersion) =>
+      asStorageCall(() =>
+        after(name, version, throughVersion).map(({ entry }) => entry)
+      ),
     lastSeq: (name, writer) =>
       asStorageCall(() => {
         const room = roomOf(name);
@@ -252,6 +298,12 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           return author === undefined ? [] : [{ author, change }];
         });
       }),
+    peek: (name) =>
+      asStorageCall(() => {
+        const room = rooms.get(name);
+
+        return room ? stored(room) : null;
+      }),
     reach: (name, limit) =>
       asStorageCall(() => {
         const room = roomOf(name);
@@ -264,15 +316,60 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
 
         return room.floor;
       }),
+    readSnapshot: (name, version) =>
+      asStorageCall(() => {
+        const room = rooms.get(name);
+
+        if (!room) return null;
+
+        const header = stored(room);
+        const target = version ?? header.head;
+
+        if (
+          !Number.isSafeInteger(target) ||
+          target < header.floor ||
+          target > header.head
+        ) {
+          return null;
+        }
+
+        const checkpoint = room.checkpoints.findLast(
+          (candidate) => candidate.version <= target
+        );
+
+        if (!checkpoint) return null;
+
+        const slice = room.entries.filter(
+          ({ entry }) =>
+            entry.version > checkpoint.version && entry.version <= target
+        );
+        const logged = slice.reduce((total, { bytes }) => total + bytes, 0);
+
+        return {
+          checkpoint,
+          entries: slice.map(({ entry }) => entry),
+          logged,
+          room: header,
+        };
+      }),
     receipt: (name, key) =>
       asStorageCall(() => roomOf(name).receipts.get(keyOf(key)) ?? null),
-    reset: (name, create) =>
-      asStorageCall(() => {
+    reset: (name, create, expected) =>
+      asStorageCall((): SyncRoomUpdateResult => {
+        const existing = rooms.get(name);
+
+        if (expected && (!existing || !matchesExpected(existing, expected))) {
+          return {
+            actual: existing ? stored(existing) : null,
+            ok: false,
+          };
+        }
+
         const room = createRoom(create);
 
         rooms.set(name, room);
 
-        return stored(room);
+        return { ok: true, room: stored(room) };
       }),
     scopes: (name, scopeNames) =>
       asStorageCall(() => {
@@ -290,6 +387,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
         checkpoint,
         deletedIds,
         entry,
+        expected,
         mark,
         owners,
         receipt,
@@ -297,8 +395,27 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
         scopes,
       }
     ) =>
-      asStorageCall(() => {
-        const room = roomOf(name);
+      asStorageCall((): SyncSettleResult => {
+        const room = rooms.get(name);
+
+        if (!room || !matchesExpected(room, expected)) {
+          return { actual: room ? stored(room) : null, ok: false };
+        }
+        if (entry && entry.version !== headOf(room) + 1) {
+          return { actual: stored(room), ok: false };
+        }
+
+        const existingMark = room.marks.get(mark.writer);
+
+        if (existingMark && existingMark.actor !== mark.actor) {
+          return { actual: stored(room), ok: false };
+        }
+
+        const receiptKey = keyOf(receipt.key);
+
+        if (room.receipts.has(receiptKey)) {
+          return { actual: stored(room), ok: false };
+        }
 
         if (entry) {
           const { bytes, ...saved } = entry;
@@ -316,18 +433,53 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
             maxDeletedIdBytes
           );
         }
-        room.marks.set(mark.writer, mark);
-        room.receipts.set(keyOf(receipt.key), receipt);
+        if (!existingMark) {
+          room.marks.set(mark.writer, mark);
+        }
+        room.receipts.set(receiptKey, receipt);
         if (entry && checkpoint) {
           room.checkpoints.push({
             at: entry.at,
             document: checkpoint.document,
             version: entry.version,
           });
-          compact(room, checkpoint.compactBefore);
+          if (checkpoint.compactThrough !== undefined) {
+            compactThrough(room, checkpoint.compactThrough);
+          }
+        }
+        room.revision += 1;
+
+        return { floor: room.floor, ok: true, revision: room.revision };
+      }),
+    updateSchema: (
+      name,
+      {
+        expected,
+        expectedSchema,
+        rules,
+        schema,
+        schemaIdentity,
+        upgradeVersion,
+      }
+    ) =>
+      asStorageCall((): SyncRoomUpdateResult => {
+        const room = rooms.get(name);
+
+        if (
+          !room ||
+          !matchesExpected(room, expected) ||
+          room.schema !== expectedSchema
+        ) {
+          return { actual: room ? stored(room) : null, ok: false };
         }
 
-        return room.floor;
+        room.schema = schema;
+        room.schemaIdentity = schemaIdentity;
+        room.rules = rules;
+        room.upgradeVersion = Math.max(room.upgradeVersion, upgradeVersion);
+        room.revision += 1;
+
+        return { ok: true, room: stored(room) };
       }),
   };
 };

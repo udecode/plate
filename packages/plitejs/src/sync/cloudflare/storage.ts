@@ -1,3 +1,4 @@
+import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import {
   type ChangeOwner,
   type Checkpoint,
@@ -9,7 +10,10 @@ import {
   type StoredEntry,
   type StoredReceipt,
   type StoredRoom,
+  type SyncRoomUpdateResult,
+  type SyncSettleResult,
   type SyncStorage,
+  type SyncStorageExpected,
   type SyncStorageInit,
   type SyncStorageLimits,
 } from '../server/storage';
@@ -18,8 +22,8 @@ import type { RoomStorage, SqlValue } from './platform';
 // An entry's `bytes` comes before its `change`, so reading `bytes` reads no
 // change's overflow pages.
 const TABLES = `
-CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL, schema_identity TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT);
 CREATE TABLE IF NOT EXISTS checkpoints (version INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS checkpoint_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
 CREATE TABLE IF NOT EXISTS marks (writer TEXT PRIMARY KEY, actor TEXT NOT NULL) WITHOUT ROWID;
@@ -43,6 +47,12 @@ const asStorageCall = <T>(read: () => T) =>
 const entryOf = (row: Row): StoredEntry => ({
   at: row.at as number,
   change: JSON.parse(row.change as string),
+  ...(row.entry_meta === null || row.entry_meta === undefined
+    ? {}
+    : { entryMeta: JSON.parse(row.entry_meta as string) }),
+  ...(row.principal === null || row.principal === undefined
+    ? {}
+    : { principal: row.principal as string }),
   seq: row.seq as number,
   version: row.version as number,
   writer: row.writer as string,
@@ -77,6 +87,15 @@ const scopeOf = (row: Row): ScopeRecord => ({
   writer: row.writer as string | null,
 });
 
+const matchesExpected = (
+  current: StoredRoom | null,
+  expected: SyncStorageExpected
+): current is StoredRoom =>
+  current !== null &&
+  current.epoch === expected.epoch &&
+  current.head === expected.head &&
+  current.revision === expected.revision;
+
 /** Storage for the one room a Durable Object holds, in its SQLite database. */
 export const sqliteStorage = (
   room: string,
@@ -88,6 +107,13 @@ export const sqliteStorage = (
   const { sql } = storage;
   const rows = (query: string, ...bindings: SqlValue[]) =>
     sql.exec(query, ...bindings).toArray();
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const columns = rows(`PRAGMA table_info(${table})`);
+
+    if (!columns.some((row) => row.name === column)) {
+      sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
   const own = (name: string) => {
     if (name !== room) {
       throw new Error(`This object holds room ${room}, not room ${name}.`);
@@ -186,13 +212,18 @@ export const sqliteStorage = (
   const initRoom = ({
     checkpoint,
     owners,
+    rules,
     schema,
+    schemaIdentity,
     scopes,
   }: SyncStorageInit) => {
     sql.exec(
-      'INSERT INTO room (id, epoch, schema, floor) VALUES (0, ?, ?, ?)',
+      'INSERT INTO room (id, epoch, schema, floor, schema_identity, rules, upgrade_version, revision) VALUES (0, ?, ?, ?, ?, ?, ?, 0)',
       crypto.randomUUID(),
       schema,
+      checkpoint.version,
+      JSON.stringify(schemaIdentity),
+      rules,
       checkpoint.version
     );
     writeCheckpoint(checkpoint);
@@ -200,10 +231,10 @@ export const sqliteStorage = (
     bindScopes(scopes?.() ?? []);
   };
   const floorOf = () => rows('SELECT floor FROM room')[0].floor as number;
-  const compact = (before: number) => {
+  const compactThrough = (through: number, epoch: string) => {
     const [{ version }] = rows(
-      'SELECT MAX(version) AS version FROM checkpoints WHERE at < ?',
-      before
+      'SELECT MAX(version) AS version FROM checkpoints WHERE version <= ?',
+      through
     );
     const current = floorOf();
     const floor = Math.max(current, (version as number | null) ?? 0);
@@ -215,6 +246,11 @@ export const sqliteStorage = (
     sql.exec('DELETE FROM checkpoints WHERE version < ?', floor);
     sql.exec('DELETE FROM checkpoint_parts WHERE version < ?', floor);
     sql.exec('DELETE FROM deleted_ids WHERE version <= ?', floor);
+    sql.exec(
+      'UPDATE receipts SET published = NULL WHERE epoch = ? AND version <= ?',
+      epoch,
+      floor
+    );
   };
   const checkpointOf = (row: Row): Checkpoint => {
     const decoder = new TextDecoder();
@@ -236,7 +272,9 @@ export const sqliteStorage = (
     };
   };
   const stored = (): StoredRoom | null => {
-    const [row] = rows('SELECT epoch, schema, floor FROM room');
+    const [row] = rows(
+      'SELECT epoch, schema, floor, schema_identity, rules, upgrade_version, revision FROM room'
+    );
 
     if (!row) return null;
 
@@ -246,11 +284,24 @@ export const sqliteStorage = (
       epoch: row.epoch as string,
       floor: row.floor as number,
       head: (head as number | null) ?? (row.floor as number),
+      revision: (row.revision as number | null) ?? 0,
+      rules: (row.rules as number | null) ?? 0,
       schema: row.schema as string,
+      schemaIdentity:
+        row.schema_identity === null || row.schema_identity === undefined
+          ? null
+          : (JSON.parse(row.schema_identity as string) as EditorSchemaIdentity),
+      upgradeVersion: (row.upgrade_version as number | null) ?? 0,
     };
   };
 
   sql.exec(TABLES);
+  ensureColumn('room', 'schema_identity', 'TEXT');
+  ensureColumn('room', 'rules', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('room', 'upgrade_version', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('room', 'revision', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('entries', 'principal', 'TEXT');
+  ensureColumn('entries', 'entry_meta', 'TEXT');
 
   return {
     checkpoint: (name, version) =>
@@ -269,10 +320,13 @@ export const sqliteStorage = (
         own(name);
 
         return rows(
-          'SELECT version FROM checkpoints WHERE version >= (SELECT COALESCE(MAX(version), ?) FROM checkpoints WHERE version <= ?) ORDER BY version',
+          'SELECT version, at FROM checkpoints WHERE version >= (SELECT COALESCE(MAX(version), ?) FROM checkpoints WHERE version <= ?) ORDER BY version',
           version,
           version
-        ).map((row) => row.version as number);
+        ).map((row) => ({
+          at: row.at as number,
+          version: row.version as number,
+        }));
       }),
     deletedIds: (name, ids) =>
       asStorageCall(() => {
@@ -287,13 +341,21 @@ export const sqliteStorage = (
           return row ? [deletedIdOf(row)] : [];
         });
       }),
-    entries: (name, version) =>
+    entries: (name, version, throughVersion) =>
       asStorageCall(() => {
         own(name);
 
-        return rows(
-          'SELECT version, at, writer, seq, change FROM entries WHERE version > ? ORDER BY version',
-          version
+        return (
+          throughVersion === undefined
+            ? rows(
+                'SELECT version, at, writer, seq, change, principal, entry_meta FROM entries WHERE version > ? ORDER BY version',
+                version
+              )
+            : rows(
+                'SELECT version, at, writer, seq, change, principal, entry_meta FROM entries WHERE version > ? AND version <= ? ORDER BY version',
+                version,
+                throughVersion
+              )
         ).map(entryOf);
       }),
     lastSeq: (name, writer) =>
@@ -321,6 +383,7 @@ export const sqliteStorage = (
         if (existing) return existing;
 
         storage.transactionSync(() => {
+          if (stored()) return;
           initRoom(create);
         });
 
@@ -361,6 +424,12 @@ export const sqliteStorage = (
           return row ? [{ author: row.author as string | null, change }] : [];
         });
       }),
+    peek: (name) =>
+      asStorageCall(() => {
+        own(name);
+
+        return stored();
+      }),
     reach: (name, limit) =>
       asStorageCall(() => {
         own(name);
@@ -376,6 +445,50 @@ export const sqliteStorage = (
 
         return floorOf();
       }),
+    readSnapshot: (name, version) =>
+      asStorageCall(() => {
+        own(name);
+
+        const current = stored();
+
+        if (!current) return null;
+
+        const target = version ?? current.head;
+
+        if (
+          !Number.isSafeInteger(target) ||
+          target < current.floor ||
+          target > current.head
+        ) {
+          return null;
+        }
+
+        const [checkpointRow] = rows(
+          'SELECT version, at FROM checkpoints WHERE version <= ? ORDER BY version DESC LIMIT 1',
+          target
+        );
+
+        if (!checkpointRow) return null;
+
+        const checkpoint = checkpointOf(checkpointRow);
+        const entryRows = rows(
+          'SELECT version, at, writer, seq, bytes, change, principal, entry_meta FROM entries WHERE version > ? AND version <= ? ORDER BY version',
+          checkpoint.version,
+          target
+        );
+        let logged = 0;
+
+        for (const row of entryRows) {
+          logged += row.bytes as number;
+        }
+
+        return {
+          checkpoint,
+          entries: entryRows.map(entryOf),
+          logged,
+          room: current,
+        };
+      }),
     receipt: (name, { epoch, seq, writer }) =>
       asStorageCall(() => {
         own(name);
@@ -389,11 +502,19 @@ export const sqliteStorage = (
 
         return row ? receiptOf(row) : null;
       }),
-    reset: (name, create) =>
-      asStorageCall(() => {
+    reset: (name, create, expected) =>
+      asStorageCall((): SyncRoomUpdateResult => {
         own(name);
 
-        storage.transactionSync(() => {
+        return storage.transactionSync((): SyncRoomUpdateResult => {
+          if (expected) {
+            const current = stored();
+
+            if (!matchesExpected(current, expected)) {
+              return { actual: current, ok: false };
+            }
+          }
+
           sql.exec('DELETE FROM room');
           sql.exec('DELETE FROM entries');
           sql.exec('DELETE FROM checkpoints');
@@ -404,9 +525,9 @@ export const sqliteStorage = (
           sql.exec('DELETE FROM scopes');
           sql.exec('DELETE FROM deleted_ids');
           initRoom(create);
-        });
 
-        return stored() as StoredRoom;
+          return { ok: true, room: stored() as StoredRoom };
+        });
       }),
     scopes: (name, scopeNames) =>
       asStorageCall(() => {
@@ -427,6 +548,7 @@ export const sqliteStorage = (
         checkpoint,
         deletedIds,
         entry,
+        expected,
         mark,
         owners,
         receipt,
@@ -434,19 +556,52 @@ export const sqliteStorage = (
         scopes,
       }
     ) =>
-      asStorageCall(() => {
+      asStorageCall((): SyncSettleResult => {
         own(name);
 
-        return storage.transactionSync(() => {
+        return storage.transactionSync((): SyncSettleResult => {
+          const current = stored();
+
+          if (!matchesExpected(current, expected)) {
+            return { actual: current, ok: false };
+          }
+          if (entry && entry.version !== current.head + 1) {
+            return { actual: current, ok: false };
+          }
+
+          const [existingMark] = rows(
+            'SELECT actor FROM marks WHERE writer = ?',
+            mark.writer
+          );
+
+          if (existingMark && existingMark.actor !== mark.actor) {
+            return { actual: current, ok: false };
+          }
+
+          const [existingReceipt] = rows(
+            'SELECT digest FROM receipts WHERE epoch = ? AND writer = ? AND seq = ?',
+            receipt.key.epoch,
+            receipt.key.writer,
+            receipt.key.seq
+          );
+
+          if (existingReceipt) {
+            return { actual: current, ok: false };
+          }
+
           if (entry) {
             sql.exec(
-              'INSERT INTO entries (version, at, writer, seq, bytes, change) VALUES (?, ?, ?, ?, ?, ?)',
+              'INSERT INTO entries (version, at, writer, seq, bytes, change, principal, entry_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
               entry.version,
               entry.at,
               entry.writer,
               entry.seq,
               entry.bytes,
-              JSON.stringify(entry.change)
+              JSON.stringify(entry.change),
+              entry.principal ?? null,
+              entry.entryMeta === undefined
+                ? null
+                : JSON.stringify(entry.entryMeta)
             );
           }
           bindOwners(owners ?? []);
@@ -454,13 +609,15 @@ export const sqliteStorage = (
           if ((deletedIds?.length ?? 0) > 0 || (restoredIds?.length ?? 0) > 0) {
             applyDeletedIds(deletedIds ?? [], restoredIds ?? []);
           }
+          if (!existingMark) {
+            sql.exec(
+              'INSERT INTO marks (writer, actor) VALUES (?, ?)',
+              mark.writer,
+              mark.actor
+            );
+          }
           sql.exec(
-            'INSERT OR REPLACE INTO marks (writer, actor) VALUES (?, ?)',
-            mark.writer,
-            mark.actor
-          );
-          sql.exec(
-            'INSERT OR REPLACE INTO receipts (epoch, writer, seq, digest, status, version, published) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO receipts (epoch, writer, seq, digest, status, version, published) VALUES (?, ?, ?, ?, ?, ?, ?)',
             receipt.key.epoch,
             receipt.key.writer,
             receipt.key.seq,
@@ -475,10 +632,55 @@ export const sqliteStorage = (
               document: checkpoint.document,
               version: entry.version,
             });
-            compact(checkpoint.compactBefore);
+            if (checkpoint.compactThrough !== undefined) {
+              compactThrough(checkpoint.compactThrough, current.epoch);
+            }
           }
 
-          return floorOf();
+          const nextRevision = current.revision + 1;
+
+          sql.exec('UPDATE room SET revision = ?', nextRevision);
+
+          return { floor: floorOf(), ok: true, revision: nextRevision };
+        });
+      }),
+    updateSchema: (
+      name,
+      {
+        expected,
+        expectedSchema,
+        rules,
+        schema,
+        schemaIdentity,
+        upgradeVersion,
+      }
+    ) =>
+      asStorageCall((): SyncRoomUpdateResult => {
+        own(name);
+
+        return storage.transactionSync((): SyncRoomUpdateResult => {
+          const current = stored();
+
+          if (
+            !matchesExpected(current, expected) ||
+            current.schema !== expectedSchema
+          ) {
+            return { actual: current, ok: false };
+          }
+
+          const nextUpgrade = Math.max(current.upgradeVersion, upgradeVersion);
+          const nextRevision = current.revision + 1;
+
+          sql.exec(
+            'UPDATE room SET schema = ?, schema_identity = ?, rules = ?, upgrade_version = ?, revision = ?',
+            schema,
+            JSON.stringify(schemaIdentity),
+            rules,
+            nextUpgrade,
+            nextRevision
+          );
+
+          return { ok: true, room: stored() as StoredRoom };
         });
       }),
   };

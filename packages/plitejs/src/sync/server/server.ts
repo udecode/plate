@@ -42,6 +42,7 @@ import type {
   EditorView,
   Value,
 } from '../../interfaces/editor';
+import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { randomUuid } from '../../internal/random-uuid';
 import {
   encodePresenceServerFrame,
@@ -65,6 +66,7 @@ import {
   SYNC_PING,
   SYNC_PONG,
   SYNC_PROTOCOL,
+  SYNC_RULES,
   digestOf,
   dispositionOf,
   documentOf,
@@ -391,8 +393,12 @@ type LoadedRoom = {
   isSetValued: DocumentSetPropertyResolver;
   logged: number;
   name: string;
+  revision: number;
+  rules: number;
   schema: string;
+  schemaIdentity: EditorSchemaIdentity | null;
   serving: boolean;
+  upgradeVersion: number;
   value: JsonEditorValue;
 };
 
@@ -520,6 +526,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       authored
     );
     const schema = await schemaFingerprintOf(editor);
+    const schemaIdentity = editor.read.schema.identity();
     const document = valueOf(editor);
     const stored = await storage.load(name, {
       checkpoint: { at: Date.now(), document, version: 0 },
@@ -528,7 +535,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           roomAuthored.claimsIn(document),
           roomAuthored.decidedIn(document)
         ),
+      rules: SYNC_RULES,
       schema,
+      schemaIdentity,
       scopes: () => seedScopesOf(document),
     });
     const room: LoadedRoom = {
@@ -545,19 +554,43 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       isSetValued: setValuedIn(editor),
       logged: 0,
       name,
+      revision: stored.revision,
+      rules: stored.rules,
       schema,
+      schemaIdentity: stored.schemaIdentity,
       serving: false,
+      upgradeVersion: stored.upgradeVersion,
       value: document,
     };
 
     if (stored.schema !== schema) return room;
 
-    const checkpoint = await checkpointAt(name, room.head);
-    const { baseValue } = await replay(name, checkpoint, room.head);
+    const snapshot = await storage.readSnapshot(name);
+
+    if (!snapshot) {
+      throw new Error(`Room ${name} has no consistent snapshot at load.`);
+    }
+
+    room.epoch = snapshot.room.epoch;
+    room.floor = snapshot.room.floor;
+    room.head = snapshot.room.head;
+    room.revision = snapshot.room.revision;
+    room.rules = snapshot.room.rules;
+    room.schemaIdentity = snapshot.room.schemaIdentity;
+    room.upgradeVersion = snapshot.room.upgradeVersion;
+
+    if (snapshot.room.schema !== schema) return room;
+
+    const { baseValue } = replayEntries(
+      name,
+      snapshot.checkpoint,
+      snapshot.entries,
+      room.head
+    );
 
     room.value = baseValue;
-    room.checkpointed = checkpoint.version;
-    room.logged = await storage.logged(name, checkpoint.version);
+    room.checkpointed = snapshot.checkpoint.version;
+    room.logged = snapshot.logged;
     serveFromHead(room);
 
     return room;
@@ -627,19 +660,45 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     return checkpoint;
   };
 
-  const replay = async (name: string, checkpoint: Checkpoint, base: number) => {
+  const replayEntries = (
+    name: string,
+    checkpoint: Checkpoint,
+    entries: readonly StoredEntry[],
+    base: number
+  ) => {
     let baseValue: JsonEditorValue = checkpoint.document;
+    let expectedVersion = checkpoint.version + 1;
     const gap: Array<Readonly<{ change: DocumentChange; writer: string }>> = [];
 
-    for (const entry of await storage.entries(name, checkpoint.version)) {
+    for (const entry of entries) {
+      if (entry.version !== expectedVersion) {
+        throw new Error(
+          `Room ${name} entry log gap at version ${expectedVersion} (saw ${entry.version}).`
+        );
+      }
+      expectedVersion += 1;
+
       const change = DocumentChange.fromJSON(entry.change);
 
       if (entry.version <= base) baseValue = change.apply(baseValue);
       else gap.push({ change, writer: entry.writer });
     }
+    if (expectedVersion <= base) {
+      throw new Error(
+        `Room ${name} entry log ended at ${expectedVersion - 1} before base ${base}.`
+      );
+    }
 
     return { baseValue, gap };
   };
+
+  const replay = async (name: string, checkpoint: Checkpoint, base: number) =>
+    replayEntries(
+      name,
+      checkpoint,
+      await storage.entries(name, checkpoint.version),
+      base
+    );
 
   const storedHistory = async (room: LoadedRoom, base: number) => {
     if (
@@ -653,7 +712,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (at === undefined) return null;
 
-    return replay(room.name, await checkpointAt(room.name, at), base);
+    return replay(room.name, await checkpointAt(room.name, at.version), base);
   };
 
   const historyOf = (room: LoadedRoom, base: number) =>
@@ -836,14 +895,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       storage.reach(room.name, READ_BYTES),
       storage.checkpoints(room.name, from),
     ]);
-    const at = checkpoints.find((version) => version >= reach);
+    const at = checkpoints.find((checkpoint) => checkpoint.version >= reach);
 
     if (at === undefined) return null;
 
     const { baseValue, gap } = await replay(
       room.name,
-      await checkpointAt(room.name, at),
-      Math.max(at, from)
+      await checkpointAt(room.name, at.version),
+      Math.max(at.version, from)
     );
     const entries: LaterEntry[] = [];
     let value = baseValue;
@@ -1015,20 +1074,28 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
   };
 
+  type SettleOutcome =
+    | Readonly<{ actual: StoredRoom | null; kind: 'conflict' }>
+    | Readonly<{ kind: 'receipt'; receipt: SyncReceipt | null }>;
+
   const settleIn = async (
     room: LoadedRoom,
     member: Member,
     submit: SyncSubmit,
     source: 'peer' | 'server' = 'peer',
     beforeSettle: () => boolean = () => true
-  ): Promise<SyncReceipt | null> => {
+  ): Promise<SettleOutcome> => {
     const { base, seq, writer } = submit;
+    const done = (receipt: SyncReceipt | null): SettleOutcome => ({
+      kind: 'receipt',
+      receipt,
+    });
     const refuse = (reason: SyncSubmitRefusal) =>
-      refusal(submit, reason, room.head);
+      done(refusal(submit, reason, room.head));
 
     if (!servesSchema(room, member.schema)) return refuse('schema');
     if (member.epoch !== room.epoch) {
-      return {
+      return done({
         epoch: room.epoch,
         reason: 'epoch',
         seq,
@@ -1036,7 +1103,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         type: 'receipt',
         version: room.head,
         writer,
-      };
+      });
     }
     if (member.grant.access === 'read') return refuse('grant');
 
@@ -1085,14 +1152,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (prior) {
       if (prior.digest !== digest) return refuse('reused');
 
-      return {
+      return done({
         ...(prior.published ? { published: prior.published } : {}),
         seq,
         status: 'duplicate',
         type: 'receipt',
         version: prior.version,
         writer,
-      };
+      });
     }
 
     if (base > room.head) return refuse('ahead');
@@ -1258,20 +1325,31 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         : gap.length === 0 || change.empty || rebasedSatisfied;
 
       if (!emptyHeld) return refuse('lost');
-      if (!beforeSettle()) return null;
+      if (!beforeSettle()) return done(null);
 
-      await storage.settle(room.name, {
+      const settled = await storage.settle(room.name, {
+        expected: {
+          epoch: room.epoch,
+          head: room.head,
+          revision: room.revision,
+        },
         mark,
         receipt: { digest, key, status: 'satisfied', version: room.head },
       });
 
-      return {
+      if (!settled.ok) {
+        return { actual: settled.actual, kind: 'conflict' };
+      }
+      room.floor = settled.floor;
+      room.revision = settled.revision;
+
+      return done({
         seq,
         status: 'satisfied',
         type: 'receipt',
         version: room.head,
         writer,
-      };
+      });
     }
     if (
       gap.length > 0 &&
@@ -1323,7 +1401,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (!beforeSettle()) {
       renewEditor(room);
 
-      return null;
+      return done(null);
     }
 
     const rewritten =
@@ -1333,11 +1411,30 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       version - room.checkpointed >= checkpointEvery ||
       room.logged + bytes >= CHECKPOINT_BYTES;
 
-    room.floor = await storage.settle(room.name, {
+    let compactThrough: number | undefined;
+
+    if (due) {
+      const compactBefore = at - RETENTION_MS;
+      const checkpoints = await storage.checkpoints(room.name, room.floor);
+      const eligible = checkpoints.findLast(
+        (checkpoint) => checkpoint.at < compactBefore
+      );
+
+      if (eligible && eligible.version > room.floor) {
+        compactThrough = eligible.version;
+      }
+      if (!beforeSettle()) {
+        renewEditor(room);
+
+        return done(null);
+      }
+    }
+
+    const settled = await storage.settle(room.name, {
       ...(due
         ? {
             checkpoint: {
-              compactBefore: at - RETENTION_MS,
+              ...(compactThrough === undefined ? {} : { compactThrough }),
               document: documentOf(headValue),
             },
           }
@@ -1346,6 +1443,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         ? { deletedIds: v4Check.deletedIds }
         : {}),
       entry: { at, bytes, change: published, seq, version, writer },
+      expected: {
+        epoch: room.epoch,
+        head: room.head,
+        revision: room.revision,
+      },
       mark,
       owners: covered.owners,
       receipt: { digest, key, status: 'accepted', version, ...rewritten },
@@ -1355,20 +1457,28 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ...(v4Check.scopes.length > 0 ? { scopes: v4Check.scopes } : {}),
     });
 
+    if (!settled.ok) {
+      renewEditor(room);
+
+      return { actual: settled.actual, kind: 'conflict' };
+    }
+
+    room.floor = settled.floor;
+    room.revision = settled.revision;
     room.head = version;
     room.headEntry = { change: published, seq, version, writer };
     room.value = headValue;
     room.checkpointed = due ? version : room.checkpointed;
     room.logged = due ? 0 : room.logged + bytes;
 
-    return {
+    return done({
       ...rewritten,
       seq,
       status: 'accepted',
       type: 'receipt',
       version,
       writer,
-    };
+    });
   };
 
   const catchUpOf = async (
@@ -1433,13 +1543,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
-  const writeTurn = <T>(name: string, fn: (room: LoadedRoom) => Promise<T>) =>
+  const writeTurn = <T>(
+    name: string,
+    fn: (room: LoadedRoom, slot: Slot) => Promise<T>
+  ) =>
     inRoom(name, async (room, slot) => {
       await bringUp(room, slot);
 
-      const result = await fn(room);
+      const result = await fn(room, slot);
 
-      await bringUp(room, slot);
+      if (slot.room) {
+        await bringUp(slot.room, slot);
+      }
 
       return result;
     });
@@ -1824,23 +1939,56 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return;
       }
 
-      await writeTurn(request.room, async (room) => {
-        if (!live(peer, Date.now())) return;
-        if (refused >= MAX_REFUSED) {
-          teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
+      await writeTurn(request.room, async (initialRoom, slot) => {
+        let activeRoom = initialRoom;
+        let receipt: SyncReceipt | null = null;
 
-          return;
+        for (let attemptIndex = 0; attemptIndex < 2; attemptIndex += 1) {
+          if (!live(peer, Date.now())) return;
+          if (refused >= MAX_REFUSED) {
+            teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
+
+            return;
+          }
+          if (!joined || peer.grant === null) {
+            peer.deliver(refusal(message, 'hello', 0));
+
+            return;
+          }
+
+          const member: Member = { ...joined, grant: peer.grant };
+          const outcome = await settleIn(
+            activeRoom,
+            member,
+            message,
+            'peer',
+            () => live(peer, Date.now())
+          );
+
+          if (outcome.kind === 'receipt') {
+            ({ receipt } = outcome);
+            break;
+          }
+
+          slot.room = null;
+          if (attemptIndex === 1) {
+            teardown(
+              SYNC_CLOSE.error,
+              'The sync room encountered concurrent write contention.'
+            );
+
+            return;
+          }
+
+          const reloaded = await load(request.room);
+
+          slot.room = reloaded;
+          activeRoom = reloaded;
+          refuseOtherEpochs(reloaded, slot);
+          initRestoredPeers(reloaded, slot);
+          if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+          await bringUp(reloaded, slot);
         }
-        if (!joined || peer.grant === null) {
-          peer.deliver(refusal(message, 'hello', 0));
-
-          return;
-        }
-
-        const member: Member = { ...joined, grant: peer.grant };
-        const receipt = await settleIn(room, member, message, 'peer', () =>
-          live(peer, Date.now())
-        );
 
         if (!receipt || !live(peer, Date.now())) return;
 
@@ -1999,7 +2147,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     grant: SyncGrant,
     fn: (view: SyncServerEditorView<TEditor>) => T
   ): Promise<SyncServerRunResult<T>> =>
-    writeTurn(name, async (room): Promise<SyncServerRunResult<T>> => {
+    writeTurn(name, async (room, slot): Promise<SyncServerRunResult<T>> => {
       const checkedGrant = readSyncGrant(grant, Date.now());
 
       if (!checkedGrant) {
@@ -2103,13 +2251,42 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         seq: await nextSeq(),
         writer,
       };
-      const receipt = await settleIn(
+      const outcome = await settleIn(
         room,
         { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
         { ...submit, digest: await digestOf(submit), type: 'submit' },
         'server',
         () => !isGrantExpired(checkedGrant, Date.now())
       );
+
+      if (outcome.kind === 'conflict') {
+        slot.room = null;
+        if (outcome.actual && outcome.actual.epoch !== room.epoch) {
+          return {
+            ok: false,
+            receipt: {
+              epoch: outcome.actual.epoch,
+              reason: 'epoch',
+              seq: submit.seq,
+              status: 'refused',
+              type: 'receipt',
+              version: outcome.actual.head,
+              writer,
+            },
+          };
+        }
+
+        return {
+          ok: false,
+          receipt: refusal(
+            { seq: submit.seq, writer },
+            'lost',
+            outcome.actual?.head ?? room.head
+          ),
+        };
+      }
+
+      const { receipt } = outcome;
 
       if (!receipt || receipt.status === 'refused') {
         return {
@@ -2159,17 +2336,26 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           authored
         );
         const schema = await schemaFingerprintOf(editor);
+        const schemaIdentity = editor.read.schema.identity();
         const document = valueOf(editor);
-        const stored = await storage.reset(name, {
+        const resetResult = await storage.reset(name, {
           checkpoint: { at: Date.now(), document, version: 0 },
           owners: () =>
             seedOwnersOf(
               roomAuthored.claimsIn(document),
               roomAuthored.decidedIn(document)
             ),
+          rules: SYNC_RULES,
           schema,
+          schemaIdentity,
           scopes: () => seedScopesOf(document),
         });
+
+        if (!resetResult.ok) {
+          throw new Error(`Room ${name} reset failed unexpectedly.`);
+        }
+
+        const stored = resetResult.room;
         const room: LoadedRoom = {
           actorMints: new Map(),
           authored: roomAuthored,
@@ -2184,8 +2370,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           isSetValued: setValuedIn(editor),
           logged: 0,
           name,
+          revision: stored.revision,
+          rules: stored.rules,
           schema,
+          schemaIdentity: stored.schemaIdentity,
           serving: false,
+          upgradeVersion: stored.upgradeVersion,
           value: document,
         };
 

@@ -1,14 +1,26 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
+import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import type { SyncEntry } from '../wire/protocol';
 
-/** Logged sync entry persisted with its server commit timestamp `at`. */
-export type StoredEntry = SyncEntry & Readonly<{ at: number }>;
+/** Logged sync entry persisted with its server commit timestamp `at` and optional provenance. */
+export type StoredEntry = SyncEntry &
+  Readonly<{
+    at: number;
+    entryMeta?: Readonly<Record<string, unknown>>;
+    principal?: string;
+  }>;
 
 /** The room's document after the entry at `version`, written at `at`. */
 export type Checkpoint = Readonly<{
   at: number;
   document: JsonEditorValue;
+  version: number;
+}>;
+
+/** Metadata for one stored checkpoint without loading its document payload. */
+export type CheckpointMeta = Readonly<{
+  at: number;
   version: number;
 }>;
 
@@ -78,26 +90,66 @@ export const deletedIdRecordBytes = (record: DeletedIdRecord): number =>
   utf8Encoder.encode(record.deletedBy).length +
   64;
 
+/** Expected durable room state for compare-and-swap mutations. */
+export type SyncStorageExpected = Readonly<{
+  epoch: string;
+  head: number;
+  revision: number;
+}>;
+
+/** Returned when a CAS-fenced storage mutation observed a newer or missing room state. */
+export type SyncStorageConflict = Readonly<{
+  actual: StoredRoom | null;
+  ok: false;
+}>;
+
+/** Outcome of an atomic `SyncStorage.settle` transaction. */
+export type SyncSettleResult =
+  | Readonly<{ floor: number; ok: true; revision: number }>
+  | SyncStorageConflict;
+
+/** Outcome of an atomic `SyncStorage.updateSchema` or `SyncStorage.reset` transaction. */
+export type SyncRoomUpdateResult =
+  | Readonly<{ ok: true; room: StoredRoom }>
+  | SyncStorageConflict;
+
+/** In-place schema promotion payload committed under CAS. */
+export type SyncSchemaUpdate = Readonly<{
+  expected: SyncStorageExpected;
+  expectedSchema: string;
+  rules: number;
+  schema: string;
+  schemaIdentity: EditorSchemaIdentity;
+  upgradeVersion: number;
+}>;
+
 /** Initial room payload written when creating a room that storage has not seen before. */
 export type SyncStorageInit = Readonly<{
   checkpoint: Checkpoint;
   owners: () => readonly ChangeOwner[];
+  rules: number;
   schema: string;
+  schemaIdentity: EditorSchemaIdentity;
   scopes?: () => readonly ScopeRecord[];
 }>;
 
 /** Atomic batch settlement payload committed in one storage transaction. */
-export type Settlement = Readonly<{ mark: WriterMark }> &
+export type Settlement = Readonly<{
+  expected: SyncStorageExpected;
+  mark: WriterMark;
+}> &
   (
     | Readonly<{
         /**
          * The document after `entry`, saved as the checkpoint at its version
-         * and time. Storage then drops the entries and deleted IDs at or below
-         * the newest checkpoint saved before `compactBefore`, keeping every
-         * receipt, writer mark, change owner and allocation scope.
+         * and time. When `compactThrough` is set, storage advances `floor` to
+         * the newest checkpoint at or below `compactThrough`, drops entries and
+         * deleted IDs at or below the new floor, and clears `receipts.published`
+         * at or below the new floor while keeping every receipt key, mark,
+         * change owner, and allocation scope.
          */
         checkpoint?: Readonly<{
-          compactBefore: number;
+          compactThrough?: number;
           document: JsonEditorValue;
         }>;
         deletedIds?: readonly DeletedIdRecord[];
@@ -124,30 +176,55 @@ export type StoredRoom = Readonly<{
   /** Entries after `floor` are kept; compaction dropped the rest. */
   floor: number;
   head: number;
+  /** Monotonic durable mutation counter incremented on every settle and schema update. */
+  revision: number;
+  rules: number;
   schema: string;
+  schemaIdentity: EditorSchemaIdentity | null;
+  /** Version fence below which pre-upgrade bases are rejected as expired. */
+  upgradeVersion: number;
+}>;
+
+/** Consistent room header, checkpoint, bounded contiguous log, and logged bytes read in one transaction. */
+export type StoredSnapshot = Readonly<{
+  checkpoint: Checkpoint;
+  entries: readonly StoredEntry[];
+  logged: number;
+  room: StoredRoom;
 }>;
 
 /**
- * A room's durable state. `settle` is the one write a host maps to one
- * transaction, so a crash leaves the entry, the mark, the receipt, the owners,
- * the scopes, the deleted IDs and the checkpoint all written or none of them.
- * It never replaces a stored owner or scope writer.
+ * A room's durable state. `settle`, `updateSchema`, and `reset` are atomic
+ * compare-and-swap transactions fenced by `{ epoch, head, revision }`, and
+ * `readSnapshot` reads a consistent room header, checkpoint, and contiguous log
+ * slice in one transaction. Storage never overwrites a stored writer mark,
+ * receipt, change owner, or scope writer.
  */
 export type SyncStorage = Readonly<{
   /** The newest checkpoint at or below `version`. */
   checkpoint: (room: string, version: number) => Promise<Checkpoint | null>;
   /**
-   * The versions of the newest checkpoint at or below `version` and of every
-   * later checkpoint, oldest first. It reads no document.
+   * Metadata (`{ at, version }`) of the newest checkpoint at or below `version`
+   * and of every later checkpoint, oldest first. It reads no document.
    */
-  checkpoints: (room: string, version: number) => Promise<readonly number[]>;
+  checkpoints: (
+    room: string,
+    version: number
+  ) => Promise<readonly CheckpointMeta[]>;
   /** Stored deleted-ID records for `ids` that are still retained. */
   deletedIds: (
     room: string,
     ids: readonly string[]
   ) => Promise<readonly DeletedIdRecord[]>;
-  /** The entries after `version`, oldest first. */
-  entries: (room: string, version: number) => Promise<readonly StoredEntry[]>;
+  /**
+   * The entries after `version` (and at or below `throughVersion` when given),
+   * oldest first.
+   */
+  entries: (
+    room: string,
+    version: number,
+    throughVersion?: number
+  ) => Promise<readonly StoredEntry[]>;
   /**
    * The highest settled `seq` for `writer` in the room's current epoch, or 0
    * when none is stored.
@@ -155,9 +232,9 @@ export type SyncStorage = Readonly<{
   lastSeq: (room: string, writer: string) => Promise<number>;
   /**
    * The stored room. A room storage has never held is created with a new
-   * epoch, `schema`, its first checkpoint, the owners `owners` returns and
-   * the scopes `scopes` returns; a stored room ignores `create` and never
-   * calls `owners` or `scopes`.
+   * epoch, `schema`, `schemaIdentity`, `rules`, `revision = 0`, `upgradeVersion`,
+   * its first checkpoint, the owners `owners` returns and the scopes `scopes`
+   * returns; a stored room ignores `create` and never calls `owners` or `scopes`.
    */
   load: (room: string, create: SyncStorageInit) => Promise<StoredRoom>;
   /**
@@ -171,6 +248,8 @@ export type SyncStorage = Readonly<{
     room: string,
     changes: readonly string[]
   ) => Promise<readonly ChangeOwner[]>;
+  /** Reads the stored room header without creating a room if absent. */
+  peek: (room: string) => Promise<StoredRoom | null>;
   /**
    * The oldest version at or above the floor whose later entries hold at most
    * `limit` bytes, or the floor when every entry fits. It reads the entries'
@@ -178,21 +257,44 @@ export type SyncStorage = Readonly<{
    * `logged(version) <= limit` holds exactly when `version >= reach(limit)`.
    */
   reach: (room: string, limit: number) => Promise<number>;
+  /**
+   * Atomically reads the room header, the newest checkpoint at or below
+   * `version ?? room.head`, all entries in `(checkpoint.version, target]`, and
+   * the byte count after that checkpoint. Returns `null` if the room does not
+   * exist or `version` falls outside `[floor, head]`.
+   */
+  readSnapshot: (
+    room: string,
+    version?: number
+  ) => Promise<StoredSnapshot | null>;
   receipt: (room: string, key: ReceiptKey) => Promise<StoredReceipt | null>;
   /**
    * Atomically wipes the room's stored state and initializes a fresh epoch
-   * with `create`. Used for beta schema/epoch resets.
+   * with `create`. When `expected` is given, fails with a conflict unless the
+   * stored room matches `{ epoch, head, revision }`.
    */
-  reset: (room: string, create: SyncStorageInit) => Promise<StoredRoom>;
+  reset: (
+    room: string,
+    create: SyncStorageInit,
+    expected?: SyncStorageExpected
+  ) => Promise<SyncRoomUpdateResult>;
   /** Stored allocation scopes for `scopes`. */
   scopes: (
     room: string,
     scopes: readonly string[]
   ) => Promise<readonly ScopeRecord[]>;
   /**
-   * Stores `entry.bytes`, the UTF-8 length of the entry's change JSON as the
-   * room measured it, and resolves to the room's floor once the settlement is
-   * written.
+   * Atomically verifies `expected` CAS state and immutable mark/receipt
+   * bindings, commits the settlement, advances `revision`, and returns the new
+   * `floor` and `revision` or a CAS conflict.
    */
-  settle: (room: string, settlement: Settlement) => Promise<number>;
+  settle: (room: string, settlement: Settlement) => Promise<SyncSettleResult>;
+  /**
+   * Atomically updates a room's schema metadata in place under CAS, advancing
+   * `revision` without wiping history or changing `epoch`.
+   */
+  updateSchema: (
+    room: string,
+    update: SyncSchemaUpdate
+  ) => Promise<SyncRoomUpdateResult>;
 }>;
