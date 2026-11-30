@@ -54,7 +54,12 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
       ? editor.plugin(AuthoredPlugin).read.groupOf(activeId)
       : null;
 
-    return card ? { authorId: card.authorId, id: card.id } : null;
+    return card
+      ? {
+          color: suggestionColorOf(card.authorId, { userId: editor.userId }),
+          id: card.id,
+        }
+      : null;
   });
 
   React.useLayoutEffect(() => {
@@ -81,7 +86,7 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
     activeCard
       ? `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
           activeCard.id
-        )}"]{${activeDeclarations(suggestionColorOf(activeCard.authorId))}}`
+        )}"]{${activeDeclarations(activeCard.color)}}`
       : '',
   ];
 

@@ -5,7 +5,10 @@ import {
 } from 'plitejs/authored';
 
 import { definePlugin } from '../core';
-import { readEditorAuthor } from '../lib/editor/editorUser.internal';
+import {
+  peekEditorAuthor,
+  readEditorAuthor,
+} from '../lib/editor/editorUser.internal';
 import type { InternalBasePluginRuntimeExtension } from '../lib/plugin/BasePlugin';
 import type { InternalPluginDefinitionOf } from '../lib/plugin/pluginDefinitionLookup.internal';
 import { suggestionColorOf } from './suggestionColorOf';
@@ -78,7 +81,9 @@ export const AuthoredPlugin = AuthoredRuntimePlugin.extend({
 
         return {
           'data-editor-authored-color': String(
-            suggestionColorOf(youngest.author)
+            suggestionColorOf(youngest.author, {
+              userId: peekEditorAuthor(editor),
+            })
           ),
           'data-editor-authored-groups': joinUnique(cards),
           'data-editor-authored-author': joinUnique(

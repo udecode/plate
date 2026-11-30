@@ -10885,12 +10885,12 @@
         },
         "platejs/authored:suggestionColorOf": {
           "aliases": [],
-          "documentation": "The palette slot of a suggestion author: a hash of their id, so every peer\nand every reload paints one author's changes alike, whatever card holds\nthem. Two authors share a slot once in `count`.",
+          "documentation": "The palette slot of a suggestion author: when `userId` is passed, that\nviewer's own changes always take slot `0` and every other author hashes\nacross slots `1` to `count - 1`. Without `userId`, all authors hash across\n`0` to `count - 1`, so every reload paints one author's changes alike,\nwhatever card holds them.",
           "entrypoint": "platejs/authored",
           "kind": "const",
           "name": "suggestionColorOf",
           "runtime": true,
-          "signature": "suggestionColorOf: (authorId: string, count?: number) => number",
+          "signature": "suggestionColorOf: (authorId: string, options?: {\n  count?: number;\n  userId?: string;\n}) => number",
           "source": null,
           "typeParameters": []
         },

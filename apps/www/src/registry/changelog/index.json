@@ -640,6 +640,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-suggestion-self-color",
+      "href": "/registry/changelog/2026-11-30-suggestion-self-color.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Pin the current user's suggestions to green and replace the red collaborator slot with indigo",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["suggestion", "suggestion-colors"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-toc-anchors-and-navigation",
       "href": "/registry/changelog/2026-11-30-toc-anchors-and-navigation.json",
       "status": "draft",

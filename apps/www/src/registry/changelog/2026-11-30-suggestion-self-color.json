@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-suggestion-self-color",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-suggestion-self-color.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Pin the current user's suggestions to green and replace the red collaborator slot with indigo",
+  "targets": [
+    {
+      "name": "suggestion",
+      "files": ["apps/www/src/registry/components/editor/suggestion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-colors",
+      "files": [],
+      "definitionFiles": ["apps/www/src/registry/registry-styles.ts"],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for suggestion-colors."
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-suggestion-pin-current-user-s-b6400f25",
+      "kind": "behavior",
+      "summary": "Paint the current user's own suggestions and active cards in green (`--editor-suggestion-1`), map other authors to slots 2 through 7, and replace `--editor-suggestion-7`'s rose color with indigo.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion", "suggestion-colors"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-suggestion-self-color",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
