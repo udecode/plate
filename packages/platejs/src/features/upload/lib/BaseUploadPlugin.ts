@@ -370,6 +370,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
       store,
     } = context;
     const records = new Map<NodeKey, DraftRecord>();
+    const revokedTasks = new WeakSet<InternalTask>();
     const unpublished = new Set<Admission>();
     const unlist = (key?: NodeKey) => {
       const current = store.get('tasks');
@@ -472,6 +473,23 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
         pluginName: PLUGINS.upload,
       });
     };
+    const isStaleCommitWork = (
+      commit: EditorCommit,
+      replaces: boolean,
+      isLatest: boolean,
+      key: NodeKey,
+      { admittedVersion, kind }: Admission | InternalTask
+    ) => {
+      if (admittedVersion >= commit.version) return false;
+      if (replaces && admittedVersion < commit.previousVersion) {
+        return true;
+      }
+
+      return !(
+        isStoredDraft(key, kind) &&
+        (isLatest || slotIn(commit, key, kind))
+      );
+    };
     const revokeWhere = (
       matches: (key: NodeKey, work: Admission | InternalTask) => boolean
     ) => {
@@ -484,7 +502,10 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
         if (record.waiting && matches(key, record.waiting)) {
           record.waiting = undefined;
         }
-        if (record.task && matches(key, record.task)) {
+        if (
+          record.task &&
+          (revokedTasks.has(record.task) || matches(key, record.task))
+        ) {
           stopped.push(record.task);
           record.task = undefined;
           record.picture = undefined;
@@ -577,10 +598,17 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
         tasks: { ...store.get('tasks'), [upload.key]: task.resource },
       });
 
-      const owns = () =>
-        records.get(upload.key)?.task === task &&
-        !controller.signal.aborted &&
-        isStoredDraft(upload.key, upload.kind);
+      const owns = () => {
+        const current = records.get(upload.key);
+
+        return (
+          current?.task === task &&
+          !current.waiting &&
+          !revokedTasks.has(task) &&
+          !controller.signal.aborted &&
+          isStoredDraft(upload.key, upload.kind)
+        );
+      };
       const fail = (
         failure: Extract<UploadFailure, { phase: 'result' | 'upload' }>
       ) => {
@@ -602,7 +630,10 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
       };
 
       void (async () => {
-        if (closed() || !owns()) return;
+        if (closed() || !owns()) {
+          stop(upload.key, task);
+          return;
+        }
         let rawUrl: unknown = upload.url;
 
         if (rawUrl === undefined) {
@@ -930,13 +961,63 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                 given.add(key);
               });
             }
-            if (admitted.size === 0) return undefined;
-            if (!isEditorPublishingCommit(editor)) unpublished.clear();
-            for (const admission of admitted.values()) {
-              unpublished.add(admission);
+            const replaces =
+              commit.annotations[documentReplacement.key] === true;
+            const changesDocument =
+              replaces || commit.changed.hasAny('document');
+            if (admitted.size === 0 && !changesDocument) return undefined;
+            if (admitted.size > 0) {
+              if (!isEditorPublishingCommit(editor)) unpublished.clear();
+              for (const admission of admitted.values()) {
+                unpublished.add(admission);
+              }
             }
 
             return () => {
+              if (changesDocument) {
+                const isLatest = commit.version >= getSnapshotVersion(editor);
+
+                for (const admission of unpublished) {
+                  if (
+                    isStaleCommitWork(
+                      commit,
+                      replaces,
+                      isLatest,
+                      admission.key,
+                      admission
+                    )
+                  ) {
+                    unpublished.delete(admission);
+                  }
+                }
+                for (const [key, record] of records) {
+                  if (
+                    record.waiting &&
+                    isStaleCommitWork(
+                      commit,
+                      replaces,
+                      isLatest,
+                      key,
+                      record.waiting
+                    )
+                  ) {
+                    record.waiting = undefined;
+                  }
+                  if (
+                    record.task &&
+                    isStaleCommitWork(
+                      commit,
+                      replaces,
+                      isLatest,
+                      key,
+                      record.task
+                    )
+                  ) {
+                    revokedTasks.add(record.task);
+                  }
+                  prune(key, record);
+                }
+              }
               for (const [key, waiting] of admitted) {
                 if (!unpublished.delete(waiting)) continue;
                 const record = records.get(key) ?? {};
@@ -1370,17 +1451,9 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
 
           const isLatest = commit.version >= getSnapshotVersion(editor);
 
-          revokeWhere((key, { admittedVersion, kind }) => {
-            if (admittedVersion >= commit.version) return false;
-            if (replaces && admittedVersion < commit.previousVersion) {
-              return true;
-            }
-
-            return !(
-              isStoredDraft(key, kind) &&
-              (isLatest || slotIn(commit, key, kind))
-            );
-          });
+          revokeWhere((key, work) =>
+            isStaleCommitWork(commit, replaces, isLatest, key, work)
+          );
         },
       },
       update: ({ context: { afterCommit }, editor: updateEditor, tx }) => ({
