@@ -26,6 +26,7 @@ import {
   DocumentChange,
   freezeReadonlyMap,
   getAttachedV4Steps,
+  getAuthoritativeV4Steps,
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeClassificationEntries,
   getInternalDocumentChangeEntries,
@@ -34,6 +35,7 @@ import {
   getInternalDocumentRootChange,
   getV4RegisterSteps,
   isInternalRecordsOnlyChange,
+  isLoweredV4DocumentChange,
   rootsComposeRebuilds,
   valueRootIndex,
 } from './document-change';
@@ -661,7 +663,11 @@ export class ChangeDraft {
   ) {
     if (change.empty) return;
 
-    const attached = getAttachedV4Steps(change);
+    const attached =
+      getAttachedV4Steps(change) ??
+      (isLoweredV4DocumentChange(change)
+        ? getAuthoritativeV4Steps(change)
+        : null);
 
     if (attached) {
       if (this.v4Recorder.active) this.v4Recorder.appendRaw(attached);
@@ -1417,9 +1423,16 @@ export class ChangeDraft {
         records: getInternalDocumentChangeRecords(change),
       }
     );
-    const attachedSteps = getAttachedV4Steps(change);
+    const attachedSteps =
+      getAttachedV4Steps(change) ??
+      (isLoweredV4DocumentChange(change)
+        ? getAuthoritativeV4Steps(change)
+        : null);
 
     copyV4StepsMetadata(change, classifiedChange);
+    if (attachedSteps && !getAttachedV4Steps(classifiedChange)) {
+      attachV4Steps(classifiedChange, attachedSteps);
+    }
     const frozenRuntimeCandidates = freezeReadonlyMap(runtimeCandidates);
 
     if (options.classify !== false) {

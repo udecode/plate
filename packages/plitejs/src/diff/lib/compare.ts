@@ -169,7 +169,7 @@ export async function compare<V extends Value>(
       rawAfterDocument,
       beforeMatchIndex,
       afterMatchIndex,
-      matched.inPlaceMatches
+      matched.matchedPairs
     );
     after = createComparisonSnapshot(
       afterDocument,

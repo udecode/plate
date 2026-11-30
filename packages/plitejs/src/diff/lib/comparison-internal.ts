@@ -233,7 +233,7 @@ export const fillComparisonElementIds = <V extends Value>(
   after: ComparisonDocument<V>,
   beforeIndex: ComparisonDocumentIndex,
   afterIndex: ComparisonDocumentIndex,
-  inPlaceMatches: ReadonlyArray<readonly [number, number]>
+  matchedPairs: ReadonlyArray<readonly [number, number]>
 ): ComparisonDocument<V> => {
   const used = new Set<string>();
 
@@ -251,7 +251,7 @@ export const fillComparisonElementIds = <V extends Value>(
     if (id !== undefined) claimed.add(id);
   });
 
-  for (const [bIndex, aIndex] of inPlaceMatches) {
+  for (const [bIndex, aIndex] of matchedPairs) {
     const bMeta = beforeIndex.nodes[bIndex];
     const aMeta = afterIndex.nodes[aIndex];
     const bNode = nodeAtPath(before, bMeta.root, bMeta.path);

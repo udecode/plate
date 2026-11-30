@@ -1,6 +1,7 @@
 import type { EditorStateSchemaApi } from '../..';
 import {
   attachLazyV4Steps,
+  attachV4Steps,
   bindV4DocumentChange,
   createInternalDocumentChange,
   type DocumentChange,
@@ -11,6 +12,8 @@ import { DocumentIndex } from '../../core/change/document-index';
 import { cloneFrozen, jsonEqual } from '../../core/change/json';
 import { RootChange, type RootChangeJson } from '../../core/change/root-change';
 import type { JsonNode } from '../../core/change/tokens';
+import { applyV4Steps } from '../../core/change/v4/apply';
+import { extractV4Between } from '../../core/change/v4/extract';
 import { lawCheckEnabled } from '../../internal/law-check';
 import { readNamedRootChildren } from '../../internal/root-location';
 import {
@@ -816,6 +819,94 @@ const walkPlan = (input: PlanInput): ComparisonPlan => {
     if (ids.length > 0) requiring.add(owner);
     for (const id of ids) required.get(owner)?.add(id);
   }
+
+  if (state.windows.length > 1) {
+    const beforeDocIndexes = new Map<string | null, DocumentIndex>();
+    const afterDocIndexes = new Map<string | null, DocumentIndex>();
+    const openElementIdsIn = (
+      cache: Map<string | null, DocumentIndex>,
+      doc: ComparisonDocument,
+      root: string | null,
+      range: Range
+    ) => {
+      const ids = new Set<string>();
+
+      if (range.to <= range.from) return ids;
+      let index = cache.get(root);
+
+      if (!index) {
+        index = DocumentIndex.fromValue(rootChildren(doc, root));
+        cache.set(root, index);
+      }
+      for (const token of index.slice(range.from, range.to).tokens) {
+        if (
+          token.kind === 'open' &&
+          token.nodeKind === 'element' &&
+          typeof token.props.id === 'string' &&
+          token.props.id.length > 0
+        ) {
+          ids.add(token.props.id);
+        }
+      }
+
+      return ids;
+    };
+    const removedById = new Map<string, PlanWindow[]>();
+    const insertedById = new Map<string, PlanWindow[]>();
+
+    for (const window of state.windows) {
+      const beforeIds = openElementIdsIn(
+        beforeDocIndexes,
+        before,
+        window.root,
+        window.before
+      );
+      const afterIds = openElementIdsIn(
+        afterDocIndexes,
+        after,
+        window.root,
+        window.after
+      );
+
+      for (const id of beforeIds) {
+        if (afterIds.has(id)) continue;
+        const list = removedById.get(id) ?? [];
+
+        list.push(window);
+        removedById.set(id, list);
+      }
+      for (const id of afterIds) {
+        if (beforeIds.has(id)) continue;
+        const list = insertedById.get(id) ?? [];
+
+        list.push(window);
+        insertedById.set(id, list);
+      }
+    }
+
+    for (const [id, insWindows] of insertedById) {
+      const remWindows = removedById.get(id);
+
+      if (!remWindows) continue;
+      for (const remWin of remWindows) {
+        for (const insWin of insWindows) {
+          if (remWin === insWin) continue;
+          if (remWin.owners.length === 0 || insWin.owners.length === 0) {
+            state.partitioned = false;
+            continue;
+          }
+          const remHub = remWin.owners[0];
+          const insHub = insWin.owners[0];
+
+          if (remHub !== insHub) {
+            required.get(remHub)?.add(insHub);
+            required.get(insHub)?.add(remHub);
+          }
+        }
+      }
+    }
+  }
+
   for (const { id } of groups) {
     if (!owning.has(id) && !requiring.has(id)) {
       state.failures.push(`group ${id} owns no window and requires none`);
@@ -881,8 +972,21 @@ const walkPlan = (input: PlanInput): ComparisonPlan => {
       createRoots,
       deleteRoots,
     });
+    const target = selected.apply(before);
 
-    attachLazyV4Steps(selected, before, selected.apply(before));
+    if (form === 'sections' && !selected.empty) {
+      try {
+        const steps = extractV4Between(before, target);
+
+        if (jsonEqual(applyV4Steps(before, steps), target)) {
+          return attachV4Steps(selected, steps, { fromLoweredV4: true });
+        }
+      } catch {
+        // Elements without IDs or unextractable shapes fall back to lazy V4 steps.
+      }
+    }
+
+    attachLazyV4Steps(selected, before, target);
 
     return selected;
   };

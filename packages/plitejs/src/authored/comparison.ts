@@ -1,12 +1,15 @@
 import { isAuthoredPreview } from '../core/authored-runtime';
 import {
   attachLazyV4Steps,
+  attachV4Steps,
   bindV4DocumentChange,
   createInternalDocumentChange,
   DocumentChange,
   getAttachedV4Steps,
+  getAuthoritativeV4Steps,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
+  isLoweredV4DocumentChange,
   isUnboundV4DocumentChange,
   valueRoot,
 } from '../core/change/document-change';
@@ -657,6 +660,89 @@ const renewInsertedIds = <V extends Value>(
     };
   };
 
+  const rewriteSteps = (steps: readonly V4Step[]): V4Step[] => {
+    const nextSteps: V4Step[] = [];
+
+    for (const step of steps) {
+      switch (step.op) {
+        case 'insert_text':
+        case 'delete_text':
+        case 'format_text': {
+          nextSteps.push({ ...step, target: mapId(step.target) });
+          break;
+        }
+        case 'insert_node': {
+          nextSteps.push({
+            ...step,
+            node: mapNode(step.node) as JsonElementNode,
+            to: mapPlace(step.to),
+          });
+          break;
+        }
+        case 'remove_node': {
+          nextSteps.push({ ...step, id: mapId(step.id) });
+          break;
+        }
+        case 'move_node': {
+          nextSteps.push({
+            ...step,
+            id: mapId(step.id),
+            to: mapPlace(step.to),
+          });
+          break;
+        }
+        case 'split_node': {
+          nextSteps.push({
+            ...step,
+            id: mapId(step.id),
+            newId: mapId(step.newId),
+          });
+          break;
+        }
+        case 'join_nodes': {
+          nextSteps.push({
+            ...step,
+            source: mapId(step.source),
+            target: mapId(step.target),
+          });
+          break;
+        }
+        case 'set_props': {
+          const delta = stripIdDelta(step);
+
+          if (!isEmptyPropDelta(delta)) {
+            nextSteps.push({ ...delta, id: mapId(step.id), op: 'set_props' });
+          }
+          break;
+        }
+        case 'wrap_inline': {
+          nextSteps.push({
+            ...step,
+            node: mapNode(step.node) as JsonElementNode,
+            target: mapId(step.target),
+          });
+          break;
+        }
+        case 'unwrap_inline': {
+          nextSteps.push({
+            ...step,
+            id: mapId(step.id),
+            parent: mapId(step.parent),
+          });
+          break;
+        }
+        case 'create_root':
+        case 'delete_root':
+        case 'set_register': {
+          nextSteps.push(step);
+          break;
+        }
+      }
+    }
+
+    return nextSteps;
+  };
+
   if (!isUnboundV4DocumentChange(change)) {
     const rewriteRoot = <T>(value: T): T => {
       if (Array.isArray(value)) return value.map(rewriteRoot) as T;
@@ -721,6 +807,11 @@ const renewInsertedIds = <V extends Value>(
       );
     }
 
+    const authoritativeSteps = getAuthoritativeV4Steps(change);
+    const nextSteps = authoritativeSteps
+      ? rewriteSteps(authoritativeSteps)
+      : null;
+
     if (!changed) {
       if (!getAttachedV4Steps(change)) {
         attachLazyV4Steps(change, before, change.apply(before));
@@ -735,90 +826,19 @@ const renewInsertedIds = <V extends Value>(
       records: getInternalDocumentChangeRecords(change),
     });
 
-    attachLazyV4Steps(next, before, next.apply(before));
+    if (nextSteps) {
+      attachV4Steps(next, nextSteps, {
+        fromLoweredV4: isLoweredV4DocumentChange(change),
+      });
+    } else {
+      attachLazyV4Steps(next, before, next.apply(before));
+    }
 
     return next;
   }
 
   const json = change.toJSON();
-  const nextSteps: V4Step[] = [];
-
-  for (const step of json.steps ?? []) {
-    switch (step.op) {
-      case 'insert_text':
-      case 'delete_text':
-      case 'format_text': {
-        nextSteps.push({ ...step, target: mapId(step.target) });
-        break;
-      }
-      case 'insert_node': {
-        nextSteps.push({
-          ...step,
-          node: mapNode(step.node) as JsonElementNode,
-          to: mapPlace(step.to),
-        });
-        break;
-      }
-      case 'remove_node': {
-        nextSteps.push({ ...step, id: mapId(step.id) });
-        break;
-      }
-      case 'move_node': {
-        nextSteps.push({
-          ...step,
-          id: mapId(step.id),
-          to: mapPlace(step.to),
-        });
-        break;
-      }
-      case 'split_node': {
-        nextSteps.push({
-          ...step,
-          id: mapId(step.id),
-          newId: mapId(step.newId),
-        });
-        break;
-      }
-      case 'join_nodes': {
-        nextSteps.push({
-          ...step,
-          source: mapId(step.source),
-          target: mapId(step.target),
-        });
-        break;
-      }
-      case 'set_props': {
-        const delta = stripIdDelta(step);
-
-        if (!isEmptyPropDelta(delta)) {
-          nextSteps.push({ ...delta, id: mapId(step.id), op: 'set_props' });
-        }
-        break;
-      }
-      case 'wrap_inline': {
-        nextSteps.push({
-          ...step,
-          node: mapNode(step.node) as JsonElementNode,
-          target: mapId(step.target),
-        });
-        break;
-      }
-      case 'unwrap_inline': {
-        nextSteps.push({
-          ...step,
-          id: mapId(step.id),
-          parent: mapId(step.parent),
-        });
-        break;
-      }
-      case 'create_root':
-      case 'delete_root':
-      case 'set_register': {
-        nextSteps.push(step);
-        break;
-      }
-    }
-  }
+  const nextSteps = rewriteSteps(json.steps ?? []);
 
   return changed
     ? DocumentChange.fromJSON({

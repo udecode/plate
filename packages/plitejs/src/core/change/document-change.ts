@@ -658,13 +658,17 @@ export const isUnboundV4DocumentChange = (change: DocumentChange): boolean =>
 /** @internal */
 export const attachV4Steps = (
   change: DocumentChange,
-  steps: readonly V4Step[]
+  steps: readonly V4Step[],
+  options?: Readonly<{ fromLoweredV4?: boolean }>
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
 
   state.steps = Object.freeze([...steps]);
   state.lazySteps = null;
   state.authoritative = true;
+  if (options?.fromLoweredV4) {
+    state.fromLoweredV4 = true;
+  }
 
   return change;
 };
@@ -2285,6 +2289,8 @@ export class DocumentChange {
       ]);
       composedState.authoritative =
         this.#state.authoritative && otherState.authoritative;
+      composedState.fromLoweredV4 =
+        this.#state.fromLoweredV4 && otherState.fromLoweredV4;
     } else if (hasV4StepsSource(this) && hasV4StepsSource(other)) {
       composedState.lazySteps = {
         compute: () => {
@@ -2297,6 +2303,8 @@ export class DocumentChange {
       };
       composedState.authoritative =
         hasAuthoritativeV4Source(this) && hasAuthoritativeV4Source(other);
+      composedState.fromLoweredV4 =
+        this.#state.fromLoweredV4 && otherState.fromLoweredV4;
     }
 
     return composed;
@@ -2567,6 +2575,7 @@ export const invertDocumentChangeWithMint = (
 
   if (steps || changeState.lazySteps?.kind === 'compute') {
     invertedState.authoritative = changeState.authoritative;
+    invertedState.fromLoweredV4 = changeState.fromLoweredV4;
     invertedState.lazySteps = {
       compute: () => {
         const resolvedSteps = steps ?? getV4Steps(change);
