@@ -28568,6 +28568,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync:SyncDocumentSnapshot": {
+          "aliases": [],
+          "documentation": "Integrity-checked server document snapshot for SSR hydration and reads.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "SyncDocumentSnapshot",
+          "runtime": false,
+          "signature": "type SyncDocumentSnapshot = Readonly<{\n  digest: string;\n  document: JsonEditorValue;\n  epoch: string;\n  projected?: true;\n  schema: string;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync:SyncKeptAction": {
           "aliases": [],
           "documentation": "Action applied to a kept offline edit card (`'apply'` or `'discard'`).",
@@ -28804,6 +28815,72 @@
             "TPlugins extends readonly unknown[] = readonly []",
             "TEditor extends AnyEditor = Editor<V, TPlugins>"
           ]
+        },
+        "platejs/sync/postgres:PostgresClient": {
+          "aliases": [],
+          "documentation": "Dependency-free PostgreSQL query client interface. Non-generic so `pg`,\n`postgres.js`, `Bun.SQL`, Drizzle, Neon, and custom wrappers adapt directly.",
+          "entrypoint": "platejs/sync/postgres",
+          "kind": "type",
+          "name": "PostgresClient",
+          "runtime": false,
+          "signature": "type PostgresClient = Readonly<{\n  query: (sql: string, params?: readonly unknown[]) => Promise<PostgresQueryResult>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/postgres:PostgresQueryResult": {
+          "aliases": [],
+          "documentation": "Minimal result shape returned by `PostgresClient.query`.",
+          "entrypoint": "platejs/sync/postgres",
+          "kind": "type",
+          "name": "PostgresQueryResult",
+          "runtime": false,
+          "signature": "type PostgresQueryResult = Readonly<{\n  rows: readonly PostgresRow[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/postgres:PostgresRow": {
+          "aliases": [],
+          "documentation": "Single row returned by a PostgreSQL driver query.",
+          "entrypoint": "platejs/sync/postgres",
+          "kind": "type",
+          "name": "PostgresRow",
+          "runtime": false,
+          "signature": "type PostgresRow = Readonly<Record<string, unknown>>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/postgres:postgresStorage": {
+          "aliases": [],
+          "documentation": "Dependency-free PostgreSQL `SyncStorage` adapter supporting unlimited rooms,\n`SELECT ... FOR UPDATE` monotonic-revision CAS fencing, immutable writer\nmarks and receipts, atomic `readSnapshot`, and advisory-locked auto-migration.",
+          "entrypoint": "platejs/sync/postgres",
+          "kind": "const",
+          "name": "postgresStorage",
+          "runtime": true,
+          "signature": "postgresStorage: ({ autoMigrate, limits, schema, transaction }: PostgresStorageOptions) => SyncStorage",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/postgres:PostgresStorageOptions": {
+          "aliases": [],
+          "documentation": "Options for `postgresStorage`.",
+          "entrypoint": "platejs/sync/postgres",
+          "kind": "type",
+          "name": "PostgresStorageOptions",
+          "runtime": false,
+          "signature": "type PostgresStorageOptions = Readonly<{\n  /**\n   * Automatically create sync tables on first use under a transaction-scoped\n   * advisory lock (default `true`). Pass `false` when applying\n   * `postgresSyncSchemaSql()` through your own migration tool.\n   */\n  autoMigrate?: boolean;\n  limits?: SyncStorageLimits;\n  /** Target PostgreSQL schema identifier (default `'public'`). */\n  schema?: string;\n  /** Runs `fn` inside a single PostgreSQL transaction and commits on resolve. */\n  transaction: <T>(fn: (tx: PostgresClient) => Promise<T>) => Promise<T>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/postgres:postgresSyncSchemaSql": {
+          "aliases": [],
+          "documentation": "Returns the idempotent PostgreSQL DDL statements for collaborative sync\nstorage in `schema` (default `'public'`). JSON payloads use `TEXT` columns to\navoid `JSONB` NUL-escape incompatibilities and driver parse variance.",
+          "entrypoint": "platejs/sync/postgres",
+          "kind": "const",
+          "name": "postgresSyncSchemaSql",
+          "runtime": true,
+          "signature": "postgresSyncSchemaSql: (schema?: string) => string",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/sync/react:remoteCursorDecoration": {
           "aliases": [],
@@ -29102,6 +29179,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncBeforeCompactContext": {
+          "aliases": [],
+          "documentation": "Context passed to `SyncServerOptions.onBeforeCompact` before pruning history through `throughVersion`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncBeforeCompactContext",
+          "runtime": false,
+          "signature": "type SyncBeforeCompactContext = Readonly<{\n  epoch: string;\n  floor: number;\n  room: string;\n  throughVersion: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncConnect": {
           "aliases": [],
           "documentation": "Connects a socket host. A `restored` snapshot reinstates a connection the\nhost kept across a restart without a new hello: nothing is sent or authorized.",
@@ -29143,6 +29231,28 @@
           "name": "SyncConnectRequest",
           "runtime": false,
           "signature": "type SyncConnectRequest = Readonly<{\n  room: string;\n  token?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncDocumentSnapshot": {
+          "aliases": [],
+          "documentation": "Integrity-checked server document snapshot for SSR hydration and reads.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncDocumentSnapshot",
+          "runtime": false,
+          "signature": "type SyncDocumentSnapshot = Readonly<{\n  digest: string;\n  document: JsonEditorValue;\n  epoch: string;\n  projected?: true;\n  schema: string;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncGetDocumentOptions": {
+          "aliases": [],
+          "documentation": "Options for `SyncServer.getDocument`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncGetDocumentOptions",
+          "runtime": false,
+          "signature": "type SyncGetDocumentOptions = Readonly<{\n  grant?: undefined;\n  raw?: false;\n  version?: number;\n}> | Readonly<{\n  grant: SyncGrant;\n  raw?: false;\n  version?: number;\n}> | Readonly<{\n  grant?: undefined;\n  raw: true;\n  version?: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29201,6 +29311,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncRefusedEvent": {
+          "aliases": [],
+          "documentation": "Event delivered to `SyncServerOptions.onRefused` on an out-of-turn per-room observer chain.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncRefusedEvent",
+          "runtime": false,
+          "signature": "type SyncRefusedEvent = Readonly<{\n  actor?: string;\n  code?: string;\n  epoch?: string;\n  kind: 'join' | 'run' | 'submit';\n  peer?: string;\n  reason: string;\n  room: string;\n  seq?: number;\n  writer?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncRequest": {
           "aliases": [],
           "documentation": "Room identifier and strict auth token passed to `authorize(request)`.",
@@ -29241,7 +29362,7 @@
           "kind": "type",
           "name": "SyncServer",
           "runtime": false,
-          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  connect: SyncConnect;\n  disconnect: (name: string, match: SyncPeerMatch) => Promise<void>;\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T) => Promise<SyncServerRunResult<T>>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void) => Promise<SyncReceipt | null>;\n  updateGrant: (name: string, match: SyncPeerMatch, grant: SyncGrant) => Promise<void>;\n}>;",
+          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  connect: SyncConnect;\n  disconnect: (name: string, match: SyncPeerMatch) => Promise<void>;\n  getDocument: (name: string, options?: SyncGetDocumentOptions) => Promise<SyncDocumentSnapshot | null>;\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T) => Promise<SyncServerRunResult<T>>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void) => Promise<SyncReceipt | null>;\n  updateGrant: (name: string, match: SyncPeerMatch, grant: SyncGrant) => Promise<void>;\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor extends AnyEditor = Editor"
@@ -29287,6 +29408,17 @@
           "typeParameters": [
             "T"
           ]
+        },
+        "platejs/sync/server:SyncSettledEvent": {
+          "aliases": [],
+          "documentation": "Event delivered to `SyncServerOptions.onSettled` on an out-of-turn per-room observer chain.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncSettledEvent",
+          "runtime": false,
+          "signature": "type SyncSettledEvent = Readonly<{\n  actor: string;\n  at: number;\n  change?: DocumentChangeJson;\n  entryMeta?: Readonly<Record<string, unknown>>;\n  epoch: string;\n  principal: string;\n  room: string;\n  seq: number;\n  source: 'peer' | 'server';\n  status: 'accepted' | 'satisfied';\n  version: number;\n  writer: string;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/sync/server:SyncSettleResult": {
           "aliases": [],
