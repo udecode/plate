@@ -233,7 +233,7 @@ const cleanWordHtmlImageElements = (
       return true;
     }
 
-    const pairs = rtfImage.hex.match(/\w{2}/g) ?? [];
+    const pairs = rtfImage.hex.match(/[0-9a-f]{2}/gi) ?? [];
     const binary = pairs.map((pair) =>
       String.fromCodePoint(Number.parseInt(pair, 16))
     );
@@ -994,24 +994,10 @@ export const cleanWordHtml = (
     }
 
     const {
-      style: {
-        backgroundColor,
-        color,
-        fontFamily,
-        fontSize,
-        fontStyle,
-        textDecoration,
-      },
+      style: { color, fontFamily, fontSize, fontStyle, textDecoration },
     } = htmlElement;
 
-    if (
-      !backgroundColor &&
-      !color &&
-      !fontFamily &&
-      !fontSize &&
-      !fontStyle &&
-      !textDecoration
-    ) {
+    if (!color && !fontFamily && !fontSize && !fontStyle && !textDecoration) {
       return true;
     }
 
@@ -1022,7 +1008,7 @@ export const cleanWordHtml = (
     span.style.fontFamily = fontFamily;
     span.style.fontSize = fontSize;
 
-    if (!['inherit', 'initial', 'normal'].includes(color)) {
+    if (!['inherit', 'initial', 'normal'].includes(fontStyle)) {
       span.style.fontStyle = fontStyle;
     }
 

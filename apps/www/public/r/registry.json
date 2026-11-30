@@ -306,7 +306,6 @@
         "use-file-picker@2.1.2",
         "sonner",
         "diff-match-patch-ts@^0.6.0",
-        "jszip@^3.10.1",
         "remark-parse@^11.0.0",
         "remark-stringify@^11.0.0",
         "unified@^11.0.5"
@@ -3785,8 +3784,7 @@
       "name": "docx",
       "dependencies": [
         "platejs",
-        "diff-match-patch-ts@^0.6.0",
-        "jszip@^3.10.1"
+        "diff-match-patch-ts@^0.6.0"
       ],
       "files": [
         {
@@ -3836,8 +3834,7 @@
       "title": "Editor Plugins",
       "dependencies": [
         "platejs",
-        "diff-match-patch-ts@^0.6.0",
-        "jszip@^3.10.1"
+        "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor.json",

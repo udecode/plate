@@ -359,7 +359,7 @@
       "href": "/registry/changelog/2026-11-30-import-toolbar-button-warnings-safety.json",
       "status": "draft",
       "kind": "fix",
-      "summary": "Surface non-feature import warnings and harden import lifecycle in ImportToolbarButton",
+      "summary": "Guard read-only and missing plugins, show busy state, cancel DOCX imports on unmount, and surface import warnings in ImportToolbarButton",
       "change": {
         "type": "source",
         "date": "2026-11-30",

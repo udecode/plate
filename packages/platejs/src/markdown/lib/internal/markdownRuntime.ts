@@ -39,6 +39,7 @@ import {
   createMarkdownModelLocator,
   createMarkdownSourceLocation,
   MarkdownDiagnostics,
+  resolveMarkdownLossPolicy,
   resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import type { MarkdownSerializeDocumentValue } from './markdownDocument';
@@ -240,7 +241,7 @@ export const getMergedOptionsDeserialize = (
   return {
     ...createConversionContext(runtime),
     limits: resolveMarkdownParseLimits(options.limits),
-    lossPolicy: options.lossPolicy ?? 'reject',
+    lossPolicy: resolveMarkdownLossPolicy(options.lossPolicy),
     mappings: runtime.formats,
     remarkPlugins: getCachedRemarkPlugins(runtime),
     report: diagnostics.report,
@@ -274,7 +275,7 @@ export const getMergedOptionsSerialize = (
     ...createConversionContext(runtime),
     ...(clipboardUnwrapTypes ? { clipboardUnwrapTypes } : {}),
     document,
-    lossPolicy: options.lossPolicy ?? 'reject',
+    lossPolicy: resolveMarkdownLossPolicy(options.lossPolicy),
     mappings: runtime.formats,
     modelLocation: (node) =>
       (locate ??= createMarkdownModelLocator(document))(node),

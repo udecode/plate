@@ -27,6 +27,7 @@ import type {
 import {
   MarkdownDiagnostics,
   ReportedMarkdownFailureError,
+  resolveMarkdownLossPolicy,
 } from './markdownDiagnostics';
 import { BYTE_ORDER_MARK } from './markdownFrontmatter';
 import {
@@ -633,7 +634,7 @@ export const createMarkdownStream = <V extends Value = Value>(
 ): MarkdownStream<V> => {
   const mode = options.mode ?? 'blocks';
   const incompleteLinks = options.incompleteLinks ?? 'placeholder';
-  const finishLossPolicy = options.lossPolicy ?? 'reject';
+  const finishLossPolicy = resolveMarkdownLossPolicy(options.lossPolicy);
   const policyLimits = markdownParseLimits({ limits: options.limits });
 
   let rawSource = '';
@@ -869,9 +870,19 @@ export const createMarkdownStream = <V extends Value = Value>(
       delta.kind === 'splice'
         ? Object.freeze({ ...delta, nodes: deepFreezeNode([...delta.nodes]) })
         : Object.freeze(delta);
+    const orderedDiagnostics = ok
+      ? [...diagnostics]
+      : [
+          ...diagnostics.filter(
+            (diagnostic) => diagnostic.severity === 'error'
+          ),
+          ...diagnostics.filter(
+            (diagnostic) => diagnostic.severity !== 'error'
+          ),
+        ];
     const snap: MarkdownStreamSnapshot<V> = Object.freeze({
       delta: frozenDelta,
-      diagnostics: Object.freeze([...diagnostics]),
+      diagnostics: Object.freeze(orderedDiagnostics),
       done,
       nodes: frozenNodes,
       ok,

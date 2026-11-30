@@ -310,9 +310,7 @@ export const entrypointDags = {
         directory('docx/paste', ['core', 'docx-html', 'docx-internal'])
       ),
       'docx-internal': client(
-        privateDirectory('docx/internal', ['authored', 'core'], [], {
-          peerDependencies: ['jszip'],
-        })
+        privateDirectory('docx/internal', ['authored', 'core'])
       ),
       'docx/export': client(
         directory(
@@ -333,14 +331,12 @@ export const entrypointDags = {
         )
       ),
       'docx/import': client(
-        directory(
-          'docx/import',
-          ['authored', 'comments', 'core', 'docx-internal'],
-          [],
-          {
-            peerDependencies: ['jszip'],
-          }
-        )
+        directory('docx/import', [
+          'authored',
+          'comments',
+          'core',
+          'docx-internal',
+        ])
       ),
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])

@@ -24,10 +24,31 @@ const MARKDOWN_LIMIT_KEYS: ReadonlyArray<keyof MarkdownParseLimits> = [
   'maxNodes',
 ];
 
+export const resolveMarkdownLossPolicy = (
+  lossPolicy?: 'allow' | 'reject'
+): 'allow' | 'reject' => {
+  if (
+    lossPolicy !== undefined &&
+    lossPolicy !== 'allow' &&
+    lossPolicy !== 'reject'
+  ) {
+    throw new TypeError('lossPolicy must be "allow" or "reject".');
+  }
+
+  return lossPolicy ?? 'reject';
+};
+
 export const resolveMarkdownParseLimits = (
   overrides?: Partial<MarkdownParseLimits>
 ): MarkdownParseLimits => {
-  if (!overrides) return DEFAULT_MARKDOWN_PARSE_LIMITS;
+  if (overrides === undefined) return DEFAULT_MARKDOWN_PARSE_LIMITS;
+  if (
+    typeof overrides !== 'object' ||
+    overrides === null ||
+    Array.isArray(overrides)
+  ) {
+    throw new TypeError('Markdown parse limits must be an object.');
+  }
 
   const resolved: Record<keyof MarkdownParseLimits, number> = {
     ...DEFAULT_MARKDOWN_PARSE_LIMITS,

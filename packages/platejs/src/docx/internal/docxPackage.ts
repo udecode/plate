@@ -4,7 +4,6 @@ import {
   ZipReader,
   type Entry,
 } from '@zip.js/zip.js';
-import JSZip from 'jszip';
 import { SaxesParser } from 'saxes';
 
 import { throwIfDocxAborted } from './abort';
@@ -44,18 +43,30 @@ export class DocxPackageError extends Error {
 export const resolveDocxImportLimits = (
   overrides: Partial<DocxImportLimits> | undefined
 ): DocxImportLimits => {
+  if (overrides === undefined) return DEFAULT_DOCX_IMPORT_LIMITS;
+  if (
+    typeof overrides !== 'object' ||
+    overrides === null ||
+    Array.isArray(overrides)
+  ) {
+    throw new TypeError('DOCX import limits must be an object.');
+  }
+
   const resolved: Record<keyof DocxImportLimits, number> = {
     ...DEFAULT_DOCX_IMPORT_LIMITS,
   };
 
-  for (const [name, value] of Object.entries(overrides ?? {})) {
+  for (const [name, value] of Object.entries(overrides)) {
+    if (!Object.hasOwn(DEFAULT_DOCX_IMPORT_LIMITS, name)) continue;
     if (value === undefined) continue;
-    if (!Number.isSafeInteger(value) || Number(value) <= 0) {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value <= 0
+    ) {
       throw new TypeError(`${name} must be a positive safe integer.`);
     }
-    if (Object.hasOwn(DEFAULT_DOCX_IMPORT_LIMITS, name)) {
-      resolved[name as keyof DocxImportLimits] = value;
-    }
+    resolved[name as keyof DocxImportLimits] = value;
   }
 
   return Object.freeze(resolved);
@@ -382,9 +393,6 @@ export type BoundedDocxPackage = Readonly<{
   xmlRoots: ReadonlyMap<string, DocxSourceLocation>;
   /** First markup outside the passive source vocabulary per XML part, or null. */
   xmlVocabulary: ReadonlyMap<string, DocxSourceViolation | null>;
-  toArrayBuffer: (
-    replacements?: ReadonlyMap<string, string | Uint8Array>
-  ) => Promise<ArrayBuffer>;
 }>;
 
 export const readBoundedDocxPackage = async (
@@ -545,24 +553,6 @@ export const readBoundedDocxPackage = async (
       xmlInventory: Object.freeze(inventory),
       xmlRoots: roots,
       xmlVocabulary: vocabulary,
-      async toArrayBuffer(replacements = new Map()) {
-        throwIfDocxAborted(signal, abortError);
-        const zip = new JSZip();
-
-        for (const [name, value] of entries) {
-          zip.file(name, replacements.get(name) ?? value);
-        }
-
-        const result = await zip.generateAsync({
-          compression: 'DEFLATE',
-          compressionOptions: { level: 6 },
-          type: 'arraybuffer',
-        });
-
-        throwIfDocxAborted(signal, abortError);
-
-        return result;
-      },
     });
   } catch (error) {
     if (signal?.aborted) throwIfDocxAborted(signal, abortError);

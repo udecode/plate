@@ -233,6 +233,7 @@ type DocxImportTarget<V extends Value> = Readonly<{
     ref: string,
     children: readonly Descendant[],
     diagnostics: DocxDiagnostic[],
+    droppedProperties: Map<string, { count: number; message: string }>,
     part: string
   ) => readonly Descendant[];
   defaultBlockType: string;
@@ -602,24 +603,11 @@ const compileDocxImportTarget = <V extends Value>(
           }
         }
 
-        const decodeStory: DocxImportTarget<V>['decodeStory'] = (
-          blocks,
-          {
-            diagnostics,
-            droppedProperties,
-            mode,
-            part,
-            revisions,
-            selectedRevisionIds,
-          }
+        const createDocxFormatReporter = (
+          diagnostics: DocxDiagnostic[],
+          droppedProperties: Map<string, { count: number; message: string }>,
+          part: string
         ) => {
-          const revisionsById = new Map(revisions.map((r) => [r.id, r]));
-          const commentAnchorsByNode = new WeakMap<
-            Descendant,
-            Array<{ id: string; kind: 'end' | 'start'; offset: number }>
-          >();
-          const bindingIdsByBlock = new Map<Descendant, readonly string[]>();
-
           const recordDroppedProp = (feature: string, message?: string) => {
             const existing = droppedProperties.get(feature);
 
@@ -675,6 +663,33 @@ const compileDocxImportTarget = <V extends Value>(
                 severity: 'warning',
               });
             };
+
+          return { makeReport, recordDroppedProp };
+        };
+
+        const decodeStory: DocxImportTarget<V>['decodeStory'] = (
+          blocks,
+          {
+            diagnostics,
+            droppedProperties,
+            mode,
+            part,
+            revisions,
+            selectedRevisionIds,
+          }
+        ) => {
+          const revisionsById = new Map(revisions.map((r) => [r.id, r]));
+          const commentAnchorsByNode = new WeakMap<
+            Descendant,
+            Array<{ id: string; kind: 'end' | 'start'; offset: number }>
+          >();
+          const bindingIdsByBlock = new Map<Descendant, readonly string[]>();
+
+          const { makeReport, recordDroppedProp } = createDocxFormatReporter(
+            diagnostics,
+            droppedProperties,
+            part
+          );
 
           const isVisible = (active: readonly ActiveWordRevision[]) =>
             mode === 'review' ||
@@ -1574,7 +1589,13 @@ const compileDocxImportTarget = <V extends Value>(
               )
             );
           },
-          decodeFootnoteDefinition: (ref, children, diagnostics, part) => {
+          decodeFootnoteDefinition: (
+            ref,
+            children,
+            diagnostics,
+            droppedProperties,
+            part
+          ) => {
             const decoder = elementDecoders.get('footnoteDefinition');
             const fallbackChildren = rootValue(children, defaultBlockType);
 
@@ -1584,22 +1605,17 @@ const compileDocxImportTarget = <V extends Value>(
               ];
             }
             const ctx = readFormatContext(decoder.owner);
+            const { makeReport } = createDocxFormatReporter(
+              diagnostics,
+              droppedProperties,
+              part
+            );
             const decoded = decoder.decode({
               ...ctx,
               decodeBlocks: () => [...fallbackChildren],
               decodeInlines: () => [],
               node: { children: [], kind: 'footnoteDefinition', ref },
-              report: (input) => {
-                diagnostics.push({
-                  ...(input.action ? { action: input.action } : {}),
-                  code: input.code,
-                  ...(input.feature ? { feature: input.feature } : {}),
-                  ...(input.impact ? { impact: input.impact } : {}),
-                  message: input.message,
-                  part,
-                  severity: 'warning',
-                } as DocxDiagnostic);
-              },
+              report: makeReport(),
             });
 
             if (!decoded) return [];
@@ -2530,6 +2546,16 @@ const importBoundedDocx = <V extends Value>(
         selectedRevisionIds: new Set(noteStory.revisions.map((r) => r.id)),
       });
 
+      footnoteDefNodes.push(
+        ...target.decodeFootnoteDefinition(
+          note.id,
+          noteDecoded.nodes,
+          diagnostics,
+          noteDropped,
+          parts.footnotesPart
+        )
+      );
+
       for (const [feature, { count, message }] of noteDropped) {
         diagnostics.push(
           docxPropertyDropped({
@@ -2540,15 +2566,6 @@ const importBoundedDocx = <V extends Value>(
           })
         );
       }
-
-      footnoteDefNodes.push(
-        ...target.decodeFootnoteDefinition(
-          note.id,
-          noteDecoded.nodes,
-          diagnostics,
-          parts.footnotesPart
-        )
-      );
     }
 
     const unreferencedNotes = footnoteNotes.filter(

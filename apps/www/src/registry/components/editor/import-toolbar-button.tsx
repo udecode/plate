@@ -1,8 +1,9 @@
 'use client';
 
-import { ArrowUpToLineIcon } from 'lucide-react';
+import { ArrowUpToLineIcon, Loader2Icon } from 'lucide-react';
 import {
   createEditor,
+  HtmlPlugin,
   type BasePluginInput,
   type Editor,
   type EditorDocumentValue,
@@ -11,7 +12,7 @@ import { BaseCommentsPlugin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx/import';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { useEditor, useModelEditor } from 'platejs/react';
+import { useEditor, useEditorReadOnly, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';
@@ -108,39 +109,68 @@ export function ImportToolbarButton({
 }) {
   const editor = useEditor();
   const model = useModelEditor();
+  const readOnly = useEditorReadOnly();
+  const docxSource = useDocxSource();
+  const userDirectory = useUserDirectory();
+  const htmlInstalled = editor.plugin(HtmlPlugin).installed;
+  const markdownInstalled = editor.plugin(MarkdownPlugin).installed;
   const [open, setOpen] = React.useState(false);
+  const [isImporting, setIsImporting] = React.useState(false);
   const inFlightRef = React.useRef(false);
   const mountedRef = React.useRef(true);
+  const abortControllerRef = React.useRef<AbortController | null>(null);
+  // File pickers resolve after later renders; read props and context from here.
+  const latestRef = React.useRef({
+    docxSource,
+    editor,
+    model,
+    onImport,
+    plugins,
+    readOnly,
+    userDirectory,
+  });
+
+  React.useLayoutEffect(() => {
+    latestRef.current = {
+      docxSource,
+      editor,
+      model,
+      onImport,
+      plugins,
+      readOnly,
+      userDirectory,
+    };
+  });
 
   React.useEffect(() => {
     mountedRef.current = true;
 
     return () => {
       mountedRef.current = false;
+      abortControllerRef.current?.abort();
     };
   }, []);
 
-  const docxSource = useDocxSource();
-  const userDirectory = useUserDirectory();
-  const markdownApi = editor.plugin(MarkdownPlugin).api;
-  const commentsInstalled = editor.plugin(CommentsPlugin).installed;
   const createImportedEditor = (
     initialValue: EditorDocumentValue,
     clearInitialComments = false
-  ) =>
-    createEditor({
+  ) => {
+    const latest = latestRef.current;
+
+    return createEditor({
       initialValue,
       plugins:
-        clearInitialComments && commentsInstalled
+        clearInitialComments && latest.editor.plugin(CommentsPlugin).installed
           ? [
-              ...plugins,
+              ...latest.plugins,
               BaseCommentsPlugin.configure({
                 initialState: { initialComments: null },
               }),
             ]
-          : plugins,
-      userId: model.userId,
+          : latest.plugins,
+      userId: latest.model.userId,
     });
+  };
 
   const runImport = async (
     plainFiles: readonly File[],
@@ -149,8 +179,9 @@ export function ImportToolbarButton({
   ) => {
     const file = plainFiles[0];
 
-    if (!file || inFlightRef.current) return;
+    if (!file || inFlightRef.current || latestRef.current.readOnly) return;
     inFlightRef.current = true;
+    setIsImporting(true);
 
     try {
       await task(file);
@@ -158,6 +189,7 @@ export function ImportToolbarButton({
       if (mountedRef.current) toast.error(fallbackError);
     } finally {
       inFlightRef.current = false;
+      if (mountedRef.current) setIsImporting(false);
     }
   };
 
@@ -172,7 +204,11 @@ export function ImportToolbarButton({
           const text = await file.text();
 
           if (!mountedRef.current) return;
-          const result = markdownApi.parse(text, { lossPolicy: 'allow' });
+          const latest = latestRef.current;
+          const markdown = latest.editor.plugin(MarkdownPlugin);
+
+          if (!markdown.installed) return;
+          const result = markdown.api.parse(text, { lossPolicy: 'allow' });
 
           if (!result.ok) {
             toast.error(
@@ -183,8 +219,8 @@ export function ImportToolbarButton({
             return;
           }
 
-          onImport(createImportedEditor(result.document));
-          docxSource?.replaceSource(null);
+          latest.onImport(createImportedEditor(result.document));
+          latest.docxSource?.replaceSource(null);
           toastLosses(result.diagnostics, (diagnostic) => {
             if (diagnostic.code === 'markdown-unsupported-node') {
               return diagnostic.action === 'unwrapped' &&
@@ -216,7 +252,12 @@ export function ImportToolbarButton({
           const text = await file.text();
 
           if (!mountedRef.current) return;
-          const result = editor.api.html.parse(text, { lossPolicy: 'allow' });
+          const latest = latestRef.current;
+
+          if (!latest.editor.plugin(HtmlPlugin).installed) return;
+          const result = latest.editor.api.html.parse(text, {
+            lossPolicy: 'allow',
+          });
 
           if (!result.ok) {
             toast.error(
@@ -227,8 +268,8 @@ export function ImportToolbarButton({
             return;
           }
 
-          onImport(createImportedEditor(result.document));
-          docxSource?.replaceSource(null);
+          latest.onImport(createImportedEditor(result.document));
+          latest.docxSource?.replaceSource(null);
           toastLosses(result.diagnostics, (diagnostic) => {
             if (diagnostic.code === 'html-unsafe-content') {
               if (diagnostic.kind === 'element') {
@@ -297,10 +338,19 @@ export function ImportToolbarButton({
             ]);
 
           if (!mountedRef.current) return;
+          const latest = latestRef.current;
+          const controller = new AbortController();
+
+          abortControllerRef.current = controller;
           const result = await importDocx(arrayBuffer, {
             lossPolicy: 'allow',
-            plugins,
-            retainSource: docxSource !== null,
+            plugins: latest.plugins,
+            retainSource: latest.docxSource !== null,
+            signal: controller.signal,
+          }).finally(() => {
+            if (abortControllerRef.current === controller) {
+              abortControllerRef.current = null;
+            }
           });
           const retainedSource =
             result.ok && 'source' in result ? result.source : null;
@@ -320,9 +370,12 @@ export function ImportToolbarButton({
 
             let adopted: ImportedDocxComments | null = null;
             let importedEditor: Editor;
+            let commentsInstalled = false;
 
             try {
               importedEditor = createImportedEditor(result.document, true);
+              commentsInstalled =
+                importedEditor.plugin(CommentsPlugin).installed;
 
               if (commentsInstalled) {
                 adopted = fromDocxComments(importedEditor, result.comments);
@@ -342,21 +395,21 @@ export function ImportToolbarButton({
             const adoptedUsers = adopted?.users ?? {};
             const hasAdoptedUsers = Object.keys(adoptedUsers).length > 0;
 
-            if (hasAdoptedUsers && userDirectory.writable) {
-              userDirectory.mergeUsers(adoptedUsers);
+            if (hasAdoptedUsers && latest.userDirectory.writable) {
+              latest.userDirectory.mergeUsers(adoptedUsers);
             }
 
-            onImport(importedEditor);
+            latest.onImport(importedEditor);
             if (!mountedRef.current) return;
-            if (docxSource && 'source' in result) {
-              docxSource.replaceSource(
+            if (latest.docxSource && 'source' in result) {
+              latest.docxSource.replaceSource(
                 retainedSource,
                 adopted?.originals ?? null
               );
               sourceAdopted = true;
             }
 
-            if (hasAdoptedUsers && !userDirectory.writable) {
+            if (hasAdoptedUsers && !latest.userDirectory.writable) {
               toast.warning(
                 'Word comment author names could not be saved without a UserDirectoryProvider.'
               );
@@ -368,13 +421,24 @@ export function ImportToolbarButton({
                   !('feature' in diagnostic) ||
                   diagnostic.feature !== 'comment-range'
               ),
-              (diagnostic) =>
-                'feature' in diagnostic && diagnostic.feature
-                  ? {
-                      format: diagnostic.code === 'property-dropped',
-                      name: diagnostic.feature,
-                    }
-                  : undefined
+              (diagnostic) => {
+                if (!('feature' in diagnostic) || !diagnostic.feature) {
+                  return undefined;
+                }
+                // Tracked revisions import as proposed text or with degraded
+                // metadata, so "Not imported" would misstate the loss.
+                if (
+                  diagnostic.code === 'lossy-content' &&
+                  diagnostic.feature === 'tracked-revision'
+                ) {
+                  return undefined;
+                }
+
+                return {
+                  format: diagnostic.code === 'property-dropped',
+                  name: diagnostic.feature,
+                };
+              }
             );
             const imported = adopted?.imported ?? 0;
             const skipped = commentsInstalled
@@ -403,30 +467,47 @@ export function ImportToolbarButton({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger>
-        <ToolbarButton pressed={open} tooltip="Import" isDropdown>
-          <ArrowUpToLineIcon className="size-4" />
+        <ToolbarButton
+          aria-busy={isImporting || undefined}
+          disabled={readOnly || isImporting}
+          pressed={open}
+          tooltip="Import"
+          isDropdown
+        >
+          {isImporting ? (
+            <Loader2Icon className="size-4 animate-spin" />
+          ) : (
+            <ArrowUpToLineIcon className="size-4" />
+          )}
         </ToolbarButton>
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="start">
         <DropdownMenuGroup>
-          <DropdownMenuItem
-            onSelect={() => {
-              openHtmlFilePicker();
-            }}
-          >
-            Import from HTML
-          </DropdownMenuItem>
+          {htmlInstalled && (
+            <DropdownMenuItem
+              disabled={isImporting}
+              onSelect={() => {
+                openHtmlFilePicker();
+              }}
+            >
+              Import from HTML
+            </DropdownMenuItem>
+          )}
+
+          {markdownInstalled && (
+            <DropdownMenuItem
+              disabled={isImporting}
+              onSelect={() => {
+                openMdFilePicker();
+              }}
+            >
+              Import from Markdown
+            </DropdownMenuItem>
+          )}
 
           <DropdownMenuItem
-            onSelect={() => {
-              openMdFilePicker();
-            }}
-          >
-            Import from Markdown
-          </DropdownMenuItem>
-
-          <DropdownMenuItem
+            disabled={isImporting}
             onSelect={() => {
               openDocxFilePicker();
             }}

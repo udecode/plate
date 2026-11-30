@@ -28,6 +28,7 @@ import {
   getHtmlAstPlainText,
   materializeHtmlAst,
   parseHtmlAst,
+  resolveHtmlLossPolicy,
 } from './htmlAst';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
@@ -309,7 +310,7 @@ const decodeMaterializedHtmlWithEditor = (
   const artifact = COMPILED_PLATE_HTML.get(model.revision);
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
-  const lossPolicy = options.lossPolicy ?? 'reject';
+  const lossPolicy = resolveHtmlLossPolicy(options.lossPolicy);
   const losses: HtmlMappingLoss[] = [];
   const preparedRemovals: HtmlDiagnostic[] = [];
   const { decoded, schema } = readState((state) => {
@@ -400,7 +401,7 @@ const decodeMaterializedHtmlWithEditor = (
     return schemaFailure(error, parseDiagnostics);
   }
   const repairDiagnostics = fitted.repairs.map((repair) =>
-    repairDiagnostic(repair, options.lossPolicy ?? 'reject')
+    repairDiagnostic(repair, lossPolicy)
   );
   const failureIndex = repairDiagnostics.findIndex(
     (diagnostic) => diagnostic.severity === 'error'
@@ -436,6 +437,7 @@ const decodeHtmlAstWithEditor = (
   );
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
+  resolveHtmlLossPolicy(options.lossPolicy);
   const parsed = parseHtmlAst(source, kind, {
     limits: options.limits,
     admitsMathml: artifact.matcherIndex.tags.has('math'),
@@ -589,7 +591,7 @@ const serializeHtmlWithEditor = <V extends Value = Value>(
         state,
         outputDocument,
         projectionDiagnostics as readonly HtmlWarningDiagnostic[],
-        options.lossPolicy ?? 'reject'
+        resolveHtmlLossPolicy(options.lossPolicy)
       )
   );
 

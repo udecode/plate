@@ -479,6 +479,7 @@ const reportInvalidAttribute = (
   compiled: CompiledMarkdownNodeMapping,
   tag: MarkdownTagElement,
   attribute: string,
+  key: string,
   options: DeserializeMdContext
 ) =>
   isScriptAttribute(tag, attribute)
@@ -491,7 +492,7 @@ const reportInvalidAttribute = (
     : options.report({
         code: 'markdown-property-omitted',
         impact: 'lossy',
-        key: attribute,
+        key,
         message: `Markdown attribute "${attribute}" on <${tag.name}> is not a valid value and was omitted.`,
         owner: compiled.owner,
         phase: 'parse',
@@ -683,12 +684,18 @@ const createDecodeContext = (
               // Without a required value the mapping cannot build the node,
               // so it reports that loss itself; a script value is still
               // reported as safety cleanup.
-              const required = shape.owned.some(
-                (owned) => owned.attribute === attribute && owned.required
+              const owned = shape.owned.find(
+                (entry) => entry.attribute === attribute
               );
 
-              if (!required || isScriptAttribute(target, attribute)) {
-                reportInvalidAttribute(compiled, target, attribute, options);
+              if (!owned?.required || isScriptAttribute(target, attribute)) {
+                reportInvalidAttribute(
+                  compiled,
+                  target,
+                  attribute,
+                  owned?.key ?? attribute,
+                  options
+                );
               }
             }
           )
@@ -1005,8 +1012,20 @@ const decodeDerivedTag =
         `<${tag.name}> requires the "${missing.attribute}" attribute.`
       );
     }
-    for (const attribute of invalid) {
-      reportInvalidAttribute(compiled, tag, attribute, options);
+    if (invalid.length > 0) {
+      const keyByAttribute = new Map(
+        owned.map((entry) => [entry.attribute, entry.key] as const)
+      );
+
+      for (const attribute of invalid) {
+        reportInvalidAttribute(
+          compiled,
+          tag,
+          attribute,
+          keyByAttribute.get(attribute) ?? attribute,
+          options
+        );
+      }
     }
     for (const { key, materialized } of owned) {
       if (materialized && !Object.hasOwn(properties, key)) {

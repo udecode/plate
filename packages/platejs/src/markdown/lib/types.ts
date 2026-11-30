@@ -34,8 +34,6 @@ import type {
 } from './mdast';
 import 'mdast-util-mdx';
 
-export type * as unistLib from 'unist';
-
 export type MarkdownParseLimits = Readonly<{
   maxBytes: number;
   maxDepth: number;

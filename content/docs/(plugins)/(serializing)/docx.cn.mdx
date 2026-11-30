@@ -77,7 +77,7 @@ Word 粘贴会省略隐藏文字、从 Excel 复制的表格中的隐藏行、�
 `useEditor()` 返回 provider 选中的已挂载命令视图，其根和 authored view 属于该视图。
 
 ```bash
-npm install platejs jszip
+npm install platejs
 ```
 
 ```tsx title="components/editor/import-docx.tsx"
@@ -199,9 +199,9 @@ if (imported.ok) {
 
 ### 导入修订
 
-要保留 Word 修订，请在 `plugins` 中包含 `platejs/authored` 的 `AuthoredPlugin`。支持的插入、删除、移动、run property 和 paragraph property 修订随后会成为待处理的 authored change。每个 change 以 `docx-<id>` 形式使用其 Word 修订的 ID，并使用其作者和日期。作者缺失或日期无效时返回 `lossy-content` 警告，日期无效时以时间 0 导入。
+要保留 Word 修订，请在 `plugins` 中包含 `platejs/authored` 的 `AuthoredPlugin`。支持的插入、删除、移动、run property 和 paragraph property 修订随后会成为待处理的 authored change。每个 change 以 `docx-<id>` 形式使用其 Word 修订的 ID，并使用其作者和日期。作者缺失或日期无效时报告 `lossy-content`（在默认的 `lossPolicy: "reject"` 下失败，在 `lossPolicy: "allow"` 下返回警告），日期无效时以时间 0 导入。
 
-未安装 `AuthoredPlugin`，或修订无法映射到已安装 schema 时，导入器会把修订展平为 proposed 文档，并返回 `lossy-content` 警告。
+未安装 `AuthoredPlugin`，或修订无法映射到已安装 schema 时，导入器会把修订展平为 proposed 文档，并报告 `lossy-content`（在默认的 `lossPolicy: "reject"` 下失败，在 `lossPolicy: "allow"` 下返回警告）。
 
 Plate 为审阅导出的文件还包含 Plate 的审阅部件。导入器会恢复导出后 Word 段落未变化的每个被审阅 block，并保留其原始 change ID 和文档的审阅记录。段落在 Word 中被编辑过的 block 按其 Word 修订导入，并返回警告。
 

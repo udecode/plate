@@ -80,7 +80,7 @@ Inside a mounted React control, get that complete editor with
 view, whose root and authored view belong to that view.
 
 ```bash
-npm install platejs jszip
+npm install platejs
 ```
 
 ```tsx title="components/editor/import-docx.tsx"
@@ -202,9 +202,9 @@ if (imported.ok) {
 
 ### Import tracked revisions
 
-Include `AuthoredPlugin` from `platejs/authored` in `plugins` to keep Word revisions. Supported insertions, deletions, moves, run property changes, and paragraph property changes then become pending authored changes. Each change takes its Word revision's ID, as `docx-<id>`, and its author and date. A missing author or an invalid date produces a `lossy-content` warning, and an invalid date imports as time 0.
+Include `AuthoredPlugin` from `platejs/authored` in `plugins` to keep Word revisions. Supported insertions, deletions, moves, run property changes, and paragraph property changes then become pending authored changes. Each change takes its Word revision's ID, as `docx-<id>`, and its author and date. A missing author or an invalid date reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`), and an invalid date imports as time 0.
 
-Without `AuthoredPlugin`, or when the revisions cannot map to the installed schema, the importer flattens them into the proposed document and reports a `lossy-content` warning.
+Without `AuthoredPlugin`, or when the revisions cannot map to the installed schema, the importer flattens them into the proposed document and reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`).
 
 A file that Plate exported for review also holds Plate's review part. The importer restores each reviewed block whose Word paragraphs are unchanged since export, with its original change IDs and the document's review records. A block whose paragraphs were edited in Word imports from its Word revisions and reports a warning.
 

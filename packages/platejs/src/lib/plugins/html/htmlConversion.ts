@@ -1,6 +1,6 @@
 import type { EditorDocumentValue } from '../../../facade';
 import { withPlateFormatCompilation } from '../../editor/withPlite';
-import { createBrowserHtmlDocument } from './htmlAst';
+import { createBrowserHtmlDocument, resolveHtmlLossPolicy } from './htmlAst';
 import {
   HtmlPlugin,
   parseHtmlWithEditor,
@@ -57,7 +57,7 @@ export const serializeHtml = (
             state,
             ownedDocument,
             diagnostics as readonly HtmlWarningDiagnostic[],
-            options.lossPolicy ?? 'reject'
+            resolveHtmlLossPolicy(options.lossPolicy)
           )
       )
   );

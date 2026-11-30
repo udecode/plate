@@ -1,5 +1,5 @@
 {
-  "generation": "dab2cff15ae4b57c8f47e89aa644f7c019985d90d3fb37e7a664715e27406d8c",
+  "generation": "6fe42c11c02ced3e8b7228e5094959cd3fa4f7f6944d6cc67384bd60f4ebfe05",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -309,7 +309,6 @@
             "use-file-picker@2.1.2",
             "sonner",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -3835,8 +3834,7 @@
         {
           "dependencies": [
             "platejs",
-            "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1"
+            "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
             {
@@ -3885,8 +3883,7 @@
         {
           "dependencies": [
             "platejs",
-            "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1"
+            "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
             {
@@ -8647,7 +8644,6 @@
             "use-file-picker@2.1.2",
             "sonner",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "lucide-react",
             "remark-parse@^11.0.0",
             "remark-stringify@^11.0.0",
@@ -12171,8 +12167,7 @@
         {
           "dependencies": [
             "platejs",
-            "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1"
+            "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
             {
@@ -12221,8 +12216,7 @@
         {
           "dependencies": [
             "platejs",
-            "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1"
+            "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
             {
