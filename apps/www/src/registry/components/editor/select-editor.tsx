@@ -62,7 +62,49 @@ const FIRST_OPTION = { key: '', search: '' };
 
 const HANDLED_NO_REFOCUS = { kind: 'none' } as const;
 
+const isTag = (
+  node: Node,
+  type: string
+): node is Node & { url?: string; value: string } =>
+  ElementApi.isElementType(node, type) && typeof node.value === 'string';
+
+const hasPrecedingTag = (
+  siblings: readonly Descendant[] | undefined,
+  path: Path,
+  type: string
+) => {
+  if (!siblings) return false;
+
+  for (let index = (path.at(-1) ?? 0) - 1; index >= 0; index -= 1) {
+    const sibling = siblings[index];
+
+    if (TextApi.isText(sibling)) {
+      if (sibling.text.length === 0) continue;
+
+      return false;
+    }
+
+    return isTag(sibling, type);
+  }
+
+  return false;
+};
+
 export const TagPlugin = definePlugin('tag', {
+  formats: ({ defineFormats, schema: { type } }) =>
+    defineFormats({
+      plainText: {
+        encode: ({ document, node, parent, path, root }) => {
+          const siblings =
+            parent?.children ??
+            (root === 'main' ? document.children : undefined);
+
+          return hasPrecedingTag(siblings, path, type)
+            ? `, ${node.value}`
+            : node.value;
+        },
+      },
+    }),
   schema: {
     element: {
       properties: {
@@ -99,12 +141,6 @@ function ConfiguredTagLink({
     <TagLink href={getLinkHref(url, { allowedSchemes })}>{children}</TagLink>
   );
 }
-
-const isTag = (
-  node: Node,
-  type: string
-): node is Node & { url?: string; value: string } =>
-  ElementApi.isElementType(node, type) && typeof node.value === 'string';
 
 const toItem = (node: { url?: string; value: string }): SelectItem => ({
   ...(node.url !== undefined && linkUrlValidation.validate(node.url)

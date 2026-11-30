@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "0f42f97958aeffcb1e364fc2674ae779f598aedaf5684cbc098eb905db97ccd4",
+  "generation": "c2199d9e0a91d1efe24825474ea31ed204bf39b1cb6e6f9e0fbccfb5157054b3",
   "itemCount": 216,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "18bf18594c0142896af03b3ec713098fecb3e1f051817fdce7b0711fc9d665c5",
@@ -433,7 +433,7 @@
     "r/remote-cursor-overlay.json": "441c47270882cef10c66a0a842a49b6a15f9791e86ff5df19cad23ca88047760",
     "r/resize-handle.json": "b6ddad17538a2675f7901e9aa304cba7ca09e719f51a0d49598092d13f9c1781",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",
-    "r/select-editor.json": "970bcd592b37647f5fbae042ba38a90945ed8b1c0b6af98f8665bd1461456f03",
+    "r/select-editor.json": "9b2594698c947cd86842f8c27162b5f1f558ffb2c771604ea79b1c723b225054",
     "r/settings-dialog.json": "e33f75037f60e117f55578ea9c499cfc5b37d0090d61837ecee509fdb43c7cdd",
     "r/slash.json": "7dcf6929c3383f8b8e6204d0584e47bbcf0ca3aad4a63445692f18b6a9331912",
     "r/suggestion-colors.json": "be533c98328b2f7a32bbf306146315423e7a9edc82a2c65036be41dab9505a07",
@@ -650,7 +650,7 @@
     "rd/remote-cursor-overlay.json": "b035efc162555c3f01933f103c59e580cba1a2c3b81bf5f362d7c183595f3920",
     "rd/resize-handle.json": "b6ddad17538a2675f7901e9aa304cba7ca09e719f51a0d49598092d13f9c1781",
     "rd/select-editor-demo.json": "a8f8f6b7bbd4cc7c10523877c1da6a7a1a54902e6ceef59e3c717ff9c1debd4e",
-    "rd/select-editor.json": "536e05ee2ba9a4fc0bda4a17f70cb8ed944e5aa61f654cfbb997fd28c35c9a35",
+    "rd/select-editor.json": "0cc6a0d9aeb3a275feed604ebe2f9c2aa1d146e53b7177cc665a2770b38082ce",
     "rd/settings-dialog.json": "adfa2b8d965159f94ded2b0d035e4c3057cac2c2a1c2cf9e82cb753a01dc3076",
     "rd/slash.json": "60e13ef9c3dd2dc7daf6604f0cbbb81aab8fe360162068de65eb5d8c72b020ce",
     "rd/suggestion-colors.json": "be533c98328b2f7a32bbf306146315423e7a9edc82a2c65036be41dab9505a07",

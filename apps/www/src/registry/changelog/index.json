@@ -614,6 +614,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-select-editor-plain-text-copy",
+      "href": "/registry/changelog/2026-11-30-select-editor-plain-text-copy.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Serialize copied tags to plain text",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["select-editor"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-slash-divider-code-veto-shortcuts",
       "href": "/registry/changelog/2026-11-30-slash-divider-code-veto-shortcuts.json",
       "status": "draft",
