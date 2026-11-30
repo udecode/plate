@@ -774,15 +774,18 @@ export const createWriter = ({
 
   const isKeptCoalescableBatch = (
     batch: SavedBatch,
-    referencedTakesBack: ReadonlySet<number>
+    referencedTakesBack: ReadonlySet<number>,
+    excluded?: ReadonlySet<number>
   ): batch is UnsentBatch =>
     batch.state === 'saved' &&
     batch.decision === null &&
     batch.takesBackSeq === undefined &&
-    !referencedTakesBack.has(batch.seq);
+    !referencedTakesBack.has(batch.seq) &&
+    !excluded?.has(batch.seq);
 
   const coalesceSavedRunForKept = ({
     batches,
+    excluded,
     gapSaved,
     positions,
     reason,
@@ -790,6 +793,7 @@ export const createWriter = ({
     startIndex,
   }: Readonly<{
     batches: readonly SavedBatch[];
+    excluded?: ReadonlySet<number>;
     gapSaved: boolean;
     positions: ReadonlyMap<number, JsonEditorValue>;
     reason: KeptReason;
@@ -805,7 +809,7 @@ export const createWriter = ({
 
     if (
       before0 === undefined ||
-      !isKeptCoalescableBatch(first, referencedTakesBack)
+      !isKeptCoalescableBatch(first, referencedTakesBack, excluded)
     ) {
       return {
         drop: [],
@@ -847,7 +851,7 @@ export const createWriter = ({
 
       if (
         !candidate ||
-        !isKeptCoalescableBatch(candidate, referencedTakesBack) ||
+        !isKeptCoalescableBatch(candidate, referencedTakesBack, excluded) ||
         candidate.submitActor !== first.submitActor ||
         candidate.submitWriter !== first.submitWriter
       ) {
@@ -1434,6 +1438,7 @@ export const createWriter = ({
     }
 
     const groups = takeBackGroups(record.batches);
+    const groupSeqs = new Set(groups.keys());
     const positions = shownAt(record.batches, record.confirmed.document);
     const referencedTakesBack = new Set<number>();
 
@@ -1446,13 +1451,16 @@ export const createWriter = ({
       }
     }
 
-    const remaining = record.batches.filter((batch) => !groups.has(batch.seq));
     const batches: SavedBatch[] = [];
-    const drop = [...groups.keys()];
+    const drop = [...groupSeqs];
 
-    for (let i = 0; i < remaining.length;) {
-      const batch = remaining[i];
+    for (let i = 0; i < record.batches.length;) {
+      const batch = record.batches[i];
 
+      if (groupSeqs.has(batch.seq)) {
+        i += 1;
+        continue;
+      }
       if (!isShown(batch)) {
         batches.push(batch);
         i += 1;
@@ -1473,7 +1481,8 @@ export const createWriter = ({
       }
 
       const coalesced = coalesceSavedRunForKept({
-        batches: remaining,
+        batches: record.batches,
+        excluded: groupSeqs,
         gapSaved: true,
         positions,
         reason: { kind: 'expired' },
