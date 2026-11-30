@@ -384,6 +384,43 @@ export type SyncAdmitDecision =
       reason: 'grant' | 'policy';
     }>;
 
+/** Context passed to `SyncServerOptions.onBeforeCompact` before pruning history through `throughVersion`. */
+export type SyncBeforeCompactContext = Readonly<{
+  epoch: string;
+  floor: number;
+  room: string;
+  throughVersion: number;
+}>;
+
+/** Event delivered to `SyncServerOptions.onSettled` on an out-of-turn per-room observer chain. */
+export type SyncSettledEvent = Readonly<{
+  actor: string;
+  at: number;
+  change?: DocumentChangeJson;
+  entryMeta?: Readonly<Record<string, unknown>>;
+  epoch: string;
+  principal: string;
+  room: string;
+  seq: number;
+  source: 'peer' | 'server';
+  status: 'accepted' | 'satisfied';
+  version: number;
+  writer: string;
+}>;
+
+/** Event delivered to `SyncServerOptions.onRefused` on an out-of-turn per-room observer chain. */
+export type SyncRefusedEvent = Readonly<{
+  actor?: string;
+  code?: string;
+  epoch?: string;
+  kind: 'join' | 'run' | 'submit';
+  peer?: string;
+  reason: string;
+  room: string;
+  seq?: number;
+  writer?: string;
+}>;
+
 export type SyncServerOptions<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
@@ -424,8 +461,26 @@ export type SyncServerOptions<
   onAdmit?: (
     context: SyncAdmitContext
   ) => Promise<SyncAdmitDecision> | SyncAdmitDecision;
+  /**
+   * Optional pre-compaction archival/veto hook called only when a checkpoint
+   * would advance `floor` (`throughVersion > floor`). Returning `false` or
+   * throwing preserves history while still writing the new checkpoint.
+   */
+  onBeforeCompact?: (
+    context: SyncBeforeCompactContext
+  ) => Promise<boolean | void> | boolean | void;
   /** Called when an inbound connection turn fails (defaults to `console.error`). */
   onError?: (error: unknown) => void;
+  /**
+   * Optional detached per-room observer for terminal join, submit, and server
+   * run refusals. Runs outside the room turn so callbacks may call `server.*`.
+   */
+  onRefused?: (event: SyncRefusedEvent) => Promise<void> | void;
+  /**
+   * Optional detached per-room observer for accepted and satisfied settlements
+   * (never duplicate retries). Runs outside the room turn in settlement order.
+   */
+  onSettled?: (event: SyncSettledEvent) => Promise<void> | void;
   /**
    * Optional read projection hook for `access: 'read'` peers and
    * `server.getDocument(..., { grant })`. Runs on a deep clone of the canonical
@@ -441,6 +496,11 @@ export type SyncServerOptions<
    * `JSON.stringify(grant)`).
    */
   projectionKey?: (grant: SyncGrant) => string;
+  /**
+   * History retention window in milliseconds before checkpoint compaction
+   * (default 30 days). Pass `null` to disable compaction completely.
+   */
+  retentionMs?: number | null;
   storage: SyncStorage;
   /**
    * `idle` unloads a room 60 s after its last message. `host` never unloads,
@@ -495,7 +555,9 @@ type Slot = {
   connections: Set<Peer>;
   grantEpoch: number;
   idle?: ReturnType<typeof setTimeout>;
+  observerChain: Promise<void>;
   peers: Set<Peer>;
+  pendingObservers: number;
   pendingTurns: number;
   room: LoadedRoom | null;
   turn: Promise<unknown>;
@@ -576,17 +638,31 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
   migrate,
   onAdmit,
+  onBeforeCompact,
   onError = (error) => {
     console.error('The sync room failed a turn.', error);
   },
+  onRefused,
+  onSettled,
   projectRead,
   projectionKey,
+  retentionMs = RETENTION_MS,
   storage,
   unload: unloadAfter = 'idle',
 }: SyncServerOptions<Value, readonly [], TEditor>): SyncServer<TEditor> => {
   if (!Number.isSafeInteger(checkpointEvery) || checkpointEvery < 1) {
     throw new RangeError(
       'checkpointEvery must be a positive safe whole number.'
+    );
+  }
+  if (
+    retentionMs !== null &&
+    (typeof retentionMs !== 'number' ||
+      !Number.isFinite(retentionMs) ||
+      retentionMs < 0)
+  ) {
+    throw new RangeError(
+      'retentionMs must be a non-negative finite number or null.'
     );
   }
   if (
@@ -1039,7 +1115,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       slots.get(name) === slot &&
       slot.connections.size === 0 &&
       slot.peers.size === 0 &&
-      slot.pendingTurns === 0
+      slot.pendingTurns === 0 &&
+      slot.pendingObservers === 0
     ) {
       clearTimeout(slot.idle);
       slots.delete(name);
@@ -1064,7 +1141,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         actorGrantEpoch: new Map(),
         connections: new Set(),
         grantEpoch: 0,
+        observerChain: Promise.resolve(),
         peers: new Set(),
+        pendingObservers: 0,
         pendingTurns: 0,
         room: null,
         turn: Promise.resolve(),
@@ -1073,6 +1152,43 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     return slot;
+  };
+
+  const enqueueObserver = (name: string, fn: () => Promise<void> | void) => {
+    const slot = slotOf(name);
+
+    slot.pendingObservers += 1;
+    slot.observerChain = slot.observerChain
+      .then(() => fn())
+      .catch((error: unknown) => {
+        reportError(error);
+      })
+      .finally(() => {
+        slot.pendingObservers -= 1;
+        if (
+          slot.pendingObservers === 0 &&
+          slot.pendingTurns === 0 &&
+          !slot.room &&
+          slot.connections.size === 0 &&
+          slot.peers.size === 0
+        ) {
+          unload(name, slot);
+        }
+      });
+  };
+
+  const emitSettled = (event: SyncSettledEvent) => {
+    if (!onSettled) return;
+    const frozen = Object.freeze(event);
+
+    enqueueObserver(event.room, () => onSettled(frozen));
+  };
+
+  const emitRefused = (event: SyncRefusedEvent) => {
+    if (!onRefused) return;
+    const frozen = Object.freeze(event);
+
+    enqueueObserver(event.room, () => onRefused(frozen));
   };
 
   const live = (peer: Peer, now = Date.now()): boolean => {
@@ -1669,6 +1785,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
       room.floor = settled.floor;
       room.revision = settled.revision;
+      emitSettled({
+        actor: effectiveGrant.actor,
+        at: Date.now(),
+        epoch: room.epoch,
+        principal: member.grant.actor,
+        room: room.name,
+        seq,
+        source,
+        status: 'satisfied',
+        version: room.head,
+        writer,
+      });
 
       return done({
         seq,
@@ -1843,15 +1971,36 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     let compactThrough: number | undefined;
 
-    if (due) {
-      const compactBefore = at - RETENTION_MS;
+    if (due && retentionMs !== null) {
+      const compactBefore = at - retentionMs;
       const checkpoints = await storage.checkpoints(room.name, room.floor);
       const eligible = checkpoints.findLast(
         (checkpoint) => checkpoint.at < compactBefore
       );
 
       if (eligible && eligible.version > room.floor) {
-        compactThrough = eligible.version;
+        if (onBeforeCompact) {
+          let allowCompact = true;
+
+          try {
+            const decision = await onBeforeCompact({
+              epoch: room.epoch,
+              floor: room.floor,
+              room: room.name,
+              throughVersion: eligible.version,
+            });
+
+            if (decision === false) allowCompact = false;
+          } catch (error) {
+            reportError(error);
+            allowCompact = false;
+          }
+          if (allowCompact) {
+            compactThrough = eligible.version;
+          }
+        } else {
+          compactThrough = eligible.version;
+        }
       }
       if (!beforeSettle()) {
         renewEditor(room);
@@ -1909,6 +2058,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     room.value = headValue;
     room.checkpointed = due ? version : room.checkpointed;
     room.logged = due ? 0 : room.logged + bytes;
+
+    emitSettled({
+      actor: effectiveGrant.actor,
+      at,
+      change: published,
+      ...(entryMeta === undefined ? {} : { entryMeta }),
+      epoch: room.epoch,
+      principal: member.grant.actor,
+      room: room.name,
+      seq,
+      source,
+      status: 'accepted',
+      version,
+      writer,
+    });
 
     return done({
       ...rewritten,
@@ -2480,12 +2644,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       if (message.protocol !== SYNC_PROTOCOL) {
         dropJoined();
+        emitRefused({
+          kind: 'join',
+          peer: peer.id,
+          reason: 'protocol',
+          room: request.room,
+        });
         peer.deliver({ reason: 'protocol', type: 'refused' });
 
         return;
       }
       if (message.room !== request.room) {
         dropJoined();
+        emitRefused({
+          kind: 'join',
+          peer: peer.id,
+          reason: 'room',
+          room: request.room,
+        });
         peer.deliver({ reason: 'room', type: 'refused' });
 
         return;
@@ -2500,10 +2676,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           await inRoom(request.room, async (room, slot) => {
             if (!live(peer, Date.now())) return;
             if (!servesSchema(room, message.schema)) {
+              const actor = peer.grant?.actor;
+
               dropJoined();
+              emitRefused({
+                ...(actor === undefined ? {} : { actor }),
+                kind: 'join',
+                peer: peer.id,
+                reason: 'schema',
+                room: request.room,
+              });
               peer.deliver({ reason: 'schema', type: 'refused' });
             } else if (message.epoch !== null && message.epoch !== room.epoch) {
+              const actor = peer.grant?.actor;
+
               dropJoined();
+              emitRefused({
+                ...(actor === undefined ? {} : { actor }),
+                epoch: room.epoch,
+                kind: 'join',
+                peer: peer.id,
+                reason: 'epoch',
+                room: request.room,
+              });
               peer.deliver({
                 epoch: room.epoch,
                 reason: 'epoch',
@@ -2524,6 +2719,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const token = message.token ?? request.token;
 
       if (!token || token.length > SYNC_MAX_TOKEN_LENGTH) {
+        emitRefused({
+          kind: 'join',
+          peer: peer.id,
+          reason: 'unauthorized',
+          room: request.room,
+        });
         peer.deliver({ reason: 'unauthorized', type: 'refused' });
 
         return;
@@ -2537,6 +2738,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         if (authorized === undefined) return;
         if (authorized === null) {
+          emitRefused({
+            kind: 'join',
+            peer: peer.id,
+            reason: 'unauthorized',
+            room: request.room,
+          });
           peer.deliver({ reason: 'unauthorized', type: 'refused' });
 
           return;
@@ -2552,19 +2759,48 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             if (authTry === 0) {
               retry = true;
             } else {
+              emitRefused({
+                actor: authorized.actor,
+                kind: 'join',
+                peer: peer.id,
+                reason: 'unauthorized',
+                room: request.room,
+              });
               peer.deliver({ reason: 'unauthorized', type: 'refused' });
             }
 
             return;
           }
           if (isGrantExpired(authorized, Date.now())) {
+            emitRefused({
+              actor: authorized.actor,
+              kind: 'join',
+              peer: peer.id,
+              reason: 'unauthorized',
+              room: request.room,
+            });
             peer.teardown(SYNC_CLOSE.unauthorized, 'The sync grant expired.');
 
             return;
           }
           if (!servesSchema(room, message.schema)) {
+            emitRefused({
+              actor: authorized.actor,
+              kind: 'join',
+              peer: peer.id,
+              reason: 'schema',
+              room: request.room,
+            });
             peer.deliver({ reason: 'schema', type: 'refused' });
           } else if (message.epoch !== null && message.epoch !== room.epoch) {
+            emitRefused({
+              actor: authorized.actor,
+              epoch: room.epoch,
+              kind: 'join',
+              peer: peer.id,
+              reason: 'epoch',
+              room: request.room,
+            });
             peer.deliver({
               epoch: room.epoch,
               reason: 'epoch',
@@ -2729,6 +2965,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             refused += 1;
             emitSnapshot();
           }
+          emitRefused({
+            ...(peer.grant ? { actor: peer.grant.actor } : {}),
+            ...('code' in receipt && receipt.code !== undefined
+              ? { code: receipt.code }
+              : {}),
+            ...('epoch' in receipt ? { epoch: receipt.epoch } : {}),
+            kind: 'submit',
+            peer: peer.id,
+            reason: receipt.reason,
+            room: request.room,
+            seq: receipt.seq,
+            writer: receipt.writer,
+          });
           peer.deliver(receipt);
           if (isAbuse && refused >= MAX_REFUSED) {
             teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
@@ -2752,6 +3001,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       } else {
         refused += 1;
         emitSnapshot();
+        emitRefused({
+          ...(peer.grant ? { actor: peer.grant.actor } : {}),
+          kind: 'submit',
+          peer: peer.id,
+          reason: 'invalid',
+          room: request.room,
+          seq: message.seq,
+          writer: message.writer,
+        });
         peer.deliver(refusal(message, 'invalid', peer.sentThrough ?? 0));
         if (refused >= MAX_REFUSED) {
           teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
@@ -2805,6 +3063,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         );
 
         if (bytes === null) {
+          emitRefused({
+            ...(peer.grant ? { actor: peer.grant.actor } : {}),
+            kind: peer.welcomedEpoch === null ? 'join' : 'submit',
+            peer: peer.id,
+            reason: 'size',
+            room: request.room,
+          });
           peer.deliver({ reason: 'size', type: 'refused' });
 
           return Promise.resolve();
@@ -2856,16 +3121,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ): Promise<SyncServerRunResult<T>> =>
     writeTurn(name, async (room, slot): Promise<SyncServerRunResult<T>> => {
       const checkedGrant = readSyncGrant(grant, Date.now());
+      const failRun = (receipt: SyncReceipt): SyncServerRunResult<T> => {
+        if (receipt.status === 'refused') {
+          emitRefused({
+            ...(checkedGrant ? { actor: checkedGrant.actor } : {}),
+            ...('code' in receipt && receipt.code !== undefined
+              ? { code: receipt.code }
+              : {}),
+            ...('epoch' in receipt ? { epoch: receipt.epoch } : {}),
+            kind: 'run',
+            reason: receipt.reason,
+            room: name,
+            seq: receipt.seq,
+            writer: receipt.writer,
+          });
+        }
+
+        return { ok: false, receipt };
+      };
 
       if (!checkedGrant) {
-        return {
-          ok: false,
-          receipt: refusal(
-            { seq: 0, writer: SERVER_WRITER },
-            'grant',
-            room.head
-          ),
-        };
+        return failRun(
+          refusal({ seq: 0, writer: SERVER_WRITER }, 'grant', room.head)
+        );
       }
 
       const writer = `server:${checkedGrant.actor}`;
@@ -2873,39 +3151,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         (await storage.lastSeq(room.name, writer)) + 1;
 
       if (!room.serving) {
-        return {
-          ok: false,
-          receipt: refusal(
-            { seq: await nextSeq(), writer },
-            'schema',
-            room.head
-          ),
-        };
+        return failRun(
+          refusal({ seq: await nextSeq(), writer }, 'schema', room.head)
+        );
       }
 
       if (projectRead && checkedGrant.access === 'read') {
-        return {
-          ok: false,
-          receipt: refusal(
-            { seq: await nextSeq(), writer },
-            'grant',
-            room.head
-          ),
-        };
+        return failRun(
+          refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+        );
       }
 
       const editor = room.editor as TEditor;
       const hasAuthored = readAuthoredView(editor) !== undefined;
 
       if (checkedGrant.access === 'suggest' && !hasAuthored) {
-        return {
-          ok: false,
-          receipt: refusal(
-            { seq: await nextSeq(), writer },
-            'grant',
-            room.head
-          ),
-        };
+        return failRun(
+          refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+        );
       }
 
       const view = createAuthoredEditorView(editor, {
@@ -2953,14 +3216,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       rollbackRoomEditor(room, changes);
 
       if (checkedGrant.access === 'read') {
-        return {
-          ok: false,
-          receipt: refusal(
-            { seq: await nextSeq(), writer },
-            'grant',
-            room.head
-          ),
-        };
+        return failRun(
+          refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+        );
       }
 
       const submit = {
@@ -2980,38 +3238,32 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (outcome.kind === 'conflict') {
         slot.room = null;
         if (outcome.actual && outcome.actual.epoch !== room.epoch) {
-          return {
-            ok: false,
-            receipt: {
-              epoch: outcome.actual.epoch,
-              reason: 'epoch',
-              seq: submit.seq,
-              status: 'refused',
-              type: 'receipt',
-              version: outcome.actual.head,
-              writer,
-            },
-          };
+          return failRun({
+            epoch: outcome.actual.epoch,
+            reason: 'epoch',
+            seq: submit.seq,
+            status: 'refused',
+            type: 'receipt',
+            version: outcome.actual.head,
+            writer,
+          });
         }
 
-        return {
-          ok: false,
-          receipt: refusal(
+        return failRun(
+          refusal(
             { seq: submit.seq, writer },
             'lost',
             outcome.actual?.head ?? room.head
-          ),
-        };
+          )
+        );
       }
 
       const { receipt } = outcome;
 
       if (!receipt || receipt.status === 'refused') {
-        return {
-          ok: false,
-          receipt:
-            receipt ?? refusal({ seq: submit.seq, writer }, 'grant', room.head),
-        };
+        return failRun(
+          receipt ?? refusal({ seq: submit.seq, writer }, 'grant', room.head)
+        );
       }
 
       return { ok: true, receipt, value };
