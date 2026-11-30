@@ -64,7 +64,7 @@ const attachSocket = webSocketHandler(server);
 
 On an HTTP Upgrade request, validate `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol(request)`. Echo `SYNC_WEBSOCKET_PROTOCOL` (`'editor-sync.1'`) in the upgrade response and call `attachSocket(socket, { room })`; auth tokens arrive inside protocol v2 `hello` and `reauth` frames. Return `{ stop: 'auth' }` or `{ stop: 'room' }` from `webSocketTransport`'s `token()` callback to halt reconnects with a terminal stop instead of retrying transient errors.
 
-Use `server.listPeers(room)` to read live joined peers and their grants, `server.updateGrant(room, match, grant)` to update active grants, and `server.disconnect(room, match?)` to revoke matching peers or every connection when `match` is omitted. Pass `onError` on `createSyncServer` to handle turn and observer failures without unhandled rejections.
+Use `server.listPeers(room)` to read live joined peers and their grants, `server.broadcast(room, event, match?)` to push ephemeral server-to-client room events (up to `SYNC_MAX_EVENT_BYTES = 16384` bytes, persisted nowhere) to live authorized peers, `server.updateGrant(room, match, grant)` to update active grants, and `server.disconnect(room, match?)` to revoke matching peers or every connection when `match` is omitted. Pass `onError` on `createSyncServer` to handle turn and observer failures without unhandled rejections.
 
 **Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (such as Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable monotonic `(epoch, head, revision)` CAS fencing across `settle`, `updateSchema`, and `reset` protects rolling deploys, failover handoffs, and accidental split-brain writes against data corruption; it does not fan out live updates or revocations across independent active-active processes.
 
@@ -97,13 +97,19 @@ const editor = createEditor({
 });
 ```
 
-`sync()` mounts a 12-method service at `editor.api.sync`:
+`sync()` mounts a 14-method service at `editor.api.sync`:
 
 ```ts
 import { clearSyncCache } from "plitejs/sync";
 
 const status = editor.api.sync.status();
 const stopStatus = editor.api.sync.subscribeStatus(renderStatus);
+const stopEvents = editor.api.sync.subscribeEvent((event) => {
+  if (event.name === "comment:created") refreshComments(event.payload);
+});
+
+// Advertise optional bounded presence metadata (<= 256 UTF-8 bytes)
+editor.api.sync.setPresenceMeta({ status: "editing" });
 
 // Pause and resume sync, then wait until caught up with unsent === 0
 editor.api.sync.setOnline(false);
@@ -131,7 +137,7 @@ By default, `persistence` resolves to `'indexeddb'` in browsers and `'memory'` i
 
 `sync()` enforces core write admission while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and under `access === 'read'`. Transient `'connecting'` and `'offline'` states stay writable. Unsent local batches persist row-by-row in `editor-sync-outbox-v2`, contiguous offline edits coalesce on reconnect and when converted into `SyncKeptItem` cards, and named actors cache the latest confirmed snapshot in `editor-sync-cache-v1` for cold offline reopening (omitted `'anonymous'` actors skip persistent snapshot caching).
 
-Pass `initial?: SyncDocumentSnapshot` from `server.getDocument(room)` (or `server.getDocument(room, { grant })` when `projectRead` is active) to hydrate first paint before the socket connects. `sync()` verifies `initial.schema` and SHA-256 `initial.digest`, applies precedence (`opened` outbox > fresher same-epoch cache > SSR > stale cache), and sends `digest` in `hello` so the server avoids redundant snapshots at matching versions and streams only delta entries when behind. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only and stay isolated from canonical caches.
+Pass `initial?: SyncDocumentSnapshot` from `server.getDocument(room)` (or `server.getDocument(room, { grant })` when `projectRead` is active) to hydrate first paint before the socket connects. `sync()` verifies `initial.schema` and SHA-256 `initial.digest`, applies precedence (`opened` outbox > fresher same-epoch cache > SSR > stale cache), and sends `digest` in `hello` so the server avoids redundant snapshots at matching versions and streams only delta entries when behind. True snapshot installs and initial SSR/cache/outbox hydrations tag their commit with `'collaboration-snapshot'` on `EditorCanonicalUpdateTag`, while incremental remote entries, local drift repairs, and SSR/cache-matched no-op joins emit no `'collaboration-snapshot'` tag. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only and stay isolated from canonical caches.
 
 When an offline or policy-refused batch cannot merge automatically, it moves to `editor.api.sync.kept()` with a `KeptReason` (including optional `code` for `'policy'` refusals), `preview`, full `text`, and lazy `exportChange()`. Resolve each item with `editor.api.sync.decide(id, 'apply' | 'discard')`.
 
@@ -142,6 +148,7 @@ When an offline or policy-refused batch cannot merge automatically, it moves to 
 - **`SyncGrant.meta`:** Plain JSON metadata validated recursively inside the 1,024-byte grant budget and forwarded to `onAdmit` and `projectRead` (`onAdmit` can copy fields into `entryMeta` for `onSettled`).
 - **`onAdmit(ctx)`:** Async write admission before settlement returning `{ allow: true, entryMeta? }` (`<= 4096` bytes persisted on `StoredEntry`) or `{ allow: false, reason: 'policy' | 'grant', code? }` (`1` to `64` printable ASCII characters). May run more than once for a batch if a storage CAS retry fires.
 - **`projectRead(document, grant)` and `projectionKey?(grant)`:** Per-commit memoized read projection on cloned `JsonEditorValue` for `access: 'read'` peers. Projected peers receive schema-validated snapshots only, never write to canonical caches or outboxes, suppress presence selections bidirectionally, and fail closed (`1011`) per viewer on error. Writable peers with withheld content must use separate rooms fanned out via `onSettled` and `server.update`.
+- **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage` (cold restored rooms read `storage.peek` only for epoch verification). Filter recipients with an optional `SyncPeerMatch` or synchronous `(grant, peer) => boolean` predicate returning literal `true`. Subscribe on clients via `editor.api.sync.subscribeEvent(listener)` (buffered in order behind document frames during IME composition, capped at 64 held events).
 - **`server.getDocument(room, options?)`:** Turn-free snapshot reader returning `SyncDocumentSnapshot | null`, safe inside `onAdmit` and `onSettled`. Fails closed under `projectRead` unless `{ grant }` or `{ raw: true }` is passed.
 - **`onSettled` / `onRefused` and `retentionMs` / `onBeforeCompact`:** Per-room FIFO detached observer chain (errors route to `onError`) plus configurable history retention (default 30 days; `null` disables compaction) and exact-range pre-compaction archival or veto via `onBeforeCompact({ epoch, floor, room, throughVersion })` (at-least-once if a storage CAS retry fires).
 
@@ -200,10 +207,10 @@ import {
 - `useSyncStatus(editor?)` returns `SyncStatus` (`{ access?, connection, saveFailed, stalled, stoppedReason?, unsent, version }`) where `connection` is `'opening' | 'connecting' | 'connected' | 'offline' | 'stopped'`. Keep `<EditorContent>` read-only while `connection === 'opening'`, `connection === 'stopped'`, or `access === 'read'`; transient `'connecting'` and `'offline'` states stay writable.
 - `useSyncKept(editor?)` returns the list of `SyncKeptItem` entries waiting for review.
 - `useSyncRemoteCursorIds(editor?)` returns sorted active remote peer IDs.
-- `useSyncRemoteCursor(peer, editor?)` returns `{ actor, peer, selection } | null` for one peer.
+- `useSyncRemoteCursor(peer, editor?)` returns `{ actor, meta?, peer, selection } | null` for one peer.
 - `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` returns DOM `RangeGeometry | null` inside `editableRef`. Draw carets and labels only when `geometry.visible` is non-null, and clip paint to `geometry.clipRect`.
 
-To observe remote cursors without React, call `editor.api.sync.remoteCursors()`, `editor.api.sync.remoteCursor(peer)`, and `editor.api.sync.subscribeRemoteCursors(listener)`.
+To observe remote cursors or advertise bounded presence metadata (`<= 256` UTF-8 bytes, masked under `projectRead`, blocked on document/preview/propose-only views) without React, call `editor.api.sync.remoteCursors()`, `editor.api.sync.remoteCursor(peer)`, `editor.api.sync.setPresenceMeta(meta | null)`, and `editor.api.sync.subscribeRemoteCursors(listener)`.
 
 ## PostgreSQL storage
 
@@ -233,7 +240,7 @@ const server = createSyncServer({ authorize, editor, storage });
 
 ## Cloudflare Durable Objects
 
-`plitejs/sync/cloudflare` exports `syncRoom(options)`, returning a Durable Object class backed by `sqliteStorage` and `SyncRoomHost` hibernatable WebSockets. `SyncRoomHost` keeps socket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines via `alarm()`, answers `ping`/`pong` through `setWebSocketAutoResponse`, and exposes `this.server` for typed `listPeers`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` calls.
+`plitejs/sync/cloudflare` exports `syncRoom(options)`, returning a Durable Object class backed by `sqliteStorage` and `SyncRoomHost` hibernatable WebSockets. `SyncRoomHost` keeps socket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines via `alarm()`, answers `ping`/`pong` through `setWebSocketAutoResponse`, and exposes `this.server` for typed `listPeers`, `broadcast`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` calls.
 
 ```ts
 import { createEditor } from "plitejs";

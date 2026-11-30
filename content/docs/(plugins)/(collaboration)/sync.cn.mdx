@@ -14,10 +14,10 @@ toc: true
 
 - **服务端权威房间：** `platejs/sync/server` 根据房间 schema 校验每次提交的更改，强制执行每个连接的 `'read' | 'suggest' | 'edit'` 授权许可（支持 `meta`、`expiresAt` 以及实时 `updateGrant`/`disconnect`），并以单调 `(epoch, head, revision)` CAS 围栏按日志顺序排定条目。
 - **PostgreSQL 与 Cloudflare Durable Objects 存储：** `platejs/sync/postgres` 提供零驱动依赖的 `postgresStorage({ transaction })` 与 `postgresSyncSchemaSql()` DDL 辅助函数；`platejs/sync/cloudflare` 提供基于 SQLite 与可休眠 WebSocket 的 `syncRoom`。
-- **服务端钩子与只读投影：** 支持 `onAdmit` 策略准入（`'policy'` 拒绝与自定义 `code`）、双模式 `projectRead` 脱敏及 fail-closed `server.getDocument`、按房间保序的回合外 `onSettled`/`onRefused` 观察者，以及 `retentionMs`/`onBeforeCompact` 历史归档。
+- **服务端钩子、房间推送与只读投影：** 支持 `onAdmit` 策略准入（`'policy'` 拒绝与自定义 `code`）、双模式 `projectRead` 脱敏及 fail-closed `server.getDocument`、单向 `server.broadcast(room, event, match?)` 房间事件推送（`SYNC_MAX_EVENT_BYTES = 16384`）、按房间保序的回合外 `onSettled`/`onRefused` 观察者，以及 `retentionMs`/`onBeforeCompact` 历史归档。
 - **谱系 Schema 演进：** 命名 schema（`schema: { id, version }`）支持递增兼容版本的就地升级而无需重写，破坏性变更可通过 `migrate`（例如 `platejs/migrations`）迁移至新 epoch。
-- **持久离线队列、缓存与 SSR 水合：** `platejs/sync` 在浏览器中按行持久化未发送批次（`editor-sync-outbox-v2`），按 `(room, actor)` 缓存已确认快照（`editor-sync-cache-v1`），支持通过 `initial?: SyncDocumentSnapshot` 实现零冗余快照的 SSR 首屏水合，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
-- **远程光标：** `platejs/sync/react` 在并发编辑期间持续投影协作者选区，配合复制的 `remote-cursor-overlay` 组件渲染选区高亮、光标和标签。
+- **持久离线队列、缓存与 SSR 水合：** `platejs/sync` 在浏览器中按行持久化未发送批次（`editor-sync-outbox-v2`），按 `(room, actor)` 缓存已确认快照（`editor-sync-cache-v1`），支持通过 `initial?: SyncDocumentSnapshot` 实现零冗余快照的 SSR 首屏水合，为完整同步快照提交附加 `'collaboration-snapshot'` 标签，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
+- **远程光标与在线状态元数据：** `platejs/sync/react` 在并发编辑期间持续投影协作者选区与可选的有界在线元数据（`setPresenceMeta`，上限 256 字节，受 `projectRead` 双向屏蔽），配合复制的 `remote-cursor-overlay` 组件渲染选区高亮、光标和标签。
 - **多根、署名更改与规范历史记录：** 一次提交即可原子同步主 `children`、命名 `roots` 以及署名审阅标记和裁定；历史记录只将本地编辑记入本地撤销栈。
 
 </PackageInfo>
@@ -226,7 +226,7 @@ const syncServer = createSyncServer({
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `listPeers`、`updateGrant`、`disconnect`、`getDocument`、`run` 和 `update` 接口。
+`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `listPeers`、`broadcast`、`updateGrant`、`disconnect`、`getDocument`、`run` 和 `update` 接口。
 
 ```ts
 import { createEditor } from "platejs";
@@ -258,6 +258,7 @@ export const DocumentRoom = syncRoom({
 - **`SyncGrant.meta`：** 在授权对象上附加普通 JSON 元数据（递归校验并计入 1,024 字节总授权预算），用于准入策略、只读投影和审计追踪。
 - **`onAdmit(ctx)`：** 在批次落盘前执行异步写入准入（发生存储 CAS 重试时可能触发不止一次）。返回 `{ allow: true, entryMeta? }`（最多 4,096 字节，持久化在 `StoredEntry` 上）或 `{ allow: false, reason: 'policy' | 'grant', code? }`（1 至 64 个可见 ASCII 字符）。策略拒绝码会透传至客户端 `KeptReason.code` 与 `platejs/ai` 中 `createSyncServerAgent` 的 `policyCode`。
 - **`projectRead(document, grant)` 与 `projectionKey?(grant)`：** 为 `access: 'read'` 连接转换克隆后的 `JsonEditorValue`。投影连接始终接收经过 schema 校验的投影快照（绝不接收原始日志条目），与规范离线缓存及队列隔离，双向屏蔽光标选区，且当投影抛出异常或违反 schema 时按单个查看者 fail-closed（`1011`）隔离。需要隐藏部分内容的可写协作者（`edit` 或 `suggest`）应使用独立房间并通过 `onSettled` 与 `server.update` 同步。
+- **`server.broadcast(room, event, match?)`：** 向在线、未过期且非重连中的授权连接尽力推送单向 `SyncRoomEvent`（`{ name, payload? }`，UTF-8 编码上限 `SYNC_MAX_EVENT_BYTES = 16384` 字节），不写入 `SyncStorage`。可传入可选的 `SyncPeerMatch` 对象或同步 `(grant, peer) => boolean` 谓词（需返回字面量 `true`）筛选接收者。客户端通过 `editor.api.sync.subscribeEvent(listener)` 订阅（输入法组合期间排在文档帧之后按序缓冲，上限 64 条事件）。
 - **`server.getDocument(room, options?)`：** 回合外只读接口，返回 `SyncDocumentSnapshot | null`（`{ digest, document, epoch, projected?, schema, version }`），可在 `onAdmit` 或 `onSettled` 中安全调用。配置 `projectRead` 后默认 fail-closed，必须传入 `{ grant }`（获取投影快照）或 `{ raw: true }`（显式受信任服务端读取）。
 - **`onSettled` 与 `onRefused`：** 在房间写回合之外按每房间严格 FIFO 顺序运行，回调内可调用 `server.getDocument`、`server.update` 或 `server.disconnect` 而不会死锁；异常统一路由至 `onError`。
 - **`retentionMs` 与 `onBeforeCompact`：** 控制历史压缩保留窗口（默认 30 天；传入 `null` 禁用压缩）。`onBeforeCompact({ epoch, floor, room, throughVersion })` 在裁剪前调用（发生存储 CAS 重试时可能触发不止一次），返回 `false` 或抛出异常会保留历史同时仍写入检查点。
@@ -273,7 +274,7 @@ export const DocumentRoom = syncRoom({
 
 在服务端调用 `syncServer.getDocument(room)`（配置 `projectRead` 时使用 `syncServer.getDocument(room, { grant })`）获取 `SyncDocumentSnapshot`，并将其作为 `initial` 传入 `CollaborationPlugin.create({ initial, ... })` 或 `SyncPlugin.create({ initial, ... })`。
 
-客户端在首屏渲染前校验 `initial.schema` 与 SHA-256 `initial.digest`，遵循 `opened` 队列 > 更新的同 epoch 缓存 > `initial` > 旧缓存的优先级，并在 `hello` 帧携带 `digest`，使服务端在版本一致时跳过冗余快照、落后时仅下发增量条目。过期的 SSR epoch 或超前版本会将离线草稿无损保留到 `kept()` 并自动重连，且不误删无关缓存。投影 SSR 快照（`projected: true`）以只读启动，绝不回退到未投影缓存，也不会写入规范缓存。
+客户端在首屏渲染前校验 `initial.schema` 与 SHA-256 `initial.digest`，遵循 `opened` 队列 > 更新的同 epoch 缓存 > `initial` > 旧缓存的优先级，并在 `hello` 帧携带 `digest`，使服务端在版本一致时跳过冗余快照、落后时仅下发增量条目。完整同步快照安装与初始 SSR/缓存/队列水合会在提交上附加 `EditorCanonicalUpdateTag` 的 `'collaboration-snapshot'` 标签，而增量远程条目、本地漂移修复与 SSR/缓存已匹配的无操作加入不会触发该标签。过期的 SSR epoch 或超前版本会将离线草稿无损保留到 `kept()` 并自动重连，且不误删无关缓存。投影 SSR 快照（`projected: true`）以只读启动，绝不回退到未投影缓存，也不会写入规范缓存。
 
 ## 自定义光标 UI
 
@@ -283,7 +284,7 @@ export const DocumentRoom = syncRoom({
 
 - `SyncReactPlugin.create(options)` 将 `SyncPlugin` 与 `remoteCursorDecoration` 组合。
 - `useSyncRemoteCursorIds(editor?)` 订阅排序后的活跃远程 peer ID 列表。
-- `useSyncRemoteCursor(peer, editor?)` 订阅单个 peer 投影后的 `{ actor, peer, selection }`。
+- `useSyncRemoteCursor(peer, editor?)` 订阅单个 peer 投影后的 `{ actor, meta?, peer, selection }`。
 - `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` 测量 `editableRef` 内光标和选区的 DOM 几何位置。当光标滚出 `clipRect` 时，`visible` 为 `null`，与 [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks) 一致。
 - `editor.api.sync.remoteCursors()` 和 `editor.api.sync.subscribeRemoteCursors(listener)` 提供无头快照与失效订阅回调。
 
@@ -314,8 +315,10 @@ export const DocumentRoom = syncRoom({
 | `kept()`                           | 返回等待用户审核的保留冲突条目（`SyncKeptItem[]`，含 `preview`、完整 `text` 与 `exportChange()`）。 |
 | `subscribeKept(listener)`          | 订阅保留冲突列表变更。                                                                            |
 | `decide(id, action)`               | 以 `'apply'` 或 `'discard'` 处理一条保留冲突。                                                    |
-| `remoteCursor(peer)`               | 返回指定 `peer` 投影后的 `SyncRemoteCursor`，不存在时返回 `null`。                                |
+| `remoteCursor(peer)`               | 返回指定 `peer` 投影后的 `SyncRemoteCursor`（`{ actor, meta?, peer, selection }`），不存在时返回 `null`。 |
 | `remoteCursors()`                  | 返回投影到当前文档上的全部活跃远程光标。                                                          |
+| `setPresenceMeta(meta \| null)`    | 在活跃非预览视图上广播普通 JSON 元数据对象（UTF-8 上限 256 字节，受 `projectRead` 屏蔽），传 `null` 清除。 |
+| `subscribeEvent(listener)`         | 订阅来自 `server.broadcast()` 的单向 `SyncRoomEvent` 推送，返回取消订阅函数。                     |
 | `subscribeRemoteCursors(listener)` | 订阅远程光标更新，返回取消订阅函数。                                                              |
 
 ### React hooks (`platejs/sync/react`)

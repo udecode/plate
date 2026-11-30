@@ -4266,7 +4266,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 peer.id
               );
 
-              allowed = verdict === true;
+              if (
+                (typeof verdict === 'object' ||
+                  typeof verdict === 'function') &&
+                verdict !== null &&
+                typeof (verdict as { then?: unknown }).then === 'function'
+              ) {
+                void Promise.resolve(verdict).catch(reportError);
+                allowed = false;
+              } else {
+                allowed = verdict === true;
+              }
             } catch (error: unknown) {
               reportError(error);
               continue;

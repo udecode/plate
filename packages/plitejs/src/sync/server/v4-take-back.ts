@@ -223,6 +223,7 @@ const scopeOfSteps = (
             gridSpec
           )
         ) {
+          structural = true;
           widenGrid(step.id, beforeTree);
           widenGrid(step.id, afterTree);
         }

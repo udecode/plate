@@ -148,6 +148,10 @@ trusted ingestion record. Without that policy, files download as attachments.
 If you use the copied `UploadKit`, edit its endpoint inside `upload` to include
 the active `documentId`, as in the configuration above.
 
+### Clean up abandoned drafts after a reload
+
+Pass optional `orphanCleanup: { documentKey, whenReady? }` in `initialState` to remove this tab's unfinished upload drafts after a page reload. `documentKey` scopes the browser `sessionStorage` journal to one document while a per-journal Web Lock isolates duplicate tabs; in a collaborative room, pass `whenReady` so cleanup waits until the room has hydrated (for example, `whenReady: () => editor.api.sync.whenSynced()`), and enable `orphanCleanup` on every collaborative client sharing the document so no peer can claim a persisted draft slot without mutating the draft node. When every client enables `orphanCleanup`, `submit({ slot })` and `fill()` only claim drafts created in the current session, so reload cleanup never deletes another peer's or another tab's active upload. Closing a tab without reloading does not run reload cleanup because `sessionStorage` does not survive tab close.
+
 ## Submit, retry, and observe files
 
 ```tsx
@@ -363,7 +367,7 @@ a drop that carries files uploads those files instead, as
 | --- | --- |
 | `BaseUploadPlugin` from `platejs/upload` | Headless draft schema, admission, task, and completion owner. |
 | `UploadPlugin` from `platejs/upload/react` | React adapter that lands dropped files at the block edge under the pointer. |
-| `UploadPlugin.configure({ initialState })` | Set `upload: UploadHandler \| null`, `rules`, `maxFiles`, and `onError`. |
+| `UploadPlugin.configure({ initialState })` | Set `upload: UploadHandler \| null`, `rules`, `maxFiles`, `onError`, and optional `orphanCleanup: { documentKey, whenReady? }`. |
 | `editor.plugin(UploadPlugin).update.submit(files, options)` | Insert a validated batch or fill a draft slot. Slot and block placement options are mutually exclusive; non-slot options accept an optional `kind`. |
 | `editor.plugin(UploadPlugin).update.retry(key)` | Retry a failed live task at `key` in place without re-running batch admission; reuses `url` on `completion-error`. |
 | `tx.plugin(BaseUploadPlugin).admit(files, { kind? })` | Check a batch for drafts the caller inserts itself. It writes nothing and returns `undefined`, an `UploadRefusal` or an `UploadAdmission`. |

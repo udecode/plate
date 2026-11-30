@@ -14,10 +14,10 @@ The preview runs two independent editors connected to a credential-free local sy
 
 - **Server-authoritative rooms:** `platejs/sync/server` validates every submitted change against the room schema, enforces per-connection `'read' | 'suggest' | 'edit'` grants with `meta`, `expiresAt`, and live `updateGrant`/`disconnect`, and sequences entries with monotonic `(epoch, head, revision)` CAS fencing.
 - **PostgreSQL and Cloudflare Durable Objects storage:** `platejs/sync/postgres` provides a driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper, and `platejs/sync/cloudflare` provides `syncRoom` for SQLite-backed Durable Objects with hibernatable WebSockets.
-- **Server hooks and read projection:** Configure `onAdmit` policy checks (`'policy'` refusals with custom `code`), two-mode `projectRead` redaction with fail-closed `server.getDocument`, per-room ordered out-of-turn `onSettled`/`onRefused` observers, and `retentionMs`/`onBeforeCompact` history archiving.
+- **Server hooks, room push, and read projection:** Configure `onAdmit` policy checks (`'policy'` refusals with custom `code`), two-mode `projectRead` redaction with fail-closed `server.getDocument`, one-way `server.broadcast(room, event, match?)` room events (`SYNC_MAX_EVENT_BYTES = 16384`), per-room ordered out-of-turn `onSettled`/`onRefused` observers, and `retentionMs`/`onBeforeCompact` history archiving.
 - **Lineage schema evolution:** Named schemas (`schema: { id, version }`) upgrade ascending additive versions in place without rewrites, or run explicit `migrate` transforms (such as `platejs/migrations`) into a fresh room epoch.
-- **Durable offline outbox, cache, and SSR hydration:** `platejs/sync` persists unsent batches in IndexedDB (`editor-sync-outbox-v2`), caches confirmed snapshots per `(room, actor)` (`editor-sync-cache-v1`), hydrates initial paint from `initial?: SyncDocumentSnapshot` without redundant snapshots, and surfaces unmergeable edits with full text and lossless JSON export.
-- **Remote cursors:** `platejs/sync/react` tracks ephemeral peer selections across concurrent edits and pairs with the copied `remote-cursor-overlay` component to render highlights, carets, and labels.
+- **Durable offline outbox, cache, and SSR hydration:** `platejs/sync` persists unsent batches in IndexedDB (`editor-sync-outbox-v2`), caches confirmed snapshots per `(room, actor)` (`editor-sync-cache-v1`), hydrates initial paint from `initial?: SyncDocumentSnapshot` without redundant snapshots, tags full sync snapshot commits with `'collaboration-snapshot'`, and surfaces unmergeable edits with full text and lossless JSON export.
+- **Remote cursors and presence metadata:** `platejs/sync/react` tracks ephemeral peer selections and optional bounded presence metadata (`setPresenceMeta`, up to 256 bytes, masked under `projectRead`) across concurrent edits and pairs with the copied `remote-cursor-overlay` component to render highlights, carets, and labels.
 - **Multi-root, authored changes, and canonical history:** One commit syncs primary children, named roots, and authored review marks or decisions atomically. History records local edits without turning remote imports into local undo steps.
 
 </PackageInfo>
@@ -226,7 +226,7 @@ const syncServer = createSyncServer({
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`) and expiry (`4401`) deadlines inside `alarm()`, and exposes `this.server` for live `listPeers`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` RPC calls.
+`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`) and expiry (`4401`) deadlines inside `alarm()`, and exposes `this.server` for live `listPeers`, `broadcast`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` RPC calls.
 
 ```ts
 import { createEditor } from "platejs";
@@ -258,6 +258,7 @@ export const DocumentRoom = syncRoom({
 - **`SyncGrant.meta`:** Attach plain JSON metadata to a grant (validated recursively inside the 1,024-byte total grant budget) for policy checks, projections, and audit trails.
 - **`onAdmit(ctx)`:** Run async write admission before a batch settles (at-least-once if a storage CAS retry fires). Return `{ allow: true, entryMeta? }` (`entryMeta` up to 4,096 bytes persisted on `StoredEntry`) or `{ allow: false, reason: 'policy' | 'grant', code? }` (`1` to `64` printable ASCII characters). Policy codes flow to `KeptReason.code` on clients and `policyCode` on `createSyncServerAgent` in `platejs/ai`.
 - **`projectRead(document, grant)` and `projectionKey?(grant)`:** Transform a cloned `JsonEditorValue` for `access: 'read'` peers. Projected peers always receive schema-validated projected snapshots (never raw log entries), stay isolated from canonical offline caches and outboxes, suppress presence selections bidirectionally, and fail closed (`1011`) per viewer if a projection throws or violates schema. Writable peers (`edit` or `suggest`) with withheld content must use separate rooms fanned out via `onSettled` and `server.update`.
+- **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage`. Pass an optional `SyncPeerMatch` object or synchronous `(grant, peer) => boolean` predicate returning literal `true` to filter recipients. Subscribe on the client with `editor.api.sync.subscribeEvent(listener)` (held in order behind document frames during IME composition, capped at 64 held events).
 - **`server.getDocument(room, options?)`:** Turn-free read returning `SyncDocumentSnapshot | null` (`{ digest, document, epoch, projected?, schema, version }`), safe to call inside `onAdmit` or `onSettled`. When `projectRead` is configured, `getDocument` fails closed unless you pass `{ grant }` (for a projected snapshot) or `{ raw: true }` (for explicit trusted server access).
 - **`onSettled` and `onRefused`:** Run in strict per-room FIFO order outside the room write turn so callbacks can call `server.getDocument`, `server.update`, or `server.disconnect` without deadlocking. Errors route to `onError`.
 - **`retentionMs` and `onBeforeCompact`:** Control history compaction window (default 30 days; pass `null` to disable compaction). `onBeforeCompact({ epoch, floor, room, throughVersion })` runs before compaction cuts entries (at-least-once if a storage CAS retry fires); returning `false` or throwing preserves history while still writing the checkpoint.
@@ -273,7 +274,7 @@ Rooms created with a named `schema: { id, version }` evolve along that lineage w
 
 Fetch a `SyncDocumentSnapshot` on the server with `syncServer.getDocument(room)` (or `syncServer.getDocument(room, { grant })` when `projectRead` is configured) and pass it as `initial` to `CollaborationPlugin.create({ initial, ... })` or `SyncPlugin.create({ initial, ... })`.
 
-The client verifies `initial.schema` and the SHA-256 `initial.digest` before rendering, prefers an existing `opened` outbox or a fresher same-epoch cache over `initial`, and sends `digest` in `hello` so the server skips redundant snapshots at matching versions and streams only delta entries when behind. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only, never fall back to unprojected caches, and never write to the canonical cache.
+The client verifies `initial.schema` and the SHA-256 `initial.digest` before rendering, prefers an existing `opened` outbox or a fresher same-epoch cache over `initial`, and sends `digest` in `hello` so the server skips redundant snapshots at matching versions and streams only delta entries when behind. True snapshot installs and initial SSR/cache/outbox hydrations tag their commit with `'collaboration-snapshot'` on `EditorCanonicalUpdateTag`, while incremental remote entries, local drift repairs, and SSR/cache-matched no-op joins emit no `'collaboration-snapshot'` tag. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only, never fall back to unprojected caches, and never write to the canonical cache.
 
 ## Custom cursor UI
 
@@ -283,7 +284,7 @@ To build custom cursor UI directly on `platejs/sync/react`:
 
 - `SyncReactPlugin.create(options)` pairs `SyncPlugin` with `remoteCursorDecoration`.
 - `useSyncRemoteCursorIds(editor?)` subscribes to the sorted list of active remote peer IDs.
-- `useSyncRemoteCursor(peer, editor?)` subscribes to one peer's projected `{ actor, peer, selection }`.
+- `useSyncRemoteCursor(peer, editor?)` subscribes to one peer's projected `{ actor, meta?, peer, selection }`.
 - `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` measures DOM caret and selection geometry inside `editableRef`. Its `visible` field is `null` while the cursor is scrolled out of `clipRect`, matching [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks).
 - `editor.api.sync.remoteCursors()` and `editor.api.sync.subscribeRemoteCursors(listener)` expose the headless snapshot and invalidation callback.
 
@@ -314,8 +315,10 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | `kept()`                           | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
 | `subscribeKept(listener)`          | Subscribes to kept conflict list changes.                                                                         |
 | `decide(id, action)`               | Resolves a kept conflict item with `'apply'` or `'discard'`.                                                      |
-| `remoteCursor(peer)`               | Returns the projected `SyncRemoteCursor` for `peer`, or `null`.                                                   |
+| `remoteCursor(peer)`               | Returns the projected `SyncRemoteCursor` (`{ actor, meta?, peer, selection }`) for `peer`, or `null`.            |
 | `remoteCursors()`                  | Returns all active remote cursors projected onto the current document.                                            |
+| `setPresenceMeta(meta \| null)`    | Advertises a plain JSON metadata object (`<= 256` UTF-8 bytes, masked under `projectRead`) on live non-preview views, or clears it with `null`. |
+| `subscribeEvent(listener)`         | Subscribes to one-way `SyncRoomEvent` pushes from `server.broadcast()`. Returns an unsubscribe function.          |
 | `subscribeRemoteCursors(listener)` | Subscribes to remote cursor updates. Returns an unsubscribe function.                                             |
 
 ### React hooks (`platejs/sync/react`)

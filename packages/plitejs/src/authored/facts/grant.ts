@@ -943,6 +943,111 @@ const compoundResidualChangeOf = (
   }
 };
 
+const nodeTreeHasAuthoredMark = (node: unknown): boolean => {
+  if (typeof node !== 'object' || node === null) return false;
+  const record = node as Record<string, unknown>;
+
+  if (
+    AUTHORED_MARKS_KEY in record &&
+    record[AUTHORED_MARKS_KEY] !== undefined
+  ) {
+    return true;
+  }
+  const { children } = record;
+
+  if (!Array.isArray(children)) return false;
+
+  for (const child of children) {
+    if (nodeTreeHasAuthoredMark(child)) return true;
+  }
+
+  return false;
+};
+
+const mayBeCompoundWithdrawalChange = (change: DocumentChange): boolean => {
+  let hasRemoval = false;
+  let hasAuthoredWrite = false;
+
+  const records = getInternalDocumentChangeRecords(change);
+
+  for (const [set, ops] of records) {
+    if (ops.size === 0) continue;
+    if (
+      set === VERDICTS ||
+      set === 'authored-contexts' ||
+      set === 'authored-reserves'
+    ) {
+      hasRemoval = true;
+      hasAuthoredWrite = true;
+    } else if (set.startsWith('authored-')) {
+      hasAuthoredWrite = true;
+    }
+    if (hasRemoval && hasAuthoredWrite) return true;
+  }
+
+  const steps = getV4Steps(change);
+
+  if (!steps) return true;
+  if (steps.length === 0) return false;
+
+  for (const step of steps) {
+    switch (step.op) {
+      case 'delete_text':
+      case 'remove_node':
+      case 'unwrap_inline':
+      case 'delete_root': {
+        hasRemoval = true;
+        break;
+      }
+      case 'split_node': {
+        hasRemoval = true;
+        if (step.props !== undefined && AUTHORED_MARKS_KEY in step.props) {
+          hasAuthoredWrite = true;
+        }
+        break;
+      }
+      case 'join_nodes': {
+        hasRemoval = true;
+        hasAuthoredWrite = true;
+        break;
+      }
+      case 'format_text':
+      case 'set_props': {
+        if (
+          (step.set !== undefined && AUTHORED_MARKS_KEY in step.set) ||
+          (step.unset !== undefined &&
+            step.unset.includes(AUTHORED_MARKS_KEY)) ||
+          (step.add !== undefined && AUTHORED_MARKS_KEY in step.add) ||
+          (step.remove !== undefined && AUTHORED_MARKS_KEY in step.remove)
+        ) {
+          hasRemoval = true;
+          hasAuthoredWrite = true;
+        }
+        break;
+      }
+      case 'insert_text': {
+        if (step.marks !== undefined && AUTHORED_MARKS_KEY in step.marks) {
+          hasAuthoredWrite = true;
+        }
+        break;
+      }
+      case 'insert_node':
+      case 'wrap_inline': {
+        if (nodeTreeHasAuthoredMark(step.node)) {
+          hasAuthoredWrite = true;
+        }
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+    if (hasRemoval && hasAuthoredWrite) return true;
+  }
+
+  return false;
+};
+
 const splitCompoundWithdrawalProposal = (
   step: AuthoredStep,
   actor: string,
@@ -957,10 +1062,11 @@ const splitCompoundWithdrawalProposal = (
     return null;
   }
 
-  const site = storedDecisionSiteOf(schema, boundStep.before);
+  let site: ReturnType<typeof storedDecisionSiteOf>;
   let request: DecisionRequest;
 
   if (batch !== null) {
+    site = storedDecisionSiteOf(schema, boundStep.before);
     const withdrawsOnlyOwn = [...batch.actions].every(([change, verdict]) => {
       const list = site.book.occurrences(change);
 
@@ -988,6 +1094,7 @@ const splitCompoundWithdrawalProposal = (
 
     if (removed.length === 0) return null;
 
+    site = storedDecisionSiteOf(schema, boundStep.before);
     request = {
       actions: new Map(removed.map((change) => [change, 'reject'] as const)),
       token: () => 'withdraw',
@@ -1047,98 +1154,105 @@ const replayCompoundAtHead = (
   claims: readonly ChangeClaim[];
   replayedIds: ReadonlySet<string>;
 }> | null => {
-  const decidedWH = decideAtHead(split.replayW, head.value, schema);
+  try {
+    const decidedWH = decideAtHead(split.replayW, head.value, schema);
 
-  if (!decidedWH) return null;
+    if (!decidedWH) return null;
 
-  const boundGap: DocumentChange[] = [];
-  let gapCursor = split.replayW.before;
+    const boundGap: DocumentChange[] = [];
+    let gapCursor = split.replayW.before;
 
-  for (const entry of head.gap) {
-    const bound = isUnboundV4DocumentChange(entry)
-      ? bindV4DocumentChange(entry, gapCursor)
-      : entry;
+    for (const entry of head.gap) {
+      const bound = isUnboundV4DocumentChange(entry)
+        ? bindV4DocumentChange(entry, gapCursor)
+        : entry;
 
-    boundGap.push(bound);
-    gapCursor = bound.apply(gapCursor);
+      boundGap.push(bound);
+      gapCursor = bound.apply(gapCursor);
+    }
+
+    const wH = keepingGapSpares(
+      decidedWH.change,
+      split.replayW.before,
+      boundGap,
+      head.value
+    );
+    const afterWH = wH.apply(head.value);
+    const gridSpec = gridSchemaSpecOf(schema);
+    const isSetValued = setValuedFromSchema(schema);
+    const rebaseOpts = {
+      crossedMoves: 'first-wins' as const,
+      gridSpec,
+      isSetValued,
+      keepEqualInserts: true,
+    };
+
+    // Transport boundGap across W via two-sided v4 rebase (never invert W).
+    let wCur = isUnboundV4DocumentChange(split.decidedW.change)
+      ? bindV4DocumentChange(split.decidedW.change, split.replayW.before)
+      : split.decidedW.change;
+    let baseCur = split.replayW.before;
+    let midCur = split.mid;
+    const gapAfterW: DocumentChange[] = [];
+
+    for (const g of boundGap) {
+      const pair = rebaseDocumentChange(wCur, g, baseCur, rebaseOpts);
+
+      if (pair.kind !== 'pair') return null;
+
+      const gPrime = bindV4DocumentChange(pair.b, midCur);
+
+      gapAfterW.push(gPrime);
+      baseCur = g.apply(baseCur);
+      midCur = gPrime.apply(midCur);
+      wCur = bindV4DocumentChange(pair.a, baseCur);
+    }
+
+    const matches = decidesStructure(split.replayW)
+      ? sameSettledStructure
+      : sameDocument;
+
+    if (!matches(midCur, afterWH)) return null;
+
+    // Rebase residual proposal P along gapAfterW starting at mid.
+    let pCur = split.residualP;
+    let pAt = split.mid;
+
+    for (const gPrime of gapAfterW) {
+      const pRebased = rebaseDocumentChange(gPrime, pCur, pAt, rebaseOpts);
+
+      if (pRebased.kind !== 'pair') return null;
+      pAt = gPrime.apply(pAt);
+      pCur = bindV4DocumentChange(pRebased.b, pAt);
+    }
+
+    if (pCur.empty) return null;
+
+    const pAtWH = bindV4DocumentChange(pCur, afterWH);
+    const afterPPrime = pAtWH.apply(afterWH);
+    const pCover = ordinaryCover(
+      { after: afterPPrime, before: afterWH, change: pAtWH },
+      { access: 'suggest', actor, decide: false },
+      schema
+    );
+
+    if (pCover.kind !== 'covered') return null;
+
+    const finalP = pCover.change ?? pAtWH;
+    const composed = stripNoopRecordOps(
+      wH.compose(finalP, afterWH),
+      head.value
+    );
+    const replayedIds = collectIntroducedIdsOfSteps(getV4Steps(wH) ?? []);
+
+    return {
+      change: composed,
+      claims: pCover.claims,
+      replayedIds,
+    };
+  } catch {
+    return null;
   }
-
-  const wH = keepingGapSpares(
-    decidedWH.change,
-    split.replayW.before,
-    boundGap,
-    head.value
-  );
-  const afterWH = wH.apply(head.value);
-  const gridSpec = gridSchemaSpecOf(schema);
-  const isSetValued = setValuedFromSchema(schema);
-  const rebaseOpts = {
-    crossedMoves: 'first-wins' as const,
-    gridSpec,
-    isSetValued,
-    keepEqualInserts: true,
-  };
-
-  // Transport boundGap across W via two-sided v4 rebase (never invert W).
-  let wCur = isUnboundV4DocumentChange(split.decidedW.change)
-    ? bindV4DocumentChange(split.decidedW.change, split.replayW.before)
-    : split.decidedW.change;
-  let baseCur = split.replayW.before;
-  let midCur = split.mid;
-  const gapAfterW: DocumentChange[] = [];
-
-  for (const g of boundGap) {
-    const pair = rebaseDocumentChange(wCur, g, baseCur, rebaseOpts);
-
-    if (pair.kind !== 'pair') return null;
-
-    const gPrime = bindV4DocumentChange(pair.b, midCur);
-
-    gapAfterW.push(gPrime);
-    baseCur = g.apply(baseCur);
-    midCur = gPrime.apply(midCur);
-    wCur = bindV4DocumentChange(pair.a, baseCur);
-  }
-
-  const matches = decidesStructure(split.replayW)
-    ? sameSettledStructure
-    : sameDocument;
-
-  if (!matches(midCur, afterWH)) return null;
-
-  // Rebase residual proposal P along gapAfterW starting at mid.
-  let pCur = split.residualP;
-  let pAt = split.mid;
-
-  for (const gPrime of gapAfterW) {
-    const pRebased = rebaseDocumentChange(gPrime, pCur, pAt, rebaseOpts);
-
-    if (pRebased.kind !== 'pair') return null;
-    pAt = gPrime.apply(pAt);
-    pCur = bindV4DocumentChange(pRebased.b, pAt);
-  }
-
-  if (pCur.empty) return null;
-
-  const pAtWH = bindV4DocumentChange(pCur, afterWH);
-  const afterPPrime = pAtWH.apply(afterWH);
-  const pCover = ordinaryCover(
-    { after: afterPPrime, before: afterWH, change: pAtWH },
-    { access: 'suggest', actor, decide: false },
-    schema
-  );
-
-  if (pCover.kind !== 'covered') return null;
-
-  const finalP = pCover.change ?? pAtWH;
-  const composed = stripNoopRecordOps(wH.compose(finalP, afterWH), head.value);
-  const replayedIds = collectIntroducedIdsOfSteps(getV4Steps(wH) ?? []);
-
-  return {
-    change: composed,
-    claims: pCover.claims,
-    replayedIds,
-  };
 };
 
 /** Whether `step` is a valid compound `withdraw + propose` owned by `actor`. */
@@ -1147,6 +1261,8 @@ export const isCompoundWithdrawalStep = (
   actor: string,
   schema: CompiledEditorSchema
 ): boolean => {
+  if (!mayBeCompoundWithdrawalChange(step.change)) return false;
+
   const boundStep: AuthoredStep = isUnboundV4DocumentChange(step.change)
     ? { ...step, change: bindV4DocumentChange(step.change, step.before) }
     : step;
@@ -2216,36 +2332,38 @@ export function grantCovers(
       return ordinaryCover(boundStep, grant, schema);
     }
 
-    const pureWithdrawn = ownChangesRemovedBy(boundStep, grant.actor);
+    if (mayBeCompoundWithdrawalChange(boundStep.change)) {
+      const pureWithdrawn = ownChangesRemovedBy(boundStep, grant.actor);
 
-    if (
-      pureWithdrawn.length === 0 ||
-      replaysWithdrawal(boundStep, pureWithdrawn, schema) === null
-    ) {
-      const compound = splitCompoundWithdrawalProposal(
-        boundStep,
-        grant.actor,
-        schema
-      );
-
-      if (compound) {
-        const replayed = replayCompoundAtHead(
-          compound,
-          head,
+      if (
+        pureWithdrawn.length === 0 ||
+        replaysWithdrawal(boundStep, pureWithdrawn, schema) === null
+      ) {
+        const compound = splitCompoundWithdrawalProposal(
+          boundStep,
           grant.actor,
           schema
         );
 
-        if (!replayed) return { kind: 'stale' };
+        if (compound) {
+          const replayed = replayCompoundAtHead(
+            compound,
+            head,
+            grant.actor,
+            schema
+          );
 
-        return {
-          change: replayed.change,
-          claims: replayed.claims,
-          kind: 'covered',
-          ...(replayed.replayedIds.size > 0
-            ? { replayedIds: replayed.replayedIds }
-            : {}),
-        };
+          if (!replayed) return { kind: 'stale' };
+
+          return {
+            change: replayed.change,
+            claims: replayed.claims,
+            kind: 'covered',
+            ...(replayed.replayedIds.size > 0
+              ? { replayedIds: replayed.replayedIds }
+              : {}),
+          };
+        }
       }
     }
 

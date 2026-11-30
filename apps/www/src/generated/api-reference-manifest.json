@@ -30892,7 +30892,7 @@
         },
         "platejs/upload:UploadOrphanCleanupOptions": {
           "aliases": [],
-          "documentation": "Opt-in browser-session cleanup for upload drafts abandoned across a page reload.",
+          "documentation": "Opt-in browser-session cleanup for upload drafts abandoned across a page\nreload. In collaborative rooms, enable this option on every client editing\nthe document so no peer can claim a persisted draft slot without mutating\nthe draft node.",
           "entrypoint": "platejs/upload",
           "kind": "type",
           "name": "UploadOrphanCleanupOptions",

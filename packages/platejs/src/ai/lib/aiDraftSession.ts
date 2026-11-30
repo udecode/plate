@@ -369,6 +369,7 @@ export const createAIDraftSession = (
   let cachedRootView: Editor | null = null;
   let lastCommittedRevision: string | null = null;
   let baselineSourceNodes: Element[] | null = null;
+  let baselineLockedSourceRuns: Element[][] | null = null;
 
   const readNodeAnchor = (
     view: Editor,
@@ -427,8 +428,26 @@ export const createAIDraftSession = (
     cellAnchorRevisions.set(key, readNodeAnchor(editor, key)?.revision ?? null);
   }
 
-  const refreshAnchors = () => {
+  const refreshAnchors = (
+    refreshOptions?: Readonly<{
+      onlyCellKey?: NodeKey;
+      refreshTargetAnchor?: boolean;
+    }>
+  ) => {
     lastCommittedRevision = editor.read.revision();
+    if (refreshOptions?.onlyCellKey !== undefined) {
+      const { onlyCellKey, refreshTargetAnchor } = refreshOptions;
+
+      cellAnchorRevisions.set(
+        onlyCellKey,
+        readNodeAnchor(getRootView(), onlyCellKey)?.revision ?? null
+      );
+      if (refreshTargetAnchor) {
+        targetAnchor = captureTargetAnchor(getRootView());
+      }
+
+      return;
+    }
     targetAnchor = captureTargetAnchor(getRootView());
     for (const key of tableCellAllowlist.values()) {
       cellAnchorRevisions.set(
@@ -914,13 +933,20 @@ export const createAIDraftSession = (
         return normalizeUnlockedListRun(sourceNodes, fitted);
       });
 
-    const prePreparedRuns = !currentChangeId
+    const firstProjectedLockedRuns = !currentChangeId
+      ? preLayout.sourceRuns.map((run) =>
+          projectBlocksForRoot(editor, pinnedRoot, run)
+        )
+      : null;
+    const prePreparedRuns = firstProjectedLockedRuns
       ? prepareLockedRuns(
-          preLayout.sourceRuns.map((run) =>
-            projectBlocksForRoot(editor, pinnedRoot, run).map(
-              (node, i) => [node, run[i][1]] as const
-            )
-          )
+          firstProjectedLockedRuns.map((nodes, runIndex) => {
+            const sourceRun = preLayout.sourceRuns[runIndex] ?? [];
+
+            return nodes.map(
+              (node, i) => [node, sourceRun[i]?.[1] ?? []] as const
+            );
+          })
         )
       : null;
 
@@ -962,7 +988,27 @@ export const createAIDraftSession = (
       }
 
       const { lockedEntries, sourceRuns } = postLayout;
-      const preparedRuns = prePreparedRuns ?? prepareLockedRuns(sourceRuns);
+      const savedLockedBaseline = baselineLockedSourceRuns;
+      const canReuseProjectedBaseline =
+        savedLockedBaseline !== null &&
+        savedLockedBaseline.length === sourceRuns.length;
+      const preparedRuns =
+        prePreparedRuns ??
+        prepareLockedRuns(
+          canReuseProjectedBaseline
+            ? savedLockedBaseline.map((nodes, runIndex) => {
+                const sourceRun = sourceRuns[runIndex] ?? [];
+
+                return nodes.map(
+                  (node, i) =>
+                    [
+                      node,
+                      sourceRun[i]?.[1] ?? sourceRun.at(-1)?.[1] ?? [],
+                    ] as const
+                );
+              })
+            : sourceRuns
+        );
 
       const changeId = tx
         .plugin(AuthoredPlugin)
@@ -1033,6 +1079,7 @@ export const createAIDraftSession = (
     }
 
     if (updateResult.status === 'unchanged') {
+      baselineLockedSourceRuns = null;
       emit({
         changeId: null,
         draftNodes: EMPTY_DRAFT_NODES,
@@ -1042,6 +1089,9 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'empty' });
     }
 
+    if (firstProjectedLockedRuns) {
+      baselineLockedSourceRuns = cloneDeep(firstProjectedLockedRuns);
+    }
     refreshAnchors();
     emit({
       changeId: updateResult.value,
@@ -1330,6 +1380,7 @@ export const createAIDraftSession = (
     }
 
     if (updateResult.status === 'unchanged') {
+      baselineSourceNodes = null;
       emit({
         changeId: null,
         draftNodes: EMPTY_DRAFT_NODES,
@@ -1569,6 +1620,7 @@ export const createAIDraftSession = (
     if (!isCellAnchorCurrent(cellKey)) {
       return Object.freeze({ status: 'stale' });
     }
+    const wasTargetAnchorCurrent = isTargetAnchorCurrent();
 
     const cellEntry = proposeView.read.nodes.get(cellKey, {
       match: ElementApi.isElement,
@@ -1671,7 +1723,10 @@ export const createAIDraftSession = (
     }
 
     hasTableCellEdits = true;
-    refreshAnchors();
+    refreshAnchors({
+      onlyCellKey: cellKey,
+      refreshTargetAnchor: wasTargetAnchorCurrent,
+    });
     emit({
       changeId: updateResult.value,
       status: 'reviewing',
@@ -1712,6 +1767,8 @@ export const createAIDraftSession = (
       });
     }
 
+    baselineSourceNodes = null;
+    baselineLockedSourceRuns = null;
     refreshAnchors();
     emit({
       changeId: null,

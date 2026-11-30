@@ -183,18 +183,22 @@ class PageDocumentOrphanJournal {
     const persisted =
       'persisted' in event && Boolean((event as PageTransitionEvent).persisted);
 
+    if (persisted) return;
+
     this.closed = true;
     this.flush(true);
     this.releaseOwnLock();
-    if (!persisted) {
-      this.detachPageListeners();
-      pageJournals.delete(this.documentKey);
-    }
+    this.detachPageListeners();
+    pageJournals.delete(this.documentKey);
   };
 
-  private readonly onPageShow = () => {
-    if (!this.closed) return;
-    this.closed = false;
+  private readonly onPageShow = (event: Event) => {
+    const persisted =
+      'persisted' in event && Boolean((event as PageTransitionEvent).persisted);
+
+    if (!persisted || this.closed) return;
+    // Browsers may terminate held Web Locks on bfcache entry; re-acquire on restore.
+    this.releaseLock = null;
     this.acquireOwnLock();
     this.flush(false);
   };

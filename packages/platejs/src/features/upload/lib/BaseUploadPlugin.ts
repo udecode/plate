@@ -185,7 +185,12 @@ export type UploadTask = Readonly<{
   subscribe: (listener: () => void) => () => void;
 }>;
 
-/** Opt-in browser-session cleanup for upload drafts abandoned across a page reload. */
+/**
+ * Opt-in browser-session cleanup for upload drafts abandoned across a page
+ * reload. In collaborative rooms, enable this option on every client editing
+ * the document so no peer can claim a persisted draft slot without mutating
+ * the draft node.
+ */
 export type UploadOrphanCleanupOptions = Readonly<{
   /** Stable per-document key isolating this document's reload journal in `sessionStorage`. */
   documentKey: string;
@@ -600,8 +605,8 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             ...(group.root === undefined ? {} : { root: group.root }),
           });
 
-          if (group.intent === 'propose') {
-            configureAuthoredView(ownerView, { intent: 'propose' });
+          if (readAuthoredView(editor) !== undefined) {
+            configureAuthoredView(ownerView, { intent: group.intent });
           }
 
           const settledIds: string[] = [];

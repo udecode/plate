@@ -819,8 +819,10 @@ export const sync = (options: SyncPluginOptions) => {
       restart: () => requireController(editor).restart(editor),
       setOnline: (online) =>
         requireController(editor).setOnline(online, editor),
-      setPresenceMeta: (meta) =>
-        requireController(editor).setPresenceMeta(meta, editor),
+      setPresenceMeta: (meta) => {
+        assertCanPublishPresenceMeta(editor, 'sync.setPresenceMeta');
+        requireController(editor).setPresenceMeta(meta, editor);
+      },
       status: () => requireController(editor).status(),
       subscribeEvent: (listener) =>
         requireController(editor).subscribeEvent(listener),

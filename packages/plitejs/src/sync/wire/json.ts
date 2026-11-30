@@ -47,6 +47,25 @@ export const cloneJsonValue = (
     return Number.isFinite(value) ? { ok: true, value } : { ok: false };
   }
   if (Array.isArray(value)) {
+    if (
+      Object.getPrototypeOf(value) !== Array.prototype ||
+      Object.getOwnPropertySymbols(value).length > 0
+    ) {
+      return { ok: false };
+    }
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (key === 'length') continue;
+      const index = Number(key);
+
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= value.length ||
+        String(index) !== key
+      ) {
+        return { ok: false };
+      }
+    }
     if (seen.has(value)) return { ok: false };
     seen.add(value);
     const out: unknown[] = [];
@@ -71,6 +90,7 @@ export const cloneJsonValue = (
     return { ok: true, value: Object.freeze(out) };
   }
   if (!isPlainObject(value)) return { ok: false };
+  if (Object.getOwnPropertySymbols(value).length > 0) return { ok: false };
   if (seen.has(value)) return { ok: false };
   seen.add(value);
 

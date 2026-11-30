@@ -696,18 +696,27 @@ const startClient = (
       else other.connect();
     }
   };
+  let wasProjected = false;
   const writerChanged = () => {
     const { joined, offline, stopped } = writer.state();
+    const isProjected = writer.outbox().head.projected === true;
 
     if (joined && !wasJoined) {
       wasJoined = true;
+      wasProjected = isProjected;
       sendLocalPresence(true);
     } else if ((!joined || offline || stopped) && wasJoined) {
       wasJoined = false;
+      wasProjected = false;
       lastSentPresence = null;
       cancelPresenceThrottle?.();
       cancelPresenceThrottle = null;
       presence.clear();
+    } else if (joined && wasProjected && !isProjected) {
+      wasProjected = false;
+      sendLocalPresence(true);
+    } else {
+      wasProjected = isProjected;
     }
     browserLifecycle?.syncBeforeUnload();
     gateDrainsOnEditor();
