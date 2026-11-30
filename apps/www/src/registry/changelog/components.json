@@ -148,6 +148,7 @@
     ],
     "comment": [
       "2026-11-30-comments-draft-resolve-perf",
+      "2026-11-30-ink-agent-unification",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-28-floating-discussion-block-switch-and-width",
@@ -370,6 +371,55 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
+    ],
+    "ink-dock": [
+      "2026-11-30-ink-agent-unification",
+      "2026-11-27-ink-always-visible",
+      "2026-11-27-ink-closing-fixes",
+      "2026-11-27-ink-dock"
+    ],
+    "agent-chat": [
+      "2026-11-30-ink-agent-unification",
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
+    ],
+    "ai-api": [
+      "2026-11-30-ink-agent-unification",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-28-ai-safe-locked-clauses",
+      "2026-11-20-ai-command-tool-results",
+      "2026-11-17-ai-api-initial-selection",
+      "2026-11-17-ai-comment-author",
+      "2026-11-16-ai-routes-caller-key",
+      "2026-10-08-registry-install-dependencies",
+      "2026-09-29-markdown-joiner-removal",
+      "2026-09-28-markdown-registered-tags",
+      "2026-09-17-ai-comment-recovery",
+      "2026-08-13-ai-request-refs",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-01-09-support-using-ai-features-tables-improve-prompts",
+      "2025-11-20-biome-ultracite",
+      "2025-10-21-add-rejectaisuggestions"
+    ],
+    "ink": [
+      "2026-11-30-ink-agent-unification",
+      "2026-11-27-ink-always-visible",
+      "2026-11-27-ink-digitize",
+      "2026-11-27-ink-dock"
+    ],
+    "ink-switch-toolbar-button": [
+      "2026-11-30-ink-agent-unification",
+      "2026-11-27-ink-digitize",
+      "2026-11-27-ink-toolbar-and-digitize",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-11-25-ink-tools"
+    ],
+    "ink-demo": [
+      "2026-11-30-ink-agent-unification",
+      "2026-11-27-ink-digitize",
+      "2026-11-27-ink-toolbar-and-digitize",
+      "2026-11-25-ink-tools"
     ],
     "lint": [
       "2026-11-30-lint-popover-dismiss-overlaps",
@@ -627,11 +677,6 @@
       "2026-11-28-inline-combobox-trigger-props",
       "2026-11-21-prompt-editor"
     ],
-    "agent-chat": [
-      "2026-11-30-prompt-editor-codec-and-ergonomics",
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
-    ],
     "prompt-editor-demo": [
       "2026-11-30-prompt-editor-codec-and-ergonomics",
       "2026-11-21-prompt-editor"
@@ -868,23 +913,6 @@
       "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
     ],
     "inert-remote-media": ["2026-11-29-ai-agent-and-webmcp"],
-    "ai-api": [
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-28-ai-safe-locked-clauses",
-      "2026-11-20-ai-command-tool-results",
-      "2026-11-17-ai-api-initial-selection",
-      "2026-11-17-ai-comment-author",
-      "2026-11-16-ai-routes-caller-key",
-      "2026-10-08-registry-install-dependencies",
-      "2026-09-29-markdown-joiner-removal",
-      "2026-09-28-markdown-registered-tags",
-      "2026-09-17-ai-comment-recovery",
-      "2026-08-13-ai-request-refs",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-01-09-support-using-ai-features-tables-improve-prompts",
-      "2025-11-20-biome-ultracite",
-      "2025-10-21-add-rejectaisuggestions"
-    ],
     "copilot-api": [
       "2026-11-29-ai-agent-and-webmcp",
       "2026-11-29-copilot-streaming",
@@ -1716,16 +1744,6 @@
       "2026-07-24-configurable-color-controls",
       "2025-11-20-biome-ultracite"
     ],
-    "ink": [
-      "2026-11-27-ink-always-visible",
-      "2026-11-27-ink-digitize",
-      "2026-11-27-ink-dock"
-    ],
-    "ink-dock": [
-      "2026-11-27-ink-always-visible",
-      "2026-11-27-ink-closing-fixes",
-      "2026-11-27-ink-dock"
-    ],
     "ink-digitize-api": [
       "2026-11-27-ink-closing-fixes",
       "2026-11-27-ink-toolbar-and-digitize"
@@ -1739,17 +1757,6 @@
       "2026-11-27-ink-digitize",
       "2026-11-27-ink-toolbar-and-digitize",
       "2026-11-27-merge-derived-read-hooks"
-    ],
-    "ink-switch-toolbar-button": [
-      "2026-11-27-ink-digitize",
-      "2026-11-27-ink-toolbar-and-digitize",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-11-25-ink-tools"
-    ],
-    "ink-demo": [
-      "2026-11-27-ink-digitize",
-      "2026-11-27-ink-toolbar-and-digitize",
-      "2026-11-25-ink-tools"
     ],
     "ink-sign-button": ["2026-11-27-ink-dock", "2026-11-19-rtl-editor-ui"],
     "suggestion-colors": ["2026-11-26-suggestion-colors"],

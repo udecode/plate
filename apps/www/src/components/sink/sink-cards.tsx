@@ -487,7 +487,7 @@ function InkMarkupInner({ kit }: { kit: SinkKit }) {
         </div>
       </div>
 
-      <div className="relative flex min-h-40 flex-col justify-between rounded-lg border bg-background/60 px-1.5 pt-3 pb-2 [&_[data-ink-digitize-ui]]:static [&_[data-ink-digitize-ui]]:mt-3 [&_[data-ink-digitize-ui]]:h-auto [&_[data-ink-digitize-ui]]:px-0 [&_[data-ink-dock]]:gap-0.5 [&_[data-ink-dock]]:px-1.5 [&_[data-ink-dock]_.gap-1\.5]:gap-1 [&_[data-ink-dock]_.size-5]:size-4 [&_[data-ink-dock]_.size-8]:size-7 [&_[data-ink-dock]_.sm\:w-\[13\.5rem\]]:w-auto">
+      <div className="relative flex min-h-40 flex-col justify-between rounded-lg border bg-background/60 px-1.5 pt-3 pb-2 [&_[data-ink-dock]]:gap-0.5 [&_[data-ink-dock]]:px-1.5 [&_[data-ink-dock]_.gap-1\.5]:gap-1 [&_[data-ink-dock]_.size-5]:size-4 [&_[data-ink-dock]_.size-8]:size-7 [&_[data-ink-dock]_.sm\:w-\[13\.5rem\]]:w-auto [&_[data-ink-ui]]:static [&_[data-ink-ui]]:mt-3 [&_[data-ink-ui]]:h-auto [&_[data-ink-ui]]:px-0">
         <Editor
           className="min-h-0 px-2 py-0 text-sm leading-relaxed"
           variant="none"

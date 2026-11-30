@@ -541,7 +541,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Pen markup and AI digitization over editable text, saved with comments to local storage.',
+        'Pen markup over editable text and media with 1-tap Send to the document agent, saved with comments to local storage.',
       files: [
         {
           path: 'examples/ink-demo.tsx',
@@ -558,6 +558,7 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'ink-demo',
+      registryDependencies: ['@plate/agent-chat'],
       title: 'Ink',
       type: 'registry:example',
     },

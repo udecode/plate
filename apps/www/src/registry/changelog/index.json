@@ -162,6 +162,32 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-ink-agent-unification",
+      "href": "/registry/changelog/2026-11-30-ink-agent-unification.json",
+      "status": "draft",
+      "kind": "breaking",
+      "summary": "Unify ink with AgentChat via 1-tap Send, blended highlighters, and comment question rendering; remove standalone ink-digitize",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "ink-dock",
+        "agent-chat",
+        "ai-api",
+        "ink",
+        "ink-switch-toolbar-button",
+        "comment",
+        "ink-demo"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-lint-popover-dismiss-overlaps",
       "href": "/registry/changelog/2026-11-30-lint-popover-dismiss-overlaps.json",
       "status": "draft",

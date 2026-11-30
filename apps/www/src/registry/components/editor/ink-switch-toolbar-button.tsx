@@ -56,7 +56,7 @@ export function InkSwitchToolbarButton() {
           <ToolbarButton
             aria-label="Ink visibility"
             isDropdown
-            pressed={open || hidden || showDigitized}
+            pressed={open || hidden}
             tooltip="Ink visibility"
           >
             {hidden ? <EyeOffIcon /> : <EyeIcon />}

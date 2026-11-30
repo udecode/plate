@@ -1,11 +1,17 @@
 'use client';
 
+import { MessageSquareTextIcon } from 'lucide-react';
 import type { InitialValue, Value } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
+import { Button } from '@/components/ui/button';
+import {
+  AgentChat,
+  type AgentChatInkRequest,
+} from '@/registry/components/editor/agent-chat';
 import {
   AllCommentsButton,
   CommentToolbarButton,
@@ -22,12 +28,13 @@ import {
   FixedToolbarPlugin,
 } from '@/registry/components/editor/fixed-toolbar';
 import { InkKit } from '@/registry/components/editor/ink';
-import { DigitizeAllToolbarButton } from '@/registry/components/editor/ink-dock';
+import { registerInkSendHandler } from '@/registry/components/editor/ink-dock';
 import { InkSwitchToolbarButton } from '@/registry/components/editor/ink-switch-toolbar-button';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { SettingsDialog } from '@/registry/components/editor/settings-dialog';
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
+import { aiUser } from '@/registry/components/editor/use-chat';
 import {
   UserDirectoryProvider,
   type UserProfile,
@@ -37,6 +44,7 @@ const VALUE_KEY = 'ink-demo-value';
 
 const INK_USERS: Readonly<Record<string, UserProfile>> = {
   alice: { id: 'alice', name: 'Alice' },
+  [aiUser.id]: aiUser,
 };
 
 type SavedInkDemoState = Readonly<{
@@ -77,7 +85,7 @@ const initialValue = [
   {
     children: [
       {
-        text: 'Ink is saved in the document alongside comment threads. Marks stay attached as you edit text or resize the photo, and deleting marked text or the photo deletes its ink cleanly with Cmd+Z undo. Use Digitize to convert rough text markup into edits, suggestions, comments, or answers.',
+        text: 'Ink is saved in the document alongside comment threads. Marks stay attached as you edit text or resize the photo, and deleting marked text or the photo deletes its ink cleanly with Cmd+Z undo. Click Send on the ink dock to send rough markup to the document agent for suggestions and anchored comments.',
       },
     ],
     type: 'paragraph',
@@ -194,6 +202,27 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
     };
   }, [editor, persist]);
 
+  const [chatOpen, setChatOpen] = React.useState(false);
+  const [pendingInkRequest, setPendingInkRequest] =
+    React.useState<AgentChatInkRequest | null>(null);
+  const nextInkRequestIdRef = React.useRef(1);
+
+  React.useEffect(
+    () =>
+      registerInkSendHandler(editor, (request) => {
+        const id = nextInkRequestIdRef.current;
+
+        nextInkRequestIdRef.current += 1;
+        setChatOpen(true);
+        setPendingInkRequest({ id, ...request });
+      }),
+    [editor]
+  );
+
+  const handleInkRequestHandled = React.useCallback((id: number) => {
+    setPendingInkRequest((current) => (current?.id === id ? null : current));
+  }, []);
+
   return (
     <div className="flex h-full flex-col">
       <UserDirectoryProvider initialUsers={INK_USERS}>
@@ -201,18 +230,39 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
           <FixedToolbar className="justify-start rounded-none">
             <ToolbarGroup>
               <DrawToolbarButton />
-              <DigitizeAllToolbarButton />
               <InkSwitchToolbarButton />
               <ModeToolbarButton />
               <CommentToolbarButton />
               <AllCommentsButton />
             </ToolbarGroup>
           </FixedToolbar>
-          <EditorFrame className="min-h-0 flex-1">
-            <EditorContainer>
-              <Editor />
-            </EditorContainer>
-          </EditorFrame>
+          <div className="relative flex min-h-0 flex-1">
+            <EditorFrame className="min-h-0 min-w-0 flex-1">
+              <EditorContainer>
+                <Editor />
+              </EditorContainer>
+            </EditorFrame>
+            {chatOpen ? (
+              <AgentChat
+                className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
+                onClose={() => setChatOpen(false)}
+                onInkRequestHandled={handleInkRequestHandled}
+                pendingInkRequest={pendingInkRequest}
+              />
+            ) : (
+              <Button
+                aria-label="Open agent chat"
+                className="absolute end-4 top-3 z-30 bg-background shadow-sm"
+                data-slot="agent-chat-toggle"
+                onClick={() => setChatOpen(true)}
+                size="sm"
+                variant="outline"
+              >
+                <MessageSquareTextIcon />
+                Agent
+              </Button>
+            )}
+          </div>
           <SettingsDialog />
         </EditorRoot>
       </UserDirectoryProvider>

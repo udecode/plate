@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-ink-agent-unification",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-ink-agent-unification.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "breaking",
+  "summary": "Unify ink with AgentChat via 1-tap Send, blended highlighters, and comment question rendering; remove standalone ink-digitize",
+  "targets": [
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-api",
+      "files": ["apps/www/src/registry/app/api/ai/command/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink",
+      "files": ["apps/www/src/registry/components/editor/ink.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-switch-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-demo",
+      "files": ["apps/www/src/registry/examples/ink-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-ink-dock-send-and-cut",
+      "kind": "breaking",
+      "summary": "Replaces the blocking Digitize confirm dialog and `DigitizeAllToolbarButton` with 1-tap non-blocking Send (wired reactively via `registerInkSendHandler`), adds an inline Dim toggle for addressed ink, renames `data-ink-digitize-ui` to `data-ink-ui`, and drops the `sonner` dependency.",
+      "details": [],
+      "migrationNotes": [
+        "Remove `ink-digitize`, `ink-digitize-api`, `/api/ai/ink-digitize`, and `DigitizeAllToolbarButton`. Wire 1-tap ink Send to `AgentChat` with `registerInkSendHandler` from `ink-dock.tsx` and `pendingInkRequest` on `AgentChat`."
+      ],
+      "targets": ["ink-dock"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-ink-agent-unification",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-ink-agent-chat-and-api",
+      "kind": "behavior",
+      "summary": "Enables `ink: true` on `useEditorAgent`, adds `pendingInkRequest` handling and image attachment previews in `AgentChat`, and formats `*_read_ink` PNG outputs as multimodal file parts in `/api/ai/command`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-chat", "ai-api"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-ink-agent-unification",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-ink-highlight-blend-and-comment-question",
+      "kind": "behavior",
+      "summary": "Applies light `multiply` and dark `screen` `--ink-highlight-blend` on `InkContent`, keeps `InkSwitchToolbarButton` unpressed when only `showDigitized` is active, renders `thread.data.question` above the first message in `CommentThreadCard`, and composes collapsible `AgentChat` into `ink-demo`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink", "ink-switch-toolbar-button", "comment", "ink-demo"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-ink-agent-unification",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

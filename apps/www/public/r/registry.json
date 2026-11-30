@@ -1076,24 +1076,17 @@
     {
       "name": "ink-dock",
       "title": "Ink Dock",
-      "description": "Floating ink dock with Pen, Highlighter, Eraser and Lasso, color swatches, a width flyout, lasso Digitize, Delete and Bring back actions, the Digitize all toolbar trigger, and the confirm dialog with kind filters and async comment save/retry.",
+      "description": "Floating ink dock with Pen, Highlighter, Eraser and Lasso, color swatches, width flyout, dimmed ink toggle, lasso actions, and 1-tap Send to the document agent.",
       "dependencies": [
         "platejs",
-        "sonner",
         "cn",
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/ai-config.json",
         "https://platejs.org/r/draw-toolbar-button.json",
         "https://platejs.org/r/floating-popover.json",
-        "https://platejs.org/r/ink-digitize.json",
-        "https://platejs.org/r/ink-digitize-api.json",
-        "https://platejs.org/r/settings-dialog.json",
         "https://platejs.org/r/toolbar.json",
-        "button",
-        "checkbox",
-        "input"
+        "button"
       ],
       "files": [
         {
@@ -3117,7 +3110,7 @@
     {
       "name": "ink",
       "title": "Ink",
-      "description": "Pen markup on document text, drawn over the Editable, with signs for changed or deleted text and AI digitization into edits, suggestions, comments, and answers.",
+      "description": "Pen markup on document text and media, drawn over the Editable with blended highlighters, stylus eraser support, and 1-tap Send to the document agent.",
       "dependencies": [
         "platejs",
         "diff-match-patch-ts@^0.6.0"
@@ -4714,30 +4707,6 @@
       "type": "registry:file"
     },
     {
-      "name": "ink-digitize-api",
-      "title": "Ink Digitize API",
-      "description": "API route that reads handwritten ink passage images into structured document edits, comments, and answers.",
-      "dependencies": [
-        "@ai-sdk/gateway@4",
-        "ai@7",
-        "zod",
-        "next"
-      ],
-      "files": [
-        {
-          "path": "src/registry/app/api/ai/ink-digitize/route.ts",
-          "type": "registry:file",
-          "target": "app/api/ai/ink-digitize/route.ts"
-        },
-        {
-          "path": "src/registry/app/api/ai/ink-digitize/ink-digitize-route.ts",
-          "type": "registry:file",
-          "target": "app/api/ai/ink-digitize/ink-digitize-route.ts"
-        }
-      ],
-      "type": "registry:file"
-    },
-    {
       "name": "files-api",
       "title": "Files Gateway",
       "dependencies": [
@@ -5148,25 +5117,6 @@
       "files": [
         {
           "path": "src/registry/lib/inline-suggestion.ts",
-          "type": "registry:lib"
-        }
-      ],
-      "type": "registry:lib"
-    },
-    {
-      "name": "ink-digitize",
-      "title": "Ink Digitize",
-      "description": "Builds ink digitize requests, groups live marks by distance and time, validates readings, and applies confirmed edits, suggestions, and comments.",
-      "dependencies": [
-        "platejs",
-        "diff-match-patch-ts@^0.6.0"
-      ],
-      "registryDependencies": [
-        "https://platejs.org/r/ink-digitize-api.json"
-      ],
-      "files": [
-        {
-          "path": "src/registry/lib/ink-digitize.ts",
           "type": "registry:lib"
         }
       ],

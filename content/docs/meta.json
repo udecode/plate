@@ -684,7 +684,7 @@
               "titleCn": "白板"
             },
             {
-              "description": "Pen markup on document text, margin signs, and AI digitization controls.",
+              "description": "Pen markup on document text and media with blended highlighters and 1-tap Send to the document agent.",
               "href": "/docs/components/ink",
               "title": "Ink",
               "titleCn": "墨迹"
@@ -1627,7 +1627,7 @@
                   ]
                 },
                 {
-                  "description": "Pen markup over document text, with margin signs and AI digitization.",
+                  "description": "Pen markup over document text and media with 1-tap Send to the document agent.",
                   "href": "/docs/ink",
                   "title": "Ink",
                   "titleCn": "墨迹",
@@ -1636,7 +1636,7 @@
                     "ink",
                     "draw",
                     "handwriting",
-                    "digitize"
+                    "agent"
                   ]
                 },
                 {
@@ -2339,13 +2339,13 @@
         "titleCn": "白板"
       },
       "/docs/ink": {
-        "description": "Pen markup over document text, with margin signs and AI digitization.",
+        "description": "Pen markup over document text and media with 1-tap Send to the document agent.",
         "keywords": [
           "element",
           "ink",
           "draw",
           "handwriting",
-          "digitize"
+          "agent"
         ],
         "title": "Ink",
         "titleCn": "墨迹"

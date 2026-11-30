@@ -19,12 +19,15 @@
   "targets": [
     {
       "name": "ink-digitize-api",
-      "files": [
-        "apps/www/src/registry/app/api/ai/ink-digitize/ink-digitize-route.ts",
-        "apps/www/src/registry/app/api/ai/ink-digitize/route.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for ink-digitize-api."
+        }
+      ]
     },
     {
       "name": "draw-toolbar-button",

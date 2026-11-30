@@ -19,9 +19,15 @@
   "targets": [
     {
       "name": "ink-digitize",
-      "files": ["apps/www/src/registry/lib/ink-digitize.ts"],
-      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for ink-digitize."
+        }
+      ]
     }
   ],
   "entries": [

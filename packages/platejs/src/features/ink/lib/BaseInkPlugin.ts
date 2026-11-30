@@ -11,7 +11,6 @@ import {
   type Node,
   type NodeKey,
   PathApi,
-  type Range,
   type RecordSetVersion,
   readRecord,
   readShownElementById,
@@ -36,7 +35,6 @@ import {
 } from './inkCodec.internal';
 import {
   INK_VOID,
-  inkBlockRange,
   inkHolds,
   inkPassageWords,
   inkText,
@@ -242,14 +240,6 @@ export type InkPassage = Readonly<{
   text: string;
   words: readonly InkPassageWord[];
 }>;
-
-/**
- * Character offsets in one saved copy's text (or one live block's text when
- * `block` is given) to resolve to a live range.
- */
-export type InkRangeInput =
-  | Readonly<{ block: string; end: number; start: number }>
-  | Readonly<{ copy: string; end: number; start: number }>;
 
 const copiesOf = ({ copies }: Readonly<Record<string, unknown>>) => {
   const ids = typeof copies === 'string' ? copies.split(' ') : [];
@@ -1370,36 +1360,6 @@ export const BaseInkPlugin = definePlugin('ink', {
        */
       place: (copyId: string): InkCopyPlace | undefined =>
         readInkPlace({ copy, editor, state }, copyId),
-      /**
-       * The live range for character offsets `[start, end]` in one saved copy's
-       * text (returning `null` once the block is gone or its text or inline
-       * voids differ from the copy) or in one live block's text when `block`
-       * is provided.
-       */
-      range: (input: InkRangeInput): Range | null => {
-        let holder: ReturnType<typeof readShownElementById>;
-
-        if ('block' in input) {
-          holder = readShownElementById(editor, input.block);
-        } else {
-          const saved = copy(input.copy);
-
-          if (!saved) return null;
-          holder = readShownElementById(editor, saved.block);
-          if (!holder || !inkHolds(saved, inkText(state.schema, holder.node))) {
-            return null;
-          }
-        }
-        if (!holder) return null;
-
-        return inkBlockRange(
-          state.schema,
-          holder.node,
-          holder.path,
-          input.start,
-          input.end
-        );
-      },
       /** Every saved mark with no digitized record, oldest first, frozen. */
       shownMarks: () => {
         const digitized = version(DIGITIZED);

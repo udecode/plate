@@ -47,6 +47,7 @@ function InkLayerContent(props: { children: React.ReactNode }) {
   return (
     <InkContent
       {...props}
+      className="[--ink-highlight-blend:multiply] dark:[--ink-highlight-blend:screen]"
       style={{ '--ink-cursor': inkCursorFor(tool) } as React.CSSProperties}
     />
   );

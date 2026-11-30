@@ -421,6 +421,11 @@ export function CommentThreadCard({
             (message.userId === thread.userId &&
               thread.data?.requestedBy === editor.userId)
           }
+          question={
+            index === 0 && typeof thread.data?.question === 'string'
+              ? thread.data.question.trim() || undefined
+              : undefined
+          }
           resolved={thread.resolution !== null}
           showExcerpt={thread.target.type === 'range' && index === 0}
           threadLength={thread.messages.length}
@@ -458,6 +463,7 @@ function CommentMessageRow({
   onEditingChange,
   onInteractionChange,
   interactionBlocked,
+  question,
   resolved,
   showExcerpt,
   threadLength,
@@ -474,6 +480,7 @@ function CommentMessageRow({
   onEdit: () => void;
   onEditingChange: React.Dispatch<React.SetStateAction<string | null>>;
   onInteractionChange: (key: string, blocked: boolean) => void;
+  question?: string;
   resolved: boolean;
   showExcerpt: boolean;
   threadLength: number;
@@ -603,6 +610,15 @@ function CommentMessageRow({
           <div className="my-px w-0.5 shrink-0 bg-highlight" />
           {excerpt && <div className="ms-2">{excerpt}</div>}
         </div>
+      )}
+
+      {question && (
+        <p
+          className="relative mt-1 ps-[30px] text-xs text-muted-foreground italic"
+          data-slot="comment-question"
+        >
+          {question}
+        </p>
       )}
 
       <div className="relative my-1 ps-[26px]">

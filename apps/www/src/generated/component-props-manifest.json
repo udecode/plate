@@ -18,6 +18,16 @@
             "name": "onClose",
             "required": false,
             "type": "() => void"
+          },
+          {
+            "name": "onInkRequestHandled",
+            "required": false,
+            "type": "(id: number) => void"
+          },
+          {
+            "name": "pendingInkRequest",
+            "required": false,
+            "type": "AgentChatInkRequest | null"
           }
         ],
         "source": "apps/www/src/registry/components/editor/agent-chat.tsx",

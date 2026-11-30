@@ -420,7 +420,7 @@ export const registryFeatures: Registry['items'] = [
   {
     dependencies: ['platejs'],
     description:
-      'Pen markup on document text, drawn over the Editable, with signs for changed or deleted text and AI digitization into edits, suggestions, comments, and answers.',
+      'Pen markup on document text and media, drawn over the Editable with blended highlighters, stylus eraser support, and 1-tap Send to the document agent.',
     files: [
       {
         path: 'components/editor/ink.tsx',

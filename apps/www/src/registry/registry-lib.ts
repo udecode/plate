@@ -28,20 +28,6 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: ['platejs'],
     description:
-      'Builds ink digitize requests, groups live marks by distance and time, validates readings, and applies confirmed edits, suggestions, and comments.',
-    files: [
-      {
-        path: 'lib/ink-digitize.ts',
-        type: 'registry:lib',
-      },
-    ],
-    name: 'ink-digitize',
-    title: 'Ink Digitize',
-    type: 'registry:lib',
-  },
-  {
-    dependencies: ['platejs'],
-    description:
       'Shared leaf block conversion helpers for Block Menu and Turn Into.',
     files: [
       {
