@@ -1,4 +1,5 @@
 import type {
+  ContentSlice,
   DocumentChange,
   EditorDocumentValue,
   EditorSchemaIdentity,
@@ -177,4 +178,81 @@ export type ApplyDiffResult =
         | 'rewritten'
         | 'room-unavailable'
         | 'write-policy';
+    }>;
+
+/** Reason why two diverged document branches conflict in `merge()`. */
+export type MergeConflictReason =
+  | 'delete-edit'
+  | 'placement'
+  | 'property'
+  | 'root'
+  | 'schema'
+  | 'structure'
+  | 'text-overlap';
+
+/** One branch's bounded content and placement inside a `MergeConflict`. */
+export type MergeRegion<V extends Value = Value> = Readonly<{
+  /** Closed slice (`openStart === 0 && openEnd === 0`) for bounded regions. */
+  content: ContentSlice<V>;
+  placement: Readonly<{
+    namespace: 'base' | 'current' | 'incoming';
+    nextId: string | null;
+    parentId: string | null;
+    previousId: string | null;
+  }>;
+  span: ComparisonSpan;
+}>;
+
+/** One conflicting scalar element property reported on a `property` conflict. */
+export type MergeConflictProperty = Readonly<{
+  base: unknown;
+  current: unknown;
+  incoming: unknown;
+  key: string;
+}>;
+
+/** Localized three-way conflict surfaced by `merge()`. */
+export type MergeConflict<V extends Value = Value> = Readonly<{
+  base: ReadonlyArray<MergeRegion<V>>;
+  choices: ReadonlyArray<'both' | 'current' | 'custom' | 'incoming'>;
+  current: ReadonlyArray<MergeRegion<V>>;
+  /** Deterministic hash of canonical base address plus exact alternatives. */
+  id: string;
+  incoming: ReadonlyArray<MergeRegion<V>>;
+  /** Present on `property` conflicts so merged child text stays intact. */
+  properties?: readonly MergeConflictProperty[];
+  /** Spans inside `MergeResult.preview` for direct UI highlighting. */
+  previewSpans: readonly ComparisonSpan[];
+  reason: MergeConflictReason;
+}>;
+
+/** Explicit resolution passed back to stateless `merge({ ..., resolutions })`. */
+export type MergeResolution<V extends Value = Value> = Readonly<{
+  conflictId: string;
+}> &
+  (
+    | Readonly<{ choice: 'both' | 'current' | 'incoming' }>
+    | Readonly<{
+        choice: 'custom';
+        /** Closed slice (`openStart === 0 && openEnd === 0`). */
+        content: ContentSlice<V>;
+      }>
+  );
+
+/** Outcome of pure stateless three-way `merge()`. */
+export type MergeResult<V extends Value = Value> =
+  | Readonly<{ diff: PreparedDiff<V>; kind: 'ready' }>
+  | Readonly<{
+      conflicts: readonly [MergeConflict<V>, ...Array<MergeConflict<V>>];
+      kind: 'conflicts';
+      preview: ComparisonSnapshot<V>['document'];
+    }>
+  | Readonly<{
+      kind: 'blocked';
+      reason:
+        | 'identity'
+        | 'resolution'
+        | 'schema'
+        | 'unsupported'
+        | 'work-limit';
     }>;

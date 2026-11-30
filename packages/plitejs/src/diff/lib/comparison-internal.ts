@@ -1,4 +1,9 @@
-import type { EditorDocumentValue, EditorStateSchemaApi, Value } from '../..';
+import type {
+  Editor,
+  EditorDocumentValue,
+  EditorStateSchemaApi,
+  Value,
+} from '../..';
 import {
   attachLazyV4Steps,
   attachV4Steps,
@@ -39,6 +44,7 @@ import type {
   Comparison,
   ComparisonSnapshot,
   ComparisonSpan,
+  PreparedDiff,
 } from './comparison-types';
 
 export type ComparisonDocument<V extends Value = Value> = Pick<
@@ -255,9 +261,11 @@ export const reconcileComparisonElementIds = <V extends Value>(
   beforeIndex: ComparisonDocumentIndex,
   afterIndex: ComparisonDocumentIndex,
   matchedPairs: ReadonlyArray<readonly [number, number]>,
-  mintMissing = true
+  mintMissing = true,
+  fillPrefix = 'fill.',
+  extraUsedIds?: ReadonlySet<string>
 ): ComparisonDocument<V> => {
-  const used = new Set<string>();
+  const used = new Set<string>(extraUsedIds);
 
   scanDocumentIds(before, (id) => {
     if (id !== undefined) used.add(id);
@@ -284,8 +292,8 @@ export const reconcileComparisonElementIds = <V extends Value>(
 
   let next = 0;
   const draw = () => {
-    while (used.has(`fill.${next}`)) next += 1;
-    const id = `fill.${next}`;
+    while (used.has(`${fillPrefix}${next}`)) next += 1;
+    const id = `${fillPrefix}${next}`;
 
     used.add(id);
     next += 1;
@@ -829,3 +837,33 @@ export const renewInsertedIds = (
       })
     : change;
 };
+
+export type PreparedDiffPayload<V extends Value = Value> = Readonly<{
+  after: ComparisonDocument<V>;
+  before: ComparisonSnapshot<V>;
+  change: DocumentChange;
+}>;
+
+export type DiffTarget<V extends Value> = Readonly<{
+  id: string;
+  read: Pick<Editor<V>['read'], 'schema' | 'value'>;
+}>;
+
+const PREPARED_DIFFS = new WeakMap<object, PreparedDiffPayload>();
+
+export const createPreparedDiff = <V extends Value>(
+  payload: PreparedDiffPayload<V>
+): PreparedDiff<V> => {
+  const diff = Object.freeze({
+    after: payload.after,
+    before: payload.before,
+  }) as PreparedDiff<V>;
+
+  PREPARED_DIFFS.set(diff, payload);
+
+  return diff;
+};
+
+export const getPreparedDiffPayload = (
+  diff: object
+): PreparedDiffPayload | undefined => PREPARED_DIFFS.get(diff);

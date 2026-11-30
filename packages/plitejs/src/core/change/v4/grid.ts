@@ -357,7 +357,7 @@ type GridLayout = Readonly<{
   rowCols: readonly number[];
 }>;
 
-const analyzeGridLayout = (
+export const analyzeGridLayout = (
   grid: JsonElementNode,
   spec: GridSchemaSpec
 ): GridLayout | 'overlap' => {

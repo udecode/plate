@@ -5,3 +5,4 @@
 export * from './apply';
 export * from './compare';
 export * from './comparison-types';
+export * from './merge';

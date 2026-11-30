@@ -1,4 +1,4 @@
-import type { Editor, EditorStateSchemaApi, Value } from '../..';
+import type { EditorStateSchemaApi, Value } from '../..';
 import {
   isAuthoredPreview,
   readAuthoredView,
@@ -26,7 +26,10 @@ import type { AnyEditor } from '../../interfaces/editor';
 import {
   type ComparisonDocument,
   comparisonElementIdCoverage,
+  createPreparedDiff,
   detachComparisonEnvelope,
+  type DiffTarget,
+  getPreparedDiffPayload,
   renewInsertedIds,
   validComparison,
 } from './comparison-internal';
@@ -34,36 +37,9 @@ import { closeOverRequired, comparisonPlanOf } from './comparison-plan';
 import type {
   ApplyDiffResult,
   Comparison,
-  ComparisonSnapshot,
   PrepareDiffResult,
   PreparedDiff,
 } from './comparison-types';
-
-type PreparedDiffPayload<V extends Value = Value> = Readonly<{
-  after: ComparisonDocument<V>;
-  before: ComparisonSnapshot<V>;
-  change: DocumentChange;
-}>;
-
-type DiffTarget<V extends Value> = Readonly<{
-  id: string;
-  read: Pick<Editor<V>['read'], 'schema' | 'value'>;
-}>;
-
-const PREPARED_DIFFS = new WeakMap<object, PreparedDiffPayload>();
-
-const createPreparedDiff = <V extends Value>(
-  payload: PreparedDiffPayload<V>
-): PreparedDiff<V> => {
-  const diff = Object.freeze({
-    after: payload.after,
-    before: payload.before,
-  }) as PreparedDiff<V>;
-
-  PREPARED_DIFFS.set(diff, payload);
-
-  return diff;
-};
 
 const stripUniquePropsFromNodes = (
   nodes: readonly JsonNode[],
@@ -244,7 +220,7 @@ export function applyDiff<V extends Value>(
     return Promise.reject(new TypeError('applyDiff requires a live editor.'));
   }
 
-  const payload = PREPARED_DIFFS.get(input.diff);
+  const payload = getPreparedDiffPayload(input.diff);
 
   if (!payload) {
     return Promise.resolve({ kind: 'blocked', reason: 'invalid-diff' });
