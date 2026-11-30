@@ -13,7 +13,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const urls = [
     '/',
     '/cn',
-    '/editors',
     '/create',
     ...locales.flatMap((locale) =>
       generateDocStaticParams(locale).map(({ slug }) =>

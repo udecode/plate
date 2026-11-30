@@ -439,8 +439,8 @@ function checkDocsMetaOverlay(meta: DocsMeta) {
     'Expected content/docs/meta.json to carry docs category switcher metadata'
   );
   assert(
-    meta._plate?.categoryGroups?.component?.some(
-      (group) => group.href === '/docs/components'
+    meta._plate?.categoryGroups?.component?.some((group) =>
+      collectDocsHrefs([group]).has('/docs/components')
     ),
     'Expected content/docs/meta.json to carry component category groups'
   );

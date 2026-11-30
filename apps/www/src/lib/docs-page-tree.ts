@@ -13,7 +13,7 @@ import {
   getSidebarSectionCategory,
   normalizeDocsHref,
 } from '@/lib/docs-nav-metadata';
-import type { DocsSidebar, DocsSidebarRoot } from '@/lib/docs-sidebar';
+import type { DocsSidebar } from '@/lib/docs-sidebar';
 import { source } from '@/lib/source';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
@@ -170,24 +170,13 @@ function toSidebarSections(
     );
 }
 
-function replaceRootLinksWithGroups(
-  sections: SidebarNavItem[],
-  roots: DocsSidebarRoot[]
-) {
-  return sections.flatMap((section) => {
-    const items = section.items?.filter((item) => !item.opensRoot) ?? [];
-    const groups = roots
-      .filter((root) =>
-        section.items?.some((item) => item.opensRoot && item.href === root.href)
-      )
-      .map((root) => ({
-        href: root.href,
-        items: root.sections,
-        title: root.title,
-      }));
-
-    return items.length ? [{ ...section, items }, ...groups] : groups;
-  });
+function stripRootLinks(sections: SidebarNavItem[]) {
+  return sections
+    .map((section) => ({
+      ...section,
+      items: section.items?.filter((item) => !item.opensRoot) ?? [],
+    }))
+    .filter((section) => section.items.length > 0);
 }
 
 export function getDocsSidebar(locale = 'en'): DocsSidebar {
@@ -201,9 +190,8 @@ export function getDocsSidebar(locale = 'en'): DocsSidebar {
   return {
     main: {
       href: '/docs',
-      sections: replaceRootLinksWithGroups(
-        toSidebarSections(tree.children, getSidebarCategoryItems),
-        nested
+      sections: stripRootLinks(
+        toSidebarSections(tree.children, getSidebarCategoryItems)
       ),
       title: 'Plate',
     },

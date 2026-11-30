@@ -16,29 +16,62 @@ type MainNavConfigItem = {
   labelCn?: string;
 };
 
+const CN_PREFIX_REGEX = /^\/cn(?=\/|$)/;
+const EMPTY_PLUGIN_HREFS: string[] = [];
+
+function isUnder(pathname: string, prefix: string) {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
 export function MainNav({
   className,
   items,
+  pluginHrefs = EMPTY_PLUGIN_HREFS,
   ...props
 }: React.ComponentProps<'nav'> & {
   items: MainNavConfigItem[];
+  pluginHrefs?: string[];
 }) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '';
   const locale = useLocale();
+  const normalizedPathname =
+    pathname.replace(CN_PREFIX_REGEX, '').replace(/(.)\/$/, '$1') || '/';
+  const pluginHrefSet = React.useMemo(
+    () => new Set(pluginHrefs),
+    [pluginHrefs]
+  );
+
+  const isPluginsRoute =
+    isUnder(normalizedPathname, '/docs/plugins') ||
+    pluginHrefSet.has(normalizedPathname);
+  const isComponentsRoute = isUnder(normalizedPathname, '/docs/components');
+  const isAgentsRoute = isUnder(normalizedPathname, '/docs/agents');
+  const isPliteRoute = isUnder(normalizedPathname, '/docs/plite');
 
   return (
     <nav className={cn('items-center gap-0', className)} {...props}>
       {items.map((item) => {
         const href = getLocalizedPath(locale, item.href);
-        const isActive =
-          item.href === '/docs'
-            ? pathname === href ||
-              (pathname?.startsWith(`${href}/`) &&
-                !pathname.startsWith(`${href}/slate`) &&
-                pathname !== `${href}/agents` &&
-                !pathname.startsWith(`${href}/agents/`))
-            : pathname === href ||
-              (href !== '/' && pathname?.startsWith(`${href}/`));
+        let isActive = false;
+
+        if (item.href === '/docs') {
+          isActive =
+            isUnder(normalizedPathname, '/docs') &&
+            !isPluginsRoute &&
+            !isComponentsRoute &&
+            !isAgentsRoute &&
+            !isPliteRoute;
+        } else if (item.href === '/docs/plugins') {
+          isActive = isPluginsRoute;
+        } else if (item.href === '/docs/components') {
+          isActive = isComponentsRoute;
+        } else if (item.href === '/docs/agents') {
+          isActive = isAgentsRoute;
+        } else {
+          isActive =
+            normalizedPathname === item.href ||
+            (item.href !== '/' && isUnder(normalizedPathname, item.href));
+        }
 
         return (
           <Button
@@ -50,8 +83,10 @@ export function MainNav({
           >
             <Link
               className={cn(
-                'relative items-center',
-                isActive && 'text-primary'
+                'relative items-center transition-colors',
+                isActive
+                  ? 'font-medium text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
               data-active={isActive}
               href={href}

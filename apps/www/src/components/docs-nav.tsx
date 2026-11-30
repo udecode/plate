@@ -1,17 +1,12 @@
 'use client';
 
 import castArray from 'lodash/castArray.js';
-import { ArrowRightIcon, ChevronRightIcon } from 'lucide-react';
+import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
 import { ExperimentalBadge } from '@/components/experimental-badge';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
 import {
   Sidebar,
   SidebarContent,
@@ -23,6 +18,7 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { useLocale } from '@/hooks/useLocale';
+import { useActivePageToc } from '@/lib/docs-active-toc';
 import {
   getLocalizedNavTitle,
   normalizeDocsHref,
@@ -36,6 +32,23 @@ import { type DocsSidebar, selectDocsSidebar } from '@/lib/docs-sidebar';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
+
+const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
+  items: [
+    { href: '/llms.txt', title: 'llms.txt', titleCn: 'llms.txt' },
+    { href: '/docs/agents.md', title: 'agents.md', titleCn: 'agents.md' },
+    { href: '/docs/guides.md', title: 'guides.md', titleCn: 'guides.md' },
+    { href: '/docs/plugins.md', title: 'plugins.md', titleCn: 'plugins.md' },
+    { href: '/docs/plite.md', title: 'plite.md', titleCn: 'plite.md' },
+    {
+      href: '/llms-full.txt',
+      title: 'llms-full.txt',
+      titleCn: 'llms-full.txt',
+    },
+  ],
+  title: 'Markdown Exports',
+  titleCn: 'Markdown 导出',
+};
 
 function getLabelValues(label: SidebarNavItem['label']) {
   return castArray(label).filter(Boolean);
@@ -53,108 +66,21 @@ function getTextLabels(label: SidebarNavItem['label']) {
   );
 }
 
-function isNavItemActive(
-  item: SidebarNavItem,
-  pathname: string,
-  rootHrefs: string[]
-): boolean {
-  if (item.href) {
-    const href = normalizeDocsHref(item.href);
+function isExactPathMatch(href: string | undefined, pathname: string) {
+  if (!href) return false;
 
-    if (href === pathname) return true;
-    if (!rootHrefs.includes(href) && pathname.startsWith(`${href}/`)) {
-      return true;
-    }
-  }
-
-  return (
-    item.items?.some((child) => isNavItemActive(child, pathname, rootHrefs)) ??
-    false
-  );
+  return normalizeDocsHref(href) === pathname;
 }
 
 const docsNavItemButtonClassName =
-  'relative h-[30px] w-fit max-w-full overflow-hidden border border-transparent text-[0.8rem] font-medium whitespace-nowrap data-[active=true]:border-accent data-[active=true]:bg-accent 3xl:fixed:w-full 3xl:fixed:max-w-48';
+  'relative h-[30px] w-full max-w-full overflow-hidden border border-transparent text-[0.8125rem] font-normal text-muted-foreground whitespace-nowrap hover:text-foreground data-[active=true]:border-accent data-[active=true]:bg-accent data-[active=true]:font-medium data-[active=true]:text-foreground';
 
 function getNavItemKey(item: SidebarNavItem, index: number, depth: number) {
   return item.href ?? `${depth}:${index}:${String(item.title)}`;
 }
 
-function cloneNavItem(item: SidebarNavItem): SidebarNavItem {
-  return {
-    ...item,
-    items: item.items?.map(cloneNavItem),
-  };
-}
-
-function findNavItemByTitle(
-  items: SidebarNavItem[] | undefined,
-  section: SidebarNavItem
-): SidebarNavItem | undefined {
-  if (!section.title) return undefined;
-
-  for (const item of items ?? []) {
-    if (item.href && item.title === section.title) return item;
-
-    const child = findNavItemByTitle(item.items, section);
-
-    if (child) return child;
-  }
-
-  return undefined;
-}
-
-function foldMatchingSectionsIntoItems(sections: SidebarNavItem[]) {
-  const foldedSections: SidebarNavItem[] = [];
-
-  for (const section of sections) {
-    const sectionItems = section.items?.map(cloneNavItem);
-    const targetItem = findNavItemByTitle(
-      foldedSections.flatMap((item) => item.items ?? []),
-      section
-    );
-
-    if (targetItem && sectionItems?.length) {
-      targetItem.items = [...(targetItem.items ?? []), ...sectionItems];
-      continue;
-    }
-
-    foldedSections.push({
-      ...section,
-      items: sectionItems,
-    });
-  }
-
-  return foldedSections;
-}
-
 function getSectionKey(section: SidebarNavItem, index: number) {
   return section.href ?? section.title ?? String(index);
-}
-
-function getNavItemCount(items: SidebarNavItem[] | undefined): number {
-  return (
-    items?.reduce(
-      (count, item) => count + 1 + getNavItemCount(item.items),
-      0
-    ) ?? 0
-  );
-}
-
-function getActiveSectionKey(
-  sections: SidebarNavItem[],
-  pathname: string,
-  rootHrefs: string[]
-) {
-  if (sections.length === 0) return undefined;
-
-  const activeIndex = sections.findIndex((section) =>
-    isNavItemActive(section, pathname, rootHrefs)
-  );
-
-  if (activeIndex === -1) return getSectionKey(sections[0], 0);
-
-  return getSectionKey(sections[activeIndex], activeIndex);
 }
 
 export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
@@ -165,26 +91,13 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
     () => selectDocsSidebar(sidebar, normalizedPathname),
     [sidebar, normalizedPathname]
   );
-  const { rootHrefs } = view;
   const navSections = React.useMemo(
-    () => foldMatchingSectionsIntoItems(view.sections),
+    () =>
+      view.lane === 'agents'
+        ? [...view.sections, AGENTS_EXPORTS_SECTION]
+        : view.sections,
     [view]
   );
-  const activeSectionKey = React.useMemo(
-    () => getActiveSectionKey(navSections, normalizedPathname, rootHrefs),
-    [navSections, normalizedPathname, rootHrefs]
-  );
-  const [openSection, setOpenSection] = React.useState<{
-    key?: string;
-    pathname: string;
-  }>(() => ({
-    key: activeSectionKey,
-    pathname: normalizedPathname,
-  }));
-  const openSectionKey =
-    openSection.pathname === normalizedPathname
-      ? openSection.key
-      : activeSectionKey;
 
   React.useLayoutEffect(() => {
     restoreDocsNavScroll(DOCS_NAV_SCROLL_KEY);
@@ -196,175 +109,167 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
       aria-label={locale === 'cn' ? '文档导航' : 'Docs navigation'}
       data-docs-nav=""
       onScrollCapture={saveDocsNavScroll}
-      className="sticky top-[calc(var(--header-height)+0.6rem)] z-30 hidden h-[calc(100svh-10rem)] overscroll-none bg-transparent [--sidebar-menu-width:--spacing(56)] lg:flex"
+      className="sticky top-[calc(var(--header-height)+0.6rem)] z-30 hidden h-[calc(100svh-5rem)] overscroll-none border-r border-border/50 bg-transparent [--sidebar-menu-width:--spacing(60)] lg:flex"
       collapsible="none"
     >
-      <div className="h-9" />
       <SidebarContent
         data-docs-nav-scroll=""
-        className="no-scrollbar w-(--sidebar-menu-width) gap-0 overflow-x-hidden px-2.5"
+        className="no-scrollbar w-(--sidebar-menu-width) gap-0 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 pt-6 pb-16"
       >
-        {navSections.map((section, index) => {
-          const sectionKey = getSectionKey(section, index);
+        {view.backLink ? (
+          <div className="mb-5 border-b border-border/60 pb-4">
+            <Link
+              className="inline-flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              href={hrefWithLocale(view.backLink.href, locale)}
+            >
+              <ArrowLeftIcon className="size-3.5" />
+              <span>
+                {locale === 'cn' ? view.backLink.titleCn : view.backLink.title}
+              </span>
+            </Link>
+            {view.nested?.title ? (
+              <div className="mt-2.5 px-2 font-mono text-xs font-semibold tracking-[0.06em] text-foreground uppercase">
+                {view.nested.title}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
-          return (
+        <div className="flex flex-col gap-6">
+          {navSections.map((section, index) => (
             <DocsNavGroup
-              key={sectionKey}
-              index={index}
-              open={openSectionKey === sectionKey}
+              key={getSectionKey(section, index)}
               pathname={normalizedPathname}
-              rootHrefs={rootHrefs}
               section={section}
-              onOpenChange={(open) => {
-                setOpenSection({
-                  key: open ? sectionKey : undefined,
-                  pathname: normalizedPathname,
-                });
-              }}
             />
-          );
-        })}
-        <div className="sticky -bottom-1 z-10 h-16 shrink-0 bg-linear-to-t from-background via-background/80 to-background/50 blur-xs" />
+          ))}
+        </div>
       </SidebarContent>
     </Sidebar>
   ) : null;
 }
 
 function DocsNavGroup({
-  index,
-  onOpenChange,
-  open,
   pathname,
-  rootHrefs,
   section,
 }: {
-  index: number;
-  open: boolean;
   pathname: string;
-  rootHrefs: string[];
   section: SidebarNavItem;
-  onOpenChange: (open: boolean) => void;
 }) {
   const locale = useLocale();
   const sectionTitle = getLocalizedNavTitle(section, locale);
-  const scrollable = getNavItemCount(section.items) > 24;
+
+  if (!section.items?.length) return null;
 
   return (
-    <SidebarGroup
-      className={cn(
-        'min-h-0 py-0',
-        index === 0 && 'pt-6',
-        open && scrollable ? 'flex-1' : 'shrink-0'
-      )}
-    >
-      {section.items?.length ? (
-        <Collapsible
-          open={open}
-          className={cn('min-h-0', scrollable && 'flex flex-col')}
-          onOpenChange={onOpenChange}
-        >
-          <CollapsibleTrigger asChild>
-            <SidebarGroupLabel
-              asChild
-              className="w-full cursor-pointer justify-between font-medium text-muted-foreground hover:text-foreground"
-            >
-              <button
-                type="button"
-                aria-label={
-                  open ? `Collapse ${sectionTitle}` : `Expand ${sectionTitle}`
-                }
-              >
-                <span>{sectionTitle}</span>
-                <ChevronRightIcon
-                  className={cn(
-                    'size-3.5 transition-transform',
-                    open && 'rotate-90'
-                  )}
-                />
-              </button>
-            </SidebarGroupLabel>
-          </CollapsibleTrigger>
-
-          <CollapsibleContent
-            className={cn(
-              scrollable &&
-                'min-h-0 overflow-hidden data-[state=open]:flex data-[state=open]:flex-1 data-[state=open]:flex-col'
-            )}
-          >
-            <SidebarGroupContent
-              data-docs-nav-scroll={scrollable ? '' : undefined}
-              className={cn(
-                scrollable
-                  ? 'no-scrollbar min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain'
-                  : 'overflow-visible'
-              )}
-            >
-              <DocsNavItems
-                dense={index > 0}
-                items={section.items}
-                pathname={pathname}
-                rootHrefs={rootHrefs}
-              />
-            </SidebarGroupContent>
-          </CollapsibleContent>
-        </Collapsible>
+    <SidebarGroup className="min-h-0 p-0">
+      {sectionTitle ? (
+        <SidebarGroupLabel className="mb-1.5 h-auto px-2 py-0 font-mono text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+          {sectionTitle}
+        </SidebarGroupLabel>
       ) : null}
+
+      <SidebarGroupContent>
+        <DocsNavItems items={section.items} pathname={pathname} />
+      </SidebarGroupContent>
     </SidebarGroup>
   );
 }
 
 function DocsNavItems({
-  dense,
   depth = 0,
   items,
   pathname,
-  rootHrefs,
 }: {
-  dense?: boolean;
   items: SidebarNavItem[];
   pathname: string;
-  rootHrefs: string[];
   depth?: number;
 }) {
-  return items.length ? (
+  const locale = useLocale();
+
+  if (!items.length) return null;
+
+  return (
     <SidebarMenu
       className={cn(
-        dense && 'gap-0.5',
-        depth > 0 && 'mt-1 ml-3 border-border/70 border-l pl-2'
+        'gap-0.5',
+        depth > 0 && 'mt-1 ml-2.5 border-l border-border/60 pl-2'
       )}
     >
       {items.map((item, index) => {
-        const active = isNavItemActive(item, pathname, rootHrefs);
         const key = getNavItemKey(item, index, depth);
+        const current = isExactPathMatch(item.href, pathname);
 
-        return (
-          <SidebarMenuItem key={key}>
-            <DocsNavItem active={active} item={item} pathname={pathname} />
+        if (!item.href && item.items?.length) {
+          const groupTitle = getLocalizedNavTitle(item, locale);
 
-            {item.items?.length ? (
+          return (
+            <SidebarMenuItem key={key} className="mt-2 first:mt-0">
+              {groupTitle ? (
+                <div className="px-2 py-1 text-xs font-medium text-foreground/80">
+                  {groupTitle}
+                </div>
+              ) : null}
               <DocsNavItems
-                dense={dense}
                 depth={depth + 1}
                 items={item.items}
                 pathname={pathname}
-                rootHrefs={rootHrefs}
+              />
+            </SidebarMenuItem>
+          );
+        }
+
+        return (
+          <SidebarMenuItem key={key}>
+            <DocsNavItem current={current} item={item} />
+
+            {current && item.href ? (
+              <ActivePageInlineToc href={item.href} />
+            ) : null}
+
+            {item.items?.length ? (
+              <DocsNavItems
+                depth={depth + 1}
+                items={item.items}
+                pathname={pathname}
               />
             ) : null}
           </SidebarMenuItem>
         );
       })}
     </SidebarMenu>
-  ) : null;
+  );
+}
+
+function ActivePageInlineToc({ href }: { href: string }) {
+  const locale = useLocale();
+  const localizedSlug = hrefWithLocale(href, locale);
+  const toc = useActivePageToc(localizedSlug);
+
+  if (!toc.length) return null;
+
+  return (
+    <ul className="mt-1 mb-1.5 ml-2.5 flex flex-col gap-0.5 border-l border-border/60 pl-2 xl:hidden">
+      {toc.map((entry) => (
+        <li key={entry.url}>
+          <a
+            className="block truncate rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            href={entry.url}
+          >
+            {entry.title}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function DocsNavItem({
-  active,
+  current,
   item,
-  pathname,
 }: {
-  active: boolean;
+  current: boolean;
   item: SidebarNavItem;
-  pathname: string;
 }) {
   const locale = useLocale();
   const title = getLocalizedNavTitle(item, locale);
@@ -372,7 +277,6 @@ function DocsNavItem({
   const statusLabel = item.experimental
     ? undefined
     : getStatusLabel(item.label);
-  const current = item.href && normalizeDocsHref(item.href) === pathname;
 
   if (item.disabled || !item.href) {
     return (
@@ -387,11 +291,28 @@ function DocsNavItem({
     );
   }
 
+  const isRawExport = item.href.endsWith('.md') || item.href.endsWith('.txt');
+
+  if (isRawExport) {
+    return (
+      <SidebarMenuButton asChild className={docsNavItemButtonClassName}>
+        <a href={item.href} rel="noreferrer" target="_blank">
+          <DocsNavItemContent
+            experimental={item.experimental}
+            statusLabel={statusLabel}
+            textLabels={textLabels}
+            title={title}
+          />
+        </a>
+      </SidebarMenuButton>
+    );
+  }
+
   return (
     <SidebarMenuButton
       asChild
       className={docsNavItemButtonClassName}
-      isActive={active}
+      isActive={current}
     >
       <Link
         aria-current={current ? 'page' : undefined}

@@ -211,25 +211,42 @@ const nextConfig = (_phase: string) => {
     typedRoutes: true,
 
     redirects() {
-      return Object.entries(docsRedirects).flatMap(([source, destination]) =>
-        ['', '/cn'].flatMap((locale) => [
-          {
-            source: `${locale}${source}`,
-            destination: `${locale}${destination}`,
-            permanent: true,
-          },
-          {
-            source: `${locale}${source}.md`,
-            destination: `${locale}${destination.split('#')[0]}.md`,
-            permanent: true,
-          },
-          {
-            source: `${locale}${source.replace(/^\/docs/, '/llm')}`,
-            destination: `${locale}${destination.split('#')[0].replace(/^\/docs/, '/llm')}`,
-            permanent: true,
-          },
-        ])
-      );
+      return [
+        {
+          destination: '/create',
+          permanent: true,
+          source: '/editors',
+        },
+        {
+          destination: '/create',
+          permanent: true,
+          source: '/editors/:path*',
+        },
+        {
+          destination: '/create',
+          permanent: true,
+          source: '/cn/editors',
+        },
+        ...Object.entries(docsRedirects).flatMap(([source, destination]) =>
+          ['', '/cn'].flatMap((locale) => [
+            {
+              source: `${locale}${source}`,
+              destination: `${locale}${destination}`,
+              permanent: true,
+            },
+            {
+              source: `${locale}${source}.md`,
+              destination: `${locale}${destination.split('#')[0]}.md`,
+              permanent: true,
+            },
+            {
+              source: `${locale}${source.replace(/^\/docs/, '/llm')}`,
+              destination: `${locale}${destination.split('#')[0].replace(/^\/docs/, '/llm')}`,
+              permanent: true,
+            },
+          ])
+        ),
+      ];
     },
 
     rewrites() {

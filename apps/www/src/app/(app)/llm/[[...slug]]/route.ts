@@ -6,6 +6,8 @@ import {
   getMarkdownResponseHeaders,
   getPlateLLMPageMarkdownFromPage,
   getRegistryDocLLMPageMarkdown,
+  getSectionBundleMarkdown,
+  isSectionBundleSlug,
   stripMarkdownSuffixFromSlug,
 } from '@/lib/llm';
 import { getPlateLLMSource } from '@/lib/llm-source';
@@ -17,6 +19,22 @@ export async function GET(
   const source = getPlateLLMSource();
   const { slug } = await params;
   const pageSlug = stripMarkdownSuffixFromSlug(slug);
+
+  if (pageSlug?.length === 1 && isSectionBundleSlug(pageSlug[0])) {
+    const bundleUrl = getAbsoluteUrl(`/docs/${pageSlug[0]}.md`);
+    const bundle = await getSectionBundleMarkdown({
+      locale: 'en',
+      section: pageSlug[0],
+      source,
+    });
+
+    if (bundle) {
+      return new NextResponse(bundle, {
+        headers: getMarkdownResponseHeaders(bundle, bundleUrl),
+      });
+    }
+  }
+
   const page = source.getPage(pageSlug, 'en');
   const fallbackDocUrl = pageSlug?.length
     ? getAbsoluteUrl(`/docs/${pageSlug.join('/')}`)

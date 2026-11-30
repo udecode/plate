@@ -1,14 +1,11 @@
-import Link from 'next/link';
-
 import { GitHubLink } from '@/components/github-link';
 import { ModeSwitcher } from '@/components/mode-switcher';
-import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { siteConfig } from '@/config/site';
+import { getDocsPluginHrefs } from '@/lib/docs-nav-metadata';
 
 import { CommandMenu } from './command-menu';
 import { CopyPromptDialog } from './copy-prompt-dialog';
-import { Icons } from './icons';
 import { LanguagesDropdownMenu } from './languages-dropdown-menu';
 import { Logo } from './logo';
 import { MainNav } from './main-nav';
@@ -43,6 +40,8 @@ const DESKTOP_NAV_ITEMS = [
 ];
 
 export function SiteHeader() {
+  const pluginHrefs = getDocsPluginHrefs();
+
   return (
     <header className="sticky top-0 z-50 w-full bg-background">
       <div className="container-wrapper px-6 3xl:fixed:px-0">
@@ -50,7 +49,11 @@ export function SiteHeader() {
           <MobileNav className="flex lg:hidden" items={COMMAND_NAV_ITEMS} />
 
           <Logo />
-          <MainNav className="hidden lg:flex" items={DESKTOP_NAV_ITEMS} />
+          <MainNav
+            className="hidden lg:flex"
+            items={DESKTOP_NAV_ITEMS}
+            pluginHrefs={pluginHrefs}
+          />
 
           <div className="ml-auto flex items-center gap-2 md:flex-1 md:justify-end">
             <CopyPromptDialog
@@ -68,24 +71,6 @@ export function SiteHeader() {
             />
 
             <GitHubLink />
-
-            <Separator orientation="vertical" />
-
-            <Button
-              asChild
-              size="icon"
-              variant="ghost"
-              className="size-8 px-0 max-md:hidden"
-            >
-              <Link
-                href={siteConfig.links.discord}
-                rel="noreferrer"
-                target="_blank"
-              >
-                <Icons.discord className="size-4 fill-current" />
-                <span className="sr-only">Discord</span>
-              </Link>
-            </Button>
 
             <Separator orientation="vertical" />
             <LanguagesDropdownMenu />

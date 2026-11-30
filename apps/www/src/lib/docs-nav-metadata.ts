@@ -82,6 +82,7 @@ export function getDocsCategoryGroups(category: string) {
 
 const guideSidebarSections: Record<string, string> = {
   Agents: 'Agents',
+  'Core Concepts': 'Core Concepts',
   'Get Started': 'Overview',
   Guides: 'Guides',
   Installation: 'Installation',
@@ -162,6 +163,20 @@ function navGroupsHaveHref(items: SidebarNavItem[], href: string): boolean {
   }
 
   return false;
+}
+
+export function getDocsPluginHrefs(): string[] {
+  const hrefs: string[] = [];
+  const collect = (items: SidebarNavItem[] | undefined) => {
+    for (const item of items ?? []) {
+      if (item.href) hrefs.push(normalizeDocsHref(item.href));
+      collect(item.items);
+    }
+  };
+
+  collect(getDocsCategoryGroups('plugin'));
+
+  return hrefs;
 }
 
 export function slugToCategory(slug?: string[]): DocsCategory {

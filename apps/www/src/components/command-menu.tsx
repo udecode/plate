@@ -40,7 +40,9 @@ export function CommandMenu({
   const openRef = React.useRef(open);
   const pathname = usePathname() ?? '';
   const sidebar = useLazyDocsSidebar(locale, open);
-  const sidebarNav = selectDocsSidebar(sidebar, pathname).sections;
+  const sidebarNav = selectDocsSidebar(sidebar, pathname, {
+    scope: 'root',
+  }).sections;
 
   React.useEffect(() => {
     openRef.current = open;

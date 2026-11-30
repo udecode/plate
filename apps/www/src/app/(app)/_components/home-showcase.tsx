@@ -224,7 +224,7 @@ export function HomeShowcase({
             />
             <div className="flex justify-center pt-6">
               <Button asChild variant="outline">
-                <Link href="/editors">{copy.browseMoreEditors}</Link>
+                <Link href="/create">{copy.browseMoreEditors}</Link>
               </Button>
             </div>
           </div>

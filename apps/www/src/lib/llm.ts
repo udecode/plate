@@ -183,6 +183,136 @@ export function stripNestedRootNodes(nodes: PageTreeNode[]): PageTreeNode[] {
   return result;
 }
 
+export type DocsSectionBundleSlug = 'agents' | 'guides' | 'plite' | 'plugins';
+
+const SECTION_BUNDLE_META: Record<
+  DocsSectionBundleSlug,
+  { intro: string; title: string }
+> = {
+  agents: {
+    intro: 'Plate agent setup, skills, and MCP server documentation.',
+    title: 'Plate Agents Bundle',
+  },
+  guides: {
+    intro: 'Plate Get Started, Installation, Guides, and Core Concepts.',
+    title: 'Plate Guides Bundle',
+  },
+  plite: {
+    intro: 'Plite low-level editor engine concepts, guides, and API reference.',
+    title: 'Plite Engine Bundle',
+  },
+  plugins: {
+    intro: 'Plate plugin documentation.',
+    title: 'Plate Plugins Bundle',
+  },
+};
+
+export function isSectionBundleSlug(
+  value: string | undefined
+): value is DocsSectionBundleSlug {
+  return (
+    value === 'agents' ||
+    value === 'guides' ||
+    value === 'plite' ||
+    value === 'plugins'
+  );
+}
+
+function collectSidebarHrefs(
+  items: Array<{ href?: string; items?: unknown[] }> | undefined,
+  seen: Set<string>,
+  out: string[]
+) {
+  for (const item of items ?? []) {
+    if (item.href && item.href.startsWith('/docs') && !seen.has(item.href)) {
+      seen.add(item.href);
+      out.push(item.href);
+    }
+    if (Array.isArray(item.items)) {
+      collectSidebarHrefs(
+        item.items as Array<{ href?: string; items?: unknown[] }>,
+        seen,
+        out
+      );
+    }
+  }
+}
+
+export async function getSectionBundleMarkdown({
+  locale = 'en',
+  section,
+  source,
+}: {
+  locale?: 'cn' | 'en';
+  section: DocsSectionBundleSlug;
+  source: {
+    getPage: (
+      slugs: string[] | undefined,
+      language?: string
+    ) => PlateLLMPage | undefined;
+  };
+}): Promise<string | null> {
+  const sidebar = getDocsSidebar(locale);
+  const seen = new Set<string>();
+  const hrefs: string[] = [];
+
+  if (section === 'plite') {
+    const plite = sidebar.nested.find((root) => root.href === '/docs/plite');
+    collectSidebarHrefs(plite?.sections, seen, hrefs);
+  } else if (section === 'agents') {
+    const agents = sidebar.main.sections.find((s) => s.title === 'Agents');
+    collectSidebarHrefs(agents ? [agents] : [], seen, hrefs);
+  } else if (section === 'plugins') {
+    const plugins = sidebar.main.sections.find((s) => s.title === 'Plugins');
+    collectSidebarHrefs(plugins ? [plugins] : [], seen, hrefs);
+  } else {
+    const guideTitles = new Set([
+      'Core Concepts',
+      'Guides',
+      'Installation',
+      'Overview',
+    ]);
+    collectSidebarHrefs(
+      sidebar.main.sections.filter((s) => guideTitles.has(s.title ?? '')),
+      seen,
+      hrefs
+    );
+  }
+
+  const chunks: string[] = [];
+
+  for (const href of hrefs) {
+    const slug =
+      href === '/docs' ? [] : href.replace(/^\/docs\//, '').split('/');
+    const page =
+      locale === 'cn'
+        ? (source.getPage(slug, 'cn') ?? source.getPage(slug, 'en'))
+        : source.getPage(slug, 'en');
+
+    if (!page) continue;
+
+    chunks.push(
+      await getPlateLLMPageMarkdownFromPage({
+        docUrl: getAbsoluteUrl(href),
+        page,
+      })
+    );
+  }
+
+  if (chunks.length === 0) return null;
+
+  const meta = SECTION_BUNDLE_META[section];
+
+  return [
+    `<!-- ${meta.title}: ${meta.intro} -->`,
+    `# ${meta.title}`,
+    '',
+    `> ${meta.intro}`,
+    '',
+    chunks.join('\n\n---\n\n'),
+  ].join('\n');
+}
+
 export function getPlateLLMsIndex<C extends LoaderConfig>(
   llmSource: LoaderOutput<C>,
   lang = 'en'
@@ -194,6 +324,14 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     `# ${title}`,
     '',
     '> Package: `platejs` | Copied UI: `npx shadcn@latest add @plate/<name>` | Skill: `npx skills add udecode/plate --skill plate` | Local docs: `node_modules/platejs/dist/docs/llms.txt`',
+    '',
+    '## Section Bundles',
+    '',
+    '- [Agents bundle](/docs/agents.md): Agent setup, skills, and MCP server in one file',
+    '- [Guides bundle](/docs/guides.md): Get Started, Installation, Guides, and Core Concepts',
+    '- [Plugins bundle](/docs/plugins.md): Plate plugin documentation',
+    '- [Plite engine bundle](/docs/plite.md): Low-level Plite engine concepts and API',
+    '- [Full docs](/llms-full.txt): Complete Plate documentation',
     '',
   ];
 

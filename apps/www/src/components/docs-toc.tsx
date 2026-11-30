@@ -1,6 +1,7 @@
 'use client';
 
 import { IconMenu3 } from '@tabler/icons-react';
+import { ArrowUpIcon, FileTextIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -42,8 +43,20 @@ function useActiveItem(itemIds: string[]) {
   return activeId;
 }
 
+function scrollToTop() {
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  window.scrollTo({
+    behavior: prefersReduced ? 'auto' : 'smooth',
+    top: 0,
+  });
+}
+
 export function DocsTableOfContents({
   className,
+  slug,
   toc,
   variant = 'list',
 }: {
@@ -53,17 +66,23 @@ export function DocsTableOfContents({
     title?: React.ReactNode;
   }>;
   className?: string;
+  slug?: string;
   variant?: 'dropdown' | 'list';
 }) {
   const [open, setOpen] = React.useState(false);
-  const itemIds = toc.map((item) => item.url.replace('#', ''));
+  const visibleToc = React.useMemo(
+    () => toc.filter((item) => item.depth <= 3),
+    [toc]
+  );
+  const itemIds = React.useMemo(
+    () => visibleToc.map((item) => item.url.replace('#', '')),
+    [visibleToc]
+  );
   const activeHeading = useActiveItem(itemIds);
 
-  if (!toc?.length) {
-    return null;
-  }
-
   if (variant === 'dropdown') {
+    if (!visibleToc.length) return null;
+
     return (
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
@@ -79,11 +98,11 @@ export function DocsTableOfContents({
           className="no-scrollbar max-h-[70svh]"
           align="start"
         >
-          {toc.map((item) => (
+          {visibleToc.map((item) => (
             <DropdownMenuItem
               key={item.url}
               asChild
-              className="data-[depth=3]:pl-6 data-[depth=4]:pl-8"
+              className="data-[depth=3]:pl-6"
               onClick={() => {
                 setOpen(false);
               }}
@@ -97,22 +116,55 @@ export function DocsTableOfContents({
     );
   }
 
+  const markdownHref = slug ? `${slug}.md` : undefined;
+
   return (
-    <div className={cn('flex flex-col gap-2 p-4 pt-0 text-sm', className)}>
-      <p className="sticky top-0 h-6 bg-background text-xs font-medium text-muted-foreground">
-        On This Page
-      </p>
-      {toc.map((item) => (
-        <a
-          key={item.url}
-          className="text-[0.8rem] text-muted-foreground no-underline transition-colors hover:text-foreground data-[active=true]:font-medium data-[active=true]:text-foreground data-[depth=3]:pl-4 data-[depth=4]:pl-6"
-          data-active={item.url === `#${activeHeading}`}
-          data-depth={item.depth}
-          href={item.url}
+    <nav
+      aria-label="On this page"
+      className={cn('flex flex-col gap-4 text-sm', className)}
+    >
+      {visibleToc.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+            On This Page
+          </p>
+          <div className="flex flex-col border-l border-border/60">
+            {visibleToc.map((item) => (
+              <a
+                key={item.url}
+                className="-ml-px border-l border-transparent py-1 pl-3 text-[0.8rem] leading-snug text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:text-foreground data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground data-[depth=3]:pl-6"
+                data-active={item.url === `#${activeHeading}`}
+                data-depth={item.depth}
+                href={item.url}
+              >
+                {item.title}
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-2 border-t border-border/60 pt-4 text-[13px] text-muted-foreground">
+        {markdownHref ? (
+          <a
+            className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
+            href={markdownHref}
+            rel="noreferrer"
+            target="_blank"
+          >
+            <FileTextIcon className="size-3.5" />
+            <span>Open as Markdown</span>
+          </a>
+        ) : null}
+        <button
+          className="inline-flex w-fit cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
+          type="button"
+          onClick={scrollToTop}
         >
-          {item.title}
-        </a>
-      ))}
-    </div>
+          <ArrowUpIcon className="size-3.5" />
+          <span>Scroll to top</span>
+        </button>
+      </div>
+    </nav>
   );
 }

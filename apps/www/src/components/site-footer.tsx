@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { siteConfig } from '@/config/site';
@@ -13,15 +14,12 @@ export function SiteFooter() {
   return (
     <footer
       className={cn(
-        pathname === '/' && 'bg-muted',
-        pathname === '/editors' || pathname.startsWith('/editors/')
-          ? 'bg-surface/40'
-          : 'dark:bg-transparent',
+        pathname === '/' ? 'bg-muted' : 'dark:bg-transparent',
         '3xl:fixed:bg-transparent group-has-data-[slot=designer]/layout:hidden'
       )}
     >
       <div className="container-wrapper px-4 xl:px-6">
-        <div className="flex h-(--footer-height) items-center justify-center">
+        <div className="flex h-(--footer-height) flex-wrap items-center justify-center gap-x-4 gap-y-1">
           <p className="px-1 text-center text-sm leading-loose text-muted-foreground">
             <span>From </span>
             <a
@@ -32,7 +30,7 @@ export function SiteFooter() {
             >
               {siteConfig.author}
             </a>
-            <span>. The source code is available on </span>
+            <span>. Source on </span>
             <a
               className="font-medium underline underline-offset-4"
               href={siteConfig.links.github}
@@ -41,7 +39,30 @@ export function SiteFooter() {
             >
               GitHub
             </a>
-            <span>.</span>
+            <span> · </span>
+            <a
+              className="font-medium underline underline-offset-4"
+              href={siteConfig.links.discord}
+              rel="noreferrer"
+              target="_blank"
+            >
+              Discord
+            </a>
+            <span> · </span>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/docs/plite"
+            >
+              Plite
+            </Link>
+            <span> · </span>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/llms.txt"
+              prefetch={false}
+            >
+              llms.txt
+            </Link>
           </p>
         </div>
       </div>

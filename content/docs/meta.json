@@ -35,8 +35,6 @@
     "[Controlled Value](/docs/controlled)",
     "[Performance](/docs/performance)",
     "[Static Rendering](/docs/static)",
-    "[HTML](/docs/html)",
-    "[Markdown](/docs/markdown)",
     "[Form](/docs/form)",
     "[Right-to-left](/docs/rtl)",
     "[TypeScript](/docs/typescript)",
@@ -44,6 +42,7 @@
     "[Unit Testing](/docs/unit-testing)",
     "[Browser](/docs/browser)",
     "[Troubleshooting](/docs/troubleshooting)",
+    "---Core Concepts---",
     "[Locations](/docs/locations)",
     "[Transactions](/docs/transactions)",
     "[Serializing](/docs/serializing)",
@@ -201,56 +200,8 @@
     "---Examples---",
     "[Overview](/docs/examples)",
     "[HTML Export](/docs/examples/html-export)",
-    "[Export](/docs/examples/export)",
     "[Server-Side](/docs/examples/server-side)",
-    "[Version History](/docs/examples/version-history)",
-    "[Editable Voids](/docs/examples/editable-voids)",
-    "[Huge Document](/docs/examples/huge-document)",
-    "[Hundreds Editors](/docs/examples/hundreds-editors)",
     "[Markdown Streaming](/docs/examples/markdown-streaming)",
-    "[Preview Markdown](/docs/examples/preview-markdown)",
-    "[Collaboration Demo](/docs/examples/collaboration)",
-    "[Table Nomerge Demo](/docs/examples/table-nomerge)",
-    "[Board Demo](/docs/examples/board)",
-    "[Ink Demo](/docs/examples/ink)",
-    "[Single Block Demo](/docs/examples/single-block)",
-    "[Find Demo](/docs/examples/find)",
-    "[Lint Demo](/docs/examples/lint)",
-    "[AI Demo](/docs/examples/ai)",
-    "[Align Demo](/docs/examples/align)",
-    "[Autoformat Demo](/docs/examples/autoformat)",
-    "[Basic Nodes Demo](/docs/examples/basic-nodes)",
-    "[Block Menu Demo](/docs/examples/block-menu)",
-    "[Node Selection Demo](/docs/examples/node-selection)",
-    "[Column Demo](/docs/examples/column)",
-    "[Code Block Demo](/docs/examples/code-block)",
-    "[Callout Demo](/docs/examples/callout)",
-    "[Discussion Demo](/docs/examples/discussion)",
-    "[Date Demo](/docs/examples/date)",
-    "[Footnote Demo](/docs/examples/footnote)",
-    "[Drag & Drop Demo](/docs/examples/dnd)",
-    "[Emoji Demo](/docs/examples/emoji)",
-    "[Equation Demo](/docs/examples/equation)",
-    "[Exit Break Demo](/docs/examples/exit-break)",
-    "[Floating Toolbar Demo](/docs/examples/floating-toolbar)",
-    "[Font Demo](/docs/examples/font)",
-    "[Indent Demo](/docs/examples/indent)",
-    "[List Demo](/docs/examples/list)",
-    "[Line Height Demo](/docs/examples/line-height)",
-    "[Clear Formatting Demo](/docs/examples/clear-formatting)",
-    "[Format Painter Demo](/docs/examples/format-painter)",
-    "[Link Demo](/docs/examples/link)",
-    "[Media Demo](/docs/examples/media)",
-    "[Mention Demo](/docs/examples/mention)",
-    "[Block Placeholder Demo](/docs/examples/block-placeholder)",
-    "[Serializing Docx Demo](/docs/examples/docx)",
-    "[Serializing HTML Demo](/docs/examples/html)",
-    "[Serializing Markdown Demo](/docs/examples/markdown)",
-    "[Slash Command Demo](/docs/examples/slash-command)",
-    "[Plugin Rules Demo](/docs/examples/plugin-rules)",
-    "[Table Demo](/docs/examples/table)",
-    "[Table of Contents Demo](/docs/examples/toc)",
-    "[Details Demo](/docs/examples/details)",
     "---API---",
     "[Overview](/docs/api)",
     "[Plate](/docs/api/plate)",
@@ -408,8 +359,12 @@
       ],
       "component": [
         {
-          "href": "/docs/components",
           "items": [
+            {
+              "href": "/docs/components",
+              "title": "Overview",
+              "titleCn": "概览"
+            },
             {
               "description": "Streaming edits and command menu.",
               "href": "/docs/components/ai",
@@ -441,34 +396,34 @@
               "titleCn": "Block Menu"
             },
             {
-              "description": "A toolbar button to import editor content from a file.",
-              "href": "/docs/components/import-toolbar-button",
-              "title": "Import Toolbar Button",
-              "titleCn": "Import Toolbar Button"
-            },
-            {
-              "description": "A toolbar button for exporting editor content to HTML, Markdown, or Word.",
-              "href": "/docs/components/export-toolbar-button",
-              "title": "Export Toolbar Button",
-              "titleCn": "Export Toolbar Button"
-            },
-            {
               "description": "A text field for adding captions to media elements.",
               "href": "/docs/components/caption",
               "title": "Caption",
               "titleCn": "Caption"
             },
             {
-              "description": "A color picker toolbar button with text and background color controls.",
-              "href": "/docs/components/font-color-toolbar-button",
-              "title": "Font Color Toolbar Button",
-              "titleCn": "Font Color Toolbar Button"
+              "description": "A toolbar button that clears text and block formatting.",
+              "href": "/docs/components/clear-formatting-toolbar-button",
+              "title": "Clear Formatting Toolbar Button",
+              "titleCn": "Clear Formatting Toolbar Button"
             },
             {
               "description": "A toolbar button for adding inline comments.",
               "href": "/docs/components/comment-toolbar-button",
               "title": "Comment Toolbar Button",
               "titleCn": "Comment Toolbar Button"
+            },
+            {
+              "description": "A text suggestion system that displays AI-generated content after the cursor.",
+              "href": "/docs/components/copilot",
+              "title": "Copilot",
+              "titleCn": "Copilot"
+            },
+            {
+              "description": "A toolbar button for wrapping or unwrapping Details blocks.",
+              "href": "/docs/components/details-toolbar-button",
+              "title": "Details Toolbar Button",
+              "titleCn": "详细信息工具栏按钮"
             },
             {
               "description": "A block wrapper with a drag handle for moving editor blocks.",
@@ -483,22 +438,22 @@
               "titleCn": "Editor"
             },
             {
-              "description": "An editor to select tags.",
-              "href": "/docs/components/select-editor",
-              "title": "Select Editor",
-              "titleCn": "Select Editor"
-            },
-            {
-              "description": "A chat message field that holds @ chips.",
-              "href": "/docs/components/prompt-editor",
-              "title": "Prompt Editor",
-              "titleCn": "Prompt Editor"
-            },
-            {
               "description": "An emoji picker toolbar button.",
               "href": "/docs/components/emoji-toolbar-button",
               "title": "Emoji Toolbar Button",
               "titleCn": "Emoji Toolbar Button"
+            },
+            {
+              "description": "A toolbar button for inserting and editing equations.",
+              "href": "/docs/components/equation-toolbar-button",
+              "title": "Equation Toolbar Button",
+              "titleCn": "Equation Toolbar Button"
+            },
+            {
+              "description": "A toolbar button for exporting editor content to HTML, Markdown, or Word.",
+              "href": "/docs/components/export-toolbar-button",
+              "title": "Export Toolbar Button",
+              "titleCn": "Export Toolbar Button"
             },
             {
               "description": "A fixed toolbar that stays at the top of the editor.",
@@ -513,10 +468,22 @@
               "titleCn": "Floating Toolbar"
             },
             {
-              "description": "A text suggestion system that displays AI-generated content after the cursor.",
-              "href": "/docs/components/copilot",
-              "title": "Copilot",
-              "titleCn": "Copilot"
+              "description": "A color picker toolbar button with text and background color controls.",
+              "href": "/docs/components/font-color-toolbar-button",
+              "title": "Font Color Toolbar Button",
+              "titleCn": "Font Color Toolbar Button"
+            },
+            {
+              "description": "A toolbar control for adjusting font size.",
+              "href": "/docs/components/font-size-toolbar-button",
+              "title": "Font Size Toolbar Button",
+              "titleCn": "Font Size Toolbar Button"
+            },
+            {
+              "description": "A toolbar button that copies the look of the selection onto the next text you select.",
+              "href": "/docs/components/format-painter-toolbar-button",
+              "title": "Format Painter Toolbar Button",
+              "titleCn": "Format Painter Toolbar Button"
             },
             {
               "description": "Toolbar buttons for undo and redo operations.",
@@ -525,10 +492,10 @@
               "titleCn": "History Toolbar Button"
             },
             {
-              "description": "A toolbar control for adjusting list indentation.",
-              "href": "/docs/components/list-toolbar-button",
-              "title": "List Toolbar Button",
-              "titleCn": "List Toolbar Button"
+              "description": "A toolbar button to import editor content from a file.",
+              "href": "/docs/components/import-toolbar-button",
+              "title": "Import Toolbar Button",
+              "titleCn": "Import Toolbar Button"
             },
             {
               "description": "Toolbar controls for block indentation.",
@@ -555,34 +522,28 @@
               "titleCn": "Line Height Toolbar Button"
             },
             {
-              "description": "A toolbar button that clears text and block formatting.",
-              "href": "/docs/components/clear-formatting-toolbar-button",
-              "title": "Clear Formatting Toolbar Button",
-              "titleCn": "Clear Formatting Toolbar Button"
-            },
-            {
-              "description": "A toolbar button that copies the look of the selection onto the next text you select.",
-              "href": "/docs/components/format-painter-toolbar-button",
-              "title": "Format Painter Toolbar Button",
-              "titleCn": "Format Painter Toolbar Button"
-            },
-            {
-              "description": "A floating interface for link editing.",
-              "href": "/docs/components/link",
-              "title": "Link Floating Toolbar",
-              "titleCn": "Link Floating Toolbar"
-            },
-            {
               "description": "A toolbar control for link management.",
               "href": "/docs/components/link-toolbar-button",
               "title": "Link Toolbar Button",
               "titleCn": "Link Toolbar Button"
             },
             {
+              "description": "A toolbar control for adjusting list indentation.",
+              "href": "/docs/components/list-toolbar-button",
+              "title": "List Toolbar Button",
+              "titleCn": "List Toolbar Button"
+            },
+            {
               "description": "A toolbar control for basic text formatting.",
               "href": "/docs/components/mark-toolbar-button",
               "title": "Mark Toolbar Button",
               "titleCn": "Mark Toolbar Button"
+            },
+            {
+              "description": "Show toast notifications for media uploads.",
+              "href": "/docs/components/media",
+              "title": "Media",
+              "titleCn": "Media"
             },
             {
               "description": "A toolbar interface for media settings.",
@@ -597,12 +558,6 @@
               "titleCn": "Media Toolbar Button"
             },
             {
-              "description": "Show toast notifications for media uploads.",
-              "href": "/docs/components/media",
-              "title": "Media",
-              "titleCn": "Media"
-            },
-            {
               "description": "A menu for switching between editor modes and deciding every suggestion.",
               "href": "/docs/components/mode-toolbar-button",
               "title": "Mode Toolbar Button",
@@ -615,28 +570,10 @@
               "titleCn": "More Toolbar Button"
             },
             {
-              "description": "A resizable wrapper with resize handles.",
-              "href": "/docs/components/resize-handle",
-              "title": "Resize Handle",
-              "titleCn": "Resize Handle"
-            },
-            {
-              "description": "A menu for table manipulation and formatting.",
-              "href": "/docs/components/table-toolbar-button",
-              "title": "Table Toolbar Button",
-              "titleCn": "Table Toolbar Button"
-            },
-            {
-              "description": "A toolbar button for wrapping or unwrapping Details blocks.",
-              "href": "/docs/components/details-toolbar-button",
-              "title": "Details Toolbar Button",
-              "titleCn": "详细信息工具栏按钮"
-            },
-            {
-              "description": "A menu for converting between different block types.",
-              "href": "/docs/components/turn-into-toolbar-button",
-              "title": "Turn Into Toolbar Button",
-              "titleCn": "Turn Into Toolbar Button"
+              "description": "A chat message field that holds @ chips.",
+              "href": "/docs/components/prompt-editor",
+              "title": "Prompt Editor",
+              "titleCn": "Prompt Editor"
             },
             {
               "description": "A cursor overlay to display multiplayer cursors for collaborative sync.",
@@ -645,16 +582,40 @@
               "titleCn": "Remote Cursor Overlay"
             },
             {
-              "description": "A customizable toolbar component with various button styles and group",
-              "href": "/docs/components/toolbar",
-              "title": "Toolbar",
-              "titleCn": "Toolbar"
+              "description": "A resizable wrapper with resize handles.",
+              "href": "/docs/components/resize-handle",
+              "title": "Resize Handle",
+              "titleCn": "Resize Handle"
+            },
+            {
+              "description": "An editor to select tags.",
+              "href": "/docs/components/select-editor",
+              "title": "Select Editor",
+              "titleCn": "Select Editor"
             },
             {
               "description": "A toolbar button for toggling suggestion mode in the editor.",
               "href": "/docs/components/suggestion-toolbar-button",
               "title": "Suggestion Toolbar Button",
               "titleCn": "Suggestion Toolbar Button"
+            },
+            {
+              "description": "A menu for table manipulation and formatting.",
+              "href": "/docs/components/table-toolbar-button",
+              "title": "Table Toolbar Button",
+              "titleCn": "Table Toolbar Button"
+            },
+            {
+              "description": "A customizable toolbar component with various button styles and group",
+              "href": "/docs/components/toolbar",
+              "title": "Toolbar",
+              "titleCn": "Toolbar"
+            },
+            {
+              "description": "A menu for converting between different block types.",
+              "href": "/docs/components/turn-into-toolbar-button",
+              "title": "Turn Into Toolbar Button",
+              "titleCn": "Turn Into Toolbar Button"
             }
           ],
           "title": "Components",
@@ -663,12 +624,6 @@
         {
           "href": "/docs/components#node-components",
           "items": [
-            {
-              "description": "List components.",
-              "href": "/docs/components/block-list",
-              "title": "List",
-              "titleCn": "List"
-            },
             {
               "description": "A quote component for block quotes.",
               "href": "/docs/components/blockquote",
@@ -682,28 +637,22 @@
               "titleCn": "白板"
             },
             {
-              "description": "Pen markup on document text and media with blended highlighters and 1-tap Send to the document agent.",
-              "href": "/docs/components/ink",
-              "title": "Ink",
-              "titleCn": "墨迹"
-            },
-            {
               "description": "A callout component for highlighting important information with customizable icons and styles.",
               "href": "/docs/components/callout",
               "title": "Callout",
               "titleCn": "Callout"
             },
             {
-              "description": "A code block with syntax highlighting and language selection.",
-              "href": "/docs/components/code-block",
-              "title": "Code Block",
-              "titleCn": "Code Block"
-            },
-            {
               "description": "An inline component for code snippets.",
               "href": "/docs/components/code",
               "title": "Code",
               "titleCn": "Code"
+            },
+            {
+              "description": "A code block with syntax highlighting and language selection.",
+              "href": "/docs/components/code-block",
+              "title": "Code Block",
+              "titleCn": "Code Block"
             },
             {
               "description": "Resizable column components for layout.",
@@ -718,28 +667,16 @@
               "titleCn": "Comments UI"
             },
             {
-              "description": "Copied UI for native authored-change highlighting and review controls.",
-              "href": "/docs/components/suggestion",
-              "title": "Suggestion UI",
-              "titleCn": "建议 UI"
-            },
-            {
               "description": "A date field component with calendar picker.",
               "href": "/docs/components/date",
               "title": "Date",
               "titleCn": "Date"
             },
             {
-              "description": "Displays a LaTeX equation element with an editable popover for inputting and rendering mathematical expressions.",
-              "href": "/docs/components/math",
-              "title": "Math",
-              "titleCn": "Math"
-            },
-            {
-              "description": "A toolbar button for inserting and editing equations.",
-              "href": "/docs/components/equation-toolbar-button",
-              "title": "Equation Toolbar Button",
-              "titleCn": "Equation Toolbar Button"
+              "description": "A semantic disclosure block with an editable summary.",
+              "href": "/docs/components/details",
+              "title": "Details",
+              "titleCn": "详细信息"
             },
             {
               "description": "An input component for emoji search and insertion.",
@@ -748,10 +685,10 @@
               "titleCn": "Emoji"
             },
             {
-              "description": "A toolbar control for adjusting font size.",
-              "href": "/docs/components/font-size-toolbar-button",
-              "title": "Font Size Toolbar Button",
-              "titleCn": "Font Size Toolbar Button"
+              "description": "Search editable text with transient highlights and keyboard navigation.",
+              "href": "/docs/components/find",
+              "title": "Find",
+              "titleCn": "查找"
             },
             {
               "description": "Inline footnote references, definitions, and input UI.",
@@ -778,16 +715,10 @@
               "titleCn": "Horizontal Rule"
             },
             {
-              "description": "Image element with lazy loading, resizing capabilities, and optional caption.",
-              "href": "/docs/components/media-image",
-              "title": "Media Image",
-              "titleCn": "Media Image"
-            },
-            {
-              "description": "A modal component for previewing and manipulating images.",
-              "href": "/docs/components/media-preview-dialog",
-              "title": "Media Preview Dialog",
-              "titleCn": "Media Preview Dialog"
+              "description": "Pen markup on document text and media with blended highlighters and 1-tap Send to the document agent.",
+              "href": "/docs/components/ink",
+              "title": "Ink",
+              "titleCn": "墨迹"
             },
             {
               "description": "A component for styling keyboard shortcuts.",
@@ -800,6 +731,24 @@
               "href": "/docs/components/link",
               "title": "Link Element",
               "titleCn": "Link Element"
+            },
+            {
+              "description": "Lint kit with example rules, severity underlines and a caret popover with fixes.",
+              "href": "/docs/components/lint",
+              "title": "Lint",
+              "titleCn": "文本检查"
+            },
+            {
+              "description": "List components.",
+              "href": "/docs/components/block-list",
+              "title": "List",
+              "titleCn": "List"
+            },
+            {
+              "description": "Displays a LaTeX equation element with an editable popover for inputting and rendering mathematical expressions.",
+              "href": "/docs/components/math",
+              "title": "Math",
+              "titleCn": "Math"
             },
             {
               "description": "An audio player component with caption support.",
@@ -820,6 +769,18 @@
               "titleCn": "Media File"
             },
             {
+              "description": "Image element with lazy loading, resizing capabilities, and optional caption.",
+              "href": "/docs/components/media-image",
+              "title": "Media Image",
+              "titleCn": "Media Image"
+            },
+            {
+              "description": "A modal component for previewing and manipulating images.",
+              "href": "/docs/components/media-preview-dialog",
+              "title": "Media Preview Dialog",
+              "titleCn": "Media Preview Dialog"
+            },
+            {
               "description": "A video player component with YouTube and file upload support.",
               "href": "/docs/components/media-video",
               "title": "Media Video",
@@ -838,22 +799,16 @@
               "titleCn": "Paragraph"
             },
             {
-              "description": "Search editable text with transient highlights and keyboard navigation.",
-              "href": "/docs/components/find",
-              "title": "Find",
-              "titleCn": "查找"
-            },
-            {
-              "description": "Lint kit with example rules, severity underlines and a caret popover with fixes.",
-              "href": "/docs/components/lint",
-              "title": "Lint",
-              "titleCn": "文本检查"
-            },
-            {
               "description": "A command input component for inserting various elements.",
               "href": "/docs/components/slash",
               "title": "Slash Command",
               "titleCn": "Slash Command"
+            },
+            {
+              "description": "Copied UI for native authored-change highlighting and review controls.",
+              "href": "/docs/components/suggestion",
+              "title": "Suggestion UI",
+              "titleCn": "建议 UI"
             },
             {
               "description": "A table component with floating toolbar and border customization.",
@@ -866,12 +821,6 @@
               "href": "/docs/components/toc",
               "title": "Table of Contents",
               "titleCn": "Table of Contents"
-            },
-            {
-              "description": "A semantic disclosure block with an editable summary.",
-              "href": "/docs/components/details",
-              "title": "Details",
-              "titleCn": "详细信息"
             }
           ],
           "title": "Node Components",
@@ -881,6 +830,11 @@
       "example": [
         {
           "items": [
+            {
+              "href": "/docs/examples",
+              "title": "Overview",
+              "titleCn": "概览"
+            },
             {
               "description": "Export editor content to HTML.",
               "href": "/docs/examples/html-export",
@@ -940,253 +894,6 @@
               "href": "/docs/examples/collaboration",
               "title": "Collaboration Demo",
               "titleCn": "协作演示"
-            },
-            {
-              "href": "/docs/examples/table-nomerge",
-              "title": "Table Nomerge Demo",
-              "titleCn": "Table Nomerge"
-            },
-            {
-              "description": "A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.",
-              "href": "/docs/examples/board",
-              "title": "Board Demo",
-              "titleCn": "白板演示"
-            },
-            {
-              "description": "Pen markup and AI digitization on a document saved with its comments to local storage, with a second user and a second view.",
-              "href": "/docs/examples/ink",
-              "title": "Ink Demo",
-              "titleCn": "墨迹演示"
-            },
-            {
-              "description": "Restrict the editor to a single block.",
-              "href": "/docs/examples/single-block",
-              "title": "Single Block Demo",
-              "titleCn": "Single Block"
-            },
-            {
-              "description": "Find text with keyboard navigation and transient highlights.",
-              "href": "/docs/examples/find",
-              "title": "Find Demo",
-              "titleCn": "查找"
-            },
-            {
-              "description": "Lint a document with local and server rules, a findings list and fixes.",
-              "href": "/docs/examples/lint",
-              "title": "Lint Demo",
-              "titleCn": "文本检查"
-            },
-            {
-              "description": "AI menu with commands, streaming responses in a preview or directly into the editor.",
-              "href": "/docs/examples/ai",
-              "title": "AI Demo",
-              "titleCn": "AI"
-            },
-            {
-              "description": "Text alignment controls for blocks.",
-              "href": "/docs/examples/align",
-              "title": "Align Demo",
-              "titleCn": "Align"
-            },
-            {
-              "description": "Apply formatting automatically using shortcodes.",
-              "href": "/docs/examples/autoformat",
-              "title": "Autoformat Demo",
-              "titleCn": "Autoformat"
-            },
-            {
-              "description": "Basic block elements and text marks.",
-              "href": "/docs/examples/basic-nodes",
-              "keywords": [
-                "element",
-                "leaf"
-              ],
-              "title": "Basic Nodes Demo",
-              "titleCn": "Basic Nodes"
-            },
-            {
-              "description": "Block-level context menu with formatting options.",
-              "href": "/docs/examples/block-menu",
-              "title": "Block Menu Demo",
-              "titleCn": "Block Menu"
-            },
-            {
-              "description": "Visual multi-node selection backed by editor state.",
-              "href": "/docs/examples/node-selection",
-              "title": "Node Selection Demo",
-              "titleCn": "Node Selection"
-            },
-            {
-              "description": "Column layout.",
-              "href": "/docs/examples/column",
-              "title": "Column Demo",
-              "titleCn": "Column"
-            },
-            {
-              "description": "Display code with syntax highlighting.",
-              "href": "/docs/examples/code-block",
-              "title": "Code Block Demo",
-              "titleCn": "Code Block"
-            },
-            {
-              "description": "Display callouts with different variants and icons.",
-              "href": "/docs/examples/callout",
-              "title": "Callout Demo",
-              "titleCn": "Callout"
-            },
-            {
-              "description": "Review each block's comments and suggestions in Floating Discussion.",
-              "href": "/docs/examples/discussion",
-              "title": "Discussion Demo",
-              "titleCn": "讨论演示"
-            },
-            {
-              "description": "Inline date elements with calendar selection interface.",
-              "href": "/docs/examples/date",
-              "title": "Date Demo",
-              "titleCn": "Date"
-            },
-            {
-              "description": "GFM footnote references and definitions as dedicated editor nodes.",
-              "href": "/docs/examples/footnote",
-              "title": "Footnote Demo",
-              "titleCn": "Footnote"
-            },
-            {
-              "description": "Implements draggable functionality for editor blocks, including drag handles and drop indicators.",
-              "href": "/docs/examples/dnd",
-              "title": "Drag & Drop Demo",
-              "titleCn": "Drag & Drop"
-            },
-            {
-              "description": "Emoji insertion via toolbar or colon-triggered combobox.",
-              "href": "/docs/examples/emoji",
-              "title": "Emoji Demo",
-              "titleCn": "Emoji"
-            },
-            {
-              "description": "LaTeX equations with inline and block formats.",
-              "href": "/docs/examples/equation",
-              "title": "Equation Demo",
-              "titleCn": "Equation"
-            },
-            {
-              "description": "Exit a large block using a shortcut.",
-              "href": "/docs/examples/exit-break",
-              "title": "Exit Break Demo",
-              "titleCn": "Exit Break"
-            },
-            {
-              "description": "Floating toolbar with text formatting and AI assistance options.",
-              "href": "/docs/examples/floating-toolbar",
-              "title": "Floating Toolbar Demo",
-              "titleCn": "Floating Toolbar"
-            },
-            {
-              "description": "Color picker for text and background colors.",
-              "href": "/docs/examples/font",
-              "title": "Font Demo",
-              "titleCn": "Font"
-            },
-            {
-              "href": "/docs/examples/indent",
-              "title": "Indent Demo",
-              "titleCn": "Indent"
-            },
-            {
-              "description": "Turn any block into a list item.",
-              "href": "/docs/examples/list",
-              "title": "List Demo",
-              "titleCn": "List"
-            },
-            {
-              "description": "Line height adjustment controls.",
-              "href": "/docs/examples/line-height",
-              "title": "Line Height Demo",
-              "titleCn": "Line Height"
-            },
-            {
-              "description": "Clear text and block styles from a selection.",
-              "href": "/docs/examples/clear-formatting",
-              "title": "Clear Formatting Demo",
-              "titleCn": "Clear Formatting"
-            },
-            {
-              "description": "Copy the look of one piece of text onto another.",
-              "href": "/docs/examples/format-painter",
-              "title": "Format Painter Demo",
-              "titleCn": "Format Painter"
-            },
-            {
-              "description": "Hyperlinks with toolbar insertion and URL pasting support.",
-              "href": "/docs/examples/link",
-              "title": "Link Demo",
-              "titleCn": "Link"
-            },
-            {
-              "description": "Media embedding and management.",
-              "href": "/docs/examples/media",
-              "title": "Media Demo",
-              "titleCn": "Media"
-            },
-            {
-              "description": "Mention functionality for referencing users or entities.",
-              "href": "/docs/examples/mention",
-              "title": "Mention Demo",
-              "titleCn": "Mention"
-            },
-            {
-              "href": "/docs/examples/block-placeholder",
-              "title": "Block Placeholder Demo",
-              "titleCn": "Block Placeholder"
-            },
-            {
-              "description": "Copy paste from DOCX to Plate.",
-              "href": "/docs/examples/docx",
-              "title": "Serializing Docx Demo",
-              "titleCn": "Serializing Docx"
-            },
-            {
-              "description": "Copy paste from HTML to Plate.",
-              "href": "/docs/examples/html",
-              "title": "Serializing HTML Demo",
-              "titleCn": "Serializing HTML"
-            },
-            {
-              "description": "Copy paste from Markdown to Plate.",
-              "href": "/docs/examples/markdown",
-              "title": "Serializing Markdown Demo",
-              "titleCn": "Serializing Markdown"
-            },
-            {
-              "description": "Slash command menu for quick insertion of various content types.",
-              "href": "/docs/examples/slash-command",
-              "title": "Slash Command Demo",
-              "titleCn": "Slash Command"
-            },
-            {
-              "description": "Use plugin rules to customize the common editing behaviors.",
-              "href": "/docs/examples/plugin-rules",
-              "title": "Plugin Rules Demo",
-              "titleCn": "Plugin Rules"
-            },
-            {
-              "description": "Customizable tables with resizable columns and row merging options.",
-              "href": "/docs/examples/table",
-              "title": "Table Demo",
-              "titleCn": "Table"
-            },
-            {
-              "description": "Dynamic TOC with in-document element for easy navigation.",
-              "href": "/docs/examples/toc",
-              "title": "Table of Contents Demo",
-              "titleCn": "Table of Contents"
-            },
-            {
-              "description": "Semantic disclosure blocks with nested body content.",
-              "href": "/docs/examples/details",
-              "title": "Details Demo",
-              "titleCn": "详细信息"
             }
           ]
         }
@@ -1368,18 +1075,6 @@
               "titleCn": "静态渲染"
             },
             {
-              "description": "HTML ↔ Plate",
-              "href": "/docs/html",
-              "title": "HTML",
-              "titleCn": "HTML"
-            },
-            {
-              "description": "Markdown ↔ Plate",
-              "href": "/docs/markdown",
-              "title": "Markdown",
-              "titleCn": "Markdown"
-            },
-            {
               "href": "/docs/form",
               "title": "Form",
               "titleCn": "表单"
@@ -1423,7 +1118,13 @@
               ],
               "title": "Troubleshooting",
               "titleCn": "故障排除"
-            },
+            }
+          ],
+          "title": "Guides",
+          "titleCn": "指南"
+        },
+        {
+          "items": [
             {
               "href": "/docs/locations",
               "title": "Locations",
@@ -1495,13 +1196,18 @@
               "titleCn": "虚拟化渲染"
             }
           ],
-          "title": "Guides",
-          "titleCn": "指南"
+          "title": "Core Concepts",
+          "titleCn": "核心概念"
         }
       ],
       "plugin": [
         {
           "items": [
+            {
+              "href": "/docs/plugins",
+              "title": "Overview",
+              "titleCn": "概览"
+            },
             {
               "items": [
                 {
@@ -1537,32 +1243,38 @@
               "title": "AI"
             },
             {
-              "description": "Attach application-owned comment threads to durable editor ranges.",
-              "href": "/docs/comment",
-              "keywords": [
-                "annotations"
+              "items": [
+                {
+                  "description": "Attach application-owned comment threads to durable editor ranges.",
+                  "href": "/docs/comment",
+                  "keywords": [
+                    "annotations"
+                  ],
+                  "title": "Comments",
+                  "titleCn": "评论"
+                },
+                {
+                  "description": "Review each block's comments and suggestions in Floating Discussion.",
+                  "href": "/docs/discussion",
+                  "keywords": [
+                    "collaboration",
+                    "review"
+                  ],
+                  "title": "Discussion",
+                  "titleCn": "讨论"
+                },
+                {
+                  "description": "Record native authored changes and review them with copied Plate UI.",
+                  "href": "/docs/suggestion",
+                  "keywords": [
+                    "editing"
+                  ],
+                  "title": "Suggestions",
+                  "titleCn": "建议"
+                }
               ],
-              "title": "Comments",
-              "titleCn": "评论"
-            },
-            {
-              "description": "Review each block's comments and suggestions in Floating Discussion.",
-              "href": "/docs/discussion",
-              "keywords": [
-                "collaboration",
-                "review"
-              ],
-              "title": "Discussion",
-              "titleCn": "讨论"
-            },
-            {
-              "description": "Record native authored changes and review them with copied Plate UI.",
-              "href": "/docs/suggestion",
-              "keywords": [
-                "editing"
-              ],
-              "title": "Suggestions",
-              "titleCn": "建议"
+              "title": "Collaboration",
+              "titleCn": "协作"
             },
             {
               "items": [
@@ -1936,12 +1648,6 @@
                       "title": "Emoji"
                     },
                     {
-                      "description": "Enable autocompletion for user mentions.",
-                      "href": "/docs/mention",
-                      "label": "Element",
-                      "title": "Mention"
-                    },
-                    {
                       "description": "Slash command menu for quick insertion of various content types.",
                       "href": "/docs/slash-command",
                       "title": "Slash Command"
@@ -2065,6 +1771,7 @@
       "Agents": "Agents",
       "Installation": "安装",
       "Guides": "指南",
+      "Core Concepts": "核心概念",
       "Plugins": "插件",
       "Components": "组件",
       "Examples": "示例",

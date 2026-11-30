@@ -32,7 +32,7 @@ export const H2 = ({
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h2
     className={cn(
-      'group mt-12 scroll-m-20 border-b pb-2 font-heading font-semibold text-2xl tracking-tight first:mt-0',
+      'group mt-12 flex scroll-m-20 items-center font-heading font-semibold text-xl tracking-tight after:ml-3 after:h-px after:flex-1 after:bg-border/70 first:mt-0 sm:text-2xl',
       className
     )}
     {...props}

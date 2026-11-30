@@ -22,14 +22,19 @@ export const siteConfig = {
       labelCn: '文档',
     },
     {
+      href: '/docs/plugins',
+      label: 'Plugins',
+      labelCn: '插件',
+    },
+    {
+      href: '/docs/components',
+      label: 'Components',
+      labelCn: '组件',
+    },
+    {
       href: '/docs/agents',
       label: 'Agents',
       labelCn: 'Agents',
-    },
-    {
-      href: '/editors',
-      label: 'Editors',
-      labelCn: '编辑器',
     },
     {
       href: '/create',

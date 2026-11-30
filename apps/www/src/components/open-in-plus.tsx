@@ -1,6 +1,7 @@
 'use client';
 
-import { Button } from '@/components/ui/button';
+import { ArrowUpRightIcon } from 'lucide-react';
+
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 
@@ -8,14 +9,13 @@ import { siteConfig } from '../config/site';
 
 const i18n = {
   cn: {
-    buildYourEditor: '构建你的编辑器',
-    getAccess: '获取全部访问权限',
-    productionReady: '生产就绪的 AI 模板和可重用的组件。',
+    getAccess: '了解 Plate Pro',
+    productionReady: '生产就绪的 AI 模板与可复用编辑器组件。',
   },
   en: {
-    buildYourEditor: 'Build your editor',
-    getAccess: 'Get all-access',
-    productionReady: 'Production-ready AI template and reusable components.',
+    getAccess: 'Explore Plate Pro',
+    productionReady:
+      'Production-ready AI templates and reusable editor blocks.',
   },
 };
 
@@ -26,24 +26,19 @@ export function OpenInPlus({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        'hover:[&>.plus-card-title]:underline relative flex flex-col gap-2 rounded-lg bg-surface p-6 text-sm text-surface-foreground',
+        'border-t border-border/60 pt-4 text-[13px] leading-relaxed text-muted-foreground',
         className
       )}
     >
-      <div className="plus-card-title text-base leading-tight font-semibold text-balance">
-        {content.buildYourEditor}
-      </div>
-      <div className="text-muted-foreground">{content.productionReady}</div>
-      <Button size="sm" className="mt-2 w-fit">
-        {content.getAccess}
-      </Button>
+      <p>{content.productionReady}</p>
       <a
-        className="absolute inset-0"
+        className="mt-2 inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground"
         href={siteConfig.links.platePro}
         rel="noreferrer"
         target="_blank"
       >
-        <span className="sr-only">{content.getAccess}</span>
+        <span>{content.getAccess}</span>
+        <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
       </a>
     </div>
   );
