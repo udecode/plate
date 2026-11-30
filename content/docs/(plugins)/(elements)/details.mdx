@@ -18,7 +18,7 @@ Details adds semantic disclosure blocks with one editable Summary and any number
 - Native `details` and `summary` HTML serialization.
 - Nested Details with direct block children.
 - Transient open state keyed by node identity, kept per view.
-- Wrap, unwrap, and insert transforms.
+- Wrap, unwrap, toggle, and insert transforms.
 - Keyboard behavior for entering, exiting, and unwrapping Details.
 
 </PackageInfo>
@@ -161,7 +161,7 @@ editor.plugin(BaseDetailsPlugin).update.insert({}, { select: true });
 
 ### `editor.plugin(BaseDetailsPlugin).update.wrap`
 
-Wrap selected sibling blocks. The first text block becomes the Summary; structural first blocks get an empty Summary before them. The new Details is open in the view that wraps it.
+Wrap selected sibling blocks and return `true` when applied, or `false` with no mutation when the schema or a lock refuses the wrap (such as targeting a Summary). The first text block becomes the Summary; structural first blocks get an empty Summary before them. The new Details is open in the view that wraps it.
 
 ```tsx
 editor.plugin(BaseDetailsPlugin).update.wrap();
@@ -169,10 +169,18 @@ editor.plugin(BaseDetailsPlugin).update.wrap();
 
 ### `editor.plugin(BaseDetailsPlugin).update.unwrap`
 
-Unwrap the selected Details nodes. A heading Summary becomes a Heading of the same level when the Heading plugin is installed. Other summaries become Paragraphs before the body blocks.
+Unwrap the selected Details nodes and return `true` when applied, or `false` with no mutation when refused. A heading Summary becomes a Heading of the same level when the Heading plugin is installed. Other summaries become Paragraphs before the body blocks.
 
 ```tsx
 editor.plugin(BaseDetailsPlugin).update.unwrap();
+```
+
+### `editor.plugin(BaseDetailsPlugin).update.toggle`
+
+Unwrap when every selected block is inside a Details node; otherwise wrap the selected blocks in a Details node. Returns `true` when applied and `false` otherwise.
+
+```tsx
+editor.plugin(BaseDetailsPlugin).update.toggle();
 ```
 
 ## Open state

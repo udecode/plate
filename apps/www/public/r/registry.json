@@ -3123,6 +3123,7 @@
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/emoji-picker.json",
+        "https://platejs.org/r/font-color-toolbar-button.json",
         "button"
       ],
       "files": [

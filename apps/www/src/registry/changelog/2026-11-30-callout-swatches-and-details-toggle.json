@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-callout-swatches-and-details-toggle",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-callout-swatches-and-details-toggle.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add background color swatches and an accessible icon button label to CalloutElement, apply semantic callout variant styles in DOCX_EXPORT_STYLES, and wire DetailsToolbarButton and TurnIntoToolbarButton to BaseDetailsPlugin toggle.",
+  "targets": [
+    {
+      "name": "callout",
+      "files": ["apps/www/src/registry/components/editor/callout.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "docx-export",
+      "files": ["apps/www/src/registry/components/editor/docx-export.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "details-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/details-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-callout-background-color-swatches-an-b32e20c3",
+      "kind": "behavior",
+      "summary": "Add background color swatches and an accessible icon button label to CalloutElement, apply semantic callout variant styles in DOCX_EXPORT_STYLES, and wire DetailsToolbarButton and TurnIntoToolbarButton to BaseDetailsPlugin toggle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "callout",
+        "docx-export",
+        "details-toolbar-button",
+        "turn-into-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-callout-swatches-and-details-toggle",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

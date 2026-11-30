@@ -31,13 +31,18 @@ import {
   locateAt,
 } from '../../../core';
 import {
+  afterActiveTransactionEnds,
+  canPlaceBlocksAtPath,
   getActiveEditorTransaction,
   getCaretOwner,
+  getStateViewPresentation,
+  getViewPresentation,
+  hasNonWritableAt,
   holdsCaret,
   isEditorDryRun,
   MAIN_ROOT_KEY,
-  registerEditorTransactionGuard,
   setSelectionAsView,
+  vetoesWrite,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { blockRelease } from '../../../internal/plugin/blockRelease';
@@ -166,6 +171,124 @@ const releaseDetails = (
 
 export type BaseDetailsViewState = {
   openKeys: Set<NodeKey>;
+};
+
+const PENDING_OPEN_KEYS = new WeakMap<object, Map<object, Set<NodeKey>>>();
+const SCHEDULED_PENDING_OPEN = new WeakMap<object, WeakSet<object>>();
+
+const presentationOfState = (editor: Editor, state: object): object =>
+  getStateViewPresentation(state) ?? getViewPresentation(editor);
+
+const isKeyOpenInView = (
+  editor: Editor,
+  presentation: object,
+  viewStore: Readonly<{ get: (key: 'openKeys') => Set<NodeKey> }>,
+  key: NodeKey
+): boolean => {
+  if (viewStore.get('openKeys').has(key)) return true;
+
+  const tx = getActiveEditorTransaction(editor);
+
+  return (
+    (tx !== null && PENDING_OPEN_KEYS.get(tx)?.get(presentation)?.has(key)) ||
+    false
+  );
+};
+
+const applyOpenKeys = (
+  viewStore: Readonly<{
+    set: (updater: (draft: BaseDetailsViewState) => void) => void;
+  }>,
+  keys: Iterable<NodeKey>
+) => {
+  const list = [...keys];
+
+  if (list.length === 0) return;
+
+  viewStore.set((draft) => {
+    let changed = false;
+
+    for (const key of list) {
+      if (!draft.openKeys.has(key)) {
+        changed = true;
+        break;
+      }
+    }
+
+    if (!changed) return;
+
+    const openKeys = new Set(draft.openKeys);
+
+    for (const key of list) {
+      openKeys.add(key);
+    }
+
+    draft.openKeys = openKeys;
+  });
+};
+
+const scheduleOpenKeys = (
+  editor: Editor,
+  presentation: object,
+  viewStore: Readonly<{
+    set: (updater: (draft: BaseDetailsViewState) => void) => void;
+  }>,
+  keys: Iterable<NodeKey>
+) => {
+  const list = [...keys];
+
+  if (list.length === 0) return;
+
+  const tx = getActiveEditorTransaction(editor);
+
+  if (!tx) {
+    if (!isEditorDryRun(editor)) applyOpenKeys(viewStore, list);
+
+    return;
+  }
+
+  let byPresentation = PENDING_OPEN_KEYS.get(tx);
+
+  if (!byPresentation) {
+    byPresentation = new Map();
+    PENDING_OPEN_KEYS.set(tx, byPresentation);
+  }
+
+  let pending = byPresentation.get(presentation);
+
+  if (!pending) {
+    pending = new Set();
+    byPresentation.set(presentation, pending);
+  }
+
+  for (const key of list) {
+    pending.add(key);
+  }
+
+  if (isEditorDryRun(editor)) return;
+
+  let scheduled = SCHEDULED_PENDING_OPEN.get(tx);
+
+  if (!scheduled) {
+    scheduled = new WeakSet();
+    SCHEDULED_PENDING_OPEN.set(tx, scheduled);
+  }
+
+  if (scheduled.has(presentation)) return;
+
+  scheduled.add(presentation);
+
+  const flush = () => {
+    const keysToOpen = PENDING_OPEN_KEYS.get(tx)?.get(presentation);
+
+    if (keysToOpen && keysToOpen.size > 0) {
+      applyOpenKeys(viewStore, keysToOpen);
+    }
+  };
+
+  if (!afterActiveTransactionEnds(editor, flush, { beforeListeners: true })) {
+    flush();
+  }
 };
 
 export const BaseDetailsSummaryPlugin = definePlugin(PLUGINS.detailsSummary, {
@@ -445,13 +568,25 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         const container = getDetailsOfTitle(tx, { path, type });
         const key = container && tx.key(container[1]);
 
-        return key && !viewStoreOf(tx).get('openKeys').has(key)
+        return key &&
+          !isKeyOpenInView(
+            editor,
+            presentationOfState(editor, tx),
+            viewStoreOf(tx),
+            key
+          )
           ? container
           : null;
       }),
     ],
     api: ({ editor: viewEditor, viewStore }) => ({
-      isOpen: (key: NodeKey) => viewStore.get('openKeys').has(key),
+      isOpen: (key: NodeKey) =>
+        isKeyOpenInView(
+          editor,
+          getViewPresentation(viewEditor),
+          viewStore,
+          key
+        ),
       /** Opens every closed ancestor Details whose body holds `target` in this view, following named-root owners. */
       reveal: (target: Location | NodeKey) => {
         const tx = getActiveEditorTransaction(viewEditor);
@@ -459,7 +594,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         const roots = new Map(
           state.roots().map((entry) => [entry.root, entry.owners])
         );
-        const currentOpen = viewStore.get('openKeys');
+        const presentation = getViewPresentation(viewEditor);
         const closedKeys = new Set<NodeKey>();
         const visitedRoots = new Set<string>();
         const keyOf = (node: Descendant): NodeKey | undefined =>
@@ -485,7 +620,10 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
             if (ElementApi.isElementType(current, type) && nextIndex !== 0) {
               const detailsKey = keyOf(current);
 
-              if (detailsKey !== undefined && !currentOpen.has(detailsKey)) {
+              if (
+                detailsKey !== undefined &&
+                !isKeyOpenInView(editor, presentation, viewStore, detailsKey)
+              ) {
                 closedKeys.add(detailsKey);
               }
             }
@@ -528,41 +666,18 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         }
 
         if (closedKeys.size === 0) return false;
-        if (isEditorDryRun(editor)) return true;
 
-        const applyOpen = () => {
-          viewStore.set((draft) => {
-            const openKeys = new Set(draft.openKeys);
-
-            for (const key of closedKeys) {
-              openKeys.add(key);
-            }
-
-            draft.openKeys = openKeys;
-          });
-        };
-
-        if (tx) {
-          const cleanup = registerEditorTransactionGuard(editor, () => {
-            cleanup();
-            if (getActiveEditorTransaction(viewEditor) === tx) {
-              applyOpen();
-            }
-          });
-
-          return true;
-        }
-
-        applyOpen();
+        scheduleOpenKeys(editor, presentation, viewStore, closedKeys);
 
         return true;
       },
       setOpen: (key: NodeKey, open: boolean) => {
+        const activeTx = getActiveEditorTransaction(viewEditor);
         const movesCaret =
           !open &&
           !viewEditor.read.view.isReadOnly() &&
           (!getCaretOwner(viewEditor) || holdsCaret(viewEditor));
-        const state = getActiveEditorTransaction(viewEditor) ?? viewEditor.read;
+        const state = activeTx ?? viewEditor.read;
         const detailsEntry = movesCaret ? state.nodes.get(key) : undefined;
 
         if (detailsEntry && ElementApi.isElementType(detailsEntry[0], type)) {
@@ -584,6 +699,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           if (isInBody && summaryEnd) {
             setSelectionAsView(viewEditor, summaryEnd);
           }
+        }
+
+        if (!open && activeTx) {
+          PENDING_OPEN_KEYS.get(activeTx)
+            ?.get(getViewPresentation(viewEditor))
+            ?.delete(key);
         }
 
         viewStore.set((draft) => {
@@ -622,9 +743,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
 
         const [key] = inserted;
 
-        viewStoreOf(tx).set((draft) => {
-          draft.openKeys = new Set(draft.openKeys).add(key);
-        });
+        scheduleOpenKeys(
+          editor,
+          presentationOfState(editor, tx),
+          viewStoreOf(tx),
+          [key]
+        );
 
         if (select) {
           const point = tx.points.start(key);
@@ -648,6 +772,397 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           tx,
         });
 
+      const unwrapDetails = ({
+        at,
+      }: { at?: Location | NodeSelection } = {}): boolean => {
+        const selected = at === undefined ? tx.selection.nodes() : [];
+        const target = at ?? tx.selection();
+        let sources: ReturnType<typeof tx.nodes.toArray>;
+
+        if (SelectionApi.isNode(at) || selected.length > 0) {
+          sources = SelectionApi.isNode(at)
+            ? tx.nodes.toArray({ at })
+            : [...selected];
+        } else if (PathApi.isPath(target)) {
+          const entry = tx.nodes.get(target);
+          sources = entry ? [entry] : [];
+        } else {
+          sources = target
+            ? tx.nodes.blocks({ at: target, mode: 'lowest' })
+            : [];
+        }
+        const keyAt = (path: Path) => tx.key(path);
+        const detailsPaths = new Map<NodeKey, Path>();
+
+        for (const [node, path] of sources) {
+          if (!ElementApi.isElement(node)) continue;
+
+          const entry = ElementApi.isElementType(node, type)
+            ? tx.nodes.get(path, { type: plugin })
+            : tx.nodes.above({ at: path, type });
+          const key = entry && keyAt(entry[1]);
+
+          if (entry && key) detailsPaths.set(key, entry[1]);
+        }
+
+        let outer: Path | undefined;
+        const targets = [...detailsPaths]
+          .toSorted(
+            ([, left], [, right]) =>
+              PathApi.compare(left, right) || left.length - right.length
+          )
+          .filter(([, path]) => {
+            if (outer && PathApi.isAncestor(outer, path)) return false;
+
+            outer = path;
+
+            return true;
+          });
+
+        if (targets.length === 0) return false;
+
+        const root = tx.view.root();
+        const byParent = new Map<
+          string,
+          { fits: Map<number, readonly Descendant[]>; path: Path }
+        >();
+
+        for (const [key, path] of targets) {
+          const entry = tx.nodes.get(path, { type: plugin });
+
+          if (!entry) return false;
+
+          const [details] = entry;
+          const title = details.children[0];
+
+          if (!ElementApi.isElement(title)) return false;
+
+          const titlePath = [...path, 0];
+          const releasedTitle = {
+            ...title,
+            ...getReleasedTitleProps(editor, title.level),
+          };
+
+          const rootKey = root ?? MAIN_ROOT_KEY;
+
+          if (
+            hasNonWritableAt(editor, key) ||
+            hasNonWritableAt(editor, titlePath, { root }) ||
+            vetoesWrite(editor, {
+              kind: 'unwrap',
+              node: details,
+              path,
+              root: rootKey,
+            }) ||
+            (releasedTitle.type !== title.type &&
+              vetoesWrite(editor, {
+                kind: 'retype',
+                node: title,
+                path: titlePath,
+                root: rootKey,
+                type: releasedTitle.type,
+              }))
+          ) {
+            return false;
+          }
+
+          const parentPath = PathApi.parent(path);
+          const id = parentPath.join(',');
+          const group = byParent.get(id) ?? {
+            fits: new Map<number, readonly Descendant[]>(),
+            path: parentPath,
+          };
+
+          group.fits.set(path.at(-1) ?? 0, [
+            releasedTitle,
+            ...details.children.slice(1),
+          ]);
+          byParent.set(id, group);
+        }
+
+        const allParentsFit = [...byParent.values()].every(
+          ({ fits: planned, path: parentPath }) => {
+            const firstIndex = Math.min(...planned.keys());
+            const lastIndex = Math.max(...planned.keys());
+            const fit: Descendant[] = [];
+            const removing: number[] = [];
+
+            for (let index = firstIndex; index <= lastIndex; index++) {
+              const sibling = tx.nodes.get([...parentPath, index], {
+                match: ElementApi.isElement,
+              })?.[0];
+
+              removing.push(index);
+              fit.push(...(planned.get(index) ?? (sibling ? [sibling] : [])));
+            }
+
+            return canPlaceBlocksAtPath(
+              tx.schema,
+              [...parentPath, firstIndex],
+              fit,
+              { removing, root }
+            );
+          }
+        );
+
+        if (!allParentsFit) return false;
+
+        let changed = false;
+
+        for (const [key, path] of targets.toReversed()) {
+          if (releaseDetails(editor, tx, key, keyAt([...path, 0]) ?? null)) {
+            changed = true;
+          }
+        }
+
+        return changed;
+      };
+
+      const resolveWrapBlocks = (at?: Location | NodeSelection) => {
+        const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema.type;
+
+        if (PathApi.isPath(at)) {
+          const entry = tx.nodes.get(at);
+
+          return entry &&
+            ElementApi.isElement(entry[0]) &&
+            tx.schema.isBlock(entry[0])
+            ? [[entry[0], entry[1]] as const]
+            : [];
+        }
+
+        if (
+          SelectionApi.isNode(at) ||
+          (at === undefined && tx.selection.nodes().length > 0)
+        ) {
+          return [...tx.nodes.blocks({ at, mode: 'highest' })].toSorted(
+            ([, left], [, right]) => PathApi.compare(left, right)
+          );
+        }
+
+        const lowest = tx.nodes.blocks({ at, mode: 'lowest' });
+
+        if (lowest.length === 0) return [];
+        if (lowest.some(([node]) => node.type === summaryType)) return [];
+
+        let common = PathApi.parent(lowest[0][1]);
+
+        for (let i = 1; i < lowest.length; i++) {
+          common = PathApi.common(common, PathApi.parent(lowest[i][1]));
+        }
+
+        const depth = common.length + 1;
+        const byPath = new Map<
+          string,
+          readonly [(typeof lowest)[number][0], Path]
+        >();
+
+        for (const [, path] of lowest) {
+          const liftedPath = path.slice(0, depth);
+          const id = liftedPath.join(',');
+
+          if (byPath.has(id)) continue;
+
+          const entry = tx.nodes.get(liftedPath);
+
+          if (
+            !entry ||
+            !ElementApi.isElement(entry[0]) ||
+            !tx.schema.isBlock(entry[0])
+          ) {
+            return [];
+          }
+
+          byPath.set(id, [entry[0], entry[1]] as const);
+        }
+
+        return [...byPath.values()].toSorted(([, left], [, right]) =>
+          PathApi.compare(left, right)
+        );
+      };
+
+      const wrapDetails = ({
+        at,
+      }: { at?: Location | NodeSelection } = {}): boolean => {
+        const blocks = resolveWrapBlocks(at);
+        const first = blocks[0];
+
+        if (!first) return false;
+
+        const parentPath = PathApi.parent(first[1]);
+
+        for (let i = 0; i < blocks.length; i++) {
+          const [, path] = blocks[i];
+
+          if (!PathApi.equals(PathApi.parent(path), parentPath)) {
+            return false;
+          }
+          if (i > 0 && !PathApi.equals(PathApi.next(blocks[i - 1][1]), path)) {
+            return false;
+          }
+        }
+
+        const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
+        const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema.type;
+
+        if (first[0].type === summaryType) return false;
+
+        const firstIsTextBlock = editor.read.schema.isElementTypeInGroup(
+          first[0].type,
+          'textBlock'
+        );
+        const heading = editor.plugin(BaseHeadingPlugin);
+        const level =
+          firstIsTextBlock && heading.installed
+            ? heading.read.level(first[0])
+            : undefined;
+        const candidateSummary = firstIsTextBlock
+          ? { ...first[0], type: summaryType, ...(level ? { level } : {}) }
+          : { children: [{ text: '' }], type: summaryType };
+        const candidateBody = firstIsTextBlock
+          ? blocks.length === 1
+            ? [{ children: [{ text: '' }], type: paragraphType }]
+            : blocks.slice(1).map(([node]) => node)
+          : blocks.map(([node]) => node);
+
+        if (
+          !candidateBody.every((node) =>
+            editor.read.schema.isBlockContent(node)
+          )
+        ) {
+          return false;
+        }
+
+        const candidateDetails = {
+          children: [candidateSummary, ...candidateBody],
+          type,
+        };
+        const root = tx.view.root();
+
+        if (
+          !canPlaceBlocksAtPath(tx.schema, first[1], [candidateDetails], {
+            removing: blocks.map(([, path]) => path.at(-1) ?? 0),
+            root,
+          })
+        ) {
+          return false;
+        }
+
+        if (
+          parentPath.length > 0 &&
+          hasNonWritableAt(editor, parentPath, { root })
+        ) {
+          return false;
+        }
+
+        const rootKey = root ?? MAIN_ROOT_KEY;
+
+        for (const [node, path] of blocks) {
+          if (
+            hasNonWritableAt(editor, path, { root }) ||
+            vetoesWrite(editor, { kind: 'wrap', node, path, root: rootKey })
+          ) {
+            return false;
+          }
+        }
+
+        if (
+          firstIsTextBlock &&
+          vetoesWrite(editor, {
+            kind: 'retype',
+            node: first[0],
+            path: first[1],
+            root: rootKey,
+            type: summaryType,
+          })
+        ) {
+          return false;
+        }
+
+        let paths = blocks.map(([, path]) => path);
+
+        if (firstIsTextBlock) {
+          tx.nodes.set(
+            { type: summaryType, ...(level ? { level } : {}) },
+            { at: first[1] }
+          );
+
+          if (blocks.length === 1) {
+            tx.nodes.insert(
+              { children: [{ text: '' }], type: paragraphType },
+              { at: PathApi.next(first[1]) }
+            );
+            paths = [first[1], PathApi.next(first[1])];
+          }
+        } else {
+          tx.nodes.insert(
+            { children: [{ text: '' }], type: summaryType },
+            { at: first[1] }
+          );
+          paths = [first[1], ...paths.map((path) => PathApi.next(path))];
+        }
+
+        if (
+          !tx.nodes.wrap(
+            { children: [], type },
+            {
+              at: parentPath,
+              match: (_node, path) =>
+                paths.some((member) => PathApi.equals(member, path)),
+            }
+          )
+        ) {
+          return false;
+        }
+
+        const detailsEntry = tx.nodes.get(first[1], { type: plugin });
+
+        if (!detailsEntry) return false;
+
+        const key = tx.key(detailsEntry[0]);
+
+        scheduleOpenKeys(
+          editor,
+          presentationOfState(editor, tx),
+          viewStoreOf(tx),
+          [key]
+        );
+
+        return true;
+      };
+
+      const toggleDetails = ({
+        at,
+      }: { at?: Location | NodeSelection } = {}): boolean => {
+        let entries: ReadonlyArray<readonly [Readonly<{ type: string }>, Path]>;
+
+        if (PathApi.isPath(at)) {
+          const entry = tx.nodes.get(at);
+          entries =
+            entry &&
+            ElementApi.isElement(entry[0]) &&
+            tx.schema.isBlock(entry[0])
+              ? [[entry[0], entry[1]]]
+              : [];
+        } else if (
+          SelectionApi.isNode(at) ||
+          (at === undefined && tx.selection.nodes().length > 0)
+        ) {
+          entries = tx.nodes.blocks({ at, mode: 'highest' });
+        } else {
+          entries = tx.nodes.blocks({ at });
+        }
+
+        if (entries.length === 0) return false;
+
+        const allInDetails = entries.every(
+          ([node, path]) =>
+            node.type === type || !!tx.nodes.above({ at: path, type: plugin })
+        );
+
+        return allInDetails ? unwrapDetails({ at }) : wrapDetails({ at });
+      };
+
       return {
         insert: txLocate(
           locateAt(1, 'at', 'after', 'before'),
@@ -656,137 +1171,9 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
             options: BlockInsertOptions = {}
           ) => applyDetailsInsertion('insert', data, options)
         ),
-        unwrap: txLocate(
-          locateAt(0),
-          ({ at }: { at?: Location | NodeSelection } = {}) => {
-            const selected = at === undefined ? tx.selection.nodes() : [];
-            const target = at ?? tx.selection();
-            let sources: ReturnType<typeof tx.nodes.toArray>;
-
-            if (SelectionApi.isNode(at) || selected.length > 0) {
-              sources = SelectionApi.isNode(at)
-                ? tx.nodes.toArray({ at })
-                : [...selected];
-            } else if (PathApi.isPath(target)) {
-              const entry = tx.nodes.get(target);
-              sources = entry ? [entry] : [];
-            } else {
-              sources = target
-                ? tx.nodes.blocks({ at: target, mode: 'lowest' })
-                : [];
-            }
-            const keyAt = (path: Path) => tx.key(path);
-            const detailsPaths = new Map<NodeKey, Path>();
-
-            for (const [node, path] of sources) {
-              if (!ElementApi.isElement(node)) continue;
-
-              const entry = ElementApi.isElementType(node, type)
-                ? tx.nodes.get(path, { type: plugin })
-                : tx.nodes.above({ at: path, type });
-              const key = entry && keyAt(entry[1]);
-
-              if (entry && key) detailsPaths.set(key, entry[1]);
-            }
-
-            let outer: Path | undefined;
-            const targets = [...detailsPaths]
-              .toSorted(
-                ([, left], [, right]) =>
-                  PathApi.compare(left, right) || left.length - right.length
-              )
-              .filter(([, path]) => {
-                if (outer && PathApi.isAncestor(outer, path)) return false;
-
-                outer = path;
-
-                return true;
-              });
-
-            for (const [key, path] of targets.toReversed()) {
-              releaseDetails(editor, tx, key, keyAt([...path, 0]) ?? null);
-            }
-          }
-        ),
-        wrap: txLocate(
-          locateAt(0),
-          ({ at }: { at?: Location | NodeSelection } = {}) => {
-            const blocks = tx.nodes.blocks({ at, mode: 'highest' });
-            const first = blocks[0];
-
-            if (!first) return;
-
-            const parentPath = PathApi.parent(first[1]);
-
-            if (
-              blocks.some(
-                ([, path]) => !PathApi.equals(PathApi.parent(path), parentPath)
-              )
-            ) {
-              return;
-            }
-
-            const paragraphType =
-              editor.plugin(BaseParagraphPlugin).schema.type;
-            const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema
-              .type;
-            const firstIsTextBlock = editor.read.schema.isElementTypeInGroup(
-              first[0].type,
-              'textBlock'
-            );
-            let paths = blocks.map(([, path]) => path);
-
-            if (firstIsTextBlock) {
-              const heading = editor.plugin(BaseHeadingPlugin);
-              const level = heading.installed
-                ? heading.read.level(first[0])
-                : undefined;
-
-              tx.nodes.set(
-                { type: summaryType, ...(level ? { level } : {}) },
-                { at: first[1] }
-              );
-
-              if (blocks.length === 1) {
-                tx.nodes.insert(
-                  { children: [{ text: '' }], type: paragraphType },
-                  { at: PathApi.next(first[1]) }
-                );
-                paths = [first[1], PathApi.next(first[1])];
-              }
-            } else {
-              tx.nodes.insert(
-                { children: [{ text: '' }], type: summaryType },
-                { at: first[1] }
-              );
-              paths = [first[1], ...paths.map((path) => PathApi.next(path))];
-            }
-
-            const entries = paths.flatMap((path) => {
-              const entry = tx.nodes.get(path);
-
-              return entry ? [entry] : [];
-            });
-            const range = tx.ranges.fromEntries(entries);
-
-            if (!range) return;
-
-            tx.nodes.wrap(
-              { children: [], type },
-              { at: range, mode: 'highest' }
-            );
-
-            const detailsEntry = tx.nodes.get(first[1], { type: plugin });
-
-            if (!detailsEntry) return;
-
-            const key = tx.key(detailsEntry[0]);
-
-            viewStoreOf(tx).set((draft) => {
-              draft.openKeys = new Set(draft.openKeys).add(key);
-            });
-          }
-        ),
+        toggle: txLocate(locateAt(0), toggleDetails),
+        unwrap: txLocate(locateAt(0), unwrapDetails),
+        wrap: txLocate(locateAt(0), wrapDetails),
         upsert: txLocate(
           locateAt(1, 'after', 'before'),
           (
@@ -812,7 +1199,15 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           });
           const key = container && state.key(container[1]);
 
-          if (key && !viewStoreOf(state).get('openKeys').has(key)) {
+          if (
+            key &&
+            !isKeyOpenInView(
+              editor,
+              presentationOfState(editor, state),
+              viewStoreOf(state),
+              key
+            )
+          ) {
             return { edge: 'after' as const, key };
           }
         }
@@ -839,7 +1234,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
                 return (
                   ElementApi.isElement(node) &&
                   key !== null &&
-                  !viewStoreOf(state).get('openKeys').has(key)
+                  !isKeyOpenInView(
+                    editor,
+                    presentationOfState(editor, state),
+                    viewStoreOf(state),
+                    key
+                  )
                 );
               },
               mode: 'highest',
@@ -883,7 +1283,14 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           });
 
         if (summary) {
-          if (!viewStoreOf(state).get('openKeys').has(detailsKey)) {
+          if (
+            !isKeyOpenInView(
+              editor,
+              presentationOfState(editor, state),
+              viewStoreOf(state),
+              detailsKey
+            )
+          ) {
             const point = state.nodes.get(afterDetails)
               ? state.points.start(afterDetails)
               : undefined;
@@ -954,7 +1361,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
               type: plugin,
               match: (node) =>
                 ElementApi.isElement(node) &&
-                !viewStoreOf(state).get('openKeys').has(state.key(node)),
+                !isKeyOpenInView(
+                  editor,
+                  presentationOfState(editor, state),
+                  viewStoreOf(state),
+                  state.key(node)
+                ),
               mode: 'highest',
             });
           const point =
@@ -1012,7 +1424,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         if (
           input.direction === 'forward' &&
           summary &&
-          !viewStoreOf(state).get('openKeys').has(state.key(details[0])) &&
+          !isKeyOpenInView(
+            editor,
+            presentationOfState(editor, state),
+            viewStoreOf(state),
+            state.key(details[0])
+          ) &&
           state.points.isEnd(selection.anchor, summary[1])
         ) {
           const next = state.nodes.next({ at: details[1], from: 'after' });

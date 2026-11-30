@@ -14,7 +14,7 @@ docs:
 ## 功能特性
 
 - 多块提示框容器，可包含段落、列表、代码块、引用和嵌套区块
-- 中性的可选 `variant`、`icon` 和 `backgroundColor` 文档属性，默认视觉样式和表情选择器由复制到应用中的 UI 提供
+- 中性的可选 `variant`、`icon` 和 `backgroundColor` 文档属性，默认视觉样式、背景色板和表情选择器由复制到应用中的 UI 提供
 - 提供包裹（wrap）、解除包裹（unwrap）、切换（toggle）、插入（insert）和复用插入（upsert）转换
 - 双重 Markdown 序列化：支持 GitHub Flavored Markdown 警报（`> [!NOTE]` .. `> [!CAUTION]`），含自定义图标、颜色或额外属性时回退到 `<callout>` MDX 标签
 
@@ -42,7 +42,7 @@ const value = [
 ];
 ```
 
-`BaseCalloutPlugin` 不会在节点上写入默认的 `icon`、`variant` 或 `backgroundColor`。视觉样式与默认图标由复制的 UI（`CalloutElement` 与 `CalloutElementStatic`）负责。
+`BaseCalloutPlugin` 不会在节点上写入默认的 `icon`、`variant` 或 `backgroundColor`。视觉样式与默认图标由复制的 UI（`CalloutElement` 与 `CalloutElementStatic`）负责。导出 Word 时，`exportDocx` 默认保持中性，并在传入 `styles.callout.variants`（见 `DOCX_EXPORT_STYLES`）时应用对应变体的背景色与左侧强调边框。
 
 ## Markdown 序列化
 

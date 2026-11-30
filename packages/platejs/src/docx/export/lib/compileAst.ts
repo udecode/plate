@@ -201,6 +201,7 @@ export type CompiledParagraph = CompiledBlockCommon &
 export type CompiledTable = CompiledBlockCommon &
   Readonly<{
     borders?: 'default' | 'none';
+    calloutVariant?: string;
     columnWidthsPx?: readonly number[];
     isCallout?: boolean;
     kind: 'table';
@@ -416,6 +417,7 @@ type PendingBlock =
     })
   | (PendingBlockBase & {
       borders?: 'default' | 'none';
+      calloutVariant?: string;
       columnWidthsPx?: readonly number[];
       isCallout?: boolean;
       kind: 'table';
@@ -1788,6 +1790,7 @@ const compileStorySync = (
           for (const r of blockRoots) rootsUsed.add(r);
           out.push({
             borders: 'none',
+            ...(block.variant ? { calloutVariant: block.variant } : {}),
             columnWidthsPx: icon ? [30, 594] : [624],
             isCallout: true,
             kind: 'table',
@@ -3596,6 +3599,9 @@ const resolveBlocksAsync = async (
         out.push({
           ...common,
           ...(block.borders !== undefined ? { borders: block.borders } : {}),
+          ...(block.calloutVariant !== undefined
+            ? { calloutVariant: block.calloutVariant }
+            : {}),
           ...(block.columnWidthsPx !== undefined
             ? { columnWidthsPx: block.columnWidthsPx }
             : {}),

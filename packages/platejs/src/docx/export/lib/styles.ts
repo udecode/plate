@@ -39,6 +39,14 @@ export type DocxParagraphStyle = Readonly<{
   textIndentPt?: number;
 }>;
 
+/** Per-variant visual styling for callout blocks in `DocxExportStyles`. */
+export type DocxCalloutVariantStyle = Readonly<{
+  /** Shading fill color for callout cells when the callout omits `backgroundColor`. */
+  backgroundColor?: string;
+  /** Left accent border color for the callout block. */
+  borderColor?: string;
+}>;
+
 /**
  * Optional visual style preset passed to `exportDocx`.
  * When omitted, `exportDocx` emits neutral Word defaults without loading app CSS.
@@ -52,14 +60,16 @@ export type DocxExportStyles = Readonly<{
     }>;
   /** Default styling for body paragraphs and runs (`Normal` style). */
   body?: DocxParagraphStyle;
-  /** Styling for callout blocks rendered as borderless two-column tables. */
+  /** Styling for callout blocks rendered as borderless tables. */
   callout?: Readonly<{
-    /** Default shading color when a callout element omits `backgroundColor`. */
+    /** Default shading color when a callout element omits `backgroundColor` and has no matching variant style. */
     backgroundColor?: string;
     /** Font family for the callout icon cell. */
     iconFontFamily?: string;
     /** Font size in points (`pt`) for the callout icon cell. */
     iconFontSizePt?: number;
+    /** Optional per-variant shading and left accent border overrides keyed by `callout.variant`. */
+    variants?: Readonly<Record<string, DocxCalloutVariantStyle>>;
   }>;
   /** Styling for inline code runs (`HTMLCode` character style). */
   code?: DocxRunStyle;

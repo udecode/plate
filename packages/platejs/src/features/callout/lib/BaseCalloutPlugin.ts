@@ -189,6 +189,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
             ? { backgroundColor: node.backgroundColor }
             : {}),
           ...(node.icon ? { icon: node.icon } : {}),
+          ...(node.variant ? { variant: node.variant } : {}),
           children: encodeBlocks(),
           kind: 'callout',
         }),

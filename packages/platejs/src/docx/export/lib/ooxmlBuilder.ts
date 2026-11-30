@@ -1791,6 +1791,16 @@ export const buildOoxmlDocx = async (
     reviewEnds?: readonly string[]
   ): XmlRaw => {
     const borderless = table.borders === 'none';
+    const calloutVariantStyle =
+      table.isCallout &&
+      table.calloutVariant &&
+      styles?.callout?.variants &&
+      Object.hasOwn(styles.callout.variants, table.calloutVariant)
+        ? styles.callout.variants[table.calloutVariant]
+        : undefined;
+    const calloutVariantBorderHex = parseCssColorToHex(
+      calloutVariantStyle?.borderColor
+    );
     const defaultBorderColor =
       parseCssColorToHex(styles?.table?.borderColor) ?? '000000';
     const cellMargin =
@@ -2042,18 +2052,34 @@ export const buildOoxmlDocx = async (
           const bgHex =
             parseCssColorToHex(cell.backgroundColor) ??
             (table.isCallout
-              ? parseCssColorToHex(styles?.callout?.backgroundColor)
+              ? (parseCssColorToHex(calloutVariantStyle?.backgroundColor) ??
+                parseCssColorToHex(styles?.callout?.backgroundColor))
               : cell.header && !(isFirstRow && tableHeaderStyleId)
                 ? styleHeaderBgHex
                 : undefined);
 
+          const cellBorders =
+            table.isCallout &&
+            calloutVariantBorderHex &&
+            cellIndex === 0 &&
+            !cell.borders?.left
+              ? {
+                  ...cell.borders,
+                  left: {
+                    color: `#${calloutVariantBorderHex}`,
+                    sizePt: 3,
+                    style: 'single' as const,
+                  },
+                }
+              : cell.borders;
+
           const borderEdges: XmlChild[] = [];
 
-          if (cell.borders) {
+          if (cellBorders) {
             for (const side of ['top', 'left', 'bottom', 'right'] as const) {
               const edge = buildBorderEdgeXml(
                 side,
-                cell.borders[side],
+                cellBorders[side],
                 defaultBorderColor,
                 6
               );

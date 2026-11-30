@@ -61,6 +61,7 @@ import { checkDocxOutput } from './outputSafety';
 import { createReviewProjection } from './reviewProjection';
 import { preserveDocxSource } from './sourcePreservation';
 import type {
+  DocxCalloutVariantStyle,
   DocxExportStyles,
   DocxParagraphStyle,
   DocxRunStyle,
@@ -73,6 +74,7 @@ export {
   type ToDocxCommentsOptions,
 } from './docxComments';
 export type {
+  DocxCalloutVariantStyle,
   DocxComment,
   DocxDiagnostic,
   DocxErrorDiagnostic,

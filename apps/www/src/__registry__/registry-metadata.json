@@ -1,5 +1,5 @@
 {
-  "generation": "6fe42c11c02ced3e8b7228e5094959cd3fa4f7f6944d6cc67384bd60f4ebfe05",
+  "generation": "839a0cad90b421559c8798b0856e8acb84aba47695e54e6ddc631d7fe248bc87",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3187,6 +3187,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/emoji-picker",
+            "@plate/font-color-toolbar-button",
             "button"
           ]
         },
@@ -11520,6 +11521,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/emoji-picker",
+            "@plate/font-color-toolbar-button",
             "button"
           ]
         },

@@ -89,6 +89,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-callout-swatches-and-details-toggle",
+      "href": "/registry/changelog/2026-11-30-callout-swatches-and-details-toggle.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add background color swatches and an accessible icon button label to CalloutElement, apply semantic callout variant styles in DOCX_EXPORT_STYLES, and wire DetailsToolbarButton and TurnIntoToolbarButton to BaseDetailsPlugin toggle.",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "callout",
+        "docx-export",
+        "details-toolbar-button",
+        "turn-into-toolbar-button"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-combobox-shadow-dom-and-anchor",
       "href": "/registry/changelog/2026-11-30-combobox-shadow-dom-and-anchor.json",
       "status": "draft",

@@ -209,6 +209,8 @@ export type DocxBlock =
       /** Optional callout icon glyph (for example `'💡'`). */
       icon?: string;
       kind: 'callout';
+      /** Optional semantic callout variant token (for example `'note'`, `'tip'`, `'warning'`, `'caution'`). */
+      variant?: string;
     }>
   | Readonly<{
       /** Table border mode (`'default'` draws grid borders; `'none'` draws none). */

@@ -18,7 +18,7 @@ Details 提供语义化的折叠内容块，其中包含一个可编辑的 Summa
 - 使用原生 `details` 和 `summary` 标签序列化 HTML。
 - 支持包含直属块内容的嵌套 Details。
 - 使用节点标识维护临时展开状态，每个视图各自一份。
-- 提供包裹、解除包裹和插入转换。
+- 提供包裹、解除包裹、切换和插入转换。
 - 提供进入、退出和解除 Details 的键盘行为。
 
 </PackageInfo>
@@ -162,7 +162,7 @@ editor.plugin(BaseDetailsPlugin).update.insert({}, { select: true });
 
 ### `editor.plugin(BaseDetailsPlugin).update.wrap`
 
-包裹选中的同级块。第一个文本块会成为 Summary；如果第一个块是结构化节点，则会在它之前插入空 Summary。新的 Details 在执行包裹的视图中展开。
+包裹选中的同级块并在生效时返回 `true`；当 schema 或锁定规则拒绝包裹（例如选区位于 Summary 中）时返回 `false` 且不做改动。第一个文本块会成为 Summary；如果第一个块是结构化节点，则会在它之前插入空 Summary。新的 Details 在执行包裹的视图中展开。
 
 ```tsx
 editor.plugin(BaseDetailsPlugin).update.wrap();
@@ -170,10 +170,18 @@ editor.plugin(BaseDetailsPlugin).update.wrap();
 
 ### `editor.plugin(BaseDetailsPlugin).update.unwrap`
 
-解除选中的 Details 节点。安装 Heading 插件时，带等级的 Summary 会恢复成相同等级的 Heading；其他 Summary 会转换成 Paragraph，并位于正文块之前。
+解除选中的 Details 节点并在生效时返回 `true`，被拒绝时返回 `false` 且不做改动。安装 Heading 插件时，带等级的 Summary 会恢复成相同等级的 Heading；其他 Summary 会转换成 Paragraph，并位于正文块之前。
 
 ```tsx
 editor.plugin(BaseDetailsPlugin).update.unwrap();
+```
+
+### `editor.plugin(BaseDetailsPlugin).update.toggle`
+
+当选中的所有块都位于 Details 节点内时解除包裹，否则将选中块包裹为 Details 节点。生效时返回 `true`，否则返回 `false`。
+
+```tsx
+editor.plugin(BaseDetailsPlugin).update.toggle();
 ```
 
 ## 展开状态 [#open-state]

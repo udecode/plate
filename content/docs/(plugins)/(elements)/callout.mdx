@@ -14,7 +14,7 @@ docs:
 ## Features
 
 - Multi-block callout container holding paragraphs, lists, code blocks, quotes, and nested blocks
-- Neutral optional `variant`, `icon`, and `backgroundColor` document properties with copied-UI styling and emoji picker
+- Neutral optional `variant`, `icon`, and `backgroundColor` document properties with copied-UI styling, background color swatches, and emoji picker
 - Wrap, unwrap, toggle, insert, and upsert transforms
 - Dual Markdown serialization: GitHub Flavored Markdown Alerts (`> [!NOTE]` .. `> [!CAUTION]`) with `<callout>` MDX fallback for custom icons, colors, and extra properties
 
@@ -42,7 +42,7 @@ const value = [
 ];
 ```
 
-`BaseCalloutPlugin` sets no default `icon`, `variant`, or `backgroundColor` on the node. Copied UI (`CalloutElement` and `CalloutElementStatic`) owns visual styling and fallback icons.
+`BaseCalloutPlugin` sets no default `icon`, `variant`, or `backgroundColor` on the node. Copied UI (`CalloutElement` and `CalloutElementStatic`) owns visual styling and fallback icons. For Word export, `exportDocx` keeps callouts neutral by default and applies per-variant tint shading and a left accent border when `styles.callout.variants` is provided (configured in `DOCX_EXPORT_STYLES`).
 
 ## Markdown serialization
 

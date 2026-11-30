@@ -14,19 +14,26 @@ export function DetailsToolbarButton(
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { disabled, pressed } = useEditorSelector((innerEditor) => {
-    const selection = innerEditor.read.selection();
+    const selectedNodes = innerEditor.read.selection.nodes();
+    const targetBlocks =
+      selectedNodes.length > 0
+        ? innerEditor.read.nodes.blocks({ mode: 'highest' })
+        : innerEditor.read.nodes.blocks();
+    const detailsType = innerEditor.plugin(BaseDetailsPlugin).schema.type;
     const isActive =
-      !!selection &&
-      !!innerEditor.read.nodes.above({
-        at: selection,
-        type: BaseDetailsPlugin,
-      });
-    const leafEntries = innerEditor.read.nodes.blocks({ mode: 'lowest' });
-    const hasContainerNodeSelection = innerEditor.read.selection
-      .nodes()
-      .some(([, selectedPath]) =>
-        leafEntries.some(([, path]) => PathApi.isAncestor(selectedPath, path))
+      targetBlocks.length > 0 &&
+      targetBlocks.every(
+        ([node, path]) =>
+          node.type === detailsType ||
+          !!innerEditor.read.nodes.above({
+            at: path,
+            type: BaseDetailsPlugin,
+          })
       );
+    const leafEntries = innerEditor.read.nodes.blocks({ mode: 'lowest' });
+    const hasContainerNodeSelection = selectedNodes.some(([, selectedPath]) =>
+      leafEntries.some(([, path]) => PathApi.isAncestor(selectedPath, path))
+    );
     return {
       disabled: hasContainerNodeSelection && !isActive,
       pressed: isActive,
@@ -40,14 +47,7 @@ export function DetailsToolbarButton(
       pressed={pressed}
       tooltip="Details"
       onClick={() => {
-        const details = editor.plugin(BaseDetailsPlugin);
-
-        if (pressed) {
-          details.update.unwrap();
-        } else {
-          details.update.wrap();
-        }
-
+        editor.plugin(BaseDetailsPlugin).update.toggle();
         editor.api.dom.focus();
       }}
     >

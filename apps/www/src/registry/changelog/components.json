@@ -173,6 +173,7 @@
     ],
     "callout": [
       "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-30-callout-swatches-and-details-toggle",
       "2026-11-19-rtl-editor-ui",
       "2026-10-08-emoji-frimousse",
       "2026-08-17-colocate-editor-component-families",
@@ -210,6 +211,7 @@
     ],
     "turn-into-toolbar-button": [
       "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-30-callout-swatches-and-details-toggle",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-ui-floating-popover-and-toolbar-touch",
       "2026-11-28-column-resize-unwrap-and-entrypoint",
@@ -270,6 +272,24 @@
       "2026-09-07-toc-observer",
       "2026-08-29-fix-toc-scroll-navigation",
       "2026-08-17-flat-editor-registry"
+    ],
+    "docx-export": [
+      "2026-11-30-callout-swatches-and-details-toggle",
+      "2026-11-29-direct-ooxml-docx-export",
+      "2026-11-20-code-syntax-style",
+      "2026-10-21-docx-export-spacing",
+      "2026-10-09-export-static-presentation",
+      "2026-09-24-export-menu-projection",
+      "2026-09-07-docx-bookmarks",
+      "2026-09-02-comments-ownership",
+      "2026-09-01-plugin-render-contract",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "details-toolbar-button": [
+      "2026-11-30-callout-swatches-and-details-toggle",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-18-registry-icon-library",
+      "2026-08-29-semantic-details"
     ],
     "inline-combobox": [
       "2026-11-30-combobox-shadow-dom-and-anchor",
@@ -1221,17 +1241,6 @@
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
     ],
-    "docx-export": [
-      "2026-11-29-direct-ooxml-docx-export",
-      "2026-11-20-code-syntax-style",
-      "2026-10-21-docx-export-spacing",
-      "2026-10-09-export-static-presentation",
-      "2026-09-24-export-menu-projection",
-      "2026-09-07-docx-bookmarks",
-      "2026-09-02-comments-ownership",
-      "2026-09-01-plugin-render-contract",
-      "2026-08-17-flat-editor-registry"
-    ],
     "exit-break": [
       "2026-11-29-editing-exit-break-and-slice-delete",
       "2026-08-17-flat-editor-registry"
@@ -1261,11 +1270,6 @@
     "code-block-container": [
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-28-code-block-ui-split"
-    ],
-    "details-toolbar-button": [
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-18-registry-icon-library",
-      "2026-08-29-semantic-details"
     ],
     "mark-toolbar-button": [
       "2026-11-29-editor-can-menus-and-shortcut-labels",

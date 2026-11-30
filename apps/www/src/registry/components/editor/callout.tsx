@@ -32,6 +32,10 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 
 import { EmojiPicker } from './emoji-picker';
+import {
+  ColorDropdownMenuItems,
+  DEFAULT_BACKGROUND_COLORS,
+} from './font-color-toolbar-button';
 
 const EMOJI_FONT_FAMILY =
   '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols';
@@ -125,6 +129,7 @@ export function CalloutElement(
   const { element } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const [open, setOpen] = React.useState(false);
   const variant = element.variant
     ? VARIANT_BY_NAME.get(element.variant)
     : undefined;
@@ -151,16 +156,16 @@ export function CalloutElement(
           }}
         >
           <Button
-            aria-label={
-              !element.icon && variant ? 'Choose callout icon' : undefined
-            }
+            aria-label="Choose callout icon"
             disabled={readOnly}
             variant="ghost"
             className="size-6 shrink-0 p-1 text-[18px] leading-none select-none hover:bg-muted-foreground/15"
             style={{ fontFamily: EMOJI_FONT_FAMILY }}
             contentEditable={false}
           >
-            {element.icon || (variant ? variant.icon : '💡')}
+            <span aria-hidden="true">
+              {element.icon || (variant ? variant.icon : '💡')}
+            </span>
           </Button>
         </EmojiPicker>
         <div className={cn('min-w-0 flex-1', !readOnly && 'pe-6')}>
@@ -173,7 +178,7 @@ export function CalloutElement(
           className="absolute end-1.5 top-1.5 opacity-0 transition-opacity select-none group-focus-within/callout:opacity-100 group-hover/callout:opacity-100 has-data-popup-open:opacity-100"
           contentEditable={false}
         >
-          <DropdownMenu modal={false}>
+          <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
             <DropdownMenuTrigger>
               <Button
                 aria-label="Callout appearance"
@@ -220,6 +225,21 @@ export function CalloutElement(
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
+
+              <DropdownMenuSeparator />
+              <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
+                Background
+              </div>
+              <ColorDropdownMenuItems
+                className="px-2 pb-1"
+                color={element.backgroundColor}
+                colors={DEFAULT_BACKGROUND_COLORS}
+                label="Background"
+                updateColor={(backgroundColor) => {
+                  editor.update.nodes.set({ backgroundColor }, { at: element });
+                  setOpen(false);
+                }}
+              />
 
               {(element.icon || element.backgroundColor) && (
                 <DropdownMenuSeparator />

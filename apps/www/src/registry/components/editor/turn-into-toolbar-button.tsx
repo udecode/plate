@@ -263,10 +263,7 @@ const getRefusedItems = (editor: Editor) => {
   }
   if (
     editor.plugin(BaseDetailsPlugin).installed &&
-    !editor.can((tx) => {
-      if (state.details.active) tx.plugin(BaseDetailsPlugin).unwrap();
-      else tx.plugin(BaseDetailsPlugin).wrap();
-    })
+    !editor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle())
   ) {
     refused.push('details');
   }
@@ -502,11 +499,7 @@ export function TurnIntoToolbarButton() {
 
               if (!portal.installed) return;
 
-              if (current.active) {
-                portal.update.unwrap();
-              } else {
-                portal.update.wrap();
-              }
+              portal.update.toggle();
             },
           },
         ]

@@ -4,6 +4,19 @@ const MONOSPACE_FONT = "'Courier New', Consolas, monospace";
 const EMOJI_FONT =
   '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols';
 
+const NOTE_CALLOUT_VARIANT = {
+  backgroundColor: '#eff6ff',
+  borderColor: '#3b82f6',
+};
+const TIP_CALLOUT_VARIANT = {
+  backgroundColor: '#f0fdf4',
+  borderColor: '#22c55e',
+};
+const CAUTION_CALLOUT_VARIANT = {
+  backgroundColor: '#fef2f2',
+  borderColor: '#ef4444',
+};
+
 export const DOCX_EXPORT_STYLES: DocxExportStyles = {
   blockquote: {
     borderColor: '#cccccc',
@@ -24,6 +37,22 @@ export const DOCX_EXPORT_STYLES: DocxExportStyles = {
     backgroundColor: '#f4f4f5',
     iconFontFamily: EMOJI_FONT,
     iconFontSizePt: 13.5,
+    variants: {
+      caution: CAUTION_CALLOUT_VARIANT,
+      error: CAUTION_CALLOUT_VARIANT,
+      important: {
+        backgroundColor: '#f5f3ff',
+        borderColor: '#8b5cf6',
+      },
+      info: NOTE_CALLOUT_VARIANT,
+      note: NOTE_CALLOUT_VARIANT,
+      success: TIP_CALLOUT_VARIANT,
+      tip: TIP_CALLOUT_VARIANT,
+      warning: {
+        backgroundColor: '#fffbeb',
+        borderColor: '#f59e0b',
+      },
+    },
   },
   code: {
     backgroundColor: '#f5f5f5',

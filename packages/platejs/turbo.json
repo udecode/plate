@@ -6264,6 +6264,7 @@
         "source-hash:partition:core",
         "source-hash:partition:details",
         "source-hash:partition:details-react",
+        "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
         "source-hash:partition:proxies",
