@@ -12626,7 +12626,7 @@
           "kind": "type",
           "name": "ApplyDiffResult",
           "runtime": false,
-          "signature": "type ApplyDiffResult = Readonly<{\n  kind: 'applied' | 'unchanged';\n}> | Readonly<{\n  kind: 'stale';\n  reason: 'document' | 'envelope' | 'room-head' | 'schema';\n}> | Readonly<{\n  kind: 'blocked';\n  reason: 'invalid-diff' | 'rewritten' | 'room-unavailable' | 'write-policy';\n}>;",
+          "signature": "type ApplyDiffResult = Readonly<{\n  kind: 'applied';\n}> | Readonly<{\n  kind: 'unchanged';\n}> | Readonly<{\n  kind: 'stale';\n  reason: 'document' | 'envelope' | 'room-head' | 'schema';\n}> | Readonly<{\n  kind: 'blocked';\n  reason: 'invalid-diff' | 'rewritten' | 'room-unavailable' | 'write-policy';\n}>;",
           "source": null,
           "typeParameters": []
         },

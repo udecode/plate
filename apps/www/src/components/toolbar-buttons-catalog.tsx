@@ -22,7 +22,7 @@ export function getToolbarButtonItems() {
     .map((item) => ({
       command: `npx shadcn@latest add @plate/${item.name}`,
       description: item.description ?? '',
-      href: `/docs/components/${item.name}`,
+      href: `/docs/components/${item.name}` as const,
       name: item.name,
       title: getRegistryTitle(item),
     }))

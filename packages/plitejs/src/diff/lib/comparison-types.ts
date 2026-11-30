@@ -166,7 +166,8 @@ export type PrepareDiffResult<V extends Value = Value> =
 
 /** Outcome of applying a checked `PreparedDiff` directly to a live editor. */
 export type ApplyDiffResult =
-  | Readonly<{ kind: 'applied' | 'unchanged' }>
+  | Readonly<{ kind: 'applied' }>
+  | Readonly<{ kind: 'unchanged' }>
   | Readonly<{
       kind: 'stale';
       reason: 'document' | 'envelope' | 'room-head' | 'schema';

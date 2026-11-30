@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import {
   type ContentSlice,
+  type Editor,
   type EditorDocumentValue,
   type InitialValue,
   NodeApi,
@@ -19,12 +20,7 @@ import {
   type MergeResult,
   merge,
 } from 'platejs/diff';
-import {
-  type Editor,
-  EditorContent,
-  EditorRoot,
-  useCreateEditor,
-} from 'platejs/react';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -171,12 +167,13 @@ const describeBlockedMerge = (
   }
 };
 
-type MergePreviewProps = Readonly<{
-  document: EditorDocumentValue | InitialValue;
+function MergePreview({
+  document,
+  plugins,
+}: {
+  document: EditorDocumentValue;
   plugins: readonly PluginReference[];
-}>;
-
-function MergePreview({ document, plugins }: MergePreviewProps) {
+}) {
   const previewEditor = useCreateEditor({
     initialValue: document,
     plugins,
