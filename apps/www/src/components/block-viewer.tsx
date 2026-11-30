@@ -117,6 +117,7 @@ export function BlockViewerProvider({
   dependencies,
   highlightedFiles: highlightedFilesProp,
   item,
+  onReset,
   tree,
 }: Pick<
   BlockViewerContext,
@@ -124,6 +125,7 @@ export function BlockViewerProvider({
 > & {
   children: React.ReactNode;
   defaultView?: BlockViewerContext['view'];
+  onReset?: () => void;
 }) {
   const [view, setView] =
     React.useState<BlockViewerContext['view']>(defaultView);
@@ -136,7 +138,16 @@ export function BlockViewerProvider({
   >(files[0]?.target ?? null);
   const [isLoading, setIsLoading] = React.useState(false);
   const resizablePanelRef = React.useRef<PanelImperativeHandle>(null);
-  const [iframeKey, setIframeKey] = React.useState(0);
+  const [iframeKey, setIframeKeyState] = React.useState(0);
+
+  const setIframeKey: React.Dispatch<React.SetStateAction<number>> =
+    React.useCallback(
+      (action) => {
+        setIframeKeyState(action);
+        onReset?.();
+      },
+      [onReset]
+    );
 
   const activeFile =
     files.find((file) => file.target === activeFileState)?.target ??
@@ -213,6 +224,7 @@ export function BlockViewerProvider({
       iframeKey,
       isLoading,
       item,
+      setIframeKey,
       tree,
       view,
     ]
@@ -286,6 +298,22 @@ function BlockViewerToolbar({ block }: { block: boolean }) {
       )}
 
       <div className="ml-auto flex items-center gap-2">
+        {!block && view === 'preview' && (
+          <Button
+            className="h-8 gap-1.5 px-2 text-xs text-muted-foreground shadow-none"
+            size="sm"
+            title="Reset preview"
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setIframeKey((key) => key + 1);
+            }}
+          >
+            <RotateCw className="size-3.5" />
+            <span className="hidden sm:inline">Reset</span>
+          </Button>
+        )}
+
         {block && (
           <div className="hidden h-8 items-center gap-1.5 rounded-md border p-[3px] shadow-none lg:flex">
             <ToggleGroup
@@ -499,6 +527,7 @@ function BlockViewerView({
 export function BlockViewer({
   block = true,
   height,
+  onReset,
   preview,
   ...props
 }: Pick<
@@ -507,6 +536,7 @@ export function BlockViewer({
 > & {
   block?: boolean;
   height?: string;
+  onReset?: () => void;
   preview?:
     | React.ReactNode
     | ((props: {
@@ -515,7 +545,7 @@ export function BlockViewer({
       }) => React.ReactNode);
 }) {
   return (
-    <BlockViewerProvider {...props}>
+    <BlockViewerProvider onReset={onReset} {...props}>
       <BlockViewerToolbar block={block} />
       <BlockViewerView height={height} preview={preview} />
       <BlockViewerCodeSlot size={block ? 'default' : 'sm'} />

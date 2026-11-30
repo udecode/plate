@@ -16,7 +16,10 @@ import remarkGfm from 'remark-gfm';
 import { visit } from 'unist-util-visit';
 import { z } from 'zod';
 
-import { getCodeTitleIconLabel } from './src/lib/code-title-icon';
+import {
+  getCodeCalloutTitleKind,
+  getCodeTitleIconLabel,
+} from './src/lib/code-title-icon';
 import { rehypeComponent } from './src/lib/rehype-component';
 import { rehypeNpmCommand } from './src/lib/rehype-npm-command';
 
@@ -195,11 +198,33 @@ export default defineConfig({
                       (child: any) => child.tagName === 'div'
                     );
 
+                    const getHastText = (hastNode: any): string => {
+                      if (hastNode?.type === 'text') {
+                        return String(hastNode.value ?? '');
+                      }
+
+                      if (Array.isArray(hastNode?.children)) {
+                        return hastNode.children.map(getHastText).join('');
+                      }
+
+                      return '';
+                    };
+
                     for (const titleElement of node.children.filter(
                       (child: any) =>
                         child.tagName === 'div' &&
                         'data-rehype-pretty-code-title' in child.properties
                     )) {
+                      const calloutKind = getCodeCalloutTitleKind(
+                        getHastText(titleElement)
+                      );
+
+                      if (calloutKind) {
+                        titleElement.properties['data-callout-title'] =
+                          calloutKind;
+                        continue;
+                      }
+
                       const iconLabel = getCodeTitleIconLabel(
                         titleElement.properties?.['data-language']
                       );

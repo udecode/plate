@@ -1,0 +1,1148 @@
+{
+  "components": {
+    "agent-chat": [
+      {
+        "name": "AgentChat",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "editorId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onClose",
+            "required": false,
+            "type": "() => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/agent-chat.tsx",
+        "description": "A sidebar chat with an agent that reads the document and proposes edits through the editor tools. Every edit lands as a suggestion reviewed in the editor, so the panel has no approve or reject buttons. Render it inside the editor's `EditorRoot`."
+      }
+    ],
+    "caption": [
+      {
+        "name": "Caption",
+        "props": [
+          {
+            "name": "element",
+            "required": true,
+            "type": "Element"
+          },
+          {
+            "name": "slots",
+            "required": true,
+            "type": "RenderElementProps['slots']"
+          },
+          {
+            "name": "align",
+            "required": false,
+            "type": "ReturnType<typeof getMediaTextAlign>"
+          },
+          {
+            "name": "placeholder",
+            "required": false,
+            "type": "string",
+            "default": "'Write a caption...'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/caption.tsx",
+        "extends": [
+          "React.ComponentProps<'figcaption'>"
+        ]
+      }
+    ],
+    "caption-static": [
+      {
+        "name": "CaptionStatic",
+        "props": [
+          {
+            "name": "element",
+            "required": true,
+            "type": "Element"
+          },
+          {
+            "name": "align",
+            "required": false,
+            "type": "ReturnType<typeof getMediaTextAlign>",
+            "default": "'center'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/caption-static.tsx",
+        "extends": [
+          "React.ComponentProps<'figcaption'>"
+        ]
+      }
+    ],
+    "code-block-container": [
+      {
+        "name": "CodeBlockContainer",
+        "props": [
+          {
+            "name": "elementProps",
+            "required": true,
+            "type": "EditorElementProps<typeof CodeBlockPlugin>"
+          },
+          {
+            "name": "addon",
+            "required": false,
+            "type": "CodeBlockAddon"
+          },
+          {
+            "name": "languageOptions",
+            "required": false,
+            "type": "readonly CodeBlockLanguageOption[]",
+            "default": "codeBlockLanguages"
+          },
+          {
+            "name": "showLanguageLabel",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/code-block-container.tsx"
+      }
+    ],
+    "code-block-static": [
+      {
+        "name": "CodeBlockElementStatic",
+        "props": [
+          {
+            "name": "showLanguageLabel",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/code-block-static.tsx",
+        "extends": [
+          "EditorElementProps<typeof BaseCodeBlockPlugin>"
+        ]
+      }
+    ],
+    "comment": [
+      {
+        "name": "CommentComposer",
+        "props": [
+          {
+            "name": "ariaLabel",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onSubmit",
+            "required": true,
+            "type": "(body: Value) => Promise<CommentMutationResult<string | undefined>>"
+          },
+          {
+            "name": "placeholder",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "autoFocus",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "cancelLabel",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "initialBody",
+            "required": false,
+            "type": "Value"
+          },
+          {
+            "name": "onCancel",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "onInteractionChange",
+            "required": false,
+            "type": "(blocked: boolean) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/comment.tsx"
+      },
+      {
+        "name": "CommentThreadCard",
+        "props": [
+          {
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onInteractionChange",
+            "required": false,
+            "type": "(blocked: boolean) => void"
+          },
+          {
+            "name": "showReply",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/comment.tsx"
+      }
+    ],
+    "diff": [
+      {
+        "name": "Diff",
+        "props": [
+          {
+            "name": "comparison",
+            "required": true,
+            "type": "Comparison"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "locale",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onSelectionChange",
+            "required": false,
+            "type": "(changeIds: readonly string[]) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/diff.tsx"
+      }
+    ],
+    "dnd": [
+      {
+        "name": "HandleActionsMenu",
+        "props": [
+          {
+            "name": "actions",
+            "required": true,
+            "type": "readonly HandleAction[]"
+          },
+          {
+            "name": "onOpenChange",
+            "required": true,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "rtl",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "style",
+            "required": false,
+            "type": "React.CSSProperties"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/dnd.tsx",
+        "description": "A drag handle's actions. The handle opens it on click, which a drag never fires, so the anchor stays out of pointer events."
+      }
+    ],
+    "editor": [
+      {
+        "name": "Editor",
+        "props": [
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "focused",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'ai' | 'aiChat' | 'comment' | 'default' | 'demo' | 'fullWidth' | 'none' | 'select'",
+            "default": "'default'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "extends": [
+          "EditorContentProps"
+        ]
+      },
+      {
+        "name": "EditorContainer",
+        "props": [
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'comment' | 'default' | 'select'",
+            "default": "'default'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "extends": [
+          "React.ComponentProps<'div'>"
+        ]
+      },
+      {
+        "name": "EditorView",
+        "props": [
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "focused",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'ai' | 'aiChat' | 'comment' | 'default' | 'demo' | 'fullWidth' | 'none' | 'select'",
+            "default": "'default'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "extends": [
+          "EditorPreviewProps<unknown>"
+        ]
+      }
+    ],
+    "editor-context-menu": [
+      {
+        "name": "ContextMenuCheckboxItem",
+        "props": [
+          {
+            "name": "onSelect",
+            "required": false,
+            "type": "SelectEventHandler"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/context-menu.tsx",
+        "extends": [
+          "Omit< React.ComponentProps<typeof ShadcnContextMenuCheckboxItem>, 'checked' | 'closeOnClick' | 'onClick' | 'onSelect' >",
+          "Pick< BaseContextMenuPrimitive.CheckboxItem.Props, 'checked' | 'closeOnClick' | 'onClick' >"
+        ]
+      },
+      {
+        "name": "ContextMenuContent",
+        "props": [
+          {
+            "name": "align",
+            "required": false,
+            "type": "'center' | 'end' | 'start'"
+          },
+          {
+            "name": "alignOffset",
+            "required": false,
+            "type": "number"
+          },
+          {
+            "name": "onFinalFocus",
+            "required": false,
+            "type": "(event: Event) => void"
+          },
+          {
+            "name": "side",
+            "required": false,
+            "type": "'bottom' | 'left' | 'right' | 'top'"
+          },
+          {
+            "name": "sideOffset",
+            "required": false,
+            "type": "number"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/context-menu.tsx",
+        "extends": [
+          "Omit<React.ComponentPropsWithoutRef<'div'>, 'onAbort'>"
+        ]
+      },
+      {
+        "name": "ContextMenuItem",
+        "props": [
+          {
+            "name": "onSelect",
+            "required": false,
+            "type": "SelectEventHandler"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/context-menu.tsx",
+        "extends": [
+          "Omit< React.ComponentProps<typeof ShadcnContextMenuItem>, 'onClick' | 'onSelect' >",
+          "Pick<BaseContextMenuPrimitive.Item.Props, 'onClick'>"
+        ]
+      },
+      {
+        "name": "ContextMenuRadioItem",
+        "props": [
+          {
+            "name": "onSelect",
+            "required": false,
+            "type": "SelectEventHandler"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/context-menu.tsx",
+        "extends": [
+          "Omit< React.ComponentProps<typeof ShadcnContextMenuRadioItem>, 'closeOnClick' | 'onClick' | 'onSelect' >",
+          "Pick<BaseContextMenuPrimitive.RadioItem.Props, 'closeOnClick' | 'onClick'>"
+        ]
+      }
+    ],
+    "editor-dropdown-menu": [
+      {
+        "name": "DropdownMenuCheckboxItem",
+        "props": [
+          {
+            "name": "finalFocus",
+            "required": false,
+            "type": "FinalFocus"
+          },
+          {
+            "name": "onSelect",
+            "required": false,
+            "type": "SelectEventHandler"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "extends": [
+          "Omit< React.ComponentProps<typeof ShadcnDropdownMenuCheckboxItem>, 'checked' | 'closeOnClick' | 'onClick' | 'onSelect' >",
+          "Pick< BaseMenuPrimitive.CheckboxItem.Props, 'checked' | 'closeOnClick' | 'onClick' >"
+        ]
+      },
+      {
+        "name": "DropdownMenuContent",
+        "props": [
+          {
+            "name": "align",
+            "required": false,
+            "type": "'center' | 'end' | 'start'"
+          },
+          {
+            "name": "alignOffset",
+            "required": false,
+            "type": "number"
+          },
+          {
+            "name": "onFinalFocus",
+            "required": false,
+            "type": "(event: Event) => void"
+          },
+          {
+            "name": "side",
+            "required": false,
+            "type": "'bottom' | 'left' | 'right' | 'top'"
+          },
+          {
+            "name": "sideOffset",
+            "required": false,
+            "type": "number"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "extends": [
+          "Omit<React.ComponentProps<'div'>, 'onAbort'>"
+        ]
+      },
+      {
+        "name": "DropdownMenuItem",
+        "props": [
+          {
+            "name": "finalFocus",
+            "required": false,
+            "type": "FinalFocus"
+          },
+          {
+            "name": "onSelect",
+            "required": false,
+            "type": "SelectEventHandler"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "extends": [
+          "Omit< React.ComponentProps<typeof ShadcnDropdownMenuItem>, 'onClick' | 'onSelect' >",
+          "Pick<BaseMenuPrimitive.Item.Props, 'closeOnClick' | 'onClick'>"
+        ]
+      },
+      {
+        "name": "DropdownMenuRadioItem",
+        "props": [
+          {
+            "name": "finalFocus",
+            "required": false,
+            "type": "FinalFocus"
+          },
+          {
+            "name": "onSelect",
+            "required": false,
+            "type": "SelectEventHandler"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "extends": [
+          "Omit< React.ComponentProps<typeof ShadcnDropdownMenuRadioItem>, 'closeOnClick' | 'onClick' | 'onSelect' >",
+          "Pick<BaseMenuPrimitive.RadioItem.Props, 'closeOnClick' | 'onClick'>"
+        ]
+      },
+      {
+        "name": "MenuPopupHold",
+        "props": [
+          {
+            "name": "root",
+            "required": true,
+            "type": "MenuRoot"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/menu-close-focus.tsx"
+      }
+    ],
+    "editor-static": [
+      {
+        "name": "EditorStatic",
+        "props": [
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "focused",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "variant",
+            "required": false,
+            "type": "'ai' | 'aiChat' | 'default' | 'demo' | 'fullWidth' | 'none' | 'select'",
+            "default": "'none'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/editor-static.tsx",
+        "extends": [
+          "EditorStaticProps"
+        ]
+      }
+    ],
+    "emoji-picker": [
+      {
+        "name": "EmojiPicker",
+        "props": [
+          {
+            "name": "onEmojiSelect",
+            "required": true,
+            "type": "(emoji: string) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/emoji-picker.tsx",
+        "description": "Opens an emoji picker from its child trigger and hands the picked emoji to `onEmojiSelect`, then closes. After a pick, focus returns to the editor's caret, or to the trigger when the editor has no caret."
+      }
+    ],
+    "floating-popover": [
+      {
+        "name": "FloatingPopoverAnchor",
+        "props": [
+          {
+            "name": "element",
+            "required": true,
+            "type": "FloatingAnchor"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/floating-popover.tsx"
+      },
+      {
+        "name": "FloatingPopoverContent",
+        "props": [
+          {
+            "name": "align",
+            "required": false,
+            "type": "'center' | 'end' | 'start'",
+            "default": "'center'"
+          },
+          {
+            "name": "alignOffset",
+            "required": false,
+            "type": "number"
+          },
+          {
+            "name": "anchorHidden",
+            "required": false,
+            "type": "boolean",
+            "default": "false",
+            "description": "Hides the open popover and lets clicks through, without closing it."
+          },
+          {
+            "name": "onEscapeKeyDown",
+            "required": false,
+            "type": "(event: KeyboardEvent) => void"
+          },
+          {
+            "name": "onFinalFocus",
+            "required": false,
+            "type": "(event: Event) => void"
+          },
+          {
+            "name": "onInitialFocus",
+            "required": false,
+            "type": "(event: Event) => void"
+          },
+          {
+            "name": "onPlaced",
+            "required": false,
+            "type": "() => void",
+            "description": "Called after the content has been positioned against its anchor."
+          },
+          {
+            "name": "side",
+            "required": false,
+            "type": "'bottom' | 'left' | 'right' | 'top'",
+            "default": "'bottom'"
+          },
+          {
+            "name": "sideOffset",
+            "required": false,
+            "type": "number",
+            "default": "4"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/floating-popover.tsx",
+        "extends": [
+          "Omit<React.ComponentProps<'div'>, 'onAbort'>"
+        ]
+      }
+    ],
+    "font-color-toolbar-button": [
+      {
+        "name": "ColorDropdownMenuItems",
+        "props": [
+          {
+            "name": "colors",
+            "required": true,
+            "type": "readonly ColorOption[]"
+          },
+          {
+            "name": "updateColor",
+            "required": true,
+            "type": "(color: string) => void"
+          },
+          {
+            "name": "color",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "label",
+            "required": false,
+            "type": "string",
+            "default": "'Colors'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx",
+        "extends": [
+          "React.ComponentProps<'div'>"
+        ]
+      },
+      {
+        "name": "FontColorToolbarButton",
+        "props": [
+          {
+            "name": "colors",
+            "required": true,
+            "type": "readonly ColorOption[]"
+          },
+          {
+            "name": "plugin",
+            "required": true,
+            "type": "ColorPlugin"
+          },
+          {
+            "name": "onRecentColorsChange",
+            "required": false,
+            "type": "(colors: string[]) => void"
+          },
+          {
+            "name": "recentColors",
+            "required": false,
+            "type": "readonly string[]"
+          },
+          {
+            "name": "tooltip",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      }
+    ],
+    "import-toolbar-button": [
+      {
+        "name": "ImportToolbarButton",
+        "props": [
+          {
+            "name": "onImport",
+            "required": true,
+            "type": "(editor: Editor) => void"
+          },
+          {
+            "name": "plugins",
+            "required": true,
+            "type": "readonly BasePluginInput[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      }
+    ],
+    "inert-remote-media": [
+      {
+        "name": "PendingRemoteMediaCard",
+        "props": [
+          {
+            "name": "url",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "label",
+            "required": false,
+            "type": "string",
+            "default": "'Remote media not loaded'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/inert-remote-media.tsx",
+        "description": "The inert stand-in for remote media that must not load."
+      }
+    ],
+    "math": [
+      {
+        "name": "EquationElement",
+        "props": [
+          {
+            "name": "lineBreakBadge",
+            "required": false,
+            "type": "React.ReactNode"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/math.tsx",
+        "extends": [
+          "EditorElementProps<typeof EquationPlugin>"
+        ]
+      }
+    ],
+    "media-toolbar": [
+      {
+        "name": "MediaToolbar",
+        "props": [
+          {
+            "name": "plugin",
+            "required": true,
+            "type": "MediaPlugin"
+          },
+          {
+            "name": "selected",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "onPreview",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "placement",
+            "required": false,
+            "type": "'bottom' | 'top'",
+            "default": "'bottom'",
+            "description": "`top` keeps the toolbar off the block below a short media node."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/media-toolbar.tsx"
+      }
+    ],
+    "media-toolbar-button": [
+      {
+        "name": "MediaToolbarButton",
+        "props": [
+          {
+            "name": "plugin",
+            "required": true,
+            "type": "MediaPlugin"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/media-toolbar-button.tsx"
+      }
+    ],
+    "media-url-dialog": [
+      {
+        "name": "MediaUrlAlertDialog",
+        "props": [
+          {
+            "name": "onOpenChange",
+            "required": true,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "onSubmit",
+            "required": true,
+            "type": "(url: string) => boolean"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "title",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/media-url-dialog.tsx",
+        "description": "The URL dialog. `onSubmit` returns whether it inserted; the dialog stays open when it did not. Closing gives focus back to the editor."
+      }
+    ],
+    "mention": [
+      {
+        "name": "MentionElement",
+        "props": [
+          {
+            "name": "prefix",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/mention.tsx",
+        "extends": [
+          "EditorElementProps<typeof MentionPlugin>"
+        ]
+      }
+    ],
+    "mention-static": [
+      {
+        "name": "MentionElementStatic",
+        "props": [
+          {
+            "name": "prefix",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/mention-static.tsx",
+        "extends": [
+          "EditorElementProps<typeof BaseMentionPlugin>"
+        ]
+      }
+    ],
+    "prompt-editor": [
+      {
+        "name": "PromptEditor",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "items",
+            "required": false,
+            "type": "readonly PromptEditorItem[]",
+            "description": "What the @ menu offers. Without items, a typed @ stays text."
+          },
+          {
+            "name": "name",
+            "required": false,
+            "type": "string",
+            "description": "The key the message takes in the form's `FormData`."
+          },
+          {
+            "name": "onChange",
+            "required": false,
+            "type": "(message: string) => void",
+            "description": "Called with the message after each change, and before Enter sends."
+          },
+          {
+            "name": "onFiles",
+            "required": false,
+            "type": "(files: File[]) => void",
+            "description": "Called with the files of a paste or a drop, which never enter the text."
+          },
+          {
+            "name": "placeholder",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "value",
+            "required": false,
+            "type": "string",
+            "description": "The message. A value other than the last one reported replaces the text."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "description": "A message field for a chat form: a text area that also holds chips. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
+      }
+    ],
+    "remote-cursor-overlay": [
+      {
+        "name": "RemoteCursorOverlay",
+        "props": [
+          {
+            "name": "editor",
+            "required": false,
+            "type": "CursorEditor"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx",
+        "extends": [
+          "EditableSiblingProps"
+        ]
+      }
+    ],
+    "resize-handle": [
+      {
+        "name": "Resizable",
+        "props": [
+          {
+            "name": "align",
+            "required": false,
+            "type": "'center' | 'end' | 'left' | 'right' | 'start'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/resize-handle.tsx",
+        "extends": [
+          "React.ComponentProps<typeof ResizablePrimitive>"
+        ]
+      },
+      {
+        "name": "ResizeHandle",
+        "props": [
+          {
+            "name": "direction",
+            "required": false,
+            "type": "'bottom' | 'left' | 'right' | 'top'"
+          },
+          {
+            "name": "disabled",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/resize-handle.tsx",
+        "extends": [
+          "React.ComponentProps<typeof ResizeHandlePrimitive>"
+        ]
+      }
+    ],
+    "select-editor": [
+      {
+        "name": "SelectEditor",
+        "props": [
+          {
+            "name": "creatable",
+            "required": false,
+            "type": "boolean",
+            "description": "Allow creating new labels from typed search in the menu. Defaults to false."
+          },
+          {
+            "name": "items",
+            "required": false,
+            "type": "readonly SelectItem[]",
+            "description": "The labels the menu offers."
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "type": "number",
+            "description": "Maximum catalog options rendered in the menu. Defaults to 100."
+          },
+          {
+            "name": "onValueChange",
+            "required": false,
+            "type": "(items: SelectItem[]) => void",
+            "description": "Called with the chips after each change made in the field. A controlled parent must update `value` synchronously: the field writes `value` back whenever it differs from the chips, so a value set in a transition first reverts the change."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/select-editor.tsx",
+        "description": "A one-line editor whose value is a list of chips, with a menu that filters `items` by the typed search.",
+        "extends": [
+          "Omit< React.ComponentProps<typeof Editor>, | 'aria-activedescendant' | 'aria-autocomplete' | 'aria-controls' | 'aria-expanded' | 'aria-haspopup' | 'aria-multiline' | 'defaultValue' | 'role' | 'value' | 'variant' >"
+        ]
+      }
+    ],
+    "toc": [
+      {
+        "name": "TocElement",
+        "props": [
+          {
+            "name": "isScroll",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          },
+          {
+            "name": "topOffset",
+            "required": false,
+            "type": "number",
+            "default": "80"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/toc.tsx",
+        "extends": [
+          "EditorElementProps<typeof TocPlugin>"
+        ]
+      }
+    ],
+    "toolbar": [
+      {
+        "name": "Toolbar",
+        "props": [
+          {
+            "name": "onOverlayOpenChange",
+            "required": false,
+            "type": "(open: boolean) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "extends": [
+          "ToolbarPrimitive.Root.Props"
+        ]
+      },
+      {
+        "name": "ToolbarButton",
+        "props": [
+          {
+            "name": "isDropdown",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "pressed",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "tooltip",
+            "required": false,
+            "type": "React.ReactNode"
+          },
+          {
+            "name": "tooltipContentProps",
+            "required": false,
+            "type": "Omit< React.ComponentProps<typeof TooltipContent>, 'children' >"
+          },
+          {
+            "name": "tooltipProps",
+            "required": false,
+            "type": "Omit<React.ComponentProps<typeof Tooltip>, 'children'>"
+          },
+          {
+            "name": "tooltipTriggerProps",
+            "required": false,
+            "type": "Omit< React.ComponentProps<typeof TooltipTrigger>, 'render' | 'children' >"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "extends": [
+          "Omit<ToolbarPrimitive.Button.Props, 'render'>",
+          "VariantProps<typeof toggleVariants>"
+        ]
+      },
+      {
+        "name": "ToolbarMenuGroup",
+        "props": [
+          {
+            "name": "label",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "extends": [
+          "React.ComponentProps<'div'>"
+        ]
+      },
+      {
+        "name": "ToolbarSplitButton",
+        "props": [
+          {
+            "name": "pressed",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "extends": [
+          "React.ComponentPropsWithoutRef<'div'>"
+        ]
+      }
+    ],
+    "toolbar-overlay": [
+      {
+        "name": "ToolbarOverlayProvider",
+        "props": [
+          {
+            "name": "element",
+            "required": true,
+            "type": "HTMLElement | null"
+          },
+          {
+            "name": "onOpenChange",
+            "required": false,
+            "type": "(open: boolean) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/toolbar-overlay.tsx"
+      }
+    ],
+    "user-directory": [
+      {
+        "name": "UserDirectoryProvider",
+        "props": [
+          {
+            "name": "initialUsers",
+            "required": false,
+            "type": "Readonly<Record<string, UserProfile>>"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/user-directory.tsx"
+      }
+    ]
+  },
+  "schemaVersion": 1
+}

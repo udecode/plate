@@ -11,15 +11,33 @@ export type ComponentTagKind =
 
 export type ComponentTagMatch = {
   attributes: string;
+  caption?: string;
   kind: ComponentTagKind;
   name?: string;
   src?: string;
 };
 
+export type ReferenceTagKind = 'ApiReference' | 'ComponentProps' | 'SpecList';
+
+export type ReferenceTagMatch = {
+  attributes: string;
+  entrypoint?: string;
+  kind: ReferenceTagKind;
+  name?: string;
+  prefix?: string;
+  runtimeOnly?: boolean;
+  spec?: string;
+  symbolKind?: string;
+  symbols?: string[];
+};
+
 const FENCE_MARKER_REGEX = /^\s*(`{3,}|~{3,})/;
 const COMPONENT_TAG_REGEX =
   /<Component(PreviewPro|Preview|Source|Installation)\b([\s\S]*?)\/>/g;
+const REFERENCE_TAG_REGEX =
+  /<(ApiReference|ComponentProps|SpecList)\b([\s\S]*?)\/>/g;
 const QUICKSTART_PROMPT_TAG_REGEX = /<QuickstartPrompt\b[^>]*\/>/g;
+const STRING_LITERAL_REGEX = /"([^"]+)"|'([^']+)'/g;
 
 const DEFAULT_QUICKSTART_MARKDOWN = [
   '```text',
@@ -42,6 +60,34 @@ function readTagAttribute(attributes: string, name: string) {
   );
 
   return match?.[1] ?? match?.[2];
+}
+
+function readTagBooleanAttribute(attributes: string, name: string) {
+  if (new RegExp(`\\b${name}=\\{\\s*false\\s*\\}`).test(attributes)) {
+    return false;
+  }
+
+  return new RegExp(`\\b${name}(?:=\\{\\s*true\\s*\\}|(?=[\\s/]|$))`).test(
+    attributes
+  );
+}
+
+function readTagStringArrayAttribute(attributes: string, name: string) {
+  const match = new RegExp(`\\b${name}=\\{\\s*\\[([\\s\\S]*?)\\]\\s*\\}`).exec(
+    attributes
+  );
+
+  if (!match) return undefined;
+
+  const items: string[] = [];
+
+  for (const literal of match[1].matchAll(STRING_LITERAL_REGEX)) {
+    const value = literal[1] ?? literal[2];
+
+    if (value) items.push(value);
+  }
+
+  return items.length > 0 ? items : undefined;
 }
 
 export function proseChunks(text: string): MarkdownChunk[] {
@@ -83,12 +129,40 @@ export function replaceComponentTags(
               (_match, kind: ComponentTagKind, attributes: string) =>
                 render({
                   attributes,
+                  caption: readTagAttribute(attributes, 'caption'),
                   kind,
                   name: readTagAttribute(attributes, 'name'),
                   src: readTagAttribute(attributes, 'src'),
                 })
             )
             .replace(QUICKSTART_PROMPT_TAG_REGEX, DEFAULT_QUICKSTART_MARKDOWN)
+        : text
+    )
+    .join('\n');
+}
+
+export function replaceReferenceTags(
+  markdown: string,
+  render: (tag: ReferenceTagMatch) => string
+) {
+  return proseChunks(markdown)
+    .map(({ prose, text }) =>
+      prose
+        ? text.replace(
+            REFERENCE_TAG_REGEX,
+            (_match, kind: ReferenceTagKind, attributes: string) =>
+              render({
+                attributes,
+                entrypoint: readTagAttribute(attributes, 'entrypoint'),
+                kind,
+                name: readTagAttribute(attributes, 'name'),
+                prefix: readTagAttribute(attributes, 'prefix'),
+                runtimeOnly: readTagBooleanAttribute(attributes, 'runtimeOnly'),
+                spec: readTagAttribute(attributes, 'spec'),
+                symbolKind: readTagAttribute(attributes, 'kind'),
+                symbols: readTagStringArrayAttribute(attributes, 'symbols'),
+              })
+          )
         : text
     )
     .join('\n');

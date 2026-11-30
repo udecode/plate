@@ -3,6 +3,11 @@ import { structure } from 'fumadocs-core/mdx-plugins';
 import { createFromSource } from 'fumadocs-core/search/server';
 
 import { getDocsSidebar } from '@/lib/docs-page-tree';
+import {
+  cleanStructuredData,
+  getMarkdownHeadings,
+  sanitizeMdxForSearch,
+} from '@/lib/docs-search';
 import { type DocsSidebar, selectDocsSidebar } from '@/lib/docs-sidebar';
 import { source } from '@/lib/source';
 import { hrefWithLocale } from '@/lib/withLocale';
@@ -18,8 +23,6 @@ type SearchResult = {
 } & Record<string, unknown>;
 
 const MARKDOWN_CODE_TICK_REGEX = /`/g;
-const MARKDOWN_HEADING_REGEX = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
-const MARKDOWN_LINE_BREAK_REGEX = /\r?\n/;
 const API_DOCS_PATH_REGEX = /^\/(?:cn\/)?docs\/api(?:\/|$)/;
 const API_SECTION_TITLE_REGEX =
   /^api(?:\b|[\s:/-]|接口|参考|方法|组件|路由|和|与)/i;
@@ -39,7 +42,7 @@ const API_SECTION_TITLES = new Set([
 const getSearchMarkdown = async (page: SearchPage) => {
   const raw = await page.data.getText('raw');
 
-  return frontmatter(raw).content;
+  return sanitizeMdxForSearch(frontmatter(raw).content);
 };
 
 const getSearchFrontmatter = async (page: SearchPage) => {
@@ -66,13 +69,15 @@ const buildSearchIndex = async (page: SearchPage) => {
   const rootTitle = selectDocsSidebar(getSearchDocsSidebar(), page.url).nested
     ?.title;
 
+  const title =
+    page.data.title ?? frontmatterData.title ?? page.slugs.at(-1) ?? page.url;
+
   return {
     breadcrumbs: rootTitle ? [rootTitle] : undefined,
     description: page.data.description ?? frontmatterData.description,
     id: page.url,
-    structuredData: structure(markdown),
-    title:
-      page.data.title ?? frontmatterData.title ?? page.slugs.at(-1) ?? page.url,
+    structuredData: cleanStructuredData(structure(markdown), title),
+    title,
     url: page.url,
   };
 };
@@ -81,23 +86,6 @@ const getPageKey = (page: SearchPage) => page.slugs.join('/');
 
 const getPlainHeadingText = (value: string) =>
   value.replace(MARKDOWN_CODE_TICK_REGEX, '').trim();
-
-const getMarkdownHeadings = (markdown: string) => {
-  const headings: Array<{ depth: number; text: string }> = [];
-
-  for (const line of markdown.split(MARKDOWN_LINE_BREAK_REGEX)) {
-    const match = MARKDOWN_HEADING_REGEX.exec(line);
-
-    if (match) {
-      headings.push({
-        depth: match[1].length,
-        text: match[2],
-      });
-    }
-  }
-
-  return headings;
-};
 
 const isDocsApiSectionHeading = (heading: string) => {
   const title = getPlainHeadingText(heading);

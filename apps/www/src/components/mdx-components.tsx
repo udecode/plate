@@ -3,11 +3,13 @@ import Image from 'next/image';
 import type { HTMLAttributes, ReactNode } from 'react';
 import * as React from 'react';
 
+import { ApiReference, ComponentProps } from '@/components/api-reference';
 import { Card, Cards } from '@/components/cards';
 import { CodeTabs } from '@/components/code-tabs';
 import { ComponentInstallation } from '@/components/component-installation';
 import { File, Files, Folder } from '@/components/docs-files';
 import { TypeTable } from '@/components/docs-type-table';
+import { SpecList } from '@/components/spec-list';
 import {
   type CalloutType,
   type CalloutVariant,
@@ -99,6 +101,7 @@ export const mdxComponents = {
   APISubList,
   APISubListItem,
   APITransforms,
+  ApiReference,
   AspectRatio,
   BadgeList,
   BadgePopover,
@@ -114,6 +117,7 @@ export const mdxComponents = {
   ComponentInstallation,
   ComponentPreview,
   ComponentPreviewPro,
+  ComponentProps,
   ComponentSource,
   DevelopmentOnly,
   File,
@@ -136,6 +140,7 @@ export const mdxComponents = {
   pre: Typography.Pre,
   QuickstartPrompt,
   ReleaseIndex,
+  SpecList,
   Step: Typography.Step,
   Steps: Typography.Steps,
   table: Typography.Table,

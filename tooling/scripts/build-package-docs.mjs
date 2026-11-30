@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 import { listDocPages, readRegistryItems } from './docs-sources.mjs';
 
-const { replaceComponentTags } =
+const { replaceComponentTags, replaceReferenceTags } =
   await import('../../apps/www/src/lib/docs-markdown.ts');
 
 export const DOCS_DIR = 'dist/docs';
@@ -118,26 +118,158 @@ const inSeparateDocsSite = (file) => {
   return false;
 };
 
-function registryTagAsText(registryFiles, file, { kind, name, src }) {
+let cachedReferenceManifests = null;
+
+function getReferenceManifests() {
+  if (cachedReferenceManifests) return cachedReferenceManifests;
+
+  const readJson = (relPath) => {
+    const fullPath = path.join(ROOT, relPath);
+
+    return existsSync(fullPath)
+      ? JSON.parse(readFileSync(fullPath, 'utf-8'))
+      : null;
+  };
+
+  cachedReferenceManifests = {
+    api: readJson('apps/www/src/generated/api-reference-manifest.json'),
+    props: readJson('apps/www/src/generated/component-props-manifest.json'),
+    spec: readJson('apps/www/src/generated/spec-evidence-manifest.json'),
+  };
+
+  return cachedReferenceManifests;
+}
+
+function escapeCell(value) {
+  return String(value ?? '')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ')
+    .trim();
+}
+
+function referenceTagAsMarkdown(tag) {
+  const { api, props, spec } = getReferenceManifests();
+
+  if (tag.kind === 'SpecList' && tag.spec && spec?.specs?.[tag.spec]) {
+    const domain = spec.specs[tag.spec];
+    const sections = [
+      `_Verified by ${domain.count} automated test${domain.count === 1 ? '' : 's'}._`,
+    ];
+
+    for (const group of domain.groups) {
+      sections.push(
+        `### ${group.title}\n\n${group.items.map((item) => `- [x] ${item.text} (\`${item.id}\`)`).join('\n')}`
+      );
+    }
+
+    return sections.join('\n\n');
+  }
+
+  if (
+    tag.kind === 'ComponentProps' &&
+    tag.name &&
+    props?.components?.[tag.name]
+  ) {
+    const exportsList = props.components[tag.name];
+    const blocks = ['## Props'];
+
+    for (const exp of exportsList) {
+      const lines = [`### ${exp.name}`];
+      if (exp.description) lines.push('', exp.description);
+      if (exp.extends?.length) {
+        lines.push(
+          '',
+          `Extends: ${exp.extends.map((x) => `\`${x}\``).join(', ')}`
+        );
+      }
+      lines.push(
+        '',
+        '| Prop | Type | Default | Description |',
+        '| --- | --- | --- | --- |'
+      );
+      for (const prop of exp.props) {
+        const badges = [
+          prop.required ? '_(required)_' : '',
+          prop.deprecated ? '_(deprecated)_' : '',
+          prop.experimental ? '_(experimental)_' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const nameCell = badges
+          ? `\`${prop.name}\` ${badges}`
+          : `\`${prop.name}\``;
+        lines.push(
+          `| ${nameCell} | \`${escapeCell(prop.type)}\` | ${prop.default ? `\`${escapeCell(prop.default)}\`` : '—'} | ${escapeCell(prop.description || '—')} |`
+        );
+      }
+      blocks.push(lines.join('\n'));
+    }
+
+    return blocks.join('\n\n');
+  }
+
+  if (tag.kind === 'ApiReference' && api?.packages?.platejs?.symbols) {
+    const symbolSet = tag.symbols?.length ? new Set(tag.symbols) : null;
+    const entries = Object.values(api.packages.platejs.symbols)
+      .filter((entry) => {
+        if (tag.entrypoint && entry.entrypoint !== tag.entrypoint) return false;
+        if (tag.symbolKind && entry.kind !== tag.symbolKind) return false;
+        if (tag.runtimeOnly && !entry.runtime) return false;
+        if (tag.prefix && !entry.name.startsWith(tag.prefix)) return false;
+        if (symbolSet && !symbolSet.has(entry.name)) return false;
+        return true;
+      })
+      .sort((a, b) =>
+        a.runtime !== b.runtime
+          ? a.runtime
+            ? -1
+            : 1
+          : a.name.localeCompare(b.name)
+      );
+
+    if (entries.length === 0) return '';
+
+    const rows = [
+      '| Symbol | Kind | Signature | Description |',
+      '| --- | --- | --- | --- |',
+      ...entries.map(
+        (entry) =>
+          `| \`${entry.name}\` | \`${entry.kind}\` | \`${escapeCell(entry.signature.split('\n')[0])}\` | ${escapeCell(entry.documentation || '—')} |`
+      ),
+    ];
+
+    return `${tag.entrypoint ? `Exports from \`${tag.entrypoint}\`:\n\n` : ''}${rows.join('\n')}`;
+  }
+
+  return '';
+}
+
+function registryTagAsText(registryFiles, file, { caption, kind, name, src }) {
+  const withCaption = (line) =>
+    caption ? (line ? `${line}\n\n_${caption}_` : `_${caption}_`) : line;
   const sourceNote = (label, files) =>
     `_${label} in the Plate repository: ${files
       .map((source) => `\`apps/www/src/registry/${source}\``)
       .join(', ')}._`;
 
   if (kind === 'PreviewPro') {
-    return `_Plate Pro example \`${name}\`, which is not in the free registry._`;
+    return withCaption(
+      `_Plate Pro example \`${name}\`, which is not in the free registry._`
+    );
   }
   if (!name) {
     if (!src) throw new Error(`${file}: <Component${kind}> has no name or src`);
-    return sourceNote('Source', [src]);
+    return withCaption(sourceNote('Source', [src]));
   }
   if (existsSync(path.join(ROOT, 'apps/www/public/r', `${name}.json`))) {
-    return `_Registry item \`${name}\`: \`npx shadcn@latest add @plate/${name}\`._`;
+    return withCaption(
+      `_Registry item \`${name}\`: \`npx shadcn@latest add @plate/${name}\`._`
+    );
   }
 
   const files = registryFiles.get(name);
   if (!files) throw new Error(`${file}: unknown registry item ${name}`);
-  return sourceNote(`Example \`${name}\``, files);
+  return withCaption(sourceNote(`Example \`${name}\``, files));
 }
 
 function toMarkdown(registryFiles, file) {
@@ -152,8 +284,11 @@ function toMarkdown(registryFiles, file) {
   const title = field('title');
   if (!title) throw new Error(`${file} has no title`);
   const description = field('description');
-  const content = replaceComponentTags(body, (tag) =>
-    registryTagAsText(registryFiles, file, tag)
+  const content = replaceReferenceTags(
+    replaceComponentTags(body, (tag) =>
+      registryTagAsText(registryFiles, file, tag)
+    ),
+    referenceTagAsMarkdown
   ).trim();
 
   return {

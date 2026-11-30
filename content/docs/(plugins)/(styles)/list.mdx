@@ -8,7 +8,10 @@ docs:
 
 List turns supported blocks into flat list items. Kind, marker style, list identity, numbering starts, task state, and indentation are separate fields.
 
-<ComponentPreview name="list-focused-demo" />
+<ComponentPreview
+  name="list-focused-demo"
+  caption="Try pressing Tab to indent, Shift+Tab to outdent, Mod+Enter on a task item, or Enter on an empty item to exit the list."
+/>
 
 <PackageInfo>
 
@@ -243,3 +246,7 @@ The parse reports either change, so `lossPolicy: 'reject'` refuses it.
 | `update.upsert(input, options?)` | Insert or replace an empty block with a list item unless the target already matches `input.type`. |
 | `read.isActive(options)` | Check whether the current selection contains a list item matching `type` and optional `style`. |
 | `read.ordinal(at)` | Derive a numbered item's display ordinal, or `undefined` when `at` is not a numbered item in the editor's root. |
+
+## Verified behavior
+
+<SpecList spec="list" />

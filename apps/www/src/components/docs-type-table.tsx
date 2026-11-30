@@ -16,10 +16,11 @@ type ParameterNode = {
   name: string;
 };
 
-type TypeNode = {
+export type TypeNode = {
   default?: ReactNode;
   deprecated?: boolean;
   description?: ReactNode;
+  experimental?: boolean;
   parameters?: ParameterNode[];
   required?: boolean;
   returns?: ReactNode;
@@ -120,6 +121,14 @@ export function TypeTable({
                       className="rounded-sm px-1 py-0 text-[0.65rem]"
                     >
                       deprecated
+                    </Badge>
+                  ) : null}
+                  {item.experimental ? (
+                    <Badge
+                      variant="outline"
+                      className="rounded-sm px-1 py-0 text-[0.65rem]"
+                    >
+                      experimental
                     </Badge>
                   ) : null}
                 </div>

@@ -1,0 +1,859 @@
+{
+  "schemaVersion": 1,
+  "specs": {
+    "autoformat": {
+      "count": 5,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-PROFILE-AUTOFMT-TEXT-004",
+              "text": "Gives back the typed shorthand of a text substitution"
+            },
+            {
+              "id": "EDIT-AUTOFMT-BLOCK-NBSP-001",
+              "text": "Restores the NBSP trigger after a block shorthand"
+            }
+          ],
+          "title": "Backspace right after an input rule fires"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-AUTOFMT-BLOCK-NBSP-001",
+              "text": "Fires block-start heading rules on NBSP as well as ASCII space"
+            }
+          ],
+          "title": "Input rule admission"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-PROFILE-AUTOFMT-MARK-002",
+              "text": "Keeps %s literal"
+            },
+            {
+              "id": "EDIT-PROFILE-AUTOFMT-MARK-002",
+              "text": "Marks %s around a script token"
+            }
+          ],
+          "title": "Subscript and superscript shorthands"
+        }
+      ]
+    },
+    "blockquote": {
+      "count": 1,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-BQ-LIST-STAB-001",
+              "text": "Takes a root item out of the list and the quote on Shift+Tab"
+            }
+          ],
+          "title": "ListPlugin keys"
+        }
+      ]
+    },
+    "caption": {
+      "count": 6,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-CAPTION-NAV-003",
+              "text": "ArrowLeft at the end of an RTL paragraph in an LTR editor stops on the image after it"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-003",
+              "text": "ArrowLeft from the block after an image selects it when app CSS hides its caption"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-005",
+              "text": "ArrowUp from below enters an empty caption the app keeps visible"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-006",
+              "text": "ArrowUp from below selects an image whose caption app CSS hides with"
+            },
+            {
+              "id": "EDIT-CAPTION-NAV-006",
+              "text": "ArrowUp from selected audio selects the file above while its empty caption is hidden"
+            },
+            {
+              "id": "EDIT-CAPTION-DELETE-001",
+              "text": "Delete clears a fully selected caption without deleting its image"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "clipboard": {
+      "count": 19,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-CLIPBOARD-EMPTY-LINE-001",
+              "text": "A YouTube link copied with embeds above the empty line"
+            }
+          ],
+          "title": "Media embed paste"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CLIPBOARD-EMPTY-LINE-001",
+              "text": "Embeds a link whose clipboard HTML wraps it in a paragraph, because the HTML paste keeps the empty line"
+            }
+          ],
+          "title": "MediaEmbedRules.autoEmbed"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Comparison: $id"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Keeps tasks in an empty $name and undoes the entire paste"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Lands the items left after the length limit cuts the first one at the caret depth"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Pastes a copied rooted head only with the roots actually selected"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Pastes nothing from a quote-wrapped list once the length limit is spent"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Starts a fresh list when the whole object paste cannot fit beside the preceding item"
+            }
+          ],
+          "title": "Paste"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Lands a moved image item at the drop item depth"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Lands a text drop from another editor at the caret depth in a list of its own"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Lands moved items at the drop item depth in its list, removing the emptied source item"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Lands whole items dropped from another editor into an empty paragraph as a paste does, with no loss"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "Lands whole items moved out of a blockquote into an empty paragraph under a list item, and undoes in one step"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "List clipboard: image head replaces a nested empty"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "List drop: a copied text drop lands like a paste at the same caret"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-LIST-LANDING-001",
+              "text": "List drop: a moved text drop lands its items at the depth a paste gives them"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-PLAIN-WITHOUT-FORMATTING-001",
+              "text": "Paste without formatting puts a copied web list in as plain lines"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-HTML-MARK-001",
+              "text": "Pastes %s with only the reset text plain"
+            },
+            {
+              "id": "EDIT-CLIPBOARD-HTML-MARK-001",
+              "text": "Pastes a nested style reset inside %s with only the reset text plain"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "code-block": {
+      "count": 8,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-CB-RANGE-MARK-001",
+              "text": "Refuses formatting marks on partial, whole, collapsed, and mixed-order selections while keeping authored metadata"
+            }
+          ],
+          "title": "Code-block contentMarks exclusion"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CB-BS-START-001",
+              "text": "Keeps deleteBackward local at the start of a non-empty first code line"
+            },
+            {
+              "id": "EDIT-CB-BS-START-EMPTY-001",
+              "text": "Unwraps an empty code block to a plain paragraph"
+            }
+          ],
+          "title": "DeleteBackward"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CB-JOIN-BEFORE-001",
+              "text": "Joins only the first code line into the paragraph before the code block"
+            },
+            {
+              "id": "EDIT-CB-JOIN-BEFORE-001",
+              "text": "Keeps the code block whole when a range delete removes the whole paragraph before it"
+            }
+          ],
+          "title": "DeleteForward"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CB-STAB-001",
+              "text": "Leaves Shift+Tab in a code block list item to the code block"
+            }
+          ],
+          "title": "ListPlugin keys"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-CB-TRIPLE-SELECT-001",
+              "text": "Code-block docs: a triple-click replaces only that code line"
+            },
+            {
+              "id": "EDIT-CB-JOIN-BEFORE-001",
+              "text": "Joins only the first code line on forward Delete from the previous paragraph"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "core": {
+      "count": 6,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-GLOBAL-001",
+              "text": "Exits a code block inside a column without leaving the column"
+            },
+            {
+              "id": "EDIT-GLOBAL-001",
+              "text": "Lands a paragraph after a code block inside a details body, in one undo step"
+            },
+            {
+              "id": "EDIT-GLOBAL-001",
+              "text": "Lands a paragraph after a divider inside its column"
+            },
+            {
+              "id": "EDIT-GLOBAL-001",
+              "text": "Lands a paragraph after an image inside its column"
+            }
+          ],
+          "title": "Tx.break.exit"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-GLOBAL-003",
+              "text": "Exits only the callout inside a structural application root, in one undo step"
+            },
+            {
+              "id": "EDIT-GLOBAL-003",
+              "text": "Exits only the callout when Enter leaves its empty last line inside a quote"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "details": {
+      "count": 11,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-DETAILS-TITLE-LIST-001",
+              "text": "Converts a title when its list marker is typed"
+            }
+          ],
+          "title": "Details list conversion"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-DETAILS-INSERT-CLOSED-001",
+              "text": "Lands a duplicate of a closed Details title after the Details"
+            }
+          ],
+          "title": "Details title slot"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-DETAILS-INSERT-CLOSED-001",
+              "text": "Lands a duplicate of a closed title after the Details"
+            },
+            {
+              "id": "EDIT-DETAILS-INSERT-CLOSED-001",
+              "text": "Lands after a closed Details"
+            }
+          ],
+          "title": "Inserting from a Details title"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-DETAILS-TITLE-CODE-001",
+              "text": "Converts a nested Details title to code and preserves its body and parent"
+            },
+            {
+              "id": "EDIT-DETAILS-ENTER-001",
+              "text": "Creates a body on Enter after dragging the last body block out"
+            },
+            {
+              "id": "EDIT-DETAILS-ENTER-EXIT-001",
+              "text": "Exits each final empty body into a new paragraph after its Details, even before a following block"
+            },
+            {
+              "id": "EDIT-DETAILS-TITLE-LEVEL-001",
+              "text": "Formats a Summary in place through heading shortcuts and input rules"
+            },
+            {
+              "id": "EDIT-DETAILS-BS-AFTER-CLOSED-001",
+              "text": "Keeps the caret on the visible Summary after deleting the selected block following closed Details"
+            },
+            {
+              "id": "EDIT-DETAILS-BS-AFTER-CLOSED-001",
+              "text": "Keeps the first of the whole paragraphs deleted after closed Details, with the caret in it"
+            },
+            {
+              "id": "EDIT-DETAILS-BS-AFTER-CLOSED-001",
+              "text": "Returns Backspace after closed Details to its visible summary"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "footnote": {
+      "count": 4,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-FOOTNOTE-PREVIEW-001",
+              "text": "An editable reference opens its preview on click and on Enter, and Go to footnote lands the caret in the definition"
+            },
+            {
+              "id": "EDIT-FOOTNOTE-NAV-001",
+              "text": "Create definition from the hover preview on a fresh page puts the next typing in the new footnote"
+            },
+            {
+              "id": "EDIT-FOOTNOTE-NAV-001",
+              "text": "Read-only footnotes scroll, flash and focus jump controls without moving the selection"
+            },
+            {
+              "id": "EDIT-FOOTNOTE-INSERT-001",
+              "text": "Uses selected content as the initial definition body"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "heading": {
+      "count": 1,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-H-BS-LAST-001",
+              "text": "Keeps the heading when Backspace deletes its last character, and resets it on the next Backspace"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "list": {
+      "count": 52,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps the starts of two sublists under one item"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Preserves an ordered list that starts at zero"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Preserves ordered-list starts after setValue normalizes the value"
+            }
+          ],
+          "title": "DeserializeMdList - comprehensive coverage"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Writes a list from 1 and reports it when its last number passes nine digits"
+            }
+          ],
+          "title": "Editor.api.markdown.serialize list membership"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-MOVE-001",
+              "text": "Moves an item with its continuation blocks"
+            },
+            {
+              "id": "EDIT-LIST-TAB-002",
+              "text": "Nests an item with its continuation blocks on Tab"
+            },
+            {
+              "id": "EDIT-LIST-STAB-002",
+              "text": "Outdents an item with its continuation blocks on Shift+Tab"
+            }
+          ],
+          "title": "ListPlugin family keys"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-STAB-001",
+              "text": "Moves a nested item out one level on Shift+Tab"
+            },
+            {
+              "id": "EDIT-LIST-TAB-001",
+              "text": "Nests an item whose indent is omitted, and one undo restores it"
+            }
+          ],
+          "title": "ListPlugin keys without Indent keys"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps a list copied from another editor out of the destination lists"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps a raw insert of a second parse in its own list"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps the second list counting from 1 after Backspace at its first item"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps the second list separate when its first item moves below the next"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps two pasted Markdown lists separate"
+            }
+          ],
+          "title": "Separate Markdown lists"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "%s"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Admits a family copied between its own head and first child where it was dropped"
+            },
+            {
+              "id": "EDIT-TASK-ENTER-001",
+              "text": "Creates an unchecked task after Enter in a checked task"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Drops a joined copy's restart so the list keeps counting"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Drops the start of a moved first item that joins the middle of another list"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Gives a block copy dropped away from lists its own list, %s source ids"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Gives a block copy dropped before a list's first item that item's start"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Gives a copied family whose child restarts its own list, so a counter that runs across parents keeps counting"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Gives a copied family whose child sets its own start its own list, so a counter that runs across parents keeps counting"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Gives a copied list its own list when its item at the join depth is another kind than the item it is dropped %s"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Gives a copied list that restarts at its top level its own list, dropped %s a list"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Gives a moved item without a style or start the style and start of the list whose head it joins"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins a block copy after a family of 65 deeper items"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins a block copy dropped before a nested child to the child list"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins a block copy from another list to the list it lands inside"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins a block moved into another list to that list, keeping its key"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins a keyboard step past a paragraph to the next list, and gives back its list on the way back"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins an item without a list id moved into a content root to the list there, not to its list in the main root"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins only the first of two copied lists dropped inside a list"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins only the first of two moved lists to the drop item list"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Joins only the last of two copied lists dropped before a list's first item"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Keeps a joined copy's child list start and restart"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Keeps a keyboard step to the head of its own list in that list, under another list of its kind"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Keeps moved items in a list Word continues past a paragraph"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Keeps moved whole items in their list in an empty paragraph below a bulleted list"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Keeps the level rules of a list moved in part to another depth"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Keeps the list and start of a moved list that joins no list"
+            },
+            {
+              "id": "EDIT-LIST-ID-403",
+              "text": "Keeps the next items counting after %s takes an item out"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Keeps the numbers and restart of a keyboard step inside its own list"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Lands moved items at the drop item depth in its list, removing the emptied source item"
+            },
+            {
+              "id": "EDIT-LIST-BS-START-001",
+              "text": "Lifts a list item at the start of a second table cell on Backspace"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "List drop: a handle copy dropped away from its list numbers as a list of its own"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "List drop: a handle move into another list joins it"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "List drop: a moved text drop lands its items at the depth a paste gives them"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "List keys: a keyboard move into another list joins it"
+            },
+            {
+              "id": "EDIT-TASK-ENTER-001",
+              "text": "List keys: Enter at the end of a checked task starts the new task unchecked"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Numbers a block copy from another editor dropped %s"
+            },
+            {
+              "id": "EDIT-LIST-DROP-001",
+              "text": "Reads the list beside the gap past the blocks that move"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "math": {
+      "count": 4,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-PROFILE-MATH-TRIGGER-002",
+              "text": "Converts a completed $...$ sequence into an inline equation on the closing delimiter"
+            }
+          ],
+          "title": "Math input rules"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-MATH-BLOCK-BS-START-001",
+              "text": "DeleteBackward from the next block selects the equation instead of deleting through it"
+            },
+            {
+              "id": "EDIT-MATH-REDO-001",
+              "text": "Undo and redo after saving a new block equation keep its editor closed and take one step per press"
+            },
+            {
+              "id": "EDIT-MATH-INLINE-UNDO-001",
+              "text": "Undo and redo after saving a new inline equation keep its editor closed and take one step per press"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "mention": {
+      "count": 2,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-MENTION-INSERT-END-001",
+              "text": "Inserts a trailing space when the mention lands at block end"
+            },
+            {
+              "id": "EDIT-MENTION-INSERT-MID-001",
+              "text": "Skips the trailing space when the mention is inserted mid-block"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "selection": {
+      "count": 11,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-SEL-STAB-001",
+              "text": "Outdents every selected block of a quote that holds a root item"
+            }
+          ],
+          "title": "ListPlugin keys"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-SEL-BLOCK-ARROW-001",
+              "text": "Stops ArrowDown before a sibling that a content boundary leaves unmounted"
+            }
+          ],
+          "title": "NodeSelection"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-SEL-BLOCK-YIELD-001",
+              "text": "ArrowDown from the media demo paragraph stops on the image before its caption"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ARROW-001",
+              "text": "ArrowDown scrolls each newly selected block into view"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape clears a marquee block selection to the end of the second block"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape closes the block menu on selected blocks before collapsing them"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape closes the media toolbar and collapses a clicked image to the caret right after it"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
+              "text": "Escape closes the multi-cell table toolbar and collapses two selected cells to the end of the focus cell"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-ARROW-001",
+              "text": "Plain and shift arrows preserve Details block selection"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-SHIFT-001",
+              "text": "Shift+Arrow extends and contracts a block range through an image"
+            },
+            {
+              "id": "EDIT-SEL-BLOCK-YIELD-001",
+              "text": "Shift+ArrowDown still extends a table cell selection"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "table": {
+      "count": 16,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-TABLE-RANGE-EDGE-001",
+              "text": "Keeps every row and cell when a paste replaces an explicit range"
+            },
+            {
+              "id": "EDIT-TABLE-RANGE-EDGE-001",
+              "text": "Keeps every row and cell when an explicit range is deleted"
+            }
+          ],
+          "title": "Into a table whose last row is covered by row spans"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-TABLE-MERGE-RICH-001",
+              "text": "Skips default empty source cells while preserving non-default empty content"
+            }
+          ],
+          "title": "MergeTableCells"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-TABLE-RANGE-EDGE-001",
+              "text": "Keeps every row and cell when an explicit range runs from a paragraph into the first cell"
+            },
+            {
+              "id": "EDIT-TABLE-RANGE-EDGE-001",
+              "text": "Leaves two empty paragraphs when Enter replaces a select-all over a document-leading table"
+            },
+            {
+              "id": "EDIT-TABLE-RANGE-EDGE-001",
+              "text": "Pastes over an explicit range from a paragraph into the first cell without removing the cell"
+            },
+            {
+              "id": "EDIT-TABLE-RANGE-EDGE-001",
+              "text": "Removes a document-leading table when select-all deletes everything"
+            },
+            {
+              "id": "EDIT-TABLE-RANGE-EDGE-001",
+              "text": "Types over a transaction range from a cell into trailing text without joining the text into the cell"
+            }
+          ],
+          "title": "Ranges that cross a table edge"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-TABLE-BS-START-001",
+              "text": "Keeps Backspace at the start of a cell inside the current cell"
+            },
+            {
+              "id": "EDIT-TABLE-ENTER-001",
+              "text": "Keeps Enter inside the current cell by splitting the current paragraph"
+            },
+            {
+              "id": "EDIT-TABLE-ARROWDOWN-MULTIBLOCK-001",
+              "text": "Moves ArrowDown to the next cell after the last block in a multi-block cell"
+            },
+            {
+              "id": "EDIT-TABLE-ARROWUP-MULTIBLOCK-001",
+              "text": "Moves ArrowUp to the previous cell before the first block in a multi-block cell"
+            },
+            {
+              "id": "EDIT-TABLE-STAB-001",
+              "text": "Shift-tabs back to the end of the previous cell"
+            },
+            {
+              "id": "EDIT-TABLE-TAB-001",
+              "text": "Tabs forward to the next cell"
+            }
+          ],
+          "title": "TablePlugin navigation"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-TABLE-COL-INSERT-001",
+              "text": "Insert column after and before preserve structure and selection"
+            }
+          ],
+          "title": "Verified behavior"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-TABLE-ROW-INSERT-001",
+              "text": "Inserts a tr with empty cells"
+            }
+          ],
+          "title": "When inserting a table row"
+        }
+      ]
+    }
+  }
+}

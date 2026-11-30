@@ -8,6 +8,14 @@ import {
   type BlockViewerContext,
 } from '@/components/block-viewer';
 import {
+  ExampleConsole,
+  ExampleConsoleProvider,
+  ExampleErrorBoundary,
+  ExampleViewportGate,
+  useExampleConsole,
+  usePreviewEventConsole,
+} from '@/components/example-runtime';
+import {
   generatedPropSchemas,
   parseGeneratedItem,
   parseGeneratedProp,
@@ -27,11 +35,69 @@ const loadingPreview = (
   </div>
 );
 
-export function ComponentPreview({
+function PreviewSurface({
+  align,
+  consoleEnabled,
+  eager,
+  height,
+  name,
+  padding,
+  preview,
+  resetKey,
+}: {
+  align: 'center' | 'end' | 'start';
+  consoleEnabled: boolean;
+  eager: boolean;
+  height?: string;
+  name: string;
+  padding?: 'md';
+  preview: React.ReactNode;
+  resetKey: number;
+}) {
+  const mounted = useMounted();
+  const containerRef = React.useRef<HTMLDivElement>(null);
+
+  usePreviewEventConsole(containerRef, consoleEnabled && mounted);
+
+  return (
+    <div
+      ref={containerRef}
+      className={cn(
+        'preview relative flex size-full flex-col p-0',
+        !height && 'min-h-[350px]',
+        padding === 'md' && 'p-4',
+        {
+          'items-center': align === 'center',
+          'items-end': align === 'end',
+          'items-start': align === 'start',
+        }
+      )}
+    >
+      <ExampleViewportGate eager={eager} fallback={loadingPreview}>
+        <React.Suspense fallback={loadingPreview}>
+          {mounted ? (
+            <ExampleErrorBoundary name={name} resetKey={resetKey}>
+              <div key={resetKey} className="size-full grow">
+                {preview}
+              </div>
+            </ExampleErrorBoundary>
+          ) : (
+            loadingPreview
+          )}
+        </React.Suspense>
+      </ExampleViewportGate>
+    </div>
+  );
+}
+
+function ComponentPreviewInner({
   align = 'start',
+  caption,
   children,
   className,
+  console: consoleEnabled = false,
   description,
+  eager = false,
   extractClassname,
   extractedClassNames,
   height,
@@ -46,8 +112,11 @@ export function ComponentPreview({
   __item__?: string;
   __tree__?: string;
   align?: 'center' | 'end' | 'start';
+  caption?: React.ReactNode;
+  console?: boolean;
   dependencies?: string[];
   description?: string;
+  eager?: boolean;
   extractClassname?: boolean;
   extractedClassNames?: string;
   height?: string;
@@ -58,6 +127,7 @@ export function ComponentPreview({
   tree?: BlockViewerContext['tree'];
   type?: 'block' | 'component' | 'example';
 }) {
+  const exampleConsole = useExampleConsole();
   const registryEntry: unknown = Index[name];
   const Component = Index[name]?.component;
 
@@ -73,18 +143,19 @@ export function ComponentPreview({
     </p>
   );
 
-  const mounted = useMounted();
-
   let item =
     props.item ??
     parseGeneratedItem(props.__item__) ??
     parseRegistryItem(registryEntry);
 
   if (!item) {
-    return <div className="mt-4 mb-12">{Preview}</div>;
+    return (
+      <div className={cn('mt-4 mb-12', className)}>
+        <ExampleErrorBoundary name={name}>{Preview}</ExampleErrorBoundary>
+      </div>
+    );
   }
 
-  // Create new object instead of mutating
   if (name === 'potion-iframe-demo') {
     item = {
       ...item,
@@ -95,8 +166,8 @@ export function ComponentPreview({
     };
   }
 
-  return (
-    <div className="mt-4 mb-12">
+  const content = (
+    <>
       <BlockViewer
         block={BlockExamples.has(item.name)}
         dependencies={
@@ -115,33 +186,52 @@ export function ComponentPreview({
           )
         }
         item={item}
-        preview={
-          <React.Suspense fallback={loadingPreview}>
-            {mounted ? (
-              <div
-                className={cn(
-                  'preview relative flex size-full flex-col p-0',
-                  !height && 'min-h-[350px]',
-                  padding === 'md' && 'p-4',
-                  {
-                    'items-center': align === 'center',
-                    'items-end': align === 'end',
-                    'items-start': align === 'start',
-                  }
-                )}
-              >
-                <div className="size-full grow">{Preview}</div>
-              </div>
-            ) : (
-              loadingPreview
-            )}
-          </React.Suspense>
-        }
+        onReset={exampleConsole?.clear}
+        preview={({ iframeKey }) => (
+          <PreviewSurface
+            align={align}
+            consoleEnabled={consoleEnabled}
+            eager={eager}
+            height={height}
+            name={name}
+            padding={padding}
+            preview={Preview}
+            resetKey={iframeKey}
+          />
+        )}
         tree={
           props.tree ??
           parseGeneratedProp(props.__tree__ ?? '[]', generatedPropSchemas.tree)
         }
       />
-    </div>
+      {consoleEnabled && <ExampleConsole />}
+    </>
+  );
+
+  if (caption) {
+    return (
+      <figure className={cn('mt-4 mb-12', className)}>
+        {content}
+        <figcaption className="mt-2 px-1 text-xs text-muted-foreground">
+          {caption}
+        </figcaption>
+      </figure>
+    );
+  }
+
+  return <div className={cn('mt-4 mb-12', className)}>{content}</div>;
+}
+
+export function ComponentPreview(
+  props: React.ComponentProps<typeof ComponentPreviewInner>
+) {
+  if (!props.console) {
+    return <ComponentPreviewInner {...props} />;
+  }
+
+  return (
+    <ExampleConsoleProvider>
+      <ComponentPreviewInner {...props} />
+    </ExampleConsoleProvider>
   );
 }

@@ -23,7 +23,7 @@ export function saveDocsNavScroll() {
   }
 }
 
-export function restoreDocsNavScroll(key: string) {
+export function restoreDocsNavScroll(key: string): boolean {
   const readStoredState = (): DocsNavScrollState | null => {
     try {
       return JSON.parse(sessionStorage.getItem(key) ?? 'null');
@@ -44,7 +44,7 @@ export function restoreDocsNavScroll(key: string) {
     ? [...nav.querySelectorAll<HTMLElement>('[data-docs-nav-scroll]')]
     : [];
 
-  if (!nav || !scrollers[0]?.clientHeight) return;
+  if (!nav || !scrollers[0]?.clientHeight) return false;
 
   const stored = readStoredState();
 
@@ -56,14 +56,14 @@ export function restoreDocsNavScroll(key: string) {
       scroller.scrollTop = stored.scrollTops[index];
     }
 
-    return;
+    return true;
   }
 
   const active =
     nav.querySelector<HTMLElement>('[aria-current="page"]') ??
     findLongestActiveLink(nav);
 
-  if (!active) return;
+  if (!active) return false;
 
   for (const scroller of scrollers.toReversed()) {
     if (!scroller.contains(active)) continue;
@@ -81,22 +81,35 @@ export function restoreDocsNavScroll(key: string) {
         (scroller.clientHeight - activeRect.height) / 2;
     }
   }
+
+  return true;
 }
 
 export const DOCS_NAV_SCROLL_RESTORE_SCRIPT = `(function () {
   if (!/^\\/(cn\\/)?docs(\\/|$)/.test(location.pathname)) return;
-  var restore = function () {
-    (${restoreDocsNavScroll.toString()})(${JSON.stringify(DOCS_NAV_SCROLL_KEY)});
+  var run = ${restoreDocsNavScroll.toString()};
+  var done = false;
+  var observer;
+  var disconnect = function () {
+    if (observer) observer.disconnect();
   };
-  var observer = new MutationObserver(restore);
+  var restore = function () {
+    if (done) return;
+    if (run(${JSON.stringify(DOCS_NAV_SCROLL_KEY)})) {
+      done = true;
+      disconnect();
+    }
+  };
+  observer = new MutationObserver(restore);
   observer.observe(document.documentElement, { childList: true, subtree: true });
   restore();
+  var scheduleStop = function () {
+    restore();
+    if (!done) setTimeout(disconnect, 5000);
+  };
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () {
-      restore();
-      observer.disconnect();
-    }, { once: true });
+    document.addEventListener('DOMContentLoaded', scheduleStop, { once: true });
   } else {
-    observer.disconnect();
+    scheduleStop();
   }
 })()`;

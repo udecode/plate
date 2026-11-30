@@ -9,7 +9,10 @@ docs:
     title: Table Nodes
 ---
 
-<ComponentPreview name="table-demo" />
+<ComponentPreview
+  name="table-demo"
+  caption="Try pressing Tab across cells, Shift+Arrow to select a cell range, or dragging row and column edge handles."
+/>
 
 <PackageInfo>
 
@@ -325,3 +328,13 @@ The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `col
 Import from `platejs/table/react` and call `useTableResize({ element, tableRef, containerRef?, onResize, onResizeEnd })`. The returned function accepts a pointer event and `TableResizeHandle` (`{ colIndex }` or `{ rowIndex }`). Row handles measure the starting height from the table DOM; unresized fluid tables measure column widths from the table DOM on drag start; horizontal drags negate delta automatically in RTL tables.
 
 Render `onResize` previews locally and clear overrides in `onResizeEnd`. Primary pointer release commits once. Cancellation, window blur, read-only changes, table replacement, and unmount discard the gesture.
+
+## Exports
+
+<ApiReference entrypoint="platejs/table" runtimeOnly />
+
+<ApiReference entrypoint="platejs/table/react" runtimeOnly />
+
+## Verified behavior
+
+<SpecList spec="table" />

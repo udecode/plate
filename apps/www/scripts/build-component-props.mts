@@ -1,0 +1,645 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import ts from '@typescript/typescript6';
+
+export type ExtractedProp = {
+  default?: string;
+  deprecated?: boolean;
+  description?: string;
+  experimental?: boolean;
+  name: string;
+  required: boolean;
+  type: string;
+};
+
+export type ExtractedComponentExport = {
+  description?: string;
+  extends?: string[];
+  name: string;
+  props: ExtractedProp[];
+  source: string;
+};
+
+export type ComponentPropsManifest = {
+  components: Record<string, ExtractedComponentExport[]>;
+  schemaVersion: 1;
+};
+
+const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = resolve(appRoot, '../..');
+const metadataPath = join(appRoot, 'src/__registry__/registry-metadata.json');
+const outputPath = join(appRoot, 'src/generated/component-props-manifest.json');
+const args = new Set(process.argv.slice(2));
+
+const PASCAL_CASE_REGEX = /^[A-Z][A-Za-z0-9]*$/;
+const WHITESPACE_REGEX = /\s+/g;
+
+type RegistryItemMetadata = {
+  files?: Array<{ path?: string; type?: string }>;
+  meta?: { registry?: boolean };
+  name: string;
+  type?: string;
+};
+
+type RegistryMetadataFile = {
+  registries: {
+    base?: {
+      items?: RegistryItemMetadata[];
+    };
+  };
+};
+
+type CvaVariantInfo = {
+  defaultVariants: Map<string, string>;
+  variants: Map<string, string[]>;
+};
+
+function hasComponentDocsPage(item: RegistryItemMetadata) {
+  return item.type === 'registry:component' && item.meta?.registry !== false;
+}
+
+function getPropertyKeyName(
+  name: ts.PropertyName,
+  sourceFile: ts.SourceFile
+): string | null {
+  if (
+    ts.isIdentifier(name) ||
+    ts.isStringLiteral(name) ||
+    ts.isNumericLiteral(name)
+  ) {
+    return name.text;
+  }
+
+  return name.getText(sourceFile).replaceAll(/^['"]|['"]$/g, '') || null;
+}
+
+function getJsDocMeta(node: ts.Node) {
+  const tags = ts.getJSDocTags(node);
+  let defaultValue: string | undefined;
+  let deprecated = false;
+  let experimental = false;
+
+  for (const tag of tags) {
+    const tagName = tag.tagName.text;
+
+    if (tagName === 'deprecated') deprecated = true;
+    if (tagName === 'experimental') experimental = true;
+
+    if (tagName === 'default' || tagName === 'defaultValue') {
+      const comment = ts.getTextOfJSDocComment(tag.comment)?.trim();
+
+      if (comment) defaultValue = comment;
+    }
+  }
+
+  const jsDocNodes = ts.getJSDocCommentsAndTags(node);
+  const descriptions: string[] = [];
+
+  for (const jsDoc of jsDocNodes) {
+    if (ts.isJSDoc(jsDoc)) {
+      const text = ts.getTextOfJSDocComment(jsDoc.comment)?.trim();
+
+      if (text) descriptions.push(text);
+    }
+  }
+
+  return {
+    default: defaultValue,
+    deprecated,
+    description: descriptions.join(' ').replace(WHITESPACE_REGEX, ' ').trim(),
+    experimental,
+  };
+}
+
+function collectCvaVariants(
+  sourceFile: ts.SourceFile
+): Map<string, CvaVariantInfo> {
+  const map = new Map<string, CvaVariantInfo>();
+
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer) &&
+      ts.isIdentifier(node.initializer.expression) &&
+      node.initializer.expression.text === 'cva'
+    ) {
+      const configArg = node.initializer.arguments[1];
+
+      if (configArg && ts.isObjectLiteralExpression(configArg)) {
+        const variants = new Map<string, string[]>();
+        const defaultVariants = new Map<string, string>();
+
+        for (const prop of configArg.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue;
+
+          const propKey = getPropertyKeyName(prop.name, sourceFile);
+
+          if (
+            propKey === 'variants' &&
+            ts.isObjectLiteralExpression(prop.initializer)
+          ) {
+            for (const variantProp of prop.initializer.properties) {
+              if (
+                !ts.isPropertyAssignment(variantProp) ||
+                !ts.isObjectLiteralExpression(variantProp.initializer)
+              ) {
+                continue;
+              }
+
+              const variantName = getPropertyKeyName(
+                variantProp.name,
+                sourceFile
+              );
+
+              if (!variantName) continue;
+
+              const values: string[] = [];
+
+              for (const optionProp of variantProp.initializer.properties) {
+                if (!ts.isPropertyAssignment(optionProp)) continue;
+
+                const optionKey = getPropertyKeyName(
+                  optionProp.name,
+                  sourceFile
+                );
+
+                if (optionKey) values.push(optionKey);
+              }
+
+              if (values.length > 0) {
+                variants.set(variantName, values);
+              }
+            }
+          }
+
+          if (
+            propKey === 'defaultVariants' &&
+            ts.isObjectLiteralExpression(prop.initializer)
+          ) {
+            for (const defaultProp of prop.initializer.properties) {
+              if (!ts.isPropertyAssignment(defaultProp)) continue;
+
+              const key = getPropertyKeyName(defaultProp.name, sourceFile);
+
+              if (!key) continue;
+
+              const rawValue = defaultProp.initializer
+                .getText(sourceFile)
+                .replace(WHITESPACE_REGEX, ' ')
+                .trim();
+
+              if (rawValue) defaultVariants.set(key, rawValue);
+            }
+          }
+        }
+
+        if (variants.size > 0) {
+          map.set(node.name.text, { defaultVariants, variants });
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sourceFile);
+
+  return map;
+}
+
+function collectLocalTypeDeclarations(sourceFile: ts.SourceFile) {
+  const aliases = new Map<string, ts.TypeNode>();
+  const interfaces = new Map<string, ts.InterfaceDeclaration>();
+
+  for (const stmt of sourceFile.statements) {
+    if (ts.isTypeAliasDeclaration(stmt)) {
+      aliases.set(stmt.name.text, stmt.type);
+    } else if (ts.isInterfaceDeclaration(stmt)) {
+      interfaces.set(stmt.name.text, stmt);
+    }
+  }
+
+  return { aliases, interfaces };
+}
+
+function formatVariantUnion(values: string[]) {
+  const allBoolean = values.every((v) => v === 'true' || v === 'false');
+
+  if (allBoolean) return 'boolean';
+
+  return values.map((v) => `'${v}'`).join(' | ');
+}
+
+function extractParameterDefaults(
+  fn: ts.FunctionLikeDeclaration,
+  sourceFile: ts.SourceFile
+) {
+  const defaults = new Map<string, string>();
+  const firstParam = fn.parameters[0];
+
+  if (!firstParam || !ts.isObjectBindingPattern(firstParam.name)) {
+    return defaults;
+  }
+
+  for (const element of firstParam.name.elements) {
+    if (!element.initializer) continue;
+
+    const propName = element.propertyName
+      ? element.propertyName.getText(sourceFile)
+      : element.name.getText(sourceFile);
+    const value = element.initializer
+      .getText(sourceFile)
+      .replace(WHITESPACE_REGEX, ' ')
+      .trim();
+
+    if (value && value.length <= 60) {
+      defaults.set(propName, value);
+    }
+  }
+
+  return defaults;
+}
+
+function collectPropsFromTypeNode({
+  aliases,
+  cvaMap,
+  defaults,
+  extendsList,
+  interfaces,
+  propsMap,
+  sourceFile,
+  typeNode,
+  visited = new Set<string>(),
+}: {
+  aliases: Map<string, ts.TypeNode>;
+  cvaMap: Map<string, CvaVariantInfo>;
+  defaults: Map<string, string>;
+  extendsList: Set<string>;
+  interfaces: Map<string, ts.InterfaceDeclaration>;
+  propsMap: Map<string, ExtractedProp>;
+  sourceFile: ts.SourceFile;
+  typeNode: ts.TypeNode;
+  visited?: Set<string>;
+}) {
+  if (ts.isParenthesizedTypeNode(typeNode)) {
+    collectPropsFromTypeNode({
+      aliases,
+      cvaMap,
+      defaults,
+      extendsList,
+      interfaces,
+      propsMap,
+      sourceFile,
+      typeNode: typeNode.type,
+      visited,
+    });
+
+    return;
+  }
+
+  if (ts.isIntersectionTypeNode(typeNode)) {
+    for (const part of typeNode.types) {
+      collectPropsFromTypeNode({
+        aliases,
+        cvaMap,
+        defaults,
+        extendsList,
+        interfaces,
+        propsMap,
+        sourceFile,
+        typeNode: part,
+        visited,
+      });
+    }
+
+    return;
+  }
+
+  if (ts.isTypeLiteralNode(typeNode)) {
+    for (const member of typeNode.members) {
+      if (!ts.isPropertySignature(member) && !ts.isMethodSignature(member)) {
+        continue;
+      }
+
+      const propName = getPropertyKeyName(member.name, sourceFile);
+
+      if (!propName || propName === 'children' || propName === 'ref') continue;
+
+      const meta = getJsDocMeta(member);
+      const required = !member.questionToken;
+      const typeText = ts.isPropertySignature(member)
+        ? (member.type?.getText(sourceFile) ?? 'unknown')
+            .replace(WHITESPACE_REGEX, ' ')
+            .trim()
+        : member.getText(sourceFile).replace(WHITESPACE_REGEX, ' ').trim();
+
+      const prop: ExtractedProp = {
+        name: propName,
+        required,
+        type: typeText.length > 140 ? `${typeText.slice(0, 137)}...` : typeText,
+      };
+
+      const defaultVal = meta.default ?? defaults.get(propName);
+
+      if (defaultVal) prop.default = defaultVal;
+      if (meta.description) prop.description = meta.description;
+      if (meta.deprecated) prop.deprecated = true;
+      if (meta.experimental) prop.experimental = true;
+
+      propsMap.set(propName, prop);
+    }
+
+    return;
+  }
+
+  if (ts.isTypeReferenceNode(typeNode)) {
+    const refName = typeNode.typeName.getText(sourceFile);
+
+    if (refName === 'VariantProps' && typeNode.typeArguments?.[0]) {
+      const arg = typeNode.typeArguments[0];
+
+      if (ts.isTypeQueryNode(arg)) {
+        const varName = arg.exprName.getText(sourceFile);
+        const cvaInfo = cvaMap.get(varName);
+
+        if (cvaInfo) {
+          for (const [variantName, values] of cvaInfo.variants.entries()) {
+            const prop: ExtractedProp = {
+              name: variantName,
+              required: false,
+              type: formatVariantUnion(values),
+            };
+            const defaultVal =
+              cvaInfo.defaultVariants.get(variantName) ??
+              defaults.get(variantName);
+
+            if (defaultVal) prop.default = defaultVal;
+
+            propsMap.set(variantName, prop);
+          }
+
+          return;
+        }
+      }
+    }
+
+    if (aliases.has(refName) && !visited.has(refName)) {
+      visited.add(refName);
+      const aliased = aliases.get(refName);
+
+      if (aliased) {
+        collectPropsFromTypeNode({
+          aliases,
+          cvaMap,
+          defaults,
+          extendsList,
+          interfaces,
+          propsMap,
+          sourceFile,
+          typeNode: aliased,
+          visited,
+        });
+      }
+
+      return;
+    }
+
+    if (interfaces.has(refName) && !visited.has(refName)) {
+      visited.add(refName);
+      const iface = interfaces.get(refName);
+
+      if (iface) {
+        for (const heritage of iface.heritageClauses ?? []) {
+          for (const exprType of heritage.types) {
+            extendsList.add(
+              exprType.getText(sourceFile).replace(WHITESPACE_REGEX, ' ').trim()
+            );
+          }
+        }
+
+        for (const member of iface.members) {
+          if (!ts.isPropertySignature(member)) continue;
+
+          const propName = getPropertyKeyName(member.name, sourceFile);
+
+          if (!propName || propName === 'children' || propName === 'ref') {
+            continue;
+          }
+
+          const meta = getJsDocMeta(member);
+          const typeText = (member.type?.getText(sourceFile) ?? 'unknown')
+            .replace(WHITESPACE_REGEX, ' ')
+            .trim();
+
+          const prop: ExtractedProp = {
+            name: propName,
+            required: !member.questionToken,
+            type:
+              typeText.length > 140 ? `${typeText.slice(0, 137)}...` : typeText,
+          };
+
+          const defaultVal = meta.default ?? defaults.get(propName);
+
+          if (defaultVal) prop.default = defaultVal;
+          if (meta.description) prop.description = meta.description;
+          if (meta.deprecated) prop.deprecated = true;
+          if (meta.experimental) prop.experimental = true;
+
+          propsMap.set(propName, prop);
+        }
+      }
+
+      return;
+    }
+
+    extendsList.add(
+      typeNode.getText(sourceFile).replace(WHITESPACE_REGEX, ' ').trim()
+    );
+  }
+}
+
+function hasExportModifier(node: ts.Node) {
+  return Boolean(
+    ts.canHaveModifiers(node) &&
+    ts
+      .getModifiers(node)
+      ?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  );
+}
+
+function extractFileExports(filePath: string): ExtractedComponentExport[] {
+  if (!existsSync(filePath)) return [];
+
+  const content = readFileSync(filePath, 'utf-8');
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  );
+
+  const cvaMap = collectCvaVariants(sourceFile);
+  const { aliases, interfaces } = collectLocalTypeDeclarations(sourceFile);
+  const results: ExtractedComponentExport[] = [];
+
+  const processComponent = (
+    name: string,
+    fn: ts.FunctionLikeDeclaration,
+    docOwner: ts.Node
+  ) => {
+    if (!PASCAL_CASE_REGEX.test(name)) return;
+
+    const firstParam = fn.parameters[0];
+
+    if (!firstParam?.type) return;
+
+    const defaults = extractParameterDefaults(fn, sourceFile);
+    const propsMap = new Map<string, ExtractedProp>();
+    const extendsList = new Set<string>();
+
+    collectPropsFromTypeNode({
+      aliases,
+      cvaMap,
+      defaults,
+      extendsList,
+      interfaces,
+      propsMap,
+      sourceFile,
+      typeNode: firstParam.type,
+    });
+
+    if (propsMap.size === 0) return;
+
+    const props = [...propsMap.values()].sort((a, b) => {
+      if (a.required !== b.required) return a.required ? -1 : 1;
+
+      return a.name.localeCompare(b.name);
+    });
+
+    const meta = getJsDocMeta(docOwner);
+    const entry: ExtractedComponentExport = {
+      name,
+      props,
+      source: relative(repoRoot, filePath).replaceAll('\\', '/'),
+    };
+
+    if (meta.description) entry.description = meta.description;
+    if (extendsList.size > 0) entry.extends = [...extendsList];
+
+    results.push(entry);
+  };
+
+  for (const stmt of sourceFile.statements) {
+    if (!hasExportModifier(stmt)) continue;
+
+    if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+      processComponent(stmt.name.text, stmt, stmt);
+      continue;
+    }
+
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
+
+        let expr: ts.Expression = decl.initializer;
+
+        while (ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) {
+          expr = expr.expression;
+        }
+
+        if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) {
+          processComponent(decl.name.text, expr, stmt);
+        } else if (
+          ts.isCallExpression(expr) &&
+          expr.arguments[0] &&
+          (ts.isArrowFunction(expr.arguments[0]) ||
+            ts.isFunctionExpression(expr.arguments[0]))
+        ) {
+          processComponent(decl.name.text, expr.arguments[0], stmt);
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+function buildManifest(): ComponentPropsManifest {
+  const metadata = JSON.parse(
+    readFileSync(metadataPath, 'utf-8')
+  ) as RegistryMetadataFile;
+  const items = (metadata.registries.base?.items ?? []).filter(
+    hasComponentDocsPage
+  );
+
+  const components: Record<string, ExtractedComponentExport[]> = {};
+
+  for (const item of items) {
+    const tsxFiles = (item.files ?? [])
+      .map((file) => file.path)
+      .filter(
+        (filePath): filePath is string =>
+          typeof filePath === 'string' && filePath.endsWith('.tsx')
+      )
+      .map((filePath) => join(appRoot, 'src/registry', filePath));
+
+    const exportsList: ExtractedComponentExport[] = [];
+
+    for (const filePath of tsxFiles) {
+      exportsList.push(...extractFileExports(filePath));
+    }
+
+    if (exportsList.length > 0) {
+      exportsList.sort((a, b) => a.name.localeCompare(b.name));
+      components[item.name] = exportsList;
+    }
+  }
+
+  const sortedComponents: Record<string, ExtractedComponentExport[]> = {};
+
+  for (const key of Object.keys(components).sort()) {
+    sortedComponents[key] = components[key];
+  }
+
+  return {
+    components: sortedComponents,
+    schemaVersion: 1,
+  };
+}
+
+const manifest = buildManifest();
+const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
+
+if (args.has('--check')) {
+  let existing = '';
+
+  try {
+    existing = readFileSync(outputPath, 'utf-8');
+  } catch {
+    console.error(
+      `Missing ${relative(repoRoot, outputPath)}. Run pnpm --filter www component-props.`
+    );
+    process.exit(1);
+  }
+
+  if (existing !== serialized) {
+    console.error(
+      `${relative(repoRoot, outputPath)} is out of date. Run pnpm --filter www component-props.`
+    );
+    process.exit(1);
+  }
+
+  console.info(
+    `Component props manifest is up to date (${Object.keys(manifest.components).length} components).`
+  );
+} else {
+  writeFileSync(outputPath, serialized, 'utf-8');
+  console.info(
+    `Wrote ${relative(repoRoot, outputPath)} (${Object.keys(manifest.components).length} components).`
+  );
+}

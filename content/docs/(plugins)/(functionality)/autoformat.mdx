@@ -14,9 +14,13 @@ docs:
     title: List
 ---
 
-For the full runtime — dispatch, ownership, selection context, and custom rule authoring — see the [Plugin Input Rules](/docs/plugin-input-rules) guide. This page is the kit-first entry for markdown shortcuts and text substitutions.
+For the full runtime (dispatch, ownership, selection context, and custom rule authoring), see the [Plugin Input Rules](/docs/plugin-input-rules) guide. This page is the kit-first entry for markdown shortcuts and text substitutions.
 
-<ComponentPreview name="autoformat-demo" />
+<ComponentPreview
+  name="autoformat-demo"
+  caption="Try typing # followed by space, **bold**, or -> to watch live input events in the console below."
+  console
+/>
 
 <PackageInfo>
 
@@ -168,3 +172,7 @@ ItalicPlugin.configure({
 ```
 
 </Steps>
+
+## Verified behavior
+
+<SpecList spec="autoformat" />

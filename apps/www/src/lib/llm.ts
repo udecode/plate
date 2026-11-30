@@ -8,8 +8,13 @@ import {
 
 import { registryExamples } from '@/registry/registry-examples';
 
-import { replaceComponentTags } from './docs-markdown';
+import { replaceComponentTags, replaceReferenceTags } from './docs-markdown';
 import { getDocsSidebar } from './docs-page-tree';
+import {
+  renderApiReferenceMarkdown,
+  renderComponentPropsMarkdown,
+  renderSpecListMarkdown,
+} from './docs-reference';
 import { hasComponentDocsPage, registryExampleSlug } from './docs-routes';
 import { isMainDocsHref } from './docs-sidebar';
 import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
@@ -253,6 +258,12 @@ export function getComponentLLMPageMarkdown({
     sections.push(`## Dependencies\n\n${depLines.join('\n')}`);
   }
 
+  const propsMarkdown = renderComponentPropsMarkdown(item.name);
+
+  if (propsMarkdown) {
+    sections.push(propsMarkdown);
+  }
+
   return getPlateLLMPageMarkdown({
     content: sections.join('\n\n'),
     docUrl: docUrl ?? getAbsoluteUrl(`/docs/components/${item.name}`),
@@ -373,22 +384,67 @@ export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
 };
 
 export const processMdxForLLMs = (content: string) =>
-  replaceComponentTags(content, ({ kind, name, src }) => {
-    if (kind === 'PreviewPro') {
-      return name
-        ? `_Plate Pro example \`${name}\`, which is not in the free registry._`
-        : '';
-    }
+  replaceReferenceTags(
+    replaceComponentTags(content, ({ caption, kind, name, src }) => {
+      const withCaption = (line: string) => {
+        if (!caption) return line;
+        if (!line) return `_${caption}_`;
 
-    if (!name) {
-      return src
-        ? `_Source in the Plate repository: \`apps/www/src/registry/${src}\`._`
-        : '';
-    }
+        return `${line}\n\n_${caption}_`;
+      };
 
-    if (PUBLISHED_REGISTRY_NAMES.has(name)) {
-      return `[${name} registry content](${PLATE_REGISTRY_URL}/${name}.json)`;
-    }
+      if (kind === 'PreviewPro') {
+        return withCaption(
+          name
+            ? `_Plate Pro example \`${name}\`, which is not in the free registry._`
+            : ''
+        );
+      }
 
-    return '';
-  });
+      if (!name) {
+        return withCaption(
+          src
+            ? `_Source in the Plate repository: \`apps/www/src/registry/${src}\`._`
+            : ''
+        );
+      }
+
+      if (PUBLISHED_REGISTRY_NAMES.has(name)) {
+        return withCaption(
+          `[${name} registry content](${PLATE_REGISTRY_URL}/${name}.json)`
+        );
+      }
+
+      return withCaption('');
+    }),
+    ({
+      entrypoint,
+      kind,
+      name,
+      prefix,
+      runtimeOnly,
+      spec,
+      symbolKind,
+      symbols,
+    }) => {
+      if (kind === 'ApiReference') {
+        return renderApiReferenceMarkdown({
+          entrypoint,
+          kind: symbolKind,
+          prefix,
+          runtimeOnly,
+          symbols,
+        });
+      }
+
+      if (kind === 'ComponentProps' && name) {
+        return renderComponentPropsMarkdown(name);
+      }
+
+      if (kind === 'SpecList' && spec) {
+        return renderSpecListMarkdown(spec);
+      }
+
+      return '';
+    }
+  );

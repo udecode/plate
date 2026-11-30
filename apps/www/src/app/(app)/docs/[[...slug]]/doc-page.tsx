@@ -8,6 +8,7 @@ import { frontmatter } from 'fumadocs-core/content/md/frontmatter';
 import { notFound } from 'next/navigation';
 
 import { DocContent } from '@/app/(app)/docs/[[...slug]]/doc-content';
+import { ComponentProps } from '@/components/api-reference';
 import { Callout } from '@/components/callout';
 import { ComponentInstallation } from '@/components/component-installation';
 import { ComponentPreview } from '@/components/component-preview';
@@ -311,15 +312,18 @@ async function DocPageContent({
         neighbours={neighbours}
       >
         {category === 'component' ? (
-          <ComponentInstallation
-            name={file.name}
-            dependencies={dependencies}
-            examples={componentExamples?.filter(Boolean) as any}
-            highlightedFiles={highlightedFiles}
-            item={item}
-            tree={tree}
-            usage={file.meta?.usage}
-          />
+          <>
+            <ComponentInstallation
+              name={file.name}
+              dependencies={dependencies}
+              examples={componentExamples?.filter(Boolean) as any}
+              highlightedFiles={highlightedFiles}
+              item={item}
+              tree={tree}
+              usage={file.meta?.usage}
+            />
+            <ComponentProps heading name={file.name} />
+          </>
         ) : (
           <ComponentPreview
             name={file.name}
